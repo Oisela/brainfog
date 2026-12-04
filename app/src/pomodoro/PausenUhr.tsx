@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
 import { lernpauseMerken, pomodoroLesen, type PomodoroLaengen } from "../einstellungen/befehle";
 import { pausenErfolg, type PausenErfolg } from "./erfolg";
 import { lerntGerade, regung } from "./lernt";
+import { PausenBaum } from "./PausenBaum";
+import { timerStore } from "./timerStore";
 import { MAX_SCHRITT_MS, restText, schritt, START, type Laengen, type Uhr } from "./uhr";
 import "./pausen.css";
 
@@ -30,11 +32,16 @@ interface Props {
  * the break and not focus mode, Enter does not send an answer.
  */
 export function PausenUhr({ gesperrt }: Props) {
+  const manu = useSyncExternalStore(timerStore.abonniere, timerStore.zustand);
+  const manuAktiv = manu.status === "laeuft" || manu.status === "pause";
+  const manuAktivRef = useRef(manuAktiv);
+  manuAktivRef.current = manuAktiv;
   const [uhr, setUhr] = useState<Uhr>(START);
   const uhrRef = useRef(uhr);
   const arbeitsbeginn = useRef(0);
   const [erfolg, setErfolg] = useState<PausenErfolg | "fehler" | null>(null);
-  const inPause = uhr.phase === "pause";
+  const manuPause = manu.status === "pause";
+  const inPause = manuPause || uhr.phase === "pause";
   const laengen = useRef<Laengen | null>(null);
   const gesperrtRef = useRef(gesperrt);
   gesperrtRef.current = gesperrt;
@@ -66,7 +73,7 @@ export function PausenUhr({ gesperrt }: Props) {
       const jetzt = Date.now();
       const dt = Math.max(0, jetzt - letzter);
       letzter = jetzt;
-      const lernt = !gesperrtRef.current && siehtHin() && lerntGerade(jetzt);
+      const lernt = !gesperrtRef.current && !manuAktivRef.current && siehtHin() && lerntGerade(jetzt);
       // Settings change in another view, so a new start of learning is the moment to read them.
       if (lernt && !lernte) void lade();
       lernte = lernt;
@@ -94,7 +101,8 @@ export function PausenUhr({ gesperrt }: Props) {
       return;
     }
     let aktiv = true;
-    void pausenErfolg(arbeitsbeginn.current).then(
+    const seit = manuPause ? manu.startZeit : arbeitsbeginn.current;
+    void pausenErfolg(seit).then(
       (daten) => {
         if (aktiv) setErfolg(daten);
       },
@@ -105,12 +113,19 @@ export function PausenUhr({ gesperrt }: Props) {
     return () => {
       aktiv = false;
     };
-  }, [inPause]);
+  }, [inPause, manuPause, manu.startZeit]);
 
-  if (uhr.phase !== "pause") return null;
-  const pauseMs = laengen.current?.pauseMs ?? 0;
+  if (!inPause) return null;
+  const gesamtMs = manuPause ? manu.pauseZielMs : laengen.current?.pauseMs ?? 0;
+  const vorbeiMs = manuPause ? manu.vergangenMs : uhr.phase === "pause" ? uhr.vorbeiMs : 0;
+  const restMs = Math.max(0, gesamtMs - vorbeiMs);
+  const fortschritt = gesamtMs > 0 ? Math.max(0, Math.min(1, vorbeiMs / gesamtMs)) : 0;
+  const beende = () => {
+    if (manuPause) timerStore.beendePause();
+    else setze(START);
+  };
+  const fokusMin = manuPause && manu.modus === "fokus" ? Math.round(manu.gearbeitetMs / 60_000) : 0;
   const daten = erfolg === "fehler" ? null : erfolg;
-  const anteil = daten && daten.gesamt > 0 ? (daten.allein / daten.gesamt) * 100 : 0;
   return (
     <Dialog
       ref={flaeche}
@@ -121,22 +136,23 @@ export function PausenUhr({ gesperrt }: Props) {
       label="Pause"
       data-testid="pause-flaeche"
       fokusAuf={flaeche}
-      onClick={() => setze(START)}
-      onSchliessen={() => setze(START)}
+      onClick={beende}
+      onSchliessen={beende}
     >
+      <PausenBaum fortschritt={fortschritt} />
       <p className="pause-rest" role="timer" aria-live="off">
-        Pause · noch {restText(pauseMs - uhr.vorbeiMs)}
+        Pause · noch {restText(restMs)}
       </p>
+      {fokusMin > 0 && (
+        <p className="pause-fokus-info">
+          {fokusMin} min Fokus → {Math.round(manu.pauseZielMs / 60_000)} min Pause
+        </p>
+      )}
       <div role="status" className="pause-erfolg">
         {daten && (
           <>
-            <div className="pause-ring" style={{ "--pause-anteil": `${anteil}%` } as CSSProperties}>
-              <div>
-                <strong>{daten.allein}</strong>
-                <span>allein heute</span>
-              </div>
-            </div>
             <p className="pause-satz">{daten.satz ?? "Zeit zum Durchatmen."}</p>
+            <p className="pause-allein">{daten.allein} allein heute</p>
           </>
         )}
         {erfolg === "fehler" && <p className="pause-satz">Dein Fortschritt konnte gerade nicht geladen werden.</p>}

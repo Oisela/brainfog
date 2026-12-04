@@ -364,3 +364,29 @@ button.plan-schritt:hover {
   margin: 0;
   padding-left: var(--s5);
 }
+/* Issue 1337: chapters or pages of a chosen PDF, right under its line. */
+.lektion-kapitelwahl {
+  margin: 0 0 var(--s2) var(--s4);
+}
+.lektion-kapitel {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+.lektion-seiten {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.lektion-seiten input {
+  width: 4.5rem;
+}
+/* With chapters open, one scroll for the whole page, not one in another. */
+.lektion-quellen:has(.lektion-kapitelwahl) {
+  max-height: none;
+}

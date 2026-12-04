@@ -3055,6 +3055,7 @@ fn zusammenfassen_falsch_tile_comes_from_log_not_model_text() {
     w.vault().set_device("pc").unwrap();
     let jetzt = chrono::Local::now().fixed_offset();
     let wunsch = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: None,
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -3138,6 +3139,7 @@ fn a_question_in_a_lesson_carries_its_plan() {
     w.vault().set_device("pc").unwrap();
     let jetzt = chrono::Local::now().fixed_offset();
     let wunsch = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: None,
         quellen: Vec::new(),
         was: "Wellenpakete".into(),

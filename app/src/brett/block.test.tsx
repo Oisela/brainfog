@@ -658,9 +658,15 @@ describe("Block abspielen", () => {
       fuelle("ebene", ({ stand, kisten }) => <i className="probe-ebene">{`${stand.id}:${kisten.size}`}</i>),
     ];
     try {
-      await act(async () => root.render(<BrettAbspielen stand={{ ...STAND }} />));
-      const plaetze = [...box.querySelectorAll<HTMLElement>(".brett-ebene > .brett-kachel-platz")];
-      expect(plaetze.map((p) => [p.dataset.fuer, p.textContent])).toEqual([["ALT", "ALT"], ["R1", "R1"], ["R2", "R2"]]);
+      // Choosing a tile needs a board he may change (`aendern`): without it nothing can be chosen.
+      await act(async () => root.render(<BrettAbspielen stand={{ ...STAND }} aendern={async () => {}} />));
+      const plaetze = () => [...box.querySelectorAll<HTMLElement>(".brett-ebene > .brett-kachel-platz")];
+      // Only the chosen tile shows its place (3. 12.): none chosen, none shown; a click chooses one.
+      expect(plaetze()).toEqual([]);
+      const kachel = box.querySelector<HTMLElement>('.brett-welt [data-id="R1"]')!;
+      for (const typ of ["pointerdown", "pointerup"])
+        await act(async () => void kachel.dispatchEvent(new PointerEvent(typ, { bubbles: true, button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 10 })));
+      expect(plaetze().map((p) => [p.dataset.fuer, p.textContent])).toEqual([["R1", "R1"]]);
       expect(box.querySelector(".brett-ebene > .probe-ebene")?.textContent).toBe("B1:3");
       // The tiles themselves stay direct children of the world: measuring and the tools go by that.
       expect(da()).toEqual(["ALT", "R1", "R2"]);

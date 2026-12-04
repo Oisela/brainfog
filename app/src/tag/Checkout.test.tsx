@@ -79,8 +79,10 @@ describe("Check-out (0.8.20, S1)", () => {
 
     const kaesten = [...wurzel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(kaesten.map((k) => k.checked)).toEqual([true, true, false]);
-    await act(async () => kaesten[1].click());
-    await act(async () => kaesten[2].click());
+    const kastenFuer = (text: string) =>
+      [...wurzel.querySelectorAll<HTMLLabelElement>("label")].find((l) => l.textContent?.includes(text))!.querySelector("input")!;
+    await act(async () => kastenFuer("Blatt 4 · 4.2").click());
+    await act(async () => kastenFuer("Energiefluktuationen").click());
     await act(async () => knopf("Fertig, bis morgen").click());
     expect(geschrieben.checkout).toEqual([["Kommutator ansehen", ["F", "E"]]]);
     expect(fertig).toBe(1);

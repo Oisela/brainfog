@@ -14,7 +14,7 @@ use lern_ki_http::{
 };
 use lern_mcp::tutor::TutorKasten;
 use lern_sprache::audio;
-use lern_sprache::live::{Meldung, Regeln};
+use lern_sprache::live::{EchoTor, Meldung, Regeln};
 use tauri::ipc::Channel;
 use tauri::Manager;
 
@@ -32,6 +32,10 @@ pub(crate) struct LiveTurn {
     karten: Vec<lern_core::steuerung::KlickKarte>,
     vorhaben: Vec<lern_mcp::tutor::Vorhaben>,
 }
+
+/// How long after its last queued sample the tutor's voice still counts as speaking: the room and
+/// the device buffer give the echo back a little later.
+const ECHO_NACHLAUF: Duration = Duration::from_millis(500);
 
 type LiveFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -136,6 +140,8 @@ where
     let mut question = String::new();
     let mut answer = String::new();
     let mut first_call = true;
+    let mut tor = EchoTor::neu(regeln);
+    let mut stimme_bis = Instant::now();
 
     let mut abschluss = |question: &mut String,
                          answer: &mut String,
@@ -171,7 +177,18 @@ where
                 let chunk = mic.nimm();
                 if !chunk.mono.is_empty() {
                     last_input = Instant::now();
+                    let rest = output.uebrig();
+                    if rest > 0 {
+                        let laenge = rest as f64 / f64::from(output.rate());
+                        stimme_bis =
+                            Instant::now() + Duration::from_secs_f64(laenge) + ECHO_NACHLAUF;
+                    }
+                    // Google hears its own voice from loud speakers as the user and stops itself.
                     let pcm = audio::auf_16k(&chunk.mono, chunk.rate);
+                    let pcm = tor.durch(&pcm, Instant::now() < stimme_bis);
+                    if pcm.is_empty() {
+                        continue;
+                    }
                     tokio::time::timeout(Duration::from_secs(5), sender.sende_ton(&pcm))
                         .await
                         .map_err(|_| GeminiEnde::Ausweichen)?
@@ -187,7 +204,9 @@ where
                 match item {
                     Live::Ton(bytes) => {
                         activity = Instant::now();
-                        output.gib(&umrechnen(&aus_pcm16(&bytes), LIVE_AUS_RATE, output.rate()));
+                        let pcm = umrechnen(&aus_pcm16(&bytes), LIVE_AUS_RATE, output.rate());
+                        stimme_bis = stimme_bis.max(Instant::now() + ECHO_NACHLAUF);
+                        output.gib(&pcm);
                     }
                     Live::Gehoert(fragment) => {
                         activity = Instant::now();
@@ -244,7 +263,13 @@ async fn conversation(
     let vault =
         crate::aktueller_vault(&app.state::<AppState>()).map_err(|_| GeminiEnde::Ausweichen)?;
     let key = gemini_key(app).await?;
-    let client = GeminiLive::neu(&key, GeminiLiveKonfig::default());
+    let client = GeminiLive::neu(
+        &key,
+        GeminiLiveKonfig {
+            unterbrechen: regeln.unterbrechen_erlaubt,
+            ..Default::default()
+        },
+    );
     drop(key);
 
     let tutor = app.state::<TutorState>();
@@ -406,6 +431,8 @@ pub(super) async fn start(
                     satz,
                     ende_lokal,
                     regeln_ersatz,
+                    // Fallback path after a Gemini failure: no latency measurement.
+                    None,
                     kanal_ersatz,
                 )
                 .await
@@ -435,6 +462,11 @@ mod tests {
 
     struct FakeMic {
         chunks: VecDeque<Vec<f32>>,
+        /// Set once all chunks are taken, so a loop with a silent stream ends.
+        fertig: Option<Arc<AtomicBool>>,
+        /// Gives nothing until this output holds voice, so an echo test does not hang on the
+        /// order in which the loop's `select!` takes the first mic tick and the voice event.
+        nach_stimme: Option<Arc<FakeAusgabe>>,
     }
 
     impl Aufnahme for FakeMic {
@@ -443,7 +475,18 @@ mod tests {
         }
 
         fn nimm(&mut self) -> Aufgenommen {
-            let mono = self.chunks.pop_front().unwrap_or_else(|| vec![0.0; 160]);
+            if self.nach_stimme.as_ref().is_some_and(|a| a.uebrig() == 0) {
+                return Aufgenommen {
+                    mono: Vec::new(),
+                    rate: 16_000,
+                };
+            }
+            let mono = self.chunks.pop_front().unwrap_or_else(|| {
+                if let Some(f) = &self.fertig {
+                    f.store(true, Ordering::SeqCst);
+                }
+                vec![0.0; 160]
+            });
             Aufgenommen { mono, rate: 16_000 }
         }
     }
@@ -452,25 +495,31 @@ mod tests {
     struct FakeAusgabe {
         gespielt: Mutex<Vec<f32>>,
         gestillt: Mutex<usize>,
+        /// Queued and not played: a fake device never takes anything.
+        rest: Mutex<usize>,
     }
 
     impl Ausgabe for FakeAusgabe {
         fn gib(&self, pcm: &[f32]) {
             sperre(&self.gespielt).extend_from_slice(pcm);
+            *sperre(&self.rest) += pcm.len();
         }
         fn uebrig(&self) -> usize {
-            0
+            *sperre(&self.rest)
         }
         fn rate(&self) -> u32 {
             24_000
         }
         fn still(&self) {
             *sperre(&self.gestillt) += 1;
+            *sperre(&self.rest) = 0;
         }
     }
 
     struct FakeSchreiber {
         ton_samples: Arc<Mutex<usize>>,
+        /// Loudest sample sent, to tell echo from silence.
+        ton_spitze: Arc<Mutex<f32>>,
         ausgefuehrt: Arc<Mutex<Vec<String>>>,
         beantwortet: std::collections::HashSet<String>,
     }
@@ -478,6 +527,9 @@ mod tests {
     impl GeminiSchreiber for FakeSchreiber {
         fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>> {
             *sperre(&self.ton_samples) += pcm.len();
+            let spitze = pcm.iter().fold(0.0f32, |m, p| m.max(p.abs()));
+            let mut s = sperre(&self.ton_spitze);
+            *s = s.max(spitze);
             Box::pin(async { Ok(()) })
         }
 
@@ -609,12 +661,15 @@ mod tests {
         let ausgefuehrt = Arc::new(Mutex::new(Vec::new()));
         let mut sender = FakeSchreiber {
             ton_samples: Arc::clone(&ton_samples),
+            ton_spitze: Arc::default(),
             ausgefuehrt: Arc::clone(&ausgefuehrt),
             beantwortet: std::collections::HashSet::new(),
         };
         let output = Arc::new(FakeAusgabe::default());
         let mic = Box::new(FakeMic {
             chunks: VecDeque::from([vec![0.25; 160]]),
+            fertig: None,
+            nach_stimme: None,
         });
         let ende = Arc::new(AtomicBool::new(false));
         let mut meldungen = Vec::new();
@@ -675,12 +730,15 @@ mod tests {
         };
         let mut sender = FakeSchreiber {
             ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
             ausgefuehrt: Arc::default(),
             beantwortet: std::collections::HashSet::new(),
         };
         let output = Arc::new(FakeAusgabe::default());
         let mic = Box::new(FakeMic {
             chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
         });
         let ende = Arc::new(AtomicBool::new(false));
         let mut meldungen = Vec::new();
@@ -721,5 +779,86 @@ mod tests {
                 text: Gespraechsweg::Lokal.ansage().into()
             }]
         );
+    }
+
+    /// Gemini answers once, then the stream stays open without anything new.
+    struct EinmalLeser(VecDeque<Live>);
+
+    impl GeminiLeser for EinmalLeser {
+        // Takes the event only when polled, so a `select!` that drops this future for a mic tick
+        // loses nothing, like the real stream.
+        fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>> {
+            Box::pin(async move {
+                match self.0.pop_front() {
+                    Some(l) => Ok(Some(l)),
+                    None => std::future::pending().await,
+                }
+            })
+        }
+    }
+
+    /// Plays a second of Gemini's voice while the microphone hears it back loud and runs until
+    /// the microphone has given all `echo`; returns the loudest sample sent to Google.
+    fn echo_lauf(regeln: &Regeln, echo: f32) -> f32 {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let mut receiver = EinmalLeser(VecDeque::from([
+            Live::Ton([0x00, 0x40].repeat(LIVE_AUS_RATE as usize)),
+            Live::Gesagt("Ich zeige dir eine Matrix.".into()),
+        ]));
+        let ton_spitze = Arc::new(Mutex::new(0.0));
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::clone(&ton_spitze),
+            ausgefuehrt: Arc::default(),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let ende = Arc::new(AtomicBool::new(false));
+        let ausgabe = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::from(vec![vec![echo; 640]; 10]),
+            fertig: Some(Arc::clone(&ende)),
+            nach_stimme: Some(Arc::clone(&ausgabe)),
+        });
+        let mut runden = 0;
+        let vault_neu = vault.clone();
+        let res = warte_auf(gemini_loop(
+            mic,
+            ausgabe as Arc<dyn Ausgabe>,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills, zeit),
+            &ende,
+            regeln,
+            || true,
+            |_| {},
+            |_, _, _, _| {
+                runden += 1;
+                Ok(())
+            },
+        ));
+        assert_eq!(res, Ok(()));
+        // No new turn, no question from what Gemini heard of itself.
+        assert_eq!(runden, 0);
+        let spitze = *sperre(&ton_spitze);
+        spitze
+    }
+
+    #[test]
+    fn echo_of_its_own_voice_never_reaches_gemini_while_it_speaks() {
+        // Interrupting off: even a loud echo stays home.
+        let aus = Regeln {
+            unterbrechen_erlaubt: false,
+            ..Regeln::default()
+        };
+        assert_eq!(echo_lauf(&aus, 0.5), 0.0);
+        // Interrupting on: an echo below the level of the setting stays home, too.
+        assert_eq!(echo_lauf(&Regeln::default(), 0.05), 0.0);
+        // A loud voice into the answer still gets through.
+        assert!(echo_lauf(&Regeln::default(), 0.5) > 0.0);
     }
 }

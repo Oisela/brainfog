@@ -191,6 +191,28 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
 
   const knopf = (label: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   const dialog = () => ziel.querySelector<HTMLElement>('[role="dialog"]');
+  // One way in since 3. 12.: the plus opens a menu with „Meine Whiteboards“ and „Leeres Whiteboard“.
+  const menueKnopf = () => knopf("Neu oder öffnen");
+  const waehleImMenue = async (name: string) => {
+    await act(async () => menueKnopf().click());
+    const punkt = [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === name)!;
+    await act(async () => punkt.click());
+  };
+  const oeffneUebersicht = () => waehleImMenue("Meine Whiteboards");
+  // The rows fold: only the Cortex of the open board is open (3. 12.). Name of a row without arrow and count.
+  const reiheName = (r: Element) =>
+    [...r.querySelector(".wb-reihe-name")!.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+  // Rows fold, one at a time: the one of the open board is open, the others open on a click.
+  const klappeAuf = async (name: string) => {
+    const k = [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-reihe-name")].find((e) => reiheName(e.closest(".wb-reihe")!) === name)!;
+    if (k.getAttribute("aria-expanded") === "false") await act(async () => k.click());
+  };
+  const ladeUebersicht = async (offen: string | null, n: number) => {
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-reihe").length).toBeGreaterThan(0)));
+    if (offen !== null) await klappeAuf(offen);
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(n)));
+  };
+  const neuesBrett = () => waehleImMenue("Leeres Whiteboard");
   const waehleNeu = (wert: string) => {
     const wahl = dialog()!.querySelector<HTMLSelectElement>('select[aria-label="Neues Whiteboard: Fach wählen"]')!;
     wahl.value = [...wahl.options].find((o) => o.textContent === wert)!.value;
@@ -219,15 +241,16 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
     staende.B2 = undefined as unknown as BrettStand; // force read error on B2 only
 
-    const uebersichtKnopf = knopf("Alle Whiteboards");
-    expect(uebersichtKnopf.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => uebersichtKnopf.click());
+    expect(menueKnopf().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => menueKnopf().click());
+    expect(menueKnopf().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => menueKnopf().click());
+    await oeffneUebersicht();
     await act(() => vi.waitFor(() => expect(dialog()).not.toBeNull()));
-    expect(uebersichtKnopf.getAttribute("aria-expanded")).toBe("true");
 
     const reihen = [...dialog()!.querySelectorAll(".wb-reihe")];
     // Order: T3 (youngest B1), Mechanik (B2); empty cortices and an empty "Ohne Cortex" are left out (issue 1172).
-    expect(reihen.map((r) => r.querySelector("h3")?.textContent)).toEqual(["T3", "Mechanik"]);
+    expect(reihen.map((r) => reiheName(r))).toEqual(["T3", "Mechanik"]);
 
     // „Zuletzt geöffnet“ on top: B1, then B2; B3 was never opened.
     const zuletztKnoepfe = [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-zuletzt-eintrag")];
@@ -235,6 +258,11 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(zuletztKnoepfe[0].textContent).toContain("T3 · 14. 11. 2026");
     expect(zuletztKnoepfe[0].getAttribute("aria-current")).toBe("true");
     expect(dialog()!.querySelector(".wb-zuletzt")!.compareDocumentPosition(reihen[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Rows fold: only the Cortex of the open board (T3) is open, Mechanik is shut until he opens it.
+    expect(reihen.map((r) => r.querySelector(".wb-reihe-name")!.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+    expect(reihen.map((r) => r.querySelector(".wb-reihe-zahl")!.textContent)).toEqual(["2", "1"]);
+    expect(reihen[1].querySelectorAll(".wb-kachel")).toHaveLength(0);
 
     // One choice for a new whiteboard, with every Cortex of the device and "Ohne Cortex".
     const neuWahl = dialog()!.querySelector<HTMLSelectElement>('select[aria-label="Neues Whiteboard: Fach wählen"]')!;
@@ -254,7 +282,12 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(t3Kacheln[1].querySelectorAll("svg.wb-vorschau rect")).toHaveLength(1);
 
     // Rows with whiteboards keep their "Neu".
-    expect(reihen[1].querySelector(".wb-reihe-kopf button")?.textContent).toBe("Neu");
+    expect(reihen[1].querySelector(".wb-reihe-kopf > button")?.textContent).toBe("Neu");
+
+    // Opening Mechanik folds T3 shut: one row at a time.
+    await klappeAuf("Mechanik");
+    expect(reihen[1].querySelectorAll(".wb-kachel")).toHaveLength(1);
+    expect(reihen[0].querySelectorAll(".wb-kachel")).toHaveLength(0);
 
     // Search filters case-insensitively by title substring.
     const suche = dialog()!.querySelector<HTMLInputElement>('input[placeholder="Suchen"]')!;
@@ -272,15 +305,15 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(dialog()).toBeNull();
-    expect(uebersichtKnopf.getAttribute("aria-expanded")).toBe("false");
+    expect(menueKnopf().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("shows whiteboards without a Cortex as a row 'Ohne Cortex', where Neu makes one without (F16, B5)", async () => {
     liste = [...liste, { id: "B9", titel: "Kurze Frage", cortex: "", zuletzt: "" }];
-    await act(async () => knopf("Alle Whiteboards").click());
-    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(4)));
+    await oeffneUebersicht();
+    await ladeUebersicht("Ohne Cortex", 1);
     const reihe = [...dialog()!.querySelectorAll(".wb-reihe")].at(-1)!;
-    expect(reihe.querySelector("h3")!.textContent).toBe("Ohne Cortex");
+    expect(reiheName(reihe)).toBe("Ohne Cortex");
     expect(reihe.textContent).toContain("Kurze Frage");
     // Feedback 1. 12.: „just draw or ask something“, without a Cortex.
     const neu = [...reihe.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Neu")!;
@@ -290,7 +323,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(dialog()).toBeNull();
     // The one choice below makes one without a Cortex too.
     vi.mocked(invoke).mockClear();
-    await act(async () => knopf("Alle Whiteboards").click());
+    await oeffneUebersicht();
     await act(() => vi.waitFor(() => expect(dialog()?.querySelector(".wb-neu-wahl")).not.toBeNull()));
     await act(async () => waehleNeu("Ohne Cortex"));
     expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "" });
@@ -298,8 +331,8 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
 
   it("deletes a whiteboard only after asking, and closes it when it was open (feedback 1. 12., B5)", async () => {
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
-    await act(async () => knopf("Alle Whiteboards").click());
-    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(3)));
+    await oeffneUebersicht();
+    await ladeUebersicht(null, 2);
     // Asked first; „Behalten“ keeps it.
     await act(async () => knopf("Whiteboard „Maxwell“ löschen").click());
     expect(dialog()!.textContent).toContain("Whiteboard „Maxwell“ löschen?");
@@ -314,6 +347,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(frischSpy).toHaveBeenCalled();
     // Refused: said, and nothing else changes.
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B3", titel: "Maxwell" }));
+    await klappeAuf("Mechanik");
     await act(async () => knopf("Whiteboard „Lorentz“ löschen").click());
     await act(async () => [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Löschen")!.click());
     expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain("gesperrt");
@@ -324,8 +358,8 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     liste = [...liste, { id: "B9", titel: "Polarisation durch Reflexion", cortex: "", zuletzt: "" }];
     staende.B9 = leerStand("B9", "Polarisation durch Reflexion", []);
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B9", titel: "Polarisation durch Reflexion" }));
-    await act(async () => knopf("Alle Whiteboards").click());
-    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(4)));
+    await oeffneUebersicht();
+    await ladeUebersicht(null, 1);
 
     const reihen = [...dialog()!.querySelectorAll(".wb-reihe")];
     // Other groups have no filing select; "Ohne Cortex" has one outside the tile button.
@@ -353,10 +387,10 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(invoke).toHaveBeenCalledWith("whiteboard_einsortieren", { id: "B9", cortex: "T3" });
     await act(() =>
       vi.waitFor(() =>
-        expect([...dialog()!.querySelectorAll(".wb-reihe h3")].map((h) => h.textContent)).not.toContain("Ohne Cortex"),
+        expect([...dialog()!.querySelectorAll(".wb-reihe")].map(reiheName)).not.toContain("Ohne Cortex"),
       ),
     );
-    const t3 = [...dialog()!.querySelectorAll(".wb-reihe")].find((r) => r.querySelector("h3")?.textContent === "T3")!;
+    const t3 = [...dialog()!.querySelectorAll(".wb-reihe")].find((r) => reiheName(r) === "T3")!;
     expect(t3.textContent).toContain("Polarisation durch Reflexion");
     expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3");
 
@@ -377,7 +411,9 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    await act(async () => knopf("Alle Whiteboards").click());
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-reihe").length).toBeGreaterThan(0)));
+    await klappeAuf("Ohne Cortex");
     await act(() =>
       vi.waitFor(() => expect(dialog()?.querySelector('select[aria-label="Kurz einsortieren"]')).not.toBeNull()),
     );
@@ -394,14 +430,14 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
   it("shows empty cortex hint when there are no cortices", async () => {
     liste = [];
     baeume = { V1: { cortex: [] }, V2: { cortex: [] } };
-    await act(async () => knopf("Alle Whiteboards").click());
+    await oeffneUebersicht();
     await act(() => vi.waitFor(() => expect(dialog()).not.toBeNull()));
     await act(() => vi.waitFor(() => expect(dialog()!.textContent).toContain("Noch kein Cortex. Schalte einen unter Einstellungen › Dateien ein.")));
   });
 
   it("opens a whiteboard from the pop-up, reloads chat, and handles rejection", async () => {
-    await act(async () => knopf("Alle Whiteboards").click());
-    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(3)));
+    await oeffneUebersicht();
+    await ladeUebersicht("Mechanik", 1);
 
     const lorentz = [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-kachel")].find((k) => k.textContent?.includes("Lorentz"))!;
     await act(async () => lorentz.click());
@@ -419,8 +455,8 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
       if (befehl === "whiteboard_oeffnen") throw "belegt";
       throw `unbekannter Befehl ${befehl}`;
     });
-    await act(async () => knopf("Alle Whiteboards").click());
-    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(3)));
+    await oeffneUebersicht();
+    await ladeUebersicht("T3", 2);
     const maxwell = [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-kachel")].find((k) => k.textContent?.includes("Maxwell"))!;
     await act(async () => maxwell.click());
 
@@ -430,7 +466,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
 
   it("creates a new whiteboard from a cortex row and via the header '+' button (or opens pop-up when no cortex is open)", async () => {
     // Without open board: '+' opens the pop-up.
-    await act(async () => knopf("Neues Whiteboard").click());
+    await neuesBrett();
     await act(() => vi.waitFor(() => expect(dialog()).not.toBeNull()));
     await act(() => vi.waitFor(() => expect(dialog()!.querySelectorAll(".wb-reihe").length).toBe(2)));
 
@@ -446,7 +482,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
     vi.mocked(invoke).mockClear();
-    await act(async () => knopf("Neues Whiteboard").click());
+    await neuesBrett();
 
     expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "T3" });
     expect(dialog()).toBeNull();
@@ -458,7 +494,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
       throw `unbekannter Befehl ${befehl}`;
     });
     const vorher = tutorBrett.zustand();
-    await act(async () => knopf("Neues Whiteboard").click());
+    await neuesBrett();
     expect(ziel.querySelector('.brett-hinweis.fehler[role="alert"]')?.textContent).toContain("belegt");
     expect(tutorBrett.zustand()).toEqual(vorher);
   });
@@ -609,7 +645,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
     await fuelleVorhaben();
-    await act(async () => knopf("Neues Whiteboard").click());
+    await neuesBrett();
     expect(freiSteuerung.zustand().vorhaben).toEqual([]);
     expect(freiSteuerung.zustand().karten).toEqual([]);
     expect(freiSteuerung.zustand().blatt).toBeNull();
@@ -617,8 +653,8 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
 
     // 2. Opening a whiteboard from the pop-up clears old proposals/cards.
     await fuelleVorhaben();
-    await act(async () => knopf("Alle Whiteboards").click());
-    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-kachel").length).toBe(3)));
+    await oeffneUebersicht();
+    await ladeUebersicht("Mechanik", 1);
     const lorentz = [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-kachel")].find((k) => k.textContent?.includes("Lorentz"))!;
     await act(async () => lorentz.click());
     expect(freiSteuerung.zustand().vorhaben).toEqual([]);
@@ -626,7 +662,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
 
     // 3. A new whiteboard from the overview clears old proposals/cards.
     await fuelleVorhaben();
-    await act(async () => knopf("Alle Whiteboards").click());
+    await oeffneUebersicht();
     await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-reihe").length).toBe(2)));
     await act(async () => waehleNeu("Optik"));
     expect(freiSteuerung.zustand().vorhaben).toEqual([]);

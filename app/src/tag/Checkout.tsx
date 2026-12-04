@@ -6,10 +6,15 @@ import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type CheckoutVorschau, type TagApi, type WocheStand } from "./api";
 import { Blatt, PunktText, umschalten, Wahl, WocheBalken } from "./teile";
 
+const SCHRITTE = ["Geschafft", "Kopf leeren", "Morgen", "Ruhe"] as const;
+const IMPULSE = ["Morgen zuerst: ", "Noch unklar: ", "Frage für den Tutor: "] as const;
+
 /**
- * Evening check-out "Schluss für heute" (0.8.20, S1; Entwurf "Check-out"): only what was done, ticks
- * coming one after another and the week's bar growing; then an optional note for tomorrow's check-in;
- * then tomorrow, pre-ticked with the core's suggestion. Saving puts Home to rest (`ruhe`).
+ * Evening check-out "Schluss für heute" (0.8.20, S1): mental offloading / shutdown ritual.
+ * Step 0: only what was accomplished today + week progress.
+ * Step 1: empty the head ("vormerken") so unfinished thoughts rest until tomorrow.
+ * Step 2: tomorrow's plan (chosen on top, sorted by Cortex) so the brain can switch off.
+ * Step 3 (BisMorgen): full-page dark calm.
  */
 export function Checkout({
   datum,
@@ -65,6 +70,11 @@ export function Checkout({
     }
   }
 
+  function impulsEinfuegen(text: string) {
+    setNotiz((alt) => (alt.trim() ? `${alt.trimEnd()} · ${text}` : text));
+    feld.current?.focus();
+  }
+
   const fehlerZeile = fehler && (
     <p className="klein fehler" role="alert">
       {fehler}
@@ -83,44 +93,106 @@ export function Checkout({
     ...dazugekommenEintraege(vorschau.dazugekommen).map((e) => ({ key: e.text, inhalt: `${e.anzahl} ${e.text}` })),
   ];
 
+  const aktionen =
+    schritt === 0 ? (
+      <>
+        <button type="button" onClick={onAbbrechen}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" onClick={() => setSchritt(1)}>
+          Weiter
+        </button>
+      </>
+    ) : schritt === 1 ? (
+      <>
+        <button type="button" onClick={() => setSchritt(0)}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" onClick={() => setSchritt(2)}>
+          Weiter
+        </button>
+      </>
+    ) : (
+      <>
+        <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" disabled={speichert} onClick={() => void fertig()}>
+          Fertig, bis morgen
+        </button>
+      </>
+    );
+
   return (
     <div className="tag-seite" data-testid="checkout">
-      <Blatt schritt={schritt} von={4}>
+      <Blatt
+        schritt={schritt}
+        von={4}
+        schritte={SCHRITTE}
+        aktionen={aktionen}
+        onSchritt={(i) => !speichert && setSchritt(i)}
+      >
         {schritt === 0 && (
-          <>
-            <p className="klein gedaempft">{datum}, abends</p>
-            <h1>
-              Schau, was du <em className="titelwort">geschafft</em> hast<span className="titelpunkt">.</span>
-            </h1>
-            {geschafft.length > 0 ? (
-              <ul className="tag-geschafft tag-reihum" data-testid="checkout-geschafft">
-                {geschafft.map((g, i) => (
-                  <li key={g.key} style={{ "--i": i } as CSSProperties}>
+          <div className="tag-fluss">
+            <div className="tag-spalte">
+              <div className="tag-kopf">
+                <div>
+                  <p className="klein gedaempft">{datum}, abends</p>
+                  <h1>
+                    Schau, was du <em className="titelwort">geschafft</em> hast<span className="titelpunkt">.</span>
+                  </h1>
+                </div>
+                <Skizze name="mond" />
+              </div>
+              {geschafft.length > 0 ? (
+                <>
+                  <div className="tag-ruhe-banner">
                     <Haken zieht />
-                    {g.inhalt}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="gedaempft">Heute war ruhig. Morgen geht es in Ruhe weiter.</p>
-            )}
-            {woche && woche.faecher.length > 0 && <WocheBalken woche={woche} faecher={faecher} />}
-            <div className="tag-fuss">
-              <button type="button" onClick={onAbbrechen}>
-                Zurück
-              </button>
-              <button type="button" className="primaer" onClick={() => setSchritt(1)}>
-                Weiter
-              </button>
+                    <div>
+                      <strong>Gut gemacht.</strong>
+                      <p className="klein gedaempft">
+                        {geschafft.length} {geschafft.length === 1 ? "Punkt" : "Punkte"} heute geschafft – der Rest darf liegen bleiben.
+                      </p>
+                    </div>
+                  </div>
+                  <ul className="tag-geschafft tag-reihum" data-testid="checkout-geschafft">
+                    {geschafft.map((g, i) => (
+                      <li key={g.key} style={{ "--i": Math.min(i, 8) } as CSSProperties}>
+                        <Haken zieht />
+                        {g.inhalt}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <div className="tag-leer-karte">
+                  <strong>Heute war ruhig.</strong>
+                  <p className="klein gedaempft">Morgen geht es in Ruhe weiter – auch Pausen gehören dazu.</p>
+                </div>
+              )}
             </div>
-          </>
+            {woche && woche.faecher.length > 0 && (
+              <div className="tag-spalte">
+                <div className="tag-karte">
+                  <h2>Diese Woche</h2>
+                  <WocheBalken woche={woche} faecher={faecher} />
+                </div>
+              </div>
+            )}
+          </div>
         )}
+
         {schritt === 1 && (
-          <>
-            <h1>
-              Willst du dir etwas <em className="titelwort">vormerken</em>?
-            </h1>
-            <p className="klein gedaempft">Steht morgen früh im Check-in. Du kannst es auch leer lassen.</p>
+          <div className="tag-fluss tag-offload">
+            <div className="tag-kopf-kompakt">
+              <p className="klein gedaempft">Kopf leeren · raus aus dem Arbeitsgedächtnis</p>
+              <h1>
+                Willst du dir etwas <em className="titelwort">vormerken</em>?
+              </h1>
+              <p className="klein gedaempft">
+                Parke hier alles, was noch im Kopf kreist – morgen früh wartet es im Check-in. Du kannst es auch leer lassen.
+              </p>
+            </div>
             <div className="tag-eingabe">
               <input
                 ref={feld}
@@ -133,44 +205,47 @@ export function Checkout({
               />
               <FeldDiktat feld={feld} wert={notiz} onWert={setNotiz} />
             </div>
-            <div className="tag-fuss">
-              <button type="button" onClick={() => setSchritt(0)}>
-                Zurück
-              </button>
-              <button type="button" className="primaer" onClick={() => setSchritt(2)}>
-                Weiter
-              </button>
+            <div className="tag-impulse" role="group" aria-label="Gedanken-Starter">
+              {IMPULSE.map((imp) => (
+                <button key={imp} type="button" className="tag-impuls" onClick={() => impulsEinfuegen(imp)}>
+                  + {imp.trim()}
+                </button>
+              ))}
             </div>
-          </>
+            {notiz.trim() && (
+              <p className="klein gedaempft">Wird morgen früh direkt im Check-in gezeigt – raus aus dem Kopf.</p>
+            )}
+          </div>
         )}
+
         {schritt === 2 && (
-          <>
-            <h1>
-              <em className="titelwort">Morgen</em>
-              <span className="titelpunkt">.</span>
-            </h1>
+          <div className="tag-fluss">
+            <div className="tag-kopf-kompakt">
+              <p className="klein gedaempft">Morgen ist versorgt – danach ist wirklich Feierabend</p>
+              <h1>
+                <em className="titelwort">Morgen</em>
+                <span className="titelpunkt">.</span>
+              </h1>
+            </div>
             {vorschau.morgen_auswahl.length > 0 ? (
-              <>
-                <p className="klein gedaempft">Was nimmst du dir vor?</p>
-                <Wahl
-                  auswahl={vorschau.morgen_auswahl}
-                  gewaehlt={gewaehlt}
-                  faecher={faecher}
-                  onWechsel={(id) => setGewaehlt((g) => umschalten(g, id))}
-                />
-              </>
+              <Wahl
+                auswahl={vorschau.morgen_auswahl}
+                gewaehlt={gewaehlt}
+                faecher={faecher}
+                onWechsel={(id) => setGewaehlt((g) => umschalten(g, id))}
+                gewaehltTitel="Für morgen geplant"
+                poolTitel="Weitere Punkte dieser Woche"
+              />
             ) : (
               <p className="gedaempft">Für morgen ist nichts offen.</p>
             )}
-            <div className="tag-fuss">
-              <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
-                Zurück
+            <div className="tag-start-anker">
+              <button type="button" className="primaer tag-los-knopf" disabled={speichert} onClick={() => void fertig()}>
+                Tag abschließen
               </button>
-              <button type="button" className="primaer" disabled={speichert} onClick={() => void fertig()}>
-                Fertig, bis morgen
-              </button>
+              <span className="klein gedaempft">Morgen steht – danach zeigt die App bis morgen Ruhe.</span>
             </div>
-          </>
+          </div>
         )}
         {fehlerZeile}
       </Blatt>
@@ -178,8 +253,8 @@ export function Checkout({
   );
 }
 
-/** After the check-out until the next learning day: the page goes dark and still. */
-export function BisMorgen() {
+/** After the check-out: the page goes dark and still, with a quiet way back in if needed. */
+export function BisMorgen({ onWeiter }: { onWeiter?: () => void }) {
   return (
     <div className="tag-seite" data-testid="bis-morgen">
       <Blatt schritt={3} von={4} nacht>
@@ -190,7 +265,12 @@ export function BisMorgen() {
             <span className="titelpunkt">.</span>
           </h1>
           <p className="randnotiz">morgen ist geplant</p>
-          <p className="klein gedaempft">Bis dahin zeigt die App nichts Fälliges mehr.</p>
+          <p className="klein gedaempft">Kopf aus. Bis dahin zeigt die App nichts Fälliges mehr.</p>
+          {onWeiter && (
+            <button type="button" className="verweis tag-ruhe-weiter" onClick={onWeiter}>
+              Doch noch kurz rein
+            </button>
+          )}
         </div>
       </Blatt>
     </div>

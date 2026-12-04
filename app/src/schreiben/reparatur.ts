@@ -123,7 +123,7 @@ export function bestaetigungOk(r: Reparatur, marken: readonly SchreibMarke[], te
   return !marken.some((m) => KLASSE[m.art] === KLASSE[r.art] && m.start < b && a < m.end);
 }
 
-// ---- settings per device (the page Einstellungen › Schreiben comes with A6) ----
+// ---- settings per device, set in Einstellungen › Schreiben ----
 
 export interface Taste {
   code: string;
@@ -136,18 +136,23 @@ const TASTE_KEY = "lern.schreiben.sprungtaste";
 const HINWEIS_KEY = "lern.schreiben.hinweis";
 const SS_KEY = "lern.schreiben.ss";
 
-/** Keys that type or move cannot jump. */
-export function tasteErlaubt(code: string): boolean {
+/**
+ * Keys that type or move cannot jump. By the typed char too: on German and Swiss keyboards ü, ö,
+ * ä, ß, the period and the comma have codes like `BracketLeft` or `Period`. § (the default), ^, <,
+ * # and the F keys stay allowed.
+ */
+export function tasteErlaubt(code: string, key = ""): boolean {
   return (
     !!code &&
-    !/^(Tab|Enter|NumpadEnter|Space|Backspace|Escape|Arrow\w+|Key[A-Z]|Digit\d|Numpad\d|Shift\w*|Control\w*|Alt\w*|Meta\w*)$/.test(code)
+    !/^(Tab|Enter|NumpadEnter|Space|Backspace|Escape|Arrow\w+|Key[A-Z]|Digit\d|Numpad\d|Shift\w*|Control\w*|Alt\w*|Meta\w*)$/.test(code) &&
+    !/^[\p{L}\p{N}.,;:!?'"()\-]$/u.test(key)
   );
 }
 
 export function sprungTaste(): Taste {
   try {
     const t = JSON.parse(lies(TASTE_KEY) ?? "null") as Taste | null;
-    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code)) return t;
+    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) return t;
   } catch {
     // A broken entry is the default.
   }

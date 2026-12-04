@@ -5,13 +5,14 @@ import { Balken } from "../design/Tinte";
 import type { TagesPunkt, WocheStand } from "./api";
 import "./tag.css";
 
-// Shared by check-in and check-out (0.8.20, S1): one framed sheet, one step at a time.
+// Shared by check-in and check-out (0.8.20, S1): full-page calm flow, one step at a time,
+// actions pinned at the top and choices sorted by selected-first and Cortex.
 
 /** Color and short name of a subject by its place in the overview, as everywhere on Home. */
 export function fachVon(faecher: readonly FachZeile[], id: string | null) {
   const i = faecher.findIndex((f) => f.id === id);
   if (i < 0) return null;
-  return { name: faecher[i].kurz ?? faecher[i].titel, farbe: fachFarbe(i, faecher[i].farbe) };
+  return { name: faecher[i].kurz ?? faecher[i].titel, farbe: fachFarbe(i, faecher[i].farbe), rang: i };
 }
 
 /** "1,5 von 2,5 Tagen": learning days with at most one decimal, German style. */
@@ -37,14 +38,62 @@ export function wochenText(ab: string): string {
   return `${von.getDate()}.${monat} – ${bis.getDate()}. ${bis.getMonth() + 1}.`;
 }
 
-export function Blatt({ schritt, von, nacht, children }: { schritt: number; von: number; nacht?: boolean; children: ReactNode }) {
+/** Calm hint about today's chosen load so the morning plan stays realistic without guilt. */
+export function umfangText(anzahl: number): string {
+  if (anzahl === 0) return "Noch nichts gewählt";
+  if (anzahl <= 4) return `${anzahl} ${anzahl === 1 ? "Punkt" : "Punkte"} · guter Umfang`;
+  if (anzahl <= 6) return `${anzahl} Punkte · sportlich`;
+  return `${anzahl} Punkte · vielleicht 1–2 parken?`;
+}
+
+export function Blatt({
+  schritt,
+  von,
+  schritte,
+  aktionen,
+  onSchritt,
+  breit,
+  nacht,
+  children,
+}: {
+  schritt: number;
+  von: number;
+  schritte?: readonly string[];
+  aktionen?: ReactNode;
+  onSchritt?: (i: number) => void;
+  breit?: boolean;
+  nacht?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className={nacht ? "tag-blatt rahmen tag-nacht" : "tag-blatt rahmen"}>
-      <div className="tag-punkte" aria-hidden="true">
-        {Array.from({ length: von }, (_, i) => (
-          <i key={i} className={i <= schritt ? "an" : undefined} />
-        ))}
-      </div>
+    <div className={`tag-blatt${breit ? " tag-breit" : ""}${nacht ? " tag-nacht" : ""}`}>
+      {!nacht && (
+        <header className="tag-oben">
+          <nav className="tag-punkte" aria-label="Schritte">
+            {Array.from({ length: von }, (_, i) => {
+              const name = schritte?.[i];
+              const klickbar = Boolean(onSchritt && i < schritt);
+              return klickbar ? (
+                <button
+                  key={i}
+                  type="button"
+                  className="tag-punkt an klickbar"
+                  onClick={() => onSchritt?.(i)}
+                >
+                  <i aria-hidden="true" />
+                  {name && <span>{name}</span>}
+                </button>
+              ) : (
+                <span key={i} className={`tag-punkt${i <= schritt ? " an" : ""}${i === schritt ? " aktuell" : ""}`}>
+                  <i aria-hidden="true" />
+                  {name && <span>{name}</span>}
+                </span>
+              );
+            })}
+          </nav>
+          {aktionen && <div className="tag-aktionen">{aktionen}</div>}
+        </header>
+      )}
       {/* A new key per step lets the step come in sharp again. */}
       <div key={schritt} className="tag-schritt wird-scharf">
         {children}
@@ -53,12 +102,12 @@ export function Blatt({ schritt, von, nacht, children }: { schritt: number; von:
   );
 }
 
-export function PunktText({ punkt, faecher }: { punkt: TagesPunkt; faecher: readonly FachZeile[] }) {
+export function PunktText({ punkt, faecher, ohneFach }: { punkt: TagesPunkt; faecher: readonly FachZeile[]; ohneFach?: boolean }) {
   const fach = fachVon(faecher, punkt.fach);
   const name = fach?.name ?? punkt.fach_titel;
   return (
-    <span>
-      {name && (
+    <span className="tag-punkt-text">
+      {!ohneFach && name && (
         <b className="tag-fach" style={fach ? ({ color: fach.farbe } as CSSProperties) : undefined}>
           {name}
         </b>
@@ -68,29 +117,114 @@ export function PunktText({ punkt, faecher }: { punkt: TagesPunkt; faecher: read
   );
 }
 
-/** Pick for a day: everything in `auswahl`, ticked what is in `gewaehlt`. */
+interface CortexGruppe {
+  key: string;
+  name: string;
+  farbe?: string;
+  rang: number;
+  punkte: TagesPunkt[];
+}
+
+/** Groups points by Cortex in the order of `faecher` (subjects without Cortex last). */
+function nachCortex(punkte: readonly TagesPunkt[], faecher: readonly FachZeile[]): CortexGruppe[] {
+  const map = new Map<string, CortexGruppe>();
+  for (const p of punkte) {
+    const f = fachVon(faecher, p.fach);
+    const key = p.fach ?? p.fach_titel ?? "__ohne__";
+    const name = f?.name ?? p.fach_titel ?? "Ohne Cortex";
+    const rang = f ? f.rang : p.fach_titel ? 900 : 1000;
+    let g = map.get(key);
+    if (!g) {
+      g = { key, name, farbe: f?.farbe, rang, punkte: [] };
+      map.set(key, g);
+    }
+    g.punkte.push(p);
+  }
+  return [...map.values()].sort((a, b) => a.rang - b.rang || a.name.localeCompare(b.name, "de"));
+}
+
+/** Pick for a day: chosen items always first, everything grouped & sorted by Cortex. */
 export function Wahl({
   auswahl,
   gewaehlt,
   faecher,
   onWechsel,
+  gewaehltTitel = "Heute dabei",
+  poolTitel = "Noch aus dieser Woche",
 }: {
   auswahl: readonly TagesPunkt[];
   gewaehlt: readonly string[];
   faecher: readonly FachZeile[];
   onWechsel: (id: string) => void;
+  gewaehltTitel?: string;
+  poolTitel?: string;
 }) {
-  return (
-    <ul className="tag-wahl tag-reihum">
-      {auswahl.map((p, i) => (
-        <li key={p.id} style={{ "--i": i } as CSSProperties}>
-          <label className={gewaehlt.includes(p.id) ? "an" : undefined}>
-            <input type="checkbox" checked={gewaehlt.includes(p.id)} onChange={() => onWechsel(p.id)} />
-            <PunktText punkt={p} faecher={faecher} />
-          </label>
-        </li>
+  const dabei = auswahl.filter((p) => gewaehlt.includes(p.id));
+  const offen = auswahl.filter((p) => !gewaehlt.includes(p.id));
+  const dabeiGruppen = nachCortex(dabei, faecher);
+  const offenGruppen = nachCortex(offen, faecher);
+
+  let idx = 0;
+  const gruppeListe = (gruppen: CortexGruppe[], an: boolean) => (
+    <div className="tag-gruppen">
+      {gruppen.map((g) => (
+        <div key={g.key} className="tag-gruppe">
+          <div className="tag-gruppe-kopf">
+            <span
+              className="tag-cortex-punkt"
+              style={g.farbe ? ({ background: g.farbe } as CSSProperties) : undefined}
+              aria-hidden="true"
+            />
+            <span className="tag-cortex-name" style={g.farbe ? ({ color: g.farbe } as CSSProperties) : undefined}>
+              {g.name}
+            </span>
+            <span className="klein gedaempft">{g.punkte.length}</span>
+          </div>
+          <ul className="tag-wahl tag-reihum">
+            {g.punkte.map((p) => {
+              const i = Math.min(idx++, 8);
+              return (
+                <li key={p.id} style={{ "--i": i } as CSSProperties}>
+                  <label
+                    className={an ? "an" : undefined}
+                    style={g.farbe ? ({ "--cortex": g.farbe } as CSSProperties) : undefined}
+                  >
+                    <input type="checkbox" checked={an} onChange={() => onWechsel(p.id)} />
+                    <PunktText punkt={p} faecher={faecher} ohneFach />
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       ))}
-    </ul>
+    </div>
+  );
+
+  return (
+    <div className="tag-wahl-bereiche">
+      <section className="tag-wahl-zone tag-wahl-dabei" aria-label={gewaehltTitel}>
+        <div className="tag-zone-kopf">
+          <h2>{gewaehltTitel}</h2>
+          <span className="tag-zaehler">{umfangText(dabei.length)}</span>
+        </div>
+        {dabeiGruppen.length > 0 ? (
+          gruppeListe(dabeiGruppen, true)
+        ) : (
+          <p className="klein gedaempft tag-zone-leer">Klick rechts oder unten auf Punkte, die du heute angehen willst.</p>
+        )}
+      </section>
+
+      {offenGruppen.length > 0 && (
+        <section className="tag-wahl-zone tag-wahl-pool" aria-label={poolTitel}>
+          <div className="tag-zone-kopf">
+            <h2>{poolTitel}</h2>
+            <span className="klein gedaempft">{offen.length} offen</span>
+          </div>
+          {gruppeListe(offenGruppen, false)}
+        </section>
+      )}
+    </div>
   );
 }
 

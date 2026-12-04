@@ -346,49 +346,6 @@
   font-size: var(--t-s);
 }
 
-/* "Frage dazu" just right of the top right corner of each element (B7): hidden until its element
-   or the button itself is pointed at or focused (UI-KLEIN V1); still in the tab order. */
-.brett-nachfrage {
-  position: absolute;
-  /* Beside the element, not on its last letter (TESTWEG-4), level with its top edge, not half out
-     of its corner (test Z1). */
-  margin-left: var(--s1);
-  padding: 0 var(--s1);
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  background: var(--paper);
-  color: var(--muted);
-  font-family: var(--sans);
-  font-size: var(--t-xs);
-  font-weight: 600;
-  line-height: 20px;
-  /* A small round sign, not a button of full height: the 44 px pill stood out of the tile's
-     corner like a stub (test Z1b). Its label opens beside it when pointed at. Still a click target
-     of the small button height (D4, D18). */
-  min-height: 0;
-  min-width: var(--knopf-h-klein);
-  height: var(--knopf-h-klein);
-  opacity: 0;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.brett-nachfrage.zeigt {
-  opacity: 1;
-}
-.brett-nachfrage span {
-  display: none;
-}
-.brett-nachfrage:hover,
-.brett-nachfrage:focus-visible {
-  opacity: 1;
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.brett-nachfrage:hover span,
-.brett-nachfrage:focus-visible span {
-  display: inline;
-}
-
 /* Probe window (BrettProbe.tsx), goes away with the probe. */
 .dialog.brett-probe {
   display: flex;
@@ -605,4 +562,8 @@
 }
 .tempo-regler output {
   min-width: 4ch;
+}
+/* The symbols of the view controls show only in the head of the page "Tutor" (tutor-seite.css). */
+.brett-steuerung .symbol {
+  display: none;
 }

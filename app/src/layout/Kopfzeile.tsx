@@ -1,8 +1,9 @@
+import appSymbol from "../../src-tauri/icons/128x128.png";
 import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 import { tafelReiter } from "../buehne/tafelReiter";
-import { Logo } from "../design/Logo";
 import { SymbolBild } from "../design/SymbolBild";
 import { fordereFeedbackAn } from "../feedback/anfrage";
+import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import VersionMarke from "../update/VersionMarke";
 import { ABLAGE_ANSICHTEN, ORTE, ortVon, type AnsichtId, type Ort } from "./ansichten";
 import { SyncZeichen } from "./SyncZeichen";
@@ -62,10 +63,29 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
   const kopf = useRef<HTMLElement>(null);
   // A tafel came while he was elsewhere: a dot on the tab, the app does not jump there (0.8.11, B3).
   const tafelNeu = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().neu);
+  // The tab exists only while there is a tafel; the minus on the open tab puts it away.
+  const tafelDa = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().tafeln.length > 0);
   const orte = (bereich: Ort["bereich"]) =>
-    ORTE.filter((o) => o.bereich === bereich).map((o) => (
-      <OrtKnopf key={o.id} ort={o} aktiv={o.id === ort} neu={o.id === "tafel" && tafelNeu && ort !== "tafel"} onWaehle={onWaehle} />
-    ));
+    ORTE.filter((o) => o.bereich === bereich && (o.id !== "tafel" || tafelDa || ort === "tafel")).map((o) =>
+      o.id === "tafel" && ort === "tafel" ? (
+        <span key={o.id} className="ort-gruppe">
+          <OrtKnopf ort={o} aktiv neu={false} onWaehle={onWaehle} />
+          <button
+            className="ort-zu"
+            aria-label="Tafel schließen"
+            title="Tafel schließen"
+            onClick={() => {
+              tafelReiter.leere();
+              onWaehle("tutor");
+            }}
+          >
+            −
+          </button>
+        </span>
+      ) : (
+        <OrtKnopf key={o.id} ort={o} aktiv={o.id === ort} neu={o.id === "tafel" && tafelNeu && ort !== "tafel"} onWaehle={onWaehle} />
+      ),
+    );
 
   // Panels fixed to the window edge (tutor bar, suggestions) start below the header, whatever
   // stands above it (the test-vault strip) and however tall the density makes it.
@@ -87,7 +107,8 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
 
   return (
     <header className="kopfzeile tinte-unter" ref={kopf}>
-      <Logo />
+      {/* The app symbol, not the word mark (3. 12.). */}
+      <img className="kopf-symbol" src={appSymbol} alt="Brainfog" width={26} height={26} />
       <nav className="kopf-orte" aria-label="Lernen">
         {orte("lernen")}
       </nav>
@@ -96,6 +117,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         <span className="kopf-version">
           <VersionMarke />
         </span>
+        <TimerKnopf />
         {/* On every page: Hans' bar hides the round corner button (UI-FB-1). */}
         <button
           className="kopf-knopf"

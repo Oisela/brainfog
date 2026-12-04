@@ -135,6 +135,16 @@ describe("settings", () => {
     for (const c of ["Tab", "Enter", "Space", "Backspace", "ArrowLeft", "KeyA", "Digit1", "ShiftLeft", "Escape"]) {
       expect(tasteErlaubt(c), c).toBe(false);
     }
+    // Letters and punctuation on other codes (German and Swiss layouts) are refused by the char.
+    for (const [c, k] of [["BracketLeft", "ü"], ["Minus", "ß"], ["Period", "."], ["Comma", ","]]) {
+      expect(tasteErlaubt(c, k), k).toBe(false);
+    }
+    for (const [c, k] of [["Backquote", "§"], ["Backquote", "^"], ["IntlBackslash", "<"], ["Backslash", "#"], ["F2", "F2"]]) {
+      expect(tasteErlaubt(c, k), k).toBe(true);
+    }
+    // A stored key that types a letter is the default again.
+    localStorage.setItem("lern.schreiben.sprungtaste", JSON.stringify({ code: "BracketLeft", label: "ü" }));
+    expect(sprungTaste()).toEqual(STANDARD_TASTE);
     merkeSprungTaste({ code: "F2", label: "F2" });
     expect(sprungTaste()).toEqual({ code: "F2", label: "F2" });
     localStorage.setItem("lern.schreiben.sprungtaste", "kaputt");

@@ -25,6 +25,7 @@ import { GedankeLeiste } from "../sprache/GedankeLeiste";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { AblageReihe, Kopfzeile } from "./Kopfzeile";
+import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
 import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
 
 interface Props {
@@ -174,6 +175,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     }
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    const zumTag = () => setZ((s) => (s.ansicht === "heute" ? s : { ...s, ansicht: "heute" }));
+    window.addEventListener(TESTVAULT_TAG_EVENT, zumTag);
+    return () => window.removeEventListener(TESTVAULT_TAG_EVENT, zumTag);
   }, []);
 
   const lernort = ORTE.find((o) => o.id === ortVon(z.ansicht))?.bereich === "lernen";

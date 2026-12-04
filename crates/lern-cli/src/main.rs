@@ -196,6 +196,15 @@ enum Command {
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
+    /// Wertet das lokale Live-Modus-Sitzungslog aus (Median und schlechteste je Abschnitt).
+    Live {
+        /// Anzahl der letzten Runden
+        #[arg(long, default_value_t = 20)]
+        letzte: usize,
+        /// Pfad zum Sitzungslog (Standard: App-Datenordner dieses Geräts)
+        #[arg(long)]
+        log: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -492,6 +501,7 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
         Command::VerwaisteLektionen { wirklich, vault } => {
             verwaiste_lektionen(&Vault::open(&vault)?, wirklich)
         }
+        Command::Live { letzte, log } => live_auswertung(letzte, log),
     }?;
     Ok(ExitCode::SUCCESS)
 }
@@ -1241,5 +1251,23 @@ fn print_info(vault: &Vault) -> lern_core::Result<()> {
     for (folder, n) in vault.stats()? {
         println!("  {folder:<12} {n}");
     }
+    Ok(())
+}
+
+fn live_auswertung(letzte: usize, log: Option<PathBuf>) -> lern_core::Result<()> {
+    let pfad = log
+        .or_else(lern_core::live_log::standard_pfad)
+        .ok_or_else(|| {
+            lern_core::Error::Rejected(
+                "App-Datenordner nicht gefunden. Gib `--log <pfad>` an.".into(),
+            )
+        })?;
+    let runden =
+        lern_core::live_log::lese_runden(&pfad, letzte).map_err(|source| lern_core::Error::Io {
+            path: pfad.clone(),
+            source,
+        })?;
+    let auswertung = lern_core::live_log::auswerten(&runden);
+    print!("{}", lern_core::live_log::tabelle(&auswertung));
     Ok(())
 }

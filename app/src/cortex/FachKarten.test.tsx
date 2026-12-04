@@ -74,7 +74,7 @@ describe("Reiter Karten (0.8.20, S5)", () => {
     const a = api();
     await zeige(<FachKarten fachId="F" alle={ALLE} onGeaendert={() => {}} api={a} />);
     expect(knopf("fällig").textContent).toBe("1 Karte fällig");
-    expect(wurzel.textContent).toContain("Runde mit allen Fächern");
+    expect(wurzel.textContent).toContain("Nur aus diesem Cortex");
     expect(a.geordnet).toHaveBeenLastCalledWith("F", "faellig", null);
     await waehle("Sortiert", "wackelig");
     await waehle("Zeigen", "variante");

@@ -1,55 +1,250 @@
-/* Check-in and check-out (0.8.20, S1): one framed sheet in the middle of the page, one step at a
-   time. Movement only answers a step (design/REGELN.md, "Zustände"); "Weniger Bewegung" stops it all
-   in base.css, and every step is complete without it. */
+/* Check-in and check-out (0.8.20, S1): full-page calm flow covering the shell (no header or tutor bar,
+   no boxed card), actions pinned at the top, choices sorted by selected-first & Cortex.
+   "Weniger Bewegung" stops all animations in base.css. */
+.shell:has(.tag-seite) > .kopfzeile,
+.shell:has(.tag-seite) > .hans-unten {
+  display: none;
+}
+
+/* Hold check-in animations until the startup overlay (.startbild) has finished revealing the page. */
+:root:has(.startbild) .tag-seite,
+:root:has(.startbild) .tag-seite * {
+  animation-play-state: paused !important;
+}
+
 .tag-seite {
-  padding: var(--s8) var(--seite-rand);
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s6) var(--seite-rand) var(--s8);
+  background: var(--paper);
 }
 .tag-blatt {
-  max-width: 580px;
-  min-height: 470px;
+  width: 100%;
+  max-width: 760px;
+  flex: 1;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: var(--s8) var(--s8) var(--s6);
+  gap: var(--s6);
+}
+.tag-blatt.tag-breit {
+  max-width: 1060px;
+}
+
+/* Sticky top bar: step trail on the left, navigation actions (Zurück / Passt so / Weiter / Los) on the right. */
+.tag-oben {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3) var(--s4);
+  padding: var(--s3) 0;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--rule);
 }
 .tag-punkte {
   display: flex;
-  gap: var(--s2);
-  margin-bottom: var(--s5);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
 }
-.tag-punkte i {
-  width: 30px;
+.tag-punkt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  min-height: 0;
+}
+.tag-punkt.klickbar {
+  cursor: pointer;
+}
+.tag-punkt.klickbar:hover {
+  color: var(--ink);
+}
+.tag-punkt i {
+  display: block;
+  width: 24px;
   height: 4px;
   border-radius: var(--r-xs);
   background: var(--faint);
-  transition: background 150ms;
+  transition: background 180ms, width 180ms;
 }
-.tag-punkte i.an {
+.tag-punkt.an i {
   background: var(--accent);
 }
+.tag-punkt.aktuell {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tag-punkt.aktuell i {
+  width: 34px;
+}
+.tag-aktionen {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
 .tag-schritt {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--s3);
+  gap: var(--s5);
 }
+.tag-fluss {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+}
+.tag-raster {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: var(--s6);
+  align-items: start;
+}
+@media (max-width: 820px) {
+  .tag-raster {
+    grid-template-columns: 1fr;
+  }
+}
+.tag-spalte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
 .tag-kopf {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--s4);
 }
-.tag-fuss {
-  margin-top: auto;
-  padding-top: var(--s5);
+.tag-kopf h1,
+.tag-kopf-kompakt h1 {
+  margin: var(--s1) 0 0;
+}
+.tag-kopf-kompakt {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.tag-kopf-kompakt p {
+  margin: 0;
+}
+
+/* Reassurance & gentle plan-shift banners (Step 0). */
+.tag-ruhe-banner,
+.tag-plancheck {
+  padding: var(--s4) var(--s5);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  animation: wird-scharf 0.45s 0.15s ease backwards;
+}
+.tag-ruhe-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--sheet));
+}
+.tag-ruhe-banner svg.tinte {
+  color: var(--accent);
+  flex: none;
+}
+.tag-ruhe-banner p,
+.tag-plancheck p {
+  margin: var(--s1) 0 0;
+}
+.tag-plancheck {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  border-left: 3px solid var(--due);
+  transition: border-color 240ms, background 240ms;
+}
+.tag-plancheck.bestaetigt {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--sheet));
+}
+.tag-plancheck-kopf {
+  display: flex;
+  align-items: center;
   gap: var(--s2);
 }
-.tag-fach {
-  font-size: var(--t-xs);
+.tag-status-punkt {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--due);
+  flex: none;
+  transition: background 240ms;
+}
+.tag-plancheck.bestaetigt .tag-status-punkt {
+  background: var(--accent);
+}
+.tag-schieben-liste {
+  list-style: none;
+  margin: var(--s1) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+.tag-schieben-liste li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  border-top: 1px solid var(--faint);
+}
+.tag-pfeil {
+  color: var(--accent);
   font-weight: 700;
-  margin-right: var(--s1);
+}
+.tag-plancheck-aktion {
+  padding-top: var(--s1);
+}
+
+/* Soft cards for week, deadlines and day summary. */
+.tag-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4) var(--s5);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.tag-karte h2 {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.tag-karte-kopf {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.tag-notiz-karte {
+  padding: var(--s3) var(--s4);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--sheet);
 }
 .tag-notiz ul,
 .tag-notiz p {
@@ -57,11 +252,33 @@
   padding: 0;
   list-style: none;
 }
+.tag-fristen-liste {
+  display: grid;
+  gap: var(--s2);
+}
+.tag-fristen-liste li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.tag-frist-datum {
+  flex: none;
+  min-width: 4.5em;
+  font-weight: 600;
+  font-size: var(--t-s);
+  color: var(--due);
+}
 
-/* One after another: each item comes in sharp a quarter second after the one before. */
+.tag-fach {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  margin-right: var(--s1);
+}
+
+/* Crisp, fast reveal: 45 ms per item (capped at 8 in JSX = ~360 ms total). */
 .tag-reihum > li {
-  animation: wird-scharf 0.45s ease backwards;
-  animation-delay: calc(var(--i, 0) * 0.25s);
+  animation: wird-scharf 0.24s ease backwards;
+  animation-delay: calc(var(--i, 0) * 0.045s);
 }
 
 .tag-woche {
@@ -79,7 +296,6 @@
 .tag-rest {
   margin-left: auto;
 }
-/* The week's bar grows in from the left. */
 @keyframes tag-wachsen {
   from {
     transform: scaleX(0);
@@ -87,7 +303,91 @@
 }
 .tag-woche .kritzel > i {
   transform-origin: left;
-  animation: tag-wachsen 1.4s 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation: tag-wachsen 1.1s 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+/* Step 1: chosen always on top (or left column in Fokus-Spalten), grouped by Cortex. */
+.tag-wahl-bereiche {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+}
+.tag-wahl-bereiche.tag-wahl-spalten {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s6);
+  align-items: start;
+}
+@media (max-width: 820px) {
+  .tag-wahl-bereiche.tag-wahl-spalten {
+    grid-template-columns: 1fr;
+  }
+}
+.tag-wahl-bereiche.tag-wahl-spalten .tag-wahl-dabei {
+  position: sticky;
+  top: 64px;
+}
+.tag-wahl-zone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4) var(--s5);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.tag-wahl-dabei {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+}
+.tag-zone-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--faint);
+}
+.tag-zone-kopf h2 {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.tag-zaehler {
+  font-size: var(--t-xs);
+  color: var(--accent);
+  font-weight: 600;
+}
+.tag-zone-leer {
+  margin: 0;
+}
+
+.tag-gruppen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.tag-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.tag-gruppe-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-xs);
+}
+.tag-cortex-punkt {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.tag-cortex-name {
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .tag-wahl {
@@ -103,16 +403,73 @@
   align-items: center;
   padding: var(--s2) var(--s3);
   border: 1px solid var(--rule);
+  border-left: 3px solid var(--cortex, var(--rule));
   border-radius: var(--r-sm);
+  background: var(--paper);
   cursor: pointer;
+  transition: border-color 140ms, background 140ms;
+}
+.tag-wahl label:hover {
+  border-color: var(--rule-stark);
+  border-left-color: var(--cortex, var(--accent));
 }
 .tag-wahl label.an {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--rule));
+  border-left-color: var(--cortex, var(--accent));
   background: var(--accent-soft);
 }
 .tag-wahl input {
   accent-color: var(--accent);
   flex: none;
+}
+
+/* Step 2 ("Dein Tag"): first-step focus anchor + calm ordered list. */
+.tag-fokus-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s5);
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--rule));
+  border-left: 4px solid var(--cortex, var(--accent));
+  background: var(--sheet);
+}
+.tag-fokus-marke {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+}
+.tag-fokus-titel {
+  font-size: var(--t-h2, 20px);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.tag-fokus-karte p {
+  margin: 0;
+}
+.tag-leer-karte {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s5);
+  border-radius: var(--r-md);
+  border: 1px dashed var(--rule-stark);
+  background: var(--sheet);
+}
+.tag-leer-karte p {
+  margin: 0;
+}
+.tag-start-anker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.tag-los-knopf {
+  padding-inline: var(--s5);
 }
 
 .tag-liste,
@@ -127,36 +484,79 @@
   gap: var(--s3);
   align-items: center;
   min-height: var(--knopf-h);
-  border-bottom: 1px solid var(--rule);
-  font-size: var(--t-l);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--faint);
+  font-size: var(--t-m);
+}
+.tag-liste li:last-child,
+.tag-geschafft li:last-child {
+  border-bottom: 0;
+}
+.tag-liste li.tag-erster {
+  font-weight: 600;
 }
 .tag-nr {
-  width: var(--s4);
+  width: var(--s5);
+  height: var(--s5);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--faint);
   color: var(--muted);
-  font-size: var(--t-m);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  flex: none;
+}
+.tag-liste li.tag-erster .tag-nr {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .tag-geschafft svg.tinte {
   color: var(--accent);
+  flex: none;
 }
 
+/* Evening offloading step. */
+.tag-offload {
+  max-width: 640px;
+}
 .tag-eingabe {
   display: flex;
   gap: var(--s2);
 }
 .tag-eingabe input {
   flex: 1;
+  min-height: 44px;
+}
+.tag-impulse {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.tag-impuls {
+  font-size: var(--t-xs);
+  min-height: 30px;
+  padding: 0 var(--s3);
+  border-radius: 999px;
+  color: var(--muted);
+}
+.tag-impuls:hover {
+  color: var(--ink);
 }
 
-/* At rest the sheet goes dark and still: ink and paper swap places (the dark scheme is dark already). */
+/* At rest the whole page goes dark and still (dark scheme is dark already). */
 .tag-nacht {
+  justify-content: center;
   transition: background 0.9s, color 0.9s;
+}
+:root:not([data-theme="dunkel"]) .tag-seite:has(.tag-nacht) {
+  background: var(--ink);
+  transition: background 0.9s;
 }
 :root:not([data-theme="dunkel"]) .tag-nacht,
 :root:not([data-theme="dunkel"]) .tag-nacht h1 {
   color: var(--paper);
-}
-:root:not([data-theme="dunkel"]) .tag-nacht::before {
-  background: var(--ink);
 }
 :root:not([data-theme="dunkel"]) .tag-nacht .gedaempft {
   color: color-mix(in srgb, var(--paper) 75%, var(--ink));
@@ -168,9 +568,6 @@
   color: color-mix(in srgb, var(--accent) 45%, var(--paper));
   stroke: currentColor;
 }
-.tag-nacht .tag-punkte {
-  visibility: hidden;
-}
 .tag-ruhe {
   flex: 1;
   display: flex;
@@ -179,4 +576,13 @@
   justify-content: center;
   text-align: center;
   gap: var(--s2);
+}
+.tag-ruhe-weiter {
+  margin-top: var(--s4);
+  font-size: var(--t-s);
+  color: inherit;
+  opacity: 0.72;
+}
+.tag-ruhe-weiter:hover {
+  opacity: 1;
 }

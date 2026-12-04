@@ -231,11 +231,11 @@ const knopfIn = (el: HTMLElement, text: string) =>
   [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text))!;
 
 describe("Home, Reiter Heute (0.8.20, S2)", () => {
-  it("shows the four parts in order: Dein Tag, Fristen, Diese Woche, Prüfungen", async () => {
+  it("shows the four parts in order: Dein Tag (with Diese Woche inside), Fristen, Prüfungen", async () => {
     basisZustand();
     await zeige();
     const reihe = [...wurzel.querySelectorAll("[data-testid^='home-']")].map((e) => e.getAttribute("data-testid"));
-    expect(reihe).toEqual(["home-tag", "home-fristen", "home-woche", "home-pruefungen"]);
+    expect(reihe).toEqual(["home-tag", "home-woche", "home-fristen", "home-pruefungen"]);
     // Rest stays calm: no percentages anywhere.
     expect(wurzel.textContent).not.toContain("%");
   });
@@ -287,22 +287,29 @@ describe("Home, Reiter Heute (0.8.20, S2)", () => {
     expect(lernpfade).toEqual([{ thema: "TH-E", titel: "Energiefluktuationen" }]);
   });
 
-  it("lists deadlines without exams, sheets with done tasks, and ticks a to-do (Testpunkt 9)", async () => {
+  it("reveals deadlines on clicking calendar dates, opens a sheet, and ticks a to-do (Testpunkt 9)", async () => {
     basisZustand();
     await zeige();
     const fristen = abschnitt("home-fristen");
-    const zeilen = fristen.querySelectorAll("li");
-    expect(zeilen).toHaveLength(2);
-    expect(zeilen[0].textContent).toContain("WSP-Vortrag halten");
-    expect(zeilen[0].textContent).toContain("Mo, 14. 12.");
-    expect(zeilen[0].textContent).toContain("in 3 Tagen");
-    expect(zeilen[1].textContent).toContain("Optik");
-    expect(zeilen[1].textContent).toContain("2 von 4 Aufgaben fertig");
+    // Next deadline preview is visible before any day is clicked.
+    expect(fristen.textContent).toContain("WSP-Vortrag halten");
+    expect(fristen.textContent).toContain("Mo, 14. 12.");
+    expect(fristen.textContent).toContain("in 3 Tagen");
 
-    await act(async () => knopfIn(fristen, "Blatt 9").click());
+    // Click 15. 12. in the calendar -> shows Blatt 9 with done count and opens it.
+    const tag15 = fristen.querySelector<HTMLButtonElement>('button[aria-label^="15. 12."]')!;
+    await act(async () => tag15.click());
+    const detail15 = abschnitt("frist-detail");
+    expect(detail15.textContent).toContain("Optik");
+    expect(detail15.textContent).toContain("2 von 4 Aufgaben fertig");
+    await act(async () => knopfIn(detail15, "Blatt 9").click());
     expect(geoeffnet).toEqual([{ fach: "F-OP", reiter: "aufgaben", blatt: "B-9" }]);
 
-    await act(async () => zeilen[0].querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+    // Click 14. 12. in the calendar -> ticks the to-do.
+    const tag14 = fristen.querySelector<HTMLButtonElement>('button[aria-label^="14. 12."]')!;
+    await act(async () => tag14.click());
+    const detail14 = abschnitt("frist-detail");
+    await act(async () => detail14.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
     expect(zustand.abgehakt).toEqual(["TD-1"]);
     expect(abschnitt("home-fristen").textContent).not.toContain("WSP-Vortrag halten");
   });
@@ -434,14 +441,16 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
     await act(async () => knopf("Fertig, bis morgen").click());
     expect(wurzel.querySelector('[data-testid="bis-morgen"]')).not.toBeNull();
     expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
+    await act(async () => knopf("Doch noch kurz rein").click());
+    expect(wurzel.querySelector('[data-testid="bis-morgen"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
   });
 
-  it("shows nothing due when reopening Home after the check-out until the next morning (Testpunkt 16)", async () => {
+  it("opens Home again after a restart even when check-out already took place (Alessio, 4. 12.)", async () => {
     basisZustand();
     zustand.heute!.ruhe = true;
     await zeige();
-    expect(wurzel.textContent).toContain("Bis dahin zeigt die App nichts Fälliges mehr.");
-    expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).toBeNull();
-    expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="bis-morgen"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
   });
 });

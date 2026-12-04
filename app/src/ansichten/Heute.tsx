@@ -10,6 +10,7 @@ import {
 import { tauriEingangApi } from "../eingang/api";
 import { useUhr } from "../heute-himmel/bewegung";
 import { grussText, stundeVon } from "../heute-himmel/szene";
+import { TESTVAULT_TAG_EVENT, TESTVAULT_TAG_KEY } from "../layout/TestvaultRahmen";
 import { useVault } from "../vault";
 import { tauriWiederholenApi } from "../wiederholen/api";
 import { BisMorgen, Checkout } from "../tag/Checkout";
@@ -51,13 +52,44 @@ export function Heute() {
   const [karten, setKarten] = useState(0);
   const [vorschlaege, setVorschlaege] = useState(0);
   const [abendOffen, setAbendOffen] = useState(false);
+  // Calm "Bis morgen" screen only right after finishing Check-out; restarting the app lets you back in (4. 12.).
+  const [inRuhe, setInRuhe] = useState(false);
   const [reiter, setReiter] = useState<"heute" | "plan">("heute");
+  // Test-vault preview trigger from TestvaultRahmen: lets the user open Check-in / Check-out anytime.
+  const liesTestTag = (): "checkin" | "checkout" | null => {
+    if (!vault.test) return null;
+    try {
+      const v = sessionStorage.getItem(TESTVAULT_TAG_KEY);
+      return v === "checkin" || v === "checkout" ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const [testTag, setTestTag] = useState<{ art: "checkin" | "checkout" | null; seq: number }>(() => ({
+    art: liesTestTag(),
+    seq: 0,
+  }));
+  const schliesseTestTag = () => {
+    try {
+      sessionStorage.removeItem(TESTVAULT_TAG_KEY);
+    } catch {
+      // Ignore without sessionStorage.
+    }
+    setTestTag((alt) => ({ art: null, seq: alt.seq + 1 }));
+  };
+  useEffect(() => {
+    if (!vault.test) return;
+    const onTag = () => setTestTag((alt) => ({ art: liesTestTag(), seq: alt.seq + 1 }));
+    window.addEventListener(TESTVAULT_TAG_EVENT, onTag);
+    return () => window.removeEventListener(TESTVAULT_TAG_EVENT, onTag);
+  }, [vault.test]);
   const uhr = useUhr();
   const uhrStunde = stundeVon(uhr);
 
   useEffect(() => {
     let aktuell = true;
     setAbendOffen(false);
+    setInRuhe(false);
     faecherUebersicht().then(
       (u) => aktuell && setDaten(u),
       (e) => aktuell && setFehler(String(e)),
@@ -83,7 +115,6 @@ export function Heute() {
     };
   }, [vault.root]);
 
-  const inRuhe = Boolean(heute?.ruhe);
   const zeigeSchlussKnopf = Boolean(daten) && !fehler && !inRuhe && !abendOffen;
 
   const seite = (inhalt: ReactNode) => (
@@ -95,27 +126,68 @@ export function Heute() {
             <h1>{grussText(uhrStunde)}</h1>
           </div>
           {zeigeSchlussKnopf && (
-            <button type="button" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
-              Schluss für heute
+            <button
+              type="button"
+              className="heute-schluss-knopf"
+              data-testid="schluss-fuer-heute"
+              aria-label="Schluss für heute"
+              title="Schluss für heute"
+              onClick={() => setAbendOffen(true)}
+            >
+              <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
+                <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
+                <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
+              </svg>
+              <span className="nur-fuer-leser">Schluss für heute</span>
             </button>
           )}
         </div>
+        <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
+          {(["heute", "plan"] as const).map((r) => (
+            <button key={r} type="button" role="tab" data-testid={`reiter-${r}`} aria-selected={reiter === r} onClick={() => setReiter(r)}>
+              {r === "heute" ? "Heute" : "Plan"}
+            </button>
+          ))}
+        </div>
       </header>
-      <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
-        {(["heute", "plan"] as const).map((r) => (
-          <button key={r} type="button" role="tab" data-testid={`reiter-${r}`} aria-selected={reiter === r} onClick={() => setReiter(r)}>
-            {r === "heute" ? "Heute" : "Plan"}
-          </button>
-        ))}
-      </div>
       {inhalt}
     </section>
   );
 
   if (fehler) return seite(<p className="fehler">Die Cortexe konnten nicht gelesen werden: {fehler}</p>);
   if (!daten) return seite(<p className="gedaempft">Dein Stand wird gelesen …</p>);
+  // Test-vault shortcuts open Check-in or Check-out regardless of whether today's already ran.
+  if (testTag.art === "checkin") {
+    return (
+      <Checkin
+        key={testTag.seq}
+        datum={heuteText(uhr)}
+        faecher={daten.faecher}
+        onFertig={() => {
+          schliesseTestTag();
+          setInRuhe(false);
+          void heuteLaden().then(setHeute, () => {});
+        }}
+      />
+    );
+  }
+  if (testTag.art === "checkout") {
+    return (
+      <Checkout
+        key={testTag.seq}
+        datum={heuteText(uhr)}
+        faecher={daten.faecher}
+        onAbbrechen={schliesseTestTag}
+        onFertig={() => {
+          schliesseTestTag();
+          setInRuhe(true);
+        }}
+      />
+    );
+  }
   // Check-in, check-out and the rest after it stand on their own sheet, without Home's header.
-  if (inRuhe) return <BisMorgen />;
+  if (inRuhe) return <BisMorgen onWeiter={() => setInRuhe(false)} />;
   if (abendOffen) {
     return (
       <Checkout
@@ -124,7 +196,7 @@ export function Heute() {
         onAbbrechen={() => setAbendOffen(false)}
         onFertig={() => {
           setAbendOffen(false);
-          setHeute((alt) => (alt ? { ...alt, ruhe: true } : alt));
+          setInRuhe(true);
         }}
       />
     );

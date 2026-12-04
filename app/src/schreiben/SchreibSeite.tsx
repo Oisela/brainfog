@@ -4,7 +4,7 @@ import { Seite } from "../notizen/Seite";
 import { schreibenZaehlen, type SchreibMarken, type SchreibZaehlung } from "./api";
 import { coach } from "./coach";
 import { CoachZeile } from "./CoachZeile";
-import { letzteStufe, merkeStufe, type Stufe } from "./stufe";
+import { startStufe, type Stufe } from "./stufe";
 import { textMelder } from "./textMelder";
 
 /** Pause after a keystroke before the words are counted again: counting must never slow typing. */
@@ -26,7 +26,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   const { liste, faecher } = useNotizBestand();
   const [text, setText] = useState<string | null>(null);
   const [zaehlung, setZaehlung] = useState<SchreibZaehlung | null>(null);
-  const [stufe, setStufe] = useState<Stufe>(letzteStufe);
+  const [stufe, setStufe] = useState<Stufe>(startStufe);
   const [marken, setMarken] = useState<SchreibMarken | null>(null);
   const [gliederung, setGliederung] = useState(false);
   // One coach per open text; it keeps its stage itself, so changing it never rebuilds the editor.
@@ -54,7 +54,6 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
 
   function waehleStufe(s: Stufe) {
     setStufe(s);
-    merkeStufe(s);
     steuerung.setzeStufe(s);
   }
 

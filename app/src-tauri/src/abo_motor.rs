@@ -25,6 +25,7 @@ use lern_ki_http::{
 };
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
+use tauri::Manager;
 
 use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{gemessen, merke_mit_aufruf, FreiErgebnis, ABGEBROCHEN};
@@ -724,6 +725,7 @@ pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
 /// that chat: what was said over another connection goes along.
 #[allow(clippy::too_many_arguments)]
 pub async fn frage(
+    app: &tauri::AppHandle,
     tutor: &TutorState,
     vault: Vault,
     daten: &Path,
@@ -771,6 +773,7 @@ pub async fn frage(
     befehl.args(argumente).current_dir(&ordner);
     let zustand = Arc::clone(&tutor.abo);
     let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
+    let app_live = app.clone();
     let a = tauri::async_runtime::spawn_blocking(move || {
         let vorn = kanal.clone();
         // Checked and placed like the real call, written by nobody: what it would refuse never shows.
@@ -787,7 +790,14 @@ pub async fn frage(
             })
             .is_ok()
         };
+        let mut gemeldet = false;
         let mut stueck = |t: &str| {
+            if !gemeldet && !t.trim().is_empty() && !t.trim_start().starts_with("*Werkzeug") {
+                gemeldet = true;
+                if let Some(live) = app_live.try_state::<crate::live::LiveState>() {
+                    live.merke_erstes_token();
+                }
+            }
             // A closed window only loses the live view; the run itself finishes.
             let _ = kanal.send(TutorStueck {
                 text: t.to_string(),
@@ -801,6 +811,14 @@ pub async fn frage(
     })
     .await
     .map_err(|e| e.to_string())??;
+    if let Some(live) = app.try_state::<crate::live::LiveState>() {
+        for aufruf in &a.aufrufe {
+            let dauer_ms = aufruf.fertig.map_or(0, |f| {
+                f.saturating_duration_since(aufruf.start).as_millis() as u64
+            });
+            live.merke_werkzeug(aufruf.werkzeug.clone(), dauer_ms);
+        }
+    }
     let mut warnungen = Vec::new();
     let name = format!("abo:{modell}");
     // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.

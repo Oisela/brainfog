@@ -99,8 +99,26 @@ export function Gehirn() {
   /** All of a node over the constellation, beyond what its panel shows. */
   const [alles, setAlles] = useState(false);
   const [ohneThemaOffen, setOhneThemaOffen] = useState(false);
+  const [filterOffen, setFilterOffen] = useState(false);
   const [themaFehler, setThemaFehler] = useState<string | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
+  const filterWrap = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!filterOffen) return;
+    const zu = (e: PointerEvent) => {
+      if (!filterWrap.current?.contains(e.target as Node)) setFilterOffen(false);
+    };
+    const esc = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setFilterOffen(false);
+    };
+    document.addEventListener("pointerdown", zu, true);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", zu, true);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [filterOffen]);
 
   useEffect(() => {
     let aktuell = true;
@@ -278,10 +296,21 @@ export function Gehirn() {
     );
   }
 
+  const istNacht = reiter === "wolke" && sterne.length > 0;
+  const aktiverFilter =
+    fach !== ALLE
+      ? faecher.find((f) => f.id === fach)?.name ?? null
+      : themaFilter !== ALLE
+        ? themen.find((t) => t.id === themaFilter)?.name ?? null
+        : null;
+  const hatFilter = fach !== ALLE || themaFilter !== ALLE;
+
   return (
-    <section className="gehirn" onKeyDown={onTaste}>
-      <header className="gehirn-leiste">
-        <h1>Gehirn</h1>
+    <section className={`gehirn${istNacht ? " gehirn-nacht" : ""}`} onKeyDown={onTaste}>
+      <h1 className="nur-fuer-leser">Gehirn</h1>
+
+      {/* Floating top-left: mode switcher (Sternbild / Liste / Was ist passiert) + unassigned entries badge. */}
+      <header className="gehirn-oben-links">
         <div className="reiter gehirn-reiter" role="tablist" aria-label="Darstellung">
           {REITER.map((r) => (
             <button key={r.id} role="tab" aria-selected={reiter === r.id} onClick={() => waehleReiter(r.id)}>
@@ -289,26 +318,6 @@ export function Gehirn() {
             </button>
           ))}
         </div>
-        <div className="auswahl" role="group" aria-label="Fach">
-          <button aria-pressed={fach === ALLE} onClick={() => waehleFach(ALLE)}>
-            Alle
-          </button>
-          {faecher.map((f) => (
-            <button key={f.id} aria-pressed={fach === f.id} onClick={() => waehleFach(f.id)}>
-              {f.name}
-            </button>
-          ))}
-        </div>
-        {themen.length > 0 && (
-          <select aria-label="Thema" value={themaFilter} onChange={(e) => waehleThema(e.target.value)}>
-            <option value={ALLE}>Alle Themen</option>
-            {themen.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        )}
         {ohneThema.length > 0 && (
           <button
             className="gehirn-ohne-thema"
@@ -322,30 +331,76 @@ export function Gehirn() {
             Ohne Thema ({ohneThema.length})
           </button>
         )}
-        {reiter === "zuletzt" ? null : reiter === "wolke" ? (
-          <ul className="gehirn-legende" aria-label="Können">
-            {STERN_STUFEN.map((s) => (
-              <li key={s} className="gehirn-legende-punkt" data-testid={`stern-${s}`}>
-                <i className={`gehirn-dot dot-${s}`} aria-hidden="true" />
-                {STERN_FARBE[s].wort} <b>{sternZahlen[s]}</b>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <ul className="gehirn-legende" aria-label="Beherrschung">
-            {STUFEN.map((s) => (
-              <li key={s} className={`status ${BEHERRSCHUNG[s].status}`} data-testid={`legende-${s}`}>
-                {BEHERRSCHUNG[s].wort} <b>{zahlen[s]}</b>
-              </li>
-            ))}
-          </ul>
-        )}
-        {daten.zirkel.length > 0 && (
-          <span className="klein gehirn-zirkel" title="Diese Knoten begründen sich gegenseitig; `lern pruefe` nennt sie.">
-            {daten.zirkel.length === 1 ? "1 Zirkel" : `${daten.zirkel.length} Zirkel`} in den Begründungen
-          </span>
-        )}
       </header>
+
+      {/* Floating top-right: collapsible Filter popover + Help. */}
+      {reiter !== "zuletzt" && (
+        <div className="gehirn-oben-rechts" ref={filterWrap}>
+          <button
+            type="button"
+            className={`gehirn-filter-knopf${hatFilter ? " aktiv" : ""}`}
+            aria-expanded={filterOffen}
+            aria-haspopup="dialog"
+            data-testid="gehirn-filter-knopf"
+            onClick={() => setFilterOffen((o) => !o)}
+          >
+            <span className="gehirn-filter-icon" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>Filter</span>
+            {aktiverFilter && <span className="gehirn-filter-marke">{aktiverFilter}</span>}
+          </button>
+
+          <div className="gehirn-filter-feld" role="region" aria-label="Filter" hidden={!filterOffen}>
+            <div className="gehirn-filter-kopf">
+              <span className="klein gedaempft">Fach</span>
+              {hatFilter && (
+                <button
+                  type="button"
+                  className="verweis klein"
+                  onClick={() => {
+                    waehleFach(ALLE);
+                    waehleThema(ALLE);
+                  }}
+                >
+                  Zurücksetzen
+                </button>
+              )}
+            </div>
+            <div className="auswahl" role="group" aria-label="Fach">
+              <button aria-pressed={fach === ALLE} onClick={() => waehleFach(ALLE)}>
+                Alle
+              </button>
+              {faecher.map((f) => (
+                <button key={f.id} aria-pressed={fach === f.id} onClick={() => waehleFach(f.id)}>
+                  {f.name}
+                </button>
+              ))}
+            </div>
+            {themen.length > 0 && (
+              <label className="gehirn-filter-thema">
+                <span className="klein gedaempft">Thema</span>
+                <select aria-label="Thema" value={themaFilter} onChange={(e) => waehleThema(e.target.value)}>
+                  <option value={ALLE}>Alle Themen</option>
+                  {themen.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {daten.zirkel.length > 0 && (
+              <p className="klein gehirn-zirkel" title="Diese Knoten begründen sich gegenseitig; `lern pruefe` nennt sie.">
+                {daten.zirkel.length === 1 ? "1 Zirkel" : `${daten.zirkel.length} Zirkel`} in den Begründungen
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="gehirn-koerper">
         {reiter === "zuletzt" ? (
           <Chronik onZiel={folge} />
@@ -398,8 +453,28 @@ export function Gehirn() {
           />
         )}
       </div>
+
+      {/* Floating bottom-right legend + help, calm and out of the way. */}
       {reiter !== "zuletzt" && (
-        <p className="gehirn-tasten klein gedaempft">
+        <div className="gehirn-legende-schwebend">
+          {reiter === "wolke" ? (
+            <ul className="gehirn-legende" aria-label="Können">
+              {STERN_STUFEN.map((s) => (
+                <li key={s} className="gehirn-legende-punkt" data-testid={`stern-${s}`}>
+                  <i className={`gehirn-dot dot-${s}`} aria-hidden="true" />
+                  {STERN_FARBE[s].wort} <b>{sternZahlen[s]}</b>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="gehirn-legende" aria-label="Beherrschung">
+              {STUFEN.map((s) => (
+                <li key={s} className={`status ${BEHERRSCHUNG[s].status}`} data-testid={`legende-${s}`}>
+                  {BEHERRSCHUNG[s].wort} <b>{zahlen[s]}</b>
+                </li>
+              ))}
+            </ul>
+          )}
           <Hilfe
             name="Bedienung"
             text={
@@ -416,9 +491,9 @@ export function Gehirn() {
               )
             }
           >
-            Bedienung
+            <span className="nur-fuer-leser">Bedienung</span>
           </Hilfe>
-        </p>
+        </div>
       )}
     </section>
   );

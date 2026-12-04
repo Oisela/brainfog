@@ -140,3 +140,46 @@
   border-color: var(--bad);
   color: var(--bad);
 }
+/* The source above the picture (3. 12.): a small quiet file name without a line, the link
+   into the PDF. */
+.brett-ausschnitt-quelle {
+  order: -1;
+  justify-content: flex-start;
+  padding: 1px calc(2 * var(--brett-luft));
+  border-top: 0;
+  font-size: calc(0.8 * var(--brett-schrift-notiz));
+}
+.brett-ausschnitt-quelle > button.verweis {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: inherit;
+  text-decoration: none;
+}
+.brett-ausschnitt-quelle > button.verweis:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+/* The file name floats above the tile, not inside it (as above a picture tile). */
+.brett-el.brett-ausschnitt {
+  overflow: visible;
+}
+.brett-ausschnitt-bild {
+  border-radius: inherit;
+}
+.brett-ausschnitt-quelle {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 2px 2px;
+}
+
+/* The file name floats above now, so the tile is as high as its picture: no empty band below it. */
+.brett-el.brett-ausschnitt:has(canvas:not([hidden])) {
+  height: auto !important;
+}

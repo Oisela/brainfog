@@ -375,6 +375,7 @@ export function PdfFenster({
   const notizNr = useRef(0);
   const [notizen, neueNotiz] = useNotizen(mitNotizen ? datei : null, sprung?.nr, notizenLesen);
 
+  const mitBrett = Boolean(onAusschnitt);
   // Register highlight (color) and note actions for the floating text-selection toolbar.
   useEffect(() => {
     const el = fensterRef.current;
@@ -403,8 +404,10 @@ export function PdfFenster({
             setNotizStart({ seite: s, x, y, nr: ++notizNr.current });
           }
         : undefined,
+      // Without a drag the text lands in the middle of the board.
+      whiteboard: mitBrett ? () => gibTextAbRef.current(null) : undefined,
     });
-  }, [dokument, kannSchreiben, mitNotizen]);
+  }, [dokument, kannSchreiben, mitNotizen, mitBrett]);
 
   // "Ausschnitt" (A8): the frame he draws on the page, in shares of it, and the frame in his hand.
   const [schneiden, setSchneiden] = useState(false);
@@ -443,6 +446,19 @@ export function PdfFenster({
 
   // Dragging a selected text paragraph from the PDF's text layer onto the whiteboard (0.7, I5).
   const [textAuswahl, setTextAuswahl] = useState<PdfAusschnitt | null>(null);
+  // Ctrl held: the selected text can be dragged onto the whiteboard.
+  useEffect(() => {
+    const setze = (e: globalThis.KeyboardEvent) => void document.documentElement.classList.toggle("strg-gedrueckt", e.ctrlKey);
+    const los = () => document.documentElement.classList.remove("strg-gedrueckt");
+    window.addEventListener("keydown", setze);
+    window.addEventListener("keyup", setze);
+    window.addEventListener("blur", los);
+    return () => {
+      window.removeEventListener("keydown", setze);
+      window.removeEventListener("keyup", setze);
+      window.removeEventListener("blur", los);
+    };
+  }, []);
   const formRef = useRef(form);
   formRef.current = form;
   const textZiehbar = Boolean(onAusschnitt) && !schneiden && !notieren && werkzeug === "aus";
@@ -465,6 +481,9 @@ export function PdfFenster({
     document.getSelection()?.removeAllRanges();
     onAusschnitt(stelle, punkt);
   }
+
+  const gibTextAbRef = useRef(gibTextAb);
+  gibTextAbRef.current = gibTextAb;
 
   function ziehGriff(abgeben: (punkt: { x: number; y: number } | null) => void) {
     return {
@@ -705,6 +724,19 @@ export function PdfFenster({
           ›
         </button>
         {gliederung.length > 0 && <Schalter name="Inhaltsverzeichnis" symbol="inhalt" an={inhaltOffen} onClick={() => setInhaltOffen(!inhaltOffen)} />}
+        {(kannSchreiben || onAusschnitt) && (
+          <Schalter
+            name="Auswählen: klicken, Text markieren, scrollen"
+            symbol="zeiger"
+            an={werkzeug === "aus" && !schneiden && !notieren}
+            onClick={() => {
+              // Puts every tool down: the pointer is his again.
+              if (werkzeug !== "aus") waehleWerkzeug(werkzeug);
+              setSchneiden(false);
+              setNotieren(false);
+            }}
+          />
+        )}
         {kannSchreiben && (
           <>
             <Schalter name="Textmarker" symbol="textmarker" an={werkzeug === "marker"} onClick={() => waehleWerkzeug("marker")} />
@@ -728,7 +760,7 @@ export function PdfFenster({
         {mitNotizen && kannSchreiben && (
           <Schalter
             name="Notiz: an eine Stelle setzen, mit @Tutor fragst du den Tutor"
-            symbol="feedback"
+            symbol="notizen"
             an={notieren}
             onClick={() => {
               // One thing at a time takes the pointer on the page.
@@ -832,8 +864,14 @@ export function PdfFenster({
                     <button
                       type="button"
                       className="pdf-text-griff"
-                      style={{ left: `${textAuswahl.bereich.x * 100}%`, top: `${textAuswahl.bereich.y * 100}%` }}
-                      aria-label="Textabsatz aufs Whiteboard ziehen"
+                      // Lies over the selected text, unseen: with Ctrl held the text itself is grabbed (3. 12.).
+                      style={{
+                        left: `${textAuswahl.bereich.x * 100}%`,
+                        top: `${textAuswahl.bereich.y * 100}%`,
+                        width: `${textAuswahl.bereich.b * 100}%`,
+                        height: `${textAuswahl.bereich.h * 100}%`,
+                      }}
+                      aria-label="Textabsatz aufs Whiteboard ziehen (Strg gedrückt halten)"
                       // Keep the text selection intact while grabbing or clicking the handle.
                       onMouseDown={(e) => e.preventDefault()}
                       {...ziehGriff(gibTextAb)}

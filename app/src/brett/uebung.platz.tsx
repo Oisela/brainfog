@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { useVerlauf, whiteboardsListe } from "./api";
+import { useVerlauf } from "./api";
 import { lektionFenster, plan } from "./lektion";
 import { tutorBrett } from "./seite";
 import { ansatzStand, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
@@ -12,25 +12,15 @@ import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
 import { fuelle, type Plaetze } from "../design/steckplatz";
-import { SymbolBild } from "../design/SymbolBild";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import "./uebung.css";
 
-/** "Übung" in the head of the whiteboard (0.7, A7): the pen opens the window with the Cortex of the open board. */
-export function UebungKnopf({ brett }: Plaetze["kopf"]) {
+/** The window of the exercise and its chain, mounted in the head slot; the menu of the plus opens it (`Uebersicht.tsx`, 3. 12.). */
+export function UebungKopf({ brett }: Plaetze["kopf"]) {
   const wo = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.zustand);
   useUebungImChat();
-  async function oeffne() {
-    const cortex = brett ? ((await whiteboardsListe().catch(() => [])).find((w) => w.id === brett)?.cortex ?? null) : null;
-    lektionFenster.oeffne({ cortex: cortex || null, uebung: true });
-  }
   return (
     <>
-      <div className="wb-kopf-teil">
-        <button type="button" className="wb-kopf-symbol mit-symbol" aria-label="Übung" title="Übung: Blatt, Aufgaben, Start" onClick={() => void oeffne()}>
-          <SymbolBild name="stift" />
-        </button>
-      </div>
       {wo?.uebung && <UebungFenster wo={wo} brett={brett} />}
       <UebungKette />
     </>
@@ -309,7 +299,7 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
   );
 }
 
-fuelle("kopf", UebungKnopf, 1);
+fuelle("kopf", UebungKopf, 1);
 fuelle("knoepfe", UebungAnsatz);
 fuelle("knoepfe", UebungKetteKnoepfe);
 fuelle("marke", UebungMarke);

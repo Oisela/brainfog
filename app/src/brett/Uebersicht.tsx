@@ -1,7 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { tauriBrettApi, whiteboardAnlegen, whiteboardLoeschen, whiteboardOeffnen, whiteboardUmbenennen, whiteboardsListe, type BrettApi } from "./api";
 import { Einsortieren } from "./Einsortieren";
 import { huelle, type Kiste } from "./geometrie";
+import { lektionFenster } from "./lektion";
+import { pdfLeiste } from "./pdf-leiste";
+import { nochOffen } from "../dev/offen";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
@@ -128,6 +131,8 @@ function UebersichtDialog({
   const [fehler, setFehler] = useState<string | null>(null);
   const [wartet, setWartet] = useState(false);
   const [version, setVersion] = useState(0);
+  // The one Cortex folded open; before he chose, the one of the open board.
+  const [auf, setAuf] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
     let aus = false;
@@ -263,15 +268,26 @@ function UebersichtDialog({
       {reihen !== null && reihen.length > 0 && sichtbar.length === 0 && (
         <p className="gedaempft">Keine passenden Whiteboards.</p>
       )}
-      {sichtbar.map((r) => (
+      {sichtbar.map((r) => {
+        // A search shows what it found in every Cortex.
+        const offen = !!anfrage || r.cortex === (auf === undefined ? (liste?.find((w) => w.id === offenesId)?.cortex ?? null) : auf);
+        return (
         <section key={r.cortex || " ohne"} className="wb-reihe">
           <div className="wb-reihe-kopf">
-            <h3>{r.cortex || "Ohne Cortex"}</h3>
+            <h3>
+              <button type="button" className="wb-reihe-name" aria-expanded={offen} onClick={() => setAuf(offen ? null : r.cortex)}>
+                <span className="wb-reihe-pfeil" aria-hidden="true">
+                  ›
+                </span>
+                {r.cortex || "Ohne Cortex"}
+                <span className="wb-reihe-zahl">{r.whiteboards.length}</span>
+              </button>
+            </h3>
             <button type="button" disabled={wartet} onClick={() => void neu(r.cortex)}>
               Neu
             </button>
           </div>
-          {r.whiteboards.length > 0 && (
+          {offen && r.whiteboards.length > 0 && (
             <div className="wb-reihe-liste">
               {r.whiteboards.map((w) => {
                 const d = datum(w.zuletzt);
@@ -311,7 +327,8 @@ function UebersichtDialog({
             </div>
           )}
         </section>
-      ))}
+        );
+      })}
       {reihen !== null && (
         <select
           className="wb-neu-wahl"
@@ -348,11 +365,29 @@ function nenne(id: string, titel: string) {
  * what fills the slot `kopf` (`design/steckplatz.tsx`: lesson, exercise, tidy up), then the view
  * controls of the board, which `BrettFlaeche` puts into `.wb-kopf-ansicht`.
  */
-export function WhiteboardKopf({ api = tauriBrettApi }: { api?: BrettApi }) {
+/** `mitte`: what stands in the row between the name and the slot, e.g. the tools of the page "Tutor". */
+export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi; mitte?: ReactNode }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [titel, setTitel] = useState(brett?.titel ?? "");
   const [cortex, setCortex] = useState<{ id: string; wert: string | null } | null>(null);
+  const pdfOffen = useSyncExternalStore(pdfLeiste.abonniere, () => pdfLeiste.zustand().offen);
   const [offen, setOffen] = useState(false);
+  // The one way in: new board, exercise, lesson, or an existing board.
+  const [menue, setMenue] = useState(false);
+  const menueRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menue) return;
+    const zu = (e: Event) => {
+      if (!(e.target instanceof Node && menueRef.current?.contains(e.target))) setMenue(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenue(false);
+    document.addEventListener("pointerdown", zu);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", zu);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [menue]);
   const [umbenennen, setUmbenennen] = useState(false);
   const [entwurf, setEntwurf] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
@@ -496,22 +531,64 @@ export function WhiteboardKopf({ api = tauriBrettApi }: { api?: BrettApi }) {
           <button
             type="button"
             className="wb-kopf-symbol mit-symbol"
-            aria-label="Alle Whiteboards"
-            title="Alle Whiteboards"
-            aria-expanded={offen}
-            onClick={() => setOffen(true)}
+            aria-label="Dateien"
+            title="Dateien: PDF oder Notiz neben dem Whiteboard"
+            aria-pressed={pdfOffen}
+            onClick={pdfOffen ? pdfLeiste.schliesse : pdfLeiste.oeffne}
           >
-            <SymbolBild name="uebersicht" />
+            <SymbolBild name="ordner" />
           </button>
-          <button
-            type="button"
-            className="wb-kopf-symbol mit-symbol"
-            aria-label="Neues Whiteboard"
-            title="Neues Whiteboard"
-            onClick={() => void neuKlick()}
-          >
-            <SymbolBild name="plus" />
-          </button>
+          <div className="wb-kopf-start" ref={menueRef}>
+            <button
+              type="button"
+              className="wb-kopf-symbol mit-symbol"
+              aria-label="Neu oder öffnen"
+              title="Neues Whiteboard, Übung, Lektion oder ein Whiteboard öffnen"
+              aria-haspopup="menu"
+              aria-expanded={menue}
+              onClick={() => setMenue(!menue)}
+            >
+              <SymbolBild name="plus" />
+            </button>
+            {menue && (
+              <div className="wb-kopf-menue" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wb-kopf-menue-breit"
+                  onClick={() => {
+                    setMenue(false);
+                    setOffen(true);
+                  }}
+                >
+                  <SymbolBild name="uebersicht" />
+                  Meine Whiteboards
+                </button>
+                {(
+                  [
+                    ["plus", "Leeres Whiteboard", () => void neuKlick()],
+                    ["stift", "Übung", () => lektionFenster.oeffne({ cortex: aktuellerCortex, uebung: true })],
+                    ["buch", "Lektion", () => lektionFenster.oeffne({ cortex: aktuellerCortex })],
+                  ] as const
+                ).map(([symbol, name, los]) => (
+                  <button
+                    key={name}
+                    type="button"
+                    role="menuitem"
+                    // Without an open, sorted board this still leads to the list, not to a quick board.
+                    {...(symbol === "plus" && (!brett || !aktuellerCortex) ? nochOffen : {})}
+                    onClick={() => {
+                      setMenue(false);
+                      los();
+                    }}
+                  >
+                    <SymbolBild name={symbol} />
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <span className="wb-kopf-trenner" aria-hidden="true" />
           {!brett ? (
             <span className="wb-kopf-leer gedaempft">Kein Whiteboard offen</span>
@@ -526,24 +603,27 @@ export function WhiteboardKopf({ api = tauriBrettApi }: { api?: BrettApi }) {
                 </>
               )}
               {umbenennen ? (
-                <input
-                  ref={feldRef}
-                  className="wb-kopf-feld"
-                  aria-label="Name des Whiteboards"
-                  value={entwurf}
-                  onChange={(e) => setEntwurf(e.target.value)}
-                  onBlur={(e) => void speichere(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void speichere(e.currentTarget.value);
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      abbruch();
-                    }
-                  }}
-                />
+                <span className="wb-kopf-feld-huelle" data-wert={entwurf || " "}>
+                  <input
+                    ref={feldRef}
+                    className="wb-kopf-feld"
+                    size={1}
+                    aria-label="Name des Whiteboards"
+                    value={entwurf}
+                    onChange={(e) => setEntwurf(e.target.value)}
+                    onBlur={(e) => void speichere(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void speichere(e.currentTarget.value);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        abbruch();
+                      }
+                    }}
+                  />
+                </span>
               ) : (
                 <button type="button" className="wb-kopf-name" title={`${titel}: umbenennen`} onClick={startUmbenennen}>
                   {titel}
@@ -552,8 +632,12 @@ export function WhiteboardKopf({ api = tauriBrettApi }: { api?: BrettApi }) {
             </>
           )}
         </div>
-        <Steckplatz platz="kopf" brett={brett?.brett ?? null} />
-        <div className="wb-kopf-teil wb-kopf-ansicht" />
+        {mitte}
+        {/* The right end of the row: what fills the slot, then the view. */}
+        <div className="wb-kopf-rechts">
+          <Steckplatz platz="kopf" brett={brett?.brett ?? null} />
+          <div className="wb-kopf-teil wb-kopf-ansicht" />
+        </div>
       </div>
       {fehler && (
         <p className="brett-hinweis fehler" role="alert">

@@ -1,34 +1,19 @@
 import { useSyncExternalStore } from "react";
-import { whiteboardsListe } from "./api";
 import { Text } from "./karten";
 import { abonniereDran, lektionFenster, plan, planDran, vorschlagSchritte } from "./lektion";
 import { LektionFenster } from "./LektionFenster";
 import { PunkteFrei } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
-import { SymbolBild } from "../design/SymbolBild";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 
 /**
- * "Lektion" in the head of the whiteboard (0.7, A5): the book opens the window with the Cortex of
- * the open board; a file in the Cortex opens it too (`lektionFenster`), and it shows here.
+ * The window "Lektion erstellen" (0.7, A5), mounted in the head slot. It is opened from the menu
+ * of the plus (`Uebersicht.tsx`, 3. 12.) or by a file in the Cortex (`lektionFenster`).
  */
-export function LektionKnopf({ brett }: Plaetze["kopf"]) {
+export function LektionKopf(_: Plaetze["kopf"]) {
   const wo = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.zustand);
-  async function oeffne() {
-    const cortex = brett ? ((await whiteboardsListe().catch(() => [])).find((w) => w.id === brett)?.cortex ?? null) : null;
-    lektionFenster.oeffne({ cortex: cortex || null });
-  }
-  return (
-    <>
-      <div className="wb-kopf-teil">
-        <button type="button" className="wb-kopf-symbol mit-symbol" aria-label="Lektion" title="Lektion: Quellen, Stil, Start" onClick={() => void oeffne()}>
-          <SymbolBild name="buch" />
-        </button>
-      </div>
-      {wo && !wo.uebung && <LektionFenster wo={wo} />}
-    </>
-  );
+  return wo && !wo.uebung ? <LektionFenster wo={wo} /> : null;
 }
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
@@ -68,6 +53,6 @@ export function PlanVorschlag({ ansicht }: Plaetze["inhalt"]) {
   );
 }
 
-fuelle("kopf", LektionKnopf);
+fuelle("kopf", LektionKopf);
 fuelle("inhalt", PlanVorschlag);
 fuelle("ueber", FreiPunkte);

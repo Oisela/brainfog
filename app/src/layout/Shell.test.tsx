@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { tafelReiter } from "../buehne/tafelReiter";
 import { Einstellungen } from "../ansichten/Einstellungen";
 import { lektionFenster } from "../brett/lektion";
 import { SEITE_KEY } from "../einstellungen/seiten";
@@ -36,6 +37,7 @@ describe("address #einstellungen/<seite>", () => {
   let root: Root;
 
   beforeEach(() => {
+    tafelReiter.leere();
     localStorage.clear();
     // The last view of an older version was "Eingang", the last settings page "Darstellung".
     localStorage.setItem("lern.ansicht", "eingang");
@@ -137,6 +139,7 @@ describe("address #einstellungen/<seite>", () => {
 
   it("switches between the places with a click, and marks the current one", async () => {
     await zeige();
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     for (const [name, id] of [
       ["Tutor", "tutor"],
       ["Gehirn", "gehirn"],
@@ -156,6 +159,7 @@ describe("address #einstellungen/<seite>", () => {
 
   it("has Hans' bar below every place to learn but Tafel, after the main area, and none in the workshop", async () => {
     await zeige();
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     for (const [name, da] of [
       ["Home", true],
       ["Tutor", true],
@@ -220,6 +224,7 @@ describe("address #einstellungen/<seite>", () => {
         (b) => getComputedStyle(b).display !== "none",
       );
     await zeige();
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     await act(async () => symbolRoot.render(<FeedbackSymbol />));
 
     for (const o of ORTE) {

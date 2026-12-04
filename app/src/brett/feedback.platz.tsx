@@ -1,10 +1,10 @@
 import { useContext } from "react";
 import { fuelle, type Plaetze } from "../design/steckplatz";
-import { gezeigtesBrett } from "../buehne/zustand";
 import { FeedbackKnopf, frei } from "./FeedbackKnopf";
 import { RahmenKontext } from "./karten";
 
-// The feedback button (0.7, I1) at the top right of every tile and in the tutor window.
+// The feedback button (0.7, I1) at the top right of every tile. In the tutor window there is none any
+// more: the round button of the head stands for it (3. 12.).
 
 function AnDerKachel({ el, brett }: Plaetze["kachel"]) {
   const gerahmt = useContext(RahmenKontext);
@@ -14,9 +14,4 @@ function AnDerKachel({ el, brett }: Plaetze["kachel"]) {
   return <FeedbackKnopf brett={() => brett} kachel={el.id} aussen={frei(el, gerahmt)} />;
 }
 
-function ImTutorFenster(_: Plaetze["hinten"]) {
-  return <FeedbackKnopf brett={() => gezeigtesBrett()?.id ?? null} kachel={null} />;
-}
-
 fuelle("kachel", AnDerKachel);
-fuelle("hinten", ImTutorFenster);

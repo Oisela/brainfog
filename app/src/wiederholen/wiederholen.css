@@ -13,6 +13,26 @@
   background: var(--paper);
   color: var(--ink);
 }
+.wiederholen-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-bottom: var(--s3);
+}
+.wiederholen-filter button {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 var(--s3);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.wiederholen-filter button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
 /* min-height instead of a fixed height: a card taller than the window grows the column, so its
    top stays reachable by scrolling instead of being centered out of view. */
 .wiederholen-innen {

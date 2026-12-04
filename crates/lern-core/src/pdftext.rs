@@ -209,18 +209,7 @@ pub fn sofort(
     ab: u32,
     n: usize,
 ) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
-    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
-        return Err(Error::Rejected(
-            "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
-        ));
-    }
-    let Some(f) = pdf::fund(vault, quelle)? else {
-        return Ok(None);
-    };
-    if std::fs::metadata(&f.pfad).map_or(true, |m| m.len() > MAX_BYTES) {
-        return Ok(None);
-    }
-    let Ok(doc) = lopdf::Document::load(&f.pfad) else {
+    let Some((f, doc)) = oeffnen(vault, quelle)? else {
         return Ok(None);
     };
     let gesamt = doc.get_pages().len() as u32;
@@ -244,6 +233,77 @@ pub fn sofort(
         labels: Vec::new(),
     };
     Ok(Some((kopf, text)))
+}
+
+/// The PDF opened with lopdf: `None` where there is no such PDF, it is over [`MAX_BYTES`] or
+/// lopdf cannot open it. Exams kept back are refused.
+fn oeffnen(vault: &Vault, quelle: &str) -> Result<Option<(pdf::Fund, lopdf::Document)>> {
+    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
+        return Err(Error::Rejected(
+            "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
+        ));
+    }
+    let Some(f) = pdf::fund(vault, quelle)? else {
+        return Ok(None);
+    };
+    if std::fs::metadata(&f.pfad).map_or(true, |m| m.len() > MAX_BYTES) {
+        return Ok(None);
+    }
+    Ok(lopdf::Document::load(&f.pfad).ok().map(|doc| (f, doc)))
+}
+
+/// The pages with text in `bereiche` (from, to; PDF pages from 1), read now with lopdf as in
+/// [`sofort`], for a lesson on ticked pages of a PDF the app has not read yet (#1337).
+pub fn seiten_jetzt(
+    vault: &Vault,
+    quelle: &str,
+    bereiche: &[(u32, u32)],
+) -> Result<Option<Vec<SeitenText>>> {
+    let Some((_, doc)) = oeffnen(vault, quelle)? else {
+        return Ok(None);
+    };
+    let gesamt = doc.get_pages().len() as u32;
+    let text = (1..=gesamt)
+        .filter(|s| bereiche.iter().any(|(a, b)| (a..=b).contains(&s)))
+        .filter_map(|s| {
+            let t = doc.extract_text(&[s]).ok()?;
+            let t = t.trim();
+            (!t.is_empty()).then(|| SeitenText {
+                seite: s,
+                text: t.to_string(),
+            })
+        })
+        .collect();
+    Ok(Some(text))
+}
+
+/// A bookmark: title, level (1 on top), page.
+pub type Lesezeichen = (String, u32, u32);
+
+/// The bookmarks of a PDF (#1337): its page count and its bookmarks in order. No bookmarks: an
+/// empty list; `None` as in [`sofort`].
+pub fn lesezeichen(vault: &Vault, quelle: &str) -> Result<Option<(u32, Vec<Lesezeichen>)>> {
+    let Some((_, doc)) = oeffnen(vault, quelle)? else {
+        return Ok(None);
+    };
+    let gesamt = doc.get_pages().len() as u32;
+    // A PDF without an outline is an error in lopdf; for us it is just no chapters.
+    let marken = doc.get_toc().map_or_else(
+        |_| Vec::new(),
+        |toc| {
+            toc.toc
+                .into_iter()
+                .filter_map(|t| {
+                    let titel = t.title.trim().to_string();
+                    let seite = u32::try_from(t.page).ok()?;
+                    let ebene = u32::try_from(t.level).ok()?;
+                    (!titel.is_empty() && (1..=gesamt).contains(&seite))
+                        .then_some((titel, ebene, seite))
+                })
+                .collect()
+        },
+    );
+    Ok(Some((gesamt, marken)))
 }
 
 /// The pages of a PDF's text if it was read as the file is now: `None` if not read yet, or not

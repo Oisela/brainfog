@@ -81,7 +81,24 @@ describe("Seite Tutor (0.6, A1)", () => {
     await act(async () => tutorBrett.setze(BRETT));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
     const namen = [...kopf.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    expect(namen).toEqual(["Alle Whiteboards", "Neues Whiteboard", "Gauß", "Verkleinern", "Vergrößern", "Ganzes Brett 0", "Zum Schritt Z"]);
+    // 4. 12.: the folder for files, then one plus for new/open, the name, the tools in the middle, the view at the right end.
+    expect(namen).toEqual([
+      "Dateien",
+      "Neu oder öffnen",
+      "Gauß",
+      "Auswählen und schieben",
+      "Zeigen",
+      "Stift",
+      "Text",
+      "Formel (LaTeX)",
+      "Verbinden",
+      "Radierer",
+      "Rückgängig",
+      "Verkleinern",
+      "Vergrößern",
+      "Ganzes Brett 0",
+      "Zum Schritt Z",
+    ]);
     expect(ziel.querySelector(".brett-unten .brett-steuerung")).toBeNull();
     expect(ziel.querySelectorAll(".brett-steuerung")).toHaveLength(1);
     // Still the board's own buttons: the zoom they show is its camera's.

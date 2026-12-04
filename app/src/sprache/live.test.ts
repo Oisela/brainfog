@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 describe("the live mode", () => {
-  it("keeps the chain as default and falls back from Gemini to a text answer", async () => {
+  it("keeps the chain as default and speaks the answers after Gemini fell back", async () => {
     expect(gemerkterGespraechsweg()).toBe("kette");
     const chainApi = attrappe();
     const chainLive = neuerLive(chainApi, () => true);
@@ -73,7 +73,10 @@ describe("the live mode", () => {
     expect(live.zustand().hinweis).toBe(ansage);
     api.hoert({ art: "gehoert", text: "Zweite Frage" });
     expect(send).toHaveBeenCalledExactlyOnceWith("Zweite Frage");
-    expect(api.gesprochen).toEqual([]);
+    // The answer of the fallback is spoken while live is on, not only after it was switched off.
+    void spricht("Die Antwort.");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Die Antwort."]);
     await live.aus();
   });
 

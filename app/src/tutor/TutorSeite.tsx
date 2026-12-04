@@ -95,8 +95,10 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}${uebersicht ? " mit-plan" : ""}`} aria-label="Whiteboard">
       {uebersicht && <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} />}
       {neues ? <BrettAbspielen stand={neues.stand} /> : brett ? <BrettFenster key={brett.brett} id={brett.brett} api={api} /> : <BrettFlaeche stand={LEER} />}
-      <WhiteboardKopf api={api} />
-      <div className="wb-werkzeuge" role="toolbar" aria-label="Werkzeuge" aria-orientation="vertical">
+      <WhiteboardKopf
+        api={api}
+        mitte={
+      <div className="wb-werkzeuge" role="toolbar" aria-label="Werkzeuge" aria-orientation="horizontal">
         {WERKZEUGE.map(({ w, name, symbol, tipp }) => (
           <button
             key={w}
@@ -127,6 +129,8 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           <SymbolBild name="zurueck" />
         </button>
       </div>
+        }
+      />
       {fehler && (
         <p className="brett-hinweis fehler" role="alert">
           {fehler}

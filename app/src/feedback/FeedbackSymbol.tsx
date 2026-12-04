@@ -204,6 +204,20 @@ export function FeedbackSymbol() {
               )}
             </div>
           )}
+          {aktionen?.whiteboard && (
+            <button
+              type="button"
+              className="feedback-auswahl-symbol"
+              aria-label="Aufs Whiteboard"
+              title="Aufs Whiteboard legen"
+              onClick={() => {
+                aktionen.whiteboard?.();
+                schliesseAuswahl();
+              }}
+            >
+              <SymbolBild name="ausschnitt" groesse={16} />
+            </button>
+          )}
           {aktionen?.notiz && (
             <button
               type="button"

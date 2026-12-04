@@ -6,7 +6,8 @@
 
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::bretter::plan::{
-    self, Begonnen, LektionAngebot, LektionImChat, LektionPlan, LektionWunsch, PlanStand,
+    self, Begonnen, LektionAngebot, LektionGliederung, LektionImChat, LektionPlan, LektionWunsch,
+    PlanStand,
 };
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
@@ -32,6 +33,16 @@ pub fn tutor_lektion_start(
 ) -> Result<LektionAngebot, String> {
     let vault = aktueller_vault(&state)?;
     plan::angebot(&vault, datei.as_deref(), cortex.as_deref()).map_err(|e| e.to_string())
+}
+
+/// The bookmarks and page count of a chosen PDF (#1337), for ticking chapters on „Quellen“.
+#[tauri::command]
+pub fn tutor_lektion_gliederung(
+    state: State<'_, AppState>,
+    datei: String,
+) -> Result<Option<LektionGliederung>, String> {
+    let vault = aktueller_vault(&state)?;
+    plan::pdf_gliederung(&vault, &datei).map_err(|e| e.to_string())
 }
 
 /// What preparing gave: the plan for Go, one line per source read, the tutor's turn, and the

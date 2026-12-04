@@ -10,8 +10,11 @@ Läuft in .github/workflows/urteil-status.yml auf issue_comment. Es zählt nur, 
 Bei jedem neuen, bearbeiteten oder gelöschten Kommentar werden ALLE Kommentare des PR neu gelesen, wie in
 der Freigabe: irgendein NACHBESSERN zum Kopf → failure, sonst ein MERGEN zum Kopf → success, sonst nichts
 (pending, wenn gerade das letzte zählende Urteil bearbeitet oder gelöscht wurde).
-Ein neuer Commit hat keinen Status, ein altes Urteil zählt also nie für ihn; auch ein Merge von main braucht
-ein neues Urteil.
+Ein neuer Commit hat keinen Status, ein altes Urteil zählt also nie für ihn. Ausnahme (UE1): Ist der Kopf ein
+Merge-Commit mit den Eltern A (erster Elter) und einem Commit auf main, und ist sein Baum genau der automatische
+Merge (`git merge-tree --write-tree A <main-commit>`: keine Konflikte, keine Handarbeit), übernimmt er das
+MERGEN von A, solange es zu A und zum Kopf kein NACHBESSERN gibt. Läuft dafür auch auf pull_request_target
+(synchronize). Auch eine Kette solcher Merges übernimmt das Urteil.
 
 Aufruf: urteil-status.py            (im Workflow, liest GITHUB_EVENT_PATH, setzt den Status mit gh)
         urteil-status.py --selbsttest
@@ -85,6 +88,41 @@ def entscheide(kommentare, erlaubt, kopf, status_da=False):
     return None, f"kein Urteil zu {kopf[:7]}"
 
 
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def nur_main_merge(kopf, main_ref, cwd):
+    """The first parent A if kopf only merged a main commit into A, with exactly git's own clean merge as its
+    tree, else None. Any conflict or hand edit makes the tree differ, so it needs a fresh verdict."""
+    try:
+        eltern = git(cwd, "rev-list", "--parents", "-n1", kopf).split()[1:]
+        if len(eltern) != 2:
+            return None
+        a, m = eltern
+        if subprocess.run(["git", "merge-base", "--is-ancestor", m, main_ref], cwd=cwd).returncode != 0:
+            return None
+        # Exit code 1 means conflicts: the head then holds a hand-made resolution.
+        r = subprocess.run(["git", "merge-tree", "--write-tree", a, m], cwd=cwd, capture_output=True, text=True)
+        if r.returncode != 0 or r.stdout.split()[0] != git(cwd, "rev-parse", f"{kopf}^{{tree}}"):
+            return None
+        return a
+    except (subprocess.CalledProcessError, IndexError):
+        return None
+
+
+def urteil(kommentare, erlaubt, kopf, status_da, cwd, main_ref, tiefe=10):
+    """entscheide() for the head; without a verdict of its own, the MERGEN of A when the head only merged
+    main into A (also over a chain of such merges, up to `tiefe`)."""
+    zustand, grund = entscheide(kommentare, erlaubt, kopf, status_da)
+    if zustand in ("success", "failure") or not tiefe:
+        return zustand, grund
+    a = nur_main_merge(kopf, main_ref, cwd)
+    if a and urteil(kommentare, erlaubt, a, False, cwd, main_ref, tiefe - 1)[0] == "success":
+        return "success", f"Urteil von {a[:7]} übernommen, nur main hereingeholt"
+    return zustand, grund
+
+
 def gh_json(*args):
     return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout)
 
@@ -93,12 +131,19 @@ def main():
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
         ev = json.load(f)
     repo = os.environ["GITHUB_REPOSITORY"]
-    if "pull_request" not in ev["issue"]:
+    pr = ev.get("pull_request") or ev["issue"]
+    if "pull_request" not in ev and "pull_request" not in ev["issue"]:
         print("kein PR")
         return 0
-    nr = ev["issue"]["number"]
+    nr = pr["number"]
     erlaubt = konten(os.environ.get("URTEIL_KONTEN"))
     kopf = gh_json("api", f"repos/{repo}/pulls/{nr}")["head"]["sha"]
+    # Only git objects of the PR are fetched, never run: pull_request_target holds a write token.
+    try:
+        git(".", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main",
+            f"+refs/pull/{nr}/head:refs/remotes/pr/{nr}")
+    except subprocess.CalledProcessError as e:
+        print(f"git fetch: {e.stderr}")
     # Every run reads all comments, so a run that concurrency drops loses nothing: the next one sees it too.
     seiten = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/issues/{nr}/comments?per_page=100")
     kommentare = [(k["body"], k["user"]["login"]) for seite in seiten for k in seite]
@@ -107,12 +152,12 @@ def main():
     eigene = [st["description"] for st in gh_json("api", f"repos/{repo}/commits/{kopf}/statuses")
               if st["context"] == "pruefer"]
     status_da = bool(eigene) and "Text-PR" not in eigene
-    zustand, grund = entscheide(kommentare, erlaubt, kopf, status_da)
+    zustand, grund = urteil(kommentare, erlaubt, kopf, status_da, ".", "origin/main")
     print(f"#{nr}: {grund}")
     if zustand:
         subprocess.run(["gh", "api", f"repos/{repo}/statuses/{kopf}", "-f", f"state={zustand}",
                         "-f", "context=pruefer", "-f", f"description={grund}",
-                        "-f", f"target_url={ev['issue']['html_url']}"], check=True, capture_output=True)
+                        "-f", f"target_url={pr['html_url']}"], check=True, capture_output=True)
         print(f"Status pruefer = {zustand} auf {kopf}")
     return 0
 
@@ -187,8 +232,79 @@ def selbsttest():
         if soll:
             worte = [w for w, _ in freigabe.urteile([{"body": body}], kopf)]
             assert ("NACHBESSERN" in worte) == (soll == "failure") and worte, (name, worte)
+    selbsttest_merge()
     print("urteil-status: Selbsttest grün")
     return 0
+
+
+def selbsttest_merge():
+    """UE1 on a throwaway git repo: which merges of main keep the verdict of A."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        def g(*args):
+            return git(d, "-c", "user.name=t", "-c", "user.email=t@t", *args)
+
+        def datei(name, text, msg):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            g("add", name)
+            g("commit", "-qm", msg)
+            return g("rev-parse", "HEAD")
+
+        g("init", "-q", "-b", "main")
+        datei("x.txt", "1\n", "start")
+        g("checkout", "-qb", "pr")
+        a = datei("a.txt", "a\n", "A")
+        g("checkout", "-q", "main")
+        datei("m.txt", "m\n", "main 1")
+        g("checkout", "-q", "pr")
+        g("merge", "-q", "--no-edit", "main")
+        sauber = g("rev-parse", "HEAD")
+        erlaubt = konten(None)
+        merg = [(f"Urteil Prüfer: **MERGEN** (geprüft: {a})", "Oisela")]
+        nach = [(f"Urteil Prüfer: **NACHBESSERN** (geprüft: {sauber})", "Oisela")]
+
+        def ist(kopf, kommentare=merg):
+            return urteil(kommentare, erlaubt, kopf, False, d, "main")
+
+        assert ist(sauber) == ("success", f"Urteil von {a[:7]} übernommen, nur main hereingeholt"), ist(sauber)
+        assert ist(sauber, [])[0] is None, "ohne MERGEN zu A nichts"
+        assert ist(sauber, merg + nach)[0] == "failure", "NACHBESSERN zum Kopf sperrt"
+        assert ist(sauber, merg + [(f"Urteil Prüfer: **NACHBESSERN** (geprüft: {a})", "Oisela")])[0] is None, \
+            "NACHBESSERN zu A: nichts zu übernehmen"
+        # Chain: a second clean merge of main keeps A's verdict.
+        g("checkout", "-q", "main")
+        datei("m2.txt", "m2\n", "main 2")
+        g("checkout", "-q", "pr")
+        g("merge", "-q", "--no-edit", "main")
+        assert ist(g("rev-parse", "HEAD"))[0] == "success", "Kette"
+        # Hand edit inside the merge commit.
+        g("reset", "-q", "--hard", a)
+        g("merge", "-q", "--no-commit", "main")
+        with open(os.path.join(d, "a.txt"), "w", encoding="utf-8") as f:
+            f.write("heimlich\n")
+        g("commit", "-qam", "merge mit Handarbeit")
+        assert ist(g("rev-parse", "HEAD"))[0] is None, "Handarbeit im Merge"
+        # Merge of a commit that is not on main.
+        g("reset", "-q", "--hard", a)
+        g("checkout", "-qb", "seite", "main")
+        datei("s.txt", "s\n", "nicht main")
+        g("checkout", "-q", "pr")
+        g("merge", "-q", "--no-edit", "seite")
+        assert ist(g("rev-parse", "HEAD"))[0] is None, "Elter nicht auf main"
+        # Ordinary commit after A.
+        g("reset", "-q", "--hard", a)
+        assert ist(datei("a.txt", "b\n", "neu"))[0] is None, "normaler Commit"
+        # Conflict, resolved by hand.
+        g("reset", "-q", "--hard", a)
+        g("checkout", "-q", "main")
+        datei("a.txt", "main\n", "main 3")
+        g("checkout", "-q", "pr")
+        assert subprocess.run(["git", "merge", "-q", "main"], cwd=d, capture_output=True).returncode != 0
+        with open(os.path.join(d, "a.txt"), "w", encoding="utf-8") as f:
+            f.write("a\nmain\n")
+        g("commit", "-qam", "Konflikt gelöst")
+        assert ist(g("rev-parse", "HEAD"))[0] is None, "Konflikt"
 
 
 if __name__ == "__main__":

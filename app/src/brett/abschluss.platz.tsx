@@ -1,3 +1,4 @@
+import { SymbolBild } from "../design/SymbolBild";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { alteAnordnung, blattVon, confirmClosing, inPixeln, latestProposal, letzteRechnung, letzterAbschluss, readClosingProposal, loesungSpeichern, mindmap, raeumeAuf, schoeneLoesung, zugeklappt } from "./abschluss";
 import { tauriBrettApi, useVerlauf } from "./api";
@@ -25,8 +26,9 @@ export function AufraeumenKnopf({ brett }: Plaetze["kopf"]) {
   };
   return (
     <div className="wb-kopf-teil wb-kopf-aufraeumen">
-      <button type="button" aria-pressed={an} title={an ? "Zurück zur Anordnung vor dem Aufräumen" : "Als Mindmap ordnen; nichts wird gelöscht"} disabled={laeuft} onClick={klick}>
-        {an ? "Alte Anordnung" : "Aufräumen"}
+      <button type="button" className="wb-kopf-symbol mit-symbol" aria-pressed={an} title={an ? "Zurück zur Anordnung vor dem Aufräumen" : "Aufräumen: als Mindmap ordnen; nichts wird gelöscht"} disabled={laeuft} onClick={klick}>
+        <SymbolBild name={an ? "zurueck" : "uebersicht"} />
+        <span className="brett-wort">{an ? "Alte Anordnung" : "Aufräumen"}</span>
       </button>
       {fehler && (
         <span className="fehler klein" role="alert">

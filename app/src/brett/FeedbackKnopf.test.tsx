@@ -39,16 +39,17 @@ const tippe = (wert: string) => {
 };
 
 describe("Feedback an der Kachel (0.7, I1)", () => {
-  it("stands in the tutor window after enlarge, as in the design, not between field and reading aloud (test Z2, Z-E7)", async () => {
+  it("stands at the tiles only: the tutor window has none, the round button of the head is the one (Alessio, 3. 12.)", async () => {
     await import("./feedback.platz");
-    expect(gefuellt("hinten")).toBe(true);
+    expect(gefuellt("kachel")).toBe(true);
+    expect(gefuellt("hinten")).toBe(false);
     expect(gefuellt("rechts")).toBe(false);
   });
 
   it("gut or nicht gut, then Darstellung or Erklärung, a sentence if he likes; the core keeps it at the kind", async () => {
     act(() => root.render(<FeedbackKnopf brett={() => "B"} kachel="K" />));
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    act(() => knopf("⚑").click());
+    act(() => (host.querySelector('button[aria-label^="Feedback"]') as HTMLButtonElement).click());
     const senden = () => knopf("Senden");
     expect(senden().disabled).toBe(true);
     act(() => knopf("Darstellung").click());
@@ -75,7 +76,7 @@ describe("Feedback an der Kachel (0.7, I1)", () => {
     // „gut“ without a sentence is no rule, only a line in the history (18. 11.).
     invoke.mockResolvedValueOnce(null);
     act(() => root.render(<FeedbackKnopf brett={() => "B"} kachel="K" />));
-    act(() => knopf("⚑").click());
+    act(() => (host.querySelector('button[aria-label^="Feedback"]') as HTMLButtonElement).click());
     act(() => knopf("gut").click());
     act(() => knopf("Erklärung").click());
     await act(async () => knopf("Senden").click());
@@ -113,7 +114,7 @@ describe("Feedback an der Kachel (0.7, I1)", () => {
     document.head.appendChild(stil);
     try {
       act(() => root.render(<FeedbackKnopf brett={() => "B"} kachel="K" />));
-      expect(getComputedStyle(knopf("⚑")).minHeight).toBe("0");
+      expect(getComputedStyle((host.querySelector('button[aria-label^="Feedback"]') as HTMLButtonElement)).minHeight).toBe("0");
     } finally {
       stil.remove();
     }
@@ -152,7 +153,7 @@ describe("Feedback an der Kachel (0.7, I1)", () => {
   it("shows the core's refusal, and without a board points to the big button", async () => {
     invoke.mockRejectedValueOnce("Abgewiesen: `regel` widerspricht dem festen Kern");
     act(() => root.render(<FeedbackKnopf brett={() => "B"} kachel={null} />));
-    act(() => knopf("⚑").click());
+    act(() => (host.querySelector('button[aria-label^="Feedback"]') as HTMLButtonElement).click());
     act(() => knopf("nicht gut").click());
     act(() => knopf("Erklärung").click());
     act(() => tippe("Zu schnell."));
@@ -161,8 +162,8 @@ describe("Feedback an der Kachel (0.7, I1)", () => {
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Abgewiesen");
 
     act(() => root.render(<FeedbackKnopf brett={() => null} kachel={null} />));
-    act(() => knopf("⚑").click());
-    act(() => knopf("⚑").click());
+    act(() => (host.querySelector('button[aria-label^="Feedback"]') as HTMLButtonElement).click());
+    act(() => (host.querySelector('button[aria-label^="Feedback"]') as HTMLButtonElement).click());
     expect(host.querySelector("form")).toBeNull();
     expect(host.textContent).toContain("großen Feedback-Knopf");
     expect(gemerktBei(undefined)).toBe("Gemerkt für alle Blöcke.");

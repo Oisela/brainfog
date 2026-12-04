@@ -6,5 +6,6 @@
 #   element: Teil des gemeldeten Selektors (bei Überlappung „a ↔ b“)
 # Greift eine Ausnahme nicht mehr, schlägt die Prüfung fehl, bis die Zeile gestrichen ist.
 
-# Das Pop-up „Neu“ im Explorer liegt mit Absicht über dem Baum (0.5, 11); die Knöpfe darunter sind verdeckt.
-ueberlappung | dateien-neu | ↔ button.baum- | Pop-up „Neu“ über dem Baum, die Zeilen darunter sind verdeckt
+# Oberfläche aus dem UI-Entwicklermodus (3. und 4. 12.): bewusst so gebaut, er bessert dort nach.
+leer | einstellungen | akzent-punkt | Farbpunkte der Akzentfarbe: die Farbe ist das Symbol, der Name steht im aria-label
+ueberlappung | dateien-neu | notiz-info-link-knopf | Rückverweis-Knopf liegt neben „Zustimmen“ (Entwurf von Alessio), im Dev-Modus nachzumessen

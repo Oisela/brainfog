@@ -27,7 +27,7 @@ use lern_ki_http::{
 use lern_mcp::tutor::{blatt_eintragen, TutorKasten, Vorhaben};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 use crate::tutor::{blockierend, key_lesen, TutorState, TutorStueck, OHNE_STANDARD_KEY};
 use crate::verbindungen::{self, bezeichnung};
@@ -631,6 +631,7 @@ struct MeldenderKasten<'a> {
     innen: TutorKasten,
     kanal: &'a Channel<TutorStueck>,
     kachel_nr: usize,
+    live: Option<&'a crate::live::LiveState>,
 }
 
 impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
@@ -650,7 +651,12 @@ impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
                 aktion: Some(aktion),
             });
         }
-        self.innen.ausfuehren(aufruf)
+        let start = Instant::now();
+        let ergebnis = self.innen.ausfuehren(aufruf);
+        if let Some(live) = self.live {
+            live.merke_werkzeug(aufruf.name.clone(), start.elapsed().as_millis() as u64);
+        }
+        ergebnis
     }
 }
 
@@ -735,6 +741,7 @@ pub(crate) async fn frage_runde(
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
     let lektion = in_der_lektion(&vault, &kontext, getippt);
+    let vorige_abgebrochen = bitte.is_some();
     if let Some(bitte) = bitte {
         dazwischen(
             &tutor,
@@ -776,6 +783,7 @@ pub(crate) async fn frage_runde(
         bild,
         kanal,
         &mut abbruch,
+        vorige_abgebrochen,
     )
     .await;
     if ergebnis.is_ok() {
@@ -847,9 +855,11 @@ async fn runde_frei(
     bild: Option<korrektur::Foto>,
     kanal: Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
+    vorige_abgebrochen: bool,
 ) -> Result<FreiErgebnis, String> {
     // Everything of the turn counts, the key and the context too (0.8, S1).
     let beginn = Instant::now();
+    let live_state = app.try_state::<crate::live::LiveState>();
     let auftrag = getippt(&frage, ist_getippt).to_string();
     let daten = crate::sicherung::daten_ordner(app)?;
     let (v, modell) = modell_aus(&daten, zweck)?;
@@ -865,12 +875,18 @@ async fn runde_frei(
     );
     #[cfg(feature = "abo-motor")]
     if v.art == ART_ABO {
+        if let Some(l) = live_state.as_deref() {
+            l.merke_anfrage("abo", vorige_abgebrochen);
+        }
         let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
         return crate::abo_motor::frage(
-            tutor, vault, &daten, &modell, &aufwand, verlauf, frage, &auftrag, text, bild, kanal,
-            beginn,
+            app, tutor, vault, &daten, &modell, &aufwand, verlauf, frage, &auftrag, text, bild,
+            kanal, beginn,
         )
         .await;
+    }
+    if let Some(l) = live_state.as_deref() {
+        l.merke_anfrage("api", vorige_abgebrochen);
     }
     let retry = ist_getippt || zweck == Zweck::Vorbereiten;
     let max_tokens = max_tokens_fuer(zweck);
@@ -901,6 +917,7 @@ async fn runde_frei(
             &kanal,
             abbruch,
             beginn,
+            live_state.as_deref(),
         )
         .await;
     }
@@ -930,6 +947,7 @@ async fn runde_frei(
             &kanal,
             abbruch,
             beginn,
+            live_state.as_deref(),
         )
         .await;
     }
@@ -958,6 +976,7 @@ async fn runde_frei(
             &kanal,
             abbruch,
             beginn,
+            live_state.as_deref(),
         )
         .await;
     }
@@ -985,6 +1004,7 @@ async fn runde_frei(
         &kanal,
         abbruch,
         beginn,
+        live_state.as_deref(),
     )
     .await
 }
@@ -1006,6 +1026,7 @@ async fn api_frage<A: Anbieter + Sync>(
     kanal: &Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     beginn: Instant,
+    live: Option<&crate::live::LiveState>,
 ) -> Result<FreiErgebnis, String> {
     let wahl = skills::waehle(skills::FREI);
     let jetzt = Local::now().fixed_offset();
@@ -1013,11 +1034,15 @@ async fn api_frage<A: Anbieter + Sync>(
         innen: TutorKasten::neu(vault.clone(), &wahl, jetzt)?.mit_auftrag(auftrag),
         kanal,
         kachel_nr: 0,
+        live,
     };
     let stand = tutor.frei_stand.load(Ordering::SeqCst);
     let mut erstes_wort = None;
     let mut senden = |t: &str| {
         if !t.trim().is_empty() {
+            if let Some(l) = live.filter(|_| erstes_wort.is_none()) {
+                l.merke_erstes_token();
+            }
             erstes_wort.get_or_insert_with(Instant::now);
         }
         // A closed window only loses the live view; the turn itself finishes.

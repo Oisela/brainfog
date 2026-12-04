@@ -8,7 +8,7 @@ import { chat } from "./chat";
 import { lektionApi, plan } from "./lektion";
 import { bezug, eigenerText, kurzText, schrittAn, verschoben, weiterTat, WEITER } from "./stand";
 import { appZustand, meldeBuehne } from "../buehne/zustand";
-import { hoereTutorAnfragen, hoereVorlagen, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
+import { hoereTutorAnfragen, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
 import { freiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -116,6 +116,27 @@ describe("BrettAbspielen", () => {
     expect(box.textContent).toContain("Schritt 3 von 4");
     await klick("Zurück");
     expect(box.textContent).toContain("Schritt 2 von 4");
+  });
+
+  it("on the Tutor page the steps go into the tutor and back and on are arrows with their names (3. 12.)", async () => {
+    const platz = document.createElement("div");
+    platz.className = "hans-schritte-platz";
+    document.body.append(platz);
+    const seite = document.createElement("div");
+    seite.className = "tutor-whiteboard";
+    box.append(seite);
+    const innen = createRoot(seite);
+    await act(async () => innen.render(<BrettAbspielen stand={BEISPIEL} />));
+    const pfeile = [...platz.querySelectorAll<HTMLButtonElement>(".brett-schritte > .schritt-pfeil")];
+    expect(pfeile.map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([
+      ["←", "Zurück"],
+      ["→", "Weiter"],
+    ]);
+    expect(platz.querySelector("kbd")).toBeNull();
+    await act(async () => pfeile[1].click());
+    expect(platz.textContent).toContain("Schritt 2 von 4");
+    await act(async () => innen.unmount());
+    platz.remove();
   });
 
   it("plays a finished board again from the start", async () => {
@@ -293,37 +314,6 @@ describe("BrettAbspielen", () => {
       expect(gesendet).toEqual([]);
       wahl.remove();
       dialog.remove();
-    });
-
-    it("puts the element into the tutor's field with Frage dazu, for each element on screen", async () => {
-      const vorgelegt: [string, string | undefined][] = [];
-      hoereVorlagen((t, k) => vorgelegt.push([t, k]));
-      await zeige(BEISPIEL);
-      const fragen = [...box.querySelectorAll<HTMLButtonElement>(".brett-nachfrage")];
-      expect(fragen.map((b) => b.getAttribute("aria-label"))).toEqual(["Frage dazu: Brewster-Winkel", "Frage dazu: Reflexion an Glas"]);
-      // Enter on the button is the button's: it asks, it does not go on.
-      await enter(fragen[1]);
-      await act(async () => fragen[1].click());
-      expect(vorgelegt).toEqual([["Zu „Reflexion an Glas“: ", BEISPIEL.elemente[1].id]]);
-      expect(box.textContent).toContain("Schritt 1 von 4");
-      expect(gesendet).toEqual([]);
-    });
-
-    it("shows Frage dazu only at the element pointed at or focused (UI-KLEIN V1)", async () => {
-      await zeige(BEISPIEL);
-      const gezeigt = () => [...box.querySelectorAll(".brett-nachfrage.zeigt")].map((b) => b.getAttribute("aria-label"));
-      expect(gezeigt()).toEqual([]);
-      const [titel, kasten] = BEISPIEL.elemente;
-      const ueber = (z: Element) => act(async () => void z.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
-      await ueber(box.querySelector(`[data-id="${kasten.id}"]`)!);
-      expect(gezeigt()).toEqual(["Frage dazu: Reflexion an Glas"]);
-      // On its own button it stays, so the pointer can reach it.
-      await ueber(box.querySelectorAll(".brett-nachfrage")[1]);
-      expect(gezeigt()).toEqual(["Frage dazu: Reflexion an Glas"]);
-      await ueber(box.querySelector(".brett-raum")!);
-      expect(gezeigt()).toEqual([]);
-      await act(async () => void box.querySelector(`[data-id="${titel.id}"]`)!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
-      expect(gezeigt()).toEqual(["Frage dazu: Brewster-Winkel"]);
     });
   });
 

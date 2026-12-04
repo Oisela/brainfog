@@ -152,7 +152,11 @@ export function BrettFlaeche({
     const r = raum.current?.getBoundingClientRect();
     const ueber = (sel: string) => raum.current?.closest(".tutor-whiteboard")?.querySelector(sel)?.getBoundingClientRect();
     const bedeckt = r && unten.current ? r.bottom - unten.current.getBoundingClientRect().top : 0;
-    const x = r ? Math.max(0, (ueber(".wb-werkzeuge")?.right ?? r.left) - r.left) : 0;
+    // `.wb-werkzeuge` sits inside `.wb-kopf` at the top since 3. 12.; only subtract it when docked vertically on the left.
+    const wb = raum.current?.closest(".tutor-whiteboard");
+    const werkzeuge = ueber(".wb-werkzeuge");
+    const linksWerkzeug = werkzeuge && !wb?.querySelector(".wb-kopf .wb-werkzeuge");
+    const x = r && linksWerkzeug ? Math.max(0, werkzeuge.right - r.left) : 0;
     // The pinned „Angaben & Hinweis“ floats under the head: what is shown starts below it (F5, point 4).
     const y = r ? Math.max(0, Math.max(ueber(".wb-kopf")?.bottom ?? r.top, ueber(".uebung-angaben")?.bottom ?? 0) - r.top) : 0;
     const rand = ueber(".wb-rand");
@@ -1149,11 +1153,18 @@ export function BrettFlaeche({
       <button type="button" aria-label="Vergrößern" onClick={() => zoomMitte(1.25)}>
         +
       </button>
+      {/* In the head of the page "Tutor" only the symbol shows, elsewhere only the words (tutor-seite.css). */}
       <button type="button" title="Ganzes Brett (0)" onClick={() => zeige(null)}>
-        Ganzes Brett <kbd>0</kbd>
+        <SymbolBild name="vergroessern" />
+        <span className="brett-wort">
+          Ganzes Brett <kbd>0</kbd>
+        </span>
       </button>
       <button type="button" title="Zum Schritt (Z)" onClick={() => zumSchritt()}>
-        Zum Schritt <kbd>Z</kbd>
+        <SymbolBild name="ziel" />
+        <span className="brett-wort">
+          Zum Schritt <kbd>Z</kbd>
+        </span>
       </button>
       {/* Last, so appearing moves nothing under the pointer (F9). */}
       {blick && !folgend && (
@@ -1276,7 +1287,7 @@ export function BrettFlaeche({
             {dazu?.(kisten)}
             {/* The button at a tile asks whether it has a frame (I1). */}
             <RahmenKontext.Provider value={rahmen}>
-              <KachelPlaetze elemente={elemente} kisten={kisten} brett={stand.id} />
+              <KachelPlaetze elemente={elemente} kisten={kisten} brett={stand.id} nur={wahl} />
             </RahmenKontext.Provider>
             <Steckplatz platz="ebene" stand={stand} kisten={kisten} />
             {elemente.map((el) => {
@@ -1390,7 +1401,8 @@ export function BrettFlaeche({
             key={kachel.id}
             el={kachel}
             links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
-            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y}
+            // The file name above the tile grows with the zoom, the bar does not: it steps above the name.
+            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y - (dateiname(kachel) ? Math.max(0, 30 * kam.k - 24) : 0)}
             entferne={() => entferne(kachel)}
             zoome={() => {
               folge(false);

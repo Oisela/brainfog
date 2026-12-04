@@ -86,22 +86,24 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
 
   const seite = () => ziel.querySelector(".tutor-whiteboard")!;
   const knopf = (text: string) => [...ziel.querySelectorAll<HTMLButtonElement>(".wb-pdf button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
-  const reiter = () => ziel.querySelector<HTMLButtonElement>(".wb-pdf-reiter");
+  // No tab at the edge any more (3. 12.): the folder beside the plus in the head opens and closes the bar.
+  const reiter = () => ziel.querySelector<HTMLButtonElement>('.wb-kopf button[aria-label="Dateien"]')!;
   const pdf = () => ziel.querySelector("[data-testid=pdf]");
 
   it("opens the only PDF of the cortex at once when he clicks the tab (point 10)", async () => {
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }));
-    await act(async () => reiter()!.click());
+    await act(async () => reiter().click());
     await act(() => vi.waitFor(() => expect(pdf()!.textContent).toBe("T3/Skriptum.pdf S. 1")));
     expect(ziel.querySelector(".wb-pdf-wahl")).toBeNull();
   });
 
-  it("is a small tab at the edge until he opens it, and offers his PDFs when none was shown yet (point 10)", async () => {
+  it("is nothing until he opens it with the folder in the head, and offers his PDFs when none was shown yet (point 10)", async () => {
     expect(ziel.querySelector(".wb-pdf")).toBeNull();
     expect(seite().classList.contains("pdf-offen")).toBe(false);
+    expect(reiter().getAttribute("aria-pressed")).toBe("false");
     expect(pdfLeiste.da()).toBe(true);
-    await act(async () => reiter()!.click());
-    expect(reiter()).toBeNull();
+    await act(async () => reiter().click());
+    expect(reiter().getAttribute("aria-pressed")).toBe("true");
     expect(seite().classList.contains("pdf-offen")).toBe(true);
     // No whiteboard, no cortex: every PDF that is on this device, of the vaults that are here.
     const wahl = () => [...ziel.querySelectorAll<HTMLButtonElement>(".wb-pdf-wahl button")];
@@ -160,7 +162,7 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
 
     await act(async () => knopf("Schließen").click());
     expect(pdf()).toBeNull();
-    await act(async () => reiter()!.click());
+    await act(async () => reiter().click());
     expect(pdf()!.textContent).toBe(`${SKRIPT} S. 43`);
     expect(log().filter((e) => e.art === "wb_pdf_geoeffnet")).toHaveLength(2);
 
@@ -168,12 +170,12 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     pdfLeiste.leere();
     await aufbauen();
     expect(pdf()).toBeNull();
-    await act(async () => reiter()!.click());
+    await act(async () => reiter().click());
     expect(pdf()!.textContent).toBe(`${SKRIPT} S. 43`);
   });
 
   it("moves from right to left and stays there (point 27)", async () => {
-    await act(async () => reiter()!.click());
+    await act(async () => reiter().click());
     expect(seite().classList.contains("pdf-rechts")).toBe(true);
     await act(async () => knopf("Nach links").click());
     expect(seite().classList.contains("pdf-links")).toBe(true);
@@ -182,7 +184,7 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     pdfLeiste.leere();
     await aufbauen();
     expect(seite().classList.contains("pdf-links")).toBe(true);
-    await act(async () => reiter()!.click());
+    await act(async () => reiter().click());
     expect(knopf("Nach rechts")).toBeDefined();
   });
 
@@ -263,7 +265,7 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     // Another whiteboard, after a lesson or from the overview: the old script is not its own.
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B2", titel: "Wellen" }));
     expect(pdf()).toBeNull();
-    expect(reiter()).not.toBeNull();
+    expect(reiter().getAttribute("aria-pressed")).toBe("false");
   });
 
   it("is a narrow column as in the design, not a third of the whiteboard (test Z2, Z-E7)", () => {
