@@ -1,0 +1,428 @@
+/* The constellation hangs in a sky: no ground of its own, and always the night colors, because
+   that sky has only the one look. Whatever it lies on decides what is behind it. */
+.sternbild {
+  --sb-text: #f4f5f8;
+  --sb-leise: #cdd2df;
+  --sb-linie: #ffffff2b;
+  --sb-glas: #0c1120d9;
+  --sb-kaum: #a5abba;
+  --sb-wackelig: #f2c76c;
+  --sb-sitzt: #7be9bb;
+  /* Semantic star colors (0.8, E3) derived from tokens.css, brightened for the night sky. */
+  --sb-allein: color-mix(in srgb, var(--farbe-allein) 65%, var(--sb-sitzt));
+  --sb-gefuehrt: color-mix(in srgb, var(--farbe-hilfe) 65%, var(--sb-wackelig));
+  --sb-offen: var(--sb-kaum);
+  --sb-neu: #9accff;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--sb-text);
+  background: transparent;
+}
+.sternbild:focus-visible {
+  outline: 2px solid var(--sb-neu);
+  outline-offset: -2px;
+}
+
+/* The colors of the areas: a breath, the sky stays what you see. */
+.sternbild-nebel {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.28;
+  pointer-events: none;
+}
+.sternbild-leinwand {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* The drag belongs to the point, also on a touch screen. */
+  touch-action: none;
+  user-select: none;
+}
+.sternbild-leinwand.griff {
+  cursor: grab;
+}
+.sternbild-leinwand.griff:active {
+  cursor: grabbing;
+}
+
+.sternbild-kopf {
+  position: absolute;
+  top: var(--s3);
+  left: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-width: calc(100% - 2 * var(--s3));
+  pointer-events: none;
+}
+.sternbild-kopf h2 {
+  margin: 0;
+  /* Headings take the ink of the page otherwise; the constellation is always night. */
+  color: var(--sb-text);
+  font-weight: 800;
+  text-shadow: 0 1px 12px #000a;
+}
+.sternbild-modi {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  pointer-events: auto;
+}
+.sternbild-chip {
+  min-height: 0;
+  height: auto;
+  padding: 5px 12px;
+  border: 1px solid var(--sb-linie);
+  border-radius: 999px;
+  background: #0c111ca6;
+  color: var(--sb-text);
+  font-size: var(--t-xs);
+  font-weight: 500;
+}
+.sternbild-chip:hover {
+  background: #0c111ca6;
+  border-color: var(--sb-leise);
+}
+.sternbild-chip[aria-pressed="true"],
+.sternbild-chip[aria-pressed="true"]:hover {
+  background: var(--sb-text);
+  border-color: var(--sb-text);
+  color: #0b0f1a;
+}
+.sternbild-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 11px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-xs);
+  text-shadow: 0 1px 6px #000c;
+}
+.sternbild-legende li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sternbild-legende i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.sternbild i.stufe-kaum {
+  background: var(--sb-kaum);
+}
+.sternbild i.stufe-wackelig {
+  background: var(--sb-wackelig);
+}
+.sternbild i.stufe-sitzt {
+  background: var(--sb-sitzt);
+}
+.sternbild-neu {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--sb-neu);
+  text-shadow: 0 1px 6px #000c;
+}
+
+.sternbild-zoom {
+  position: absolute;
+  left: var(--s2);
+  bottom: var(--s2);
+  display: flex;
+  gap: var(--s1);
+}
+.sternbild-zoom button {
+  min-width: var(--knopf-h);
+  padding: 0 var(--s2);
+  border: 1px solid var(--sb-linie);
+  background: #0c111ca6;
+  color: var(--sb-text);
+}
+.sternbild-zoom button:hover {
+  background: #ffffff14;
+}
+
+.sternbild-tafel {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: min(300px, calc(100% - 2 * var(--s3)));
+  max-height: calc(100% - 2 * var(--s3));
+  overflow: auto;
+  padding: var(--s3);
+  border: 1px solid #ffffff24;
+  border-radius: var(--r-md);
+  background: var(--sb-glas);
+  backdrop-filter: blur(10px);
+}
+.sternbild-tafel h2 {
+  margin: 0;
+  color: var(--sb-text);
+  padding-right: 26px;
+  font-weight: 800;
+  text-wrap: balance;
+}
+.sternbild-tafel p {
+  margin: 0;
+}
+.sternbild-tafel .klein {
+  color: var(--sb-leise);
+}
+.sternbild-tafel section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.sternbild-zu {
+  position: absolute;
+  top: var(--s1);
+  right: var(--s1);
+  min-height: 0;
+  height: auto;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--sb-leise);
+  font-size: 18px;
+  line-height: 1;
+}
+.sternbild-zu:hover {
+  background: none;
+  color: var(--sb-text);
+}
+.sternbild-stand {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.sternbild-stand b {
+  font-weight: 600;
+}
+.sternbild-mess {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--sb-linie);
+}
+.sternbild-mess i {
+  display: block;
+  height: 100%;
+}
+.sternbild-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sternbild-reihe {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--sb-text);
+  font: inherit;
+  text-align: left;
+}
+.sternbild-reihe:hover {
+  background: #ffffff14;
+}
+.sternbild-reihe.zwei-zeilen {
+  flex-direction: column;
+  gap: 1px;
+}
+.sternbild-reihe small {
+  color: var(--sb-leise);
+  font-size: var(--t-xs);
+}
+.sternbild-tage {
+  color: var(--sb-leise);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sternbild-tat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sternbild-knopf {
+  min-height: 0;
+  height: auto;
+  padding: 9px 11px;
+  border: 1px solid var(--sb-linie);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--sb-text);
+  font: inherit;
+  text-align: left;
+}
+.sternbild-knopf:hover {
+  background: #ffffff14;
+}
+.sternbild-knopf.haupt,
+.sternbild-knopf.haupt:hover {
+  background: var(--sb-text);
+  border-color: var(--sb-text);
+  color: #0b0f1a;
+  font-weight: 600;
+}
+
+.sternbild-leer {
+  display: grid;
+  place-content: center;
+  gap: var(--s2);
+  padding: var(--s4);
+  color: var(--sb-leise);
+  text-align: center;
+}
+.sternbild-leer h2 {
+  margin: 0;
+  color: var(--sb-text);
+  font-weight: 800;
+}
+.sternbild-leer p {
+  margin: 0;
+}
+
+/* Topic detail block (0.8, E3): two conic-gradient circles, "Gelernt mit" + 1-click topic select, "Was bei dir wirkt". */
+.sb-thema-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.sb-werte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.sb-wert {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-s);
+}
+.sb-kreis {
+  --c: var(--muted);
+  --p: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex: none;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--rule) 0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  position: relative;
+}
+.sb-kreis::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--sheet);
+}
+.sternbild-tafel .sb-kreis {
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--sb-linie) 0);
+}
+/* On the see-through panel the hole is cut out, so the sky shows instead of a painted disc. */
+.sternbild-tafel .sb-kreis:not(.voll) {
+  mask: radial-gradient(closest-side, transparent 60%, black 61%);
+}
+.sternbild-tafel .sb-kreis::after {
+  display: none;
+}
+.sb-kreis.voll {
+  background: var(--c);
+  color: var(--on-accent);
+}
+.sb-kreis.voll::after {
+  display: none;
+}
+.sb-kreis-allein {
+  --c: var(--farbe-allein);
+}
+.sb-kreis-gefuehrt {
+  --c: var(--farbe-hilfe);
+}
+.sb-kreis-offen {
+  --c: var(--muted);
+}
+.sternbild-tafel .sb-kreis-allein {
+  --c: var(--sb-allein);
+}
+.sternbild-tafel .sb-kreis-gefuehrt {
+  --c: var(--sb-gefuehrt);
+}
+.sternbild-tafel .sb-kreis-offen {
+  --c: var(--sb-offen);
+}
+.sb-status-wort.farbe-allein {
+  color: var(--sb-allein);
+  font-weight: 600;
+}
+.sb-status-wort.farbe-gefuehrt {
+  color: var(--sb-gefuehrt);
+  font-weight: 600;
+}
+.sb-status-wort.farbe-offen {
+  color: var(--sb-offen);
+}
+.sb-quellen {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  font-size: var(--t-s);
+}
+.sb-eintrag {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.sb-thema-wahl {
+  font-size: var(--t-xs);
+  max-width: 100%;
+}
+/* WebKitGTK draws a select in the native look of the color scheme and ignores its background; the
+   panel is always dark, so without this the light text stood on white in the light theme. */
+.sternbild-tafel .sb-thema-wahl {
+  color-scheme: dark;
+  background: var(--sb-glas);
+  color: var(--sb-text);
+  border-color: var(--sb-linie);
+}
+
+@media (max-width: 760px) {
+  .sternbild-tafel {
+    top: auto;
+    bottom: var(--s3);
+    left: var(--s3);
+    width: auto;
+    max-height: 56%;
+  }
+}

@@ -1,0 +1,2070 @@
+//! The free tutor on the Claude subscription (feature `abo-motor`): each question starts the local
+//! `claude` CLI once, non-interactively. The CLI brings only the tool loop. It is the same tutor as
+//! on an API key (0.6, T1): the same system text from the skills, the same tools (`lern-mcp --rolle
+//! tutor` offers the catalog of `lern_core::skills` and nothing of the bridge), and the conversation
+//! comes from the log of the chat, not from a session of the CLI, so a chat goes on over whichever
+//! connection is set. A published build leaves the feature out and this file with it.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lern_core::bretter::arten;
+use lern_core::dialog::{Bitte, Wahl};
+use lern_core::korrektur::Foto;
+use lern_core::skills::{self, Klasse};
+use lern_core::Vault;
+use lern_ki_http::{
+    anfrage_aus, gespraech, Anfrage, Antwort as ApiAntwort, Austausch, HttpFehler, PanelStand,
+    StopGrund, Transport, Werkzeugaufruf, FREI_MAX_TOKENS, FREI_OHNE_ANTWORT, FREI_ZU_LANG,
+    LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE,
+};
+use serde_json::{json, Value};
+use tauri::ipc::Channel;
+
+use crate::tutor::{TutorState, TutorStueck};
+use crate::tutor_frei::{gemessen, merke_mit_aufruf, FreiErgebnis, ABGEBROCHEN};
+
+const NICHT_GEFUNDEN: &str = "Claude Code (`claude`) ist auf diesem Rechner nicht zu finden. Installier es oder stell unter Einstellungen › Verbindungen auf den API-Schlüssel um.";
+const NICHT_ANGEMELDET: &str = "Claude Code ist nicht angemeldet. Starte einmal `claude` im Terminal und melde dich mit /login an.";
+const LIMIT: &str = "Das Limit des Claude-Abos ist erreicht.";
+const OHNE_LERN_MCP: &str = "`lern-mcp` ist nicht zu finden; ohne die Brücke hat der Tutor keine Werkzeuge. Siehe Einstellungen › MCP.";
+const MCP_KAPUTT: &str = "Claude Code konnte `lern-mcp` nicht starten. Siehe Einstellungen › MCP.";
+
+/// How long `claude` may say nothing before it counts as hung. Generous: a tool call is silent too.
+const STILLE: Duration = Duration::from_secs(10 * 60);
+
+/// How long `claude` may take to exit on its own after its output ended, before its group is ended.
+const ENDE: Duration = Duration::from_secs(5);
+
+/// What would make `claude` bill the API or reach another provider instead of the subscription.
+/// The subscription tutor shows 0 $ and has no budget lock, so none of these may reach it. Names
+/// from the CLI 2.1.322; its login (`CLAUDE_CODE_OAUTH_*`) and the model defaults stay.
+const FREMDE_ABRECHNUNG: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_HOST",
+    "ANTHROPIC_UNIX_SOCKET",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_GATEWAY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_AWS_API_KEY",
+    "ANTHROPIC_AWS_BASE_URL",
+    "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
+];
+
+/// `claude` from `PATH`, else from where its installer puts it: started from the desktop menu the
+/// app gets the session's `PATH`, which lacks `~/.local/bin` (0.6.1).
+fn claude_programm(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> PathBuf {
+    let im_path =
+        path.is_some_and(|p| std::env::split_paths(p).any(|d| d.join("claude").is_file()));
+    let daneben = home.filter(|_| !im_path).and_then(|h| {
+        [".local/bin/claude", ".claude/local/claude"]
+            .map(|r| h.join(r))
+            .into_iter()
+            .find(|p| p.is_file())
+    });
+    daneben.unwrap_or_else(|| "claude".into())
+}
+
+/// `claude` with the app's environment minus [`FREMDE_ABRECHNUNG`], without a console window.
+fn claude() -> Command {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut c = Command::new(claude_programm(
+        std::env::var_os("PATH").as_deref(),
+        home.as_deref(),
+    ));
+    for v in FREMDE_ABRECHNUNG {
+        c.env_remove(v);
+    }
+    lern_core::sync::ohne_konsole(&mut c);
+    c
+}
+
+/// Mitspielen (0.8, N3): without it the API holds back each parameter of a tool call until it is
+/// generated whole (`block`, then all `elemente`), so a new block could only play once complete.
+/// With it the CLI sets `eager_input_streaming` on every tool.
+const FEIN_STREAMEN: &str = "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING";
+
+/// The CLI for a question of the free tutor, whose `brett_block` plays while it is written.
+fn frei_befehl() -> Command {
+    let mut c = claude();
+    c.env(FEIN_STREAMEN, "1");
+    c
+}
+
+/// How the CLI names the bridge; its tools are then `mcp__lern__…`.
+const SERVER: &str = "lern";
+
+#[derive(Debug, Default)]
+pub struct AboState {
+    kind: Mutex<Option<Child>>,
+    abgebrochen: AtomicBool,
+}
+
+impl AboState {
+    /// Ends the running `claude` for real, with everything it started.
+    pub fn abbrechen(&self) {
+        self.abgebrochen.store(true, Ordering::SeqCst);
+        if let Some(k) = self.kind.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            beenden(k);
+        }
+    }
+}
+
+/// A child of `claude` holding its pipes would keep the read waiting, so the whole group goes.
+fn beenden(k: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(gruppe) = i32::try_from(k.id()) {
+        // SAFETY: a plain signal to the group `lauf` made for this child, not yet reaped.
+        unsafe {
+            libc::kill(-gruppe, libc::SIGKILL);
+        }
+    }
+    // Windows has no process groups: `taskkill /T` takes the children (`lern-mcp`) along.
+    // 0x08000000 = CREATE_NO_WINDOW, else a console flashes up.
+    #[cfg(windows)]
+    let _ = std::os::windows::process::CommandExt::creation_flags(
+        Command::new("taskkill").args(["/T", "/F", "/PID", &k.id().to_string()]),
+        0x0800_0000,
+    )
+    .output();
+    let _ = k.kill();
+}
+
+/// Only `lern-mcp` on the open vault, as the tutor: the tools and the view of the tutor with an API
+/// key (`docs/format/tutor-werkzeuge.md`), nothing of the bridge.
+/// The kind and how exact his question `auftrag` asks for ([`arten::aus_auftrag`],
+/// [`arten::genauigkeit_aus_auftrag`]) are held by the role for the first block.
+pub fn mcp_konfig(lern_mcp: &Path, vault: &Path, auftrag: &str, seit_ms: Option<i64>) -> String {
+    let mut args: Vec<String> = vec![
+        "--vault".into(),
+        vault.to_string_lossy().into(),
+        "--rolle".into(),
+        "tutor".into(),
+    ];
+    if let Some(e) = arten::aus_auftrag(auftrag) {
+        args.extend(["--art".into(), e.key.into()]);
+    }
+    if let Some(g) = arten::genauigkeit_aus_auftrag(auftrag) {
+        let key = serde_json::to_value(g).unwrap_or_default();
+        args.extend([
+            "--genauigkeit".into(),
+            key.as_str().unwrap_or_default().into(),
+        ]);
+    }
+    if let Some(ms) = seit_ms {
+        args.extend(["--seit".into(), ms.to_string()]);
+    }
+    json!({"mcpServers": {SERVER: {
+        "command": lern_mcp.to_string_lossy(),
+        "args": args,
+    }}})
+    .to_string()
+}
+
+/// The whole call except the conversation, which goes in on stdin: a question starting with `-` must
+/// never read as a switch. `aufwand` is the effort of the tutor window, as on the API (0.7, K8).
+pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system: &str) -> Vec<String> {
+    [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        modell,
+        "--effort",
+        aufwand,
+        "--system-prompt",
+        system,
+        "--mcp-config",
+        mcp,
+        "--strict-mcp-config",
+        // No built-in tool: no shell, no files, no web. The bridge is all it has.
+        "--tools",
+        "",
+        "--allowedTools",
+        "mcp__lern",
+        // Whatever is not allowed above is refused, nobody is asked.
+        "--permission-mode",
+        "dontAsk",
+        // No settings, hooks or CLAUDE.md, neither the user's nor any above the working folder.
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        // The chat is in the log of the vault; a session of the CLI would be a second memory.
+        "--no-session-persistence",
+    ]
+    .map(String::from)
+    .into()
+}
+
+/// One question as the CLI gets it: the arguments, and the conversation for stdin. System text and
+/// history are those of the tutor with an API key (`frei_zug`); only the tools reach the model
+/// another way, through `mcp`.
+#[allow(clippy::too_many_arguments)]
+pub fn vorbereitet(
+    modell: &str,
+    aufwand: &str,
+    mcp: &str,
+    kontext: &str,
+    gemerkt: &[String],
+    verlauf: &[Austausch],
+    frage: &str,
+    bild: Option<&Foto>,
+) -> (Vec<String>, String) {
+    let anfrage = anfrage_aus(&Bitte {
+        system: skills::system_text_mit(&skills::waehle(skills::FREI), kontext, gemerkt),
+        nachrichten: gespraech(verlauf, frage),
+        werkzeuge: Vec::new(),
+        wahl: Wahl::Auto,
+    });
+    let mut args = argumente(modell, aufwand, mcp, &anfrage.system);
+    let text = abschrift(&anfrage);
+    let eingabe = match bild {
+        Some(f) => {
+            args.extend(["--input-format".into(), "stream-json".into()]);
+            format!(
+                "{}\n",
+                json!({
+                    "type": "user",
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": text},
+                            {"type": "image", "source": {"type": "base64", "media_type": f.medientyp, "data": f.daten}}
+                        ]
+                    }
+                })
+            )
+        }
+        None => text,
+    };
+    (args, eingabe)
+}
+
+/// An answer without a word would look finished with nothing on the screen, as with an API key.
+/// A write and no word is an answer too (a block on the whiteboard needs no sentence).
+fn nie_leer(mut a: Antwort, stueck: &mut dyn FnMut(&str)) -> Antwort {
+    if a.zu_lang {
+        // The same hint and separator as with an API key (`frei_zug`).
+        let trenner = if a.text.trim().is_empty() { "" } else { "\n\n" };
+        for t in [trenner, FREI_ZU_LANG] {
+            a.text.push_str(t);
+            stueck(t);
+        }
+    } else if a.text.trim().is_empty() && !a.geschrieben {
+        a.text = FREI_OHNE_ANTWORT.to_string();
+        stueck(FREI_OHNE_ANTWORT);
+    }
+    a
+}
+
+/// A finished run.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Antwort {
+    pub text: String,
+    /// What `--json-schema` asked for, from the `result` line.
+    pub strukturiert: Option<Value>,
+    /// The tutor called a writing tool in this run.
+    // shortcut: the stream does not say whether the write went through; read the tool result
+    // lines if a refused block must count as nothing.
+    pub geschrieben: bool,
+    /// The CLI gave up because the answer hit its output limit; `text` is what came until then.
+    pub zu_lang: bool,
+    /// When the tutor's first word came (0.8, S1).
+    pub erstes_wort: Option<Instant>,
+    /// Calls of the model that ended on a tool call (0.8, S1).
+    pub werkzeug_runden: u32,
+    /// Its tool calls in the order they came (0.8, N3).
+    pub aufrufe: Vec<Aufruf>,
+}
+
+/// One tool call of a run as it came (0.8, N3).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Aufruf {
+    pub werkzeug: String,
+    pub start: Instant,
+    pub fertig: Option<Instant>,
+    /// When each step of a `brett_block` went to the app before the call was complete.
+    pub vorab: Vec<Instant>,
+    pub abgelehnt: bool,
+}
+
+/// The calls in ms from `beginn`, as the chat logs them.
+pub fn aufrufzeiten(beginn: Instant, aufrufe: &[Aufruf]) -> Vec<lern_core::gefuehrt::Aufrufzeit> {
+    let ms = |t: Instant| u32::try_from((t - beginn).as_millis()).unwrap_or(u32::MAX);
+    aufrufe
+        .iter()
+        .map(|a| lern_core::gefuehrt::Aufrufzeit {
+            werkzeug: a.werkzeug.clone(),
+            start_ms: ms(a.start),
+            fertig_ms: a.fertig.map(ms),
+            vorab_ms: a.vorab.iter().copied().map(ms).collect(),
+            abgelehnt: a.abgelehnt,
+        })
+        .collect()
+}
+
+/// What the stream said so far.
+#[derive(Debug, Default)]
+struct Strom {
+    text: String,
+    /// `is_error` and `result` of the last line.
+    ende: Option<(bool, String)>,
+    strukturiert: Option<Value>,
+    /// The run ended on the output limit (`api_error` of the last line).
+    zu_lang: bool,
+    neuer_block: bool,
+    /// Something stands in the window already.
+    gezeigt: bool,
+    geschrieben: bool,
+    erstes_wort: Option<Instant>,
+    werkzeug_runden: u32,
+    /// Mitspielen (0.8, S5): the `brett_block` call being written, its preview ID and how many
+    /// steps went ahead.
+    block_aufruf: Option<(String, String, usize)>,
+    /// What can play of it now, for the app (`bretter::vorab`), with the preview ID.
+    vorab: Option<(String, Value)>,
+    /// Each call with its ID (for its result) and stream index (for its end), 0.8, N3.
+    aufrufe: Vec<(String, u64, Aufruf)>,
+}
+
+impl Strom {
+    /// The app showed the first `schritte` steps of the block being written.
+    fn vorab_gezeigt(&mut self, schritte: usize) {
+        if let Some((_, _, a)) = self.aufrufe.last_mut() {
+            let jetzt = Instant::now();
+            a.vorab.resize(schritte.max(a.vorab.len()), jetzt);
+        }
+    }
+
+    /// `t` goes to the window, and into the answer that is kept only if `behalten`.
+    fn anhaengen(&mut self, t: &str, behalten: bool, stueck: &mut dyn FnMut(&str)) {
+        if std::mem::take(&mut self.neuer_block) {
+            if self.gezeigt {
+                stueck("\n\n");
+            }
+            if behalten && !self.text.is_empty() {
+                self.text.push_str("\n\n");
+            }
+        }
+        if behalten {
+            self.text.push_str(t);
+            if !t.trim().is_empty() {
+                self.erstes_wort.get_or_insert_with(Instant::now);
+            }
+        }
+        self.gezeigt |= !t.is_empty();
+        stueck(t);
+    }
+
+    fn zeile(&mut self, zeile: &str, stueck: &mut dyn FnMut(&str)) -> Result<(), String> {
+        // Anything that is not one of its JSON lines is not ours to read.
+        let Ok(v) = serde_json::from_str::<Value>(zeile) else {
+            return Ok(());
+        };
+        match v["type"].as_str() {
+            Some("system") if v["subtype"] == "init" => {
+                let lern = v["mcp_servers"]
+                    .as_array()
+                    .and_then(|l| l.iter().find(|s| s["name"] == SERVER));
+                if lern.is_some_and(|s| s["status"] == "failed") {
+                    return Err(MCP_KAPUTT.into());
+                }
+            }
+            // Only the tutor itself speaks into the window, no subagent.
+            Some("stream_event") if v["parent_tool_use_id"].is_null() => {
+                let e = &v["event"];
+                match e["type"].as_str() {
+                    Some("content_block_start") if e["content_block"]["type"] == "text" => {
+                        self.neuer_block = true;
+                    }
+                    // Writes need no click here, so every call stands in the window as its own line.
+                    Some("content_block_start") if e["content_block"]["type"] == "tool_use" => {
+                        let n = e["content_block"]["name"].as_str().unwrap_or("");
+                        let n: String = n
+                            .strip_prefix("mcp__lern__")
+                            .unwrap_or(n)
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        let liest = skills::werkzeug(&n).is_some_and(|w| w.klasse == Klasse::Lesen);
+                        let art = if liest {
+                            "Werkzeug"
+                        } else {
+                            "Werkzeug schreibt"
+                        };
+                        self.neuer_block = true;
+                        self.geschrieben |= !liest;
+                        self.block_aufruf = (n == "brett_block")
+                            .then(|| (lern_core::Id::new().to_string(), String::new(), 0));
+                        let id = e["content_block"]["id"].as_str().unwrap_or("").to_string();
+                        let aufruf = Aufruf {
+                            werkzeug: n.clone(),
+                            start: Instant::now(),
+                            fertig: None,
+                            vorab: Vec::new(),
+                            abgelehnt: false,
+                        };
+                        let index = e["index"].as_u64().unwrap_or(0);
+                        self.aufrufe.push((id, index, aufruf));
+                        // Only shown: kept in the chat, the model would copy it as text next time
+                        // instead of calling the tool (audit 0.6, 8). On the API it is never text.
+                        self.anhaengen(&format!("*{art}: `{n}`*"), false, stueck);
+                        self.neuer_block = true;
+                    }
+                    Some("content_block_delta") if e["delta"]["type"] == "text_delta" => {
+                        self.anhaengen(e["delta"]["text"].as_str().unwrap_or(""), true, stueck);
+                    }
+                    Some("content_block_delta") if e["delta"]["type"] == "input_json_delta" => {
+                        if let Some((id, json, gespielt)) = &mut self.block_aufruf {
+                            json.push_str(e["delta"]["partial_json"].as_str().unwrap_or(""));
+                            let v = lern_core::bretter::vorab::vorab(json);
+                            let n = v.as_ref().map_or(0, |v| {
+                                v["block"]["schritte"].as_array().map_or(0, Vec::len)
+                            });
+                            if n > *gespielt {
+                                *gespielt = n;
+                                self.vorab = v.map(|v| (id.clone(), v));
+                            }
+                        }
+                    }
+                    Some("message_delta") if e["delta"]["stop_reason"] == "tool_use" => {
+                        self.werkzeug_runden += 1;
+                    }
+                    Some("content_block_stop") => {
+                        if let Some((_, i, a)) = self.aufrufe.last_mut() {
+                            if Some(*i) == e["index"].as_u64() && a.fertig.is_none() {
+                                a.fertig = Some(Instant::now());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("user") if v["parent_tool_use_id"].is_null() => {
+                let inhalt = v["message"]["content"].as_array().into_iter().flatten();
+                for r in inhalt.filter(|r| r["type"] == "tool_result" && r["is_error"] == true) {
+                    let id = r["tool_use_id"].as_str();
+                    if let Some((_, _, a)) = self
+                        .aufrufe
+                        .iter_mut()
+                        .find(|(i, _, _)| Some(i.as_str()) == id)
+                    {
+                        a.abgelehnt = true;
+                    }
+                }
+            }
+            Some("result") => {
+                let r = v["result"].as_str().or(v["subtype"].as_str()).unwrap_or("");
+                self.ende = Some((v["is_error"].as_bool().unwrap_or(false), r.to_string()));
+                self.strukturiert = v.get("structured_output").cloned().filter(Value::is_object);
+                // The CLI resumes a cut answer a few times by itself; this is what it says when
+                // that did not help either. As an error the text until then would be lost.
+                self.zu_lang = v["api_error"] == "max_output_tokens";
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn kurz(t: &str) -> String {
+    t.trim().chars().take(300).collect()
+}
+
+/// One calm sentence for what the CLI said when it failed.
+fn einordnen(meldung: &str) -> String {
+    let k = meldung.to_lowercase();
+    if k.contains("not logged in") || k.contains("/login") || k.contains("invalid api key") {
+        NICHT_ANGEMELDET.into()
+    } else if k.contains("limit") {
+        format!("{LIMIT} ({})", kurz(meldung))
+    } else {
+        format!("Claude Code hat abgebrochen: {}", kurz(meldung))
+    }
+}
+
+fn ohne_ergebnis(status: Option<ExitStatus>, fehlerzeile: Option<String>) -> String {
+    match fehlerzeile.filter(|z| !z.trim().is_empty()) {
+        Some(z) => einordnen(&z),
+        None => match status.and_then(|s| s.code()) {
+            Some(c) => format!("Claude Code hat ohne Antwort aufgehört (Code {c})."),
+            None => "Claude Code hat ohne Antwort aufgehört.".into(),
+        },
+    }
+}
+
+/// What `claude auth status` says, as "Verbindung testen" shows it. Signed in through an API key
+/// or a cloud provider is no subscription: the tutor here bills nothing and has no budget lock.
+fn anmeldung_aus(ausgabe: &[u8]) -> Result<String, String> {
+    let v: Value = serde_json::from_slice(ausgabe).map_err(|_| NICHT_ANGEMELDET.to_string())?;
+    if v["loggedIn"] != true {
+        return Err(NICHT_ANGEMELDET.into());
+    }
+    if v["authMethod"] != "claude.ai" {
+        return Err(format!(
+            "Claude Code ist angemeldet, aber nicht mit einem Claude-Abo ({}). Melde dich im Terminal mit `claude` und /login über claude.ai an.",
+            kurz(v["authMethod"].as_str().unwrap_or("unbekannt"))
+        ));
+    }
+    Ok(match v["subscriptionType"].as_str() {
+        Some(abo) => format!("Angemeldet mit dem Claude-Abo ({}).", kurz(abo)),
+        None => "Angemeldet mit dem Claude-Abo.".into(),
+    })
+}
+
+/// Asks `befehl` (the CLI) whether it is signed in. Local and free: no model is called.
+pub fn anmeldung(mut befehl: Command) -> Result<String, String> {
+    let aus = befehl
+        .args(["auth", "status", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => NICHT_GEFUNDEN.to_string(),
+            _ => format!("Claude Code ließ sich nicht starten ({e})."),
+        })?;
+    // Not signed in, it still writes its JSON and leaves with an error code.
+    anmeldung_aus(&aus.stdout)
+}
+
+/// Whether the subscription tutor would work now: signed in, and the bridge is there.
+pub fn testen(daten: &Path) -> Result<String, String> {
+    let ok = anmeldung(claude())?;
+    crate::bruecke::programm_pfad(Some(daten)).ok_or(OHNE_LERN_MCP)?;
+    Ok(ok)
+}
+
+/// For the state in the settings on every start; the sign-in of the CLI outlives the app.
+pub fn angemeldet() -> bool {
+    anmeldung(claude()).is_ok()
+}
+
+/// Runs one prepared `claude` call to its end: the question on stdin, the answer streamed into
+/// `stueck`. Ends it after `stille` without a line. The test boundary: tests hand in a script, never
+/// the real CLI.
+pub fn lauf(
+    befehl: Command,
+    eingabe: &str,
+    zustand: &AboState,
+    stille: Duration,
+    stueck: &mut dyn FnMut(&str),
+) -> Result<Antwort, String> {
+    lauf_mit(befehl, eingabe, zustand, stille, stueck, &mut |_, _| false)
+}
+
+/// [`lauf`], and `vorab` gets what of a block being written can play already (0.8, S5); it says
+/// whether the app got it.
+pub fn lauf_mit(
+    mut befehl: Command,
+    eingabe: &str,
+    zustand: &AboState,
+    stille: Duration,
+    stueck: &mut dyn FnMut(&str),
+    vorab: &mut dyn FnMut(String, Value) -> bool,
+) -> Result<Antwort, String> {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut befehl, 0);
+    let mut kind = befehl
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => NICHT_GEFUNDEN.to_string(),
+            _ => format!("Claude Code ließ sich nicht starten ({e})."),
+        })?;
+    let ein = kind.stdin.take();
+    let aus = kind.stdout.take();
+    let err = kind.stderr.take();
+    *zustand.kind.lock().unwrap_or_else(|e| e.into_inner()) = Some(kind);
+    // A click on "Abbrechen" before the child was stored found nothing to end.
+    if zustand.abgebrochen.load(Ordering::SeqCst) {
+        zustand.abbrechen();
+    }
+    // A full stderr pipe would stop the child, so it is drained on the side.
+    let fehler = std::thread::spawn(move || {
+        err.and_then(|e| {
+            BufReader::new(e)
+                .lines()
+                .map_while(Result::ok)
+                .filter(|z| !z.trim().is_empty())
+                .last()
+        })
+    });
+    if let Some(mut ein) = ein {
+        // A child that is already gone says why on stdout or stderr.
+        let _ = ein.write_all(eingabe.as_bytes());
+    }
+    let (senden, zeilen) = mpsc::channel();
+    if let Some(aus) = aus {
+        std::thread::spawn(move || {
+            for z in BufReader::new(aus).lines().map_while(Result::ok) {
+                if senden.send(z).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut strom = Strom::default();
+    let mut kaputt = None;
+    loop {
+        let fehler = match zeilen.recv_timeout(stille) {
+            Ok(z) => match strom.zeile(&z, stueck) {
+                Ok(()) => {
+                    if let Some((id, v)) = strom.vorab.take() {
+                        let n = v["block"]["schritte"].as_array().map_or(0, Vec::len);
+                        if vorab(id, v) {
+                            strom.vorab_gezeigt(n);
+                        }
+                    }
+                    // The `result` line is the last: whatever `claude` left running may still
+                    // hold the pipe open, so the end of stdout can be far off (L9, #1109).
+                    if strom.ende.is_some() {
+                        break;
+                    }
+                    continue;
+                }
+                Err(e) => e,
+            },
+            Err(RecvTimeoutError::Timeout) => format!(
+                "Claude Code hat {} Minuten nichts gesagt und wurde beendet.",
+                stille.as_secs().div_ceil(60)
+            ),
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        kaputt = Some(fehler);
+        zustand.abbrechen();
+        break;
+    }
+    let kind = zustand
+        .kind
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let status = kind.and_then(|mut k| {
+        if kaputt.is_none() && !zustand.abgebrochen.load(Ordering::SeqCst) {
+            abwarten(&mut k, ENDE);
+        }
+        // After a break the child may still be writing; it was killed, this only reaps it. After
+        // a normal end it only takes along what it left running.
+        beenden(&mut k);
+        k.wait().ok()
+    });
+    let fehlerzeile = fehler.join().ok().flatten();
+    if let Some(e) = kaputt {
+        return Err(e);
+    }
+    // A finished answer stays, even when "Abbrechen" came just after it.
+    match strom.ende {
+        // Cut off: `r` is the CLI's own English error line, never an answer.
+        Some((fehler, r)) if !fehler || strom.zu_lang => Ok(Antwort {
+            text: if strom.text.trim().is_empty() && !strom.zu_lang {
+                r
+            } else {
+                strom.text
+            },
+            strukturiert: strom.strukturiert,
+            geschrieben: strom.geschrieben,
+            zu_lang: strom.zu_lang,
+            erstes_wort: strom.erstes_wort,
+            werkzeug_runden: strom.werkzeug_runden,
+            aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
+        }),
+        _ if zustand.abgebrochen.load(Ordering::SeqCst) => Err(ABGEBROCHEN.into()),
+        Some((_, r)) => Err(einordnen(&r)),
+        None => Err(ohne_ergebnis(status, fehlerzeile)),
+    }
+}
+
+/// Gives a child whose output ended a moment to exit on its own.
+fn abwarten(k: &mut Child, frist: Duration) {
+    let bis = Instant::now() + frist;
+    while Instant::now() < bis {
+        if !matches!(k.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The panel is ready with a vault; the API budget and key do not apply here.
+pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
+    let mut s = tutor
+        .panel
+        .stand(vault, true, None, LEHR_MODELL, FREI_MAX_TOKENS);
+    if vault.is_some() {
+        s.bereit = true;
+        s.grund = None;
+        s.budget = None;
+    }
+    s
+}
+
+/// One question on the subscription. Lands in the same chat as one on the API key, and `verlauf` is
+/// that chat: what was said over another connection goes along.
+#[allow(clippy::too_many_arguments)]
+pub async fn frage(
+    tutor: &TutorState,
+    vault: Vault,
+    daten: &Path,
+    modell: &str,
+    aufwand: &str,
+    verlauf: Vec<Austausch>,
+    frage: String,
+    auftrag: &str,
+    kontext: String,
+    bild: Option<Foto>,
+    kanal: Channel<TutorStueck>,
+    beginn: Instant,
+) -> Result<FreiErgebnis, String> {
+    // Before anything else, so a click during the preparation still counts.
+    tutor.abo.abgebrochen.store(false, Ordering::SeqCst);
+    let modell = MODELLE
+        .iter()
+        .find(|m| m.id == modell)
+        .ok_or("Dieses Modell gibt es für das Claude-Abo nicht.")?
+        .id;
+    if frage.trim().is_empty() {
+        return Err(lern_ki_http::TutorFehler::LeereFrage.to_string());
+    }
+    let lern_mcp = crate::bruecke::programm_pfad(Some(daten)).ok_or(OHNE_LERN_MCP)?;
+    let ordner = daten.join("abo-tutor");
+    std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let stand = tutor.frei_stand.load(Ordering::SeqCst);
+    let seit = chrono::Local::now().fixed_offset();
+    let (argumente, eingabe) = vorbereitet(
+        modell,
+        aufwand,
+        &mcp_konfig(
+            Path::new(&lern_mcp),
+            vault.root(),
+            auftrag,
+            Some(seit.timestamp_millis()),
+        ),
+        &kontext,
+        &skills::gemerkt(&vault),
+        &verlauf,
+        &frage,
+        bild.as_ref(),
+    );
+    let mut befehl = frei_befehl();
+    befehl.args(argumente).current_dir(&ordner);
+    let zustand = Arc::clone(&tutor.abo);
+    let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
+    let a = tauri::async_runtime::spawn_blocking(move || {
+        let vorn = kanal.clone();
+        // Checked and placed like the real call, written by nobody: what it would refuse never shows.
+        let mut vorab = |id: String, aufruf: Value| {
+            let Ok((stand, mut block)) = werkzeuge.brett_vorschau(&aufruf) else {
+                return false;
+            };
+            block.id = id;
+            vorn.send(TutorStueck {
+                text: String::new(),
+                gelesen: None,
+                vorschau: Some(json!({"stand": stand, "block": block})),
+                aktion: None,
+            })
+            .is_ok()
+        };
+        let mut stueck = |t: &str| {
+            // A closed window only loses the live view; the run itself finishes.
+            let _ = kanal.send(TutorStueck {
+                text: t.to_string(),
+                gelesen: None,
+                vorschau: None,
+                aktion: None,
+            });
+        };
+        lauf_mit(befehl, &eingabe, &zustand, STILLE, &mut stueck, &mut vorab)
+            .map(|a| nie_leer(a, &mut stueck))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut warnungen = Vec::new();
+    let name = format!("abo:{modell}");
+    // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.
+    let mut messung = gemessen(beginn, a.erstes_wort, a.werkzeug_runden);
+    messung.aufrufe = aufrufzeiten(beginn, &a.aufrufe);
+    let gesichert = merke_mit_aufruf(
+        tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,
+    );
+    if let Err(e) = gesichert {
+        warnungen.push(format!("Der Chat ließ sich nicht sichern: {e}"));
+    }
+    Ok(FreiErgebnis {
+        text: a.text,
+        abgelehnt: false,
+        kosten_usd: 0.0,
+        warnungen,
+        karten: Vec::new(),
+        vorhaben: Vec::new(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The guided tutor on the subscription
+
+const GEFUEHRT_ZU_LANG: &str = "Die Antwort wurde zu lang und brach ab. Versuch es noch einmal.";
+
+/// The id the one tool call of a guided round gets; the CLI hands out none of its own.
+const AUFRUF_ID: &str = "abo-1";
+
+/// The guided tutor needs its tools back as a request, not run: the core runs them on the session.
+/// `claude -p` only runs tools itself, so the round asks for structured output instead (`text`,
+/// `werkzeug`, `eingabe`), and that becomes the `tool_use` the API would have sent. Each call
+/// starts fresh with the whole conversation as text: the core builds it anew every turn anyway.
+pub struct AboTransport {
+    pub modell: String,
+    pub aufwand: String,
+    pub ordner: PathBuf,
+    pub zustand: Arc<AboState>,
+    /// The program to start; tests hand in a stand-in.
+    pub befehl: Box<dyn Fn() -> Command + Send + Sync>,
+}
+
+impl AboTransport {
+    /// One per guided turn. A turn may take two rounds; a click on "Abbrechen" between them must
+    /// still count, so the mark is cleared here and not in each round.
+    pub fn neu(modell: &str, aufwand: &str, daten: &Path, zustand: Arc<AboState>) -> Self {
+        zustand.abgebrochen.store(false, Ordering::SeqCst);
+        Self {
+            modell: modell.into(),
+            aufwand: aufwand.into(),
+            ordner: daten.join("abo-tutor"),
+            zustand,
+            befehl: Box::new(claude),
+        }
+    }
+}
+
+/// Tools only when the round may call one; `tool_choice: none` is the second round.
+fn mit_werkzeugen(a: &Anfrage) -> Option<&Vec<Value>> {
+    let erlaubt = a.tool_choice.as_ref().is_none_or(|c| c["type"] != "none");
+    a.tools
+        .as_ref()
+        .and_then(Value::as_array)
+        .filter(|w| erlaubt && !w.is_empty())
+}
+
+fn schema(werkzeuge: &[Value]) -> String {
+    let mut namen = vec![Value::from("")];
+    namen.extend(werkzeuge.iter().map(|w| w["name"].clone()));
+    json!({
+        "type": "object",
+        "properties": {
+            "text": {"type": "string"},
+            "werkzeug": {"type": "string", "enum": namen},
+            "eingabe": {"type": "object"},
+        },
+        "required": ["text", "werkzeug", "eingabe"],
+        "additionalProperties": false,
+    })
+    .to_string()
+}
+
+fn werkzeug_text(werkzeuge: &[Value]) -> String {
+    let mut t = String::from(
+        "\n\n## Werkzeuge\nDu antwortest im verlangten JSON. `text` ist, was der Lernende liest. \
+Willst du ein Werkzeug nutzen, nenne es in `werkzeug` und seine Eingabe in `eingabe`; sonst ist \
+`werkzeug` leer und `eingabe` `{}`. Höchstens ein Werkzeug je Antwort.\n",
+    );
+    for w in werkzeuge {
+        t.push_str(&format!(
+            "- `{}`: {}\n  Eingabe: {}\n",
+            w["name"].as_str().unwrap_or(""),
+            w["description"].as_str().unwrap_or(""),
+            w["input_schema"]
+        ));
+    }
+    t
+}
+
+fn block_text(b: &Value) -> Option<String> {
+    match b["type"].as_str()? {
+        "text" => b["text"].as_str().map(String::from),
+        "tool_use" => Some(format!(
+            "[Werkzeug `{}`: {}]",
+            b["name"].as_str().unwrap_or(""),
+            b["input"]
+        )),
+        "tool_result" => Some(format!(
+            "[Ergebnis des Werkzeugs{}: {}]",
+            if b["is_error"] == true {
+                ", Fehler"
+            } else {
+                ""
+            },
+            b["content"].as_str().unwrap_or("")
+        )),
+        // Thinking blocks belong to the API; the CLI cannot take them back.
+        _ => None,
+    }
+}
+
+/// The conversation so far as one text for stdin.
+pub fn abschrift(a: &Anfrage) -> String {
+    let mut t = String::new();
+    for m in &a.messages {
+        let wer = if m["role"] == "user" {
+            "Lernender"
+        } else {
+            "Tutor"
+        };
+        let inhalt = match &m["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(b) => b
+                .iter()
+                .filter_map(block_text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => String::new(),
+        };
+        t.push_str(&format!("### {wer}\n{inhalt}\n\n"));
+    }
+    t.push_str("Schreib jetzt die nächste Antwort des Tutors.");
+    t
+}
+
+/// The whole call of one guided round, without the conversation, which goes in on stdin. Nothing
+/// of the CLI's own: no tools, no MCP, no settings, and no session left behind.
+pub fn gefuehrt_argumente(modell: &str, aufwand: &str, a: &Anfrage) -> Vec<String> {
+    let werkzeuge = mit_werkzeugen(a);
+    let system = match werkzeuge {
+        Some(w) => format!("{}{}", a.system, werkzeug_text(w)),
+        None => a.system.clone(),
+    };
+    let mut args: Vec<String> = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        modell,
+        "--effort",
+        aufwand,
+        "--system-prompt",
+        &system,
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+    ]
+    .map(String::from)
+    .into();
+    if let Some(w) = werkzeuge {
+        args.extend(["--json-schema".to_string(), schema(w)]);
+    }
+    args
+}
+
+/// What the CLI said, as the API would have said it.
+pub fn api_antwort(modell: &str, a: Antwort) -> ApiAntwort {
+    let s = a.strukturiert.unwrap_or_default();
+    let text = s["text"].as_str().map_or(a.text, String::from);
+    let werkzeug = s["werkzeug"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .map(|n| Werkzeugaufruf {
+            id: AUFRUF_ID.into(),
+            name: n.into(),
+            eingabe: s
+                .get("eingabe")
+                .cloned()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({})),
+        });
+    let mut inhalt = Vec::new();
+    if !text.is_empty() {
+        inhalt.push(json!({"type": "text", "text": text}));
+    }
+    if let Some(w) = &werkzeug {
+        inhalt.push(json!({"type": "tool_use", "id": w.id, "name": w.name, "input": w.eingabe}));
+    }
+    ApiAntwort {
+        modell: modell.into(),
+        text,
+        inhalt,
+        stop: if werkzeug.is_some() {
+            StopGrund::ToolUse
+        } else {
+            StopGrund::EndTurn
+        },
+        werkzeug,
+        verbrauch: Default::default(),
+    }
+}
+
+/// Whether any message in the request carries an image block (e.g. handwriting notes).
+fn hat_bilder(a: &Anfrage) -> bool {
+    a.messages
+        .iter()
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .any(|b| b["type"].as_str() == Some("image"))
+}
+
+/// Content blocks for `--input-format stream-json`, keeping text and image blocks in their exact
+/// order so each label stays paired with its image.
+fn stream_inhalt(a: &Anfrage) -> Vec<Value> {
+    let mut out = Vec::new();
+    for m in &a.messages {
+        let wer = if m["role"] == "user" {
+            "Lernender"
+        } else {
+            "Tutor"
+        };
+        out.push(json!({"type": "text", "text": format!("### {wer}")}));
+        match &m["content"] {
+            Value::String(s) if !s.is_empty() => {
+                out.push(json!({"type": "text", "text": s}));
+            }
+            Value::Array(bloecke) => {
+                for b in bloecke {
+                    if b["type"].as_str() == Some("image") {
+                        out.push(b.clone());
+                    } else if let Some(t) = block_text(b) {
+                        out.push(json!({"type": "text", "text": t}));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.push(json!({"type": "text", "text": "Schreib jetzt die nächste Antwort des Tutors."}));
+    out
+}
+
+impl Transport for AboTransport {
+    fn modell(&self) -> &str {
+        &self.modell
+    }
+
+    fn max_tokens(&self) -> u32 {
+        LEHR_MAX_TOKENS
+    }
+
+    fn kostet(&self) -> bool {
+        false
+    }
+
+    fn sende(
+        &self,
+        anfrage: &Anfrage,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl std::future::Future<Output = Result<ApiAntwort, HttpFehler>> + Send {
+        let mut args = gefuehrt_argumente(&self.modell, &self.aufwand, anfrage);
+        let eingabe = if !hat_bilder(anfrage) {
+            abschrift(anfrage)
+        } else {
+            args.extend(["--input-format".into(), "stream-json".into()]);
+            format!(
+                "{}\n",
+                json!({
+                    "type": "user",
+                    "message": {
+                        "role": "user",
+                        "content": stream_inhalt(anfrage),
+                    }
+                })
+            )
+        };
+        let mut befehl = (self.befehl)();
+        befehl.args(args).current_dir(&self.ordner);
+        let zustand = Arc::clone(&self.zustand);
+        let ordner = self.ordner.clone();
+        let modell = self.modell.clone();
+        async move {
+            std::fs::create_dir_all(&ordner).map_err(|e| HttpFehler::Motor(e.to_string()))?;
+            // shortcut: the answer reaches the window whole, not while it is written (`text` cannot
+            // cross into the blocking thread); stream it through a channel if waiting shows.
+            let a = tauri::async_runtime::spawn_blocking(move || {
+                lauf(befehl, &eingabe, &zustand, STILLE, &mut |_| {})
+            })
+            .await
+            .map_err(|e| HttpFehler::Motor(e.to_string()))?
+            .map_err(HttpFehler::Motor)?;
+            // A guided round streams nothing, so nothing came that could stay; as `MaxTokens`
+            // with no word the turn would look finished and blank.
+            if a.zu_lang {
+                return Err(HttpFehler::Motor(GEFUEHRT_ZU_LANG.into()));
+            }
+            let a = api_antwort(&modell, a);
+            text(&a.text);
+            Ok(a)
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    fn zeilen(z: &[Value]) -> String {
+        z.iter().map(|v| format!("{v}\n")).collect()
+    }
+
+    fn init(status: &str) -> Value {
+        json!({"type": "system", "subtype": "init",
+            "mcp_servers": [{"name": "lern", "status": status}]})
+    }
+
+    fn start() -> Value {
+        json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_start", "content_block": {"type": "text", "text": ""}}})
+    }
+
+    fn delta(t: &str) -> Value {
+        json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}})
+    }
+
+    // What CLI 2.1.325 says after its own retries ran out, with `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
+    // set low (Z1 rest of 0.7): an error result that names `max_output_tokens`.
+    fn zu_lang() -> Value {
+        json!({"type": "result", "subtype": "success", "is_error": true,
+            "api_error": "max_output_tokens",
+            "result": "API Error: Claude's response exceeded the 120 output token maximum."})
+    }
+
+    fn ergebnis(fehler: bool, r: &str) -> Value {
+        json!({"type": "result", "subtype": "success", "is_error": fehler, "result": r})
+    }
+
+    #[test]
+    fn verbindung_testen_reads_the_sign_in_of_the_cli() {
+        let status = |json: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", &format!("printf '%s' '{json}'; exit 1"), "claude"]);
+            anmeldung(c)
+        };
+        assert_eq!(
+            status(r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}"#)
+                .unwrap(),
+            "Angemeldet mit dem Claude-Abo (max)."
+        );
+        assert_eq!(
+            status(r#"{"loggedIn": false}"#).unwrap_err(),
+            NICHT_ANGEMELDET
+        );
+        assert!(status(r#"{"loggedIn": true, "authMethod": "api-key"}"#)
+            .unwrap_err()
+            .contains("nicht mit einem Claude-Abo"));
+        assert_eq!(status("kaputt").unwrap_err(), NICHT_ANGEMELDET);
+        assert_eq!(
+            anmeldung(Command::new("/gibt/es/nicht/claude")).unwrap_err(),
+            NICHT_GEFUNDEN
+        );
+    }
+
+    /// A stand-in for `claude`: keeps its arguments and stdin, writes the prepared lines.
+    struct Schein {
+        dir: tempfile::TempDir,
+    }
+
+    impl Schein {
+        fn neu(ausgabe: &str, rest: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("strom"), ausgabe).unwrap();
+            let skript = format!(
+                "printf '%s\\n' \"$@\" > '{d}/argumente'\ncat > '{d}/eingabe'\ncat '{d}/strom'\n{rest}\n",
+                d = dir.path().display()
+            );
+            std::fs::write(dir.path().join("claude.sh"), skript).unwrap();
+            Self { dir }
+        }
+
+        fn befehl(&self, args: &[String]) -> Command {
+            let mut c = Command::new("sh");
+            c.arg(self.dir.path().join("claude.sh")).args(args);
+            c
+        }
+
+        fn datei(&self, n: &str) -> String {
+            std::fs::read_to_string(self.dir.path().join(n)).unwrap_or_default()
+        }
+    }
+
+    const LANG: Duration = Duration::from_secs(30);
+
+    fn laufen(s: &Schein) -> (Result<Antwort, String>, String) {
+        let mut live = String::new();
+        let r = lauf(
+            s.befehl(&[]),
+            "Frage",
+            &AboState::default(),
+            LANG,
+            &mut |t| live.push_str(t),
+        );
+        (r, live)
+    }
+
+    /// 0.8, S1: the rounds that called a tool and the first word, for the line in the chat.
+    #[test]
+    fn a_run_counts_its_tool_rounds_and_notes_its_first_word() {
+        let werkzeug = json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__lern__lies"}}});
+        let ende = |grund: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "message_delta", "delta": {"stop_reason": grund}}})
+        };
+        let vorher = Instant::now();
+        let s = Schein::neu(
+            &zeilen(&[
+                werkzeug.clone(),
+                ende("tool_use"),
+                werkzeug,
+                ende("tool_use"),
+                start(),
+                delta("Hallo"),
+                ende("end_turn"),
+                ergebnis(false, "Hallo"),
+            ]),
+            "",
+        );
+        let a = laufen(&s).0.unwrap();
+        assert_eq!(a.werkzeug_runden, 2);
+        assert!(a.erstes_wort.is_some_and(|t| t >= vorher));
+        // Only a tool line in the window is no word yet.
+        let s = Schein::neu(&zeilen(&[ende("end_turn"), ergebnis(false, "")]), "");
+        let a = laufen(&s).0.unwrap();
+        assert_eq!((a.werkzeug_runden, a.erstes_wort), (0, None));
+    }
+
+    /// 0.8, S5 (Mitspielen): while `brett_block` is written, each new step that can play goes to
+    /// the app once, under one ID per call; another tool gives nothing.
+    #[test]
+    fn a_block_being_written_hands_on_each_new_step_that_can_play() {
+        let werkzeug = |n: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": n}}})
+        };
+        let teil = |t: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": t}}})
+        };
+        let mut strom = Strom::default();
+        let mut gesehen: Vec<(String, usize)> = Vec::new();
+        let zeile = |strom: &mut Strom, gesehen: &mut Vec<(String, usize)>, v: Value| {
+            strom.zeile(&v.to_string(), &mut |_| {}).unwrap();
+            if let Some((id, v)) = strom.vorab.take() {
+                gesehen.push((id, v["block"]["schritte"].as_array().unwrap().len()));
+            }
+        };
+        zeile(&mut strom, &mut gesehen, werkzeug("mcp__lern__lies"));
+        zeile(
+            &mut strom,
+            &mut gesehen,
+            teil(r#"{"block": {"schritte": [{"kachel": "01M86QDGKQF4RREN9RMBW3733V"}"#),
+        );
+        assert!(gesehen.is_empty());
+        zeile(&mut strom, &mut gesehen, werkzeug("mcp__lern__brett_block"));
+        for t in [
+            r#"{"block": {"schritte": [{"kachel": 1}, {"kachel": 2}"#,
+            r#"]}, "elemente": [{"art": "text", "text": "a"}"#,
+            r#", {"art": "text","#,
+            r#" "text": "b"}"#,
+            "]}",
+        ] {
+            zeile(&mut strom, &mut gesehen, teil(t));
+        }
+        assert_eq!(gesehen.len(), 2, "{gesehen:?}");
+        assert_eq!((gesehen[0].1, gesehen[1].1), (1, 2));
+        assert_eq!(gesehen[0].0, gesehen[1].0);
+        // The next call is another block.
+        zeile(&mut strom, &mut gesehen, werkzeug("mcp__lern__brett_block"));
+        zeile(
+            &mut strom,
+            &mut gesehen,
+            teil(r#"{"block": {"schritte": [{"kachel": "01M86QDGKQF4RREN9RMBW3733V"}, "#),
+        );
+        assert!(
+            gesehen.len() == 3 && gesehen[2].0 != gesehen[0].0,
+            "{gesehen:?}"
+        );
+    }
+
+    /// 0.8, N3 (test 27. 11.: first stroke only with the whole block in 9 of 10 questions). Without
+    /// fine-grained tool streaming the API sends each parameter of a call in one piece once it is
+    /// generated: `block` whole, then `elemente` whole, and with that the call is complete. A step
+    /// whose tile is new can then never play ahead; only one pointing at a tile that lies does.
+    #[test]
+    fn a_call_sent_one_parameter_at_a_time_plays_ahead_only_on_tiles_that_lie() {
+        let start = json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__lern__brett_block"}}});
+        let teil = |t: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": t}}})
+        };
+        let gespielt = |stuecke: &[&str]| {
+            let mut strom = Strom::default();
+            strom.zeile(&start.to_string(), &mut |_| {}).unwrap();
+            stuecke
+                .iter()
+                .map(|t| {
+                    strom.zeile(&teil(t).to_string(), &mut |_| {}).unwrap();
+                    strom.vorab.take().is_some()
+                })
+                .collect::<Vec<_>>()
+        };
+        let neu = [
+            r#"{"block": {"schritte": [{"kachel": 1, "satz": "a"}, {"kachel": 2, "satz": "b"}]}"#,
+            r#", "elemente": [{"art": "text", "text": "x"}, {"art": "text", "text": "y"}]}"#,
+        ];
+        assert_eq!(gespielt(&neu), [false, false]);
+        let liegt = [
+            r#"{"block": {"schritte": [{"kachel": "01M86QDGKQF4RREN9RMBW3733V", "satz": "a"}, {"kachel": 1, "satz": "b"}]}"#,
+            r#", "elemente": [{"art": "text", "text": "x"}]}"#,
+        ];
+        assert_eq!(gespielt(&liegt), [true, false]);
+        // Streamed as written, the first new tile plays as soon as it is there.
+        let fein = [
+            r#"{"block": {"schritte": [{"kachel": 1, "satz": "a"}, {"kachel": 2, "satz": "b"}]}"#,
+            r#", "elemente": [{"art": "text", "text": "x"}"#,
+            r#", {"art": "text", "text": "y"}"#,
+            "]}",
+        ];
+        assert_eq!(gespielt(&fein), [false, true, true, false]);
+    }
+
+    /// 0.8, N3 (Prüfer, #892): per call when it began, when its input was complete, when each
+    /// step went ahead and whether the tool refused it, so the next test can tell the tutor's time
+    /// from the playing.
+    #[test]
+    fn each_call_keeps_when_it_came_what_went_ahead_and_whether_it_was_refused() {
+        let ereignis =
+            |e: Value| json!({"type": "stream_event", "parent_tool_use_id": null, "event": e});
+        let start = |i: u64, id: &str, n: &str| {
+            ereignis(json!({"type": "content_block_start", "index": i,
+                "content_block": {"type": "tool_use", "id": id, "name": n}}))
+        };
+        let stopp = |i: u64| ereignis(json!({"type": "content_block_stop", "index": i}));
+        let ergebnis = |id: &str, fehler: bool| {
+            json!({"type": "user", "parent_tool_use_id": null, "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": id, "is_error": fehler, "content": "x"}]}})
+        };
+        let mut strom = Strom::default();
+        let zeile = |strom: &mut Strom, v: Value| strom.zeile(&v.to_string(), &mut |_| {}).unwrap();
+        zeile(&mut strom, start(1, "t1", "mcp__lern__lies"));
+        zeile(&mut strom, stopp(1));
+        zeile(&mut strom, ergebnis("t1", false));
+        zeile(&mut strom, start(0, "t2", "mcp__lern__brett_block"));
+        // The app showed the first preview with two steps, then one with a third.
+        strom.vorab_gezeigt(2);
+        strom.vorab_gezeigt(3);
+        zeile(&mut strom, stopp(0));
+        zeile(&mut strom, ergebnis("t2", true));
+        zeile(&mut strom, start(0, "t3", "mcp__lern__brett_block"));
+        let a = &strom.aufrufe;
+        let namen: Vec<_> = a.iter().map(|(_, _, x)| x.werkzeug.as_str()).collect();
+        assert_eq!(namen, ["lies", "brett_block", "brett_block"]);
+        let (lies, block, offen) = (&a[0].2, &a[1].2, &a[2].2);
+        assert!(lies.fertig.is_some() && !lies.abgelehnt && lies.vorab.is_empty());
+        assert!(block.fertig.is_some() && block.abgelehnt && block.vorab.len() == 3);
+        assert!(block.start <= block.vorab[0] && block.vorab[2] <= block.fertig.unwrap());
+        assert!(offen.fertig.is_none() && !offen.abgelehnt);
+        // In ms from the start of the turn, as the chat writes them.
+        let beginn = lies.start;
+        let a: Vec<_> = strom.aufrufe.into_iter().map(|(_, _, x)| x).collect();
+        let zeiten = aufrufzeiten(beginn, &a);
+        assert_eq!((zeiten[0].start_ms, zeiten[1].vorab_ms.len()), (0, 3));
+        assert!(zeiten[1].abgelehnt && zeiten[2].fertig_ms.is_none());
+    }
+
+    #[test]
+    fn the_free_question_asks_the_cli_to_stream_tool_input_as_written() {
+        let b = frei_befehl();
+        let envs: Vec<_> = b.get_envs().collect();
+        assert!(
+            envs.contains(&(
+                std::ffi::OsStr::new(FEIN_STREAMEN),
+                Some(std::ffi::OsStr::new("1"))
+            )),
+            "{envs:?}"
+        );
+    }
+
+    #[test]
+    fn the_call_has_only_the_tutor_role_of_the_bridge_and_keeps_no_session() {
+        let mcp = mcp_konfig(
+            &PathBuf::from("/opt/lern-mcp"),
+            &PathBuf::from("/v ault"),
+            "Danke, passt.",
+            None,
+        );
+        let v: Value = serde_json::from_str(&mcp).unwrap();
+        assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
+        // One catalog: the role offers the tools of `skills`, as the API key gets them.
+        assert_eq!(
+            v["mcpServers"]["lern"]["args"],
+            json!(["--vault", "/v ault", "--rolle", "tutor"])
+        );
+        // The kind of his question goes to the role, which holds it for the first block (#566),
+        // and how exact it asks for (Z1d-K, review finding 6).
+        let mit = mcp_konfig(
+            &PathBuf::from("/opt/lern-mcp"),
+            &PathBuf::from("/v"),
+            "Was ist der Unterschied zwischen Spin und Bahndrehimpuls, kurz?",
+            Some(1_700_000_000_000),
+        );
+        let v: Value = serde_json::from_str(&mit).unwrap();
+        assert_eq!(
+            v["mcpServers"]["lern"]["args"],
+            json!([
+                "--vault",
+                "/v",
+                "--rolle",
+                "tutor",
+                "--art",
+                "vergleich",
+                "--genauigkeit",
+                "kurz",
+                "--seit",
+                "1700000000000"
+            ])
+        );
+        let a = argumente("opus", "low", &mcp, "SYS");
+        let nach = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
+        assert_eq!(nach("--tools"), "");
+        assert_eq!(nach("--allowedTools"), "mcp__lern");
+        assert_eq!(nach("--permission-mode"), "dontAsk");
+        assert_eq!(nach("--setting-sources"), "");
+        assert_eq!(nach("--model"), "opus");
+        // Test point 38: the effort of the tutor window reaches the subscription too.
+        assert_eq!(nach("--effort"), "low");
+        assert_eq!(nach("--mcp-config"), mcp);
+        assert_eq!(nach("--system-prompt"), "SYS");
+        assert!(a.contains(&"--strict-mcp-config".into()) && a.contains(&"-p".into()));
+        assert!(a.contains(&"--no-session-persistence".into()));
+        assert!(!a.contains(&"--resume".into()));
+    }
+
+    #[test]
+    fn claude_gets_nothing_that_moves_it_off_the_subscription() {
+        // Only names and removals are compared: no value of the app's environment is read.
+        let c = claude();
+        assert!(c.get_program().to_string_lossy().ends_with("claude"));
+        let weg: Vec<_> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.is_none()))
+            .collect();
+        assert_eq!(
+            weg.len(),
+            FREMDE_ABRECHNUNG.len(),
+            "only removals, nothing set"
+        );
+        assert!(weg.iter().all(|(_, entfernt)| *entfernt));
+        for v in [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+        ] {
+            assert!(weg.iter().any(|(k, _)| k == v), "{v} stays");
+        }
+        for v in [
+            "HOME",
+            "PATH",
+            "LANG",
+            "XDG_CONFIG_HOME",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ] {
+            assert!(!weg.iter().any(|(k, _)| k == v), "{v} is needed");
+        }
+        let t = AboTransport::neu("opus", "mittel", Path::new("/d"), Arc::default());
+        assert_eq!((t.befehl)().get_envs().count(), FREMDE_ABRECHNUNG.len());
+    }
+
+    /// 0.6.1: from the desktop menu `PATH` lacks `~/.local/bin`, where the installer puts `claude`.
+    #[test]
+    fn claude_is_found_in_the_home_when_path_lacks_it() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let leer = tempfile::tempdir().unwrap();
+        let path = std::env::join_paths([leer.path()]).unwrap();
+        assert_eq!(
+            claude_programm(Some(&path), Some(home.path())),
+            Path::new("claude"),
+            "nothing anywhere: the plain name, so the error says it is missing"
+        );
+        std::fs::write(bin.join("claude"), "").unwrap();
+        assert_eq!(
+            claude_programm(Some(&path), Some(home.path())),
+            bin.join("claude")
+        );
+        std::fs::write(leer.path().join("claude"), "").unwrap();
+        assert_eq!(
+            claude_programm(Some(&path), Some(home.path())),
+            Path::new("claude"),
+            "PATH goes first"
+        );
+    }
+
+    /// Testpunkt 41: a chat begun on the API key goes on here, as the same tutor.
+    #[test]
+    fn the_chat_from_the_log_and_the_system_text_of_the_api_go_to_the_cli() {
+        let verlauf = [
+            Austausch {
+                frage: "Was ist ein Gitter?".into(),
+                antwort: "Viele Spalte.".into(),
+            },
+            Austausch {
+                frage: "Ohne Antwort".into(),
+                antwort: String::new(),
+            },
+        ];
+        let (a, eingabe) = vorbereitet(
+            "opus",
+            "medium",
+            "MCP",
+            "Ansicht: faecher",
+            &["Achsen größer.".into()],
+            &verlauf,
+            "  Und der Abstand?  ",
+            None,
+        );
+        let wahl = skills::waehle(skills::FREI);
+        // What he asked to remember goes along, as on the API key (0.6, K5).
+        assert_eq!(
+            a[a.iter().position(|x| x == "--system-prompt").unwrap() + 1],
+            skills::system_text_mit(&wahl, "Ansicht: faecher", &["Achsen größer.".into()])
+        );
+        assert_eq!(
+            eingabe,
+            "### Lernender\nWas ist ein Gitter?\n\n### Tutor\nViele Spalte.\n\n\
+             ### Lernender\nOhne Antwort\n\n### Tutor\n(Keine Antwort.)\n\n\
+             ### Lernender\nUnd der Abstand?\n\nSchreib jetzt die nächste Antwort des Tutors."
+        );
+        assert!(!a.contains(&"--input-format".into()));
+        // A first question has no history, and nothing of it reads as a switch.
+        let (a, eingabe) = vorbereitet("opus", "medium", "MCP", "", &[], &[], "--resume x", None);
+        assert!(eingabe.starts_with("### Lernender\n--resume x\n\n"));
+        assert!(!a.contains(&"--resume".into()) && !a.iter().any(|x| x.contains("resume x")));
+    }
+
+    #[test]
+    fn with_a_pen_picture_the_cli_gets_stream_json_and_an_image_block() {
+        let foto = lern_core::korrektur::Foto {
+            medientyp: "image/png".into(),
+            daten: "AAAA".into(),
+        };
+        let (ohne_args, ohne_ein) =
+            vorbereitet("opus", "medium", "MCP", "K", &[], &[], "Stimmt das?", None);
+        let (mit_args, mit_ein) = vorbereitet(
+            "opus",
+            "medium",
+            "MCP",
+            "K",
+            &[],
+            &[],
+            "Stimmt das?",
+            Some(&foto),
+        );
+        assert_eq!(&mit_args[..ohne_args.len()], ohne_args.as_slice());
+        assert_eq!(
+            &mit_args[ohne_args.len()..],
+            &["--input-format".to_string(), "stream-json".to_string()]
+        );
+        let zeile: Value = serde_json::from_str(mit_ein.trim_end()).unwrap();
+        assert_eq!(zeile["type"], "user");
+        assert_eq!(zeile["message"]["role"], "user");
+        let inhalt = zeile["message"]["content"].as_array().unwrap();
+        assert_eq!(inhalt.len(), 2);
+        assert_eq!(inhalt[0], json!({"type": "text", "text": ohne_ein}));
+        assert_eq!(
+            inhalt[1],
+            json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}
+            })
+        );
+    }
+
+    #[test]
+    fn an_answer_without_a_word_says_so_in_the_window() {
+        let s = Schein::neu(&zeilen(&[init("connected"), ergebnis(false, "")]), "");
+        let mut live = String::new();
+        let a = nie_leer(laufen(&s).0.unwrap(), &mut |t| live.push_str(t));
+        assert_eq!(
+            (a.text.as_str(), live.as_str()),
+            (FREI_OHNE_ANTWORT, FREI_OHNE_ANTWORT)
+        );
+        let s = Schein::neu(&zeilen(&[ergebnis(false, "Kurz.")]), "");
+        let a = nie_leer(laufen(&s).0.unwrap(), &mut |_| panic!("nothing to add"));
+        assert_eq!(a.text, "Kurz.");
+        // Only a block on the whiteboard, no word: no break (review of #463).
+        let block = json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_start",
+            "content_block": {"type": "tool_use", "id": "t", "name": "mcp__lern__brett_block", "input": {}}}});
+        let s = Schein::neu(&zeilen(&[block, ergebnis(false, "")]), "");
+        let a = nie_leer(laufen(&s).0.unwrap(), &mut |_| panic!("nothing to add"));
+        assert_eq!(a.text, "");
+        // Only looking and no word still says it broke off.
+        let lies = json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_start",
+            "content_block": {"type": "tool_use", "id": "t", "name": "mcp__lern__lies", "input": {}}}});
+        let s = Schein::neu(&zeilen(&[lies, ergebnis(false, "")]), "");
+        assert_eq!(
+            nie_leer(laufen(&s).0.unwrap(), &mut |_| {}).text,
+            FREI_OHNE_ANTWORT
+        );
+    }
+
+    #[test]
+    fn an_answer_cut_off_for_length_keeps_its_text_and_says_so() {
+        let s = Schein::neu(
+            &zeilen(&[start(), delta("Die Kraft ist"), zu_lang()]),
+            "exit 1",
+        );
+        let (a, mut live) = laufen(&s);
+        let a = nie_leer(a.unwrap(), &mut |t| live.push_str(t));
+        let soll = format!("Die Kraft ist\n\n{FREI_ZU_LANG}");
+        assert_eq!(
+            (a.text.as_str(), live.as_str()),
+            (soll.as_str(), soll.as_str())
+        );
+        // Without a word the hint stands alone, not the English line of the CLI.
+        let s = Schein::neu(&zeilen(&[zu_lang()]), "exit 1");
+        let a = laufen(&s).0.unwrap();
+        assert_eq!(nie_leer(a, &mut |_| {}).text, FREI_ZU_LANG);
+        // Any other error stays an error.
+        let s = Schein::neu(&zeilen(&[ergebnis(true, "kaputt")]), "exit 1");
+        assert!(laufen(&s).0.is_err());
+    }
+
+    #[test]
+    fn the_stream_reaches_the_window_and_the_question_goes_on_stdin() {
+        let s = Schein::neu(
+            &(zeilen(&[
+                init("connected"),
+                start(),
+                delta("Schau "),
+                delta("hin."),
+                json!({"type": "stream_event", "parent_tool_use_id": "t1",
+                    "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "NEBEN"}}}),
+                start(),
+                delta("Was siehst du?"),
+                ergebnis(false, "Was siehst du?"),
+            ]) + "kein json\n"),
+            "",
+        );
+        let mut live = String::new();
+        let r = lauf(
+            s.befehl(&["-p".into(), "--x".into()]),
+            "-- Frage mit Strich",
+            &AboState::default(),
+            LANG,
+            &mut |t| live.push_str(t),
+        )
+        .unwrap();
+        assert_eq!(r.text, "Schau hin.\n\nWas siehst du?");
+        assert_eq!(live, r.text);
+        assert_eq!(s.datei("eingabe"), "-- Frage mit Strich");
+        assert_eq!(s.datei("argumente"), "-p\n--x\n");
+    }
+
+    #[test]
+    fn without_deltas_the_result_is_the_answer() {
+        let s = Schein::neu(&zeilen(&[ergebnis(false, "Kurz.")]), "");
+        assert_eq!(laufen(&s).0.unwrap().text, "Kurz.");
+    }
+
+    #[test]
+    fn every_failure_says_so_calmly() {
+        let nicht_da = lauf(
+            Command::new("/gibt/es/nicht/claude"),
+            "",
+            &AboState::default(),
+            LANG,
+            &mut |_| {},
+        );
+        assert_eq!(nicht_da.unwrap_err(), NICHT_GEFUNDEN);
+
+        let s = Schein::neu(
+            &zeilen(&[ergebnis(true, "Not logged in · Please run /login")]),
+            "exit 1",
+        );
+        assert_eq!(laufen(&s).0.unwrap_err(), NICHT_ANGEMELDET);
+
+        let s = Schein::neu(
+            &zeilen(&[ergebnis(true, "Claude AI usage limit reached|1731340800")]),
+            "exit 1",
+        );
+        assert!(laufen(&s).0.unwrap_err().starts_with(LIMIT));
+
+        let s = Schein::neu(&zeilen(&[init("failed")]), "");
+        assert_eq!(laufen(&s).0.unwrap_err(), MCP_KAPUTT);
+
+        let s = Schein::neu(
+            &zeilen(&[init("connected"), start(), delta("Hal")]),
+            "exit 3",
+        );
+        let (r, live) = laufen(&s);
+        assert_eq!(
+            r.unwrap_err(),
+            "Claude Code hat ohne Antwort aufgehört (Code 3)."
+        );
+        assert_eq!(
+            live, "Hal",
+            "what came stays visible until the panel says why"
+        );
+    }
+
+    #[test]
+    fn a_cancel_ends_the_process_for_real() {
+        let s = Schein::neu(&zeilen(&[init("connected")]), "exec sleep 30");
+        let zustand = Arc::new(AboState::default());
+        let z = Arc::clone(&zustand);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            z.abbrechen();
+        });
+        let los = Instant::now();
+        let r = lauf(s.befehl(&[]), "", &zustand, LANG, &mut |_| {});
+        t.join().unwrap();
+        assert_eq!(r.unwrap_err(), ABGEBROCHEN);
+        assert!(los.elapsed() < Duration::from_secs(10));
+        assert!(zustand.kind.lock().unwrap().is_none());
+    }
+
+    /// Ends `claude` and whatever it started (as the CLI starts `lern-mcp`), which may hold the pipes.
+    fn abbrechen_nach(s: &Schein, ms: u64) -> (Result<Antwort, String>, Duration) {
+        let zustand = Arc::new(AboState::default());
+        let z = Arc::clone(&zustand);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            z.abbrechen();
+        });
+        let los = Instant::now();
+        let r = lauf(s.befehl(&[]), "", &zustand, LANG, &mut |_| {});
+        t.join().unwrap();
+        (r, los.elapsed())
+    }
+
+    #[test]
+    fn a_cancel_also_ends_what_claude_started() {
+        let s = Schein::neu(&zeilen(&[init("connected")]), "sleep 30 &\nexec sleep 30");
+        let (r, dauer) = abbrechen_nach(&s, 300);
+        assert_eq!(r.unwrap_err(), ABGEBROCHEN);
+        assert!(dauer < Duration::from_secs(10), "{dauer:?}");
+    }
+
+    #[test]
+    fn a_cancel_after_the_answer_keeps_it() {
+        let s = Schein::neu(
+            &zeilen(&[start(), delta("Fertig."), ergebnis(false, "Fertig.")]),
+            "exec sleep 30",
+        );
+        assert_eq!(abbrechen_nach(&s, 300).0.unwrap().text, "Fertig.");
+    }
+
+    #[test]
+    fn a_silent_process_is_ended() {
+        let s = Schein::neu(&zeilen(&[init("connected")]), "sleep 30 &\nexec sleep 30");
+        let zustand = AboState::default();
+        let los = Instant::now();
+        let r = lauf(
+            s.befehl(&[]),
+            "",
+            &zustand,
+            Duration::from_millis(300),
+            &mut |_| {},
+        );
+        assert!(r.unwrap_err().starts_with("Claude Code hat "));
+        assert!(los.elapsed() < Duration::from_secs(10));
+        assert!(zustand.kind.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn every_tool_call_shows_in_the_window() {
+        let werkzeug = |n: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_start",
+                "content_block": {"type": "tool_use", "id": "t", "name": n, "input": {}}}})
+        };
+        let s = Schein::neu(
+            &zeilen(&[
+                start(),
+                delta("Ich schaue."),
+                werkzeug("mcp__lern__lies"),
+                werkzeug("mcp__lern__blatt_stand"),
+                start(),
+                delta("Erledigt."),
+                ergebnis(false, "Erledigt."),
+            ]),
+            "",
+        );
+        let (r, live) = laufen(&s);
+        assert_eq!(
+            live,
+            "Ich schaue.\n\n*Werkzeug: `lies`*\n\n*Werkzeug schreibt: `blatt_stand`*\n\nErledigt."
+        );
+        // The chat keeps only what the tutor said.
+        assert_eq!(r.unwrap().text, "Ich schaue.\n\nErledigt.");
+        // A call before any word still stands on its own line in the window.
+        let s = Schein::neu(
+            &zeilen(&[
+                werkzeug("mcp__lern__lies"),
+                start(),
+                delta("Da."),
+                ergebnis(false, "Da."),
+            ]),
+            "",
+        );
+        let (r, live) = laufen(&s);
+        assert_eq!(live, "*Werkzeug: `lies`*\n\nDa.");
+        assert_eq!(r.unwrap().text, "Da.");
+    }
+
+    #[test]
+    fn claude_gets_a_moment_to_end_on_its_own() {
+        // `claude` closes its output and may still be tidying up.
+        let s = Schein::neu(
+            &zeilen(&[start(), delta("Eins."), ergebnis(false, "Eins.")]),
+            "exec 1>&-\nsleep 1\ntouch \"$(dirname \"$0\")/gespeichert\"",
+        );
+        laufen(&s).0.unwrap();
+        assert!(s.dir.path().join("gespeichert").exists(), "it was cut off");
+    }
+
+    /// L9 (#1109): the `result` line ends the read; something `claude` left running that still
+    /// holds its output (as `lern-mcp` may) no longer keeps the answer waiting.
+    #[test]
+    fn the_result_line_ends_the_read_not_the_end_of_the_output() {
+        let s = Schein::neu(
+            &zeilen(&[start(), delta("Eins."), ergebnis(false, "Eins.")]),
+            "sleep 30 &",
+        );
+        let los = Instant::now();
+        assert_eq!(laufen(&s).0.unwrap().text, "Eins.");
+        assert!(
+            los.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            los.elapsed()
+        );
+    }
+
+    fn anfrage(tool_choice: Option<Value>) -> Anfrage {
+        Anfrage {
+            system: "SYS".into(),
+            messages: vec![
+                json!({"role": "user", "content": "Was ist ein Pendel?"}),
+                json!({"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "", "signature": "s"},
+                    {"type": "text", "text": "Ich stelle dir eine Aufgabe."},
+                    {"type": "tool_use", "id": "t", "name": "aufgabe_stellen", "input": {"frage": "F"}},
+                ]}),
+                json!({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t", "content": "gestellt", "is_error": false},
+                ]}),
+            ],
+            tools: Some(
+                json!([{"name": "aufgabe_stellen", "description": "stellt eine Aufgabe",
+                "input_schema": {"type": "object", "properties": {"frage": {"type": "string"}}}}]),
+            ),
+            tool_choice,
+        }
+    }
+
+    #[test]
+    fn a_guided_round_asks_for_its_tool_as_data_and_runs_nothing_itself() {
+        let a = anfrage(Some(json!({"type": "auto"})));
+        let args = gefuehrt_argumente("claude-opus-5-5", "medium", &a);
+        let nach = |f: &str| args[args.iter().position(|x| x == f).unwrap() + 1].clone();
+        assert_eq!(nach("--model"), "claude-opus-5-5");
+        assert_eq!(nach("--effort"), "medium");
+        assert_eq!(nach("--tools"), "");
+        assert_eq!(nach("--setting-sources"), "");
+        assert!(nach("--system-prompt").starts_with("SYS\n\n## Werkzeuge"));
+        assert!(nach("--system-prompt").contains("`aufgabe_stellen`: stellt eine Aufgabe"));
+        let schema: Value = serde_json::from_str(&nach("--json-schema")).unwrap();
+        assert_eq!(
+            schema["properties"]["werkzeug"]["enum"],
+            json!(["", "aufgabe_stellen"])
+        );
+        for weg in ["--mcp-config", "--resume", "--allowedTools"] {
+            assert!(!args.contains(&weg.to_string()), "{weg}");
+        }
+        assert!(args.contains(&"--no-session-persistence".into()));
+
+        // The second round may not call a tool: plain text, no schema.
+        let zweite = gefuehrt_argumente("m", "low", &anfrage(Some(json!({"type": "none"}))));
+        assert!(!zweite.contains(&"--json-schema".into()));
+        assert_eq!(
+            zweite[zweite.iter().position(|x| x == "--system-prompt").unwrap() + 1],
+            "SYS"
+        );
+
+        let t = abschrift(&a);
+        assert!(t.starts_with("### Lernender\nWas ist ein Pendel?\n\n### Tutor\nIch stelle"));
+        assert!(t.contains("[Werkzeug `aufgabe_stellen`: {\"frage\":\"F\"}]"));
+        assert!(t.contains("[Ergebnis des Werkzeugs: gestellt]"));
+        assert!(t.ends_with("Schreib jetzt die nächste Antwort des Tutors."));
+    }
+
+    #[test]
+    fn the_structured_answer_becomes_the_tool_call_of_the_api() {
+        let mut fertig = ergebnis(false, "");
+        fertig["structured_output"] = json!({"text": "Hier ist sie.", "werkzeug": "aufgabe_stellen", "eingabe": {"frage": "F"}});
+        let s = Schein::neu(&zeilen(&[init("connected"), fertig]), "");
+        let t = AboTransport {
+            modell: "claude-sonnet-5-5".into(),
+            aufwand: "low".into(),
+            ordner: s.dir.path().join("ordner"),
+            zustand: Arc::new(AboState::default()),
+            befehl: {
+                let skript = s.dir.path().join("claude.sh");
+                Box::new(move || {
+                    let mut c = Command::new("sh");
+                    c.arg(&skript);
+                    c
+                })
+            },
+        };
+        assert!(!t.kostet());
+        let mut live = String::new();
+        let a = tauri::async_runtime::block_on(
+            t.sende(&anfrage(None), &mut |x: &str| live.push_str(x)),
+        )
+        .unwrap();
+        assert_eq!(a.stop, StopGrund::ToolUse);
+        assert_eq!(a.werkzeug.as_ref().unwrap().name, "aufgabe_stellen");
+        assert_eq!(a.werkzeug.unwrap().eingabe["frage"], "F");
+        assert_eq!(a.inhalt[1]["id"], AUFRUF_ID);
+        assert_eq!(live, "Hier ist sie.");
+        assert!(s.datei("eingabe").starts_with("### Lernender"));
+        assert!(s.datei("argumente").contains("--json-schema"));
+
+        // Without a tool: the plain answer, and a calm sentence when it fails.
+        let ohne = api_antwort(
+            "m",
+            Antwort {
+                text: "Nur Text.".into(),
+                strukturiert: None,
+                geschrieben: false,
+                zu_lang: false,
+                erstes_wort: None,
+                werkzeug_runden: 0,
+                aufrufe: Vec::new(),
+            },
+        );
+        assert_eq!((ohne.stop, ohne.werkzeug), (StopGrund::EndTurn, None));
+        let fehler = |zeile: Value| {
+            let s = Schein::neu(&zeilen(&[zeile]), "exit 1");
+            let t = AboTransport {
+                befehl: {
+                    let skript = s.dir.path().join("claude.sh");
+                    Box::new(move || {
+                        let mut c = Command::new("sh");
+                        c.arg(&skript);
+                        c
+                    })
+                },
+                ordner: s.dir.path().into(),
+                ..AboTransport::neu("m", "low", s.dir.path(), Arc::new(AboState::default()))
+            };
+            tauri::async_runtime::block_on(t.sende(&anfrage(None), &mut |_: &str| {}))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            fehler(ergebnis(true, "Not logged in · Please run /login")),
+            NICHT_ANGEMELDET
+        );
+        // Cut off, a guided round has no word to keep: a sentence, not a blank turn.
+        assert_eq!(fehler(zu_lang()), GEFUEHRT_ZU_LANG);
+    }
+
+    #[test]
+    fn a_cancel_between_two_rounds_of_a_turn_ends_the_second_one() {
+        let s = Schein::neu(&zeilen(&[ergebnis(false, "Erste Runde.")]), "");
+        let zustand = Arc::new(AboState::default());
+        zustand.abbrechen();
+        let t = AboTransport {
+            befehl: {
+                let skript = s.dir.path().join("claude.sh");
+                Box::new(move || {
+                    let mut c = Command::new("sh");
+                    c.arg(&skript);
+                    c
+                })
+            },
+            ..AboTransport::neu("m", "low", s.dir.path(), Arc::clone(&zustand))
+        };
+        // A new turn starts clean, its rounds run.
+        tauri::async_runtime::block_on(t.sende(&anfrage(None), &mut |_: &str| {})).unwrap();
+        // "Abbrechen" after round one: round two does not run to its end.
+        zustand.abbrechen();
+        let e =
+            tauri::async_runtime::block_on(t.sende(&anfrage(None), &mut |_: &str| {})).unwrap_err();
+        assert_eq!(e.to_string(), ABGEBROCHEN);
+    }
+
+    #[test]
+    fn abo_transport_forwards_images_as_stream_json() {
+        let s = Schein::neu(&zeilen(&[ergebnis(false, "ok")]), "");
+        let t = AboTransport {
+            befehl: {
+                let skript = s.dir.path().join("claude.sh");
+                Box::new(move || {
+                    let mut c = Command::new("sh");
+                    c.arg(&skript);
+                    c
+                })
+            },
+            ordner: s.dir.path().into(),
+            ..AboTransport::neu("m", "low", s.dir.path(), Arc::new(AboState::default()))
+        };
+        let a = Anfrage {
+            system: "sys".into(),
+            messages: vec![json!({
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Notiz 1:"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
+                    {"type": "text", "text": "Notiz 2:"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "BBBB"}}
+                ]
+            })],
+            tools: None,
+            tool_choice: None,
+        };
+        tauri::async_runtime::block_on(t.sende(&a, &mut |_: &str| {})).unwrap();
+        assert!(s.datei("argumente").contains("--input-format\nstream-json"));
+        let ein: Value = serde_json::from_str(s.datei("eingabe").trim()).unwrap();
+        let bloecke = ein["message"]["content"].as_array().unwrap();
+        let arten: Vec<&str> = bloecke
+            .iter()
+            .map(|b| b["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(arten, ["text", "text", "image", "text", "image", "text"]);
+        assert_eq!(bloecke[1]["text"], "Notiz 1:");
+        assert_eq!(bloecke[2]["source"]["data"], "AAAA");
+        assert_eq!(bloecke[3]["text"], "Notiz 2:");
+        assert_eq!(bloecke[4]["source"]["data"], "BBBB");
+    }
+}

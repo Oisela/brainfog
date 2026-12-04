@@ -1,0 +1,2868 @@
+use std::path::Path;
+
+use serde_json::json;
+
+use super::*;
+use crate::lektion::Schwere;
+
+const FACH: &str = "01M61H2CE45YKR6N0PCTWSMM3C";
+const THEMA: &str = "01M61H2CKRFX9D24ABQ3HJ2CND";
+const LEKTION: &str = "01M61H2CRWABBTQCJQ6750P1X2";
+const BEISPIEL: &str = "01M75B3740M9S346Q3D25VT4F5";
+const BEISPIEL_ORDNER: &str = "bretter/01M75B3740M9S346Q3D25VT4F5-brewster-winkel";
+
+fn kopiere(von: &Path, nach: &Path) {
+    std::fs::create_dir_all(nach).unwrap();
+    for e in std::fs::read_dir(von).unwrap() {
+        let e = e.unwrap();
+        let ziel = nach.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            kopiere(&e.path(), &ziel);
+        } else {
+            std::fs::copy(e.path(), ziel).unwrap();
+        }
+    }
+}
+
+fn repo() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+/// A copy of the example vault, with a device name for writing.
+fn beispiel() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().unwrap();
+    kopiere(&repo().join("docs/beispiel/vault"), dir.path());
+    let v = Vault::open(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    (dir, v)
+}
+
+fn jetzt() -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339("2026-11-12T10:00:00+01:00").unwrap()
+}
+
+fn ev(v: Value) -> Event {
+    v.as_object().unwrap().clone()
+}
+
+fn kopf() -> BrettKopf {
+    BrettKopf {
+        id: Id::new().to_string(),
+        titel: "Brett".into(),
+        fach: None,
+        thema: None,
+        lektion: None,
+        cortex: None,
+        ordner: String::new(),
+    }
+}
+
+fn zeilen(datei: &str, events: &[Value]) -> Vec<LogZeile> {
+    events
+        .iter()
+        .enumerate()
+        .map(|(i, e)| LogZeile {
+            datei: datei.into(),
+            zeile: i + 1,
+            text: e.to_string(),
+        })
+        .collect()
+}
+
+fn t(s: u32) -> String {
+    format!("2026-11-11T14:00:{s:02}+01:00")
+}
+
+fn text_el(id: &str) -> Value {
+    json!({"art": "text", "id": id, "text": "Hallo", "x": 0, "y": 0})
+}
+
+fn lege(id: &str, s: u32) -> Value {
+    json!({"art": "brett_lege", "element": text_el(id), "t": t(s), "wer": "tutor"})
+}
+
+fn ids(st: &BrettStand) -> Vec<&str> {
+    st.elemente
+        .iter()
+        .map(|e| e.element["id"].as_str().unwrap())
+        .collect()
+}
+
+fn gruende(st: &BrettStand) -> Vec<&str> {
+    st.gemeldet.iter().map(|g| g.grund.as_str()).collect()
+}
+
+#[test]
+fn the_example_board_gives_exactly_the_state_of_the_contract() {
+    let (_d, v) = beispiel();
+    let st = lesen(&v, BEISPIEL).unwrap();
+    assert_eq!(
+        (st.elemente.len(), st.verbindungen.len(), st.schritte.len()),
+        (6, 1, 4)
+    );
+    let doc = std::fs::read_to_string(repo().join("docs/format/bretter.md")).unwrap();
+    let ab = doc.find("Daraus gerechnet").unwrap();
+    let start = ab + doc[ab..].find("```json\n").unwrap() + 8;
+    let ende = start + doc[start..].find("```").unwrap();
+    let erwartet: Value = serde_json::from_str(&doc[start..ende]).unwrap();
+    assert_eq!(serde_json::to_value(&st).unwrap(), erwartet);
+    // The example vault itself is clean.
+    let (dateien, befunde) = pruefe(&v).unwrap();
+    assert_eq!(dateien.len(), 1);
+    assert!(befunde.is_empty(), "{befunde:?}");
+}
+
+#[test]
+fn two_devices_give_the_same_state_whatever_the_order_of_their_files() {
+    let a = Id::new().to_string();
+    let laptop = zeilen(
+        "laptop-2026-11.jsonl",
+        &[
+            lege(&a, 1),
+            json!({"art": "brett_aendere", "id": a, "felder": {"x": 1}, "t": t(5), "wer": "ich"}),
+        ],
+    );
+    let pc = zeilen(
+        "pc-2026-11.jsonl",
+        &[
+            // Same time as the laptop's change: the device decides, `pc` after `laptop`.
+            json!({"art": "brett_aendere", "id": a, "felder": {"x": 2}, "t": t(5), "wer": "ich"}),
+            json!({"art": "brett_aendere", "id": a, "felder": {"y": 3}, "t": t(0), "wer": "ich"}),
+        ],
+    );
+    let k = kopf();
+    let vorwaerts = stand(&k, &[laptop.clone(), pc.clone()].concat());
+    let rueckwaerts = stand(&k, &[pc, laptop].concat());
+    assert_eq!(vorwaerts, rueckwaerts);
+    assert_eq!(vorwaerts.elemente[0].element["x"], 2);
+    // The pc's change at 14:00:00 came before the element was laid.
+    assert_eq!(vorwaerts.gemeldet.len(), 1);
+    assert_eq!(
+        (
+            vorwaerts.gemeldet[0].datei.as_deref(),
+            vorwaerts.gemeldet[0].zeile
+        ),
+        (Some("pc-2026-11.jsonl"), Some(2))
+    );
+}
+
+#[test]
+fn changing_and_removing_what_does_not_lie_is_skipped_and_reported() {
+    let (a, b, c) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+    let nie = Id::new().to_string();
+    let st = stand(
+        &kopf(),
+        &zeilen(
+            "pc-2026-11.jsonl",
+            &[
+                lege(&a, 1),
+                lege(&b, 2),
+                json!({"art": "brett_verbinde", "id": c, "von": a, "nach": b, "t": t(3), "wer": "tutor"}),
+                json!({"art": "brett_aendere", "id": nie, "felder": {"x": 1}, "t": t(4), "wer": "ich"}),
+                json!({"art": "brett_weg", "id": nie, "t": t(5), "wer": "ich"}),
+                json!({"art": "brett_weg", "id": a, "t": t(6), "wer": "ich"}),
+                // After removal: change and removal are skipped, removal wins.
+                json!({"art": "brett_aendere", "id": a, "felder": {"x": 1}, "t": t(7), "wer": "tutor"}),
+                json!({"art": "brett_weg", "id": a, "t": t(8), "wer": "ich"}),
+                // IDs are never reused.
+                lege(&a, 9),
+            ],
+        ),
+    );
+    assert_eq!(ids(&st), [b.as_str()]);
+    assert!(st.verbindungen.is_empty(), "the connection left with `a`");
+    assert_eq!(
+        st.gemeldet
+            .iter()
+            .map(|g| g.zeile.unwrap())
+            .collect::<Vec<_>>(),
+        [4, 5, 7, 8, 9]
+    );
+    assert!(gruende(&st)[0].contains("liegt nicht"));
+    assert!(gruende(&st)[4].contains("schon"));
+}
+
+#[test]
+fn changes_replace_fields_null_removes_and_a_broken_change_keeps_the_element() {
+    let a = Id::new().to_string();
+    let b = Id::new().to_string();
+    let c = Id::new().to_string();
+    let st = stand(
+        &kopf(),
+        &zeilen(
+            "pc-2026-11.jsonl",
+            &[
+                json!({"art": "brett_lege", "element": {"art": "kasten", "id": a, "x": 0, "y": 0, "b": 10, "h": 10, "titel": "K"}, "t": t(1), "wer": "tutor", "schritt": 2, "satz": "Erst"}),
+                json!({"art": "brett_aendere", "id": a, "felder": {"titel": null, "farbe": "gruen"}, "t": t(2), "wer": "ich"}),
+                json!({"art": "brett_aendere", "id": a, "felder": {"b": 0}, "t": t(3), "wer": "ich"}),
+                json!({"art": "brett_aendere", "id": a, "felder": {"art": "text"}, "t": t(4), "wer": "ich"}),
+                json!({"art": "brett_aendere", "id": a, "felder": {"x": null}, "t": t(5), "wer": "ich"}),
+                lege(&b, 6),
+                json!({"art": "brett_verbinde", "id": c, "von": a, "nach": b, "t": t(7), "wer": "tutor"}),
+                json!({"art": "brett_aendere", "id": c, "felder": {"text": "weil"}, "t": t(8), "wer": "ich"}),
+                json!({"art": "brett_aendere", "id": c, "felder": {"von": b}, "t": t(9), "wer": "ich"}),
+            ],
+        ),
+    );
+    let k = &st.elemente[0];
+    assert_eq!(k.element.get("titel"), None);
+    assert_eq!(k.element["farbe"], "gruen");
+    assert_eq!(k.element["b"], 10);
+    assert_eq!(k.element["x"], 0);
+    assert_eq!((k.wer, k.schritt), (Wer::Tutor, Some(2)));
+    assert_eq!(st.verbindungen[0].text.as_deref(), Some("weil"));
+    assert_eq!(
+        st.gemeldet
+            .iter()
+            .map(|g| g.zeile.unwrap())
+            .collect::<Vec<_>>(),
+        [3, 4, 5, 9]
+    );
+    assert!(
+        gruende(&st)[0].contains("1 bis 2 000"),
+        "{:?}",
+        gruende(&st)
+    );
+}
+
+#[test]
+fn connections_to_missing_to_itself_and_twice_are_skipped() {
+    let (a, b) = (Id::new().to_string(), Id::new().to_string());
+    let v = |von: &str, nach: &str, s| json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": von, "nach": nach, "t": t(s), "wer": "tutor"});
+    let st = stand(
+        &kopf(),
+        &zeilen(
+            "pc-2026-11.jsonl",
+            &[
+                lege(&a, 1),
+                lege(&b, 2),
+                v(&a, &b, 3),
+                v(&a, &b, 4),
+                v(&a, &a, 5),
+                v(&a, &Id::new().to_string(), 6),
+                v(&b, &a, 7),
+            ],
+        ),
+    );
+    assert_eq!(st.verbindungen.len(), 2, "the other direction is a new one");
+    assert_eq!(
+        st.gemeldet
+            .iter()
+            .map(|g| g.zeile.unwrap())
+            .collect::<Vec<_>>(),
+        [4, 5, 6]
+    );
+}
+
+#[test]
+fn broken_lines_and_missing_fields_are_reported_other_arts_passed_over() {
+    let a = Id::new().to_string();
+    let mut z = zeilen(
+        "pc-2026-11.jsonl",
+        &[
+            json!({"art": "brett_lege", "element": text_el(&a), "t": t(1)}),
+            json!({"art": "brett_lege", "t": t(2), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": text_el(&a), "wer": "tutor"}),
+            json!({"art": "brett_neu_in_v9", "t": t(3), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": {"art": "text", "id": a, "x": 0, "y": 0}, "t": t(4), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": text_el(&a), "satz": "ohne Schritt", "t": t(5), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": text_el(&a), "schritt": 0, "t": t(6), "wer": "tutor"}),
+        ],
+    );
+    z.push(LogZeile {
+        datei: "pc-2026-11.jsonl".into(),
+        zeile: 8,
+        text: "{\"art\":\"brett_le".into(),
+    });
+    z.push(LogZeile {
+        datei: "pc-2026-11.jsonl".into(),
+        zeile: 9,
+        text: format!("{{\"x\":\"{}\"}}", "a".repeat(MAX_ZEILE)),
+    });
+    let st = stand(&kopf(), &z);
+    assert!(st.elemente.is_empty());
+    assert_eq!(
+        st.gemeldet
+            .iter()
+            .map(|g| g.zeile.unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 5, 6, 7, 8, 9]
+    );
+    let g = gruende(&st);
+    assert!(g[0].contains("`wer`"));
+    assert!(g[1].contains("`element`"));
+    assert!(g[2].contains("`t`"));
+    assert!(g[3].contains("text"));
+    assert!(g[6].contains("JSON"));
+    assert!(g[7].contains("64 KB"));
+}
+
+#[test]
+fn an_unknown_art_stays_counts_and_can_be_connected_changed_and_removed() {
+    let (a, b, c) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+    let z = zeilen(
+        "pc-2026-11.jsonl",
+        &[
+            json!({"art": "brett_lege", "element": {"art": "hologramm", "id": a, "punkte": [[0, 0], [1, 1]]}, "schritt": 3, "t": t(1), "wer": "ich"}),
+            lege(&b, 2),
+            json!({"art": "brett_verbinde", "id": c, "von": a, "nach": b, "t": t(3), "wer": "tutor"}),
+            json!({"art": "brett_aendere", "id": a, "felder": {"farbe": "rot"}, "t": t(4), "wer": "ich"}),
+        ],
+    );
+    let st = stand(&kopf(), &z);
+    assert_eq!(
+        st.fremde,
+        [Fremd {
+            id: a.clone(),
+            art: "hologramm".into(),
+            wer: Wer::Ich,
+            schritt: Some(3)
+        }]
+    );
+    assert_eq!(ids(&st), [b.as_str()]);
+    assert_eq!(st.verbindungen.len(), 1);
+    assert_eq!(st.schritte[0].nr, 3, "it counts in its step");
+    assert!(st.gemeldet.is_empty(), "changed unchecked");
+
+    // A field or colour of a newer version is left out of the state, the element stays.
+    let n = Id::new().to_string();
+    let st = stand(
+        &kopf(),
+        &zeilen(
+            "pc-2026-11.jsonl",
+            &[
+                json!({"art": "brett_lege", "element": {"art": "text", "id": n, "x": 4, "y": 0, "text": "a", "farbe": "lila", "schatten": true}, "t": t(1), "wer": "ich"}),
+            ],
+        ),
+    );
+    assert_eq!(
+        Value::Object(st.elemente[0].element.clone()),
+        json!({"art": "text", "id": n, "x": 4, "y": 0, "text": "a"})
+    );
+
+    let (_d, v) = beispiel();
+    let e = anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "element": {"art": "hologramm", "id": Id::new().to_string()}, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("kennt"), "{e}");
+}
+
+#[test]
+fn steps_have_their_last_sentence_and_elements_without_a_step_belong_to_none() {
+    let (a, b, c) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+    let z = zeilen(
+        "pc-2026-11.jsonl",
+        &[
+            json!({"art": "brett_lege", "element": text_el(&a), "schritt": 2, "satz": "alt", "t": t(1), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": text_el(&b), "schritt": 2, "satz": "neu", "t": t(2), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": text_el(&c), "t": t(3), "wer": "ich"}),
+        ],
+    );
+    let st = stand(&kopf(), &z);
+    assert_eq!(
+        st.schritte,
+        [Schritt {
+            nr: 2,
+            satz: Some("neu".into())
+        }]
+    );
+    assert_eq!(st.elemente[2].schritt, None);
+}
+
+#[test]
+fn a_board_is_created_listed_and_written_to_through_the_checks() {
+    let (_d, v) = beispiel();
+    assert!(anlegen(&v, " ", None, None, None).is_err());
+    assert!(
+        anlegen(&v, "B", Some(THEMA), None, None).is_err(),
+        "a topic is no subject"
+    );
+    assert!(anlegen(&v, "B", None, None, Some(&Id::new().to_string())).is_err());
+    let k = anlegen(&v, "Federpendel", None, Some(THEMA), None).unwrap();
+    assert!(k.ordner.starts_with("bretter/") && k.ordner.ends_with("-federpendel"));
+    let text = std::fs::read_to_string(v.root().join(&k.ordner).join(DATEI)).unwrap();
+    assert!(text.contains("typ: brett") && text.contains(THEMA));
+    assert!(!v.path(ORDNER).read_dir().unwrap().any(|e| e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with('.')));
+
+    let liste = liste(&v).unwrap();
+    assert_eq!(liste.len(), 2);
+    let neu = liste.iter().find(|b| b.id == k.id).unwrap();
+    assert_eq!(neu.fach.as_deref(), Some(FACH), "the topic's subject");
+
+    let a = Id::new().to_string();
+    let pfad = anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": text_el(&a), "wer": "ich", "t": "2020-01-01T00:00:00Z"})),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(pfad.ends_with("pc-2026-11.jsonl"), "`t` is now: {pfad:?}");
+    let zeile = std::fs::read_to_string(&pfad).unwrap();
+    assert!(zeile.starts_with("{\"art\":\"brett_lege\",\"element\":{\"art\":\"text\""));
+    // Everything the state would skip is refused, nothing is appended.
+    let nein = |e: Value| {
+        anhaengen(&v, &k.id, ev(e), jetzt())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(
+        nein(json!({"art": "brett_lege", "element": text_el(&a), "wer": "ich"})).contains("schon")
+    );
+    let s = nein(json!({"art": "brett_aendere", "id": a, "felder": {"x": 12000}, "wer": "ich"}));
+    assert!(
+        s.contains("brett_aendere") && s.contains("`x`") && s.contains("10 000"),
+        "{s}"
+    );
+    assert!(
+        nein(json!({"art": "brett_weg", "id": Id::new().to_string(), "wer": "ich"}))
+            .contains("liegt nicht")
+    );
+    assert!(nein(json!({"art": "brett_xyz", "wer": "ich"})).contains("`art`"));
+    assert!(nein(
+        json!({"art": "brett_aendere", "id": a, "felder": {"farbe": "lila"}, "wer": "ich"})
+    )
+    .contains("`farbe`"));
+    for k in ["id", "art", "wer", "schritt", "satz"] {
+        let s = nein(json!({"art": "brett_aendere", "id": a, "felder": {k: 1}, "wer": "ich"}));
+        assert!(s.contains(&format!("`{k}`")), "{s}");
+    }
+    let t_fehlt = Id::new().to_string();
+    let s = nein(
+        json!({"art": "brett_lege", "element": {"art": "tafel", "id": t_fehlt, "ziel": Id::new().to_string(), "x": 0, "y": 0, "b": 10, "h": 10}, "wer": "tutor"}),
+    );
+    assert!(s.contains("`ziel`"), "{s}");
+    let s = nein(
+        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x".repeat(MAX_TEXT + 1)}, "wer": "tutor"}),
+    );
+    assert!(s.contains("1 bis 2000"), "{s}");
+    // Written strictly: no field the `art` does not have, also not in `felder`.
+    let s = nein(
+        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "neu": 1}, "wer": "tutor"}),
+    );
+    assert!(s.contains("`neu`"), "{s}");
+    let s = nein(
+        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "farbe": "lila"}, "wer": "tutor"}),
+    );
+    assert!(s.contains("`farbe`"), "{s}");
+    let s = nein(json!({"art": "brett_aendere", "id": a, "felder": {"h": 3}, "wer": "ich"}));
+    assert!(s.contains("`h`"), "{s}");
+    assert_eq!(std::fs::read_to_string(&pfad).unwrap(), zeile);
+    // An applet that is there and a tafel that is there.
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "applet", "id": Id::new().to_string(), "ziel": "test-feder", "x": 0, "y": 0, "b": 10, "h": 10}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let tafel = tafeln::schreiben(
+        &v,
+        &tafeln::neu(
+            &v,
+            "T",
+            tafeln::Quelle::Html("<p>x</p>"),
+            None,
+            &[],
+            jetzt(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let karte = Id::new().to_string();
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "tafel", "id": karte, "ziel": tafel.id, "x": 0, "y": 0, "b": 10, "h": 10}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(nein(json!({"art": "brett_aendere", "id": karte, "felder": {"ziel": Id::new().to_string()}, "wer": "tutor"})).contains("`ziel`"));
+    assert_eq!(lesen(&v, &k.id).unwrap().elemente.len(), 3);
+    // `null` removes an optional field, also the colour.
+    let f = Id::new().to_string();
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "text", "id": f, "x": 0, "y": 0, "text": "x", "farbe": null}, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    for farbe in [json!("rot"), Value::Null] {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_aendere", "id": f, "felder": {"farbe": farbe}, "wer": "ich"})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    let st = lesen(&v, &k.id).unwrap();
+    let el = &st.elemente.last().unwrap().element;
+    assert_eq!(el["id"], f.as_str());
+    assert!(!el.contains_key("farbe"), "{el:?}");
+}
+
+#[test]
+fn the_501st_element_is_refused() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Voll", None, None, None).unwrap();
+    let zeilen: Vec<String> = (0..MAX_ELEMENTE)
+        .map(|_| lege(&Id::new().to_string(), 1).to_string())
+        .collect();
+    std::fs::write(
+        v.root().join(&k.ordner).join("pc-2026-11.jsonl"),
+        zeilen.join("\n") + "\n",
+    )
+    .unwrap();
+    let s = anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": text_el(&Id::new().to_string()), "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(s.contains("500"), "{s}");
+    // Audit 0.6, 3: strokes count apart, handwriting does not fill the board for the tutor.
+    let strich = || {
+        ev(
+            json!({"art": "brett_lege", "element": neu_el(json!({"art": "strich", "punkte": [[0, 0], [1, 1]]})), "wer": "ich"}),
+        )
+    };
+    anhaengen(&v, &k.id, strich(), jetzt()).unwrap();
+
+    let k = anlegen(&v, "Handschrift", None, None, None).unwrap();
+    let zeilen: Vec<String> = (0..MAX_STRICHE)
+        .map(|_| json!({"art": "brett_lege", "element": neu_el(json!({"art": "strich", "punkte": [[0, 0]]})), "t": t(1), "wer": "ich"}).to_string())
+        .collect();
+    std::fs::write(
+        v.root().join(&k.ordner).join("pc-2026-11.jsonl"),
+        zeilen.join("\n") + "\n",
+    )
+    .unwrap();
+    let s = anhaengen(&v, &k.id, strich(), jetzt())
+        .unwrap_err()
+        .to_string();
+    assert!(s.contains("5000 Striche"), "{s}");
+    let tutor = ev(
+        json!({"art": "brett_lege", "element": text_el(&Id::new().to_string()), "wer": "tutor"}),
+    );
+    anhaengen(&v, &k.id, tutor, jetzt()).unwrap();
+    // `lern pruefe` does not count them either.
+    let b = befunde_von(&v, &v.root().join(&k.ordner));
+    assert!(!b.iter().any(|(_, t)| t.contains("liegende")), "{b:?}");
+}
+
+#[test]
+fn a_block_over_a_month_end_is_written_whole_or_not_at_all() {
+    // Audit 0.6, 9: one append per event left the first half of a block when a later one failed.
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Monatsende", None, None, None).unwrap();
+    let geraet = v.device().unwrap().unwrap();
+    let dez = v
+        .root()
+        .join(&k.ordner)
+        .join(format!("{geraet}-2026-12.jsonl"));
+    std::fs::create_dir(&dez).unwrap();
+    let zwei = (0..2)
+        .map(|_| ev(json!({"art": "brett_lege", "element": text_el(&Id::new().to_string()), "wer": "tutor"})))
+        .collect();
+    let spaet = DateTime::parse_from_rfc3339("2026-11-30T23:59:59+01:00").unwrap();
+    assert!(anhaengen_alle(&v, &k.id, zwei, spaet).is_err());
+    assert!(lesen(&v, &k.id).unwrap().elemente.is_empty());
+}
+
+#[test]
+fn elements_follow_the_rules_of_their_art() {
+    let id = || Id::new().to_string();
+    let gut = [
+        json!({"art": "text", "id": id(), "x": -10000, "y": 10000, "text": "a $x$", "groesse": "klein", "b": 2000}),
+        json!({"art": "formel", "id": id(), "x": 1.5, "y": 0, "formel": "$x$", "farbe": "muted"}),
+        json!({"art": "formel", "id": id(), "x": 0, "y": 0, "formel": "$a \\$ b$"}),
+        json!({"art": "zeile", "id": id(), "x": 0, "y": 0, "rechnung": "r-1", "formel": "$\\htmlClass{t-a1}{x}$", "warum": ""}),
+        json!({"art": "kasten", "id": id(), "x": 0, "y": 0, "b": 1, "h": 1}),
+        json!({"art": "pfeil", "id": id(), "von": [0, 0], "nach": [5, 5], "spitze": false}),
+        json!({"art": "pfad", "id": id(), "x": 0, "y": 0, "b": 10, "h": 10, "d": "M0,0 L100 100 h-50 v-50 z m10 10 c1 1 2 2 3 3 A10 10 0 0 1 50 50 Q1 1 2 2 T 3 3 S4 4 5 5 Z", "fuellen": true}),
+        json!({"art": "tafel", "id": id(), "x": 0, "y": 0, "b": 10, "h": 10, "ziel": id()}),
+        json!({"art": "applet", "id": id(), "x": 0, "y": 0, "b": 10, "h": 10, "ziel": "test-feder"}),
+    ];
+    for e in &gut {
+        assert_eq!(pruefe_element(e.as_object().unwrap()), Ok(()), "{e}");
+    }
+    // Read leniently: a colour or a field of a newer version does not cost the element.
+    let neuer = json!({"art": "text", "id": id(), "x": 0, "y": 0, "text": "a", "farbe": "lila", "schatten": true});
+    assert_eq!(pruefe_element(neuer.as_object().unwrap()), Ok(()));
+    let schlecht = [
+        (
+            json!({"art": "text", "id": "kurz", "x": 0, "y": 0, "text": "a"}),
+            "ULID",
+        ),
+        (
+            json!({"art": "text", "id": id(), "x": 10001, "y": 0, "text": "a"}),
+            "10 000",
+        ),
+        (
+            json!({"art": "text", "id": id(), "x": 0, "y": 0, "text": ""}),
+            "1 bis 2000",
+        ),
+        (
+            json!({"art": "text", "id": id(), "x": 0, "y": 0, "text": "a", "groesse": "riesig"}),
+            "riesig",
+        ),
+        (
+            json!({"art": "text", "id": id(), "x": 0, "y": 0, "text": "\\href{https://x}{a}"}),
+            "\\href",
+        ),
+        (
+            json!({"art": "formel", "id": id(), "x": 0, "y": 0, "formel": "\\htmlClass{t-a}{x}"}),
+            "htmlClass",
+        ),
+        (
+            json!({"art": "zeile", "id": id(), "x": 0, "y": 0, "rechnung": "R", "formel": "x"}),
+            "rechnung",
+        ),
+        (
+            json!({"art": "zeile", "id": id(), "x": 0, "y": 0, "rechnung": "r", "formel": "\\htmlClass{boese}{x}"}),
+            "htmlClass",
+        ),
+        (
+            json!({"art": "zeile", "id": id(), "x": 0, "y": 0, "rechnung": "r", "formel": "$\\htmlClass{t-T}{T}$"}),
+            "Name nur a-z, 0-9, -",
+        ),
+        (
+            json!({"art": "zeile", "id": id(), "x": 0, "y": 0, "rechnung": "r", "formel": "$x$", "warum": "w".repeat(81)}),
+            "80",
+        ),
+        (
+            json!({"art": "formel", "id": id(), "x": 0, "y": 0, "formel": "x"}),
+            "`$…$`",
+        ),
+        (
+            json!({"art": "formel", "id": id(), "x": 0, "y": 0, "formel": "$$x$$"}),
+            "`$…$`",
+        ),
+        (
+            json!({"art": "zeile", "id": id(), "x": 0, "y": 0, "rechnung": "r", "formel": "$a$ und $b$"}),
+            "`$…$`",
+        ),
+        (
+            json!({"art": "kasten", "id": id(), "x": 0, "y": 0, "b": 2001, "h": 1}),
+            "2 000",
+        ),
+        (
+            json!({"art": "kasten", "id": id(), "x": 0, "y": 0, "b": 1}),
+            "`h`",
+        ),
+        (
+            json!({"art": "pfeil", "id": id(), "von": [0], "nach": [0, 0]}),
+            "length",
+        ),
+        (
+            json!({"art": "pfeil", "id": id(), "von": [0, -10001], "nach": [0, 0]}),
+            "10 000",
+        ),
+        (
+            json!({"art": "tafel", "id": id(), "x": 0, "y": 0, "b": 10, "h": 10, "ziel": "abc"}),
+            "ULID",
+        ),
+        (
+            json!({"art": "applet", "id": id(), "x": 0, "y": 0, "b": 10, "h": 10, "ziel": "../x"}),
+            "Key",
+        ),
+    ];
+    for (e, wort) in &schlecht {
+        let f = pruefe_element(e.as_object().unwrap()).unwrap_err();
+        assert!(f.contains(wort), "{e}: {f}");
+    }
+}
+
+#[test]
+fn path_data_are_checked_strictly() {
+    for d in [
+        "M0 0",
+        "m50 50 l10 -10 l-60 60",
+        "M 0,0 100,100 Z",
+        "M.5.5L+1-1",
+        "L200 -5",
+    ] {
+        assert_eq!(pruefe_pfad(d), Ok(()), "{d}");
+    }
+    for d in [
+        "M0 0 <script>",
+        "M0 0 url(#a)",
+        "M1e2 0",
+        "M0 0\nL1 1",
+        "M0\t0",
+        "M0 0 L\u{2212}1 1",
+        "M0 0\"/><a href=\"x",
+    ] {
+        assert!(pruefe_pfad(d).unwrap_err().contains("nicht"), "{d}");
+    }
+    let lang = format!("M0 0{}", " L1 1".repeat(1200));
+    let e = json!({"art": "pfad", "id": Id::new().to_string(), "x": 0, "y": 0, "b": 1, "h": 1, "d": lang});
+    assert!(pruefe_element(e.as_object().unwrap())
+        .unwrap_err()
+        .contains("5000"));
+}
+
+/// Writes `brett.md` with this frontmatter into a new folder and returns the folder.
+fn brett_ordner(v: &Vault, name: &str, kopf: &str) -> PathBuf {
+    let o = v.path(ORDNER).join(name);
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::write(o.join(DATEI), kopf).unwrap();
+    o
+}
+
+fn befunde_von(v: &Vault, ordner: &Path) -> Vec<(Schwere, String)> {
+    let (_, b) = pruefe(v).unwrap();
+    b.into_iter()
+        .filter(|(p, _)| p.starts_with(ordner))
+        .map(|(_, b)| (b.schwere, b.text))
+        .collect()
+}
+
+fn hat(b: &[(Schwere, String)], schwere: Schwere, wort: &str) -> bool {
+    b.iter().any(|(s, t)| *s == schwere && t.contains(wort))
+}
+
+#[test]
+fn pruefe_reports_every_error_of_the_contract() {
+    let (_d, v) = beispiel();
+    let fall = |kopf: &str, wort: &str| {
+        let id = Id::new();
+        let o = brett_ordner(&v, &format!("{id}-x"), &kopf.replace("ID", &id.to_string()));
+        let b = befunde_von(&v, &o);
+        assert!(hat(&b, Schwere::Fehler, wort), "{kopf}: {b:?}");
+        std::fs::remove_dir_all(o).unwrap();
+    };
+    fall("", "`id`");
+    fall("---\nid: ID\ntyp: brett\nschema: 1\n<<<<<<< HEAD\ntitel: A\n=======\ntitel: B\n>>>>>>> x\n---\n", "Konfliktmarken");
+    fall(
+        "---\nid: ID\ntyp: brett\nschema: 1\ntitel: A\n",
+        "nicht lesbar",
+    );
+    fall(
+        "---\nid: ID\ntyp: tafel\nschema: 1\ntitel: A\n---\n",
+        "`typ`",
+    );
+    fall(
+        "---\nid: ID\ntyp: brett\nschema: 2\ntitel: A\n---\n",
+        "`schema`",
+    );
+    fall("---\nid: ID\ntyp: brett\ntitel: A\n---\n", "`schema`");
+    fall(
+        "---\nid: 01M75B3740M9S346Q3D25VT4F6\ntyp: brett\nschema: 1\ntitel: A\n---\n",
+        "`id`",
+    );
+    fall(
+        "---\nid: kaputt\ntyp: brett\nschema: 1\ntitel: A\n---\n",
+        "`id`",
+    );
+    fall("---\nid: ID\ntyp: brett\nschema: 1\n---\n", "`titel`");
+    fall(
+        "---\nid: ID\ntyp: brett\nschema: 1\ntitel: '  '\n---\n",
+        "`titel`",
+    );
+    fall(
+        "---\nid: ID\ntyp: brett\nschema: 1\ntitel: \"a\\nb\"\n---\n",
+        "`titel`",
+    );
+    fall(
+        &format!(
+            "---\nid: ID\ntyp: brett\nschema: 1\ntitel: {}\n---\n",
+            "a".repeat(201)
+        ),
+        "`titel`",
+    );
+    fall(
+        "---\nid: ID\ntyp: brett\nschema: 1\ntitel: A\nfach: e4\n---\n",
+        "keine ULID",
+    );
+    fall(
+        "---\nid: ID\ntyp: brett\nschema: 1\ntitel: A\nlektion: abc\n---\n",
+        "keine ULID",
+    );
+
+    // `brett.md` missing.
+    let o = v.path(ORDNER).join(format!("{}-leer", Id::new()));
+    std::fs::create_dir_all(&o).unwrap();
+    assert!(hat(&befunde_von(&v, &o), Schwere::Fehler, "fehlt"));
+    std::fs::remove_dir_all(&o).unwrap();
+
+    // A second board with the same ID, and files that do not belong.
+    let zweit = v.path(ORDNER).join(format!("{BEISPIEL}-kopie"));
+    kopiere(&v.root().join(BEISPIEL_ORDNER), &zweit);
+    let b = befunde_von(&v, &zweit);
+    assert!(hat(&b, Schwere::Fehler, BEISPIEL), "{b:?}");
+}
+
+#[test]
+fn pruefe_reports_every_warning_of_the_contract() {
+    let (d, v) = beispiel();
+    let kopf = |extra: &str| {
+        let id = Id::new();
+        let o = brett_ordner(
+            &v,
+            &format!("{id}-x"),
+            &format!("---\nid: {id}\ntyp: brett\nschema: 1\ntitel: A\n{extra}---\n"),
+        );
+        o
+    };
+    let fall = |o: &Path, wort: &str| {
+        let b = befunde_von(&v, o);
+        assert!(hat(&b, Schwere::Warnung, wort), "{wort}: {b:?}");
+        assert!(!b.iter().any(|(s, _)| *s == Schwere::Fehler), "{b:?}");
+    };
+    let fremd = Id::new();
+    fall(&kopf(&format!("fach: {fremd}\n")), "gibt es im Vault nicht");
+    fall(&kopf(&format!("thema: {FACH}\n")), "gibt es im Vault nicht");
+    let anderes_fach = objekte::create(&v, objekte::Typ::Fach, "Optik", None)
+        .unwrap()
+        .id()
+        .unwrap();
+    fall(
+        &kopf(&format!("fach: {anderes_fach}\nthema: {THEMA}\n")),
+        "gehört nicht zu `fach`",
+    );
+    let erstes = kopf(&format!("lektion: {LEKTION}\n"));
+    let zweites = kopf(&format!("lektion: {LEKTION}\n"));
+    let (spaeter, frueher) = if erstes < zweites {
+        (zweites, erstes)
+    } else {
+        (erstes, zweites)
+    };
+    fall(&spaeter, "kleinsten ID");
+    assert!(befunde_von(&v, &frueher).is_empty());
+
+    let o = kopf("");
+    let mut text = std::fs::read_to_string(o.join(DATEI)).unwrap();
+    text.push_str("Text\n");
+    std::fs::write(o.join(DATEI), text).unwrap();
+    fall(&o, "Unter dem Frontmatter");
+
+    // Files that do not belong warn, hidden ones are passed over, a broken creation warns.
+    let o = kopf("");
+    std::fs::write(o.join("notizen.txt"), "x").unwrap();
+    std::fs::write(o.join("pc-2026-1.jsonl"), "").unwrap();
+    std::fs::write(o.join(".DS_Store"), "").unwrap();
+    std::fs::create_dir(o.join("unter")).unwrap();
+    let b = befunde_von(&v, &o);
+    assert_eq!(
+        b.iter()
+            .filter(|(s, t)| *s == Schwere::Warnung && t.contains("Gehört nicht"))
+            .count(),
+        3,
+        "{b:?}"
+    );
+    std::fs::remove_dir_all(&o).unwrap();
+    let neu = v.path(ORDNER).join(format!(".neu-{}", Id::new()));
+    std::fs::create_dir_all(&neu).unwrap();
+    fall(&neu, "Abgebrochenes Anlegen");
+    std::fs::remove_dir_all(&neu).unwrap();
+
+    // Skipped lines, an unknown art, missing targets, too many elements and events.
+    let o = kopf("");
+    let mut zeilen = vec!["kaputt".to_string()];
+    let id = || Id::new().to_string();
+    zeilen.push(json!({"art": "brett_lege", "element": {"art": "hologramm", "id": id()}, "t": t(1), "wer": "ich"}).to_string());
+    zeilen.push(json!({"art": "brett_lege", "element": {"art": "tafel", "id": id(), "ziel": id(), "x": 0, "y": 0, "b": 1, "h": 1}, "t": t(1), "wer": "ich"}).to_string());
+    zeilen.push(json!({"art": "brett_lege", "element": {"art": "applet", "id": id(), "ziel": "fehlt", "x": 0, "y": 0, "b": 1, "h": 1}, "t": t(1), "wer": "ich"}).to_string());
+    for _ in 0..WARN_ELEMENTE {
+        zeilen.push(lege(&id(), 2).to_string());
+    }
+    let weg = json!({"art": "brett_weg", "id": id(), "t": t(3), "wer": "ich"}).to_string();
+    zeilen.extend(std::iter::repeat_n(weg, WARN_EREIGNISSE));
+    std::fs::write(o.join("pc-2026-11.jsonl"), zeilen.join("\n")).unwrap();
+    let b = befunde_von(&v, &o);
+    for wort in [
+        "kein JSON",
+        "nicht kennt",
+        "`ziel`",
+        "liegende Elemente",
+        "Ereignisse",
+        "liegt nicht",
+    ] {
+        assert!(hat(&b, Schwere::Warnung, wort), "{wort}: {b:?}");
+    }
+    assert_eq!(
+        b.iter().filter(|(_, t)| t.contains("`ziel`")).count(),
+        2,
+        "tafel and applet"
+    );
+    std::fs::remove_dir_all(&o).unwrap();
+
+    // A lesson of an exam kept back.
+    let pruefung = format!(
+        "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: SoSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{LEKTION}']\n---\n",
+        Id::new()
+    );
+    let p = d
+        .path()
+        .join("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(p.join("p.md"), pruefung).unwrap();
+    fall(&frueher, "zurückgehaltenen");
+    let id = &frueher.file_name().unwrap().to_str().unwrap()[..26];
+    assert_eq!(
+        lesen(&v, id).unwrap().lektion,
+        None,
+        "not named when read either"
+    );
+    assert!(anlegen(&v, "B", None, None, Some(LEKTION))
+        .unwrap_err()
+        .to_string()
+        .contains("zurückgehaltenen"));
+    assert!(liste(&v).unwrap().iter().all(|b| b.lektion.is_none()));
+}
+
+#[test]
+fn five_hundred_elements_are_computed_quickly() {
+    let mut z = Vec::new();
+    let ids: Vec<String> = (0..MAX_ELEMENTE).map(|_| Id::new().to_string()).collect();
+    for (i, id) in ids.iter().enumerate() {
+        z.push(json!({"art": "brett_lege", "element": {"art": "formel", "id": id, "formel": "$\\frac{a}{b}$", "x": i, "y": i}, "schritt": i % 20 + 1, "t": t(1), "wer": "tutor"}));
+    }
+    for id in &ids {
+        z.push(json!({"art": "brett_aendere", "id": id, "felder": {"x": 1, "farbe": "pink"}, "t": t(2), "wer": "ich"}));
+    }
+    for w in ids.windows(2) {
+        z.push(json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": w[0], "nach": w[1], "t": t(3), "wer": "tutor"}));
+    }
+    let zeilen = zeilen("pc-2026-11.jsonl", &z);
+    let start = std::time::Instant::now();
+    let st = stand(&kopf(), &zeilen);
+    let dauer = start.elapsed();
+    eprintln!(
+        "{} Elemente, {} Ereignisse: {dauer:?}",
+        st.elemente.len(),
+        zeilen.len()
+    );
+    assert_eq!(
+        (st.elemente.len(), st.verbindungen.len(), st.schritte.len()),
+        (500, 499, 20)
+    );
+    assert!(st.gemeldet.is_empty());
+    assert!(
+        dauer < std::time::Duration::from_secs(2),
+        "{dauer:?} (debug build)"
+    );
+}
+
+#[test]
+fn a_new_event_comes_after_the_latest_of_the_board_even_with_a_clock_behind() {
+    let (_d, v) = beispiel();
+    // The example's last event is 2026-11-11T14:05:12+01:00, the clock here says 14:00.
+    let frueh = DateTime::parse_from_rfc3339("2026-11-11T14:00:00+01:00").unwrap();
+    let pfad = anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_aendere", "id": "01M75B3838V37E3S3E28JT97KB", "felder": {"x": 9}, "wer": "ich"})),
+        frueh,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(pfad).unwrap();
+    assert!(
+        text.contains("\"t\":\"2026-11-11T14:05:13+01:00\""),
+        "{text}"
+    );
+    let st = lesen(&v, BEISPIEL).unwrap();
+    assert_eq!(
+        st.elemente[0].element["x"], 9,
+        "the change was not sorted away"
+    );
+    assert!(st.gemeldet.is_empty());
+    // A clock ahead keeps its own time.
+    let pfad = anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_aendere", "id": "01M75B3838V37E3S3E28JT97KB", "felder": {"x": 8}, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(std::fs::read_to_string(pfad)
+        .unwrap()
+        .contains("2026-11-12T10:00:00+01:00"));
+}
+
+fn neu_el(v: Value) -> Value {
+    let mut v = v;
+    v["id"] = Id::new().to_string().into();
+    v
+}
+
+#[test]
+fn a_step_of_three_elements_is_one_batch_with_one_sentence_all_or_nothing() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Schritt", None, None, None).unwrap();
+    let lege = |el: Value, satz: Option<&str>| {
+        let mut e =
+            json!({"art": "brett_lege", "element": neu_el(el), "schritt": 1, "wer": "tutor"});
+        if let Some(s) = satz {
+            e["satz"] = s.into();
+        }
+        ev(e)
+    };
+    let drei = vec![
+        lege(
+            json!({"art": "text", "text": "Ansatz", "x": 2, "y": 2}),
+            Some("Wir setzen an."),
+        ),
+        lege(
+            json!({"art": "formel", "formel": "$F = ma$", "x": 2, "y": 6}),
+            None,
+        ),
+        lege(
+            json!({"art": "kasten", "b": 20, "h": 10, "x": 0, "y": 0}),
+            None,
+        ),
+    ];
+    assert!(
+        pruefen(&v, None, &drei).is_ok(),
+        "against a board still to be made"
+    );
+    let pfade = anhaengen_alle(&v, &k.id, drei, jetzt()).unwrap();
+    assert_eq!(pfade.len(), 3);
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 3);
+    assert_eq!(st.schritte.len(), 1);
+    assert_eq!(st.schritte[0].satz.as_deref(), Some("Wir setzen an."));
+    let text = std::fs::read_to_string(&pfade[0]).unwrap();
+    assert_eq!(text.lines().count(), 3);
+    assert_eq!(text.matches("\"satz\"").count(), 1);
+    assert!(text.contains("10:00:00+01:00") && text.contains("10:00:02+01:00"));
+
+    // The second is out of bounds: the core's message, with its number, and nothing is written.
+    let schlecht = vec![
+        lege(json!({"art": "text", "text": "gut", "x": 2, "y": 20}), None),
+        lege(
+            json!({"art": "text", "text": "weit", "x": 20000, "y": 0}),
+            None,
+        ),
+    ];
+    let f = anhaengen_alle(&v, &k.id, schlecht.clone(), jetzt())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        f.starts_with("Ereignis 2 von 2: `brett_lege` abgelehnt: `x` ist 20000, erlaubt sind −10 000 bis 10 000"),
+        "{f}"
+    );
+    assert_eq!(
+        pruefen(&v, Some(&k.id), &schlecht).unwrap_err().to_string(),
+        f
+    );
+    assert_eq!(lesen(&v, &k.id).unwrap().elemente.len(), 3);
+}
+
+fn zurueckhalten(d: &Path) {
+    let p = d.join("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(
+        p.join("p.md"),
+        format!("---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: SoSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{LEKTION}']\n---\n", Id::new()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_lesson_hour_keeps_its_board_per_lesson_per_topic_and_day_or_free_per_day() {
+    let (d, v) = beispiel();
+    let jetzt = chrono::Local::now().fixed_offset();
+    let neu = |l: Option<&str>, t: Option<&str>| {
+        let w = der_stunde(&v, l, t, jetzt).unwrap();
+        assert!(w.id().is_none(), "{w:?}");
+        w.anlegen(&v).unwrap()
+    };
+    let wieder = |l: Option<&str>, t: Option<&str>| match der_stunde(&v, l, t, jetzt).unwrap() {
+        Wahl::Da(k) => k.id,
+        w => panic!("{w:?}"),
+    };
+    let lektion = neu(Some(LEKTION), None);
+    assert_eq!(lektion.lektion.as_deref(), Some(LEKTION));
+    assert_eq!(lektion.thema.as_deref(), Some(THEMA), "the lesson's topic");
+    assert_eq!(wieder(Some(LEKTION), None), lektion.id);
+    let thema = neu(None, Some(THEMA));
+    assert_ne!(thema.id, lektion.id, "a lesson's board is not the topic's");
+    assert_eq!(wieder(None, Some(THEMA)), thema.id);
+    let frei = neu(None, None);
+    assert!(frei.titel.starts_with("Whiteboard vom "));
+    assert_eq!(wieder(None, None), frei.id);
+    // The free example board was made long ago: not today's.
+    assert_ne!(frei.id, BEISPIEL);
+    // A topic board of another day is not reused.
+    let morgen = jetzt + chrono::Duration::days(1);
+    assert!(der_stunde(&v, None, Some(THEMA), morgen)
+        .unwrap()
+        .id()
+        .is_none());
+    assert!(
+        der_stunde(&v, Some(FACH), None, jetzt).is_err(),
+        "no lesson"
+    );
+
+    // Kept back: the lesson gets no board, its board is not chosen and not open to the tutor.
+    zurueckhalten(d.path());
+    assert!(der_stunde(&v, Some(LEKTION), None, jetzt).is_err());
+    assert!(fuer_tutor(&v, &lektion.id).is_err());
+    assert!(fuer_tutor(&v, &thema.id).is_ok());
+    assert_eq!(
+        wieder(None, Some(THEMA)),
+        thema.id,
+        "not the hidden lesson's"
+    );
+}
+
+#[test]
+fn the_short_view_stays_small_and_names_the_colours_in_use() {
+    let (_d, v) = beispiel();
+    let st = lesen(&v, BEISPIEL).unwrap();
+    let k = kurz(&st, &BTreeMap::new());
+    let text = k.to_string();
+    assert!(text.len() < 2000, "{} Zeichen: {text}", text.len());
+    assert_eq!(k["elemente"].as_array().unwrap().len(), 6);
+    assert_eq!(k["schritte"].as_array().unwrap().len(), 4);
+    assert!(
+        k["elemente"][2].get("wer").is_none(),
+        "laid by the tutor, moved by him"
+    );
+    // No free places any more: the core lays his elements itself (0.7, G2).
+    assert!(k.get("frei").is_none() && k.get("belegt").is_none());
+    // A colour in use stands there with the first thing that carries it (rule 6).
+    assert!(k["farben"].is_object(), "{k}");
+
+    // A fuller board of 15 elements, one of them the learner's, still fits.
+    let b = anlegen(&v, "Voll", None, None, None).unwrap();
+    let mut evs: Vec<Event> = (0..14)
+        .map(|i| ev(json!({"art": "brett_lege", "element": neu_el(json!({"art": "formel", "formel": "$\\int_0^1 x^2 \\, dx = \\tfrac13$", "x": 2, "y": 2 + i * 5})), "schritt": i / 3 + 1, "wer": "tutor"})))
+        .collect();
+    evs.push(ev(json!({"art": "brett_lege", "element": neu_el(json!({"art": "text", "text": "Meine Frage dazu", "x": 40, "y": 2, "farbe": "rot"})), "wer": "ich"})));
+    anhaengen_alle(&v, &b.id, evs, jetzt()).unwrap();
+    let k = kurz(&lesen(&v, &b.id).unwrap(), &BTreeMap::new());
+    assert!(k.to_string().len() < 2000, "{}", k.to_string().len());
+    assert_eq!(k["elemente"][14]["wer"], "ich");
+    assert_eq!(k["farben"], json!({"rot": "Meine Frage dazu"}));
+}
+
+/// Rule 6 with a block with `art`: the app colours `streichen` orange and `kreis`/`pfeil` accent
+/// itself (A3), so `farben` names them as taken; a colour already in use keeps its meaning.
+#[test]
+fn a_block_with_art_takes_orange_and_accent_in_the_short_view() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Gauß", None, None, None).unwrap().id;
+    let kachel = Id::new().to_string();
+    let zeile = json!({"herkunft": "hergeleitet", "links": "$E \\cdot 4\\pi r^2$", "rechts": "$\\frac{Q}{\\varepsilon_0}$"});
+    anhaengen_alle(&v, &b, vec![
+        ev(json!({"art": "brett_lege", "wer": "tutor", "element":
+            {"art": "rechnung", "id": kachel, "x": 0, "y": 0, "zeilen": [zeile, zeile]}})),
+        ev(json!({"art": "brett_lege", "wer": "tutor", "element": neu_el(json!({"art": "text", "text": "Fluss", "x": 40, "y": 2, "farbe": "accent"}))})),
+    ], jetzt()).unwrap();
+    assert!(!lesen(&v, &b).unwrap().mit_art);
+    protokoll::schreibe(
+        &v,
+        ev(
+            json!({"art": "wb_block", "brett": b, "block": Id::new().to_string(),
+        "erklaerart": "rechnen", "kacheln": [kachel], "schritte": [
+            {"kachel": kachel, "zeile": 0, "teil": "start", "satz": "Wir starten bei Gauß."},
+            {"kachel": kachel, "zeile": 1, "teil": "ergebnis", "satz": "Das ist die Kugel."}]}),
+        ),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(lesen(&v, &b).unwrap().mit_art);
+    let k = kurz(&lesen(&v, &b).unwrap(), &BTreeMap::new());
+    assert_eq!(
+        k["farben"],
+        json!({"accent": "Fluss", "orange": "streichen"})
+    );
+}
+
+#[test]
+fn the_tutor_changes_and_removes_only_its_own_and_connects_to_the_learners() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Meins", None, None, None).unwrap();
+    let (seins, eigen) = (Id::new().to_string(), Id::new().to_string());
+    let verb = Id::new().to_string();
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![
+            ev(json!({"art": "brett_lege", "element": text_el(&seins), "wer": "ich"})),
+            ev(json!({"art": "brett_lege", "element": text_el(&eigen), "wer": "tutor"})),
+            ev(json!({"art": "brett_verbinde", "id": verb, "von": seins, "nach": eigen, "wer": "ich"})),
+        ],
+        jetzt(),
+    )
+    .unwrap();
+    for e in [
+        json!({"art": "brett_aendere", "id": seins, "felder": {"x": 5}, "wer": "tutor"}),
+        json!({"art": "brett_weg", "id": seins, "wer": "tutor"}),
+        json!({"art": "brett_weg", "id": verb, "wer": "tutor"}),
+    ] {
+        let f = anhaengen(&v, &k.id, ev(e), jetzt())
+            .unwrap_err()
+            .to_string();
+        assert!(f.contains("gehört dem Lernenden"), "{f}");
+    }
+    // His own, he may; the tutor its own; connecting to his stays open.
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_aendere", "id": seins, "felder": {"x": 5}, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_aendere", "id": eigen, "felder": {"x": 9}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    anhaengen(&v, &k.id, ev(json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": eigen, "nach": seins, "wer": "tutor"})), jetzt()).unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 2);
+    assert_eq!(st.verbindungen.len(), 2);
+}
+
+#[test]
+fn a_board_whose_lesson_is_no_id_stays_closed_to_the_tutor() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Kaputt", None, None, None).unwrap();
+    let datei = v.root().join(&k.ordner).join(DATEI);
+    let text = std::fs::read_to_string(&datei).unwrap();
+    std::fs::write(
+        &datei,
+        text.replacen("titel:", "lektion: keine-id\ntitel:", 1),
+    )
+    .unwrap();
+    assert!(fuer_tutor(&v, &k.id).is_err());
+}
+
+fn ausschnitt_el(quelle: &str) -> Value {
+    json!({"art": "ausschnitt", "id": Id::new().to_string(), "quelle": quelle, "seite": 3, "bereich": {"x": 0.1, "y": 0.2, "b": 0.5, "h": 0.3}, "text": "Aufgabe 2", "x": 0, "y": 0, "b": 40, "h": 20})
+}
+
+fn frage_el(id: &str) -> Value {
+    json!({"art": "frage", "id": id, "text": "Was gilt für $\\theta_B$?", "optionen": [{"text": "$\\tan\\theta_B = n$"}, {"text": "$\\sin\\theta_B = n$", "erklaerung": "Das ist der Grenzwinkel."}], "richtig": [0], "x": 0, "y": 0, "b": 30, "h": 12})
+}
+
+#[test]
+fn ausschnitt_and_frage_follow_their_rules() {
+    let gut = [
+        ausschnitt_el("Optik/Skript.pdf"),
+        ausschnitt_el(&Id::new().to_string()),
+        frage_el(&Id::new().to_string()),
+    ];
+    for e in &gut {
+        assert_eq!(pruefe_element(e.as_object().unwrap()), Ok(()), "{e}");
+    }
+    let mit = |mut e: Value, k: &str, w: Value| {
+        e[k] = w;
+        e
+    };
+    let a = ausschnitt_el("a.pdf");
+    let f = frage_el(&Id::new().to_string());
+    let opt = |n: usize| {
+        json!((0..n)
+            .map(|i| json!({"text": format!("{i}")}))
+            .collect::<Vec<_>>())
+    };
+    let schlecht = [
+        (mit(a.clone(), "quelle", json!("../geheim.pdf")), "`quelle`"),
+        (mit(a.clone(), "quelle", json!("notiz.md")), "`quelle`"),
+        (mit(a.clone(), "seite", json!(0)), "`seite`"),
+        (
+            mit(
+                a.clone(),
+                "bereich",
+                json!({"x": 0.8, "y": 0, "b": 0.5, "h": 0.1}),
+            ),
+            "`bereich`",
+        ),
+        (mit(a.clone(), "text", json!("")), "1 bis 300"),
+        (mit(a.clone(), "b", json!(0)), "`b`"),
+        (mit(f.clone(), "text", json!("")), "1 bis 500"),
+        (mit(f.clone(), "optionen", opt(1)), "2 bis 5"),
+        (mit(f.clone(), "optionen", opt(6)), "2 bis 5"),
+        (mit(f.clone(), "richtig", json!([2])), "`richtig`"),
+        (mit(f.clone(), "richtig", json!([0, 1])), "`richtig`"),
+        (mit(f.clone(), "richtig", json!([])), "`richtig`"),
+        (
+            mit(f.clone(), "optionen", json!([{"text": ""}, {"text": "b"}])),
+            "1 bis 200",
+        ),
+        (
+            mit(
+                f.clone(),
+                "optionen",
+                json!([{"text": "a", "erklaerung": "\\href{x}{y}"}, {"text": "b"}]),
+            ),
+            "\\href",
+        ),
+    ];
+    for (e, wort) in &schlecht {
+        let fehler = pruefe_element(e.as_object().unwrap()).unwrap_err();
+        assert!(fehler.contains(wort), "{e}: {fehler}");
+    }
+}
+
+#[test]
+fn the_core_grades_an_answer_and_brett_lesen_shows_it() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Quiz", None, None, None).unwrap();
+    let (f, t) = (Id::new().to_string(), Id::new().to_string());
+    for el in [frage_el(&f), text_el(&t)] {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "element": el, "wer": "tutor"})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    // Whatever the app claims, the core decides `richtig`.
+    let pfad = anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_antwort", "id": f, "gewaehlt": 1, "richtig": true, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    let zeile = std::fs::read_to_string(&pfad).unwrap();
+    assert!(
+        zeile.lines().last().unwrap().contains("\"richtig\":false"),
+        "{zeile}"
+    );
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_antwort", "id": f, "gewaehlt": 0, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    let nein = |e: Value| {
+        anhaengen(&v, &k.id, ev(e), jetzt())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(
+        nein(json!({"art": "brett_antwort", "id": f, "gewaehlt": 0, "wer": "tutor"}))
+            .contains("`wer: ich`")
+    );
+    assert!(
+        nein(json!({"art": "brett_antwort", "id": f, "gewaehlt": 2, "wer": "ich"}))
+            .contains("`gewaehlt`")
+    );
+    assert!(nein(json!({"art": "brett_antwort", "id": f, "wer": "ich"})).contains("`gewaehlt`"));
+    assert!(
+        nein(json!({"art": "brett_antwort", "id": t, "gewaehlt": 0, "wer": "ich"}))
+            .contains("`frage`")
+    );
+    assert!(nein(
+        json!({"art": "brett_antwort", "id": Id::new().to_string(), "gewaehlt": 0, "wer": "ich"})
+    )
+    .contains("liegt nicht"));
+
+    let st = lesen(&v, &k.id).unwrap();
+    let a: Vec<(usize, bool, &str)> = st
+        .antworten
+        .iter()
+        .map(|a| (a.gewaehlt, a.ist_richtig, a.text.as_str()))
+        .collect();
+    assert_eq!(
+        a,
+        [
+            (1, false, "$\\sin\\theta_B = n$"),
+            (0, true, "$\\tan\\theta_B = n$")
+        ]
+    );
+    assert!(st.antworten.iter().all(|a| a.id == f && !a.t.is_empty()));
+    let kz = kurz(&st, &BTreeMap::new());
+    assert_eq!(kz["antworten"][0]["ist_richtig"], false);
+    assert_eq!(kz["antworten"][1]["gewaehlt"], 0);
+    assert_eq!(kz["elemente"][0]["kurz"], "Was gilt für $\\theta…");
+    // Read again from the log: an answer whose `frage` is gone leaves the state with it.
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_weg", "id": f, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert!(st.antworten.is_empty());
+    assert!(kurz(&st, &BTreeMap::new()).get("antworten").is_none());
+}
+
+#[test]
+fn an_answer_line_of_the_tutor_or_out_of_range_is_skipped_when_read() {
+    let f = Id::new().to_string();
+    let st = stand(
+        &kopf(),
+        &zeilen(
+            "pc-2026-11.jsonl",
+            &[
+                json!({"art": "brett_lege", "element": frage_el(&f), "t": t(1), "wer": "tutor"}),
+                json!({"art": "brett_antwort", "id": f, "gewaehlt": 0, "t": t(2), "wer": "tutor"}),
+                json!({"art": "brett_antwort", "id": f, "gewaehlt": 7, "t": t(3), "wer": "ich"}),
+                // The line says `false`, the core counts what the element says.
+                json!({"art": "brett_antwort", "id": f, "gewaehlt": 0, "richtig": false, "t": t(4), "wer": "ich"}),
+            ],
+        ),
+    );
+    assert_eq!(st.gemeldet.len(), 2, "{:?}", gruende(&st));
+    assert_eq!(st.antworten.len(), 1);
+    assert!(st.antworten[0].ist_richtig);
+    assert_eq!(st.antworten[0].t, t(4));
+}
+
+/// An untouched exam whose PDF is `alt.pdf`: kept back.
+fn pdf_zurueckhalten(d: &Path) {
+    let p = d.join("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(
+        p.join("alt.md"),
+        format!("---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: alt.pdf\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n---\n", Id::new()),
+    )
+    .unwrap();
+}
+
+fn pdf_ablegen(v: &Vault, quelle: &str) {
+    let p = v.path("quellen").join("dateien").join(quelle);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, b"%PDF-1.4").unwrap();
+}
+
+#[test]
+fn an_ausschnitt_of_a_pdf_not_on_this_device_is_refused_with_what_to_send() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "PDF", None, None, None).unwrap();
+    let lege = |q: &str| {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "element": ausschnitt_el(q), "wer": "tutor"})),
+            jetzt(),
+        )
+    };
+    // The free text of a real sheet's `quelle` ends in .pdf too.
+    for q in [
+        "gibtsnicht.pdf",
+        "Drive › Klassische und Quantenoptik › UE3 Problem Sheet Week 3.pdf",
+    ] {
+        let s = lege(q).unwrap_err().to_string();
+        assert!(
+            s.contains("auf diesem Gerät nicht") && s.contains("app.pdf.datei"),
+            "{s}"
+        );
+    }
+    pdf_ablegen(&v, "Optik/UE3.pdf");
+    lege("UE3.pdf").unwrap();
+    lege("Optik/UE3.pdf").unwrap();
+}
+
+#[test]
+fn an_ausschnitt_of_an_exam_kept_back_is_refused_and_never_shown() {
+    let (d, v) = beispiel();
+    pdf_zurueckhalten(d.path());
+    let quelle = Id::new();
+    std::fs::create_dir_all(v.path("quellen")).unwrap();
+    std::fs::write(
+        v.path("quellen").join(format!("{quelle}-alt.md")),
+        format!("---\nid: {quelle}\ntyp: quelle\nschema: 1\ntitel: Alt\ndatei: alt.pdf\n---\n"),
+    )
+    .unwrap();
+    let k = anlegen(&v, "PDF", None, None, None).unwrap();
+    let nein = |e: Value| {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "element": e, "wer": "tutor"})),
+            jetzt(),
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    for q in ["Pruefungen/ALT.pdf", "alt.pdf", &quelle.to_string()] {
+        assert!(nein(ausschnitt_el(q)).contains("zurückgehalten"), "{q}");
+    }
+    assert!(
+        nein(ausschnitt_el(&Id::new().to_string())).contains("`quelle`"),
+        "a source that is not there"
+    );
+    pdf_ablegen(&v, "Optik/Skript.pdf");
+    let gut = ausschnitt_el("Optik/Skript.pdf");
+    let gut_id = gut["id"].as_str().unwrap().to_string();
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": gut, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let s = anhaengen(&v, &k.id, ev(json!({"art": "brett_aendere", "id": gut_id, "felder": {"quelle": "alt.pdf"}, "wer": "tutor"})), jetzt()).unwrap_err().to_string();
+    assert!(s.contains("zurückgehalten"), "{s}");
+    // Strict when written: no unknown field inside `bereich` or an option either.
+    let mut e = ausschnitt_el("b.pdf");
+    e["bereich"]["z"] = json!(1);
+    assert!(nein(e).contains("`z`"));
+    let mut e = frage_el(&Id::new().to_string());
+    e["optionen"][0]["wert"] = json!("a");
+    assert!(nein(e).contains("`wert`"));
+
+    // One that got into the log anyway (by hand, from Git) is left out of what is read.
+    let verdeckt = ausschnitt_el("alt.pdf");
+    let vid = verdeckt["id"].as_str().unwrap().to_string();
+    let log = v.root().join(&k.ordner).join("pc-2026-11.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    text.push_str(&json!({"art": "brett_lege", "element": verdeckt, "geraet": "pc", "t": "2026-11-12T11:00:00+01:00", "wer": "ich"}).to_string());
+    text.push('\n');
+    text.push_str(&json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": gut_id, "nach": vid, "geraet": "pc", "t": "2026-11-12T11:00:01+01:00", "wer": "ich"}).to_string());
+    text.push('\n');
+    std::fs::write(&log, text).unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(ids(&st), [gut_id.as_str()]);
+    assert!(
+        st.verbindungen.is_empty(),
+        "the line to the hidden one goes too"
+    );
+    assert!(st
+        .gemeldet
+        .iter()
+        .any(|g| g.id.as_deref() == Some(vid.as_str()) && g.grund.contains("zurückgehalten")));
+    assert_eq!(
+        kurz(&st, &BTreeMap::new())["elemente"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let b = befunde_von(&v, &v.root().join(&k.ordner));
+    assert!(hat(&b, Schwere::Warnung, "zurückgehalten"), "{b:?}");
+}
+
+#[test]
+fn a_subfield_of_a_newer_version_does_not_block_a_move_but_a_new_one_is_refused() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Neuer", None, None, None).unwrap();
+    let mut e = ausschnitt_el("Optik/Skript.pdf");
+    e["bereich"]["z"] = json!(1);
+    let id = e["id"].as_str().unwrap().to_string();
+    let log = v.root().join(&k.ordner).join("pc-2026-11.jsonl");
+    let zeile = json!({"art": "brett_lege", "element": e, "geraet": "pc", "t": "2026-11-12T11:00:00+01:00", "wer": "tutor"});
+    let alt = std::fs::read_to_string(&log).unwrap_or_default();
+    std::fs::write(&log, format!("{alt}{zeile}\n")).unwrap();
+    let aendere = |felder: Value| {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_aendere", "id": id, "felder": felder, "wer": "tutor"})),
+            jetzt(),
+        )
+    };
+    aendere(json!({"x": 9})).unwrap();
+    let f = aendere(json!({"bereich": {"x": 0, "y": 0, "b": 1, "h": 1, "w": 2}}))
+        .unwrap_err()
+        .to_string();
+    assert!(f.contains("`w`"), "{f}");
+}
+
+/// Events of a watch, received on the test thread.
+fn wache(v: &Vault) -> (Wache, std::sync::mpsc::Receiver<BrettStand>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let w = Wache::start(v, BEISPIEL, move |s| {
+        let _ = tx.send(s.unwrap());
+    })
+    .unwrap();
+    (w, rx)
+}
+
+fn schiebe(v: &Vault, x: i64) {
+    let e = json!({"art": "brett_aendere", "id": "01M75B3838V37E3S3E28JT97KB", "felder": {"x": x}, "wer": "tutor"});
+    anhaengen(v, BEISPIEL, ev(e), jetzt()).unwrap();
+}
+
+#[test]
+fn the_watch_gives_the_new_state_when_another_process_appends_and_ends_when_dropped() {
+    let (_d, v) = beispiel();
+    let (w, rx) = wache(&v);
+    schiebe(&v, 30);
+    // Generous: the runner is often busy; only the order of lines and states matters here.
+    let st = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    let st = std::iter::once(st).chain(rx.try_iter()).last().unwrap();
+    assert_eq!(st.elemente[0].element["x"], 30);
+    drop(w);
+    schiebe(&v, 6);
+    assert!(rx
+        .recv_timeout(std::time::Duration::from_millis(500))
+        .is_err());
+}
+
+#[test]
+fn the_watch_bundles_changes_that_wait_and_stops_at_once() {
+    // Without a clock: changes already waiting give one call, whatever the load.
+    let (tx, rx) = std::sync::mpsc::channel();
+    for _ in 0..5 {
+        tx.send(()).unwrap();
+    }
+    let aufrufe = std::cell::Cell::new(0);
+    // `aus` after the first call, so the test does not wait for the next change.
+    buendeln(&rx, || aufrufe.get() > 0, || aufrufe.set(aufrufe.get() + 1));
+    assert_eq!(aufrufe.get(), 1);
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(()).unwrap();
+    tx.send(()).unwrap();
+    let mut aufrufe = 0;
+    // Stopped: no call, and no waiting on the open channel.
+    buendeln(&rx, || true, || aufrufe += 1);
+    assert_eq!(aufrufe, 0);
+    drop(tx);
+}
+
+#[test]
+fn the_app_finds_the_pdf_of_an_ausschnitt_unless_it_is_kept_back() {
+    let (d, v) = beispiel();
+    pdf_zurueckhalten(d.path());
+    let (frei, alt) = (Id::new(), Id::new());
+    std::fs::create_dir_all(v.path("quellen")).unwrap();
+    for (id, datei) in [(frei, "Optik/Skript.pdf"), (alt, "alt.pdf")] {
+        std::fs::write(
+            v.path("quellen").join(format!("{id}-q.md")),
+            format!("---\nid: {id}\ntyp: quelle\nschema: 1\ntitel: Q\ndatei: {datei}\n---\n"),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        ausschnitt_pdf(&v, &frei.to_string()).unwrap(),
+        "Optik/Skript.pdf"
+    );
+    assert_eq!(ausschnitt_pdf(&v, "Blatt 3.pdf").unwrap(), "Blatt 3.pdf");
+    for q in [alt.to_string(), "Pruefungen/alt.pdf".into()] {
+        assert!(
+            ausschnitt_pdf(&v, &q)
+                .unwrap_err()
+                .to_string()
+                .contains("zurückgehalten"),
+            "{q}"
+        );
+    }
+    let fehlt = ausschnitt_pdf(&v, &Id::new().to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(fehlt.contains("gibt es im Vault nicht"), "{fehlt}");
+}
+
+#[test]
+fn a_second_writer_waits_for_the_lock_of_the_board() {
+    let (d, v) = beispiel();
+    let gehalten = sperre(&v, BEISPIEL.parse().unwrap()).unwrap();
+    let v2 = Vault::open(d.path()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let zweiter = std::thread::spawn(move || {
+        let r = anhaengen(
+            &v2,
+            BEISPIEL,
+            ev(json!({"art": "brett_lege", "element": neu_el(text_el("x")), "wer": "ich"})),
+            jetzt(),
+        );
+        tx.send(r.is_ok()).unwrap();
+    });
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(150))
+            .is_err(),
+        "the second writer waits while the board is locked"
+    );
+    // Another board is not held up by this one.
+    let k = anlegen(&v, "Anderes", None, None, None).unwrap();
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_lege", "element": neu_el(text_el("y")), "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    drop(gehalten);
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    zweiter.join().unwrap();
+    assert_eq!(lesen(&v, BEISPIEL).unwrap().elemente.len(), 7);
+}
+
+/// Review of B5 (0.8.11): a writer that waited for the lock while the board was deleted must
+/// not bring its folder back as a ghost.
+#[test]
+fn a_writer_waiting_while_the_board_is_deleted_writes_nothing() {
+    let (d, v) = beispiel();
+    let gehalten = sperre(&v, BEISPIEL.parse().unwrap()).unwrap();
+    let v2 = Vault::open(d.path()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let zweiter = std::thread::spawn(move || {
+        let r = anhaengen(
+            &v2,
+            BEISPIEL,
+            ev(json!({"art": "brett_lege", "element": neu_el(text_el("x")), "wer": "ich"})),
+            jetzt(),
+        );
+        tx.send(r.map_err(|e| e.to_string())).unwrap();
+    });
+    assert!(rx
+        .recv_timeout(std::time::Duration::from_millis(150))
+        .is_err());
+    // What `whiteboards::loeschen` does under the lock.
+    let ordner = v.path(BEISPIEL_ORDNER);
+    std::fs::rename(&ordner, d.path().join("weg")).unwrap();
+    drop(gehalten);
+    let e = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap()
+        .unwrap_err();
+    zweiter.join().unwrap();
+    assert!(e.contains("Kein Brett"), "{e}");
+    assert!(!ordner.exists(), "no ghost folder");
+}
+
+#[test]
+fn the_short_view_gives_what_he_wrote_himself_whole() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Eigen", None, None, None).unwrap();
+    let lang = "Ich nehme den Brewster-Winkel, weil dort nichts reflektiert wird.";
+    for wer in ["ich", "tutor"] {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": lang}, "wer": wer})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    let kz = kurz(&lesen(&v, &k.id).unwrap(), &BTreeMap::new());
+    assert_eq!(kz["elemente"][0]["kurz"], lang);
+    assert_eq!(kz["elemente"][1]["kurz"], "Ich nehme den Brewst…");
+}
+
+fn rechnung_el() -> Value {
+    neu_el(
+        json!({"art": "rechnung", "x": 2, "y": 2, "titel": "Feld einer Punktladung", "zeilen": [
+            {"links": "$\\oint \\vec E\\cdot d\\vec A$", "rechts": "$\\frac{Q}{\\varepsilon_0}$"},
+            {"links": "$\\htmlClass{t-e}{E}\\cdot 4\\pi r^2$", "rechts": "$\\frac{Q}{\\varepsilon_0}$", "warum": "Kugelfläche"},
+            {"links": "$E$", "zeichen": "\\approx", "rechts": "$9 \\cdot 10^9\\,\\frac{Q}{r^2}$"},
+        ]}),
+    )
+}
+
+fn graph_el() -> Value {
+    neu_el(
+        json!({"art": "graph", "x": 50, "y": 2, "b": 40, "h": 30, "titel": "E(r)", "variable": "r",
+            "funktionen": [{"ausdruck": "Q/(4*pi*r^2)", "name": "$E(r)$", "farbe": "accent"}],
+            "x_achse": {"von": 0, "bis": 4, "name": "r", "einheit": "m"},
+            "y_achse": {"von": 0, "bis": 4.2, "name": "E", "einheit": "V/m"},
+            "regler": [{"name": "Q", "von": 1, "bis": 3, "wert": 1, "schritt": 0.5}]}),
+    )
+}
+
+fn tabelle_el() -> Value {
+    neu_el(json!({"art": "tabelle", "x": 50, "y": 40, "b": 30, "h": 20,
+            "spalten": [{"name": "r", "einheit": "m"}, {"name": "$E(r)$"}],
+            "zeilen": [[1, 1.0], [2, 0.25], [3, "klein"]]}))
+}
+
+fn dreid_el() -> Value {
+    neu_el(
+        json!({"art": "dreid", "x": 100, "y": 2, "b": 40, "h": 40, "bereich": 5,
+            "koerper": [{"form": "kugel", "ort": [0, 0, 0], "mass": [1, 1, 1], "farbe": "pink"}],
+            "pfeile": [{"von": [0, 0, 0], "nach": [0, 0, 3], "text": "$\\vec E$"}],
+            "feld": {"x": "Q*x/(x^2+y^2+z^2)^1.5", "y": "Q*y/(x^2+y^2+z^2)^1.5", "z": "Q*z/(x^2+y^2+z^2)^1.5", "gitter": 5},
+            "regler": [{"name": "Q", "von": -2, "bis": 2, "wert": 1}]}),
+    )
+}
+
+fn strich_el() -> Value {
+    neu_el(
+        json!({"art": "strich", "punkte": [[0, 0], [1.5, 2], [3, -1]], "breite": 0.3, "farbe": "rot"}),
+    )
+}
+
+#[test]
+fn the_tiles_of_06_follow_their_rules() {
+    for e in [
+        rechnung_el(),
+        graph_el(),
+        tabelle_el(),
+        dreid_el(),
+        strich_el(),
+    ] {
+        assert_eq!(pruefe_element(e.as_object().unwrap()), Ok(()), "{e}");
+    }
+    // Each case breaks one field of a good tile; the message names it.
+    let lang = |n: usize| json!("x".repeat(n));
+    let faelle: [(Value, &str, Value, &str); 27] = [
+        (rechnung_el(), "/zeilen", json!([]), "1 bis 50"),
+        (
+            rechnung_el(),
+            "/zeilen/0/links",
+            json!("E"),
+            "zeilen[0].links",
+        ),
+        (
+            rechnung_el(),
+            "/zeilen/1/rechts",
+            json!("$a$ und $b$"),
+            "zeilen[1].rechts",
+        ),
+        (
+            rechnung_el(),
+            "/zeilen/0/links",
+            json!("$\\href{x}{y}$"),
+            "\\href",
+        ),
+        (rechnung_el(), "/zeilen/0/zeichen", json!("\\to"), "zeichen"),
+        (
+            rechnung_el(),
+            "/zeilen/0/farbe",
+            json!("rot"),
+            "unknown field",
+        ),
+        (rechnung_el(), "/zeilen/0/warum", lang(81), "81 Zeichen"),
+        (rechnung_el(), "/b", json!(0), "1 bis 2 000"),
+        (graph_el(), "/funktionen", json!([]), "1 bis 5"),
+        (
+            graph_el(),
+            "/funktionen/0/ausdruck",
+            json!("alert('x')"),
+            "Rechenausdruck",
+        ),
+        (
+            graph_el(),
+            "/funktionen/0/ausdruck",
+            json!("<b>"),
+            "Rechenausdruck",
+        ),
+        (graph_el(), "/variable", json!("2r"), "variable"),
+        (graph_el(), "/x_achse/bis", json!(0), "x_achse.von"),
+        (graph_el(), "/y_achse/von", json!(1e10), "±1e9"),
+        (graph_el(), "/x_achse/einheit", json!("$\\url{x}$"), "\\url"),
+        (graph_el(), "/regler/0/wert", json!(5), "regler[0].wert"),
+        (graph_el(), "/regler/0/name", json!("Q-1"), "regler[0].name"),
+        (graph_el(), "/regler/0/schritt", json!(0), "schritt"),
+        (graph_el(), "/h", json!(2001), "1 bis 2 000"),
+        (tabelle_el(), "/zeilen/1", json!([2]), "2 Spalten"),
+        (tabelle_el(), "/zeilen/0/0", lang(61), "61 Zeichen"),
+        (tabelle_el(), "/spalten", json!([]), "1 bis 8"),
+        (tabelle_el(), "/graph", json!("oben"), "ULID"),
+        (
+            dreid_el(),
+            "/koerper/0/mass",
+            json!([1, 0, 1]),
+            "größer als 0",
+        ),
+        (dreid_el(), "/koerper/0/form", json!("kegel"), "kegel"),
+        (dreid_el(), "/feld/gitter", json!(10), "2 bis 9"),
+        (strich_el(), "/breite", json!(11), "0,1 und 10"),
+    ];
+    for (mut e, wo, wert, wort) in faelle {
+        match e.pointer_mut(wo) {
+            Some(alt) => *alt = wert,
+            None => {
+                let (eltern, k) = wo.rsplit_once('/').unwrap();
+                e.pointer_mut(eltern).unwrap()[k] = wert;
+            }
+        }
+        let f = pruefe_element(e.as_object().unwrap()).unwrap_err();
+        assert!(f.contains(wort), "{wo}: {f}");
+    }
+    // A missing field is named itself, not the one before it (Nachtest 0.6, N8).
+    let mut ohne = graph_el();
+    ohne.as_object_mut().unwrap().remove("x_achse");
+    let f = pruefe_element(ohne.as_object().unwrap()).unwrap_err();
+    assert!(
+        f.contains("missing field `x_achse`") && !f.contains("`funktionen`"),
+        "{f}"
+    );
+    let nur = |e: Value| pruefe_element(neu_el(e).as_object().unwrap()).unwrap_err();
+    assert!(nur(json!({"art": "dreid", "x": 0, "y": 0, "b": 9, "h": 9}))
+        .contains("`koerper`, `pfeile` oder `feld`"));
+    assert!(nur(json!({"art": "strich", "punkte": []})).contains("1 bis 2000"));
+    assert!(nur(json!({"art": "strich", "punkte": [[0, 20000]]})).contains("10 000"));
+    // 2 000 points of one stroke stay below the 64 KB of a line.
+    let viele: Vec<[f64; 2]> = (0..2000)
+        .map(|i| [-9999.5 + f64::from(i), 9999.25])
+        .collect();
+    assert!(json!({"art": "strich", "punkte": viele}).to_string().len() < MAX_ZEILE);
+}
+
+#[test]
+fn the_tiles_of_06_are_laid_changed_and_read_by_the_tutor() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Gauß", None, None, None).unwrap();
+    let alle = [
+        rechnung_el(),
+        graph_el(),
+        tabelle_el(),
+        dreid_el(),
+        strich_el(),
+    ];
+    let evs = alle
+        .iter()
+        .map(|e| ev(json!({"art": "brett_lege", "element": e, "wer": "tutor"})))
+        .collect();
+    anhaengen_alle(&v, &b.id, evs, jetzt()).unwrap();
+    // A new line is a change of the tile: the old lines stay, the whole list is replaced.
+    let id = alle[0]["id"].as_str().unwrap();
+    let mut zeilen = alle[0]["zeilen"].clone();
+    zeilen.as_array_mut().unwrap().push(
+        json!({"links": "$E$", "rechts": "$\\frac{1}{4\\pi\\varepsilon_0}\\frac{Q}{r^2}$", "warum": "rüberbringen"}),
+    );
+    let aendere = |felder: Value| {
+        anhaengen(
+            &v,
+            &b.id,
+            ev(json!({"art": "brett_aendere", "id": id, "felder": felder, "wer": "tutor"})),
+            jetzt(),
+        )
+    };
+    aendere(json!({"zeilen": zeilen})).unwrap();
+    let f = aendere(json!({"zeilen": [{"links": "$E$"}]}))
+        .unwrap_err()
+        .to_string();
+    assert!(f.contains("rechts"), "{f}");
+    let f = aendere(json!({"h": 5})).unwrap_err().to_string();
+    assert!(f.contains("`h`"), "{f}");
+
+    let st = lesen(&v, &b.id).unwrap();
+    assert_eq!(
+        (st.elemente.len(), st.fremde.len(), st.gemeldet.len()),
+        (5, 0, 0)
+    );
+    assert_eq!(
+        st.elemente[0].element["zeilen"].as_array().unwrap().len(),
+        4
+    );
+    // Numbers stay as written.
+    assert_eq!(st.elemente[2].element["zeilen"][0], json!([1, 1.0]));
+    let k = kurz(&st, &BTreeMap::new());
+    assert_eq!(k["elemente"][0]["kurz"], "Feld einer Punktladu…");
+    // Four lines of a calculation take their room, a stroke the box around its points.
+    assert_eq!(k["elemente"][0]["lage"], json!([2, 2, 40, 31]));
+    assert_eq!(k["elemente"][4]["lage"], json!([0, -1, 3, 3]));
+    // Test report 0.6, finding 8: the tutor reads the lines, the sliders and the strokes.
+    assert_eq!(k["elemente"][0]["zeilen"], st.elemente[0].element["zeilen"]);
+    assert_eq!(k["elemente"][1]["regler"][0]["name"], "Q");
+    assert_eq!(k["elemente"][1]["variable"], "r");
+    assert_eq!(k["elemente"][1]["funktionen"], alle[1]["funktionen"]);
+    assert_eq!(k["elemente"][3]["regler"], alle[3]["regler"]);
+    // The tutor's own stroke stays a tile he can name, without its points.
+    assert_eq!(k["elemente"][4]["id"], alle[4]["id"]);
+    assert!(k["elemente"][4].get("punkte").is_none());
+
+    // Audit 0.6, 14: the learner's strokes go as a picture; `kurz` gives them as one entry.
+    let lang: Vec<[f64; 2]> = (0..100).map(|i| [f64::from(i), 0.0]).collect();
+    let evs = (0..300)
+        .map(|i| {
+            let mut el = neu_el(json!({"art": "strich", "punkte": lang, "breite": 0.3}));
+            el["punkte"][0] = json!([0, -i]);
+            ev(json!({"art": "brett_lege", "element": el, "wer": "ich"}))
+        })
+        .collect();
+    anhaengen_alle(&v, &b.id, evs, jetzt()).unwrap();
+    let k = kurz(&lesen(&v, &b.id).unwrap(), &BTreeMap::new());
+    let el = k["elemente"].as_array().unwrap();
+    assert_eq!(el.len(), 6);
+    assert_eq!(
+        el[5],
+        json!({"art": "strich", "wer": "ich", "anzahl": 300, "lage": [0, -299, 99, 300]})
+    );
+    assert!(k.to_string().len() < 2000, "{}", k.to_string().len());
+}
+
+#[test]
+fn graph_groesse_is_checked_and_changed() {
+    let mut g = graph_el();
+    g["groesse"] = json!("gross");
+    pruefe_element(g.as_object().unwrap()).unwrap();
+
+    let mut schlecht = graph_el();
+    schlecht["groesse"] = json!("riesig");
+    let err = pruefe_element(schlecht.as_object().unwrap()).unwrap_err();
+    assert!(err.contains("riesig"), "{err}");
+
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Graph", None, None, None).unwrap();
+    let basis = graph_el();
+    let id = basis["id"].as_str().unwrap().to_string();
+    anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_lege", "element": basis, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_aendere", "id": id, "felder": {"groesse": "gross"}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &b.id).unwrap();
+    assert_eq!(st.elemente[0].element["groesse"], "gross");
+}
+
+#[test]
+fn lektion_tile_respects_missing_and_kept_back_and_warns_in_pruefe() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Lektionen", None, None, None).unwrap();
+    let el_id = Id::new().to_string();
+
+    // Known lesson is laid and shows up in the state.
+    anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "lektion", "id": el_id, "ziel": LEKTION, "x": 2, "y": 2, "b": 40, "h": 30}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &b.id).unwrap();
+    assert_eq!(st.elemente.len(), 1);
+    assert_eq!(st.elemente[0].element["art"], "lektion");
+    assert_eq!(st.elemente[0].element["ziel"], LEKTION);
+
+    // Unknown ID and bad ULID are refused on lay and on change of `ziel`.
+    let fehlt_id = Id::new().to_string();
+    let err = anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "lektion", "id": Id::new().to_string(), "ziel": fehlt_id, "x": 0, "y": 0, "b": 20, "h": 20}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("`ziel`"), "{err}");
+
+    let err = anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "lektion", "id": Id::new().to_string(), "ziel": "keine-ulid", "x": 0, "y": 0, "b": 20, "h": 20}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("`ziel` gibt es im Vault nicht"), "{err}");
+    assert!(pruefe_element(
+        json!({"art": "lektion", "id": Id::new().to_string(), "ziel": "keine-ulid", "x": 0, "y": 0, "b": 20, "h": 20})
+            .as_object()
+            .unwrap()
+    )
+    .unwrap_err()
+    .contains("Lektions-ID"));
+
+    let err = anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_aendere", "id": el_id, "felder": {"ziel": fehlt_id}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("`ziel`"), "{err}");
+
+    // Lesson belonging to a held-back exam is refused and its text is never returned.
+    let fach = objekte::find(&v, FACH.parse().unwrap()).unwrap().unwrap();
+    let geheim = objekte::create(
+        &v,
+        objekte::Typ::Lektion,
+        "Geheim",
+        Some(FACH.parse().unwrap()),
+    )
+    .unwrap();
+    let gid = geheim.id().unwrap();
+    std::fs::write(
+        &geheim.path,
+        format!("---\nid: {gid}\ntyp: lektion\nschema: 1\ntitel: Geheim\nfach: {FACH}\n---\nVERTRAULICH\n"),
+    )
+    .unwrap();
+    // Lay `geheim` while it is still open, then hold back its exam afterwards.
+    let geheim_el_id = Id::new().to_string();
+    anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "lektion", "id": geheim_el_id, "ziel": gid.to_string(), "x": 45, "y": 2, "b": 40, "h": 30}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let pruefungen = fach.path.parent().unwrap().join("pruefungen");
+    std::fs::create_dir_all(&pruefungen).unwrap();
+    let pid = Id::new();
+    std::fs::write(
+        pruefungen.join(format!("{pid}-klausur.md")),
+        format!(
+            "---\nid: {pid}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{gid}']\n---\n"
+        ),
+    )
+    .unwrap();
+
+    let err = anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_lege", "element": {"art": "lektion", "id": Id::new().to_string(), "ziel": gid.to_string(), "x": 0, "y": 0, "b": 20, "h": 20}, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("zurückgehaltenen Prüfung"), "{err}");
+    let err = crate::lektion::lesen(&v, &gid.to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("zurückgehaltenen Prüfung"), "{err}");
+    assert!(!err.contains("VERTRAULICH"), "{err}");
+
+    // `lern pruefe` warns for a lying `lektion` that became held back, and when a target file is removed.
+    let lektion_pfad = objekte::find(&v, LEKTION.parse().unwrap())
+        .unwrap()
+        .unwrap()
+        .path;
+    std::fs::remove_file(&lektion_pfad).unwrap();
+    let (_, befunde) = pruefe(&v).unwrap();
+    assert!(
+        befunde.iter().any(|(_, bf)| {
+            bf.schwere == Schwere::Warnung
+                && bf.text.contains(&geheim_el_id)
+                && bf.text.contains("zurückgehaltenen Prüfung")
+        }),
+        "{befunde:#?}"
+    );
+    assert!(
+        befunde.iter().any(|(_, bf)| {
+            bf.schwere == Schwere::Warnung && bf.text.contains(&el_id) && bf.text.contains("`ziel`")
+        }),
+        "{befunde:#?}"
+    );
+}
+
+#[test]
+fn old_applet_and_tafel_can_still_be_laid_after_real_umzug() {
+    let (_src_dir, v) = beispiel();
+    let ziel_dir = tempfile::tempdir().unwrap();
+    let cortex = ziel_dir.path().join("Testfach Mechanik");
+    for sub in crate::dateien::CORTEX_ORDNER {
+        std::fs::create_dir_all(cortex.join(sub)).unwrap();
+    }
+    let tafel = tafeln::schreiben(
+        &v,
+        &tafeln::neu(
+            &v,
+            "Alte HTML-Seite",
+            tafeln::Quelle::Html("<p>Gauß</p>"),
+            Some(THEMA),
+            &[],
+            jetzt(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let bericht = crate::umzug::umzug(
+        &v,
+        &crate::umzug::UmzugOptionen {
+            nach: ziel_dir.path().to_path_buf(),
+            zuordnungen: std::collections::HashMap::new(),
+            wirklich: true,
+        },
+    )
+    .unwrap();
+    assert!(bericht.zaehlung().0 > 0);
+
+    let b = anlegen(&v, "Nach Umzug", None, None, None).unwrap();
+    anhaengen_alle(
+        &v,
+        &b.id,
+        vec![
+            ev(json!({"art": "brett_lege", "element": {"art": "applet", "id": Id::new().to_string(), "ziel": "test-feder", "x": 2, "y": 2, "b": 40, "h": 30}, "wer": "tutor"})),
+            ev(json!({"art": "brett_lege", "element": {"art": "tafel", "id": Id::new().to_string(), "ziel": tafel.id, "x": 46, "y": 2, "b": 40, "h": 30}, "wer": "tutor"})),
+            ev(json!({"art": "brett_lege", "element": {"art": "lektion", "id": Id::new().to_string(), "ziel": LEKTION, "x": 90, "y": 2, "b": 40, "h": 30}, "wer": "tutor"})),
+        ],
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &b.id).unwrap();
+    assert_eq!(st.elemente.len(), 3);
+    assert_eq!(st.elemente[0].element["art"], "applet");
+    assert_eq!(st.elemente[1].element["art"], "tafel");
+    assert_eq!(st.elemente[2].element["art"], "lektion");
+}
+
+#[test]
+fn the_short_view_takes_the_boxes_the_app_shows() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Lage", None, None, None).unwrap();
+    let (r, g) = (rechnung_el(), graph_el());
+    let (rid, gid) = (r["id"].as_str().unwrap(), g["id"].as_str().unwrap());
+    let evs = [&r, &g].map(|e| ev(json!({"art": "brett_lege", "element": e, "wer": "tutor"})));
+    anhaengen_alle(&v, &b.id, evs.into(), jetzt()).unwrap();
+    let st = lesen(&v, &b.id).unwrap();
+
+    // Guessed: three lines at 6.5 units and 5 for title and margins (overall view, finding 1).
+    let geschaetzt = kurz(&st, &BTreeMap::new());
+    assert_eq!(geschaetzt["elemente"][0]["lage"], json!([2, 2, 40, 25]));
+
+    // Shown: the app pushed the graph below the calculation, which is wider than guessed.
+    let kisten = BTreeMap::from([
+        (rid.to_string(), [2, 2, 65, 30]),
+        (gid.to_string(), [50, 34, 40, 30]),
+        ("01M75B3740M9S346Q3D25VT4F9".to_string(), [0, 500, 10, 10]),
+    ]);
+    let k = kurz(&st, &kisten);
+    assert_eq!(k["elemente"][0]["lage"], json!([2, 2, 65, 30]));
+    assert_eq!(k["elemente"][1]["lage"], json!([50, 34, 40, 30]));
+    // The core lays the next tile by them: below the graph as shown, not as guessed.
+    let mut neu = neu_el(json!({"art": "formel", "formel": "$E$"}));
+    platz::lege(
+        platz::liegt(&st, &kisten),
+        vec![neu.as_object_mut().unwrap()],
+    )
+    .unwrap();
+    assert_eq!((&neu["x"], &neu["y"]), (&json!(2), &json!(68)));
+
+    // From the stage state: the board on either side, not another one, not an old state.
+    let zustand = |brett: crate::buehne::BrettSicht, links: bool| {
+        let z = crate::buehne::Zustand {
+            ansicht: "tutor".into(),
+            brett: (!links).then(|| brett.clone()),
+            links: links.then(|| crate::buehne::Links {
+                brett: Some(brett.clone()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        crate::buehne::zustand_schreiben(&v, &z, jetzt()).unwrap();
+    };
+    let sicht = |id: &str| crate::buehne::BrettSicht {
+        id: id.into(),
+        schritt: None,
+        schritte: 0,
+        kisten: kisten.clone(),
+    };
+    assert!(gezeigt(&v, &b.id, jetzt()).is_empty(), "no state yet");
+    zustand(sicht(&b.id), false);
+    assert_eq!(gezeigt(&v, &b.id, jetzt()), kisten);
+    zustand(sicht(&b.id), true);
+    assert_eq!(gezeigt(&v, &b.id, jetzt()), kisten);
+    zustand(sicht(BEISPIEL), false);
+    assert!(gezeigt(&v, &b.id, jetzt()).is_empty());
+    zustand(sicht(&b.id), false);
+    let spaeter = jetzt() + chrono::Duration::minutes(crate::buehne::FRISCH_MINUTEN + 1);
+    assert!(gezeigt(&v, &b.id, spaeter).is_empty());
+}
+
+/// 0.7, G1: a picture is a tile of its own; its file lies under `anhang/` like one of a lesson.
+#[test]
+fn a_picture_names_a_file_under_anhang() {
+    let el = |pfad: &str| {
+        let el = json!({"art": "bild", "id": Id::new().to_string(), "x": 0, "y": 0, "b": 30,
+            "h": 20, "pfad": pfad, "text": "Skizze der Kugel"});
+        pruefe_element(el.as_object().unwrap())
+    };
+    assert_eq!(el("anhang/wb/kugel.png"), Ok(()));
+    for pfad in [
+        "kugel.png",
+        "anhang/../geheim.png",
+        "https://x.org/a.png",
+        "anhang/a.exe",
+    ] {
+        assert!(el(pfad).unwrap_err().contains("`pfad`"), "{pfad}");
+    }
+}
+
+/// 0.7, I4: a pasted picture lands under `anhang/wb/` with a new name, its ending from its bytes,
+/// and only within the rules of the bridge (`docs/format/bilder.md`).
+#[test]
+fn a_pasted_picture_is_stored_under_anhang() {
+    let (_dir, v) = beispiel();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend(40u32.to_be_bytes());
+    png.extend(30u32.to_be_bytes());
+    png.extend([8, 6, 0, 0, 0]);
+    let pfad = bild_ablegen(&v, &png).unwrap();
+    assert!(
+        pfad.starts_with("anhang/wb/") && pfad.ends_with(".png"),
+        "{pfad}"
+    );
+    assert_eq!(std::fs::read(v.root().join(&pfad)).unwrap(), png);
+    assert_ne!(bild_ablegen(&v, &png).unwrap(), pfad);
+    let el = json!({"art": "bild", "id": Id::new().to_string(), "x": 0, "y": 0, "b": 30,
+        "h": 20, "pfad": pfad});
+    assert_eq!(pruefe_element(el.as_object().unwrap()), Ok(()));
+
+    assert!(bild_ablegen(&v, b"GIF89a").is_err());
+    let mut riesig = png.clone();
+    riesig.resize(crate::bruecke::MAX_BILD + 1, 0);
+    assert!(bild_ablegen(&v, &riesig)
+        .unwrap_err()
+        .to_string()
+        .contains("groß"));
+}
+
+/// 0.8, G1: `herkunft` (place in script or `"hergeleitet"`) and `marke` on `formel`, `zeile`, and
+/// `rechnung` lines, both optional so old lines remain valid.
+#[test]
+fn formula_tiles_and_calculation_lines_support_herkunft_and_marke() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Formeln", None, None, None).unwrap();
+    let datei = Id::new().to_string();
+    let f_id = Id::new().to_string();
+    let z_id = Id::new().to_string();
+    let r_id = Id::new().to_string();
+
+    // Old lines without `herkunft` and `marke` remain valid.
+    for el in [
+        json!({"art": "formel", "id": Id::new().to_string(), "x": 0, "y": 0, "formel": "$E=mc^2$"}),
+        json!({"art": "zeile", "id": Id::new().to_string(), "x": 0, "y": 5, "rechnung": "r1", "formel": "$F=ma$"}),
+        json!({"art": "rechnung", "id": Id::new().to_string(), "x": 0, "y": 10,
+            "zeilen": [{"links": "$a$", "rechts": "$b$"}]}),
+    ] {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "wer": "tutor", "element": el})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+
+    // New lines with `herkunft` (Quelle or "hergeleitet") and `marke`.
+    for el in [
+        json!({"art": "formel", "id": f_id, "x": 10, "y": 0, "formel": "$\\tan\\theta_B = n_2/n_1$",
+            "herkunft": {"datei": datei, "seite": 42, "abschnitt": "2.3 Brewster"},
+            "marke": "auswendig"}),
+        json!({"art": "zeile", "id": z_id, "x": 10, "y": 5, "rechnung": "r2", "formel": "$p=mv$",
+            "herkunft": "hergeleitet", "marke": "hergeleitet"}),
+        json!({"art": "rechnung", "id": r_id, "x": 10, "y": 10, "zeilen": [
+            {"links": "$E$", "rechts": "$h\\nu$",
+             "herkunft": {"datei": datei, "seite": 3}, "marke": "formelblatt"},
+            {"links": "$\\lambda$", "rechts": "$c/\\nu$",
+             "herkunft": "hergeleitet", "marke": "hergeleitet"}
+        ]}),
+    ] {
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "wer": "tutor", "element": el})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+
+    // Changing `marke` via `brett_aendere` works on `formel` and `zeile`.
+    anhaengen(
+        &v,
+        &k.id,
+        ev(json!({"art": "brett_aendere", "id": f_id, "felder": {"marke": "formelblatt"}, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    let formel = st
+        .elemente
+        .iter()
+        .find(|l| l.element["id"] == f_id)
+        .unwrap();
+    assert_eq!(formel.element["marke"], "formelblatt");
+    assert_eq!(formel.element["herkunft"]["seite"], 42);
+
+    // Invalid `marke` or `herkunft` is refused.
+    for bad in [
+        json!({"art": "formel", "id": Id::new().to_string(), "x": 0, "y": 0, "formel": "$x$",
+            "marke": "wichtig"}),
+        json!({"art": "formel", "id": Id::new().to_string(), "x": 0, "y": 0, "formel": "$x$",
+            "herkunft": "skript"}),
+        json!({"art": "formel", "id": Id::new().to_string(), "x": 0, "y": 0, "formel": "$x$",
+            "herkunft": {"seite": 2}}),
+        json!({"art": "rechnung", "id": Id::new().to_string(), "x": 0, "y": 0,
+            "zeilen": [{"links": "$a$", "rechts": "$b$", "herkunft": {"datei": "keine-ulid"}}]}),
+        json!({"art": "rechnung", "id": Id::new().to_string(), "x": 0, "y": 0,
+            "zeilen": [{"links": "$a$", "rechts": "$b$", "marke": "falsch"}]}),
+    ] {
+        assert!(
+            pruefe_element(bad.as_object().unwrap()).is_err(),
+            "should fail: {bad}"
+        );
+    }
+}
+
+#[test]
+fn a_stroke_gives_the_state_reading_would_give() {
+    let (_d, v) = beispiel();
+    // A torn line stays reported in the state given back.
+    let log = v.root().join(BEISPIEL_ORDNER).join("pc-2026-11.jsonl");
+    std::fs::write(&log, "kein json\n").unwrap();
+    let st = anhaengen_und_lesen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "element": strich_el(), "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(!st.gemeldet.is_empty());
+    assert_eq!(st, lesen(&v, BEISPIEL).unwrap());
+    // An answer carries its time in the state given back, as reading gives it.
+    let f = Id::new().to_string();
+    anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "element": frage_el(&f), "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+    let st = anhaengen_und_lesen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_antwort", "id": f, "gewaehlt": 0, "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(!st.antworten.last().unwrap().t.is_empty());
+    assert_eq!(st, lesen(&v, BEISPIEL).unwrap());
+}
+
+/// FORMAT.md rule 6: a session line without `art` (by hand, from Sync, from another version)
+/// does not stop a board from being read or written.
+#[test]
+fn a_session_line_without_art_does_not_stop_a_board() {
+    let (_d, v) = beispiel();
+    let ordner = v.path(protokoll::ORDNER);
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        ordner.join("pc-2026-11.jsonl"),
+        "{\"t\":\"2026-11-25T10:00:00Z\"}\n",
+    )
+    .unwrap();
+    assert!(!lesen(&v, BEISPIEL).unwrap().mit_art);
+    let st = anhaengen_und_lesen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "element": strich_el(), "wer": "ich"})),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(!st.mit_art);
+}
+
+// ---- 0.8.9 (G1): notes, PDFs, boards and groups as tiles ----
+
+/// A Datei-Vault with the Cortex `T3` and these files in it.
+fn drive_mit(v: &Vault, dateien_: &[&str]) -> (tempfile::TempDir, Id) {
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir(drive.path().join("T3")).unwrap();
+    for p in dateien_ {
+        std::fs::write(drive.path().join(p), "x").unwrap();
+    }
+    let vid = crate::dateien::einrichten(v, drive.path()).unwrap().id;
+    crate::dateien::schalter_setzen(v, vid, "T3", crate::dateien::Schalter::Cortex, true).unwrap();
+    crate::dateien::einlesen(v, vid).unwrap();
+    (drive, vid)
+}
+
+fn kennung_von(v: &Vault, vid: Id, pfad: &str) -> String {
+    crate::dateien::dateien(v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == pfad)
+        .unwrap()
+        .kennung
+        .to_string()
+}
+
+fn kachel(art: &str, ziel: &str) -> Value {
+    json!({"art": art, "id": Id::new().to_string(), "ziel": ziel, "x": 0, "y": 0, "b": 30, "h": 20})
+}
+
+fn lege_ich(v: &Vault, brett: &str, el: &Value) -> std::result::Result<(), String> {
+    anhaengen(
+        v,
+        brett,
+        ev(json!({"art": "brett_lege", "element": el, "wer": "ich"})),
+        jetzt(),
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
+}
+
+#[test]
+fn notes_pdfs_boards_and_groups_lie_and_are_read_tolerantly() {
+    let ziel = Id::new().to_string();
+    let mut notiz = kachel("notiz", &ziel);
+    notiz["zoom"] = json!(2); // a field of a newer version
+    let gruppe = json!({"art": "gruppe", "id": Id::new().to_string(), "titel": "Optik", "x": -5, "y": 0, "b": 80, "h": 60});
+    let mut lang = gruppe.clone();
+    lang["id"] = json!(Id::new().to_string());
+    lang["titel"] = json!("x".repeat(61));
+    let lines: Vec<Value> = [
+        notiz.clone(),
+        kachel("pdf", &ziel),
+        kachel("brett", &ziel),
+        gruppe,
+        kachel("pdf", "Optik/Blatt3.pdf"),
+        lang,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, el)| json!({"art": "brett_lege", "element": el, "t": t(i as u32), "wer": "ich"}))
+    .collect();
+    let st = stand(&kopf(), &zeilen("pc-2026-11.jsonl", &lines));
+    let arten: Vec<&str> = st
+        .elemente
+        .iter()
+        .map(|l| l.element["art"].as_str().unwrap())
+        .collect();
+    assert_eq!(arten, ["notiz", "pdf", "brett", "gruppe"]);
+    assert!(st.fremde.is_empty());
+    assert!(st.elemente[0].element.get("zoom").is_none());
+    assert_eq!(
+        st.gemeldet
+            .iter()
+            .map(|g| g.zeile.unwrap())
+            .collect::<Vec<_>>(),
+        [5, 6]
+    );
+    assert!(gruende(&st)[0].contains("ULID"), "{:?}", gruende(&st));
+    assert!(gruende(&st)[1].contains("titel"), "{:?}", gruende(&st));
+    // Writing is strict: the newer field is refused.
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Neu", None, None, None).unwrap();
+    assert!(lege_ich(&v, &k.id, &notiz).unwrap_err().contains("`zoom`"));
+}
+
+/// Test point 4 and acceptance point 18: a note tile shows a Markdown file, a PDF tile a PDF, both
+/// by their fixed ID; the PDF of an exam kept back is never laid and never shown.
+#[test]
+fn a_note_or_pdf_tile_needs_its_file_here_and_never_shows_an_exam_kept_back() {
+    let (d, v) = beispiel();
+    let (_drive, vid) = drive_mit(&v, &["T3/Notiz.md", "T3/blatt3.pdf", "T3/alt.pdf"]);
+    pdf_zurueckhalten(d.path());
+    let (md, pdf, alt) = (
+        kennung_von(&v, vid, "T3/Notiz.md"),
+        kennung_von(&v, vid, "T3/blatt3.pdf"),
+        kennung_von(&v, vid, "T3/alt.pdf"),
+    );
+    let k = anlegen(&v, "Übersicht", None, None, None).unwrap();
+    let notiz = kachel("notiz", &md);
+    lege_ich(&v, &k.id, &notiz).unwrap();
+    lege_ich(&v, &k.id, &kachel("pdf", &pdf)).unwrap();
+    assert!(lege_ich(&v, &k.id, &kachel("notiz", &pdf))
+        .unwrap_err()
+        .contains("keine Markdown-Datei"));
+    assert!(lege_ich(&v, &k.id, &kachel("pdf", &md))
+        .unwrap_err()
+        .contains("kein PDF"));
+    assert!(
+        lege_ich(&v, &k.id, &kachel("notiz", &Id::new().to_string()))
+            .unwrap_err()
+            .contains("gibt es auf diesem Gerät nicht")
+    );
+    assert!(lege_ich(&v, &k.id, &kachel("pdf", &alt))
+        .unwrap_err()
+        .contains("zurückgehaltenen"));
+    // Changing `ziel` is checked like laying.
+    let aendere = ev(
+        json!({"art": "brett_aendere", "id": notiz["id"], "felder": {"ziel": pdf}, "wer": "ich"}),
+    );
+    assert!(anhaengen(&v, &k.id, aendere, jetzt())
+        .unwrap_err()
+        .to_string()
+        .contains("keine Markdown-Datei"));
+
+    // „Kachel gelegt“ with the file.
+    let log = protokoll::lesen(&v, Some(&k.id)).unwrap();
+    let gelegt: Vec<(&str, &str)> = log
+        .iter()
+        .filter(|e| e["art"] == "wb_kachel_gelegt")
+        .map(|e| {
+            (
+                e["kachelart"].as_str().unwrap(),
+                e["datei"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(gelegt, [("notiz", md.as_str()), ("pdf", pdf.as_str())]);
+
+    // One that got into the log anyway (by hand, or the exam was kept back later) is not shown.
+    let verdeckt = kachel("pdf", &alt);
+    let log = v.root().join(&k.ordner).join("pc-2026-11.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    text.push_str(&json!({"art": "brett_lege", "element": verdeckt, "geraet": "pc", "t": "2026-11-12T11:00:00+01:00", "wer": "ich"}).to_string());
+    text.push('\n');
+    text.push_str(&json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": notiz["id"], "nach": verdeckt["id"], "geraet": "pc", "t": "2026-11-12T11:00:01+01:00", "wer": "ich"}).to_string());
+    text.push('\n');
+    std::fs::write(&log, text).unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 2);
+    assert!(st.verbindungen.is_empty());
+    assert!(st
+        .gemeldet
+        .iter()
+        .any(|g| g.id.as_deref() == verdeckt["id"].as_str() && g.grund.contains("zurückgehalten")));
+    let b = befunde_von(&v, &v.root().join(&k.ordner));
+    assert!(hat(&b, Schwere::Warnung, "zurückgehalten"), "{b:?}");
+}
+
+/// Acceptance point 21: a whiteboard cannot contain itself, not even over others.
+#[test]
+fn a_board_never_contains_itself_not_even_over_other_boards() {
+    let (_d, v) = beispiel();
+    let [a, b, c] = ["A", "B", "C"].map(|t| anlegen(&v, t, None, None, None).unwrap().id);
+    assert!(lege_ich(&v, &a, &kachel("brett", &a))
+        .unwrap_err()
+        .contains("nicht selbst enthalten"));
+    assert!(lege_ich(&v, &a, &kachel("brett", &Id::new().to_string()))
+        .unwrap_err()
+        .contains("gibt es im Vault nicht"));
+    lege_ich(&v, &a, &kachel("brett", &b)).unwrap();
+    let b_zu_c = kachel("brett", &c);
+    lege_ich(&v, &b, &b_zu_c).unwrap();
+    // C → A would close A → B → C → A.
+    assert!(lege_ich(&v, &c, &kachel("brett", &a))
+        .unwrap_err()
+        .contains("nicht selbst enthalten"));
+    // So would pointing B's tile at A instead of C.
+    let aendere = ev(
+        json!({"art": "brett_aendere", "id": b_zu_c["id"], "felder": {"ziel": a}, "wer": "ich"}),
+    );
+    assert!(anhaengen(&v, &b, aendere, jetzt())
+        .unwrap_err()
+        .to_string()
+        .contains("nicht selbst enthalten"));
+    // Twice the same board is no circle.
+    lege_ich(&v, &a, &kachel("brett", &c)).unwrap();
+    assert!(protokoll::lesen(&v, Some(&a))
+        .unwrap()
+        .iter()
+        .any(|e| e["art"] == "wb_kachel_gelegt" && e["kachelart"] == "brett"));
+}
+
+#[test]
+fn a_connection_into_empty_space_lays_the_note_and_edge_together() {
+    let (_d, v) = beispiel();
+    let (drive, _) = drive_mit(&v, &[]);
+    let wb = whiteboards::anlegen(&v, "T3", jetzt()).unwrap();
+    let von = kacheln::karte_anlegen(&v, &wb.id, 0.0, 0.0, jetzt()).unwrap();
+    let ort = drive.path().join("T3/Whiteboards/Neue Karte 2.md");
+    let neu =
+        kacheln::karte_anlegen_mit_verbindung(&v, &wb.id, 40.0, 20.0, Some(&von.kachel), jetzt())
+            .unwrap();
+    let st = lesen(&v, &wb.id).unwrap();
+    assert_eq!(st.cortex.as_deref(), Some("T3"));
+    assert_eq!(std::fs::read_to_string(ort).unwrap(), "");
+    let k = &st.elemente[1].element;
+    assert_eq!(k["id"], neu.kachel);
+    assert_eq!(k["ziel"], neu.datei.to_string());
+    assert_eq!((k["x"].as_f64(), k["y"].as_f64()), (Some(40.0), Some(20.0)));
+    assert_eq!(st.verbindungen.len(), 1);
+    assert_eq!(
+        (&st.verbindungen[0].von, &st.verbindungen[0].nach),
+        (&von.kachel, &neu.kachel)
+    );
+    assert!(
+        kacheln::karte_anlegen_mit_verbindung(&v, &wb.id, 40.0, 20.0, Some("fehlt"), jetzt())
+            .is_err()
+    );
+    assert!(!drive.path().join("T3/Whiteboards/Neue Karte 3.md").exists());
+    assert_eq!(lesen(&v, &wb.id).unwrap(), st);
+
+    let id = &st.verbindungen[0].id;
+    let aendere = |felder| {
+        anhaengen(
+            &v,
+            &wb.id,
+            ev(json!({"art": "brett_aendere", "id": id, "felder": felder, "wer": "ich"})),
+            jetzt(),
+        )
+    };
+    assert!(serde_json::to_value(&st.verbindungen[0])
+        .unwrap()
+        .get("richtung")
+        .is_none());
+    aendere(json!({"text": "gehört dazu"})).unwrap();
+    for richtung in ["beide", "ohne", "ziel"] {
+        aendere(json!({"richtung": richtung})).unwrap();
+        let st = lesen(&v, &wb.id).unwrap();
+        assert_eq!(
+            serde_json::to_value(&st.verbindungen[0]).unwrap()["richtung"],
+            richtung
+        );
+        assert_eq!(st.verbindungen[0].text.as_deref(), Some("gehört dazu"));
+        assert_eq!(
+            kurz(&st, &BTreeMap::new())["verbindungen"][0]["richtung"],
+            richtung
+        );
+    }
+    aendere(json!({"farbe": "gruen"})).unwrap();
+    let st = lesen(&v, &wb.id).unwrap();
+    assert_eq!(st.verbindungen[0].farbe, Some(Farbe::Gruen));
+    assert_eq!(st.verbindungen[0].text.as_deref(), Some("gehört dazu"));
+    assert_eq!(
+        kurz(&st, &BTreeMap::new())["verbindungen"][0]["farbe"],
+        "gruen"
+    );
+    assert!(aendere(json!({"farbe": "lila"})).is_err());
+    aendere(json!({"farbe": null})).unwrap();
+    assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].farbe, None);
+    assert!(aendere(json!({"richtung": "falsch", "text": null})).is_err());
+    assert_eq!(
+        lesen(&v, &wb.id).unwrap().verbindungen[0].text.as_deref(),
+        Some("gehört dazu")
+    );
+}
+
+/// Test point 9, acceptance points 29 and 29a: a new card is a new Markdown file beside the
+/// whiteboard; what is written on the tile is in the file; renamed, it gets its proposal, and the
+/// tile keeps showing it.
+#[test]
+fn a_new_card_is_a_file_beside_the_whiteboard_and_is_filed_once_renamed() {
+    let (_d, v) = beispiel();
+    let (drive, vid) = drive_mit(&v, &[]);
+    let frei = anlegen(&v, "Frei", None, None, None).unwrap();
+    assert!(kacheln::karte_anlegen(&v, &frei.id, 0.0, 0.0, jetzt())
+        .unwrap_err()
+        .to_string()
+        .contains("keinen Cortex"));
+    let wb = whiteboards::anlegen(&v, "T3", jetzt()).unwrap();
+    let karte = kacheln::karte_anlegen(&v, &wb.id, 10.0, 20.0, jetzt()).unwrap();
+    let zweite = kacheln::karte_anlegen(&v, &wb.id, 40.0, 20.0, jetzt()).unwrap();
+    let pfad = |k: &kacheln::NeueKarte| {
+        kacheln::kachel_datei(&v, &k.datei.to_string())
+            .unwrap()
+            .unwrap()
+            .1
+            .pfad
+    };
+    assert_eq!(pfad(&karte), "T3/Whiteboards/Neue Karte.md");
+    assert_eq!(pfad(&zweite), "T3/Whiteboards/Neue Karte 2.md");
+    let st = lesen(&v, &wb.id).unwrap();
+    let el = &st.elemente[0];
+    assert_eq!(
+        (
+            el.element["art"].as_str(),
+            el.element["ziel"].as_str(),
+            el.wer
+        ),
+        (
+            Some("notiz"),
+            Some(karte.datei.to_string().as_str()),
+            Wer::Ich
+        )
+    );
+    assert_eq!(el.element["id"], karte.kachel.as_str());
+    // Not renamed yet: no proposal.
+    let offen = || {
+        crate::dateien::vorschlaege(&v, vid)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.pfad, p.art, p.cortex))
+            .collect::<Vec<_>>()
+    };
+    assert!(offen().is_empty(), "{:?}", offen());
+
+    // Written on the tile, it is in the file (test point 1), with „Notiz geändert“.
+    kacheln::notiz_schreiben(&v, &wb.id, &karte.kachel, "", "Ein Satz.", jetzt()).unwrap();
+    let ort = drive.path().join("T3/Whiteboards/Neue Karte.md");
+    assert_eq!(std::fs::read_to_string(&ort).unwrap(), "Ein Satz.");
+    assert!(
+        kacheln::notiz_schreiben(&v, &wb.id, &karte.kachel, "", "Anders", jetzt())
+            .unwrap_err()
+            .to_string()
+            .contains("außerhalb der App geändert")
+    );
+    let log = protokoll::lesen(&v, Some(&wb.id)).unwrap();
+    let geaendert: Vec<&Event> = log
+        .iter()
+        .filter(|e| e["art"] == "wb_notiz_geaendert")
+        .collect();
+    assert_eq!(geaendert.len(), 1);
+    assert_eq!(geaendert[0]["datei"], karte.datei.to_string());
+    assert_eq!(geaendert[0]["kachel"], karte.kachel);
+    assert_eq!(geaendert[0]["cortex"], "T3");
+
+    // Renamed: now it gets its proposal as a note of T3 and is filed; the tile still shows it.
+    crate::dateien::verschieben(&v, vid, karte.datei, "T3/Whiteboards/Brechung.md").unwrap();
+    assert_eq!(
+        offen(),
+        [(
+            "T3/Whiteboards/Brechung.md".to_string(),
+            "notiz".to_string(),
+            Some("T3".to_string())
+        )]
+    );
+    crate::dateien::vorschlag_uebernehmen(&v, vid, karte.datei, "notiz", Some("T3")).unwrap();
+    assert!(offen().is_empty());
+    assert_eq!(pfad(&karte), "T3/Whiteboards/Brechung.md");
+    let st = lesen(&v, &wb.id).unwrap();
+    assert_eq!(st.elemente[0].element["ziel"], karte.datei.to_string());
+    kacheln::notiz_schreiben(&v, &wb.id, &karte.kachel, "Ein Satz.", "Zwei.", jetzt()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(drive.path().join("T3/Whiteboards/Brechung.md")).unwrap(),
+        "Zwei."
+    );
+    // Only a note tile takes text.
+    assert!(
+        kacheln::notiz_schreiben(&v, &wb.id, &Id::new().to_string(), "", "x", jetzt())
+            .unwrap_err()
+            .to_string()
+            .contains("keine Notiz-Kachel")
+    );
+}
+
+#[test]
+fn a_solution_sheet_tile_lies_only_on_a_sheet_that_is_there_and_pruefe_warns_if_it_goes() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Übung", None, None, None).unwrap();
+    let blatt = crate::loesungsblatt::kern::anlegen(
+        &v,
+        "Blatt 8, Aufgabe 1",
+        b.id.parse().unwrap(),
+        crate::loesungsblatt::Sprache::De,
+        None,
+        None,
+    )
+    .unwrap();
+    let el = kachel("loesungsblatt", &blatt.id.to_string());
+    lege_ich(&v, &b.id, &el).unwrap();
+    let st = lesen(&v, &b.id).unwrap();
+    assert_eq!(st.elemente[0].element["art"], "loesungsblatt");
+    assert!(st.fremde.is_empty());
+
+    let fehlt = lege_ich(&v, &b.id, &kachel("loesungsblatt", &Id::new().to_string())).unwrap_err();
+    assert!(fehlt.contains("`ziel`"), "{fehlt}");
+    assert!(lege_ich(&v, &b.id, &kachel("loesungsblatt", "keine-ulid"))
+        .unwrap_err()
+        .contains("`ziel`"));
+
+    let (ordner, _) = finde(&v, &b.id).unwrap();
+    assert!(!hat(&befunde_von(&v, &ordner), Schwere::Warnung, "`ziel`"));
+    for f in std::fs::read_dir(v.path(crate::loesungsblatt::ORDNER)).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    assert!(hat(
+        &befunde_von(&v, &ordner),
+        Schwere::Warnung,
+        "gibt es im Vault nicht"
+    ));
+}

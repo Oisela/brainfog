@@ -1,0 +1,121 @@
+// @vitest-environment happy-dom
+import { act, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FreiApi, FreiErgebnis } from "../tutor/frei/api";
+import type { KartenZeile } from "../wiederholen/api";
+import type { KartenSeiteApi, ZumVerbessern } from "./fachApi";
+import { FachKarten, heuteIso } from "./FachKarten";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const heute = heuteIso();
+const zeile = (id: string, art: string, faellig_am: string | null, wackelig = false): KartenZeile => ({
+  id,
+  art,
+  frage: `Frage ${id}`,
+  suchtext: "",
+  thema: null,
+  thema_titel: null,
+  gesperrt: false,
+  bearbeitet: false,
+  faellig_am,
+  wackelig,
+});
+const ALLE = [zeile("A", "formel", heute), zeile("B", "variante", "2999-01-01", true), zeile("C", "formel", null)];
+
+const markiert = (id: string, grund: string): ZumVerbessern => ({
+  karte: zeile(id, "formel", null),
+  grund,
+  vorher: { id, felder: [{ name: "frage", titel: "Frage", wert: `alt ${id}` }], gesperrt: null, stand: `s-${id}` },
+});
+
+function api(): KartenSeiteApi & { [K in keyof KartenSeiteApi]: ReturnType<typeof vi.fn> } {
+  return {
+    geordnet: vi.fn(async (_f: string, _n: string, art: string | null) => ALLE.filter((z) => !art || z.art === art)),
+    zumVerbessern: vi.fn(async () => ({ karten: [markiert("A", "zu lang"), markiert("C", "zwei Sachen")], auftrag: "AUFTRAG" })),
+    vorschlaegeLesen: vi.fn(async () => [
+      { karte: "A", felder: { frage: "neu A" }, fehler: null },
+      { karte: "C", felder: { frage: "neu C" }, fehler: null },
+    ]),
+    entscheiden: vi.fn(async () => null),
+  } as never;
+}
+
+let root: Root;
+let wurzel: HTMLDivElement;
+beforeEach(() => {
+  wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  root = createRoot(wurzel);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  wurzel.remove();
+});
+
+async function zeige(el: ReactElement) {
+  await act(async () => root.render(el));
+  await act(async () => {});
+}
+const knopf = (name: string) => [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.includes(name))!;
+async function waehle(label: string, wert: string) {
+  const s = wurzel.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+  await act(async () => {
+    s.value = wert;
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => {});
+}
+
+describe("Reiter Karten (0.8.20, S5)", () => {
+  // Testpunkt 25.
+  it("shows what is due, sorts and filters through the core and limits the rows", async () => {
+    const a = api();
+    await zeige(<FachKarten fachId="F" alle={ALLE} onGeaendert={() => {}} api={a} />);
+    expect(knopf("fällig").textContent).toBe("1 Karte fällig");
+    expect(wurzel.textContent).toContain("Runde mit allen Fächern");
+    expect(a.geordnet).toHaveBeenLastCalledWith("F", "faellig", null);
+    await waehle("Sortiert", "wackelig");
+    await waehle("Zeigen", "variante");
+    expect(a.geordnet).toHaveBeenLastCalledWith("F", "wackelig", "variante");
+    expect(wurzel.querySelectorAll('[data-testid="karten-zeile"]').length).toBe(1);
+    expect(wurzel.textContent).toContain("wackelig");
+    const zeigen = [...wurzel.querySelectorAll('select[aria-label="Zeigen"] option')].map((o) => o.textContent);
+    expect(zeigen).toEqual(["alle Arten", "nur Formel", "nur Variante", "nur Ansatz"]);
+    await waehle("Zeigen", "ansatz");
+    expect(a.geordnet).toHaveBeenLastCalledWith("F", "wackelig", "ansatz");
+    await waehle("Auf einmal", "30");
+    expect(wurzel.querySelector<HTMLSelectElement>('select[aria-label="Auf einmal"]')!.value).toBe("30");
+  });
+
+  it("lets the tutor propose new versions; he takes one and leaves one", async () => {
+    const a = api();
+    const frage = vi.fn(async (): Promise<FreiErgebnis> => ({
+      text: "[...]",
+      abgelehnt: false,
+      kosten_usd: 0,
+      warnungen: [],
+      karten: [],
+      vorhaben: [],
+    }));
+    const onGeaendert = vi.fn();
+    await zeige(<FachKarten fachId="F" alle={ALLE} onGeaendert={onGeaendert} api={a} frei={{ frage } as unknown as FreiApi} />);
+    expect(wurzel.textContent).toContain("2 Karten zum Verbessern");
+    expect(wurzel.textContent).toContain("„zu lang“");
+    await act(async () => knopf("Alle verbessern").click());
+    await act(async () => {});
+    expect(frage).toHaveBeenCalledWith("AUFTRAG", { ansicht: "karten", fach: "F", blatt: null }, expect.any(Function));
+    expect(a.vorschlaegeLesen).toHaveBeenCalledWith("F", "[...]");
+    expect(wurzel.querySelector('[aria-label="Frage vorher"]')!.textContent).toContain("alt A");
+    expect(wurzel.querySelector('[aria-label="Frage nachher"]')!.textContent).toContain("neu A");
+
+    const zeilen = () => [...wurzel.querySelectorAll('[data-testid="zum-verbessern"]')];
+    await act(async () => zeilen()[0].querySelector<HTMLButtonElement>("button.primaer")!.click());
+    expect(a.entscheiden).toHaveBeenCalledWith("A", "s-A", { frage: "neu A" });
+    const lassen = [...zeilen()[1].querySelectorAll("button")].find((b) => b.textContent === "Lassen")!;
+    await act(async () => lassen.click());
+    expect(a.entscheiden).toHaveBeenCalledWith("C", "s-C", null);
+    expect(onGeaendert).toHaveBeenCalledTimes(2);
+  });
+});

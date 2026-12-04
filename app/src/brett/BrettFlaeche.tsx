@@ -1,0 +1,1447 @@
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
+import { gesetzt } from "./formel/umformung";
+import { ZeileAntippen } from "./formel/Rechenzeile";
+import { BLATT_ZEIGEN, EINHEIT, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
+import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
+import { Platzhalter } from "./kacheln/Platzhalter";
+import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
+import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
+import { plan } from "./lektion";
+import { meldeBrettStand } from "./stift-bild";
+import { hilfe1Paare, uebungAngaben } from "./uebung";
+import { meldeKisten } from "../buehne/zustand";
+import { Steckplatz } from "../design/steckplatz";
+import { SymbolBild } from "../design/SymbolBild";
+import { legeVor } from "../tutor/anfrage";
+import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
+import { ladeBild, ohnePrefix } from "../feedback/screenshot";
+import { tempo } from "./tempo";
+import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
+import { explorerApi } from "../explorer/api";
+import type { Datei } from "../../../typen/Datei";
+import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
+import type { BrettLiegend } from "../../../typen/BrettLiegend";
+import type { BrettStand } from "../../../typen/BrettStand";
+import type { Stelle } from "../../../typen/Stelle";
+import "./brett.css";
+import "./ebene.css";
+
+/** What of the tutor window covers the board from above: the open card, a question in the bar. */
+const FENSTER = ".hans-unten > .hans-karte, .hans-rechts > .chat-frage, .hans-rechts > .frage-offen";
+/** A question in the tutor window: it asks about the block, so the block stays whole above it (test Z1d, E1); Feynman is large on purpose. */
+const FRAGE = ".hans-rechts > .chat-frage, .hans-rechts > .frage-offen:not(.frage-feynman)";
+
+/** The eraser's and the bar's word for a tile the tutor laid. */
+const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.";
+
+/** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
+type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; rand?: boolean; fertig?: boolean };
+const ANSCHLUSS_SEITEN = ["oben", "rechts", "unten", "links"];
+const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett"]);
+const anschluesse = ({ x, y, b, h }: Kiste): [number, number][] =>
+  [[x + b / 2, y], [x + b, y + h / 2], [x + b / 2, y + h], [x, y + h / 2]];
+/** Where grip `s` lies on box `k`, `t` world pixels thick: a corner square, or the edge between two corners. */
+const griffLage = (s: string, k: Kiste, t: number) => {
+  const [left, width] = s.includes("w") ? [k.x - t / 2, t] : s.includes("e") ? [k.x + k.b - t / 2, t] : [k.x + t / 2, k.b - t];
+  const [top, height] = s.includes("n") ? [k.y - t / 2, t] : s.includes("s") ? [k.y + k.h - t / 2, t] : [k.y + t / 2, k.h - t];
+  return { left, top, width, height, cursor: `${s}-resize` };
+};
+
+/**
+ * The board surface: elements at their fixed places on a plane, seen through a camera (a CSS
+ * transform). Dragging and the wheel pan, Ctrl+wheel and pinch zoom around the pointer, `0` shows everything, `Z` the
+ * current step. Only the surface: the state comes computed from the core (B1, B3), nothing here
+ * reads a log. `dazu` draws on top of the elements, in world pixels, from their measured boxes: it
+ * lies in the layer above the tiles (`.brett-ebene`, 0.7, G3), with the slots `kachel` (top right
+ * corner of every tile) and `ebene` (`design/steckplatz.tsx`).
+ * On the page "Tutor" the view controls stand in the head top left (`.wb-kopf-ansicht`), not at the bottom.
+ * With `aendern` he writes himself (B7): a double click on the empty plane lays a text, dragging
+ * an element moves it, one `brett_aendere` on release.
+ * `blick` is where the tutor is (A2): the view glides there with each of his steps, until he moves
+ * it himself; then it stays his, and "Zum Tutor" goes back.
+ * His tools (A4, `werkzeug.ts`): with `aendern` the taken tool decides what the pointer does: pen,
+ * text, formula, connect, eraser; "Zeigen" circles a place and hands it to `zeigen`.
+ */
+export function BrettFlaeche({
+  stand,
+  schritt,
+  dazu,
+  aendern: aendernVon,
+  leiste,
+  blick,
+  zeigen,
+  ganz,
+  teile,
+}: {
+  /** The part of its block each tile showed (`teileDerKacheln`): a note's title. */
+  teile?: ReadonlyMap<string, string>;
+  /** He circled this place with "Zeigen". */
+  zeigen?: (stelle: Stelle) => void;
+  stand: BrettStand;
+  schritt?: number;
+  dazu?: (kisten: Map<string, Kiste>) => ReactNode;
+  aendern?: (e: BrettEreignis) => Promise<unknown>;
+  /** A bar of its own at the bottom, in one row with the view controls. */
+  leiste?: ReactNode;
+  /** The tile the tutor is at, and a name that changes with each of his steps; `mit` are the
+   * tiles its signs point at, `gruppe` the tiles of its block (overall view 0.6, finding 2). */
+  blick?: { id: string; schritt: string; mit?: string[]; gruppe?: string[] };
+  /** The whole state while a block plays only part of it: a calculation keeps room for all its lines. */
+  ganz?: BrettStand;
+}) {
+  const { elemente: rohElemente, verbindungen, fremde } = useMemo(() => sichtbar(stand, schritt), [stand, schritt]);
+  // "Nur Leseansicht" (0.8.9, A6, point 33): only the view's; he neither moves nor writes while it is on.
+  const [nurLesen, setNurLesen] = useState(false);
+  const aendern = nurLesen ? undefined : aendernVon;
+  const istUebung = useSyncExternalStore(plan.abonniere, () => {
+    const s = plan.stand(stand.id);
+    return !!s && s.ablauf === "uebung" && !s.fertig;
+  });
+  // Hilfe 1 laid as separate Gegeben + Gesucht tiles merges into one tile in the help colour (0.8, F5, point 2).
+  const hilfe1 = useMemo(() => (istUebung ? hilfe1Paare(rohElemente) : { koepfe: new Map<string, string>(), verschluckt: new Map<string, string>() }), [istUebung, rohElemente]);
+  const elemente = useMemo(
+    () =>
+      hilfe1.verschluckt.size === 0
+        ? rohElemente
+        : rohElemente
+            .filter((e) => !hilfe1.verschluckt.has(e.id))
+            .map((e) => (e.art === "text" && hilfe1.koepfe.has(e.id) ? { ...e, text: hilfe1.koepfe.get(e.id)! } : e)),
+    [rohElemente, hilfe1],
+  );
+  const raum = useRef<HTMLDivElement>(null);
+  const welt = useRef<HTMLDivElement>(null);
+  const unten = useRef<HTMLDivElement>(null);
+  // The head of the page "Tutor" takes the view controls (0.7, G3); it is there before any board mounts.
+  const [imKopf, setImKopf] = useState<Element | null>(null);
+  useLayoutEffect(() => setImKopf(raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf-ansicht") ?? null), []);
+  const [kam, setKam] = useState<Kamera>({ x: 0, y: 0, k: 1 });
+  const [gleitet, setGleitet] = useState(false);
+  const [kisten, setKisten] = useState<Map<string, Kiste>>(new Map());
+  const gerahmt = useRef<string | null>(null);
+  const gefahren = useRef(schritt);
+  const geblickt = useRef<string | null>(null);
+  const letzterBlock = useRef<string | null>(null);
+  // A ref for the measuring below, a state for the button.
+  const folgt = useRef(true);
+  const [folgend, setFolgend] = useState(true);
+  // Parked on the solution sheet by „Zurück zum Blatt“, not by him: the tutor's next block takes the view again.
+  const amBlatt = useRef(false);
+  const folge = (an: boolean) => {
+    folgt.current = an;
+    setFolgend(an);
+    amBlatt.current = false;
+  };
+
+  // No `will-change` toggling while moving (audit 0.6, finding 1): each switch repainted the whole
+  // board (about 240 ms in WebKitGTK), and without it panning was just as fast.
+  const setze = useCallback((neu: Kamera | ((k: Kamera) => Kamera), gleitend = false) => {
+    setGleitet(gleitend);
+    setKam(neu);
+  }, []);
+
+  // The bars at the bottom lie over the board, so the camera frames only the part above them (TESTWEG-4);
+  // on the page "Tutor" the floating head and the tool bar cover its top and left (overall view 0.6, finding 2).
+  const frageOffen = () => !!raum.current?.closest(".tutor-whiteboard") && !!document.querySelector(FRAGE);
+  const groesse = (): Kiste => {
+    const r = raum.current?.getBoundingClientRect();
+    const ueber = (sel: string) => raum.current?.closest(".tutor-whiteboard")?.querySelector(sel)?.getBoundingClientRect();
+    const bedeckt = r && unten.current ? r.bottom - unten.current.getBoundingClientRect().top : 0;
+    const x = r ? Math.max(0, (ueber(".wb-werkzeuge")?.right ?? r.left) - r.left) : 0;
+    // The pinned „Angaben & Hinweis“ floats under the head: what is shown starts below it (F5, point 4).
+    const y = r ? Math.max(0, Math.max(ueber(".wb-kopf")?.bottom ?? r.top, ueber(".uebung-angaben")?.bottom ?? 0) - r.top) : 0;
+    const rand = ueber(".wb-rand");
+    const rechts = r && rand && rand.width > 0 ? Math.max(0, r.right - rand.left) : 0;
+    const frei = { x, y, b: (raum.current?.clientWidth || 800) - x - rechts, h: (raum.current?.clientHeight || 600) - Math.max(0, bedeckt) - y };
+    // The open tutor window floats over the page "Tutor" (0.7, G2): what he shows stays above it,
+    // also above a question opening in it (A5; design "Fragen im Tutor-Fenster", 3.2).
+    const fenster = r && raum.current?.closest(".tutor-whiteboard") ? [...document.querySelectorAll(FENSTER)].map((e) => e.getBoundingClientRect().top) : [];
+    return ueberFenster(frei, fenster.length && r ? Math.min(...fenster) - r.top : undefined, frageOffen());
+  };
+
+  // The „Verdeckt“ cover sits in the overlay layer: include its box in camera framing so it is never cut off by the PDF or hidden at 1000 px (0.8, F5, point 1).
+  const verdecktKiste = (): Kiste | null => {
+    const n = welt.current?.querySelector<HTMLElement>(".uebung-verdeckt");
+    return n && n.offsetWidth > 0 ? { x: n.offsetLeft, y: n.offsetTop, b: n.offsetWidth, h: n.offsetHeight } : null;
+  };
+
+  const zeige = useCallback(
+    (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
+      const auswahl = ids ? [...ids].map((id) => k.get(id)).filter((x): x is Kiste => !!x) : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : [])];
+      const ziel = huelle(auswahl) ?? huelle(k.values());
+      const frei = groesse();
+      const neu = ziel && kamera(ziel, frei.b, frei.h);
+      if (neu) setze({ ...neu, x: neu.x + frei.x, y: neu.y + frei.y }, gleitend);
+    },
+    [kisten, setze],
+  );
+
+  // Where the tutor is: the middle of his block's tiles shown so far (F10), measured in `m`.
+  // A sketch includes its frame and all labels laid at it (0.7, Z4-A: top frame slid under head, right label clipped).
+  const zumBlick = (kam: Kamera, m: Map<string, Kiste>) => {
+    if (!blick || !m.has(blick.id)) return kam;
+    const teil = skizzeVon(elemente);
+    const rahmen = new Map(skizzen(elemente, m).map(({ id, kiste }) => [id, umSkizze(kiste)]));
+    const kisteVon = (id: string) => rahmen.get(teil.get(id) ?? id) ?? m.get(id);
+    const kisten = (ids: string[], extra: Kiste[] = []) => huelle([...ids.flatMap((id) => kisteVon(id) ?? []), ...extra])!;
+    const kern = [blick.id, ...(blick.mit ?? [])];
+    // While the cover stands (a question is open), step and cover lie whole in view, smaller if they must (F5, point 1 at 1000 px).
+    const v = verdecktKiste();
+    if (v) return folgeBlick(kam, kisten(kern, [v]), kisten(kern, [v]), groesse(), 32, true);
+    return folgeBlick(kam, kisten(kern), kisten([...kern, ...(blick.gruppe ?? [])]), groesse(), 32, frageOffen());
+  };
+
+  // A tap on the slip at the edge (0.8, I1), or on a step in the lesson's bar with its tiles
+  // (issue 1173): the view goes there and stays there.
+  useEffect(() => {
+    const hin = (e: Event) => {
+      const ziel = (e as CustomEvent<string | string[]>).detail;
+      folge(false);
+      zeige(typeof ziel === "string" ? [ziel] : ziel);
+    };
+    document.addEventListener(KACHEL_ZEIGEN, hin);
+    return () => document.removeEventListener(KACHEL_ZEIGEN, hin);
+  }, [zeige]);
+
+  // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.
+  useEffect(() => {
+    const zurueck = () => {
+      const blatt = [...elemente].reverse().find((e) => (e.art as string) === "loesungsblatt");
+      if (!blatt) return;
+      folge(false);
+      amBlatt.current = true;
+      zeige([blatt.id], true, kisten, fahreUnten);
+    };
+    document.addEventListener(BLATT_ZEIGEN, zurueck);
+    return () => document.removeEventListener(BLATT_ZEIGEN, zurueck);
+  }, [zeige, elemente, kisten]);
+
+  // The tutor window opens, closes or grows: the view moves where he is out from under it, unless
+  // the learner looks elsewhere himself. Refs, as the observers live as long as the board.
+  const gemessen = useRef<Map<string, Kiste>>(new Map());
+  const gemeldet = useRef<Record<string, [number, number, number, number]>>({});
+  const zumBlickJetzt = useRef(zumBlick);
+  zumBlickJetzt.current = zumBlick;
+  useEffect(() => {
+    const leiste = raum.current?.closest(".tutor-whiteboard") ? document.querySelector(".hans-unten") : null;
+    if (!leiste || typeof ResizeObserver === "undefined") return;
+    const nach = () => {
+      if (folgt.current) setze((k) => zumBlickJetzt.current(k, gemessen.current), true);
+    };
+    const groesse = new ResizeObserver(nach);
+    const fenster = () => {
+      groesse.disconnect();
+      const karte = leiste.querySelector(":scope > .hans-karte");
+      if (karte) groesse.observe(karte);
+      else nach();
+      // A question opens in the bar itself and makes it taller.
+      const bar = leiste.querySelector(":scope > .hans-leiste");
+      if (bar) groesse.observe(bar);
+    };
+    const kinder = new MutationObserver(fenster);
+    kinder.observe(leiste, { childList: true });
+    fenster();
+    // The window itself got smaller or larger (test Z1b, 800 × 600): the block was not centred again.
+    const flaeche = new ResizeObserver(nach);
+    if (raum.current) flaeche.observe(raum.current);
+    return () => {
+      kinder.disconnect();
+      groesse.disconnect();
+      flaeche.disconnect();
+    };
+  }, [setze]);
+
+  // The shown step alone, at reading size (BRETT-ZOOM); "Ganzes Brett" still shows all. With a
+  // block it is where the tutor is, and the view follows him again (F20: it did nothing there).
+  const zumSchritt = (gleitend = true, k = kisten) => {
+    if (blick?.id && k.has(blick.id)) {
+      folge(true);
+      return setze((kam) => zumBlick(kam, k), gleitend);
+    }
+    const nr = schritt ?? Math.max(0, ...elemente.map((e) => e.schritt ?? 0));
+    zeige(
+      elemente.filter((e) => e.schritt === nr).map((e) => e.id),
+      gleitend,
+      k,
+      fahre,
+    );
+  };
+
+  // How far a tile is pushed right or down so it lies on none before it (test finding 3, `entzerre`):
+  // only shown, the log keeps the tutor's place until he moves the tile himself.
+  const [schub, setSchub] = useState<Map<string, [number, number]>>(new Map());
+  // What the DOM shows right now; set before the measuring below runs.
+  const geschoben = useRef(schub);
+  useLayoutEffect(() => {
+    geschoben.current = schub;
+  }, [schub]);
+  const amPlatz = (el: BrettLiegend) => {
+    const d = schub.get(el.id);
+    return d ? versetzt(el, d[0] / EINHEIT, d[1] / EINHEIT) : el;
+  };
+
+  // KaTeX fonts arrive after the first layout and change the widths: measure again then, always
+  // with the current elements (a late promise per change measured an old state, audit finding 15).
+  const [schriften, setSchriften] = useState(0);
+  useEffect(() => {
+    const f = document.fonts;
+    const neu = () => setSchriften((n) => n + 1);
+    f?.addEventListener?.("loadingdone", neu);
+    return () => f?.removeEventListener?.("loadingdone", neu);
+  }, []);
+  // A tile that grows by itself (a line written out widens its calculation, test Z1b abo-13: the
+  // side calculation lay on it until the next answer) is measured again too; its first report
+  // after `observe` only counts when its size is not the one measured.
+  const gesehen = useRef(new Map<string, [number, number]>());
+  const waechst = useMemo(
+    () =>
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver((eintraege) => {
+            const anders = eintraege.some(({ target: n }) => {
+              const g = gesehen.current.get((n as HTMLElement).dataset.id ?? "");
+              return !g || g[0] !== (n as HTMLElement).offsetWidth || g[1] !== (n as HTMLElement).offsetHeight;
+            });
+            if (anders) setSchriften((n) => n + 1);
+          }),
+    [],
+  );
+  useEffect(() => () => waechst?.disconnect(), [waechst]);
+  // Sizes come from the DOM (text and formulas have no size in the contract), in world pixels.
+  useLayoutEffect(() => {
+    const messen = () => {
+      const m = new Map<string, Kiste>();
+      // A calculation or table still playing takes the room of all its lines, each as high as its
+      // last one shown: pushing apart decides once, nothing jumps while it grows (overall view 0.6, finding 1).
+      const voll = new Map(ganz?.elemente.map((e) => [e.id, e]));
+      const fehlen = (e: BrettLiegend) => {
+        const g = voll.get(e.id);
+        return g && "zeilen" in g && "zeilen" in e ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
+      };
+      const fehlt = new Map(elemente.map((e) => [e.id, fehlen(e)]));
+      const platz = new Map<string, Kiste>();
+      for (const n of (welt.current?.children ?? []) as Iterable<HTMLElement>) {
+        const id = n.dataset.id;
+        if (!id) continue;
+        // Where the log has it: without the push it is drawn with.
+        const [dx, dy] = geschoben.current.get(id) ?? [0, 0];
+        // Nor with what a drag shows: after release the tile stays there until the new state comes,
+        // and that state measured with it put the frame off by the drag (test 29. 11., R3).
+        const [zx, zy, zb, zh] = imZug.current ? zugDelta(imZug.current, elemente.find((e) => e.id === id)) : [0, 0, 0, 0];
+        let k = { x: n.offsetLeft - dx - zx, y: n.offsetTop - dy - zy, b: n.offsetWidth - zb, h: n.offsetHeight - zh };
+        // An arrow's label stands outside its box: the frame of its sketch has to hold it (test Z1b, api-14).
+        const marke = n.querySelector(":scope > .brett-pfeil-text")?.getBoundingClientRect();
+        const r = marke && n.getBoundingClientRect();
+        if (marke && r && r.width > 0 && marke.width > 0) {
+          const s = n.offsetWidth / r.width;
+          k = huelle([k, { x: k.x + (marke.left - r.left) * s, y: k.y + (marke.top - r.top) * s, b: marke.width * s, h: marke.height * s }])!;
+        }
+        m.set(id, k);
+        gesehen.current.set(id, [n.offsetWidth, n.offsetHeight]);
+        waechst?.observe(n);
+        const zeilen = n.querySelectorAll<HTMLElement>("[data-zeile], tbody tr");
+        platz.set(id, { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) });
+      }
+      const an = skizzeVon(elemente);
+      const neu = entzerre(elemente.flatMap((e) => (platz.has(e.id) ? [{ id: e.id, art: e.art, wer: e.wer, an: e.wer === "ich" ? undefined : an.get(e.id), kiste: platz.get(e.id)! }] : [])));
+      for (const [id, [dx, dy]] of neu) {
+        m.set(id, { ...m.get(id)!, x: m.get(id)!.x + dx, y: m.get(id)!.y + dy });
+        platz.set(id, { ...platz.get(id)!, x: platz.get(id)!.x + dx, y: platz.get(id)!.y + dy });
+      }
+      // Merged Gesucht tile aliases its Gegeben tile so blick / Zeichen pointing at it still find a box.
+      for (const [altId, kopfId] of hilfe1.verschluckt) {
+        if (m.has(kopfId)) m.set(altId, m.get(kopfId)!);
+        if (platz.has(kopfId)) platz.set(altId, platz.get(kopfId)!);
+      }
+      // The tutor places by what is shown, not by his guesses (R4): whole units, sizes rounded up.
+      // As a mind map (0.7, A6) a branch is shown moved by its `verschiebung`: reported is where it lies in the log.
+      const karte = mindmap.zustand();
+      const alsKarte = karte?.brett === stand.id ? karte : null;
+      const schubDerKarte = new Map(alsKarte?.karte.aeste.flatMap((a) => a.ids.map((id) => [id, a.verschiebung] as const)));
+      const imLog = (id: string, k: Kiste): [number, number, number, number] => [Math.round(k.x / EINHEIT) - (schubDerKarte.get(id)?.[0] ?? 0), Math.round(k.y / EINHEIT) - (schubDerKarte.get(id)?.[1] ?? 0), Math.ceil(k.b / EINHEIT), Math.ceil(k.h / EINHEIT)];
+      // What only the map hides keeps the box measured last: the core would guess its size otherwise.
+      const versteckt = alsKarte ? [...alsKarte.karte.ausgeblendet, ...zugeklappt(alsKarte.karte, alsKarte.auf).flatMap((a) => a.ids)] : [];
+      const meldung = { ...Object.fromEntries(versteckt.flatMap((id) => (gemeldet.current[id] ? [[id, gemeldet.current[id]]] : []))), ...Object.fromEntries([...platz].map(([id, k]) => [id, imLog(id, k)])) };
+      gemeldet.current = meldung;
+      meldeKisten(stand.id, meldung);
+      const alt = geschoben.current;
+      if (neu.size !== alt.size || [...neu].some(([id, d]) => alt.get(id)?.join() !== d.join())) setSchub(neu);
+      setKisten(m);
+      gemessen.current = platz;
+      // The map, a branch opened in it, and the board again after it, are framed whole like a board just opened.
+      const bild = alsKarte ? `${stand.id}:mindmap:${alsKarte.auf.length}` : stand.id;
+      if (gerahmt.current !== bild && m.size > 0) {
+        gerahmt.current = bild;
+        gefahren.current = schritt;
+        zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+      } else if (gefahren.current !== schritt) {
+        // Another step: the view glides to it, never below 100 % (BRETT-ZOOM). Framing all up to
+        // it shrank the text with every step; "Ganzes Brett" (`0`) still shows all.
+        gefahren.current = schritt;
+        zumSchritt(true, m);
+      }
+      // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
+      // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.
+      // Re-measuring (fonts, growing tile) centres again without moving when nothing changed.
+      if (blick && platz.has(blick.id)) {
+        const blockId = blick.schritt.split(":")[0];
+        const neuBlock = blockId !== letzterBlock.current;
+        const neuSchritt = blick.schritt !== geblickt.current;
+        letzterBlock.current = blockId;
+        geblickt.current = blick.schritt;
+        if (neuBlock && amBlatt.current) folge(true);
+        if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), neuSchritt);
+      }
+    };
+    messen();
+  }, [elemente, schriften]);
+
+  // Reframe once when the „Verdeckt“ cover mounts or moves after measuring, so it stays in view beside the PDF and at 1000 px (0.8, F5, point 1).
+  const verdecktGerahmt = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const v = verdecktKiste();
+    const key = v ? `${stand.id}:${v.x},${v.y},${v.b},${v.h}` : null;
+    if (!key || key === verdecktGerahmt.current || !folgt.current) {
+      if (!key) verdecktGerahmt.current = null;
+      return;
+    }
+    verdecktGerahmt.current = key;
+    if (blick && gemessen.current.has(blick.id)) setze((k) => zumBlickJetzt.current({ ...k, k: 0 }, gemessen.current), false);
+    else zeige(null, false);
+  }, [kisten, stand.id, blick, setze, zeige]);
+
+  // React registers wheel listeners as passive; zooming must keep the page from scrolling.
+  useEffect(() => {
+    const r = raum.current;
+    if (!r) return;
+    const beimRad = (e: WheelEvent) => {
+      if (!e.ctrlKey && (e.target as Element).closest(".brett-notiz-scroll[data-gewaehlt]")) return;
+      // A formula of a solution sheet too wide even at half its size scrolls sideways (0.8.21, A1).
+      const zeile = e.ctrlKey ? null : (e.target as Element).closest<HTMLElement>(".lb-zu-breit");
+      if (zeile) {
+        e.preventDefault();
+        zeile.scrollLeft += e.deltaX || e.deltaY;
+        return;
+      }
+      e.preventDefault();
+      folge(false);
+      const box = r.getBoundingClientRect();
+      setze((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top));
+    };
+    r.addEventListener("wheel", beimRad, { passive: false });
+    return () => r.removeEventListener("wheel", beimRad);
+  }, [setze]);
+
+  // Moving an element (B7): where the drag started, and how far it went in world pixels. The offset
+  // stays after release until the new state arrives, so the element does not jump back meanwhile.
+  // `groesse`: he drags a cut-out by its corner (T2, F38), which makes it wider instead of moving it.
+  // `mit`: the tiles in a group he drags by its title (0.8.9, A6), where they are shown.
+  // `seite`: he drags an edge or corner of the chosen tile (`griffe`), which sizes it from `box` (0.8.9, R3).
+  const zug = useRef<{ el: BrettLiegend; zeiger: number; start: [number, number]; groesse: boolean; seite?: string; box?: Box; mit: BrettLiegend[] } | null>(null);
+  const [versatz, setVersatz] = useState<{ id: string; dx: number; dy: number; groesse?: boolean; seite?: string; box?: Box; mit?: string[] } | null>(null);
+  const imZug = useRef(versatz);
+  imZug.current = versatz;
+  // How far a drag shows tile `el` off its place in the log, in world pixels (x, y, b, h): moved, or sized at a side.
+  const zugDelta = (v: NonNullable<typeof versatz>, el: BrettLiegend | undefined): [number, number, number, number] => {
+    if (!el || v.groesse || (v.id !== el.id && !v.mit?.includes(el.id))) return [0, 0, 0, 0];
+    if (!v.seite || !v.box) return [v.dx, v.dy, 0, 0];
+    const a = v.box, g = gezogen(a, v.seite, v.dx, v.dy);
+    return [(g.x - a.x) * EINHEIT, (g.y - a.y) * EINHEIT, (g.b - a.b) * EINHEIT, ((g.h ?? 0) - (a.h ?? 0)) * EINHEIT];
+  };
+  // Drawn relative to where it is (`box` for a text without a width), like a move: the state that
+  // comes after release then measures without the drag (review of #941, Muss 1).
+  const vergroessert = (da: BrettLiegend, box: Box, [zx, zy, zb, zh]: number[]): BrettLiegend => {
+    const k = da as BrettLiegend & Partial<Box>;
+    if (k.x === undefined || k.y === undefined) return da;
+    const h = box.h === undefined ? {} : { h: (k.h ?? box.h) + zh / EINHEIT };
+    return { ...da, x: k.x + zx / EINHEIT, y: k.y + zy / EINHEIT, b: (k.b ?? box.b) + zb / EINHEIT, ...h } as BrettLiegend;
+  };
+  // `id`: he writes his text anew from the bar (0.8.9, A1).
+  const [entwurf, setEntwurf] = useState<{ x: number; y: number; text?: string; formel?: boolean; id?: string; gruppe?: boolean } | null>(null);
+  // The tile he clicked (0.8.9, A1): only the view's, nothing of it is in a file.
+  const gewaehlt = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
+  const [wahl, setWahl] = useState<string | null>(null);
+  // More tiles chosen with Shift and a click, for "Gruppe erstellen" around them (point 36).
+  const [mehr, setMehr] = useState<string[]>([]);
+  useEffect(() => {
+    if (!wahl) setMehr([]);
+  }, [wahl]);
+  const gewaehlte = wahl ? [wahl, ...mehr.filter((id) => id !== wahl)] : [];
+  // The right-click menu (0.8.9, A6): on screen in the room, `welt` the place under the pointer.
+  const [menue, setMenue] = useState<{ links: number; oben: number; welt: [number, number]; inhalt: Inhalt } | null>(null);
+  const [ausrichten, setAusrichten] = useState({ raster: false, objekte: false });
+  const [randKachel, setRandKachel] = useState<string | null>(null);
+  const [verbindungsEntwurf, setVerbindungsEntwurf] = useState<{ id: string; text: string } | null>(null);
+  const [notizEdit, setNotizEdit] = useState<string | null>(null);
+  const notizKacheln = useMemo(() => ({
+    wahl: aendern && gewaehlt === "schieben" ? wahl : null,
+    bearbeitet: aendern && gewaehlt === "schieben" && wahl === notizEdit ? notizEdit : null,
+    fertig: () => setNotizEdit(null),
+  }), [!!aendern, gewaehlt, wahl, notizEdit]);
+  const druck = useRef<{ zeiger: number; x: number; y: number; id: string | null } | null>(null);
+  useEffect(() => {
+    setWahl(null);
+    setNotizEdit(null);
+    setRandKachel(null);
+    setVerbindungsEntwurf(null);
+    setMenue(null);
+  }, [stand.id]);
+  useEffect(() => {
+    if (!aendern || gewaehlt !== "schieben") {
+      setNotizEdit(null);
+      setRandKachel(null);
+      setVerbindungsEntwurf(null);
+    }
+  }, [!!aendern, gewaehlt]);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [hinweis, setHinweis] = useState<string | null>(null);
+  // His tools (A4). Without a board to write on there is only moving the view.
+  const wz = aendern ? gewaehlt : "schieben";
+  useEffect(() => setHinweis(null), [wz]);
+  const verbindung = aendern && wz === "schieben" ? verbindungen.find((v) => v.id === wahl) : undefined;
+  const loescheVerbindung = () => {
+    if (verbindung?.wer !== "ich") return setHinweis(NUR_EIGENES);
+    setWahl(null);
+    schreibe({ art: "brett_weg", wer: "ich", id: verbindung.id });
+  };
+  const bearbeiteVerbindung = (id: string) => {
+    const v = verbindungen.find((v) => v.id === id);
+    if (!v) return;
+    if (v.wer !== "ich") return setHinweis(NUR_EIGENES);
+    setWahl(id);
+    setVerbindungsEntwurf({ id, text: v.text ?? "" });
+  };
+  // A ref for the pointer handlers, a state to draw it.
+  const spurJetzt = useRef<Spur | null>(null);
+  const [spur, setSpur] = useState<Spur | null>(null);
+  const male = (s: Spur | null) => {
+    spurJetzt.current = s;
+    setSpur(s);
+  };
+  // His finished strokes, until each comes back as an element: the next stroke must not wipe the one before (audit finding 5).
+  const [fertige, setFertige] = useState<{ id: string; punkte: [number, number][] }[]>([]);
+  const verblasst = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(verblasst.current), []);
+  // What he already erased, until the new state comes: rubbing over it writes once.
+  const radiert = useRef(new Set<string>());
+  useEffect(() => {
+    setVersatz(null);
+    setFertige((f) => {
+      const offen = f.filter((x) => !stand.elemente.some((e) => e.id === x.id));
+      return offen.length === f.length ? f : offen;
+    });
+  }, [stand]);
+  useEffect(() => setFertige([]), [stand.id]);
+  useEffect(() => (aendernVon ? meldeBrettStand(stand) : undefined), [stand, aendernVon]);
+  // What it reported goes with it, so the tutor never places by a board no longer shown.
+  useEffect(() => () => meldeKisten(stand.id, null), [stand.id]);
+  const schreibe = (ev: BrettEreignis | null, abgelehnt?: () => void, danach?: () => void) => {
+    if (!ev || !aendern) return setVersatz(null);
+    setFehler(null);
+    setHinweis(null);
+    // Against the state before it: "Rückgängig" takes back exactly this.
+    const zurueck = gegenteil(ev, stand, neueId);
+    aendern(ev).then(
+      () => {
+        werkzeug.merke(stand.id, zurueck);
+        danach?.();
+      },
+      (f) => {
+        setVersatz(null);
+        setFehler(String(f));
+        abgelehnt?.();
+      },
+    );
+  };
+  // Several events as one thing he did (a group moved with its tiles): one "Rückgängig" takes all back.
+  const schreibeAlle = (evs: BrettEreignis[]) => {
+    if (!aendern) return setVersatz(null);
+    setFehler(null);
+    setHinweis(null);
+    const zurueck = evs.map((ev) => gegenteil(ev, stand, neueId));
+    const alle = { zurueck: zurueck.flatMap((g) => g?.zurueck ?? []), ersetzt: zurueck.flatMap((g) => g?.ersetzt ?? []) };
+    (async () => {
+      for (const ev of evs) await aendern(ev);
+    })().then(
+      () => werkzeug.merke(stand.id, alle),
+      (f) => {
+        // What went through stays, so taking it back must stay possible; moving back an unmoved one does nothing.
+        werkzeug.merke(stand.id, alle);
+        setVersatz(null);
+        setFehler(String(f));
+      },
+    );
+  };
+  const inWelt = (cx: number, cy: number): [number, number] => {
+    const box = raum.current!.getBoundingClientRect();
+    return [(cx - box.left - kam.x) / kam.k, (cy - box.top - kam.y) / kam.k];
+  };
+  // A place or text paragraph dragged over from the PDF beside the board (A8, I5) becomes a tile
+  // where he let go, and puts its reference into the tutor bar so he can ask about it right away.
+  // A ref: the listener stays, the camera it reads changes.
+  const abwurf = useRef((_: PdfAbwurf) => {});
+  abwurf.current = (d) => {
+    const id = neueId();
+    const ev = ausschnitt(d, ...inWelt(d.x, d.y), id);
+    schreibe(ev, undefined, () => {
+      d.gelegt(id);
+      const el = ev.element as BrettLiegend;
+      legeVor(bezug(el), kennung(el));
+    });
+  };
+  const schreibbar = !!aendern;
+  useEffect(() => {
+    const r = raum.current;
+    if (!r || !schreibbar) return;
+    const lege = (e: Event) => abwurf.current((e as CustomEvent<PdfAbwurf>).detail);
+    r.addEventListener(PDF_ABWURF, lege);
+    return () => r.removeEventListener(PDF_ABWURF, lege);
+  }, [schreibbar]);
+  // Strg+V with a picture (0.7, I4): scaled like a feedback picture, stored by the core under
+  // `anhang/wb/`, laid in the middle of the view. A ref for the same reason as `abwurf`.
+  const einfuegen = useRef((_: File, _wo?: [number, number]) => {});
+  einfuegen.current = (datei, wo) => {
+    const box = raum.current!.getBoundingClientRect();
+    const mitte = wo ?? inWelt(box.left + box.width / 2, box.top + box.height / 2);
+    holeAnhaenge([datei], 1)
+      .then(async ({ bilder: [b], fehler }) => {
+        if (!b) throw fehler ?? "Bild nicht lesbar";
+        const { naturalWidth, naturalHeight } = await ladeBild(b.dataUrl);
+        return bild(await brettBildAblegen(ohnePrefix(b.dataUrl)), naturalWidth, naturalHeight, ...mitte, neueId());
+      })
+      .then((ev) => schreibe(ev), (f) => setFehler(String(f)));
+  };
+  useEffect(() => {
+    if (!schreibbar) return;
+    const beimEinfuegen = (e: ClipboardEvent) => {
+      // A field or an open dialog (feedback) keeps its own paste.
+      const ziel = e.target instanceof Element ? e.target : null;
+      if (ziel?.closest("input, textarea, [contenteditable]") || document.querySelector('[aria-modal="true"]')) return;
+      const [datei] = bilderAusAblage(e.clipboardData);
+      if (datei) {
+        e.preventDefault();
+        einfuegen.current(datei);
+      } else if (!e.clipboardData?.getData("text/plain").trim()) {
+        // The webview may hand a copied picture to the page without a file (as in the feedback).
+        void tauriBildLesen().then((d) => d && einfuegen.current(d));
+      }
+    };
+    document.addEventListener("paste", beimEinfuegen);
+    return () => document.removeEventListener("paste", beimEinfuegen);
+  }, [schreibbar]);
+  // What lies under the pointer: a captured or touch pointer keeps the target it went down on.
+  const unter = (e: PointerEvent) => document.elementFromPoint
+    ? document.elementFromPoint(e.clientX, e.clientY)
+    : e.target as Element;
+
+  // The eraser takes what he laid himself; what the tutor laid stays his (and would come back as his own).
+  const radiere = (e: PointerEvent, sagen = false) => {
+    const t = unter(e);
+    const id = t?.closest("[data-verbindung]")?.getAttribute("data-verbindung") ?? t?.closest("[data-id]")?.getAttribute("data-id");
+    const ding = verbindungen.find((v) => v.id === id) ?? elemente.find((x) => x.id === id);
+    if (!ding || radiert.current.has(ding.id)) return;
+    if (ding.wer !== "ich") {
+      if (sagen) setHinweis(NUR_EIGENES);
+      return;
+    }
+    radiert.current.add(ding.id);
+    schreibe({ art: "brett_weg", wer: "ich", id: ding.id }, () => radiert.current.delete(ding.id));
+  };
+
+  // "Zeigen": the topmost tile under the middle of his circle, and the place on it, from what the tile drew.
+  const zeigeAuf = (punkte: [number, number][]) => {
+    const kreis = huelle(punkte.map(([x, y]) => ({ x, y, b: 0, h: 0 })));
+    if (!kreis || !zeigen) return;
+    const [mx, my] = mitte(kreis);
+    const unterMitte = elemente.filter((x) => {
+      const k = kisten.get(x.id);
+      return k && mx >= k.x && mx <= k.x + k.b && my >= k.y && my <= k.y + k.h;
+    });
+    // A box is only a frame around what he means.
+    const el = unterMitte.filter((x) => x.art !== "kasten").at(-1) ?? unterMitte.at(-1);
+    const knoten = el && [...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === el.id);
+    if (!el || !knoten) return;
+    const box = raum.current!.getBoundingClientRect();
+    const schirm = { left: kreis.x * kam.k + kam.x + box.left, top: kreis.y * kam.k + kam.y + box.top, width: kreis.b * kam.k, height: kreis.h * kam.k };
+    const teile = [...knoten.querySelectorAll<HTMLElement>("[data-zeile], [class*='t-']")].flatMap((n) => {
+      const marke = [...n.classList].find((c) => /^t-[a-z0-9-]+$/.test(c));
+      const reihe = n.closest<HTMLElement>("[data-zeile]");
+      if (!marke && n !== reihe) return [];
+      return [{ r: n.getBoundingClientRect(), marke, zeile: reihe ? Number(reihe.dataset.zeile) : undefined }];
+    });
+    zeigen(gezeigteStelle(el, knoten.getBoundingClientRect(), schirm, teile));
+  };
+
+  const zeiger = useRef(new Map<number, [number, number]>());
+  const abstand = useRef(0);
+  // A line of a calculation pressed while an exercise runs: let go there without a drag, it is tapped.
+  const tippe = useContext(ZeileAntippen);
+  const tipp = useRef<{ zeiger: number; x: number; y: number; kachel: string; zeile: number } | null>(null);
+  const runter = (e: PointerEvent) => {
+    // Middle mouse button pans the surface and never triggers Linux primary-selection paste (0.7, Z5-A).
+    if (e.button === 1) {
+      e.preventDefault();
+      raum.current?.setPointerCapture?.(e.pointerId);
+      zeiger.current.set(e.pointerId, [e.clientX, e.clientY]);
+      return;
+    }
+    // Text and formula are laid by the click; a drag before it must not move the plane under it.
+    if (e.button !== 0 || wz === "text" || wz === "formel") return;
+    const getroffen = e.target as Element;
+    // Its scrollbar belongs to that line, not to the board.
+    if (getroffen.closest(".lb-zu-breit")) return;
+    const griff = getroffen.closest<SVGCircleElement>("[data-verbinde-von]");
+    if (griff && wz === "schieben" && aendern) {
+      if (spurJetzt.current && !spurJetzt.current.fertig) return;
+      e.preventDefault();
+      raum.current?.setPointerCapture?.(e.pointerId);
+      setWahl(null);
+      const p: [number, number] = [Number(griff.getAttribute("cx")), Number(griff.getAttribute("cy"))];
+      return male({ art: "verbinden", zeiger: e.pointerId, punkte: [p, p], von: griff.dataset.verbindeVon, rand: true });
+    }
+    const seite = getroffen.closest<HTMLElement>("[data-ziehe]")?.dataset.ziehe;
+    const gross = seite && wz === "schieben" && aendern ? elemente.find((x) => x.id === wahl) : undefined;
+    if (seite && gross && griffe(gross).includes(seite)) {
+      e.preventDefault();
+      raum.current?.setPointerCapture?.(e.pointerId);
+      const el = amPlatz(gross);
+      const p = el as BrettLiegend & Partial<Box>;
+      // A text without a width written is as wide as its content is drawn: `b` is the CSS width, and
+      // padding and border come on top of it (review of #941, Muss 1).
+      const n = welt.current?.querySelector<HTMLElement>(`:scope > [data-id="${el.id}"]`);
+      const s = n ? getComputedStyle(n) : undefined;
+      const rand = s ? [s.paddingLeft, s.paddingRight, s.borderLeftWidth, s.borderRightWidth].reduce((a, w) => a + (parseFloat(w) || 0), 0) : 0;
+      const box = { x: p.x!, y: p.y!, b: p.b ?? Math.round(((kisten.get(el.id)?.b ?? 0) - rand) / EINHEIT), h: p.h };
+      zug.current = { el, zeiger: e.pointerId, start: [e.clientX, e.clientY], groesse: false, seite, box, mit: [] };
+      return;
+    }
+    if (wz === "schieben" && aendern && getroffen.closest("[data-verbindung]")) return;
+    const reihe = (e.target as Element).closest<HTMLElement>(".brett-rz[data-zeile]");
+    const kachel = reihe?.closest<HTMLElement>(".brett-rechnung")?.dataset.id;
+    tipp.current = tippe && reihe && kachel ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, kachel, zeile: Number(reihe.dataset.zeile) } : null;
+    if (wz === "radierer") return radiere(e, true);
+    const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
+    // Keep a double click on a note or a whiteboard tile targeted at its tile, even while the pointer is captured.
+    const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard") ? ziel : raum.current;
+    fang?.setPointerCapture?.(e.pointerId);
+    druck.current = wz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
+    if (wz === "stift" || wz === "zeigen" || (wz === "verbinden" && ziel)) {
+      // A second finger does not start a second stroke.
+      if (spurJetzt.current && !spurJetzt.current.fertig) return;
+      clearTimeout(verblasst.current);
+      const p = inWelt(e.clientX, e.clientY);
+      return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id });
+    }
+    const el = wz === "schieben" && ziel && aendern && !zug.current && zeiger.current.size === 0 ? elemente.find((x) => x.id === ziel.dataset.id) : undefined;
+    if (el && SCHIEBBAR.has(el.art) && !teilEinerSkizze(el, elemente) && (!AM_TITEL.has(el.art) || (e.target as Element).closest(".brett-kasten-titel, .brett-dreid-titel, .brett-gruppe-titel"))) {
+      // From where it is shown: once he moved it, the log has the place he saw.
+      const groesse = !!(e.target as Element).closest(".brett-ausschnitt-groesse");
+      // Dragged out over the PDF beside the board, the corner would select its text on the way.
+      if (groesse) e.preventDefault();
+      const mit = istGruppe(el) ? mitglieder(el.id, kisten).flatMap((id) => elemente.filter((x) => x.id === id).map(amPlatz)) : [];
+      zug.current = { el: amPlatz(el), zeiger: e.pointerId, start: [e.clientX, e.clientY], groesse, mit };
+      return;
+    }
+    zeiger.current.set(e.pointerId, [e.clientX, e.clientY]);
+  };
+  // How far a drag went in world pixels, snapped as "Ausrichten" in the menu says (point 33).
+  const zugWeg = (z: NonNullable<typeof zug.current>, e: PointerEvent): [number, number] => {
+    const dx = (e.clientX - z.start[0]) / kam.k, dy = (e.clientY - z.start[1]) / kam.k;
+    const k = kisten.get(z.el.id);
+    if (z.groesse || z.seite || !k || (!ausrichten.raster && !ausrichten.objekte)) return [dx, dy];
+    const mit = new Set([z.el.id, ...z.mit.map((m) => m.id)]);
+    return einrasten(k, dx, dy, [...kisten].filter(([id]) => !mit.has(id)).map(([, k]) => k), ausrichten, 8 / kam.k);
+  };
+  // His stroke as one `strich`, shown until it lies in the state.
+  const legeStrich = (punkte: [number, number][]) => {
+    male(null);
+    const id = neueId();
+    const ev = strich(punkte, id);
+    if (ev) setFertige((f) => [...f, { id, punkte }]);
+    schreibe(ev, () => setFertige((f) => f.filter((x) => x.id !== id)));
+  };
+  const ziehen = (e: PointerEvent) => {
+    const s = spurJetzt.current;
+    if (s && !s.fertig && s.zeiger === e.pointerId) {
+      // Let go where the surface never heard it (feedback 1. 12., B5): without this the stroke drew on
+      // under any tool, until the next release. It ends where it was last seen.
+      if (!(e.buttons & 1)) return s.art === "stift" ? legeStrich(s.punkte) : male(null);
+      const p = inWelt(e.clientX, e.clientY);
+      if (s.art === "verbinden") return male({ ...s, punkte: [s.punkte[0], p] });
+      const vor = s.punkte.at(-1)!;
+      // Closer than two pixels on screen adds nothing to see.
+      if (Math.hypot(p[0] - vor[0], p[1] - vor[1]) * kam.k < 2) return;
+      s.punkte.push(p);
+      return male({ ...s });
+    }
+    if (wz === "radierer") {
+      if (e.buttons & 1) radiere(e);
+      return;
+    }
+    const z = zug.current;
+    if (z?.zeiger === e.pointerId) {
+      const [dx, dy] = zugWeg(z, e);
+      setVersatz({ id: z.el.id, dx, dy, groesse: z.groesse, seite: z.seite, box: z.box, mit: z.mit.map((m) => m.id) });
+      return;
+    }
+    const alt = zeiger.current.get(e.pointerId);
+    if (!alt) return;
+    folge(false);
+    zeiger.current.set(e.pointerId, [e.clientX, e.clientY]);
+    if (zeiger.current.size === 2) {
+      // Two fingers: zoom around their middle.
+      const [a, b] = [...zeiger.current.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const box = raum.current!.getBoundingClientRect();
+      if (abstand.current) setze((k) => zoomUm(k, d / abstand.current, (a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top));
+      abstand.current = d;
+    } else setze((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
+  };
+  const los = (e: PointerEvent) => {
+    // A click without a drag chooses the tile under it, or none on the plane.
+    const d = druck.current;
+    if (d?.zeiger === e.pointerId) {
+      druck.current = null;
+      if (e.type === "pointerup" && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
+        const id = d.id;
+        if (e.shiftKey && id && wahl && id !== wahl) setMehr((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
+        else {
+          setWahl(id);
+          setMehr([]);
+        }
+      }
+    }
+    const t = tipp.current;
+    if (t?.zeiger === e.pointerId) {
+      tipp.current = null;
+      // Moved further than a shaky finger, it was a drag of the tile or the plane, no question.
+      if (e.type === "pointerup" && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 4) tippe?.(t.kachel, t.zeile);
+    }
+    const s = spurJetzt.current;
+    if (s && !s.fertig && s.zeiger === e.pointerId) {
+      if (e.type !== "pointerup") return male(null);
+      if (s.art === "verbinden") {
+        male(null);
+        const ziel = unter(e);
+        const nach = ziel?.closest("[data-id]")?.getAttribute("data-id");
+        if (!s.von || nach === s.von) return;
+        if (nach) return schreibe({ art: "brett_verbinde", wer: "ich", id: neueId(), von: s.von, nach });
+        if (s.rand && stand.cortex && (ziel === welt.current || ziel === raum.current)) {
+          const [x, y] = inWelt(e.clientX, e.clientY);
+          if (Math.hypot(x - s.punkte[0][0], y - s.punkte[0][1]) * kam.k < 4) return;
+          setFehler(null);
+          setHinweis(null);
+          void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT), s.von).then(
+            ({ kachel }) => werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] }),
+            (f) => setFehler(String(f)),
+          );
+        }
+        return;
+      }
+      s.punkte.push(inWelt(e.clientX, e.clientY));
+      if (s.art === "stift") return legeStrich(s.punkte);
+      male({ ...s, fertig: true });
+      // His circle is fleeting like the tutor's signs: it fades by itself and never lies on the board.
+      verblasst.current = setTimeout(() => male(null), 2000 / tempo.wert());
+      return zeigeAuf(s.punkte);
+    }
+    const z = zug.current;
+    if (z?.zeiger === e.pointerId) {
+      zug.current = null;
+      const [dx, dy] = zugWeg(z, e);
+      const ev = e.type !== "pointerup" ? null
+        : z.seite && z.box ? groesseNeu(z.el, z.box, z.seite, dx, dy)
+        : z.groesse && z.el.art === "ausschnitt" ? ausschnittGroesse(z.el, dx) : verschoben(z.el, dx, dy);
+      // Snapped to whole units, as written, until the new state comes.
+      if (ev && !z.groesse) setVersatz((v) => v && { ...v, dx: Math.round(dx / EINHEIT) * EINHEIT, dy: Math.round(dy / EINHEIT) * EINHEIT });
+      // A group takes the tiles in it along (point 38).
+      if (ev && z.mit.length) return schreibeAlle([ev, ...z.mit.flatMap((m) => verschoben(m, dx, dy) ?? [])] as BrettEreignis[]);
+      return schreibe(ev);
+    }
+    zeiger.current.delete(e.pointerId);
+    abstand.current = 0;
+  };
+
+  const zoomMitte = (f: number) => {
+    const { x, y, b, h } = groesse();
+    setze((k) => zoomUm(k, f, x + b / 2, y + h / 2));
+  };
+  const taste = (e: KeyboardEvent) => {
+    if ((e.target as Element).closest("input, textarea, select")) return;
+    if ((kachel || verbindung) && (e.key === "Escape" || e.key === "Delete")) {
+      e.preventDefault();
+      if (e.key === "Escape") return setWahl(null);
+      return kachel ? entferne(kachel) : loescheVerbindung();
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && aendern) {
+      e.preventDefault();
+      werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)));
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const schub = e.shiftKey ? 240 : 60;
+    const tat: Record<string, () => void> = {
+      ArrowLeft: () => setze((k) => ({ ...k, x: k.x + schub })),
+      ArrowRight: () => setze((k) => ({ ...k, x: k.x - schub })),
+      ArrowUp: () => setze((k) => ({ ...k, y: k.y + schub })),
+      ArrowDown: () => setze((k) => ({ ...k, y: k.y - schub })),
+      "+": () => zoomMitte(1.25),
+      "=": () => zoomMitte(1.25),
+      "-": () => zoomMitte(0.8),
+      "0": () => zeige(null),
+      z: () => zumSchritt(),
+      Z: () => zumSchritt(),
+    };
+    if (!tat[e.key]) return;
+    e.preventDefault();
+    folge(false);
+    tat[e.key]();
+  };
+
+  // The chosen tile and its bar (0.8.9, A1). A stroke has no box of its own to stand above.
+  const kachel = wz === "schieben" ? elemente.find((x) => x.id === wahl && x.art !== "strich") : undefined;
+  const entferne = (el: BrettLiegend) => {
+    if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
+    setWahl(null);
+    schreibe({ art: "brett_weg", wer: "ich", id: el.id });
+  };
+  // Use the same live boxes for the frame and the connections during a drag.
+  const kistenJetzt = useMemo(() => {
+    if (!versatz) return kisten;
+    const k = kisten.get(versatz.id);
+    if (!k) return kisten;
+    const el = elemente.find((e) => e.id === versatz.id);
+    if (versatz.groesse && el?.art === "ausschnitt") {
+      const f = ausschnittGroesse(el, versatz.dx)?.felder;
+      return f ? new Map(kisten).set(el.id, { ...k, b: f.b * EINHEIT, h: f.h * EINHEIT }) : kisten;
+    }
+    const neu = new Map(kisten);
+    for (const id of [versatz.id, ...(versatz.mit ?? [])]) {
+      const m = kisten.get(id);
+      const [dx, dy, db, dh] = zugDelta(versatz, elemente.find((e) => e.id === id));
+      if (m) neu.set(id, { x: m.x + dx, y: m.y + dy, b: m.b + db, h: m.h + dh });
+    }
+    return neu;
+  }, [elemente, kisten, versatz]);
+  const kisteJetzt = (id: string) => kistenJetzt.get(id);
+  const leisteBei = kachel && kisteJetzt(kachel.id);
+  const randBei = aendern && wz === "schieben" && !versatz && (!spur || spur.fertig) && (randKachel ?? kachel?.id);
+  const randKiste = randBei ? kisteJetzt(randBei) : undefined;
+  const beruehreKachel = (e: PointerEvent) => {
+    if (!aendern || wz !== "schieben" || e.pointerType === "touch") return;
+    const ziel = e.target as Element;
+    const id = ziel.closest<SVGCircleElement>("[data-verbinde-von]")?.dataset.verbindeVon ?? ziel.closest<HTMLElement>("[data-id]")?.dataset.id;
+    setRandKachel(id && elemente.some((el) => el.id === id && VERBINDUNGS_KACHELN.has(el.art)) ? id : null);
+  };
+
+  const doppel = (e: MouseEvent) => {
+    if (wz !== "schieben" || !aendern) return;
+    const ziel = e.target as Element;
+    const v = ziel.closest<HTMLElement>("[data-verbindung]")?.dataset.verbindung;
+    if (v) return bearbeiteVerbindung(v);
+    if (ziel.closest("[data-verbinde-von]")) return;
+    const notiz = ziel.closest<HTMLElement>(".brett-notiz");
+    if (notiz?.dataset.id && !ziel.closest("button, [role=link]")) {
+      setWahl(notiz.dataset.id);
+      setNotizEdit(notiz.dataset.id);
+      return;
+    }
+    const titel = ziel.closest(".brett-gruppe-titel")?.closest<HTMLElement>("[data-id]")?.dataset.id;
+    const gruppe = titel ? elemente.find((x) => x.id === titel) : undefined;
+    if (gruppe && istGruppe(gruppe)) return benenne(gruppe as unknown as GruppeEl);
+    if (ziel.closest("[data-id], [data-ziehe], button, input")) return;
+    const [x, y] = inWelt(e.clientX, e.clientY);
+    // On a whiteboard with a Cortex a double click lays a new card like "Karte hinzufügen" (point 29).
+    if (stand.cortex) return karteHier(x, y);
+    setEntwurf({ x, y });
+  };
+  const benenne = (g: GruppeEl) => setEntwurf({ x: g.x * EINHEIT, y: g.y * EINHEIT, text: g.titel ?? GRUPPE, id: g.id, gruppe: true });
+  // A new card at world pixel (x, y), at once to write in (point 29); its file lies beside the whiteboard.
+  const karteHier = (x: number, y: number) => {
+    setFehler(null);
+    setHinweis(null);
+    void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT)).then(
+      ({ kachel }) => {
+        werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
+        setWahl(kachel);
+        setNotizEdit(kachel);
+      },
+      (f) => setFehler(String(f)),
+    );
+  };
+  // A file chosen in "… aus Cortex hinzufügen": a note or a PDF as its tile, a picture stored like a pasted one (point 31).
+  const legeDatei = (vault: string, d: Datei, x: number, y: number) => {
+    const endung = d.pfad.split(".").at(-1)!.toLowerCase();
+    if (endung === "md" || endung === "pdf") return schreibe(dateiKachel(endung === "md" ? "notiz" : "pdf", d.kennung, x, y, neueId()));
+    explorerApi.lesen(vault, d.kennung).then(
+      (daten) => einfuegen.current(new File([daten], d.pfad.split("/").at(-1)!, { type: BILD[endung as keyof typeof BILD] }), [x, y]),
+      (f) => setFehler(String(f)),
+    );
+  };
+  const treffer = async (art: "notiz" | "medien", x: number, y: number): Promise<Treffer[]> => {
+    const dateien: Treffer[] = (await cortexDateien(stand.cortex, art)).map(({ vault, datei }) => ({
+      name: datei.pfad.split("/").at(-1)!,
+      pfad: datei.pfad,
+      waehle: () => legeDatei(vault, datei, x, y),
+    }));
+    if (art === "notiz") return dateien;
+    // Another whiteboard of the Cortex is a medium too (Teil 4); the core refuses one that would contain itself.
+    const bretter = (await whiteboardsListe()).filter((w) => w.id !== stand.id && (!stand.cortex || w.cortex === stand.cortex));
+    return [...dateien, ...bretter.map((w) => ({ name: w.titel, pfad: `Whiteboard ${w.titel} ${w.id}`, waehle: () => schreibe(dateiKachel("brett", w.id, x, y, neueId())) }))];
+  };
+  // "Einfügen" (point 32): a picture from the clipboard, else its text, at the place of the pointer.
+  const einfuegenBei = (x: number, y: number) =>
+    void tauriBildLesen().then(async (bild) => {
+      if (bild) return einfuegen.current(bild, [x, y]);
+      const text = [...(await readText().catch(() => ""))].slice(0, 2000).join("");
+      const ev = eigenerText(text, x, y, neueId());
+      if (ev) schreibe(ev);
+      else setHinweis("In der Zwischenablage liegt nichts zum Einfügen.");
+    });
+  const zuMenue = useCallback(() => setMenue(null), []);
+  const flaechenMenue = (wo: { links: number; oben: number; welt: [number, number] }): Inhalt => {
+    const [x, y] = wo.welt;
+    const suche = (art: "notiz" | "medien", name: string) => () => setMenue({ ...wo, inhalt: { art: "suche", name, treffer: () => treffer(art, x, y) } });
+    return {
+      art: "zeilen",
+      gruppen: [
+        {
+          name: "Hinzufügen",
+          zeilen: [
+            { name: "Karte hinzufügen", symbol: "plus", aus: !aendern || !stand.cortex, titel: stand.cortex ? undefined : "Nur auf einem Whiteboard mit Cortex", tu: () => karteHier(x, y) },
+            { name: "Notiz aus Cortex hinzufügen", symbol: "notizen", aus: !aendern, tu: suche("notiz", "Notiz aus Cortex") },
+            { name: "Medien aus Cortex hinzufügen", symbol: "anhang", aus: !aendern, tu: suche("medien", "Medien aus Cortex") },
+            { name: "Gruppe erstellen", symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
+          ],
+        },
+        {
+          name: "Bearbeiten",
+          zeilen: [
+            { name: "Rückgängig", symbol: "zurueck", aus: !aendern || werkzeug.tiefe(stand.id) === 0, tu: () => void (aendern && werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))) },
+            { name: "Einfügen", symbol: "ausschnitt", aus: !aendern, tu: () => einfuegenBei(x, y) },
+          ],
+        },
+        {
+          name: "Ansicht",
+          zeilen: [
+            { name: "Am Raster ausrichten", symbol: "uebersicht", haken: ausrichten.raster, tu: () => setAusrichten((a) => ({ ...a, raster: !a.raster })) },
+            { name: "An Objekten ausrichten", symbol: "griff", haken: ausrichten.objekte, tu: () => setAusrichten((a) => ({ ...a, objekte: !a.objekte })) },
+            { name: "Nur Leseansicht", symbol: "buch", haken: nurLesen, tu: () => setNurLesen((n) => !n) },
+          ],
+        },
+      ],
+    };
+  };
+  // Right click (Teil 6): on the plane its menu, on a tile "Gruppe erstellen" around the chosen ones.
+  const kontext = (e: MouseEvent) => {
+    const ziel = e.target as Element;
+    if (!aendernVon || wz !== "schieben" || ziel.closest("input, textarea, [contenteditable], .kachel-leiste")) return;
+    e.preventDefault();
+    const box = raum.current!.getBoundingClientRect();
+    const wo = { links: e.clientX - box.left, oben: e.clientY - box.top, welt: inWelt(e.clientX, e.clientY) };
+    const id = ziel.closest<HTMLElement>("[data-id]")?.dataset.id;
+    if (!id) return setMenue({ ...wo, inhalt: flaechenMenue(wo) });
+    if (!aendern) return;
+    const um = gewaehlte.includes(id) ? gewaehlte : [id];
+    if (!gewaehlte.includes(id)) {
+      setWahl(id);
+      setMehr([]);
+    }
+    const kisten = um.flatMap((i) => kisteJetzt(i) ?? []);
+    setMenue({ ...wo, inhalt: { art: "zeilen", gruppen: [{ name: "Kacheln", zeilen: [{ name: "Gruppe erstellen", symbol: "ordner", tu: () => schreibe(gruppeLegen(neueId(), kisten)) }] }] } });
+  };
+  const klick = (e: MouseEvent) => {
+    const v = (e.target as Element).closest<HTMLElement>("[data-verbindung]")?.dataset.verbindung;
+    if (aendern && wz === "schieben" && v) {
+      raum.current?.focus({ preventScroll: true });
+      return setWahl(v);
+    }
+    if ((wz !== "text" && wz !== "formel") || (e.target as Element).closest("button, input")) return;
+    const [x, y] = inWelt(e.clientX, e.clientY);
+    setEntwurf({ x, y, formel: wz === "formel" });
+    // One at a time, then back to moving: the click beside the field only lays it.
+    werkzeug.setze("schieben");
+  };
+
+  // Which tiles get a frame, by value: a new state with the same frames renders no tile again (audit 0.6, finding 2).
+  const haken = useContext(AbgehaktKontext);
+  const rahmenSchluessel = useMemo(() => JSON.stringify([...rahmenTitel(elemente, teile, haken, hilfe1.koepfe)]), [elemente, teile, haken, hilfe1]);
+  const rahmen = useMemo(() => new Map<string, string>(JSON.parse(rahmenSchluessel)), [rahmenSchluessel]);
+  // Not on every frame of a pan: only when the tiles or their boxes change.
+  const skizzenRahmen = useMemo(() => skizzen(elemente, kisten), [elemente, kisten]);
+  // A label or part of a sketch: its bar stands above the sketch's frame, not over the drawing (test 29. 11., R3).
+  const anSkizze = useMemo(() => skizzeVon(elemente), [elemente]);
+  const skizzeDerWahl = kachel && skizzenRahmen.find(({ id }) => id === kachel.id || id === anSkizze.get(kachel.id));
+  const ebene = useMemo(
+    () =>
+      elemente.map((el) => {
+        const da = amPlatz(el);
+        const v =
+          versatz?.id !== el.id && !versatz?.mit?.includes(el.id)
+            ? da
+            : versatz.id === el.id && versatz.groesse && da.art === "ausschnitt"
+              ? { ...da, ...ausschnittGroesse(da, versatz.dx)?.felder }
+              : versatz.id === el.id && versatz.seite && versatz.box
+                ? vergroessert(da, versatz.box, zugDelta(versatz, el))
+                : versetzt(da, versatz.dx / EINHEIT, versatz.dy / EINHEIT);
+        if (v.art !== "notiz") return <Karte key={el.id} el={v} />;
+        const style = { left: v.x * EINHEIT, top: v.y * EINHEIT, width: v.b * EINHEIT, height: v.h * EINHEIT };
+        return (
+          <Suspense key={el.id} fallback={<Platzhalter id={el.id} art="notiz" name="Notiz wird geladen …" style={style} />}>
+            <Karte key={v.ziel} el={v} />
+          </Suspense>
+        );
+      }),
+    [elemente, versatz, schub],
+  );
+  const strecken = useMemo(() => {
+    const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
+    const boxen = kacheln.map((e) => kistenJetzt.get(e.id)!);
+    return verbindungen.flatMap((v) => {
+      const a = kistenJetzt.get(v.von), b = kistenJetzt.get(v.nach);
+      if (!a || !b) return [];
+      const weg = umweg(a, b, boxen.filter((k) => k !== a && k !== b));
+      const i = Math.floor((weg.length - 2) / 2);
+      const [p, q] = [weg[i], weg[i + 1]];
+      const kurve = v.wer === "ich" ? verbindungsPfad(weg, a, b) : null;
+      const zentrum = kurve?.zentrum ?? { x: (p[0] + q[0]) / 2, y: (p[1] + q[1]) / 2 };
+      const zeichen = (v.text ?? "").replace(/\\[a-zA-Z]+|[$\\{}^_]/g, "").length;
+      const ecke = v.wer === "tutor" ? beschriftung(p, q, [zeichen * 9 + 8, 26], boxen) : [zentrum.x, zentrum.y];
+      return [{ v, weg, kurve, ecke, zentrum }];
+    });
+  }, [verbindungen, kistenJetzt, elemente]);
+  const verbindungsLeisteBei = verbindung && strecken.find(({ v }) => v.id === verbindung.id)?.zentrum;
+
+  // Exercise data and hint stay pinned in view when their tile leaves the viewport (0.7, Z3-A, test point 31).
+  const [angabenZu, setAngabenZu] = useState(false);
+  const angaben = useMemo(() => (istUebung ? uebungAngaben(stand) : []), [istUebung, stand]);
+  const freiAngaben = istUebung && angaben.length > 0 ? groesse() : null;
+  const angabenDraussen = freiAngaben
+    ? angaben.filter((el) => {
+        const k = kisten.get(el.id);
+        if (!k) return false;
+        const x0 = k.x * kam.k + kam.x;
+        const y0 = k.y * kam.k + kam.y;
+        return x0 < freiAngaben.x || y0 < freiAngaben.y || x0 + k.b * kam.k > freiAngaben.x + freiAngaben.b || y0 + k.h * kam.k > freiAngaben.y + freiAngaben.h;
+      })
+    : [];
+
+  // Dot grid that moves with the camera; spacing grows in steps so it never turns into a grey wash.
+  // Its own layer moved by `transform`: changing a background together with the world repainted
+  // the whole board each frame (audit 0.6, finding 1: 244 instead of 29 ms).
+  let raster = 40 * kam.k;
+  while (raster < 16) raster *= 4;
+  const phase = (v: number) => (((v % raster) + raster) % raster) - raster;
+
+  const steuerung = (
+    // Captured, so "Zum Tutor" below can follow again after it.
+    <div className="brett-steuerung" role="toolbar" aria-label="Ansicht des Bretts" onClickCapture={() => folge(false)}>
+      <button type="button" aria-label="Verkleinern" onClick={() => zoomMitte(0.8)}>
+        −
+      </button>
+      <span className="brett-zoom">
+        {Math.round(kam.k * 100)} %
+      </span>
+      <button type="button" aria-label="Vergrößern" onClick={() => zoomMitte(1.25)}>
+        +
+      </button>
+      <button type="button" title="Ganzes Brett (0)" onClick={() => zeige(null)}>
+        Ganzes Brett <kbd>0</kbd>
+      </button>
+      <button type="button" title="Zum Schritt (Z)" onClick={() => zumSchritt()}>
+        Zum Schritt <kbd>Z</kbd>
+      </button>
+      {/* Last, so appearing moves nothing under the pointer (F9). */}
+      {blick && !folgend && (
+        <button
+          type="button"
+          className="brett-zum-tutor"
+          onClick={() => {
+            folge(true);
+            setze((kam) => zumBlick(kam, kisten), true);
+          }}
+        >
+          Zum Tutor
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="brett" onKeyDown={taste}>
+      <div
+        ref={raum}
+        className={`brett-raum${aendern ? " schreibbar" : ""}`}
+        data-werkzeug={wz}
+        tabIndex={0}
+        role="region"
+        aria-label={`Brett ${stand.titel}`}
+        aria-roledescription="Brett"
+        onPointerDown={runter}
+        onPointerOver={beruehreKachel}
+        onPointerLeave={() => setRandKachel(null)}
+        onPointerMove={ziehen}
+        onPointerUp={los}
+        onPointerCancel={los}
+        onAuxClick={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+        onClick={klick}
+        onDoubleClick={doppel}
+        onContextMenu={kontext}
+      >
+        <div
+          className="brett-raster"
+          aria-hidden="true"
+          style={{ backgroundSize: `${raster}px ${raster}px`, transform: `translate(${phase(kam.x)}px, ${phase(kam.y)}px)` }}
+        />
+        <div
+          ref={welt}
+          className={`brett-welt${gleitet ? " gleitet" : ""}`}
+          style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})` }}
+        >
+          {/* Under the tiles, measured like the connections: a sketch's frame takes what lies at it. */}
+          {skizzenRahmen.map(({ id, kiste }) => {
+            const k = umSkizze(kiste);
+            return <div key={id} className="brett-skizze" data-titel="Skizze" aria-hidden="true" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} />;
+          })}
+          <svg className="brett-verbindungen" aria-hidden={!aendern || wz !== "schieben"}>
+            {strecken.map(({ v, weg, kurve }) => {
+              const aktiv = v.id === verbindung?.id;
+              const d = kurve?.d ?? `M${weg.join("L")}`;
+              const anlauf = kurve?.anlauf ?? weg[weg.length - 2];
+              return (
+                <g key={v.id} data-verbindung={v.id} style={{ color: farbe(v.farbe) ?? (aktiv ? "var(--accent)" : undefined) }}
+                  role={aendern && wz === "schieben" ? "button" : undefined}
+                  tabIndex={aendern && wz === "schieben" ? 0 : undefined}
+                  aria-label={v.text || "Verbindung"}
+                  aria-pressed={aendern && wz === "schieben" ? aktiv : undefined}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setWahl(v.id);
+                    }
+                  }}
+                >
+                  {kurve
+                    ? <path d={d} fill="none" stroke="currentColor" strokeWidth={aktiv ? 4 : 2} />
+                    : weg.slice(1).map((q, i) => <line key={i} x1={weg[i][0]} y1={weg[i][1]} x2={q[0]} y2={q[1]} style={aktiv ? { strokeWidth: 4 } : undefined} />)}
+                  {v.richtung !== "ohne" && <polygon points={spitze(anlauf, weg[weg.length - 1])} style={{ fill: "currentColor" }} />}
+                  {v.richtung === "beide" && <polygon points={spitze(kurve?.auslauf ?? weg[1], weg[0])} style={{ fill: "currentColor" }} />}
+                  <path className="brett-verbindung-griff" fill="none" d={d} style={aendern && wz === "schieben" ? { cursor: "pointer" } : undefined} />
+                </g>
+              );
+            })}
+          </svg>
+          <BrettKontext.Provider value={stand}>
+            <NotizKachelKontext.Provider value={notizKacheln}>
+              <RahmenKontext.Provider value={rahmen}>{ebene}</RahmenKontext.Provider>
+            </NotizKachelKontext.Provider>
+          </BrettKontext.Provider>
+          {strecken.map(({ v, ecke, zentrum }) => {
+            if (v.id === verbindungsEntwurf?.id && aendern && wz === "schieben") {
+              return (
+                <input key={v.id} className="brett-eigen" aria-label="Beschriftung der Verbindung"
+                  autoFocus defaultValue={verbindungsEntwurf.text}
+                  style={{ left: zentrum.x, top: zentrum.y, transform: "translate(-50%, -50%)" }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== "Escape" && e.key !== "Enter")) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.key === "Escape") e.currentTarget.value = v.text ?? "";
+                    raum.current?.focus({ preventScroll: true });
+                  }}
+                  onBlur={(e) => {
+                    const text = e.currentTarget.value;
+                    setVerbindungsEntwurf(null);
+                    const ev = verbindungsText(v, text);
+                    if (ev) schreibe(ev, () => setVerbindungsEntwurf({ id: v.id, text }));
+                  }}
+                />
+              );
+            }
+            return v.text && (
+              <span key={v.id} className="brett-verbindung-text" data-verbindung={v.id}
+                style={{ left: ecke[0], top: ecke[1], transform: v.wer === "ich" ? "translate(-50%, -50%)" : undefined, cursor: aendern && wz === "schieben" ? "pointer" : undefined }}>
+                <Text text={v.text} />
+              </span>
+            );
+          })}
+          <div className="brett-ebene">
+            {dazu?.(kisten)}
+            {/* The button at a tile asks whether it has a frame (I1). */}
+            <RahmenKontext.Provider value={rahmen}>
+              <KachelPlaetze elemente={elemente} kisten={kisten} brett={stand.id} />
+            </RahmenKontext.Provider>
+            <Steckplatz platz="ebene" stand={stand} kisten={kisten} />
+            {elemente.map((el) => {
+              const f = mitRahmen(el) ? farbe(el.farbe) : undefined;
+              const k = kisteJetzt(el.id);
+              const datei = dateiname(el);
+              const gewaehlt = el === kachel || mehr.includes(el.id);
+              if (!k || (!f && !datei && !gewaehlt)) return null;
+              return [
+                (f || gewaehlt) && (
+                  <div
+                    key={el.id}
+                    className={`kachel-rahmen${f ? " gefaerbt" : ""}${gewaehlt ? " gewaehlt" : ""}`}
+                    data-fuer={el.id}
+                    style={{ left: k.x, top: k.y, width: k.b, height: k.h, color: f }}
+                  />
+                ),
+                datei && (
+                  <span key={`${el.id}-datei`} className="kachel-datei" data-fuer={el.id} style={{ left: k.x, top: k.y }}>
+                    {datei}
+                  </span>
+                ),
+              ];
+            })}
+            {kachel && leisteBei && aendern && !teilEinerSkizze(kachel, elemente) &&
+              griffe(kachel).map((s) => <div key={s} className="kachel-griff" data-ziehe={s} style={griffLage(s, leisteBei, 8 / kam.k)} />)}
+          </div>
+          {fertige.map((f) => (
+            <svg key={f.id} className="brett-spur stift" aria-hidden="true">
+              <polyline points={f.punkte.map((p) => p.join(",")).join(" ")} />
+            </svg>
+          ))}
+          {spur && (
+            <svg className={`brett-spur ${spur.art}${spur.fertig && spur.art === "zeigen" ? " verblasst" : ""}`} aria-hidden="true">
+              {spur.art === "verbinden"
+                ? <path d={verbindungsPfad(spur.punkte).d} stroke="currentColor" strokeWidth={2} fill="none" />
+                : <polyline points={spur.punkte.map((p) => p.join(",")).join(" ")} />}
+            </svg>
+          )}
+          {randBei && randKiste && (
+            <svg className="brett-verbindungen" aria-hidden="true" style={{ pointerEvents: "none" }}>
+              {anschluesse(randKiste).map(([cx, cy], i) => (
+                <circle key={i} data-verbinde-von={randBei} cx={cx} cy={cy} r={5 / kam.k} fill="var(--accent)"
+                  stroke="var(--paper)" strokeWidth={2 / kam.k} style={{ pointerEvents: "all", cursor: "crosshair" }}>
+                  <title>{`Verbindung ${ANSCHLUSS_SEITEN[i]} ziehen`}</title>
+                </circle>
+              ))}
+            </svg>
+          )}
+          {entwurf && (
+            <input
+              className="brett-eigen"
+              aria-label={entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text"}
+              placeholder={entwurf.formel ? "LaTeX, Enter setzt die Formel" : "Text, Enter legt ihn"}
+              autoFocus
+              defaultValue={entwurf.text}
+              style={{ left: entwurf.x, top: entwurf.y }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                // Enter and the board's keys belong to the field, Esc drops the draft.
+                e.stopPropagation();
+                if (e.key === "Escape") e.currentTarget.value = "";
+                if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+              }}
+              onBlur={(e) => {
+                const text = e.currentTarget.value;
+                // Refused: the draft comes back next to the message, nothing typed is lost.
+                const bleibt = () => setEntwurf({ ...entwurf, text });
+                setEntwurf(null);
+                const alt = entwurf.id && elemente.find((x) => x.id === entwurf.id);
+                if (alt && istGruppe(alt)) return schreibe(titelNeu(alt as unknown as GruppeEl, text), bleibt);
+                if (alt && alt.art === "text") return schreibe(textNeu(alt, text), bleibt);
+                if (!entwurf.formel) return schreibe(eigenerText(text, entwurf.x, entwurf.y, neueId()), bleibt);
+                const ev = eigeneFormel(text, entwurf.x, entwurf.y, neueId());
+                // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
+                if (ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
+                  setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
+                  return bleibt();
+                }
+                schreibe(ev, bleibt);
+              }}
+            />
+          )}
+        </div>
+        {verbindung && verbindungsLeisteBei && (
+          <KachelLeiste
+            key={verbindung.id}
+            el={verbindung}
+            art="Verbindung"
+            gesperrt={verbindung.wer !== "ich"}
+            links={verbindungsLeisteBei.x * kam.k + kam.x}
+            oben={verbindungsLeisteBei.y * kam.k + kam.y}
+            entferne={loescheVerbindung}
+            zoome={() => {
+              folge(false);
+              zeige([verbindung.von, verbindung.nach]);
+            }}
+            faerbe={(f) => schreibe(faerbe(verbindung, f))}
+          >
+            <button type="button" aria-label="Beschriftung bearbeiten" onClick={() => bearbeiteVerbindung(verbindung.id)} disabled={verbindung.wer !== "ich"}><SymbolBild name="stift" /></button>
+            <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
+              onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
+              <option value="ohne">Ohne Pfeil</option>
+              <option value="ziel">Ein Pfeil</option>
+              <option value="beide">Zwei Pfeile</option>
+            </select>
+          </KachelLeiste>
+        )}
+        {kachel && leisteBei && (
+          <KachelLeiste
+            key={kachel.id}
+            el={kachel}
+            links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
+            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y}
+            entferne={() => entferne(kachel)}
+            zoome={() => {
+              folge(false);
+              zeige([kachel.id]);
+            }}
+            faerbe={(f) => schreibe(faerbe(kachel, f))}
+            bearbeite={istGruppe(kachel) ? () => benenne(kachel as unknown as GruppeEl)
+              : kachel.art === "notiz" ? () => setNotizEdit(kachel.id)
+              : kachel.art === "text" && kachel.wer === "ich" ? () => setEntwurf({ x: kachel.x * EINHEIT, y: kachel.y * EINHEIT, text: kachel.text, id: kachel.id })
+              : undefined}
+          />
+        )}
+        {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
+      </div>
+      {angabenDraussen.length > 0 && (
+        <aside className="uebung-angaben" aria-label="Angaben und Hinweis">
+          <div className="uebung-angaben-kopf">
+            <span>Angaben &amp; Hinweis</span>
+            <button type="button" aria-expanded={!angabenZu} onClick={() => setAngabenZu((z) => !z)}>
+              {angabenZu ? "Zeigen" : "Einklappen"}
+            </button>
+          </div>
+          {!angabenZu &&
+            angabenDraussen.map((el) => (
+              <p key={el.id} className="uebung-angaben-text">
+                <Text text={el.text} />
+              </p>
+            ))}
+        </aside>
+      )}
+      {fehler ? (
+        <p className="brett-hinweis fehler" role="alert">
+          {fehler}
+        </p>
+      ) : (
+        hinweis && (
+          <p className="brett-hinweis gedaempft" role="status">
+            {hinweis}
+          </p>
+        )
+      )}
+      {nurLesen && <p className="brett-hinweis gedaempft">Nur Leseansicht. Rechtsklick auf die Fläche schaltet sie aus.</p>}
+      {fremde > 0 && (
+        <p className="brett-hinweis gedaempft">
+          {fremde} {fremde === 1 ? "Element" : "Elemente"} kennt diese Version nicht
+        </p>
+      )}
+      <div className="brett-unten" ref={unten}>
+        {leiste}
+        {imKopf ? createPortal(steuerung, imKopf) : steuerung}
+      </div>
+    </div>
+  );
+}

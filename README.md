@@ -35,4 +35,4 @@ Persönliche Daten, Lerndaten und Schlüssel gehören nie in dieses Repo. Der Pr
 
 ## Lizenz
 
-Folgt.
+[PolyForm Noncommercial 1.0.0](LICENSE): Nutzen, Verändern und Weitergeben sind erlaubt, kommerzielle Nutzung nicht.

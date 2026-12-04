@@ -1,0 +1,447 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Bereit, FachZeile, Heute as HeuteDaten, Todo, VaultSummary } from "../api";
+import type { AnsichtId } from "../layout/ansichten";
+import { NavigationKontext, type FachZiel, type LernZiel, type Navigation } from "../layout/navigation";
+import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
+import { inTagen } from "../tag/Home";
+import { VaultContext } from "../vault";
+import { Heute } from "./Heute";
+
+function fach(id: string, kurz: string, termin: string | null, tage_bis: number | null): FachZeile {
+  return { id, titel: kurz, kurz, datum: termin, ...(termin ? { termin } : {}), tage_bis, themen: [] };
+}
+
+const T3 = fach("F-T3", "T3", "2027-01-27", 47);
+// Two dates: the core counts the next open one (Test 2), never the past Test 1.
+const OPTIK = fach("F-OP", "Optik", "2027-01-28", 48);
+const T4 = fach("F-T4", "T4", "2027-01-29", 49);
+const VORBEI = fach("F-AL", "Alt", "2026-11-02", -39);
+const OHNE = fach("F-RE", "Research", null, null);
+
+function punkt(id: string, titel: string, fach: string | null, mehr: Partial<TagesPunkt> = {}): TagesPunkt {
+  return { id, art: "posten", titel, fach, fach_titel: null, plan: "P", bis: null, erledigt: false, abhakbar: true, ...mehr };
+}
+
+function frist(id: string | null, art: Frist["art"], titel: string, tag: string, tage: number, mehr: Partial<Frist> = {}): Frist {
+  return { id, art, titel, tag, tage, bis: null, ab: null, fach: null, fach_titel: null, fertig: null, gesamt: null, abhakbar: art === "todo", ...mehr };
+}
+
+const zustand = vi.hoisted(() => ({
+  faecher: [] as FachZeile[],
+  fehler: null as string | null,
+  heute: null as HeuteDaten | null,
+  bereit: {} as Record<string, Bereit>,
+  woche: null as WocheStand | null,
+  ziele: {} as Record<string, VorschlagPunkt | null>,
+  vorschlaege: 0,
+  kartenAnzahl: 0,
+  angelegt: [] as [string, string | null, string | null][],
+  abgehakt: [] as string[],
+  geladen: 0,
+}));
+
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  faecherUebersicht: vi.fn(async () => {
+    if (zustand.fehler) throw zustand.fehler;
+    return { faecher: zustand.faecher, kaputt: [] };
+  }),
+  heuteLaden: vi.fn(async () => {
+    zustand.geladen += 1;
+    return structuredClone(zustand.heute!);
+  }),
+  faecherBereit: vi.fn(async () => zustand.bereit),
+  todoAnlegen: vi.fn(async (text: string, bis: string | null, fach: string | null): Promise<Todo> => {
+    zustand.angelegt.push([text, bis, fach]);
+    zustand.heute!.fristen.push(frist(`T-${zustand.angelegt.length}`, "todo", text, bis!, 30));
+    return { id: `T-${zustand.angelegt.length}`, text, bis, vom_tutor: false };
+  }),
+}));
+
+// Check-in and check-out have their own tests (tag/); here only which one Home shows.
+vi.mock("../tag/api", () => ({
+  tauriTagApi: {
+    checkinVorschau: async () => ({ lerntag: "2026-11-26", erledigt: false, notiz: null, vorgewaehlt: [], auswahl: [], fristen: [] }),
+    checkinAbschliessen: async () => {
+      zustand.heute!.checkin_faellig = false;
+      return [];
+    },
+    checkoutVorschau: async () => ({
+      lerntag: "2026-11-26",
+      geschafft: [],
+      dazugekommen: { anfaenge_allein: 0, durchgerechnet_allein: 0, karten: 3, themen_neu: 0, lektionen_fertig: 0 },
+      morgen_tag: "2026-11-27",
+      morgen_auswahl: [],
+      morgen_vorschlag: [],
+    }),
+    checkoutAbschliessen: async () => ({}),
+    woche: async () => zustand.woche,
+    punktAbhaken: async (id: string) => {
+      zustand.abgehakt.push(id);
+      for (const p of zustand.heute!.dein_tag) if (p.id === id) p.erledigt = true;
+      zustand.heute!.fristen = zustand.heute!.fristen.filter((f) => f.id !== id);
+    },
+    ziel: async (id: string | null) => zustand.ziele[id ?? "weiter"] ?? null,
+  },
+}));
+
+vi.mock("../tag/planApi", () => ({
+  tauriPlanApi: {
+    seite: async () => ({ tag: "2026-12-11", plan: null, auslastung: null, fortschritt: null, rest: null, vorschlaege: [], titel: {} }),
+    entscheiden: async () => {},
+    restVorschlagen: async () => "",
+  },
+}));
+
+vi.mock("../wiederholen/api", () => ({
+  tauriWiederholenApi: {
+    heute: async () => ({
+      karten: Array.from({ length: zustand.kartenAnzahl }, () => ({})),
+      minuten: 0,
+      neue_pausiert: false,
+      rueckstand: false,
+      wartet_auf_stufe: false,
+    }),
+  },
+}));
+
+vi.mock("../eingang/api", () => ({
+  tauriEingangApi: {
+    stand: async () => ({
+      vorschlaege: Array.from({ length: zustand.vorschlaege }, (_, i) => ({ id: `V-${i}` })),
+      abgelehnt: [],
+    }),
+  },
+}));
+
+let root: Root | null = null;
+let wurzel: HTMLElement;
+let geoeffnet: FachZiel[] = [];
+let lernpfade: LernZiel[] = [];
+let ansichten: AnsichtId[] = [];
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+function basisZustand() {
+  zustand.faecher = [T3, OPTIK, T4, VORBEI, OHNE];
+  zustand.fehler = null;
+  zustand.heute = {
+    fortsetzung: null,
+    letzte_sitzung: null,
+    tage_seit_letzter_lernsitzung: null,
+    sicherer_einstieg: false,
+    weiter: null,
+    checkout: { vorschlag: "", lektion: null, schritt: null },
+    lerntag: "2026-12-11",
+    whiteboard: null,
+    todos: [],
+    ruhe: false,
+    startfrage: null,
+    checkin_faellig: false,
+    dein_tag: [
+      punkt("P-1", "Blatt 2 · 2.3 noch einmal allein", "F-T3", { erledigt: true }),
+      punkt("P-2", "Blatt 3 · 3.1", "F-T3"),
+      punkt("P-3", "WSP-Vortrag üben", null),
+    ],
+    fristen: [
+      frist("TD-1", "todo", "WSP-Vortrag halten", "2026-12-14", 3),
+      frist("B-9", "blatt", "Blatt 9", "2026-12-15", 4, { fach: "F-OP", fertig: 2, gesamt: 4 }),
+      frist(null, "termin", "T3", "2027-01-27", 47, { fach: "F-T3" }),
+    ],
+  };
+  zustand.bereit = { "F-T3": { muss: 41, bereit: 10, gesehen: 12, tage_bis: 47 } };
+  zustand.woche = {
+    ab: "2026-12-07",
+    verfuegbar_lerntage: 3,
+    faecher: [
+      { fach: "F-T3", soll_lerntage: 2.5, ist_lerntage: 1.5, offen_lerntage: 1, anteil: 0.6 },
+      { fach: "F-T4", soll_lerntage: 0.5, ist_lerntage: 0, offen_lerntage: 0.5, anteil: 0 },
+      { fach: "F-OP", soll_lerntage: 1, ist_lerntage: 1, offen_lerntage: 0, anteil: 1 },
+    ],
+  };
+  zustand.ziele = {
+    "P-2": {
+      punkt_id: "P-2",
+      grund: "dein_tag",
+      titel: "Blatt 3 · 3.1",
+      erklaerung: "",
+      fach: "F-T3",
+      ziel: { art: "posten", plan: "P", posten: "P-2", pruefung: "B-3", nr: "3.1" },
+    },
+    weiter: {
+      punkt_id: "P-4",
+      grund: "woche_posten",
+      titel: "Energiefluktuationen",
+      erklaerung: "",
+      fach: "F-T4",
+      ziel: { art: "posten", plan: "P", posten: "P-4", thema: "TH-E" },
+    },
+  };
+  zustand.vorschlaege = 2;
+  zustand.kartenAnzahl = 8;
+  zustand.angelegt = [];
+  zustand.abgehakt = [];
+  zustand.geladen = 0;
+}
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  wurzel.remove();
+  geoeffnet = [];
+  lernpfade = [];
+  ansichten = [];
+});
+
+async function zeige() {
+  wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  root = createRoot(wurzel);
+  const nav: Navigation = {
+    lernpfad: (z) => lernpfade.push(z),
+    lernZiel: null,
+    alleLektionen: () => {},
+    oeffneFach: (z) => geoeffnet.push(z),
+    fachZiel: null,
+    oeffneKnoten: () => {},
+    knotenZiel: null,
+    geheZu: (a) => ansichten.push(a),
+    leistenKlick: 0,
+  };
+  const vault = { vault: { root: "/vault" } as VaultSummary, wechsle: () => {}, fehler: null };
+  await act(async () =>
+    root!.render(
+      <VaultContext.Provider value={vault}>
+        <NavigationKontext.Provider value={nav}>
+          <Heute />
+        </NavigationKontext.Provider>
+      </VaultContext.Provider>,
+    ),
+  );
+  await act(async () => {});
+}
+
+const abschnitt = (id: string) => wurzel.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+const knopfIn = (el: HTMLElement, text: string) =>
+  [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text))!;
+
+describe("Home, Reiter Heute (0.8.20, S2)", () => {
+  it("shows the four parts in order: Dein Tag, Fristen, Diese Woche, Prüfungen", async () => {
+    basisZustand();
+    await zeige();
+    const reihe = [...wurzel.querySelectorAll("[data-testid^='home-']")].map((e) => e.getAttribute("data-testid"));
+    expect(reihe).toEqual(["home-tag", "home-fristen", "home-woche", "home-pruefungen"]);
+    // Rest stays calm: no percentages anywhere.
+    expect(wurzel.textContent).not.toContain("%");
+  });
+
+  it("has a second tab Plan beside Heute (0.8.20, S3)", async () => {
+    basisZustand();
+    await zeige();
+    await act(async () => abschnitt("reiter-plan").click());
+    expect(abschnitt("reiter-plan").getAttribute("aria-selected")).toBe("true");
+    expect(wurzel.textContent).toContain("Noch kein Plan");
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
+    await act(async () => abschnitt("reiter-heute").click());
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
+  });
+
+  it("counts the day, ticks a point by hand and keeps it ticked after reloading (Testpunkt 7)", async () => {
+    basisZustand();
+    await zeige();
+    const tag = abschnitt("home-tag");
+    expect(tag.textContent).toContain("1 von 3 geschafft");
+    const kaesten = tag.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+    expect([...kaesten].map((k) => k.checked)).toEqual([true, false, false]);
+    // What the app computes it ticks itself: a done point cannot be unticked here.
+    expect(kaesten[0].disabled).toBe(true);
+
+    await act(async () => kaesten[2].click());
+    expect(zustand.abgehakt).toEqual(["P-3"]);
+    expect(abschnitt("home-tag").textContent).toContain("2 von 3 geschafft");
+
+    await act(async () => root!.unmount());
+    wurzel.remove();
+    await zeige();
+    expect(abschnitt("home-tag").querySelectorAll<HTMLInputElement>("input:checked")).toHaveLength(2);
+  });
+
+  it("opens a point of the day at its task with one click (Testpunkt 5)", async () => {
+    basisZustand();
+    await zeige();
+    await act(async () => knopfIn(abschnitt("home-tag"), "Blatt 3 · 3.1").click());
+    expect(geoeffnet).toEqual([{ fach: "F-T3", reiter: "aufgaben", blatt: "B-3", nr: "3.1" }]);
+  });
+
+  it("has a small 'Weiter' that opens what the rules pick next, here a topic", async () => {
+    basisZustand();
+    await zeige();
+    const tag = abschnitt("home-tag");
+    expect(tag.textContent).toContain("Energiefluktuationen");
+    await act(async () => knopfIn(tag, "Weiter").click());
+    expect(lernpfade).toEqual([{ thema: "TH-E", titel: "Energiefluktuationen" }]);
+  });
+
+  it("lists deadlines without exams, sheets with done tasks, and ticks a to-do (Testpunkt 9)", async () => {
+    basisZustand();
+    await zeige();
+    const fristen = abschnitt("home-fristen");
+    const zeilen = fristen.querySelectorAll("li");
+    expect(zeilen).toHaveLength(2);
+    expect(zeilen[0].textContent).toContain("WSP-Vortrag halten");
+    expect(zeilen[0].textContent).toContain("Mo, 14. 12.");
+    expect(zeilen[0].textContent).toContain("in 3 Tagen");
+    expect(zeilen[1].textContent).toContain("Optik");
+    expect(zeilen[1].textContent).toContain("2 von 4 Aufgaben fertig");
+
+    await act(async () => knopfIn(fristen, "Blatt 9").click());
+    expect(geoeffnet).toEqual([{ fach: "F-OP", reiter: "aufgaben", blatt: "B-9" }]);
+
+    await act(async () => zeilen[0].querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+    expect(zustand.abgehakt).toEqual(["TD-1"]);
+    expect(abschnitt("home-fristen").textContent).not.toContain("WSP-Vortrag halten");
+  });
+
+  it("says calmly how long a deadline is overdue", () => {
+    expect([-1, -3, 0, 1, 3].map(inTagen)).toEqual(["seit gestern", "seit 3 Tagen", "heute", "morgen", "in 3 Tagen"]);
+  });
+
+  it("adds a deadline with day and subject, and asks for the day when it is missing (Testpunkt 9)", async () => {
+    basisZustand();
+    await zeige();
+    const fristen = abschnitt("home-fristen");
+    await act(async () => knopfIn(fristen, "Frist").click());
+    const feld = fristen.querySelector<HTMLInputElement>('[data-testid="frist-eingabe"]')!;
+    const wahl = fristen.querySelector<HTMLSelectElement>('[data-testid="frist-fach"]')!;
+    const tippe = async (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, text);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const absenden = async () =>
+      act(async () => feld.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+
+    await tippe("Blatt 10 abgeben");
+    await absenden();
+    expect(zustand.angelegt).toEqual([]);
+    expect(fristen.textContent).toContain("bis wann");
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(wahl, "F-T3");
+      wahl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tippe("Blatt 10 abgeben bis 12. 1.");
+    await absenden();
+    expect(zustand.angelegt).toEqual([["Blatt 10 abgeben", "2027-01-12", "F-T3"]]);
+    expect(abschnitt("home-fristen").textContent).toContain("Blatt 10 abgeben");
+  });
+
+  it("shows this week per subject from the plan (Testpunkt 6)", async () => {
+    basisZustand();
+    await zeige();
+    const woche = abschnitt("home-woche");
+    expect(woche.textContent).toContain("T3");
+    expect(woche.textContent).toContain("1,5 von 2,5 Tagen");
+    expect(woche.textContent).toContain("7. – 13. 12. · 3 Lerntage");
+    const zeilen = [...woche.querySelectorAll("li")].map((z) => z.textContent);
+    expect(zeilen[0]).toContain("1 Tag offen");
+    expect(zeilen[1]).toContain("½ Tag offen");
+    expect(zeilen[2]).toContain("im Plan");
+    expect(woche.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
+  });
+
+  it("says calmly when this week has no plan", async () => {
+    basisZustand();
+    zustand.woche = null;
+    await zeige();
+    expect(abschnitt("home-woche").textContent).toContain("noch nichts geplant");
+  });
+
+  it("lists every exam ahead with its counted date, the nearest first, and opens the subject (Testpunkt 8)", async () => {
+    basisZustand();
+    await zeige();
+    const pruefungen = abschnitt("home-pruefungen");
+    const zeilen = [...pruefungen.querySelectorAll("li")];
+    expect(zeilen.map((z) => z.querySelector("b")!.textContent)).toEqual(["T3", "Optik", "T4"]);
+    expect(zeilen[1].textContent).toContain("Do, 28. 1.");
+    expect(zeilen[1].textContent).toContain("in 48 Tagen");
+    expect(zeilen[0].textContent).toContain("10 von 41 Themen allein gekonnt");
+    // Each exam shows its subject's backlog this week.
+    expect(zeilen.map((z) => z.querySelector(".home-rest")?.textContent)).toEqual(["1 Tag offen", "im Plan", "½ Tag offen"]);
+    expect(pruefungen.textContent).not.toContain("Alt");
+
+    await act(async () => knopfIn(pruefungen, "Optik").click());
+    expect(geoeffnet).toEqual([{ fach: "F-OP" }]);
+  });
+
+  it("keeps Eingang and cards for today one level down", async () => {
+    basisZustand();
+    await zeige();
+    await act(async () => knopfIn(wurzel, "2 Vorschläge warten").click());
+    await act(async () => knopfIn(wurzel, "8 Karten für heute").click());
+    expect(ansichten).toEqual(["eingang", "wiederholen"]);
+  });
+
+  it("keeps the greeting visible when reading subjects fails", async () => {
+    basisZustand();
+    zustand.fehler = "kaputt";
+    await zeige();
+    expect(wurzel.textContent).toContain("kaputt");
+    expect(wurzel.querySelector("h1")).not.toBeNull();
+  });
+});
+
+describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
+  const knopf = (text: string) =>
+    [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+
+  it("shows the check-in instead of Home while it is due, and Home after 'Los' (Testpunkte 2, 3)", async () => {
+    basisZustand();
+    zustand.heute!.checkin_faellig = true;
+    await zeige();
+    expect(wurzel.querySelector('[data-testid="checkin"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).toBeNull();
+
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Passt so").click());
+    await act(async () => knopf("Los").click());
+    expect(wurzel.querySelector('[data-testid="checkin"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).not.toBeNull();
+  });
+
+  it("does not show the check-in again once it took place (Testpunkt 4)", async () => {
+    basisZustand();
+    await zeige();
+    expect(wurzel.querySelector('[data-testid="checkin"]')).toBeNull();
+  });
+
+  it("opens the check-out from 'Schluss für heute', goes back with 'Zurück', and rests after it (Testpunkte 15, 16)", async () => {
+    basisZustand();
+    await zeige();
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="schluss-fuer-heute"]')!.click());
+    expect(wurzel.textContent).toContain("3 Karten");
+    await act(async () => knopf("Zurück").click());
+    expect(wurzel.querySelector('[data-testid="checkout"]')).toBeNull();
+
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="schluss-fuer-heute"]')!.click());
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Fertig, bis morgen").click());
+    expect(wurzel.querySelector('[data-testid="bis-morgen"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
+  });
+
+  it("shows nothing due when reopening Home after the check-out until the next morning (Testpunkt 16)", async () => {
+    basisZustand();
+    zustand.heute!.ruhe = true;
+    await zeige();
+    expect(wurzel.textContent).toContain("Bis dahin zeigt die App nichts Fälliges mehr.");
+    expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
+  });
+});

@@ -1,0 +1,49 @@
+name: Windows-Probe
+
+# Checks the own Windows runner without touching a release: no signing, no upload, no secrets.
+# Actions › Windows-Probe › Run workflow; `ref` builds another branch or tag (e.g. release/v0.6.2).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch oder Tag, leer = der gewählte Branch"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: [self-hosted, lern-windows]
+    # powershell is blocked by policy on the own runner: plain `run:` steps use Git Bash.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The runner service finds C:\WINDOWS\system32\bash.exe (WSL) first; every `shell: bash` step needs Git Bash.
+      # cmd, not powershell: script execution is disabled by policy on this machine.
+      - name: Git Bash vor das WSL-bash
+        shell: cmd
+        run: |
+          if not exist "C:\Program Files\Git\bin\bash.exe" (echo Git Bash fehlt unter C:\Program Files\Git\bin & exit /b 1)
+          echo C:\Program Files\Git\bin>> "%GITHUB_PATH%"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      # What release.yml needs besides the build: Git Bash for its steps, gh for the upload.
+      - name: Werkzeuge
+        shell: bash
+        run: |
+          node --version
+          cargo --version
+          gh --version
+      - run: npm ci
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+      # abo-motor: the same code the release builds.
+      - run: cargo build --locked --manifest-path app/src-tauri/Cargo.toml --features abo-motor

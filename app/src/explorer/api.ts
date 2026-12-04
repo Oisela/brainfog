@@ -1,0 +1,78 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { hoereBildAbwurf, koepfe } from "../api";
+import type { Datei } from "../../../typen/Datei";
+import type { DateiVault } from "../../../typen/DateiVault";
+import type { Abgleich } from "../../../typen/Abgleich";
+import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
+import type { Vorschlag } from "../../../typen/Vorschlag";
+import type { BrettLektion } from "../brett/api";
+
+/** What the Explorer shows of one Datei-Vault (`Baum` in `app/src-tauri/src/dateien.rs`). */
+export interface Baum {
+  dateien: Datei[];
+  /** Every folder on disk, also empty ones. */
+  ordner: string[];
+  /** Top-level folders that are a Cortex. */
+  cortex: string[];
+  /** Folders (`""` the root) whose files may be moved. */
+  verschieben: string[];
+}
+
+/** Where a running sync is (`Abgleichstand` in `app/src-tauri/src/dateien.rs`). */
+export interface AbgleichSchritt {
+  schritt: string;
+  /** Files read and on disk while `schritt` is `einlesen`, else 0. */
+  fertig: number;
+  gesamt: number;
+}
+
+/** Sent on `window` when files were read in (first start, later the sync): the tree loads again. */
+export const DATEIEN_GEAENDERT = "lern:dateien-geaendert";
+
+/** Commands of `app/src-tauri/src/dateien.rs`; rules live in `lern_core::dateien`. */
+export const explorerApi = {
+  vaults: () => invoke<DateiVault[]>("dateien_vaults"),
+  baum: (vault: string) => invoke<Baum>("dateien_baum", { vault }),
+  lesen: (vault: string, datei: string) => invoke<ArrayBuffer>("dateien_lesen", { vault, datei }),
+  /** `stand` as in `pdfSchreiben` of ../api. */
+  pdfSchreiben: (vault: string, datei: string, daten: Uint8Array, stand: string) =>
+    invoke<void>("dateien_pdf_schreiben", daten, { headers: koepfe({ vault, datei, stand }) }),
+  pdfNotizen: (vault: string, datei: string) => invoke<PdfNotiz[]>("dateien_pdf_notizen", { vault, datei }),
+  pdfNotizSetzen: (vault: string, datei: string, seite: number, x: number, y: number, text: string) =>
+    invoke<[PdfNotiz, string | null]>("dateien_pdf_notiz_setzen", { vault, datei, seite, x, y, text }),
+  textLesen: (vault: string, datei: string) => invoke<string>("dateien_text_lesen", { vault, datei }),
+  lektion: (vault: string, datei: string) => invoke<BrettLektion>("dateien_lektion", { vault, datei }),
+  /** `vorher`: the text last read or written; the core refuses if the disk holds something else. */
+  textSchreiben: (vault: string, datei: string, vorher: string, text: string) =>
+    invoke<void>("dateien_text_schreiben", { vault, datei, vorher, text }),
+  notizAnlegen: (vault: string, pfad: string) => invoke<string>("dateien_notiz_anlegen", { vault, pfad }),
+  ordnerAnlegen: (vault: string, pfad: string) => invoke<void>("dateien_ordner_anlegen", { vault, pfad }),
+  geoeffnet: (vault: string, datei: string) => invoke<void>("dateien_geoeffnet", { vault, datei }),
+  /** `beimStart`: nobody watches, the core checks `sync::auto_sperre` before the memory step. */
+  abgleichen: (beimStart: boolean, stand: (s: AbgleichSchritt) => void = () => {}) => {
+    const kanal = new Channel<AbgleichSchritt>();
+    kanal.onmessage = stand;
+    return invoke<Abgleich>("dateien_abgleichen", { beimStart, kanal });
+  },
+  vorschlaege: (vault: string) => invoke<Vorschlag[]>("dateien_vorschlaege", { vault }),
+  uebernehmen: (vault: string, datei: string, art: string, cortex: string | null) =>
+    invoke<void>("dateien_vorschlag_uebernehmen", { vault, datei, art, cortex }),
+  einordnen: (vault: string, datei: string, art: string, cortex: string | null) =>
+    invoke<void>("dateien_einordnen", { vault, datei, art, cortex }),
+  /** `ordner`: only the files directly in it; `null`: the whole Datei-Vault. Gives how many were filed. */
+  alleZustimmen: (vault: string, ordner: string | null) => invoke<number>("dateien_alle_zustimmen", { vault, ordner }),
+  verschieben: (vault: string, datei: string, nach: string) => invoke<void>("dateien_verschieben", { vault, datei, nach }),
+  /** Copies a file from outside (an absolute path) into `ordner`; gives its new ID. */
+  hineinlegen: (vault: string, quelle: string, ordner: string) => invoke<string>("dateien_hineinlegen", { vault, quelle, ordner }),
+  /** Files dropped on the window from the system's file manager, with the point; returns the undo. */
+  abwurf: (melde: (pfade: string[], x: number, y: number) => void) =>
+    hoereBildAbwurf((a) => {
+      if (a.art === "da") melde(a.pfade, a.x, a.y);
+    }),
+  /** Where `[[ziel]]` in file `von` leads (same name without `.md`, the same folder first); `null`: nowhere. */
+  verweis: (vault: string, von: string, ziel: string) => invoke<string | null>("dateien_verweis", { vault, von, ziel }),
+  /** The Markdown files whose links lead to `datei`. */
+  rueckverweise: (vault: string, datei: string) => invoke<Datei[]>("dateien_rueckverweise", { vault, datei }),
+};
+
+export type ExplorerApi = typeof explorerApi;

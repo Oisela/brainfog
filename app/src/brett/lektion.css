@@ -1,0 +1,366 @@
+/* The lesson (0.7, A5; entwuerfe/v0.7/ablaeufe, "Lektion", "Frei", "Aus dem Cortex starten"). */
+
+/* The window "Lektion erstellen": a rail of three pages on the left, the page, one main button. */
+.dialog.lektion-fenster {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  width: min(600px, calc(100vw - 2 * var(--s6)));
+  max-width: none;
+  min-height: min(380px, calc(100vh - 2 * var(--s6)));
+}
+.lektion-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.lektion-kopf h2 {
+  margin: 0;
+  font-size: var(--t-m);
+}
+.lektion-rumpf {
+  flex: 1;
+  display: flex;
+  gap: var(--s4);
+  min-height: 0;
+}
+.lektion-schiene {
+  flex: none;
+  width: 8rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-right: 1px solid var(--rule);
+}
+.lektion-schiene button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+.lektion-schiene [aria-current] button {
+  border-left-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.lektion-seite {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.lektion-titel {
+  margin: var(--s2) 0 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.lektion-quellen {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+.lektion-quelle {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+}
+.lektion-quelle.gewaehlt {
+  background: var(--accent-soft);
+}
+.lektion-quelle small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.lektion-uebrige > summary {
+  cursor: pointer;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  padding: var(--s1) 0;
+}
+.lektion-uebrige > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+.lektion-wahl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0 0 var(--s2);
+  padding: 0;
+  border: 0;
+}
+.lektion-wahl legend {
+  width: 100%;
+  margin-bottom: var(--s1);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.lektion-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.lektion-chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.lektion-chip.gewaehlt {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.lektion-chip:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.lektion-balken {
+  display: block;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--ok) 40%, var(--rule) 40%);
+  background-size: 250% 100%;
+  animation: lektion-laeuft 1.6s linear infinite;
+}
+.lektion-balken.voll {
+  background: var(--ok);
+  animation: none;
+}
+/* The share of sections ready (0.8.9, H5): the true part, no running stripes. */
+.lektion-balken.anteil {
+  background: linear-gradient(90deg, var(--ok) var(--anteil, 0%), var(--rule) var(--anteil, 0%));
+  animation: none;
+}
+@keyframes lektion-laeuft {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lektion-balken {
+    animation: none;
+  }
+}
+.lektion-gelesen {
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lektion-bereit {
+  font-weight: 600;
+}
+.lektion-live {
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+.lektion-haengt {
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--warn, var(--accent));
+  border-radius: var(--r-sm);
+  background: var(--faint);
+}
+.lektion-haengt p {
+  margin: 0 0 var(--s2);
+}
+/* LZ1: the tutor asked back instead of planning; his answer goes into the next round. */
+.lektion-rueckfrage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+.lektion-rueckfrage p {
+  margin: 0;
+}
+.lektion-rueckfrage textarea {
+  min-height: 4em;
+  font: inherit;
+}
+.lektion-haengt-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+/* The questions at the start (K7b): up to three, each with up to five answers; all show while the
+   window has room (A9), only a too low window scrolls the page, the buttons stay. */
+.lektion-fragen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+.lektion-fuss {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+/* The top bar of a lesson or exercise (0.8, A1; entwurf/v0.8/ablaeufe): left where he is, middle
+   colored steps with parts, right the status chip slot. Board, head and sidebars stand below it. */
+.tutor-whiteboard.mit-plan {
+  --plan-h: 2.75rem;
+  top: var(--plan-h);
+}
+.plan-uebersicht {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1 * var(--plan-h));
+  /* Fixed, not var(--plan-h): the measured height must be free to shrink again (wider window). */
+  min-height: 2.75rem;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s4);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+}
+/* Title and Cortex stay whole on the left; short of room they are cut at the end, never at the
+   start, and the `title` has all of it (issue 1173). */
+.plan-ort {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+  max-width: 100%;
+}
+.plan-titel {
+  font-weight: 600;
+  color: var(--ink);
+}
+.plan-cortex {
+  flex-shrink: 2;
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+.plan-titel,
+.plan-cortex {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-schritte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.plan-schritt {
+  box-sizing: border-box;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  border: 1.5px solid var(--c, var(--rule));
+  background: var(--sheet);
+  color: var(--c, var(--muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  font-size: var(--t-s);
+  font-weight: 600;
+  line-height: 1;
+}
+button.plan-schritt {
+  min-height: 0;
+  font-family: inherit;
+}
+button.plan-schritt:hover {
+  border-color: var(--ink);
+}
+.plan-schritt.besucht {
+  background: var(--c);
+  color: var(--on-accent);
+}
+.plan-schritt.aktuell {
+  background: var(--s, var(--accent-soft));
+  padding: 0 var(--s3);
+}
+.plan-teil {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--c);
+}
+.plan-teil.besucht,
+.plan-teil.aktuell {
+  background: var(--c);
+}
+.plan-marken {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.plan-marken:empty {
+  display: none;
+}
+/* Status chip for pieces filling the `marke` slot ("Anfang allein", "Hilfe 1", "Vorwissen 2 von 3"). */
+.plan-marke {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: calc(var(--s1) / 2) var(--s2);
+  border-radius: 999px;
+  border: 1px solid var(--c, var(--rule));
+  background: var(--s, var(--faint));
+  color: var(--c, var(--ink));
+  font-size: var(--t-s);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Free mode: the dots of a big topic in the tutor window, filled up to the step now, joined by strokes. */
+.plan-frei {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--s2);
+}
+.plan-frei i {
+  width: 0.875rem;
+  height: 2px;
+  background: var(--rule);
+}
+.plan-frei .plan-punkt {
+  display: inline-block;
+  box-sizing: border-box;
+  border-radius: 50%;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid var(--rule);
+}
+.plan-frei .plan-punkt.voll {
+  background: var(--farbe-aufgabe);
+  border-color: var(--farbe-aufgabe);
+}
+.plan-vorschlag ol {
+  margin: 0;
+  padding-left: var(--s5);
+}

@@ -1,0 +1,262 @@
+/* The solution sheet (0.8.21, A1): a page on the board, one column of short lines. Every line
+   wraps or scrolls on its own, so a narrow window never cuts or covers anything (test 17). */
+.brett-el.brett-loesungsblatt {
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  padding: var(--s6) var(--s6) var(--s8);
+  font-family: var(--serif);
+  /* Like an A4 page (3. 12.): at least as tall as A4 for its width, longer if it must. */
+  aspect-ratio: 210 / 297;
+  container-type: inline-size;
+}
+/* The page drawn for the PDF (A1b): paper, no frame of a tile, a margin as on paper; the dot to
+   the script opens nothing there, so it is left out. */
+.brett-el.brett-loesungsblatt.lb-druck {
+  border: none;
+  border-radius: 0;
+  /* About 17 mm, as a page printed on paper. */
+  padding: calc(2 * var(--s8));
+}
+.lb-druck .lb-punkt {
+  display: none;
+}
+/* „Als PDF speichern“: small at the top right corner, never in the PDF itself. */
+.lb-pdf {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s2);
+  font: 500 var(--t-xs) var(--sans);
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s2);
+  cursor: pointer;
+}
+.lb-gespeichert {
+  font: var(--t-xs) var(--sans);
+  color: var(--muted);
+  margin: var(--s3) 0 0;
+}
+.lb-titel {
+  font: 700 var(--t-xl) var(--serif);
+  color: var(--accent);
+  margin: 0 0 var(--s2);
+}
+.lb-ueberschrift {
+  font: 700 var(--lesetext) var(--serif);
+  color: var(--accent);
+  margin: var(--s3) 0 0;
+}
+/* A line uses the whole width of the page (3. 12.): the formula in the middle, the mark
+   „geändert“ and the comments right beside what they belong to, a little apart, in no column of
+   their own. A sentence starts at the left. Narrow, the comments go below the line. */
+.lb-zeile {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(min-content, 1fr);
+  align-items: center;
+  margin: var(--s1) 0;
+}
+.lb-haupt {
+  grid-column: 2;
+  min-width: 0;
+}
+.lb-zeile[data-art="satz"] .lb-haupt {
+  grid-column: 1 / -1;
+}
+.lb-rand {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  min-width: 0;
+  padding-left: var(--s6);
+}
+@container (max-width: 380px) {
+  .lb-zeile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lb-haupt,
+  .lb-zeile[data-art="satz"] .lb-haupt,
+  .lb-rand {
+    grid-column: 1;
+  }
+  .lb-rand {
+    padding-left: 0;
+  }
+}
+.lb-satz {
+  font-size: var(--lesetext);
+  color: var(--x1);
+  margin: 0;
+}
+.lb-formel {
+  position: relative;
+  flex: 0 1 auto;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) 0;
+  color: var(--ink);
+  min-width: 0;
+}
+/* A chain goes on in the same line with the arrow; a link that no longer fits starts the next. */
+.lb-kette {
+  flex-wrap: wrap;
+  column-gap: var(--s3);
+  padding-right: var(--s4);
+}
+.lb-glied {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+  max-width: 100%;
+}
+.lb-pfeil {
+  color: var(--muted);
+}
+.lb-zu-breit {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* A formula too wide for its line is shrunk to fit (`passeFormelnAn`), down to half its size;
+   only below that the line scrolls (`.lb-zu-breit`). */
+.lb-scroll {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+/* Formulas stand in the middle of their line, text stays left (3. 12., after the sheet of
+   the other tutor); a number stands at the right edge. */
+.lb-haupt > .lb-formel {
+  justify-content: center;
+}
+/* The number stands at the right edge of the page, not of the formula. */
+.lb-formel:has(.lb-nr) {
+  position: static;
+  padding-right: var(--s8);
+}
+.lb-nr {
+  position: absolute;
+  right: 0;
+  color: var(--muted);
+}
+.lb-ergebnis {
+  display: inline-block;
+  padding: 0 var(--s1) var(--s1);
+}
+.lb-schluss {
+  border-bottom: 4px double var(--bad);
+}
+.lb-zwischen {
+  border-bottom: 1.5px solid var(--bad);
+}
+/* The formula is in the script: one small dot at its top right, the page opens beside. Beside the
+   formula, not on it, so the scrolling line never hides it. */
+.lb-punkt {
+  position: relative;
+  align-self: flex-start;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  /* base.css gives every button the height of a button: without this the dot is a tall pill. */
+  min-height: 0;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: var(--accent);
+  cursor: pointer;
+}
+.lb-punkt::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--s2));
+}
+.lb-punkt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lb-kette > .lb-punkt {
+  position: absolute;
+  top: var(--s1);
+  right: 0;
+}
+/* Only a hint: small, with a dotted line around it. */
+.lb-geaendert {
+  font: 500 0.7em var(--sans);
+  color: var(--due);
+  border: 1px dashed var(--due);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s1);
+}
+.lb-notiz,
+.lb-hinweis {
+  font-size: var(--t-xs);
+  margin: 0;
+}
+.lb-notiz {
+  color: var(--x3);
+}
+/* Comments are orange, his and the tutor's (3. 12.). */
+.lb-hinweis {
+  color: var(--x3);
+}
+/* Meaning and unit in the symbol's title, shown on hover. */
+[data-symbol] {
+  cursor: help;
+}
+.lb-rand:empty {
+  display: none;
+}
+/* His notes (0.8.21, A2b): a "+" at the right of each line on hover or focus, out of the flow. */
+.lb-notiz-neu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-height: 0;
+  padding: 0 var(--s1);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  color: var(--x3);
+  background: none;
+  border: 1px dashed var(--x3);
+  border-radius: var(--r-xs);
+  opacity: 0;
+}
+.lb-zeile:hover > .lb-notiz-neu,
+.lb-notiz-neu:focus-visible {
+  opacity: 1;
+}
+.lb-notiz-knopf {
+  font: inherit;
+  font-size: var(--t-xs);
+  color: var(--x3);
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: text;
+}
+.lb-notiz-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+}
+.lb-notiz-feld textarea {
+  font: inherit;
+  font-size: var(--t-xs);
+  color: var(--x3);
+  min-width: 12em;
+}

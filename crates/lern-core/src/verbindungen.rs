@@ -1,0 +1,778 @@
+//! Connections of the tutor (`docs/format/verbindungen.md`): the ways to a model on this device,
+//! and which one each tutor takes. Lives in the app's data folder, never in the vault: what works on
+//! one device (a logged-in `claude`, a key in its keychain) is not there on another. Keys stay in
+//! the keychain; a connection only names its entry.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::atomic::write_json;
+use crate::error::io;
+
+pub const DATEI: &str = "verbindungen.json";
+pub const SCHEMA: &str = "verbindungen/1";
+pub const ART_API: &str = "anthropic-api";
+pub const ART_OPENAI_API: &str = "openai-api";
+pub const ART_OPENAI_ABO: &str = "openai-abo";
+pub const ART_GOOGLE_API: &str = "google-api";
+pub const ART_ABO: &str = "claude-abo";
+/// Ear and voice (ElevenLabs Scribe and voice), never a brain: no tutor may name it.
+pub const ART_ELEVENLABS: &str = "elevenlabs";
+/// The keychain entry the rest of the app (corrections, generated exams, …) reads as well.
+pub const STANDARD_KONTO: &str = "anthropic-api-key";
+pub const OPENAI_KONTO: &str = "openai-api-key";
+pub const GOOGLE_KONTO: &str = "google-api-key";
+pub const ELEVENLABS_KONTO: &str = "elevenlabs-api-key";
+/// Shared OAuth token entry in the system keychain for all ChatGPT subscription connections.
+pub const OPENAI_ABO_KONTO: &str = "openai-abo-token";
+
+const OPUS: &str = "claude-opus-5-5";
+const SONNET: &str = "claude-sonnet-5-5";
+
+pub const OHNE_VERBINDUNG: &str =
+    "Für diesen Tutor ist keine Verbindung eingestellt. Wähle eine unter Einstellungen › Verbindungen.";
+
+/// Missing in the file (written by hand or by a later version): what a fresh device gets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modelle {
+    pub normal: String,
+    pub schnell: String,
+    /// A purpose of a later version (e.g. `sprache`) survives a write by this one.
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
+}
+
+impl Default for Modelle {
+    fn default() -> Self {
+        Modelle {
+            normal: OPUS.into(),
+            schnell: SONNET.into(),
+            rest: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Verbindung {
+    pub id: String,
+    pub name: String,
+    pub art: String,
+    #[serde(default)]
+    pub modelle: Modelle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schluessel: Option<String>,
+    /// Fields of a later version (a budget, a URL) survive a write by this one.
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Tutoren {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frei: Option<String>,
+    /// Connection for preparing lessons and exercises (0.8, S2). Missing: the same as `frei`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vorbereiten: Option<String>,
+    /// Missing: the same as `frei`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gefuehrt: Option<String>,
+    /// How hard the free tutor thinks, on every connection (0.7, K8). Missing: the app's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frei_aufwand: Option<String>,
+    /// How hard preparation (lessons, exercises, corrections) thinks (0.8.22, VB1).
+    /// Missing: the app's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vorbereiten_aufwand: Option<String>,
+    /// A tutor of a later version keeps its connection.
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Verbindungen {
+    pub schema: String,
+    pub verbindungen: Vec<Verbindung>,
+    #[serde(default)]
+    pub tutoren: Tutoren,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tutor {
+    Frei,
+    Vorbereiten,
+    Gefuehrt,
+}
+
+/// What held before connections: the old settings of this device, as the window kept them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Alt {
+    /// The free tutor ran on the subscription.
+    pub abo: bool,
+    /// `opus` or `sonnet`, the CLI alias of the subscription engine.
+    pub abo_modell: Option<String>,
+    /// The default model of guided sessions.
+    pub gefuehrt_modell: Option<String>,
+}
+
+fn verbindung(id: &str, name: &str, art: &str, normal: &str, schnell: &str) -> Verbindung {
+    Verbindung {
+        id: id.into(),
+        name: name.into(),
+        art: art.into(),
+        modelle: Modelle {
+            normal: normal.into(),
+            schnell: schnell.into(),
+            rest: BTreeMap::new(),
+        },
+        schluessel: (art == ART_API).then(|| STANDARD_KONTO.to_string()),
+        rest: BTreeMap::new(),
+    }
+}
+
+impl Verbindungen {
+    /// The settings as they were, as connections. `mit_abo`: the app has the subscription engine.
+    /// Nothing that held is lost: the key stays where it was, each tutor keeps its way.
+    pub fn aus_alt(alt: &Alt, mit_abo: bool) -> Self {
+        let schnell = alt
+            .gefuehrt_modell
+            .as_deref()
+            .filter(|m| !m.is_empty() && *m != OPUS)
+            .unwrap_or(SONNET);
+        let mut verbindungen = vec![verbindung("api", "API-Schlüssel", ART_API, OPUS, schnell)];
+        let mut tutoren = Tutoren {
+            frei: Some("api".into()),
+            ..Tutoren::default()
+        };
+        if mit_abo {
+            let normal = match alt.abo_modell.as_deref() {
+                Some("sonnet") => SONNET,
+                _ => OPUS,
+            };
+            verbindungen.push(verbindung("abo", "Claude-Abo", ART_ABO, normal, SONNET));
+            if alt.abo {
+                // The guided tutor always ran on the key.
+                tutoren = Tutoren {
+                    frei: Some("abo".into()),
+                    gefuehrt: Some("api".into()),
+                    ..Tutoren::default()
+                };
+            }
+        }
+        Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen,
+            tutoren,
+            rest: BTreeMap::new(),
+        }
+    }
+
+    /// `None` when there is no file yet. A file this version cannot read is
+    /// [`Error::Json`](crate::Error::Json) or, with another schema, [`Error::Rejected`](crate::Error::Rejected);
+    /// [`zur_seite`] is the way back from both.
+    pub fn lade(ordner: &Path) -> crate::Result<Option<Self>> {
+        let pfad = ordner.join(DATEI);
+        let text = match std::fs::read_to_string(&pfad) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io(&pfad)(e)),
+        };
+        let v: Self = serde_json::from_str(&text)?;
+        if v.schema != SCHEMA {
+            return Err(crate::Error::Rejected(format!(
+                "{DATEI} hat das Schema „{}“, diese App kennt nur „{SCHEMA}“.",
+                v.schema
+            )));
+        }
+        Ok(Some(v))
+    }
+
+    pub fn speichere(&self, ordner: &Path) -> crate::Result<()> {
+        std::fs::create_dir_all(ordner).map_err(io(ordner))?;
+        // Through a Value so the keys come out sorted (FORMAT.md rule 8).
+        let wert = serde_json::to_value(self)?;
+        write_json(&ordner.join(DATEI), &wert)
+    }
+
+    /// Whether what came from the window may be stored. `arten`: the kinds this app can run, each
+    /// with its models. A connection of an unknown kind stays as it is, it may come from a later
+    /// version; only the tutors cannot take it.
+    pub fn pruefe(&self, arten: &[(&str, &[&str])]) -> Result<(), String> {
+        let mut ids = std::collections::BTreeSet::new();
+        for v in &self.verbindungen {
+            if v.id.is_empty() || !v.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err("Eine Verbindung hat keine gültige ID.".into());
+            }
+            if !ids.insert(v.id.as_str()) {
+                return Err("Zwei Verbindungen haben dieselbe ID.".into());
+            }
+            if v.name.trim().is_empty() {
+                return Err("Eine Verbindung braucht einen Namen.".into());
+            }
+            if let Some((_, modelle)) = arten.iter().find(|(a, _)| *a == v.art) {
+                if !modelle.is_empty()
+                    && ![&v.modelle.normal, &v.modelle.schnell]
+                        .iter()
+                        .all(|m| modelle.contains(&m.as_str()))
+                {
+                    return Err(format!(
+                        "„{}“: Dieses Modell gibt es für diese Verbindung nicht.",
+                        v.name
+                    ));
+                }
+            }
+            let schluessel_ok = match v.schluessel.as_deref() {
+                None => ![ART_API, ART_OPENAI_API, ART_GOOGLE_API, ART_ELEVENLABS]
+                    .contains(&v.art.as_str()),
+                Some(k) if v.art == ART_OPENAI_API => k == openai_konto_fuer(&v.id),
+                Some(k) if v.art == ART_ELEVENLABS => k == elevenlabs_konto_fuer(&v.id),
+                Some(k) if v.art == ART_GOOGLE_API => k == google_konto_fuer(&v.id),
+                Some(_) if v.art == ART_OPENAI_ABO => false,
+                Some(k) => k == STANDARD_KONTO || k == konto_fuer(&v.id),
+            };
+            if !schluessel_ok {
+                return Err(format!(
+                    "„{}“: Der Eintrag im Schlüsselbund passt nicht.",
+                    v.name
+                ));
+            }
+        }
+        for t in [
+            &self.tutoren.frei,
+            &self.tutoren.vorbereiten,
+            &self.tutoren.gefuehrt,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let v = self.verbindungen.iter().find(|v| &v.id == t);
+            if !v.is_some_and(|v| arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())) {
+                return Err("Ein Tutor nennt eine Verbindung, die es nicht gibt.".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// The connection a tutor takes, or one calm sentence why there is none.
+    pub fn fuer(&self, tutor: Tutor) -> Result<&Verbindung, String> {
+        let id = match tutor {
+            Tutor::Frei => self.tutoren.frei.as_ref(),
+            Tutor::Vorbereiten => self
+                .tutoren
+                .vorbereiten
+                .as_ref()
+                .or(self.tutoren.frei.as_ref()),
+            Tutor::Gefuehrt => self
+                .tutoren
+                .gefuehrt
+                .as_ref()
+                .or(self.tutoren.frei.as_ref()),
+        };
+        id.and_then(|id| self.verbindungen.iter().find(|v| &v.id == id))
+            .ok_or_else(|| OHNE_VERBINDUNG.to_string())
+    }
+
+    fn pruefe_gehirn_modell<'a>(
+        &'a mut self,
+        id: &str,
+        modell: &str,
+        arten: &[(&str, &[&str])],
+    ) -> Result<&'a mut Verbindung, String> {
+        let v = self
+            .verbindungen
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or("Diese Verbindung gibt es nicht.")?;
+        let modelle = arten
+            .iter()
+            .find(|(a, _)| *a == v.art)
+            .map(|(_, m)| *m)
+            .filter(|m| !m.is_empty())
+            .ok_or("Mit dieser Verbindung kann der Tutor nicht antworten.")?;
+        if !modelle.contains(&modell) {
+            return Err("Dieses Modell gibt es für diese Verbindung nicht.".into());
+        }
+        Ok(v)
+    }
+
+    /// The conversation choice of the tutor window (0.7, K8; split in 0.8, S2): a connection, one
+    /// of its models as `schnell` (conversation), and the effort. `arten` as in [`Self::pruefe`],
+    /// so a kind that is no brain (ElevenLabs) or that this build cannot run is refused. A guided
+    /// or preparation tutor that followed `frei` keeps the connection it ran on.
+    pub fn waehle_frei(
+        &mut self,
+        id: &str,
+        modell: &str,
+        aufwand: &str,
+        arten: &[(&str, &[&str])],
+        aufwaende: &[&str],
+    ) -> Result<(), String> {
+        if !aufwaende.contains(&aufwand) {
+            return Err("Diese Denkstufe gibt es nicht.".into());
+        }
+        let v = self.pruefe_gehirn_modell(id, modell, arten)?;
+        v.modelle.schnell = modell.into();
+        if self.tutoren.gefuehrt.is_none() {
+            self.tutoren.gefuehrt.clone_from(&self.tutoren.frei);
+        }
+        if self.tutoren.vorbereiten.is_none() {
+            self.tutoren.vorbereiten.clone_from(&self.tutoren.frei);
+        }
+        self.tutoren.frei = Some(id.into());
+        self.tutoren.frei_aufwand = Some(aufwand.into());
+        Ok(())
+    }
+
+    /// The preparation choice of the tutor window (0.8, S2): a connection and one of its models as
+    /// `normal` (strong). Independent of the conversation model, on the same or another connection.
+    pub fn waehle_vorbereiten(
+        &mut self,
+        id: &str,
+        modell: &str,
+        arten: &[(&str, &[&str])],
+    ) -> Result<(), String> {
+        let v = self.pruefe_gehirn_modell(id, modell, arten)?;
+        v.modelle.normal = modell.into();
+        self.tutoren.vorbereiten = Some(id.into());
+        Ok(())
+    }
+}
+
+/// Moves an unreadable file aside as `verbindungen.kaputt-<datum>.json` (`-2`, `-3`, … if that is
+/// taken), so a new one can be written and nothing is lost. Returns the new file name.
+pub fn zur_seite(ordner: &Path, datum: chrono::NaiveDate) -> crate::Result<String> {
+    let von = ordner.join(DATEI);
+    let mut n = 1;
+    loop {
+        let name = match n {
+            1 => format!("verbindungen.kaputt-{datum}.json"),
+            _ => format!("verbindungen.kaputt-{datum}-{n}.json"),
+        };
+        let nach = ordner.join(&name);
+        if !nach.exists() {
+            crate::atomic::rename(&von, &nach)?;
+            return Ok(name);
+        }
+        n += 1;
+    }
+}
+
+/// The keychain entry of a new connection with a key of its own.
+pub fn konto_fuer(id: &str) -> String {
+    format!("{STANDARD_KONTO}-{id}")
+}
+
+/// The keychain entry of an OpenAI API connection, kept separate from Anthropic keys.
+pub fn openai_konto_fuer(id: &str) -> String {
+    format!("{OPENAI_KONTO}-{id}")
+}
+
+/// The keychain entry of a Gemini API connection, kept separate from other keys.
+pub fn google_konto_fuer(id: &str) -> String {
+    format!("{GOOGLE_KONTO}-{id}")
+}
+
+/// The keychain entry of an ElevenLabs connection, kept separate from the brains' keys.
+pub fn elevenlabs_konto_fuer(id: &str) -> String {
+    format!("{ELEVENLABS_KONTO}-{id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ARTEN: &[(&str, &[&str])] = &[(ART_API, &[OPUS, SONNET]), (ART_ABO, &[OPUS, SONNET])];
+
+    const AUFWAENDE: &[&str] = &["low", "medium", "high"];
+
+    fn mit_stimme() -> Verbindungen {
+        let mut v = Verbindungen::aus_alt(&Alt::default(), true);
+        v.verbindungen.push(Verbindung {
+            id: "stimme".into(),
+            name: "ElevenLabs".into(),
+            art: ART_ELEVENLABS.into(),
+            modelle: Modelle::default(),
+            schluessel: Some(elevenlabs_konto_fuer("stimme")),
+            rest: BTreeMap::new(),
+        });
+        v
+    }
+
+    #[test]
+    fn the_tutor_window_picks_conversation_and_preparation_independently() {
+        let mut v = mit_stimme();
+        // Before any split, preparation follows `frei` and uses its strong (`normal`) model.
+        assert_eq!(v.fuer(Tutor::Vorbereiten).unwrap().id, "api");
+        assert_eq!(v.fuer(Tutor::Vorbereiten).unwrap().modelle.normal, OPUS);
+
+        v.waehle_frei("abo", SONNET, "low", ARTEN, AUFWAENDE)
+            .unwrap();
+        let frei = v.fuer(Tutor::Frei).unwrap();
+        assert_eq!(
+            (frei.id.as_str(), frei.modelle.schnell.as_str()),
+            ("abo", SONNET)
+        );
+        assert_eq!(v.tutoren.frei_aufwand.as_deref(), Some("low"));
+        // Guided and preparation followed `frei` and stay where they ran.
+        assert_eq!(v.fuer(Tutor::Gefuehrt).unwrap().id, "api");
+        assert_eq!(v.fuer(Tutor::Vorbereiten).unwrap().id, "api");
+
+        // Preparation can run on the same connection (abo) with its strong model without
+        // overwriting the conversation model (`schnell`).
+        v.waehle_vorbereiten("abo", OPUS, ARTEN).unwrap();
+        let vorb = v.fuer(Tutor::Vorbereiten).unwrap();
+        assert_eq!(
+            (vorb.id.as_str(), vorb.modelle.normal.as_str()),
+            ("abo", OPUS)
+        );
+        assert_eq!(v.fuer(Tutor::Frei).unwrap().modelle.schnell, SONNET);
+
+        let ordner = tempfile::tempdir().unwrap();
+        v.speichere(ordner.path()).unwrap();
+        assert_eq!(Verbindungen::lade(ordner.path()).unwrap().unwrap(), v);
+    }
+
+    #[test]
+    fn preparation_effort_round_trips_and_is_omitted_when_unset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.speichere(dir.path()).unwrap();
+        let raw: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(DATEI)).unwrap())
+                .unwrap();
+        assert!(raw["tutoren"].get("vorbereiten_aufwand").is_none());
+
+        v.tutoren.frei_aufwand = Some("low".into());
+        v.tutoren.vorbereiten_aufwand = Some("high".into());
+        v.speichere(dir.path()).unwrap();
+        let geladen = Verbindungen::lade(dir.path()).unwrap().unwrap();
+        assert_eq!(geladen.tutoren.frei_aufwand.as_deref(), Some("low"));
+        assert_eq!(geladen.tutoren.vorbereiten_aufwand.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn the_voice_an_unknown_model_or_effort_is_never_a_choice() {
+        let mut v = mit_stimme();
+        let vorher = v.clone();
+        assert!(v
+            .waehle_frei("stimme", OPUS, "low", ARTEN, AUFWAENDE)
+            .is_err());
+        assert!(v
+            .waehle_frei("abo", "gpt-6-luna", "low", ARTEN, AUFWAENDE)
+            .is_err());
+        assert!(v.waehle_frei("abo", OPUS, "max", ARTEN, AUFWAENDE).is_err());
+        assert!(v.waehle_frei("weg", OPUS, "low", ARTEN, AUFWAENDE).is_err());
+        assert!(v.waehle_vorbereiten("stimme", OPUS, ARTEN).is_err());
+        assert!(v.waehle_vorbereiten("abo", "gpt-6-luna", ARTEN).is_err());
+        assert!(v.waehle_vorbereiten("weg", OPUS, ARTEN).is_err());
+        assert_eq!(v, vorher);
+
+        v.tutoren.vorbereiten = Some("stimme".into());
+        assert!(v.pruefe(ARTEN).is_err());
+    }
+
+    #[test]
+    fn a_fresh_device_gets_the_key_for_both_tutors() {
+        let v = Verbindungen::aus_alt(&Alt::default(), false);
+        assert_eq!(v.verbindungen.len(), 1);
+        let api = v.fuer(Tutor::Frei).unwrap();
+        assert_eq!(api.art, ART_API);
+        assert_eq!(api.schluessel.as_deref(), Some(STANDARD_KONTO));
+        assert_eq!(api.modelle.normal, OPUS);
+        assert_eq!(v.fuer(Tutor::Gefuehrt).unwrap().id, "api");
+        v.pruefe(ARTEN).unwrap();
+    }
+
+    #[test]
+    fn the_old_settings_become_connections_and_nothing_is_lost() {
+        let alt = Alt {
+            abo: true,
+            abo_modell: Some("sonnet".into()),
+            gefuehrt_modell: Some("claude-haiku-5-5".into()),
+        };
+        let v = Verbindungen::aus_alt(&alt, true);
+        assert_eq!(v.fuer(Tutor::Frei).unwrap().art, ART_ABO);
+        assert_eq!(v.fuer(Tutor::Frei).unwrap().modelle.normal, SONNET);
+        assert_eq!(v.fuer(Tutor::Gefuehrt).unwrap().art, ART_API);
+        assert_eq!(
+            v.fuer(Tutor::Gefuehrt).unwrap().modelle.schnell,
+            "claude-haiku-5-5"
+        );
+        // Without the engine built in, the subscription is not offered at all.
+        let ohne = Verbindungen::aus_alt(&alt, false);
+        assert_eq!(ohne.verbindungen.len(), 1);
+        assert_eq!(ohne.fuer(Tutor::Frei).unwrap().id, "api");
+    }
+
+    #[test]
+    fn a_file_round_trips_and_keeps_what_a_later_version_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Verbindungen::lade(dir.path()).unwrap(), None);
+        let text = r#"{"schema":"verbindungen/1","tutoren":{"frei":"o"},"verbindungen":[
+            {"id":"o","name":"OpenAI","art":"openai-api","modelle":{"normal":"x","schnell":"y"},
+             "budget_usd":5,"basis_url":"https://example.org"}]}"#;
+        std::fs::write(dir.path().join(DATEI), text).unwrap();
+        let v = Verbindungen::lade(dir.path()).unwrap().unwrap();
+        v.speichere(dir.path()).unwrap();
+        let zurueck: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(DATEI)).unwrap())
+                .unwrap();
+        assert_eq!(zurueck["verbindungen"][0]["budget_usd"], 5);
+        assert_eq!(
+            zurueck["verbindungen"][0]["basis_url"],
+            "https://example.org"
+        );
+        // Kept, but no tutor of this version may take it.
+        assert!(v.pruefe(ARTEN).is_err());
+    }
+
+    #[test]
+    fn what_a_later_version_adds_anywhere_survives_and_missing_models_do_not_break_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = r#"{"schema":"verbindungen/1","oben":1,
+            "tutoren":{"frei":"api","sprache":"api"},
+            "verbindungen":[
+              {"id":"api","name":"API","art":"anthropic-api","schluessel":"anthropic-api-key",
+               "modelle":{"normal":"claude-opus-5-5","schnell":"claude-sonnet-5-5","sprache":"s"}},
+              {"id":"neu","name":"Ohne Modelle","art":"claude-abo"}]}"#;
+        std::fs::write(dir.path().join(DATEI), text).unwrap();
+        let v = Verbindungen::lade(dir.path()).unwrap().unwrap();
+        assert_eq!(v.verbindungen[1].modelle, Modelle::default());
+        v.speichere(dir.path()).unwrap();
+        let zurueck: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(DATEI)).unwrap())
+                .unwrap();
+        assert_eq!(zurueck["oben"], 1);
+        assert_eq!(zurueck["tutoren"]["sprache"], "api");
+        assert_eq!(zurueck["verbindungen"][0]["modelle"]["sprache"], "s");
+        v.pruefe(ARTEN).unwrap();
+    }
+
+    #[test]
+    fn another_schema_is_refused_and_a_broken_file_goes_aside_without_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join(DATEI);
+        std::fs::write(&pfad, r#"{"schema":"verbindungen/2","verbindungen":[]}"#).unwrap();
+        assert!(matches!(
+            Verbindungen::lade(dir.path()),
+            Err(crate::Error::Rejected(_))
+        ));
+        std::fs::write(&pfad, "{ kaputt").unwrap();
+        assert!(matches!(
+            Verbindungen::lade(dir.path()),
+            Err(crate::Error::Json(_))
+        ));
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).unwrap();
+        assert_eq!(
+            zur_seite(dir.path(), tag).unwrap(),
+            "verbindungen.kaputt-2026-11-11.json"
+        );
+        assert!(!pfad.exists());
+        std::fs::write(&pfad, "noch einmal kaputt").unwrap();
+        let zweite = zur_seite(dir.path(), tag).unwrap();
+        assert_eq!(zweite, "verbindungen.kaputt-2026-11-11-2.json");
+        // Both broken versions are still there, byte for byte.
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("verbindungen.kaputt-2026-11-11.json"))
+                .unwrap(),
+            "{ kaputt"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(zweite)).unwrap(),
+            "noch einmal kaputt"
+        );
+        assert_eq!(Verbindungen::lade(dir.path()).unwrap(), None);
+    }
+
+    #[test]
+    fn without_a_connection_the_tutor_says_so_calmly() {
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.tutoren.frei = None;
+        assert_eq!(v.fuer(Tutor::Frei).unwrap_err(), OHNE_VERBINDUNG);
+        assert_eq!(v.fuer(Tutor::Gefuehrt).unwrap_err(), OHNE_VERBINDUNG);
+        v.tutoren.gefuehrt = Some("weg".into());
+        assert_eq!(v.fuer(Tutor::Gefuehrt).unwrap_err(), OHNE_VERBINDUNG);
+    }
+
+    #[test]
+    fn only_sound_settings_from_the_window_are_stored() {
+        let gut = Verbindungen::aus_alt(&Alt::default(), true);
+        gut.pruefe(ARTEN).unwrap();
+        let mut v = gut.clone();
+        v.verbindungen[1].id = "api".into();
+        assert!(v.pruefe(ARTEN).is_err(), "same id twice");
+        let mut v = gut.clone();
+        v.verbindungen[0].modelle.normal = "gpt".into();
+        assert!(v.pruefe(ARTEN).is_err(), "model of no kind");
+        let mut v = gut.clone();
+        v.verbindungen[0].schluessel = Some("anderes-konto".into());
+        assert!(v.pruefe(ARTEN).is_err(), "someone else's keychain entry");
+        let mut v = gut.clone();
+        v.verbindungen[0].schluessel = Some(konto_fuer("api"));
+        v.pruefe(ARTEN).unwrap();
+        let mut v = gut.clone();
+        v.verbindungen[0].name = " ".into();
+        assert!(v.pruefe(ARTEN).is_err());
+        let mut v = gut;
+        v.tutoren.gefuehrt = Some("abo".into());
+        assert!(
+            v.pruefe(&ARTEN[..1]).is_err(),
+            "a kind this build cannot run"
+        );
+    }
+
+    #[test]
+    fn openai_api_requires_its_own_key_and_never_takes_the_shared_one() {
+        let arten = &[(ART_OPENAI_API, &["gpt-6.1-sol", "gpt-6-luna"][..])];
+        let base = || Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "chatgpt".into(),
+                name: "ChatGPT".into(),
+                art: ART_OPENAI_API.into(),
+                modelle: Modelle {
+                    normal: "gpt-6.1-sol".into(),
+                    schnell: "gpt-6-luna".into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some(openai_konto_fuer("chatgpt")),
+                rest: BTreeMap::new(),
+            }],
+            tutoren: Tutoren {
+                frei: Some("chatgpt".into()),
+                ..Tutoren::default()
+            },
+            rest: BTreeMap::new(),
+        };
+        base().pruefe(arten).unwrap();
+
+        let mut ohne = base();
+        ohne.verbindungen[0].schluessel = None;
+        assert!(ohne.pruefe(arten).is_err());
+
+        let mut geteilt = base();
+        geteilt.verbindungen[0].schluessel = Some(STANDARD_KONTO.into());
+        assert!(geteilt.pruefe(arten).is_err());
+
+        let mut anthropic_name = base();
+        anthropic_name.verbindungen[0].schluessel = Some(konto_fuer("chatgpt"));
+        assert!(anthropic_name.pruefe(arten).is_err());
+    }
+
+    #[test]
+    fn openai_abo_is_valid_without_a_key_field_and_rejected_with_one() {
+        let arten = &[(ART_OPENAI_ABO, &["gpt-6.1-sol", "gpt-6-luna"][..])];
+        let mut v = Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "chatgpt-abo".into(),
+                name: "ChatGPT-Abo".into(),
+                art: ART_OPENAI_ABO.into(),
+                modelle: Modelle {
+                    normal: "gpt-6.1-sol".into(),
+                    schnell: "gpt-6-luna".into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: None,
+                rest: BTreeMap::new(),
+            }],
+            tutoren: Tutoren {
+                frei: Some("chatgpt-abo".into()),
+                ..Tutoren::default()
+            },
+            rest: BTreeMap::new(),
+        };
+        v.pruefe(arten).unwrap();
+
+        v.verbindungen[0].schluessel = Some(OPENAI_ABO_KONTO.into());
+        assert!(v.pruefe(arten).is_err());
+    }
+
+    #[test]
+    fn google_api_requires_its_own_key_and_never_takes_another() {
+        let arten = &[(ART_GOOGLE_API, &["gemini-4-argon", "gemini-3.8-flash"][..])];
+        let base = || Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "gemini".into(),
+                name: "Gemini".into(),
+                art: ART_GOOGLE_API.into(),
+                modelle: Modelle {
+                    normal: "gemini-4-argon".into(),
+                    schnell: "gemini-3.8-flash".into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some(google_konto_fuer("gemini")),
+                rest: BTreeMap::new(),
+            }],
+            tutoren: Tutoren {
+                frei: Some("gemini".into()),
+                ..Tutoren::default()
+            },
+            rest: BTreeMap::new(),
+        };
+        base().pruefe(arten).unwrap();
+
+        let mut ohne = base();
+        ohne.verbindungen[0].schluessel = None;
+        assert!(ohne.pruefe(arten).is_err());
+
+        let mut standard = base();
+        standard.verbindungen[0].schluessel = Some(STANDARD_KONTO.into());
+        assert!(standard.pruefe(arten).is_err());
+
+        let mut openai_name = base();
+        openai_name.verbindungen[0].schluessel = Some(openai_konto_fuer("gemini"));
+        assert!(openai_name.pruefe(arten).is_err());
+
+        let mut anthropic_name = base();
+        anthropic_name.verbindungen[0].schluessel = Some(konto_fuer("gemini"));
+        assert!(anthropic_name.pruefe(arten).is_err());
+    }
+
+    #[test]
+    fn elevenlabs_keeps_its_own_key_and_no_tutor_may_take_it() {
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "stimme".into(),
+            name: "ElevenLabs".into(),
+            art: ART_ELEVENLABS.into(),
+            modelle: Modelle::default(),
+            schluessel: Some(elevenlabs_konto_fuer("stimme")),
+            rest: BTreeMap::new(),
+        });
+        v.pruefe(ARTEN).unwrap();
+
+        let mut ohne = v.clone();
+        ohne.verbindungen[1].schluessel = None;
+        assert!(ohne.pruefe(ARTEN).is_err());
+        let mut geliehen = v.clone();
+        geliehen.verbindungen[1].schluessel = Some(STANDARD_KONTO.into());
+        assert!(geliehen.pruefe(ARTEN).is_err());
+
+        // The brain's kinds never list it, so a tutor on it is refused.
+        v.tutoren.frei = Some("stimme".into());
+        assert!(v.pruefe(ARTEN).is_err());
+
+        // Even when `arten` lists ElevenLabs (with no models, so settings can create it),
+        // it passes `pruefe` as a connection, but no tutor may pick it.
+        let mit_el: &[(&str, &[&str])] = &[
+            (ART_API, &[OPUS, SONNET]),
+            (ART_ABO, &[OPUS, SONNET]),
+            (ART_ELEVENLABS, &[]),
+        ];
+        v.tutoren.frei = Some("api".into());
+        v.pruefe(mit_el).unwrap();
+        assert!(v
+            .waehle_frei("stimme", OPUS, "low", mit_el, AUFWAENDE)
+            .is_err());
+        v.tutoren.frei = Some("stimme".into());
+        assert!(v.pruefe(mit_el).is_err());
+    }
+}

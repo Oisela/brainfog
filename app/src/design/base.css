@@ -1,0 +1,666 @@
+/* Base elements and the shared building blocks (card, stage mark, cell, tabs, segmented
+   choice). The rules behind them are in design/REGELN.md. */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  /* The paper of the notebook (tokens.css); views with a surface of their own lie on top of it. */
+  background: var(--papier-bild), var(--paper);
+  background-size: var(--papier-mass), auto;
+  color: var(--ink);
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-lesemodus="an"] body {
+  font-size: calc(var(--lesetext) + 2px);
+  letter-spacing: 0.01em;
+  line-height: 1.6;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--titelfont);
+  margin: 0;
+  color: var(--ink);
+  text-wrap: balance;
+}
+/* Titles as in the draft: Inter in its display cut, a little tight, not black. */
+h1 {
+  font-size: var(--t-titel);
+  line-height: var(--lh-titel);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+h2 {
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+h3 {
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+}
+/* Headings inside reading text are sans and heavy, titles stay serif. */
+.lesetext h2,
+.lesetext h3 {
+  font-family: var(--sans);
+  font-weight: 700;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+/* No browser focus rings; one calm own ring, keyboard only. */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  color: var(--ink);
+}
+
+/* Every button has the same height (--knopf-h) and corners, so a row of them lines up; a long
+   label may still wrap to a second line instead of overflowing. */
+button {
+  background: transparent;
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s3);
+  min-height: var(--knopf-h);
+  vertical-align: middle;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease-out,
+    border-color 0.15s ease-out,
+    color 0.15s ease-out,
+    transform 0.1s ease-out;
+}
+button:hover {
+  background: var(--faint);
+  border-color: var(--muted);
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* The one main action of a view: the accent, so the eye finds it at once. */
+button.primaer {
+  background: var(--primaer-bg);
+  color: var(--primaer-text);
+  border-color: var(--primaer-bg);
+  font-weight: 600;
+}
+button.primaer:hover {
+  background: color-mix(in srgb, var(--primaer-bg) 86%, var(--ink));
+  border-color: color-mix(in srgb, var(--primaer-bg) 86%, var(--ink));
+}
+/* Disabled like every other button: white on a faded accent fell below 3 : 1 (UI-KLEIN V8). */
+button.primaer:disabled {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--rule);
+}
+/* A symbol beside a word; the symbol stays decoration, the word names the action. */
+button.mit-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+}
+button.mit-symbol > kbd {
+  margin-left: 0;
+}
+.symbol {
+  flex: none;
+  display: block;
+}
+/* A quiet text action inside a line (links between views). */
+button.verweis {
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  color: var(--accent);
+  text-align: left;
+}
+button.verweis:hover {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* A button with a shortcut ("Senden Strg+↵") keeps label and key on one line: the key is a small
+   hint beside the label, never a second line that makes the button taller than its neighbours. */
+button:has(> kbd) {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+button > kbd {
+  margin-left: var(--s2);
+  vertical-align: 1px;
+}
+button.primaer > kbd {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+input,
+select,
+textarea {
+  background: var(--sheet);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  transition: border-color 0.15s ease-out;
+}
+select option {
+  background-color: var(--sheet);
+  color: var(--ink);
+}
+/* Single-line fields stand as tall as the buttons beside them. */
+input:not([type="checkbox"], [type="radio"], [type="range"]),
+select {
+  min-height: var(--knopf-h);
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--muted);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+kbd {
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  /* Small things get half the corner, so they do not turn into pills. */
+  border-radius: calc(var(--r-sm) / 2);
+  padding: 0 var(--s1);
+}
+
+.gedaempft {
+  color: var(--muted);
+}
+.klein {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.mono {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.fehler {
+  color: var(--bad);
+}
+.warnung {
+  color: var(--due);
+}
+.erfolg {
+  color: var(--ok);
+}
+
+/* Card: a sheet on the paper. A hairline, no shadow. */
+.karte {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s4);
+}
+.stapel > * + * {
+  margin-top: var(--s2);
+}
+
+/* Small sans label above a block: sentence case, never all caps. */
+.etikett {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* ---- Stage mark: color and form, readable without color (letter inside). ---- */
+.mk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 20px;
+  border-radius: var(--r-xs);
+  font: 700 var(--t-xs) / 1 var(--sans);
+  letter-spacing: 0;
+  vertical-align: middle;
+}
+.mk-offen {
+  border: 1.5px dashed var(--st0);
+  color: var(--st0);
+}
+.mk-c {
+  border: 1.5px solid var(--st1);
+  color: var(--st1);
+}
+.mk-h,
+.mk-av {
+  border: 1.5px solid var(--st2);
+  color: var(--st2);
+  background: color-mix(in srgb, var(--st2) 16%, transparent);
+}
+.mk-a {
+  border: 1.5px solid var(--st3);
+  background: var(--st3);
+  color: var(--on3);
+}
+
+/* ---- Cell of the chapter grid: one topic, the same stage forms, bigger and clickable. ---- */
+.zelle {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  font: 600 var(--t-xs) / 1 var(--sans);
+  cursor: pointer;
+}
+.zelle.mk-offen {
+  border: 1.5px dashed var(--st0);
+  color: var(--muted);
+  background: transparent;
+}
+.zelle.mk-c {
+  border: 2px solid var(--st1);
+  color: var(--st1);
+  background: transparent;
+}
+.zelle.mk-h,
+.zelle.mk-av {
+  border: 1.5px solid var(--st2);
+  background: var(--st2);
+  color: var(--sheet);
+}
+/* A? is A that still waits for its stress test: H's fill with A's frame. */
+.zelle.mk-av {
+  border: 2px solid var(--st3);
+}
+.zelle.mk-a {
+  border: 1.5px solid var(--st3);
+  background: var(--st3);
+  color: var(--on3);
+  box-shadow: inset 0 0 0 2px var(--on3);
+}
+.zelle:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.zelle.naechste {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- Stage bar: A, A?, H, C, open, left to right (the most done first). ---- */
+.sbar {
+  display: flex;
+  height: 8px;
+  background: var(--faint);
+  border-radius: calc(var(--r-sm) / 2);
+  overflow: hidden;
+}
+.sbar i {
+  display: block;
+  height: 100%;
+  flex: none;
+  transition: width 0.2s ease-out;
+}
+.sbar .s-a {
+  background: var(--st3);
+}
+.sbar .s-av {
+  background: repeating-linear-gradient(135deg, var(--st3) 0 3px, var(--st2) 3px 6px);
+}
+.sbar .s-h {
+  background: var(--st2);
+}
+.sbar .s-c {
+  background: var(--st1);
+}
+
+/* ---- Tabs (chapters): wrap, never scroll sideways. ---- */
+.reiter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--s2);
+}
+.reiter > button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+  border-color: transparent;
+  color: var(--muted);
+}
+.reiter > button:hover {
+  color: var(--ink);
+}
+.reiter > button[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--faint);
+  border-color: var(--rule);
+  font-weight: 600;
+}
+.reiter .nr {
+  color: var(--accent);
+  font-weight: 600;
+}
+.reiter .anzahl {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* ---- Segmented choice (settings, tabs of a page): a quiet trough, the chosen part a green field. ---- */
+.auswahl {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+}
+.auswahl > button {
+  border: 0;
+  border-radius: calc(var(--r-sm) - 2px);
+  /* Trough and frame carry 6 px, so the group stands as tall as a button beside it. */
+  min-height: calc(var(--knopf-h) - 6px);
+  padding: 2px var(--s3);
+  font-size: var(--t-s);
+  font-weight: 500;
+  color: var(--muted);
+}
+.auswahl > button:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+.auswahl > button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.auswahl > button:active {
+  transform: none;
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ---- Switch (design/Schalter.tsx): on/off as a track with a knob, label beside it. Same height
+   as a button, no frame of its own; the track shows hover and state. ---- */
+.schalter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  border-color: transparent;
+  padding-inline: var(--s1);
+  text-align: left;
+  white-space: nowrap;
+}
+.schalter:hover {
+  background: transparent;
+  border-color: transparent;
+}
+.schalter:active:not(:disabled) {
+  transform: none;
+}
+.schalter-bahn {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-rund);
+  background: var(--rule-stark);
+  transition:
+    background-color 0.15s ease-out,
+    border-color 0.15s ease-out;
+}
+.schalter:hover .schalter-bahn {
+  border-color: var(--muted);
+}
+.schalter-knopf {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--sheet);
+  transition:
+    transform 0.15s ease-out,
+    background-color 0.15s ease-out;
+}
+.schalter[aria-checked="true"] .schalter-bahn {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.schalter[aria-checked="true"] .schalter-knopf {
+  transform: translateX(16px);
+  background: var(--on-accent);
+}
+
+/* ---- Status (open, running, solved, with help, mistake): a small colored mark and a colored
+   word. Color only ever repeats what the word says; the mark's form differs too (hollow for
+   open, half for running, full for done). ---- */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--status-farbe, var(--muted));
+}
+.status::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--status-farbe, var(--muted));
+  border-radius: calc(var(--r-xs) / 2);
+  background: var(--status-farbe, var(--muted));
+}
+.status-offen {
+  --status-farbe: var(--status-offen);
+  color: var(--muted);
+}
+.status-offen::before {
+  background: transparent;
+}
+.status-laeuft {
+  --status-farbe: var(--status-laeuft);
+}
+.status-laeuft::before {
+  background: linear-gradient(90deg, var(--status-laeuft) 50%, transparent 50%);
+}
+.status-geloest {
+  --status-farbe: var(--status-geloest);
+}
+.status-hilfe {
+  --status-farbe: var(--status-hilfe);
+}
+.status-fehler {
+  --status-farbe: var(--status-fehler);
+}
+
+/* ---- Explanation on demand (design/Hilfe.tsx): a quiet marker beside what it explains, the
+   text in a small sheet above the page. Fixed, so no scrolling container cuts it off. ---- */
+.hilfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  max-width: 100%;
+  vertical-align: bottom;
+}
+button.hilfe-zeichen {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  color: var(--muted);
+}
+/* A finger needs more room than the drawing. */
+button.hilfe-zeichen::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--s1));
+}
+button.hilfe-zeichen:hover,
+button.hilfe-zeichen[aria-expanded="true"] {
+  background: var(--faint);
+  color: var(--ink);
+}
+button.hilfe-zeichen:active:not(:disabled) {
+  transform: none;
+}
+.hilfe-text {
+  position: fixed;
+  z-index: var(--z-schwebend);
+  width: max-content;
+  max-width: min(320px, calc(100vw - var(--s4)));
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--muted);
+  border-radius: var(--r-xs);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 400;
+  line-height: var(--lh-s);
+  text-align: left;
+  /* Headings balance their lines; this text is no heading. */
+  text-wrap: wrap;
+  white-space: normal;
+  letter-spacing: 0;
+}
+
+/* ---- Dialog (design/Dialog.tsx): modal windows with focus trap and Esc ---- */
+.dialog-schleier {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dialog {
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s4);
+  max-width: min(560px, calc(100vw - 2 * var(--s4)));
+  max-height: calc(100vh - 2 * var(--s4));
+  overflow: auto;
+}
+.dialog:focus {
+  outline: none;
+}
+.dialog:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* A short confirmation that something changed (≤ 0.8 s, never looping). */
+@keyframes bestaetigt {
+  from {
+    background-color: var(--accent-soft);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.bestaetigt {
+  animation: bestaetigt 0.8s ease-out;
+}
+
+/* "Weniger Bewegung" (Einstellungen › Darstellung) stops everything. Only this switch decides: the
+   system's wish for less motion is not asked, since a desktop with its own animations off reports it
+   to every page (30. 11.). What draws itself must therefore be whole without its animation. */
+:root[data-anim="aus"] *,
+:root[data-anim="aus"] *::before,
+:root[data-anim="aus"] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Cell without stages (no progress logs yet): a plain numbered square. */
+.zelle.neutral {
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--ink);
+}
+
+/* While a width handle is dragged (layout/ziehbreite.ts): frames would swallow the pointer, and
+   text would be selected along the way. */
+:root.zieht {
+  cursor: col-resize;
+  user-select: none;
+}
+:root.zieht iframe {
+  pointer-events: none;
+}

@@ -1,0 +1,79 @@
+/* Bau: Neuerungen and the sortable tables of Feedback and Ideen. */
+.symbol-neuerungen { background: var(--x3); color: var(--on-accent); }
+
+/* A narrow window scrolls the table sideways, never the page. */
+.bau-tabelle-huelle {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-top: var(--s2);
+}
+.bau-tabelle {
+  min-width: 44rem;
+}
+.bau-tabelle td {
+  vertical-align: top;
+}
+.bau-tabelle th[aria-sort] {
+  padding-right: var(--s3);
+}
+.sort-knopf {
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+.sort-knopf:hover {
+  background: none;
+  color: var(--ink);
+}
+.bau-datum {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* Closed: one line, cut with "…"; open: the whole text. */
+.bau-text {
+  max-width: 28rem;
+}
+.bau-text summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bau-text details[open] summary {
+  white-space: normal;
+}
+.bau-text details > p {
+  margin: var(--s1) 0 0;
+  white-space: pre-wrap;
+}
+.bau-text .idee-id {
+  display: block;
+}
+.bau-antwort {
+  max-width: 24rem;
+}
+.bau-antwort p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.neuerungen-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin: var(--s2) 0 var(--s4);
+}
+/* The update notice's button, here in the row instead of the corner. */
+.neuerungen-kopf .update-hinweis {
+  position: static;
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  color: var(--ink);
+}
+.neu-probier {
+  margin-top: var(--s1);
+}

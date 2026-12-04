@@ -1,0 +1,124 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import type { BrettElement } from "../../../typen/BrettElement";
+import { PdfFenster } from "../ansichten/PdfFenster";
+import { ladePdf } from "../ansichten/pdf-laden";
+import { pdfLesen } from "../api";
+import { Dialog } from "../design/Dialog";
+import { SymbolBild } from "../design/SymbolBild";
+import { EINHEIT } from "./geometrie";
+import { pdfLeiste } from "./pdf-leiste";
+import { Text } from "./karten";
+import "./karten-k2.css";
+
+type Ausschnitt = Extract<BrettElement, { art: "ausschnitt" }>;
+
+/** No page wider than this, however small the cut-out: pdf.js would be asked for an absurd zoom. */
+const HOECHSTENS_PX = 2400;
+
+type Lage = { art: "laedt"; datei?: string } | { art: "da"; datei: string } | { art: "fehlt"; titel: string; grund: string; datei?: string };
+
+/**
+ * Card `ausschnitt` (BRETT-K2): the page of the PDF through the app's one PDF path (`pdf_lesen`,
+ * pdf.js), cut to `bereich`, with the source below and "Im PDF öffnen" (the PDF view, `PdfFenster`,
+ * with the place framed; on the page "Tutor" the sidebar beside the board, A8). A PDF missing on this device or kept back shows the element's text.
+ */
+export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSProperties }) {
+  const [lage, setLage] = useState<Lage>({ art: "laedt" });
+  const [offen, setOffen] = useState(false);
+  const [pdfFehler, setPdfFehler] = useState<string | null>(null);
+  const leinwand = useRef<HTMLCanvasElement>(null);
+  const { x, y, b, h } = el.bereich;
+  const breite = el.b * EINHEIT;
+
+  // Drawn already: a new width (he resizes the tile, F38) keeps the picture, scaled, until he stops.
+  const gezeigt = lage.art === "da";
+  useEffect(() => {
+    let aktuell = true;
+    // Cancels a drawing still running when the card goes or changes.
+    let schliesse: (() => void) | undefined;
+    if (!gezeigt) setLage({ art: "laedt" });
+    const neu = () =>
+      invoke<string>("brett_ausschnitt_pdf", { quelle: el.quelle })
+        .then(
+          async (datei) => {
+            if (!aktuell) return;
+            if (!gezeigt) setLage({ art: "laedt", datei });
+            try {
+              const d = await ladePdf(await pdfLesen(datei));
+              schliesse = d.schliesse;
+              // Closed as soon as the cut-out is drawn: no pdf.js document and worker per tile on the board.
+              try {
+                if (!aktuell) return;
+                if (el.seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${el.seite}.`;
+                // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
+                await d.zeichne(el.seite, leinwand.current!, Math.min(breite / b, HOECHSTENS_PX), { x, y, b, h });
+              } finally {
+                d.schliesse();
+              }
+              if (aktuell) setLage({ art: "da", datei });
+            } catch (e) {
+              if (aktuell) setLage({ art: "fehlt", titel: "PDF fehlt", grund: String(e), datei });
+            }
+          },
+          // The core refuses a source that is gone and the PDF of an exam kept back.
+          (e) => aktuell && setLage({ art: "fehlt", titel: String(e).includes("zurückgehalten") ? "PDF gesperrt" : "PDF fehlt", grund: String(e) }),
+        );
+    // Each drawing reads the whole PDF: while he drags the corner, only once he stops.
+    let warte: ReturnType<typeof setTimeout> | undefined;
+    if (gezeigt) warte = setTimeout(neu, 300);
+    else void neu();
+    return () => {
+      aktuell = false;
+      clearTimeout(warte);
+      schliesse?.();
+    };
+  }, [el.quelle, el.seite, breite, x, y, b, h]);
+
+  const datei = lage.datei;
+  const pfad = datei ?? el.quelle;
+  return (
+    <div className="brett-el brett-ausschnitt" data-id={el.id} style={style} role="figure" aria-label={`Ausschnitt: ${el.text}`}>
+      <div className="brett-ausschnitt-bild">
+        <canvas ref={leinwand} hidden={lage.art !== "da"} />
+        {lage.art === "laedt" && <p className="gedaempft">PDF wird geladen …</p>}
+        {lage.art === "fehlt" && (
+          <div className="brett-ausschnitt-ersatz">
+            <span className="etikett">{lage.titel}</span>
+            <p>
+              <Text text={el.text} />
+            </p>
+            <span className="mono gedaempft">{lage.grund}</span>
+          </div>
+        )}
+      </div>
+      <p className="brett-ausschnitt-quelle">
+        <span className="gedaempft" title={pfad}>
+          {pfad.split("/").pop()}, S. {el.seite}
+        </span>
+        {lage.art === "da" && (
+          <button
+            type="button"
+            aria-label="Im PDF öffnen"
+            title="Im PDF öffnen"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => (pdfLeiste.da() ? pdfLeiste.zeige(lage.datei, el.seite, "ich", { bereich: el.bereich }) : setOffen(true))}
+          >
+            <SymbolBild name="oeffnen" groesse={14} />
+          </button>
+        )}
+      </p>
+      {/* Dragged with the tool "Auswählen", the board makes the tile wider (BrettFlaeche, F38). */}
+      <span className="brett-ausschnitt-groesse" title="Ziehen: größer oder kleiner" aria-hidden />
+      {offen && datei && (
+        <Dialog className="dialog brett-ausschnitt-pdf" label={`PDF ${datei}`} onSchliessen={() => setOffen(false)} portal>
+          <button type="button" onClick={() => setOffen(false)}>
+            Schließen
+          </button>
+          <PdfFenster datei={datei} seite={el.seite} sprung={{ seite: el.seite, nr: 1, markiere: { bereich: el.bereich } }} onFehler={setPdfFehler} />
+          {pdfFehler && <p className="fehler">{pdfFehler}</p>}
+        </Dialog>
+      )}
+    </div>
+  );
+}

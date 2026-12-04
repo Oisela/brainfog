@@ -1,0 +1,133 @@
+import type { TutorApi } from "./api";
+import type { AppletEintrag, PanelStand } from "./typen";
+
+/** What the last answer offered as buttons. Nothing is opened before the learner clicks. */
+export interface Angebot {
+  hinweis: number | null;
+  applet: AppletEintrag | null;
+}
+
+export interface TutorZustand {
+  /** `null` while the first state is on its way. */
+  stand: PanelStand | null;
+  /** The question of the running turn and its text so far (streamed). */
+  frage: string | null;
+  live: string | null;
+  angebot: Angebot | null;
+  /** Applet the learner opened from an offer. */
+  applet: AppletEintrag | null;
+  /** One calm line about the last failed turn. */
+  zeile: string | null;
+}
+
+const LEER: TutorZustand = { stand: null, frage: null, live: null, angebot: null, applet: null, zeile: null };
+
+/**
+ * Drives the tutor panel. It holds no rules: whether the panel is grey, the cut after three
+ * sentences and which tool may offer what come from the core. Turns run one after another
+ * (the budget check in the core is not atomic), so a question while one is running is ignored.
+ */
+export class TutorSteuerung {
+  private z: TutorZustand = LEER;
+  private lauscher = new Set<() => void>();
+  private nr = 0;
+
+  constructor(private readonly api: TutorApi) {}
+
+  zustand = (): TutorZustand => this.z;
+
+  abonniere = (l: () => void): (() => void) => {
+    this.lauscher.add(l);
+    return () => this.lauscher.delete(l);
+  };
+
+  /** Fresh state from the core, e.g. after a key was set or a new lesson started. */
+  async lade(): Promise<void> {
+    const nr = ++this.nr;
+    try {
+      const stand = await this.api.stand();
+      if (nr === this.nr) this.setze({ stand });
+    } catch (e) {
+      if (nr === this.nr) this.setze({ stand: grau(text(e)) });
+    }
+  }
+
+  /** A new lesson: offers and an open applet belonged to the old one. */
+  neueLektion(): Promise<void> {
+    this.setze({ angebot: null, applet: null, zeile: null });
+    return this.lade();
+  }
+
+  laeuft(): boolean {
+    return this.z.frage !== null;
+  }
+
+  /** Asks one question. Only the text goes out; the core adds what the learner sees. */
+  async frage(eingabe: string): Promise<boolean> {
+    const frage = eingabe.trim();
+    if (!frage || this.laeuft() || !this.z.stand?.bereit) return false;
+    this.setze({ frage, live: "", angebot: null, applet: null, zeile: null });
+    try {
+      const a = await this.api.frage(frage, (t) => {
+        if (this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
+      });
+      const angebot =
+        a.hinweis_angeboten !== null || a.applet_angeboten !== null
+          ? { hinweis: a.hinweis_angeboten, applet: a.applet_angeboten }
+          : null;
+      // Shown at once; the core's state that follows holds the same exchange.
+      const stand = this.z.stand && {
+        ...this.z.stand,
+        verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }],
+      };
+      this.setze({ angebot, frage: null, live: null, stand, zeile: a.warnungen[0] ?? null });
+      await this.lade();
+      return true;
+    } catch (e) {
+      this.setze({ frage: null, live: null, zeile: text(e) });
+      // Budget or key may be gone now; the state then turns the panel grey.
+      await this.lade();
+      return false;
+    }
+  }
+
+  /** A new step: offers and an open applet belonged to the old one. */
+  schrittGewechselt(): void {
+    if (this.z.angebot || this.z.applet) this.setze({ angebot: null, applet: null });
+  }
+
+  /** The number of open hints changed (e.g. by `H`): an offered hint is stale now. */
+  hinweiseGeaendert(): void {
+    if (this.z.angebot?.hinweis != null) this.hinweisGeoeffnet();
+  }
+
+  /** The hint button was clicked and the lesson opened the hint. */
+  hinweisGeoeffnet(): void {
+    const a = this.z.angebot;
+    if (a) this.setze({ angebot: a.applet ? { ...a, hinweis: null } : null });
+  }
+
+  oeffneApplet(): void {
+    const applet = this.z.angebot?.applet ?? null;
+    if (applet) this.setze({ applet });
+  }
+
+  schliesseApplet(): void {
+    this.setze({ applet: null });
+  }
+
+  private setze(teil: Partial<TutorZustand>): void {
+    this.z = { ...this.z, ...teil };
+    for (const l of this.lauscher) l();
+  }
+}
+
+function grau(grund: string): PanelStand {
+  return { bereit: false, grund, budget: null, verlauf: [], laeuft: false };
+}
+
+function text(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return "Unbekannter Fehler.";
+}

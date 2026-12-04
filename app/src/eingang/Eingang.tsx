@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useState } from "react";
+import { Denkfeld } from "../lernen/Denkfeld";
+import { Markdown } from "../markdown/Markdown";
+import { useVault } from "../vault";
+import { tauriEingangApi, type EingangApi, type EingangStand, type KnotenVorschlag } from "./api";
+import "../lernen/lernen.css";
+import "./eingang.css";
+
+interface Props {
+  api?: EingangApi;
+}
+
+/** The last step, with its way back: there is no question before it. */
+interface Schritt {
+  satz: string;
+  zurueck: () => Promise<void>;
+}
+
+const ARTEN: Record<string, string> = {
+  aussage: "Aussage",
+  formel: "Formel",
+  begriff: "Begriff",
+  methode: "Methode",
+  aufgabe: "Aufgabe",
+  groessenordnung: "Größenordnung",
+  skizze: "Skizze",
+};
+
+function Zusatz({ titel, eintraege }: { titel: string; eintraege: string[] }) {
+  if (eintraege.length === 0) return null;
+  return (
+    <div className="eingang-zusatz">
+      <span className="etikett">{titel}</span>
+      <Markdown text={eintraege.map((e) => `- ${e}`).join("\n")} />
+    </div>
+  );
+}
+
+/** One proposal, open: everything it says, and the two fields that become the learner's own. */
+function Vorschlag({
+  k,
+  beschaeftigt,
+  onBestaetigen,
+  onAblehnen,
+}: {
+  k: KnotenVorschlag;
+  beschaeftigt: boolean;
+  onBestaetigen: (aussage: string, text: string, ohneOffene: boolean) => void;
+  onAblehnen: () => void;
+}) {
+  const [aussage, setAussage] = useState(k.aussage);
+  const [text, setText] = useState(k.text);
+  const offen = k.offen.length > 0;
+  const kopf = [k.art ? ARTEN[k.art] ?? k.art : null, ...k.themen.map((t) => t.titel), k.quelle && `von ${k.quelle}`];
+
+  return (
+    <div className="eingang-vorschlag" data-testid="vorschlag">
+      <p className="etikett">{kopf.filter(Boolean).join(" · ")}</p>
+      {k.hinweis && (
+        <div className="gedaempft klein eingang-hinweis">
+          <Markdown text={k.hinweis} />
+        </div>
+      )}
+      <Denkfeld
+        titel="Kernaussage, in deinen Worten"
+        wert={aussage}
+        onWert={setAussage}
+        onAbschicken={() => !offen && onBestaetigen(aussage, text, false)}
+        deaktiviert={beschaeftigt}
+      />
+      <Denkfeld
+        titel="Formel und Text, darf leer sein"
+        wert={text}
+        onWert={setText}
+        onAbschicken={() => !offen && onBestaetigen(aussage, text, false)}
+        deaktiviert={beschaeftigt}
+      />
+      {k.gueltig_wenn && (
+        <div className="eingang-zusatz">
+          <span className="etikett">Gilt, wenn</span>
+          <Markdown text={k.gueltig_wenn} />
+        </div>
+      )}
+      <Zusatz titel="Auch genannt" eintraege={k.aliase} />
+      <Zusatz titel="Grenzfälle" eintraege={k.grenzfaelle} />
+      <Zusatz titel="Fallen" eintraege={k.fallen} />
+      {offen && (
+        <p className="klein" data-testid="offene-verweise">
+          Baut auf etwas, das noch kein Knoten ist: {k.offen.map((o) => o.titel).join(", ")}. Bestätige das zuerst, oder
+          übernimm diesen Vorschlag ohne diese Verweise.
+        </p>
+      )}
+      <div className="wiederholen-knoepfe">
+        {!offen && (
+          <button className="primaer" disabled={beschaeftigt || !aussage.trim()} onClick={() => onBestaetigen(aussage, text, false)}>
+            Bestätigen <kbd>Strg+Enter</kbd>
+          </button>
+        )}
+        {offen && (
+          <button disabled={beschaeftigt || !aussage.trim()} onClick={() => onBestaetigen(aussage, text, true)}>
+            Ohne diese Verweise bestätigen
+          </button>
+        )}
+        <button disabled={beschaeftigt} onClick={onAblehnen}>
+          Ablehnen
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * „Eingang“: what an AI proposed waits here for a decision. Nothing reaches the vault without it,
+ * and the core statement is the learner's: he rewrites it before confirming. All rules are in
+ * `lern_core::eingang::knoten`.
+ */
+export function Eingang({ api = tauriEingangApi }: Props) {
+  const { vault } = useVault();
+  const [stand, setStand] = useState<EingangStand | null>(null);
+  const [offenId, setOffenId] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [schritt, setSchritt] = useState<Schritt | null>(null);
+  const [beschaeftigt, setBeschaeftigt] = useState(false);
+
+  const laden = useCallback(async () => {
+    const s = await api.stand();
+    setStand(s);
+    // The next one stays open, so a pile of proposals goes one after the other.
+    setOffenId((id) => (s.vorschlaege.some((k) => k.id === id) ? id : s.vorschlaege[0]?.id ?? null));
+  }, [api]);
+
+  useEffect(() => {
+    laden().catch((e) => setFehler(String(e)));
+  }, [laden, vault.root]);
+
+  async function tu(schrittTun: () => Promise<Schritt | null>) {
+    if (beschaeftigt) return;
+    setBeschaeftigt(true);
+    try {
+      const s = await schrittTun();
+      setSchritt(s);
+      setFehler(null);
+      await laden();
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      setBeschaeftigt(false);
+    }
+  }
+
+  function bestaetige(k: KnotenVorschlag, aussage: string, text: string, ohneOffene: boolean) {
+    void tu(async () => {
+      const u = await api.bestaetigen(k.id, k.stand, aussage, text, ohneOffene);
+      return { satz: `„${u.titel}“ ist jetzt ein Knoten.`, zurueck: () => api.zuruecknehmen(u.id, u.stand) };
+    });
+  }
+
+  function lehneAb(k: KnotenVorschlag) {
+    void tu(async () => {
+      await api.ablehnen(k.id, k.stand);
+      return { satz: `„${k.titel}“ ist abgelehnt.`, zurueck: () => api.zurueckholen(k.id) };
+    });
+  }
+
+  if (!stand) {
+    return (
+      <section className="ansicht">
+        <h1>Eingang</h1>
+        {fehler ? <p className="fehler">{fehler}</p> : <p className="gedaempft">Der Eingang wird gelesen …</p>}
+      </section>
+    );
+  }
+
+  return (
+    <section className="ansicht eingang">
+      <h1>Eingang</h1>
+      {schritt && (
+        <p className="eingang-schritt klein" role="status" data-testid="eingang-schritt">
+          <span>{schritt.satz}</span>
+          <button className="verweis" onClick={() => void tu(async () => (await schritt.zurueck(), null))}>
+            Rückgängig
+          </button>
+        </p>
+      )}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
+
+      {stand.vorschlaege.length === 0 ? (
+        <p className="gedaempft">Noch nichts im Eingang.</p>
+      ) : (
+        <ul className="eingang-liste" aria-label="Knoten-Vorschläge">
+          {stand.vorschlaege.map((k) => {
+            const auf = k.id === offenId;
+            return (
+              <li key={k.id}>
+                <button className="eingang-zeile" aria-expanded={auf} onClick={() => setOffenId(auf ? null : k.id)}>
+                  <span className="eingang-titel">
+                    <Markdown text={k.titel} />
+                  </span>
+                  {!auf && (
+                    <span className="klein gedaempft">
+                      <Markdown text={k.aussage} />
+                    </span>
+                  )}
+                </button>
+                {auf && (
+                  <Vorschlag
+                    key={k.stand}
+                    k={k}
+                    beschaeftigt={beschaeftigt}
+                    onBestaetigen={(a, t, o) => bestaetige(k, a, t, o)}
+                    onAblehnen={() => lehneAb(k)}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {stand.weitere > 0 && (
+        <p className="gedaempft klein" data-testid="eingang-weitere">
+          Dazu liegen hier {stand.weitere === 1 ? "ein weiterer Entwurf" : `${stand.weitere} weitere Entwürfe`}: Lektionen,
+          Prüfungen oder Applets. Die übernimmt die App noch nicht.
+        </p>
+      )}
+      {stand.kaputt.length > 0 && (
+        <div className="eingang-zusatz">
+          <span className="etikett">Nicht lesbar</span>
+          <ul className="klein gedaempft">
+            {stand.kaputt.map((k) => (
+              <li key={k} className="mono">
+                {k}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {stand.abgelehnt.length > 0 && (
+        <details className="eingang-abgelehnt">
+          <summary className="etikett">Abgelehnt ({stand.abgelehnt.length})</summary>
+          <ul className="eingang-liste">
+            {stand.abgelehnt.map((k) => (
+              <li key={k.id} className="eingang-abgelehnt-zeile">
+                <span>
+                  <Markdown text={k.titel} />
+                </span>
+                <button
+                  className="verweis klein"
+                  disabled={beschaeftigt}
+                  onClick={() => void tu(async () => (await api.zurueckholen(k.id), null))}
+                >
+                  Zurückholen
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}

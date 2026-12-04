@@ -1,0 +1,574 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { setzeKontext } from "../feedback/kontext";
+import { useNavigation } from "../layout/navigation";
+import { Denkfeld } from "../lernen/Denkfeld";
+import { Markdown } from "../markdown/Markdown";
+import { useLernt } from "../pomodoro/lernt";
+import { useVault } from "../vault";
+import { nachNote, neueRunde, rundenTaste, waehle, wirkungSatz, type Runde } from "./ablauf";
+import { tauriWiederholenApi, type Karte, type McErgebnis, type Wiederholen as Heute, type WiederholenApi } from "./api";
+import { KartenEditor, type Gespeichert } from "./KartenEditor";
+import "../lernen/lernen.css";
+import "./wiederholen.css";
+
+type Lage =
+  | { art: "laedt" }
+  | { art: "leer"; heute: Heute }
+  | { art: "fehler"; text: string }
+  | { art: "laeuft"; heute: Heute }
+  | { art: "fertig"; satz: string; heute: Heute };
+
+interface Props {
+  api?: WiederholenApi;
+}
+
+const ARTEN: Record<Karte["art"], string> = {
+  formel: "Formel",
+  begriff: "Begriff",
+  groessenordnung: "Größenordnung",
+  verwechslung: "Verwechslung",
+  mc: "Frage",
+};
+
+/** The grades the core knows as 1, 2, 3, in the words of the learner. */
+const BEWERTUNGEN = [
+  { note: 1, name: "Wusste ich nicht", hilfe: "Die Antwort war nicht da oder falsch. Die Karte kommt bald wieder." },
+  { note: 2, name: "Mit Mühe", hilfe: "Die Antwort stimmte, aber du musstest lange suchen oder warst unsicher." },
+  { note: 3, name: "Sofort gewusst", hilfe: "Die Antwort war gleich da und stimmte." },
+];
+
+function istTextfeld(el: Element | null): boolean {
+  return !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "text"));
+}
+
+function istBedienelement(el: Element | null): boolean {
+  return !!el && (el.tagName === "BUTTON" || el.tagName === "INPUT");
+}
+
+/** Everything the back of a card adds to the answer. */
+function Zusatz({ karte }: { karte: Karte }) {
+  return (
+    <>
+      {karte.gueltig_wenn && (
+        <div className="karte-zusatz">
+          <span className="etikett">Gilt, wenn</span>
+          <Markdown text={karte.gueltig_wenn} />
+        </div>
+      )}
+      {karte.grenzfaelle.length > 0 && (
+        <div className="karte-zusatz">
+          <span className="etikett">Grenzfälle</span>
+          <Markdown text={karte.grenzfaelle.map((g) => `- ${g}`).join("\n")} />
+        </div>
+      )}
+      {karte.fallen.length > 0 && (
+        <div className="karte-zusatz">
+          <span className="etikett">Fallen</span>
+          <Markdown text={karte.fallen.map((f) => `- ${f}`).join("\n")} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * „Wiederholen“: one card at a time on a quiet full surface. Space turns it over, 1/2/3 rate it,
+ * Esc ends the round without penalty. What is due, what counts and how it is scheduled comes
+ * from the core; here is only the order of one round.
+ */
+export function Wiederholen({ api = tauriWiederholenApi }: Props) {
+  const { vault } = useVault();
+  const { geheZu } = useNavigation();
+  const [lage, setLage] = useState<Lage>({ art: "laedt" });
+  const [runde, setRunde] = useState<Runde>(() => neueRunde([]));
+  useLernt(lage.art === "laeuft", runde);
+  const [stichworte, setStichworte] = useState("");
+  const [weissNicht, setWeissNicht] = useState(false);
+  const [gewaehlt, setGewaehlt] = useState<number[]>([]);
+  const [ergebnis, setErgebnis] = useState<McErgebnis | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  // The card is open for editing: the keys of the round rest, nothing about the round changes.
+  const [bearbeite, setBearbeite] = useState(false);
+  const [gespeichert, setGespeichert] = useState<Gespeichert | null>(null);
+  // "Zum Verbessern": the open sentence (`null` closed) and the card already marked.
+  const [grund, setGrund] = useState<string | null>(null);
+  const [vorgemerkt, setVorgemerkt] = useState<string | null>(null);
+  const sitzung = useRef<string | null>(null);
+  const feld = useRef<HTMLTextAreaElement>(null);
+  const flaeche = useRef<HTMLElement>(null);
+  // A key held or a second press while the core writes must not rate the next card.
+  const beschaeftigt = useRef(false);
+
+  const karte: Karte | undefined = runde.schlange[0];
+  const mehrfach = (karte?.richtig.length ?? 0) > 1;
+
+  useEffect(() => {
+    let aktiv = true;
+    api
+      .heute()
+      .then(async (heute) => {
+        if (!aktiv) return;
+        if (heute.karten.length === 0) {
+          setLage({ art: "leer", heute });
+          return;
+        }
+        const id = await api.starten();
+        if (!aktiv) {
+          void api.beenden(id).catch(() => {});
+          return;
+        }
+        sitzung.current = id;
+        setRunde(neueRunde(heute.karten));
+        setLage({ art: "laeuft", heute });
+      })
+      .catch((e) => aktiv && setLage({ art: "fehler", text: String(e) }));
+    return () => {
+      aktiv = false;
+      // Left with a shortcut in the middle of a round: it still has to end for the time to stop.
+      if (sitzung.current) void api.beenden(sitzung.current).catch(() => {});
+      sitzung.current = null;
+    };
+  }, [vault.root, api]);
+
+  useEffect(() => {
+    if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
+    setGespeichert(null);
+    // After a long answer the next card must not start scrolled down.
+    if (flaeche.current) flaeche.current.scrollTop = 0;
+  }, [karte?.id]);
+
+  useEffect(() => {
+    if (runde.phase === "stichworte") feld.current?.focus();
+  }, [runde.phase, karte?.id]);
+
+  async function beende() {
+    const id = sitzung.current;
+    sitzung.current = null;
+    if (lage.art !== "laeuft" || !id) {
+      geheZu("heute");
+      return;
+    }
+    try {
+      const wirkung = await api.beenden(id);
+      if (wirkung) setLage({ art: "fertig", satz: wirkungSatz(wirkung), heute: lage.heute });
+      else geheZu("heute");
+    } catch {
+      // The reviews are in the log already; only the sentence is missing.
+      geheZu("heute");
+    }
+  }
+
+  /** Runs one write to the core; on failure the card stays and says so. */
+  async function schreibend(tu: (id: string) => Promise<void>) {
+    const id = sitzung.current;
+    if (beschaeftigt.current || !id) return;
+    beschaeftigt.current = true;
+    try {
+      await tu(id);
+      setFehler(null);
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      beschaeftigt.current = false;
+    }
+  }
+
+  function naechste(note: number, ersatz?: Karte | null) {
+    const neu = nachNote(runde, note, ersatz);
+    setRunde(neu);
+    setStichworte("");
+    setWeissNicht(false);
+    setGewaehlt([]);
+    setErgebnis(null);
+    setGrund(null);
+    if (neu.schlange.length === 0) void beende();
+  }
+
+  /** The card as it is now, in its place in the round. The history hangs on the ID, not the text. */
+  function ersetzeKarte(neu: Karte | null) {
+    if (!neu) return;
+    setRunde((r) => ({ ...r, schlange: r.schlange.map((k) => (k.id === neu.id ? neu : k)) }));
+    // The places of the options may have changed.
+    setGewaehlt([]);
+  }
+
+  function nachSpeichern(g: Gespeichert) {
+    ersetzeKarte(g.karte);
+    setGespeichert(g);
+    setBearbeite(false);
+  }
+
+  async function nimmZurueck() {
+    if (!karte || !gespeichert) return;
+    try {
+      const g = await api.speichern(karte.id, gespeichert.stand, gespeichert.vorher);
+      ersetzeKarte(g.karte);
+      setGespeichert(null);
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  const schliesseEditor = useCallback(() => setBearbeite(false), []);
+
+  function bewerte(note: number) {
+    if (!karte) return;
+    void schreibend(async (id) => {
+      const ersatz = await api.bewerten(id, karte.id, note);
+      naechste(note, ersatz ?? null);
+    });
+  }
+
+  function schlecht() {
+    if (!karte) return;
+    void schreibend(async (id) => {
+      await api.schlecht(id, karte.id);
+      // Any grade but 1 takes the card out of the round; no review is written for it.
+      naechste(3);
+    });
+  }
+
+  /** Next to the grades, as in the design: a bad card is a verdict on the card, not on him. */
+  const schlechtKnopf = (
+    <button className="verweis" onClick={schlecht}>
+      Karte ist schlecht
+    </button>
+  );
+
+  function markieren(e: FormEvent) {
+    e.preventDefault();
+    const satz = grund?.trim();
+    if (!karte || !satz) return;
+    const id = karte.id;
+    void schreibend(async (s) => {
+      await api.markieren(s, id, satz);
+      setGrund(null);
+      setVorgemerkt(id);
+    });
+  }
+
+  /** Beside "Karte ist schlecht": the card stays, his sentence goes to "zum Verbessern". */
+  const verbessernKnopf =
+    karte && vorgemerkt === karte.id ? (
+      <span className="klein gedaempft" role="status">
+        Unter „zum Verbessern“ vorgemerkt.
+      </span>
+    ) : grund === null ? (
+      <button className="verweis" onClick={() => setGrund("")}>
+        Zum Verbessern
+      </button>
+    ) : (
+      <form className="zeile" onSubmit={markieren}>
+        <input
+          type="text"
+          aria-label="Was ist an der Karte schlecht?"
+          placeholder="Was ist schlecht daran?"
+          value={grund}
+          onChange={(e) => setGrund(e.target.value)}
+          autoFocus
+        />
+        <button type="submit" disabled={!grund.trim()}>
+          Merken
+        </button>
+      </form>
+    );
+
+  function zuDenOptionen(ohneWissen: boolean) {
+    setWeissNicht(ohneWissen);
+    setRunde((r) => ({ ...r, phase: "optionen" }));
+  }
+
+  function pruefe() {
+    if (!karte || gewaehlt.length === 0) return;
+    void schreibend(async (id) => {
+      const e = await api.mc(id, karte.id, { stichworte, weiss_nicht: weissNicht, gewaehlt });
+      setErgebnis(e);
+      setRunde((r) => ({ ...r, phase: "ergebnis" }));
+    });
+  }
+
+  function weiter() {
+    if (runde.phase === "frage") setRunde((r) => ({ ...r, phase: "antwort" }));
+    else if (runde.phase === "optionen") pruefe();
+    else if (runde.phase === "ergebnis" && ergebnis) naechste(ergebnis.note);
+  }
+
+  // The handler is registered once; it reads the latest state through this ref.
+  const aktion = useRef({ beende, bewerte, weiter, zuDenOptionen, setBearbeite, waehleNr: (_: number) => {} });
+  aktion.current = {
+    beende,
+    bewerte,
+    weiter,
+    zuDenOptionen,
+    setBearbeite,
+    waehleNr: (nr) => {
+      const o = karte?.optionen[nr];
+      if (o) setGewaehlt((g) => waehle(g, o.index, mehrfach));
+    },
+  };
+  const phase = useRef(runde.phase);
+  phase.current = runde.phase;
+  const laeuft = lage.art === "laeuft" && !bearbeite;
+
+  useEffect(() => {
+    if (!laeuft) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
+      const aktiv = document.activeElement;
+      const taste = rundenTaste(e, {
+        phase: phase.current,
+        imTextfeld: istTextfeld(aktiv),
+        aufBedienelement: istBedienelement(aktiv),
+      });
+      if (!taste) return;
+      e.preventDefault();
+      const a = aktion.current;
+      if (taste.art === "ende") void a.beende();
+      else if (taste.art === "weiter") a.weiter();
+      else if (taste.art === "note") a.bewerte(taste.note);
+      else if (taste.art === "option") a.waehleNr(taste.nr);
+      else if (taste.art === "bearbeiten") a.setBearbeite(true);
+      else a.zuDenOptionen(true);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [laeuft]);
+
+  const fertig = lage.art === "fertig";
+  useEffect(() => {
+    if (!fertig) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      geheZu("heute");
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fertig, geheZu]);
+
+  if (lage.art === "laedt") {
+    return (
+      <section className="ansicht">
+        <p className="gedaempft">Die Karten werden gelesen …</p>
+      </section>
+    );
+  }
+  if (lage.art === "fehler") {
+    return (
+      <section className="ansicht">
+        <h1>Wiederholen</h1>
+        <p className="fehler">Die Karten konnten nicht gelesen werden: {lage.text}</p>
+      </section>
+    );
+  }
+  if (lage.art === "leer") {
+    return (
+      <section className="ansicht">
+        <h1>Wiederholen</h1>
+        <p className="gedaempft wiederholen-leer">Heute ist nichts dran.</p>
+        {lage.heute.wartet_auf_stufe && (
+          <p className="gedaempft klein" data-testid="wartet-auf-stufe">
+            Manche Karten haben noch kein bekanntes Thema und kommen darum nicht dran.
+          </p>
+        )}
+        {lage.heute.neue_pausiert && (
+          <p className="gedaempft klein">Für heute reicht’s, neue Karten warten bis morgen.</p>
+        )}
+        <div className="wiederholen-knoepfe">
+          <button onClick={() => geheZu("heute")}>Zu Heute</button>
+        </div>
+      </section>
+    );
+  }
+  if (lage.art === "fertig") {
+    return (
+      <section className="wiederholen" aria-label="Wiederholen">
+        <div className="wiederholen-innen">
+          <p className="karte-frage" data-testid="wirkung">
+            {lage.satz}
+          </p>
+          {lage.heute.rueckstand && (
+            <p className="gedaempft klein">Der Rest verteilt sich auf die nächsten Tage.</p>
+          )}
+          <div className="wiederholen-knoepfe">
+            <button className="primaer" autoFocus onClick={() => geheZu("heute")}>
+              Zu Heute
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+  if (!karte) return null;
+
+  const rueckseite = runde.phase === "antwort" || runde.phase === "ergebnis";
+  const zeigeOptionen = runde.phase === "optionen" || runde.phase === "ergebnis";
+  const istErgebnis = runde.phase === "ergebnis";
+
+  return (
+    <section className="wiederholen" aria-label="Wiederholen" ref={flaeche}>
+      <div className="wiederholen-innen">
+        <header className="wiederholen-kopf">
+          <span className="etikett">
+            {karte.thema_titel ? `${karte.thema_titel} · ` : ""}
+            {ARTEN[karte.art]}
+            {karte.luecke ? " · Lückentext" : ""}
+          </span>
+          {!bearbeite && (
+            <span className="wiederholen-kopf-knoepfe">
+              <button className="verweis klein" onClick={() => setBearbeite(true)}>
+                Bearbeiten <kbd>E</kbd>
+              </button>
+              <button className="verweis klein" onClick={() => void beende()}>
+                Beenden <kbd>Esc</kbd>
+              </button>
+            </span>
+          )}
+        </header>
+
+        {bearbeite && (
+          <KartenEditor api={api} karte={karte.id} onGespeichert={nachSpeichern} onSchliessen={schliesseEditor} />
+        )}
+        {gespeichert && !bearbeite && (
+          <p className="karte-gespeichert klein" role="status" data-testid="karte-gespeichert">
+            <span>Gespeichert. Der Lernstand bleibt.</span>
+            <button className="verweis" onClick={() => void nimmZurueck()}>
+              Rückgängig
+            </button>
+          </p>
+        )}
+
+        {!bearbeite && (
+          <>
+        <div className="karte-frage" data-testid="frage">
+          <Markdown text={karte.frage} />
+        </div>
+        {karte.luecke && (
+          <div className="karte-frage" data-testid="luecke">
+            <Markdown text={karte.luecke} />
+          </div>
+        )}
+        {/* The task stays on the back of the card. Multiple choice only says what to do first. */}
+        {!zeigeOptionen && karte.auftrag && <p className="gedaempft">{karte.auftrag}</p>}
+        {karte.ohne_optionen && runde.phase === "frage" && (
+          <p className="gedaempft klein" data-testid="ohne-optionen">
+            Diesmal ohne Optionen, aus dem Kopf.
+          </p>
+        )}
+
+        {runde.phase === "frage" && (
+          <div className="wiederholen-knoepfe">
+            <button className="primaer" onClick={weiter}>
+              Antwort zeigen <kbd>Leertaste</kbd>
+            </button>
+          </div>
+        )}
+
+        {runde.phase === "stichworte" && (
+          <>
+            <Denkfeld
+              titel="Deine Stichworte, ein Satz reicht"
+              wert={stichworte}
+              onWert={setStichworte}
+              onAbschicken={() => stichworte.trim() && zuDenOptionen(false)}
+              feldRef={feld}
+              knopf="Zu den Optionen"
+            />
+            <div className="wiederholen-knoepfe">
+              <button onClick={() => zuDenOptionen(true)}>
+                Weiß ich nicht <kbd>Alt+W</kbd>
+              </button>
+            </div>
+          </>
+        )}
+
+        {zeigeOptionen && (
+          <>
+            {stichworte.trim() && <p className="gedaempft klein">Deine Stichworte: {stichworte.trim()}</p>}
+            {mehrfach && runde.phase === "optionen" && <p className="gedaempft klein">Mehrere sind richtig.</p>}
+            <ol className="karte-optionen">
+              {karte.optionen.map((o, i) => {
+                const gewaehlte = gewaehlt.includes(o.index);
+                const richtig = karte.richtig.includes(o.index);
+                const klasse = `karte-option${istErgebnis ? (richtig ? " richtig" : gewaehlte ? " falsch" : "") : ""}`;
+                return (
+                  <li key={o.index}>
+                    <button
+                      className={klasse}
+                      aria-pressed={gewaehlte}
+                      disabled={istErgebnis}
+                      onClick={() => setGewaehlt((g) => waehle(g, o.index, mehrfach))}
+                    >
+                      {istErgebnis && (richtig || gewaehlte) && (
+                        <span className="karte-option-symbol" aria-hidden="true">
+                          {richtig ? "✓" : "✗"}
+                        </span>
+                      )}
+                      <kbd>{i + 1}</kbd>
+                      <Markdown text={o.text} />
+                    </button>
+                    {istErgebnis && (richtig || gewaehlte) && (
+                      <span className={richtig ? "status status-geloest" : "status status-fehler"}>
+                        {richtig ? (gewaehlte ? "richtig" : "richtig, nicht gewählt") : "falsch gewählt"}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        )}
+
+        {runde.phase === "optionen" && (
+          <div className="wiederholen-knoepfe">
+            <button className="primaer" disabled={gewaehlt.length === 0} onClick={pruefe}>
+              Prüfen <kbd>Leertaste</kbd>
+            </button>
+          </div>
+        )}
+
+        {rueckseite && (
+          <div className="karte-rueckseite">
+            {karte.antwort && <Markdown text={karte.antwort} />}
+            <Zusatz karte={karte} />
+            {karte.quelle && <p className="gedaempft klein">Quelle: {karte.quelle}</p>}
+          </div>
+        )}
+
+        {runde.phase === "antwort" && (
+          <div className="wiederholen-knoepfe wiederholen-haftend">
+            <div className="wiederholen-knoepfe" role="group" aria-label="Wie gut saß die Antwort?">
+              {BEWERTUNGEN.map((b) => (
+                <button
+                  key={b.note}
+                  className={b.note === 3 ? "primaer" : undefined}
+                  title={b.hilfe}
+                  onClick={() => bewerte(b.note)}
+                >
+                  {b.name} <kbd>{b.note}</kbd>
+                </button>
+              ))}
+            </div>
+            {schlechtKnopf}
+            {verbessernKnopf}
+          </div>
+        )}
+
+        {runde.phase === "ergebnis" && (
+          <div className="wiederholen-knoepfe wiederholen-haftend">
+            <button className="primaer" onClick={weiter}>
+              Weiter <kbd>Leertaste</kbd>
+            </button>
+            {schlechtKnopf}
+            {verbessernKnopf}
+          </div>
+        )}
+
+          </>
+        )}
+
+        {fehler && <p className="fehler klein">Nicht gespeichert: {fehler}</p>}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,169 @@
+import { invoke } from "@tauri-apps/api/core";
+import { lies } from "../einstellungen/speicher";
+import { tutorBudget, tutorBudgetVerbindungSetzen } from "./api";
+import type { Budgetstand } from "./typen";
+
+/** Mirrors `lern_core::verbindungen` (`docs/format/verbindungen.md`). */
+export interface Verbindung {
+  id: string;
+  name: string;
+  art: string;
+  modelle: { normal: string; schnell: string; [weiter: string]: unknown };
+  schluessel?: string;
+  /** Fields of later versions travel along unchanged, here and in every object of the file. */
+  [weiter: string]: unknown;
+}
+
+export interface Verbindungen {
+  schema: string;
+  verbindungen: Verbindung[];
+  tutoren: {
+    frei?: string;
+    vorbereiten?: string;
+    gefuehrt?: string;
+    frei_aufwand?: string;
+    vorbereiten_aufwand?: string;
+    [weiter: string]: unknown;
+  };
+  [weiter: string]: unknown;
+}
+
+/** The keychain entry correction, generated exams, sheets and the lesson panel read as well. */
+export const STANDARD_KONTO = "anthropic-api-key";
+export const OPENAI_KONTO = "openai-api-key";
+export const GOOGLE_KONTO = "google-api-key";
+export const ELEVENLABS_KONTO = "elevenlabs-api-key";
+
+/** Fired on `window` after the settings changed a connection, so the hint at the top can check again. */
+export const VERBINDUNGEN_GEAENDERT = "lern:verbindungen-geaendert";
+
+export interface ArtWahl {
+  art: string;
+  name: string;
+  modelle: { id: string; name: string; hinweis: string }[];
+}
+
+export interface VerbindungenStand {
+  daten: Verbindungen;
+  arten: ArtWahl[];
+  schluessel_da: Partial<Record<string, boolean>>;
+  /** The file cannot be read (why); then nothing is stored until `neuAnlegen`. */
+  kaputt?: string | null;
+  /** A subscription connection exists and `claude` is signed in; the shell asks on every read. */
+  abo_angemeldet?: boolean;
+}
+
+export interface VerbindungenApi {
+  lesen(): Promise<VerbindungenStand>;
+  speichern(daten: Verbindungen): Promise<void>;
+  keySetzen(id: string, key: string): Promise<void>;
+  keyEntfernen(id: string): Promise<void>;
+  /** Puts the unreadable file aside and writes a new one; returns the old file's new name. */
+  neuAnlegen(): Promise<string>;
+  /** Whether the connection answers now, in one sentence; rejects with why not. Costs nothing. */
+  testen(id: string): Promise<string>;
+  /** Spent and the limits per connection; they live in the vault (`ki.json`, `ausgaben/`). */
+  budget(): Promise<Budgetstand>;
+  grenzeSetzen(id: string, usd: number | null): Promise<Budgetstand>;
+}
+
+/** What this device kept before connections (#268 and the default of guided sessions). */
+function alt() {
+  return {
+    abo: lies("lern.tutorMotor") === "abo",
+    abo_modell: lies("lern.tutorAboModell"),
+    gefuehrt_modell: lies("lern.tutorModell"),
+  };
+}
+
+export const tauriVerbindungenApi: VerbindungenApi = {
+  // The old settings only count the first time, when the shell has no file yet.
+  lesen: () => invoke<VerbindungenStand>("verbindungen_lesen", { alt: alt() }),
+  speichern: (daten) => invoke<void>("verbindungen_speichern", { daten }),
+  keySetzen: (id, key) => invoke<void>("verbindung_key_setzen", { id, key }),
+  keyEntfernen: (id) => invoke<void>("verbindung_key_entfernen", { id }),
+  neuAnlegen: () => invoke<string>("verbindungen_neu_anlegen", { alt: alt() }),
+  testen: (id) => invoke<string>("verbindung_testen", { id }),
+  budget: tutorBudget,
+  grenzeSetzen: tutorBudgetVerbindungSetzen,
+};
+
+let eingerichtet: Promise<unknown> | null = null;
+
+/**
+ * Once per start, before a tutor asks for its state: the shell writes the file from the old
+ * settings the first time, so a tutor never runs on the wrong way until the settings are opened.
+ */
+export function einrichten(): Promise<unknown> {
+  eingerichtet ??= tauriVerbindungenApi.lesen().catch(() => null);
+  return eingerichtet;
+}
+
+/** The connection whose key the rest of the app reads, if the file still has one. */
+export function standardVerbindung(daten: Verbindungen): Verbindung | undefined {
+  return daten.verbindungen.find((v) => v.schluessel === STANDARD_KONTO);
+}
+
+/**
+ * A new connection of a kind, with the shell's key account for its own key. Without a standard API
+ * connection left, a new API connection becomes it, so the shared key can always be set.
+ */
+export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindung {
+  let n = vorhanden.length + 1;
+  while (vorhanden.some((v) => v.id === `v${n}`)) n++;
+  const id = `v${n}`;
+  const normal = art.modelle[0]?.id ?? "";
+  const schnell = (art.modelle[1] ?? art.modelle[0])?.id ?? "";
+  const name =
+    art.art === "anthropic-api"
+      ? `API-Schlüssel ${n}`
+      : art.art === "openai-api"
+        ? `ChatGPT ${n}`
+        : art.art === "google-api"
+          ? `Gemini ${n}`
+          : art.art === "openai-abo"
+            ? `ChatGPT-Abo ${n}`
+            : art.art === "elevenlabs"
+              ? `ElevenLabs ${n}`
+              : `Claude-Abo ${n}`;
+  const schluessel =
+    art.art === "anthropic-api"
+      ? vorhanden.some((v) => v.schluessel === STANDARD_KONTO)
+        ? `${STANDARD_KONTO}-${id}`
+        : STANDARD_KONTO
+      : art.art === "openai-api"
+        ? `${OPENAI_KONTO}-${id}`
+        : art.art === "google-api"
+          ? `${GOOGLE_KONTO}-${id}`
+          : art.art === "elevenlabs"
+            ? `${ELEVENLABS_KONTO}-${id}`
+            : undefined;
+  return {
+    id,
+    name,
+    art: art.art,
+    modelle: { normal, schnell },
+    ...(schluessel ? { schluessel } : {}),
+  };
+}
+
+/** Which tutors run on the connection; without its own, the guided tutor takes the free one's. */
+export function nutzer(daten: Verbindungen, id: string): string {
+  const frei = daten.tutoren.frei === id;
+  const gefuehrt = (daten.tutoren.gefuehrt ?? daten.tutoren.frei) === id;
+  if (frei && gefuehrt) return "Freier und geführter Tutor";
+  if (frei) return "Freier Tutor";
+  if (gefuehrt) return "Geführter Tutor";
+  if (daten.tutoren.vorbereiten === id) return "Lektion";
+  return "Kein Tutor";
+}
+
+/** Without the connection: tutors that named it fall back to the first one left. */
+export function ohne(daten: Verbindungen, id: string): Verbindungen {
+  const verbindungen = daten.verbindungen.filter((v) => v.id !== id);
+  const erste = verbindungen[0]?.id;
+  const frei = daten.tutoren.frei === id ? erste : daten.tutoren.frei;
+  const gefuehrt = daten.tutoren.gefuehrt === id ? undefined : daten.tutoren.gefuehrt;
+  const vorbereiten = daten.tutoren.vorbereiten === id ? undefined : daten.tutoren.vorbereiten;
+  return { ...daten, verbindungen, tutoren: { ...daten.tutoren, frei, gefuehrt, vorbereiten } };
+}

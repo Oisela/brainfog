@@ -1,0 +1,583 @@
+import { useEffect, useRef, useState } from "react";
+import { Hilfe } from "../design/Hilfe";
+import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
+import { Zeile } from "../einstellungen/Zeile";
+import { budgetAusEingabe } from "./BudgetEinstellung";
+import { zeitraumText } from "./gefuehrt/BudgetLink";
+import type { Budgetstand } from "./typen";
+import { freiSteuerung } from "./frei/steuerung";
+import { VerbindungTesten } from "./VerbindungTesten";
+import {
+  neueVerbindung,
+  nutzer,
+  ohne,
+  standardVerbindung,
+  STANDARD_KONTO,
+  tauriVerbindungenApi,
+  VERBINDUNGEN_GEAENDERT,
+  type ArtWahl,
+  type Verbindung,
+  type Verbindungen,
+  type VerbindungenApi,
+  type VerbindungenStand,
+} from "./verbindungen";
+
+const STANDARD_HILFE =
+  "Korrektur, KI-Probeprüfung, Blatt-Lesen und das Tutor-Panel in der Lektion nutzen immer den Schlüssel dieser Verbindung.";
+
+/** "Opus 5.5" for "claude-opus-5-5"; an id this build does not know stays as it is. */
+function modellName(art: ArtWahl | null, id: string): string {
+  return art?.modelle.find((m) => m.id === id)?.name.replace(/^Claude /, "") ?? id;
+}
+
+const ART_NAMEN: Record<string, string> = {
+  "anthropic-api": "Anthropic-API",
+  "openai-api": "ChatGPT-API",
+  "openai-abo": "ChatGPT-Abo",
+  "google-api": "Gemini-API",
+  "claude-abo": "Claude-Abo",
+  elevenlabs: "ElevenLabs",
+};
+const artName = (art: string) => ART_NAMEN[art] ?? art;
+const keyPlatzhalter = (art: string) =>
+  art === "anthropic-api" ? "sk-ant-…" : art === "openai-api" ? "sk-…" : "API-Schlüssel";
+
+/**
+ * Settings › Verbindungen: the ways to a model on this device as a list, and which tutor takes
+ * which. Every change is stored at once and says so at its row; keys go straight to the keychain
+ * and never come back.
+ */
+/** The panel turns grey or ready with its connection, and the hint at the top checks again. */
+function geaendert() {
+  void freiSteuerung.lade();
+  window.dispatchEvent(new Event(VERBINDUNGEN_GEAENDERT));
+}
+
+export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: VerbindungenApi }) {
+  const [stand, setStand] = useState<VerbindungenStand | null>(null);
+  const [zeile, setZeile] = useState<{ text: string; fehler: boolean } | null>(null);
+  const [offen, setOffen] = useState<string | null>(null);
+  const [budget, setBudget] = useState<Budgetstand | null>(null);
+  const { melde } = useGespeichert();
+
+  useEffect(() => {
+    let aktiv = true;
+    api.lesen().then(
+      (s) => aktiv && setStand(s),
+      (e) => aktiv && setZeile({ text: String(e), fehler: true }),
+    );
+    // Without a vault there is no budget; the rows then simply show none.
+    api.budget().then(
+      (b) => aktiv && setBudget(b),
+      () => {},
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [api]);
+
+  if (!stand) {
+    return zeile ? <p className="fehler klein">{zeile.text}</p> : <p className="gedaempft klein">Verbindungen werden gelesen …</p>;
+  }
+  if (stand.kaputt) {
+    return (
+      <Kaputt
+        grund={stand.kaputt}
+        onNeu={async () => {
+          const name = await api.neuAnlegen();
+          setStand(await api.lesen());
+          melde("v-liste");
+          setZeile({ text: `Neu angelegt. Die alte Datei liegt daneben als ${name}.`, fehler: false });
+          geaendert();
+        }}
+      />
+    );
+  }
+  const { daten, arten } = stand;
+  const standard = standardVerbindung(daten);
+
+  async function speichere(neu: Verbindungen, wo: string): Promise<boolean> {
+    try {
+      await api.speichern(neu);
+      setStand((s) => s && { ...s, daten: neu });
+      setZeile(null);
+      melde(wo);
+      geaendert();
+      return true;
+    } catch (e) {
+      setZeile({ text: String(e), fehler: true });
+      return false;
+    }
+  }
+
+  const aendere = (v: Verbindung) =>
+    void speichere({ ...daten, verbindungen: daten.verbindungen.map((x) => (x.id === v.id ? v : x)) }, `v-${v.id}`);
+
+  // The error goes back to the row, next to the key field: under the list it is out of sight.
+  async function schluessel(id: string, key: string | null): Promise<string | null> {
+    try {
+      await (key === null ? api.keyEntfernen(id) : api.keySetzen(id, key));
+      setStand((s) => s && { ...s, schluessel_da: { ...s.schluessel_da, [id]: key !== null } });
+      setZeile(null);
+      melde(`v-${id}`);
+      geaendert();
+      return null;
+    } catch (e) {
+      return String(e);
+    }
+  }
+
+  async function grenze(id: string, usd: number | null) {
+    try {
+      setBudget(await api.grenzeSetzen(id, usd));
+      setZeile(null);
+      melde(`v-${id}`);
+    } catch (e) {
+      setZeile({ text: String(e), fehler: true });
+    }
+  }
+
+  const tutor = (welcher: "frei" | "gefuehrt", wert: string) =>
+    void speichere({ ...daten, tutoren: { ...daten.tutoren, [welcher]: wert || undefined } }, `z-${welcher}`);
+
+  const artVon = (v: Verbindung) => arten.find((a) => a.art === v.art) ?? null;
+  const optionen = daten.verbindungen
+    .filter((v) => {
+      const a = artVon(v);
+      return !a || a.modelle.length > 0;
+    })
+    .map((v) => (
+      <option key={v.id} value={v.id} disabled={!artVon(v)}>
+        {`${v.name} (${modellName(artVon(v), v.modelle.normal)})`}
+      </option>
+    ));
+
+  return (
+    <>
+      <section className="breit" aria-labelledby="h-verbindungen" data-testid="verbindungen">
+        <h2 id="h-verbindungen">
+          <Hilfe name="Deine Verbindungen" text="Je Zeile ein Weg zu einem Modell, etwa ein API-Schlüssel oder ein Abo. Ein Klick öffnet Name, Modelle und Schlüssel. Gilt nur auf diesem Gerät.">
+            Deine Verbindungen
+          </Hilfe>
+        </h2>
+        {daten.verbindungen.length === 0 ? (
+          <p className="gedaempft">Noch keine Verbindung. Leg eine an, dann kann der Tutor antworten.</p>
+        ) : (
+          <ul className="vliste">
+            {daten.verbindungen.map((v) => (
+              <VerbindungZeile
+                key={v.id}
+                v={v}
+                art={artVon(v)}
+                istStandard={v === standard}
+                nutzung={nutzer(daten, v.id)}
+                schluesselDa={stand.schluessel_da[v.id]}
+                aboAngemeldet={stand.abo_angemeldet === true}
+                api={api}
+                offen={offen === v.id}
+                onOffen={() => setOffen(offen === v.id ? null : v.id)}
+                onAendere={aendere}
+                onLoesche={() => {
+                  setOffen(null);
+                  void speichere(ohne(daten, v.id), "v-liste");
+                }}
+                onSchluessel={(k) => schluessel(v.id, k)}
+                budget={budget}
+                onGrenze={(usd) => void grenze(v.id, usd)}
+              />
+            ))}
+          </ul>
+        )}
+        <NeueVerbindung
+          arten={arten}
+          vorhanden={daten.verbindungen}
+          onAnlegen={async (v) => {
+            if (await speichere({ ...daten, verbindungen: [...daten.verbindungen, v] }, "v-liste")) setOffen(v.id);
+          }}
+        />
+        {zeile && (
+          <p className={zeile.fehler ? "fehler klein" : "gedaempft klein"} role="status">
+            {zeile.text}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="h-zuordnung" data-testid="zuordnung">
+        <h2 id="h-zuordnung">Wer nutzt welche Verbindung</h2>
+        <Zeile name="Freier Tutor" hilfe="Das Gespräch neben dem Stoff. Nimmt das Modell „normal“.">
+          <span className="zeile-knoepfe">
+            <GespeichertMarke zeile="z-frei" />
+            <select aria-label="Verbindung des freien Tutors" value={daten.tutoren.frei ?? ""} onChange={(e) => tutor("frei", e.target.value)}>
+              {!daten.tutoren.frei && <option value="">Keine</option>}
+              {optionen}
+            </select>
+          </span>
+        </Zeile>
+        <Zeile name="Geführter Tutor" hilfe="Sitzungen mit Plan. Eine neue Sitzung bietet „normal“ (vorgewählt) und „schnell“ an.">
+          <span className="zeile-knoepfe">
+            <GespeichertMarke zeile="z-gefuehrt" />
+            <select aria-label="Verbindung des geführten Tutors" value={daten.tutoren.gefuehrt ?? ""} onChange={(e) => tutor("gefuehrt", e.target.value)}>
+              <option value="">Wie der freie Tutor</option>
+              {optionen}
+            </select>
+          </span>
+        </Zeile>
+        <Zeile name="Korrektur, Probeprüfung, Blatt, Lektion" hilfe={STANDARD_HILFE}>
+          <span className={standard ? undefined : "gedaempft"} data-testid="standard-verbindung">
+            {standard ? standard.name : "Keine Standard-API-Verbindung"}
+          </span>
+        </Zeile>
+      </section>
+    </>
+  );
+}
+
+/** The one way back from a file this version cannot read. */
+function Kaputt({ grund, onNeu }: { grund: string; onNeu: () => Promise<void> }) {
+  const [fehler, setFehler] = useState<string | null>(null);
+  return (
+    <section className="breit" aria-labelledby="h-verbindungen" data-testid="verbindungen-kaputt">
+      <h2 id="h-verbindungen">Deine Verbindungen</h2>
+      <p>
+        <Hilfe name="Was genau" text={grund}>
+          Die Datei mit deinen Verbindungen lässt sich nicht lesen. Bis sie neu angelegt ist, bleiben die Tutoren still.
+        </Hilfe>
+      </p>
+      <p className="zeile-knoepfe">
+        <button type="button" className="primaer" onClick={() => onNeu().catch((e) => setFehler(String(e)))}>
+          Verbindungen neu anlegen
+        </button>
+      </p>
+      <p className="gedaempft klein">Die alte Datei bleibt als verbindungen.kaputt-‹Datum›.json daneben liegen, deine Schlüssel bleiben im Schlüsselbund.</p>
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function ModellWahl({ id, art, wert, onWahl }: { id: string; art: ArtWahl; wert: string; onWahl: (m: string) => void }) {
+  return (
+    <select id={id} value={wert} onChange={(e) => onWahl(e.target.value)}>
+      {!art.modelle.some((m) => m.id === wert) && <option value={wert}>{wert}</option>}
+      {art.modelle.map((m) => (
+        <option key={m.id} value={m.id}>{`${m.name} (${m.hinweis})`}</option>
+      ))}
+    </select>
+  );
+}
+
+function VerbindungZeile({
+  v,
+  art,
+  istStandard,
+  nutzung,
+  schluesselDa,
+  aboAngemeldet,
+  api,
+  offen,
+  onOffen,
+  onAendere,
+  onLoesche,
+  onSchluessel,
+  budget,
+  onGrenze,
+}: {
+  v: Verbindung;
+  art: ArtWahl | null;
+  istStandard: boolean;
+  nutzung: string;
+  schluesselDa: boolean | undefined;
+  aboAngemeldet: boolean;
+  api: VerbindungenApi;
+  offen: boolean;
+  onOffen: () => void;
+  onAendere: (v: Verbindung) => void;
+  onLoesche: () => void;
+  onSchluessel: (key: string | null) => Promise<string | null>;
+  budget: Budgetstand | null;
+  onGrenze: (usd: number | null) => void;
+}) {
+  const [name, setName] = useState(v.name);
+  const [key, setKey] = useState("");
+  const [keyFehler, setKeyFehler] = useState<string | null>(null);
+  const [keyLaeuft, setKeyLaeuft] = useState(false);
+  const [frage, setFrage] = useState(false);
+  const keyFeld = useRef<HTMLInputElement>(null);
+  const loeschen = useRef<HTMLButtonElement>(null);
+  const p = `v-${v.id}`;
+
+  async function keyAktion(wert: string | null) {
+    if (keyLaeuft) return;
+    setKeyLaeuft(true);
+    try {
+      const fehler = await onSchluessel(wert);
+      setKeyFehler(fehler);
+      if (!fehler) {
+        if (wert !== null) setKey("");
+        // Removing unmounts the focused "Entfernen" button; keep focus in the field so Ctrl+V works at once.
+        else keyFeld.current?.focus();
+      }
+    } finally {
+      setKeyLaeuft(false);
+    }
+  }
+
+  function umbenennen() {
+    const n = name.trim();
+    if (n && n !== v.name) onAendere({ ...v, name: n });
+    else setName(v.name);
+  }
+
+  const eigene = budget?.budget_je_verbindung[v.id];
+  // Costs per call: a connection with a key. Others (a subscription) have nothing to count.
+  const verbrauch = !v.schluessel
+    ? art && "kein Budget nötig"
+    : budget &&
+      `${(budget.ausgegeben_je_verbindung[v.id] ?? 0).toFixed(2)} $${eigene === undefined ? "" : ` von ${eigene.toFixed(2)} $`}${zeitraumText(budget.zeitraum)}`;
+
+  const zustand = !art
+    ? { klasse: "status-fehler", wort: "nicht in diesem Build" }
+    : v.schluessel && schluesselDa !== true
+      ? { klasse: "status-offen", wort: schluesselDa === undefined ? "Schlüssel ungeprüft" : "Schlüssel fehlt" }
+      : art.art === "claude-abo" && !aboAngemeldet
+        ? { klasse: "status-offen", wort: "nicht angemeldet" }
+        : { klasse: "status-geloest", wort: "bereit" };
+
+  const hatModelle = art ? art.modelle.length > 0 : Boolean(v.modelle.normal || v.modelle.schnell);
+
+  return (
+    <li data-testid={`verbindung-${v.id}`}>
+      <button type="button" className="vzeile" aria-expanded={offen} aria-controls={`${p}-detail`} onClick={onOffen}>
+        <b>{v.name}</b>
+        <span className="gedaempft">{artName(v.art)}</span>
+        {hatModelle && <span className="gedaempft">{`${modellName(art, v.modelle.normal)} · schnell ${modellName(art, v.modelle.schnell)}`}</span>}
+        <span className="gedaempft">{nutzung}</span>
+        {verbrauch && <span className="gedaempft">{verbrauch}</span>}
+        <span className="vzeile-marken">
+          {istStandard && <span className="vmarke">Standard</span>}
+          <span className={`status ${zustand.klasse}`}>{zustand.wort}</span>
+        </span>
+      </button>
+      {offen && (
+        <div className="vdetail" id={`${p}-detail`}>
+          <label htmlFor={`${p}-name`}>Name</label>
+          <span className="vdetail-wert">
+            <input
+              id={`${p}-name`}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={umbenennen}
+              onKeyDown={(e) => e.key === "Enter" && umbenennen()}
+            />
+            <GespeichertMarke zeile={p} />
+          </span>
+          {!art && <p className="voll gedaempft klein">Diese Fassung der App kann diese Art nicht nutzen: nicht eingebaut oder neuer als die App. Die Verbindung bleibt stehen, ist aber nicht wählbar.</p>}
+          {art && art.modelle.length > 0 && (
+            <>
+              <label htmlFor={`${p}-normal`}>Modell normal</label>
+              <ModellWahl id={`${p}-normal`} art={art} wert={v.modelle.normal} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, normal: m } })} />
+              <label htmlFor={`${p}-schnell`}>Modell schnell</label>
+              <ModellWahl id={`${p}-schnell`} art={art} wert={v.modelle.schnell} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, schnell: m } })} />
+            </>
+          )}
+          {v.schluessel && (
+            <>
+              <label htmlFor={`${p}-key`}>Schlüssel</label>
+              <form
+                className="vdetail-wert"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!key.trim()) return;
+                  void keyAktion(key);
+                }}
+              >
+                <input
+                  ref={keyFeld}
+                  id={`${p}-key`}
+                  className="key-feld"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={schluesselDa ? "liegt im Schlüsselbund, wird nie angezeigt" : keyPlatzhalter(v.art)}
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                />
+                <button type="submit" disabled={keyLaeuft || !key.trim()}>
+                  {schluesselDa ? "Ersetzen" : "Hinterlegen"}
+                </button>
+                {schluesselDa !== false && (
+                  <button type="button" disabled={keyLaeuft} onClick={() => void keyAktion(null)}>
+                    Entfernen
+                  </button>
+                )}
+              </form>
+              {keyFehler && (
+                <p className="voll fehler klein" role="alert">
+                  {keyFehler}
+                </p>
+              )}
+            </>
+          )}
+          {v.schluessel && budget && <GrenzeFeld id={`${p}-grenze`} wert={eigene} onGrenze={onGrenze} />}
+          {art?.art === "claude-abo" && (
+            <>
+              <span className="vdetail-etikett">Anmeldung</span>
+              <span className="gedaempft klein">Über Claude Code auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.</span>
+            </>
+          )}
+          {art && (
+            <>
+              <span className="vdetail-etikett">Test</span>
+              <VerbindungTesten api={api} id={v.id} />
+            </>
+          )}
+          <p className="voll vdetail-fuss">
+            {istStandard ? (
+              <Hilfe name="Standard-API-Verbindung" text={`${STANDARD_HILFE} Deshalb lässt sie sich nicht löschen.`}>
+                <span className="gedaempft klein">Standard-API-Verbindung</span>
+              </Hilfe>
+            ) : frage ? (
+              <span className="zeile-knoepfe" role="group" aria-label={`„${v.name}“ löschen?`}>
+                <span className="klein">{v.schluessel && v.schluessel !== STANDARD_KONTO ? "Mit ihrem Schlüssel löschen?" : "Wirklich löschen?"}</span>
+                <button type="button" onClick={onLoesche}>
+                  Löschen
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => {
+                    setFrage(false);
+                    setTimeout(() => loeschen.current?.focus(), 0);
+                  }}
+                >
+                  Behalten
+                </button>
+              </span>
+            ) : (
+              <button ref={loeschen} type="button" className="verweis klein" aria-label={`Verbindung „${v.name}“ löschen`} onClick={() => setFrage(true)}>
+                Löschen …
+              </button>
+            )}
+          </p>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The limit of one connection; empty means none of its own. Stored when the field is left. */
+function GrenzeFeld({ id, wert, onGrenze }: { id: string; wert: number | undefined; onGrenze: (usd: number | null) => void }) {
+  const [eingabe, setEingabe] = useState(wert === undefined ? "" : wert.toFixed(2));
+  const [falsch, setFalsch] = useState(false);
+  function speichere() {
+    const leer = eingabe.trim() === "";
+    const usd = leer ? null : budgetAusEingabe(eingabe);
+    setFalsch(!leer && usd === null);
+    if ((leer || usd !== null) && usd !== (wert ?? null)) onGrenze(usd);
+  }
+  return (
+    <>
+      <label htmlFor={id}>Obergrenze</label>
+      <span className="minuten-feld">
+        <input
+          id={id}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="keine"
+          value={eingabe}
+          onChange={(e) => setEingabe(e.target.value)}
+          onBlur={speichere}
+          onKeyDown={(e) => e.key === "Enter" && speichere()}
+        />
+        <span className="gedaempft">$</span>
+      </span>
+      <p className={falsch ? "voll fehler klein" : "voll gedaempft klein"}>
+        {falsch
+          ? "Bitte einen Betrag in Dollar eintragen, z. B. 5 oder 2,50, oder leer lassen."
+          : "Kostet je Aufruf. Diese Grenze gilt zusätzlich zum Budget unten, im selben Zeitraum, auf allen Geräten. Leer: nur das Budget unten."}
+      </p>
+    </>
+  );
+}
+
+/** "Verbindung anlegen", then a small form: kind, name, the two models. The key follows in the row. */
+function NeueVerbindung({
+  arten,
+  vorhanden,
+  onAnlegen,
+}: {
+  arten: ArtWahl[];
+  vorhanden: Verbindung[];
+  onAnlegen: (v: Verbindung) => Promise<void>;
+}) {
+  const [art, setArt] = useState<ArtWahl | null>(null);
+  const [entwurf, setEntwurf] = useState<Verbindung | null>(null);
+  const knopf = useRef<HTMLButtonElement>(null);
+
+  function beginne(a: ArtWahl) {
+    setArt(a);
+    setEntwurf(neueVerbindung(a, vorhanden));
+  }
+
+  if (!art || !entwurf) {
+    return (
+      <p className="zeile-knoepfe vneu-knopf">
+        <button ref={knopf} type="button" onClick={() => beginne(arten[0])} disabled={arten.length === 0}>
+          Verbindung anlegen
+        </button>
+        <GespeichertMarke zeile="v-liste" />
+      </p>
+    );
+  }
+  const schliesse = () => {
+    setArt(null);
+    setEntwurf(null);
+    setTimeout(() => knopf.current?.focus(), 0);
+  };
+  return (
+    <form
+      className="vdetail vneu"
+      aria-labelledby="h-vneu"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const name = entwurf.name.trim();
+        if (name) void onAnlegen({ ...entwurf, name }).then(schliesse);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && schliesse()}
+    >
+      <h3 className="voll" id="h-vneu">
+        Neue Verbindung
+      </h3>
+      <span className="vdetail-etikett">Art</span>
+      <span className="auswahl" role="group" aria-label="Art">
+        {arten.map((a) => (
+          <button key={a.art} type="button" aria-pressed={a.art === art.art} onClick={() => beginne(a)}>
+            {artName(a.art)}
+          </button>
+        ))}
+      </span>
+      <label htmlFor="vneu-name">Name</label>
+      <input id="vneu-name" autoFocus value={entwurf.name} onChange={(e) => setEntwurf({ ...entwurf, name: e.target.value })} />
+      {art.modelle.length > 0 && (
+        <>
+          <label htmlFor="vneu-normal">Modell normal</label>
+          <ModellWahl id="vneu-normal" art={art} wert={entwurf.modelle.normal} onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, normal: m } })} />
+          <label htmlFor="vneu-schnell">Modell schnell</label>
+          <ModellWahl id="vneu-schnell" art={art} wert={entwurf.modelle.schnell} onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, schnell: m } })} />
+        </>
+      )}
+      {entwurf.schluessel && <p className="voll gedaempft klein">Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.</p>}
+      <p className="voll zeile-knoepfe">
+        <button type="submit" className="primaer" disabled={!entwurf.name.trim()}>
+          Anlegen
+        </button>
+        <button type="button" onClick={schliesse}>
+          Abbrechen
+        </button>
+      </p>
+    </form>
+  );
+}

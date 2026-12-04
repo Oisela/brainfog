@@ -1,0 +1,305 @@
+// @vitest-environment happy-dom
+import { act, type ReactElement } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import { appZustand } from "../buehne/zustand";
+import type { FachKern } from "./liste";
+import { Lektionsliste } from "./Lektionsliste";
+import { StartWahl } from "./StartWahl";
+import { stand } from "./testdaten";
+import type { LektionKurz, Stufe } from "./typen";
+
+async function zeige(el: ReactElement) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  const root = createRoot(wurzel);
+  await act(async () => root.render(el));
+  return {
+    wurzel,
+    knopf: (text: string) =>
+      [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined,
+    weg: () => {
+      root.unmount();
+      wurzel.remove();
+    },
+  };
+}
+
+async function klick(el: HTMLElement | undefined) {
+  expect(el).toBeTruthy();
+  await act(async () => el!.click());
+}
+
+async function tippe(feld: HTMLInputElement, text: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld, text);
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function lektion(id: string, titel: string, thema: string | null, stufe: Stufe = "C", rolle: string | null = null): LektionKurz {
+  return { id, titel, fach: "F-E4", thema, rolle, dauer_min: 15, stufe, begonnen: false, abgeschlossen: false, zuletzt: null };
+}
+
+const thema = (id: string, titel: string, kapitel: number, nr: string, kapitel_titel: string | null) => ({
+  id,
+  titel,
+  kapitel,
+  nr,
+  kapitel_titel,
+  stufe: null,
+});
+
+const faecher: FachKern[] = [
+  {
+    id: "F-E4",
+    titel: "E4 Festkörperphysik",
+    themen: [
+      thema("T-GITTER", "Gitter", 1, "1", "Kristallstruktur"),
+      thema("T-MILLER", "Miller-Indizes", 1, "2", null),
+      thema("T-KETTE", "Lineare Kette", 2, "1", "Gitterschwingungen"),
+    ],
+  },
+];
+
+const gitter = lektion("L-GITTER", "Gitter, Basis, Bravais-Gitter", "T-GITTER", "A");
+const liste = [
+  lektion("L-ALT", "Altaufgabe zur Kette", "T-KETTE", "C", "altaufgabe"),
+  lektion("L-KETTE", "Einatomige lineare Kette", "T-KETTE"),
+  gitter,
+  lektion("L-MILLER", "Miller-Indizes", "T-MILLER"),
+];
+
+function laufend(lektionId: string, titel: string, stufe: Stufe = "A") {
+  const s = stand({ lektion: lektionId, titel });
+  return { ...s, ansicht: { ...s.ansicht, stufe } };
+}
+
+describe("Lektionsliste", () => {
+  const leer = { liste, faecher, laufend: null, onWaehle: () => {}, onWeiter: () => {} };
+
+  it("groups the lessons by chapter, with the topic number in front", async () => {
+    const v = await zeige(<Lektionsliste {...leer} />);
+    const kapitel = [...v.wurzel.querySelectorAll("h2")].map((h) => [
+      h.querySelector(".nr")?.textContent,
+      h.querySelector(".lernen-kapitel-name")?.textContent,
+    ]);
+    expect(kapitel).toEqual([
+      ["1", "Kristallstruktur"],
+      ["2", "Gitterschwingungen"],
+    ]);
+    const zeilen = [...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.querySelector(".nr")?.textContent);
+    expect(zeilen).toEqual(["1.1", "1.2", "2.1", "2.1"]);
+    expect(v.wurzel.textContent).toContain("Altaufgabe");
+    // No "Weiterlernen" without a running lesson.
+    expect(v.knopf("Weiterlernen")).toBeUndefined();
+    v.weg();
+  });
+
+  it("filters by search and by kind, and says when nothing matches", async () => {
+    const v = await zeige(<Lektionsliste {...leer} />);
+    const suche = v.wurzel.querySelector("input[type=search]") as HTMLInputElement;
+    await tippe(suche, "miller");
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(1);
+    await tippe(suche, "brillouin");
+    expect(v.wurzel.textContent).toContain("Keine Lektion passt zu „brillouin“");
+    await klick(v.knopf("Suche leeren"));
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(4);
+    await klick(v.knopf("Aufgaben"));
+    expect([...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.textContent)).toEqual([
+      expect.stringContaining("Altaufgabe zur Kette"),
+    ]);
+    v.weg();
+  });
+
+  it("puts the running lesson on top with one main button, and marks its row", async () => {
+    const onWeiter = vi.fn();
+    const v = await zeige(<Lektionsliste {...leer} laufend={laufend("L-KETTE", "Einatomige lineare Kette")} onWeiter={onWeiter} />);
+    const weiter = v.wurzel.querySelector(".weiterlernen");
+    expect(weiter?.textContent).toContain("Einatomige lineare Kette");
+    expect(weiter?.textContent).toContain("Aus dem Kopf, bei Schritt 1.");
+    expect(v.wurzel.querySelectorAll("button.primaer")).toHaveLength(1);
+    await klick(v.knopf("Weiterlernen"));
+    expect(onWeiter).toHaveBeenCalled();
+    expect(v.wurzel.querySelector(".lektion-zeile.laeuft")?.textContent).toContain("Einatomige lineare Kette");
+    v.weg();
+  });
+
+  it("a click on a title opens the choice for that lesson", async () => {
+    const onWaehle = vi.fn();
+    const v = await zeige(<Lektionsliste {...leer} onWaehle={onWaehle} />);
+    await klick(v.knopf("Miller-Indizes"));
+    expect(onWaehle.mock.calls[0][0].id).toBe("L-MILLER");
+    v.weg();
+  });
+
+  it("without subjects the lessons still appear, in one plain list", async () => {
+    const v = await zeige(<Lektionsliste {...leer} faecher={null} />);
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(4);
+    v.weg();
+  });
+});
+
+describe("StartWahl", () => {
+  const basis = { lektion: gitter, ort: "1.1 in Kristallstruktur", laufend: null, onZurueck: () => {}, onWeiter: () => {} };
+
+  it("offers C, H and A with one sentence each, the usual level as the main button", async () => {
+    const onStart = vi.fn();
+    const v = await zeige(<StartWahl {...basis} onStart={onStart} />);
+    const optionen = [...v.wurzel.querySelectorAll(".startwahl-option")];
+    expect(optionen.map((o) => o.querySelector(".startwahl-name")?.textContent)).toEqual([
+      "Mit Erklärung",
+      "Mit Hilfe",
+      "Aus dem Kopf",
+    ]);
+    for (const o of optionen) expect(o.querySelector(".startwahl-satz")?.textContent?.length).toBeGreaterThan(20);
+    expect(v.wurzel.querySelectorAll("button.primaer")).toHaveLength(1);
+    expect(v.knopf("Aus dem Kopf")?.className).toContain("primaer");
+    // No stage colors: the letters are plain, not stage marks.
+    expect(v.wurzel.querySelector(".mk")).toBeNull();
+    await klick(v.knopf("Mit Hilfe"));
+    expect(onStart).toHaveBeenCalledWith("H");
+    // `wo_bin_ich` hears of the lesson before it starts.
+    expect(appZustand().lektion).toEqual({ id: gitter.id, schritt: null });
+    v.weg();
+    expect(appZustand().lektion).toBeNull();
+  });
+
+  it("says that starting ends another running lesson, and offers the way back", async () => {
+    const onWeiter = vi.fn();
+    const v = await zeige(
+      <StartWahl {...basis} onStart={() => {}} onWeiter={onWeiter} laufend={laufend("L-KETTE", "Einatomige lineare Kette")} />,
+    );
+    expect(v.wurzel.textContent).toContain("„Einatomige lineare Kette“ läuft noch");
+    await klick(v.knopf("Zurück zu „Einatomige lineare Kette“"));
+    expect(onWeiter).toHaveBeenCalled();
+    v.weg();
+  });
+
+  it("shows the shaky prerequisites with their statement and a way to the node", async () => {
+    const onKnoten = vi.fn();
+    const leer = await zeige(<StartWahl {...basis} onStart={() => {}} />);
+    expect(leer.wurzel.querySelector('[data-testid="voraussetzungen"]')).toBeNull();
+    leer.weg();
+    const v = await zeige(
+      <StartWahl
+        {...basis}
+        onStart={() => {}}
+        onKnoten={onKnoten}
+        voraussetzungen={[{ knoten: "K-FT", titel: "Fourier-Transformation", aussage: "Zerlegt ein Signal in Frequenzen.", koennen: "wackelig" }]}
+      />,
+    );
+    const block = v.wurzel.querySelector('[data-testid="voraussetzungen"]');
+    expect(block?.textContent).toContain("Fourier-Transformation");
+    expect(block?.textContent).toContain("Zerlegt ein Signal in Frequenzen.");
+    await klick(v.knopf("Im Gehirn ansehen"));
+    expect(onKnoten).toHaveBeenCalledWith("K-FT");
+    v.weg();
+  });
+
+  it("for the running lesson itself, continuing is the main button", async () => {
+    const v = await zeige(<StartWahl {...basis} onStart={() => {}} laufend={laufend("L-GITTER", gitter.titel, "H")} />);
+    expect(v.knopf("Weiterlernen")?.className).toContain("primaer");
+    expect(v.wurzel.querySelectorAll("button.primaer")).toHaveLength(1);
+    expect(v.wurzel.textContent).toContain("Neu beginnen");
+    v.weg();
+  });
+});
+
+describe("Lektionsliste: Titel ändern", () => {
+  const basis = { faecher, laufend: null, onWaehle: () => {}, onWeiter: () => {} };
+
+  it("offers the pencil only with a rename handler and never for imported lessons", async () => {
+    const importiert = { ...lektion("L-IMP", "Importierte Übung", "T-KETTE", "C", "uebung"), herkunft: "lernzentrale:e4/ueb/1" };
+    const ohne = await zeige(<Lektionsliste {...basis} liste={liste} />);
+    expect(ohne.wurzel.querySelectorAll("button.lektion-stift")).toHaveLength(0);
+    ohne.weg();
+    const mit = await zeige(<Lektionsliste {...basis} liste={[...liste, importiert]} onUmbenennen={async () => {}} />);
+    expect(mit.wurzel.querySelectorAll("button.lektion-stift")).toHaveLength(4);
+    expect(mit.wurzel.querySelector('button[aria-label="Titel von „Importierte Übung“ ändern"]')).toBeNull();
+    mit.weg();
+  });
+
+  it("renames a lesson in place: pencil, new title, Enter", async () => {
+    const onUmbenennen = vi.fn(async () => {});
+    const v = await zeige(<Lektionsliste {...basis} liste={liste} onUmbenennen={onUmbenennen} />);
+    await klick(v.wurzel.querySelector<HTMLButtonElement>('button[aria-label="Titel von „Miller-Indizes“ ändern"]')!);
+    const feld = v.wurzel.querySelector<HTMLInputElement>('input[aria-label="Titel von Miller-Indizes"]')!;
+    expect(feld).toBeTruthy();
+    await tippe(feld, "Miller-Indizes und Ebenen");
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onUmbenennen).toHaveBeenCalledTimes(1);
+    expect(onUmbenennen.mock.calls[0]).toEqual([expect.objectContaining({ id: "L-MILLER" }), "Miller-Indizes und Ebenen"]);
+    // The field closes again, the title button is back.
+    expect(v.wurzel.querySelector('input[aria-label="Titel von Miller-Indizes"]')).toBeNull();
+    v.weg();
+  });
+
+  it("Esc leaves the title as it was", async () => {
+    const onUmbenennen = vi.fn(async () => {});
+    const v = await zeige(<Lektionsliste {...basis} liste={liste} onUmbenennen={onUmbenennen} />);
+    await klick(v.wurzel.querySelector<HTMLButtonElement>('button[aria-label="Titel von „Miller-Indizes“ ändern"]')!);
+    const feld = v.wurzel.querySelector<HTMLInputElement>('input[aria-label="Titel von Miller-Indizes"]')!;
+    await tippe(feld, "Anders");
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(onUmbenennen).not.toHaveBeenCalled();
+    expect(v.knopf("Miller-Indizes")).toBeTruthy();
+    v.weg();
+  });
+});
+
+describe("Zuerst dran", () => {
+  const liste = [
+    lektion("L1", "Griff", "T-GITTER", "C", "uebung"),
+    lektion("L2", "Lauf", "T-GITTER", "C", "uebung"),
+    lektion("L3", "Pfad", "T-GITTER"),
+  ];
+  const uebung = (id: string, titel: string) => ({
+    lektion: id,
+    titel,
+    thema: "T-GITTER",
+    rolle: "uebung",
+    dran: true,
+    vorn: true,
+    warum: "Das Thema hat in der Probe gehakt.",
+  });
+
+  it("puts what a result moved up above the list, and it opens from there", async () => {
+    const onWaehle = vi.fn();
+    const v = await zeige(
+      <Lektionsliste
+        liste={liste}
+        faecher={faecher}
+        laufend={null}
+        onWaehle={onWaehle}
+        onWeiter={() => {}}
+        zuerst={[uebung("L2", "Lauf"), uebung("WEG", "Gibt es nicht")]}
+      />,
+    );
+    const block = v.wurzel.querySelector('[data-testid="zuerst-dran"]')!;
+    expect(block.textContent).toContain("Lauf");
+    expect(block.textContent).toContain("in der Probe gehakt");
+    expect(block.textContent).not.toContain("Gibt es nicht");
+    await klick(block.querySelector("button")!);
+    expect(onWaehle.mock.calls[0][0].id).toBe("L2");
+    v.weg();
+  });
+
+  it("gives way to a search and shows nothing without a result", async () => {
+    const v = await zeige(
+      <Lektionsliste liste={liste} faecher={faecher} laufend={null} onWaehle={() => {}} onWeiter={() => {}} zuerst={[uebung("L1", "Griff")]} />,
+    );
+    await tippe(v.wurzel.querySelector<HTMLInputElement>('[data-testid="lektion-suche"]')!, "Griff");
+    expect(v.wurzel.querySelector('[data-testid="zuerst-dran"]')).toBeNull();
+    v.weg();
+    const o = await zeige(<Lektionsliste liste={liste} faecher={faecher} laufend={null} onWaehle={() => {}} onWeiter={() => {}} />);
+    expect(o.wurzel.querySelector('[data-testid="zuerst-dran"]')).toBeNull();
+    o.weg();
+  });
+});

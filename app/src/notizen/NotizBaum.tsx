@@ -1,0 +1,533 @@
+import { useContext, useMemo, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import type { FachZeile, NotizZeile } from "../api";
+import { SymbolBild } from "../design/SymbolBild";
+import { lies, schreib } from "../einstellungen/speicher";
+import { VaultContext } from "../vault";
+import { ebene, MAX_EBENEN, notizenIm, ordnerVon, ziele, type BaumOrdner } from "./baum";
+import { uniZuerst } from "./liste";
+import { Zeichen } from "./Zeichen";
+import { useNotizZiehen } from "./ziehen";
+import "./notizen.css";
+
+const ZU_KEY = "lern.notizen.zu";
+const ZIEL = "ziel:";
+/** The key of the thoughts in the set of closed folders; no path can contain `\0`. */
+export const GEDANKEN_ZU = "\0gedanken";
+
+/** The folders closed last time; anything unreadable leaves all of them open. */
+export function gemerktZu(): Set<string> {
+  try {
+    const l: unknown = JSON.parse(lies(ZU_KEY) ?? "[]");
+    return new Set(Array.isArray(l) ? l.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Opens a closed folder and closes an open one, and remembers it. */
+export function umgeschaltet(zu: ReadonlySet<string>, pfad: string): Set<string> {
+  const neu = new Set(zu);
+  if (!neu.delete(pfad)) neu.add(pfad);
+  schreib(ZU_KEY, JSON.stringify([...neu]));
+  return neu;
+}
+
+/** The one small form of the tree: a name for a note or a folder. */
+export function NameFeld(props: {
+  bezeichnung: string;
+  anfang?: string;
+  onFertig: (name: string) => void;
+  onAbbruch: () => void;
+}) {
+  const { bezeichnung, anfang = "", onFertig, onAbbruch } = props;
+  const [name, setName] = useState(anfang);
+
+  function absenden(e: FormEvent) {
+    e.preventDefault();
+    onFertig(name.trim());
+  }
+
+  function onTaste(e: KeyboardEvent<HTMLFormElement>) {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    onAbbruch();
+  }
+
+  return (
+    <form className="baum-feld" onSubmit={absenden} onKeyDown={onTaste}>
+      <input
+        autoFocus
+        aria-label={bezeichnung}
+        data-testid="baum-name"
+        placeholder={bezeichnung}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+    </form>
+  );
+}
+
+interface Props {
+  wurzel: BaumOrdner;
+  gedanken: readonly NotizZeile[];
+  faecher: readonly FachZeile[];
+  /** The note on screen. */
+  offen: string | null;
+  /** `neu`: in a tab of its own (middle click, Ctrl+click), else in the tab on screen. */
+  onOeffne: (id: string, neu: boolean) => void;
+  /** `ablage` may name a subject's folder still to make (`fachZiel`). */
+  onVerschieben: (n: NotizZeile, ablage: string) => void;
+  /** Makes a note in `ablage` at once, as Obsidian does: its title is written on the page. */
+  onNeueNotiz: (ablage: string) => void;
+  onNeuerOrdner: (pfad: string) => void;
+  onUmbenennen: (pfad: string, name: string) => void;
+  onOrdnerFach: (pfad: string, fach: string | null) => void;
+  /** Makes a field of this folder: the way fields are made, then the folder names it. */
+  onAlsBereich: (pfad: string, titel: string) => void;
+  onFachSeite: (fach: string) => void;
+  onSuche?: () => void;
+  /** Messages of the tree: what was just moved, what failed. */
+  children?: ReactNode;
+}
+
+/** What the row of a folder or note has open below it. */
+type Offen = { art: "menue" | "ordner" | "name"; pfad: string } | null;
+
+/** Middle click and Ctrl+click open a tab of their own, as in Obsidian and every browser. */
+function neuerTab(e: MouseEvent): boolean {
+  return e.button === 1 || e.ctrlKey || e.metaKey;
+}
+
+/**
+ * The folders below `notizen/` with their notes, as in Obsidian, and among them the folders of
+ * the subjects and fields: one tree. Matches docs/design/lichtbank/A-Notizen.dc.html.
+ */
+export function NotizBaum(props: Props) {
+  const { wurzel, gedanken, faecher, offen, onOeffne, onVerschieben, onNeueNotiz, onNeuerOrdner, onUmbenennen } = props;
+  const { onOrdnerFach, onAlsBereich, onFachSeite, onSuche, children } = props;
+  const [zu, setZu] = useState(gemerktZu);
+  const [auf, setAuf] = useState<Offen>(null);
+  const [suche, setSuche] = useState("");
+  const vaultCtx = useContext(VaultContext);
+  const root = vaultCtx?.vault.root;
+  const vaultName = root ? (root.split(/[/\\]+/).filter(Boolean).pop() ?? "Vault") : "Vault";
+
+  const moegliche = useMemo(() => ziele(wurzel), [wurzel]);
+  const geordnet = useMemo(() => uniZuerst(faecher), [faecher]);
+  const notizVon = useMemo(() => {
+    const m = notizenIm(wurzel);
+    for (const n of gedanken) m.set(n.id, n);
+    return m;
+  }, [wurzel, gedanken]);
+  const ziehen = useNotizZiehen((id, ablage) => {
+    const n = notizVon.get(id);
+    if (n) onVerschieben(n, ablage);
+  });
+
+  function umschalten(pfad: string) {
+    setZu((alt) => umgeschaltet(alt, pfad));
+  }
+
+  function menue(pfad: string) {
+    setAuf((a) => (a?.art === "menue" && a.pfad === pfad ? null : { art: "menue", pfad }));
+  }
+
+  /** The right mouse button opens the same menu as `…`. */
+  function kontext(pfad: string) {
+    return (e: MouseEvent) => {
+      e.preventDefault();
+      setAuf({ art: "menue", pfad });
+    };
+  }
+
+  function passtSuche(titel: string): boolean {
+    if (!suche.trim()) return true;
+    return titel.toLowerCase().includes(suche.trim().toLowerCase());
+  }
+
+  function ordnerHatTreffer(o: BaumOrdner): boolean {
+    if (!suche.trim()) return true;
+    if (passtSuche(o.titel)) return true;
+    if (o.notizen.some((n) => passtSuche(n.titel || "Ohne Titel"))) return true;
+    return o.unter.some(ordnerHatTreffer);
+  }
+
+  // Plain functions, no components: a component made here would be a new type on every render,
+  // and React would rebuild the rows under the pointer while a note is being dragged.
+  function notizReihe(n: NotizZeile, gruppe: string) {
+    const titel = n.titel || "Ohne Titel";
+    if (suche.trim() && !passtSuche(titel)) return null;
+
+    const schluessel = `${gruppe}:${n.id}:${n.pfad}`;
+    const menueAuf = auf?.art === "menue" && auf.pfad === schluessel;
+    return (
+      <li key={schluessel}>
+        <div className={`baum-zeile${ziehen.zieht === n.id ? " zieht" : ""}`} onContextMenu={kontext(schluessel)}>
+          <button
+            className="baum-notiz"
+            data-testid="baum-notiz"
+            aria-current={n.id === offen ? "page" : undefined}
+            title={titel}
+            onClick={(e) => onOeffne(n.id, neuerTab(e))}
+            // The middle button would start scrolling instead.
+            onMouseDown={(e) => {
+              if (e.button === 1) e.preventDefault();
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1) onOeffne(n.id, true);
+            }}
+          >
+            {titel}
+          </button>
+          <button
+            className="baum-griff"
+            aria-label={`${titel} verschieben`}
+            title="In einen Ordner ziehen"
+            data-testid="baum-griff"
+            {...ziehen.griff(n.id)}
+          >
+            <SymbolBild name="griff" groesse={14} />
+          </button>
+          <button
+            className="baum-mehr"
+            aria-label={`Mehr zu ${titel}`}
+            aria-expanded={menueAuf}
+            data-testid="baum-mehr"
+            onClick={() => menue(schluessel)}
+          >
+            …
+          </button>
+        </div>
+        {menueAuf && (
+          <div className="baum-menue klein">
+            <button
+              className="verweis"
+              onClick={() => {
+                setAuf(null);
+                onOeffne(n.id, true);
+              }}
+            >
+              In neuem Tab öffnen
+            </button>
+            <label>
+              <span className="etikett">Verschieben nach</span>
+              <select
+                aria-label="Verschieben nach"
+                data-testid="baum-verschieben"
+                value=""
+                onChange={(e) => {
+                  // `notizen/` itself is the empty path, the value of the empty choice.
+                  if (!e.target.value) return;
+                  setAuf(null);
+                  onVerschieben(n, e.target.value.slice(ZIEL.length));
+                }}
+              >
+                <option value="">Ordner wählen</option>
+                {moegliche.map((o) => (
+                  <option key={o.pfad} value={ZIEL + o.pfad}>
+                    {o.titel}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+      </li>
+    );
+  }
+
+  function ordnerReihe(o: BaumOrdner) {
+    if (suche.trim() && !ordnerHatTreffer(o)) return null;
+
+    const geschlossen = zu.has(o.pfad) && !suche.trim();
+    const fachIndex = o.fach ? faecher.findIndex((f) => f.id === o.fach) : -1;
+    const fach = faecher.find((f) => f.id === o.fach);
+    const fachName = fach ? (fach.kurz ?? fach.titel) : null;
+    const reihe = auf?.pfad === o.pfad ? auf.art : null;
+    const name = o.pfad.slice(o.pfad.lastIndexOf("/") + 1);
+    const echt = !o.virtuell;
+    return (
+      <li key={o.pfad} data-ablage={o.pfad} data-testid="baum-ordner" data-fach={o.fach ?? undefined}>
+        <div
+          className={`baum-zeile${ziehen.zieht && ziehen.abwurf === o.pfad ? " abwurf" : ""}`}
+          onContextMenu={kontext(o.pfad)}
+        >
+          <button
+            className="baum-ordner"
+            aria-expanded={!geschlossen}
+            // An empty folder shows its arrow at rest: nothing below it must look like its content.
+            data-leer={o.unter.length === 0 && o.notizen.length === 0 ? "" : undefined}
+            title={o.virtuell ? `${o.titel}: Der Ordner entsteht, sobald etwas hineinkommt.` : undefined}
+            onClick={() => umschalten(o.pfad)}
+          >
+            <span className="baum-pfeil" aria-hidden="true">
+              <Zeichen name="pfeil" />
+            </span>
+            <span
+              className="baum-ordner-symbol"
+              aria-hidden="true"
+              data-farbe={fachIndex >= 0 ? `x${(fachIndex % 5) + 1}` : undefined}
+            >
+              <Zeichen name="ordner" />
+            </span>
+            <span className="baum-titel">{o.titel}</span>
+            <span className="anzahl">{o.notizen.length}</span>
+            {fachName && fachName !== o.titel && <span className="klein gedaempft">{fachName}</span>}
+          </button>
+          {fach && (
+            <button
+              className="baum-fach"
+              aria-label={`Fachseite von ${fachName}`}
+              title={`Fachseite von ${fachName}`}
+              data-testid="baum-fachseite"
+              onClick={() => onFachSeite(fach.id)}
+            >
+              <SymbolBild name="faecher" groesse={14} />
+            </button>
+          )}
+          <button
+            className="baum-mehr"
+            aria-label={`Mehr zu ${o.titel}`}
+            aria-expanded={reihe === "menue"}
+            data-testid="baum-mehr"
+            onClick={() => menue(o.pfad)}
+          >
+            …
+          </button>
+        </div>
+        {reihe === "menue" && (
+          <div className="baum-menue klein">
+            <button
+              className="verweis"
+              onClick={() => {
+                setAuf(null);
+                // The new note has to show where it was made.
+                if (geschlossen) umschalten(o.pfad);
+                onNeueNotiz(o.pfad);
+              }}
+            >
+              Neue Notiz hier
+            </button>
+            {echt && ebene(o.pfad) < MAX_EBENEN && (
+              <button className="verweis" onClick={() => setAuf({ art: "ordner", pfad: o.pfad })}>
+                Neuer Ordner hier
+              </button>
+            )}
+            {echt && (
+              <button className="verweis" onClick={() => setAuf({ art: "name", pfad: o.pfad })}>
+                Umbenennen
+              </button>
+            )}
+            {echt && !o.fach && (
+              <button
+                className="verweis"
+                data-testid="als-bereich"
+                onClick={() => {
+                  setAuf(null);
+                  onAlsBereich(o.pfad, o.titel);
+                }}
+              >
+                Als Bereich führen
+              </button>
+            )}
+            {echt && (
+              <label>
+                <span className="etikett">Fach oder Bereich</span>
+                <select
+                  aria-label={`Fach oder Bereich von ${o.titel}`}
+                  value={o.fach ?? ""}
+                  onChange={(e) => {
+                    setAuf(null);
+                    onOrdnerFach(o.pfad, e.target.value || null);
+                  }}
+                >
+                  <option value="">Keins</option>
+                  {geordnet.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.kurz ?? f.titel}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
+        {reihe === "ordner" && (
+          <NameFeld
+            bezeichnung="Name des Ordners"
+            onAbbruch={() => setAuf(null)}
+            onFertig={(t) => {
+              setAuf(null);
+              if (t) onNeuerOrdner(`${o.pfad}/${t}`);
+            }}
+          />
+        )}
+        {reihe === "name" && (
+          <NameFeld
+            bezeichnung="Neuer Name"
+            anfang={name}
+            onAbbruch={() => setAuf(null)}
+            onFertig={(t) => {
+              setAuf(null);
+              if (t && t !== name) onUmbenennen(o.pfad, t);
+            }}
+          />
+        )}
+        {!geschlossen && (o.unter.length > 0 || o.notizen.length > 0) && inhalt(o)}
+      </li>
+    );
+  }
+
+  function inhalt(o: BaumOrdner) {
+    return (
+      <ul className="baum-liste">
+        {o.unter.map(ordnerReihe)}
+        {o.notizen.map((n) => notizReihe(n, o.pfad))}
+      </ul>
+    );
+  }
+
+  const gedankenZu = zu.has(GEDANKEN_ZU) && !suche.trim();
+  const amAnfang = auf?.pfad === "" ? auf.art : null;
+
+  function onBaumTaste(e: React.KeyboardEvent<HTMLElement>) {
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const zielEl = e.target as HTMLElement;
+    if (zielEl.tagName === "INPUT" || zielEl.tagName === "SELECT") return;
+
+    const nav = e.currentTarget;
+    const items = Array.from(nav.querySelectorAll<HTMLButtonElement>("button.baum-ordner, button.baum-notiz"));
+    if (items.length === 0) return;
+
+    const idx = items.indexOf(zielEl as HTMLButtonElement);
+    if (idx < 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = items[Math.min(idx + 1, items.length - 1)];
+      next?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prev = items[Math.max(idx - 1, 0)];
+      prev?.focus();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (zielEl.classList.contains("baum-ordner")) {
+        const expanded = zielEl.getAttribute("aria-expanded") === "true";
+        if (!expanded) {
+          zielEl.click();
+        } else {
+          const next = items[idx + 1];
+          next?.focus();
+        }
+      }
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (zielEl.classList.contains("baum-ordner") && zielEl.getAttribute("aria-expanded") === "true") {
+        zielEl.click();
+      } else {
+        const li = zielEl.closest("li");
+        const parentLi = li?.parentElement?.closest("li");
+        const parentBtn = parentLi?.querySelector<HTMLButtonElement>("button.baum-ordner");
+        if (parentBtn) {
+          parentBtn.focus();
+        }
+      }
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  }
+
+  return (
+    <nav className="notiz-baum" aria-label="Ordner" data-testid="notiz-baum" onKeyDown={onBaumTaste}>
+      <div className="baum-kopf">
+        <div className="baum-suche-feld" role="search">
+          <Zeichen name="suche" />
+          <input
+            type="search"
+            placeholder="Suchen"
+            aria-label="Notizen durchsuchen"
+            data-testid="baum-filter"
+            value={suche}
+            onChange={(e) => setSuche(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setSuche("");
+              if (e.key === "Enter" && onSuche && !suche.trim()) onSuche();
+            }}
+          />
+        </div>
+        <div className="baum-kopf-aktionen">
+          <button
+            className="baum-knopf akzent"
+            aria-label="Neue Notiz"
+            title="Neue Notiz"
+            data-testid="baum-notiz-neu"
+            // Beside the note on screen, as when Obsidian makes new notes in the folder of the current file.
+            onClick={() => onNeueNotiz((offen && ordnerVon(wurzel, offen)) ?? "")}
+          >
+            <Zeichen name="notiz-neu" />
+          </button>
+          <button
+            className="baum-knopf"
+            aria-label="Neuer Ordner"
+            title="Neuer Ordner"
+            data-testid="ordner-neu"
+            onClick={() => setAuf({ art: "ordner", pfad: "" })}
+          >
+            <Zeichen name="ordner-neu" />
+          </button>
+          {onSuche && (
+            <button
+              className="baum-knopf"
+              aria-label="Notiz suchen"
+              aria-keyshortcuts="Control+O"
+              title="Notiz suchen (Strg+O)"
+              data-testid="baum-suche"
+              onClick={onSuche}
+            >
+              <Zeichen name="suche" />
+            </button>
+          )}
+        </div>
+      </div>
+      {amAnfang === "ordner" && (
+        <NameFeld
+          bezeichnung="Name des Ordners"
+          onAbbruch={() => setAuf(null)}
+          onFertig={(t) => {
+            setAuf(null);
+            if (t) onNeuerOrdner(t);
+          }}
+        />
+      )}
+      {children}
+      {gedanken.length > 0 && (
+        <section className="baum-gedanken" data-testid="baum-gedanken" aria-label="Gedanken">
+          <div className="baum-zeile">
+            <button className="baum-ordner" aria-expanded={!gedankenZu} onClick={() => umschalten(GEDANKEN_ZU)}>
+              <span className="baum-pfeil" aria-hidden="true">
+                <Zeichen name="pfeil" />
+              </span>
+              <span className="baum-titel">Gedanken</span>
+              <span className="anzahl">{gedanken.length}</span>
+            </button>
+          </div>
+          {!gedankenZu && <ul className="baum-liste">{gedanken.map((n) => notizReihe(n, "gedanken"))}</ul>}
+        </section>
+      )}
+      {/* `notizen/` itself takes a note dropped anywhere outside a folder. */}
+      <div className={`baum-wurzel${ziehen.zieht && ziehen.abwurf === "" ? " abwurf" : ""}`} data-ablage="">
+        {inhalt(wurzel)}
+      </div>
+      <div className="baum-vault" title={`Vault: ${vaultName}`}>
+        <Zeichen name="ordner" />
+        <span>{vaultName}</span>
+      </div>
+    </nav>
+  );
+}

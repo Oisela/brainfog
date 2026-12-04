@@ -1,0 +1,792 @@
+/* "Lernen": at most three fixed columns (docs/PLAN.md §4). Calm: no colors for right or
+   wrong, no counters; the only movement is the quiet glow of H.
+   The columns follow the width of the main area (container queries, the sidebar can be wide,
+   narrow or gone): below about 1000 px three columns no longer fit, and before this the
+   right one was cut off at the window edge (UI test 29. 10.). */
+.spieler-huelle {
+  container: spieler-huelle / inline-size;
+  position: relative;
+  display: flex;
+  height: 100%;
+}
+.hauptbereich:has(.spieler-huelle) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+/* The columns below ask this box, so the tutor's bar beside it takes its share of the width.
+   The lesson scrolls in here: the bar stays in view however far it goes. */
+.spieler-platz {
+  container-type: inline-size;
+  flex: 1 1 0;
+  min-width: min(480px, 100cqw);
+  height: 100%;
+  overflow: auto;
+}
+.spieler {
+  display: grid;
+  gap: var(--s6);
+  padding: var(--s8) var(--s6);
+  height: 100%;
+  box-sizing: border-box;
+}
+/* The applet is the stage: its column is the widest (setting "Breite des Applets",
+   --applet-anteil). Where it stands and where the field goes are settings too (data-applet,
+   data-denkfeld on <html>); :where() keeps those rules at the base specificity, so the narrow
+   layouts below still win. */
+.spieler.drei {
+  grid-template-columns: minmax(240px, 1fr) minmax(360px, var(--applet-anteil, 1.6fr)) minmax(220px, 0.8fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "schritte applet feld";
+  padding-bottom: var(--feedback-symbol-platz);
+}
+:where([data-applet="links"]) .spieler.drei {
+  grid-template-columns: minmax(360px, var(--applet-anteil, 1.6fr)) minmax(240px, 1fr) minmax(220px, 0.8fr);
+  grid-template-areas: "applet schritte feld";
+}
+:where([data-applet="rechts"]) .spieler.drei {
+  grid-template-columns: minmax(240px, 1fr) minmax(220px, 0.8fr) minmax(360px, var(--applet-anteil, 1.6fr));
+  grid-template-areas: "schritte feld applet";
+}
+:where([data-denkfeld="unten"]) .spieler.drei {
+  grid-template-columns: minmax(280px, 1fr) minmax(360px, var(--applet-anteil, 1.6fr));
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "schritte applet"
+    "feld applet";
+}
+:where([data-denkfeld="unten"][data-applet="links"]) .spieler.drei {
+  grid-template-columns: minmax(360px, var(--applet-anteil, 1.6fr)) minmax(280px, 1fr);
+  grid-template-areas:
+    "applet schritte"
+    "applet feld";
+}
+:where([data-denkfeld="unten"]) .spieler-feld {
+  max-height: 45vh;
+}
+/* Without an applet (stage A) the answer sits right below the current question, like on paper. */
+.spieler.zwei {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  grid-template-areas: "schritte" "feld";
+  max-width: 820px;
+  height: auto;
+  margin: 0 auto;
+  padding-bottom: var(--feedback-symbol-platz);
+}
+.spieler-schritte {
+  grid-area: schritte;
+}
+.spieler-feld {
+  grid-area: feld;
+}
+.spieler-schritte,
+.spieler-feld {
+  overflow: auto;
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+/* Scrollbars in "Lernen": narrow and subtle (like layout.css:88). */
+.lernen-ansicht,
+.lernen-ansicht *,
+.spieler-huelle,
+.spieler-huelle * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+.spieler-schritte > * + * {
+  margin-top: var(--s4);
+}
+.spieler-kopf {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+/* The applet takes the full height of its column instead of a fixed 440 px: the kit then has
+   room for drawing, values and controls without scrolling inside the frame. */
+.spieler-applet {
+  grid-area: applet;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.spieler-applet .applet-rahmen {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+.spieler-applet .applet-rahmen iframe {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 440px;
+  max-height: 820px;
+}
+
+/* Two columns: steps over the applet on the left, the field on the right. */
+@container (max-width: 999px) {
+  .spieler.drei {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 0.75fr);
+    grid-template-rows: minmax(160px, 1fr) auto;
+    grid-template-areas:
+      "schritte feld"
+      "applet feld";
+  }
+  .spieler-applet .applet-rahmen iframe {
+    flex: none;
+    height: clamp(300px, 55vh, 440px);
+    min-height: 0;
+  }
+}
+/* One column, the page scrolls; the steps keep their own scrolling. */
+@container (max-width: 639px) {
+  .spieler.drei,
+  .spieler.zwei {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    height: auto;
+    padding: var(--s6) var(--s4) var(--feedback-symbol-platz);
+  }
+  .spieler.drei {
+    grid-template-areas: "schritte" "applet" "feld";
+  }
+  .spieler.zwei {
+    grid-template-areas: "schritte" "feld";
+  }
+  .spieler-schritte {
+    max-height: 60vh;
+  }
+}
+
+.schritt {
+  border-top: 1px solid var(--rand);
+  padding-top: var(--s4);
+}
+.schritt > * + * {
+  margin-top: var(--s3);
+}
+.schritt:not(.aktuell) {
+  color: var(--gedaempft);
+}
+/* New terms are highlighted only in the step that introduces them right now. */
+.schritt:not(.aktuell) .neu {
+  background: none;
+}
+.schritt-hinweise,
+.schritt-checks {
+  margin: var(--s3) 0 0;
+  padding-left: var(--s5);
+}
+.schritt-checks {
+  list-style: none;
+  padding-left: 0;
+}
+.schritt-checks li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.schritt-check-name {
+  flex: none;
+  min-width: 7.5em;
+  font-size: 0.875em;
+  font-weight: 600;
+  color: var(--muted);
+}
+/* A mandatory check (its error type piled up): a quiet bar and a plain label, no colour noise. */
+.schritt-checks li.pflicht {
+  margin-left: calc(-1 * var(--s3) - 2px);
+  padding-left: var(--s3);
+  border-left: 2px solid var(--accent);
+}
+.schritt-checks li.pflicht .schritt-check-name {
+  color: var(--text);
+}
+.schritt-check-pflicht {
+  display: block;
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--accent);
+}
+.schritt-loesung {
+  border-left: 2px solid color-mix(in srgb, var(--status-hilfe) 55%, var(--rule));
+  padding-left: var(--s3);
+}
+/* Hints and the solution are help: their markers take the "with help" color, quietly. */
+.schritt-hinweise li::marker {
+  color: var(--status-hilfe);
+  font-family: var(--sans);
+  font-weight: 600;
+}
+
+.feld > * + *,
+.feld-ende > * + * {
+  margin-top: var(--s4);
+}
+.denkfeld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.denkfeld-titel {
+  font-size: var(--t-s);
+}
+.denkfeld-eingabe {
+  width: 100%;
+  resize: vertical;
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+}
+.denkfeld-diktat {
+  display: flex;
+}
+.denkfeld-vorschau {
+  border: 1px dashed var(--rand);
+  border-radius: var(--r2);
+  padding: var(--s2) var(--s3);
+}
+.denkfeld-sicherheit {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-s);
+}
+.denkfeld-sicherheit input[data-gesetzt="0"] {
+  opacity: 0.5;
+}
+.feld-auswahl {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.feld-auswahl label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.feld-auswahl .primaer {
+  align-self: flex-start;
+}
+.feld-knoepfe,
+.feld-weiter,
+.feld-wette-optionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.feld-wette-optionen {
+  flex-direction: column;
+  align-items: stretch;
+}
+.feld-wette-optionen button {
+  text-align: left;
+}
+.feld-ergebnis > * + * {
+  margin-top: var(--s2);
+}
+/* The verdict line in the status colors: solved green, a mistake in a muted red, unreadable input
+   stays neutral. The sentence carries the meaning; the color only repeats it. */
+.feld-ergebnis {
+  padding-left: var(--s3);
+  border-left: 3px solid var(--status-offen);
+}
+.feld-ergebnis[data-ergebnis="richtig"] {
+  border-left-color: var(--status-geloest);
+}
+.feld-ergebnis[data-ergebnis="richtig"] > p:first-child {
+  color: var(--status-geloest);
+  font-weight: 600;
+}
+.feld-ergebnis:is([data-ergebnis="falsch"], [data-ergebnis="faktor_vorzeichen"], [data-ergebnis="einheit"]) {
+  border-left-color: var(--status-fehler);
+}
+.feld-ergebnis:is([data-ergebnis="falsch"], [data-ergebnis="faktor_vorzeichen"], [data-ergebnis="einheit"])
+  > p:first-child {
+  color: var(--status-fehler);
+  font-weight: 600;
+}
+
+/* The Haenger line: one quiet row of plain text buttons, no colour, no motion. */
+.feld-haenger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  font-size: var(--t-s);
+}
+.feld-haenger button {
+  border-color: transparent;
+  background: none;
+  padding-inline: var(--s1);
+}
+.feld-haenger button:hover,
+.feld-haenger button:focus-visible {
+  border-color: var(--rand);
+}
+.feld-haenger button:disabled {
+  border-color: transparent;
+  opacity: 0.4;
+  cursor: default;
+}
+.feld-haenger-weg {
+  margin-left: auto;
+}
+
+/* „Woran lag's?“: one row of plain buttons like the Haenger line; skipping is always there. */
+.feld-woran > p {
+  margin: 0 0 var(--s1);
+}
+.feld-woran-typen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  font-size: var(--t-s);
+}
+.feld-woran-typen button {
+  padding-inline: var(--s2);
+}
+.feld-woran-weg {
+  border-color: transparent;
+  background: none;
+}
+.feld-fehlersatz {
+  margin: 0;
+  font-size: var(--t-s);
+}
+
+/* H glows quietly after 90 s without input: a soft ring that breathes slowly, no text. */
+.taste-h.leuchtet {
+  border-color: var(--text);
+  animation: h-atmen 3s ease-in-out infinite;
+}
+@keyframes h-atmen {
+  50% {
+    box-shadow: 0 0 0 3px var(--neu);
+  }
+}
+:root[data-anim="aus"] .taste-h.leuchtet {
+  box-shadow: 0 0 0 3px var(--neu);
+}
+
+.spieler-zeile {
+  margin-top: var(--s4);
+  font-size: var(--t-s);
+}
+
+.shell.fokus .spieler {
+  padding-top: var(--s16);
+}
+
+/* ---- Stage of the lesson, explained (U12) ---- */
+.spieler-stufe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+.spieler-kopf h1 {
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+}
+
+/* ---- The applet is the stage ---- */
+/* Applet without a lesson: fills the main area. */
+.applet-buehne {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4) var(--s6);
+  background: var(--paper);
+}
+.applet-buehne-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s3);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--s2);
+}
+.applet-buehne-knoepfe {
+  display: flex;
+  gap: var(--s2);
+}
+.applet-buehne-flaeche {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.applet-buehne-flaeche .applet-rahmen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.applet-buehne-flaeche .applet-rahmen iframe {
+  flex: 1;
+  height: auto;
+  min-height: 420px;
+}
+
+/* ---- Field: send button, chosen options, help after "Weiß ich nicht", tally ---- */
+.denkfeld-knopf {
+  align-self: flex-start;
+}
+.denkfeld-sicherheit-wert {
+  min-width: 4.5em;
+  font-family: var(--sans);
+}
+.feld-auswahl:disabled label {
+  opacity: 0.75;
+}
+.feld-auswahl label.gewaehlt {
+  font-weight: 600;
+}
+.feld-auswahl:disabled label.gewaehlt {
+  opacity: 1;
+}
+.feld-weissnicht {
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--status-hilfe);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.feld-weissnicht > * + * {
+  margin-top: var(--s2);
+}
+.bilanz ul {
+  list-style: none;
+  margin: var(--s1) 0 0;
+  padding: 0;
+  font-family: var(--sans);
+}
+.bilanz b {
+  display: inline-block;
+  min-width: 1.6em;
+  font-size: var(--t-l);
+}
+/* The three lines of the tally (alone, with help, open) with the status mark in front. The
+   order is fixed in Spieler.tsx; the words carry the meaning, the color repeats it. */
+.bilanz li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.bilanz li::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--status-farbe);
+  border-radius: calc(var(--r-xs) / 2);
+  background: var(--status-farbe);
+}
+.bilanz li:nth-child(1) {
+  --status-farbe: var(--status-geloest);
+}
+.bilanz li:nth-child(2) {
+  --status-farbe: var(--status-hilfe);
+}
+.bilanz li:nth-child(3) {
+  --status-farbe: var(--status-offen);
+}
+.bilanz li:nth-child(3)::before {
+  background: transparent;
+}
+.bilanz li:nth-child(-n + 2) b {
+  color: var(--status-farbe);
+}
+/* Long formulas scroll inside their line instead of breaking the column (U12). */
+.spieler .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 2px;
+}
+
+.spieler-schritte > .brotkrumen {
+  display: flex;
+  gap: var(--s2);
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- Lesson list: where to continue, search, lessons by chapter ---- */
+.lernpfad-filter {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  color: var(--muted);
+}
+.weiterlernen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--status-laeuft);
+  border-radius: var(--r-md);
+}
+.weiterlernen-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 16em;
+}
+.weiterlernen-titel {
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.lernen-werkzeug {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.lernen-suche {
+  flex: 1 1 16em;
+  max-width: 28em;
+}
+.lernen-zahl {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.lernen-leer > * + * {
+  margin-top: var(--s2);
+}
+.lernen-fach-titel {
+  margin-top: var(--s8);
+}
+.lernen-kapitel-titel {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  margin: var(--s6) 0 var(--s1);
+}
+h3.lernen-kapitel-titel {
+  margin-top: var(--s4);
+}
+.lernen-kapitel-titel .nr {
+  min-width: 1.4em;
+  color: var(--muted);
+}
+.lernen-kapitel-zahl {
+  margin-left: auto;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+/* Lessons fill the page in as many columns as stay readable. */
+.lernen-liste {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr));
+  column-gap: var(--s6);
+  align-items: start;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+/* One row per lesson: number, title (opens the choice), duration. Hairlines, no cards. */
+.lektion-zeile {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--s3);
+  padding: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  transition: background-color 0.15s ease-out;
+}
+.lektion-zeile:hover {
+  background: var(--faint);
+}
+.lektion-zeile .nr {
+  color: var(--muted);
+  font-weight: 400;
+}
+.lektion-zeile.laeuft {
+  box-shadow: inset 3px 0 0 var(--status-laeuft);
+  background: color-mix(in srgb, var(--status-laeuft) 6%, transparent);
+}
+.lektion-zeile-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s3);
+}
+.lektion-zeile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+button.lektion-zeile-titel {
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+button.lektion-zeile-titel:hover {
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lektion-zeile-dauer {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lektion-zeile-ende {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+/* Renaming stays quiet: the pencil shows on hover or keyboard focus of the row. */
+button.lektion-stift {
+  min-height: 0;
+  height: auto;
+  padding: var(--s1);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  line-height: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
+}
+.lektion-zeile:hover button.lektion-stift,
+.lektion-zeile:focus-within button.lektion-stift {
+  opacity: 1;
+}
+button.lektion-stift:hover {
+  color: var(--accent);
+}
+@media (hover: none) {
+  button.lektion-stift {
+    opacity: 1;
+  }
+}
+.lektion-zeile-feld input[type="text"] {
+  width: 100%;
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .lektion-zeile {
+    grid-template-columns: 2.6em minmax(0, 1fr);
+  }
+  .lektion-zeile-ende {
+    grid-column: 2;
+  }
+  .lernen-zahl {
+    margin-left: 0;
+  }
+}
+
+/* ---- Choice before the start: C, H or A, one sentence each ---- */
+/* The mask as a plain letter in a square: no stage colors (the stages stay with the
+   Lernzentrale until 13. 11.), readable on paper and on the ink of the main button. */
+.modus-zeichen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid currentColor;
+  border-radius: var(--r-sm);
+  font: 700 var(--t-s) / 1 var(--sans);
+}
+.spieler-stufe .modus-zeichen {
+  width: 20px;
+  height: 20px;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.startwahl-kopf > * + * {
+  margin-top: var(--s1);
+}
+.startwahl-frage {
+  margin-top: var(--s6);
+}
+.startwahl-optionen {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--s3);
+}
+button.startwahl-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  height: 100%;
+  text-align: left;
+  background: var(--sheet);
+  border-radius: var(--r-md);
+  font-weight: 400;
+}
+button.startwahl-option:hover {
+  background: var(--faint);
+}
+button.startwahl-option.primaer {
+  background: var(--primaer-bg);
+  border-color: var(--primaer-bg);
+}
+button.startwahl-option.primaer:hover {
+  background: color-mix(in srgb, var(--primaer-bg) 86%, var(--ink));
+}
+.startwahl-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.startwahl-name {
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+}
+.startwahl-satz {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--muted);
+}
+.startwahl-option.primaer .startwahl-satz {
+  color: color-mix(in srgb, var(--on-accent) 86%, var(--accent));
+}
+.startwahl-hinweis {
+  max-width: 40rem;
+  margin-top: var(--s6);
+  padding-left: var(--s3);
+  border-left: 2px solid var(--rule);
+  color: var(--muted);
+}
+
+/* ---- In the player: hint before the attempt, no applet on A ---- */
+.taste-h.wartet {
+  opacity: 0.45;
+}
+.spieler-kopfbild {
+  padding: var(--s2) var(--s3);
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-md);
+  color: var(--muted);
+}

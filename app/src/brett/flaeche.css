@@ -1,0 +1,75 @@
+/* The right-click menu of the plane (FlaechenMenue.tsx, 0.8.9 A6): on screen at the pointer, not
+   scaled with the board. */
+.flaechen-menue {
+  position: absolute;
+  z-index: var(--z-dialog);
+  min-width: 15rem;
+  max-width: 22rem;
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  cursor: default;
+}
+.flaechen-menue-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--s1) var(--s3);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  text-align: left;
+}
+.flaechen-menue-zeile > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flaechen-menue-zeile:hover,
+.flaechen-menue-zeile:focus-visible {
+  background: var(--faint);
+  color: var(--accent);
+  outline: 2px solid var(--accent);
+}
+.flaechen-menue-trenner {
+  height: 1px;
+  margin: var(--s1) 0;
+  background: var(--rule);
+}
+.flaechen-suche {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.flaechen-suche [role="listbox"] {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+/* A group (0.8.9, A6): a frame under the tiles that lets clicks through to the plane; only its title
+   takes them, to choose, move and rename it. His color is its frame and a light tint. */
+.brett-gruppe {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.brett-gruppe.gefaerbt {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.brett-gruppe-titel {
+  position: absolute;
+  top: var(--s1);
+  left: var(--s2);
+  pointer-events: auto;
+  cursor: grab;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--brett-schrift-klein);
+}

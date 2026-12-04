@@ -1,0 +1,12 @@
+/* A pasted picture (0.7, I4): whole in its box, never cut or stretched. */
+.brett-bild {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brett-bild img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}

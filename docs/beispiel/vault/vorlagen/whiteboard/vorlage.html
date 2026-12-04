@@ -1,0 +1,596 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  .wb { outline: none; display: flex; flex-direction: column; gap: var(--s2, 8px); container-type: inline-size; }
+  .wb:focus-visible .wb-flaeche { box-shadow: 0 0 0 2px var(--accent, #2563eb); }
+  /* Below 480 px the board keeps its width and scrolls, so no text gets smaller than 12 px. */
+  .wb-rolle { overflow-x: auto; }
+  .wb-flaeche {
+    position: relative;
+    /* Text sizes in cqw: they scale with the board's width like the drawing. */
+    container-type: inline-size;
+    min-width: 480px;
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: var(--r-md, 12px);
+    overflow: hidden;
+    background: var(--sheet, #fff);
+  }
+  .wb-svg { display: block; width: 100%; height: auto; }
+  .wb-ebene { position: absolute; inset: 0; pointer-events: none; }
+  .wb-text { position: absolute; line-height: 1.25; }
+  .wb-satz {
+    position: absolute;
+    left: 50%;
+    bottom: var(--s3, 12px);
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(84%, 60ch);
+    padding: var(--s1, 4px) var(--s3, 12px);
+    background: var(--paper, #fff);
+    color: var(--ink, #111);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: var(--r-sm, 8px);
+    font-size: var(--t-m, 16px);
+    line-height: var(--lh-m, 1.5);
+    text-align: center;
+  }
+  .wb-satz:empty { visibility: hidden; }
+  .wb-leiste { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2, 8px); }
+  .wb-gruppe { display: flex; align-items: center; gap: var(--s2, 8px); }
+  .wb-rechts { margin-left: auto; order: 3; }
+  .wb-stand { order: 2; }
+  .wb-marken { order: 4; flex-basis: 100%; }
+  /* Narrow: the two groups of buttons take at most two lines, the step count joins the marks. */
+  @container (max-width: 860px) {
+    .wb-rechts { order: 2; margin-left: 0; }
+    .wb-marken { order: 3; flex-basis: auto; }
+    .wb-stand { order: 4; }
+  }
+  .wb button {
+    font: inherit;
+    font-family: var(--sans, sans-serif);
+    font-size: var(--t-s, 14px);
+    color: var(--ink, #111);
+    background: transparent;
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: var(--r-sm, 8px);
+    padding: var(--s1, 4px) var(--s3, 12px);
+    height: var(--knopf-h, 34px);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
+  }
+  .wb button:hover { background: var(--faint, #f3f4f6); border-color: var(--muted, #6b7280); }
+  .wb button:active:not(:disabled) { transform: translateY(1px); }
+  .wb button:disabled { opacity: 0.45; cursor: default; }
+  .wb button:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 1px; }
+  .wb button.primaer {
+    background: var(--primaer-bg, #2563eb);
+    border-color: var(--primaer-bg, #2563eb);
+    color: var(--primaer-text, #fff);
+    font-weight: 600;
+  }
+  .wb kbd {
+    font-family: var(--sans, sans-serif);
+    font-size: var(--t-xs, 12px);
+    color: var(--muted, #6b7280);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: calc(var(--r-sm, 8px) / 2);
+    padding: 0 var(--s1, 4px);
+    margin-left: var(--s2, 8px);
+  }
+  .wb button.primaer kbd { color: inherit; border-color: currentColor; }
+  .wb-stand {
+    font-family: var(--sans, sans-serif);
+    font-size: var(--t-s, 14px);
+    color: var(--muted, #6b7280);
+    font-variant-numeric: tabular-nums;
+  }
+  .wb-marken { display: flex; flex-wrap: wrap; gap: var(--s1, 4px); }
+  .wb .wb-marke {
+    width: var(--s6, 24px);
+    height: var(--knopf-h-klein, 24px);
+    padding: 0;
+    border-color: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .wb-marke::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid var(--muted, #6b7280);
+  }
+  .wb-marke.wb-fertig::after { background: var(--muted, #6b7280); }
+  .wb-marke[aria-current="step"]::after { background: var(--accent, #2563eb); border-color: var(--accent, #2563eb); }
+</style>
+</head>
+<body>
+<!-- "kit": this page answers `bild` itself (tafel-rahmen.js leaves it alone then). -->
+<div class="wb kit" id="wb" tabindex="0" role="group">
+  <div class="wb-rolle">
+    <div class="wb-flaeche">
+      <svg class="wb-svg" id="wb-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" aria-hidden="true"></svg>
+      <div class="wb-ebene" id="wb-ebene"></div>
+      <div class="wb-satz" id="wb-satz" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="wb-leiste">
+    <div class="wb-gruppe">
+      <button type="button" id="wb-zurueck">Zurück<kbd>←</kbd></button>
+      <button type="button" id="wb-spiel" class="primaer"><span id="wb-spiel-wort">Abspielen</span><kbd>Leertaste</kbd></button>
+      <button type="button" id="wb-weiter">Weiter<kbd>→</kbd></button>
+    </div>
+    <span class="wb-stand" id="wb-stand"></span>
+    <div class="wb-gruppe wb-rechts">
+      <button type="button" id="wb-nochmal">Noch einmal<kbd>R</kbd></button>
+      <button type="button" id="wb-alles">Alles zeigen<kbd>Ende</kbd></button>
+    </div>
+    <div class="wb-marken" id="wb-marken" role="group" aria-label="Schritte"></div>
+  </div>
+</div>
+<script>
+(function() {
+  "use strict";
+  var daten = window.__TAFEL_DATEN__ || {};
+  var schritte = daten.schritte || [];
+  var n = schritte.length;
+
+  // Reading time of a step while playing: 2 s plus 60 ms per character, 4 s to 15 s.
+  var LESEN_GRUND_MS = 2000;
+  var LESEN_JE_ZEICHEN_MS = 60;
+  var LESEN_MIN_MS = 4000;
+  var LESEN_MAX_MS = 15000;
+  // Data units (160 x 90) to viewBox units (1600 x 900).
+  var E = 10;
+  var NS = "http://www.w3.org/2000/svg";
+  // Order and timing of a step's drawing [delay, duration] in ms; all of it ends by 600 ms.
+  var PHASEN = {
+    kastenTitel: [0, 120],
+    kastenRahmen: [60, 240],
+    skizze: [200, 200],
+    pfeil: [300, 150],
+    spitze: [450, 100],
+    inhalt: [400, 200]
+  };
+  var GROESSE = { klein: 40, normal: 46, gross: 60 };
+  // KaTeX sets formulas at 1.21 em, so this is about the size of normal text.
+  var FORMEL_GROESSE = 38;
+  // Same tokens as the templates funktion and zeiger; resolved to values (see faerben).
+  var TOKEN = {
+    accent: ["--accent", "#2563eb"],
+    gruen: ["--x2", "#2e6b61"],
+    orange: ["--x3", "#8a5f17"],
+    pink: ["--x4", "#8a4a3a"],
+    rot: ["--bad", "#dc2626"],
+    ink: ["--ink", "#111111"],
+    muted: ["--muted", "#6b7280"],
+    sheet: ["--sheet", "#ffffff"],
+    rule: ["--rule", "#e5e7eb"]
+  };
+
+  var wb = document.getElementById("wb");
+  var svg = document.getElementById("wb-svg");
+  var ebene = document.getElementById("wb-ebene");
+  var satzEl = document.getElementById("wb-satz");
+  var standEl = document.getElementById("wb-stand");
+  var markenEl = document.getElementById("wb-marken");
+  var btnZurueck = document.getElementById("wb-zurueck");
+  var btnSpiel = document.getElementById("wb-spiel");
+  var spielWort = document.getElementById("wb-spiel-wort");
+  var btnWeiter = document.getElementById("wb-weiter");
+  var btnNochmal = document.getElementById("wb-nochmal");
+  var btnAlles = document.getElementById("wb-alles");
+
+  function renderLatex(elem) {
+    if (typeof window.renderMathInElement !== "function") return;
+    window.renderMathInElement(elem, {
+      delimiters: [
+        { left: "$$", right: "$$", display: true },
+        { left: "\\[", right: "\\]", display: true },
+        { left: "\\(", right: "\\)", display: false },
+        { left: "$", right: "$", display: false }
+      ],
+      throwOnError: false,
+      strict: "ignore",
+      trust: function(ctx) {
+        return ctx.command === "\\htmlClass" && /^t-[a-z0-9-]+$/.test(ctx.class || "");
+      }
+    });
+  }
+
+  function el(name, attrs, eltern) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, String(attrs[k]));
+    if (eltern) eltern.appendChild(e);
+    return e;
+  }
+
+  // Text and formulas are HTML (KaTeX) over the svg, placed in % of the board and sized in
+  // cqw, so they scale with it like the drawing. Not in a foreignObject of the scaled svg:
+  // WebKit leaves KaTeX's positioned parts unscaled there. The picture puts them into one.
+  // x, y, b, h and px are viewBox units.
+  function html(x, y, b, h, text, px, stil, eltern) {
+    var div = document.createElement("div");
+    div.className = "wb-text";
+    div.setAttribute("style", "left:" + x / 16 + "%;top:" + y / 9 + "%;width:" + b / 16 + "%;height:" +
+      h / 9 + "%;font-size:" + px / 16 + "cqw;" + stil);
+    div.setAttribute("data-lage", [x, y, b, h, px].join(" "));
+    div.setAttribute("data-stil", stil);
+    div.textContent = text;
+    renderLatex(div);
+    eltern.appendChild(div);
+    return div;
+  }
+
+  function farbe(name) {
+    return TOKEN[name] ? name : "ink";
+  }
+
+  // Colors as values, not var(--…): the picture for the tutor has no style sheet to resolve
+  // them. Run again on every `init`, which carries the theme.
+  function faerben() {
+    var stil = getComputedStyle(document.documentElement);
+    Array.prototype.forEach.call(wb.querySelectorAll("[data-farbe]"), function(e) {
+      var t = TOKEN[e.getAttribute("data-farbe")];
+      e.style.color = stil.getPropertyValue(t[0]).trim() || t[1];
+    });
+  }
+
+  // --- Board: background, dot grid, title ---
+  var defs = el("defs", {}, svg);
+  var muster = el("pattern", { id: "wb-punkte", width: 40, height: 40, patternUnits: "userSpaceOnUse" }, defs);
+  el("circle", { cx: 20, cy: 20, r: 2.5, fill: "currentColor", "data-farbe": "rule" }, muster);
+  el("rect", { width: 1600, height: 900, fill: "currentColor", "data-farbe": "sheet" }, svg);
+  el("rect", { width: 1600, height: 900, fill: "url(#wb-punkte)" }, svg);
+  var titel = html(0, 20, 1600, 80, daten.titel || "", 48,
+    "text-align:center;font-weight:700;font-family:var(--titelfont)", ebene);
+  titel.setAttribute("data-farbe", "ink");
+  wb.setAttribute("aria-label", "Tafel: " + (daten.titel || ""));
+
+  // --- All elements of all steps, built once, hidden, at their fixed place ---
+  // teile[i]: the parts of step i as { el, phase, strich } in drawing order.
+  var teile = [];
+  var gruppen = [];
+
+  // A solid line draws itself along pathLength 1; a dashed one only fades in, because
+  // pathLength would scale its dashes too.
+  function linie(a, gestrichelt) {
+    if (gestrichelt) a["stroke-dasharray"] = "16 12";
+    else a.pathLength = 1;
+    return a;
+  }
+
+  function pfeilspitze(von, nach, g, f) {
+    var dx = nach[0] - von[0], dy = nach[1] - von[1];
+    var l = Math.sqrt(dx * dx + dy * dy) || 1;
+    var ux = dx / l, uy = dy / l, L = 22, W = 10;
+    var bx = nach[0] - ux * L, by = nach[1] - uy * L;
+    return el("path", {
+      d: "M" + nach[0] + " " + nach[1] + " L" + (bx - uy * W) + " " + (by + ux * W) + " L" + (bx + uy * W) + " " + (by - ux * W) + " Z",
+      fill: "currentColor", "data-farbe": f
+    }, g);
+  }
+
+  function skizze(s, g) {
+    var x = s.x * E, y = s.y * E, b = s.b * E, h = s.h * E, cx = x + b / 2, cy = y + h / 2;
+    var f = farbe(s.farbe);
+    var a = linie({ fill: "none", stroke: "currentColor", "stroke-width": 4, "data-farbe": f }, s.gestrichelt);
+    if (s.form === "achsen") {
+      a["stroke-width"] = 3;
+      a.d = "M" + x + " " + cy + " H" + (x + b) + " M" + cx + " " + (y + h) + " V" + y +
+        " M" + (x + b - 14) + " " + (cy - 8) + " L" + (x + b) + " " + cy + " L" + (x + b - 14) + " " + (cy + 8) +
+        " M" + (cx - 8) + " " + (y + 14) + " L" + cx + " " + y + " L" + (cx + 8) + " " + (y + 14);
+      return el("path", a, g);
+    }
+    if (s.form === "kreis") {
+      a.cx = cx; a.cy = cy; a.r = Math.min(b, h) / 2;
+      return el("circle", a, g);
+    }
+    if (s.form === "ellipse") {
+      a.cx = cx; a.cy = cy; a.rx = b / 2; a.ry = h / 2;
+      // Counterclockwise as in maths; the svg's y axis points down.
+      if (s.winkel_grad) a.transform = "rotate(" + (-s.winkel_grad) + " " + cx + " " + cy + ")";
+      return el("ellipse", a, g);
+    }
+    var d = "";
+    for (var i = 0; i <= 48; i++) {
+      d += (i ? " L" : "M") + (x + b * i / 48).toFixed(1) + " " + (cy - h / 2 * Math.sin(2 * Math.PI * i / 48)).toFixed(1);
+    }
+    a.d = d;
+    return el("path", a, g);
+  }
+
+  schritte.forEach(function(s, i) {
+    var g = el("g", { "data-schritt": i }, svg);
+    var gt = document.createElement("div");
+    gt.setAttribute("data-schritt", i);
+    ebene.appendChild(gt);
+    var liste = [];
+    function teil(e, phase, strich) {
+      liste.push({ el: e, phase: phase, strich: !!strich });
+    }
+    (s.kaesten || []).forEach(function(k) {
+      var f = farbe(k.farbe);
+      if (k.titel) {
+        var t = html(k.x * E, k.y * E - 64, k.b * E, 60, k.titel, 42,
+          "display:flex;align-items:flex-end;font-weight:600", gt);
+        t.setAttribute("data-farbe", f);
+        teil(t, "kastenTitel");
+      }
+      var r = el("rect", {
+        x: k.x * E, y: k.y * E, width: k.b * E, height: k.h * E, rx: 12,
+        fill: "none", stroke: "currentColor", "stroke-width": 4, pathLength: 1, "data-farbe": f
+      }, g);
+      teil(r, "kastenRahmen", true);
+    });
+    (s.skizzen || []).forEach(function(sk) {
+      teil(skizze(sk, g), "skizze", !sk.gestrichelt);
+    });
+    (s.svg || []).forEach(function(v) {
+      var inner = el("svg", { x: v.x * E, y: v.y * E, width: v.b * E, height: v.h * E, overflow: "hidden", "data-farbe": "ink" }, g);
+      inner.innerHTML = v.svg;
+      teil(inner, "skizze");
+    });
+    (s.pfeile || []).forEach(function(p) {
+      var f = farbe(p.farbe);
+      var von = [p.von[0] * E, p.von[1] * E], nach = [p.nach[0] * E, p.nach[1] * E];
+      var spitze = p.spitze !== false;
+      var ende = nach;
+      if (spitze) {
+        // The line stops inside the head, so its end does not poke through the tip.
+        var dx = nach[0] - von[0], dy = nach[1] - von[1], l = Math.sqrt(dx * dx + dy * dy) || 1;
+        ende = [nach[0] - dx / l * 16, nach[1] - dy / l * 16];
+      }
+      var a = {
+        x1: von[0], y1: von[1], x2: ende[0], y2: ende[1],
+        stroke: "currentColor", "stroke-width": 4, "data-farbe": f
+      };
+      teil(el("line", linie(a, p.gestrichelt), g), "pfeil", !p.gestrichelt);
+      if (spitze) teil(pfeilspitze(von, nach, g, f), "spitze");
+      if (p.text) {
+        var mx = (von[0] + nach[0]) / 2, my = (von[1] + nach[1]) / 2;
+        var t = html(mx - 400, my - 64, 800, 56, p.text, 40,
+          "display:flex;align-items:flex-end;justify-content:center", gt);
+        t.setAttribute("data-farbe", f);
+        teil(t, "inhalt");
+      }
+    });
+    (s.texte || []).forEach(function(t) {
+      var groesse = GROESSE[t.groesse] || GROESSE.normal;
+      var fo = html(t.x * E, t.y * E, 1600 - t.x * E, 900 - t.y * E, t.text, groesse, "", gt);
+      fo.setAttribute("data-farbe", farbe(t.farbe));
+      teil(fo, "inhalt");
+    });
+    (s.formeln || []).forEach(function(f) {
+      var fo = html(f.x * E - 800, f.y * E, 1600, 900 - f.y * E, f.formel, FORMEL_GROESSE,
+        "text-align:center", gt);
+      fo.setAttribute("data-farbe", farbe(f.farbe));
+      teil(fo, "inhalt");
+    });
+    var reihenfolge = Object.keys(PHASEN);
+    liste.sort(function(a, b) { return reihenfolge.indexOf(a.phase) - reihenfolge.indexOf(b.phase); });
+    liste.forEach(function(t) { t.el.style.visibility = "hidden"; });
+    gruppen.push(g);
+    teile.push(liste);
+  });
+  faerben();
+
+  // --- Marks, one per step ---
+  var marken = schritte.map(function(s, i) {
+    var m = document.createElement("button");
+    m.type = "button";
+    m.className = "wb-marke";
+    m.setAttribute("aria-label", "Schritt " + (i + 1) + (s.titel ? ": " + s.titel : ""));
+    m.addEventListener("click", function() { springe(i + 1); });
+    markenEl.appendChild(m);
+    return m;
+  });
+
+  // --- State ---
+  var stand = 0;          // steps shown, 0 = empty board
+  var spielt = false;
+  var timer = null;
+  var faellig = 0;        // when the running timer fires (Date.now())
+  var rest = null;        // time left of a paused timer
+  var laufend = [];       // the drawing of the current step
+  var bewegung = null;    // from `init`, before the system's reduced-motion setting
+
+  function bewegt() {
+    if (bewegung === "aus" || bewegung === "dezent") return false;
+    return !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function lesedauer(satz) {
+    var ms = LESEN_GRUND_MS + LESEN_JE_ZEICHEN_MS * Array.from(satz || "").length;
+    return Math.max(LESEN_MIN_MS, Math.min(LESEN_MAX_MS, ms));
+  }
+
+  // The first step on the board after the last `leeren` up to step k.
+  function anfang(k) {
+    for (var j = k - 1; j > 0; j--) if (schritte[j].leeren) return j;
+    return 0;
+  }
+
+  function nochLaufend() {
+    laufend = laufend.filter(function(a) { return a.playState !== "finished"; });
+    return laufend;
+  }
+
+  function beendeZeichnen() {
+    // finish(), not cancel(): cancel rejects `finished`, and the end state is what we want anyway.
+    laufend.forEach(function(a) { a.finish(); });
+    laufend = [];
+  }
+
+  function zeichne(i) {
+    if (!bewegt()) return;
+    teile[i].forEach(function(t) {
+      if (typeof t.el.animate !== "function") return;
+      var p = PHASEN[t.phase];
+      var frames = t.strich
+        ? [{ strokeDasharray: "1 1", strokeDashoffset: 1 }, { strokeDasharray: "1 1", strokeDashoffset: 0 }]
+        : [{ opacity: 0 }, { opacity: 1 }];
+      laufend.push(t.el.animate(frames, { delay: p[0], duration: p[1], easing: "ease-out", fill: "backwards" }));
+    });
+  }
+
+  // Shows the state after step k at once; only step k itself draws.
+  function zeige(k) {
+    beendeZeichnen();
+    stand = k;
+    var von = anfang(k);
+    teile.forEach(function(liste, i) {
+      var da = i >= von && i < k;
+      liste.forEach(function(t) { t.el.style.visibility = da ? "visible" : "hidden"; });
+    });
+    satzEl.textContent = k ? schritte[k - 1].satz : "";
+    renderLatex(satzEl);
+    if (k) zeichne(k - 1);
+    aktualisiere();
+  }
+
+  function stoppeTimer() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    rest = null;
+  }
+
+  function planen(ms) {
+    stoppeTimer();
+    faellig = Date.now() + ms;
+    timer = setTimeout(function() { timer = null; weiter(); }, ms);
+  }
+
+  // After every change of step: go on by itself, or stop after `halt` and at the end.
+  function nachWechsel() {
+    if (!spielt) return;
+    if (stand >= n || schritte[stand - 1].halt) {
+      spielt = false;
+      stoppeTimer();
+      aktualisiere();
+    } else {
+      planen(lesedauer(schritte[stand - 1].satz));
+    }
+  }
+
+  function springe(k) {
+    stoppeTimer();
+    zeige(Math.max(0, Math.min(n, k)));
+    nachWechsel();
+  }
+
+  function weiter() { if (stand < n) springe(stand + 1); }
+  function zurueck() { if (stand > 0) springe(stand - 1); }
+  function nochmal() { if (stand > 0) springe(stand); }
+
+  function abspielen() {
+    spielt = true;
+    if (rest !== null) {
+      nochLaufend().forEach(function(a) { a.play(); });
+      planen(rest);
+      aktualisiere();
+    } else {
+      springe(stand >= n ? 1 : stand + 1);
+    }
+  }
+
+  function pause() {
+    spielt = false;
+    var bleibt = timer !== null ? Math.max(0, faellig - Date.now()) : null;
+    stoppeTimer();
+    rest = bleibt;
+    // A finished drawing must not be paused: play() would start it again from the beginning.
+    nochLaufend().forEach(function(a) { a.pause(); });
+    aktualisiere();
+  }
+
+  function aktualisiere() {
+    var s = schritte[stand - 1];
+    standEl.textContent = "Schritt " + stand + " von " + n + (s && s.titel ? ": " + s.titel : "");
+    spielWort.textContent = spielt ? "Pause" : "Abspielen";
+    btnZurueck.disabled = stand === 0;
+    btnWeiter.disabled = stand >= n;
+    btnNochmal.disabled = stand === 0;
+    btnAlles.disabled = stand >= n;
+    marken.forEach(function(m, i) {
+      if (i === stand - 1) m.setAttribute("aria-current", "step");
+      else m.removeAttribute("aria-current");
+      m.classList.toggle("wb-fertig", i < stand - 1);
+    });
+  }
+
+  btnZurueck.addEventListener("click", zurueck);
+  btnWeiter.addEventListener("click", weiter);
+  btnNochmal.addEventListener("click", nochmal);
+  btnAlles.addEventListener("click", function() { springe(n); });
+  btnSpiel.addEventListener("click", function() { if (spielt) pause(); else abspielen(); });
+
+  window.addEventListener("keydown", function(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    var knopf = e.target && e.target.tagName === "BUTTON";
+    switch (e.key) {
+      case " ":
+        // On a focused button the space bar presses that button.
+        if (knopf) return;
+        if (spielt) pause(); else abspielen();
+        break;
+      case "ArrowRight": weiter(); break;
+      case "ArrowLeft": zurueck(); break;
+      case "Home": springe(0); break;
+      case "End": springe(n); break;
+      case "r": case "R": nochmal(); break;
+      default: return;
+    }
+    e.preventDefault();
+  });
+
+  // A repeated `init` (theme switch) only recolors; the step stays.
+  window.addEventListener("message", function(e) {
+    if (e.source !== window.parent) return;
+    var d = e.data;
+    if (!d || typeof d !== "object" || d.protokoll !== 1 || d.typ !== "init") return;
+    if (typeof d.bewegung === "string") bewegung = d.bewegung;
+    faerben();
+  });
+
+  // The picture for the tutor (BUEHNE-8): the svg as shown now, with the text that is visible
+  // put into foreignObjects. Kit.png draws it without style sheets: styles stay inline, and
+  // KaTeX keeps only its MathML there (see Kit.png).
+  window.addEventListener("message", function(e) {
+    if (e.source !== window.parent || !window.Kit) return;
+    var d = e.data;
+    if (!d || typeof d !== "object" || d.protokoll !== 1 || d.typ !== "bild" || typeof d.nr !== "number") return;
+    var kopie = svg.cloneNode(true);
+    Array.prototype.forEach.call(ebene.querySelectorAll(".wb-text"), function(t) {
+      if (t.style.visibility === "hidden") return;
+      var l = t.getAttribute("data-lage").split(" ");
+      var fo = el("foreignObject", { x: l[0], y: l[1], width: l[2], height: l[3] }, kopie);
+      var div = document.createElement("div");
+      div.setAttribute("style", t.getAttribute("data-stil") + ";height:100%;line-height:1.25;font-size:" + l[4] +
+        "px;color:" + t.style.color + ";font-family:" + getComputedStyle(t).fontFamily);
+      div.innerHTML = t.innerHTML;
+      fo.appendChild(div);
+    });
+    var r = svg.getBoundingClientRect();
+    var grund = getComputedStyle(document.documentElement).backgroundColor;
+    window.Kit.png(kopie, r.width, r.height, grund, function(png) {
+      window.parent.postMessage({ protokoll: 1, typ: "bild", nr: d.nr, png: png }, "*");
+    });
+  });
+
+  zeige(0);
+  // The board has the keys when shown: the app focuses the frame, the frame passes Esc and
+  // Alt+T back to the app (tafel-rahmen.js).
+  wb.focus();
+  window.addEventListener("focus", function() {
+    if (document.activeElement === document.body) wb.focus();
+  });
+})();
+</script>
+</body>
+</html>

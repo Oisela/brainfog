@@ -1,0 +1,397 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { lektionFenster } from "../../brett/lektion";
+import { lies, loesche, schreib } from "../../einstellungen/speicher";
+import { useNavigation } from "../../layout/navigation";
+import { useLernt } from "../../pomodoro/lernt";
+import { tauriGefuehrtApi, type GefuehrtApi, type GefuehrtStand, type TutorModus, type TutorSitzungZeile, type TutorTreffer, type Wunsch } from "./api";
+import { artVon, SITZUNGSARTEN } from "./arten";
+import { AUFWAND_TEXT } from "./aufwand";
+import { BudgetLink, zeitraumText } from "./BudgetLink";
+import { InfoKnopf } from "./InfoKnopf";
+import { useTutorStartZeigen } from "../frei/belegt";
+import { sitzungswahl } from "../sitzungswahl";
+import { FreiPanel } from "../frei/FreiPanel";
+import { freiSteuerung } from "../frei/steuerung";
+import { TutorSeite } from "../TutorSeite";
+import { Sitzung } from "./Sitzung";
+import { filtereSitzungen, GefuehrtSteuerung, kosten, lernpfade, type GefuehrtZustand } from "./steuerung";
+import { gemerkteWahl, merkeWahl } from "./wahl";
+import { NEUESTE, quellenAngebot } from "./quellen-angebot";
+import "../../lernen/lernen.css";
+import "./gefuehrt.css";
+
+/** The open session on this device, so a look at another view does not close it. */
+const OFFEN_KEY = "lern.tutorSitzung";
+/** The start stays calm: the rest is one search away. */
+const MAX_ZEILEN = 5;
+
+function datum(t: string): string {
+  const [j, m, d] = t.slice(0, 10).split("-");
+  return d && m && j ? `${d}.${m}.${j}` : "";
+}
+
+/** "Tutor": one centred column. A free chat, with the guided sessions a click away before it starts. */
+export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
+  const steuerung = useMemo(() => new GefuehrtSteuerung(api), [api]);
+  const z = useSyncExternalStore(steuerung.abonniere, steuerung.zustand, steuerung.zustand);
+  const frei = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
+  const wahl = useSyncExternalStore(sitzungswahl.abonniere, sitzungswahl.zustand, sitzungswahl.zustand);
+  const { lernpfad, leistenKlick } = useNavigation();
+  useLernt(!!z.ansicht, z.ansicht);
+
+  useEffect(() => {
+    void steuerung.lade();
+    // Opening calls no model, even if a turn is due.
+    const offen = lies(OFFEN_KEY);
+    if (offen) void steuerung.oeffneGemerkte(offen).then((ok) => ok || loesche(OFFEN_KEY));
+  }, [steuerung]);
+
+  const offen = z.ansicht?.id ?? null;
+  useEffect(() => {
+    if (offen) schreib(OFFEN_KEY, offen);
+  }, [offen]);
+
+  function zurStartseite() {
+    loesche(OFFEN_KEY);
+    sitzungswahl.setze(null);
+    void steuerung.schliesse();
+  }
+
+  // The lesson window lives on the whiteboard (0.7, A5): "Lektion daraus" from a file leaves an open
+  // session or the choice of sessions, else the window would open unseen and only show up later.
+  const lektion = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.zustand);
+  useEffect(() => {
+    if (lektion && (offen || wahl)) zurStartseite();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lektion, offen, wahl]);
+
+  // A click on the sidebar entry of the current view returns it to its start.
+  const klick = useRef(leistenKlick);
+  useEffect(() => {
+    if (klick.current !== leistenKlick) {
+      klick.current = leistenKlick;
+      zurStartseite();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leistenKlick]);
+
+  if (z.ansicht) return <Sitzung steuerung={steuerung} z={z} ansicht={z.ansicht} onZurueck={zurStartseite} />;
+  // The page is the whiteboard (0.6); `/sitzung…` still opens the kinds of session and the earlier chats.
+  if (!wahl) return <TutorSeite />;
+  return (
+    <Einstieg
+      z={z}
+      onWunsch={(w) => void steuerung.pruefe(w)}
+      onStart={(w, inhalte) => void steuerung.starte(w, inhalte)}
+      onAngebotZu={() => steuerung.angebotZu()}
+      onLernpfad={(t) =>
+        lernpfad(t.thema ? { thema: t.thema, titel: t.thema_titel ?? t.titel } : { thema: "", titel: t.titel, lektion: t.lektion })
+      }
+      onOeffne={(id) => void steuerung.oeffne(id)}
+      onChat={(id) => void freiSteuerung.oeffnen(id)}
+      onChatLoeschen={(id) => void freiSteuerung.loeschen(id).then(() => steuerung.lade())}
+      imGespraech={(frei.stand?.verlauf.length ?? 0) > 0 || frei.frage !== null}
+      onNeu={() => void freiSteuerung.leeren().then(() => steuerung.lade())}
+      frei={<FreiPanel steuerung={freiSteuerung} />}
+      onZu={() => sitzungswahl.setze(null)}
+      modusStart={wahl && wahl !== "alle" ? wahl : null}
+    />
+  );
+}
+
+interface EinstiegProps {
+  z: GefuehrtZustand;
+  onWunsch: (w: Wunsch) => void;
+  onStart: (w: Wunsch, inhalte: readonly TutorTreffer[]) => void;
+  onAngebotZu: () => void;
+  onLernpfad: (t: TutorTreffer) => void;
+  onOeffne: (id: string) => void;
+  /** An earlier free chat: it goes back into the field above, not into a session. */
+  onChat?: (id: string) => void;
+  onChatLoeschen?: (id: string) => void;
+  /** The free chat, above the sessions. */
+  frei?: ReactNode;
+  /** A chat is under way: it gets the page, everything else waits for a new one. */
+  imGespraech?: boolean;
+  onNeu?: () => void;
+  /** The kind of session already open. */
+  modusStart?: TutorModus | null;
+  onZu?: () => void;
+}
+
+/** The start, drawn from a state; separate so it renders in tests without a shell. */
+export function Einstieg({
+  z,
+  onWunsch,
+  onStart,
+  onAngebotZu,
+  onLernpfad,
+  onOeffne,
+  onChat,
+  onChatLoeschen,
+  frei,
+  imGespraech = false,
+  onNeu,
+  modusStart = null,
+  onZu,
+}: EinstiegProps) {
+  const stand = z.stand;
+  // Before a chat or a session the start card comes up from Hans' bar (UI-G-3).
+  useTutorStartZeigen(!imGespraech);
+  return (
+    <section className={imGespraech ? "ansicht gefuehrt tutor-start im-gespraech" : "ansicht gefuehrt tutor-start"} aria-labelledby="gefuehrt-titel">
+      <div className="tutor-start-kopf">
+        <h1 id="gefuehrt-titel">Tutor</h1>
+        {imGespraech ? <button onClick={onNeu}>+ Neuer Chat</button> : onZu && <button onClick={onZu}>Schließen</button>}
+      </div>
+      {frei}
+      {!stand && !z.zeile && <p className="gedaempft">Tutor lädt …</p>}
+      {/* Errors and the connection stand once, in the status line of Hans' bar (UI-G-3b). */}
+      {stand && !imGespraech && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} />}
+      {z.liest && (
+        <p className="gedaempft klein" role="status">
+          Die PDF wird gelesen, das passiert nur beim ersten Mal und kostet nichts.
+        </p>
+      )}
+      {z.zeile && (
+        <p className="fehler klein" role="alert">
+          {z.zeile}
+        </p>
+      )}
+      {z.angebot && <Angebot {...z.angebot} onStart={onStart} onZu={onAngebotZu} onLernpfad={onLernpfad} />}
+      {stand && !imGespraech && <Fruehere stand={stand} onOeffne={onOeffne} onChat={onChat} onChatLoeschen={onChatLoeschen} />}
+    </section>
+  );
+}
+
+function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: TutorModus | null; onWunsch: (w: Wunsch) => void }) {
+  const [thema, setThema] = useState("");
+  const [modus, setModus] = useState<TutorModus | null>(start);
+  const [wahl, setWahl] = useState(() => gemerkteWahl(stand));
+  const [quelleDatei, setQuelleDatei] = useState("");
+  const [quellSuche, setQuellSuche] = useState("");
+  const { modell, aufwand } = wahl;
+  const angebot = quellenAngebot(stand.quellen, quellSuche);
+  const quelle = angebot.find((q) => q.datei === quelleDatei) ?? angebot[0] ?? null;
+
+  // The last choice stays the default on this device.
+  function waehle(neu: typeof wahl) {
+    setWahl(neu);
+    merkeWahl(neu);
+  }
+
+  function abschicken(e: FormEvent) {
+    e.preventDefault();
+    if (!modus) return;
+    onWunsch({ thema, modus, modell, aufwand, quelle: modus === "quelle" ? quelle : null });
+  }
+
+  const startbar = stand.bereit && !!thema.trim() && (modus !== "quelle" || quelle !== null);
+
+  return (
+    <form className="stapel gefuehrt-wunsch" onSubmit={abschicken}>
+      <div className="gefuehrt-arten" role="group" aria-label="Sitzungsart">
+        {SITZUNGSARTEN.map((a) => (
+          <span key={a.modus} className="gefuehrt-art">
+            <button type="button" className={modus === a.modus ? "primaer" : undefined} aria-pressed={modus === a.modus} onClick={() => setModus(modus === a.modus ? null : a.modus)}>
+              {a.name}
+            </button>
+            <InfoKnopf name={a.name} text={a.info} />
+          </span>
+        ))}
+      </div>
+      {modus && (
+        <div className="karte stapel">
+          {modus === "quelle" && (
+            <label className="klein gedaempft stapel">
+              <span>Quelle</span>
+              {stand.quellen.length > NEUESTE && (
+                <input
+                  type="search"
+                  aria-label="Quelle suchen"
+                  placeholder="Quelle suchen (Name oder Ordner)"
+                  value={quellSuche}
+                  onChange={(e) => setQuellSuche(e.target.value)}
+                />
+              )}
+              {quellSuche.trim() && angebot.length === 0 ? (
+                <span role="status">Keine PDF passt zu „{quellSuche.trim()}“.</span>
+              ) : stand.quellen.length > 0 ? (
+                <select aria-label="Quelle" value={quelle?.datei ?? ""} onChange={(e) => setQuelleDatei(e.target.value)}>
+                  {angebot.map((q) => (
+                    <option key={q.datei} value={q.datei}>
+                      {q.mit_text || !q.seiten ? q.titel : `${q.titel} (${q.seiten} Seiten)`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span>
+                  Noch keine PDF gefunden. Wähle unter Einstellungen › Dateien einen Vault oder lege sie nach quellen/dateien/ im Vault.
+                </span>
+              )}
+            </label>
+          )}
+          <label className="etikett" htmlFor="gefuehrt-thema">
+            {artVon(modus).frage}
+          </label>
+          <input
+            id="gefuehrt-thema"
+            type="text"
+            value={thema}
+            placeholder={artVon(modus).platzhalter}
+            onChange={(e) => setThema(e.target.value)}
+          />
+          <div className="gefuehrt-wahl">
+            <label className="klein gedaempft">
+              Modell{" "}
+              <select value={modell} onChange={(e) => waehle({ ...wahl, modell: e.target.value })}>
+                {stand.modelle.map((m) => (
+                  <option key={m.id} value={m.id}>{`${m.name} (${m.hinweis})`}</option>
+                ))}
+              </select>
+            </label>
+            <label className="klein gedaempft">
+              Aufwand{" "}
+              <select value={aufwand} onChange={(e) => waehle({ ...wahl, aufwand: e.target.value })}>
+                {stand.aufwaende.map((a) => (
+                  <option key={a} value={a}>
+                    {AUFWAND_TEXT[a] ?? a}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" className="primaer" disabled={!startbar}>
+              Los
+            </button>
+          </div>
+        </div>
+      )}
+      {stand.budget && (
+        <p className="gefuehrt-budget klein gedaempft">
+          <span>{`${kosten(stand.budget.ausgegeben_usd)} von ${kosten(stand.budget.budget_usd)} Budget${zeitraumText(stand.budget.zeitraum)} ausgegeben`}</span>
+          <BudgetLink />
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** Before anything is paid: what the vault already has on the topic. */
+function Angebot({
+  wunsch,
+  treffer,
+  onStart,
+  onZu,
+  onLernpfad,
+}: {
+  wunsch: Wunsch;
+  treffer: TutorTreffer[];
+  onStart: (w: Wunsch, inhalte: readonly TutorTreffer[]) => void;
+  onZu: () => void;
+  onLernpfad: (t: TutorTreffer) => void;
+}) {
+  const pfade = lernpfade(treffer);
+  return (
+    <div className="karte stapel" role="region" aria-label="Fertiger Lernpfad">
+      <h2>Dazu gibt es einen fertigen Lernpfad</h2>
+      <ul className="gefuehrt-pfade">
+        {pfade.map((t) => (
+          <li key={t.lektion}>
+            <button className="verweis" onClick={() => onLernpfad(t)}>
+              {t.titel}
+            </button>
+            {t.thema_titel && t.thema_titel !== t.titel && <span className="klein gedaempft"> {t.thema_titel}</span>}
+          </li>
+        ))}
+      </ul>
+      <div className="gefuehrt-knoepfe">
+        <button className="primaer" onClick={() => onLernpfad(pfade[0])}>
+          Lernpfad öffnen
+        </button>
+        <button onClick={() => onStart(wunsch, treffer)}>Mit Tutor, auf diesen Inhalten</button>
+        <button onClick={() => onStart(wunsch, [])}>Mit Tutor, ohne sie</button>
+        <button className="verweis" onClick={onZu}>
+          Abbrechen
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A chat has no state to continue and its cost is not kept per chat, so it only says what and when. */
+function zeilenInfo(s: TutorSitzungZeile): string {
+  const teile =
+    s.modus === "frei"
+      ? ["Chat", datum(s.zuletzt)]
+      : [artVon(s.modus).name, datum(s.zuletzt), s.beendet ? "beendet" : "fortsetzen", kosten(s.kosten_usd)];
+  return teile.filter(Boolean).join(" · ");
+}
+
+/** Second click to confirm: the app has no way back from here. */
+function ChatLoeschen({ thema, onLoeschen }: { thema: string; onLoeschen: () => void }) {
+  const [frage, setFrage] = useState(false);
+  if (!frage) {
+    return (
+      <button className="verweis klein" aria-label={`Chat „${thema}“ löschen`} onClick={() => setFrage(true)}>
+        Löschen
+      </button>
+    );
+  }
+  return (
+    <span className="gefuehrt-chat-frage klein">
+      <button className="verweis" onClick={onLoeschen}>
+        Wirklich löschen
+      </button>
+      <button className="verweis" onClick={() => setFrage(false)}>
+        Behalten
+      </button>
+    </span>
+  );
+}
+
+function Fruehere({
+  stand,
+  onOeffne,
+  onChat,
+  onChatLoeschen,
+}: {
+  stand: GefuehrtStand;
+  onOeffne: (id: string) => void;
+  onChat?: (id: string) => void;
+  onChatLoeschen?: (id: string) => void;
+}) {
+  const [suche, setSuche] = useState("");
+  const gefunden = filtereSitzungen(stand.sitzungen, suche);
+  const zeilen = suche.trim() ? gefunden : gefunden.slice(0, MAX_ZEILEN);
+  return (
+    <div className="stapel">
+      <h2>Frühere Sitzungen</h2>
+      {stand.sitzungen.length === 0 ? (
+        <p className="klein gedaempft">Noch keine Sitzung.</p>
+      ) : (
+        <>
+          <input
+            type="search"
+            aria-label="Sitzungen durchsuchen"
+            placeholder="Suchen"
+            value={suche}
+            onChange={(e) => setSuche(e.target.value)}
+          />
+          <ul className="gefuehrt-liste">
+            {zeilen.map((s) => (
+              <li key={s.id} className="gefuehrt-eintrag">
+                <button className="gefuehrt-zeile" onClick={() => (s.modus === "frei" ? onChat?.(s.id) : onOeffne(s.id))}>
+                  <span className="gefuehrt-zeile-text">{s.thema}</span>
+                  {s.kernaussage && <span className="gefuehrt-zeile-text klein gedaempft">{s.kernaussage}</span>}
+                  <span className="klein gedaempft">{zeilenInfo(s)}</span>
+                </button>
+                {s.modus === "frei" && onChatLoeschen && <ChatLoeschen thema={s.thema} onLoeschen={() => onChatLoeschen(s.id)} />}
+              </li>
+            ))}
+          </ul>
+          {zeilen.length === 0 && <p className="klein gedaempft">Keine Sitzung passt zur Suche.</p>}
+        </>
+      )}
+    </div>
+  );
+}

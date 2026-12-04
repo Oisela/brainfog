@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Zeiger- und Phasordiagramm",
+  "description": "Zeigt Phasoren in polarer Anordnung, verkettet (Vektoraddition) oder in der komplexen Ebene.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["zeiger"],
+  "properties": {
+    "titel": {
+      "type": "string",
+      "maxLength": 100,
+      "examples": ["Interferenz zweier Teilwellen"]
+    },
+    "formel": {
+      "type": "string",
+      "maxLength": 200,
+      "examples": ["$E_\\text{ges} = E_1 + E_2$"]
+    },
+    "modus": {
+      "type": "string",
+      "enum": ["polar", "kette", "komplex"],
+      "default": "polar",
+      "examples": ["polar"]
+    },
+    "summe": {
+      "type": "boolean",
+      "examples": [true]
+    },
+    "r_max": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 1000,
+      "examples": [2.5]
+    },
+    "einheit": {
+      "type": "string",
+      "maxLength": 20,
+      "examples": ["V"]
+    },
+    "zeiger": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "betrag", "winkel_grad"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "Bezeichnung des Zeigers als Klartext (kein $...$).",
+            "examples": ["E_1"]
+          },
+          "betrag": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "examples": [1.0]
+          },
+          "winkel_grad": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "examples": [45]
+          },
+          "farbe": {
+            "type": "string",
+            "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"],
+            "examples": ["accent"]
+          },
+          "stil": {
+            "type": "string",
+            "enum": ["durchgezogen", "gestrichelt"],
+            "examples": ["durchgezogen"]
+          }
+        }
+      }
+    }
+  }
+}

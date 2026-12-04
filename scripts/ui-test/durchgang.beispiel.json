@@ -1,0 +1,32 @@
+{
+  "fach": "Testfach Mechanik",
+  "lektion": "Federpendel (Beispiel)",
+  "thema": "Federpendel",
+  "stufe": "C",
+  "reiter": ["Themen"],
+  "ergaenzen": [
+    {
+      "von": "beispiel-ergaenzung/01M61H2E00000000000000PRB1-ui-probe",
+      "nach": "faecher/01M61H2E00000000000000PRB1-ui-probe"
+    }
+  ],
+  "antworten": {
+    "s-wette": { "wette": 2 },
+    "s-periode": "3.1416 s",
+    "s-auswahl": { "auswahl": [1] }
+  },
+  "falsch": {
+    "schritt": "s-ansatz",
+    "text": "2*sqrt(D/m)"
+  },
+  "feedback": "s-ansatz",
+  "bilder": 1,
+  "probe": {
+    "fach": "UI-Probe",
+    "limit": 30,
+    "erwartung": 7,
+    "punkte": { "1": 5, "2": 3 },
+    "note": 2
+  },
+  "kernaussage": "Die Periodendauer eines Federpendels ist T = 2 pi sqrt(m/D) und hängt nicht von der Amplitude ab."
+}

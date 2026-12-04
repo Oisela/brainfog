@@ -1,0 +1,107 @@
+/* The slip at the right edge (0.8, I1): its drawer is `.wb-rand` (tutor/tutor-seite.css). */
+.zettel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-top: 5px solid var(--c);
+}
+.zettel h4 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--c);
+  font-size: var(--t-m);
+}
+.zettel-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.zettel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.zettel li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.zettel li:last-child {
+  border-bottom: 0;
+}
+.zettel-zeichen {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.zettel-text {
+  text-align: left;
+}
+.zettel-text small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.zettel-kreis,
+.zettel-haken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  color: var(--sheet);
+  font-size: var(--t-s);
+}
+.zettel-kreis.sitzt,
+.zettel-haken.ja {
+  background: var(--farbe-allein);
+  border-color: var(--farbe-allein);
+}
+.zettel-kreis.unsicher {
+  border-color: var(--farbe-hilfe);
+  background: linear-gradient(90deg, var(--farbe-hilfe) 50%, transparent 50%);
+}
+.zettel-naechste {
+  color: var(--muted);
+}
+.zettel-hinweis {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.zettel li.zettel-aktuell {
+  background: var(--s);
+  margin: 0 calc(-1 * var(--s2));
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border-bottom: 0;
+}
+/* Answer tile badge in `.brett-ebene` (0.8, I2; entwurf/v0.8 „Fragen-Zettel“): violet bar + number. */
+.zettel-antwort {
+  position: absolute;
+  pointer-events: none;
+  border-left: 5px solid var(--farbe-skript);
+  border-radius: 12px 0 0 12px;
+}
+.zettel-antwort-nr {
+  position: absolute;
+  left: -12px;
+  top: -10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--farbe-skript);
+  color: var(--sheet);
+  font-size: var(--t-xs);
+  font-weight: 700;
+}

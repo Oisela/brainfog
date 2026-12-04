@@ -1,0 +1,370 @@
+import { useCallback, useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import type { DateiVault } from "../../../typen/DateiVault";
+import { Hilfe } from "../design/Hilfe";
+import { Schalter } from "../design/Schalter";
+import { DATEIEN_GEAENDERT, type Baum } from "../explorer/api";
+import { ARTEN } from "../explorer/abgleich";
+import { textAbgleich } from "../pdfquellen/abgleich";
+import { PdfOrdner } from "../pdfquellen/PdfOrdner";
+import {
+  einstellungenDateienApi,
+  SCHALTER,
+  type EinordnenVorschlag,
+  type EinstellungenDateienApi,
+  type OrdnerSchalter,
+} from "./dateien";
+import { GespeichertMarke, useGespeichert } from "./gespeichert";
+import { fehlerText } from "./meldungen";
+import { Zeile } from "./Zeile";
+
+const geaendert = () => window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+
+/**
+ * Settings › Dateien: the Datei-Vaults, the four switches of each folder and "Ordner einordnen
+ * lassen". The PDF folders went into the vaults; their text reading is shown below.
+ */
+export function SeiteDateien({ api = einstellungenDateienApi }: { api?: EinstellungenDateienApi }) {
+  const [vaults, setVaults] = useState<DateiVault[] | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  // Removing goes from the shared log, so on every device: that takes a second click, as in the first start.
+  const [frage, setFrage] = useState<string | null>(null);
+  const laden = useCallback(() => api.vaults().then(setVaults, (e) => setFehler(fehlerText(e))), [api]);
+  useEffect(() => void laden(), [laden]);
+
+  async function machen(f: () => Promise<unknown>) {
+    setFehler(null);
+    try {
+      await f();
+      geaendert();
+    } catch (e) {
+      setFehler(fehlerText(e));
+    } finally {
+      await laden();
+    }
+  }
+
+  async function hinzufuegen() {
+    const pfad = await open({ directory: true, title: "Ordner als Vault wählen" });
+    if (typeof pfad === "string")
+      await machen(async () => {
+        const e = await api.einrichten(pfad);
+        await api.einlesen(e.id);
+        void textAbgleich.starte();
+      });
+  }
+
+  return (
+    <>
+      <section id="e-vaults" aria-labelledby="h-vaults">
+        <h2 id="h-vaults">
+          <Hilfe
+            name="Vaults"
+            text="Ordner, in denen die App arbeitet, z. B. dein Uni-Ordner in Google Drive. Die Dateien bleiben, wo sie sind. Entfernen löscht nichts, weder Dateien noch was die App über sie weiß."
+          >
+            Vaults
+          </Hilfe>
+        </h2>
+        <Zeile name="Ordner" hilfe="Jeder gewählte Ordner mit allen Unterordnern.">
+          <button onClick={() => void hinzufuegen()}>Ordner hinzufügen</button>
+        </Zeile>
+        {vaults?.length === 0 && <p className="gedaempft klein">Noch kein Vault gewählt.</p>}
+        {vaults && vaults.length > 0 && (
+          <ul className="pdf-ordner-liste">
+            {vaults.map((v) => (
+              <li key={v.id}>
+                <b>{v.name}</b> <span className="mono pfad">{v.pfad ?? "auf diesem Gerät nicht eingerichtet"}</span>{" "}
+                {frage === v.id ? (
+                  <>
+                    <span className="klein">Es wird nichts gelöscht, weder Dateien noch was die App über sie weiß.</span>{" "}
+                    <button
+                      onClick={() => {
+                        setFrage(null);
+                        void machen(() => api.entfernen(v.id));
+                      }}
+                    >
+                      Auf allen Geräten entfernen
+                    </button>{" "}
+                    <button onClick={() => setFrage(null)}>Behalten</button>
+                  </>
+                ) : (
+                  <button aria-label={`${v.name} entfernen`} onClick={() => setFrage(v.id)}>
+                    Entfernen
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {fehler && <p className="fehler klein">{fehler}</p>}
+        <DriveBefehl api={api} />
+      </section>
+      {vaults
+        ?.filter((v) => v.pfad)
+        .map((v) => (
+          <VaultOrdner key={v.id} vault={v} api={api} />
+        ))}
+      <PdfOrdner />
+    </>
+  );
+}
+
+/** The command that syncs Google Drive before the memory; stored when the field is left. */
+function DriveBefehl({ api }: { api: EinstellungenDateienApi }) {
+  const [text, setText] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const { melde } = useGespeichert();
+  useEffect(() => {
+    api.driveBefehl().then((b) => setText(b.join(" ")), (e) => setFehler(fehlerText(e)));
+  }, [api]);
+
+  async function speichere() {
+    if (text === null) return;
+    setFehler(null);
+    try {
+      // shortcut: split at spaces, so an argument cannot contain one; upgrade if a real command needs it.
+      await api.driveBefehlSetzen(text.split(/\s+/).filter(Boolean));
+      melde("drive-befehl");
+    } catch (e) {
+      setFehler(fehlerText(e));
+    }
+  }
+
+  return (
+    <div className="einstellung">
+      <div className="einstellung-text">
+        <span className="einstellung-name">
+          <Hilfe
+            name="Abgleich mit Google Drive"
+            text="Ein Klick auf das Abgleich-Symbol startet zuerst diesen Befehl, damit z. B. Google Drive neue Dateien auf den Rechner holt, z. B. systemctl --user start rclone-gdrive-bisync.service. Danach liest die App deine Vaults neu ein; ist das Feld leer, liest sie nur ein."
+          >
+            <label htmlFor="drive-befehl">Abgleich mit Google Drive</label>
+          </Hilfe>
+        </span>
+        <span className="einstellung-beschreibung">
+          Der Befehl, den das Abgleich-Symbol zuerst startet: Programm und Argumente, ohne Shell. Leer: kein Drive-Schritt.
+        </span>
+        {fehler && <span className="fehler klein">{fehler}</span>}
+      </div>
+      <div className="einstellung-wert drive-befehl-wert">
+        <input
+          id="drive-befehl"
+          className="mono"
+          autoComplete="off"
+          spellCheck={false}
+          value={text ?? ""}
+          disabled={text === null}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => void speichere()}
+        />
+        <GespeichertMarke zeile="drive-befehl" />
+      </div>
+    </div>
+  );
+}
+
+/** The folders of one vault on the left, what holds for the chosen one on the right. */
+function VaultOrdner({ vault, api }: { vault: DateiVault; api: EinstellungenDateienApi }) {
+  const [baum, setBaum] = useState<Baum | null>(null);
+  const [gewaehlt, setGewaehlt] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const laden = useCallback(() => api.baum(vault.id).then(setBaum, (e) => setFehler(fehlerText(e))), [api, vault.id]);
+  useEffect(() => void laden(), [laden]);
+  const h = `h-ordner-${vault.id}`;
+  // Without a chosen folder the page showed bare names, and the switches seemed gone (Befund 3/17).
+  const wahl = gewaehlt ?? baum?.ordner[0] ?? null;
+  return (
+    <section aria-labelledby={h}>
+      <h2 id={h}>Ordner in {vault.name}</h2>
+      {baum && baum.ordner.length > 0 && <p className="klein gedaempft">Klick auf einen Ordner: rechts steht, was dort gilt.</p>}
+      {fehler && <p className="fehler klein">{fehler}</p>}
+      {baum && (
+        <div className="dateien-ordner">
+          <ul className="dateien-ordner-liste" aria-label={`Ordner in ${vault.name}`}>
+            {baum.ordner.map((o) => (
+              <li key={o} style={{ paddingLeft: `${o.split("/").length - 1}em` }}>
+                <button
+                  type="button"
+                  className={o === wahl ? "verweis gewaehlt" : "verweis"}
+                  aria-current={o === wahl}
+                  onClick={() => setGewaehlt(o)}
+                >
+                  {o.split("/").pop()}
+                </button>
+                {baum.cortex.includes(o) && <span className="gedaempft klein"> Cortex</span>}
+              </li>
+            ))}
+          </ul>
+          {wahl !== null && <OrdnerFeld key={wahl} vault={vault.id} ordner={wahl} api={api} danach={() => void laden()} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function OrdnerFeld({
+  vault,
+  ordner,
+  api,
+  danach,
+}: {
+  vault: string;
+  ordner: string;
+  api: EinstellungenDateienApi;
+  danach: () => void;
+}) {
+  const [s, setS] = useState<OrdnerSchalter | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const laden = useCallback(() => api.schalter(vault, ordner).then(setS, (e) => setFehler(fehlerText(e))), [api, vault, ordner]);
+  useEffect(() => void laden(), [laden]);
+  const oben = !ordner.includes("/");
+
+  async function wechsel(schalter: keyof OrdnerSchalter, an: boolean) {
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      await api.schalterSetzen(vault, ordner, schalter, an);
+      geaendert();
+      danach();
+    } catch (e) {
+      setFehler(fehlerText(e));
+    } finally {
+      setLaeuft(false);
+      await laden();
+    }
+  }
+
+  return (
+    <div className="dateien-ordner-feld">
+      <h3>{ordner}</h3>
+      <p className="klein gedaempft">Was hier gilt. Alles lässt sich jederzeit zurückstellen, es geht nichts verloren.</p>
+      {s &&
+        SCHALTER.filter((x) => oben || x.schalter !== "cortex").map((x) => (
+          <div key={x.schalter} className="einstellung">
+            <div className="einstellung-text">
+              <span className="einstellung-name">{x.titel}</span>
+              <span className="einstellung-beschreibung">{x.text}</span>
+            </div>
+            <div className="einstellung-wert">
+              <Schalter an={s[x.schalter]} disabled={laeuft} onWechsel={(an) => void wechsel(x.schalter, an)}>
+                {/* The name stands on the left already; here only for screen readers. */}
+                <span className="visuell-verborgen">{x.titel}</span>
+              </Schalter>
+            </div>
+          </div>
+        ))}
+      {fehler && <p className="fehler klein">{fehler}</p>}
+      <Einordnen vault={vault} ordner={ordner} api={api} />
+    </div>
+  );
+}
+
+interface VorschlagZeile extends EinordnenVorschlag {
+  /** As Claude proposed it, to tell a change from a yes. */
+  vorher: { art: string; herkunft: string };
+}
+
+/** "Ordner einordnen lassen": Claude proposes, nothing is filed before the user's yes per file. */
+export function Einordnen({ vault, ordner, api }: { vault: string; ordner: string; api: EinstellungenDateienApi }) {
+  const [zeilen, setZeilen] = useState<VorschlagZeile[] | null>(null);
+  const [mehr, setMehr] = useState(0);
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [erledigt, setErledigt] = useState(0);
+
+  async function vorschlagen() {
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      const e = await api.einordnenVorschlagen(vault, ordner);
+      setZeilen(e.vorschlaege.map((v) => ({ ...v, vorher: { art: v.art, herkunft: v.herkunft ?? "" } })));
+      setMehr(e.mehr);
+      setErledigt(0);
+    } catch (e) {
+      setFehler(fehlerText(e));
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  function aendere(kennung: string, teil: Partial<VorschlagZeile>) {
+    setZeilen((z) => z?.map((x) => (x.kennung === kennung ? { ...x, ...teil } : x)) ?? null);
+  }
+
+  async function ja(liste: VorschlagZeile[]) {
+    setFehler(null);
+    for (const z of liste) {
+      const herkunft = (z.herkunft ?? "").trim();
+      try {
+        await api.einordnenBestaetigen(vault, z.kennung, z.art, herkunft || null, z.art !== z.vorher.art || herkunft !== z.vorher.herkunft);
+        setZeilen((alt) => alt?.filter((x) => x.kennung !== z.kennung) ?? null);
+        setErledigt((n) => n + 1);
+      } catch (e) {
+        setFehler(`${z.pfad}: ${fehlerText(e)}`);
+        break;
+      }
+    }
+    geaendert();
+  }
+
+  return (
+    <div className="einordnen">
+      <Zeile name="Ordner einordnen lassen" hilfe="Claude sieht nur die Namen der Dateien dieses Ordners und schlägt vor, was jede ist und von wem. Eingetragen wird erst, was du bestätigst.">
+        <button type="button" disabled={laeuft} onClick={() => void vorschlagen()}>
+          {laeuft ? "Claude ordnet ein …" : "Ordner einordnen lassen"}
+        </button>
+      </Zeile>
+      {fehler && <p className="fehler klein">{fehler}</p>}
+      {erledigt > 0 && <p className="klein erfolg">{erledigt} eingetragen.</p>}
+      {zeilen && zeilen.length > 0 && (
+        <>
+          <table className="einordnen-liste">
+            <thead>
+              <tr>
+                <th>Datei</th>
+                <th>Art</th>
+                <th>Herkunft</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {zeilen.map((z) => (
+                <tr key={z.kennung}>
+                  <td className="mono">{z.pfad.slice(ordner.length + 1)}</td>
+                  <td>
+                    <select aria-label={`Art von ${z.pfad}`} value={z.art} onChange={(e) => aendere(z.kennung, { art: e.target.value })}>
+                      {Object.entries(ARTEN).map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      aria-label={`Herkunft von ${z.pfad}`}
+                      value={z.herkunft ?? ""}
+                      maxLength={120}
+                      onChange={(e) => aendere(z.kennung, { herkunft: e.target.value })}
+                    />
+                  </td>
+                  <td>
+                    <button type="button" aria-label={`${z.pfad} bestätigen`} onClick={() => void ja([z])}>
+                      Ja
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button type="button" onClick={() => void ja(zeilen)}>
+            Alle bestätigen
+          </button>
+        </>
+      )}
+      {zeilen?.length === 0 && erledigt === 0 && <p className="klein gedaempft">Keine Vorschläge.</p>}
+      {mehr > 0 && <p className="klein gedaempft">{mehr} weitere Dateien kommen beim nächsten Mal dran.</p>}
+    </div>
+  );
+}

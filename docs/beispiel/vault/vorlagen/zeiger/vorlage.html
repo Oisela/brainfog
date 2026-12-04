@@ -1,0 +1,478 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--paper, #fff);
+    color: var(--ink, #111);
+    padding: 16px;
+    line-height: 1.4;
+  }
+  .tz-container {
+    max-width: 600px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tz-kopf { text-align: center; }
+  .tz-titel { font-size: 1.15rem; font-weight: 600; margin-bottom: 4px; }
+  .tz-formel { font-size: 1.05rem; color: var(--ink, #111); min-height: 1.4em; }
+  .tz-box {
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  svg.tz-svg {
+    width: 100%;
+    max-width: 440px;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+  .tz-tabelle {
+    width: 100%;
+    margin-top: 12px;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+  .tz-tabelle th, .tz-tabelle td {
+    padding: 6px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--rule, #e5e7eb);
+  }
+  .tz-tabelle th {
+    color: var(--muted, #6b7280);
+    font-weight: 500;
+  }
+  .tz-farbpunkt {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<div class="tz-container">
+  <header class="tz-kopf">
+    <h2 id="tz-titel" class="tz-titel"></h2>
+    <div id="tz-formel" class="tz-formel"></div>
+  </header>
+  <div class="tz-box">
+    <svg id="tz-svg" class="tz-svg" viewBox="0 0 500 500" xmlns="http://www.w3.org/2000/svg">
+      <defs id="tz-defs"></defs>
+      <g id="tz-gitter"></g>
+      <g id="tz-achsen"></g>
+      <g id="tz-vektoren"></g>
+      <g id="tz-beschriftung"></g>
+    </svg>
+    <table id="tz-tabelle" class="tz-tabelle">
+      <thead>
+        <tr>
+          <th>Zeiger</th>
+          <th>Betrag</th>
+          <th>Phase</th>
+          <th id="tz-th-koord">Komponenten</th>
+        </tr>
+      </thead>
+      <tbody id="tz-tbody"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+(function() {
+  var daten = window.__TAFEL_DATEN__ || {};
+  var titelElem = document.getElementById("tz-titel");
+  var formelElem = document.getElementById("tz-formel");
+  var defsElem = document.getElementById("tz-defs");
+  var gitterG = document.getElementById("tz-gitter");
+  var achsenG = document.getElementById("tz-achsen");
+  var vektorenG = document.getElementById("tz-vektoren");
+  var beschriftungG = document.getElementById("tz-beschriftung");
+  var tbody = document.getElementById("tz-tbody");
+  var thKoord = document.getElementById("tz-th-koord");
+  var svgNS = "http://www.w3.org/2000/svg";
+
+  if (daten.titel) {
+    titelElem.textContent = daten.titel;
+  } else {
+    titelElem.style.display = "none";
+  }
+
+  if (daten.formel) {
+    formelElem.textContent = daten.formel;
+    if (typeof window.renderMathInElement === "function") {
+      window.renderMathInElement(formelElem, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "\\[", right: "\\]", display: true },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "$", right: "$", display: false }
+        ],
+        throwOnError: false
+      });
+    }
+  } else {
+    formelElem.style.display = "none";
+  }
+
+  var modus = daten.modus || "polar";
+  if (modus === "komplex") {
+    thKoord.textContent = "Re + i·Im";
+  } else {
+    thKoord.textContent = "(x, y)";
+  }
+
+  var zeigerListe = daten.zeiger || [];
+  var einheit = daten.einheit ? " " + daten.einheit : "";
+  var mitSumme = Boolean(daten.summe);
+
+  var standardFarben = [
+    "var(--x2, #2e6b61)",
+    "var(--x3, #8a5f17)",
+    "var(--x4, #8a4a3a)",
+    "var(--x5, #5b5781)",
+    "var(--x1, #2b55a3)"
+  ];
+
+  var FARBEN = {
+    accent: "var(--accent, #2563eb)",
+    gruen: "var(--x2, #2e6b61)",
+    orange: "var(--x3, #8a5f17)",
+    pink: "var(--x4, #8a4a3a)",
+    rot: "var(--bad, #dc2626)",
+    ink: "var(--ink, #111)",
+    muted: "var(--muted, #6b7280)"
+  };
+
+  function getFarbe(f, idx) {
+    if (f && FARBEN[f]) return FARBEN[f];
+    return standardFarben[idx % standardFarben.length];
+  }
+
+  // Koordinaten und Reichweite berechnen
+  var cx = 250, cy = 250;
+  var rPlot = 190; // Pixel-Radius für rMax
+
+  var rMax = typeof daten.r_max === "number" ? daten.r_max : 0;
+  if (rMax <= 0) {
+    var sumXTotal = 0, sumYTotal = 0;
+    zeigerListe.forEach(function(z) {
+      var rad = (z.winkel_grad * Math.PI) / 180;
+      sumXTotal += z.betrag * Math.cos(rad);
+      sumYTotal += z.betrag * Math.sin(rad);
+    });
+    var sumTotalBetrag = Math.sqrt(sumXTotal * sumXTotal + sumYTotal * sumYTotal);
+
+    if (modus === "kette") {
+      var ketteX = 0, ketteY = 0, ketteMax = 0;
+      zeigerListe.forEach(function(z) {
+        var rad = (z.winkel_grad * Math.PI) / 180;
+        ketteX += z.betrag * Math.cos(rad);
+        ketteY += z.betrag * Math.sin(rad);
+        var dist = Math.sqrt(ketteX * ketteX + ketteY * ketteY);
+        if (dist > ketteMax) ketteMax = dist;
+      });
+      if (mitSumme && sumTotalBetrag > ketteMax) ketteMax = sumTotalBetrag;
+      rMax = ketteMax > 0 ? ketteMax * 1.25 : 1;
+    } else {
+      var maxB = 0;
+      zeigerListe.forEach(function(z) { if (z.betrag > maxB) maxB = z.betrag; });
+      if (mitSumme && sumTotalBetrag > maxB) {
+        maxB = sumTotalBetrag;
+      }
+      rMax = maxB > 0 ? maxB * 1.2 : 1;
+    }
+  }
+
+  var skala = rPlot / rMax;
+
+  // Gitter (DOM-Aufbau ohne innerHTML)
+  var kreise = [0.33, 0.66, 1.0];
+  kreise.forEach(function(rel) {
+    var r = rPlot * rel;
+    var circle = document.createElementNS(svgNS, "circle");
+    circle.setAttribute("cx", String(cx));
+    circle.setAttribute("cy", String(cy));
+    circle.setAttribute("r", String(r));
+    circle.setAttribute("fill", "none");
+    circle.setAttribute("stroke", "var(--rule, #e5e7eb)");
+    circle.setAttribute("stroke-width", "1");
+    circle.setAttribute("stroke-dasharray", "3 3");
+    gitterG.appendChild(circle);
+
+    var text = document.createElementNS(svgNS, "text");
+    text.setAttribute("x", String(cx + r + 2));
+    text.setAttribute("y", String(cy - 4));
+    text.setAttribute("font-size", "10");
+    text.setAttribute("fill", "var(--muted, #6b7280)");
+    text.setAttribute("font-family", "var(--mono, monospace)");
+    text.textContent = (rMax * rel).toFixed(1);
+    gitterG.appendChild(text);
+  });
+
+  // Winkelstrahlen (30°, 45°, 60°, 120°, 135°, 150° ...)
+  [30, 45, 60, 120, 135, 150, 210, 225, 240, 300, 315, 330].forEach(function(deg) {
+    var rad = (deg * Math.PI) / 180;
+    var x = cx + rPlot * Math.cos(rad);
+    var y = cy - rPlot * Math.sin(rad);
+
+    var line = document.createElementNS(svgNS, "line");
+    line.setAttribute("x1", String(cx));
+    line.setAttribute("y1", String(cy));
+    line.setAttribute("x2", String(x));
+    line.setAttribute("y2", String(y));
+    line.setAttribute("stroke", "var(--rule, #e5e7eb)");
+    line.setAttribute("stroke-width", "0.5");
+    line.setAttribute("stroke-dasharray", "2 4");
+    gitterG.appendChild(line);
+  });
+
+  // Achsen (Horizontal & Vertikal mit Pfeilspitzen)
+  var hLine = document.createElementNS(svgNS, "line");
+  hLine.setAttribute("x1", "30");
+  hLine.setAttribute("y1", String(cy));
+  hLine.setAttribute("x2", "470");
+  hLine.setAttribute("y2", String(cy));
+  hLine.setAttribute("stroke", "var(--ink, #111)");
+  hLine.setAttribute("stroke-width", "1.2");
+  achsenG.appendChild(hLine);
+
+  var hArrow = document.createElementNS(svgNS, "polygon");
+  hArrow.setAttribute("points", "470," + cy + " 462," + (cy - 4) + " 462," + (cy + 4));
+  hArrow.setAttribute("fill", "var(--ink, #111)");
+  achsenG.appendChild(hArrow);
+
+  var vLine = document.createElementNS(svgNS, "line");
+  vLine.setAttribute("x1", String(cx));
+  vLine.setAttribute("y1", "470");
+  vLine.setAttribute("x2", String(cx));
+  vLine.setAttribute("y2", "30");
+  vLine.setAttribute("stroke", "var(--ink, #111)");
+  vLine.setAttribute("stroke-width", "1.2");
+  achsenG.appendChild(vLine);
+
+  var vArrow = document.createElementNS(svgNS, "polygon");
+  vArrow.setAttribute("points", cx + ",30 " + (cx - 4) + ",38 " + (cx + 4) + ",38");
+  vArrow.setAttribute("fill", "var(--ink, #111)");
+  achsenG.appendChild(vArrow);
+
+  var xLabel = modus === "komplex" ? "Re" : "x";
+  var yLabel = modus === "komplex" ? "Im" : "y";
+
+  var xLabelElem = document.createElementNS(svgNS, "text");
+  xLabelElem.setAttribute("x", "475");
+  xLabelElem.setAttribute("y", String(cy + 15));
+  xLabelElem.setAttribute("font-size", "12");
+  xLabelElem.setAttribute("font-weight", "600");
+  xLabelElem.setAttribute("fill", "var(--ink, #111)");
+  xLabelElem.textContent = xLabel;
+  achsenG.appendChild(xLabelElem);
+
+  var yLabelElem = document.createElementNS(svgNS, "text");
+  yLabelElem.setAttribute("x", String(cx + 8));
+  yLabelElem.setAttribute("y", "25");
+  yLabelElem.setAttribute("font-size", "12");
+  yLabelElem.setAttribute("font-weight", "600");
+  yLabelElem.setAttribute("fill", "var(--ink, #111)");
+  yLabelElem.textContent = yLabel;
+  achsenG.appendChild(yLabelElem);
+
+  // Pfeilmarker erstellen
+  function erstelleMarker(id, farbe) {
+    var m = document.createElementNS(svgNS, "marker");
+    m.setAttribute("id", id);
+    m.setAttribute("viewBox", "0 0 10 10");
+    m.setAttribute("refX", "7");
+    m.setAttribute("refY", "5");
+    m.setAttribute("markerWidth", "6");
+    m.setAttribute("markerHeight", "6");
+    m.setAttribute("orient", "auto-start-reverse");
+    var p = document.createElementNS(svgNS, "path");
+    p.setAttribute("d", "M 0 1.5 L 8 5 L 0 8.5 z");
+    p.setAttribute("fill", farbe);
+    m.appendChild(p);
+    defsElem.appendChild(m);
+  }
+
+  // Vektoren zeichnen
+  var currX = cx;
+  var currY = cy;
+  var sumX = 0;
+  var sumY = 0;
+
+  zeigerListe.forEach(function(z, idx) {
+    var rad = (z.winkel_grad * Math.PI) / 180;
+    var dx = z.betrag * Math.cos(rad);
+    var dy = z.betrag * Math.sin(rad);
+
+    var startX = modus === "kette" ? currX : cx;
+    var startY = modus === "kette" ? currY : cy;
+    var endX = startX + dx * skala;
+    var endY = startY - dy * skala; // SVG y invertiert
+
+    if (modus === "kette") {
+      currX = endX;
+      currY = endY;
+    }
+
+    sumX += dx;
+    sumY += dy;
+
+    var farbe = getFarbe(z.farbe, idx);
+    var markerId = "tz-m-" + idx;
+    erstelleMarker(markerId, farbe);
+
+    // Projektionen im Komplex-Modus
+    if (modus === "komplex") {
+      var projX = document.createElementNS(svgNS, "line");
+      projX.setAttribute("x1", String(endX));
+      projX.setAttribute("y1", String(endY));
+      projX.setAttribute("x2", String(endX));
+      projX.setAttribute("y2", String(cy));
+      projX.setAttribute("stroke", farbe);
+      projX.setAttribute("stroke-width", "0.8");
+      projX.setAttribute("stroke-dasharray", "2 3");
+      projX.setAttribute("opacity", "0.6");
+      vektorenG.appendChild(projX);
+
+      var projY = document.createElementNS(svgNS, "line");
+      projY.setAttribute("x1", String(endX));
+      projY.setAttribute("y1", String(endY));
+      projY.setAttribute("x2", String(cx));
+      projY.setAttribute("y2", String(endY));
+      projY.setAttribute("stroke", farbe);
+      projY.setAttribute("stroke-width", "0.8");
+      projY.setAttribute("stroke-dasharray", "2 3");
+      projY.setAttribute("opacity", "0.6");
+      vektorenG.appendChild(projY);
+    }
+
+    // Zeigerlinie
+    var zLine = document.createElementNS(svgNS, "line");
+    zLine.setAttribute("x1", String(startX));
+    zLine.setAttribute("y1", String(startY));
+    zLine.setAttribute("x2", String(endX));
+    zLine.setAttribute("y2", String(endY));
+    zLine.setAttribute("stroke", farbe);
+    zLine.setAttribute("stroke-width", "2.5");
+    zLine.setAttribute("marker-end", "url(#" + markerId + ")");
+    if (z.stil === "gestrichelt") {
+      zLine.setAttribute("stroke-dasharray", "6 4");
+    }
+    vektorenG.appendChild(zLine);
+
+    // Label nahe der Spitze (sicher über textContent)
+    var lx = endX + 8;
+    var ly = endY - 6;
+    var lText = document.createElementNS(svgNS, "text");
+    lText.setAttribute("x", String(lx));
+    lText.setAttribute("y", String(ly));
+    lText.setAttribute("font-size", "12");
+    lText.setAttribute("font-weight", "600");
+    lText.setAttribute("fill", "var(--ink, #111)");
+    lText.textContent = z.name;
+    beschriftungG.appendChild(lText);
+
+    // Tabelleneintrag
+    var tr = document.createElement("tr");
+    var tdName = document.createElement("td");
+    var punkt = document.createElement("span");
+    punkt.className = "tz-farbpunkt";
+    punkt.style.background = farbe;
+    tdName.appendChild(punkt);
+    tdName.appendChild(document.createTextNode(z.name));
+
+    var tdBetrag = document.createElement("td");
+    tdBetrag.textContent = z.betrag.toFixed(2) + einheit;
+
+    var tdWinkel = document.createElement("td");
+    tdWinkel.textContent = z.winkel_grad + "°";
+
+    var tdKoord = document.createElement("td");
+    if (modus === "komplex") {
+      var sign = dy >= 0 ? " + " : " - ";
+      tdKoord.textContent = dx.toFixed(2) + sign + "i·" + Math.abs(dy).toFixed(2);
+    } else {
+      tdKoord.textContent = "(" + dx.toFixed(2) + ", " + dy.toFixed(2) + ")";
+    }
+
+    tr.appendChild(tdName);
+    tr.appendChild(tdBetrag);
+    tr.appendChild(tdWinkel);
+    tr.appendChild(tdKoord);
+    tbody.appendChild(tr);
+  });
+
+  // Summenvektor
+  if (mitSumme && (modus === "kette" || zeigerListe.length > 1)) {
+    var sumEndX = cx + sumX * skala;
+    var sumEndY = cy - sumY * skala;
+    var sumFarbe = "var(--accent, #2563eb)";
+    var sumMarkerId = "tz-m-sum";
+    erstelleMarker(sumMarkerId, sumFarbe);
+
+    var sLine = document.createElementNS(svgNS, "line");
+    sLine.setAttribute("x1", String(cx));
+    sLine.setAttribute("y1", String(cy));
+    sLine.setAttribute("x2", String(sumEndX));
+    sLine.setAttribute("y2", String(sumEndY));
+    sLine.setAttribute("stroke", sumFarbe);
+    sLine.setAttribute("stroke-width", "3.5");
+    sLine.setAttribute("marker-end", "url(#" + sumMarkerId + ")");
+    vektorenG.appendChild(sLine);
+
+    var sText = document.createElementNS(svgNS, "text");
+    sText.setAttribute("x", String(sumEndX + 10));
+    sText.setAttribute("y", String(sumEndY - 6));
+    sText.setAttribute("font-size", "13");
+    sText.setAttribute("font-weight", "700");
+    sText.setAttribute("fill", "var(--ink, #111)");
+    sText.textContent = "Summe";
+    beschriftungG.appendChild(sText);
+
+    var sumBetrag = Math.sqrt(sumX * sumX + sumY * sumY);
+    var sumWinkel = (Math.atan2(sumY, sumX) * 180) / Math.PI;
+
+    var trSum = document.createElement("tr");
+    trSum.style.fontWeight = "600";
+    var tdSName = document.createElement("td");
+    var pSum = document.createElement("span");
+    pSum.className = "tz-farbpunkt";
+    pSum.style.background = sumFarbe;
+    tdSName.appendChild(pSum);
+    tdSName.appendChild(document.createTextNode("Summe"));
+
+    var tdSBetrag = document.createElement("td");
+    tdSBetrag.textContent = sumBetrag.toFixed(2) + einheit;
+
+    var tdSWinkel = document.createElement("td");
+    tdSWinkel.textContent = sumWinkel.toFixed(1) + "°";
+
+    var tdSKoord = document.createElement("td");
+    if (modus === "komplex") {
+      var sSign = sumY >= 0 ? " + " : " - ";
+      tdSKoord.textContent = sumX.toFixed(2) + sSign + "i·" + Math.abs(sumY).toFixed(2);
+    } else {
+      tdSKoord.textContent = "(" + sumX.toFixed(2) + ", " + sumY.toFixed(2) + ")";
+    }
+
+    trSum.appendChild(tdSName);
+    trSum.appendChild(tdSBetrag);
+    trSum.appendChild(tdSWinkel);
+    trSum.appendChild(tdSKoord);
+    tbody.appendChild(trSum);
+  }
+})();
+</script>
+</body>
+</html>

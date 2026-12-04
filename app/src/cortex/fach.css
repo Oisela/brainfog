@@ -1,0 +1,244 @@
+/* Cortex overview and "Fach: Themen" (0.8.20, S4). Rows and blocks stand free on the paper; nothing
+   has a fixed width, so a narrow window stacks the columns instead of running over (Testpunkt 26). */
+.cortex-liste {
+  display: grid;
+  gap: var(--s1);
+}
+.cortex-spalten,
+.cortex-zeile {
+  display: grid;
+  grid-template-columns: minmax(8em, 1.1fr) minmax(7em, 1fr) minmax(8em, 1fr) minmax(10em, 1.4fr) minmax(6em, 0.8fr);
+  gap: var(--s2) var(--s4);
+  align-items: start;
+}
+.cortex-spalten {
+  padding-left: var(--s5);
+}
+.cortex-spalten > span:first-child {
+  display: none;
+}
+.cortex-zeilen {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.cortex-zeile {
+  padding-block: var(--s3);
+  border-top: 1px solid var(--rule);
+  min-width: 0;
+}
+.cortex-zeile > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cortex-fach {
+  display: grid;
+}
+.cortex-fach .verweis {
+  justify-self: start;
+  color: var(--fach);
+}
+.cortex-breit {
+  grid-column: span 2;
+}
+.cortex-zeile.pausiert {
+  color: var(--muted);
+  --strich-farbe: var(--rule-stark);
+}
+.cortex-zeile.pausiert .cortex-fach .verweis {
+  color: var(--muted);
+}
+/* The colour field lies over the drawn stroke: a click on the stroke chooses the colour. */
+.cortex-farbe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--s5);
+  cursor: pointer;
+}
+.cortex-farbe input {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.cortex-farbe:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (max-width: 760px) {
+  .cortex-spalten {
+    display: none;
+  }
+  .cortex-zeile {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .cortex-fach,
+  .cortex-breit {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Boxes: one per topic. Filled in the subject's colour = sits, half = with help, a ring = this week. */
+.kq {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s6);
+  align-items: flex-end;
+}
+.kq.klein {
+  gap: var(--s1) var(--s2);
+}
+.kq .kap {
+  display: grid;
+  gap: var(--s1);
+}
+.kq .qs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.q {
+  display: inline-grid;
+  place-items: center;
+  width: var(--s6);
+  height: var(--s6);
+  min-height: 0;
+  padding: 0;
+  border: 1.5px solid var(--rule-stark);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+.kq.klein .q,
+.qleg .q {
+  width: var(--s3);
+  height: var(--s3);
+  border-width: 1px;
+}
+.q.sitzt {
+  background: var(--fach, var(--accent));
+  border-color: var(--fach, var(--accent));
+  color: var(--sheet);
+}
+.q.mit_hilfe {
+  background: color-mix(in srgb, var(--fach, var(--accent)) 40%, var(--sheet));
+  border-color: var(--fach, var(--accent));
+  color: var(--ink);
+}
+.q.diese_woche {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  color: var(--ink);
+}
+.qleg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  align-items: center;
+}
+.qleg .q {
+  margin-right: var(--s1);
+  vertical-align: middle;
+}
+
+/* "Fach: Themen" */
+.fach-zeile {
+  margin: 0;
+}
+.fach-fristen ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fach-themen {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+.fach-kapitel {
+  display: grid;
+  gap: var(--s1);
+}
+.fach-block > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  padding-bottom: var(--s2);
+}
+.fach-block-kopf {
+  flex: 1 1 16em;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--s1) 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+}
+.fach-block-kopf h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fach-block-kopf .nr {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fach-block-innen {
+  padding: 0 0 var(--s4) var(--s5);
+}
+.fach-block-innen h4 {
+  margin: var(--s3) 0 var(--s1);
+  font-weight: 600;
+}
+.fach-block .posten {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+.fach-block .posten li {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+  min-width: 0;
+}
+.fach-block .z2 {
+  display: inline-flex;
+  gap: var(--s1);
+  flex: none;
+}
+.fach-block .k {
+  display: inline-block;
+  width: var(--s3);
+  height: var(--s3);
+  border: 1.5px solid var(--rule-stark);
+  border-radius: var(--r-xs);
+}
+.fach-block .k.voll {
+  background: var(--fach, var(--accent));
+  border-color: var(--fach, var(--accent));
+}
+.marken {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  margin: 0;
+}
+.marken .marke {
+  min-height: 0;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-xs);
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}

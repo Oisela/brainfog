@@ -1,0 +1,73 @@
+<style>
+  .titel { font-family: var(--serif); font-size: var(--t-xl); line-height: var(--lh-xl); font-weight: 600; margin: 0 0 var(--s2); display: flex; gap: var(--s4); align-items: baseline; }
+  .titel .formel { font-family: var(--sans); font-weight: 400; font-size: var(--t-l); }
+  .bild { position: relative; width: min(100%, calc((100vh - 150px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; }
+  .bild > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .marke { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1; font-size: var(--t-l); }
+  .achse { stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 10 4 2 4; fill: none; }
+  .linse { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  .brennpunkt { fill: var(--ink); }
+  .ding { stroke: var(--ink); stroke-width: 3; fill: none; stroke-linecap: round; }
+  .bildpfeil { stroke: var(--ok); stroke-width: 3; fill: none; stroke-linecap: round; }
+  .strahl { stroke-width: 2; fill: none; stroke-linecap: round; }
+  .s1 { stroke: var(--x1); }
+  .s2 { stroke: var(--x2); }
+  .s3 { stroke: var(--x3); }
+</style>
+<h2 class="titel">Strahlengang an der Sammellinse <span class="formel" data-schritt="6" data-teil="formel">$\dfrac{1}{f} = \dfrac{1}{g} + \dfrac{1}{b}$</span></h2>
+<div class="bild">
+  <svg viewBox="0 0 640 360" aria-label="Strahlengang an einer Sammellinse">
+    <defs>
+      <marker id="spitze-ding" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink)"/></marker>
+      <marker id="spitze-bild" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ok)"/></marker>
+    </defs>
+    <g data-schritt="1" data-teil="linse">
+      <line class="achse" x1="10" y1="170" x2="630" y2="170"/>
+      <path class="linse" d="M320,40 Q344,170 320,300 Q296,170 320,40 z"/>
+    </g>
+    <circle data-schritt="1" data-teil="f-links" class="brennpunkt" cx="240" cy="170" r="4"/>
+    <circle data-schritt="1" data-teil="f-rechts" class="brennpunkt" cx="400" cy="170" r="4"/>
+    <line data-schritt="2" data-teil="gegenstand" id="gegenstand" class="ding" y1="170" y2="100" marker-end="url(#spitze-ding)"/>
+    <polyline data-schritt="3" data-teil="parallelstrahl" id="strahl-1" class="strahl s1"/>
+    <polyline data-schritt="4" data-teil="mittelpunktstrahl" id="strahl-2" class="strahl s2"/>
+    <polyline data-schritt="5" data-teil="brennpunktstrahl" id="strahl-3" class="strahl s3"/>
+    <line data-schritt="6" data-teil="bild" id="bild" class="bildpfeil" y1="170" marker-end="url(#spitze-bild)"/>
+  </svg>
+  <span class="marke" data-schritt="1" style="left: 37.5%; top: 53.5%">$F$</span>
+  <span class="marke" data-schritt="1" style="left: 62.5%; top: 41%">$F'$</span>
+  <span class="marke" data-schritt="2" id="marke-g">$G$</span>
+  <span class="marke" data-schritt="6" id="marke-b">$B$</span>
+</div>
+<script>
+  // Lengths in units of the focal length f; one unit is E pixels of the picture.
+  const E = 80, MITTE = 320, ACHSE = 170, HOEHE = 70;
+  const px = (x) => MITTE + x * E;
+  const setze = (id, attr) => {
+    const el = document.getElementById(id);
+    for (const k in attr) {
+      el.setAttribute(k, String(attr[k]));
+    }
+  };
+  const lage = (id, x, y) => {
+    const el = document.getElementById(id);
+    el.style.left = (x / 6.4) + "%";
+    el.style.top = (y / 3.6) + "%";
+  };
+  const punkte = (liste) => liste.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+
+  function zeichne(g) {
+    // Thin lens with f = 1: 1/b = 1 - 1/g, image height -G b/g (real and upside down for g > 1).
+    const b = g / (g - 1);
+    const xg = px(-g), xb = px(b), yg = ACHSE - HOEHE, yb = ACHSE + HOEHE * b / g;
+    setze("gegenstand", { x1: xg, x2: xg });
+    setze("bild", { x1: xb, x2: xb, y2: yb });
+    // Parallel ray: parallel to the axis, then through F'. Central ray: straight. Focal ray: through F, then parallel.
+    const yLinse3 = ACHSE + HOEHE * (1 / (g - 1));
+    setze("strahl-1", { points: punkte([[xg, yg], [MITTE, yg], [xb, yb]]) });
+    setze("strahl-2", { points: punkte([[xg, yg], [xb, yb]]) });
+    setze("strahl-3", { points: punkte([[xg, yg], [MITTE, yLinse3], [xb, yb]]) });
+    lage("marke-g", xg - 16, ACHSE - HOEHE / 2);
+    lage("marke-b", xb + 16, ACHSE + (yb - ACHSE) / 2);
+  }
+  Erklaer.regler("g", { titel: "Gegenstandsweite $g$", von: 1.4, bis: 3.5, wert: 2.2, schritt: 0.1, einheit: "f" }, zeichne);
+</script>

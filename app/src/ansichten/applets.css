@@ -1,0 +1,64 @@
+/* Tab "Applets" of a subject. Rows follow the topic rows of the tab "Themen" (faecher.css). */
+.applet-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.applet-gruppe:first-child .kapitel-titel {
+  margin-top: 0;
+}
+.applet-zeile {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  transition: background-color 0.15s ease-out;
+}
+.applet-zeile:hover {
+  background: var(--faint);
+}
+.applet-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.applet-titel {
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.applet-zeile button.applet-titel {
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+}
+.applet-zeile button.applet-titel:hover {
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.applet-zeile.kaputt .applet-titel {
+  color: var(--muted);
+}
+.applet-grund {
+  color: var(--muted);
+}
+.applet-version {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .applet-zeile {
+    grid-template-columns: 2.6em minmax(0, 1fr);
+  }
+  .applet-version {
+    grid-column: 2;
+  }
+}

@@ -1,0 +1,155 @@
+/* The view under the stage keeps its place in the layout, as if the wrappers were not there. */
+.buehne-rahmen,
+.buehne-inhalt:not([hidden]) {
+  display: contents;
+}
+/* Split (BUEHNE-10): view left, window right, each as high as the main area and scrolling on its
+   own, so neither covers nor moves the other. */
+.buehne-rahmen.geteilt {
+  display: flex;
+  height: 100%;
+}
+.geteilt > .buehne-inhalt:not([hidden]),
+.geteilt > .buehne {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+}
+/* The containing block of a view that fills the main area absolutely (the Tutor page's whiteboard):
+   without it the whiteboard spans the whole main area and covers the window on the right (0.7, Z6-T). */
+.geteilt > .buehne-inhalt:not([hidden]) {
+  position: relative;
+}
+.geteilt > .buehne {
+  border-left: 1px solid var(--rule);
+}
+/* Two sides (BUEHNE-10): the left one stands where the view was, without a rule before it. */
+.geteilt > .buehne-links {
+  border-left: 0;
+}
+/* On the Tutor page Hans' bar floats over the main area (tutor-seite.css): the window ends above it
+   (--leiste-unten, measured in HansLeiste), so nothing at the bottom of a tafel lies under the bar. */
+.shell:has(.tutor-whiteboard) .tutor-fenster {
+  padding-bottom: calc(var(--leiste-unten, 0rem) + var(--s4));
+}
+/* A box of its own (focusable), as high as the main area like the applet stage inside it. */
+.buehne {
+  height: 100%;
+}
+.buehne:focus {
+  outline: none;
+}
+/* Content on the left, the narrow history on the right; both scroll on their own. */
+.tutor-fenster-rumpf {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--s4);
+}
+.tutor-fenster-rumpf > .applet-buehne-flaeche {
+  min-width: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.tutor-verlauf {
+  flex: 0 1 11rem;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  border-left: 1px solid var(--rule);
+  padding-left: var(--s3);
+}
+.tutor-verlauf ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.tutor-verlauf button {
+  min-height: 24px;
+  overflow-wrap: anywhere;
+}
+.tutor-verlauf button[aria-current="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* The note of a waiting command: a quiet box in the bottom right corner above its buttons, so it
+   is seen in every view (Wiederholen fills the area, a long view scrolls) and moves nothing. In
+   the window's header it stands in the flow instead. */
+.buehne-hinweis {
+  position: fixed;
+  right: var(--ecke-rechts);
+  bottom: calc(var(--feedback-symbol-unten, var(--s4)) + var(--knopf-h) + var(--s3));
+  z-index: var(--z-schwebend);
+  max-width: min(36rem, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.buehne-hinweis > span {
+  min-width: 0;
+}
+/* When suggestions are open, yield to the panel so proposals are not covered (D11).
+   With a right column or tight space, ensure at least 200px width without overflowing 800px. */
+:root:has(.vorschlaege-panel) .buehne-hinweis {
+  --vorschlaege-breite: min(26rem, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  right: calc(min(calc(100vw - 200px - var(--s8)), calc(var(--ecke-rechts) + var(--vorschlaege-breite) + var(--s3))));
+  max-width: max(200px, calc(100vw - var(--ecke-rechts) - var(--vorschlaege-breite) - var(--s8)));
+}
+.applet-buehne-kopf .buehne-hinweis {
+  position: static;
+  max-width: none;
+}
+/* The switch "Nebeneinander" shows whether it is on, "Verlauf" whether it is open. */
+.tutor-fenster .applet-buehne-knoepfe button[aria-pressed="true"],
+.tutor-fenster .applet-buehne-knoepfe button[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+/* The handle between the two sides takes no room in the row; its grip is a finger wide. */
+.buehne-ziehgriff {
+  position: relative;
+  z-index: var(--z-inhalt);
+  flex: none;
+  width: 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+.buehne-ziehgriff::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* Only to the right: on the left lies the (overlay) scroll bar of the left side. */
+  left: 0;
+  width: 24px;
+}
+.buehne-ziehgriff:hover::after,
+.buehne-ziehgriff:focus-visible::after {
+  background: linear-gradient(var(--accent), var(--accent)) 0 0 / 2px 100% no-repeat;
+}
+/* The right side takes the width he dragged it to, the left the rest. */
+.geteilt > .buehne:not(.buehne-links) {
+  flex: 0 0 var(--buehne-rechts, 50%);
+}
+/* L or R before an entry of the one history: the side it comes back on. */
+.tutor-verlauf li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s1);
+}
+.verlauf-seite {
+  flex: none;
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}

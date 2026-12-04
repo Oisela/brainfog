@@ -1,0 +1,142 @@
+<style>
+  .titel { font-family: var(--serif); font-size: var(--t-xl); line-height: var(--lh-xl); font-weight: 600; margin: 0 0 var(--s2); display: flex; gap: var(--s4); align-items: baseline; }
+  .titel .hinweis { font-family: var(--sans); font-weight: 400; font-size: var(--t-s); color: var(--muted); }
+  .bild { position: relative; width: min(100%, calc((100vh - 182px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; }
+  .bild > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; cursor: grab; touch-action: none; }
+  .marke { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1; font-size: var(--t-l); pointer-events: none; }
+  .achse { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+  .linie { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
+  .ring { stroke: var(--rule); stroke-width: 1.2; fill: none; }
+  .pfeil { stroke-width: 2; fill: none; stroke-linecap: round; }
+  .schwach { stroke: var(--muted); }
+  .mittel { stroke: var(--accent); }
+  .stark { stroke: var(--due); }
+  .skala { display: flex; gap: var(--s3); align-items: center; justify-content: center; font-size: var(--t-s); color: var(--muted); margin-top: var(--s1); }
+  .skala .feld { display: inline-block; width: 22px; height: 4px; border-radius: 2px; margin-right: var(--s1); vertical-align: middle; }
+</style>
+<h2 class="titel">Feld einer Linienladung im Raum <span class="hinweis">ziehen zum Drehen</span></h2>
+<div class="bild">
+  <svg viewBox="0 0 640 360" aria-label="Feld einer Linienladung in 3D">
+    <defs>
+      <marker id="spitze-achse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+      <marker id="spitze-pfeil" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+    </defs>
+    <g data-schritt="1" data-teil="achsen" id="achsen"></g>
+    <g data-schritt="4" data-teil="ring-fern" id="ring-fern"></g>
+    <g data-schritt="3" data-teil="ring-nah" id="ring-nah"></g>
+    <line data-schritt="2" data-teil="linie" id="linie" class="linie"/>
+  </svg>
+  <span class="marke" data-schritt="1" id="marke-x">$x$</span>
+  <span class="marke" data-schritt="1" id="marke-y">$y$</span>
+  <span class="marke" data-schritt="1" id="marke-z">$z$</span>
+  <span class="marke" data-schritt="2" id="marke-lambda">$\lambda$</span>
+</div>
+<div class="skala" data-schritt="4" data-teil="skala">
+  <span>$|\vec E|$</span>
+  <span><span class="feld" style="background: var(--muted)"></span>klein</span>
+  <span><span class="feld" style="background: var(--accent)"></span>mittel</span>
+  <span><span class="feld" style="background: var(--due)"></span>groß</span>
+</div>
+<script>
+  // The field in space: E points away from the z axis, |E| proportional to lambda / r.
+  const RINGE = { "ring-nah": 0.8, "ring-fern": 1.7 };
+  const HOEHEN = [-1.3, 0, 1.3];
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.querySelector(".bild > svg");
+  let gieren = 0.55, nicken = 0.45, lambda = 1;
+
+  // z stays upright on screen; gieren turns about z, nicken tilts towards the viewer.
+  function projiziere(p) {
+    const [x, y, z] = p;
+    const cg = Math.cos(gieren), sg = Math.sin(gieren), cn = Math.cos(nicken), sn = Math.sin(nicken);
+    const xr = x * cg - y * sg, yr = x * sg + y * cg;
+    const tiefe = yr * cn - z * sn;
+    const s = 1 / (1 + tiefe * 0.08);
+    return [320 + xr * 60 * s, 180 - (z * cn + yr * sn) * 60 * s];
+  }
+  const strich = (von, nach, klasse, spitze) => {
+    const p = projiziere(von), q = projiziere(nach);
+    const el = document.createElementNS(NS, "line");
+    el.setAttribute("x1", p[0].toFixed(1));
+    el.setAttribute("y1", p[1].toFixed(1));
+    el.setAttribute("x2", q[0].toFixed(1));
+    el.setAttribute("y2", q[1].toFixed(1));
+    el.setAttribute("class", klasse);
+    if (spitze) {
+      el.setAttribute("marker-end", `url(#${spitze})`);
+    }
+    return el;
+  };
+  const lage = (id, p, dx, dy) => {
+    const q = projiziere(p), el = document.getElementById(id);
+    el.style.left = ((q[0] + dx) / 6.4) + "%";
+    el.style.top = ((q[1] + dy) / 3.6) + "%";
+  };
+  function zeichne() {
+    document.getElementById("achsen").replaceChildren(
+      strich([0, 0, 0], [2.6, 0, 0], "achse", "spitze-achse"),
+      strich([0, 0, 0], [0, 2.6, 0], "achse", "spitze-achse"),
+      strich([0, 0, 2.2], [0, 0, 2.7], "achse", "spitze-achse"),
+    );
+    const linie = document.getElementById("linie"), unten = projiziere([0, 0, -2.2]), oben = projiziere([0, 0, 2.2]);
+    linie.setAttribute("x1", unten[0].toFixed(1));
+    linie.setAttribute("y1", unten[1].toFixed(1));
+    linie.setAttribute("x2", oben[0].toFixed(1));
+    linie.setAttribute("y2", oben[1].toFixed(1));
+    for (const name in RINGE) {
+      const r = RINGE[name], staerke = Math.abs(lambda) / r, lang = Math.min(1, 0.35 * staerke);
+      const klasse = "pfeil " + (staerke > 1.6 ? "stark" : staerke > 0.8 ? "mittel" : "schwach");
+      const pfeile = [];
+      for (const z of HOEHEN) {
+        // The ring the arrows start on, for the eye: where in space they sit.
+        const ring = document.createElementNS(NS, "polyline");
+        const punkte = [];
+        for (let i = 0; i <= 48; i++) {
+          punkte.push(projiziere([r * Math.cos(i * Math.PI / 24), r * Math.sin(i * Math.PI / 24), z]).map((v) => v.toFixed(1)).join(","));
+        }
+        ring.setAttribute("points", punkte.join(" "));
+        ring.setAttribute("class", "ring");
+        pfeile.push(ring);
+        for (let i = 0; i < 8; i++) {
+          const w = (i + 0.5) * Math.PI / 4, c = Math.cos(w), s = Math.sin(w);
+          // Negative charge: the arrows point to the line.
+          const r1 = lambda >= 0 ? r : r + lang, r2 = lambda >= 0 ? r + lang : r;
+          if (lang > 0.01) {
+            pfeile.push(strich([r1 * c, r1 * s, z], [r2 * c, r2 * s, z], klasse, "spitze-pfeil"));
+          }
+        }
+      }
+      document.getElementById(name).replaceChildren(...pfeile);
+    }
+    lage("marke-x", [2.95, 0, 0], 0, 0);
+    lage("marke-y", [0, 2.95, 0], 0, 0);
+    lage("marke-z", [0, 0, 2.7], 0, -16);
+    lage("marke-lambda", [0, 0, 1.9], 18, 0);
+  }
+
+  // A part in page pixels from the picture, as a canvas would give it.
+  Erklaer.teil("ursprung", () => {
+    const b = svg.getBoundingClientRect(), f = b.width / 640, p = projiziere([0, 0, 0]);
+    return { x: b.left + window.scrollX + p[0] * f - 6, y: b.top + window.scrollY + p[1] * f - 6, b: 12, h: 12 };
+  });
+  let ziehen = null;
+  svg.addEventListener("pointerdown", (e) => {
+    ziehen = { x: e.clientX, y: e.clientY, g: gieren, n: nicken };
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", (e) => {
+    if (!ziehen) {
+      return;
+    }
+    gieren = ziehen.g - (e.clientX - ziehen.x) * 0.01;
+    nicken = Math.max(-0.2, Math.min(1.1, ziehen.n + (e.clientY - ziehen.y) * 0.006));
+    zeichne();
+  });
+  svg.addEventListener("pointerup", () => {
+    ziehen = null;
+  });
+  Erklaer.regler("lambda", { titel: "$\\lambda$", von: -2, bis: 2, wert: 1, schritt: 0.5, einheit: "nC/m" }, (w) => {
+    lambda = w;
+    zeichne();
+  });
+</script>

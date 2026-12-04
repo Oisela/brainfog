@@ -1,0 +1,280 @@
+/* Closing a whiteboard (0.7, A6; entwuerfe/v0.7/lehren, tabs 5 to 7). */
+
+/* "Aufräumen" stands behind the view controls ("Ganzes Brett"), as in the design. */
+.wb-kopf-aufraeumen {
+  order: 1;
+  padding-inline: var(--s2);
+}
+.wb-kopf-aufraeumen button {
+  border-color: transparent;
+  border-radius: 999px;
+}
+.wb-kopf-aufraeumen button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+/* The mind map, in the layer above the tiles (world pixels); its lines under the tiles (Nachtest
+   Z2: at 100 % one saw only lines), so a line shows only between them. */
+.mindmap-linien {
+  z-index: -1;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.mindmap-linien line {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.mindmap-mitte {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s1) var(--s3);
+  border: 2px solid var(--accent);
+  border-radius: 999px;
+  background: var(--faint);
+  font-weight: 700;
+  text-align: center;
+  pointer-events: none;
+}
+.mindmap-verworfen {
+  position: absolute;
+  padding: 0 var(--s2);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+/* Open, it stands above its tile. */
+.mindmap-verworfen.offen {
+  transform: translateY(-100%);
+}
+
+/* "Speichern" at a calculation: quiet until the tile is looked at, like "Frage dazu". */
+.loesung-speichern {
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  opacity: 0.55;
+}
+.loesung-speichern:hover,
+.loesung-speichern:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.loesung-gespeichert {
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  background: var(--paper);
+  font-size: var(--t-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+/* What stuck, in the tutor window: three lists side by side, each with its colour. */
+.abschluss-zu {
+  min-height: 0;
+  padding: 0 var(--s1);
+  border-color: transparent;
+  color: var(--muted);
+}
+.abschluss-listen {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s3);
+}
+.abschluss-listen section {
+  padding-left: var(--s2);
+  border-left: 2px solid var(--rule);
+}
+.abschluss-listen .abschluss-allein {
+  border-color: var(--x2);
+}
+.abschluss-listen .abschluss-mit_hilfe {
+  border-color: var(--accent);
+}
+.abschluss-listen .abschluss-offen {
+  border-color: var(--due);
+}
+.abschluss-listen h4 {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+.abschluss-listen ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.abschluss-bild {
+  margin: 0;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.abschluss-bild b {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.closing-proposal {
+  box-sizing: border-box;
+  max-height: 50dvh;
+  overflow: auto;
+}
+.closing-proposal fieldset {
+  display: grid;
+  min-width: 0;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.closing-proposal h5,
+.closing-proposal p {
+  margin: 0;
+}
+.closing-proposal h5 {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.closing-point {
+  display: grid;
+  gap: var(--s1);
+  margin-top: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  overflow-wrap: anywhere;
+}
+.closing-point :is(textarea, select) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+}
+.closing-point textarea {
+  resize: vertical;
+}
+
+/* A summary as in the design (lehren/, Zusammenfassen; Z2a-S): every part its colour, a bar at
+   the left and its title, by the title the tile gets (karten.tsx, rahmenTitel; „ ✓“ may follow). */
+.brett-gerahmt[data-titel^="Der Weg heute"] {
+  --teil: var(--x1);
+}
+.brett-gerahmt[data-titel^="Formeln zum Mitnehmen"] {
+  --teil: var(--x2);
+}
+.brett-gerahmt[data-titel^="Erkenntnisse"] {
+  --teil: var(--x3);
+}
+.brett-gerahmt[data-titel^="Das lief falsch"] {
+  --teil: var(--x4);
+}
+.brett-gerahmt[data-titel^="Gedankenbild, das geholfen hat"] {
+  --teil: var(--x5);
+}
+.brett-gerahmt[data-titel^="Der Weg heute"],
+.brett-gerahmt[data-titel^="Formeln zum Mitnehmen"],
+.brett-gerahmt[data-titel^="Erkenntnisse"],
+.brett-gerahmt[data-titel^="Das lief falsch"],
+.brett-gerahmt[data-titel^="Gedankenbild, das geholfen hat"] {
+  border-left: 4px solid var(--teil);
+}
+.brett-gerahmt[data-titel^="Der Weg heute"]::before,
+.brett-gerahmt[data-titel^="Formeln zum Mitnehmen"]::before,
+.brett-gerahmt[data-titel^="Erkenntnisse"]::before,
+.brett-gerahmt[data-titel^="Das lief falsch"]::before,
+.brett-gerahmt[data-titel^="Gedankenbild, das geholfen hat"]::before {
+  color: var(--teil);
+  font-weight: 600;
+}
+
+/* The way: one line, a ring at each station with its name above, the dead end with ✗ and its name
+   below the line, the stretch after it dashed; the goal filled with a tick. */
+.weg {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--brett-schrift-mini);
+  line-height: 1.4;
+}
+.weg-station {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 10em;
+  min-height: 5.2em;
+  padding: 0 0.75em;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+/* The line through the rings, from this station to the next. */
+.weg-station::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  right: -50%;
+  top: 3.55em;
+  border-top: 3px solid var(--rule);
+}
+.weg-station:last-child::before {
+  display: none;
+}
+.weg-station::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 0.6em);
+  top: 3em;
+  box-sizing: border-box;
+  width: 1.2em;
+  height: 1.2em;
+  border: 2.5px solid var(--x1);
+  border-radius: 50%;
+  background: var(--sheet);
+  color: var(--sheet);
+  font-weight: 700;
+  line-height: 0.95em;
+  text-align: center;
+}
+.weg-station.ziel {
+  color: var(--ok);
+  font-weight: 600;
+}
+.weg-station.ziel::after {
+  content: "✓";
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.weg-station.sackgasse {
+  padding-top: 4.5em;
+  color: var(--x4);
+}
+.weg-station.sackgasse::after {
+  content: "✗";
+  border-color: var(--x4);
+  color: var(--x4);
+}
+.weg-station.sackgasse::before {
+  border-top-style: dashed;
+  border-color: var(--x4);
+}

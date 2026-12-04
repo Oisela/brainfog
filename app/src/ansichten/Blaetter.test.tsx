@@ -1,0 +1,367 @@
+// @vitest-environment happy-dom
+import { act, type ReactElement } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import * as api from "../api";
+import type { Blatt, BlattTeil } from "../api";
+import { AbgabeZeile } from "./AbgabeZeile";
+import * as fachApi from "../cortex/fachApi";
+import type { FachZeile } from "../../../typen/FachZeile";
+import { Blaetter, BlattNeu, FachSchalter } from "./Blaetter";
+import { abgabeText, fristWort, nachAufgabe, standWort } from "./blatt-darstellung";
+
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof api>()),
+  blattStandSetzen: vi.fn(async () => {}),
+  blattAnsatzSetzen: vi.fn(async () => {}),
+  blattSchreiben: vi.fn(async () => "B1"),
+  blattNeu: vi.fn(async () => "B9"),
+  blattAusPdf: vi.fn(async ({ trocken }: { trocken: boolean }) => ({
+    id: trocken ? null : "B10",
+    titel: "Blatt 10",
+    link: "Optik/Blatt10.pdf",
+    nummern: ["1a", "1b", "2"],
+    aus_text: true,
+  })),
+  abgabenNah: vi.fn(async () => []),
+}));
+vi.mock("../cortex/fachApi", async (original) => ({
+  ...(await original<typeof fachApi>()),
+  uebungZweckSetzen: vi.fn(async () => {}),
+  notationSetzen: vi.fn(async () => {}),
+  blattZweckSetzen: vi.fn(async () => {}),
+}));
+vi.mock("../vault", () => ({ useVault: () => ({ vault: { root: "v" } }) }));
+
+const teil = (nr: string, mehr: Partial<BlattTeil> = {}): BlattTeil => ({
+  nr,
+  titel: null,
+  punkte: 1,
+  abgabe: null,
+  abgabe_ab: null,
+  stand: "offen",
+  uebung: "offen",
+  zweck: "koennen",
+  am: null,
+  wieder: false,
+  themen: [],
+  quelle: null,
+  link: null,
+  hinweise: [],
+  lektionen: [],
+  notizen: [],
+  ansatz: null,
+  ...mehr,
+});
+
+const blatt = (mehr: Partial<Blatt> = {}): Blatt => ({
+  id: "B1",
+  titel: "Blatt 3",
+  fach: "F1",
+  abgabe: "2026-11-04",
+  abgabe_ab: null,
+  link: null,
+  zweck: "koennen",
+  frist: { bis: "2026-11-04", ab: null, tage: 3 },
+  teile: [teil("1a"), teil("1b", { stand: "hilfe", wieder: true, themen: ["Linsen"] })],
+  offen: 1,
+  allein: 0,
+  hilfe: 1,
+  begonnen: true,
+  weiter: "1a",
+  ...mehr,
+});
+
+async function zeige(el: ReactElement) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  const root = createRoot(wurzel);
+  await act(async () => root.render(el));
+  return { wurzel, ende: () => act(async () => root.unmount()) };
+}
+
+function knopf(wurzel: HTMLElement, text: string): HTMLButtonElement {
+  const b = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((x) => x.textContent?.includes(text));
+  if (!b) throw new Error(`no button ${text}`);
+  return b;
+}
+
+const liste = (geaendert = () => {}, offen: string | null = "B1") => (
+  <Blaetter blaetter={[blatt()]} offen={offen} onOffen={() => {}} onLektion={() => {}} onGeaendert={geaendert} />
+);
+
+describe("Blätter", () => {
+  it("shows the deadline, status and one dot per task on each sheet card", async () => {
+    const { wurzel, ende } = await zeige(liste(undefined, null));
+    const zeile = wurzel.querySelector('[data-testid="blatt-zeile"]')!;
+    expect(zeile.textContent).toContain("Blatt 3");
+    expect(zeile.textContent).toContain("Mi 4. 11. 2026");
+    expect(zeile.querySelector(".blatt-frist.nah")).not.toBeNull();
+    expect(zeile.querySelector(".blatt-stand")?.getAttribute("aria-label")).toBe("0 allein, 1 mit Hilfe, 1 offen");
+    expect(zeile.classList.contains("blatt-angefangen")).toBe(true);
+    expect([...zeile.querySelectorAll(".blatt-punkte li")].map((p) => p.getAttribute("aria-label"))).toEqual([
+      "Aufgabe 1a: offen",
+      "Aufgabe 1b: mit Hilfe",
+    ]);
+    expect(wurzel.querySelector('[data-testid="blatt-teil"]')).toBeNull();
+    await ende();
+  });
+
+  it("starts the first unfinished part's linked exercise and skips work done alone", async () => {
+    const onLektion = vi.fn();
+    const { wurzel, ende } = await zeige(
+      <Blaetter
+        blaetter={[blatt({ teile: [
+          teil("1a", { stand: "allein", lektionen: ["L1"] }),
+          teil("1b", { stand: "hilfe", lektionen: ["L2"] }),
+          teil("2", { lektionen: ["L3"] }),
+        ], weiter: "2" })]}
+        offen={null}
+        onOffen={() => {}}
+        onLektion={onLektion}
+        onGeaendert={() => {}}
+      />,
+    );
+    expect(wurzel.textContent).not.toContain("Übung starten");
+    await act(async () => knopf(wurzel, "Weitermachen").click());
+    expect(onLektion).toHaveBeenCalledExactlyOnceWith("L3", "Teilaufgabe 2");
+    await ende();
+  });
+
+  it("records alone, with help and open per part and says what comes again", async () => {
+    const geaendert = vi.fn();
+    const { wurzel, ende } = await zeige(liste(geaendert));
+    const zeilen = wurzel.querySelectorAll<HTMLElement>('[data-testid="blatt-teil"]');
+    expect(zeilen).toHaveLength(2);
+    expect(zeilen[1].textContent).toContain("wieder dran");
+    expect(zeilen[1].textContent).toContain("Linsen");
+    expect(knopf(zeilen[1], "mit Hilfe").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => knopf(zeilen[0], "allein").click());
+    expect(api.blattStandSetzen).toHaveBeenCalledWith("B1", "1a", "allein");
+    expect(geaendert).toHaveBeenCalled();
+    await ende();
+  });
+
+  it("offers help as a ladder, the own approach first and the tutor last", async () => {
+    const { wurzel, ende } = await zeige(
+      <Blaetter
+        blaetter={[blatt({ teile: [teil("1", { hinweise: ["Erst skizzieren.", "Dann rechnen."] })] })]}
+        offen="B1"
+        onOffen={() => {}}
+        onLektion={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('.teil-zeile > button[aria-expanded]')!.click());
+    const leiter = wurzel.querySelector<HTMLElement>('[data-testid="hilfeleiter"]')!;
+    const stufen = () => [...leiter.querySelectorAll("ol > li > .etikett")].map((e) => e.textContent);
+    expect(stufen()).toEqual(["Eigener Ansatz"]);
+    for (const naechste of ["Eigene Notiz", "Skriptstelle", "Hinweis"]) {
+      await act(async () => knopf(leiter, `Weiter: ${naechste}`).click());
+    }
+    expect(stufen()).toEqual(["Eigener Ansatz", "Eigene Notiz", "Skriptstelle", "Hinweis"]);
+    expect(leiter.textContent).toContain("Erst skizzieren.");
+    expect(leiter.textContent).not.toContain("Dann rechnen.");
+    await act(async () => knopf(leiter, "Noch ein Hinweis").click());
+    expect(leiter.textContent).toContain("Dann rechnen.");
+    await act(async () => knopf(leiter, "Weiter: Tutor").click());
+    expect(stufen().at(-1)).toBe("Tutor");
+    await ende();
+  });
+
+  it("lets a deadline change at any time", async () => {
+    const geaendert = vi.fn();
+    const { wurzel, ende } = await zeige(liste(geaendert));
+    const feld = wurzel.querySelector<HTMLInputElement>('input[aria-label="Abgabe"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "2026-11-09");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(api.blattSchreiben).toHaveBeenCalledWith({ id: "B1", fach: "F1", abgabe: "2026-11-09" });
+    expect(geaendert).toHaveBeenCalled();
+    await ende();
+  });
+});
+
+describe("Übungsblätter im Fach (0.8.21, A3)", () => {
+  it("offers a quiet start on an untouched sheet and nothing on a finished one", async () => {
+    const { wurzel, ende } = await zeige(
+      <Blaetter
+        blaetter={[blatt({ id: "B1", begonnen: false }), blatt({ id: "B2", weiter: undefined })]}
+        offen={null}
+        onOffen={() => {}}
+        onLektion={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const [neu, fertig] = wurzel.querySelectorAll<HTMLElement>('[data-testid="blatt-zeile"]');
+    expect(knopf(neu, "Übung starten")).toBeTruthy();
+    expect(neu.textContent).not.toContain("Weitermachen");
+    expect(fertig.classList.contains("blatt-fertig")).toBe(true);
+    expect(fertig.querySelector("button.klein.primaer, .blatt-weiter")).toBeNull();
+    await ende();
+  });
+
+  it("shows per task the boxes of its parts with their state", async () => {
+    const { wurzel, ende } = await zeige(
+      <Blaetter
+        blaetter={[blatt({ teile: [
+          teil("1a", { uebung: "erklaert" }),
+          teil("1b", { uebung: "uebersprungen" }),
+          teil("2", { uebung: "gezeigt" }),
+        ] })]}
+        offen="B1"
+        onOffen={() => {}}
+        onLektion={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const aufgaben = [...wurzel.querySelectorAll('[data-testid="aufgaben-kaestchen"] > li')];
+    expect(aufgaben.map((a) => a.querySelector(".nr")?.textContent)).toEqual(["1", "2"]);
+    expect([...aufgaben[0].querySelectorAll(".kaestchen")].map((k) => k.getAttribute("aria-label"))).toEqual([
+      "1a: erklärt",
+      "1b: erklären übersprungen",
+    ]);
+    expect(aufgaben[1].querySelector(".kaestchen")?.className).toContain("uebung-gezeigt");
+    await ende();
+  });
+
+  it("switches a sheet and the subject between to understand and to master", async () => {
+    const geaendert = vi.fn();
+    const { wurzel, ende } = await zeige(liste(geaendert));
+    const gruppe = wurzel.querySelector<HTMLElement>('[aria-label="Übungen in diesem Blatt"]')!;
+    await act(async () => knopf(gruppe, "muss ich können").click());
+    expect(fachApi.blattZweckSetzen).not.toHaveBeenCalled();
+    await act(async () => knopf(gruppe, "zum Verstehen").click());
+    expect(fachApi.blattZweckSetzen).toHaveBeenCalledWith("B1", "verstehen");
+    expect(geaendert).toHaveBeenCalled();
+    await ende();
+
+    const fach = { id: "F1", titel: "Optik", uebung_zweck: "verstehen" } as FachZeile;
+    const s = await zeige(<FachSchalter fach={fach} onGeaendert={() => {}} />);
+    expect(knopf(s.wurzel, "zum Verstehen").getAttribute("aria-pressed")).toBe("true");
+    expect(knopf(s.wurzel, "Skriptum").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => knopf(s.wurzel, "meine Notation").click());
+    expect(fachApi.notationSetzen).toHaveBeenCalledWith("F1", "eigen");
+    await act(async () => knopf(s.wurzel, "muss ich können").click());
+    expect(fachApi.uebungZweckSetzen).toHaveBeenCalledWith("F1", "koennen");
+    await s.ende();
+  });
+});
+
+describe("Blatt von Hand", () => {
+  it("needs a name and nothing else", async () => {
+    const fertig = vi.fn();
+    const { wurzel, ende } = await zeige(<BlattNeu fachId="F1" onFertig={fertig} onAbbrechen={() => {}} />);
+    expect(knopf(wurzel, "Anlegen").disabled).toBe(true);
+    const name = wurzel.querySelector<HTMLInputElement>('input[aria-label="Name des Blatts"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Blatt 4");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf(wurzel, "Anlegen").click());
+    expect(api.blattNeu).toHaveBeenCalledWith("F1", "Blatt 4", "", "");
+    expect(fertig).toHaveBeenCalledWith("B9");
+    await ende();
+  });
+
+  it("creates one sheet on a double click, and the button comes back after an error", async () => {
+    let fertigMachen: (id: string) => void = () => {};
+    vi.mocked(api.blattNeu).mockClear();
+    vi.mocked(api.blattNeu).mockImplementationOnce(() => new Promise((r) => (fertigMachen = r)));
+    const { wurzel, ende } = await zeige(<BlattNeu fachId="F1" onFertig={() => {}} onAbbrechen={() => {}} />);
+    const name = wurzel.querySelector<HTMLInputElement>('input[aria-label="Name des Blatts"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Blatt 4");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      knopf(wurzel, "Anlegen").click();
+      knopf(wurzel, "Anlegen").click();
+    });
+    expect(api.blattNeu).toHaveBeenCalledTimes(1);
+    expect(knopf(wurzel, "Anlegen").disabled).toBe(true);
+    await act(async () => fertigMachen("B9"));
+
+    vi.mocked(api.blattNeu).mockRejectedValueOnce("Vault gesperrt");
+    await act(async () => knopf(wurzel, "Anlegen").click());
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toBe("Vault gesperrt");
+    expect(knopf(wurzel, "Anlegen").disabled).toBe(false);
+    await ende();
+  });
+});
+
+describe("Blatt aus dem PDF", () => {
+  const tippe = async (feld: HTMLInputElement, text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, text);
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("reads name and numbers from the PDF, then creates the sheet with it", async () => {
+    const fertig = vi.fn();
+    const { wurzel, ende } = await zeige(<BlattNeu fachId="F1" onFertig={fertig} onAbbrechen={() => {}} />);
+    const feld = (name: string) => wurzel.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!;
+    expect(knopf(wurzel, "Aus PDF lesen").disabled).toBe(true);
+    await tippe(feld("PDF des Blatts"), "Blatt10.pdf");
+    expect(knopf(wurzel, "Anlegen").disabled).toBe(false);
+    await act(async () => knopf(wurzel, "Aus PDF lesen").click());
+    expect(api.blattAusPdf).toHaveBeenLastCalledWith({ fach: "F1", pdf: "Blatt10.pdf", trocken: true });
+    expect(feld("Name des Blatts").value).toBe("Blatt 10");
+    expect(feld("Teilaufgaben").value).toBe("1a, 1b, 2");
+    await act(async () => knopf(wurzel, "Anlegen").click());
+    expect(api.blattAusPdf).toHaveBeenLastCalledWith({
+      fach: "F1",
+      pdf: "Blatt10.pdf",
+      titel: "Blatt 10",
+      nummern: "1a, 1b, 2",
+      trocken: false,
+    });
+    expect(fertig).toHaveBeenCalledWith("B10");
+    await ende();
+  });
+});
+
+describe("Abgabe auf Heute", () => {
+  it("names a deadline in the next days and stays away without one", async () => {
+    let { wurzel, ende } = await zeige(<AbgabeZeile />);
+    expect(wurzel.querySelector('[data-testid="abgabe-zeile"]')).toBeNull();
+    await ende();
+    vi.mocked(api.abgabenNah).mockResolvedValue([
+      {
+        blatt: "B1",
+        titel: "Blatt 3",
+        fach: "F1",
+        fach_titel: "Optik",
+        frist: { bis: "2026-11-02", ab: null, tage: 1 },
+        offen: 2,
+      },
+    ]);
+    ({ wurzel, ende } = await zeige(<AbgabeZeile />));
+    const zeile = wurzel.querySelector('[data-testid="abgabe-zeile"]')!;
+    expect(zeile.textContent).toContain("Abgabe morgen · Blatt 3");
+    expect(zeile.textContent).toContain("Optik, 2 offen");
+    await ende();
+  });
+});
+
+describe("Darstellung", () => {
+  it("puts parts under their task", () => {
+    const t = (nr: string) => ({ nr }) as BlattTeil;
+    expect(nachAufgabe([t("1a"), t("1 b)"), t("2"), t("A")]).map((g) => [g.aufgabe, g.teile.map((x) => x.zeichen)])).toEqual([
+      ["1", ["a", "b"]],
+      ["2", ["2"]],
+      ["A", ["A"]],
+    ]);
+  });
+
+  it("says deadlines in words", () => {
+    expect(abgabeText("2026-11-04", null)).toBe("Mi 4. 11. 2026");
+    expect(abgabeText("2026-11-04T23:59:00+01:00", null)).toBe("Mi 4. 11. 2026, 23:59");
+    expect(abgabeText("2026-11-04", "2026-11-02")).toBe("Mo 2. 11. 2026 bis Mi 4. 11. 2026");
+    expect([0, 1, 3].map(fristWort)).toEqual(["heute", "morgen", "in 3 Tagen"]);
+    expect(standWort("hilfe")).toBe("mit Hilfe");
+  });
+});

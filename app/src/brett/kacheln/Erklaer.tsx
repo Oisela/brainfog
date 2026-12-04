@@ -1,0 +1,155 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { AppletRahmen, type AppletHandle } from "../../applet/AppletRahmen";
+import { probe } from "../../applet/probe";
+import { tafelQuelle, tauriTafelApi, type TafelApi, type TafelDaten } from "../../buehne/TafelBuehne";
+import { useFarbschema } from "../../lernen/farbschema";
+import { protokolliere, tauriBrettApi, type BrettApi } from "../api";
+import { abspiel, lektionApi, type ProbeBitte } from "../lektion";
+import { RahmenKarte } from "../RahmenKarte";
+
+// The explanation tile on the whiteboard and its probe (0.8.9, H5): a tafel with `geruest: 1`
+// gets the Grundgerüst in its frame, is always live (the Drehbuch talks to it) and signs on with
+// the player in `lektion.ts`. Any other tafel stays the card it was (`RahmenKarte`).
+
+const istGeruest = (d: TafelDaten | undefined) => (d?.tafel as { geruest?: number | null } | undefined)?.geruest === 1;
+
+/** The frame of a tafel of the Grundgerüst; `tafelQuelle` knows only plain tafeln. */
+const erklaerQuelle = (d: TafelDaten, api: TafelApi) => ({ ...tafelQuelle(d, api), geruest: true });
+
+/** The card `tafel`: an explanation tile when its tafel has the Grundgerüst. */
+export function TafelKarte({ el, style, tafelApi = tauriTafelApi }: { el: { id: string; ziel: string }; style: CSSProperties; tafelApi?: TafelApi }) {
+  const [daten, setDaten] = useState<TafelDaten | null>(null);
+  useEffect(() => {
+    let aktuell = true;
+    setDaten(null);
+    tafelApi
+      .tafel(el.ziel)
+      .then((d) => aktuell && setDaten(istGeruest(d) ? d : null))
+      // The card shows why itself.
+      .catch(() => {});
+    return () => {
+      aktuell = false;
+    };
+  }, [el.ziel, tafelApi]);
+  return daten ? <ErklaerKachel el={el} daten={daten} style={style} tafelApi={tafelApi} /> : <RahmenKarte el={el} art="tafel" style={style} tafelApi={tafelApi} />;
+}
+
+function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; daten: TafelDaten; style: CSSProperties; tafelApi: TafelApi }) {
+  const farbschema = useFarbschema();
+  const rahmen = useRef<AppletHandle>(null);
+  const quelle = useMemo(() => erklaerQuelle(daten, tafelApi), [daten, tafelApi]);
+  const tafel = daten.tafel.id;
+  useEffect(() => () => abspiel.kachel(tafel, null), [tafel]);
+  return (
+    <div className="brett-el brett-karte brett-erklaer" data-id={el.id} data-lebt="1" style={style} role="group" aria-label={`Erklärung ${daten.tafel.titel}`}>
+      <div className="brett-karte-rahmen">
+        <AppletRahmen
+          ref={rahmen}
+          applet={quelle}
+          farbschema={farbschema}
+          // Again after „Neu starten“: a new frame starts at step 0, the player sends where it stands.
+          onBereit={() => {
+            const b = rahmen.current?.bruecke();
+            if (b) abspiel.kachel(tafel, b, el.id);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Where a probe runs: out of sight but laid out, as `display: none` would measure everything as 0. */
+const VERBORGEN: CSSProperties = { position: "fixed", left: -20000, top: 0, visibility: "hidden", pointerEvents: "none" };
+/** The size the core names when the tutor gives none (docs/format/erklaerkachel.md, „Probe“). */
+const GROESSE = { breite: 960, hoehe: 540 };
+
+/** The finding the core expects when a tile never answers (docs/format/erklaerkachel.md). */
+const STUMM = "Die Probe kam nicht zurück (10 s).";
+
+function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: () => void; tafelApi: TafelApi }) {
+  const farbschema = useFarbschema();
+  const rahmen = useRef<AppletHandle>(null);
+  const [quelle, setQuelle] = useState<ReturnType<typeof erklaerQuelle> | null>(null);
+  const fertigRef = useRef(fertig);
+  fertigRef.current = fertig;
+  const schreibe = (e: Omit<Parameters<typeof protokolliere>[0], "art">) =>
+    protokolliere({ art: "wb_probe", plan: bitte.plan, tafel: bitte.tafel, ...(bitte.brett ? { brett: bitte.brett } : {}), ...e }).catch(() => {});
+  const stumm = () => schreibe({ schritte: 0, teile: [], regler: [], befunde: [{ schritt: 0, text: STUMM }] }).finally(() => fertigRef.current());
+  useEffect(() => {
+    let aktuell = true;
+    tafelApi
+      .tafel(bitte.tafel)
+      .then((d) => aktuell && setQuelle(erklaerQuelle(d, tafelApi)))
+      // A tafel the core cannot show takes no `wb_probe` either: the preparation hears it from its own wait.
+      .catch(() => aktuell && fertigRef.current());
+    return () => {
+      aktuell = false;
+    };
+  }, [bitte.tafel, tafelApi]);
+  if (!quelle) return null;
+  return (
+    <div style={{ ...VERBORGEN, width: bitte.breite ?? GROESSE.breite, height: bitte.hoehe ?? GROESSE.hoehe }} aria-hidden="true">
+      <AppletRahmen
+        ref={rahmen}
+        applet={quelle}
+        farbschema={farbschema}
+        onBereit={() => {
+          const b = rahmen.current?.bruecke();
+          if (!b) return void stumm();
+          // shortcut: probes without the Drehbuch's marks, as the tile is probed before its Drehbuch is
+          // written (H4: erklaer_bauen, then drehbuch_schreiben); upgrade when H4 asks again with them.
+          probe(b).then(
+            (e) => void schreibe(e).finally(() => fertigRef.current()),
+            () => void stumm(),
+          );
+        }}
+        onKeinApplet={() => void stumm()}
+      />
+    </div>
+  );
+}
+
+/**
+ * Answers every `wb_probe_bitte` (0.8.9, H5, test point 2): loads the tile unseen in its planned
+ * size, lets it walk its steps and writes `wb_probe`. `beiPlan` hears the preparation's ID from
+ * the first request, for the bar.
+ */
+export function ProbeLaeufer({ beiPlan, api = tauriBrettApi, tafelApi = tauriTafelApi }: { beiPlan?: (plan: string) => void; api?: BrettApi; tafelApi?: TafelApi }) {
+  const [offen, setOffen] = useState<ProbeBitte[]>([]);
+  // Each request once, by tafel and time: the log answers it only after the write.
+  const gesehen = useRef(new Set<string>());
+  const beiPlanRef = useRef(beiPlan);
+  beiPlanRef.current = beiPlan;
+  useEffect(() => {
+    let aus = false;
+    let weg: (() => void) | undefined;
+    const pruefe = () =>
+      lektionApi.probenOffen().then((l) => {
+        if (aus) return;
+        const neu = l.filter((b) => !gesehen.current.has(b.tafel + b.t));
+        neu.forEach((b) => {
+          gesehen.current.add(b.tafel + b.t);
+          beiPlanRef.current?.(b.plan);
+        });
+        if (neu.length) setOffen((o) => [...o, ...neu]);
+      })
+        // Outside the app (no vault, no shell) there is nothing to probe.
+        .catch(() => {});
+    void pruefe();
+    api.beiVerlauf(() => void pruefe()).then(
+      (w) => (aus ? w() : (weg = w)),
+      () => {},
+    );
+    return () => {
+      aus = true;
+      weg?.();
+    };
+  }, [api]);
+  return (
+    <>
+      {offen.map((b) => (
+        <ProbeRahmen key={b.tafel + b.t} bitte={b} tafelApi={tafelApi} fertig={() => setOffen((o) => o.filter((x) => x !== b))} />
+      ))}
+    </>
+  );
+}

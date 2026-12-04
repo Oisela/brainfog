@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary
+# Generated TypeScript types: LF everywhere so the freshness check in CI never sees line-ending noise
+typen/*.ts text eol=lf

@@ -1,0 +1,1343 @@
+//! The tutor on a board (B4): `brett_lege` puts a whole step on a board in one call, all or
+//! nothing, and `brett_lesen` gives its state short. He gives no coordinates: the core lays his
+//! elements (`bretter::platz`, 0.7). Every rule is the core's
+//! (`lern_core::bretter`); its messages go to the model word for word, so it can mend its call.
+
+use chrono::{DateTime, FixedOffset};
+use lern_core::bretter::block::{self, Block};
+use lern_core::bretter::{self, kacheln, platz, vorlagen, whiteboards, Wahl, Wer};
+use lern_core::bruecke::{self, SpurNeu};
+use lern_core::dateien;
+use lern_core::log::Event;
+use lern_core::tafeln::{self, Quelle};
+use lern_core::{buehne, pdf, pdf_notizen, Id};
+use serde_json::{json, Value};
+
+use crate::schreiben::Wunsch;
+use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
+
+/// Events per call: a step, not a whole lecture.
+const MAX_EREIGNISSE: usize = 50;
+
+pub(crate) fn fehler(e: lern_core::Error) -> String {
+    format!("Fehler: {e}")
+}
+
+/// An event from these pairs, without the ones that are not there.
+pub(crate) fn ereignis(paare: &[(&str, &Value)]) -> Event {
+    paare
+        .iter()
+        .filter(|(_, v)| !v.is_null())
+        .map(|(k, v)| (k.to_string(), (*v).clone()))
+        .collect()
+}
+
+fn liste<'a>(e: &'a Value, k: &str) -> ToolResult<&'a [Value]> {
+    match &e[k] {
+        Value::Null => Ok(&[]),
+        Value::Array(a) => Ok(a),
+        _ => Err(format!("Fehler: `{k}` ist eine Liste.")),
+    }
+}
+
+/// An element of this call by its number (`1` is the first of `neu`), anything else as it is.
+fn nummer(neu: &[String], v: &Value, feld: &str) -> ToolResult<Value> {
+    let nr = match v {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) if s.len() <= 3 => s.parse().ok(),
+        _ => None,
+    };
+    match nr {
+        None => Ok(v.clone()),
+        Some(n) => neu
+            .get((n as usize).wrapping_sub(1))
+            .map(|id| json!(id))
+            .ok_or(format!(
+                "Fehler: `{feld}` {n} ist kein Element dieses Aufrufs (1 bis {}).",
+                neu.len()
+            )),
+    }
+}
+
+/// The block of `brett_block` (K2) from its `block`: a new ID, as `kacheln` the new elements and
+/// the changed ones, numbers of new elements resolved to their IDs.
+fn block_aus(e: &Value, neu: &[String]) -> ToolResult<Block> {
+    let Value::Object(mut b) = e["block"].clone() else {
+        return Err("Fehler: `block` fehlt, ein Objekt mit `schritte`.".into());
+    };
+    let mut kacheln: Vec<String> = neu.to_vec();
+    for a in liste(e, "aendere")? {
+        if let Some(id) = a["id"]
+            .as_str()
+            .filter(|id| !kacheln.iter().any(|k| k == id))
+        {
+            kacheln.push(id.to_string());
+        }
+    }
+    b.insert("id".into(), Id::new().to_string().into());
+    b.insert("kacheln".into(), json!(kacheln));
+    if let Some(Value::Array(schritte)) = b.get_mut("schritte") {
+        for (i, s) in schritte.iter_mut().enumerate() {
+            let feld = format!("block.schritte[{i}]");
+            // Not an object, or without `kachel`: serde names it below.
+            let Some(k) = s.get("kachel") else {
+                continue;
+            };
+            s["kachel"] = nummer(neu, k, &format!("{feld}.kachel"))?;
+            let Some(Value::Array(zeiger)) = s.get_mut("zeiger") else {
+                continue;
+            };
+            for (j, z) in zeiger.iter_mut().enumerate() {
+                for ort in ["stelle", "nach"] {
+                    if z[ort].is_object() {
+                        let f = format!("{feld}.zeiger[{j}].{ort}.kachel");
+                        z[ort]["kachel"] = nummer(neu, &z[ort]["kachel"], &f)?;
+                    }
+                }
+            }
+        }
+    }
+    block::aus_json(&b).map_err(|f| format!("Fehler: `block`: {f}"))
+}
+
+/// The events of one call, in this order: `aendere`, `weg`, `elemente`, `verbinde`. New elements
+/// and connections get their ID here; `verbinde` may name an element of this call by its number
+/// (`1` is the first of `elemente`), and so may `neben`, `unter` and `an` of an element. The place
+/// of the elements is set later, against the board ([`platz::lege`]). Returns the events and the
+/// new IDs of elements and connections.
+fn ereignisse(e: &Value) -> ToolResult<(Vec<Event>, Vec<String>, Vec<String>)> {
+    let tutor = json!("tutor");
+    let mut aus = Vec::new();
+    for a in liste(e, "aendere")? {
+        if let Some(k) = ["x", "y"].iter().find(|k| a["felder"].get(**k).is_some()) {
+            return Err(format!(
+                "Fehler: `aendere` mit `{k}`: Den Platz bestimmt das Programm; verschieben kannst du nichts."
+            ));
+        }
+        let art = json!("brett_aendere");
+        aus.push(ereignis(&[
+            ("art", &art),
+            ("id", &a["id"]),
+            ("felder", &a["felder"]),
+            ("wer", &tutor),
+        ]));
+    }
+    for id in liste(e, "weg")? {
+        let art = json!("brett_weg");
+        aus.push(ereignis(&[("art", &art), ("id", id), ("wer", &tutor)]));
+    }
+    let elemente = liste(e, "elemente")?;
+    let (schritt, satz) = (&e["schritt"], &e["satz"]);
+    if elemente.is_empty() && !(schritt.is_null() && satz.is_null()) {
+        return Err(
+            "Fehler: `schritt` und `satz` gehören zu `elemente`; ohne Elemente gibt es keinen Schritt."
+                .into(),
+        );
+    }
+    // What he says is spoken (0.6.5), on every way onto the board, not only in a block.
+    if let Some(s) = satz.as_str() {
+        block::sprechbar("satz", s).map_err(|f| format!("Fehler: {f}"))?;
+    }
+    // Always the program's: an ID of the model could hit one already taken or be no ULID. All
+    // first, so a table can name the graph after it by its number (Nachtest 0.6, N5).
+    let neu: Vec<String> = elemente.iter().map(|_| Id::new().to_string()).collect();
+    for (i, el) in elemente.iter().enumerate() {
+        let Value::Object(el) = el else {
+            return Err(format!("Fehler: Element {} ist kein Objekt.", i + 1));
+        };
+        let mut el = el.clone();
+        el.insert("id".into(), neu[i].clone().into());
+        let tabelle = el.get("art").and_then(Value::as_str) == Some("tabelle");
+        if let Some(g) = el.get("graph").filter(|_| tabelle) {
+            let g = nummer(&neu, g, &format!("elemente[{i}].graph"))?;
+            el.insert("graph".into(), g);
+        }
+        for k in ["neben", "unter", "an"] {
+            if let Some(v) = el.get(k).filter(|v| !v.is_null()) {
+                let v = nummer(&neu, v, &format!("elemente[{i}].{k}"))?;
+                el.insert(k.into(), v);
+            }
+        }
+        // The sentence of a step once, with its first element.
+        let satz = if i == 0 { satz } else { &Value::Null };
+        let art = json!("brett_lege");
+        aus.push(ereignis(&[
+            ("art", &art),
+            ("element", &Value::Object(el)),
+            ("schritt", schritt),
+            ("satz", satz),
+            ("wer", &tutor),
+        ]));
+    }
+    let mut verbunden = Vec::new();
+    for v in liste(e, "verbinde")? {
+        let ende = |k: &str| nummer(&neu, &v[k], &format!("verbinde.{k}"));
+        let id = Id::new().to_string();
+        let art = json!("brett_verbinde");
+        aus.push(ereignis(&[
+            ("art", &art),
+            ("id", &json!(id)),
+            ("von", &ende("von")?),
+            ("nach", &ende("nach")?),
+            ("text", &v["text"]),
+            ("wer", &tutor),
+        ]));
+        verbunden.push(id);
+    }
+    if aus.is_empty() {
+        return Err(
+            "Fehler: Nichts zu tun: `elemente`, `verbinde`, `aendere` oder `weg` angeben.".into(),
+        );
+    }
+    if aus.len() > MAX_EREIGNISSE {
+        return Err(format!(
+            "Fehler: Höchstens {MAX_EREIGNISSE} Änderungen je Aufruf; teil es in Schritte."
+        ));
+    }
+    Ok((aus, neu, verbunden))
+}
+
+/// Test-only hook for test point 26: runs the first formula of a `brett_lege`/`brett_aendere`
+/// event (`rechnung` rows or `formel`/`zeile`) through `schalter` before validation runs.
+fn test_kaputte_formel(
+    vault: &lern_core::Vault,
+    ereignisse: &mut [Event],
+    mut schalter: impl FnMut(&lern_core::Vault, &str) -> String,
+) {
+    for ev in ereignisse {
+        let feld = match ev.get("art").and_then(Value::as_str) {
+            Some("brett_lege") => "element",
+            Some("brett_aendere") => "felder",
+            _ => continue,
+        };
+        let Some(obj) = ev.get_mut(feld).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if let Some(zeilen) = obj.get_mut("zeilen").and_then(Value::as_array_mut) {
+            for z in zeilen {
+                for k in ["links", "rechts"] {
+                    if let Some(s) = z.get(k).and_then(Value::as_str) {
+                        let neu = schalter(vault, s);
+                        if neu != s {
+                            z[k] = Value::String(neu);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(s) = obj.get("formel").and_then(Value::as_str) {
+            let neu = schalter(vault, s);
+            if neu != s {
+                obj.insert("formel".into(), Value::String(neu));
+                return;
+            }
+        }
+    }
+}
+
+/// The whiteboard the app shows, on the page or on its left side.
+fn offenes(wo: Option<&lern_core::wobinich::WoBinIch>) -> Option<String> {
+    let brett = |b: &Option<buehne::Befehl>| match b {
+        Some(buehne::Befehl::Brett { brett, .. }) => Some(brett.clone()),
+        _ => None,
+    };
+    let z = wo?.app.as_ref()?;
+    brett(&z.buehne).or_else(|| z.links.as_ref().and_then(|l| brett(&l.buehne)))
+}
+
+impl Werkzeuge {
+    /// The board named by `brett`, else the one open in the app, else the one of the lesson hour:
+    /// of `lektion` or the lesson open in the app, else of `thema` and today, else a new free one
+    /// when the app is there and shows none, else today's free board ([`bretter::der_stunde`]).
+    /// `neues_whiteboard`, and `thema` in the app, always make a new one.
+    fn brett_wahl(&self, e: &Value, jetzt: DateTime<FixedOffset>) -> ToolResult<Wahl> {
+        if let Some(id) = e["brett"].as_str().filter(|s| !s.trim().is_empty()) {
+            return bretter::fuer_tutor(&self.vault, id)
+                .map(Wahl::Da)
+                .map_err(fehler);
+        }
+        let wo = lern_core::wobinich::wo_bin_ich(&self.vault, jetzt).ok();
+        let app = wo.as_ref().is_some_and(|w| w.app.is_some());
+        let thema = e["thema"].as_str();
+        // A new topic, and in the app every `thema` but that of the open one, gets a new
+        // whiteboard, never another one that is there (Z1b, test point 26: one of the test vault
+        // of that day was taken over).
+        let neu = e["neues_whiteboard"] == true;
+        if e["lektion"].is_null() && (neu || (app && thema.is_some())) {
+            let offen =
+                offenes(wo.as_ref()).and_then(|id| bretter::fuer_tutor(&self.vault, &id).ok());
+            // The empty whiteboard „+“ just made is the new one (Z1d, E2: the tutor made a
+            // second); an empty board of a lesson is not, nor one cleared after a block.
+            let leer = |k: &bretter::BrettKopf| {
+                k.lektion.is_none()
+                    && bretter::lesen(&self.vault, &k.id).is_ok_and(|st| st.elemente.is_empty())
+                    && bretter::protokoll::lesen(&self.vault, Some(&k.id))
+                        .is_ok_and(|log| !log.iter().any(|e| e["art"] == "wb_block"))
+            };
+            if let Some(k) =
+                offen.filter(|k| leer(k) || (!neu && k.thema.as_deref() == thema.map(str::trim)))
+            {
+                return Ok(Wahl::Da(k));
+            }
+            return bretter::neues_zum_thema(&self.vault, thema, jetzt).map_err(fehler);
+        }
+        let lektion = match (e["lektion"].as_str(), thema) {
+            (Some(l), _) => Some(l.to_string()),
+            (None, Some(_)) => None,
+            (None, None) => {
+                // The board he looks at (audit 0.6, finding 6): with two of a day or one of
+                // yesterday open, the hour's rule would pick another or make a new one.
+                let offen = offenes(wo.as_ref());
+                if let Some(k) = offen.and_then(|id| bretter::fuer_tutor(&self.vault, &id).ok()) {
+                    return Ok(Wahl::Da(k));
+                }
+                let laufend = wo.and_then(|w| w.laufend).map(|l| l.lektion.id);
+                // The app shows no board (Nachtest 0.6, N1): a new question gets a new
+                // whiteboard, not today's first. Without the app, today's free board as before.
+                if app && laufend.is_none() {
+                    return Ok(bretter::neues_freies(jetzt));
+                }
+                laufend
+            }
+        };
+        bretter::der_stunde(&self.vault, lektion.as_deref(), thema, jetzt).map_err(fehler)
+    }
+
+    /// While the app shows a whiteboard, the tutor writes on no other and renames no other (Z1b,
+    /// test point 26: API wrote the new topic on one of the vault and gave it the topic's name).
+    /// The bridge (Claude from outside) keeps naming any board, the tutor one he made this answer.
+    fn nur_das_offene(&self, id: &str, w: &Wunsch, jetzt: DateTime<FixedOffset>) -> ToolResult<()> {
+        if w.client.as_deref() != Some(crate::tutor::CLIENT) {
+            return Ok(());
+        }
+        let wo = lern_core::wobinich::wo_bin_ich(&self.vault, jetzt).ok();
+        let eigenes = self.angelegt.iter().any(|a| a == id);
+        let Some(o) = offenes(wo.as_ref()).filter(|o| o != id && !eigenes) else {
+            return Ok(());
+        };
+        Err(format!(
+            "Fehler: In der App ist das Whiteboard `{o}` offen, nicht `{id}`. Auf ein anderes legst du nichts und benennst keines um: ohne `brett` geht es aufs offene, ein neues Thema mit `neues_whiteboard: true` auf ein neues."
+        ))
+    }
+
+    /// The call without its `brett` when that names another board than the open one (0.8, S5:
+    /// 9 of 58 refusals). On another one he would not see it; the open one is where it belongs.
+    fn aufs_offene(&self, e: &Value, w: &Wunsch, jetzt: DateTime<FixedOffset>) -> Option<Value> {
+        let id = e["brett"].as_str()?;
+        self.nur_das_offene(id, w, jetzt).err()?;
+        let mut e = e.clone();
+        e.as_object_mut()?.remove("brett");
+        Some(e)
+    }
+
+    pub fn brett_lege(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let (ereignisse, elemente, verbindungen) = ereignisse(e)?;
+        self.brett_schreiben(e, w, ereignisse, elemente, verbindungen, None, None)
+    }
+
+    fn kachel_ziel(&self, art: &str, ziel: &str) -> ToolResult<(&'static str, String)> {
+        if art == "brett" {
+            return bretter::fuer_tutor(&self.vault, ziel)
+                .map(|k| ("titel", k.titel))
+                .map_err(fehler);
+        }
+        let id = ziel
+            .parse()
+            .map_err(|_| "Fehler: `ziel` ist die feste `kennung` aus `datei_finden`.")?;
+        dateien::tutor::finde(&self.vault, id)
+            .map(|f| ("pfad", f.datei.pfad))
+            .map_err(fehler)
+    }
+
+    /// A block (K2, 0.6): its new and changed tiles and the block in one call. The tiles, their
+    /// formulas and the sentences are checked before anything is written; a refusal goes back to
+    /// the tutor word for word, so nothing broken ever shows.
+    pub fn brett_block(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        self.block_legen(e, w, None)
+    }
+
+    /// Mitspielen (0.8, S5): the board and block a call would make, as the tutor's `trocken` run,
+    /// for the app to play while the real call is still being written (`bretter::vorab`). A block
+    /// that would make a new whiteboard comes on a board with an empty `id` (0.8, N3): nearly every
+    /// new question in free learning makes one.
+    pub fn brett_vorschau(&self, e: &Value) -> Result<(bretter::BrettStand, Block), String> {
+        let w = Wunsch {
+            trocken: true,
+            client: Some(crate::tutor::CLIENT.into()),
+            ..Wunsch::default()
+        };
+        let mut aus = None;
+        self.block_legen(e, &w, Some(&mut aus))?;
+        aus.ok_or_else(|| "Fehler: Der Aufruf hat keinen Block.".into())
+    }
+
+    fn block_legen(
+        &self,
+        e: &Value,
+        w: &Wunsch,
+        vorschau: Option<&mut Option<(bretter::BrettStand, Block)>>,
+    ) -> ToolResult {
+        let mut e = e.clone();
+        if let Value::Object(m) = &mut e {
+            block::richte_aufruf(m).map_err(|f| format!("Fehler: {f}"))?;
+        }
+        let e = &e;
+        // Not in its schema: a block has a sentence per step, and these would lie beside it.
+        if let Some(k) = ["schritt", "satz"].into_iter().find(|k| !e[*k].is_null()) {
+            return Err(format!(
+                "Fehler: `brett_block` kennt `{k}` nicht; den Satz hat jeder Schritt in `block.schritte`."
+            ));
+        }
+        if let Some(key) = e["vorlage"].as_str() {
+            if vorlagen::finde(key).is_none() {
+                let keys: Vec<String> = vorlagen::alle().into_iter().map(|v| v.key).collect();
+                return Err(format!(
+                    "Fehler: Keine Vorlage „{key}“, nur {} (`kachel_vorlagen`).",
+                    keys.join(", ")
+                ));
+            }
+        }
+        // Checked here: after the block is written a refusal could not take it back.
+        if let Some(f) = e.get("feedback").filter(|f| !f.is_null()) {
+            let n = f.as_str().map_or(0, |t| t.trim().chars().count());
+            if !(1..=2000).contains(&n) {
+                return Err("Fehler: `feedback` sind seine Worte, 1 bis 2000 Zeichen.".into());
+            }
+        }
+        let mut lege = e.clone();
+        if let Value::Object(m) = &mut lege {
+            m.remove("block");
+        }
+        let tut = ["elemente", "aendere", "weg", "verbinde"]
+            .iter()
+            .any(|k| !lege[k].is_null());
+        let (ereignisse, elemente, verbindungen) = if tut {
+            ereignisse(&lege)?
+        } else {
+            Default::default()
+        };
+        let block = block_aus(e, &elemente)?;
+        self.brett_schreiben(
+            e,
+            w,
+            ereignisse,
+            elemente,
+            verbindungen,
+            Some(block),
+            vorschau,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn brett_schreiben(
+        &self,
+        e: &Value,
+        w: &Wunsch,
+        mut ereignisse: Vec<Event>,
+        elemente: Vec<String>,
+        verbindungen: Vec<String>,
+        mut block: Option<Block>,
+        vorschau: Option<&mut Option<(bretter::BrettStand, Block)>>,
+    ) -> ToolResult {
+        let werkzeug = if block.is_some() {
+            "brett_block"
+        } else {
+            "brett_lege"
+        };
+        self.schreiben_frei(w)?;
+        let _sperre = self.sperre(w)?;
+        // After the write checks, so a refused call does not use up the one-shot switch.
+        test_kaputte_formel(
+            &self.vault,
+            &mut ereignisse,
+            lern_core::testvault::kaputte_formel,
+        );
+        let jetzt = chrono::Local::now().fixed_offset();
+        let gerichtet = self.aufs_offene(e, w, jetzt);
+        let e = gerichtet.as_ref().unwrap_or(e);
+        let wahl = self.brett_wahl(e, jetzt)?;
+        if let Some(id) = wahl.id() {
+            self.nur_das_offene(id, w, jetzt)?;
+            // „Mach das anders“ (`feedback`) asks for a new tile, also in between (test points 42, 51).
+            if !elemente.is_empty()
+                && e["feedback"].is_null()
+                && bretter::plan::nur_zeigen(&self.vault, id).map_err(fehler)?
+            {
+                return Err("Fehler: Zwischenfrage mitten in der Lektion: keine neue Kachel. \
+                     Antworte im Chat und zeig mit `brett_block` ohne `elemente` auf das, was liegt; \
+                     bittet er, eine Kachel anders zu zeichnen: mit `feedback`."
+                    .into());
+            }
+            if let Some(b) = &mut block {
+                bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
+                bretter::plan::ersetze_falsch(&self.vault, id, b, &mut ereignisse)
+                    .map_err(fehler)?;
+            }
+        }
+        // Z3-K, test point 50: every block records its precision (default `normal` when neither
+        // the request nor a lesson style set one).
+        if let Some(b) = &mut block {
+            b.genauigkeit
+                .get_or_insert(bretter::arten::Genauigkeit::Normal);
+        }
+        // The place of each new element, by what lies and is shown (0.7, G2); what this call
+        // takes away is in nobody's way.
+        let vorher = wahl
+            .id()
+            .map(|id| bretter::lesen(&self.vault, id).map_err(fehler))
+            .transpose()?;
+        let mut liegt = vorher.as_ref().map_or_else(Vec::new, |st| {
+            platz::liegt(st, &bretter::gezeigt(&self.vault, &st.id, jetzt))
+        });
+        liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
+        for a in liste(e, "aendere")? {
+            let ist_text = liegt.iter().any(|l| a["id"] == l.id && l.art == "text");
+            if let Some(t) = a["felder"]["text"].as_str().filter(|_| ist_text) {
+                platz::pruefe_merksatz(t).map_err(|f| format!("Fehler: `aendere`: {f}"))?;
+            }
+        }
+        let neue = ereignisse
+            .iter_mut()
+            .filter(|ev| ev.get("art").and_then(Value::as_str) == Some("brett_lege"))
+            .filter_map(|ev| ev.get_mut("element").and_then(Value::as_object_mut))
+            .collect::<Vec<_>>();
+        let neue_ref: Vec<&serde_json::Map<String, Value>> = neue.iter().map(|m| &**m).collect();
+        block::pruefe_skizze(&neue_ref).map_err(|f| format!("Fehler: {f}"))?;
+        platz::lege(liegt, neue).map_err(|f| format!("Fehler: {f}"))?;
+        // K3: the mark of each formula as the subject's exam allows; the tutor's own mark stays.
+        let modus = bretter::formel::formelsammlung(&self.vault, &wahl).map_err(fehler)?;
+        bretter::formel::marken(modus.as_deref(), vorher.as_ref(), &mut ereignisse)
+            .map_err(|f| format!("Fehler: {f}"))?;
+        if w.client.as_deref() == Some(crate::tutor::CLIENT) {
+            // The core checks kinds and cycles for everyone. The tutor may link only what
+            // he is allowed to read, including when he changes a tile's target.
+            for ev in &ereignisse {
+                let (art, ziel) = match ev["art"].as_str() {
+                    Some("brett_lege") => (
+                        ev["element"]["art"].as_str(),
+                        ev["element"]["ziel"].as_str(),
+                    ),
+                    Some("brett_aendere")
+                        if ev.get("felder").is_some_and(|f| f["ziel"].is_string()) =>
+                    {
+                        (
+                            vorher.as_ref().and_then(|st| {
+                                st.elemente
+                                    .iter()
+                                    .find(|l| l.element.get("id") == ev.get("id"))
+                                    .and_then(|l| l.element.get("art")?.as_str())
+                            }),
+                            ev["felder"]["ziel"].as_str(),
+                        )
+                    }
+                    _ => continue,
+                };
+                if let (Some(art), Some(ziel)) = (art, ziel) {
+                    if kacheln::MIT_ZIEL.contains(&art) {
+                        self.kachel_ziel(art, ziel)?;
+                    }
+                }
+            }
+        }
+        // Checked before anything is made: a refused step leaves no empty board behind.
+        let danach = bretter::pruefen(&self.vault, wahl.id(), &ereignisse).map_err(fehler)?;
+        if let Some(b) = &mut block {
+            // `aendere` may name a connection (audit 0.6, finding 21); the block's tiles are elements.
+            b.kacheln
+                .retain(|k| !danach.verbindungen.iter().any(|v| v.id == *k));
+            block::pruefe(&danach, b).map_err(|g| format!("Fehler: `block` abgelehnt: {g}"))?;
+            if let Some(id) = wahl.id() {
+                bretter::uebung::pruefe_block(&self.vault, id, &danach, b).map_err(fehler)?;
+            }
+            // A board still to be made has no block yet.
+            let gleich = match wahl.id() {
+                Some(_) => bretter::protokoll::gleicher_block(&self.vault, &danach, b),
+                None => Ok(None),
+            };
+            if let Some(alt) = gleich.map_err(fehler)? {
+                return Err(format!(
+                    "Fehler: Dieser Block liegt schon auf dem Whiteboard (`{alt}`): dieselben Sätze zu denselben Kacheln. Leg ihn nicht noch einmal: Fehlt etwas, kommt ein neuer Block mit anderem Inhalt, sonst sag in einem Satz, dass es das war. Will der Nutzer es noch einmal, sag es mit anderen Worten."
+                ));
+            }
+        }
+        // K3, also for `brett_lege`; after the block, whose own checks name more.
+        bretter::formel::pruefe_ereignisse(&danach, &ereignisse)
+            .map_err(|f| format!("Fehler: {f}"))?;
+        if w.trocken {
+            if let Some(v) = vorschau {
+                *v = block.map(|b| (danach, b));
+            }
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let neu = wahl.id().is_none();
+        // Capture the open board before creating a new one, so a just-started free plan moves with
+        // the new whiteboard (Z3-K, test point 12).
+        let vorher_offen = neu
+            .then(|| {
+                lern_core::wobinich::wo_bin_ich(&self.vault, jetzt)
+                    .ok()
+                    .and_then(|wo| offenes(Some(&wo)))
+            })
+            .flatten();
+        // He just started writing (test finding 1): a new board without a lesson is a whiteboard,
+        // takes its topic as name and stands in the overview, also with a `thema` (Nachtest
+        // 0.6, N2). Without a Cortex: the tutor would only guess one (test F12).
+        let kopf = match wahl {
+            Wahl::Neu {
+                titel,
+                thema,
+                lektion: None,
+            } => whiteboards::anlegen_frei(&self.vault, &titel, thema.as_deref(), jetzt),
+            wahl => wahl.anlegen(&self.vault),
+        }
+        .map_err(fehler)?;
+        if let Some(alt) = vorher_offen.filter(|alt| alt != &kopf.id) {
+            let _ = bretter::plan::uebernehme_frei(&self.vault, &alt, &kopf.id, jetzt);
+        }
+        // The trail before the log, as with every log of the bridge: lines cannot be taken back.
+        // A new board is made first so the trail names its ID, and goes again without its line.
+        let spur = SpurNeu {
+            werkzeug: werkzeug.into(),
+            aktion: if neu { "neu" } else { "geaendert" }.into(),
+            pfad: kopf.ordner.clone(),
+            id: Some(kopf.id.clone()),
+            client: w.client.clone(),
+            ..SpurNeu::default()
+        };
+        if let Err(e) = lern_core::bruecke::spur_anhaengen(&self.vault, &spur) {
+            // One in a Cortex has its file already: it stays, empty. One without goes; its
+            // `wb_angelegt` stays in the log, `liste` only takes boards that are there.
+            if neu && kopf.cortex.is_none() {
+                let _ = std::fs::remove_dir_all(self.vault.root().join(&kopf.ordner));
+            }
+            return Err(format!("Fehler (Spur): {e} Es wurde nichts gelegt."));
+        }
+        bretter::anhaengen_alle(&self.vault, &kopf.id, ereignisse, jetzt).map_err(fehler)?;
+        if let Some(b) = &block {
+            let mut ev = bretter::protokoll::block_ereignis(b, &kopf.id);
+            let dauer_ms = self
+                .seit_ms
+                .map_or(0, |s| (jetzt.timestamp_millis() - s).max(0) as u64);
+            ev.insert("dauer_ms".into(), dauer_ms.into());
+            // Checked above against the same state; this only fails if the board changed between.
+            bretter::protokoll::schreibe(&self.vault, ev, jetzt).map_err(|f| {
+                format!("Fehler: {f} Die Kacheln liegen, der Block wurde nicht gezeigt.")
+            })?;
+            // The name comes from the first topic (K1). The block is shown already; a file in the
+            // Datei-Vault that cannot be renamed must not turn it into a failure.
+            if let Some(t) = &b.thema {
+                let _ = whiteboards::thema_als_name(&self.vault, &kopf.id, t, jetzt);
+            }
+            if !e["vorlage"].is_null() {
+                let kachel = elemente.first().map_or(Value::Null, |k| json!(k));
+                let art = json!("wb_vorlage");
+                let brett = json!(kopf.id);
+                let ev = ereignis(&[
+                    ("art", &art),
+                    ("brett", &brett),
+                    ("vorlage", &e["vorlage"]),
+                    ("kachel", &kachel),
+                ]);
+                bretter::protokoll::schreibe(&self.vault, ev, jetzt)
+                    .map_err(|f| format!("Fehler: {f} Der Block ist gezeigt."))?;
+            }
+            // „Mach das anders“ (K5): his words, with the tile he meant (the first one changed).
+            if !e["feedback"].is_null() {
+                let kachel = match e["aendere"][0]["id"].as_str() {
+                    Some(id) => json!(id),
+                    None => elemente.first().map_or(Value::Null, |k| json!(k)),
+                };
+                let ev = ereignis(&[
+                    ("art", &json!("wb_feedback")),
+                    ("brett", &json!(kopf.id)),
+                    ("cortex", &json!(kopf.cortex)),
+                    ("text", &e["feedback"]),
+                    ("kachel", &kachel),
+                ]);
+                bretter::protokoll::schreibe(&self.vault, ev, jetzt)
+                    .map_err(|f| format!("Fehler: {f} Der Block ist gezeigt."))?;
+            }
+        }
+        // Read again: the topic may just have named it, and the page shows the name the stage sends
+        // (test finding 14).
+        let kopf = bretter::fuer_tutor(&self.vault, &kopf.id).unwrap_or(kopf);
+        // Written either way; a failure to send costs only the opening in the tutor window (B6).
+        let _ = lern_core::buehne::brett_zeigen(&self.vault, &kopf, jetzt);
+        let mut a = json!({
+            "gespeichert": true,
+            "brett": kopf.id,
+            "titel": kopf.titel,
+            "neu": neu,
+            "elemente": elemente,
+            "verbindungen": verbindungen,
+        });
+        if let Some(b) = block {
+            a["block"] = b.id.into();
+        }
+        pretty(&a)
+    }
+
+    /// „Nenn es Gauß“ (K1): renames a whiteboard, its title and its file in `Whiteboards/`.
+    pub fn whiteboard_umbenennen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let id = e["brett"].as_str().ok_or("Fehler: `brett` fehlt.")?;
+        let titel = e["titel"].as_str().ok_or("Fehler: `titel` fehlt.")?;
+        self.schreiben_frei(w)?;
+        let alt = bretter::fuer_tutor(&self.vault, id).map_err(fehler)?;
+        self.nur_das_offene(&alt.id, w, chrono::Local::now().fixed_offset())?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        // The trail first, as for every write of the tutor.
+        let spur = SpurNeu {
+            werkzeug: "whiteboard_umbenennen".into(),
+            aktion: "geaendert".into(),
+            pfad: alt.ordner,
+            id: Some(alt.id),
+            client: w.client.clone(),
+            ..SpurNeu::default()
+        };
+        bruecke::spur_anhaengen(&self.vault, &spur)
+            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts umbenannt."))?;
+        let kopf = whiteboards::umbenennen(
+            &self.vault,
+            id,
+            titel,
+            Wer::Tutor,
+            chrono::Local::now().fixed_offset(),
+        )
+        .map_err(fehler)?;
+        pretty(&json!({ "gespeichert": true, "brett": kopf.id, "titel": kopf.titel }))
+    }
+
+    /// A question in between (K5): a line `wb_frage` in the history of the whiteboard and nothing
+    /// on the board. The app opens it in the chat bar and writes the answer; whether it was right
+    /// is the core's to say (`protokoll`).
+    pub fn frage_stellen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let id = e["brett"].as_str().ok_or("Fehler: `brett` fehlt.")?;
+        self.schreiben_frei(w)?;
+        let kopf = bretter::fuer_tutor(&self.vault, id).map_err(fehler)?;
+        if w.trocken {
+            return pretty(&json!({ "gestellt": false, "trocken": true }));
+        }
+        let frage = Id::new().to_string();
+        let plan = bretter::plan::laufender_plan(&self.vault, &kopf.id).map_err(fehler)?;
+        // One right answer as its index; the log keeps the list of the card `frage`.
+        let richtig = match &e["richtig"] {
+            Value::Number(n) => json!([n]),
+            r => r.clone(),
+        };
+        let (optionen, richtig) =
+            bretter::protokoll::mische_optionen(&e["optionen"], &richtig, &frage);
+        let ev = ereignis(&[
+            ("art", &json!("wb_frage")),
+            ("brett", &json!(kopf.id)),
+            ("cortex", &json!(kopf.cortex)),
+            ("frage", &json!(frage)),
+            ("text", &e["text"]),
+            ("optionen", &optionen),
+            ("richtig", &richtig),
+            ("kachel", &e["kachel"]),
+            ("form", &e["form"]),
+            ("nachsehen", &e["nachsehen"]),
+            ("plan", &json!(plan)),
+        ]);
+        let _sperre = self.sperre(w)?;
+        bretter::protokoll::schreibe(&self.vault, ev, chrono::Local::now().fixed_offset())
+            .map_err(fehler)?;
+        pretty(&json!({
+            "gestellt": true,
+            "frage": frage,
+            "hinweis": "Die Frage steht im Tutor-Fenster. Gib jetzt ab; seine Antwort oder sein „weiter“ kommt mit der nächsten Nachricht.",
+        }))
+    }
+
+    /// A note in a PDF (P2): a new one on a page, or with `notiz` the tutor's answer in a note that
+    /// is there. A real PDF annotation in the file; the core's `pdf_notizen` does all of it.
+    pub fn pdf_notiz(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let quelle = e["quelle"].as_str().ok_or("Fehler: `quelle` fehlt.")?;
+        let text = e["text"].as_str().ok_or("Fehler: `text` fehlt.")?;
+        let ort = match (e["x"].as_f64(), e["y"].as_f64()) {
+            (Some(x), Some(y)) => Some((x, y)),
+            (None, None) => None,
+            _ => return Err("Fehler: `x` und `y` gehören zusammen.".into()),
+        };
+        self.schreiben_frei(w)?;
+        // The door of `zeige_pdf`: the same names, and nothing of an exam kept back.
+        let datei = match buehne::pdf(&self.vault, quelle, None, None).map_err(fehler)? {
+            buehne::Befehl::Pdf { datei, .. } => datei,
+            _ => return Err("Fehler: `quelle` ist kein PDF.".into()),
+        };
+        let seite = || {
+            e["seite"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("Fehler: `seite` fehlt (ab 1).")
+        };
+        let notiz = e["notiz"].as_str();
+        if w.trocken {
+            // Checked on the bytes as they are; nothing is written, so no lock.
+            let bytes = pdf::lies(&self.vault, &datei).map_err(fehler)?;
+            match notiz {
+                Some(id) => pdf_notizen::antworte(&bytes, id, text),
+                None => pdf_notizen::setze(&bytes, seite()?, ort, text, Wer::Tutor),
+            }
+            .map_err(fehler)?;
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let (art, aktion) = match notiz {
+            Some(_) => ("wb_pdf_antwort", "geantwortet"),
+            None => ("wb_pdf_notiz", "neu"),
+        };
+        // The trail first, as for every write of the tutor: under the lock, right before the write.
+        let spur = |n: &pdf_notizen::Notiz| {
+            let spur = SpurNeu {
+                werkzeug: "pdf_notiz".into(),
+                aktion: aktion.into(),
+                pfad: datei.clone(),
+                id: Some(n.notiz.clone()),
+                client: w.client.clone(),
+                ..SpurNeu::default()
+            };
+            bruecke::spur_anhaengen(&self.vault, &spur).map_err(|e| {
+                lern_core::Error::Rejected(format!("Spur: {e} Es wurde nichts geschrieben."))
+            })
+        };
+        // Read, change and write are the core's, under its lock: the same way as the app.
+        let n = match notiz {
+            Some(id) => pdf_notizen::antworte_in(&self.vault, &datei, id, text, spur),
+            None => {
+                pdf_notizen::setze_in(&self.vault, &datei, seite()?, ort, text, Wer::Tutor, spur)
+            }
+        }
+        .map_err(fehler)?;
+        // The note stands already: say so, or the tutor sets it a second time (audit 0.6, finding 25).
+        let steht = |f: String| {
+            format!(
+                "{f} Die Notiz {} steht aber im PDF; setz sie nicht noch einmal.",
+                n.notiz
+            )
+        };
+        let _sperre = self.sperre(w).map_err(steht)?;
+        let mut ev = ereignis(&[
+            ("art", &json!(art)),
+            ("quelle", &json!(datei)),
+            ("seite", &json!(n.seite)),
+            ("notiz", &json!(n.notiz)),
+        ]);
+        if art == "wb_pdf_notiz" {
+            ev.insert("wer".into(), json!("tutor"));
+        }
+        bretter::protokoll::schreibe(&self.vault, ev, chrono::Local::now().fixed_offset())
+            .map_err(|f| steht(fehler(f)))?;
+        pretty(&json!({
+            "gespeichert": true,
+            "quelle": datei,
+            "notiz": n,
+            "hinweis": "Die Notiz steht in der PDF-Datei (auch in Okular) und in der App an ihrer Stelle. `zeige_pdf` mit `quelle` und `seite` zeigt ihm die Seite.",
+        }))
+    }
+
+    /// The templates for tiles and what was built before (K4): look here first, then adapt or build.
+    pub fn kachel_vorlagen(&self, e: &Value) -> ToolResult {
+        let gebaut: Vec<Value> = vorlagen::gebaut(&self.vault, e["suche"].as_str())
+            .map_err(fehler)?
+            .into_iter()
+            .map(|t| json!({"ziel": t.id, "titel": t.titel, "erstellt": t.erstellt}))
+            .collect();
+        pretty(&json!({
+            "vorlagen": vorlagen::alle(),
+            "gebaut": gebaut,
+            "hinweis": "Eine Vorlage: `element` anpassen und mit `brett_block` legen, dazu `vorlage: <key>`. Etwas Gebautes: mit `brett_block` als `{art: tafel, ziel, b, h}` legen. Passt nichts: „ich baue kurz“ sagen und `kachel_bauen`.",
+        }))
+    }
+
+    /// Builds a new thing (K4): a tafel from the tutor's page, a copy in `<cortex>/Applets/`, and
+    /// at once a tile of it as a block of one step. The tafel is kept even if laying it fails, so
+    /// it is there the next time.
+    pub fn kachel_bauen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let titel = e["titel"].as_str().ok_or("Fehler: `titel` fehlt.")?;
+        let html = e["html"].as_str().ok_or("Fehler: `html` fehlt.")?;
+        // Before the tafel is written, so a forgotten place leaves no tafel without its tile.
+        if let Some(k) = ["b", "h"].iter().find(|k| !e[**k].is_number()) {
+            return Err(format!(
+                "Fehler: `{k}` fehlt, eine Zahl in Brett-Einheiten."
+            ));
+        }
+        // Before the tafel as well: a sentence the block refuses would leave it without its tile.
+        if let Some(s) = e["satz"].as_str() {
+            block::sprechbar("satz", s).map_err(|f| format!("Fehler: {f}"))?;
+        }
+        self.schreiben_frei(w)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let neu = tafeln::neu(&self.vault, titel, Quelle::Html(html), None, &[], jetzt)
+            .map_err(fehler)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true, "tafel": neu.tafel }));
+        }
+        let tafel = {
+            let _sperre = self.sperre(w)?;
+            // The trail first, as in `zeige_tafel`: a write nobody can trace must not happen.
+            let spur = SpurNeu {
+                werkzeug: "kachel_bauen".into(),
+                aktion: "neu".into(),
+                pfad: format!("{}/", neu.tafel.ordner),
+                id: Some(neu.tafel.id.clone()),
+                stand: Some(bruecke::stand(&neu.bytes())),
+                client: w.client.clone(),
+                ..SpurNeu::default()
+            };
+            bruecke::spur_anhaengen(&self.vault, &spur)
+                .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts gebaut."))?;
+            tafeln::schreiben(&self.vault, &neu).map_err(fehler)?
+        };
+        let schritt = match &e["satz"] {
+            Value::Null => json!({"kachel": 1}),
+            satz => json!({"kachel": 1, "satz": satz}),
+        };
+        let mut lege = json!({
+            "block": {"thema": titel, "art": block::FREI, "schritte": [schritt]},
+            "elemente": [{"art": "tafel", "ziel": tafel.id, "b": e["b"], "h": e["h"]}],
+        });
+        for k in ["brett", "lektion", "thema"] {
+            if !e[k].is_null() {
+                lege[k] = e[k].clone();
+            }
+        }
+        let gelegt = self.brett_block(&lege, w).map_err(|f| {
+            format!(
+                "{f} Die Tafel {} ist gebaut; leg sie mit `brett_block` als `{{art: tafel, ziel}}`.",
+                tafel.id
+            )
+        })?;
+        let mut aus: Value = serde_json::from_str(&gelegt).map_err(|e| format!("Fehler: {e}"))?;
+        // The Cortex of the whiteboard unless he names another: left to him, nothing was ever
+        // filed (test report 0.6, finding 10). Known only after the block: as the first thing of
+        // a chat the whiteboard is new (audit 0.6, finding 18).
+        let cortex = match e["cortex"].as_str() {
+            Some(c) => Some(c.to_string()),
+            None => aus["brett"]
+                .as_str()
+                .and_then(|b| bretter::fuer_tutor(&self.vault, b).ok())
+                .and_then(|k| k.cortex),
+        };
+        let abgelegt = cortex
+            .as_deref()
+            .map(|c| vorlagen::ablegen(&self.vault, &tafel, c));
+        // `datei` and `cortex` only where the copy lies.
+        let (datei, cortex) = match &abgelegt {
+            Some(Ok(a)) => (json!(a.datei), json!(cortex)),
+            _ => (Value::Null, Value::Null),
+        };
+        let art = json!("wb_gebaut");
+        let ev = ereignis(&[
+            ("art", &art),
+            ("brett", &aus["brett"]),
+            ("applet", &json!(titel)),
+            ("kachel", &aus["elemente"][0]),
+            ("datei", &datei),
+            ("cortex", &cortex),
+        ]);
+        // Now, not `jetzt`: the block took its own later time, and an earlier second would sort
+        // `wb_gebaut` before its `wb_block`.
+        let nun = chrono::Local::now().fixed_offset();
+        bretter::protokoll::schreibe(&self.vault, ev, nun)
+            .map_err(|f| format!("Fehler: {f} Die Kachel liegt."))?;
+        aus["ziel"] = json!(tafel.id);
+        match abgelegt {
+            Some(Ok(a)) => aus["abgelegt"] = json!(a.pfad),
+            Some(Err(f)) => aus["nicht_abgelegt"] = json!(f.to_string()),
+            None => {
+                aus["nicht_abgelegt"] =
+                    json!("Das Brett gehört zu keinem Cortex; mit `cortex` legst du es in einen.")
+            }
+        }
+        pretty(&aus)
+    }
+
+    /// The close of a prepared lesson (0.8.9, H7): the core collects the formulas and sets the
+    /// marks, the tutor gives origin and reasons; nothing is made before the learner decides.
+    pub fn abschluss_vorschlagen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        use lern_core::bretter::abschluss::merken;
+        let id = e["brett"].as_str().ok_or("Fehler: `brett` fehlt.")?;
+        let teil = |k: &str| match &e[k] {
+            Value::Null => Value::Array(Vec::new()),
+            v => v.clone(),
+        };
+        let merken_: Vec<String> = serde_json::from_value(teil("merken"))
+            .map_err(|f| format!("Fehler: `merken` ist eine Liste kurzer Punkte: {f}"))?;
+        let karten: Vec<merken::KarteVorschlag> =
+            serde_json::from_value(teil("karten")).map_err(|f| format!("Fehler: `karten`: {f}"))?;
+        let formeln: Vec<merken::FormelAngabe> = serde_json::from_value(teil("formeln"))
+            .map_err(|f| format!("Fehler: `formeln`: {f}"))?;
+        self.schreiben_frei(w)?;
+        let kopf = bretter::fuer_tutor(&self.vault, id).map_err(fehler)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let v = merken::vorschlagen(&self.vault, &kopf.id, merken_, karten, formeln, jetzt)
+            .map_err(fehler)?;
+        pretty(&json!({ "gespeichert": true, "vorschlag": v }))
+    }
+
+    pub(crate) fn brett_finden(&self, text: &str) -> ToolResult {
+        let text = dateien::gefaltet(text);
+        let woerter: Vec<_> = text.split_whitespace().collect();
+        if woerter.is_empty() {
+            return Err("Fehler: `text` braucht mindestens ein Wort aus dem Titel.".into());
+        }
+        let bretter: Vec<_> = whiteboards::liste(&self.vault)
+            .map_err(fehler)?
+            .into_iter()
+            .filter(|b| {
+                let titel = dateien::gefaltet(&b.titel);
+                woerter.iter().all(|w| titel.contains(w))
+                    && bretter::fuer_tutor(&self.vault, &b.id).is_ok()
+            })
+            .take(20)
+            .collect();
+        pretty(&json!({"bretter": bretter}))
+    }
+
+    /// Compact JSON, not pretty: it goes into the model's context on every step.
+    pub fn brett_lesen(&self, e: &Value) -> ToolResult {
+        let jetzt = chrono::Local::now().fixed_offset();
+        let id = match self.brett_wahl(e, jetzt)? {
+            Wahl::Da(k) => k.id,
+            Wahl::Neu { titel, .. } => {
+                return pretty(&json!({
+                    "brett": null,
+                    "hinweis": format!("Für diese Stunde gibt es noch kein Brett; `brett_lege` legt „{titel}“ an."),
+                }))
+            }
+        };
+        let mut stand = bretter::lesen(&self.vault, &id).map_err(fehler)?;
+        let gezeigt = bretter::gezeigt(&self.vault, &id, jetzt);
+        let mut ziele: std::collections::HashMap<_, _> = stand
+            .elemente
+            .iter_mut()
+            .filter_map(|l| {
+                let el = &mut l.element;
+                let art = el.get("art")?.as_str()?;
+                if !kacheln::MIT_ZIEL.contains(&art) {
+                    return None;
+                }
+                let ziel = el.get("ziel")?.as_str()?;
+                let sicht = self.kachel_ziel(art, ziel).ok();
+                // `kurz` would also copy the raw target into the colour legend.
+                let ziel = el.remove("ziel")?;
+                let (feld, name) = sicht?;
+                Some((el.get("id")?.as_str()?.to_owned(), (ziel, feld, name)))
+            })
+            .collect();
+        let mut kurz = bretter::kurz(&stand, &gezeigt);
+        if let Some(elemente) = kurz["elemente"].as_array_mut() {
+            for el in elemente.iter_mut().filter_map(Value::as_object_mut) {
+                if let Some((ziel, feld, name)) = el
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| ziele.remove(id))
+                {
+                    el.insert("ziel".into(), ziel);
+                    el.insert(feld.into(), name.into());
+                }
+            }
+        }
+        serde_json::to_string(&kurz).map_err(|e| format!("Fehler (JSON): {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_becomes_events_with_ids_and_connections_by_number() {
+        let e = json!({
+            "schritt": 2,
+            "satz": "Kräfte ansetzen.",
+            "elemente": [
+                {"art": "text", "text": "a"},
+                {"art": "text", "text": "b", "unter": 1}
+            ],
+            "verbinde": [{"von": 1, "nach": "2", "text": "daraus"}],
+            "weg": ["01M75B3838V37E3S3E28JT97KB"]
+        });
+        let (ev, neu, verb) = ereignisse(&e).unwrap();
+        let arten: Vec<&str> = ev.iter().map(|e| e["art"].as_str().unwrap()).collect();
+        assert_eq!(
+            arten,
+            ["brett_weg", "brett_lege", "brett_lege", "brett_verbinde"]
+        );
+        assert!(ev[1].contains_key("satz") && !ev[2].contains_key("satz"));
+        assert!(ev.iter().all(|e| e["wer"] == "tutor"));
+        assert_eq!(ev[3]["von"], neu[0].as_str());
+        // His word for the place names an element of this call by its number too (0.7, G2).
+        assert_eq!(ev[2]["element"]["unter"], neu[0].as_str());
+        let schiebt =
+            json!({"aendere": [{"id": "01M75B3838V37E3S3E28JT97KB", "felder": {"x": 3}}]});
+        assert!(ereignisse(&schiebt)
+            .unwrap_err()
+            .contains("Den Platz bestimmt"));
+        assert_eq!(ev[3]["nach"], neu[1].as_str());
+        assert_eq!(verb.len(), 1);
+
+        // An ID the model sends along is never taken.
+        let fremd = "01M75B3838V37E3S3E28JT97KB";
+        let (ev, neu, _) =
+            ereignisse(&json!({"elemente": [{"art": "text", "id": fremd}]})).unwrap();
+        assert_ne!(neu[0], fremd);
+        assert_eq!(ev[0]["element"]["id"], neu[0].as_str());
+
+        // A table names the graph of the same call by its number (Nachtest 0.6, N5).
+        let (ev, neu, _) = ereignisse(&json!({"elemente": [
+            {"art": "tabelle", "graph": 2},
+            {"art": "graph"}
+        ]}))
+        .unwrap();
+        assert_eq!(ev[0]["element"]["graph"], neu[1].as_str());
+        // Without `art` no panic: the core names what is missing (Prüfer #478, Muss 1).
+        let (ev, _, _) = ereignisse(&json!({"elemente": [{"graph": 2}]})).unwrap();
+        assert_eq!(ev[0]["element"]["graph"], 2);
+        let falsch = json!({"elemente": [{"art": "tabelle", "graph": 3}]});
+        assert!(ereignisse(&falsch)
+            .unwrap_err()
+            .contains("elemente[0].graph"));
+
+        let falsch = json!({"elemente": [{"art": "text"}], "verbinde": [{"von": 3, "nach": 1}]});
+        assert!(ereignisse(&falsch).unwrap_err().contains("1 bis 1"));
+        assert!(ereignisse(&json!({"satz": "x"})).is_err());
+        // A sentence of `brett_lege` is spoken like one of a block (0.7, G1).
+        let latex = json!({"schritt": 1, "satz": "Also $E$.", "elemente": [{"art": "text"}]});
+        assert!(ereignisse(&latex).unwrap_err().contains("ohne LaTeX"));
+        assert!(ereignisse(&json!({}))
+            .unwrap_err()
+            .contains("Nichts zu tun"));
+    }
+
+    #[test]
+    fn kaputte_formel_hook_changes_first_formula_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        let (mut ev, _, _) = ereignisse(&json!({
+            "elemente": [{
+                "art": "rechnung",
+                "x": 0, "y": 0,
+                "zeilen": [
+                    {"links": "$E$", "rechts": "$F/q$"},
+                    {"links": "$a$", "rechts": "$b$"}
+                ]
+            }]
+        }))
+        .unwrap();
+        let mut count = 0;
+        test_kaputte_formel(&vault, &mut ev, |_, formel| {
+            count += 1;
+            if count == 1 {
+                format!("{formel}\\frac{{1}}{{")
+            } else {
+                formel.to_string()
+            }
+        });
+        assert_eq!(count, 1);
+        assert_eq!(ev[0]["element"]["zeilen"][0]["links"], "$E$\\frac{1}{");
+        assert_eq!(ev[0]["element"]["zeilen"][0]["rechts"], "$F/q$");
+        assert_eq!(ev[0]["element"]["zeilen"][1]["links"], "$a$");
+    }
+
+    fn tutor(w: &Werkzeuge) -> crate::tutor::TutorKasten {
+        use lern_core::skills;
+        crate::tutor::TutorKasten::neu(
+            w.vault().clone(),
+            &skills::waehle(skills::FREI),
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap()
+    }
+
+    fn rufe(
+        k: &mut crate::tutor::TutorKasten,
+        name: &str,
+        eingabe: Value,
+    ) -> lern_core::dialog::Ergebnis {
+        use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+        k.ausfuehren(&WerkzeugAufruf {
+            id: "t1".into(),
+            name: name.into(),
+            eingabe,
+        })
+    }
+
+    #[test]
+    fn tutor_places_and_reads_file_and_board_tiles() {
+        use crate::testhilfe::{beispiel, json as parse, schreibe};
+        use lern_core::dateien::Schalter;
+
+        let (_dir, w) = beispiel();
+        let drive = tempfile::tempdir().unwrap();
+        schreibe(drive.path(), "Optik/Blatt 3.md", "Die Linse sammelt Licht.");
+        schreibe(drive.path(), "Optik/Blatt 3.pdf", "%PDF-1.4");
+        schreibe(drive.path(), "Privat/Notiz.md", "Privat");
+        let vault = w.vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        vault.set_device("pc").unwrap();
+        let vid = dateien::einrichten(vault, drive.path()).unwrap().id;
+        dateien::schalter_setzen(vault, vid, "Optik", Schalter::Lesen, true).unwrap();
+        dateien::schalter_setzen(vault, vid, "Privat", Schalter::Lesen, false).unwrap();
+        dateien::einlesen(vault, vid).unwrap();
+        lern_core::pdftext::ablegen(
+            vault,
+            "Optik/Blatt 3.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Aufgabe zur Linse".into(),
+            }],
+        )
+        .unwrap();
+        let board = whiteboards::anlegen_frei(vault, "Übersicht", None, jetzt).unwrap();
+        let source = whiteboards::anlegen_frei(vault, "Linsen", None, jetzt).unwrap();
+        buehne::zustand_schreiben(
+            vault,
+            &buehne::Zustand {
+                ansicht: "tutor".into(),
+                buehne: Some(buehne::Befehl::Brett {
+                    brett: board.id.clone(),
+                    titel: board.titel.clone(),
+                }),
+                ..Default::default()
+            },
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap();
+        let mut k = tutor(&w);
+
+        let find = rufe(&mut k, "datei_finden", json!({"text": "Blatt 3"}));
+        let files = parse(&find.text);
+        let file = |ext: &str| {
+            files["funde"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["pfad"].as_str().unwrap().ends_with(ext))
+                .unwrap()["kennung"]
+                .clone()
+        };
+        let (note, pdf) = (file(".md"), file(".pdf"));
+        let boards = rufe(&mut k, "brett_finden", json!({"text": "linsen"}));
+        assert!(!boards.fehler, "{}", boards.text);
+        let target = parse(&boards.text)["bretter"][0]["id"].clone();
+        assert_eq!(target, source.id);
+
+        let call = json!({"elemente": [
+            {"art": "notiz", "ziel": note, "b": 24, "h": 16, "farbe": "gruen"},
+            {"art": "pdf", "ziel": pdf, "b": 24, "h": 16, "neben": 1},
+            {"art": "brett", "ziel": target, "b": 24, "h": 16}
+        ]});
+        let laid = rufe(&mut k, "brett_lege", call);
+        assert!(!laid.fehler, "{}", laid.text);
+
+        let read = rufe(&mut k, "brett_lesen", json!({}));
+        let read = parse(&read.text);
+        assert_eq!(read["id"], board.id);
+        let tiles = read["elemente"].as_array().unwrap();
+        assert_eq!(tiles[0]["ziel"], note);
+        assert_eq!(tiles[0]["pfad"], "Optik/Blatt 3.md");
+        assert_eq!(tiles[1]["ziel"], pdf);
+        assert_eq!(tiles[1]["pfad"], "Optik/Blatt 3.pdf");
+        assert_eq!(tiles[0]["lage"][1], tiles[1]["lage"][1]);
+        assert!(tiles[1]["lage"][0].as_i64().unwrap() > tiles[0]["lage"][0].as_i64().unwrap());
+        assert_eq!(tiles[2]["ziel"], target);
+        assert_eq!(tiles[2]["titel"], "Linsen");
+        for (datei, text) in [
+            (&note, "Die Linse sammelt Licht."),
+            (&pdf, "Aufgabe zur Linse"),
+        ] {
+            let read = rufe(&mut k, "datei_lesen", json!({"datei": datei}));
+            assert!(!read.fehler && read.text.contains(text), "{}", read.text);
+        }
+        let nested = rufe(&mut k, "brett_lesen", json!({"brett": target}));
+        assert_eq!(parse(&nested.text)["titel"], "Linsen");
+
+        let private = dateien::dateien(vault, vid)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Privat/Notiz.md")
+            .unwrap()
+            .kennung;
+        let change = rufe(
+            &mut k,
+            "brett_lege",
+            json!({"brett": board.id,
+            "aendere": [{"id": tiles[0]["id"], "felder": {"ziel": private}}]}),
+        );
+        assert!(change.fehler, "{}", change.text);
+        let log = bretter::protokoll::lesen(vault, Some(&board.id)).unwrap();
+        assert_eq!(
+            log.iter()
+                .filter(|e| e["art"] == "wb_kachel_gelegt")
+                .count(),
+            3
+        );
+
+        dateien::schalter_setzen(vault, vid, "Optik", Schalter::Lesen, false).unwrap();
+        let read = rufe(&mut k, "brett_lesen", json!({"brett": board.id}));
+        assert!(!read.text.contains(&note.as_str().unwrap()[..20]));
+        let read = parse(&read.text);
+        for tile in &read["elemente"].as_array().unwrap()[..2] {
+            assert!(
+                tile.get("ziel").is_none()
+                    && tile.get("pfad").is_none()
+                    && tile.get("kurz").is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn tutor_keeps_exam_pdf_tiles_and_nested_targets_closed() {
+        use crate::testhilfe::{beispiel, schreibe, FACH, FACH_ORDNER, LEKTION};
+        use lern_core::dateien::Schalter;
+
+        const VERDECKT: &str = "01M61H2E0000000000000000P2";
+        let (dir, w) = beispiel();
+        let vault = w.vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        schreibe(drive.path(), "Optik/Altprüfung.pdf", "%PDF-1.4");
+        let vid = dateien::einrichten(vault, drive.path()).unwrap().id;
+        dateien::schalter_setzen(vault, vid, "Optik", Schalter::Lesen, true).unwrap();
+        dateien::einlesen(vault, vid).unwrap();
+        let pdf = dateien::dateien(vault, vid).unwrap()[0].kennung;
+        let board = whiteboards::anlegen_frei(vault, "Übersicht", None, jetzt).unwrap();
+        let nested = bretter::anlegen(vault, "Geheim", None, None, Some(LEKTION)).unwrap();
+        let mut k = tutor(&w);
+        let tile = |art: &str, ziel: &str| json!({"art": art, "ziel": ziel, "b": 24, "h": 16});
+        let pdf_tile = tile("pdf", &pdf.to_string());
+        let board_tile = tile("brett", &nested.id);
+        let place = |tiles: Value| json!({"brett": board.id, "elemente": tiles});
+        let preexisting = rufe(&mut k, "brett_lege", place(json!([pdf_tile, board_tile])));
+        assert!(!preexisting.fehler, "{}", preexisting.text);
+
+        schreibe(
+            dir.path(),
+            &format!("{FACH_ORDNER}/pruefungen/{VERDECKT}-wise.md"),
+            &format!("---\nid: {VERDECKT}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: Altprüfung.pdf\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{LEKTION}']\n---\n"),
+        );
+        for ziel in [pdf_tile, board_tile, tile("brett", &board.id)] {
+            let denied = rufe(&mut k, "brett_lege", place(json!([ziel])));
+            assert!(denied.fehler, "{}", denied.text);
+        }
+        let read = rufe(&mut k, "brett_lesen", json!({"brett": board.id}));
+        assert!(!read.fehler, "{}", read.text);
+        assert!(!read.text.contains(&nested.id) && !read.text.contains(&pdf.to_string()));
+        let read = rufe(&mut k, "datei_lesen", json!({"datei": pdf}));
+        assert!(
+            read.fehler && read.text.contains("zurückgehalten"),
+            "{}",
+            read.text
+        );
+    }
+}

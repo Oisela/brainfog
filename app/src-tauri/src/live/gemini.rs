@@ -1,0 +1,725 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, FixedOffset, Local};
+use lern_core::ki::{ausweichen, Gespraechsweg, KEIN_WEG};
+use lern_core::skills;
+use lern_core::verbindungen::ART_GOOGLE_API;
+use lern_ki_http::{
+    GeminiLive, GeminiLiveKonfig, HttpFehler, Live, LiveEmpfaenger, LiveSender, TutorFehler,
+    GEMINI_LIVE_MODELL, LIVE_AUS_RATE,
+};
+use lern_mcp::tutor::TutorKasten;
+use lern_sprache::audio;
+use lern_sprache::live::{Meldung, Regeln};
+use tauri::ipc::Channel;
+use tauri::Manager;
+
+use super::{
+    beginne, halte_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG, STUMM_NACH,
+};
+use crate::lautsprecher::{aus_pcm16, umrechnen, Wiedergabe};
+use crate::sprache::{Aufnahme, SpracheState};
+use crate::tutor::TutorState;
+use crate::tutor_frei::{frage_kontext, fuer_modell, merke, FreiKontext};
+use crate::AppState;
+
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct LiveTurn {
+    karten: Vec<lern_core::steuerung::KlickKarte>,
+    vorhaben: Vec<lern_mcp::tutor::Vorhaben>,
+}
+
+type LiveFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Sending half of a Gemini Live session, abstracted so the app loop runs against a fake stream.
+trait GeminiSchreiber: Send {
+    fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>>;
+    fn antworte<'a>(
+        &'a mut self,
+        kasten: &'a mut TutorKasten,
+        aufrufe: &'a [lern_core::dialog::WerkzeugAufruf],
+    ) -> LiveFuture<'a, Result<(), HttpFehler>>;
+}
+
+/// Receiving half of a Gemini Live session.
+trait GeminiLeser: Send {
+    fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>>;
+}
+
+impl GeminiSchreiber for LiveSender {
+    fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>> {
+        Box::pin(LiveSender::sende_ton(self, pcm))
+    }
+
+    fn antworte<'a>(
+        &'a mut self,
+        kasten: &'a mut TutorKasten,
+        aufrufe: &'a [lern_core::dialog::WerkzeugAufruf],
+    ) -> LiveFuture<'a, Result<(), HttpFehler>> {
+        Box::pin(LiveSender::antworte(self, kasten, aufrufe))
+    }
+}
+
+impl GeminiLeser for LiveEmpfaenger {
+    fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>> {
+        Box::pin(LiveEmpfaenger::naechstes(self))
+    }
+}
+
+/// Why a Gemini Live conversation ended with an error.
+#[derive(Debug, PartialEq, Eq)]
+enum GeminiEnde {
+    /// Gemini unavailable, missing key, limit reached, or stream failure -> fall back via `ausweichen`.
+    Ausweichen,
+    /// Local microphone error -> report directly without switching to local mic recognition.
+    Geraet(String),
+}
+
+/// Silences the shared speaker stream whenever the Gemini Live task exits or is cancelled.
+struct Stiller(Arc<dyn Ausgabe>);
+
+impl Drop for Stiller {
+    fn drop(&mut self) {
+        self.0.still();
+    }
+}
+
+fn ausweichen_nach_gemini(lokal_da: bool) -> Option<Gespraechsweg> {
+    ausweichen(Gespraechsweg::GeminiLive, false, false, lokal_da)
+}
+
+async fn gemini_key(app: &tauri::AppHandle) -> Result<String, GeminiEnde> {
+    let ordner = crate::sicherung::daten_ordner(app).map_err(|_| GeminiEnde::Ausweichen)?;
+    let alle = crate::verbindungen::lade_aus(&ordner).map_err(|_| GeminiEnde::Ausweichen)?;
+    for v in alle.verbindungen.iter().filter(|v| v.art == ART_GOOGLE_API) {
+        if let Ok(Some(k)) = crate::verbindungen::key(v, false).await {
+            if !k.trim().is_empty() {
+                return Ok(k);
+            }
+        }
+    }
+    Err(GeminiEnde::Ausweichen)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn gemini_loop<S, R, F, M, T, K>(
+    mut mic: Box<dyn Aufnahme>,
+    output: Arc<dyn Ausgabe>,
+    sender: &mut S,
+    receiver: &mut R,
+    mut tools: TutorKasten,
+    mut neue_werkzeuge: F,
+    ende: &AtomicBool,
+    regeln: &Regeln,
+    stand_ok: K,
+    mut melde: M,
+    mut runde_fertig: T,
+) -> Result<(), GeminiEnde>
+where
+    S: GeminiSchreiber,
+    R: GeminiLeser,
+    F: FnMut(DateTime<FixedOffset>) -> Result<TutorKasten, String>,
+    K: Fn() -> bool,
+    M: FnMut(Meldung),
+    T: FnMut(&str, &str, DateTime<FixedOffset>, &TutorKasten) -> Result<(), String>,
+{
+    let _stiller = Stiller(Arc::clone(&output));
+    let mut tick = tokio::time::interval(Duration::from_millis(40));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_input = Instant::now();
+    let mut activity = last_input;
+    let mut since = Local::now().fixed_offset();
+    let mut question = String::new();
+    let mut answer = String::new();
+    let mut first_call = true;
+
+    let mut abschluss = |question: &mut String,
+                         answer: &mut String,
+                         first_call: &mut bool,
+                         since: &mut DateTime<FixedOffset>,
+                         tools: &mut TutorKasten|
+     -> Result<(), GeminiEnde> {
+        if !question.is_empty()
+            || !answer.is_empty()
+            || !tools.karten().is_empty()
+            || !tools.vorhaben().is_empty()
+        {
+            runde_fertig(question, answer, *since, tools).map_err(|_| GeminiEnde::Ausweichen)?;
+            question.clear();
+            answer.clear();
+            *first_call = true;
+            *since = Local::now().fixed_offset();
+            *tools = neue_werkzeuge(*since).map_err(|_| GeminiEnde::Ausweichen)?;
+        }
+        Ok(())
+    };
+
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if ende.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                if !stand_ok() || activity.elapsed() >= Duration::from_secs(regeln.aus_nach_s) {
+                    melde(Meldung::Aus);
+                    return Ok(());
+                }
+                let chunk = mic.nimm();
+                if !chunk.mono.is_empty() {
+                    last_input = Instant::now();
+                    let pcm = audio::auf_16k(&chunk.mono, chunk.rate);
+                    tokio::time::timeout(Duration::from_secs(5), sender.sende_ton(&pcm))
+                        .await
+                        .map_err(|_| GeminiEnde::Ausweichen)?
+                        .map_err(|_| GeminiEnde::Ausweichen)?;
+                } else if last_input.elapsed() >= STUMM_NACH {
+                    return Err(GeminiEnde::Geraet(MIKROFON_WEG.into()));
+                }
+            }
+            event = receiver.naechstes() => {
+                let item = event
+                    .map_err(|_| GeminiEnde::Ausweichen)?
+                    .ok_or(GeminiEnde::Ausweichen)?;
+                match item {
+                    Live::Ton(bytes) => {
+                        activity = Instant::now();
+                        output.gib(&umrechnen(&aus_pcm16(&bytes), LIVE_AUS_RATE, output.rate()));
+                    }
+                    Live::Gehoert(fragment) => {
+                        activity = Instant::now();
+                        // New user speech while a model answer was already in flight closes that turn.
+                        if !answer.is_empty() {
+                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools)?;
+                        }
+                        question.push_str(&fragment);
+                        melde(Meldung::Teil { text: question.clone() });
+                    }
+                    Live::Gesagt(fragment) => {
+                        activity = Instant::now();
+                        answer.push_str(&fragment);
+                        melde(Meldung::Teil { text: answer.clone() });
+                    }
+                    Live::Werkzeuge(calls) => {
+                        activity = Instant::now();
+                        if first_call {
+                            tools = tools.mit_auftrag(&question);
+                            first_call = false;
+                        }
+                        tokio::time::timeout(Duration::from_secs(10), sender.antworte(&mut tools, &calls))
+                            .await
+                            .map_err(|_| GeminiEnde::Ausweichen)?
+                            .map_err(|_| GeminiEnde::Ausweichen)?;
+                    }
+                    Live::Unterbrochen => {
+                        activity = Instant::now();
+                        output.still();
+                        if !answer.is_empty() {
+                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools)?;
+                            melde(Meldung::Nichts);
+                        }
+                    }
+                    Live::Fertig => {
+                        abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools)?;
+                        melde(Meldung::Nichts);
+                    }
+                    Live::Kosten(_) => {} // Already booked by LiveEmpfaenger.
+                }
+            }
+        }
+    }
+}
+
+async fn conversation(
+    app: &tauri::AppHandle,
+    wach: Option<Arc<Wiedergabe>>,
+    ende: &AtomicBool,
+    kanal: &Channel<Meldung>,
+    regeln: &Regeln,
+    turn: &Channel<LiveTurn>,
+) -> Result<(), GeminiEnde> {
+    let vault =
+        crate::aktueller_vault(&app.state::<AppState>()).map_err(|_| GeminiEnde::Ausweichen)?;
+    let key = gemini_key(app).await?;
+    let client = GeminiLive::neu(&key, GeminiLiveKonfig::default());
+    drop(key);
+
+    let tutor = app.state::<TutorState>();
+    let stand = tutor.frei_stand.load(Ordering::SeqCst);
+    let history = fuer_modell(sperre(&tutor.frei).verlauf());
+    let since = Local::now().fixed_offset();
+    let skills = skills::waehle(skills::FREI);
+    let tools =
+        TutorKasten::neu(vault.clone(), &skills, since).map_err(|_| GeminiEnde::Ausweichen)?;
+    let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
+    let context = frage_kontext(
+        &vault,
+        &FreiKontext {
+            ansicht: view.ansicht,
+            brett: view
+                .brett
+                .or_else(|| view.links.and_then(|left| left.brett)),
+            ..Default::default()
+        },
+        since,
+    );
+    let (mut sender, mut receiver) = tokio::time::timeout(
+        Duration::from_secs(15),
+        client.verbinde(&vault, &tools, &skills, &context, &history),
+    )
+    .await
+    .map_err(|_| GeminiEnde::Ausweichen)?
+    .map_err(|_| GeminiEnde::Ausweichen)?;
+
+    let mic = app
+        .state::<SpracheState>()
+        .mikrofon
+        .starte()
+        .map_err(GeminiEnde::Geraet)?;
+    let output: Arc<dyn Ausgabe> = match wach {
+        Some(w) => w,
+        None => Arc::new(Wiedergabe::oeffne().map_err(|_| GeminiEnde::Ausweichen)?),
+    };
+
+    let vault_neu = vault.clone();
+    let skills_neu = skills.clone();
+    gemini_loop(
+        mic,
+        output,
+        &mut sender,
+        &mut receiver,
+        tools,
+        move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+        ende,
+        regeln,
+        || stand == tutor.frei_stand.load(Ordering::SeqCst),
+        |m| {
+            let _ = kanal.send(m);
+        },
+        |question, answer, seit, tools| {
+            if !question.is_empty() || !answer.is_empty() {
+                merke(
+                    &tutor,
+                    &vault,
+                    stand,
+                    seit,
+                    question,
+                    answer,
+                    GEMINI_LIVE_MODELL,
+                    "",
+                    None,
+                )?;
+            }
+            sperre(&tutor.wartend)
+                .extend(tools.vorhaben().iter().map(|v| (v.id.clone(), v.clone())));
+            let _ = turn.send(LiveTurn {
+                karten: tools.karten().to_vec(),
+                vorhaben: tools.vorhaben().to_vec(),
+            });
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// Runs a Gemini Live session and falls back via `lern_core::ki::ausweichen()` on Gemini failure.
+async fn fuehre_gemini_aus<G, L, LF, M>(
+    ende: Arc<AtomicBool>,
+    lokal_da: bool,
+    gespraech: G,
+    starte_ersatz: L,
+    mut melde: M,
+) where
+    G: Future<Output = Result<(), GeminiEnde>>,
+    L: FnOnce(Arc<AtomicBool>) -> LF,
+    LF: Future<Output = Result<(), String>>,
+    M: FnMut(Meldung),
+{
+    let stopped = async {
+        while !ende.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    };
+    let result = tokio::select! {
+        biased;
+        _ = stopped => return,
+        result = gespraech => result,
+    };
+    if ende.load(Ordering::SeqCst) {
+        return;
+    }
+    match result {
+        Ok(()) => {}
+        Err(GeminiEnde::Geraet(text)) => {
+            melde(Meldung::Fehler { text });
+        }
+        Err(GeminiEnde::Ausweichen) => {
+            if let Some(weg) = ausweichen_nach_gemini(lokal_da) {
+                melde(Meldung::Hinweis {
+                    text: weg.ansage().into(),
+                });
+                if let Err(text) = starte_ersatz(Arc::clone(&ende)).await {
+                    melde(Meldung::Fehler { text });
+                }
+                return;
+            }
+            melde(Meldung::Fehler {
+                text: KEIN_WEG.into(),
+            });
+        }
+    }
+    ende.store(true, Ordering::SeqCst);
+}
+
+pub(super) async fn start(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, LiveState>,
+    regeln: Option<Regeln>,
+    kanal: Channel<Meldung>,
+    turn: Channel<LiveTurn>,
+) -> Result<(), String> {
+    let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
+    let regeln = regeln.unwrap_or_default();
+    halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
+    let wach = sperre(&state.wach).clone();
+    let ende = beginne(&state)?;
+    let satz = Arc::clone(&state.satz);
+    let lokal_da = variante.vorhanden(&ordner);
+    tauri::async_runtime::spawn(async move {
+        let ende_lauf = Arc::clone(&ende);
+        let app_ersatz = app.clone();
+        let kanal_ersatz = kanal.clone();
+        let kanal_melde = kanal.clone();
+        let regeln_ersatz = regeln.clone();
+        fuehre_gemini_aus(
+            ende,
+            lokal_da,
+            conversation(&app, wach, &ende_lauf, &kanal, &regeln, &turn),
+            move |ende_lokal| async move {
+                starte_lokal(
+                    variante,
+                    ordner,
+                    &app_ersatz.state::<SpracheState>(),
+                    satz,
+                    ende_lokal,
+                    regeln_ersatz,
+                    kanal_ersatz,
+                )
+                .await
+            },
+            move |m| {
+                let _ = kanal_melde.send(m);
+            },
+        )
+        .await;
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sprache::Aufgenommen;
+    use lern_core::dialog::WerkzeugAufruf;
+    use lern_core::ki::KiFehler;
+    use lern_core::Vault;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    fn warte_auf<T>(f: impl Future<Output = T>) -> T {
+        tauri::async_runtime::block_on(f)
+    }
+
+    struct FakeMic {
+        chunks: VecDeque<Vec<f32>>,
+    }
+
+    impl Aufnahme for FakeMic {
+        fn beende(self: Box<Self>) -> Aufgenommen {
+            unreachable!()
+        }
+
+        fn nimm(&mut self) -> Aufgenommen {
+            let mono = self.chunks.pop_front().unwrap_or_else(|| vec![0.0; 160]);
+            Aufgenommen { mono, rate: 16_000 }
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeAusgabe {
+        gespielt: Mutex<Vec<f32>>,
+        gestillt: Mutex<usize>,
+    }
+
+    impl Ausgabe for FakeAusgabe {
+        fn gib(&self, pcm: &[f32]) {
+            sperre(&self.gespielt).extend_from_slice(pcm);
+        }
+        fn uebrig(&self) -> usize {
+            0
+        }
+        fn rate(&self) -> u32 {
+            24_000
+        }
+        fn still(&self) {
+            *sperre(&self.gestillt) += 1;
+        }
+    }
+
+    struct FakeSchreiber {
+        ton_samples: Arc<Mutex<usize>>,
+        ausgefuehrt: Arc<Mutex<Vec<String>>>,
+        beantwortet: std::collections::HashSet<String>,
+    }
+
+    impl GeminiSchreiber for FakeSchreiber {
+        fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>> {
+            *sperre(&self.ton_samples) += pcm.len();
+            Box::pin(async { Ok(()) })
+        }
+
+        fn antworte<'a>(
+            &'a mut self,
+            kasten: &'a mut TutorKasten,
+            aufrufe: &'a [WerkzeugAufruf],
+        ) -> LiveFuture<'a, Result<(), HttpFehler>> {
+            use lern_core::dialog::Werkzeugkasten;
+            for a in aufrufe {
+                if !a.id.is_empty() && !self.beantwortet.insert(a.id.clone()) {
+                    continue;
+                }
+                let res = kasten.ausfuehren(a);
+                assert!(!res.fehler, "{}: {}", a.name, res.text);
+                sperre(&self.ausgefuehrt).push(a.name.clone());
+            }
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct FakeLeser {
+        events: VecDeque<Result<Option<Live>, TutorFehler>>,
+    }
+
+    impl GeminiLeser for FakeLeser {
+        fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>> {
+            // Pop on first poll: select! drops the unpolled future when the tick wins, which must
+            // not swallow an event (that made this test flaky).
+            Box::pin(async move { self.events.pop_front().unwrap_or(Ok(None)) })
+        }
+    }
+
+    #[test]
+    fn fallback_from_gemini_follows_ausweichen_and_announces_local_or_kein_weg() {
+        assert_eq!(ausweichen_nach_gemini(true), Some(Gespraechsweg::Lokal));
+        assert_eq!(ausweichen_nach_gemini(false), None);
+
+        // Gemini fails with local model present -> Lokal ansage + local fallback started.
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut meldungen = Vec::new();
+        let mut lokal_gestartet = false;
+        warte_auf(fuehre_gemini_aus(
+            Arc::clone(&ende),
+            true,
+            async { Err(GeminiEnde::Ausweichen) },
+            |_| {
+                lokal_gestartet = true;
+                async { Ok(()) }
+            },
+            |m| meldungen.push(m),
+        ));
+        assert!(lokal_gestartet);
+        assert!(!ende.load(Ordering::SeqCst));
+        assert_eq!(
+            meldungen,
+            [Meldung::Hinweis {
+                text: Gespraechsweg::Lokal.ansage().into()
+            }]
+        );
+
+        // Gemini fails without local model -> KEIN_WEG error and live mode ends.
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut meldungen = Vec::new();
+        warte_auf(fuehre_gemini_aus(
+            Arc::clone(&ende),
+            false,
+            async { Err(GeminiEnde::Ausweichen) },
+            |_| async { panic!("must not start local without model") },
+            |m| meldungen.push(m),
+        ));
+        assert!(ende.load(Ordering::SeqCst));
+        assert_eq!(
+            meldungen,
+            [Meldung::Fehler {
+                text: KEIN_WEG.into()
+            }]
+        );
+
+        // Microphone failure reports directly without misleading fallback notice.
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut meldungen = Vec::new();
+        warte_auf(fuehre_gemini_aus(
+            Arc::clone(&ende),
+            true,
+            async { Err(GeminiEnde::Geraet(MIKROFON_WEG.into())) },
+            |_| async { panic!("must not fall back to local mic when mic is gone") },
+            |m| meldungen.push(m),
+        ));
+        assert!(ende.load(Ordering::SeqCst));
+        assert_eq!(
+            meldungen,
+            [Meldung::Fehler {
+                text: MIKROFON_WEG.into()
+            }]
+        );
+    }
+
+    #[test]
+    fn fake_stream_executes_whiteboard_tool_once_plays_audio_and_silences_on_interrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let brett = lern_core::bretter::anlegen(&vault, "Gemini Probe", None, None, None).unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+
+        let raw_call = format!(
+            r#"{{"toolCall":{{"functionCalls":[{{"id":"wb-1","name":"brett_lege","args":{{"brett":"{}","elemente":[{{"art":"rechnung","zeilen":[{{"links":"$E$","rechts":"$h \\\\cdot f$","herkunft":"hergeleitet"}}]}}]}}}}]}}}}"#,
+            brett.id
+        );
+        let parsed = lern_ki_http::live_aus(&raw_call).unwrap();
+        let Live::Werkzeuge(calls) = &parsed[0] else {
+            panic!("expected tool calls");
+        };
+        let mut receiver = FakeLeser {
+            events: VecDeque::from([
+                Ok(Some(Live::Gehoert("Leg ein Whiteboard an.".into()))),
+                Ok(Some(Live::Werkzeuge(calls.clone()))),
+                Ok(Some(Live::Werkzeuge(calls.clone()))),
+                Ok(Some(Live::Ton(vec![0x00, 0x40, 0x00, 0xc0]))),
+                Ok(Some(Live::Gesagt("Ich habe es angelegt.".into()))),
+                Ok(Some(Live::Unterbrochen)),
+                Ok(Some(Live::Fertig)),
+                Ok(None),
+            ]),
+        };
+        let ton_samples = Arc::new(Mutex::new(0));
+        let ausgefuehrt = Arc::new(Mutex::new(Vec::new()));
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::clone(&ton_samples),
+            ausgefuehrt: Arc::clone(&ausgefuehrt),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let output = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::from([vec![0.25; 160]]),
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut meldungen = Vec::new();
+        let mut runden = Vec::new();
+
+        let vault_neu = vault.clone();
+        let skills_neu = skills.clone();
+        let res = warte_auf(gemini_loop(
+            mic,
+            Arc::clone(&output) as Arc<dyn Ausgabe>,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |m| meldungen.push(m),
+            |q, a, _, _| {
+                runden.push((q.to_string(), a.to_string()));
+                Ok(())
+            },
+        ));
+        assert_eq!(res, Err(GeminiEnde::Ausweichen));
+        assert_eq!(*sperre(&ausgefuehrt), ["brett_lege"]);
+        let st = lern_core::bretter::lesen(&vault, &brett.id).unwrap();
+        assert_eq!(st.elemente.len(), 1, "whiteboard tile written exactly once");
+        assert_eq!(
+            st.elemente[0].element["zeilen"][0]["rechts"].as_str(),
+            Some(r"$h \cdot f$")
+        );
+        assert_eq!(*sperre(&output.gespielt), [0.5, -0.5]);
+        // Once on Live::Unterbrochen, once on Stiller drop when the loop exits.
+        assert!(*sperre(&output.gestillt) >= 2);
+        assert_eq!(
+            runden,
+            [(
+                "Leg ein Whiteboard an.".into(),
+                "Ich habe es angelegt.".into()
+            )]
+        );
+        assert!(meldungen.contains(&Meldung::Nichts));
+    }
+
+    #[test]
+    fn limit_reached_mid_conversation_falls_back_with_ansage() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let mut receiver = FakeLeser {
+            events: VecDeque::from([Err(TutorFehler::Ki(KiFehler::StimmeGrenze {
+                anbieter: lern_core::ki::ANBIETER_GEMINI_LIVE.into(),
+                ausgegeben: 10.0,
+                grenze: 10.0,
+            }))]),
+        };
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ausgefuehrt: Arc::default(),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let output = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut meldungen = Vec::new();
+        let mut lokal_gestartet = false;
+        let vault_neu = vault.clone();
+        let skills_neu = skills.clone();
+        let ende_lauf = Arc::clone(&ende);
+
+        warte_auf(fuehre_gemini_aus(
+            ende,
+            true,
+            async move {
+                gemini_loop(
+                    mic,
+                    output,
+                    &mut sender,
+                    &mut receiver,
+                    tools,
+                    move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+                    &ende_lauf,
+                    &Regeln::default(),
+                    || true,
+                    |_| {},
+                    |_, _, _, _| Ok(()),
+                )
+                .await
+            },
+            |_| {
+                lokal_gestartet = true;
+                async { Ok(()) }
+            },
+            |m| meldungen.push(m),
+        ));
+        assert!(lokal_gestartet);
+        assert_eq!(
+            meldungen,
+            [Meldung::Hinweis {
+                text: Gespraechsweg::Lokal.ansage().into()
+            }]
+        );
+    }
+}

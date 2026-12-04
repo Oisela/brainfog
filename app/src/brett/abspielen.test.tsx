@@ -1,0 +1,476 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BEISPIEL } from "./beispiel";
+import { BrettAbspielen } from "./BrettAbspielen";
+import { chat } from "./chat";
+import { lektionApi, plan } from "./lektion";
+import { bezug, eigenerText, kurzText, schrittAn, verschoben, weiterTat, WEITER } from "./stand";
+import { appZustand, meldeBuehne } from "../buehne/zustand";
+import { hoereTutorAnfragen, hoereVorlagen, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
+import { freiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
+import type { BrettLiegend } from "../../../typen/BrettLiegend";
+import type { BrettStand } from "../../../typen/BrettStand";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("Schritte abspielen", () => {
+  it("goes by the steps that lie, not by their numbers", () => {
+    const luecke = { ...BEISPIEL, schritte: [{ nr: 1 }, { nr: 3, satz: "drei" }] };
+    expect(schrittAn(luecke, 0)).toEqual({ pos: 0, nr: 1, satz: undefined, anzahl: 2 });
+    expect(schrittAn(luecke, 1)).toEqual({ pos: 1, nr: 3, satz: "drei", anzahl: 2 });
+  });
+
+  it("stays within the steps when some went away", () => {
+    expect(schrittAn(BEISPIEL, 9).pos).toBe(3);
+    expect(schrittAn(BEISPIEL, -1).pos).toBe(0);
+  });
+
+  it("shows everything on a board without steps", () => {
+    expect(schrittAn({ ...BEISPIEL, schritte: [] }, 0)).toEqual({ pos: 0, nr: undefined, satz: undefined, anzahl: 0 });
+  });
+});
+
+describe("Weiter und Frage dazu", () => {
+  it("sends Weiter to the tutor only at the last step, and not while he works", () => {
+    expect(weiterTat({ pos: 0, anzahl: 4 }, false)).toBe("naechster");
+    expect(weiterTat({ pos: 2, anzahl: 4 }, true)).toBe("naechster");
+    expect(weiterTat({ pos: 3, anzahl: 4 }, false)).toBe("tutor");
+    expect(weiterTat({ pos: 3, anzahl: 4 }, true)).toBeNull();
+    expect(weiterTat({ pos: 0, anzahl: 0 }, false)).toBeNull();
+  });
+
+  it("names an element by its short text and ID, cut like brett_lesen", () => {
+    const [titel, kasten, formel] = BEISPIEL.elemente;
+    expect(kurzText(titel)).toBe("Brewster-Winkel");
+    expect(kurzText(kasten)).toBe("Reflexion an Glas");
+    expect(kurzText(formel)).toBe("$\\tan\\theta_B = \\fra…");
+    expect(bezug(titel)).toBe("Zu „Brewster-Winkel“: ");
+  });
+
+  it("names a cutout and a question by their text, a board by its target", () => {
+    const basis = { wer: "tutor", id: "k1", x: 0, y: 0, b: 4, h: 3 } as const;
+    const els: BrettLiegend[] = [
+      { ...basis, art: "ausschnitt", quelle: "blatt.pdf", seite: 2, bereich: { x: 0, y: 0, b: 1, h: 1 }, text: "Skizze zu 3b" },
+      { ...basis, art: "frage", text: "Welcher Winkel?", optionen: [], richtig: [] },
+      { ...basis, art: "tafel", ziel: "brewster" },
+    ];
+    expect(els.map(kurzText)).toEqual(["Skizze zu 3b", "Welcher Winkel?", "brewster"]);
+  });
+
+  it("names a PDF tile too: without a name a played board with one left the app blank (#956)", () => {
+    const pdf = { wer: "ich", id: "p1", art: "pdf", ziel: "0000000000WW4JC1W2AN9F1FDE", x: 0, y: 0, b: 7, h: 9 } as unknown as BrettLiegend;
+    expect(kurzText(pdf)).toBe("PDF");
+    expect(bezug(pdf)).toBe("Zu „PDF“: ");
+  });
+});
+
+describe("Selbst schreiben und schieben", () => {
+  it("moves by whole units, once, and only what has x and y", () => {
+    const [titel, , , , pfeil] = BEISPIEL.elemente;
+    expect(verschoben(titel, 4, -3)).toBeNull();
+    expect(verschoben(titel, 26, -14)).toEqual({ art: "brett_aendere", wer: "ich", id: titel.id, felder: { x: 7, y: 1 } });
+    expect(verschoben(pfeil, 100, 100)).toBeNull();
+  });
+
+  it("lays his own text in whole units, nothing for a blank one", () => {
+    expect(eigenerText("  Meine Notiz ", 123, -47, "ID")).toEqual({
+      art: "brett_lege",
+      wer: "ich",
+      element: { art: "text", id: "ID", text: "Meine Notiz", x: 12, y: -5 },
+    });
+    expect(eigenerText("   ", 0, 0, "ID")).toBeNull();
+  });
+});
+
+describe("BrettAbspielen", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+  });
+  const zeige = (stand: BrettStand) => act(async () => root.render(<BrettAbspielen stand={stand} />));
+  const anzahl = () => box.querySelectorAll(".brett-welt > [data-id]").length;
+  const knopf = (name: string) => [...box.querySelectorAll("button")].find((b) => b.textContent?.includes(name))!;
+  const klick = (name: string) => act(async () => knopf(name).click());
+  const enter = (ziel: Element) => act(async () => ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+
+  it("starts at step 1 with its sentence, Weiter and Enter show the next, Zurück goes back", async () => {
+    await zeige(BEISPIEL);
+    expect(anzahl()).toBe(2);
+    expect(box.textContent).toContain("Schritt 1 von 4");
+    expect(box.textContent).toContain("Wann ist reflektiertes Licht ganz polarisiert?");
+    expect(knopf("Zurück").disabled).toBe(true);
+    await klick("Weiter");
+    expect(anzahl()).toBe(3);
+    expect(box.textContent).toContain("fehlt der p-Anteil");
+    await enter(box.querySelector(".brett-raum")!);
+    expect(anzahl()).toBe(5);
+    expect(box.textContent).toContain("Schritt 3 von 4");
+    await klick("Zurück");
+    expect(box.textContent).toContain("Schritt 2 von 4");
+  });
+
+  it("plays a finished board again from the start", async () => {
+    await zeige(BEISPIEL);
+    for (let i = 0; i < 3; i++) await klick("Weiter");
+    expect(box.textContent).toContain("Schritt 4 von 4");
+    await klick("Von vorn");
+    expect(box.textContent).toContain("Schritt 1 von 4");
+    expect(anzahl()).toBe(2);
+  });
+
+  it("leaves Enter on a button to the button", async () => {
+    await zeige(BEISPIEL);
+    await enter(knopf("Weiter"));
+    expect(box.textContent).toContain("Schritt 1 von 4");
+  });
+
+  const bis = (n: number) => ({ ...BEISPIEL, elemente: BEISPIEL.elemente.filter((e) => (e.schritt ?? 0) <= n), schritte: BEISPIEL.schritte.slice(0, n) });
+
+  it("goes along with a step laid live when he stands at the last one", async () => {
+    await zeige(bis(1));
+    expect(box.textContent).toContain("Schritt 1 von 1");
+    await zeige(bis(2));
+    expect(box.textContent).toContain("Schritt 2 von 2");
+    expect(anzahl()).toBe(3);
+  });
+
+  it("keeps its step when a step is laid live while he is further back", async () => {
+    await zeige(bis(2));
+    await zeige(bis(3));
+    expect(box.textContent).toContain("Schritt 1 von 3");
+    expect(anzahl()).toBe(2);
+  });
+
+  it("reports the step he sees for the tutor, and nothing once it is gone", async () => {
+    await zeige(BEISPIEL);
+    await klick("Weiter");
+    expect(appZustand().brett).toBeNull(); // only beside the board on the stage
+    meldeBuehne({ art: "brett", brett: BEISPIEL.id, titel: "B" });
+    // With where the surface shows its tiles (R4); happy-dom has no layout, so all at 0.
+    expect(appZustand().brett).toMatchObject({ id: BEISPIEL.id, schritt: 2, schritte: 4, kisten: { [BEISPIEL.elemente[0].id]: [0, 0, 0, 0] } });
+    await act(async () => root.unmount());
+    expect(appZustand().brett).toBeNull();
+    meldeBuehne(null);
+    root = createRoot(box);
+  });
+
+  it("leaves Enter to fields, to keys with a modifier and to a held key", async () => {
+    await zeige(BEISPIEL);
+    const welt = box.querySelector(".brett-welt")!;
+    const feld = document.createElement("textarea");
+    const editierbar = document.createElement("div");
+    editierbar.contentEditable = "true";
+    welt.append(feld, editierbar);
+    await enter(feld);
+    await enter(editierbar);
+    const raum = box.querySelector(".brett-raum")!;
+    for (const mehr of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { repeat: true }]) {
+      await act(async () => raum.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...mehr })));
+    }
+    expect(box.textContent).toContain("Schritt 1 von 4");
+    feld.remove();
+    editierbar.remove();
+  });
+
+  describe("zum Tutor", () => {
+    let gesendet: TutorAnfrage[];
+    let arbeitet: boolean;
+    beforeEach(() => {
+      gesendet = [];
+      arbeitet = false;
+      // What Hans' bar does with it: the free tutor runs from now on.
+      hoereTutorAnfragen((a) => {
+        gesendet.push(a);
+        arbeitet = true;
+      });
+      vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => arbeitet);
+    });
+    afterEach(() => {
+      setzeTutorAnfragenZurueck();
+      vi.restoreAllMocks();
+    });
+    const amEnde = async () => {
+      await zeige(BEISPIEL);
+      for (let i = 0; i < 3; i++) await klick("Weiter");
+    };
+
+    it("sends Weiter at the last step once, by Enter and by the button", async () => {
+      await zeige(BEISPIEL);
+      await enter(box.querySelector(".brett-raum")!);
+      expect(gesendet).toEqual([]);
+      for (let i = 0; i < 2; i++) await klick("Weiter");
+      expect(gesendet).toEqual([]);
+      const raum = box.querySelector(".brett-raum")!;
+      await enter(raum);
+      await enter(raum);
+      await klick("Weiter");
+      expect(gesendet).toEqual([{ aktion: "weiter", text: WEITER }]);
+      expect(box.textContent).toContain("Schritt 4 von 4");
+    });
+
+    it("shows that the tutor lays the next step and holds Weiter meanwhile", async () => {
+      const z: FreiZustand = { stand: null, frage: WEITER, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
+      vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => z);
+      await amEnde();
+      expect(box.textContent).toContain("Tutor legt den nächsten Schritt");
+      expect(knopf("Weiter").disabled).toBe(true);
+      expect(knopf("Stopp")).toBeUndefined();
+    });
+
+    it("stops the tutor while he lays the next step, where he can be stopped", async () => {
+      const z: FreiZustand = { stand: { abbrechbar: true } as FreiZustand["stand"], frage: WEITER, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
+      vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => z);
+      const stopp = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
+      await amEnde();
+      await klick("Stopp");
+      expect(stopp).toHaveBeenCalledTimes(1);
+    });
+
+    it("goes to the next old step first, even with the tutor's proposal for a plan standing (0.7, A5)", async () => {
+      const vorschlag = "Daraus mache ich drei Schritte:\n1. Eins\n2. Zwei\n3. Drei\nPasst das?";
+      const z = { stand: { verlauf: [{ frage: "Erklär.", antwort: vorschlag }] }, frage: null } as unknown as FreiZustand;
+      vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => z);
+      const frage = vi.spyOn(freiSteuerung, "frage");
+      await zeige(BEISPIEL);
+      await klick("Weiter");
+      expect(box.textContent).toContain("Schritt 2 von 4");
+      expect(frage).not.toHaveBeenCalled();
+      expect(gesendet).toEqual([]);
+    });
+
+    it("names Weiter at the last step after the tutor", async () => {
+      await amEnde();
+      expect(knopf("Weiter").textContent).toContain("Weiter mit Tutor");
+      expect(knopf("Weiter").disabled).toBe(false);
+    });
+
+    it("greys Weiter out at the last step when no tutor listens, Enter says why (UI-KLEIN V4)", async () => {
+      setzeTutorAnfragenZurueck();
+      await zeige(BEISPIEL);
+      expect(knopf("Weiter").disabled).toBe(false);
+      for (let i = 0; i < 3; i++) await klick("Weiter");
+      expect(knopf("Weiter").disabled).toBe(true);
+      await enter(box.querySelector(".brett-raum")!);
+      expect(box.textContent).toContain("Der Tutor ist hier gerade nicht da.");
+    });
+
+    it("does not send Weiter past an open question on screen, it goes to the question", async () => {
+      const frage: BrettLiegend = { art: "frage", id: "f", text: "Gesucht?", optionen: [{ text: "a" }, { text: "b" }], richtig: [0], x: 0, y: 60, b: 30, h: 12, wer: "tutor" };
+      const mit = (antworten?: BrettStand["antworten"]) => ({ ...BEISPIEL, elemente: [...BEISPIEL.elemente, frage], antworten });
+      await zeige(mit());
+      for (let i = 0; i < 3; i++) await klick("Weiter");
+      await enter(box.querySelector(".brett-raum")!);
+      expect(gesendet).toEqual([]);
+      expect(box.textContent).toContain("Beantworte zuerst die Frage.");
+      expect(document.activeElement?.getAttribute("data-id")).toBe("f");
+      await zeige(mit([{ id: "f", gewaehlt: 0, text: "a", ist_richtig: true, t: "2026-11-12T09:00:00+01:00" }]));
+      await enter(box.querySelector(".brett-raum")!);
+      expect(gesendet).toEqual([{ aktion: "weiter", text: WEITER }]);
+    });
+
+    it("leaves Enter to an open choice and a dialog on the board", async () => {
+      await amEnde();
+      const welt = box.querySelector(".brett-welt")!;
+      const wahl = document.createElement("div");
+      wahl.setAttribute("role", "radio");
+      wahl.tabIndex = 0;
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      const drin = document.createElement("p");
+      dialog.append(drin);
+      welt.append(wahl, dialog);
+      await enter(wahl);
+      await enter(drin);
+      expect(gesendet).toEqual([]);
+      wahl.remove();
+      dialog.remove();
+    });
+
+    it("puts the element into the tutor's field with Frage dazu, for each element on screen", async () => {
+      const vorgelegt: [string, string | undefined][] = [];
+      hoereVorlagen((t, k) => vorgelegt.push([t, k]));
+      await zeige(BEISPIEL);
+      const fragen = [...box.querySelectorAll<HTMLButtonElement>(".brett-nachfrage")];
+      expect(fragen.map((b) => b.getAttribute("aria-label"))).toEqual(["Frage dazu: Brewster-Winkel", "Frage dazu: Reflexion an Glas"]);
+      // Enter on the button is the button's: it asks, it does not go on.
+      await enter(fragen[1]);
+      await act(async () => fragen[1].click());
+      expect(vorgelegt).toEqual([["Zu „Reflexion an Glas“: ", BEISPIEL.elemente[1].id]]);
+      expect(box.textContent).toContain("Schritt 1 von 4");
+      expect(gesendet).toEqual([]);
+    });
+
+    it("shows Frage dazu only at the element pointed at or focused (UI-KLEIN V1)", async () => {
+      await zeige(BEISPIEL);
+      const gezeigt = () => [...box.querySelectorAll(".brett-nachfrage.zeigt")].map((b) => b.getAttribute("aria-label"));
+      expect(gezeigt()).toEqual([]);
+      const [titel, kasten] = BEISPIEL.elemente;
+      const ueber = (z: Element) => act(async () => void z.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+      await ueber(box.querySelector(`[data-id="${kasten.id}"]`)!);
+      expect(gezeigt()).toEqual(["Frage dazu: Reflexion an Glas"]);
+      // On its own button it stays, so the pointer can reach it.
+      await ueber(box.querySelectorAll(".brett-nachfrage")[1]);
+      expect(gezeigt()).toEqual(["Frage dazu: Reflexion an Glas"]);
+      await ueber(box.querySelector(".brett-raum")!);
+      expect(gezeigt()).toEqual([]);
+      await act(async () => void box.querySelector(`[data-id="${titel.id}"]`)!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+      expect(gezeigt()).toEqual(["Frage dazu: Brewster-Winkel"]);
+    });
+  });
+
+  describe("auf dem Brett schreiben", () => {
+    const aendern = vi.fn(async (_e: Record<string, unknown>) => BEISPIEL);
+    beforeEach(() => aendern.mockClear());
+    const schreibbar = () => act(async () => root.render(<BrettAbspielen stand={BEISPIEL} aendern={aendern} />));
+    const zoom = () => Number(/scale\(([^)]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)![1]);
+    const zeiger = (ziel: Element, typ: string, x: number, y = 0) =>
+      act(async () => void ziel.dispatchEvent(new PointerEvent(typ, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y })));
+
+    it("moves an element by dragging, with one brett_aendere on release", async () => {
+      await schreibbar();
+      const titel = BEISPIEL.elemente[0] as BrettLiegend & { x: number; y: number };
+      const el = box.querySelector(`[data-id="${titel.id}"]`)!;
+      const k = zoom();
+      await zeiger(el, "pointerdown", 10);
+      await zeiger(el, "pointermove", 60);
+      await zeiger(el, "pointermove", 10 + 300 * k);
+      expect(aendern).not.toHaveBeenCalled();
+      await zeiger(el, "pointerup", 10 + 300 * k);
+      expect(aendern.mock.calls).toEqual([[{ art: "brett_aendere", wer: "ich", id: titel.id, felder: { x: titel.x + 30, y: titel.y } }]]);
+    });
+
+    it("puts a moved element back when the core refuses", async () => {
+      aendern.mockRejectedValueOnce("abgelehnt");
+      await schreibbar();
+      const el = box.querySelector<HTMLElement>(`[data-id="${BEISPIEL.elemente[0].id}"]`)!;
+      const vorher = el.style.left;
+      const k = zoom();
+      await zeiger(el, "pointerdown", 10);
+      await zeiger(el, "pointermove", 10 + 300 * k);
+      expect(el.style.left).not.toBe(vorher);
+      await zeiger(el, "pointerup", 10 + 300 * k);
+      expect(aendern).toHaveBeenCalledTimes(1);
+      expect(el.style.left).toBe(vorher);
+      expect(box.querySelector('[role="alert"]')?.textContent).toContain("abgelehnt");
+    });
+
+    it("pans, not moves, on the empty plane and on a box away from its title", async () => {
+      await schreibbar();
+      const kasten = box.querySelector(`[data-id="${BEISPIEL.elemente[1].id}"]`)!;
+      for (const ziel of [box.querySelector(".brett-raum")!, kasten]) {
+        await zeiger(ziel, "pointerdown", 10);
+        await zeiger(ziel, "pointerup", 500);
+      }
+      expect(aendern).not.toHaveBeenCalled();
+    });
+
+    it("lays a text where he double-clicks, and Esc drops it", async () => {
+      await schreibbar();
+      const raum = box.querySelector(".brett-raum")!;
+      const doppel = () => act(async () => void raum.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 40, clientY: 20 })));
+      await doppel();
+      let feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+      feld.value = "Esc";
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(box.querySelector(".brett-eigen")).toBeNull();
+      expect(aendern).not.toHaveBeenCalled();
+      await doppel();
+      feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+      feld.value = "Meine Notiz 0";
+      await enter(feld);
+      expect(box.textContent).toContain("Schritt 1 von 4");
+      expect(aendern).toHaveBeenCalledTimes(1);
+      expect(aendern.mock.calls[0][0]).toMatchObject({ art: "brett_lege", wer: "ich", element: { art: "text", text: "Meine Notiz 0" } });
+    });
+
+    it("shows a refused write", async () => {
+      aendern.mockRejectedValueOnce("`brett_lege` abgelehnt: `x` liegt außerhalb.");
+      await schreibbar();
+      await act(async () => void box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+      const feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+      feld.value = "weit weg";
+      await enter(feld);
+      expect(box.querySelector('[role="alert"]')?.textContent).toContain("liegt außerhalb");
+    });
+  });
+
+  it("has no step controls on a board without steps", async () => {
+    const ohne = { ...BEISPIEL, elemente: BEISPIEL.elemente.map(({ schritt: _s, ...e }) => e), schritte: [] };
+    await zeige(ohne);
+    expect(anzahl()).toBe(8);
+    expect(knopf("Weiter")).toBeUndefined();
+  });
+
+  it("drops Weiter in the tutor bar once the plan is finished (0.7, Z3-A)", async () => {
+    vi.spyOn(lektionApi, "stand").mockResolvedValue({
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: true,
+      selbst: true,
+      schritte: [{ titel: "Eins", stand: "besucht", teile: [] }],
+    });
+    await act(async () => plan.lies(BEISPIEL.id));
+    hoereTutorAnfragen(() => {});
+    const block = { id: "BL1", kacheln: [BEISPIEL.elemente[0].id], schritte: [{ kachel: BEISPIEL.elemente[0].id }] };
+    await act(async () => root.render(<BrettAbspielen stand={BEISPIEL} block={block} bestaetigt />));
+    expect(chat.zustand().weiter).toBeNull();
+    // On a board with steps, Zurück then Weiter still steps forward even after the plan is finished.
+    await zeige(BEISPIEL);
+    expect(box.textContent).toContain("Schritt 1 von 4");
+    await klick("Weiter");
+    expect(box.textContent).toContain("Schritt 2 von 4");
+    await klick("Zurück");
+    expect(box.textContent).toContain("Schritt 1 von 4");
+    await klick("Weiter");
+    expect(box.textContent).toContain("Schritt 2 von 4");
+    plan.leere();
+    setzeTutorAnfragenZurueck();
+    vi.restoreAllMocks();
+  });
+
+  it("jumps to a newly laid step on a step board when the tutor just answered (0.7, Z3-A, point 48)", async () => {
+    let laeuft = false;
+    let runde = 0;
+    vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => laeuft);
+    vi.spyOn(freiSteuerung, "runde").mockImplementation(() => runde);
+    await zeige(BEISPIEL);
+    expect(box.textContent).toContain("Schritt 1 von 4");
+    // The learner asks the tutor to lay a PDF cut-out while standing at step 1.
+    laeuft = true;
+    runde = 1;
+    const ausschnitt: BrettLiegend = {
+      art: "ausschnitt",
+      id: "A48",
+      quelle: "skript.pdf",
+      seite: 3,
+      bereich: { x: 0.1, y: 0.1, b: 0.5, h: 0.3 },
+      text: "Abb. 1",
+      x: 0,
+      y: 80,
+      b: 30,
+      h: 20,
+      wer: "tutor",
+      schritt: 5,
+    };
+    const mitAusschnitt: BrettStand = {
+      ...BEISPIEL,
+      elemente: [...BEISPIEL.elemente, ausschnitt],
+      schritte: [...BEISPIEL.schritte, { nr: 5, satz: "Hier der Ausschnitt." }],
+    };
+    await zeige(mitAusschnitt);
+    laeuft = false;
+    await zeige(mitAusschnitt);
+    expect(box.textContent).toContain("Schritt 5 von 5");
+    expect(box.querySelector('[data-id="A48"]')).not.toBeNull();
+    vi.restoreAllMocks();
+  });
+});

@@ -1,0 +1,361 @@
+//! The agent loop against a local stand-in for the Messages API: no network, no key.
+
+use std::sync::{Arc, Mutex};
+
+use lern_agent::{lade, starte, turns, zug, AgentFehler, Modelle, Registry, UNTERBROCHEN};
+use lern_core::dialog::{Ergebnis, Rolle, Stop, Teil, WerkzeugDef};
+use lern_core::{ki, log, Vault};
+use lern_ki_http::{Client, Konfig};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+const MODELL: &str = "claude-opus-5-5";
+
+/// Serves the given raw responses, one per connection, and returns the request bodies.
+async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = tokio::spawn(async move {
+        let mut anfragen = Vec::new();
+        for antwort in antworten {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut stueck = [0u8; 4096];
+            let body = loop {
+                let n = sock.read(&mut stueck).await.unwrap();
+                buf.extend_from_slice(&stueck[..n]);
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if let Some(kopf) = text.find("\r\n\r\n") {
+                    let laenge = text[..kopf]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= kopf + 4 + laenge {
+                        break text[kopf + 4..].to_string();
+                    }
+                }
+                assert!(n > 0, "connection closed mid-request");
+            };
+            anfragen.push(serde_json::from_str(&body).unwrap());
+            sock.write_all(antwort.as_bytes()).await.unwrap();
+            sock.shutdown().await.ok();
+        }
+        anfragen
+    });
+    (url, handle)
+}
+
+fn sse(ereignisse: &[Value]) -> String {
+    let mut body = String::new();
+    for e in ereignisse {
+        body.push_str(&format!(
+            "event: {}\ndata: {e}\n\n",
+            e["type"].as_str().unwrap()
+        ));
+    }
+    format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{body}")
+}
+
+fn start() -> Value {
+    json!({"type": "message_start", "message": {"id": "msg_1", "model": MODELL, "role": "assistant",
+        "usage": {"input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 10}}})
+}
+
+fn text_stream(text: &str) -> String {
+    sse(&[
+        start(),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 30}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+/// A thinking block and a call of `merke` whose array came as JSON text.
+fn werkzeug_stream() -> String {
+    sse(&[
+        start(),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "geheim"}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "merke", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"punkte\": \"[1,"}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": " 2]\"}"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 20}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+fn vault() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    (dir, v)
+}
+
+fn modelle() -> Modelle {
+    Modelle {
+        stark: Some(MODELL.into()),
+        ..Modelle::default()
+    }
+}
+
+fn registry(gesehen: Arc<Mutex<Vec<Value>>>) -> Registry {
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "merke".into(),
+            beschreibung: "merkt sich Punkte".into(),
+            schema: json!({"type": "object", "properties": {"punkte": {"type": "array"}}}),
+        },
+        move |e| {
+            gesehen.lock().unwrap().push(e.clone());
+            Ergebnis::gut("gemerkt")
+        },
+    );
+    r
+}
+
+fn client(url: &str) -> impl FnOnce(&str) -> Result<Client, lern_ki_http::HttpFehler> + '_ {
+    move |modell| {
+        assert_eq!(modell, MODELL, "the stamp of the session decides");
+        Client::neu(
+            "sk-test",
+            Konfig {
+                basis_url: url.into(),
+                modell: modell.into(),
+                ..Konfig::default()
+            },
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_turn_runs_its_tools_and_the_log_holds_all_of_it() {
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let (url, server) = server(vec![werkzeug_stream(), text_stream("Fertig?")]).await;
+    let gesehen = Arc::new(Mutex::new(Vec::new()));
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut registry(gesehen.clone()),
+        "System",
+        3,
+        "  Was ist ein Impuls?  ",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(a.text, "Fertig?");
+    assert_eq!(gestreamt, "Fertig?");
+    assert_eq!(a.stop, Stop::Ende);
+    assert!(a.kosten_usd > 0.0 && a.warnungen.is_empty());
+    assert_eq!(*gesehen.lock().unwrap(), vec![json!({"punkte": [1, 2]})]);
+
+    let anfragen = server.await.unwrap();
+    assert_eq!(anfragen[0]["model"], MODELL);
+    assert_eq!(anfragen[0]["tools"][0]["name"], "merke");
+    let zweite = &anfragen[1]["messages"];
+    // The raw blocks go back unchanged, the thinking signature with them.
+    assert_eq!(zweite[1]["content"][0]["signature"], "sig");
+    assert_eq!(zweite[2]["content"][0]["tool_use_id"], "toolu_1");
+    assert_eq!(zweite[2]["content"][0]["content"], "gemerkt");
+
+    // Rebuilt from the file alone, the session is the one that ran.
+    let s = lade(&v, id).unwrap();
+    assert_eq!(s.modell, MODELL);
+    let rollen: Vec<Rolle> = s.nachrichten.iter().map(|n| n.rolle).collect();
+    assert_eq!(
+        rollen,
+        [Rolle::Nutzer, Rolle::Modell, Rolle::Nutzer, Rolle::Modell]
+    );
+    assert_eq!(
+        s.nachrichten[0].teile,
+        vec![Teil::Text("Was ist ein Impuls?".into())]
+    );
+
+    let t = turns(&v, id).unwrap();
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].schritte.len(), 2);
+    assert_eq!(t[0].schritte[0].tokens_cache_lesen, Some(10));
+    // Not reported, so not written: missing stays missing, never 0.
+    assert_eq!(t[0].schritte[0].tokens_cache_schreiben, None);
+    assert!((t[0].kosten_usd() - a.kosten_usd).abs() < 1e-12);
+    // The price itself is never stored.
+    let turn = log::read_all(&v.path("sitzungen"))
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|e| e["art"] == "agent_turn")
+        .unwrap();
+    assert!(!Value::Object(turn).to_string().contains("usd"));
+    assert!(ki::kosten_je_sitzung(&v)
+        .unwrap()
+        .contains_key(&id.to_string()));
+}
+
+#[tokio::test]
+async fn an_interrupted_tool_call_gets_a_result_when_the_session_is_rebuilt() {
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    // A crash between the model's call and its result.
+    for (rolle, teile) in [
+        ("nutzer", json!([{"art": "text", "text": "Erste Frage"}])),
+        (
+            "modell",
+            json!([{"art": "aufruf", "id": "toolu_9", "name": "merke", "eingabe": {}}]),
+        ),
+    ] {
+        let e = json!({"art": "agent_nachricht", "sitzung": id.to_string(), "id": lern_core::Id::new().to_string(),
+            "rolle": rolle, "teile": teile});
+        log::append(&v.path("sitzungen"), "pc", e.as_object().unwrap().clone()).unwrap();
+    }
+    let (url, server) = server(vec![text_stream("Weiter.")]).await;
+    zug(
+        &v,
+        id,
+        &mut registry(Arc::default()),
+        "System",
+        1,
+        "Zweite Frage",
+        client(&url),
+        &mut |_: &str| {},
+    )
+    .await
+    .unwrap();
+    let m = &server.await.unwrap()[0]["messages"];
+    assert_eq!(m.as_array().unwrap().len(), 3);
+    assert_eq!(m[1]["content"][0]["type"], "tool_use");
+    assert_eq!(m[2]["content"][0]["tool_use_id"], "toolu_9");
+    assert_eq!(m[2]["content"][0]["content"], UNTERBROCHEN);
+    assert_eq!(m[2]["content"][0]["is_error"], true);
+    assert_eq!(m[2]["content"][1]["text"], "Zweite Frage");
+}
+
+/// `end_turn` without a single block.
+fn leer_stream() -> String {
+    sse(&[
+        start(),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+#[tokio::test]
+async fn an_empty_answer_after_a_tool_result_does_not_break_the_session() {
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let (url, server1) = server(vec![werkzeug_stream(), leer_stream()]).await;
+    let a = zug(
+        &v,
+        id,
+        &mut registry(Arc::default()),
+        "System",
+        1,
+        "Erste Frage",
+        client(&url),
+        &mut |_: &str| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(a.text, "");
+    server1.await.unwrap();
+
+    let (url, server2) = server(vec![text_stream("Weiter.")]).await;
+    let b = zug(
+        &v,
+        id,
+        &mut registry(Arc::default()),
+        "System",
+        1,
+        "Zweite Frage",
+        client(&url),
+        &mut |_: &str| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(b.text, "Weiter.");
+    let m = server2.await.unwrap()[0]["messages"].clone();
+    let m = m.as_array().unwrap();
+    assert!(
+        m.iter().all(|n| n["content"] != json!([])),
+        "an empty content goes out: {m:?}"
+    );
+    // user, model with the call, user with the result and the next question
+    assert_eq!(m.len(), 3);
+    assert_eq!(m[2]["content"][0]["tool_use_id"], "toolu_1");
+    assert_eq!(m[2]["content"][1]["text"], "Zweite Frage");
+}
+
+#[tokio::test]
+async fn the_input_is_saved_before_the_model_runs() {
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let (url, server) = server(vec![
+        "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            .into(),
+    ])
+    .await;
+    let e = zug(
+        &v,
+        id,
+        &mut registry(Arc::default()),
+        "System",
+        1,
+        "Hallo",
+        client(&url),
+        &mut |_: &str| {},
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(e, AgentFehler::Tutor(_)), "{e}");
+    server.await.unwrap();
+    let s = lade(&v, id).unwrap();
+    assert_eq!(s.nachrichten.len(), 1);
+    assert_eq!(s.nachrichten[0].teile, vec![Teil::Text("Hallo".into())]);
+    // The turn is logged even without a step.
+    assert_eq!(turns(&v, id).unwrap()[0].schritte.len(), 0);
+}
+
+#[test]
+fn without_a_strong_model_no_session_starts() {
+    let (_d, v) = vault();
+    assert!(matches!(
+        starte(&v, &Modelle::default()),
+        Err(AgentFehler::NichtEingerichtet("stark"))
+    ));
+    assert!(log::read_all(&v.path("sitzungen"))
+        .unwrap()
+        .events
+        .is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_session_runs_no_model() {
+    let (_d, v) = vault();
+    let e = zug(
+        &v,
+        lern_core::Id::new(),
+        &mut registry(Arc::default()),
+        "System",
+        1,
+        "Hallo",
+        |_: &str| -> Result<Client, lern_ki_http::HttpFehler> { panic!("no model") },
+        &mut |_: &str| {},
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(e, AgentFehler::Unbekannt));
+}

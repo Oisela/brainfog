@@ -1,0 +1,34 @@
+/* Tile `pdf` (0.8.9, A3): full PDF viewer inside a whiteboard tile. */
+.brett-el.brett-pdf {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+  font-size: var(--brett-schrift-klein);
+}
+.brett-el.brett-pdf.aktiv {
+  cursor: default;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.brett-pdf-inhalt {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--sheet);
+  overflow: hidden;
+}
+/* Inside the tile the viewer fills the tile instead of the full window height. */
+.brett-pdf-inhalt .pdf-fenster {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+.brett-pdf-hinweis {
+  margin: 0;
+  padding: var(--brett-abstand);
+}

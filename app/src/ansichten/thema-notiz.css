@@ -1,0 +1,62 @@
+/* The learner's note under a topic row: free on the paper, no card of its own. */
+.thema-notiz {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s1) 0 var(--s2);
+  max-width: var(--zeile-max);
+}
+.thema-notiz-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.thema-notiz-seite {
+  margin-left: auto;
+}
+/* Same as the question on the page (notiz-konflikt in notizen.css). */
+.thema-notiz-konflikt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--bad);
+}
+.thema-notiz-konflikt > p {
+  flex: 1 1 24em;
+}
+.thema-notiz-feld {
+  width: 100%;
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  line-height: 1.5;
+  resize: vertical;
+}
+.thema-notiz-vorschau {
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--rule);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  cursor: text;
+  transition:
+    background-color 0.15s ease-out,
+    border-color 0.15s ease-out;
+}
+.thema-notiz-vorschau:hover {
+  background: var(--sheet);
+  border-left-color: var(--muted);
+}
+.thema-notiz-vorschau:focus-visible {
+  outline: none;
+  border-left-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.thema-zeile .notiz-knopf {
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+.thema-zeile .notiz-knopf[aria-expanded="true"] {
+  color: var(--ink);
+  border-color: var(--muted);
+}

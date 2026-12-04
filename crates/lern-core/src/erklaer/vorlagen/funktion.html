@@ -1,0 +1,93 @@
+<style>
+  .titel { font-family: var(--serif); font-size: var(--t-xl); line-height: var(--lh-xl); font-weight: 600; margin: 0 0 var(--s2); display: flex; gap: var(--s4); align-items: baseline; }
+  .titel .formel { font-family: var(--sans); font-weight: 400; font-size: var(--t-l); }
+  .bild { position: relative; width: min(100%, calc((100vh - 150px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; }
+  .bild > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .marke { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1; font-size: var(--t-l); }
+  .zahl { font-size: var(--t-s); color: var(--muted); }
+  .gitter { stroke: var(--faint); stroke-width: 1; }
+  .achse { stroke: var(--ink); stroke-width: 1.6; fill: none; }
+  .kurve { stroke: var(--accent); stroke-width: 2.6; fill: none; stroke-linejoin: round; }
+  .hilfs { stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 4 4; fill: none; }
+  .punkt { fill: var(--accent); stroke: var(--sheet); stroke-width: 2; }
+</style>
+<h2 class="titel">Funktion mit Reglern <span class="formel" data-schritt="2" data-teil="formel">$f(x) = a \sin(\omega x)$</span></h2>
+<div class="bild">
+  <svg viewBox="0 0 640 360" aria-label="Graph einer Funktion">
+    <defs>
+      <marker id="spitze-achse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink)"/></marker>
+    </defs>
+    <g data-schritt="1" data-teil="achsen">
+      <g id="gitter"></g>
+      <line class="achse" x1="40" y1="180" x2="620" y2="180" marker-end="url(#spitze-achse)"/>
+      <line class="achse" x1="330" y1="340" x2="330" y2="16" marker-end="url(#spitze-achse)"/>
+    </g>
+    <path data-schritt="2" data-teil="kurve" id="kurve" class="kurve"/>
+    <g data-schritt="3" data-teil="punkt">
+      <line id="hilfs-x" class="hilfs"/>
+      <line id="hilfs-y" class="hilfs"/>
+      <circle id="punkt" class="punkt" r="6"/>
+    </g>
+  </svg>
+  <span class="marke" data-schritt="1" style="left: 96%; top: 56%">$x$</span>
+  <span class="marke" data-schritt="1" style="left: 54.4%; top: 4%">$y$</span>
+  <span class="marke zahl" data-schritt="1" style="left: 30.2%; top: 55%">−2</span>
+  <span class="marke zahl" data-schritt="1" style="left: 72.8%; top: 55%">2</span>
+  <span class="marke zahl" data-schritt="1" style="left: 49.5%; top: 22.2%">2</span>
+  <span class="marke zahl" data-schritt="1" style="left: 49.5%; top: 77.8%">−2</span>
+  <span class="marke" data-schritt="3" data-teil="x0" id="marke-x0">$x_0$</span>
+  <span class="marke" data-schritt="3" id="marke-p">$P$</span>
+</div>
+<script>
+  // Ranges of the plot and the picture: x from X[0] to X[1], y from Y[0] to Y[1].
+  const X = [-4.2, 4.2], Y = [-3.2, 3.2];
+  const LINKS = 40, RECHTS = 620, OBEN = 16, UNTEN = 344;
+  const px = (x) => 330 + x * 68;
+  const py = (y) => 180 - y * 50;
+  const X0 = 1;
+  let a = 1, w = 1;
+  const f = (x) => a * Math.sin(w * x);
+
+  const gitter = document.getElementById("gitter");
+  for (let x = -4; x <= 4; x++) {
+    gitter.insertAdjacentHTML("beforeend", `<line class="gitter" x1="${px(x)}" y1="${OBEN}" x2="${px(x)}" y2="${UNTEN}"/>`);
+  }
+  for (let y = -3; y <= 3; y++) {
+    gitter.insertAdjacentHTML("beforeend", `<line class="gitter" x1="${LINKS}" y1="${py(y)}" x2="${RECHTS - 10}" y2="${py(y)}"/>`);
+  }
+
+  const setze = (id, attr) => {
+    const el = document.getElementById(id);
+    for (const k in attr) {
+      el.setAttribute(k, String(attr[k]));
+    }
+  };
+  const lage = (id, x, y) => {
+    const el = document.getElementById(id);
+    el.style.left = (x / 6.4) + "%";
+    el.style.top = (y / 3.6) + "%";
+  };
+  function zeichne() {
+    const punkte = [];
+    for (let i = 0; i <= 400; i++) {
+      const x = X[0] + (X[1] - X[0]) * i / 400;
+      punkte.push(px(x).toFixed(1) + "," + py(Math.max(Y[0], Math.min(Y[1], f(x)))).toFixed(1));
+    }
+    setze("kurve", { d: "M" + punkte.join(" L") });
+    const y0 = f(X0);
+    setze("punkt", { cx: px(X0), cy: py(y0) });
+    setze("hilfs-x", { x1: px(X0), y1: py(0), x2: px(X0), y2: py(y0) });
+    setze("hilfs-y", { x1: px(0), y1: py(y0), x2: px(X0), y2: py(y0) });
+    // x0 on the other side of the axis than the point; P above it, on the side the curve falls to.
+    lage("marke-x0", px(X0), py(0) + (y0 >= 0 ? 18 : -18));
+    lage("marke-p", px(X0) + (f(X0 + 0.01) >= y0 ? -20 : 20), py(y0) - 18);
+  }
+  Erklaer.regler("a", { titel: "$a$", von: 0, bis: 3, wert: 1, schritt: 0.1 }, (v) => {
+    a = v;
+    zeichne();
+  });
+  Erklaer.regler("w", { titel: "$\\omega$", von: 0.2, bis: 4, wert: 1, schritt: 0.1 }, (v) => {
+    w = v;
+    zeichne();
+  });
+</script>

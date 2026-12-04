@@ -1,0 +1,114 @@
+<style>
+  .titel { font-family: var(--serif); font-size: var(--t-xl); line-height: var(--lh-xl); font-weight: 600; margin: 0 0 var(--s2); }
+  .bild { position: relative; width: min(100%, calc((100vh - 150px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; }
+  .bild > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .marke { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1; font-size: var(--t-l); }
+  .hinterlegt { background: var(--paper); padding: 2px 4px; border-radius: var(--r-xs); }
+  .linie { stroke: var(--accent); stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+  .spitze { fill: var(--accent); }
+  .plus { fill: var(--x4); }
+  .minus { fill: var(--x1); }
+  .null { fill: var(--muted); }
+  .zeichen { stroke: var(--sheet); stroke-width: 2.4; stroke-linecap: round; }
+</style>
+<h2 class="titel">Feldlinien zweier Ladungen</h2>
+<div class="bild">
+  <svg viewBox="0 0 640 360" aria-label="Feldlinien zweier Punktladungen">
+    <defs><clipPath id="rand"><rect x="0" y="0" width="640" height="360"/></clipPath></defs>
+    <g data-schritt="2" data-teil="linien" id="linien" clip-path="url(#rand)"></g>
+    <g data-schritt="3" data-teil="richtung" id="spitzen"></g>
+    <g data-schritt="1" data-teil="q1" id="ladung-1"></g>
+    <g data-schritt="1" data-teil="q2" id="ladung-2"></g>
+  </svg>
+  <span class="marke hinterlegt" data-schritt="1" id="marke-1">$q_1$</span>
+  <span class="marke hinterlegt" data-schritt="1" id="marke-2">$q_2$</span>
+</div>
+<script>
+  // Charges in units of the picture: x, y from the middle, q in multiples of e.
+  const E = 100, MX = 320, MY = 180;
+  const LADUNGEN = [{ x: -1.3, y: 0, q: 1 }, { x: 1.3, y: 0, q: -1 }];
+  const LINIEN_JE_LADUNG = 12;
+  const NS = "http://www.w3.org/2000/svg";
+  const neu = (tag, attr, klasse) => {
+    const el = document.createElementNS(NS, tag);
+    for (const k in attr) {
+      el.setAttribute(k, String(attr[k]));
+    }
+    el.setAttribute("class", klasse);
+    return el;
+  };
+
+  function feld(x, y) {
+    let ex = 0, ey = 0;
+    for (const l of LADUNGEN) {
+      const dx = x - l.x, dy = y - l.y, r3 = Math.pow(dx * dx + dy * dy, 1.5) + 1e-9;
+      ex += l.q * dx / r3;
+      ey += l.q * dy / r3;
+    }
+    return [ex, ey];
+  }
+  // One line from a charge, along the field (richtung 1) or against it (-1), until it reaches
+  // another charge or leaves the picture.
+  function linie(start, winkel, richtung) {
+    let x = start.x + 0.08 * Math.cos(winkel), y = start.y + 0.08 * Math.sin(winkel);
+    const p = [[x, y]];
+    for (let i = 0; i < 600; i++) {
+      const [ex, ey] = feld(x, y);
+      const b = Math.hypot(ex, ey);
+      if (b === 0) {
+        break;
+      }
+      x += richtung * 0.02 * ex / b;
+      y += richtung * 0.02 * ey / b;
+      p.push([x, y]);
+      if (Math.abs(x) > 3.6 || Math.abs(y) > 2.1) {
+        break;
+      }
+      if (LADUNGEN.some((l) => l !== start && Math.hypot(x - l.x, y - l.y) < 0.08)) {
+        break;
+      }
+    }
+    return p;
+  }
+  function zeichne() {
+    const linien = document.getElementById("linien"), spitzen = document.getElementById("spitzen");
+    linien.replaceChildren();
+    spitzen.replaceChildren();
+    const summe = LADUNGEN.reduce((s, l) => s + l.q, 0);
+    // Lines start at the positive charges; at the negative ones too when they hold the most.
+    for (const l of LADUNGEN) {
+      if (l.q === 0 || (l.q < 0 && summe >= 0)) {
+        continue;
+      }
+      const n = Math.round(LINIEN_JE_LADUNG * Math.abs(l.q));
+      for (let k = 0; k < n; k++) {
+        const richtung = Math.sign(l.q);
+        const p = linie(l, (k + 0.5) * 2 * Math.PI / n, richtung);
+        linien.appendChild(neu("polyline", { points: p.map(([x, y]) => (MX + x * E).toFixed(1) + "," + (MY - y * E).toFixed(1)).join(" ") }, "linie"));
+        // An arrowhead in the middle of the line, along the field.
+        const m = Math.floor(p.length / 2);
+        if (m < 2) {
+          continue;
+        }
+        const [x0, y0] = p[m - 1], [x1, y1] = p[m];
+        const w = Math.atan2(-(y1 - y0) * richtung, (x1 - x0) * richtung) * 180 / Math.PI;
+        spitzen.appendChild(neu("path", { d: "M5,0 L-5,-4.5 L-5,4.5 z", transform: `translate(${(MX + x1 * E).toFixed(1)},${(MY - y1 * E).toFixed(1)}) rotate(${w.toFixed(1)})` }, "spitze"));
+      }
+    }
+    LADUNGEN.forEach((l, i) => {
+      const g = document.getElementById("ladung-" + (i + 1)), cx = MX + l.x * E, cy = MY - l.y * E;
+      g.replaceChildren(neu("circle", { cx, cy, r: 13 }, l.q > 0 ? "plus" : l.q < 0 ? "minus" : "null"));
+      if (l.q !== 0) {
+        g.appendChild(neu("path", { d: `M${cx - 6},${cy} h12` + (l.q > 0 ? ` M${cx},${cy - 6} v12` : "") }, "zeichen"));
+      }
+      const marke = document.getElementById("marke-" + (i + 1));
+      marke.style.left = (cx / 6.4) + "%";
+      // Below the charge, on the paper so the lines pass under it.
+      marke.style.top = ((cy + 32) / 3.6) + "%";
+    });
+  }
+  Erklaer.regler("q2", { titel: "$q_2$", von: -2, bis: 2, wert: -1, schritt: 0.5, einheit: "e" }, (q) => {
+    LADUNGEN[1].q = q;
+    zeichne();
+  });
+</script>

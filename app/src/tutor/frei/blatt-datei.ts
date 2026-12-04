@@ -1,0 +1,44 @@
+import { fotoAlsBase64 } from "../../ansichten/foto";
+import { ladePdf, pdfTexte } from "../../ansichten/pdf-laden";
+import type { BlattDatei } from "./api";
+
+/** As many pictures as the shell takes for a scan; more pages would only cost. */
+const MAX_SEITEN = 4;
+/** Sharp enough to read, small enough for what the API keeps of a picture. */
+const SEITE_BREITE = 900;
+const QUALITAET = 0.85;
+
+export function istPdf(datei: { name: string; type: string }): boolean {
+  return datei.type === "application/pdf" || datei.name.toLowerCase().endsWith(".pdf");
+}
+
+/** A page of a scan as base64 JPEG. Stays in memory. */
+async function seitenbilder(daten: ArrayBuffer): Promise<string[]> {
+  const pdf = await ladePdf(daten);
+  try {
+    const bilder: string[] = [];
+    for (let seite = 1; seite <= Math.min(pdf.seiten, MAX_SEITEN); seite++) {
+      const leinwand = document.createElement("canvas");
+      await pdf.zeichne(seite, leinwand, SEITE_BREITE);
+      const url = leinwand.toDataURL("image/jpeg", QUALITAET);
+      bilder.push(url.slice(url.indexOf(",") + 1));
+    }
+    return bilder;
+  } finally {
+    pdf.schliesse();
+  }
+}
+
+/** What goes to the tutor: the text of a PDF, the pictures of a scan, or the photo. */
+export async function blattDatei(datei: File): Promise<BlattDatei> {
+  if (!istPdf(datei)) return { name: datei.name, text: null, fotos: [await fotoAlsBase64(datei)] };
+  const daten = await datei.arrayBuffer();
+  // pdf.js takes the buffer over, so the second reading gets a copy.
+  const seiten = await pdfTexte(daten.slice(0));
+  const text = seiten
+    .map((s) => s.text)
+    .join("\n\n")
+    .trim();
+  if (text) return { name: datei.name, text, fotos: [] };
+  return { name: datei.name, text: null, fotos: await seitenbilder(daten) };
+}

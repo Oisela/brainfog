@@ -1,0 +1,305 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { chat, meldeSprecher, type Sprecher } from "../brett/chat";
+import { lies, schreib } from "../einstellungen/speicher";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import type { FreiErgebnis } from "../tutor/frei/api";
+import { sendeAnTutor } from "../tutor/anfrage";
+import { gemerkterHoerenWeg } from "./api";
+
+export type Gespraechsweg = "kette" | "gemini_live";
+export const GESPRAECHSWEG_KEY = "lern.gespraechsweg";
+export const gemerkterGespraechsweg = (): Gespraechsweg =>
+  lies(GESPRAECHSWEG_KEY) === "gemini_live" ? "gemini_live" : "kette";
+export const merkeGespraechsweg = (weg: Gespraechsweg): void => schreib(GESPRAECHSWEG_KEY, weg);
+
+export const LIVE_REGELN_KEY = "lern.liveRegeln";
+/** "Kurze Rückmeldung beim Nachdenken" (LF1): on unless he switched it off. */
+export const QUITTUNG_KEY = "lern.liveQuittung";
+
+/**
+ * What the voice says when the answer keeps him waiting (LF1, der Nutzer 2. 12.: "er ist einfach
+ * still"). Fixed in the code, not from the model, so it costs no turn and comes at once.
+ */
+export const QUITTUNGEN = ["Mhm, okay.", "Ja, Moment.", "Gute Frage, ich schau kurz.", "Okay, ich bereite das vor."];
+/** Without a word from the tutor this long after his sentence ended, the voice acknowledges it. */
+export const QUITTUNG_NACH_MS = 1200;
+
+export const quittungAn = (): boolean => lies(QUITTUNG_KEY) !== "aus";
+export const merkeQuittung = (an: boolean): void => schreib(QUITTUNG_KEY, an ? "an" : "aus");
+
+/** How long a pause ends his turn (`Geduld` in lern-sprache/src/live.rs). */
+export type Geduld = "ungeduldig" | "normal" | "geduldig";
+/** How easily he interrupts the speaking tutor (`Unterbrechen` in lern-sprache/src/live.rs). */
+export type Unterbrechen = "leicht" | "normal" | "schwer";
+
+/** The settings of the live mode (`Regeln`); what is left out keeps its default. */
+export interface LiveRegeln {
+  geduld: Geduld;
+  /** After these words at the end he waits longer ("weil", "aber", "und", "also"). */
+  woerter: string[];
+  /** Silence after which the live mode switches itself off (default 300). */
+  aus_nach_s: number;
+  unterbrechen: Unterbrechen;
+  /** Plan B: when false, the microphone is ignored while the tutor speaks. */
+  unterbrechen_erlaubt: boolean;
+}
+
+// Copy of `Regeln::default` in crates/lern-sprache/src/live.rs; change both together.
+export const STANDARD_REGELN: LiveRegeln = {
+  geduld: "normal",
+  woerter: ["weil", "aber", "und", "also"],
+  aus_nach_s: 300,
+  unterbrechen: "normal",
+  unterbrechen_erlaubt: true,
+};
+
+/** Stored live rules on this device, or `null` when missing or unreadable so the core keeps its defaults. */
+export function gemerkteRegeln(): Partial<LiveRegeln> | null {
+  const roh = lies(LIVE_REGELN_KEY);
+  if (!roh) return null;
+  try {
+    const wert: unknown = JSON.parse(roh);
+    if (!wert || typeof wert !== "object" || Array.isArray(wert)) return null;
+    const obj = wert as Record<string, unknown>;
+    const r: Partial<LiveRegeln> = {};
+    if (obj.geduld === "ungeduldig" || obj.geduld === "normal" || obj.geduld === "geduldig") r.geduld = obj.geduld;
+    if (Array.isArray(obj.woerter) && obj.woerter.every((w) => typeof w === "string")) r.woerter = obj.woerter;
+    if (typeof obj.aus_nach_s === "number" && Number.isFinite(obj.aus_nach_s) && obj.aus_nach_s >= 1) {
+      r.aus_nach_s = obj.aus_nach_s;
+    }
+    if (obj.unterbrechen === "leicht" || obj.unterbrechen === "normal" || obj.unterbrechen === "schwer") {
+      r.unterbrechen = obj.unterbrechen;
+    }
+    if (typeof obj.unterbrechen_erlaubt === "boolean") {
+      r.unterbrechen_erlaubt = obj.unterbrechen_erlaubt;
+    }
+    return Object.keys(r).length > 0 ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+export function merkeRegeln(r: Partial<LiveRegeln>): void {
+  schreib(LIVE_REGELN_KEY, JSON.stringify(r));
+}
+
+/** What the ear in the shell reports (`Meldung`). */
+export type LiveMeldung =
+  | { art: "beginnt"; ausloeser?: string; text?: string; pegel_db?: number }
+  | { art: "teil"; text: string }
+  | { art: "gehoert"; text: string }
+  | { art: "nichts" }
+  | { art: "aus" }
+  | { art: "hinweis"; text: string }
+  | { art: "fehler"; text: string };
+
+/** The shell. An interface, so the live mode can be tested against a fake. */
+export interface LiveApi {
+  start(regeln: Partial<LiveRegeln> | null, melde: (m: LiveMeldung) => void, gespraechsweg?: Gespraechsweg): Promise<void>;
+  stopp(): Promise<void>;
+  /**
+   * Resolves once the sentence is heard to its end, or cut off. `seitMs`: how long ago his sentence
+   * ended, so the shell logs the time to the first sound.
+   */
+  sprich(satz: string, seitMs?: number): Promise<void>;
+  still(): Promise<void>;
+  /** Has the shell make these sentences once and keep them, so they play without waiting. */
+  vorbereiten?(saetze: string[]): Promise<void>;
+}
+
+export const tauriLiveApi: LiveApi = {
+  start: (regeln, melde, gespraechsweg) => {
+    const kanal = new Channel<LiveMeldung>();
+    kanal.onmessage = melde;
+    if (gespraechsweg === "gemini_live") {
+      const turn = new Channel<Pick<FreiErgebnis, "karten" | "vorhaben">>();
+      turn.onmessage = ({ karten, vorhaben }) => freiSteuerung.liveAntwort(karten, vorhaben);
+      return invoke("gemini_live_start", { regeln, kanal, turn });
+    }
+    return invoke("live_start", { regeln, weg: gemerkterHoerenWeg(), kanal });
+  },
+  stopp: () => invoke("live_stopp"),
+  sprich: (satz, seitMs) => invoke("stimme_sprich", { satz, seitMs }),
+  still: () => invoke("stimme_still"),
+  vorbereiten: (saetze) => invoke("stimme_vorbereiten", { saetze }),
+};
+
+/** Why it went off: the reasons of the log in 0.6.5 (button, silence) and a failure. */
+export type LiveGrund = "knopf" | "stille" | "fehler";
+
+export interface LiveZustand {
+  an: boolean;
+  grund: LiveGrund | null;
+  /** Words understood so far while speaking (live transcript, e.g. ElevenLabs Scribe). */
+  teil: string | null;
+  /** Non-fatal German notice, e.g. falling back from Scribe to local recognition. */
+  hinweis: string | null;
+  /** One sentence about what failed. */
+  fehler: string | null;
+}
+
+const AUS: LiveZustand = { an: false, grund: null, teil: null, hinweis: null, fehler: null };
+const NIEMAND = "Der Tutor ist hier gerade nicht da.";
+
+/**
+ * The voice as the `Sprecher` of the whiteboard (`meldeSprecher` in brett/chat.ts): a step waits
+ * until its sentence is said, and a step cut off stops the voice. The sign shows "spricht" meanwhile.
+ */
+export function stimmeSprecher(api: LiveApi, danach: () => "hoert" | null): Sprecher {
+  return (satz, ende) => {
+    if (ende?.aborted) return Promise.resolve();
+    const still = () => void api.still().catch(() => {});
+    ende?.addEventListener("abort", still);
+    chat.setze({ stimme: "spricht" });
+    return api.sprich(satz).finally(() => {
+      ende?.removeEventListener("abort", still);
+      if (chat.zustand().stimme === "spricht") chat.setze({ stimme: danach() });
+    });
+  };
+}
+
+/**
+ * The live mode (0.6.5): once on, he is heard all the time and the tutor's sentences are spoken.
+ * When and whether he is done the shell decides by its rules; here he talks into the tutor like a
+ * question in between (0.6): the board stops at once, the question goes to the tutor, and
+ * `freiSteuerung.frage` lets the board go on after the answer. The buttons come with S5a.
+ */
+export function neuerLive(
+  api: LiveApi = tauriLiveApi,
+  senden: (text: string) => boolean = (text) => sendeAnTutor({ aktion: "weiter", text }),
+) {
+  let z = AUS;
+  let chain = true;
+  /** The board was halted by us, so ours to let go when it was only noise. */
+  let angehalten = false;
+  const hoerer = new Set<() => void>();
+  // When his last sentence ended: the shell logs the time to the acknowledgement and to the answer's first sound.
+  let satzende: number | null = null;
+  const seit = (satz: string) => {
+    const ms = satzende === null ? undefined : Math.round(performance.now() - satzende);
+    if (!QUITTUNGEN.includes(satz)) satzende = null;
+    return ms;
+  };
+  const stimme = stimmeSprecher({ ...api, sprich: (satz) => api.sprich(satz, seit(satz)) }, () =>
+    z.an ? "hoert" : null,
+  );
+  let warte: ReturnType<typeof setTimeout> | null = null;
+  let quittung: Promise<void> | null = null;
+  let zuletzt = -1;
+  const keineQuittung = () => {
+    if (warte !== null) clearTimeout(warte);
+    warte = null;
+  };
+  function quittiere() {
+    warte = null;
+    // Never the same twice in a row.
+    let i = Math.floor(Math.random() * (QUITTUNGEN.length - (zuletzt < 0 ? 0 : 1)));
+    if (zuletzt >= 0 && i >= zuletzt) i++;
+    zuletzt = i;
+    const q = stimme(QUITTUNGEN[i]).catch(() => {});
+    quittung = q.finally(() => {
+      if (quittung === q) quittung = null;
+    });
+  }
+  // The answer's first word ends the wait; one that comes during the acknowledgement plays right behind it.
+  const sprecher: Sprecher = (satz, ende) => {
+    keineQuittung();
+    return quittung ? quittung.then(() => stimme(satz, ende)) : stimme(satz, ende);
+  };
+
+  function setze(neu: Partial<LiveZustand>) {
+    z = { ...z, ...neu };
+    for (const f of hoerer) f();
+  }
+
+  function loslassen() {
+    if (angehalten) chat.setze({ angehalten: false });
+    angehalten = false;
+  }
+
+  function beende(grund: LiveGrund, fehler: string | null = null) {
+    keineQuittung();
+    loslassen();
+    meldeSprecher(null);
+    chat.setze({ stimme: null });
+    setze({ an: false, grund, teil: null, fehler });
+  }
+
+  function melde(m: LiveMeldung) {
+    if (!z.an) return;
+    switch (m.art) {
+      case "beginnt":
+        keineQuittung();
+        setze({ teil: null });
+        chat.setze({ stimme: "nimmt_auf" });
+        if (chat.zustand().spielt && !chat.zustand().angehalten) {
+          chat.setze({ angehalten: true });
+          angehalten = true;
+        }
+        break;
+      case "teil":
+        setze({ teil: m.text || null });
+        break;
+      case "gehoert":
+        setze({ teil: null });
+        chat.setze({ stimme: "hoert" });
+        if (senden(m.text)) {
+          angehalten = false;
+          satzende = performance.now();
+          keineQuittung();
+          if (chain && quittungAn()) warte = setTimeout(quittiere, QUITTUNG_NACH_MS);
+        } else {
+          loslassen();
+          setze({ fehler: NIEMAND });
+        }
+        break;
+      case "nichts":
+        setze({ teil: null });
+        chat.setze({ stimme: "hoert" });
+        loslassen();
+        break;
+      case "hinweis":
+        setze({ hinweis: m.text });
+        break;
+      case "aus":
+        beende("stille");
+        break;
+      case "fehler":
+        beende("fehler", m.text);
+        break;
+    }
+  }
+
+  return {
+    zustand: (): LiveZustand => z,
+    abonniere: (f: () => void) => {
+      hoerer.add(f);
+      return () => hoerer.delete(f);
+    },
+    async ein(regeln: Partial<LiveRegeln> | null = null): Promise<void> {
+      if (z.an) return;
+      setze({ an: true, grund: null, teil: null, hinweis: null, fehler: null });
+      // In the live mode reading aloud is always on.
+      const weg = gemerkterGespraechsweg();
+      chain = weg === "kette";
+      meldeSprecher(chain ? sprecher : null);
+      chat.setze({ stimme: "hoert" });
+      try {
+        await api.start(regeln, melde, weg);
+        if (chain && quittungAn()) void api.vorbereiten?.(QUITTUNGEN).catch(() => {});
+      } catch (e) {
+        beende("fehler", String(e));
+      }
+    },
+    vergissFehler(): void {
+      if (z.fehler) setze({ fehler: null });
+    },
+    async aus(): Promise<void> {
+      if (!z.an) return;
+      beende("knopf");
+      await api.stopp().catch(() => {});
+    },
+  };
+}
+
+export const liveModus = neuerLive();

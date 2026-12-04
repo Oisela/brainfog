@@ -1,0 +1,811 @@
+//! Safety around app updates (S2) as Tauri commands: the check at the first start of a new
+//! version, the list of backups and putting one back into the vault. The rules live in
+//! `lern_core::startpruefung` and `lern_core::backup::wiederherstellen`; this only finds the
+//! files, reads the clock and the app version, and translates errors.
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset, Local};
+use lern_core::backup::wiederherstellen::{self, Wiederhergestellt, Wiederherstellbar};
+use lern_core::startpruefung::{
+    self, Pruefung, Rueckfall, StartBericht, StartMarke, UpdateStand, VaultOrt,
+};
+use lern_core::Vault;
+use tauri::State;
+
+use crate::sicherung::{auto_ordner, backup_basis, daten_ordner, sicherung_err};
+use crate::tutor::TutorState;
+use crate::{aktueller_vault, beende_lektion, lade_vault, AppState};
+
+/// `<app data>/update-stand.json`: survives updates, since the installer leaves that folder.
+fn stand_datei(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(daten_ordner(app)?.join("update-stand.json"))
+}
+
+/// The vault to check: the open one, else the one of the last start. After an update that
+/// broke opening, the window has none open, but the check must still look at it.
+fn vault_pfad(state: &AppState, stand: &UpdateStand) -> Option<PathBuf> {
+    aktueller_vault(state)
+        .ok()
+        .map(|v| v.root().to_path_buf())
+        .or_else(|| stand.vault.as_ref().map(|o| PathBuf::from(&o.pfad)))
+}
+
+pub fn start_in(
+    state: &AppState,
+    datei: &Path,
+    basis: &Path,
+    version: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> StartBericht {
+    let stand = UpdateStand::lade(datei);
+    let pfad = vault_pfad(state, &stand);
+    let pruefung = pfad
+        .as_deref()
+        .map_or(Pruefung::KeinVault, startpruefung::pruefe_vault);
+    let ort = match (&pfad, &pruefung) {
+        (Some(p), Pruefung::Fehler(_)) => Some(VaultOrt {
+            pfad: p.display().to_string(),
+            backups: Vault::open(p)
+                .ok()
+                .and_then(|v| auto_ordner(basis, &v).ok())
+                .map(|b| b.display().to_string()),
+        }),
+        _ => None,
+    };
+    let (mut neu, bericht) = startpruefung::nach_start(stand, version, pruefung, jetzt);
+    if ort.is_some() {
+        neu.vault = ort;
+    }
+    // Not saving only costs the comparison next time; the start itself must go on.
+    if let Err(e) = neu.speichere(datei) {
+        eprintln!("Update-Stand nicht gespeichert: {e}");
+    }
+    bericht
+}
+
+/// Start parameter that goes back to the previous version at once: the way out when even the
+/// shell crashes before it could count two failed starts (`brainfog --vorige-version`).
+pub const VORIGE_VERSION_FLAG: &str = "--vorige-version";
+
+fn marke_datei(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(daten_ordner(app)?.join("start-marke.json"))
+}
+
+/// Counts this start in `marke` and returns the version to go back to, if any (#1316).
+pub fn start_zaehlen(marke: &Path, stand: &Path, version: &str, erzwingen: bool) -> Option<String> {
+    let mut m = StartMarke::lade(marke);
+    let stand = UpdateStand::lade(stand);
+    let ziel = m.beim_start(
+        version,
+        startpruefung::vorige_version(&stand, version),
+        erzwingen,
+    );
+    // Without the count the next start simply counts from one again; the start must go on.
+    if let Err(e) = m.speichere(marke) {
+        eprintln!("Start-Marke nicht gespeichert: {e}");
+    }
+    ziel
+}
+
+/// Held for the whole life of the process; the OS lets go of it when the process ends, even
+/// after a crash. A start that cannot take it runs beside another one (a second click while
+/// the app loads) and must not count as a failed start.
+static LAEUFT: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+/// Whether this is the only running instance; takes the lock in `datei` if so.
+pub fn einzige_instanz(datei: &Path) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(datei)
+    else {
+        // Without the lock file count as before rather than never going back.
+        return true;
+    };
+    if f.try_lock().is_err() {
+        return false;
+    }
+    let _ = LAEUFT.set(f);
+    true
+}
+
+/// First thing at every start, before the window exists: counts the start and, after two
+/// starts of this version that never reached "Start ok", installs the version before it.
+/// Synchronous on purpose: a version that crashes right after setup would kill a background
+/// download and snapshot halfway. On success the app restarts into the old version; if it
+/// fails (offline), this start goes on and the next one tries again.
+/// A test build has no update channel and is never replaced.
+pub fn sicherer_start(app: &tauri::AppHandle) {
+    if crate::sicherung::ist_testinstanz(app) {
+        return;
+    }
+    let (Ok(marke), Ok(stand), Ok(daten)) = (marke_datei(app), stand_datei(app), daten_ordner(app))
+    else {
+        return;
+    };
+    if !einzige_instanz(&daten.join("start-marke.lock")) {
+        return;
+    }
+    let version = app.package_info().version.to_string();
+    let erzwingen = std::env::args_os().any(|a| a == VORIGE_VERSION_FLAG);
+    let Some(ziel) = start_zaehlen(&marke, &stand, &version, erzwingen) else {
+        if erzwingen {
+            eprintln!("{VORIGE_VERSION_FLAG}: keine ältere vorige Version bekannt.");
+        }
+        return;
+    };
+    if let Err(e) = vor_rueckfall_sichern(app, &stand, &ziel) {
+        // Like the second click in the settings: installing does not touch the vault.
+        eprintln!("Sicherung vor dem Rückfall fehlgeschlagen: {e}");
+    }
+    if let Err(e) = tauri::async_runtime::block_on(zurueck_zu(app.clone(), ziel)) {
+        eprintln!("Rückfall fehlgeschlagen: {e}");
+        // No hint for a way back that did not happen.
+        let mut m = StartMarke::lade(&marke);
+        m.rueckfall = None;
+        let _ = m.speichere(&marke);
+    }
+}
+
+/// The snapshot "vor Update" of the vault of the last start; at this point no vault is open.
+fn vor_rueckfall_sichern(app: &tauri::AppHandle, stand: &Path, ziel: &str) -> Result<(), String> {
+    let stand = UpdateStand::lade(stand);
+    let pfad = stand.vault.ok_or("kein Vault bekannt")?.pfad;
+    let vault = Vault::open(Path::new(&pfad)).map_err(|e| e.to_string())?;
+    let dest = auto_ordner(&backup_basis(app)?, &vault)?;
+    let state = tauri::Manager::state::<AppState>(app);
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+    lern_core::backup::snapshot_vor_update(vault.root(), &dest, ziel).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The UI drew its first frame. Returns the automatic way back not yet shown, if any.
+#[tauri::command]
+pub fn start_ok(app: tauri::AppHandle) -> Result<Option<Rueckfall>, String> {
+    let datei = marke_datei(&app)?;
+    let mut m = StartMarke::lade(&datei);
+    let r = m.start_ok(&app.package_info().version.to_string());
+    m.speichere(&datei).map_err(|e| e.to_string())?;
+    Ok(r)
+}
+
+/// The hint about the way back was shown and reported; it does not come again.
+#[tauri::command]
+pub fn rueckfall_quittieren(app: tauri::AppHandle) -> Result<(), String> {
+    let datei = marke_datei(&app)?;
+    let mut m = StartMarke::lade(&datei);
+    m.rueckfall = None;
+    m.speichere(&datei).map_err(|e| e.to_string())
+}
+
+/// The backups of the vault: all of its own folder, and those in the shared folder that carry
+/// its ID. Snapshots before an update lay there, for every vault, until they moved into the
+/// vault's folder.
+fn backups_von(
+    vault: Option<&Vault>,
+    stand: &UpdateStand,
+    basis: &Path,
+) -> Result<Vec<Wiederherstellbar>, String> {
+    let (eigener, id) = match vault {
+        Some(v) => (Some(auto_ordner(basis, v)?), Some(v.info().id.to_string())),
+        None => match &stand.vault {
+            Some(ort) => (
+                ort.backups.as_ref().map(PathBuf::from),
+                wiederherstellen::vault_id(Path::new(&ort.pfad)),
+            ),
+            None => (None, None),
+        },
+    };
+    let Some(eigener) = eigener else {
+        return Ok(Vec::new());
+    };
+    wiederherstellen::wiederherstellbare_fuer(&eigener, basis, id.as_deref()).map_err(sicherung_err)
+}
+
+pub fn backups_in(
+    state: &AppState,
+    datei: &Path,
+    basis: &Path,
+) -> Result<Vec<Wiederherstellbar>, String> {
+    let vault = aktueller_vault(state).ok();
+    backups_von(vault.as_ref(), &UpdateStand::lade(datei), basis)
+}
+
+/// Restores one backup of the list. Only paths the list offers are accepted, so the window
+/// cannot point the restore at any other file. The vault is opened anew afterwards (a lesson
+/// still running ends, the summary is fresh).
+pub fn wiederherstellen_in(
+    state: &AppState,
+    datei: &Path,
+    basis: &Path,
+    pfad: &str,
+) -> Result<Wiederhergestellt, String> {
+    wiederherstellen_mit(state, datei, basis, pfad, |root, sicherung| {
+        wiederherstellen::wiederherstellen(root, Path::new(pfad), sicherung)
+    })
+}
+
+struct VaultGuard<'a> {
+    state: &'a AppState,
+    vault: Option<Vault>,
+}
+
+impl Drop for VaultGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(v) = self.vault.take() {
+            *self.state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        }
+    }
+}
+
+/// [`wiederherstellen_in`] with the core step passed in, so a test can look at the locks.
+fn wiederherstellen_mit(
+    state: &AppState,
+    datei: &Path,
+    basis: &Path,
+    pfad: &str,
+    schritt: impl FnOnce(&Path, &Path) -> lern_core::Result<Wiederhergestellt>,
+) -> Result<Wiederhergestellt, String> {
+    // Held to the end: a commit or log line that lands between the safety backup and the reset
+    // would be lost. A sync still running finishes first. A lesson writes through its own
+    // handle, so the lesson lock counts as well.
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = VaultGuard {
+        state,
+        vault: state.vault.lock().unwrap_or_else(|e| e.into_inner()).take(),
+    };
+    let mut lernen = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
+
+    let stand = UpdateStand::lade(datei);
+    if !backups_von(guard.vault.as_ref(), &stand, basis)?
+        .iter()
+        .any(|w| w.pfad == pfad)
+    {
+        return Err("Dieses Backup steht nicht (mehr) in der Liste.".into());
+    }
+    let (root, sicherung) = match guard.vault.as_ref() {
+        Some(v) => (v.root().to_path_buf(), auto_ordner(basis, v)?),
+        None => {
+            let ort = stand.vault.as_ref().ok_or("Es ist kein Vault bekannt.")?;
+            let backups = ort
+                .backups
+                .as_ref()
+                .ok_or("Der Backup-Ordner dieses Vaults ist nicht bekannt.")?;
+            (PathBuf::from(&ort.pfad), PathBuf::from(backups))
+        }
+    };
+    let w = schritt(&root, &sicherung).map_err(wiederherstellen_err)?;
+    let (neu, _) = lade_vault(&root).map_err(|e| {
+        format!(
+            "Wiederhergestellt, aber der Vault öffnet nicht: {e}. Der Stand davor liegt in {}.",
+            w.sicherung
+        )
+    })?;
+    guard.vault = None;
+    *state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(neu);
+    if let Some(alt) = lernen.take() {
+        beende_lektion(alt);
+    }
+    Ok(w)
+}
+
+fn wiederherstellen_err(e: lern_core::Error) -> String {
+    let text = e.to_string();
+    if text.contains("belongs to another vault") {
+        return "Dieses Backup gehört zu einem anderen Vault; nichts geändert.".into();
+    }
+    if text.contains("no readable ID") {
+        return "Dieser Vault hat keine lesbare ID mehr, darum lässt sich kein Backup zuordnen; nichts geändert.".into();
+    }
+    if text.contains("holds no vault") {
+        return "Im Backup ist kein Vault (vault.json fehlt); nichts geändert.".into();
+    }
+    if let Some(dateien) = text.strip_prefix("the backup holds conflict markers in: ") {
+        return format!("Im Backup stehen Konfliktmarken, in: {dateien}; nichts geändert.");
+    }
+    if text.starts_with("backup not found") {
+        return "Das Backup gibt es nicht mehr; nichts geändert.".into();
+    }
+    if text.starts_with("restoring failed") {
+        return format!("Wiederherstellen fehlgeschlagen: {text}");
+    }
+    sicherung_err(e)
+}
+
+// async: the check reads every lesson; listing and restoring run git and verify bundles.
+
+#[tauri::command]
+pub async fn update_start(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<StartBericht, String> {
+    let version = app.package_info().version.to_string();
+    Ok(start_in(
+        &state,
+        &stand_datei(&app)?,
+        &backup_basis(&app)?,
+        &version,
+        Local::now().fixed_offset(),
+    ))
+}
+
+#[tauri::command]
+pub async fn update_befund_quittieren(app: tauri::AppHandle) -> Result<(), String> {
+    let datei = stand_datei(&app)?;
+    let mut stand = UpdateStand::lade(&datei);
+    stand.quittiere();
+    stand.speichere(&datei).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn backups_liste(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<Wiederherstellbar>, String> {
+    backups_in(&state, &stand_datei(&app)?, &backup_basis(&app)?)
+}
+
+#[tauri::command]
+pub async fn backup_wiederherstellen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    pfad: String,
+) -> Result<Wiederhergestellt, String> {
+    let w = wiederherstellen_in(&state, &stand_datei(&app)?, &backup_basis(&app)?, &pfad)?;
+    // The exchanges belong to a lesson of the state before.
+    tutor.vergiss();
+    crate::brett::wache_beenden(&app);
+    Ok(w)
+}
+
+/// The signed manifest of one release in the public releases repo. Only a plain `x.y.z` gets
+/// in: the version comes from the webview and becomes part of the URL.
+fn manifest_url(version: &str) -> Option<String> {
+    let teile: Vec<&str> = version.split('.').collect();
+    let ok = teile.len() == 3
+        && teile
+            .iter()
+            .all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
+    ok.then(|| {
+        format!("https://github.com/Oisela/lernplattform-releases/releases/download/v{version}/latest.json")
+    })
+}
+
+fn norm_version(s: &str) -> &str {
+    s.trim().trim_start_matches('v')
+}
+
+/// Whether `ziel` is an update target: it must differ from the currently running version
+/// `aktuell`, and match the target version `soll` we asked to install.
+pub fn ist_ziel(aktuell: &str, ziel: &str, soll: &str) -> bool {
+    let a = norm_version(aktuell);
+    let z = norm_version(ziel);
+    let s = norm_version(soll);
+    !z.is_empty() && z != a && z == s
+}
+
+/// Prepends a short German sentence to a raw updater error.
+pub fn updater_err(e: tauri_plugin_updater::Error) -> String {
+    let text = e.to_string();
+    let prefix = match &e {
+        tauri_plugin_updater::Error::Reqwest(_)
+        | tauri_plugin_updater::Error::Network(_)
+        | tauri_plugin_updater::Error::Http(_) => "Keine Verbindung",
+        tauri_plugin_updater::Error::Minisign(_)
+        | tauri_plugin_updater::Error::SignatureUtf8(_)
+        | tauri_plugin_updater::Error::SignedVersionMismatch { .. }
+        | tauri_plugin_updater::Error::MissingSignedVersion => "Signatur passt nicht",
+        tauri_plugin_updater::Error::ReleaseNotFound => "Release nicht gefunden",
+        tauri_plugin_updater::Error::TargetNotFound(_)
+        | tauri_plugin_updater::Error::TargetsNotFound(_)
+        | tauri_plugin_updater::Error::UnsupportedArch
+        | tauri_plugin_updater::Error::UnsupportedOs
+        | tauri_plugin_updater::Error::InvalidUpdaterFormat => {
+            "Kein passendes Paket für dieses System"
+        }
+        tauri_plugin_updater::Error::AuthenticationFailed => "Berechtigung verweigert",
+        tauri_plugin_updater::Error::DebInstallFailed
+        | tauri_plugin_updater::Error::PackageInstallFailed
+        | tauri_plugin_updater::Error::PreviousAppNotRestored(_) => "Installation fehlgeschlagen",
+        _ => {
+            let lower = text.to_lowercase();
+            if lower.contains("signature") || lower.contains("minisign") {
+                "Signatur passt nicht"
+            } else if lower.contains("connect")
+                || lower.contains("network")
+                || lower.contains("timeout")
+                || lower.contains("timed out")
+            {
+                "Keine Verbindung"
+            } else {
+                "Update fehlgeschlagen"
+            }
+        }
+    };
+    format!("{prefix}: {text}")
+}
+
+/// Whether this instance may look for and install updates. A test build (debug build, own data
+/// folder, self-test) has no update channel: installing a release over it would replace it.
+#[tauri::command]
+pub fn update_kanal(app: tauri::AppHandle) -> bool {
+    !crate::sicherung::ist_testinstanz(&app)
+}
+
+/// Installs an older release like a normal update (same pubkey, signature checked) and
+/// restarts. The default comparator only takes newer versions, hence the own one.
+#[tauri::command]
+pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let url = manifest_url(&version).ok_or_else(|| format!("Keine Release-Version: {version}"))?;
+    let url = url
+        .parse::<tauri::Url>()
+        .map_err(|e| format!("Ungültige Update-Adresse: {e}"))?;
+    let soll = version.clone();
+    let mut update = app
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .endpoints(vec![url])
+        .map_err(updater_err)?
+        .version_comparator(move |aktuell, ziel| {
+            ist_ziel(&aktuell.to_string(), &ziel.version.to_string(), &soll)
+        })
+        .build()
+        .map_err(updater_err)?
+        .check()
+        .await
+        .map_err(updater_err)?
+        .ok_or_else(|| format!("v{version} ist für dieses System nicht installierbar."))?;
+    // 30s suffices for the manifest check, but downloading the ~100 MB bundle on slow links needs 900s.
+    update.timeout = Some(std::time::Duration::from_secs(900));
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(updater_err)?;
+    app.restart()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_vault;
+    use std::fs;
+
+    #[test]
+    fn a_second_instance_does_not_get_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let datei = dir.path().join("start-marke.lock");
+        assert!(einzige_instanz(&datei));
+        // Another handle on the same file stands for the second process.
+        let f = fs::OpenOptions::new().write(true).open(&datei).unwrap();
+        assert!(f.try_lock().is_err());
+        assert!(!einzige_instanz(&datei));
+    }
+
+    #[test]
+    fn start_zaehlen_goes_back_on_the_third_start_without_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let marke = dir.path().join("start-marke.json");
+        let stand = dir.path().join("update-stand.json");
+        UpdateStand {
+            version: Some("0.8.15".into()),
+            ..Default::default()
+        }
+        .speichere(&stand)
+        .unwrap();
+        assert_eq!(start_zaehlen(&marke, &stand, "0.8.16", false), None);
+        assert_eq!(start_zaehlen(&marke, &stand, "0.8.16", false), None);
+        assert_eq!(
+            start_zaehlen(&marke, &stand, "0.8.16", false).as_deref(),
+            Some("0.8.15")
+        );
+        let m = StartMarke::lade(&marke);
+        assert_eq!(m.rueckfall.map(|r| r.nach), Some("0.8.15".into()));
+    }
+
+    #[test]
+    fn start_zaehlen_with_the_flag_goes_back_at_once_but_not_to_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let marke = dir.path().join("start-marke.json");
+        let stand = dir.path().join("update-stand.json");
+        assert_eq!(start_zaehlen(&marke, &stand, "0.8.16", true), None);
+        UpdateStand {
+            version: Some("0.8.15".into()),
+            ..Default::default()
+        }
+        .speichere(&stand)
+        .unwrap();
+        assert_eq!(
+            start_zaehlen(&marke, &stand, "0.8.16", true).as_deref(),
+            Some("0.8.15")
+        );
+    }
+
+    #[test]
+    fn manifest_url_takes_only_plain_versions() {
+        assert_eq!(
+            manifest_url("0.4.2").as_deref(),
+            Some("https://github.com/Oisela/lernplattform-releases/releases/download/v0.4.2/latest.json")
+        );
+        for bad in [
+            "",
+            "0.4",
+            "0.4.2.1",
+            "v0.4.2",
+            "0.4.x",
+            "0..2",
+            "0.4.2-rc1",
+            "0.4.2/../../x",
+            "0.4.2?x=1",
+            " 0.4.2",
+            "１.2.3",
+        ] {
+            assert_eq!(manifest_url(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn ist_ziel_prueft_aktuell_ziel_und_soll() {
+        // Fall 1: Ziel release passt zu Soll und unterscheidet sich von Aktuell
+        assert!(ist_ziel("0.5.0", "0.4.0", "0.4.0"));
+        // Fall 2: Ziel release entspricht bereits der aktuellen Version
+        assert!(!ist_ziel("0.4.0", "0.4.0", "0.4.0"));
+        // Fall 3: Ziel release passt nicht zur gesuchten Soll-Version
+        assert!(!ist_ziel("0.5.0", "0.3.0", "0.4.0"));
+        // Weiterer Fall: Neuere Version vom Server passt nicht zum Soll
+        assert!(!ist_ziel("0.5.0", "0.6.0", "0.4.0"));
+        // Präfix v wird toleriert
+        assert!(ist_ziel("v0.5.0", "v0.4.0", "0.4.0"));
+    }
+
+    #[test]
+    fn updater_err_stellt_deutsche_erklaerung_voran() {
+        let e1 = tauri_plugin_updater::Error::ReleaseNotFound;
+        assert!(updater_err(e1).starts_with("Release nicht gefunden:"));
+
+        let e2 = tauri_plugin_updater::Error::MissingSignedVersion;
+        assert!(updater_err(e2).starts_with("Signatur passt nicht:"));
+
+        let e3 = tauri_plugin_updater::Error::AuthenticationFailed;
+        assert!(updater_err(e3).starts_with("Berechtigung verweigert:"));
+
+        let e4 = tauri_plugin_updater::Error::Network("connection refused".into());
+        assert!(updater_err(e4).starts_with("Keine Verbindung:"));
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = lern_core::sync::git_command()
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn jetzt() -> DateTime<FixedOffset> {
+        Local::now().fixed_offset()
+    }
+
+    struct Umgebung {
+        tmp: tempfile::TempDir,
+        root: PathBuf,
+        datei: PathBuf,
+        basis: PathBuf,
+    }
+
+    fn umgebung() -> Umgebung {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vault");
+        Vault::init(&root).unwrap();
+        let daten = tmp.path().join("daten");
+        Umgebung {
+            datei: daten.join("update-stand.json"),
+            basis: daten.join("backups"),
+            root,
+            tmp,
+        }
+    }
+
+    #[test]
+    fn first_start_of_a_new_version_with_a_new_error_reports_it() {
+        let u = umgebung();
+        let state = AppState::default();
+        // no vault known yet: nothing to check
+        let b = start_in(&state, &u.datei, &u.basis, "0.4.0", jetzt());
+        assert!(b.befund.is_none() && !b.neue_version);
+
+        open_vault(&state, &u.root).unwrap();
+        let b = start_in(&state, &u.datei, &u.basis, "0.4.0", jetzt());
+        assert!(b.befund.is_none());
+
+        let lektionen = u.root.join("lektionen");
+        fs::create_dir_all(&lektionen).unwrap();
+        fs::write(lektionen.join("kaputt.md"), "kein frontmatter\n").unwrap();
+        let b = start_in(&state, &u.datei, &u.basis, "0.5.0", jetzt());
+        assert!(b.neue_version);
+        assert_eq!(b.vorige.unwrap().version, "0.4.0");
+        let befund = b.befund.unwrap();
+        assert!(
+            befund
+                .neue_fehler
+                .iter()
+                .all(|f| f.starts_with("lektionen/kaputt.md")),
+            "{befund:?}"
+        );
+
+        // a new window that could not open the vault still checks the remembered one
+        let leer = AppState::default();
+        let b = start_in(&leer, &u.datei, &u.basis, "0.5.0", jetzt());
+        assert!(b.befund.is_some());
+        fs::remove_file(lektionen.join("kaputt.md")).unwrap();
+        let b = start_in(&leer, &u.datei, &u.basis, "0.5.0", jetzt());
+        assert!(b.befund.is_none(), "gone once the error is fixed");
+        let stand = UpdateStand::lade(&u.datei);
+        assert_eq!(stand.vault.unwrap().pfad, u.root.display().to_string());
+    }
+
+    #[test]
+    fn a_vault_that_stops_opening_after_an_update_is_reported() {
+        let u = umgebung();
+        let state = AppState::default();
+        open_vault(&state, &u.root).unwrap();
+        start_in(&state, &u.datei, &u.basis, "0.4.0", jetzt());
+        fs::write(u.root.join("vault.json"), "{kaputt").unwrap();
+        let b = start_in(&AppState::default(), &u.datei, &u.basis, "0.5.0", jetzt());
+        assert!(b.befund.unwrap().vault_fehler.is_some());
+    }
+
+    #[test]
+    fn list_and_restore_only_what_the_list_offers() {
+        let u = umgebung();
+        let state = AppState::default();
+        assert!(backups_in(&state, &u.datei, &u.basis).unwrap().is_empty());
+
+        git(&u.root, &["init", "-q", "-b", "main"]);
+        fs::write(u.root.join("notiz.md"), "eins\n").unwrap();
+        git(&u.root, &["add", "-A"]);
+        git(&u.root, &["commit", "-q", "-m", "eins"]);
+        open_vault(&state, &u.root).unwrap();
+        let neu = crate::sicherung::backup_jetzt_in(&state, &u.basis).unwrap();
+        // a snapshot from before the move into the vault's folder is listed too
+        let alt = lern_core::backup::snapshot_vor_update(&u.root, &u.basis, "0.4.0").unwrap();
+        let liste = backups_in(&state, &u.datei, &u.basis).unwrap();
+        assert_eq!(liste.len(), 2, "{liste:?}");
+        assert!(liste
+            .iter()
+            .any(|w| w.pfad == alt.backup.pfad.display().to_string()));
+
+        fs::write(u.root.join("notiz.md"), "zwei\n").unwrap();
+        let fremd = u.tmp.path().join("fremd.bundle");
+        fs::copy(&neu.eintrag.pfad, &fremd).unwrap();
+        let err =
+            wiederherstellen_in(&state, &u.datei, &u.basis, fremd.to_str().unwrap()).unwrap_err();
+        assert!(err.contains("nicht (mehr) in der Liste"), "{err}");
+        assert_eq!(
+            fs::read_to_string(u.root.join("notiz.md")).unwrap(),
+            "zwei\n"
+        );
+
+        let w = wiederherstellen_in(&state, &u.datei, &u.basis, &neu.eintrag.pfad).unwrap();
+        assert_eq!(
+            fs::read_to_string(u.root.join("notiz.md")).unwrap(),
+            "eins\n"
+        );
+        let eigener = auto_ordner(&u.basis, &Vault::open(&u.root).unwrap()).unwrap();
+        assert!(Path::new(&w.sicherung).starts_with(&eigener));
+        assert_eq!(backups_in(&state, &u.datei, &u.basis).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_broken_vault_is_offered_only_its_own_backups() {
+        let u = umgebung();
+        let fremd = u.tmp.path().join("fremd");
+        Vault::init(&fremd).unwrap();
+        for root in [&u.root, &fremd] {
+            git(root, &["init", "-q", "-b", "main"]);
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-q", "-m", "eins"]);
+        }
+        let state = AppState::default();
+        open_vault(&state, &u.root).unwrap();
+        start_in(&state, &u.datei, &u.basis, "0.4.0", jetzt());
+        let eigenes = lern_core::backup::snapshot_vor_update(&u.root, &u.basis, "0.5.0").unwrap();
+        let fremdes = lern_core::backup::snapshot_vor_update(&fremd, &u.basis, "0.5.0").unwrap();
+
+        // the S2 case: after the update the vault does not open any more
+        fs::write(u.root.join("vault.json"), "{kaputt").unwrap();
+        let leer = AppState::default();
+        let liste = backups_in(&leer, &u.datei, &u.basis).unwrap();
+        let pfade: Vec<&str> = liste.iter().map(|w| w.pfad.as_str()).collect();
+        assert_eq!(pfade, [eigenes.backup.pfad.display().to_string()]);
+
+        let err = wiederherstellen_in(
+            &leer,
+            &u.datei,
+            &u.basis,
+            &fremdes.backup.pfad.display().to_string(),
+        )
+        .unwrap_err();
+        assert!(err.contains("nicht (mehr) in der Liste"), "{err}");
+        assert_eq!(
+            fs::read_to_string(u.root.join("vault.json")).unwrap(),
+            "{kaputt"
+        );
+
+        let pfad = eigenes.backup.pfad.display().to_string();
+        wiederherstellen_in(&leer, &u.datei, &u.basis, &pfad).unwrap();
+        assert_eq!(aktueller_vault(&leer).unwrap().root(), u.root);
+    }
+
+    #[test]
+    fn conflict_markers_in_a_backup_are_explained_in_german() {
+        let e = lern_core::Error::Git("the backup holds conflict markers in: a.md, b.md".into());
+        assert_eq!(
+            wiederherstellen_err(e),
+            "Im Backup stehen Konfliktmarken, in: a.md, b.md; nichts geändert."
+        );
+    }
+
+    #[test]
+    fn the_locks_are_held_for_the_whole_restore() {
+        let u = umgebung();
+        git(&u.root, &["init", "-q", "-b", "main"]);
+        git(&u.root, &["add", "-A"]);
+        git(&u.root, &["commit", "-q", "-m", "eins"]);
+        let state = AppState::default();
+        open_vault(&state, &u.root).unwrap();
+        let neu = crate::sicherung::backup_jetzt_in(&state, &u.basis).unwrap();
+
+        let w = wiederherstellen_mit(
+            &state,
+            &u.datei,
+            &u.basis,
+            &neu.eintrag.pfad,
+            |root, sicherung| {
+                assert_eq!(crate::aktueller_vault(&state).unwrap_err(), crate::NO_VAULT);
+                assert_eq!(
+                    crate::checkout_schreiben(&state, "test", None, None).unwrap_err(),
+                    crate::NO_VAULT
+                );
+                assert!(state.lernen.try_lock().is_err(), "lesson lock is free");
+                assert!(state.git_lauf.try_lock().is_err(), "sync could start");
+                wiederherstellen::wiederherstellen(root, Path::new(&neu.eintrag.pfad), sicherung)
+            },
+        );
+        assert!(w.is_ok(), "{w:?}");
+        // and all of them are free again
+        assert!(crate::aktueller_vault(&state).is_ok());
+        assert!(state.vault.try_lock().is_ok());
+        assert!(state.lernen.try_lock().is_ok());
+        assert!(state.git_lauf.try_lock().is_ok());
+    }
+
+    #[test]
+    fn wiederherstellen_setzt_bei_fehler_alten_vault_zurueck() {
+        let u = umgebung();
+        git(&u.root, &["init", "-q", "-b", "main"]);
+        git(&u.root, &["add", "-A"]);
+        git(&u.root, &["commit", "-q", "-m", "eins"]);
+        let state = AppState::default();
+        open_vault(&state, &u.root).unwrap();
+        let neu = crate::sicherung::backup_jetzt_in(&state, &u.basis).unwrap();
+        let alter_root = crate::aktueller_vault(&state).unwrap().root().to_path_buf();
+
+        let fehler = wiederherstellen_mit(
+            &state,
+            &u.datei,
+            &u.basis,
+            &neu.eintrag.pfad,
+            |_root, _sicherung| Err(lern_core::Error::Git("simulierter Fehler".into())),
+        );
+        assert!(fehler.is_err());
+        assert_eq!(crate::aktueller_vault(&state).unwrap().root(), alter_root);
+    }
+}

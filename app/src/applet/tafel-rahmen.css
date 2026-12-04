@@ -1,0 +1,51 @@
+/* Base of a tafel page (docs/format/tafeln.md): the app's paper, ink and type. Unlike an applet
+   the page scrolls; everything else is the page's own <style>. */
+html {
+  background: var(--paper);
+  color: var(--ink);
+}
+/* A page the tutor builds often brings a white page and bare controls (test Z1: white on the dark
+   board, tiny sliders). The page ground is the app's in every theme; controls get a size to work
+   with, which the page's own rules may still set. */
+html,
+body {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+}
+input[type="range"] {
+  min-width: 220px;
+  height: 32px;
+  accent-color: var(--accent);
+}
+/* A canvas the tutor draws on paints its own ink, made for white (test Z1b: a dark grey legend on the
+   dark board). In the dark themes it gets a light ground, the dark theme's ink; no filter, as
+   colours and brightness carry physics (intensity, sign; PR 567). The kit's canvas lies on the kit's
+   sheet and draws with the theme's ink, so it keeps that ground. */
+html[data-theme="dunkel"] :not(.kit-zeichnung) > canvas {
+  background: var(--ink);
+  border-radius: var(--r-sm);
+}
+button,
+select,
+input:not([type="checkbox"]):not([type="radio"]) {
+  font: inherit;
+  min-height: 32px;
+}
+body {
+  margin: 0;
+  padding: var(--s4) var(--s6);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  -webkit-font-smoothing: antialiased;
+}
+.tafel-fehler {
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--bad);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}

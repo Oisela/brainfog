@@ -1,0 +1,36 @@
+/* Filing a whiteboard without a Cortex into one on this device (0.7, I6). */
+.wb-kachel-gruppe {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: min-content;
+}
+
+.wb-einsortieren {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.wb-einsortieren-wahl {
+  width: 100%;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  border-radius: var(--r-sm);
+}
+
+.wb-einsortieren-fehler {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--bad);
+}
+
+/* Asking before a whiteboard is deleted (0.8.11, B5): the question wraps under its tile. */
+.wb-loeschen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}

@@ -1,0 +1,728 @@
+//! Agent loop of the teaching engine (`docs/LEHRMOTOR-SPEZ.md` §3.1, §3.5, §5).
+//!
+//! The session log is the only truth: every request rebuilds the conversation from the
+//! `agent_*` events in `sitzungen/` ([`lade`]), saves the input before any model runs, and
+//! appends each model message and each tool result as soon as it exists. A crash therefore costs
+//! at most the call that was running. Prices are never written; [`Turn::kosten_usd`] computes
+//! them from the logged tokens when read. Format: `docs/format/agent.md`.
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+use lern_core::dialog::{
+    Bitte, Ergebnis, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef,
+    Werkzeugkasten,
+};
+use lern_core::ki::{self, Verbrauch};
+use lern_core::log::{self, Event};
+use lern_core::{Id, Vault};
+use lern_ki_http::{bezahlt, budget_stopp, gesagt, Anbieter, HttpFehler, TutorFehler};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub const ORDNER: &str = "sitzungen";
+/// `zweck` in `ausgaben/`.
+pub const ZWECK: &str = "agent";
+/// Calls per turn; the last one has no tools, so a turn always ends in words.
+pub const MAX_RUNDEN: usize = 8;
+/// Result of a tool call that has none in the log (crash or cut turn). The API refuses a
+/// `tool_use` without its `tool_result`.
+pub const UNTERBROCHEN: &str = "Unterbrochen: Dieser Werkzeugaufruf hat kein Ergebnis bekommen.";
+
+/// Wording is German because the app shows these messages as they are.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentFehler {
+    #[error("Modelle nicht eingerichtet: Für den Platz „{0}“ ist kein Modell gewählt.")]
+    NichtEingerichtet(&'static str),
+    #[error("Die Eingabe ist leer.")]
+    LeereEingabe,
+    #[error("In dieser Sitzung läuft schon ein Zug.")]
+    LaeuftSchon,
+    #[error("Diese Sitzung gibt es nicht.")]
+    Unbekannt,
+    #[error(transparent)]
+    Ki(#[from] ki::KiFehler),
+    #[error(transparent)]
+    Kern(#[from] lern_core::Error),
+    #[error(transparent)]
+    Tutor(#[from] TutorFehler),
+    #[error(transparent)]
+    Http(#[from] HttpFehler),
+}
+
+pub type Result<T> = std::result::Result<T, AgentFehler>;
+
+// ---------------------------------------------------------------------------
+// Model slots and tools
+
+/// The three model slots (§3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platz {
+    /// Conversation and the practice pipeline.
+    Stark,
+    /// Background work where possible.
+    Guenstig,
+    /// Figures and page images.
+    Vision,
+}
+
+/// Which model sits in which slot. Empty slots stay empty: there is no silent fallback.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Modelle {
+    pub stark: Option<String>,
+    pub guenstig: Option<String>,
+    pub vision: Option<String>,
+}
+
+impl Modelle {
+    pub fn fuer(&self, platz: Platz) -> Result<&str> {
+        let (wahl, name) = match platz {
+            Platz::Stark => (&self.stark, "stark"),
+            Platz::Guenstig => (&self.guenstig, "günstig"),
+            Platz::Vision => (&self.vision, "Vision"),
+        };
+        wahl.as_deref()
+            .filter(|m| !m.trim().is_empty())
+            .ok_or(AgentFehler::NichtEingerichtet(name))
+    }
+}
+
+type Ausfuehrung = Box<dyn FnMut(&Value) -> Ergebnis + Send>;
+
+/// The tools of an agent and the model slots its tools may use.
+pub struct Registry {
+    pub modelle: Modelle,
+    werkzeuge: Vec<(WerkzeugDef, Ausfuehrung)>,
+}
+
+impl Registry {
+    pub fn neu(modelle: Modelle) -> Self {
+        Registry {
+            modelle,
+            werkzeuge: Vec::new(),
+        }
+    }
+
+    /// A later tool with the same name replaces the earlier one.
+    pub fn melde(
+        &mut self,
+        def: WerkzeugDef,
+        ausfuehrung: impl FnMut(&Value) -> Ergebnis + Send + 'static,
+    ) {
+        self.werkzeuge.retain(|(d, _)| d.name != def.name);
+        self.werkzeuge.push((def, Box::new(ausfuehrung)));
+    }
+}
+
+impl Werkzeugkasten for Registry {
+    fn werkzeuge(&self) -> Vec<WerkzeugDef> {
+        self.werkzeuge.iter().map(|(d, _)| d.clone()).collect()
+    }
+
+    fn ausfuehren(&mut self, aufruf: &WerkzeugAufruf) -> Ergebnis {
+        let Some((def, f)) = self
+            .werkzeuge
+            .iter_mut()
+            .find(|(d, _)| d.name == aufruf.name)
+        else {
+            return Ergebnis::nein(format!("Unbekanntes Werkzeug {}.", aufruf.name));
+        };
+        match repariere(&aufruf.eingabe, &def.schema) {
+            Some(eingabe) => f(&eingabe),
+            None => Ergebnis::nein("Die Argumente müssen ein JSON-Objekt sein."),
+        }
+    }
+}
+
+/// The one place that mends tool arguments (§3.1): an object sent as a string, and a property
+/// that the schema wants as object or array but came as JSON text. Anything else that is not an
+/// object goes back to the model as an error, so it can try again.
+fn repariere(eingabe: &Value, schema: &Value) -> Option<Value> {
+    let mut e = match eingabe {
+        Value::Null => json!({}),
+        Value::String(s) => serde_json::from_str(s).ok()?,
+        v => v.clone(),
+    };
+    let obj = e.as_object_mut()?;
+    for (k, v) in obj.iter_mut() {
+        let want = schema["properties"][k]["type"].as_str();
+        if let (Some(t @ ("object" | "array")), Value::String(s)) = (want, &*v) {
+            if let Ok(p) = serde_json::from_str::<Value>(s) {
+                if (t == "object" && p.is_object()) || (t == "array" && p.is_array()) {
+                    *v = p;
+                }
+            }
+        }
+    }
+    Some(e)
+}
+
+// ---------------------------------------------------------------------------
+// One turn at a time
+
+static LAUFEND: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
+
+/// Holds the turn of one session; dropping it frees the session.
+#[derive(Debug)]
+pub struct Sperre(Id);
+
+impl Drop for Sperre {
+    fn drop(&mut self) {
+        LAUFEND
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// At most one turn per session and process (§3.1).
+pub fn belege(sitzung: Id) -> Result<Sperre> {
+    let mut laufend = LAUFEND.lock().unwrap_or_else(|e| e.into_inner());
+    if !laufend.insert(sitzung) {
+        return Err(AgentFehler::LaeuftSchon);
+    }
+    Ok(Sperre(sitzung))
+}
+
+// ---------------------------------------------------------------------------
+// The session log
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "art", rename_all = "lowercase")]
+enum Gespeichert {
+    Text {
+        text: String,
+    },
+    Aufruf {
+        id: String,
+        name: String,
+        eingabe: Value,
+    },
+    Ergebnis {
+        id: String,
+        text: String,
+        fehler: bool,
+    },
+}
+
+fn gespeichert(t: &Teil) -> Option<Gespeichert> {
+    Some(match t {
+        Teil::Text(text) => Gespeichert::Text { text: text.clone() },
+        Teil::Aufruf(a) => Gespeichert::Aufruf {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            eingabe: a.eingabe.clone(),
+        },
+        Teil::Ergebnis { id, text, fehler } => Gespeichert::Ergebnis {
+            id: id.clone(),
+            text: text.clone(),
+            fehler: *fehler,
+        },
+        // Binary data never goes into the log; the agent takes text only.
+        Teil::Bild { .. } => return None,
+    })
+}
+
+fn teil(g: Gespeichert) -> Teil {
+    match g {
+        Gespeichert::Text { text } => Teil::Text(text),
+        Gespeichert::Aufruf { id, name, eingabe } => {
+            Teil::Aufruf(WerkzeugAufruf { id, name, eingabe })
+        }
+        Gespeichert::Ergebnis { id, text, fehler } => Teil::Ergebnis { id, text, fehler },
+    }
+}
+
+/// A session as rebuilt from its log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sitzung {
+    pub id: Id,
+    /// The strong model at the start, stamped into the session.
+    pub modell: String,
+    /// Ready to send: every tool call has a result and the roles alternate.
+    pub nachrichten: Vec<Nachricht>,
+}
+
+/// Starts a session with the strong model as its stamp. Without one nothing is written.
+pub fn starte(vault: &Vault, modelle: &Modelle) -> Result<Id> {
+    let modell = modelle.fuer(Platz::Stark)?;
+    let id = Id::new();
+    schreibe(vault, id, "agent_start", json!({"modell": modell}))?;
+    Ok(id)
+}
+
+fn schreibe(vault: &Vault, sitzung: Id, art: &str, felder: Value) -> Result<()> {
+    let Value::Object(mut e) = felder else {
+        unreachable!("events are built as objects");
+    };
+    e.insert("art".into(), art.into());
+    e.insert("sitzung".into(), sitzung.to_string().into());
+    log::append(&vault.path(ORDNER), &ki::geraet(vault)?, e)?;
+    Ok(())
+}
+
+/// Appends a message and returns its id.
+fn schreibe_nachricht(vault: &Vault, sitzung: Id, n: &Nachricht) -> Result<Id> {
+    let id = Id::new();
+    let rolle = match n.rolle {
+        Rolle::Nutzer => "nutzer",
+        Rolle::Modell => "modell",
+    };
+    let teile: Vec<Gespeichert> = n.teile.iter().filter_map(gespeichert).collect();
+    let mut felder = json!({"id": id.to_string(), "rolle": rolle, "teile": teile});
+    if let Some(roh) = &n.roh {
+        felder["roh"] = roh.clone();
+    }
+    schreibe(vault, sitzung, "agent_nachricht", felder)?;
+    Ok(id)
+}
+
+fn ereignisse(vault: &Vault, sitzung: Id) -> Result<Vec<Event>> {
+    let kennung = sitzung.to_string();
+    Ok(log::read_all(&vault.path(ORDNER))?
+        .events
+        .into_iter()
+        .filter(|e| e.get("sitzung").and_then(Value::as_str) == Some(kennung.as_str()))
+        .collect())
+}
+
+/// Rebuilds a session from the log. A message line that does not parse is skipped, like a
+/// torn line.
+pub fn lade(vault: &Vault, sitzung: Id) -> Result<Sitzung> {
+    let mut modell = None;
+    let mut nachrichten = Vec::new();
+    for e in ereignisse(vault, sitzung)? {
+        match e.get("art").and_then(Value::as_str) {
+            Some("agent_start") => {
+                modell = e.get("modell").and_then(Value::as_str).map(String::from);
+            }
+            Some("agent_nachricht") => {
+                let rolle = match e.get("rolle").and_then(Value::as_str) {
+                    Some("nutzer") => Rolle::Nutzer,
+                    Some("modell") => Rolle::Modell,
+                    _ => continue,
+                };
+                let Ok(teile) = serde_json::from_value::<Vec<Gespeichert>>(
+                    e.get("teile").cloned().unwrap_or_default(),
+                ) else {
+                    continue;
+                };
+                nachrichten.push(Nachricht {
+                    rolle,
+                    teile: teile.into_iter().map(teil).collect(),
+                    roh: e.get("roh").cloned(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(Sitzung {
+        id: sitzung,
+        modell: modell.ok_or(AgentFehler::Unbekannt)?,
+        nachrichten: ordne(nachrichten),
+    })
+}
+
+/// Makes a rebuilt history sendable: an empty model answer is left out (the API refuses empty
+/// content, and the session would fail on every later turn), a tool call without result gets
+/// [`UNTERBROCHEN`], and user messages in a row (a turn whose model call failed) become one,
+/// results first.
+fn ordne(nachrichten: Vec<Nachricht>) -> Vec<Nachricht> {
+    let mut aus: Vec<Nachricht> = Vec::new();
+    let mut offen: Vec<String> = Vec::new();
+    for n in nachrichten {
+        match n.rolle {
+            Rolle::Modell if leer(&n) => {}
+            Rolle::Modell => {
+                schliesse(&mut aus, &mut offen);
+                offen = n
+                    .teile
+                    .iter()
+                    .filter_map(|t| match t {
+                        Teil::Aufruf(a) => Some(a.id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                aus.push(n);
+            }
+            Rolle::Nutzer => {
+                for t in &n.teile {
+                    if let Teil::Ergebnis { id, .. } = t {
+                        offen.retain(|o| o != id);
+                    }
+                }
+                schliesse(&mut aus, &mut offen);
+                match aus.last_mut() {
+                    Some(l) if l.rolle == Rolle::Nutzer => l.teile.extend(n.teile),
+                    _ => aus.push(n),
+                }
+            }
+        }
+    }
+    schliesse(&mut aus, &mut offen);
+    aus
+}
+
+/// Nothing to send back: `roh` is what goes out when it is there.
+fn leer(n: &Nachricht) -> bool {
+    match &n.roh {
+        Some(Value::Array(a)) => a.is_empty(),
+        Some(_) => false,
+        None => n.teile.is_empty(),
+    }
+}
+
+/// Answers the open calls of the last model message in a user message right after it.
+fn schliesse(aus: &mut Vec<Nachricht>, offen: &mut Vec<String>) {
+    if offen.is_empty() {
+        return;
+    }
+    let ergebnisse = offen.drain(..).map(|id| Teil::Ergebnis {
+        id,
+        text: UNTERBROCHEN.into(),
+        fehler: true,
+    });
+    // `offen` is only set right after a model message, so this is always a new user message;
+    // a following user message merges into it, which keeps the results first.
+    aus.push(Nachricht {
+        rolle: Rolle::Nutzer,
+        teile: ergebnisse.collect(),
+        roh: None,
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Usage per turn
+
+/// One turn as logged: every model call is a step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    pub turn: Id,
+    /// The user message that started it.
+    pub nachricht: Id,
+    pub modell: String,
+    pub schritte: Vec<Verbrauch>,
+}
+
+impl Turn {
+    /// From the current price table; nothing about money is ever stored.
+    pub fn kosten_usd(&self) -> f64 {
+        self.schritte
+            .iter()
+            .map(|v| v.kosten_usd(&self.modell))
+            .sum()
+    }
+}
+
+/// All turns of a session, oldest first. A line that does not parse is skipped.
+pub fn turns(vault: &Vault, sitzung: Id) -> Result<Vec<Turn>> {
+    Ok(ereignisse(vault, sitzung)?
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("agent_turn"))
+        .filter_map(|e| {
+            let id = |k: &str| e.get(k)?.as_str()?.parse::<Id>().ok();
+            Some(Turn {
+                turn: id("turn")?,
+                nachricht: id("nachricht")?,
+                modell: e.get("modell")?.as_str()?.to_string(),
+                schritte: serde_json::from_value(e.get("schritte")?.clone()).ok()?,
+            })
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// The loop
+
+/// A finished turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentAntwort {
+    pub text: String,
+    pub stop: Stop,
+    pub kosten_usd: f64,
+    /// Problems after a paid call; the answer is still valid.
+    pub warnungen: Vec<String>,
+}
+
+/// One request: lock → rebuild from the log → save the input → up to [`MAX_RUNDEN`] calls,
+/// each answer and each tool result saved as it comes → usage of the turn into the log.
+///
+/// `anbieter` gets the model stamped into the session. Text deltas go to `text`. If a call fails,
+/// the turn is logged with the steps it had and the error comes back; the log stays sendable.
+#[allow(clippy::too_many_arguments)]
+pub async fn zug<A, F>(
+    vault: &Vault,
+    sitzung: Id,
+    registry: &mut Registry,
+    system: &str,
+    prompt_version: u32,
+    eingabe: &str,
+    anbieter: F,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<AgentAntwort>
+where
+    A: Anbieter,
+    F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
+{
+    if eingabe.trim().is_empty() {
+        return Err(AgentFehler::LeereEingabe);
+    }
+    let _sperre = belege(sitzung)?;
+    let mut s = lade(vault, sitzung)?;
+    let eingabe = Nachricht::nutzer(eingabe.trim());
+    // Save first: if this fails, no model runs.
+    let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
+    s.nachrichten.push(eingabe);
+    let nachrichten = ordne(s.nachrichten);
+    let anbieter = anbieter(&s.modell)?;
+
+    let mut bitte = Bitte {
+        system: system.to_string(),
+        nachrichten,
+        werkzeuge: registry.werkzeuge(),
+        wahl: Wahl::Auto,
+    };
+    let mut schritte = Vec::new();
+    let mut gesamt = String::new();
+    let mut warnungen = Vec::new();
+    let mut kosten_usd = 0.0;
+    let mut ergebnis = Ok(Stop::Ende);
+    for runde in 0..MAX_RUNDEN {
+        if runde + 1 == MAX_RUNDEN {
+            bitte.wahl = Wahl::Keine;
+        }
+        let mut neu = !gesamt.is_empty();
+        let mut stueck = |d: &str| {
+            if std::mem::take(&mut neu) {
+                gesamt.push_str("\n\n");
+                text("\n\n");
+            }
+            gesamt.push_str(d);
+            text(d);
+        };
+        let antwort = bezahlt(
+            &anbieter,
+            vault,
+            ZWECK,
+            prompt_version,
+            Some(sitzung),
+            &bitte,
+            &mut stueck,
+            &mut warnungen,
+        )
+        .await;
+        let (z, k) = match antwort {
+            Ok(a) => a,
+            Err(e) => {
+                ergebnis = Err(AgentFehler::from(budget_stopp(e)));
+                break;
+            }
+        };
+        kosten_usd += k;
+        schritte.push(z.verbrauch);
+        let stop = z.stop.clone();
+        let aufrufe = z.aufrufe.clone();
+        let gesagt = gesagt(z);
+        if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
+            ergebnis = Err(e);
+            break;
+        }
+        bitte.nachrichten.push(gesagt);
+        if stop != Stop::Werkzeug || aufrufe.is_empty() {
+            ergebnis = Ok(stop);
+            break;
+        }
+        let teile = aufrufe
+            .iter()
+            .map(|a| {
+                let e = registry.ausfuehren(a);
+                Teil::Ergebnis {
+                    id: a.id.clone(),
+                    text: e.text,
+                    fehler: e.fehler,
+                }
+            })
+            .collect();
+        let ergebnisse = Nachricht {
+            rolle: Rolle::Nutzer,
+            teile,
+            roh: None,
+        };
+        if let Err(e) = schreibe_nachricht(vault, sitzung, &ergebnisse) {
+            ergebnis = Err(e);
+            break;
+        }
+        bitte.nachrichten.push(ergebnisse);
+    }
+
+    let turn = json!({
+        "turn": Id::new().to_string(),
+        "nachricht": nachricht.to_string(),
+        "modell": anbieter.modell_name(),
+        "schritte": schritte,
+    });
+    // The calls are paid and logged in `ausgaben/`; a lost usage line must not cost the answer.
+    if let Err(e) = schreibe(vault, sitzung, "agent_turn", turn) {
+        warnungen.push(format!("Verbrauch des Zugs nicht geschrieben: {e}"));
+    }
+    Ok(AgentAntwort {
+        text: gesamt,
+        stop: ergebnis?,
+        kosten_usd,
+        warnungen,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn aufruf(id: &str) -> Nachricht {
+        Nachricht {
+            rolle: Rolle::Modell,
+            teile: vec![Teil::Aufruf(WerkzeugAufruf {
+                id: id.into(),
+                name: "x".into(),
+                eingabe: json!({}),
+            })],
+            roh: None,
+        }
+    }
+
+    #[test]
+    fn an_empty_slot_is_refused_honestly() {
+        let m = Modelle {
+            stark: Some("claude-opus-5-5".into()),
+            vision: Some(" ".into()),
+            ..Modelle::default()
+        };
+        assert_eq!(m.fuer(Platz::Stark).unwrap(), "claude-opus-5-5");
+        assert!(matches!(
+            m.fuer(Platz::Guenstig),
+            Err(AgentFehler::NichtEingerichtet("günstig"))
+        ));
+        assert!(m.fuer(Platz::Vision).is_err());
+    }
+
+    #[test]
+    fn a_second_turn_of_the_same_session_is_refused() {
+        let id = Id::new();
+        let s = belege(id).unwrap();
+        assert!(matches!(belege(id), Err(AgentFehler::LaeuftSchon)));
+        assert!(belege(Id::new()).is_ok());
+        drop(s);
+        assert!(belege(id).is_ok());
+    }
+
+    #[test]
+    fn arguments_are_mended_in_one_place() {
+        let schema = json!({"type": "object", "properties": {
+            "punkte": {"type": "array"}, "name": {"type": "string"}}});
+        assert_eq!(
+            repariere(&json!({"punkte": "[1,2]", "name": "[x]"}), &schema).unwrap(),
+            json!({"punkte": [1, 2], "name": "[x]"})
+        );
+        assert_eq!(
+            repariere(&json!("{\"name\": \"a\"}"), &schema).unwrap(),
+            json!({"name": "a"})
+        );
+        assert_eq!(repariere(&Value::Null, &schema).unwrap(), json!({}));
+        // Not an array after all: left as it came.
+        assert_eq!(
+            repariere(&json!({"punkte": "{}"}), &schema).unwrap(),
+            json!({"punkte": "{}"})
+        );
+        assert!(repariere(&json!([1]), &schema).is_none());
+        assert!(repariere(&json!("kein json"), &schema).is_none());
+    }
+
+    #[test]
+    fn the_registry_answers_unknown_tools_and_bad_arguments_with_an_error() {
+        let mut r = Registry::neu(Modelle::default());
+        let def = |n: &str| WerkzeugDef {
+            name: n.into(),
+            beschreibung: "b".into(),
+            schema: json!({"type": "object"}),
+        };
+        r.melde(def("a"), |_| Ergebnis::gut("alt"));
+        r.melde(def("a"), |e| Ergebnis::gut(e.to_string()));
+        assert_eq!(r.werkzeuge().len(), 1);
+        let mut call = WerkzeugAufruf {
+            id: "1".into(),
+            name: "a".into(),
+            eingabe: json!({"k": 1}),
+        };
+        assert_eq!(r.ausfuehren(&call), Ergebnis::gut("{\"k\":1}"));
+        call.eingabe = json!(3);
+        assert!(r.ausfuehren(&call).fehler);
+        call.name = "b".into();
+        assert!(r.ausfuehren(&call).fehler);
+    }
+
+    #[test]
+    fn open_calls_get_a_result_and_user_messages_merge() {
+        let n = ordne(vec![
+            Nachricht::nutzer("a"),
+            aufruf("t1"),
+            Nachricht::nutzer("b"),
+            Nachricht::nutzer("c"),
+            aufruf("t2"),
+        ]);
+        assert_eq!(n.len(), 5);
+        assert_eq!(
+            n[2].teile,
+            vec![
+                Teil::Ergebnis {
+                    id: "t1".into(),
+                    text: UNTERBROCHEN.into(),
+                    fehler: true,
+                },
+                Teil::Text("b".into()),
+                Teil::Text("c".into()),
+            ]
+        );
+        assert!(matches!(&n[4].teile[..], [Teil::Ergebnis { id, .. }] if id == "t2"));
+    }
+
+    #[test]
+    fn an_empty_model_answer_is_left_out() {
+        let leer = |roh| Nachricht {
+            rolle: Rolle::Modell,
+            teile: Vec::new(),
+            roh,
+        };
+        let n = ordne(vec![
+            Nachricht::nutzer("a"),
+            leer(Some(json!([]))),
+            Nachricht::nutzer("b"),
+            leer(None),
+        ]);
+        assert_eq!(n.len(), 1);
+        assert_eq!(
+            n[0].teile,
+            vec![Teil::Text("a".into()), Teil::Text("b".into())]
+        );
+    }
+
+    #[test]
+    fn an_answered_call_stays_as_it_is() {
+        let fertig = Nachricht {
+            rolle: Rolle::Nutzer,
+            teile: vec![Teil::Ergebnis {
+                id: "t1".into(),
+                text: "ok".into(),
+                fehler: false,
+            }],
+            roh: None,
+        };
+        let n = ordne(vec![
+            Nachricht::nutzer("a"),
+            aufruf("t1"),
+            fertig.clone(),
+            Nachricht::nutzer("b"),
+        ]);
+        assert_eq!(n.len(), 3);
+        assert_eq!(n[2].teile.len(), 2);
+        assert_eq!(n[2].teile[0], fertig.teile[0]);
+    }
+}

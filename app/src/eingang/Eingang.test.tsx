@@ -1,0 +1,177 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { VaultSummary } from "../api";
+import { VaultContext } from "../vault";
+import type { EingangApi, EingangStand, KnotenVorschlag } from "./api";
+import { Eingang } from "./Eingang";
+
+const HOOKE: KnotenVorschlag = {
+  id: "K1",
+  titel: "Hooke",
+  art: "formel",
+  aussage: "Von der KI",
+  text: "$F = -Dx$",
+  hinweis: null,
+  aliase: [],
+  gueltig_wenn: "kleine Auslenkung",
+  grenzfaelle: [],
+  fallen: ["Vorzeichen"],
+  themen: [{ id: "T1", titel: "Federn" }],
+  offen: [],
+  quelle: "mcp",
+  erstellt: "2026-10-31T10:00:00+01:00",
+  abgelehnt: null,
+  stand: "s1",
+};
+
+const LEER: EingangStand = { vorschlaege: [], abgelehnt: [], kaputt: [], weitere: 0 };
+
+function api(start: EingangStand) {
+  let stand = start;
+  return {
+    setze: (s: EingangStand) => {
+      stand = s;
+    },
+    stand: vi.fn(async () => stand),
+    bestaetigen: vi.fn(async (id: string) => {
+      stand = LEER;
+      return { id, titel: "Hooke", stand: "s2" };
+    }),
+    zuruecknehmen: vi.fn(async () => {
+      stand = start;
+    }),
+    ablehnen: vi.fn(async () => {
+      stand = { ...LEER, abgelehnt: [{ ...HOOKE, abgelehnt: "2026-10-31T11:00:00+01:00" }] };
+    }),
+    zurueckholen: vi.fn(async () => {
+      stand = start;
+    }),
+  } satisfies EingangApi & { setze: unknown };
+}
+
+let root: Root | null = null;
+let wurzel: HTMLElement;
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  wurzel.remove();
+});
+
+async function zeige(a: EingangApi) {
+  wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  root = createRoot(wurzel);
+  const vault = { vault: { root: "/vault" } as VaultSummary, wechsle: () => {}, fehler: null };
+  await act(async () =>
+    root!.render(
+      <VaultContext.Provider value={vault}>
+        <Eingang api={a} />
+      </VaultContext.Provider>,
+    ),
+  );
+  await act(async () => {});
+}
+
+const text = () => wurzel.textContent ?? "";
+const knopf = (name: string) =>
+  [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.startsWith(name)) as HTMLButtonElement;
+const klicke = async (name: string) => {
+  await act(async () => knopf(name).click());
+  await act(async () => {});
+};
+
+async function tippe(nr: number, wert: string) {
+  const feld = wurzel.querySelectorAll("textarea")[nr];
+  const setzen = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+  await act(async () => {
+    setzen.call(feld, wert);
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("Eingang", () => {
+  it("says so when nothing waits", async () => {
+    await zeige(api(LEER));
+    expect(text()).toContain("Noch nichts im Eingang.");
+    expect(wurzel.querySelector("textarea")).toBeNull();
+  });
+
+  it("shows a proposal, lets the learner reword it and confirms what he wrote", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    await zeige(a);
+    expect(text()).toContain("Federn");
+    expect(text()).toContain("kleine Auslenkung");
+    expect(wurzel.querySelectorAll("textarea")[0].value).toBe("Von der KI");
+
+    await tippe(0, "");
+    expect(knopf("Bestätigen").disabled).toBe(true);
+    await tippe(0, "Die Kraft wächst linear");
+    await klicke("Bestätigen");
+    expect(a.bestaetigen).toHaveBeenCalledWith("K1", "s1", "Die Kraft wächst linear", "$F = -Dx$", false);
+    expect(text()).toContain("„Hooke“ ist jetzt ein Knoten.");
+    expect(text()).toContain("Noch nichts im Eingang.");
+  });
+
+  it("takes a confirmation back without any dialog", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    await zeige(a);
+    await klicke("Bestätigen");
+    await klicke("Rückgängig");
+    expect(a.zuruecknehmen).toHaveBeenCalledWith("K1", "s2");
+    expect(wurzel.querySelector('[data-testid="vorschlag"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="eingang-schritt"]')).toBeNull();
+  });
+
+  it("keeps a rejected proposal in reach", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    await zeige(a);
+    await klicke("Ablehnen");
+    expect(a.ablehnen).toHaveBeenCalledWith("K1", "s1");
+    expect(text()).toContain("Abgelehnt (1)");
+    await klicke("Zurückholen");
+    expect(a.zurueckholen).toHaveBeenCalledWith("K1");
+    expect(text()).not.toContain("Abgelehnt (1)");
+  });
+
+  it("names what a proposal builds on and offers the way without it", async () => {
+    const offen = { ...HOOKE, offen: [{ id: "K0", titel: "Basis" }] };
+    const a = api({ ...LEER, vorschlaege: [offen] });
+    await zeige(a);
+    expect(text()).toContain("Baut auf etwas, das noch kein Knoten ist: Basis");
+    expect(knopf("Bestätigen")).toBeUndefined();
+    await klicke("Ohne diese Verweise");
+    expect(a.bestaetigen).toHaveBeenCalledWith("K1", "s1", "Von der KI", "$F = -Dx$", true);
+  });
+
+  it("shows why a step failed and leaves the text as typed", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    a.bestaetigen.mockRejectedValueOnce("Der Vorschlag hat sich inzwischen geändert.");
+    await zeige(a);
+    await tippe(0, "Meine Worte");
+    await klicke("Bestätigen");
+    expect(text()).toContain("inzwischen geändert");
+    expect(wurzel.querySelectorAll("textarea")[0].value).toBe("Meine Worte");
+  });
+
+  it("says what else lies there and what cannot be read", async () => {
+    await zeige(api({ ...LEER, weitere: 2, kaputt: ["a.md: kein Knoten"] }));
+    expect(wurzel.querySelector('[data-testid="eingang-weitere"]')?.textContent).toContain("2 weitere Entwürfe");
+    expect(text()).toContain("a.md: kein Knoten");
+  });
+
+  it("opens the next proposal after a decision", async () => {
+    const zwei = { ...HOOKE, id: "K2", titel: "Zweiter", aussage: "Noch einer", stand: "s3" };
+    const a = api({ ...LEER, vorschlaege: [HOOKE, zwei] });
+    a.ablehnen.mockImplementationOnce(async () => a.setze({ ...LEER, vorschlaege: [zwei] }));
+    await zeige(a);
+    await klicke("Ablehnen");
+    expect(wurzel.querySelectorAll("textarea")[0].value).toBe("Noch einer");
+  });
+});

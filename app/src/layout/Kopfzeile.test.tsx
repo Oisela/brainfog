@@ -1,0 +1,156 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hoereFeedbackAnfragen } from "../feedback/anfrage";
+import { ABLAGE_ANSICHTEN, ORTE, type AnsichtId } from "./ansichten";
+import { AblageReihe, Kopfzeile } from "./Kopfzeile";
+
+vi.mock("../api", () => ({ autoSyncStand: async () => null, beiAutoSync: async () => () => {} }));
+vi.mock("../update/VersionMarke", () => ({ default: () => <p data-testid="version-marke">v0.0.0</p> }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("Kopfzeile", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  const onWaehle = vi.fn();
+  const onFokus = vi.fn();
+
+  beforeEach(() => {
+    onWaehle.mockClear();
+    onFokus.mockClear();
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    ziel.remove();
+  });
+
+  async function zeige(aktiv: AnsichtId) {
+    await act(async () => {
+      root.render(
+        <>
+          <Kopfzeile aktiv={aktiv} onWaehle={onWaehle} onFokus={onFokus} fokusKnopf={null} />
+          <AblageReihe aktiv={aktiv} onWaehle={onWaehle} />
+        </>,
+      );
+    });
+  }
+
+  const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+
+  it("carries the word mark with its light in front of the places (0.8.20, A1)", async () => {
+    await zeige("heute");
+    const logo = ziel.querySelector(".kopfzeile > .logo")!;
+    expect(logo.getAttribute("aria-label")).toBe("Brainfog");
+    expect(ziel.querySelector(".kopfzeile")!.firstElementChild).toBe(logo);
+  });
+
+  it("shows the places to learn, a rule, then the two of the workshop", async () => {
+    await zeige("heute");
+    const lernen = ziel.querySelector('nav[aria-label="Lernen"]')!;
+    const werkstatt = ziel.querySelector('nav[aria-label="Werkstatt"]')!;
+    expect([...lernen.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Home",
+      "Tutor",
+      "Gehirn",
+      "Cortex",
+      "Dateien",
+      "Tafel",
+      "Schreiben",
+    ]);
+    expect([...werkstatt.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Bau", "Einstellungen"]);
+    expect(ziel.querySelector(".kopf-teiler")).not.toBeNull();
+    for (const o of ORTE.filter((o) => o.kuerzel)) {
+      expect(knopf(o.titel).querySelector("kbd")?.textContent).toBe(o.kuerzel);
+      expect(knopf(o.titel).getAttribute("title")).toContain(o.kuerzel!);
+    }
+    expect(knopf("Einstellungen").getAttribute("aria-keyshortcuts")).toBe("Control+,");
+    expect(knopf("Bau").querySelector('svg[data-symbol="aufgaben"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["heute", "Home"],
+    ["eingang", "Home"],
+    ["tutor", "Tutor"],
+    ["gehirn", "Gehirn"],
+    ["faecher", "Cortex"],
+    ["wiederholen", "Cortex"],
+    ["lernen", "Cortex"],
+    ["dateien", "Dateien"],
+    ["ablage", "Dateien"],
+    ["notizen", "Dateien"],
+    ["tafel", "Tafel"],
+    ["schreiben", "Schreiben"],
+    ["bau", "Bau"],
+    ["einstellungen", "Einstellungen"],
+  ] as const)("marks the place of %s (%s) with aria-current, and only that one", async (ansicht, ort) => {
+    await zeige(ansicht);
+    const aktuell = [...ziel.querySelectorAll('header [aria-current="page"]')];
+    expect(aktuell).toEqual([knopf(ort)]);
+  });
+
+  it("leads each place to its view", async () => {
+    await zeige("heute");
+    for (const o of ORTE) await act(async () => knopf(o.titel).click());
+    expect(onWaehle.mock.calls.map((c) => c[0])).toEqual([
+      "heute",
+      "tutor",
+      "gehirn",
+      "faecher",
+      "dateien",
+      "tafel",
+      "schreiben",
+      "bau",
+      "einstellungen",
+    ]);
+  });
+
+  it("keeps Übersicht and Wiederholen in the row of Cortex, drops Eingang from the menu", async () => {
+    await zeige("heute");
+    expect(ziel.querySelector('nav[aria-label="Cortex"]')).toBeNull();
+    await zeige("dateien");
+    expect(ziel.querySelector('nav[aria-label="Cortex"]')).toBeNull();
+    await zeige("wiederholen");
+    const reihe = ziel.querySelector('nav[aria-label="Cortex"]')!;
+    expect([...reihe.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(ABLAGE_ANSICHTEN.map((a) => a.titel));
+    expect(ABLAGE_ANSICHTEN.map((a) => a.titel)).toEqual(["Übersicht", "Wiederholen"]);
+    expect(ziel.querySelector('button[aria-label="Eingang"]')).toBeNull();
+    expect(knopf("Wiederholen").getAttribute("aria-current")).toBe("page");
+    await act(async () => knopf("Übersicht").click());
+    expect(onWaehle).toHaveBeenCalledWith("faecher");
+  });
+
+  it("keeps focus mode one click away and shows the version", async () => {
+    await zeige("tutor");
+    expect(knopf("Fokus-Modus").getAttribute("aria-keyshortcuts")).toBe("Control+Shift+F");
+    await act(async () => knopf("Fokus-Modus").click());
+    expect(onFokus).toHaveBeenCalled();
+    expect(ziel.querySelector('header [data-testid="version-marke"]')).not.toBeNull();
+  });
+
+  it("opens the feedback dialog from the header, with its shortcut in the tooltip", async () => {
+    const anfrage = vi.fn();
+    const weg = hoereFeedbackAnfragen(anfrage);
+    await zeige("einstellungen");
+    expect(knopf("Feedback").getAttribute("title")).toContain("Strg+Umschalt+M");
+    await act(async () => knopf("Feedback").click());
+    expect(anfrage).toHaveBeenCalledOnce();
+    weg();
+  });
+
+  it("gives the focus back after a mouse click, a keyboard press stays on the place", async () => {
+    await zeige("heute");
+    const k = knopf("Cortex");
+    act(() => k.focus());
+    await act(async () => k.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    expect(onWaehle).toHaveBeenCalledWith("faecher");
+    expect(document.activeElement).toBe(k);
+
+    await act(async () => k.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+    expect(document.activeElement).not.toBe(k);
+  });
+});

@@ -1,0 +1,442 @@
+//! Tasks, help in stages, the state of a sheet, proofs and the session.
+
+use serde_json::{json, Value};
+
+use super::{trocken, Klasse, Werkzeug};
+
+fn schema_beleg() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "knoten": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3, "description": "IDs aus `lernstand`"},
+            "ergebnis": {"type": "string", "enum": ["richtig", "teilweise", "falsch"]},
+            "hilfe": {"description": "0 bis 3 (Stufe des Hinweises) oder \"vorgerechnet\""},
+            "form": {"type": "string", "enum": ["frage", "schritt", "erklaeren"]},
+            "fehler": {"type": "string", "enum": ["verstaendnis", "fluechtig"]},
+            "sitzung": {"type": "string", "description": "aus der Antwort des ersten `beleg_melden`; beim ersten weglassen"},
+            "aufgabe": {"type": "string", "description": "ID, `aufgabe.id` aus `aufgabe_stellen`, wenn es um diese Aufgabe ging; `hilfe` setzt dann das Programm mindestens auf das, was sie schon bekam"},
+            "trocken": trocken(),
+        },
+        "required": ["knoten", "ergebnis"],
+    })
+}
+
+fn schema_aufgabe_stellen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "lektion": {"type": "string", "description": "ID einer Lektion; ihre Aufgabe samt Lösung und Hinweisen"},
+            "schritt": {"type": "string", "description": "ID des Schritts; ohne: die nächste Aufgabe der Lektion"},
+            "text": {"type": "string", "description": "statt `lektion`: die Aufgabe als Text"},
+            "loesung": {"type": "string", "description": "zu `text`, falls es eine gibt; er sieht sie erst nach dem Versuch"},
+            "vom_tutor": {"type": "boolean", "description": "`text` ist von dir, nicht mitgebracht"},
+            "thema": {"type": "string", "description": "eine Zeile, für eine neue Sitzung"},
+            "sitzung": {"type": "string", "description": "aus einer früheren Antwort; ohne: neue Sitzung"},
+            "trocken": trocken(),
+        },
+    })
+}
+
+fn schema_hilfe(stufe: bool) -> Value {
+    let mut s = json!({
+        "type": "object",
+        "properties": {
+            "aufgabe": {"type": "string", "description": "ID, `aufgabe.id` aus der Antwort von `aufgabe_stellen`"},
+            "versuch": {"type": "string", "description": "sein Versuch seit dem letzten Aufruf, knapp in seinen Worten"},
+            "weiss_nicht": {"type": "boolean", "description": "er kommt nicht weiter, zählt als Versuch"},
+            "text": {"type": "string", "description": "dein Text, wo die Aufgabe keinen fertigen hat"},
+            "trocken": trocken(),
+        },
+        "required": ["aufgabe"],
+    });
+    if stufe {
+        s["properties"]["stufe"] = json!({"type": "integer", "minimum": 1, "maximum": 3, "description": "die nächste, aus der letzten Antwort"});
+    }
+    s
+}
+
+fn schema_hinweis() -> Value {
+    schema_hilfe(true)
+}
+
+fn schema_vorrechnen() -> Value {
+    let mut s = schema_hilfe(false);
+    s["properties"]["text"]["description"] = json!("der eine Schritt, den du vorrechnest");
+    s["required"] = json!(["aufgabe", "text"]);
+    s
+}
+
+fn schema_loesung() -> Value {
+    schema_hilfe(false)
+}
+
+fn schema_beleg_zurueck() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "beleg": {"type": "string", "description": "`beleg` aus der Antwort von `beleg_melden`"},
+            "trocken": trocken(),
+        },
+        "required": ["beleg"],
+    })
+}
+
+fn schema_blatt_stand() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "blatt": {"type": "string", "description": "ID des Blatts"},
+            "nr": {"type": "string", "description": "Teilaufgabe, z. B. 1a"},
+            "stand": {"type": "string", "enum": ["allein", "hilfe", "offen"]},
+            "ansatz": {"type": "string", "description": "sein Ansatz in seinen Worten, höchstens 2000 Zeichen"},
+            "trocken": trocken(),
+        },
+        "required": ["blatt", "nr", "stand"],
+    })
+}
+
+fn schema_uebung_starten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "text": {"type": "string", "description": "seine Worte, z. B. „ich will Blatt 5 rechnen“, oder der genaue Pfad aus der Rückfrage"},
+            "cortex": {"type": "string", "description": "Cortex aus dem Kontext; ohne: alle"},
+            "trocken": trocken(),
+        },
+        "required": ["text"],
+    })
+}
+
+fn schema_ansatz_bewerten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": {"type": "string", "description": "ID des Whiteboards der Übung"},
+            "stimmt": {"type": "boolean", "description": "führt sein Anfang zum Ziel (auch ein anderer Weg als die Musterlösung)"},
+            "satz": {"type": "string", "description": "sein Satz, wörtlich"},
+            "trocken": trocken(),
+        },
+        "required": ["brett", "stimmt", "satz"],
+    })
+}
+
+fn schema_kette_bewerten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "schritt": {"type": "string", "description": "Kennung des Schritts aus dem Auftrag (Karte, Variante oder alte Aufgabe)"},
+            "urteil": {"type": "string", "enum": ["allein", "nachfrage", "korrigiert"]},
+            "brett": {"type": "string", "description": "nur beim Ansatz: ID des Whiteboards aus dem Auftrag"},
+            "thema": {"type": "string", "description": "nur beim Ansatz: Thema aus dem Auftrag"},
+            "satz": {"type": "string", "description": "nur beim Ansatz: sein Satz, wörtlich"},
+            "trocken": trocken(),
+        },
+        "required": ["schritt", "urteil"],
+    })
+}
+
+fn schema_lektion_starten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "was": {"type": "string", "description": "das Thema aus seinem Satz, eine Zeile, z. B. „Gaußsches Gesetz“"},
+            "cortex": {"type": "string", "description": "Cortex aus dem Kontext; ohne: alle"},
+            "seite": {"type": "string", "enum": ["start", "quellen"], "description": "erst nach seiner Wahl: `start` = mit diesen Quellen, `quellen` = anpassen; ohne: nur suchen"},
+            "quellen": {"type": "array", "items": {"type": "string"}, "description": "nur wenn er eine Auswahl nennt (z. B. „nur das Skriptum“): Pfade oder Kennungen aus der ersten Antwort; ohne: alle gefundenen"},
+            "trocken": trocken(),
+        },
+        "required": ["was"],
+    })
+}
+
+fn schema_sitzung() -> Value {
+    let punkte = json!({
+        "type": "array",
+        "description": "je Frage oder Aufgabe `{text, knoten?, hilfe?}`",
+        "items": {"type": "object", "properties": {"text": {"type": "string"}, "knoten": {"type": "string"}, "hilfe": {"type": "boolean"}}, "required": ["text"]},
+    });
+    json!({
+        "type": "object",
+        "properties": {
+            "thema": {"type": "string", "description": "eine Zeile"},
+            "knoten": {"type": "array", "items": {"type": "string"}},
+            "sass": punkte,
+            "nicht": punkte,
+            "zusammenfassung": {"type": "string", "description": "seine Worte, dazu was sitzt und was wackelt"},
+            "trocken": trocken(),
+        },
+        "required": ["thema", "zusammenfassung"],
+    })
+}
+
+fn brett_der_uebung() -> Value {
+    json!({"type": "string", "description": "ID des Whiteboards der Übung; ohne: die offene Übung aus `wo_bin_ich`"})
+}
+
+fn schema_loesungsblatt_schreiben() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "zeile": {
+                "type": "object",
+                "description": "die Zeile: `art` mit ihren Feldern, dazu `herkunft`",
+                "properties": {
+                    "art": {"type": "string", "enum": ["satz", "formel", "kette", "ergebnis"]},
+                    "text": {"type": "string", "description": "bei `satz`: ein Satz, Formeln in `$…$`"},
+                    "formel": {"type": "string", "description": "bei `formel` und `ergebnis`: genau eine Formel `$…$`"},
+                    "nr": {"type": "string", "description": "bei `formel`: Nummer, nur wenn sie später genannt wird"},
+                    "formeln": {"type": "array", "items": {"type": "string"}, "description": "bei `kette`: 2 bis 20 Glieder, je eine Formel `$…$`"},
+                    "stufe": {"type": "string", "enum": ["schluss", "zwischen"], "description": "bei `ergebnis`: Schlusswert oder Zwischenwert"},
+                    "herkunft": {"type": "string", "description": "`angesagt` (er hat sie gesagt, nach `zeile_angesagt`), `hilfe:3` oder `hilfe:4` (je Bitte um Leitfrage oder ersten Schritt genau eine Zeile; Skriptum und Theorie bringen keine), `zeitdruck` (nach seinem „Zeitdruck“) oder `tutor_hinweis` (nur mit `ersetzt`: eine Korrektur)"},
+                    "skript": {
+                        "type": "object",
+                        "description": "die Stelle im Skriptum, nur an Formeln",
+                        "properties": {
+                            "quelle": {"type": "string", "description": "Quellen-ID oder Pfad des PDFs"},
+                            "seite": {"type": "integer", "minimum": 1, "description": "Seite ab 1"},
+                        },
+                        "required": ["quelle", "seite"],
+                    },
+                },
+                "required": ["art", "herkunft"],
+            },
+            "abschnitt": {
+                "type": "object",
+                "description": "nur für einen neuen Abschnitt am Ende, die Zeile ist seine erste; ohne: unten an den letzten",
+                "properties": {
+                    "art": {"type": "string", "enum": ["gegeben", "gesucht", "schritt"]},
+                    "aufgabe": {"type": "string", "description": "z. B. `1`"},
+                    "teil": {"type": "string", "description": "z. B. `a`, nur mit `aufgabe`"},
+                    "titel": {"type": "string", "description": "nur bei `schritt`: die Überschrift"},
+                },
+                "required": ["art"],
+            },
+            "ersetzt": {"type": "string", "description": "ID einer Zeile: ersetzt sie an ihrer Stelle (Marke „geändert“), statt anzuhängen"},
+            "sprache": {"type": "string", "enum": ["de", "en"], "description": "nur bei der ersten Zeile: die Sprache des Aufgabenblatts"},
+            "trocken": trocken(),
+        },
+        "required": ["zeile"],
+    })
+}
+
+fn schema_zeile_angesagt() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "satz": {"type": "string", "description": "seine Zeile, wörtlich"},
+            "trocken": trocken(),
+        },
+        "required": ["satz"],
+    })
+}
+
+fn schema_uebung_hilfe() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "stufe": {"type": "integer", "minimum": 1, "maximum": 4, "description": "nur wenn er eine nennt: 1 Skriptum, 2 Theorie zur ganzen Aufgabe, 3 Leitfrage, 4 erster Schritt; ohne: die nächste"},
+            "trocken": trocken(),
+        },
+    })
+}
+
+fn schema_nur_brett() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "trocken": trocken(),
+        },
+    })
+}
+
+fn schema_uebung_teilaufgaben() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"brett": brett_der_uebung()},
+    })
+}
+
+fn schema_uebung_erklaeren() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "urteil": {"type": "string", "enum": ["ohne_korrektur", "mit_korrektur", "uebersprungen"], "description": "erst wenn er fertig ist oder überspringt; ohne: der Auftrag zum Zuhören"},
+            "trocken": trocken(),
+        },
+    })
+}
+
+fn schema_loesungsblatt_hinweis() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "zeile": {"type": "string", "description": "ID der Zeile auf dem Blatt"},
+            "ausschnitt": {"type": "string", "description": "der eingekreiste Teil, wörtlich wie in ihrer Formel"},
+            "text": {"type": "string", "description": "dein Hinweis, kurz, LaTeX in `$…$`"},
+            "trocken": trocken(),
+        },
+        "required": ["zeile", "text"],
+    })
+}
+
+pub(super) const WERKZEUGE: &[Werkzeug] = &[
+    Werkzeug {
+        name: "beleg_melden",
+        klasse: Klasse::Stunde,
+        beschreibung: "Sofort nach jeder Frage und jedem Lösungsschritt: `knoten` (1 bis 3 aus \
+                       `lernstand`), `ergebnis`, `hilfe`. Zählt sofort im Lernstand. Gib `sitzung` \
+                       aus der ersten Antwort danach mit.",
+        schema: schema_beleg,
+    },
+    Werkzeug {
+        name: "tutor_beleg_zurueck",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nimmt einen eigenen Beleg zurück, der falsch war: `beleg` aus der Antwort \
+                       von `beleg_melden`. Er zählt dann nirgends mehr; gelöscht wird nichts.",
+        schema: schema_beleg_zurueck,
+    },
+    Werkzeug {
+        name: "aufgabe_stellen",
+        klasse: Klasse::Stunde,
+        beschreibung:
+            "Stellt eine Aufgabe zum Üben: aus einer Lektion (`lektion`, `schritt`) oder als \
+                       `text`. Antwort: `aufgabe` und `sitzung`, ohne Lösung und Hinweise. Hilfe \
+                       dazu nur über `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`.",
+        schema: schema_aufgabe_stellen,
+    },
+    Werkzeug {
+        name: "hinweis_geben",
+        klasse: Klasse::Stunde,
+        beschreibung:
+            "Der nächste Hinweis zur Aufgabe, Stufe 1 bis 3, eine nach der anderen, erst \
+                       nach seinem Versuch (`versuch` oder `weiss_nicht`). Eine fertige Stufe geht \
+                       vor, sonst deine aus `text`.",
+        schema: schema_hinweis,
+    },
+    Werkzeug {
+        name: "schritt_vorrechnen",
+        klasse: Klasse::Stunde,
+        beschreibung:
+            "Hält fest, dass du ihm einen Schritt vorrechnest (`text`), erst nach seinem \
+                       Versuch und solange die Lösung zu ist. Führt sein Ansatz zum Ziel, rechne \
+                       auf seinem Weg weiter statt nach einer Musterlösung. Zählt als Hilfe.",
+        schema: schema_vorrechnen,
+    },
+    Werkzeug {
+        name: "loesung_zeigen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Öffnet die Lösung der Aufgabe, erst nach seinem Versuch. Hat sie keine, \
+                       schreibst du sie in `text`; sie gilt dann als ungeprüft.",
+        schema: schema_loesung,
+    },
+    Werkzeug {
+        name: "blatt_stand",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nach jeder Teilaufgabe eines Übungsblatts, wie sie ging: `hilfe`, sobald \
+                       von dir ein Anstoß, Hinweis, Fehlerort, Teilschritt oder die Lösung kam, \
+                       sonst `allein`.",
+        schema: schema_blatt_stand,
+    },
+    Werkzeug {
+        name: "uebung_starten",
+        klasse: Klasse::Stunde,
+        beschreibung:
+            "Will er ein Blatt rechnen („ich will Blatt 5 rechnen“): `text` seine Worte. \
+                       Das Programm sucht das Blatt, die App öffnet damit das Fenster der Übung, \
+                       dort wählt er Aufgaben und Theorie. Passt keines oder mehrere, frag nach.",
+        schema: schema_uebung_starten,
+    },
+    Werkzeug {
+        name: "ansatz_bewerten",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nur in der Übung, wenn der Auftrag es sagt: dein Urteil über seinen Anfang \
+                       einer Teilaufgabe, `stimmt` und `satz` wörtlich. Das Programm zählt ihn und \
+                       sagt, wie es weitergeht (erste Zeile auf seinem Weg oder nächste Hilfe).",
+        schema: schema_ansatz_bewerten,
+    },
+    Werkzeug {
+        name: "kette_bewerten",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nur in der Karten-Kette, wenn der Auftrag es sagt: dein Urteil über seine \
+                       Antwort auf einen Schritt, `allein`, `nachfrage` oder `korrigiert`. Das \
+                       Programm zählt es; die App stellt den nächsten Schritt.",
+        schema: schema_kette_bewerten,
+    },
+    Werkzeug {
+        name: "lektion_starten",
+        klasse: Klasse::Stunde,
+        beschreibung:
+            "Will er eine Lektion („mach mir eine Lektion über …“): zuerst ohne `seite`, \
+                       das Programm sucht die Quellen im Cortex. Nenn sie und frag: mit diesen \
+                       Quellen, frei ohne Quellen, oder anpassen. Dann mit `seite` `start` oder \
+                       `quellen`, die App öffnet das Lektion-Fenster; frei: plane wie sonst.",
+        schema: schema_lektion_starten,
+    },
+    Werkzeug {
+        name: "loesungsblatt_schreiben",
+        klasse: Klasse::Stunde,
+        beschreibung: "Eine Zeile aufs Lösungsblatt der Übung: unten anhängen, mit `abschnitt` \
+                       als erste eines neuen Abschnitts, mit `ersetzt` an ihrer Stelle. Nur mit \
+                       ihrem Eintrag (`herkunft`): seine angesagte Zeile, Hilfe, die er verlangt \
+                       hat, oder sein „Zeitdruck“. Sonst lehnt das Programm ab und sagt, was \
+                       fehlt; dann warte auf ihn.",
+        schema: schema_loesungsblatt_schreiben,
+    },
+    Werkzeug {
+        name: "zeile_angesagt",
+        klasse: Klasse::Stunde,
+        beschreibung: "Er sagt eine Zeile der Lösung (auch Gegeben und Gesucht): `satz` \
+                       wörtlich. Danach genau diese eine Zeile mit `loesungsblatt_schreiben`, \
+                       `herkunft` `angesagt`.",
+        schema: schema_zeile_angesagt,
+    },
+    Werkzeug {
+        name: "uebung_hilfe",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nur auf sein Wort „Hilfe“: die nächste Stufe, oder mit `stufe` die, die \
+                       er nennt („zeig mir den ersten Schritt“: 4). Antwort: dein Auftrag.",
+        schema: schema_uebung_hilfe,
+    },
+    Werkzeug {
+        name: "uebung_zeitdruck",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nur auf sein Wort „Zeitdruck“, nie selbst vorschlagen: die ganze Lösung \
+                       der Aufgabe jetzt, wird gezählt. Antwort: dein Auftrag.",
+        schema: schema_nur_brett,
+    },
+    Werkzeug {
+        name: "uebung_erklaeren",
+        klasse: Klasse::Stunde,
+        beschreibung: "Er erklärt die fertige Teilaufgabe: ohne `urteil` der Auftrag zum \
+                       Zuhören, danach mit `urteil`, wie es ging (oder `uebersprungen`).",
+        schema: schema_uebung_erklaeren,
+    },
+    Werkzeug {
+        name: "uebung_teilaufgaben",
+        klasse: Klasse::Lesen,
+        beschreibung: "Stand jeder Teilaufgabe der Übung: welche dran ist (`jetzt`), Hilfe, \
+                       Zeitdruck, fertig, erklärt.",
+        schema: schema_uebung_teilaufgaben,
+    },
+    Werkzeug {
+        name: "loesungsblatt_hinweis",
+        klasse: Klasse::Stunde,
+        beschreibung: "Ein Hinweisfeld an einer Zeile des Lösungsblatts, mit `ausschnitt` am \
+                       eingekreisten Teil ihrer Formel. Seine Notizen änderst du nie.",
+        schema: schema_loesungsblatt_hinweis,
+    },
+    Werkzeug {
+        name: "tutor_sitzung_eintragen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Einmal am Ende der Stunde: `thema`, `zusammenfassung`, dazu `sass` und \
+                       `nicht` je Frage mit ihrem Knoten. Was schon mit `beleg_melden` gemeldet \
+                       ist, zählt nicht doppelt.",
+        schema: schema_sitzung,
+    },
+];

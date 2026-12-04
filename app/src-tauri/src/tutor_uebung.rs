@@ -1,0 +1,390 @@
+//! The exercise as Tauri commands (0.7, K6): prepare from the sheet, Go, and at a part „Weiter“
+//! (the next line), „Hilfe“, „ich brauche doch die Theorie“ and a tapped line. The window offers
+//! the sheet through `tutor_lektion_start`, the dots come from `tutor_lektion_stand`.
+//! The rules are in `lern_core::bretter::uebung`; a turn of the tutor is the free tutor's own
+//! (`frage_runde`, not typed: an order's words force no kind), with the order the core wrote.
+//! Nothing here keeps state.
+
+use chrono::Local;
+use lern_core::bretter::plan::{Begonnen, LektionPlan};
+use lern_core::bretter::uebung::{self, UebungWunsch};
+use tauri::ipc::Channel;
+use tauri::State;
+
+use crate::tutor::{TutorState, TutorStueck};
+use crate::tutor_frei::{
+    frage_runde, tutor_frei_leeren, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+};
+use crate::tutor_lektion::{nimm_vorbereitung_mit, vorbereitungs_chat, LektionVorbereitet};
+use crate::{aktueller_vault, AppState};
+
+/// „Los“: the core reads the sheet, the tutor prepares tasks and parts in a new, empty chat (his
+/// answer streams to `kanal`), the core reads the plan out of it. Then „Bereit“.
+#[tauri::command]
+pub async fn tutor_uebung_vorbereiten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    wunsch: UebungWunsch,
+    mut kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<LektionVorbereitet, String> {
+    let vault = aktueller_vault(&state)?;
+    let v = uebung::vorbereiten(&vault, &wunsch).map_err(|e| e.to_string())?;
+    tutor_frei_leeren(state.clone(), tutor.clone()).await?;
+    // Preparing draws nothing: no board in sight for this turn.
+    kontext.brett = None;
+    let antwort = frage_runde(
+        app,
+        state,
+        tutor.clone(),
+        v.auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Vorbereiten,
+    )
+    .await?;
+    let plan = uebung::plan_fuer(&vault, &wunsch, &antwort.text).map_err(|e| e.to_string())?;
+    Ok(LektionVorbereitet {
+        plan,
+        gelesen: v.gelesen,
+        antwort,
+        chat: vorbereitungs_chat(&tutor),
+        // An exercise builds no sections.
+        abschnitte: None,
+    })
+}
+
+/// „Go“: always a new whiteboard with the plan, opened, its chat the one of the preparation, so
+/// the sheet read there (data, hints) reaches the exercise. The first `tutor_uebung_weiter`
+/// starts the first part.
+#[tauri::command]
+pub async fn tutor_uebung_go(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    wunsch: UebungWunsch,
+    plan: LektionPlan,
+    chat: Option<String>,
+) -> Result<Begonnen, String> {
+    let vault = aktueller_vault(&state)?;
+    let seit = Local::now().fixed_offset();
+    let b = uebung::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
+    if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
+        whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
+    }
+    Ok(b)
+}
+
+/// „Weiter“ = „das habe ich gerechnet“: the next line, or the next part once one is solved.
+#[tauri::command]
+pub async fn tutor_uebung_weiter(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag =
+        uebung::weiter(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// „Hilfe“: a hint the first time, what to put in the second. Before his start (0.8 K2) it is
+/// „Weiß nicht“ / „Noch nicht“: the next stage of the help ladder.
+#[tauri::command]
+pub async fn tutor_uebung_hilfe(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag =
+        uebung::hilfe(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// A stage of help he picks from the menu at „Hilfe“ (0.8.21, A2a, test point 12): 1 the
+/// script, 2 the theory of the whole task, 3 a leading question, 4 the first step. The core
+/// refuses it once his start stands.
+#[tauri::command]
+pub async fn tutor_uebung_hilfe_waehlen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    stufe: u64,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = uebung::hilfe_waehlen(&vault, &brett, stufe, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// „Zeitdruck“ (0.8.21, A2a, test point 16): the whole solution of the task at once, without a
+/// question; the core counts it `gezeigt` and goes on at the next task.
+#[tauri::command]
+pub async fn tutor_uebung_zeitdruck(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = uebung::zeitdruck(&vault, &brett, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// „Ich erkläre sie“ (0.8.21, A2b, test point 14): the tutor listens to him explain the part just
+/// done, asks after and corrects at the end; he logs the verdict with `uebung_erklaeren`.
+#[tauri::command]
+pub async fn tutor_uebung_erklaeren(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = uebung::erklaeren_auftrag(&vault, &brett).map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// „Überspringen“ at „Ich erkläre sie“ (test point 15): counted, no turn of the tutor, no word.
+#[tauri::command]
+pub fn tutor_uebung_erklaeren_ueberspringen(
+    state: State<'_, AppState>,
+    brett: String,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    uebung::erklaeren(&vault, &brett, "uebersprungen", Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+/// „Ich brauche doch die Theorie“: theory, then back to the same part.
+#[tauri::command]
+pub async fn tutor_uebung_theorie(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag =
+        uebung::theorie(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// 0.8 K2: „Ansatz sagen“, his start in one sentence (dictated or typed). The tutor judges it
+/// and calls `ansatz_bewerten`; „Weiß nicht“ and „Noch nicht“ are `tutor_uebung_hilfe`.
+#[tauri::command]
+pub async fn tutor_uebung_ansatz(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    satz: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = uebung::ansatz_sagen(&vault, &brett, &satz).map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// 0.8 K2: „Überspringen“ at „Wie fängst du an?“: counted, and the first line comes as in 0.7.
+#[tauri::command]
+pub async fn tutor_uebung_ueberspringen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = uebung::ansatz_ueberspringen(&vault, &brett, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// A line of the solution tapped (`zeile` from 0 in the `rechnung` `kachel`): smaller steps.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn tutor_uebung_zeile(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    kachel: String,
+    zeile: usize,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = uebung::angetippt(&vault, &brett, &kachel, zeile, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// „ich rechne selbst“ / „nur zeigen“ at the solution tile, during the exercise (K6b): the next
+/// order follows it. No turn of the tutor: the switch only changes what the next one asks.
+#[tauri::command]
+pub fn tutor_uebung_selbst(
+    state: State<'_, AppState>,
+    brett: String,
+    selbst: bool,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    uebung::selbst_setzen(&vault, &brett, selbst, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+/// The exercise the tutor started in the chat (0.7, A8), for the window: the last
+/// `wb_uebung_start` with no exercise begun after it. The app hears of it through the event of
+/// the log (`brett::VERLAUF_EREIGNIS`), as of the lesson's (`tutor_lektion_im_chat`).
+#[tauri::command]
+pub fn tutor_uebung_im_chat(
+    state: State<'_, AppState>,
+) -> Result<Option<uebung::UebungImChat>, String> {
+    let vault = aktueller_vault(&state)?;
+    uebung::uebung_im_chat(&vault).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lern_core::{dateien, Vault};
+
+    /// Review #593, second round, finding 1: an order of the exercise forces no kind, even when
+    /// its words (the part's title) would name one. Same seam as the lesson's (#566).
+    #[test]
+    fn an_order_of_the_exercise_forces_no_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Blatt 5.pdf"), "%PDF").unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::einlesen(&v, vid).unwrap();
+        let blatt = dateien::dateien(&v, vid).unwrap()[0].kennung.to_string();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": blatt, "theorie_zuerst": false, "selbst": true}))
+        .unwrap();
+        let plan = uebung::plan_aus("Titel: Blatt 5\n1. Aufgabe 1: Berechne ΔS").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = uebung::beginne(&v, &wunsch, &plan, jetzt).unwrap();
+        uebung::weiter(&v, &b.kopf.id, jetzt).unwrap();
+        // Past „Wie fängst du an?“ (0.8 K2), theory is the 0.7 order again.
+        uebung::ansatz_ueberspringen(&v, &b.kopf.id, jetzt).unwrap();
+        let auftrag = uebung::theorie(&v, &b.kopf.id, jetzt).unwrap();
+        assert!(
+            lern_core::bretter::arten::aus_auftrag(&auftrag).is_some(),
+            "{auftrag}"
+        );
+        assert_eq!(crate::tutor_frei::getippt(&auftrag, false), "");
+    }
+}

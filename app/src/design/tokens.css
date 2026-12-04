@@ -1,0 +1,290 @@
+/*
+ * Design tokens. The names come from the "Lernzentrale" design system (paper, sheet, faint, rule,
+ * ink, muted, accent, stages st0–st3, subject colors x1–x5, one type scale, a 4 px grid). The look
+ * is the notebook (0.8.20, the user 30. 11.): light paper with fine dots, ink, Inter, one muted green
+ * as the only accent, middle corners, and lines drawn by hand. Components use only these variables.
+ *
+ * Everything the settings change lives on <html> as data attributes (einstellungen/darstellung.ts):
+ *   data-theme     hell | dunkel        (resolved; "System" follows the OS)
+ *   data-dichte    kompakt | normal
+ *   data-schrift   sans | atkinson | serif (reading text)
+ *   data-lesemodus an                    (bigger, sans)
+ *   data-anim      an | aus              (the switch "Weniger Bewegung"; never the system's wish)
+ *   data-leiste    links | rechts
+ *   data-breite    voll | breit | mittel (how far pages grow)
+ *   data-applet    mitte | links | rechts, data-denkfeld rechts | unten (lesson player)
+ */
+
+/* ---- Light. Every text color holds 4.5 : 1 on paper, sheet and faint,
+   so gray, rust and the subject colors are a little darker than in the draft. ---- */
+:root {
+  color-scheme: light;
+  --paper: #f2f3f3;
+  --sheet: #fbfcfc;
+  --faint: #e7e9ea;
+  --rule: #cdd1d5;
+  /* The stronger line of controls (buttons, fields, the box of a tick). */
+  --rule-stark: #aeb4bb;
+  --ink: #1a1d23;
+  --muted: #5c636e;
+  /* The one accent: main button, chosen, today, the one word of a title, handwriting. */
+  --accent: #4a5d4e;
+  --accent-soft: #e3e9e4;
+  --on-accent: #ffffff;
+  --due: #984a25;
+  --ok: #3b6b49;
+  --bad: #a3402f;
+  /* Stages: open dashed gray, C ochre ring, H green ring with a tint, A solid ink. */
+  --st0: #5c636e;
+  --st1: #7d5a12;
+  --st2: #3b6b49;
+  --st3: #1a1d23;
+  --on3: #fbfcfc;
+  /* Subjects; the learner can change them (0.8.20). */
+  --x1: #3d5a80;
+  --x2: #2a6661;
+  --x3: #855715;
+  --x4: #8a4a3a;
+  --x5: #5b5781;
+  /* Status of a lesson or step (open, running, solved, with help, mistake): quiet colors,
+     always next to a word, never a filled area. */
+  --status-offen: #5c636e;
+  --status-laeuft: #3d5a80;
+  --status-geloest: #3b6b49;
+  --status-hilfe: #7d5a12;
+  --status-fehler: #a3402f;
+  /* The break: the one full surface in color, the same in light and dark. */
+  --pause: #2b3a30;
+  --on-pause: #eef3f2;
+  /* What the tutor points at on a PDF page (BUEHNE-9): the page is white in both schemes. */
+  --pdf-marke: #ffd400;
+  --pdf-rahmen: #d0341f;
+  --pdf-text: #1a1a1a;
+}
+
+/* ---- Dark, derived from the light scheme: the same roles on a dark sheet, the green lifted. ---- */
+:root[data-theme="dunkel"] {
+  color-scheme: dark;
+  --paper: #16181a;
+  --sheet: #1e2123;
+  --faint: #272b2e;
+  --rule: #3b4147;
+  --rule-stark: #555c63;
+  --ink: #e6e8ea;
+  --muted: #9ea5ae;
+  --accent: #a7c0ab;
+  --accent-soft: #2a332d;
+  --on-accent: #16181a;
+  --due: #dc9a70;
+  --ok: #9cc7a3;
+  --bad: #e8897c;
+  --st0: #9ea5ae;
+  --st1: #d9b266;
+  --st2: #9cc7a3;
+  --st3: #e6e8ea;
+  --on3: #16181a;
+  --x1: #9db7d8;
+  --x2: #7fbfb8;
+  --x3: #d9b25f;
+  --x4: #e09f8c;
+  --x5: #b1acd8;
+  --status-offen: #9ea5ae;
+  --status-laeuft: #9db7d8;
+  --status-geloest: #9cc7a3;
+  --status-hilfe: #d9b266;
+  --status-fehler: #e8897c;
+}
+
+:root {
+  /*
+   * Bundled OFL fonts (schriften/schriften.css), never from the net and never one that is only
+   * installed: Inter for everything, STIX Two Text for the one word of a title and for formulas,
+   * Playpen Sans for small handwritten notes (Excalifont of the draft: licence not provable here),
+   * Atkinson Hyperlegible as a reading font to choose. System fonts only fill in missing characters.
+   */
+  --sans: "Inter", "Segoe UI", "Noto Sans", system-ui, sans-serif;
+  --serif: "STIX Two Text", Cambria, Georgia, serif;
+  --hand: "Playpen Sans", "Segoe Print", cursive;
+  --atkinson: "Atkinson Hyperlegible Next", "Segoe UI", "Noto Sans", system-ui, sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  /* Reading text font; the settings switch it (data-schrift, data-lesemodus). */
+  --lesefont: var(--serif);
+  --titelfont: var(--sans);
+
+  /* Type scale as in the draft: label 13 · small 14 · ui 15 · body 17 · h2 20 · title 32. One pixel
+     below the sizes Lichtbank had, because Inter runs about 7 % wider and taller in its letters than
+     Atkinson: so every label keeps the room it had. The line heights stay, so nothing moves down. */
+  --t-xs: 13px;
+  --lh-xs: 18px;
+  --t-s: 14px;
+  --lh-s: 22px;
+  --t-m: 15px;
+  --lh-m: 24px;
+  --t-l: 17px;
+  --lh-l: 27px;
+  --t-xl: 20px;
+  --lh-xl: 28px;
+  --t-titel: 32px;
+  --lh-titel: 38px;
+
+  /* Reading text size is a setting (12–24 px). */
+  --lesetext: 16px;
+
+  /* 4 px grid ("normal" density). */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s12: 48px;
+  --s16: 64px;
+
+  /* One height for every button, input and segmented choice, so a row of controls lines up.
+     Small chips (error types, tags) use the small height. */
+  --knopf-h: 44px;
+  --knopf-h-klein: 32px;
+
+  /* Middle corners (not round, not sharp): 8 px for controls and cells, 12 px for cards
+     and dialogs, 4 px for small marks and squares. Round only the switch. */
+  --r-xs: 4px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-rund: 999px;
+  --r1: var(--r-sm);
+  --r2: var(--r-sm);
+  --r3: var(--r-md);
+  --r4: var(--r-md);
+
+  /* Layer scale (D5): content, bars, full-surface modes, floating elements, dialogs, pause, dev badge. */
+  --z-inhalt: 1;
+  --z-leiste: 2;
+  --z-vollbild: 10;
+  --z-schwebend: 30;
+  --z-dialog: 40;
+  --z-pause: 50;
+  --z-entwicklung: 100;
+
+  --leiste-breit: 260px;
+  --leiste-schmal: 56px;
+  /* Pages fill the window by default (setting "Breite der Seiten"); reading text keeps --zeile-max. */
+  --seite-max: none;
+  /* The small margin between window edge and page content. */
+  --seite-rand: clamp(var(--s4), 2.5vw, var(--s8));
+  --zeile-max: 68ch;
+
+  /* Older names, kept so every component reads the same palette. */
+  --bg: var(--paper);
+  --flaeche: var(--sheet);
+  --hover: var(--faint);
+  --rand: var(--rule);
+  --text: var(--ink);
+  --gedaempft: var(--muted);
+  --gefahr: var(--bad);
+  --primaer-bg: var(--accent);
+  --primaer-text: var(--on-accent);
+  --neu: color-mix(in srgb, var(--accent) 12%, transparent);
+  --stufe-offen: var(--faint);
+  --stufe-c: var(--st1);
+  --stufe-h: var(--st2);
+  --stufe-av: var(--st2);
+  --stufe-a: var(--st3);
+
+  /* Semantic colors (0.8, A1; v0.8.md): blue = task/progress, ochre = help, violet = script and
+     questions, clay = formula, green = solved alone only. The task keeps a blue of its own, so it
+     never reads like the green accent or like "solved alone". */
+  --farbe-aufgabe: var(--x1);
+  --farbe-aufgabe-soft: color-mix(in srgb, var(--x1) 12%, var(--sheet));
+  --farbe-hilfe: var(--x3);
+  --farbe-hilfe-soft: color-mix(in srgb, var(--x3) 12%, var(--sheet));
+  --farbe-skript: var(--x5);
+  --farbe-skript-soft: color-mix(in srgb, var(--x5) 12%, var(--sheet));
+  --farbe-formel: var(--due);
+  --farbe-formel-soft: color-mix(in srgb, var(--due) 12%, var(--sheet));
+  --farbe-allein: var(--ok);
+  --farbe-allein-soft: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+}
+
+/* ---- Paper and ink (0.8.20, A1). Own drawings, nothing taken from another site. The strokes are
+   masks, so one drawing takes any color and both schemes; design/notizbuch.css puts them to use.
+   Kept apart from the colors above: the contrast test reads those blocks. ---- */
+:root {
+  /* Almost smooth, calm paper: soft edges, fine dots, a breath of green top left. Plain gradients
+     only: the brushed noise of the draft (an SVG filter) came out as heavy streaks in WebKitGTK. */
+  --papier-bild:
+    linear-gradient(90deg, rgb(26 29 35 / 0.03), transparent 10%, transparent 90%, rgb(26 29 35 / 0.03)),
+    radial-gradient(rgb(26 29 35 / 0.1) 0.7px, transparent 1px),
+    radial-gradient(circle at 12% 4%, rgb(74 93 78 / 0.06), transparent 40%),
+    linear-gradient(#f7f8f8, #eff1f1);
+  --papier-mass: auto, 22px 22px, auto, auto;
+  /* A line across, a stroke down the margin, the frame around what matters (outline and area),
+     the outline of a progress bar and the scribble that fills it. */
+  --tinte-strich: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 8' preserveAspectRatio='none'%3E%3Cpath d='M0 4.5C40 3.2 80 5.4 130 4.2 190 3 250 5.6 310 4 350 3.2 380 4.8 400 4.2' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --tinte-rand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 100' preserveAspectRatio='none'%3E%3Cpath d='M5.4 2C3.6 18 6.8 34 4.8 52 3.4 68 6.4 84 5 98' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --tinte-rahmen-linie: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200' preserveAspectRatio='none'%3E%3Cpath d='M4 9C120 4 280 6 395 7 397 60 396 140 395 193 280 197 120 195 6 194 3 140 5 62 7 4' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --tinte-rahmen-flaeche: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200' preserveAspectRatio='none'%3E%3Cpath d='M4 9C120 4 280 6 395 7 397 60 396 140 395 193 280 197 120 195 6 194 3 140 5 62 7 4Z' fill='%23000'/%3E%3C/svg%3E");
+  --tinte-balken-rand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 14' preserveAspectRatio='none'%3E%3Cpath d='M2 2.4C80 1.2 220 1.8 298 2.2 299 5 298.6 9 298 11.8 220 12.8 80 12.4 2.4 11.6 1.2 9 1.4 5 2.3 1.6' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --tinte-kritzel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 22' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M-12 15.5 L-5.3 6.9 L-9.8 17.0 L-1.8 5.4 L-7.2 15.4 L-0.7 6.7 L-5.0 15.8 L2.4 6.8 L-1.2 15.1 L6.4 6.2 L1.9 16.0 L8.8 6.3 L3.7 16.9 L12.2 6.0 L6.9 16.8 L13.8 5.6 L10.1 15.2 L19.6 6.4 L12.8 15.4 L19.5 5.3 L16.4 16.0 L22.9 6.4 L18.8 15.5 L28.4 5.8 L20.8 15.8 L27.9 5.3 L24.1 15.6 L31.1 5.0 L26.6 15.5 L35.1 5.8 L28.9 15.2 L36.6 5.2 L32.2 16.0 L38.7 6.4 L34.1 15.8 L44.0 6.1 L35.8 19.1 L45.6 5.4 L39.0 17.0 L47.0 6.2 L40.8 16.2 L47.7 6.0 L43.7 15.9 L52.7 5.3 L46.3 15.8 L54.4 5.7 L48.2 18.9 L55.9 6.4 L50.8 15.2 L59.7 6.9 L52.8 15.5 L59.2 6.1 L55.8 16.8 L63.0 6.5 L58.0 16.1 L67.5 7.0 L60.7 16.3 L70.2 6.9 L62.8 15.7 L70.2 6.9 L65.7 16.7 L75.1 6.4 L68.7 15.7 L78.1 5.9 L70.9 15.1 L77.7 6.5 L74.3 15.5 L81.7 5.6 L77.8 15.8 L86.9 5.7 L80.0 16.6 L89.2 6.2 L83.3 15.8 L93.0 6.3 L86.6 15.3 L94.7 6.2 L90.1 16.8 L99.6 6.9 L93.1 15.6 L101.9 5.1 L95.6 16.7 L103.1 6.6 L97.8 15.7 L106.8 5.7 L100.2 15.3 L109.4 5.5 L102.0 15.4 L108.8 5.6 L103.8 16.1 L111.3 6.5 L107.3 16.5 L117.3 6.0 L110.9 15.3 L120.1 5.7 L112.7 16.8 L122.4 6.2 L115.5 16.8 L123.7 6.8 L117.9 16.7 L126.1 6.1 L119.8 16.7 L129.6 6.0 L122.1 15.4 L130.8 6.1 L124.0 15.8 L131.6 5.1 L127.1 16.2 L134.2 5.3 L130.0 15.3 L139.9 6.9 L131.8 17.0 L141.8 5.1 L134.2 16.9 L141.5 6.3 L136.6 15.7 L145.3 5.7 L138.3 15.3 L144.9 6.4 L140.5 15.7 L149.2 5.7 L143.8 16.6 L153.2 6.5 L146.0 16.7 L154.8 5.9 L148.4 16.2 L156.4 6.5 L151.0 15.8 L157.9 6.1 L154.4 15.2 L163.1 6.6 L156.6 19.2 L165.6 5.4 L158.7 15.6 L167.1 7.0 L161.7 15.0 L169.6 6.6 L165.2 15.0 L173.4 7.0 L169.0 16.4 L175.9 7.0 L170.9 16.4 L179.5 6.9 L174.0 17.9 L180.6 6.4 L176.6 16.4 L184.0 5.5 L179.4 16.2 L188.3 5.8 L181.4 16.6 L189.6 6.3 L184.6 15.6 L192.8 6.3 L188.1 16.4 L196.7 6.8 L191.1 15.9 L198.1 5.4 L193.2 15.4 L202.1 6.4 L196.1 15.5 L203.3 5.9 L199.0 16.7 L205.8 6.8 L201.4 16.7 L209.6 6.3 L204.2 16.8 L214.0 7.0 L207.1 16.0 L215.7 5.7 L209.0 17.0 L217.7 5.6' stroke-width='2.2'/%3E%3Cpath d='M-10 14.7 L-3.9 6.5 L-6.1 16.0 L1.0 7.2 L-2.3 15.9 L5.4 7.9 L1.6 15.2 L9.7 6.5 L4.5 14.1 L12.9 8.0 L9.1 15.4 L15.3 8.1 L11.9 16.0 L19.7 7.9 L16.2 14.6 L23.9 8.0 L19.9 15.8 L27.4 5.9 L23.1 14.3 L30.2 5.7 L27.2 15.8 L33.9 6.6 L29.9 15.2 L36.7 7.0 L33.3 14.1 L39.2 5.9 L38.3 13.9 L45.5 5.8 L42.8 15.5 L49.7 7.6 L45.5 14.0 L52.9 5.9 L49.9 16.4 L58.3 5.8 L55.3 14.8 L63.6 7.6 L60.6 14.6 L69.1 6.0 L63.7 16.2 L72.2 5.8 L67.2 15.0 L74.4 6.2 L70.6 15.8 L78.0 6.3 L73.2 15.4 L81.1 7.1 L78.7 15.8 L86.0 5.5 L84.0 13.9 L90.0 5.4 L88.9 14.8 L95.6 7.9 L91.4 16.5 L97.9 7.8 L95.7 15.0 L101.8 5.9 L98.9 16.5 L106.9 8.0 L101.8 15.5 L109.4 8.1 L105.1 13.9 L112.6 6.2 L109.9 14.6 L115.6 5.8 L114.4 15.8 L122.3 7.5 L118.8 14.8 L124.9 8.1 L122.6 16.6 L130.2 7.3 L126.7 16.1 L132.3 6.9 L129.9 16.3 L137.7 5.7 L135.3 16.5 L143.6 7.2 L139.8 14.2 L146.4 7.2 L145.0 14.4 L152.0 6.5 L148.3 15.8 L155.4 7.6 L152.9 14.1 L160.1 6.5 L156.5 15.7 L164.2 8.1 L161.3 15.4 L168.0 6.5 L165.2 16.2 L172.3 6.1 L167.7 15.5 L173.9 7.8 L172.4 15.9 L179.2 5.9 L176.3 15.4 L182.0 7.9 L180.8 14.0 L187.3 7.8 L185.9 14.1 L191.6 7.0 L188.6 14.6 L196.9 7.4 L192.7 16.3 L198.4 7.2 L196.4 16.6 L204.1 6.5 L199.8 16.4 L205.6 6.5 L203.1 15.9 L211.3 6.5 L208.2 14.9 L215.9 5.4' stroke-width='1.6'/%3E%3Cpath d='M-13 14.8 L-3.4 7.2 L-8.5 15.8 L-1.2 7.1 L-3.7 14.7 L7.0 7.3 L2.1 15.2 L12.8 4.7 L7.8 16.2 L15.5 5.3 L14.8 15.4 L24.0 5.8 L20.7 16.0 L29.6 4.7 L25.7 15.8 L35.1 6.7 L32.1 16.9 L40.2 2.2 L38.1 15.4 L47.2 4.8 L45.8 15.8 L54.7 7.0 L50.9 16.7 L59.7 4.9 L55.5 14.9 L66.4 4.9 L61.3 17.1 L69.7 5.0 L67.8 17.2 L78.2 3.3 L73.6 17.0 L81.2 5.6 L77.6 16.4 L86.1 7.2 L83.2 14.6 L93.0 4.5 L87.4 16.5 L96.2 4.9 L92.5 15.5 L101.3 3.0 L97.0 15.4 L106.7 4.6 L102.8 17.5 L111.6 5.0 L107.8 16.7 L116.7 6.0 L113.9 17.5 L124.2 5.0 L117.9 14.8 L125.2 5.3 L123.5 15.0 L133.0 6.6 L129.1 14.6 L137.9 5.8 L137.2 15.6 L144.6 5.3 L143.0 17.5 L153.0 6.1 L147.3 17.4 L154.5 6.6 L152.4 18.3 L163.4 6.1 L156.7 15.1 L166.8 4.9 L162.0 14.9 L169.5 5.6 L168.4 16.0 L178.5 6.1 L175.7 17.2 L187.0 5.7 L184.0 16.3 L193.8 5.5 L191.7 16.2 L199.8 6.7 L198.6 14.9 L205.8 5.0 L205.6 17.2 L213.3 7.0' stroke-width='1.2'/%3E%3C/g%3E%3C/svg%3E");
+  --tinte-schatten: rgb(26 29 35 / 0.06);
+  /* The small warm-white light: the dot on the i of "Brainfog", in the header and at the start. */
+  --licht-kern: #fffdf2;
+  --licht-hof: #fff8d6;
+  /* The dot of Inter's i (weight 650, display cut), read from the font file: diameter, center left
+     of the end of the letter, center above the baseline. */
+  --licht-d: 0.151em;
+  --licht-x: -0.12em;
+  --licht-y: 0.66em;
+  /* The word mark stands on a small dark plate, since white light does not show on light paper. */
+  --logo-grund: #16181a;
+  --logo-wort: #e9ebec;
+  /* The start is night in both schemes: the fog is pulled in, then the page opens through a ring. */
+  --start-grund: #0f1113;
+  --start-mitte: #1b1e21;
+  --start-wort: #e9ebec;
+  --start-gruen: #a7c0ab;
+  --start-nebel: rgb(206 216 210 / 0.5);
+  --start-nebel-gruen: rgb(120 160 130 / 0.4);
+}
+:root[data-theme="dunkel"] {
+  /* Dark paper stays plain: only the dots, lighter than the sheet. */
+  --papier-bild: radial-gradient(rgb(230 232 234 / 0.07) 0.7px, transparent 1px);
+  --papier-mass: 22px 22px;
+  --tinte-schatten: rgb(0 0 0 / 0.3);
+  --logo-grund: #0f1113;
+}
+
+/* How far pages grow with the window. */
+:root[data-breite="breit"] {
+  --seite-max: 1440px;
+}
+:root[data-breite="mittel"] {
+  --seite-max: 1120px;
+}
+
+/* Compact: less air between things, the same type sizes (readability first). */
+:root[data-dichte="kompakt"] {
+  --s2: 6px;
+  --s3: 8px;
+  --s4: 12px;
+  --s5: 16px;
+  --s6: 18px;
+  --s8: 24px;
+  --s12: 32px;
+  --s16: 44px;
+  --knopf-h: 30px;
+  --knopf-h-klein: 24px;
+}
+
+:root[data-schrift="sans"] {
+  --lesefont: var(--sans);
+}
+/* Reading mode, as in the Lernzentrale: sans and a little bigger (base.css adds the 2 px). */
+:root[data-lesemodus="an"] {
+  --lesefont: var(--sans);
+  --zeile-max: 64ch;
+}
+/* After the reading mode, so whoever chose Atkinson keeps it there too. */
+:root[data-schrift="atkinson"] {
+  --lesefont: var(--atkinson);
+}

@@ -1,0 +1,807 @@
+//! Gemini Live, the cheap way to talk (0.6.5): one WebSocket hears the user, thinks with Gemini
+//! and speaks. It gets the same system text and the same tools as every other way (the
+//! [`Werkzeugkasten`] of the turn), so it writes on the whiteboard like the chain does.
+//!
+//! What it costs is booked as it is reported, apart from the brain's budget
+//! (`ki::buche_stimme`). No audio is stored anywhere.
+
+use std::collections::{HashMap, VecDeque};
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use lern_core::dialog::{Bitte, Teil, Wahl, WerkzeugAufruf, Werkzeugkasten};
+use lern_core::ki;
+use lern_core::skills::{self, Skill};
+use lern_core::Vault;
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::elevenlabs::{pcm16, ws_netz, ws_verbinde, WsQuelle, WsSenke};
+use crate::frei::{ergebnisse, gespraech};
+use crate::gemini::{bitte_aus, GEMINI_URL};
+use crate::{Austausch, HttpFehler, TutorFehler};
+
+// Gemini 4 Live (3. 12.), released 2. 12. 2026 per the DeepMind model card
+// (deepmind.google/models/model-cards/gemini-4-audio). The code `gemini-4-live` comes from
+// developers using it (discuss.ai.google.dev, topic 208817) and BenchLM; Google's model pages
+// were not reachable from the build, so the tester checks it with a real key. We send no
+// `thinkingConfig`: then it keeps the turn and tool lifecycle of 3.8 Live, which our setup uses.
+pub const GEMINI_LIVE_MODELL: &str = "gemini-4-live";
+pub const LIVE_PFAD: &str =
+    "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+/// What Gemini Live takes: mono 16 kHz (the same as `lern_sprache::audio::RATE`).
+pub const LIVE_EIN_RATE: u32 = 16_000;
+/// What it sends: signed 16-bit little-endian mono PCM at this rate, ready for `cpal`.
+pub const LIVE_AUS_RATE: u32 = 24_000;
+/// Dollars per million tokens of the native-audio model, researched on 16. 11. About 25 tokens
+/// per second of sound, so a minute of talking both ways comes to the 0,02 $ of `v0.6.5.md`.
+/// Provisional for Gemini 4 Live: no official price read yet (3. 12.); sound costs the same as
+/// in Google's 3.1 Flash Live table (3 $ in, 12 $ out), only text there is a little dearer.
+pub const LIVE_USD_EIN_TEXT: f64 = 0.5;
+pub const LIVE_USD_EIN_TON: f64 = 3.0;
+pub const LIVE_USD_AUS_TEXT: f64 = 2.0;
+pub const LIVE_USD_AUS_TON: f64 = 12.0;
+
+/// What `usageMetadata` costs. Thinking tokens count as text output. Only tokens reported as text get the text price; everything else
+/// (sound, or no breakdown at all) the sound price, so the count never comes out too low.
+pub fn live_kosten_usd(nutzung: &Value) -> f64 {
+    let teil = |anzahl: &str, details: &str, text_preis: f64, ton_preis: f64| {
+        let gesamt = nutzung[anzahl].as_u64().unwrap_or(0);
+        let text: u64 = nutzung[details]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| d["modality"] == "TEXT")
+            .filter_map(|d| d["tokenCount"].as_u64())
+            .sum();
+        let text = text.min(gesamt);
+        (text as f64 * text_preis + (gesamt - text) as f64 * ton_preis) / 1_000_000.0
+    };
+    teil(
+        "promptTokenCount",
+        "promptTokensDetails",
+        LIVE_USD_EIN_TEXT,
+        LIVE_USD_EIN_TON,
+    ) + teil(
+        "responseTokenCount",
+        "responseTokensDetails",
+        LIVE_USD_AUS_TEXT,
+        LIVE_USD_AUS_TON,
+    ) + nutzung["thoughtsTokenCount"].as_u64().unwrap_or(0) as f64 * LIVE_USD_AUS_TEXT / 1_000_000.0
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeminiLiveKonfig {
+    /// Without trailing slash; the test server replaces it.
+    pub basis_url: String,
+    pub modell: String,
+}
+
+impl Default for GeminiLiveKonfig {
+    fn default() -> Self {
+        GeminiLiveKonfig {
+            basis_url: GEMINI_URL.into(),
+            modell: GEMINI_LIVE_MODELL.into(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct GeminiLive {
+    konfig: GeminiLiveKonfig,
+    api_key: String,
+}
+
+/// Never prints the key.
+impl std::fmt::Debug for GeminiLive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeminiLive")
+            .field("konfig", &self.konfig)
+            .field("api_key", &"<verborgen>")
+            .finish()
+    }
+}
+
+/// One thing Gemini Live sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Live {
+    /// Sound of its answer ([`LIVE_AUS_RATE`]).
+    Ton(Vec<u8>),
+    /// What it understood of the user, piece by piece.
+    Gehoert(String),
+    /// What it says, as text, piece by piece.
+    Gesagt(String),
+    /// Tools it wants; answer with [`LiveSender::antworte`].
+    Werkzeuge(Vec<WerkzeugAufruf>),
+    /// the user spoke into its answer: stop playing what is left.
+    Unterbrochen,
+    /// Its turn is over.
+    Fertig,
+    /// What was just booked in `ausgaben/`.
+    Kosten(f64),
+}
+
+impl GeminiLive {
+    pub fn neu(api_key: &str, konfig: GeminiLiveKonfig) -> Self {
+        GeminiLive {
+            konfig,
+            api_key: api_key.to_string(),
+        }
+    }
+
+    /// Opens a conversation with the system text of `wahl` (as in `frei_zug`) and the tools of
+    /// `kasten`, and hands it the chat so far, so a switch from the chain loses nothing. Refused
+    /// when its monthly limit is used up.
+    pub async fn verbinde<K: Werkzeugkasten>(
+        &self,
+        vault: &Vault,
+        kasten: &K,
+        wahl: &[Skill],
+        kontext: &str,
+        verlauf: &[Austausch],
+    ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
+        ki::geraet(vault)?;
+        ki::pruefe_stimme(vault, ki::ANBIETER_GEMINI_LIVE, 0.0)?;
+        let mut nachrichten = gespraech(verlauf, "");
+        nachrichten.pop();
+        // The same translation as the Gemini brain: one list of tools, one schema.
+        let body = bitte_aus(
+            &Bitte {
+                system: skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault)),
+                nachrichten,
+                werkzeuge: kasten.werkzeuge(),
+                wahl: Wahl::Auto,
+            },
+            0,
+        );
+        let mut setup = json!({
+            "model": format!("models/{}", self.konfig.modell),
+            "generationConfig": {"responseModalities": ["AUDIO"]},
+            "systemInstruction": body["systemInstruction"],
+            "inputAudioTranscription": {},
+            "outputAudioTranscription": {},
+        });
+        if let Some(werkzeuge) = body.get("tools") {
+            setup["tools"] = werkzeuge.clone();
+        }
+        let url = format!("{}{LIVE_PFAD}", self.konfig.basis_url.trim_end_matches('/'));
+        let (mut senke, mut quelle) = ws_verbinde(&url, "x-goog-api-key", &self.api_key).await?;
+        senke
+            .send(Message::text(json!({ "setup": setup }).to_string()))
+            .await
+            .map_err(ws_netz)?;
+        loop {
+            match quelle.next().await {
+                Some(Ok(m @ (Message::Text(_) | Message::Binary(_)))) => {
+                    let body: Value =
+                        serde_json::from_slice(&m.into_data()).map_err(|e| HttpFehler::Stream {
+                            meldung: e.to_string(),
+                            verbrauch: None,
+                        })?;
+                    if body.get("setupComplete").is_some() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Close(rahmen))) => return Err(geschlossen(rahmen.as_ref()).into()),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(ws_netz(e).into()),
+                None => return Err(geschlossen(None).into()),
+            }
+        }
+        let inhalte = &body["contents"];
+        if inhalte.as_array().is_some_and(|a| !a.is_empty()) {
+            let verlauf = json!({"clientContent": {"turns": inhalte, "turnComplete": false}});
+            senke
+                .send(Message::text(verlauf.to_string()))
+                .await
+                .map_err(ws_netz)?;
+        }
+        Ok((
+            LiveSender {
+                senke,
+                answered: HashMap::new(),
+            },
+            LiveEmpfaenger {
+                quelle,
+                vault: vault.clone(),
+                modell: self.konfig.modell.clone(),
+                wartend: VecDeque::new(),
+            },
+        ))
+    }
+}
+
+/// The sending half of a Gemini Live conversation.
+pub struct LiveSender {
+    answered: HashMap<String, Value>,
+    senke: WsSenke,
+}
+
+impl LiveSender {
+    async fn sende(&mut self, nachricht: Value) -> Result<(), HttpFehler> {
+        self.senke
+            .send(Message::text(nachricht.to_string()))
+            .await
+            .map_err(ws_netz)
+    }
+
+    /// Mono sound at [`LIVE_EIN_RATE`]; Gemini Live decides itself when the user is done.
+    pub async fn sende_ton(&mut self, pcm: &[f32]) -> Result<(), HttpFehler> {
+        let ton = B64.encode(pcm16(pcm));
+        let mime = format!("audio/pcm;rate={LIVE_EIN_RATE}");
+        self.sende(json!({"realtimeInput": {"audio": {"data": ton, "mimeType": mime}}}))
+            .await
+    }
+
+    /// A typed question in the middle of talking.
+    pub async fn sende_text(&mut self, text: &str) -> Result<(), HttpFehler> {
+        self.sende(json!({"realtimeInput": {"text": text}})).await
+    }
+
+    /// Runs the tools through `kasten`, the same tools and limits as on every other way, and
+    /// hands the results back.
+    pub async fn antworte<K: Werkzeugkasten>(
+        &mut self,
+        kasten: &mut K,
+        aufrufe: &[WerkzeugAufruf],
+    ) -> Result<(), HttpFehler> {
+        let antworten: Vec<Value> = aufrufe
+            .iter()
+            .map(|a| {
+                if let Some(response) = self.answered.get(&a.id) {
+                    return response.clone();
+                }
+                let teil = ergebnisse(kasten, std::slice::from_ref(a)).pop().unwrap();
+                let Teil::Ergebnis { text, fehler, .. } = teil else {
+                    unreachable!("ergebnisse gives only results");
+                };
+                let schluessel = if fehler { "error" } else { "output" };
+                let response = json!({"id": a.id, "name": a.name, "response": {schluessel: text}});
+                if !a.id.is_empty() {
+                    self.answered.insert(a.id.clone(), response.clone());
+                }
+                response
+            })
+            .collect();
+        self.sende(json!({"toolResponse": {"functionResponses": antworten}}))
+            .await
+    }
+
+    pub async fn schliesse(mut self) -> Result<(), HttpFehler> {
+        self.senke.close().await.map_err(ws_netz)
+    }
+}
+
+/// The receiving half; books the costs as they come.
+pub struct LiveEmpfaenger {
+    quelle: WsQuelle,
+    vault: Vault,
+    modell: String,
+    wartend: VecDeque<Live>,
+}
+
+impl LiveEmpfaenger {
+    /// The next thing Gemini Live sent; `None` once the conversation is closed.
+    pub async fn naechstes(&mut self) -> Result<Option<Live>, TutorFehler> {
+        loop {
+            if let Some(l) = self.wartend.pop_front() {
+                if let Live::Kosten(usd) = l {
+                    ki::buche_stimme(
+                        &self.vault,
+                        ki::ANBIETER_GEMINI_LIVE,
+                        "live",
+                        &self.modell,
+                        usd,
+                    )?;
+                    // The lock has to hold mid-conversation too (limit lowered while talking).
+                    ki::pruefe_stimme(&self.vault, ki::ANBIETER_GEMINI_LIVE, 0.0)?;
+                }
+                return Ok(Some(l));
+            }
+            match self.quelle.next().await {
+                Some(Ok(m @ (Message::Text(_) | Message::Binary(_)))) => {
+                    self.wartend
+                        .extend(live_aus(m.to_text().map_err(ws_netz)?)?);
+                }
+                Some(Ok(Message::Close(Some(r)))) if r.code != CloseCode::Normal => {
+                    return Err(geschlossen(Some(&r)).into())
+                }
+                Some(Ok(Message::Close(_))) | None => return Ok(None),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(ws_netz(e).into()),
+            }
+        }
+    }
+}
+
+/// One message of Gemini Live, in the order it means things.
+pub fn live_aus(roh: &str) -> Result<Vec<Live>, HttpFehler> {
+    let v: Value = serde_json::from_str(roh).map_err(|e| HttpFehler::Stream {
+        meldung: e.to_string(),
+        verbrauch: None,
+    })?;
+    let mut aus = Vec::new();
+    let inhalt = &v["serverContent"];
+    if let Some(t) = inhalt["inputTranscription"]["text"].as_str() {
+        aus.push(Live::Gehoert(t.to_string()));
+    }
+    for teil in inhalt["modelTurn"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(daten) = teil["inlineData"]["data"].as_str() {
+            let ton = B64.decode(daten).map_err(|e| HttpFehler::Stream {
+                meldung: e.to_string(),
+                verbrauch: None,
+            })?;
+            aus.push(Live::Ton(ton));
+        }
+    }
+    if let Some(t) = inhalt["outputTranscription"]["text"].as_str() {
+        aus.push(Live::Gesagt(t.to_string()));
+    }
+    if inhalt["interrupted"] == true {
+        aus.push(Live::Unterbrochen);
+    }
+    if let Some(aufrufe) = v["toolCall"]["functionCalls"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+    {
+        aus.push(Live::Werkzeuge(
+            aufrufe
+                .iter()
+                .map(|a| {
+                    let mut eingabe = a.get("args").cloned().unwrap_or_else(|| json!({}));
+                    entdoppeln_wert(&mut eingabe);
+                    WerkzeugAufruf {
+                        id: a["id"].as_str().unwrap_or_default().to_string(),
+                        name: a["name"].as_str().unwrap_or_default().to_string(),
+                        eingabe,
+                    }
+                })
+                .collect(),
+        ));
+    }
+    if v["usageMetadata"].is_object() {
+        aus.push(Live::Kosten(live_kosten_usd(&v["usageMetadata"])));
+    }
+    if inhalt["turnComplete"] == true {
+        aus.push(Live::Fertig);
+    }
+    Ok(aus)
+}
+
+/// Gemini Live sometimes double-escapes backslashes in tool arguments (`h \\cdot f` instead of
+/// `h \cdot f`), which KaTeX renders as a line break. Collapse an exact pair `\\` before a LaTeX
+/// command letter or spacing/brace sign while keeping real line breaks (`\\ `, `\\[4pt]`,
+/// `\\\frac`) intact.
+fn entdoppeln_wert(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            if s.contains("\\\\") {
+                *s = entdoppeln_text(s);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(entdoppeln_wert),
+        Value::Object(map) => map.values_mut().for_each(entdoppeln_wert),
+        _ => {}
+    }
+}
+
+fn entdoppeln_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'\\' {
+                i += 1;
+            }
+            let count = i - start;
+            let next = bytes.get(i).copied();
+            if count == 2
+                && next.is_some_and(|b| {
+                    b.is_ascii_alphabetic() || matches!(b, b',' | b';' | b':' | b'!' | b'{' | b'}')
+                })
+            {
+                out.push('\\');
+            } else {
+                out.push_str(&s[start..i]);
+            }
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Gemini Live reports errors by closing the connection with a code and a reason.
+fn geschlossen(
+    rahmen: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>,
+) -> HttpFehler {
+    let grund = rahmen.map(|r| r.reason.to_string()).unwrap_or_default();
+    match rahmen.map(|r| r.code) {
+        Some(CloseCode::Policy) if grund.to_lowercase().contains("key") => HttpFehler::Unberechtigt,
+        _ => HttpFehler::Api {
+            typ: "gemini_live".into(),
+            meldung: if grund.is_empty() {
+                "Gemini Live hat die Verbindung beendet.".into()
+            } else {
+                grund
+            },
+            verbrauch: None,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, FixedOffset};
+    use lern_core::skills::FREI;
+    use lern_mcp::tutor::TutorKasten;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+    fn jetzt() -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-11-16T12:00:00+01:00").unwrap()
+    }
+
+    #[test]
+    fn a_minute_of_talking_costs_about_two_cents() {
+        // 25 tokens per second of sound, a minute in and a minute out.
+        let minute = json!({
+            "promptTokenCount": 1500,
+            "promptTokensDetails": [{"modality": "AUDIO", "tokenCount": 1500}],
+            "responseTokenCount": 1500,
+            "responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 1500}],
+        });
+        let usd = live_kosten_usd(&minute);
+        assert!((usd - 0.0225).abs() < 1e-12, "{usd}");
+        // Text is cheaper; without a breakdown everything counts as sound.
+        let text = json!({"promptTokenCount": 1000, "promptTokensDetails": [
+            {"modality": "TEXT", "tokenCount": 1000}]});
+        assert!((live_kosten_usd(&text) - 0.0005).abs() < 1e-12);
+        let ohne = json!({"promptTokenCount": 1000});
+        assert!((live_kosten_usd(&ohne) - 0.003).abs() < 1e-12);
+        // Gemini 4 Live thinks a little even without `thinkingConfig`; billed as text output.
+        let gedacht = json!({"thoughtsTokenCount": 1000});
+        assert!((live_kosten_usd(&gedacht) - 0.002).abs() < 1e-12);
+    }
+
+    #[test]
+    fn live_messages_become_sound_text_tools_and_costs() {
+        let roh = json!({
+            "serverContent": {
+                "modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000",
+                                                         "data": B64.encode([1u8, 2])}}]},
+                "outputTranscription": {"text": "Der Fluss"},
+                "turnComplete": true,
+            },
+            "usageMetadata": {"promptTokenCount": 0, "responseTokenCount": 0},
+        });
+        assert_eq!(
+            live_aus(&roh.to_string()).unwrap(),
+            [
+                Live::Ton(vec![1, 2]),
+                Live::Gesagt("Der Fluss".into()),
+                Live::Kosten(0.0),
+                Live::Fertig
+            ]
+        );
+        let werkzeug = json!({"toolCall": {"functionCalls": [
+            {"id": "f1", "name": "brett_lesen", "args": {"brett": "x"}}]}});
+        assert_eq!(
+            live_aus(&werkzeug.to_string()).unwrap(),
+            [Live::Werkzeuge(vec![WerkzeugAufruf {
+                id: "f1".into(),
+                name: "brett_lesen".into(),
+                eingabe: json!({"brett": "x"}),
+            }])]
+        );
+        let rein = json!({"serverContent": {"interrupted": true,
+                                            "inputTranscription": {"text": "Moment"}}});
+        assert_eq!(
+            live_aus(&rein.to_string()).unwrap(),
+            [Live::Gehoert("Moment".into()), Live::Unterbrochen]
+        );
+        assert!(live_aus(r#"{"setupComplete":{}}"#).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_args_collapse_double_escaped_latex_without_breaking_line_breaks() {
+        let doppelt = r#"{"toolCall":{"functionCalls":[{"id":"f1","name":"brett_lege","args":{"latex":"h \\\\cdot f","zeilen":[{"rechts":"$\\\\dfrac{Q}{4\\\\pi\\\\varepsilon_0}\\\\,\\\\mathrm{N}$","menge":"$\\\\{1,2\\\\}$","umbruch":"a \\\\ b \\\\[4pt] c \\\\\\frac{1}{2} \\\\","umlaut":"Äpfel \\\\cdot Öle"}]}}]}}"#;
+        let Live::Werkzeuge(aufrufe) = &live_aus(doppelt).unwrap()[0] else {
+            panic!("expected tool calls");
+        };
+        assert_eq!(aufrufe[0].eingabe["latex"], r"h \cdot f");
+        let zeile = &aufrufe[0].eingabe["zeilen"][0];
+        assert_eq!(
+            zeile["rechts"],
+            r"$\dfrac{Q}{4\pi\varepsilon_0}\,\mathrm{N}$"
+        );
+        assert_eq!(zeile["menge"], r"$\{1,2\}$");
+        assert_eq!(zeile["umbruch"], r"a \\ b \\[4pt] c \\\frac{1}{2} \\");
+        assert_eq!(zeile["umlaut"], r"Äpfel \cdot Öle");
+
+        // Normal single-escaped JSON wire text stays single-escaped.
+        let einfach = r#"{"toolCall":{"functionCalls":[{"id":"f2","name":"brett_lege","args":{"latex":"h \\cdot f"}}]}}"#;
+        let Live::Werkzeuge(aufrufe) = &live_aus(einfach).unwrap()[0] else {
+            panic!("expected tool calls");
+        };
+        assert_eq!(aufrufe[0].eingabe["latex"], r"h \cdot f");
+    }
+
+    #[tokio::test]
+    async fn fake_stream_delivers_latex_tool_args_with_single_backslashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            json_von(&mut ws).await;
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            // Wire JSON with double-escaped backslashes (what Gemini Live sends) and normal JSON.
+            let msg = r#"{"toolCall":{"functionCalls":[{"id":"f1","name":"formel","args":{"latex":"h \\\\cdot f"}},{"id":"f2","name":"formel","args":{"latex":"h \\cdot f"}}]}}"#;
+            ws.send(Message::text(msg)).await.unwrap();
+            let antwort = json_von(&mut ws).await;
+            ws.close(None).await.unwrap();
+            antwort
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+            },
+        );
+        let (mut sender, mut empfaenger) =
+            live.verbinde(&v, &kasten, &wahl, "", &[]).await.unwrap();
+        let Some(Live::Werkzeuge(aufrufe)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("expected tool calls");
+        };
+        struct Sammler(Vec<String>);
+        impl Werkzeugkasten for Sammler {
+            fn werkzeuge(&self) -> Vec<lern_core::dialog::WerkzeugDef> {
+                Vec::new()
+            }
+            fn ausfuehren(&mut self, a: &WerkzeugAufruf) -> lern_core::dialog::Ergebnis {
+                self.0
+                    .push(a.eingabe["latex"].as_str().unwrap_or_default().to_string());
+                lern_core::dialog::Ergebnis::gut("ok")
+            }
+        }
+        let mut sammler = Sammler(Vec::new());
+        sender.antworte(&mut sammler, &aufrufe).await.unwrap();
+        assert_eq!(sammler.0, [r"h \cdot f", r"h \cdot f"]);
+        let _ = dienst.await.unwrap();
+    }
+
+    async fn json_von(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Value {
+        loop {
+            if let Message::Text(t) = ws.next().await.unwrap().unwrap() {
+                return serde_json::from_str(t.as_str()).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn gemini_live_uses_the_tutors_tools_and_books_its_costs_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let mut kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+        let namen: Vec<String> = kasten.werkzeuge().into_iter().map(|w| w.name).collect();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut gesehen = (String::new(), String::new());
+            #[allow(clippy::result_large_err)]
+            let mut ws =
+                tokio_tungstenite::accept_hdr_async(leitung, |a: &Request, r: Response| {
+                    gesehen.0 = a.uri().to_string();
+                    gesehen.1 = a.headers()["x-goog-api-key"].to_str().unwrap().into();
+                    Ok(r)
+                })
+                .await
+                .unwrap();
+            let setup = json_von(&mut ws).await["setup"].clone();
+            ws.send(Message::binary(br#"{"setupComplete":{}}"#.as_slice()))
+                .await
+                .unwrap();
+            let verlauf = json_von(&mut ws).await;
+            let ton = json_von(&mut ws).await;
+            let werkzeug = json!({"toolCall": {"functionCalls": [
+                {"id": "f1", "name": "wo_bin_ich", "args": {}}]}});
+            ws.send(Message::text(werkzeug.to_string())).await.unwrap();
+            let antwort = json_von(&mut ws).await;
+            ws.send(Message::binary(werkzeug.to_string().into_bytes()))
+                .await
+                .unwrap();
+            assert_eq!(json_von(&mut ws).await, antwort);
+            let ende = json!({
+                "serverContent": {"outputTranscription": {"text": "Hallo"}, "turnComplete": true},
+                "usageMetadata": {"promptTokenCount": 1500, "responseTokenCount": 1500},
+            });
+            ws.send(Message::text(ende.to_string())).await.unwrap();
+            ws.close(None).await.unwrap();
+            (gesehen, setup, verlauf, ton, antwort)
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+            },
+        );
+        let verlauf = [Austausch {
+            frage: "Was ist Fluss?".into(),
+            antwort: "Wie viel durch eine Fläche geht.".into(),
+        }];
+        let (mut sender, mut empfaenger) = live
+            .verbinde(&v, &kasten, &wahl, "", &verlauf)
+            .await
+            .unwrap();
+        sender.sende_ton(&[0.5; 160]).await.unwrap();
+        let Some(Live::Werkzeuge(aufrufe)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("kein Werkzeug");
+        };
+        sender.antworte(&mut kasten, &aufrufe).await.unwrap();
+        let Some(Live::Werkzeuge(wiederholt)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("kein Werkzeug");
+        };
+        struct AlreadyCalled;
+        impl Werkzeugkasten for AlreadyCalled {
+            fn werkzeuge(&self) -> Vec<lern_core::dialog::WerkzeugDef> {
+                unreachable!()
+            }
+            fn ausfuehren(&mut self, _: &WerkzeugAufruf) -> lern_core::dialog::Ergebnis {
+                panic!("duplicate tool execution")
+            }
+        }
+        sender
+            .antworte(&mut AlreadyCalled, &wiederholt)
+            .await
+            .unwrap();
+        let mut bekam = Vec::new();
+        while let Some(l) = empfaenger.naechstes().await.unwrap() {
+            bekam.push(l);
+        }
+        assert_eq!(
+            bekam,
+            [
+                Live::Gesagt("Hallo".into()),
+                Live::Kosten(0.0225),
+                Live::Fertig
+            ]
+        );
+
+        let ((uri, key), setup, verlauf, ton, antwort) = dienst.await.unwrap();
+        assert_eq!(uri, LIVE_PFAD);
+        assert_eq!(
+            key, "g-test",
+            "the key goes in the header, never in the URL"
+        );
+        assert_eq!(setup["model"], "models/live-test");
+        assert_eq!(
+            setup["generationConfig"]["responseModalities"],
+            json!(["AUDIO"])
+        );
+        let angeboten: Vec<String> = setup["tools"][0]["functionDeclarations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(angeboten, namen, "the same tools as on every other way");
+        assert!(namen.iter().any(|n| n == "brett_block"));
+        assert!(setup["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("brett_block"));
+        assert_eq!(verlauf["clientContent"]["turnComplete"], false);
+        assert_eq!(
+            verlauf["clientContent"]["turns"][0]["parts"][0]["text"],
+            "Was ist Fluss?"
+        );
+        assert_eq!(
+            ton["realtimeInput"]["audio"]["mimeType"],
+            "audio/pcm;rate=16000"
+        );
+        let r = &antwort["toolResponse"]["functionResponses"][0];
+        assert_eq!(
+            (r["id"].as_str(), r["name"].as_str()),
+            (Some("f1"), Some("wo_bin_ich"))
+        );
+        assert!(r["response"].is_object());
+
+        let s = ki::stimme_stand(&v, ki::ANBIETER_GEMINI_LIVE).unwrap();
+        assert!((s.ausgegeben_usd - 0.0225).abs() < 1e-12);
+        assert_eq!(ki::budgetstand(&v).unwrap().ausgegeben_usd, 0.0);
+    }
+
+    #[tokio::test]
+    async fn a_limit_lowered_mid_conversation_stops_it_at_the_next_costs() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            json_von(&mut ws).await;
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            let kosten = json!({"usageMetadata": {"promptTokenCount": 1500}});
+            ws.send(Message::text(kosten.to_string())).await.unwrap();
+            ws
+        });
+        let live = GeminiLive::neu(
+            "g",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "x".into(),
+            },
+        );
+        let (_sender, mut empfaenger) = live.verbinde(&v, &kasten, &wahl, "", &[]).await.unwrap();
+        ki::setze_grenze_stimme(&v, ki::ANBIETER_GEMINI_LIVE, 0.0).unwrap();
+        let e = empfaenger.naechstes().await;
+        assert!(
+            matches!(e, Err(TutorFehler::Ki(ki::KiFehler::StimmeGrenze { .. }))),
+            "{e:?}"
+        );
+        // What was spoken is booked all the same.
+        let s = ki::stimme_stand(&v, ki::ANBIETER_GEMINI_LIVE).unwrap();
+        assert!(s.ausgegeben_usd > 0.0);
+        drop(dienst.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_used_up_limit_opens_no_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        ki::setze_grenze_stimme(&v, ki::ANBIETER_GEMINI_LIVE, 0.0).unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+        // Nothing listens there: the lock has to hold before any connection.
+        let live = GeminiLive::neu(
+            "g",
+            GeminiLiveKonfig {
+                basis_url: "http://127.0.0.1:9".into(),
+                modell: "x".into(),
+            },
+        );
+        let Err(e) = live.verbinde(&v, &kasten, &wahl, "", &[]).await else {
+            panic!("connected over the limit");
+        };
+        assert!(
+            matches!(e, TutorFehler::Ki(ki::KiFehler::StimmeGrenze { .. })),
+            "{e}"
+        );
+        assert!(!format!("{live:?}").contains("\"g\""));
+    }
+}

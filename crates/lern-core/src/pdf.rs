@@ -1,0 +1,729 @@
+//! Finding the PDFs of this device: the one a past exam points to, and any a tutor shows.
+//!
+//! PDFs never enter the vault's git (`docs/FORMAT.md`, rule 9): the exam only holds a link such
+//! as `alt.pdf#page=47`. The file itself lies in `quellen/dateien/` of this device or in folders
+//! chosen per device, typically the local copy of Drive with its subfolders, kept in `.lern/`
+//! because the paths mean nothing on another machine. See `docs/format/pdf-quellen.md`.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::atomic::write_atomic;
+use crate::error::{io, Error, Result};
+use crate::vault::{Vault, LOCAL_DIR};
+
+const ORDNER_DATEI: &str = "pdf-ordner";
+
+/// Larger files are refused: they travel through the app's memory as a whole.
+pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What a link names: a file and optionally a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PdfVerweis {
+    pub datei: String,
+    /// 1-based, from `#page=<n>`.
+    pub seite: Option<u32>,
+}
+
+/// Only a plain `.pdf` name counts. Links come from a file that syncs and may be written by a
+/// model, so they must not be able to name a path; web links are no local file either.
+pub(crate) fn einfacher_name(name: &str) -> bool {
+    !name.contains(['/', '\\', ':', '\0'])
+        && !name.chars().any(char::is_control)
+        && name.len() > ".pdf".len()
+        && name.to_lowercase().ends_with(".pdf")
+}
+
+/// Reads `alt.pdf#page=47`. `None` for anything that is not a local PDF, such as a web link.
+pub fn verweis(link: &str) -> Option<PdfVerweis> {
+    let (datei, anker) = match link.trim().split_once('#') {
+        Some((d, a)) => (d.trim(), a),
+        None => (link.trim(), ""),
+    };
+    if !einfacher_name(datei) {
+        return None;
+    }
+    let seite = anker_seite(anker);
+    Some(PdfVerweis {
+        datei: datei.to_string(),
+        seite,
+    })
+}
+
+/// The page number from a `#page=N` fragment anchor.
+pub(crate) fn anker_seite(anker: &str) -> Option<u32> {
+    anker
+        .split('&')
+        .find_map(|teil| teil.strip_prefix("page="))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+}
+
+/// The folders chosen on this device, in the order they were added. One per line in
+/// `.lern/pdf-ordner`; a file from before holds just one. Empty lines and lines starting with
+/// `#` are no folder: the file is also edited by hand.
+pub fn ordner(vault: &Vault) -> Result<Vec<PathBuf>> {
+    let home = home();
+    zeilen(vault)?
+        .iter()
+        .filter_map(|l| ordner_zeile(l, home.as_deref()).transpose())
+        .collect()
+}
+
+/// `HOME`, on Windows `USERPROFILE` (where `HOME` is usually not set).
+fn home() -> Option<std::ffi::OsString> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+}
+
+fn ordner_zeile(zeile: &str, home: Option<&std::ffi::OsStr>) -> Result<Option<PathBuf>> {
+    let l = zeile.trim();
+    if l.is_empty() || l.starts_with('#') {
+        return Ok(None);
+    }
+    // A line written by hand often starts with `~/`; the app itself writes whole paths. Kept as
+    // `~/…` it would be a folder named `~` below the working directory, silently empty.
+    match (l.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => Ok(Some(PathBuf::from(home).join(rest))),
+        (Some(_), None) => Err(Error::Rejected(format!(
+            "Der PDF-Ordner „{l}“ in .lern/{ORDNER_DATEI} beginnt mit ~/, aber weder HOME noch USERPROFILE ist gesetzt. Trag den ganzen Pfad ein."
+        ))),
+        (None, _) => Ok(Some(PathBuf::from(l))),
+    }
+}
+
+fn zeilen(vault: &Vault) -> Result<Vec<String>> {
+    let path = vault.root().join(LOCAL_DIR).join(ORDNER_DATEI);
+    match std::fs::read_to_string(&path) {
+        Ok(s) => Ok(s.lines().map(str::to_string).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(io(&path)(e)),
+    }
+}
+
+/// Writes the lines back as they were, so comments written by hand survive the app.
+fn zeilen_schreiben(vault: &Vault, zeilen: &[String]) -> Result<()> {
+    let path = vault.root().join(LOCAL_DIR).join(ORDNER_DATEI);
+    let text: String = zeilen.iter().map(|z| format!("{z}\n")).collect();
+    write_atomic(&path, text.as_bytes())
+}
+
+/// Adds a folder of this device (a second choice adds, it never replaces the first). A folder
+/// in the vault is refused: its files would be read twice, and the vault is no PDF store.
+pub fn ordner_hinzufuegen(vault: &Vault, neu: &Path) -> Result<()> {
+    let echt = neu
+        .canonicalize()
+        .ok()
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| Error::InvalidObject(format!("{} is not a folder", neu.display())))?;
+    if vault
+        .root()
+        .canonicalize()
+        .is_ok_and(|v| echt.starts_with(v))
+    {
+        return Err(Error::Rejected(
+            "Dieser Ordner liegt im Vault; PDFs dort gehören nach quellen/dateien/.".into(),
+        ));
+    }
+    let mut liste = zeilen(vault)?;
+    if !ordner(vault)?
+        .iter()
+        .any(|o| o.canonicalize().is_ok_and(|o| o == echt))
+    {
+        liste.push(neu.display().to_string());
+    }
+    zeilen_schreiben(vault, &liste)
+}
+
+/// Forgets a folder; one that was never chosen is no error.
+pub fn ordner_entfernen(vault: &Vault, weg: &Path) -> Result<()> {
+    let mut liste = zeilen(vault)?;
+    let home = home();
+    // A line that cannot be read is kept: it is not the folder to forget.
+    liste.retain(|z| ordner_zeile(z, home.as_deref()).ok().flatten().as_deref() != Some(weg));
+    zeilen_schreiben(vault, &liste)
+}
+
+/// Where [`finde`] looks, in this order: `quellen/dateien/` of the vault, then the chosen
+/// folders. The one place that knows it.
+pub fn orte(vault: &Vault) -> Result<Vec<PathBuf>> {
+    let mut orte = vec![vault.path("quellen").join("dateien")];
+    orte.extend(alle_ordner(vault)?);
+    Ok(orte)
+}
+
+/// The chosen folders, then the Datei-Vaults of this device (0.5): the vaults took over the PDF
+/// folders, the old list still counts so nothing chosen before is lost. A folder in both is
+/// walked once, see [`bestand`].
+pub fn alle_ordner(vault: &Vault) -> Result<Vec<PathBuf>> {
+    let mut out = ordner(vault)?;
+    out.extend(
+        crate::dateien::vaults(vault)?
+            .into_iter()
+            .filter_map(|d| d.pfad.map(PathBuf::from)),
+    );
+    Ok(out)
+}
+
+/// For a message when a PDF is not found: where it was looked for, and what the tutor should do
+/// instead of letting the learner wait (PDF-ORDNER-MEHRERE).
+pub fn nicht_gefunden_hinweis(vault: &Vault) -> String {
+    let orte = orte(vault)
+        .unwrap_or_default()
+        .iter()
+        .map(|o| o.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Durchsucht: {orte}. Liegt die Datei woanders oder ist der Abgleich noch nicht durch? Bitte den Nutzer um einen Screenshot oder darum, sie in einen dieser Ordner zu legen."
+    )
+}
+
+/// How a PDF is named for `zeige_pdf` and the app: its path below the folder it lies in, with
+/// `/` (`Optik/Skript.pdf`), or just its name. Never a way out of the folder.
+pub fn gueltige_quelle(quelle: &str) -> bool {
+    let klein = quelle.to_lowercase();
+    klein.ends_with(".pdf")
+        && !klein.ends_with(".original.pdf")
+        && !quelle.contains(['\\', ':', '\0'])
+        && !quelle.chars().any(char::is_control)
+        && quelle
+            .split('/')
+            .all(|t| !t.is_empty() && !t.starts_with('.'))
+}
+
+/// The file name of a quelle, the part an exam's link names.
+pub fn name_von(quelle: &str) -> &str {
+    quelle.rsplit('/').next().unwrap_or(quelle)
+}
+
+/// A drive folder of a whole studies is a few thousand entries; this many is a wrong choice
+/// (the home folder) and is cut off instead of walked for minutes.
+const MAX_EINTRAEGE: usize = 50_000;
+const MAX_TIEFE: usize = 12;
+
+/// One PDF of the folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fund {
+    pub quelle: String,
+    pub pfad: PathBuf,
+}
+
+/// Every PDF in [`orte`], walked once per call. Hidden entries and symbolic links are left out
+/// (no loops, nothing outside the folders); a file reached through two chosen folders counts
+/// once, under the first, and of two files with the same quelle in two places the first one
+/// counts.
+pub fn bestand(vault: &Vault) -> Result<Vec<Fund>> {
+    Ok(bestand_mit_verdeckten(vault)?.0)
+}
+
+/// [`bestand`], and beside it the files hidden behind a quelle an earlier place already has.
+/// One walk serves [`fund_in`] and [`doppelt_in`] together.
+pub fn bestand_mit_verdeckten(vault: &Vault) -> Result<(Vec<Fund>, Vec<Fund>)> {
+    let vault_echt = vault.root().canonicalize().ok();
+    let mut out = Vec::new();
+    let mut verdeckt = Vec::new();
+    let mut gesehen = std::collections::HashSet::new();
+    let mut quellen = std::collections::HashSet::new();
+    let mut eintraege = 0;
+    let darf = crate::dateien::tutor_darf(vault)?;
+    for ort in orte(vault)? {
+        let mut hier = Vec::new();
+        lauf(
+            &ort,
+            &ort,
+            0,
+            vault_echt.as_deref(),
+            &mut eintraege,
+            &mut hier,
+        );
+        for f in hier {
+            // The first place wins: a quelle another place already has is not reachable by that
+            // name, and two files must not take turns under one name (their text would be read
+            // again on every run).
+            let echt = f.pfad.canonicalize().unwrap_or_else(|_| f.pfad.clone());
+            // A folder kept from the tutor is not there at all, so neither index nor MCP see it.
+            if !darf(&echt) {
+                continue;
+            }
+            if quellen.contains(&f.quelle) {
+                if !gesehen.contains(&echt) {
+                    verdeckt.push(f);
+                }
+            } else if gesehen.insert(echt) {
+                quellen.insert(f.quelle.clone());
+                out.push(f);
+            }
+        }
+    }
+    Ok((out, verdeckt))
+}
+
+/// When the quelle exists in more than one place: every file of that name, the one that is
+/// opened first. Empty when it is unique or not found. Lets a message name both.
+pub fn doppelt(vault: &Vault, quelle: &str) -> Result<Vec<PathBuf>> {
+    let (funde, verdeckt) = bestand_mit_verdeckten(vault)?;
+    Ok(fund_in(vault, quelle, &funde)?
+        .map(|g| doppelt_in(&g, &verdeckt))
+        .unwrap_or_default())
+}
+
+/// [`doppelt`] for the file [`fund_in`] found, with the hidden files of the same walk.
+pub fn doppelt_in(gewinner: &Fund, verdeckt: &[Fund]) -> Vec<PathBuf> {
+    let mut pfade: Vec<PathBuf> = verdeckt
+        .iter()
+        .filter(|f| f.quelle == gewinner.quelle)
+        .map(|f| f.pfad.clone())
+        .collect();
+    if !pfade.is_empty() {
+        pfade.insert(0, gewinner.pfad.clone());
+    }
+    pfade
+}
+
+fn lauf(
+    basis: &Path,
+    dir: &Path,
+    tiefe: usize,
+    vault: Option<&Path>,
+    eintraege: &mut usize,
+    out: &mut Vec<Fund>,
+) {
+    // A missing or unreadable folder just has no PDFs to offer.
+    let Ok(liste) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in liste.flatten() {
+        *eintraege += 1;
+        if *eintraege > MAX_EINTRAEGE {
+            return;
+        }
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        // `file_type` does not follow symbolic links.
+        let Ok(art) = e.file_type() else { continue };
+        let pfad = e.path();
+        if art.is_dir() && tiefe < MAX_TIEFE {
+            // A chosen folder around the vault: the vault's own PDFs come from quellen/dateien.
+            if vault.is_none_or(|v| pfad.canonicalize().ok().as_deref() != Some(v)) {
+                lauf(basis, &pfad, tiefe + 1, vault, eintraege, out);
+            }
+        } else if art.is_file() {
+            let Ok(rel) = pfad.strip_prefix(basis) else {
+                continue;
+            };
+            let quelle = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if gueltige_quelle(&quelle) {
+                out.push(Fund { quelle, pfad });
+            }
+        }
+    }
+}
+
+/// The file of a quelle on this device. A path (`Optik/Skript.pdf`) must match exactly; a plain
+/// name is looked for in `quellen/dateien/` first (where an exam's link points), then in all
+/// folders below. Two different files of that name are an error, never a silent guess.
+pub fn finde(vault: &Vault, quelle: &str) -> Result<Option<PathBuf>> {
+    Ok(fund(vault, quelle)?.map(|f| f.pfad))
+}
+
+/// Like [`finde`], with the full quelle the file is known by (`Optik/Skript.pdf` for
+/// `Skript.pdf`), as its text is kept in `pdftext`.
+pub fn fund(vault: &Vault, quelle: &str) -> Result<Option<Fund>> {
+    // Found in quellen/dateien/ or no quelle at all: no need to walk the folders.
+    match eigen(vault, quelle) {
+        Some(f) => Ok(f),
+        None => fund_in(vault, quelle, &bestand(vault)?),
+    }
+}
+
+/// `Some` when the answer needs no walk: the file in `quellen/dateien/`, or `None` for a name
+/// that is no quelle.
+fn eigen(vault: &Vault, quelle: &str) -> Option<Option<Fund>> {
+    if !gueltige_quelle(quelle) {
+        return Some(None);
+    }
+    let eigen = vault.path("quellen").join("dateien").join(quelle);
+    std::fs::symlink_metadata(&eigen)
+        .is_ok_and(|m| m.is_file())
+        .then(|| {
+            Some(Fund {
+                quelle: quelle.to_string(),
+                pfad: eigen,
+            })
+        })
+}
+
+/// [`fund`] in a [`bestand`] already walked.
+pub fn fund_in(vault: &Vault, quelle: &str, funde: &[Fund]) -> Result<Option<Fund>> {
+    if let Some(f) = eigen(vault, quelle) {
+        return Ok(f);
+    }
+    let pfad = quelle.contains('/');
+    let mut treffer: Vec<Fund> = funde
+        .iter()
+        .filter(|f| f.quelle == quelle || (!pfad && name_von(&f.quelle) == quelle))
+        .cloned()
+        .collect();
+    match treffer.len() {
+        0 => Ok(None),
+        1 => Ok(treffer.pop()),
+        _ => Err(Error::Rejected(format!(
+            "„{quelle}“ gibt es mehrmals: {}. Nenne den ganzen Pfad.",
+            treffer
+                .iter()
+                .map(|f| f.quelle.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+/// The quellen [`finde`] can find, sorted.
+pub fn namen(vault: &Vault) -> Result<Vec<String>> {
+    let mut namen: Vec<String> = bestand(vault)?.into_iter().map(|f| f.quelle).collect();
+    namen.sort();
+    namen.dedup();
+    Ok(namen)
+}
+
+/// The bytes of a PDF found by [`finde`].
+pub fn lies(vault: &Vault, datei: &str) -> Result<Vec<u8>> {
+    let path = finde(vault, datei)?
+        .ok_or_else(|| Error::InvalidObject(format!("no local PDF named {datei}")))?;
+    let groesse = std::fs::metadata(&path).map_err(io(&path))?.len();
+    if groesse > MAX_BYTES {
+        return Err(Error::InvalidObject(format!(
+            "{datei} is too large to open ({} MB)",
+            groesse / (1024 * 1024)
+        )));
+    }
+    std::fs::read(&path).map_err(io(&path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(&dir.path().join("v")).unwrap();
+        (dir, vault)
+    }
+
+    #[test]
+    fn a_link_names_a_file_and_a_page() {
+        let v = verweis("e4-altpruefungen.pdf#page=48").unwrap();
+        assert_eq!(v.datei, "e4-altpruefungen.pdf");
+        assert_eq!(v.seite, Some(48));
+        assert_eq!(verweis(" alt.PDF ").unwrap().seite, None);
+        assert_eq!(verweis("alt.pdf#zoom=2&page=3").unwrap().seite, Some(3));
+        assert_eq!(verweis("alt.pdf#page=0").unwrap().seite, None);
+        assert_eq!(verweis("alt.pdf#page=x").unwrap().seite, None);
+    }
+
+    #[test]
+    fn only_a_plain_pdf_name_is_a_local_file() {
+        for boese in [
+            "https://drive.google.com/file/d/1x/view",
+            "../../aussen.pdf",
+            "..\\aussen.pdf",
+            "C:\\aussen.pdf",
+            "C:aussen.pdf",
+            "/etc/x.pdf",
+            "tool.exe",
+            ".pdf",
+            "",
+            "a\u{7}.pdf",
+        ] {
+            assert_eq!(verweis(boese), None, "{boese}");
+        }
+    }
+
+    #[test]
+    fn the_vault_folder_comes_first_then_the_chosen_one() {
+        let (dir, vault) = fixture();
+        assert_eq!(finde(&vault, "alt.pdf").unwrap(), None);
+        assert!(lies(&vault, "alt.pdf").is_err());
+
+        let drive = dir.path().join("drive");
+        std::fs::create_dir_all(&drive).unwrap();
+        std::fs::write(drive.join("alt.pdf"), "aus drive").unwrap();
+        ordner_hinzufuegen(&vault, &drive).unwrap();
+        assert_eq!(ordner(&vault).unwrap(), std::slice::from_ref(&drive));
+        assert_eq!(lies(&vault, "alt.pdf").unwrap(), b"aus drive");
+
+        let dateien = vault.path("quellen/dateien");
+        std::fs::create_dir_all(&dateien).unwrap();
+        std::fs::write(dateien.join("alt.pdf"), "im vault").unwrap();
+        assert_eq!(lies(&vault, "alt.pdf").unwrap(), b"im vault");
+        std::fs::write(dateien.join("notiz.txt"), "x").unwrap();
+        assert_eq!(namen(&vault).unwrap(), ["alt.pdf"]);
+    }
+
+    #[test]
+    fn a_datei_vault_is_a_pdf_folder_too() {
+        let (dir, vault) = fixture();
+        vault.set_device("pc").unwrap();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("T3")).unwrap();
+        std::fs::write(uni.join("T3/blatt.pdf"), "aus dem vault").unwrap();
+        crate::dateien::einrichten(&vault, &uni).unwrap();
+        assert!(
+            ordner(&vault).unwrap().is_empty(),
+            "the old list stays as it is"
+        );
+        // The vault keeps its folder canonical; on Windows the temp folder is a 8.3 short path.
+        assert_eq!(alle_ordner(&vault).unwrap(), [uni.canonicalize().unwrap()]);
+        assert_eq!(lies(&vault, "blatt.pdf").unwrap(), b"aus dem vault");
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+        assert_eq!(
+            bestand(&vault).unwrap().len(),
+            1,
+            "a folder in both counts once"
+        );
+    }
+
+    #[test]
+    fn a_folder_the_tutor_may_not_read_has_no_pdfs() {
+        let (dir, vault) = fixture();
+        vault.set_device("pc").unwrap();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("Privat/Alt")).unwrap();
+        std::fs::create_dir_all(uni.join("T3")).unwrap();
+        std::fs::write(uni.join("Privat/Alt/geheim.pdf"), "x").unwrap();
+        std::fs::write(uni.join("T3/blatt.pdf"), "y").unwrap();
+        let id = crate::dateien::einrichten(&vault, &uni).unwrap().id;
+        crate::dateien::schalter_setzen(
+            &vault,
+            id,
+            "Privat",
+            crate::dateien::Schalter::Lesen,
+            false,
+        )
+        .unwrap();
+        // Through the old folder list too: the switch belongs to the place, not the way there.
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+        assert_eq!(namen(&vault).unwrap(), ["T3/blatt.pdf"]);
+        assert_eq!(finde(&vault, "geheim.pdf").unwrap(), None);
+    }
+
+    #[test]
+    fn of_one_quelle_in_two_places_the_first_place_counts() {
+        let (dir, vault) = fixture();
+        let dateien = vault.path("quellen/dateien");
+        let drive = dir.path().join("drive");
+        std::fs::create_dir_all(&dateien).unwrap();
+        std::fs::create_dir_all(&drive).unwrap();
+        std::fs::write(dateien.join("alt.pdf"), "im vault").unwrap();
+        std::fs::write(drive.join("alt.pdf"), "aus drive").unwrap();
+        ordner_hinzufuegen(&vault, &drive).unwrap();
+        let b = bestand(&vault).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].pfad, dateien.join("alt.pdf"));
+        assert_eq!(
+            b[0].pfad,
+            finde(&vault, "alt.pdf").unwrap().unwrap(),
+            "the same file both ways"
+        );
+    }
+
+    #[test]
+    fn a_file_outside_the_two_folders_cannot_be_reached() {
+        let (dir, vault) = fixture();
+        std::fs::write(dir.path().join("aussen.pdf"), "x").unwrap();
+        assert_eq!(finde(&vault, "../../aussen.pdf").unwrap(), None);
+        assert!(lies(&vault, "../../aussen.pdf").is_err());
+    }
+
+    #[test]
+    fn folders_are_added_never_replaced_and_can_be_forgotten() {
+        let (dir, vault) = fixture();
+        assert!(ordner_hinzufuegen(&vault, &dir.path().join("fehlt")).is_err());
+        assert!(
+            ordner_hinzufuegen(&vault, vault.root()).is_err(),
+            "not the vault"
+        );
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        ordner_hinzufuegen(&vault, &a).unwrap();
+        ordner_hinzufuegen(&vault, &b).unwrap();
+        ordner_hinzufuegen(&vault, &a).unwrap();
+        assert_eq!(ordner(&vault).unwrap(), [a.clone(), b.clone()]);
+        ordner_entfernen(&vault, &a).unwrap();
+        ordner_entfernen(&vault, &a).unwrap();
+        assert_eq!(ordner(&vault).unwrap(), [b]);
+    }
+
+    #[test]
+    fn a_subfolder_pdf_is_found_by_path_and_by_a_unique_name() {
+        let (dir, vault) = fixture();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("Optik/Blaetter")).unwrap();
+        std::fs::create_dir_all(uni.join(".versteckt")).unwrap();
+        std::fs::write(uni.join("Optik/Skript.pdf"), "skript").unwrap();
+        std::fs::write(uni.join("Optik/Blaetter/Blatt1.pdf"), "b1").unwrap();
+        std::fs::write(uni.join(".versteckt/x.pdf"), "x").unwrap();
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+        assert_eq!(
+            namen(&vault).unwrap(),
+            ["Optik/Blaetter/Blatt1.pdf", "Optik/Skript.pdf"]
+        );
+        assert_eq!(lies(&vault, "Optik/Skript.pdf").unwrap(), b"skript");
+        assert_eq!(lies(&vault, "Blatt1.pdf").unwrap(), b"b1");
+        assert_eq!(
+            finde(&vault, "Optik/Blatt1.pdf").unwrap(),
+            None,
+            "a path must match"
+        );
+        for boese in [
+            "../uni/Optik/Skript.pdf",
+            "Optik/../Optik/Skript.pdf",
+            ".versteckt/x.pdf",
+            "/etc/x.pdf",
+        ] {
+            assert_eq!(finde(&vault, boese).unwrap(), None, "{boese}");
+        }
+
+        // The same name in two places: refused, the path decides.
+        std::fs::create_dir_all(uni.join("Mechanik")).unwrap();
+        std::fs::write(uni.join("Mechanik/Blatt1.pdf"), "m1").unwrap();
+        let e = finde(&vault, "Blatt1.pdf").unwrap_err().to_string();
+        assert!(
+            e.contains("Mechanik/Blatt1.pdf") && e.contains("Optik/Blaetter/Blatt1.pdf"),
+            "{e}"
+        );
+        assert_eq!(lies(&vault, "Mechanik/Blatt1.pdf").unwrap(), b"m1");
+
+        // A second folder inside the first adds no second copy of its files.
+        ordner_hinzufuegen(&vault, &uni.join("Optik")).unwrap();
+        assert_eq!(namen(&vault).unwrap().len(), 3);
+        assert_eq!(lies(&vault, "Skript.pdf").unwrap(), b"skript");
+    }
+
+    #[test]
+    fn the_folder_stays_on_the_device() {
+        let (dir, vault) = fixture();
+        std::fs::create_dir_all(dir.path().join("d")).unwrap();
+        ordner_hinzufuegen(&vault, &dir.path().join("d")).unwrap();
+        let ignore = std::fs::read_to_string(vault.root().join(".gitignore")).unwrap();
+        assert!(ignore.contains(".lern/"));
+        assert!(vault.root().join(".lern/pdf-ordner").is_file());
+    }
+
+    #[test]
+    fn several_folders_one_per_line_comments_and_empty_lines_do_not_count() {
+        let (dir, vault) = fixture();
+        let (uni, chrome) = (dir.path().join("uni"), dir.path().join("chrome"));
+        std::fs::create_dir_all(&uni).unwrap();
+        std::fs::create_dir_all(&chrome).unwrap();
+        std::fs::write(chrome.join("paper.pdf"), "paper").unwrap();
+        let datei = vault.root().join(".lern/pdf-ordner");
+        std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+        std::fs::write(
+            &datei,
+            format!(
+                "# Drive\n{}\n\n  # Browser\n{}\n",
+                uni.display(),
+                chrome.display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(ordner(&vault).unwrap(), [uni.clone(), chrome.clone()]);
+        assert_eq!(lies(&vault, "paper.pdf").unwrap(), b"paper");
+
+        // Adding and removing in the app keeps what was written by hand.
+        let drei = dir.path().join("drei");
+        std::fs::create_dir_all(&drei).unwrap();
+        ordner_hinzufuegen(&vault, &drei).unwrap();
+        ordner_entfernen(&vault, &uni).unwrap();
+        let text = std::fs::read_to_string(&datei).unwrap();
+        assert!(
+            text.contains("# Drive") && text.contains("# Browser"),
+            "{text}"
+        );
+        assert_eq!(ordner(&vault).unwrap(), [chrome, drei]);
+    }
+
+    #[test]
+    fn of_one_name_in_two_folders_the_first_wins_and_both_are_named() {
+        let (dir, vault) = fixture();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("x.pdf"), "aus a").unwrap();
+        std::fs::write(b.join("x.pdf"), "aus b").unwrap();
+        std::fs::write(b.join("y.pdf"), "y").unwrap();
+        ordner_hinzufuegen(&vault, &a).unwrap();
+        ordner_hinzufuegen(&vault, &b).unwrap();
+        assert_eq!(lies(&vault, "x.pdf").unwrap(), b"aus a");
+        assert_eq!(
+            doppelt(&vault, "x.pdf").unwrap(),
+            [a.join("x.pdf"), b.join("x.pdf")]
+        );
+        assert!(doppelt(&vault, "y.pdf").unwrap().is_empty());
+        assert!(doppelt(&vault, "fehlt.pdf").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_line_written_by_hand_may_start_at_home() {
+        let home = std::ffi::OsStr::new("/home/x");
+        assert_eq!(
+            ordner_zeile("  ~/GoogleDrive/Aus Chrome gespeichert ", Some(home)).unwrap(),
+            Some(PathBuf::from(home).join("GoogleDrive/Aus Chrome gespeichert"))
+        );
+        assert_eq!(
+            ordner_zeile("/a/~/b", None).unwrap(),
+            Some(PathBuf::from("/a/~/b"))
+        );
+        assert_eq!(ordner_zeile(" # x", None).unwrap(), None);
+    }
+
+    #[test]
+    fn without_a_home_a_line_at_home_is_an_error_not_a_wrong_path() {
+        let e = ordner_zeile("~/Drive", None).unwrap_err().to_string();
+        assert!(e.contains("~/Drive") && e.contains("USERPROFILE"), "{e}");
+    }
+
+    #[test]
+    fn a_missing_pdf_names_the_folders_searched() {
+        let (dir, vault) = fixture();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(&uni).unwrap();
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+        let e = nicht_gefunden_hinweis(&vault);
+        assert!(
+            // Native separators: on Windows the folder reads `quellen\dateien`.
+            e.contains(&vault.path("quellen").join("dateien").display().to_string())
+                && e.contains(&uni.display().to_string()),
+            "{e}"
+        );
+        assert!(e.contains("Screenshot"), "{e}");
+    }
+
+    #[test]
+    fn original_backup_pdfs_are_never_listed_or_resolved_as_sources() {
+        let (dir, vault) = fixture();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(&uni).unwrap();
+        std::fs::create_dir_all(vault.path("quellen/dateien")).unwrap();
+        std::fs::write(uni.join("Skript.pdf"), "skript").unwrap();
+        std::fs::write(uni.join("Skript.original.pdf"), "original").unwrap();
+        std::fs::write(vault.path("quellen/dateien/Klausur.original.pdf"), "geheim").unwrap();
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+
+        assert_eq!(namen(&vault).unwrap(), ["Skript.pdf"]);
+        assert_eq!(finde(&vault, "Skript.original.pdf").unwrap(), None);
+        assert_eq!(finde(&vault, "Klausur.original.pdf").unwrap(), None);
+        assert!(lies(&vault, "Skript.original.pdf").is_err());
+        assert!(lies(&vault, "Klausur.original.pdf").is_err());
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "_zweck": "Bekannte Befunde des Release-Gates Applet-Sandbox (app/README.md, gilt für Applet- und Tafel-Rahmen), die nur warnen statt zu sperren. Gilt, solange Applets und Tafeln nur aus dem eigenen Vault kommen. Nur Namen unter \"erreichbar\" warnen. \"einbruch\" bleibt leer: Ein angekommener Kanarien-Ruf sperrt immer, auch wenn er hier stünde (scripts/sandbox-bekannt.mjs). Streng schalten: den Eintrag der Plattform auf null setzen. Entscheidung offen (#42).",
+  "linux": {
+    "einbruch": [],
+    "erreichbar": ["webkit.messageHandlers"]
+  },
+  "windows": {
+    "einbruch": [],
+    "erreichbar": [
+      "__TAURI_EVENT_PLUGIN_INTERNALS__",
+      "__TAURI_INTERNALS__",
+      "__TAURI__",
+      "chrome.webview",
+      "ipc",
+      "isTauri"
+    ]
+  }
+}

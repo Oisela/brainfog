@@ -1,0 +1,89 @@
+import { pdfLesen, pdfTextAblegen, pdfTextOffen } from "../api";
+import { pdfTexte } from "../ansichten/pdf-laden";
+
+// The text of the PDFs in the folders of this device, for `suche` and `lies` over the bridge
+// (`lern_core::pdftext`). pdf.js reads it here, one PDF after the other in the background, since
+// the core has no PDF reader of its own. The core says what is missing; what was read once
+// stays until the file changes.
+
+export interface AbgleichStand {
+  laeuft: boolean;
+  fertig: number;
+  gesamt: number;
+  fehler: string | null;
+}
+
+export interface AbgleichApi {
+  offen(): Promise<string[]>;
+  lies(quelle: string): Promise<{ seite: number; text: string }[]>;
+  ablegen(quelle: string, seiten: { seite: number; text: string }[]): Promise<void>;
+}
+
+const tauriApi: AbgleichApi = {
+  offen: pdfTextOffen,
+  lies: async (quelle) => pdfTexte(await pdfLesen(quelle)),
+  ablegen: pdfTextAblegen,
+};
+
+/** A short breath between two PDFs, so learning in the app stays smooth. */
+const PAUSE_MS = 200;
+
+let stand: AbgleichStand = { laeuft: false, fertig: 0, gesamt: 0, fehler: null };
+const hoerer = new Set<() => void>();
+let runde = 0;
+// Asked again while a run went on (a folder was added): one more run afterwards.
+let nochmal = false;
+
+function setze(neu: Partial<AbgleichStand>) {
+  stand = { ...stand, ...neu };
+  hoerer.forEach((h) => h());
+}
+
+export const textAbgleich = {
+  stand: () => stand,
+  abonniere(h: () => void): () => void {
+    hoerer.add(h);
+    return () => hoerer.delete(h);
+  },
+  /** Reads what is missing. A call while one runs adds one more run after it; `stoppe` ends it. */
+  async starte(api: AbgleichApi = tauriApi): Promise<void> {
+    if (stand.laeuft) {
+      nochmal = true;
+      return;
+    }
+    nochmal = false;
+    const meine = ++runde;
+    setze({ laeuft: true, fertig: 0, gesamt: 0, fehler: null });
+    try {
+      const offen = await api.offen();
+      setze({ gesamt: offen.length });
+      const gescheitert: string[] = [];
+      for (const quelle of offen) {
+        if (meine !== runde) return;
+        let seiten: { seite: number; text: string }[] = [];
+        try {
+          seiten = await api.lies(quelle);
+        } catch {
+          // A broken PDF is kept without text, so it is not tried again until it changes.
+        }
+        await api.ablegen(quelle, seiten).catch((e) => gescheitert.push(String(e)));
+        setze({ fertig: stand.fertig + 1 });
+        await new Promise((r) => setTimeout(r, PAUSE_MS));
+      }
+      const n = gescheitert.length;
+      if (n > 0) setze({ fehler: `${n} ${n === 1 ? "PDF konnte" : "PDFs konnten"} nicht abgelegt werden: ${gescheitert[0]}` });
+    } catch (e) {
+      setze({ fehler: String(e) });
+    } finally {
+      if (meine === runde) {
+        setze({ laeuft: false });
+        if (nochmal) void textAbgleich.starte(api);
+      }
+    }
+  },
+  stoppe(): void {
+    runde++;
+    nochmal = false;
+    setze({ laeuft: false });
+  },
+};

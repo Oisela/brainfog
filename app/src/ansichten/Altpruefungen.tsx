@@ -1,0 +1,415 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  altpruefungen,
+  kiProbeBestaetigen,
+  probeListe,
+  pruefbereich,
+  unberuehrtSetzen,
+  type Altpruefungen as AltpruefungenDaten,
+  type Ausblick,
+  type Pruefbereich,
+  type ProbeZeile,
+  type PruefungKurz,
+} from "../api";
+import { aufsparenEntscheiden, aufsparenOffen, type Aufsparen } from "../cortex/fachApi";
+import { Hilfe } from "../design/Hilfe";
+import { wochenText } from "../tag/teile";
+import { SymbolBild } from "../design/SymbolBild";
+import { KiProbeErzeugen } from "./KiProbeErzeugen";
+import { MiniTests } from "./MiniTests";
+import {
+  antrittText,
+  artText,
+  ausblickPunkte,
+  ausblickStufe,
+  ausblickZahlen,
+  balkenZeilen,
+  einordnungText,
+  einschaetzungText,
+  erlaubtText,
+  heatmapHinweis,
+  kiStandText,
+  pruefungName,
+  punkteText,
+  vorschlagText,
+} from "./pruefungen-darstellung";
+import "./altpruefungen.css";
+
+/** "Alles üben" hides the hint for this app session only; the core stores nothing for it. */
+const ausgeblendet = new Set<string>();
+
+export type ProbeZiel =
+  /** `erlaubt` says what may be used, as far as the subject or the exam knows it. */
+  | { art: "neu"; pruefung: PruefungKurz; erlaubt?: string | null }
+  /** `pruefung` is missing when the exam is no longer in the list. */
+  | { art: "weiter"; probe: string; titel: string; pruefung?: PruefungKurz };
+
+function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
+  const zeilen = balkenZeilen(daten.heatmap);
+  if (zeilen.length === 0) return null;
+  const hinweis = heatmapHinweis(daten.heatmap);
+  return (
+    <div className="stapel heat-block">
+      <h3 id="heatmap-titel">Wo die Punkte liegen</h3>
+      {hinweis && <p className="gedaempft klein">{hinweis}</p>}
+      <ul className="heatmap" aria-labelledby="heatmap-titel">
+        {zeilen.map((z) => (
+          <li
+            key={`${z.kapitel ? "k" : "f"}-${z.name}`}
+            className={z.ohneFamilie ? "heat-zeile ohne" : "heat-zeile"}
+          >
+            <span className="heat-name">{z.name}</span>
+            <span
+              className="heat-balken"
+              role="img"
+              aria-label={`${punkteText(z.punkte)}${
+                z.anteilProzent !== null ? `, ${Math.round(z.anteilProzent)} Prozent` : ""
+              }`}
+            >
+              <span className="heat-fuellung" style={{ width: `${z.breite}%` }} />
+            </span>
+            <span className="gedaempft heat-zahlen">
+              {punkteText(z.punkte)}
+              {z.antritte !== null && ` · ${antrittText(z.antritte)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** What could come. Facts first; the words for how often only come with enough material. */
+function AusblickBlock({ ausblick }: { ausblick: Ausblick }) {
+  const gefragt = ausblick.themen.filter((t) => t.einordnung !== "nie");
+  const nie = ausblick.themen.filter((t) => t.einordnung === "nie");
+  return (
+    <div className="stapel ausblick">
+      <h3 id="ausblick-titel">Was kommen könnte</h3>
+      <p className={ausblick.unsicher ? "ausblick-hinweis unsicher" : "gedaempft klein"}>{ausblick.hinweis}</p>
+      {gefragt.length > 0 && (
+        <table className="ausblick-tabelle" aria-labelledby="ausblick-titel">
+          <thead>
+            <tr>
+              <th scope="col">Thema</th>
+              <th scope="col">Wie oft</th>
+              <th scope="col">
+                <SymbolBild name="uhr" groesse={14} />
+                <span className="unsichtbar">Prüfungen</span>
+              </th>
+              <th scope="col">
+                <SymbolBild name="aufgaben" groesse={14} />
+                <span className="unsichtbar">Übungen</span>
+              </th>
+              <th scope="col">Punkte</th>
+            </tr>
+          </thead>
+          <tbody>
+            {gefragt.map((t) => (
+              <tr key={t.thema} title={ausblickZahlen(t, ausblick.pruefungen)}>
+                <td>{t.titel}</td>
+                <td>
+                  <span className="ausblick-stufe" role="img" aria-label={einordnungText(t.einordnung)}>
+                    {[1, 2, 3].map((n) => (
+                      <i key={n} className={n <= ausblickStufe(t.einordnung) ? "voll" : undefined} />
+                    ))}
+                  </span>
+                </td>
+                <td className="zahl">{t.pruefungen > 0 ? `${t.pruefungen}/${ausblick.pruefungen}` : "–"}</td>
+                <td className="zahl">{t.uebungen > 0 ? t.uebungen : "–"}</td>
+                <td className="zahl">{ausblickPunkte(t)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {nie.length > 0 && (
+        <p className="gedaempft klein">
+          Bisher nicht gefragt, kann trotzdem kommen: {nie.map((t) => t.titel).join(", ")}
+        </p>
+      )}
+      {ausblick.ohne_thema > 0 && (
+        <p className="gedaempft klein">
+          {ausblick.ohne_thema === 1
+            ? "Eine Teilaufgabe nennt kein Thema und zählt deshalb nicht mit."
+            : `${ausblick.ohne_thema} Teilaufgaben nennen kein Thema und zählen deshalb nicht mit.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const ZUSTAND: Record<NonNullable<PruefungKurz["zustand"]>, string> = {
+  aufgespart: "aufgespart",
+  zum_ueben: "zum Üben",
+  geschrieben: "geschrieben",
+};
+
+/** State and place in the plan (0.8.20, S5): "aufgespart · Woche 11. – 17. 1.". */
+export function zustandText(p: PruefungKurz): string | null {
+  if (!p.zustand) return null;
+  const plan = p.im_plan ?? [];
+  const wo = plan.length > 0 ? plan.map((ab) => `Woche ${wochenText(ab)}`).join(", ") : "nicht geplant";
+  return `${ZUSTAND[p.zustand]} · ${wo}`;
+}
+
+function PruefungZeile({
+  p,
+  onStart,
+  onBestaetigen,
+}: {
+  p: PruefungKurz;
+  onStart: (p: PruefungKurz) => void;
+  onBestaetigen?: (p: PruefungKurz) => void;
+}) {
+  const ki = p.art === "ki_probe";
+  const zustand = zustandText(p);
+  return (
+    <li className="pruefung">
+      <div className="pruefung-kopf">
+        <span className="pruefung-titel">
+          {ki ? p.titel : `${pruefungName(p)} · ${artText(p.art)}`}
+          <span className="gedaempft"> · {punkteText(p.max)}</span>
+          {p.unberuehrt && <span className="marke"> unberührt</span>}
+          {ki && <span className="marke"> {p.ki === "geprueft" ? "geprüft" : "ungeprüft"}</span>}
+        </span>
+        <button className="mit-symbol" onClick={() => onStart(p)}>
+          <SymbolBild name="uhr" />
+          {p.zustand === "aufgespart" ? "Jetzt schreiben" : "Probeprüfung starten"}
+        </button>
+      </div>
+      <p className="gedaempft klein pruefung-einschaetzung">{ki ? kiStandText(p) : einschaetzungText(p)}</p>
+      {zustand && (
+        <p className="klein pruefung-zustand" data-testid="pruefung-zustand">
+          {zustand}
+        </p>
+      )}
+      {ki && p.ki !== "geprueft" && onBestaetigen && (
+        <button className="klein" onClick={() => onBestaetigen(p)}>
+          Stimmt, als geprüft markieren
+        </button>
+      )}
+      {/* The untouched exam shows no parts, so nothing about it is given away. */}
+      {p.teilaufgaben && p.teilaufgaben.length > 0 && (
+        <details className="gedaempft pruefung-teile">
+          <summary>{p.teilaufgaben.length} Teilaufgaben</summary>
+          <ul>
+            {p.teilaufgaben.map((t) => (
+              <li key={t.nr} className="mono">
+                {t.nr} · {punkteText(t.punkte)}
+                {t.typ && ` · ${t.typ}`}
+                {t.familie && ` · ${t.familie}`}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </li>
+  );
+}
+
+export function Altpruefungen({
+  fachId,
+  onProbe,
+  version,
+}: {
+  fachId: string;
+  onProbe: (ziel: ProbeZiel) => void;
+  /** Changes when the mock exam view was closed, so the list and the hint are refreshed. */
+  version: number;
+}) {
+  const [daten, setDaten] = useState<AltpruefungenDaten | null>(null);
+  const [bereich, setBereich] = useState<Pruefbereich | null>(null);
+  const [laufend, setLaufend] = useState<ProbeZeile[]>([]);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [aufsparen, setAufsparen] = useState<Aufsparen[]>([]);
+  const [, neuZeichnen] = useState(0);
+
+  const lade = useCallback(() => {
+    setFehler(null);
+    // The exam area is an addition: without it the past exams are shown as they always were.
+    void pruefbereich(fachId).then(setBereich, () => setBereich(null));
+    // Proposals of the tutor or Claude (0.8.20, S5); without them the list stands as before.
+    void aufsparenOffen(fachId).then(setAufsparen, () => setAufsparen([]));
+    return Promise.all([altpruefungen(fachId), probeListe()])
+      .then(([a, p]) => {
+        setDaten(a);
+        setLaufend(p.filter((z) => z.fach === fachId && (z.phase !== "abgegeben" || !z.vollstaendig)));
+      })
+      .catch((e) => setFehler(String(e)));
+  }, [fachId]);
+
+  useEffect(() => {
+    void lade();
+  }, [lade, version]);
+
+  async function bestaetigen(p: PruefungKurz) {
+    try {
+      await kiProbeBestaetigen(p.id);
+      await lade();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  async function entscheide(vorschlag: string, ja: boolean) {
+    try {
+      await aufsparenEntscheiden(vorschlag, ja);
+      await lade();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  async function setzeUnberuehrt(id: string, wert: boolean) {
+    try {
+      await unberuehrtSetzen(id, wert);
+      await lade();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  if (fehler) return <p className="fehler">{fehler}</p>;
+  if (!daten) return null;
+
+  const vorschlag =
+    daten.vorschlag && !ausgeblendet.has(daten.vorschlag.pruefung) ? daten.vorschlag : null;
+  const vorgeschlagen = vorschlag
+    ? daten.pruefungen.find((p) => p.id === vorschlag.pruefung)
+    : undefined;
+  // Sheets have their place under "Aufgaben".
+  const echte = daten.pruefungen.filter((p) => p.art !== "ki_probe" && p.art !== "uebung");
+  const kiProben = daten.pruefungen.filter((p) => p.art === "ki_probe");
+  const starte = (x: PruefungKurz) => onProbe({ art: "neu", pruefung: x, erlaubt: erlaubtText(daten.angaben, x) });
+
+  return (
+    <section className="altpruefungen stapel" aria-labelledby={`alt-${fachId}`}>
+      <h2 id={`alt-${fachId}`}>
+        <Hilfe
+          name="Altprüfungen"
+          text="Altprüfungen sind echte Prüfungen früherer Jahre. Eine Probeprüfung rechnest du am Stück, mit Uhr und Selbstkorrektur."
+        >
+          Altprüfungen
+        </Hilfe>
+      </h2>
+
+      {laufend.map((z) => (
+        <button
+          key={z.probe}
+          className="primaer"
+          onClick={() =>
+            onProbe({
+              art: "weiter",
+              probe: z.probe,
+              titel: z.titel ?? "Probeprüfung",
+              pruefung: daten.pruefungen.find((p) => p.id === z.pruefung),
+            })
+          }
+        >
+          {z.phase === "abgegeben"
+            ? "Selbstkorrektur fortsetzen"
+            : "Laufende Probeprüfung fortsetzen"}
+          {z.titel && ` (${z.titel})`}
+        </button>
+      ))}
+
+      {echte.length === 0 && <p className="gedaempft">Noch keine Altprüfungen.</p>}
+
+      {aufsparen.map((a) => (
+        <div key={a.vorschlag} className="vorschlag" data-testid="aufsparen-vorschlag">
+          <span className="klein gedaempft">
+            Vorschlag {a.quelle === "bruecke" ? "von Claude" : "vom Tutor"}
+            {a.t && `, ${new Date(a.t).toLocaleDateString("de-AT", { day: "numeric", month: "numeric" })}`}
+          </span>
+          <p>
+            {a.pruefungen.map((id) => daten.pruefungen.find((p) => p.id === id)?.titel ?? "Prüfung").join(", ")} als
+            Probe aufsparen.
+            {a.grund && <span className="klein gedaempft"> {a.grund}</span>}
+          </p>
+          <p className="zeile">
+            <button className="primaer" onClick={() => void entscheide(a.vorschlag, true)}>
+              Aufsparen
+            </button>
+            <button onClick={() => void entscheide(a.vorschlag, false)}>Nein</button>
+          </p>
+        </div>
+      ))}
+
+      {vorschlag && vorgeschlagen && (
+        <p className="vorschlag">
+          <span>{vorschlagText(vorgeschlagen.datum)}</span>
+          <button onClick={() => void setzeUnberuehrt(vorgeschlagen.id, true)}>Zurückhalten</button>
+          <button
+            onClick={() => {
+              ausgeblendet.add(vorschlag.pruefung);
+              neuZeichnen((n) => n + 1);
+            }}
+          >
+            Alles üben
+          </button>
+        </p>
+      )}
+
+      {echte.length > 0 && (
+        <ul className="pruefungen">
+          {echte.map((p) => (
+            <PruefungZeile key={p.id} p={p} onStart={starte} />
+          ))}
+        </ul>
+      )}
+
+      {daten.pruefungen.some((p) => p.unberuehrt) && (
+        <p className="gedaempft hinweis">
+          Die unberührte Prüfung bleibt für die Probeprüfung zurückgehalten.{" "}
+          {daten.pruefungen
+            .filter((p) => p.unberuehrt)
+            .map((p) => (
+              <button key={p.id} onClick={() => void setzeUnberuehrt(p.id, false)}>
+                Doch üben
+              </button>
+            ))}
+        </p>
+      )}
+
+      <section className="stapel ki-proben" aria-labelledby={`ki-${fachId}`}>
+        <h3 id={`ki-${fachId}`}>
+          <Hilfe name="KI-Prüfungen" text="Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.">
+            KI-Prüfungen
+          </Hilfe>
+        </h3>
+        {kiProben.length > 0 && (
+          <ul className="pruefungen">
+            {kiProben.map((p) => (
+              <PruefungZeile key={p.id} p={p} onStart={starte} onBestaetigen={(x) => void bestaetigen(x)} />
+            ))}
+          </ul>
+        )}
+        <KiProbeErzeugen fachId={fachId} version={version} onFertig={() => void lade()} />
+      </section>
+
+      {bereich && <MiniTests fachId={fachId} stand={bereich.mini} onFertig={() => void lade()} />}
+
+      {bereich?.ausblick && <AusblickBlock ausblick={bereich.ausblick} />}
+
+      <Heatmap daten={daten} />
+
+      {daten.kaputt.length > 0 && (
+        <details className="gedaempft kaputt">
+          <summary>
+            {daten.kaputt.length === 1
+              ? "Eine Prüfungsdatei konnte nicht gelesen werden."
+              : `${daten.kaputt.length} Prüfungsdateien konnten nicht gelesen werden.`}
+          </summary>
+          <ul>
+            {daten.kaputt.map((k) => (
+              <li key={k.pfad} className="mono">
+                {k.pfad}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,137 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { KarteGespeichert, KartenZeile } from "../wiederholen/api";
+import { filtere, themenVon } from "./karten-liste";
+import { KartenListe } from "./KartenListe";
+
+// CodeMirror needs real layout; here a plain field stands in for it.
+vi.mock("../notizen/SeitenEditor", () => ({
+  default: ({ anfang, bereich, onAendern }: { anfang: string; bereich: string; onAendern: (t: string) => void }) => (
+    <textarea aria-label={bereich} defaultValue={anfang} onChange={(e) => onAendern(e.target.value)} />
+  ),
+}));
+
+const zeile = (id: string, frage: string, teil: Partial<KartenZeile> = {}): KartenZeile => ({
+  id,
+  art: "mc",
+  frage,
+  suchtext: frage,
+  thema: "T1",
+  thema_titel: "Drude",
+  gesperrt: false,
+  bearbeitet: false,
+  faellig_am: null,
+  wackelig: false,
+  ...teil,
+});
+
+const ZEILEN = [
+  zeile("K1", "Wie groß ist $k_BT$?", { gesperrt: true, suchtext: "Wie groß 26 meV" }),
+  zeile("K2", "Was ist die Größe?", { thema: "T2", thema_titel: "Bänder", art: "formel", bearbeitet: true }),
+];
+
+describe("filtere", () => {
+  it("finds all words in any order, across umlauts, in the card and its topic", () => {
+    expect(filtere(ZEILEN, "26 MEV", "").map((z) => z.id)).toEqual(["K1"]);
+    expect(filtere(ZEILEN, "grosse was", "").map((z) => z.id)).toEqual(["K2"]);
+    expect(filtere(ZEILEN, "bander", "").map((z) => z.id)).toEqual(["K2"]);
+    expect(filtere(ZEILEN, "", "T1").map((z) => z.id)).toEqual(["K1"]);
+    expect(filtere(ZEILEN, "grosse", "T1")).toEqual([]);
+  });
+
+  it("names each topic once, in the order of the list", () => {
+    const l = themenVon([...ZEILEN, zeile("K3", "Noch eine"), zeile("K4", "Ohne", { thema: null, thema_titel: null })]);
+    expect(l).toEqual([
+      { id: "T1", titel: "Drude" },
+      { id: "T2", titel: "Bänder" },
+    ]);
+  });
+});
+
+let root: Root | null = null;
+let wurzel: HTMLElement;
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  wurzel?.remove();
+});
+
+function attrappe() {
+  return {
+    entwurf: vi.fn(async (id: string) => ({
+      id,
+      felder: [{ name: "loesung", titel: "Erklärung", wert: "Alt" }],
+      gesperrt: null,
+      stand: "s1",
+    })),
+    speichern: vi.fn(
+      async (): Promise<KarteGespeichert> => ({
+        karte: null,
+        stand: "s2",
+      }),
+    ),
+  };
+}
+
+async function zeige(zeilen: KartenZeile[], api = attrappe(), onGeaendert = vi.fn()) {
+  wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  root = createRoot(wurzel);
+  await act(async () => root!.render(<KartenListe zeilen={zeilen} api={api} onGeaendert={onGeaendert} />));
+  return { api, onGeaendert };
+}
+
+const zeilen = () => [...wurzel.querySelectorAll<HTMLButtonElement>("[data-testid=karten-zeile]")];
+
+function knopf(text: string): HTMLButtonElement {
+  const b = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((x) => x.textContent?.includes(text));
+  if (!b) throw new Error(`no button ${text}: ${wurzel.textContent}`);
+  return b;
+}
+
+describe("KartenListe", () => {
+  it("shows locked and changed cards as such", async () => {
+    await zeige(ZEILEN);
+    expect(zeilen()).toHaveLength(2);
+    expect(zeilen()[0].textContent).toContain("ohne bekanntes Thema");
+    expect(zeilen()[1].textContent).toContain("Formel · Bänder · bearbeitet");
+    expect(wurzel.textContent).toContain("2 Karten");
+  });
+
+  it("opens a card, saves it and can take that back", async () => {
+    const { api, onGeaendert } = await zeige(ZEILEN);
+    await act(async () => zeilen()[0].click());
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+    expect(api.entwurf).toHaveBeenCalledWith("K1");
+    const feld = wurzel.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Neu");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Speichern").click());
+    expect(api.speichern).toHaveBeenCalledWith("K1", "s1", { loesung: "Neu" });
+    expect(onGeaendert).toHaveBeenCalledTimes(1);
+    expect(wurzel.querySelector("[data-testid=karte-gespeichert]")).not.toBeNull();
+
+    await act(async () => knopf("Rückgängig").click());
+    expect(api.speichern).toHaveBeenLastCalledWith("K1", "s2", { loesung: "Alt" });
+    expect(onGeaendert).toHaveBeenCalledTimes(2);
+    expect(wurzel.querySelector("[data-testid=karte-gespeichert]")).toBeNull();
+  });
+
+  it("draws a long list in pieces", async () => {
+    const viele = Array.from({ length: 70 }, (_, i) => zeile(`K${i}`, `Frage ${i}`));
+    await zeige(viele);
+    expect(zeilen()).toHaveLength(60);
+    await act(async () => knopf("Mehr zeigen").click());
+    expect(zeilen()).toHaveLength(70);
+  });
+});

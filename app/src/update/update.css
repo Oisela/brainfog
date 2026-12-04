@@ -1,0 +1,38 @@
+/* Update notice: muted on purpose, no red, no modal, no counter badge. */
+.update-hinweis {
+  position: fixed;
+  right: var(--ecke-rechts);
+  bottom: var(--s4);
+  color: var(--gedaempft);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+.update-hinweis:hover {
+  color: var(--text);
+}
+
+/* In the settings page under data: inline in the update section, normal size. */
+#e-update .update-hinweis {
+  position: static;
+  display: inline-block;
+  margin-bottom: var(--s4);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  color: var(--ink);
+}
+
+/* Foot of the sidebar: readable when looked for, never in the way. The live mode takes the red
+   of the band at the top (layout/LiveMarke). */
+.version-marke {
+  margin: var(--s1) 0 0;
+  padding: 0 var(--s2);
+  color: var(--gedaempft);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  overflow-wrap: anywhere;
+}
+.version-marke.live {
+  color: #b3261e;
+  font-weight: 700;
+}

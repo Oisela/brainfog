@@ -1,0 +1,483 @@
+//! The next goal on "Heute": a time scale from the learning start to the date of a subject and
+//! whether the work keeps up with it.
+//!
+//! The rule comes from the old Lernzentrale: from the learning start the material is spread
+//! evenly over the learning days (Saturday half, Sunday free) up to one week before the date.
+//! On purpose only a word comes out of here, never a number of days behind (PLAN, "Heute").
+//! Without a date there is no goal, without a start and without material no statement about the
+//! plan: the app shows what it knows and nothing else.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Weekday};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::error::Result;
+use crate::ki::{self, Budgetstand};
+use crate::{lernen, log, uebersicht, Vault};
+
+/// The plan is done this long before the date; the last week belongs to repeating.
+const PUFFER_TAGE: i64 = 7;
+/// Up to this many learning days behind still count as in plan.
+const TOLERANZ_LERNTAGE: f64 = 1.0;
+/// A plan shorter than this cannot be behind by more than rounding.
+const KUERZESTER_PLAN: f64 = 0.5;
+
+/// Where the learner stands against the plan. There is no third, stronger word on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Planlage.ts"))]
+pub enum Planlage {
+    /// The learning start is still ahead.
+    Startet,
+    ImPlan,
+    Hinten,
+    /// Every learning path was worked on.
+    Fertig,
+}
+
+/// The subject with the next date.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "NaechstesZiel.ts"))]
+pub struct NaechstesZiel {
+    pub fach: String,
+    pub titel: String,
+    pub kurz: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub datum: NaiveDate,
+    /// `start` of the subject, else the day of its first learning session.
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub start: Option<NaiveDate>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub tage_bis: i64,
+    /// Share of the calendar time from start to date that has passed, 0 to 1.
+    pub anteil: Option<f64>,
+    pub lage: Option<Planlage>,
+}
+
+/// What "Heute" shows besides the main button.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "HeuteLage.ts"))]
+pub struct HeuteLage {
+    pub ziel: Option<NaechstesZiel>,
+    pub guthaben: Option<Budgetstand>,
+}
+
+/// Learning days in `[von, bis)`.
+fn lerntage(von: NaiveDate, bis: NaiveDate) -> f64 {
+    let mut summe = 0.0;
+    let mut tag = von;
+    while tag < bis {
+        summe += match tag.weekday() {
+            Weekday::Sun => 0.0,
+            Weekday::Sat => 0.5,
+            _ => 1.0,
+        };
+        tag += Duration::days(1);
+    }
+    summe
+}
+
+/// Pure rule of the plan. `None` if there is nothing to compare: no material, or a date not
+/// after the start.
+pub fn planlage(
+    start: NaiveDate,
+    datum: NaiveDate,
+    heute: NaiveDate,
+    abgeschlossen: usize,
+    pfade: usize,
+) -> Option<Planlage> {
+    if pfade == 0 || start >= datum {
+        return None;
+    }
+    if abgeschlossen >= pfade {
+        return Some(Planlage::Fertig);
+    }
+    if heute < start {
+        return Some(Planlage::Startet);
+    }
+    // Started in the last week: the buffer would be gone before the first day.
+    let ende = Some(datum - Duration::days(PUFFER_TAGE))
+        .filter(|e| *e > start)
+        .unwrap_or(datum);
+    let spanne = lerntage(start, ende).max(KUERZESTER_PLAN);
+    let vorbei = lerntage(start, heute.min(ende)).min(spanne);
+    let soll = vorbei / spanne;
+    let ist = abgeschlossen as f64 / pfade as f64;
+    if ((ist - soll) * spanne).round() >= -TOLERANZ_LERNTAGE {
+        Some(Planlage::ImPlan)
+    } else {
+        Some(Planlage::Hinten)
+    }
+}
+
+/// Day of the first learning session of one of these lessons, in the offset it was written in.
+fn erste_sitzung(sitzungen: &[log::Event], lektionen: &BTreeSet<&str>) -> Option<NaiveDate> {
+    sitzungen
+        .iter()
+        .filter(|e| {
+            let text = |k: &str| e.get(k).and_then(Value::as_str);
+            text("art") == Some("start")
+                && text("modus") == Some("lern")
+                && text("lektion").is_some_and(|l| lektionen.contains(l))
+        })
+        .filter_map(|e| e.get("t")?.as_str())
+        .filter_map(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.date_naive())
+        .min()
+}
+
+/// The subject with the next date that has not passed; among equal dates the first of the
+/// overview. Subjects without a date are no goal, and without one there simply is none.
+pub fn naechstes_ziel(vault: &Vault, heute: NaiveDate) -> Result<Option<NaechstesZiel>> {
+    let uebersicht = uebersicht::faecher(vault, heute)?;
+    let pausen = crate::pause::pausen(vault)?;
+    let Some((fach, datum)) = uebersicht
+        .faecher
+        .iter()
+        .filter(|f| {
+            !f.id
+                .parse::<crate::Id>()
+                .is_ok_and(|id| crate::pause::pausiert(&pausen, id, heute))
+        })
+        .filter_map(|f| Some((f, f.termin?)))
+        .filter(|(_, d)| *d >= heute)
+        .min_by_key(|(_, d)| *d)
+    else {
+        return Ok(None);
+    };
+    let themen: BTreeSet<&str> = fach.themen.iter().map(|t| t.id.as_str()).collect();
+    // Without the lessons the date and the days stay right, only the plan has nothing to say.
+    let lektionen = lernen::lektionen(vault).unwrap_or_default();
+    // The same count as the bar on "Heute": lessons of a topic that are no single tasks.
+    let pfade: Vec<&lernen::LektionKurz> = lektionen
+        .iter()
+        .filter(|l| l.rolle.is_none())
+        .filter(|l| l.thema.as_deref().is_some_and(|t| themen.contains(t)))
+        .collect();
+    // Finished, not touched: a started path is no material done (MCP audit, 6. 11.).
+    let abgeschlossen = pfade.iter().filter(|l| l.abgeschlossen).count();
+
+    let start = match uebersicht::lernbeginn(vault, &fach.id)? {
+        Some(s) => Some(s),
+        None => {
+            let eigene: BTreeSet<&str> = lektionen
+                .iter()
+                .filter(|l| {
+                    l.fach.as_deref() == Some(fach.id.as_str())
+                        || l.thema.as_deref().is_some_and(|t| themen.contains(t))
+                })
+                .map(|l| l.id.as_str())
+                .collect();
+            erste_sitzung(&log::read_all(&vault.path("sitzungen"))?.events, &eigene)
+        }
+    };
+    let gesamt = start.map(|s| (datum - s).num_days()).filter(|n| *n > 0);
+    Ok(Some(NaechstesZiel {
+        fach: fach.id.clone(),
+        titel: fach.titel.clone(),
+        kurz: fach.kurz.clone(),
+        datum,
+        start,
+        tage_bis: (datum - heute).num_days(),
+        anteil: start
+            .zip(gesamt)
+            .map(|(s, g)| ((heute - s).num_days() as f64 / g as f64).clamp(0.0, 1.0)),
+        lage: start.and_then(|s| planlage(s, datum, heute, abgeschlossen, pfade.len())),
+    }))
+}
+
+/// Goal and credit for the info field. Credit without a key and without any spending would be a
+/// number about nothing; if it cannot be read, its line stays empty and the rest still shows.
+pub fn heute_lage(vault: &Vault, jetzt: DateTime<FixedOffset>, key_da: bool) -> Result<HeuteLage> {
+    Ok(HeuteLage {
+        ziel: naechstes_ziel(vault, jetzt.date_naive())?,
+        guthaben: ki::budgetstand(vault)
+            .ok()
+            .filter(|b| key_da || b.ausgegeben_usd > 0.0),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    fn tag(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+
+    fn vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        (dir, v)
+    }
+
+    fn fach(v: &Vault, id: &str, felder: &str) {
+        let d = v.path("faecher").join(format!("{id}-x"));
+        fs::create_dir_all(d.join("themen")).unwrap();
+        fs::create_dir_all(d.join("lektionen")).unwrap();
+        fs::write(
+            d.join("fach.md"),
+            format!("---\nid: {id}\ntyp: fach\nschema: 1\ntitel: Fach {id}\n{felder}---\n"),
+        )
+        .unwrap();
+    }
+
+    fn thema(v: &Vault, fach: &str, id: &str) {
+        let d = v.path("faecher").join(format!("{fach}-x/themen"));
+        fs::write(
+            d.join(format!("{id}-t.md")),
+            format!("---\nid: {id}\ntyp: thema\nschema: 1\ntitel: Thema {id}\nfach: {fach}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    /// Lesson files are only read with a real ULID.
+    fn ulid(name: &str) -> String {
+        format!("01M61H2CRWABBTQCJQ6750P{}0", name.replace('L', "1"))
+    }
+
+    fn lektion(v: &Vault, fach: &str, thema: &str, name: &str, extra: &str) {
+        let id = ulid(name);
+        let d = v.path("faecher").join(format!("{fach}-x/lektionen"));
+        fs::write(
+            d.join(format!("{id}-l.md")),
+            format!(
+                "---\nid: {id}\ntyp: lektion\nschema: 1\ntitel: Lektion {id}\nfach: {fach}\nthema: {thema}\n{extra}---\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn lerne(v: &Vault, lektion: &str, t: &str) {
+        let lektion = ulid(lektion);
+        let e = json!({"art":"start","modus":"lern","sitzung":format!("S{lektion}{t}"),"lektion":lektion,"t":t});
+        log::append(&v.path("sitzungen"), "pc", e.as_object().unwrap().clone()).unwrap();
+    }
+
+    /// The session [`lerne`] opened with the same arguments reaches the end of the lesson.
+    fn beende(v: &Vault, lektion: &str, t: &str) {
+        let sitzung = format!("S{}{t}", ulid(lektion));
+        let e = json!({"art":"ende","grund":"fertig","sitzung":sitzung,"t":t});
+        log::append(&v.path("sitzungen"), "pc", e.as_object().unwrap().clone()).unwrap();
+    }
+
+    #[test]
+    fn saturday_counts_half_and_sunday_not_at_all() {
+        // Monday 2. 11. up to the next Monday
+        assert_eq!(lerntage(tag("2026-11-02"), tag("2026-11-09")), 5.5);
+        assert_eq!(lerntage(tag("2026-11-08"), tag("2026-11-09")), 0.0);
+        assert_eq!(lerntage(tag("2026-11-09"), tag("2026-11-02")), 0.0);
+    }
+
+    #[test]
+    fn plan_compares_the_share_of_work_with_the_share_of_learning_days() {
+        let (start, datum) = (tag("2026-10-05"), tag("2026-11-30"));
+        // 40 paths; the plan ends on Monday 23. 11.: 7 weeks of 5.5 learning days
+        let lage = |heute, fertig| planlage(start, datum, tag(heute), fertig, 40);
+        assert_eq!(lage("2026-10-29", 20), Some(Planlage::ImPlan));
+        assert_eq!(lage("2026-11-16", 34), Some(Planlage::ImPlan));
+        assert_eq!(lage("2026-11-16", 20), Some(Planlage::Hinten));
+        // one learning day of tolerance: the first days never count as behind
+        assert_eq!(lage("2026-10-06", 0), Some(Planlage::ImPlan));
+        assert_eq!(lage("2026-10-12", 0), Some(Planlage::Hinten));
+        assert_eq!(lage("2026-11-29", 40), Some(Planlage::Fertig));
+        assert_eq!(lage("2026-11-29", 39), Some(Planlage::ImPlan));
+        assert_eq!(lage("2026-11-29", 30), Some(Planlage::Hinten));
+    }
+
+    #[test]
+    fn plan_says_nothing_without_material_or_with_a_date_before_the_start() {
+        let (start, datum) = (tag("2026-10-05"), tag("2026-11-30"));
+        assert_eq!(planlage(start, datum, tag("2026-11-01"), 0, 0), None);
+        assert_eq!(planlage(datum, start, tag("2026-11-01"), 1, 2), None);
+        assert_eq!(planlage(start, start, tag("2026-10-05"), 1, 2), None);
+        assert_eq!(
+            planlage(start, datum, tag("2026-10-01"), 0, 3),
+            Some(Planlage::Startet)
+        );
+    }
+
+    #[test]
+    fn a_start_in_the_last_week_plans_up_to_the_date() {
+        let (start, datum) = (tag("2026-11-23"), tag("2026-11-27"));
+        assert_eq!(
+            planlage(start, datum, tag("2026-11-23"), 0, 4),
+            Some(Planlage::ImPlan)
+        );
+        assert_eq!(
+            planlage(start, datum, tag("2026-11-25"), 2, 4),
+            Some(Planlage::ImPlan)
+        );
+    }
+
+    #[test]
+    fn without_subjects_or_dates_there_is_no_goal() {
+        let (_d, v) = vault();
+        assert_eq!(naechstes_ziel(&v, tag("2026-11-01")).unwrap(), None);
+        fach(&v, "F1", "");
+        thema(&v, "F1", "T1");
+        lektion(&v, "F1", "T1", "L1", "");
+        assert_eq!(naechstes_ziel(&v, tag("2026-11-01")).unwrap(), None);
+        // A past date is no goal either.
+        fach(&v, "F2", "datum: 2026-10-01\n");
+        assert_eq!(naechstes_ziel(&v, tag("2026-11-01")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_date_without_start_and_without_sessions_gives_only_the_days() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-13\nkurz: E4\n");
+        let z = naechstes_ziel(&v, tag("2026-11-01")).unwrap().unwrap();
+        assert_eq!(z.fach, "F1");
+        assert_eq!(z.kurz.as_deref(), Some("E4"));
+        assert_eq!(z.tage_bis, 12);
+        assert_eq!((z.start, z.anteil, z.lage), (None, None, None));
+    }
+
+    #[test]
+    fn the_next_date_wins_and_today_still_counts() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-12-01\n");
+        fach(&v, "F2", "datum: 2026-11-01\n");
+        fach(&v, "F3", "datum: 2026-10-30\n");
+        let z = naechstes_ziel(&v, tag("2026-11-01")).unwrap().unwrap();
+        assert_eq!((z.fach.as_str(), z.tage_bis), ("F2", 0));
+    }
+
+    #[test]
+    fn a_past_first_date_gives_way_to_the_next_further_one() {
+        let (_d, v) = vault();
+        fach(
+            &v,
+            "F1",
+            "datum: 2026-11-20\ntermine: [2026-12-11, 2027-01-30]\n",
+        );
+        let z = naechstes_ziel(&v, tag("2026-11-30")).unwrap().unwrap();
+        assert_eq!(
+            (z.fach.as_str(), z.datum, z.tage_bis),
+            ("F1", tag("2026-12-11"), 11)
+        );
+    }
+
+    #[test]
+    fn start_gives_the_scale_and_only_learning_paths_count() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-30\nstart: 2026-10-05\n");
+        fach(&v, "F2", "");
+        thema(&v, "F1", "T1");
+        thema(&v, "F1", "T2");
+        thema(&v, "F2", "T3");
+        lektion(&v, "F1", "T1", "L1", "");
+        lektion(&v, "F1", "T2", "L2", "");
+        lektion(&v, "F1", "T2", "A1", "rolle: uebung\n");
+        lektion(&v, "F2", "T3", "L3", "");
+        lerne(&v, "L9", "2026-10-06T10:00:00+02:00");
+        lerne(&v, "L3", "2026-10-06T10:00:00+02:00");
+        lerne(&v, "L1", "2026-10-06T10:00:00+02:00");
+        beende(&v, "L1", "2026-10-06T10:00:00+02:00");
+        let z = naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap();
+        assert_eq!(z.start, Some(tag("2026-10-05")));
+        assert_eq!(z.anteil, Some(0.5));
+        // One of two paths: the task and the other subject do not count. Seen on Monday 26. 10.
+        // that is ahead of the plan, a week later it is three learning days behind.
+        let vorher = naechstes_ziel(&v, tag("2026-10-26")).unwrap().unwrap();
+        assert_eq!(vorher.lage, Some(Planlage::ImPlan));
+        assert_eq!(z.lage, Some(Planlage::Hinten));
+        // Started is not done: "Heute" must not say "fertig" for a path left at step 2.
+        lerne(&v, "L2", "2026-10-07T10:00:00+02:00");
+        let z = naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap();
+        assert_eq!(z.lage, Some(Planlage::Hinten));
+        beende(&v, "L2", "2026-10-07T10:00:00+02:00");
+        let z = naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap();
+        assert_eq!(z.lage, Some(Planlage::Fertig));
+    }
+
+    #[test]
+    fn without_start_the_first_session_of_the_subject_is_the_learning_start() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-30\n");
+        fach(&v, "F2", "");
+        thema(&v, "F1", "T1");
+        thema(&v, "F2", "T2");
+        lektion(&v, "F1", "T1", "L1", "");
+        lektion(&v, "F2", "T2", "L2", "");
+        // Another subject and a build session do not start this one.
+        lerne(&v, "L2", "2026-09-01T10:00:00+02:00");
+        let bau = json!({"art":"start","modus":"bau","sitzung":"B","lektion":ulid("L1"),"t":"2026-09-02T10:00:00+02:00"});
+        log::append(&v.path("sitzungen"), "pc", bau.as_object().unwrap().clone()).unwrap();
+        assert_eq!(
+            naechstes_ziel(&v, tag("2026-11-02"))
+                .unwrap()
+                .unwrap()
+                .start,
+            None
+        );
+        lerne(&v, "L1", "2026-10-26T10:00:00+01:00");
+        lerne(&v, "L1", "2026-10-19T10:00:00+02:00");
+        beende(&v, "L1", "2026-10-19T10:00:00+02:00");
+        let z = naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap();
+        assert_eq!(z.start, Some(tag("2026-10-19")));
+        assert_eq!(z.lage, Some(Planlage::Fertig));
+    }
+
+    #[test]
+    fn a_broken_start_counts_as_missing_and_hides_nothing_else() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-30\nstart: irgendwann\n");
+        let z = naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap();
+        assert_eq!((z.start, z.tage_bis), (None, 28));
+    }
+
+    #[test]
+    fn a_start_after_the_date_gives_no_scale_and_no_plan() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-30\nstart: 2026-12-05\n");
+        thema(&v, "F1", "T1");
+        lektion(&v, "F1", "T1", "L1", "");
+        let z = naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap();
+        assert_eq!((z.anteil, z.lage), (None, None));
+    }
+
+    #[test]
+    fn credit_shows_with_a_key_or_with_spending_and_never_without_both() {
+        let (_d, v) = vault();
+        let jetzt = DateTime::parse_from_rfc3339("2026-11-02T10:00:00+01:00").unwrap();
+        assert_eq!(heute_lage(&v, jetzt, false).unwrap().guthaben, None);
+        let mit = heute_lage(&v, jetzt, true).unwrap().guthaben.unwrap();
+        assert_eq!(mit.rest_usd, ki::STANDARD_BUDGET_USD);
+        ki::setze_budget(&v, 2.5).unwrap();
+        let mit = heute_lage(&v, jetzt, true).unwrap().guthaben.unwrap();
+        assert_eq!((mit.budget_usd, mit.rest_usd), (2.5, 2.5));
+    }
+
+    #[test]
+    fn paused_subject_is_skipped_as_next_goal_until_resumed() {
+        let (_d, v) = vault();
+        v.set_device("pc").unwrap();
+        let e4 = crate::Id::new();
+        let t3 = crate::Id::new();
+        fach(&v, &e4.to_string(), "datum: 2026-11-10\nkurz: E4\n");
+        fach(&v, &t3.to_string(), "datum: 2026-12-01\nkurz: T3\n");
+        assert_eq!(
+            naechstes_ziel(&v, tag("2026-11-01")).unwrap().unwrap().fach,
+            e4.to_string()
+        );
+        crate::pause::pausieren(&v, e4, tag("2026-11-01"), None).unwrap();
+        assert_eq!(
+            naechstes_ziel(&v, tag("2026-11-01")).unwrap().unwrap().fach,
+            t3.to_string()
+        );
+        crate::pause::fortsetzen(&v, e4, tag("2026-11-02"), None).unwrap();
+        assert_eq!(
+            naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap().fach,
+            e4.to_string()
+        );
+    }
+}

@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = ["crates/lern-core", "crates/lern-agent", "crates/lern-cli", "crates/lern-ki-http", "crates/lern-mcp", "crates/lern-sprache"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[workspace.dependencies]
+lern-core = { path = "crates/lern-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+clap = { version = "4", features = ["derive"] }
+# Pinned on purpose: 1.0 turns off international domain names (ASCII hosts
+# only), which drops the Unicode data crates (Unicode-3.0 license) that the
+# newer adapters pull in, see the README of the `idna` crate. The tutor only
+# talks to api.anthropic.com, and a calendar on a non-ASCII host stays empty.
+idna_adapter = "=1.0.0"
+notify = { version = "8", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tempfile = "3"
+thiserror = "1"
+tokio = { version = "1", default-features = false }
+ulid = { version = "1", features = ["serde"] }
+ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Tensor code without optimization takes minutes per sentence, which makes `tauri dev` useless
+# for speech; the rest of the workspace stays quick to build.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.candle-nn]
+opt-level = 3
+[profile.dev.package.candle-transformers]
+opt-level = 3
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.dev.package.pulp]
+opt-level = 3

@@ -1,0 +1,435 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--paper, #fff);
+    color: var(--ink, #111);
+    padding: 16px;
+    line-height: 1.5;
+  }
+  .hl-container {
+    max-width: 640px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .hl-kopf { text-align: center; }
+  .hl-titel { font-size: 1.2rem; font-weight: 600; margin-bottom: 4px; }
+  .hl-ziel { font-size: 0.95rem; color: var(--muted, #6b7280); font-style: italic; }
+  .hl-schritte {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .hl-schritt {
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: opacity 0.2s ease;
+  }
+  .hl-schritt-kopf {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted, #6b7280);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .hl-formel-box {
+    position: relative;
+    text-align: center;
+    font-size: 1.15rem;
+    padding: 6px 0;
+    overflow-x: auto;
+  }
+  .hl-formel-box.hl-animiert { overflow: visible; }
+  /* Ghost of the previous step's formula, laid over the new one while it morphs. */
+  .hl-geist {
+    position: absolute;
+    top: 6px;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+  }
+  /* Marked parts (\htmlClass{t-…}) must be boxes, otherwise transforms do nothing. */
+  .hl-formel .enclosing { display: inline-block; }
+  .hl-erklaerung {
+    font-size: 0.95rem;
+    color: var(--ink, #111);
+  }
+  .hl-tipp-box {
+    margin-top: 4px;
+  }
+  .hl-tipp-btn {
+    background: none;
+    border: 1px dashed var(--rule, #e5e7eb);
+    color: var(--muted, #6b7280);
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .hl-tipp-btn:hover {
+    color: var(--ink, #111);
+    border-color: var(--muted, #6b7280);
+  }
+  .hl-tipp-text {
+    display: none;
+    margin-top: 6px;
+    padding: 8px 10px;
+    background: var(--paper, #fff);
+    border-left: 3px solid var(--accent, #2563eb);
+    border-radius: 0 4px 4px 0;
+    font-size: 0.85rem;
+    color: var(--muted, #6b7280);
+  }
+  .hl-leiste {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  .hl-btn {
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--rule, #e5e7eb);
+    color: var(--ink, #111);
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    font-weight: 500;
+    font-family: inherit;
+  }
+  .hl-btn:hover:not(:disabled) {
+    background: var(--paper, #fff);
+    border-color: var(--muted, #6b7280);
+  }
+  .hl-btn-primary {
+    background: var(--accent, #2563eb);
+    color: var(--on-accent, #fff);
+    border-color: transparent;
+  }
+  .hl-btn-primary:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+  .hl-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .hl-status {
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--muted, #6b7280);
+  }
+</style>
+</head>
+<body>
+<div class="hl-container">
+  <header class="hl-kopf">
+    <h2 id="hl-titel" class="hl-titel"></h2>
+    <div id="hl-ziel" class="hl-ziel"></div>
+  </header>
+  <div id="hl-schritte" class="hl-schritte"></div>
+  <div id="hl-naechster-tipp" class="hl-tipp-box" style="display: none; text-align: center;">
+    <button id="hl-tipp-naechster-btn" class="hl-tipp-btn">Tipp zum nächsten Schritt</button>
+    <div id="hl-tipp-naechster-text" class="hl-tipp-text"></div>
+  </div>
+  <div class="hl-leiste">
+    <button id="hl-zurueck" class="hl-btn">Zurück</button>
+    <button id="hl-weiter" class="hl-btn hl-btn-primary">Nächster Schritt (Leertaste)</button>
+    <button id="hl-nochmal" class="hl-btn">Noch einmal</button>
+    <button id="hl-alle" class="hl-btn">Alle aufdecken</button>
+    <button id="hl-reset" class="hl-btn">Zurücksetzen</button>
+  </div>
+  <div id="hl-status" class="hl-status"></div>
+</div>
+<script>
+(function() {
+  var daten = window.__TAFEL_DATEN__ || {};
+  var titelElem = document.getElementById("hl-titel");
+  var zielElem = document.getElementById("hl-ziel");
+  var schritteElem = document.getElementById("hl-schritte");
+  var tippNaechsterBox = document.getElementById("hl-naechster-tipp");
+  var btnTippNaechster = document.getElementById("hl-tipp-naechster-btn");
+  var textTippNaechster = document.getElementById("hl-tipp-naechster-text");
+  var btnWeiter = document.getElementById("hl-weiter");
+  var btnZurueck = document.getElementById("hl-zurueck");
+  var btnNochmal = document.getElementById("hl-nochmal");
+  var btnAlle = document.getElementById("hl-alle");
+  var btnReset = document.getElementById("hl-reset");
+  var statusElem = document.getElementById("hl-status");
+
+  if (btnTippNaechster && textTippNaechster) {
+    btnTippNaechster.addEventListener("click", function() {
+      if (textTippNaechster.style.display === "block") {
+        textTippNaechster.style.display = "none";
+        btnTippNaechster.textContent = "Tipp zum nächsten Schritt";
+      } else {
+        textTippNaechster.style.display = "block";
+        btnTippNaechster.textContent = "Tipp verbergen";
+        renderLatex(textTippNaechster);
+      }
+    });
+  }
+
+  if (daten.titel) { titelElem.textContent = daten.titel; } else { titelElem.style.display = "none"; }
+  if (daten.ziel) { zielElem.textContent = daten.ziel; } else { zielElem.style.display = "none"; }
+
+  var schritte = daten.schritte || [];
+  var sichtbarBis = 1; // erster Schritt immer sichtbar
+
+  function renderLatex(elem) {
+    if (typeof window.renderMathInElement === "function") {
+      window.renderMathInElement(elem, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "\\[", right: "\\]", display: true },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "$", right: "$", display: false }
+        ],
+        throwOnError: false,
+        strict: "ignore",
+        // Only the part markers of this template; nothing else needs KaTeX's HTML extensions.
+        trust: function(ctx) {
+          return ctx.command === "\\htmlClass" && /^t-[a-z0-9-]+$/.test(ctx.class || "");
+        }
+      });
+    }
+  }
+
+  // Schritte im DOM aufbauen
+  var schrittDoms = [];
+  var formelBoxen = [];
+  var formeln = [];
+  schritte.forEach(function(s, idx) {
+    var box = document.createElement("div");
+    box.className = "hl-schritt";
+
+    var kopf = document.createElement("div");
+    kopf.className = "hl-schritt-kopf";
+    var nr = s.nummer || ("Schritt " + (idx + 1) + " von " + schritte.length);
+    kopf.appendChild(document.createTextNode(nr));
+    box.appendChild(kopf);
+
+    var fBox = document.createElement("div");
+    fBox.className = "hl-formel-box";
+    var fInner = document.createElement("div");
+    fInner.className = "hl-formel";
+    fInner.textContent = s.formel;
+    fBox.appendChild(fInner);
+    box.appendChild(fBox);
+    formelBoxen.push(fBox);
+    formeln.push(fInner);
+
+    if (s.erklaerung) {
+      var eBox = document.createElement("div");
+      eBox.className = "hl-erklaerung";
+      eBox.textContent = s.erklaerung;
+      box.appendChild(eBox);
+    }
+
+    if (s.hinweis) {
+      var tBox = document.createElement("div");
+      tBox.className = "hl-tipp-box";
+
+      var tBtn = document.createElement("button");
+      tBtn.className = "hl-tipp-btn";
+      tBtn.textContent = "Tipp";
+
+      var tText = document.createElement("div");
+      tText.className = "hl-tipp-text";
+      tText.textContent = s.hinweis;
+
+      tBtn.addEventListener("click", function() {
+        if (tText.style.display === "block") {
+          tText.style.display = "none";
+          tBtn.textContent = "Tipp";
+        } else {
+          tText.style.display = "block";
+          tBtn.textContent = "Tipp verbergen";
+          renderLatex(tText);
+        }
+      });
+
+      tBox.appendChild(tBtn);
+      tBox.appendChild(tText);
+      box.appendChild(tBox);
+    }
+
+    renderLatex(box);
+    schritteElem.appendChild(box);
+    schrittDoms.push(box);
+  });
+
+  function aktualisiere() {
+    schrittDoms.forEach(function(box, idx) {
+      if (idx < sichtbarBis) {
+        box.style.display = "flex";
+      } else {
+        box.style.display = "none";
+      }
+    });
+
+    var gesamt = schritte.length;
+    statusElem.textContent = Math.min(sichtbarBis, gesamt) + " von " + gesamt + " aufgedeckt";
+
+    if (tippNaechsterBox && textTippNaechster && btnTippNaechster) {
+      if (sichtbarBis < gesamt && schritte[sichtbarBis] && schritte[sichtbarBis].hinweis) {
+        tippNaechsterBox.style.display = "block";
+        textTippNaechster.style.display = "none";
+        textTippNaechster.textContent = schritte[sichtbarBis].hinweis;
+        btnTippNaechster.textContent = "Tipp zum nächsten Schritt (" + (sichtbarBis + 1) + ")";
+      } else {
+        tippNaechsterBox.style.display = "none";
+      }
+    }
+
+    btnZurueck.disabled = sichtbarBis <= 1;
+    btnNochmal.disabled = sichtbarBis <= 1;
+
+    if (sichtbarBis >= gesamt) {
+      btnWeiter.disabled = true;
+      btnWeiter.textContent = "Alle aufgedeckt";
+    } else {
+      btnWeiter.disabled = false;
+      btnWeiter.textContent = "Nächster Schritt (Leertaste)";
+    }
+  }
+
+  // --- Transition between two steps ---
+  // Parts marked with \htmlClass{t-name}{…} in both formulas move from the old to the new
+  // place; everything else fades out (old) or in (new). Without marks this is a crossfade.
+  var DAUER = 900;
+  var reduziert = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  var laufend = [];
+  var geist = null;
+
+  function stoppe() {
+    // finish(), not cancel(): cancel rejects `finished`, and the end state is what we want anyway.
+    laufend.forEach(function(a) { a.finish(); });
+    laufend = [];
+    if (geist) {
+      geist.parentNode.classList.remove("hl-animiert");
+      geist.parentNode.removeChild(geist);
+      geist = null;
+    }
+  }
+
+  // Marked parts by name, in document order (the k-th "t-a" pairs with the k-th "t-a").
+  function teile(root) {
+    var map = {};
+    Array.prototype.forEach.call(root.querySelectorAll('[class*="t-"]'), function(el) {
+      if (el.closest(".katex-mathml")) return;
+      for (var i = 0; i < el.classList.length; i++) {
+        var c = el.classList[i];
+        if (/^t-/.test(c)) { (map[c] = map[c] || []).push(el); break; }
+      }
+    });
+    return map;
+  }
+
+  // Splits root into paired parts and the largest unpaired subtrees around them.
+  function verteile(root, paare, wennPaar, sonst) {
+    Array.prototype.slice.call(root.childNodes).forEach(function(n) {
+      if (n.nodeType === 3) {
+        if (!n.textContent.trim()) return;
+        var huelle = document.createElement("span");
+        n.parentNode.replaceChild(huelle, n);
+        huelle.appendChild(n);
+        n = huelle;
+      }
+      if (n.nodeType !== 1) return;
+      if (paare.indexOf(n) >= 0) wennPaar(n);
+      else if (paare.some(function(p) { return n.contains(p); })) verteile(n, paare, wennPaar, sonst);
+      else sonst(n);
+    });
+  }
+
+  function uebergang(i) {
+    stoppe();
+    if (i < 1 || i >= formeln.length) return;
+    var ziel = formeln[i];
+    if (typeof ziel.animate !== "function") return;
+    geist = formeln[i - 1].cloneNode(true);
+    geist.className = "hl-formel hl-geist";
+    geist.setAttribute("aria-hidden", "true");
+    formelBoxen[i].classList.add("hl-animiert");
+    formelBoxen[i].appendChild(geist);
+
+    var alt = teile(geist), neu = teile(ziel);
+    var paareAlt = [], paareNeu = [];
+    if (!reduziert) {
+      Object.keys(neu).forEach(function(k) {
+        (alt[k] || []).forEach(function(el, j) {
+          if (neu[k][j]) { paareAlt.push(el); paareNeu.push(neu[k][j]); }
+        });
+      });
+    }
+
+    verteile(geist, paareAlt, function(el) {
+      el.style.opacity = "0";
+    }, function(el) {
+      laufend.push(el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DAUER * 0.4, fill: "forwards" }));
+    });
+    verteile(ziel, paareNeu, function(el) {
+      var a = paareAlt[paareNeu.indexOf(el)].getBoundingClientRect();
+      var b = el.getBoundingClientRect();
+      var sx = b.width ? a.width / b.width : 1, sy = b.height ? a.height / b.height : 1;
+      el.style.transformOrigin = "0 0";
+      laufend.push(el.animate([
+        { transform: "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px) scale(" + sx + "," + sy + ")" },
+        { transform: "none" }
+      ], { duration: DAUER * 0.7, delay: DAUER * 0.15, easing: "ease-in-out", fill: "backwards" }));
+    }, function(el) {
+      laufend.push(el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: DAUER * 0.45, delay: DAUER * 0.55, fill: "backwards" }));
+    });
+
+    var dieser = geist;
+    setTimeout(function() { if (geist === dieser) stoppe(); }, DAUER + 50);
+  }
+
+  function geheZu(n) {
+    n = Math.max(1, Math.min(schritte.length, n));
+    var vor = n === sichtbarBis + 1;
+    sichtbarBis = n;
+    aktualisiere();
+    if (vor) uebergang(n - 1); else stoppe();
+  }
+
+  btnWeiter.addEventListener("click", function() { geheZu(sichtbarBis + 1); });
+  btnZurueck.addEventListener("click", function() { geheZu(sichtbarBis - 1); });
+  btnNochmal.addEventListener("click", function() { uebergang(sichtbarBis - 1); });
+  btnAlle.addEventListener("click", function() { geheZu(schritte.length); });
+  btnReset.addEventListener("click", function() { geheZu(1); });
+
+  window.addEventListener("keydown", function(e) {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON")) return;
+    var leer = e.key === " " || e.code === "Space";
+    var isNext = ((leer || e.key === "Enter") && !e.shiftKey) || e.key === "ArrowDown" || e.key === "ArrowRight";
+    var isPrev = (leer && e.shiftKey) || e.key === "ArrowUp" || e.key === "ArrowLeft";
+    if (isNext && sichtbarBis < schritte.length) {
+      e.preventDefault();
+      geheZu(sichtbarBis + 1);
+    } else if (isPrev && sichtbarBis > 1) {
+      e.preventDefault();
+      geheZu(sichtbarBis - 1);
+    }
+  });
+
+  aktualisiere();
+})();
+</script>
+</body>
+</html>

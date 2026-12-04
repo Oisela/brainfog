@@ -1,0 +1,608 @@
+/* The board (app/src/brett). Board content has fixed pixel sizes, not the theme's type scale:
+   elements keep their places in board units on every device and theme, so text must not grow. */
+
+.brett {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+
+.brett-raum {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+/* Shifted by less than one spacing, so it reaches one spacing (at most 4 × 40 px) past the edge. */
+.brett-raster {
+  position: absolute;
+  /* Overhang, not a spacing: sides spelled out so the spacing guard does not count it. */
+  top: 0;
+  left: 0;
+  right: -160px;
+  bottom: -160px;
+  pointer-events: none;
+  background-image: radial-gradient(var(--rule) 1px, transparent 1.3px);
+}
+/* Under the floating head of the page "Tutor" the board fades out: the camera frames below it, and
+   older content above no longer runs into the head cut off (test Z1). Only where the head says its
+   height: without --wb-kopf-h the mask is invalid and so none. No `[style*=…]` selector for that: with
+   one, every frame of a pan or zoom (an inline style changes) took WebKit 0.5 s on 31 tiles (card 956). */
+.tutor-whiteboard .brett-raum {
+  --kopf-unten: calc(var(--s3) + var(--wb-kopf-h));
+  -webkit-mask-image: linear-gradient(to bottom, transparent var(--kopf-unten), black calc(var(--kopf-unten) + var(--s3)));
+  mask-image: linear-gradient(to bottom, transparent var(--kopf-unten), black calc(var(--kopf-unten) + var(--s3)));
+}
+/* No closed hand while pressed: `cursor` is inherited, so every press and release reached all tiles
+   (1.2 s of work a click on a board of 31 tiles, card 956). */
+.brett-raum:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.brett-welt {
+  /* Board sizes, fixed on every theme and density (1 board unit = 10 px at 100 %). */
+  --brett-schrift-klein: 18px;
+  --brett-schrift: 22px;
+  --brett-schrift-gross: 32px;
+  --brett-schrift-notiz: 16px;
+  --brett-schrift-regler: 14px;
+  --brett-schrift-mini: 13px;
+  --brett-schrift-achse: 11px;
+  --brett-luft: 4px;
+  --brett-abstand: 16px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--brett-schrift);
+  line-height: 30px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.brett-welt.gleitet {
+  transition: transform calc(350ms * var(--tempo-k, 1)) ease;
+}
+
+.brett-el {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.brett-text {
+  white-space: pre-wrap;
+  width: max-content;
+}
+.brett-klein {
+  font-size: var(--brett-schrift-klein);
+  line-height: 26px;
+}
+.brett-gross {
+  font-size: var(--brett-schrift-gross);
+  line-height: 40px;
+  font-weight: 650;
+}
+
+/* A formula or note of the tutor and a sketch stand on a tile with frame and title, like a
+   calculation (design erklaeren/, test Z1). The title is drawn, not text: the tile's text stays its content. */
+.brett-gerahmt,
+.brett-skizze {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--sheet);
+}
+/* His own text on the plane stands on a thin frame like a tile (test 29. 11.: it lay bare on the plane). */
+.brett-eigen-text {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  padding: 0 var(--brett-luft);
+}
+.brett-gerahmt {
+  padding: calc(6.5 * var(--brett-luft)) calc(3.5 * var(--brett-luft)) calc(2.5 * var(--brett-luft));
+}
+.brett-skizze {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.brett-gerahmt::before,
+.brett-skizze::before {
+  content: attr(data-titel);
+  position: absolute;
+  left: 14px;
+  top: 4px;
+  font-size: var(--brett-schrift-mini);
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* A formula and the comma after it stay on one line (test Z1). */
+.brett-ohne-umbruch {
+  white-space: nowrap;
+}
+
+.brett-zeile {
+  display: flex;
+  align-items: baseline;
+  gap: var(--brett-abstand);
+}
+.brett-warum {
+  font-size: var(--brett-schrift-klein);
+  color: var(--muted);
+}
+
+/* Stacking is log order (bretter.md), and a box is often laid around what is already there: it is
+   only a frame, see-through and click-through, so it never hides or blocks what lies under it. */
+.brett-kasten {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  pointer-events: none;
+}
+.brett-kasten-titel {
+  pointer-events: auto;
+  position: absolute;
+  left: 16px;
+  top: 10px;
+  font-size: var(--brett-schrift-notiz);
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.brett-pfeil svg,
+.brett-verbindungen {
+  overflow: visible;
+}
+.brett-pfeil line,
+.brett-pfad path,
+.brett-verbindungen line {
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+}
+.brett-pfeil polygon {
+  fill: currentColor;
+}
+/* Only what is drawn takes the pointer: the arrow's box lay over a tile and kept it from being moved. */
+.brett-pfeil {
+  pointer-events: none;
+}
+.brett-pfeil line,
+.brett-pfeil polygon,
+.brett-pfeil-text {
+  pointer-events: auto;
+}
+.brett-pfeil-text,
+.brett-verbindung-text {
+  position: absolute;
+  font-size: var(--brett-schrift-notiz);
+  line-height: 22px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.brett-verbindung-text {
+  background: var(--paper);
+  padding: 0 var(--brett-luft);
+  border-radius: 4px;
+}
+/* Above the middle of a flat arrow, beside a steep one (test Z1: the label lay on the arrow). The
+   label of a connection has its corner from `beschriftung` (geometrie.ts). */
+.brett-pfeil-text {
+  transform: translate(-50%, -100%);
+  padding-bottom: var(--brett-luft);
+}
+.brett-pfeil-text.seitlich {
+  transform: translate(0, -50%);
+  padding-bottom: 0;
+  padding-left: calc(1.5 * var(--brett-luft));
+}
+/* A slanted arrow: into the corner at its middle the line leaves free (karten.tsx, `marke`). */
+.brett-pfeil-text.rechts {
+  transform: translate(0, -100%);
+  padding-left: var(--brett-luft);
+}
+.brett-pfeil-text.links {
+  transform: translate(-100%, -100%);
+  padding-right: var(--brett-luft);
+}
+.brett-pfeil-text.seitlich.oben {
+  transform: translate(0, -100%);
+}
+.brett-pfeil-text.seitlich.unten {
+  transform: none;
+}
+
+
+.brett-pfad svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.brett-pfad path.gefuellt {
+  fill: currentColor;
+  fill-opacity: 0.18;
+}
+
+/* Connections lie under the elements, from edge to edge. */
+.brett-verbindungen {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  color: var(--muted);
+}
+.brett-verbindungen polygon {
+  fill: var(--muted);
+}
+
+.brett-platzhalter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brett-luft);
+  background: var(--faint);
+  border: 1px dashed var(--muted);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+}
+.brett-platzhalter-titel {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+
+.brett-hinweis {
+  position: absolute;
+  left: var(--s3);
+  top: var(--s3);
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  font-size: var(--t-s);
+}
+
+/* The bars at the bottom in one row (TESTWEG-4): the step bar gives way, the view controls never do,
+   and the camera frames only what lies above the row (BrettFlaeche.tsx). */
+.brett-unten {
+  position: absolute;
+  left: var(--s3);
+  right: var(--s3);
+  bottom: var(--s3);
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s2);
+  pointer-events: none;
+}
+.brett-unten > * {
+  pointer-events: auto;
+}
+.brett-steuerung {
+  flex-shrink: 0;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.brett-zoom {
+  min-width: 4.5em;
+  text-align: center;
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Playing the steps (BrettAbspielen.tsx, B6): the controls bottom left, the sentence beside them,
+   wrapping below them when it is long. */
+.brett-abspielen {
+  position: relative;
+  flex: 1;
+  /* Everything inside is placed absolutely; in the tutor window it needs a height of its own, like an applet's frame. */
+  min-height: 420px;
+}
+.brett-abspielen > .brett {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+.brett-schritte {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.brett-schritt-nr {
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.brett-satz {
+  margin: 0;
+  padding: 0 var(--s2);
+}
+.brett-tutor {
+  font-size: var(--t-s);
+}
+
+/* "Frage dazu" just right of the top right corner of each element (B7): hidden until its element
+   or the button itself is pointed at or focused (UI-KLEIN V1); still in the tab order. */
+.brett-nachfrage {
+  position: absolute;
+  /* Beside the element, not on its last letter (TESTWEG-4), level with its top edge, not half out
+     of its corner (test Z1). */
+  margin-left: var(--s1);
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: 20px;
+  /* A small round sign, not a button of full height: the 44 px pill stood out of the tile's
+     corner like a stub (test Z1b). Its label opens beside it when pointed at. Still a click target
+     of the small button height (D4, D18). */
+  min-height: 0;
+  min-width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  opacity: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.brett-nachfrage.zeigt {
+  opacity: 1;
+}
+.brett-nachfrage span {
+  display: none;
+}
+.brett-nachfrage:hover,
+.brett-nachfrage:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.brett-nachfrage:hover span,
+.brett-nachfrage:focus-visible span {
+  display: inline;
+}
+
+/* Probe window (BrettProbe.tsx), goes away with the probe. */
+.dialog.brett-probe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  width: calc(100vw - 2 * var(--s6));
+  height: calc(100vh - 2 * var(--s6));
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+}
+.brett-probe .brett {
+  flex: 1;
+}
+.brett-probe-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.brett-probe-kopf h2 {
+  margin: 0 auto 0 0;
+}
+
+/* He writes himself (B7): the field where he double-clicked, and a grab on what he can move. */
+.brett-eigen {
+  position: absolute;
+  min-width: 16ch;
+  font: inherit;
+}
+.schreibbar .brett-text,
+.schreibbar .brett-formel,
+.schreibbar .brett-zeile,
+.schreibbar .brett-rechnung,
+.schreibbar .brett-strich-griff,
+.schreibbar .brett-kasten-titel {
+  cursor: grab;
+}
+
+/* His tools (A4, werkzeug.ts): the pointer shows which one is taken, on the plane and on the tiles. */
+.brett-raum[data-werkzeug="zeigen"],
+.brett-raum[data-werkzeug="stift"],
+.brett-raum[data-werkzeug="verbinden"],
+.brett-raum[data-werkzeug="radierer"] {
+  cursor: crosshair;
+}
+.brett-raum[data-werkzeug="text"],
+.brett-raum[data-werkzeug="formel"] {
+  cursor: text;
+}
+.brett-raum:not([data-werkzeug="schieben"]) .brett-el,
+.brett-raum:not([data-werkzeug="schieben"]) .brett-el * {
+  cursor: inherit;
+}
+
+/* A freehand stroke: an SVG of no size at the corner of its box (one of no width would not draw at
+   all). Only the line takes the pointer, through a wider unseen one. */
+.brett-strich {
+  pointer-events: none;
+}
+.brett-strich svg,
+.brett-spur {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.brett-strich path,
+.brett-spur polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brett-spur polyline {
+  stroke-width: 2;
+}
+.brett-strich path.brett-strich-griff,
+.brett-verbindungen path.brett-verbindung-griff {
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+/* What he draws right now; the circle of "Zeigen" fades like the tutor's signs. */
+.brett-spur {
+  pointer-events: none;
+}
+.brett-spur.zeigen,
+.brett-spur.verbinden {
+  color: var(--accent);
+}
+.brett-spur.verblasst {
+  animation: brett-spur-weg calc(2s * var(--tempo-k, 1)) ease both;
+}
+@keyframes brett-spur-weg {
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Fleeting signs of a block step (A2): over the tiles, they fade in and out by themselves; the
+   second delay (inline, Zeichen.tsx) is when they go. With animations off they just stand until
+   the step is over. */
+.brett-zeichen,
+.brett-gestrichen {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--accent);
+}
+.brett-zeichen {
+  animation:
+    brett-zeichen-ein calc(400ms * var(--tempo-k, 1)) ease both,
+    brett-zeichen-aus calc(600ms * var(--tempo-k, 1)) ease forwards;
+}
+/* Rule 3 of drawing (0.7, A2): signs do not pile up. Those of the step before, still standing at
+   the same tile, step back for the new ones, and there is one mouse. */
+.brett-zeichen:has(~ :is(.brett-zeichen, .brett-zeichen-bald)) {
+  opacity: 0.3;
+}
+.brett-zeichen:has(~ :is(.brett-zeichen, .brett-zeichen-bald)) .brett-maus {
+  display: none;
+}
+.brett-zeichen-bald {
+  display: none;
+}
+.brett-zeichen *,
+.brett-gestrichen * {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  fill: none;
+}
+.brett-zeichen .gefuellt {
+  fill: currentColor;
+}
+.brett-zeichen rect {
+  stroke: none;
+  fill-opacity: 0.25;
+}
+.brett-zeichen .rahmen {
+  stroke: currentColor;
+}
+/* Shapes are drawn, not there at once (F18): along their length (`pathLength="1"`). No fill mode:
+   once drawn they stand without a dash, whatever the engine makes of the length. */
+.brett-zeichen :is(ellipse, path, line, .rahmen):not(.gefuellt),
+.brett-streicht line,
+.brett-abspielen .brett-el .waechst {
+  animation: brett-wachsen calc(500ms * var(--tempo-k, 1)) ease-out;
+}
+@keyframes brett-wachsen {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+/* Mouse and stroke in the design's one warm color (erklaeren, `--warm`), so the mouse stands out
+   in a blue circle; a stroke the tutor colors keeps its color (inline). */
+.brett-zeichen .brett-maus,
+.streich {
+  color: var(--due);
+}
+/* The tutor's mouse (A2): the arrow of the design, with a rim on any background. */
+.brett-zeichen .brett-maus polygon {
+  stroke: var(--sheet);
+  stroke-width: 1;
+}
+@keyframes brett-zeichen-ein {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes brett-zeichen-aus {
+  to {
+    opacity: 0;
+  }
+}
+
+/* A tile that comes fades in (overall view 0.6, finding 5). Only when it mounts, and no fill mode:
+   a lasting animation kept a compositing layer per tile. */
+.brett-abspielen .brett-el {
+  animation: brett-el-ein calc(300ms * var(--tempo-k, 1)) ease;
+}
+@keyframes brett-el-ein {
+  from {
+    opacity: 0;
+  }
+}
+
+.tempo-regler {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-s);
+  white-space: nowrap;
+}
+/* In Hans' bar the question field takes the room, not the slider. */
+.hans-eingabe .tempo-regler input,
+.tempo-regler input {
+  flex: none;
+  width: 96px;
+}
+.tempo-regler output {
+  min-width: 4ch;
+}

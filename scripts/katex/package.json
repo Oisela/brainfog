@@ -1,0 +1,15 @@
+{
+  "name": "lern-katex-pruefung",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prüft, ob KaTeX alle Formeln der Lektionen rendern kann",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "scripts": {
+    "pruefe": "node pruefe-katex.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "katex": "0.19.1"
+  }
+}

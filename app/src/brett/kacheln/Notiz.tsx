@@ -1,0 +1,135 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useContext, useEffect, useRef, useState } from "react";
+import type { BrettElement } from "../../../../typen/BrettElement";
+import type { Datei } from "../../../../typen/Datei";
+import { PdfFenster } from "../../ansichten/PdfFenster";
+import { Dialog } from "../../design/Dialog";
+import { DATEIEN_GEAENDERT, explorerApi } from "../../explorer/api";
+import { MdDatei } from "../../explorer/MdDatei";
+import { EINHEIT } from "../geometrie";
+import { BrettKontext } from "../karten";
+import { NotizKachelKontext } from "../stand";
+import "./notiz.css";
+
+export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "notiz" }> }) {
+  const brett = useContext(BrettKontext)?.id;
+  const { wahl, bearbeitet, fertig } = useContext(NotizKachelKontext);
+  const schreibt = bearbeitet === el.id;
+  const karte = useRef<HTMLDivElement>(null);
+  const [inhalt, setInhalt] = useState<{ vault: string; datei: Datei; dateien: Datei[] }>();
+  const [fehler, setFehler] = useState("");
+  const [pdf, setPdf] = useState<Datei | null>(null);
+  const [pdfFehler, setPdfFehler] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stand = 0;
+    const laden = async () => {
+      const nr = ++stand;
+      try {
+        const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
+        if (!gefunden?.[1].da) throw "Diese Notiz ist auf diesem Gerät nicht verfügbar.";
+        const [vault, datei] = gefunden;
+        const { dateien } = await explorerApi.baum(vault).catch(() => ({ dateien: [] }));
+        if (nr !== stand) return;
+        setInhalt({ vault, datei, dateien });
+        setFehler("");
+      } catch (e) {
+        if (nr === stand) setFehler(String(e));
+      }
+    };
+    void laden();
+    window.addEventListener(DATEIEN_GEAENDERT, laden);
+    return () => {
+      stand++;
+      window.removeEventListener(DATEIEN_GEAENDERT, laden);
+    };
+  }, [el.ziel]);
+
+  useEffect(() => {
+    if (!schreibt) return;
+    const ausserhalb = (e: PointerEvent) => {
+      if (!karte.current?.contains(e.target as Node)) fertig();
+    };
+    document.addEventListener("pointerdown", ausserhalb, true);
+    return () => document.removeEventListener("pointerdown", ausserhalb, true);
+  }, [schreibt, fertig]);
+
+  async function folge(link: string) {
+    if (!inhalt) return false;
+    const id = await explorerApi.verweis(inhalt.vault, inhalt.datei.kennung, link);
+    if (!id) return false;
+    const datei = inhalt.dateien.find((d) => d.kennung === id);
+    if (!datei?.da) throw "Diese Datei ist auf diesem Gerät nicht verfügbar.";
+    if (!/\.pdf$/i.test(datei.pfad)) {
+      throw "Öffne diesen Verweis in „Dateien“. Hier lassen sich PDF-Dateien öffnen.";
+    }
+    setPdfFehler(null);
+    setPdf(datei);
+    return true;
+  }
+
+  const name = inhalt?.datei.pfad.split("/").at(-1);
+  return (
+    <div
+      ref={karte}
+      className="brett-el brett-notiz"
+      data-id={el.id}
+      style={{ left: el.x * EINHEIT, top: el.y * EINHEIT, width: el.b * EINHEIT, height: el.h * EINHEIT }}
+      onPointerDown={(e) => {
+        // The board captures a drag. Leave selection of editor text and activation of links to the editor.
+        if (e.button === 0 && (schreibt || (e.target as Element).closest("button, [role=link]"))) e.stopPropagation();
+      }}
+      onBlur={(e) => {
+        if (schreibt && !e.currentTarget.contains(e.relatedTarget)) fertig();
+      }}
+      onKeyDownCapture={(e) => {
+        if (!schreibt || e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        fertig();
+        e.currentTarget.closest<HTMLElement>(".brett-raum")?.focus();
+      }}
+      onKeyDown={(e) => {
+        if (schreibt) e.stopPropagation();
+      }}
+    >
+      {name && <span className="kachel-datei brett-notiz-name">{name}</span>}
+      <div className="brett-notiz-scroll" data-gewaehlt={wahl === el.id ? "" : undefined}>
+        {fehler ? <p className="fehler" role="alert">{fehler}</p> : inhalt ? (
+          <MdDatei
+            key={inhalt.datei.kennung}
+            vault={inhalt.vault}
+            datei={inhalt.datei}
+            dateien={inhalt.dateien}
+            api={explorerApi}
+            onLink={folge}
+            kachel={{
+              bearbeitet: schreibt,
+              speichern: (vorher, text) => invoke("brett_notiz_schreiben", { brett, kachel: el.id, vorher, text }),
+            }}
+          />
+        ) : <p className="gedaempft">Notiz wird gelesen …</p>}
+      </div>
+      {pdf && inhalt && (
+        <Dialog className="brett-ausschnitt-pdf"
+          label={pdf.pfad}
+          onSchliessen={() => setPdf(null)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          portal>
+          <button type="button" onClick={() => setPdf(null)}>Schließen</button>
+          <PdfFenster
+            datei={pdf.pfad}
+            seite={1}
+            kennung={pdf.kennung}
+            lesen={() => explorerApi.lesen(inhalt.vault, pdf.kennung)}
+            schreiben={(_datei, bytes, stand) => explorerApi.pdfSchreiben(inhalt.vault, pdf.kennung, bytes, stand)}
+            onFehler={setPdfFehler}
+          />
+          {pdfFehler && <p className="fehler" role="alert">{pdfFehler}</p>}
+        </Dialog>
+      )}
+    </div>
+  );
+}

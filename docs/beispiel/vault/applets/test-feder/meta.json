@@ -1,0 +1,64 @@
+{
+  "key": "test-feder",
+  "knoten": [
+    "01M61H2D2M8Z9H78PY1GW8TQPM",
+    "01M61H2D6QG3Q2ZTRYJQDJR2K0"
+  ],
+  "messgroessen": {
+    "T": {
+      "einheit": "s",
+      "titel": "Periodendauer"
+    },
+    "omega": {
+      "einheit": "s^-1",
+      "titel": "Kreisfrequenz"
+    }
+  },
+  "parameter": {
+    "A": {
+      "einheit": "m",
+      "max": 0.5,
+      "min": 0.01,
+      "schritt": 0.01,
+      "standard": 0.1,
+      "titel": "Amplitude"
+    },
+    "D": {
+      "einheit": "kg s^-2",
+      "max": 20,
+      "min": 0.5,
+      "schritt": 0.5,
+      "standard": 4,
+      "titel": "Federkonstante"
+    },
+    "m": {
+      "einheit": "kg",
+      "max": 8,
+      "min": 0.25,
+      "schritt": 0.25,
+      "standard": 1,
+      "titel": "Masse"
+    }
+  },
+  "presets": {
+    "grundzustand": {
+      "parameter": {
+        "A": 0.1,
+        "D": 4,
+        "m": 1
+      },
+      "titel": "Grundzustand"
+    },
+    "masse-x4": {
+      "parameter": {
+        "A": 0.1,
+        "D": 4,
+        "m": 4
+      },
+      "titel": "Vierfache Masse"
+    }
+  },
+  "protokoll": 1,
+  "titel": "Test-Federpendel",
+  "version": 1
+}

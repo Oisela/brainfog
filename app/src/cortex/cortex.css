@@ -1,0 +1,118 @@
+/* "Cortex: Themen": ring, legend and the list of topics with their importance. */
+.cortex-themen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin-block: var(--s4);
+}
+.cortex-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
+}
+.cortex-kopf-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 12em;
+}
+.cortex-ring {
+  width: calc(var(--knopf-h) * 1.6);
+  height: calc(var(--knopf-h) * 1.6);
+}
+.cortex-ring circle {
+  fill: none;
+}
+.cortex-ring-bahn {
+  stroke: var(--faint);
+}
+.cortex-ring-wert {
+  stroke: var(--accent);
+}
+.cortex-ring-zahl {
+  fill: var(--ink);
+  font-family: var(--sans);
+  text-anchor: middle;
+  dominant-baseline: central;
+  font-variant-numeric: tabular-nums;
+}
+.cortex-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The importance as color and word: a colored edge, never a colored area. */
+.cortex-stufe {
+  --stufe: var(--muted);
+  border-left: 3px solid var(--stufe);
+  padding-left: var(--s2);
+}
+.cortex-stufe.s-muss {
+  --stufe: var(--due);
+}
+.cortex-stufe.s-behalten {
+  --stufe: var(--accent);
+}
+button.cortex-stufe {
+  border-radius: var(--r-xs);
+}
+.cortex-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+}
+.cortex-tabelle th {
+  text-align: left;
+  font-weight: normal;
+}
+.cortex-tabelle th,
+.cortex-tabelle td {
+  padding: var(--s2) var(--s3) var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.cortex-tabelle .zahl {
+  font-variant-numeric: tabular-nums;
+}
+.cortex-kette {
+  display: inline-flex;
+  gap: var(--s1);
+}
+.cortex-kette > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6em;
+  height: 1.6em;
+  border: 1px solid var(--c);
+  border-radius: var(--r-xs);
+  color: var(--c);
+}
+/* The chain in the colors of the draft: formula clay, start blue, variant violet. */
+.cortex-kette > .formel {
+  --c: var(--farbe-formel);
+}
+.cortex-kette > .ansatz {
+  --c: var(--farbe-aufgabe);
+}
+.cortex-kette > .variante {
+  --c: var(--farbe-skript);
+}
+.cortex-kette > span.geschafft {
+  background: var(--c);
+  color: var(--on-accent);
+}
+.cortex-kette > span.offen {
+  opacity: 0.4;
+}
+.cortex-wochentage {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7em, 1fr));
+  gap: var(--s2);
+}
+.cortex-wochentage label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}

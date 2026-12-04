@@ -1,0 +1,87 @@
+/* Images of lessons (`:::bild` and `![…](anhang/…)`). At most as wide as the text column. */
+.abbildung {
+  margin: var(--s4) 0;
+  max-width: var(--zeile-max);
+}
+.abbildung-knopf {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.abbildung-bild,
+.anhang-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.anhang-bild {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  cursor: zoom-in;
+}
+/* A sketch with only a viewBox has no width of its own: in anything that shrinks to fit (the
+   inline-block here, the button of a figure) it would collapse to nothing. */
+.anhang-bild:has(> .bild-svg) {
+  display: block;
+}
+.abbildung-knopf:has(> .bild-svg) {
+  width: 100%;
+}
+.abbildung figcaption {
+  margin-top: var(--s2);
+  color: var(--muted);
+}
+.abbildung figcaption .lesetext {
+  font-size: var(--t-s);
+}
+
+/* Raster images bring their own (usually white) ground; on dark paper they get it back. */
+:root[data-theme="dunkel"] .bild-raster {
+  background: #fff;
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+}
+
+.abbildung-platz,
+.abbildung-verdeckt,
+.anhang-bild.fehlt {
+  padding: var(--s3);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-sm);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.abbildung-verdeckt {
+  margin: var(--s4) 0;
+}
+
+.bild-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-vollbild);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--paper);
+  cursor: zoom-out;
+}
+/* Raster images get their size from `grossGroesse` (at most twice their natural size);
+   these limits only keep them inside the window. */
+.bild-dialog img {
+  max-width: 92vw;
+  max-height: 86vh;
+  object-fit: contain;
+}
+/* SVGs fill the free space and keep their aspect ratio: the box is as large as allowed, the
+   drawing is contained in it (every SVG has a viewBox, see `svgMitViewBox`). */
+.bild-dialog img.bild-svg {
+  width: 92vw;
+  height: 86vh;
+}

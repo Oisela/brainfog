@@ -1,0 +1,2052 @@
+//! Search index: SQLite with FTS5 under `<vault>/.lern/index.sqlite`.
+//!
+//! The index is a pure cache. The Markdown files are the truth, so the database can be
+//! deleted at any time and is rebuilt from them. A stale or damaged database file is
+//! simply replaced; a database that is merely busy (another process, e.g. app and MCP
+//! server at once) is never deleted.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
+use serde::Serialize;
+
+use crate::error::{io, Error, Result};
+use crate::frontmatter;
+use crate::vault::LOCAL_DIR;
+use crate::Vault;
+
+/// Bump when tables, pragmas or the tokenizer change. A different value triggers a rebuild.
+const INDEX_VERSION: i64 = 4;
+/// The texts of the PDFs, see `pdftext`.
+const PDF_TEXTE: &str = ".lern/pdf-text";
+const DB_FILE: &str = "index.sqlite";
+/// Upper bound for OR terms; keeps pathological pasted text from building huge queries.
+const MAX_TRIGRAMS: usize = 200;
+/// Length of the excerpt shown with a hit, in characters.
+const SNIPPET_CHARS: usize = 160;
+/// How much of the excerpt window lies before the first match.
+const SNIPPET_LEAD: usize = 40;
+/// Search candidates are fetched generously and re-ranked in Rust (exact matches first).
+const MIN_CANDIDATES: usize = 50;
+/// A hit counts only if, for at least one query word (its best-matching word), at least this
+/// share of the word's trigrams occurs in a single word of the title or text (exact hits always
+/// count). Keeps hits that share only stray trigrams across a long text out; a word with a typo
+/// still keeps most of its trigrams.
+const MIN_TRIGRAM_SHARE: f64 = 0.5;
+/// Cap for `limit`; also keeps `limit * 5` far away from overflow and from SQLite's i64.
+const MAX_LIMIT: usize = 1000;
+/// How long a connection waits for another process holding the write lock.
+const BUSY_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(5)
+};
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Index(e.to_string())
+    }
+}
+
+/// One search result.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Hit {
+    /// Path relative to the vault, always with `/`.
+    pub pfad: String,
+    pub id: Option<String>,
+    pub typ: Option<String>,
+    pub titel: String,
+    pub ausschnitt: String,
+    /// bm25 as SQLite reports it: smaller (more negative) is better. 0 for the title fallback.
+    pub rang: f64,
+}
+
+pub struct Index {
+    conn: Connection,
+    root: PathBuf,
+}
+
+/// What we know about a file on disk without reading it.
+struct FileStat {
+    mtime: i64,
+    size: i64,
+}
+
+/// How often `open` tries again when another process holds the database. SQLite does not
+/// call the busy handler in every situation (e.g. when switching to WAL while others read),
+/// so the timeout alone does not cover two processes opening at the same moment.
+const OPEN_ATTEMPTS: u32 = 5;
+
+/// Why the database could not be opened: `Stale` means "worthless, delete and rebuild",
+/// `Busy` means "another process has it, try again", `Fatal` means "not our business to
+/// delete" (no permission, disk full, ...).
+enum DbError {
+    Stale(String),
+    Busy(Error),
+    Fatal(Error),
+}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        if is_stale(&e) {
+            DbError::Stale(e.to_string())
+        } else if is_busy(&e) {
+            DbError::Busy(e.into())
+        } else {
+            DbError::Fatal(e.into())
+        }
+    }
+}
+
+/// Damaged file, not a database at all, or a database that lacks/duplicates our tables.
+fn is_stale(e: &rusqlite::Error) -> bool {
+    // Multi-statement scripts report schema errors as `SqlInputError`.
+    let (err, msg) = match e {
+        rusqlite::Error::SqliteFailure(err, msg) => (err, msg.as_deref()),
+        rusqlite::Error::SqlInputError { error, msg, .. } => (error, Some(msg.as_str())),
+        _ => return false,
+    };
+    match err.code {
+        ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => true,
+        // Plain SQLITE_ERROR: only the schema problems we know, not every syntax slip.
+        ErrorCode::Unknown => {
+            msg.is_some_and(|m| m.contains("no such table") || m.contains("already exists"))
+        }
+        _ => false,
+    }
+}
+
+fn is_busy(e: &rusqlite::Error) -> bool {
+    let err = match e {
+        rusqlite::Error::SqliteFailure(err, _) => err,
+        rusqlite::Error::SqlInputError { error, .. } => error,
+        _ => return false,
+    };
+    matches!(
+        err.code,
+        ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+    )
+}
+
+impl Index {
+    /// Opens the index of `vault`, creating or replacing the database file if needed.
+    /// A fresh database is empty; call [`Index::rebuild`] or [`Index::refresh`] to fill it.
+    pub fn open(vault: &Vault) -> Result<Index> {
+        // Absolute, so the root can be compared with the absolute paths a watcher reports.
+        let root = std::path::absolute(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf());
+        let dir = root.join(LOCAL_DIR);
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let db = dir.join(DB_FILE);
+
+        let mut replaced = false;
+        let mut attempt = 0;
+        let conn = loop {
+            match open_db(&db) {
+                Ok(conn) => break conn,
+                Err(DbError::Fatal(e)) => return Err(e),
+                Err(DbError::Busy(e)) => {
+                    attempt += 1;
+                    if attempt >= OPEN_ATTEMPTS {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(50 * u64::from(attempt)));
+                }
+                Err(DbError::Stale(m)) => {
+                    if replaced {
+                        return Err(Error::Index(m));
+                    }
+                    // Wrong version or damaged file: the cache is worthless, start over.
+                    // `open_db` has dropped its connection by now, which Windows requires
+                    // before the file can be deleted.
+                    replaced = true;
+                    remove_db_files(&db);
+                }
+            }
+        };
+        Ok(Index { conn, root })
+    }
+
+    /// Drops everything and reads all files again. Returns the number of indexed files.
+    pub fn rebuild(&mut self) -> Result<usize> {
+        let mut files = scan(&self.root, &self.root)?;
+        files.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
+        let tx = write_tx(&mut self.conn)?;
+        tx.execute("DELETE FROM suche", [])?;
+        tx.execute("DELETE FROM docs", [])?;
+        let mut count = 0;
+        for (rel, stat) in &files {
+            if let Some(doc) = read_doc(&self.root, rel, stat) {
+                insert(&tx, &doc)?;
+                count += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
+    /// Brings the index up to date: new and changed files (by mtime and size) are read,
+    /// vanished files are removed. Unchanged files are not touched.
+    pub fn refresh(&mut self) -> Result<()> {
+        self.refresh_prefix("")
+    }
+
+    /// Re-reads one file (or a folder) after a change, or removes it if it is gone.
+    /// Meant for the file watcher. Accepts a vault-relative or an absolute path.
+    pub fn update_path(&mut self, path: &Path) -> Result<()> {
+        let rel = self.relative(path)?;
+        if is_hidden(&rel) {
+            return Ok(());
+        }
+        let abs = self.root.join(&rel);
+        // A path that exists only under another spelling (`impuls.md` after a rename to
+        // `Impuls.md` on a case-insensitive file system) counts as gone. Otherwise the
+        // old and the new spelling would both end up in the index.
+        if self.behind_symlink(&rel) || !self.spelled_exactly(&rel) {
+            return self.remove_path(path);
+        }
+        // `symlink_metadata`: links are never followed, exactly like the scan. Otherwise the
+        // watcher would index a link target that `refresh` removes again, and could pull in
+        // files from outside the vault.
+        let meta = match std::fs::symlink_metadata(&abs) {
+            Ok(m) => m,
+            // Gone (or unreadable): drop the file, or the whole folder with everything below.
+            Err(_) => return self.remove_path(path),
+        };
+        let file_type = meta.file_type();
+        if file_type.is_dir() {
+            self.refresh_prefix(&rel)
+        } else if !file_type.is_file() {
+            self.remove_path(path)
+        } else if !is_indexable(&rel) {
+            Ok(())
+        } else {
+            let Some(st) = stat(&abs) else {
+                return self.remove_path(path);
+            };
+            match read_doc(&self.root, &rel, &st) {
+                Some(doc) => {
+                    let tx = write_tx(&mut self.conn)?;
+                    delete_exact(&tx, &rel)?;
+                    insert(&tx, &doc)?;
+                    tx.commit()?;
+                    Ok(())
+                }
+                None => self.remove_path(path),
+            }
+        }
+    }
+
+    /// Removes a file, or everything below a folder, from the index.
+    pub fn remove_path(&mut self, path: &Path) -> Result<()> {
+        let rel = self.relative(path)?;
+        let tx = write_tx(&mut self.conn)?;
+        delete_exact(&tx, &rel)?;
+        delete_below(&tx, &rel)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Typo-tolerant search over title and text, best hits first.
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        let limit = limit.min(MAX_LIMIT);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let grams = query_trigrams(query);
+        if grams.is_empty() {
+            return self.search_title_fallback(query, limit);
+        }
+        let fts = fts_expression(&grams);
+
+        let candidates = limit.saturating_mul(5).max(MIN_CANDIDATES);
+        let needle = fold(query.trim());
+        let needle_plain = fold_plain(query.trim());
+        let needles = excerpt_needles(query);
+        let words = word_trigrams(query);
+        let mut stmt = self.conn.prepare(
+            // Title weighs ten times as much as text. The full text comes along so that the
+            // excerpt and the exact-match check need no second query per candidate.
+            // `suche.titel` and `suche.text` hold the folded text; `anzeige` the original.
+            "SELECT d.pfad, d.id, d.typ, d.titel, suche.anzeige, suche.titel, suche.text,
+                    bm25(suche, 10.0, 1.0, 0.0)
+             FROM suche JOIN docs d ON d.rowid = suche.rowid
+             WHERE suche MATCH ?1
+             ORDER BY bm25(suche, 10.0, 1.0, 0.0)
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![fts, candidates as i64], |r| {
+            let text: String = r.get(4)?;
+            let folded_titel: String = r.get(5)?;
+            let folded_text: String = r.get(6)?;
+            let hit = Hit {
+                pfad: r.get(0)?,
+                id: r.get(1)?,
+                typ: r.get(2)?,
+                titel: r.get(3)?,
+                ausschnitt: excerpt(&text, &needles),
+                rang: r.get(7)?,
+            };
+            let plain_titel = fold_plain(&hit.titel);
+            let plain_text = fold_plain(&text);
+            // bm25 alone can rank a long note with the exact phrase below a short one with
+            // most of its trigrams. An exact title hit, then an exact text hit, goes first.
+            // Checked in both foldings (`ä` as `ae` and `ä` as `a`) so a query without umlauts
+            // ("Lange") ranks "Länge" in class 0/1 too.
+            let class: u8 = if folded_titel.contains(&needle) || plain_titel.contains(&needle_plain)
+            {
+                0
+            } else if folded_text.contains(&needle) || plain_text.contains(&needle_plain) {
+                1
+            } else {
+                2
+            };
+            // Per query word against the best single word of the document: in "Drehimpuls
+            // starrer Körper" a note that only has "Drehimpuls" is a real hit, while trigrams
+            // scattered across a long text are still noise. Checked against both foldings
+            // (`ä` as `ae` and `ä` as `a`) so that missing umlauts in short words ("Warme" for
+            // "Wärme") still reach full share.
+            let share = if class < 2 {
+                1.0
+            } else {
+                let doc_ae = pad_words(&hit.titel, &text, true);
+                let doc_plain = pad_words(&hit.titel, &text, false);
+                words
+                    .iter()
+                    .map(|(ae_grams, plain_grams)| {
+                        let ae_share = trigram_share(ae_grams, &doc_ae);
+                        let plain_share = trigram_share(plain_grams, &doc_plain);
+                        ae_share.max(plain_share)
+                    })
+                    .fold(0.0, f64::max)
+            };
+            Ok((class, share, hit))
+        })?;
+        let mut keyed = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        keyed.retain(|(_, share, _)| *share >= MIN_TRIGRAM_SHARE);
+        // Stable sort: bm25 order is kept within each group.
+        keyed.sort_by_key(|(class, _, _)| *class);
+        Ok(keyed.into_iter().map(|(_, _, h)| h).take(limit).collect())
+    }
+
+    /// Vault-relative paths of all files carrying this ID, the authoritative one first.
+    /// Normally there is one; a second appears after a copy by hand, or when an agent puts
+    /// a proposal with a borrowed ID into `eingang/`. Files in `eingang/` are untrusted and
+    /// therefore always sort last, so they can never shadow a confirmed object.
+    pub fn paths_of(&self, id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT pfad FROM docs WHERE id = ?1
+             ORDER BY (substr(pfad, 1, 8) = 'eingang/'), pfad",
+        )?;
+        let rows = stmt.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<String>, _>>()?)
+    }
+
+    /// Number of indexed files.
+    pub fn count(&self) -> Result<usize> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM docs", [], |r| r.get(0))?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
+    /// Queries shorter than a trigram cannot use FTS: plain substring match on titles.
+    fn search_title_fallback(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        let needle = fold(query.trim());
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT d.pfad, d.id, d.typ, d.titel, substr(suche.anzeige, 1, ?1 + 1)
+             FROM docs d JOIN suche ON suche.rowid = d.rowid
+             ORDER BY d.titel",
+        )?;
+        let rows = stmt.query_map(params![SNIPPET_CHARS as i64], |r| {
+            Ok(Hit {
+                pfad: r.get(0)?,
+                id: r.get(1)?,
+                typ: r.get(2)?,
+                titel: r.get(3)?,
+                ausschnitt: excerpt(&r.get::<_, String>(4)?, &[]),
+                rang: 0.0,
+            })
+        })?;
+        // Done in Rust because SQLite's LIKE only ignores case for ASCII, not for "Ä".
+        let mut hits = Vec::new();
+        for hit in rows {
+            let hit = hit?;
+            if fold(&hit.titel).contains(&needle) {
+                hits.push(hit);
+            }
+        }
+        hits.sort_by_key(|h| !fold(&h.titel).starts_with(&needle));
+        hits.truncate(limit);
+        Ok(hits)
+    }
+
+    /// Syncs the index with the files below `prefix` (`""` = whole vault).
+    fn refresh_prefix(&mut self, prefix: &str) -> Result<()> {
+        let start = if prefix.is_empty() {
+            self.root.clone()
+        } else {
+            self.root.join(prefix)
+        };
+        let mut on_disk = scan(&self.root, &start)?;
+        // The texts of the PDFs lie in `.lern/`, which the walk leaves out; they belong to the
+        // whole vault. The watcher does not see them, every refresh does.
+        if prefix.is_empty() {
+            on_disk.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
+        }
+
+        let tx = write_tx(&mut self.conn)?;
+        let mut known: HashMap<String, (i64, i64)> = HashMap::new();
+        {
+            let mut stmt = tx.prepare("SELECT pfad, mtime, groesse FROM docs")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+            for row in rows {
+                let (pfad, v): (String, (i64, i64)) = row?;
+                if under(&pfad, prefix) {
+                    known.insert(pfad, v);
+                }
+            }
+        }
+
+        let present: HashSet<&String> = on_disk.iter().map(|(rel, _)| rel).collect();
+        for pfad in known.keys().filter(|p| !present.contains(p)) {
+            delete_exact(&tx, pfad)?;
+        }
+        for (rel, st) in &on_disk {
+            if known.get(rel) == Some(&(st.mtime, st.size)) {
+                continue;
+            }
+            delete_exact(&tx, rel)?;
+            if let Some(doc) = read_doc(&self.root, rel, st) {
+                insert(&tx, &doc)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Vault-relative path with `/`, from a relative or absolute input.
+    fn relative(&self, path: &Path) -> Result<String> {
+        let rel = if path.is_absolute() {
+            self.strip_root(path).ok_or_else(|| {
+                Error::Index(format!("path is outside the vault: {}", path.display()))
+            })?
+        } else {
+            path.to_path_buf()
+        };
+        let mut parts = Vec::new();
+        for c in rel.components() {
+            match c {
+                Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+                Component::CurDir => {}
+                _ => {
+                    return Err(Error::Index(format!(
+                        "path is not inside the vault: {}",
+                        path.display()
+                    )))
+                }
+            }
+        }
+        Ok(parts.join("/"))
+    }
+
+    /// Is a folder on the way to `rel` a symlink? The scan does not enter those, so a watcher
+    /// event for a file behind one must not index it either.
+    fn behind_symlink(&self, rel: &str) -> bool {
+        let mut current = self.root.clone();
+        let parts: Vec<&str> = rel.split('/').collect();
+        for part in &parts[..parts.len().saturating_sub(1)] {
+            current.push(part);
+            if std::fs::symlink_metadata(&current).is_ok_and(|m| m.file_type().is_symlink()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Does every component of `rel` exist on disk with exactly this spelling? Matters on
+    /// Windows and macOS, where `stat` finds `impuls.md` although the file is `Impuls.md`.
+    /// If a folder cannot be listed we cannot tell, and say yes.
+    fn spelled_exactly(&self, rel: &str) -> bool {
+        let mut current = self.root.clone();
+        for part in rel.split('/').filter(|p| !p.is_empty()) {
+            let Ok(entries) = std::fs::read_dir(&current) else {
+                return true;
+            };
+            if !entries.flatten().any(|e| e.file_name() == part) {
+                return false;
+            }
+            current.push(part);
+        }
+        true
+    }
+
+    /// Strips the vault root from an absolute path. Tries the root as given first, then its
+    /// canonical form: the caller may spell the vault differently (symlink, relative root).
+    /// On Windows `canonicalize` yields `\\?\C:\…` while a watcher reports `C:\…`, so the
+    /// verbatim prefix is removed on both sides before comparing.
+    fn strip_root(&self, path: &Path) -> Option<PathBuf> {
+        let mut roots = vec![self.root.clone()];
+        if let Ok(canonical) = self.root.canonicalize() {
+            roots.push(canonical);
+        }
+        let inputs = [path.to_path_buf(), strip_verbatim(path)];
+        for root in roots {
+            for candidate in [root.clone(), strip_verbatim(&root)] {
+                for input in &inputs {
+                    if let Ok(rel) = input.strip_prefix(&candidate) {
+                        return Some(rel.to_path_buf());
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Write transaction that takes the write lock up front. A deferred one that reads first
+/// and writes later fails with SQLITE_BUSY at once when another process wrote in between,
+/// without waiting for the busy timeout. (A free function so callers can keep borrowing
+/// other fields of the index while the transaction is open.)
+fn write_tx(conn: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    Ok(conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
+}
+
+/// `\\?\C:\x` becomes `C:\x`, `\\?\UNC\srv\share` becomes `\\srv\share`; other paths are unchanged.
+pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Opens the database and checks it. The connection is dropped on every error path,
+/// which releases the file lock before the caller deletes a stale file.
+fn open_db(db: &Path) -> std::result::Result<Connection, DbError> {
+    let conn = Connection::open(db)?;
+    // First, so that everything below waits for another process instead of failing.
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    // WAL: several processes (app watcher, MCP server, CLI) can read while one writes.
+    // It is stored in the file. If the switch does not take (file system without shared
+    // memory such as FUSE/SMB, or another process holds the file right now), the rollback
+    // journal still locks correctly, only with less concurrency, so that is not an error.
+    let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+    // A property of the connection, not of the file, so it is set on every open. NORMAL is
+    // safe with WAL; a crash may lose the last writes, which only costs a refresh.
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == 0 {
+        create_schema(&conn)?;
+    } else if version != INDEX_VERSION {
+        return Err(DbError::Stale(format!(
+            "index version {version} is not {INDEX_VERSION}"
+        )));
+    }
+    let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    if check != "ok" {
+        return Err(DbError::Stale(format!("index is damaged: {check}")));
+    }
+    // Probe both tables so a database with the right version but missing tables is caught here.
+    conn.query_row("SELECT count(*) FROM docs", [], |r| r.get::<_, i64>(0))?;
+    conn.query_row("SELECT count(*) FROM suche", [], |r| r.get::<_, i64>(0))?;
+    Ok(conn)
+}
+
+/// Creates the tables and sets the version in one transaction. Two processes may both see
+/// version 0; the second waits for the write lock, looks again and finds the work done.
+/// Without this, the version could be set while the tables are still missing.
+fn create_schema(conn: &Connection) -> std::result::Result<(), DbError> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| -> rusqlite::Result<()> {
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version != 0 {
+            return Ok(());
+        }
+        conn.execute_batch(&format!(
+            "CREATE TABLE docs (
+                 -- explicit rowid: VACUUM may renumber an implicit one and break the link to `suche`
+                 rowid   INTEGER PRIMARY KEY,
+                 pfad    TEXT NOT NULL UNIQUE,
+                 id      TEXT,
+                 typ     TEXT,
+                 titel   TEXT NOT NULL,
+                 mtime   INTEGER NOT NULL,
+                 groesse INTEGER NOT NULL
+             );
+             -- rowid equals docs.rowid. Trigrams make every 3-letter fragment a token, so a typo
+             -- only ruins the few trigrams around it. `titel` and `text` hold the text already run
+             -- through fold() (ö becomes oe), exactly like the query, so no tokenizer folding is
+             -- wanted. `anzeige` is the original text for excerpts and not searchable.
+             CREATE VIRTUAL TABLE suche USING fts5(
+                 titel, text, anzeige UNINDEXED, tokenize = 'trigram'
+             );
+             PRAGMA user_version = {INDEX_VERSION};"
+        ))
+    })();
+    match result {
+        Ok(()) => Ok(conn.execute_batch("COMMIT")?),
+        Err(e) => {
+            // Best effort: the connection is dropped right after anyway.
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e.into())
+        }
+    }
+}
+
+/// Deletes the database and the files SQLite may have left beside it.
+fn remove_db_files(db: &Path) {
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut name = db.as_os_str().to_os_string();
+        name.push(suffix);
+        // Best effort: if it cannot be removed, the next open reports the real error.
+        let _ = std::fs::remove_file(PathBuf::from(name));
+    }
+}
+
+struct Doc {
+    pfad: String,
+    id: Option<String>,
+    typ: Option<String>,
+    titel: String,
+    text: String,
+    mtime: i64,
+    size: i64,
+}
+
+fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> Result<()> {
+    tx.execute(
+        "INSERT INTO docs (pfad, id, typ, titel, mtime, groesse) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![doc.pfad, doc.id, doc.typ, doc.titel, doc.mtime, doc.size],
+    )?;
+    let rowid = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO suche (rowid, titel, text, anzeige) VALUES (?1, ?2, ?3, ?4)",
+        params![rowid, fold(&doc.titel), fold(&doc.text), doc.text],
+    )?;
+    Ok(())
+}
+
+fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> Result<()> {
+    let rowid: Option<i64> = tx
+        .query_row("SELECT rowid FROM docs WHERE pfad = ?1", [pfad], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if let Some(rowid) = rowid {
+        tx.execute("DELETE FROM suche WHERE rowid = ?1", [rowid])?;
+        tx.execute("DELETE FROM docs WHERE rowid = ?1", [rowid])?;
+    }
+    Ok(())
+}
+
+fn delete_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> Result<()> {
+    // substr instead of LIKE: folder names may contain '%' and '_'.
+    let prefix = format!("{dir}/");
+    let len = i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX);
+    tx.execute(
+        "DELETE FROM suche WHERE rowid IN (SELECT rowid FROM docs WHERE substr(pfad, 1, ?1) = ?2)",
+        params![len, prefix],
+    )?;
+    tx.execute(
+        "DELETE FROM docs WHERE substr(pfad, 1, ?1) = ?2",
+        params![len, prefix],
+    )?;
+    Ok(())
+}
+
+/// Is `pfad` the folder `prefix` or inside it? `""` is the whole vault.
+fn under(pfad: &str, prefix: &str) -> bool {
+    prefix.is_empty() || pfad == prefix || pfad.starts_with(&format!("{prefix}/"))
+}
+
+/// Any path component starting with a dot (`.git`, `.lern`, `.obsidian`, `.tmpXYZ`).
+fn is_hidden(rel: &str) -> bool {
+    rel.split('/').any(|part| part.starts_with('.'))
+}
+
+/// Markdown file outside `.lern/`, `.git/`, any other hidden folder and the bin of deleted notes
+/// (what was deleted must not turn up in a search), or the text of a PDF (`pdftext`).
+fn is_indexable(rel: &str) -> bool {
+    crate::pdftext::ist_textdatei(rel) || is_markdown(rel)
+}
+
+fn is_markdown(rel: &str) -> bool {
+    !rel.is_empty()
+        && !is_hidden(rel)
+        && !rel.starts_with("papierkorb/")
+        && Path::new(rel)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+}
+
+/// Size and mtime of a regular file. Symlinks do not count: the scan skips them as well.
+fn stat(path: &Path) -> Option<FileStat> {
+    let meta = std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| m.is_file())?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
+    Some(FileStat {
+        mtime,
+        size: i64::try_from(meta.len()).unwrap_or(i64::MAX),
+    })
+}
+
+/// All indexable files below `start` as (relative path with `/`, stat), sorted by path.
+fn scan(root: &Path, start: &Path) -> Result<Vec<(String, FileStat)>> {
+    let mut out = Vec::new();
+    if start.is_dir() {
+        walk(root, start, true, &mut out)?;
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// A folder that disappears or is off limits while we walk must not stop the whole scan
+/// (sync tools and editors move things around). Only the starting folder is reported.
+fn skippable(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+    )
+}
+
+fn walk(root: &Path, dir: &Path, top: bool, out: &mut Vec<(String, FileStat)>) -> Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if !top && skippable(&e) => return Ok(()),
+        Err(e) => return Err(io(dir)(e)),
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) if skippable(&e) => continue,
+            Err(e) => return Err(io(dir)(e)),
+        };
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        // `file_type` does not follow symlinks: a link loop cannot hang the scan.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            walk(root, &path, false, out)?;
+        } else if kind.is_file() {
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
+            let rel = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if is_indexable(&rel) {
+                if let Some(st) = stat(&path) {
+                    out.push((rel, st));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads one file for the index. Unreadable files are skipped (`None`) instead of failing
+/// the whole run; a file can vanish between scan and read.
+fn read_doc(root: &Path, rel: &str, st: &FileStat) -> Option<Doc> {
+    let bytes = std::fs::read(root.join(rel)).ok()?;
+    // Lossy: one stray byte in a hand-edited file must not hide the file from search.
+    let raw = String::from_utf8_lossy(&bytes);
+    if crate::pdftext::ist_textdatei(rel) {
+        let (kopf, seiten) = crate::pdftext::aus_text(&raw)?;
+        return Some(Doc {
+            pfad: rel.to_string(),
+            id: None,
+            typ: Some("pdf".into()),
+            titel: kopf.titel,
+            text: seiten
+                .into_iter()
+                .map(|s| s.text)
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            mtime: st.mtime,
+            size: st.size,
+        });
+    }
+    let (meta_title, id, typ, body) = match frontmatter::parse(&raw) {
+        Ok(doc) => (
+            doc.get_str("titel").map(str::to_string),
+            doc.get_str("id").map(str::to_string),
+            doc.get_str("typ").map(str::to_string),
+            doc.body,
+        ),
+        // Broken frontmatter: index the whole file as text, so it can still be found and fixed.
+        Err(_) => (None, None, None, raw.into_owned()),
+    };
+    let titel = meta_title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or_else(|| first_heading(&body))
+        .unwrap_or_else(|| file_stem(rel));
+    Some(Doc {
+        pfad: rel.to_string(),
+        id,
+        typ,
+        titel,
+        text: body,
+        mtime: st.mtime,
+        size: st.size,
+    })
+}
+
+fn file_stem(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    Path::new(name)
+        .file_stem()
+        .map_or_else(|| name.to_string(), |s| s.to_string_lossy().into_owned())
+}
+
+/// First `# ` heading outside fenced code blocks (a `# comment` in code is not a title).
+fn first_heading(body: &str) -> Option<String> {
+    let mut in_fence = false;
+    for line in body.lines() {
+        let line = line.trim_end();
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            in_fence = !in_fence;
+        } else if !in_fence {
+            if let Some(h) = line.strip_prefix("# ") {
+                let h = h.trim();
+                if !h.is_empty() {
+                    return Some(h.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Lowercase, `ä`/`ö`/`ü` as `ae`/`oe`/`ue`, `ß` as `ss`, other accents dropped. Index and
+/// query both go through this, so "Schroedinger" and "Schrödinger" are the same word.
+fn fold(s: &str) -> String {
+    fold_mapped(s, true).0.into_iter().collect()
+}
+
+/// Like [`fold`], but `ä`/`ö`/`ü` become `a`/`o`/`u` so queries typed without umlauts ("Lange")
+/// match words with umlauts ("Länge").
+fn fold_plain(s: &str) -> String {
+    fold_mapped(s, false).0.into_iter().collect()
+}
+
+/// Appends the folded form of one character (possibly several characters long).
+/// With `umlaut_e`, `ä`/`ö`/`ü` (and NFD `a`/`o`/`u` + U+0308) become `ae`/`oe`/`ue`;
+/// without it they become `a`/`o`/`u` so queries without umlauts match short words too.
+fn fold_char(c: char, umlaut_e: bool, out: &mut Vec<char>) {
+    for c in c.to_lowercase() {
+        match c {
+            'ä' => {
+                out.push('a');
+                if umlaut_e {
+                    out.push('e');
+                }
+            }
+            'ö' => {
+                out.push('o');
+                if umlaut_e {
+                    out.push('e');
+                }
+            }
+            'ü' => {
+                out.push('u');
+                if umlaut_e {
+                    out.push('e');
+                }
+            }
+            'ß' => out.extend(['s', 's']),
+            '\u{0308}' => {
+                if umlaut_e && matches!(out.last(), Some('a' | 'o' | 'u')) {
+                    out.push('e');
+                }
+            }
+            '\u{0300}'..='\u{036f}' => {}
+            'à' | 'á' | 'â' | 'ã' | 'å' => out.push('a'),
+            'ò' | 'ó' | 'ô' | 'õ' => out.push('o'),
+            'ù' | 'ú' | 'û' => out.push('u'),
+            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
+            'ç' => out.push('c'),
+            'ñ' => out.push('n'),
+            _ => out.push(c),
+        }
+    }
+}
+
+/// The folded characters plus, for each of them, the index of the original character it came
+/// from. Folding changes lengths (`ö` becomes `oe`), so a position found in the folded text
+/// is mapped back through this list.
+fn fold_mapped(s: &str, umlaut_e: bool) -> (Vec<char>, Vec<usize>) {
+    let mut folded = Vec::with_capacity(s.len());
+    let mut origin = Vec::with_capacity(s.len());
+    for (i, c) in s.chars().enumerate() {
+        fold_char(c, umlaut_e, &mut folded);
+        origin.resize(folded.len(), i);
+    }
+    (folded, origin)
+}
+
+fn fold_chars(s: &str) -> Vec<char> {
+    fold_mapped(s, true).0
+}
+
+fn fold_plain_chars(s: &str) -> Vec<char> {
+    fold_mapped(s, false).0
+}
+
+/// Letters, digits and combining marks (`U+0300..=U+036F`), so an NFD umlaut (`a` + `U+0308`)
+/// stays inside its word instead of splitting it.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || ('\u{0300}'..='\u{036f}').contains(&c)
+}
+
+/// Words of the query that are long enough to form trigrams, each in both foldings
+/// (`(ae, plain)`). Words shorter than 4 letters ("der", "und", "für") are left out whenever
+/// the query also contains a longer word, so a filler word alone never satisfies the
+/// minimum trigram share.
+fn query_words(query: &str) -> Vec<(Vec<char>, Vec<char>)> {
+    let words: Vec<(Vec<char>, Vec<char>)> = query
+        .split(|c: char| !is_word_char(c))
+        .map(|w| (fold_chars(w), fold_plain_chars(w)))
+        .filter(|(ae, _)| ae.len() >= 3)
+        .collect();
+    if words.iter().any(|(_, plain)| plain.len() >= 4) {
+        words
+            .into_iter()
+            .filter(|(_, plain)| plain.len() >= 4)
+            .collect()
+    } else {
+        words
+    }
+}
+
+/// Every distinct word of `titel` and `text`, folded and padded with two leading spaces and
+/// one trailing space (`pg_trgm` convention) so trigrams at word boundaries count alongside
+/// interior ones.
+fn pad_words(titel: &str, text: &str, umlaut_e: bool) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for word in titel
+        .split(|c: char| !is_word_char(c))
+        .chain(text.split(|c: char| !is_word_char(c)))
+    {
+        let chars = fold_mapped(word, umlaut_e).0;
+        if !chars.is_empty() {
+            let mut padded = String::with_capacity(chars.len() + 3);
+            padded.push_str("  ");
+            padded.extend(chars);
+            padded.push(' ');
+            if seen.insert(padded.clone()) {
+                out.push(padded);
+            }
+        }
+    }
+    out
+}
+
+/// Unique 3-character windows of `chars` padded as `"  <word> "` (`pg_trgm`).
+fn padded_trigrams(chars: &[char]) -> Vec<String> {
+    if chars.len() < 3 {
+        return Vec::new();
+    }
+    let mut padded = Vec::with_capacity(chars.len() + 3);
+    padded.extend([' ', ' ']);
+    padded.extend_from_slice(chars);
+    padded.push(' ');
+    let mut seen = HashSet::new();
+    padded
+        .windows(3)
+        .map(|w| w.iter().collect::<String>())
+        .filter(|g| seen.insert(g.clone()))
+        .collect()
+}
+
+/// Share of `grams` found in the single best-matching word of `doc_words`.
+fn trigram_share(grams: &[String], doc_words: &[String]) -> f64 {
+    if grams.is_empty() {
+        return 0.0;
+    }
+    let best = doc_words
+        .iter()
+        .map(|w| grams.iter().filter(|g| w.contains(g.as_str())).count())
+        .max()
+        .unwrap_or(0);
+    best as f64 / grams.len() as f64
+}
+
+/// What to look for in a text to center the excerpt, most telling first: the whole query,
+/// then its words, then single trigrams (a typo in every word still leaves some).
+fn excerpt_needles(query: &str) -> Vec<Vec<char>> {
+    let mut needles = vec![fold_chars(query.trim()), fold_plain_chars(query.trim())];
+    let words = query_words(query);
+    for (ae, plain) in &words {
+        needles.push(ae.clone());
+        needles.push(plain.clone());
+    }
+    let mut seen = HashSet::new();
+    for (ae, plain) in &words {
+        for chars in [ae, plain] {
+            for gram in chars.windows(3) {
+                if seen.insert(gram.to_vec()) && seen.len() <= MAX_TRIGRAMS {
+                    needles.push(gram.to_vec());
+                }
+            }
+        }
+    }
+    needles.retain(|n| !n.is_empty());
+    needles
+}
+
+fn find_chars(hay: &[char], needle: &[char]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// A window of about `SNIPPET_CHARS` characters around the first place where one of the
+/// needles occurs, or from the start of the text. Cuts only at character boundaries,
+/// newlines become spaces. (FTS5's own `snippet()` counts trigram tokens, which gives
+/// excerpts of a few letters.)
+fn excerpt(text: &str, needles: &[Vec<char>]) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let (folded, origin) = fold_mapped(text, true);
+    let (plain, plain_origin) = fold_mapped(text, false);
+    let at = needles
+        .iter()
+        .find_map(|n| {
+            find_chars(&folded, n)
+                .map(|p| origin[p])
+                .or_else(|| find_chars(&plain, n).map(|p| plain_origin[p]))
+        })
+        .unwrap_or(0);
+    let start = at.saturating_sub(SNIPPET_LEAD);
+    let end = (start + SNIPPET_CHARS).min(chars.len());
+    let window: String = chars[start..end].iter().collect();
+    let mut out = tidy(&window);
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// The distinct trigrams of the folded query words (at most `MAX_TRIGRAMS`); empty if no
+/// word has three letters. Also includes the plain-folded trigrams (`ä` as `a`) and
+/// single-vowel umlaut expansions (`a` as `ae`) so that short words like "Hohe" / "Höhe"
+/// still share trigrams in the FTS index.
+fn query_trigrams(query: &str) -> Vec<String> {
+    let words = query_words(query);
+    let mut seen = HashSet::new();
+    let mut grams = Vec::new();
+    let mut push = |chars: &[char]| {
+        for w in chars.windows(3) {
+            let gram: String = w.iter().collect();
+            if grams.len() < MAX_TRIGRAMS && seen.insert(gram.clone()) {
+                grams.push(gram);
+            }
+        }
+    };
+    for (ae, _) in &words {
+        push(ae);
+    }
+    for (_, plain) in &words {
+        push(plain);
+        for (i, &c) in plain.iter().enumerate() {
+            if matches!(c, 'a' | 'o' | 'u') {
+                let mut expanded = Vec::with_capacity(plain.len() + 1);
+                expanded.extend_from_slice(&plain[..=i]);
+                expanded.push('e');
+                expanded.extend_from_slice(&plain[i + 1..]);
+                push(&expanded);
+            }
+        }
+    }
+    grams
+}
+
+/// Boundary-padded trigrams per query word in both foldings (`(ae, plain)`).
+fn word_trigrams(query: &str) -> Vec<(Vec<String>, Vec<String>)> {
+    query_words(query)
+        .into_iter()
+        .map(|(ae, plain)| (padded_trigrams(&ae), padded_trigrams(&plain)))
+        .filter(|(ae, _)| !ae.is_empty())
+        .collect()
+}
+
+/// Builds the FTS5 expression from the trigrams of a user query.
+///
+/// The text is cut into words and every word into overlapping 3-letter pieces, joined by OR.
+/// Each piece is a quoted string, so no input can be read as FTS syntax (`"`, `*`, `-`,
+/// `AND`, `(` are all just characters). A typo spoils only 3 of a word's trigrams,
+/// so the word still matches, and bm25 puts the documents with most pieces first.
+fn fts_expression(grams: &[String]) -> String {
+    grams
+        .iter()
+        .map(|g| format!("\"{}\"", g.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+/// One line of plain text for display.
+fn tidy(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        (dir, vault)
+    }
+
+    fn put(vault: &Vault, rel: &str, content: &str) {
+        let path = vault.root().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn note(titel: &str, body: &str) -> String {
+        format!("---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1A\ntyp: notiz\nschema: 1\ntitel: {titel}\n---\n{body}\n")
+    }
+
+    fn paths(hits: &[Hit]) -> Vec<&str> {
+        hits.iter().map(|h| h.pfad.as_str()).collect()
+    }
+
+    fn built(vault: &Vault) -> Index {
+        let mut idx = Index::open(vault).unwrap();
+        idx.rebuild().unwrap();
+        idx
+    }
+
+    #[test]
+    fn rebuild_counts_files_and_stores_fields() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/a.md",
+            &note("Bloch-Theorem", "Periodische Potentiale."),
+        );
+        put(&v, "faecher/f/themen/b.md", "# Debye-Modell\n\nPhononen.\n");
+        put(&v, "notizen/ohne-titel.md", "Nur Text ohne Überschrift.\n");
+        put(&v, "notizen/bild.png", "binary");
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 3);
+
+        let hit = &idx.search("Bloch", 10).unwrap()[0];
+        assert_eq!(hit.pfad, "notizen/a.md");
+        assert_eq!(hit.titel, "Bloch-Theorem");
+        assert_eq!(hit.id.as_deref(), Some("01JC8Z5Q6V3T9X0M2K4N7R8S1A"));
+        assert_eq!(hit.typ.as_deref(), Some("notiz"));
+        assert!(hit.ausschnitt.contains("Periodische"));
+
+        // Title from the first heading, then from the file name.
+        let hit = &idx.search("Debye", 10).unwrap()[0];
+        assert_eq!(hit.titel, "Debye-Modell");
+        assert_eq!(hit.pfad, "faecher/f/themen/b.md");
+        let hit = &idx.search("ohne-titel", 10).unwrap()[0];
+        assert_eq!(hit.titel, "ohne-titel");
+        assert_eq!(hit.id, None);
+    }
+
+    #[test]
+    fn heading_inside_code_fence_is_not_a_title() {
+        assert_eq!(
+            first_heading("```\n# kommentar\n```\n# Echt\n").as_deref(),
+            Some("Echt")
+        );
+        assert_eq!(first_heading("kein Titel\n## Unterpunkt\n"), None);
+    }
+
+    #[test]
+    fn finds_despite_typos_and_missing_umlauts() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/s.md",
+            &note("Schrödinger-Gleichung", "Zeitabhängig."),
+        );
+        put(&v, "notizen/x.md", &note("Wärmeleitung", "Fourier."));
+        let idx = built(&v);
+        for q in [
+            "Schrödinger",
+            "Schrodinger",
+            "schrödiner",
+            "SCHRÖDINGER",
+            "Schrödingr Gleichung",
+        ] {
+            let hits = idx.search(q, 5).unwrap();
+            assert_eq!(paths(&hits).first(), Some(&"notizen/s.md"), "query {q}");
+        }
+        let hits = idx.search("warmeleitung", 5).unwrap();
+        assert_eq!(paths(&hits).first(), Some(&"notizen/x.md"));
+    }
+
+    #[test]
+    fn umlauts_and_sharp_s_are_folded_the_same_in_index_and_query() {
+        let (_d, v) = vault();
+        put(&v, "notizen/s.md", &note("Schrödinger", "Gleichung."));
+        put(&v, "notizen/o.md", &note("Straße", "Wegweiser."));
+        put(
+            &v,
+            "notizen/e.md",
+            &note("Schroedinger Katze", "Gedankenexperiment."),
+        );
+        put(&v, "notizen/g.md", &note("GROSSE ÄNDERUNG", "Übung."));
+        let idx = built(&v);
+        let hits = idx.search("Schroedinger", 5).unwrap();
+        assert!(paths(&hits).contains(&"notizen/s.md"));
+        assert!(paths(&hits).contains(&"notizen/e.md"));
+        let hits = idx.search("Schrödinger", 5).unwrap();
+        assert!(paths(&hits).contains(&"notizen/s.md"));
+        assert!(paths(&hits).contains(&"notizen/e.md"));
+        for q in ["strasse", "Straße", "STRASSE"] {
+            assert_eq!(paths(&idx.search(q, 5).unwrap()), ["notizen/o.md"], "{q}");
+        }
+        assert_eq!(
+            paths(&idx.search("aenderung", 5).unwrap()),
+            ["notizen/g.md"]
+        );
+        assert_eq!(paths(&idx.search("uebung", 5).unwrap()), ["notizen/g.md"]);
+        // The typo still finds it.
+        let hits = idx.search("Schrödiner", 5).unwrap();
+        assert_eq!(paths(&hits).first(), Some(&"notizen/s.md"));
+    }
+
+    #[test]
+    fn a_note_matching_one_word_of_a_longer_query_is_found() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/d.md",
+            &note("Drehimpuls", "Der Drehimpuls L = r x p ist erhalten."),
+        );
+        let idx = built(&v);
+        for q in [
+            "Drehimpuls starrer Körper",
+            "Wie berechnet man den Drehimpuls eines starren Körpers",
+        ] {
+            let hits = idx.search(q, 5).unwrap();
+            assert_eq!(hits.len(), 1, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_single_shared_trigram_is_noise() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Thermodynamik", "Entropie."));
+        put(&v, "notizen/b.md", &note("Chromosom", "Biologie."));
+        let idx = built(&v);
+        // "Schroedinger" and "Chromosom" share only the trigram "chr".
+        let hits = idx.search("Schrödinger", 5).unwrap();
+        assert!(hits.is_empty(), "{:?}", paths(&hits));
+        assert_eq!(idx.search("Chromosom", 5).unwrap().len(), 1);
+        // Exact hits stay even for a long query phrase inside a long text.
+        let hits = idx.search("Entropie", 5).unwrap();
+        assert_eq!(paths(&hits), ["notizen/a.md"]);
+    }
+
+    #[test]
+    fn short_words_are_found_without_umlauts() {
+        let (_d, v) = vault();
+        put(&v, "notizen/w.md", &note("Wärme", "Thermische Energie."));
+        put(&v, "notizen/h.md", &note("Höhe", "Potentielle Energie."));
+        put(&v, "notizen/l.md", &note("Länge", "Metrisches Maß."));
+        put(&v, "notizen/s.md", &note("Sehen", "Optik und gehen."));
+        let idx = built(&v);
+        assert_eq!(paths(&idx.search("Warme", 5).unwrap()), ["notizen/w.md"]);
+        assert_eq!(paths(&idx.search("Hohe", 5).unwrap()), ["notizen/h.md"]);
+        assert_eq!(paths(&idx.search("Lange", 5).unwrap()), ["notizen/l.md"]);
+    }
+
+    #[test]
+    fn typos_in_words_up_to_eight_letters_are_found() {
+        let (_d, v) = vault();
+        put(&v, "notizen/i.md", &note("Impuls", "Erhaltungsgröße."));
+        put(&v, "notizen/w.md", &note("Welle", "Phasengeschwindigkeit."));
+        put(&v, "notizen/e.md", &note("Entropie", "Zustandsgröße."));
+        put(&v, "notizen/b.md", &note("Biologie", "Zellkern."));
+        let idx = built(&v);
+        assert_eq!(paths(&idx.search("Impals", 5).unwrap()), ["notizen/i.md"]);
+        assert_eq!(paths(&idx.search("Welel", 5).unwrap()), ["notizen/w.md"]);
+        assert_eq!(paths(&idx.search("Entorpie", 5).unwrap()), ["notizen/e.md"]);
+    }
+
+    #[test]
+    fn long_mechanics_note_does_not_match_unrelated_queries() {
+        let (_d, v) = vault();
+        let body = "\
+In der klassischen Mechanik beschreibt die Bewegungsgleichung nach Newton, wie eine äußere \
+Kraft die zeitliche Änderung des Impulses eines Massenpunktes bestimmt. Der Impuls p = m v \
+ist dabei proportional zur Masse und zur Geschwindigkeit des bewegten Körpers. Wirkt auf ein \
+abgeschlossenes System keine resultierende äußere Kraft, bleibt der Gesamtimpuls erhalten. \
+Bei einer Verschiebung entlang eines Weges verrichtet die Kraft mechanische Arbeit, wodurch \
+sich die kinetische Energie des Massenpunktes ändert. In einem konservativen Kraftfeld kann \
+man zusätzlich eine potentielle Energie definieren, sodass die Summe aus kinetischer und \
+potentieller Energie als Gesamtenergie mit konstanten Werten erhalten bleibt. Im Formalismus \
+von Lagrange folgt die Bewegung aus der Differenz von kinetischer und potentieller Energie. \
+Für Drehbewegungen um eine feste Achse oder einen Bezugspunkt tritt das Drehmoment an die \
+Stelle der Kraft und der Drehimpuls an die Stelle des linearen Impulses. In einem \
+Zentralkraftfeld verschwindet das Drehmoment, weshalb der Drehimpuls nach Betrag und Richtung \
+erhalten bleibt und die Bahnbewegung in einer festen Ebene verläuft. Wird ein elastisches \
+System aus seiner stabilen Gleichgewichtslage ausgelenkt, führt eine rücktreibende Kraft zu \
+einer harmonischen Schwingung mit fester Phase um die Ruhelage. Die Eigenfrequenz dieser \
+Schwingung hängt von der Federkonstante und der trägen Masse ab, während Reibungskräfte eine \
+gedämpfte Bewegung verursachen und die mechanische Energie allmählich in thermische Wärme \
+umwandeln.";
+        assert!(body.split_whitespace().count() >= 150);
+        put(
+            &v,
+            "notizen/mechanik.md",
+            &note("Grundlagen der Mechanik", body),
+        );
+        let idx = built(&v);
+        assert!(idx.search("Quantenfeld", 5).unwrap().is_empty());
+        assert!(idx.search("Laser", 5).unwrap().is_empty());
+        assert_eq!(
+            paths(&idx.search("Impuls", 5).unwrap()),
+            ["notizen/mechanik.md"]
+        );
+        assert_eq!(
+            paths(&idx.search("Impals", 5).unwrap()),
+            ["notizen/mechanik.md"]
+        );
+    }
+
+    #[test]
+    fn plain_umlaut_folding_ranks_in_exact_classes() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/solange.md",
+            &note("Solange die Feder schwingt", "Harmonischer Oszillator."),
+        );
+        put(
+            &v,
+            "notizen/laenge.md",
+            &note("Länge der Kette", "Abstand der Glieder."),
+        );
+        let idx = built(&v);
+        let hits = idx.search("Lange", 5).unwrap();
+        assert_eq!(paths(&hits).first(), Some(&"notizen/laenge.md"));
+    }
+
+    #[test]
+    fn short_filler_words_do_not_bypass_minimum_share() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/bio.md",
+            &note("Biologie der Zelle", "Die Zelle und der Zellkern."),
+        );
+        let mut idx = built(&v);
+        assert!(idx.search("Spinor der Elektronen", 5).unwrap().is_empty());
+        assert!(idx.search("Spinor für Elektronen", 5).unwrap().is_empty());
+
+        put(
+            &v,
+            "notizen/spin.md",
+            &note("Spinor", "Drehung der Elektronen im Spinorraum."),
+        );
+        idx.refresh().unwrap();
+        assert_eq!(
+            paths(&idx.search("Spinor der Elektronen", 5).unwrap()),
+            ["notizen/spin.md"]
+        );
+
+        // Queries consisting solely of short words still match those words.
+        assert_eq!(
+            paths(&idx.search("der", 5).unwrap()),
+            ["notizen/bio.md", "notizen/spin.md"]
+        );
+    }
+
+    #[test]
+    fn nfd_umlauts_and_combining_marks_are_folded() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/nfd.md",
+            &note(
+                "Wa\u{0308}rme und Ho\u{0308}he",
+                "U\u{0308}bung zur La\u{0308}nge im Cafe\u{0301} mit Citroe\u{0308}n.",
+            ),
+        );
+        let idx = built(&v);
+        for q in [
+            "Wärme",
+            "Waerme",
+            "Warme",
+            "Wa\u{0308}rme",
+            "Höhe",
+            "Hoehe",
+            "Hohe",
+            "Ho\u{0308}he",
+            "Übung",
+            "Uebung",
+            "Länge",
+            "Lange",
+            "Café",
+            "Cafe",
+            "Cafe\u{0301}",
+            "Citroen",
+        ] {
+            assert_eq!(
+                paths(&idx.search(q, 5).unwrap()),
+                ["notizen/nfd.md"],
+                "query {q}"
+            );
+        }
+    }
+
+    #[test]
+    fn excerpt_maps_back_through_length_changing_folding() {
+        let (_d, v) = vault();
+        let long = format!("{} Schrödinger {}", "äöüß ".repeat(100), "ÄÖÜ ".repeat(100));
+        put(&v, "notizen/lang.md", &note("Lang", &long));
+        let idx = built(&v);
+        for q in ["Schroedinger", "Schrödinger", "Schrodinger"] {
+            let hit = &idx.search(q, 5).unwrap()[0];
+            assert!(
+                hit.ausschnitt.contains("Schrödinger"),
+                "{q}: {}",
+                hit.ausschnitt
+            );
+            assert!(hit.ausschnitt.chars().count() <= SNIPPET_CHARS + 2);
+        }
+        // A match at the very end of the text must not run past it.
+        put(&v, "notizen/ende.md", &note("Ende", "ßßß Größe"));
+        let mut idx = idx;
+        idx.refresh().unwrap();
+        let hit = &idx.search("groesse", 5).unwrap()[0];
+        assert!(hit.ausschnitt.contains("Größe"), "{}", hit.ausschnitt);
+    }
+
+    #[test]
+    fn title_hit_ranks_before_text_hit() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/a-text.md",
+            &note(
+                "Allgemeines",
+                "Hier wird der Fermi-Impuls erwähnt, mehr nicht.",
+            ),
+        );
+        put(&v, "notizen/b-titel.md", &note("Fermi-Impuls", "Kurz."));
+        let idx = built(&v);
+        let hits = idx.search("Fermi-Impuls", 5).unwrap();
+        assert_eq!(paths(&hits), ["notizen/b-titel.md", "notizen/a-text.md"]);
+    }
+
+    #[test]
+    fn exact_match_beats_fuzzy_match() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Fermi", "Fermion Fermium Fermat"));
+        put(
+            &v,
+            "notizen/b.md",
+            &note("Anderes", "Die Fermi-Energie ist wichtig."),
+        );
+        let idx = built(&v);
+        let hits = idx.search("Fermi-Energie", 5).unwrap();
+        assert_eq!(hits[0].pfad, "notizen/b.md");
+    }
+
+    #[test]
+    fn limit_is_respected() {
+        let (_d, v) = vault();
+        for i in 0..8 {
+            put(
+                &v,
+                &format!("notizen/{i}.md"),
+                &note(&format!("Welle {i}"), "Welle"),
+            );
+        }
+        let idx = built(&v);
+        assert_eq!(idx.search("Welle", 3).unwrap().len(), 3);
+        assert!(idx.search("Welle", 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn short_queries_fall_back_to_titles() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Äther", "x"));
+        put(&v, "notizen/b.md", &note("Wasser", "ä"));
+        let idx = built(&v);
+        let hits = idx.search("äT", 5).unwrap();
+        assert_eq!(paths(&hits), ["notizen/a.md"]);
+        assert!(idx.search("", 5).unwrap().is_empty());
+        assert!(idx.search("   ", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn user_input_never_breaks_the_query() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/a.md",
+            &note("Test", "AND OR NOT near \"quoted\" (klammer) a*b -minus"),
+        );
+        let idx = built(&v);
+        let queries = [
+            "\"",
+            "\"\"\"",
+            "*",
+            "-",
+            "AND",
+            "OR",
+            "NOT",
+            "NEAR(",
+            "(",
+            ")",
+            "a AND",
+            "\"unclosed",
+            "titel:test",
+            "test*",
+            "-test",
+            "^test",
+            "x OR (",
+            "\\",
+            "'; DROP TABLE docs; --",
+            "%",
+            "_",
+            "col:",
+            "{",
+            "a b c d e f g h i j",
+            "\u{0}",
+            "AND AND AND OR",
+        ];
+        for q in queries {
+            idx.search(q, 5)
+                .unwrap_or_else(|e| panic!("query {q:?}: {e}"));
+        }
+        assert!(!idx.search("\"quoted\"", 5).unwrap().is_empty());
+        assert!(!idx.search("AND", 5).unwrap().is_empty());
+        let long = "wellenfunktion ".repeat(500);
+        idx.search(&long, 5).unwrap();
+    }
+
+    #[test]
+    fn refresh_picks_up_new_changed_and_deleted_files() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Zitronensaft Text"));
+        put(&v, "notizen/b.md", &note("Beta", "zweiter Text"));
+        let mut idx = built(&v);
+
+        put(&v, "notizen/c.md", &note("Gamma", "neu hinzugekommen"));
+        // Different size, so the change is seen even on file systems with coarse mtime.
+        put(
+            &v,
+            "notizen/a.md",
+            &note("Alpha", "geänderter und längerer Inhalt Quarkonium"),
+        );
+        fs::remove_file(v.root().join("notizen/b.md")).unwrap();
+        idx.refresh().unwrap();
+
+        assert!(idx
+            .search("Gamma", 5)
+            .unwrap()
+            .iter()
+            .any(|h| h.pfad == "notizen/c.md"));
+        assert_eq!(
+            paths(&idx.search("Quarkonium", 5).unwrap()),
+            ["notizen/a.md"]
+        );
+        assert!(idx.search("Zitronensaft", 5).unwrap().is_empty());
+        assert!(idx.search("Beta", 5).unwrap().is_empty());
+        assert_eq!(count(&idx), 2);
+    }
+
+    fn count(idx: &Index) -> i64 {
+        idx.conn
+            .query_row("SELECT count(*) FROM docs", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn deleted_notes_are_not_indexed() {
+        assert!(is_indexable("notizen/a.md"));
+        assert!(!is_indexable("papierkorb/notizen/a.md"));
+    }
+
+    #[test]
+    fn refresh_skips_unchanged_files() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let mut idx = built(&v);
+        // Plant a marker in the stored row: a re-read would overwrite it.
+        idx.conn
+            .execute("UPDATE docs SET typ = 'marker'", [])
+            .unwrap();
+        idx.refresh().unwrap();
+        let typ: String = idx
+            .conn
+            .query_row("SELECT typ FROM docs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(typ, "marker");
+    }
+
+    #[test]
+    fn update_and_remove_path_accept_relative_and_absolute_paths() {
+        let (_d, v) = vault();
+        let mut idx = built(&v);
+        put(&v, "notizen/w.md", &note("Watcher", "Datei erscheint"));
+        idx.update_path(Path::new("notizen/w.md")).unwrap();
+        assert_eq!(idx.search("Watcher", 5).unwrap().len(), 1);
+
+        put(
+            &v,
+            "notizen/w.md",
+            &note("Watcher", "jetzt mit Zusatz Hamiltonian"),
+        );
+        idx.update_path(&v.root().join("notizen/w.md")).unwrap();
+        assert_eq!(idx.search("Hamiltonian", 5).unwrap().len(), 1);
+        assert_eq!(count(&idx), 1, "update must replace, not duplicate");
+
+        // A deleted file passed to update_path is removed.
+        fs::remove_file(v.root().join("notizen/w.md")).unwrap();
+        idx.update_path(Path::new("notizen/w.md")).unwrap();
+        assert!(idx.search("Watcher", 5).unwrap().is_empty());
+
+        // Folders: remove everything below, but not a sibling with the same name prefix.
+        put(&v, "notizen/sub/x.md", &note("Xenon", "x"));
+        put(&v, "notizen/sub2/y.md", &note("Ypsilon", "y"));
+        idx.refresh().unwrap();
+        idx.remove_path(Path::new("notizen/sub")).unwrap();
+        assert!(idx.search("Xenon", 5).unwrap().is_empty());
+        assert_eq!(idx.search("Ypsilon", 5).unwrap().len(), 1);
+
+        // Hidden and non-Markdown paths are ignored, outside paths are an error.
+        idx.update_path(Path::new(".lern/index.md")).unwrap();
+        idx.update_path(Path::new("notizen/bild.png")).unwrap();
+        assert!(idx
+            .update_path(Path::new("/definitely/elsewhere/a.md"))
+            .is_err());
+        assert!(idx.update_path(Path::new("../a.md")).is_err());
+    }
+
+    #[test]
+    fn broken_frontmatter_is_still_indexed_as_text() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/kaputt.md",
+            "---\ntitel: [unclosed\nid: x\n\nDer Text mit Pauli-Prinzip.\n",
+        );
+        put(
+            &v,
+            "notizen/yaml.md",
+            "---\n- a\n- b\n---\nListe statt Mapping Heisenberg\n",
+        );
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 2);
+        let hits = idx.search("Pauli-Prinzip", 5).unwrap();
+        assert_eq!(paths(&hits), ["notizen/kaputt.md"]);
+        assert_eq!(hits[0].titel, "kaputt");
+        assert_eq!(hits[0].id, None);
+        assert_eq!(idx.search("Heisenberg", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn invalid_utf8_does_not_abort() {
+        let (_d, v) = vault();
+        fs::write(
+            v.root().join("notizen/latin1.md"),
+            b"# Titel\nCaf\xe9 Text Wellenl\xe4nge\n",
+        )
+        .unwrap();
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 1);
+        assert_eq!(idx.search("Titel", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn git_lern_and_hidden_folders_are_ignored() {
+        let (_d, v) = vault();
+        put(&v, ".git/info/x.md", &note("Gitinternes", "x"));
+        put(&v, ".lern/cache.md", &note("Lokales", "x"));
+        put(&v, ".obsidian/n.md", &note("Obsidianzeug", "x"));
+        put(&v, "notizen/.versteckt.md", &note("Versteckt", "x"));
+        put(&v, "notizen/sichtbar.md", &note("Sichtbar", "x"));
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 1);
+        for q in ["Gitinternes", "Lokales", "Obsidianzeug", "Versteckt"] {
+            assert!(idx.search(q, 5).unwrap().is_empty(), "{q}");
+        }
+    }
+
+    #[test]
+    fn paths_use_forward_slashes() {
+        let (_d, v) = vault();
+        put(&v, "faecher/a/themen/t.md", &note("Tief", "x"));
+        let idx = built(&v);
+        assert_eq!(
+            idx.search("Tief", 1).unwrap()[0].pfad,
+            "faecher/a/themen/t.md"
+        );
+    }
+
+    fn db_path(v: &Vault) -> PathBuf {
+        v.root().join(".lern").join("index.sqlite")
+    }
+
+    #[test]
+    fn garbage_database_is_replaced() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        fs::create_dir_all(v.root().join(".lern")).unwrap();
+        fs::write(
+            db_path(&v),
+            b"this is not a sqlite database at all, just bytes".repeat(100),
+        )
+        .unwrap();
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 1);
+        assert_eq!(idx.search("Alpha", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn old_schema_version_is_rebuilt() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        built(&v);
+        {
+            let conn = Connection::open(db_path(&v)).unwrap();
+            conn.pragma_update(None, "user_version", 99).unwrap();
+        }
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(count(&idx), 0, "stale database must be dropped");
+        idx.refresh().unwrap();
+        assert_eq!(idx.search("Alpha", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn database_with_missing_tables_is_rebuilt() {
+        let (_d, v) = vault();
+        fs::create_dir_all(v.root().join(".lern")).unwrap();
+        {
+            let conn = Connection::open(db_path(&v)).unwrap();
+            conn.pragma_update(None, "user_version", INDEX_VERSION)
+                .unwrap();
+        }
+        assert_eq!(count(&Index::open(&v).unwrap()), 0);
+    }
+
+    #[test]
+    fn index_persists_between_opens() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        drop(built(&v));
+        let idx = Index::open(&v).unwrap();
+        assert_eq!(idx.search("Alpha", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rebuild_forgets_stale_rows() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let mut idx = built(&v);
+        fs::remove_file(v.root().join("notizen/a.md")).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 0);
+        assert!(idx.search("Alpha", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn paths_of_id_and_count() {
+        let (_d, v) = vault();
+        put(&v, "notizen/b.md", &note("Beta", "Text"));
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        put(&v, "notizen/ohne.md", "# Ohne ID\n");
+        // a proposal claiming the same ID sorts before `notizen/` by name, but must come last
+        put(&v, "eingang/a.md", &note("Fälschung", "Text"));
+        let idx = built(&v);
+        assert_eq!(idx.count().unwrap(), 4);
+        assert_eq!(
+            idx.paths_of("01JC8Z5Q6V3T9X0M2K4N7R8S1A").unwrap(),
+            ["notizen/a.md", "notizen/b.md", "eingang/a.md"]
+        );
+        assert!(idx
+            .paths_of("01JC8Z5Q6V3T9X0M2K4N7R8S1B")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn locked_database_is_reported_not_deleted() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        drop(built(&v));
+        // Another process holds the database exclusively (rollback-journal mode locks readers out).
+        let other = Connection::open(db_path(&v)).unwrap();
+        other
+            .query_row("PRAGMA journal_mode = DELETE", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(Index::open(&v).is_err());
+        assert!(db_path(&v).exists());
+        other.execute_batch("ROLLBACK").unwrap();
+        drop(other);
+        // Data survived: nothing was deleted and rebuilt.
+        let idx = Index::open(&v).unwrap();
+        assert_eq!(count(&idx), 1);
+    }
+
+    #[test]
+    fn concurrent_first_open_creates_the_schema_once() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let v = v.clone();
+                std::thread::spawn(move || {
+                    let mut idx = Index::open(&v).unwrap();
+                    idx.refresh().unwrap();
+                    idx.search("Alpha", 5).unwrap().len()
+                })
+            })
+            .collect();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), 1);
+        }
+    }
+
+    #[test]
+    fn uses_wal_and_explicit_rowid() {
+        let (_d, v) = vault();
+        let idx = Index::open(&v).unwrap();
+        let mode: String = idx
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let sync: i64 = idx
+            .conn
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sync, 1, "NORMAL");
+        let pk: i64 = idx
+            .conn
+            .query_row(
+                "SELECT pk FROM pragma_table_info('docs') WHERE name = 'rowid'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pk, 1);
+    }
+
+    #[test]
+    fn foreign_database_with_version_zero_is_replaced() {
+        let (_d, v) = vault();
+        fs::create_dir_all(v.root().join(".lern")).unwrap();
+        {
+            let conn = Connection::open(db_path(&v)).unwrap();
+            conn.execute_batch("CREATE TABLE docs (x)").unwrap();
+        }
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 0);
+    }
+
+    #[test]
+    fn update_path_on_deleted_or_renamed_folder_removes_hits() {
+        let (_d, v) = vault();
+        put(&v, "notizen/alt/x.md", &note("Xenon", "x"));
+        put(&v, "notizen/alt/tief/y.md", &note("Ypsilon", "y"));
+        put(&v, "notizen/bleibt.md", &note("Bleibt", "b"));
+        let mut idx = built(&v);
+
+        fs::rename(v.root().join("notizen/alt"), v.root().join("notizen/neu")).unwrap();
+        idx.update_path(Path::new("notizen/alt")).unwrap();
+        assert!(idx.search("Xenon", 5).unwrap().is_empty());
+        assert!(idx.search("Ypsilon", 5).unwrap().is_empty());
+        // The new name is picked up by updating the folder, recursively.
+        idx.update_path(&v.root().join("notizen/neu")).unwrap();
+        assert_eq!(
+            paths(&idx.search("Ypsilon", 5).unwrap()),
+            ["notizen/neu/tief/y.md"]
+        );
+
+        fs::remove_dir_all(v.root().join("notizen/neu")).unwrap();
+        idx.update_path(&v.root().join("notizen/neu")).unwrap();
+        assert!(idx.search("Ypsilon", 5).unwrap().is_empty());
+        assert_eq!(idx.search("Bleibt", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn update_path_with_other_spelling_does_not_duplicate() {
+        let (_d, v) = vault();
+        put(&v, "notizen/impuls.md", &note("Impulserhaltung", "x"));
+        let mut idx = built(&v);
+
+        // Case-only rename. On a case-insensitive file system the old spelling still
+        // "exists" for stat; it must not become a second entry.
+        fs::rename(
+            v.root().join("notizen/impuls.md"),
+            v.root().join("notizen/Impuls.md"),
+        )
+        .unwrap();
+        idx.update_path(Path::new("notizen/impuls.md")).unwrap();
+        idx.update_path(Path::new("notizen/Impuls.md")).unwrap();
+        assert_eq!(
+            paths(&idx.search("Impulserhaltung", 5).unwrap()),
+            ["notizen/Impuls.md"]
+        );
+
+        // The same for a renamed folder.
+        fs::rename(v.root().join("notizen"), v.root().join("Notizen")).unwrap();
+        idx.update_path(Path::new("notizen")).unwrap();
+        idx.update_path(Path::new("Notizen")).unwrap();
+        assert_eq!(
+            paths(&idx.search("Impulserhaltung", 5).unwrap()),
+            ["Notizen/Impuls.md"]
+        );
+    }
+
+    #[test]
+    fn excerpt_is_centered_on_the_match_and_cuts_at_characters() {
+        let (_d, v) = vault();
+        let long = format!("{} Quarkonium {}", "äöü ".repeat(300), "ßß ".repeat(300));
+        put(&v, "notizen/lang.md", &note("Lang", &long));
+        let idx = built(&v);
+        for q in ["Quarkonium", "Quarkonim"] {
+            let hit = &idx.search(q, 5).unwrap()[0];
+            assert!(hit.ausschnitt.contains("Quark"), "{q}: {}", hit.ausschnitt);
+            assert!(hit.ausschnitt.starts_with('…') && hit.ausschnitt.ends_with('…'));
+            assert!(hit.ausschnitt.chars().count() <= SNIPPET_CHARS + 2);
+            assert!(!hit.ausschnitt.contains('\n'));
+        }
+        // No match position (title-only hit): the excerpt starts at the beginning of the text.
+        put(
+            &v,
+            "notizen/kurz.md",
+            &note("Zebrastreifen", "Anfang des Textes.\nZweite Zeile."),
+        );
+        let mut idx = idx;
+        idx.refresh().unwrap();
+        let hit = &idx.search("Zebrastreifen", 5).unwrap()[0];
+        assert_eq!(hit.ausschnitt, "Anfang des Textes. Zweite Zeile.");
+    }
+
+    #[test]
+    fn huge_limit_does_not_overflow() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let idx = built(&v);
+        assert_eq!(idx.search("Alpha", usize::MAX).unwrap().len(), 1);
+        assert_eq!(idx.search("al", usize::MAX).unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_subfolder_does_not_abort_the_scan() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, v) = vault();
+        put(&v, "notizen/ok.md", &note("Lesbar", "x"));
+        put(&v, "gesperrt/x.md", &note("Gesperrt", "x"));
+        let locked = v.root().join("gesperrt");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable_anyway = fs::read_dir(&locked).is_ok(); // running as root
+        let mut idx = Index::open(&v).unwrap();
+        let result = idx.rebuild();
+        idx.refresh().unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let n = result.unwrap();
+        assert_eq!(n, if readable_anyway { 2 } else { 1 });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_not_followed_by_scan_or_update() {
+        let (_d, v) = vault();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("fremd.md"), note("Fremd", "draussen")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), v.root().join("notizen/link")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("fremd.md"),
+            v.root().join("notizen/datei-link.md"),
+        )
+        .unwrap();
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 0);
+        idx.update_path(Path::new("notizen/datei-link.md")).unwrap();
+        idx.update_path(Path::new("notizen/link")).unwrap();
+        idx.update_path(&v.root().join("notizen/link/fremd.md"))
+            .unwrap();
+        assert!(idx.search("Fremd", 5).unwrap().is_empty());
+        assert_eq!(count(&idx), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_vault_path_matches_absolute_update_path() {
+        let (d, _v) = vault();
+        // Reach the temp vault through a relative path without changing the working directory.
+        let cwd = std::env::current_dir().unwrap();
+        let ups = cwd
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .count();
+        let mut rel = PathBuf::new();
+        for _ in 0..ups {
+            rel.push("..");
+        }
+        for c in d.path().components() {
+            if let Component::Normal(n) = c {
+                rel.push(n);
+            }
+        }
+        let v = Vault::open(&rel).unwrap();
+        let mut idx = Index::open(&v).unwrap();
+        let abs = d.path().canonicalize().unwrap().join("notizen/r.md");
+        fs::write(&abs, note("Relativ", "x")).unwrap();
+        idx.update_path(&abs).unwrap();
+        assert_eq!(paths(&idx.search("Relativ", 5).unwrap()), ["notizen/r.md"]);
+        fs::remove_file(&abs).unwrap();
+        idx.update_path(&abs).unwrap();
+        assert!(idx.search("Relativ", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped() {
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\vault\a.md")),
+            PathBuf::from(r"C:\vault\a.md")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\UNC\srv\share")),
+            PathBuf::from(r"\\srv\share")
+        );
+        assert_eq!(strip_verbatim(Path::new("/tmp/x")), PathBuf::from("/tmp/x"));
+    }
+}

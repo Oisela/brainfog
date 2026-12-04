@@ -1,0 +1,1279 @@
+//! Tutor panel (T5): thin commands over `lern_ki_http::TutorPanel`.
+//!
+//! API keys live in the system keychain and are read only for provider calls.
+//! The UI sees only what is already known about their presence.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+
+use lern_core::ausblick::ProbePlan;
+use lern_core::blatt::vorschau::BlattPlan;
+use lern_core::gefuehrt::{
+    self, FreiChat, Start, TutorAktion, TutorAnsicht, TutorFortschritt, TutorGehirnbild,
+    TutorModus, TutorSitzung, TutorSitzungZeile, TutorTreffer, Zugart,
+};
+use lern_core::ki::{self, Budgetstand};
+use lern_core::kiprobe;
+use lern_core::korrektur::{self, KorrekturVorschlag};
+use lern_core::lernen::GeteilteSitzung;
+use lern_core::quelltext::{self, QuelleZeile, SeitenText};
+use lern_core::wobinich;
+use lern_core::Id;
+use lern_ki_http::{
+    gefuehrter_zug, korrektur_hoechstkosten, korrektur_vorschlagen, probe_erzeugen,
+    probe_hoechstkosten, wahl_gueltig, Client, GefuehrtAntwort, Konfig, KorrekturErgebnis,
+    Modellwahl, PanelAntwort, PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE,
+    KORREKTUR_MAX_TOKENS, LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE, OHNE_KEY,
+    PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS, STANDARD_MODELL,
+};
+use lern_mcp::tutor::Vorhaben;
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::State;
+
+use crate::verbindungen::{self, bezeichnung};
+use crate::{aktueller_vault, AppState};
+use lern_core::verbindungen::{Tutor, Verbindung, ART_ABO};
+
+const DIENST: &str = "lernplattform";
+/// Keychain service of test runs: they must never read, replace or delete the real key.
+const DIENST_TEST: &str = "lernplattform-test";
+const KONTO: &str = lern_core::verbindungen::STANDARD_KONTO;
+
+/// Correction, generated exams, sheets and the lesson panel read the key of the standard API
+/// connection (`anthropic-api-key`), whichever connection the tutors take.
+pub(crate) const OHNE_STANDARD_KEY: &str = "Ohne Schlüssel in der Standard-API-Verbindung bleibt das hier still. Du hinterlegst ihn unter Einstellungen › Verbindungen.";
+
+/// The panel's "no key" said for the standard connection; any other reason stays as it is.
+fn standard_grund(grund: Option<String>) -> Option<String> {
+    grund.map(|g| {
+        if g == OHNE_KEY {
+            OHNE_STANDARD_KEY.into()
+        } else {
+            g
+        }
+    })
+}
+
+#[derive(Debug, Default)]
+pub struct TutorState {
+    pub(crate) panel: TutorPanel,
+    /// The running free chat. Its exchanges are in the log, this is only which one is open.
+    pub(crate) frei: Mutex<FreiChat>,
+    /// Goes up when the chat is left, so an answer still on its way cannot land in the next one.
+    pub(crate) frei_stand: AtomicU64,
+    /// Held by the free question in flight (0.6, K3). Inside: the question that got no answer, for
+    /// the one that cut it off.
+    pub(crate) frei_runde: tokio::sync::Mutex<Option<String>>,
+    /// Ends the free question in flight, whatever it runs on.
+    pub(crate) frei_abbruch: tokio::sync::watch::Sender<()>,
+    /// Writes that wait for a click, by their ID.
+    pub(crate) wartend: Mutex<BTreeMap<String, Vorhaben>>,
+    /// Sheets that were read and wait for their click, with what the preview does not show.
+    pub(crate) blaetter: Mutex<BTreeMap<String, BlattPlan>>,
+    /// Board where the tutor just proposed a new plan over a running lesson/exercise (Z4-K,
+    /// item 5): hides the old plan from `tutor_lektion_stand` until accepted or rejected, without
+    /// ending it in the log prematurely.
+    pub(crate) vorschlag_brett: Mutex<Option<String>>,
+    /// The running `claude` of the subscription engine and its session.
+    #[cfg(feature = "abo-motor")]
+    pub(crate) abo: std::sync::Arc<crate::abo_motor::AboState>,
+}
+
+impl TutorState {
+    pub fn vergiss(&self) {
+        self.panel.vergiss();
+        self.vergiss_frei();
+    }
+
+    /// "Abbrechen" and a question in between: the free question in flight ends at once.
+    pub fn frei_abbrechen(&self) {
+        self.frei_abbruch.send_replace(());
+        #[cfg(feature = "abo-motor")]
+        self.abo.abbrechen();
+    }
+
+    /// Nothing of one vault may wait for a click in another.
+    pub fn vergiss_frei(&self) {
+        self.frei_stand.fetch_add(1, Ordering::SeqCst);
+        *self.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::default();
+        self.wartend
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        *self
+            .vorschlag_brett
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        self.blaetter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
+/// One piece of the streamed answer; always a prefix of the final text.
+#[derive(Debug, Clone, Serialize)]
+pub struct TutorStueck {
+    pub text: String,
+    /// While a lesson is prepared: the line of a source just read, with an empty `text` (K4b).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gelesen: Option<String>,
+    /// Mitspielen (0.8, S5): `{stand, block}` of a block still being written, with an empty `text`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vorschau: Option<serde_json::Value>,
+    /// Live activity during preparation (0.8.14, LZ1), with an empty `text`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aktion: Option<String>,
+}
+
+// Only these targets have a keyring backend enabled in Cargo.toml. Everywhere
+// else (Android among them) keyring 3 silently uses its mock store, which
+// forgets the key at once: "saved" followed by a grey panel. Say it instead.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd"
+))]
+fn eintrag_fuer(service: &str, konto: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(service, konto).map_err(schluesselbund)
+}
+
+/// Set once a test vault was opened in this process; never cleared, so a test run that goes on
+/// to another vault still stays away from the real key (until the app restarts).
+static TESTLAUF: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn test_vault_offen() {
+    TESTLAUF.store(true, Ordering::SeqCst);
+}
+
+/// The one place that picks the keychain service; every read, write and delete goes through it.
+pub(crate) fn dienst() -> &'static str {
+    dienst_fuer(
+        TESTLAUF.load(Ordering::SeqCst),
+        std::env::var_os(crate::sicherung::DATEN_VARIABLE).is_some(),
+    )
+}
+
+/// A test vault or an own app data folder (`LERN_APP_DATEN`) is a test run.
+fn dienst_fuer(test_vault: bool, eigene_daten: bool) -> &'static str {
+    if test_vault || eigene_daten {
+        DIENST_TEST
+    } else {
+        DIENST
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd"
+)))]
+fn eintrag_fuer(_service: &str, _konto: &str) -> Result<keyring::Entry, String> {
+    Err("Auf diesem System gibt es noch keinen Schlüsselbund für den API-Schlüssel. Der Tutor bleibt aus, die Lektion läuft weiter."
+        .to_string())
+}
+
+const KEY_UNREADABLE: &str = "Der API-Schlüssel ist gerade nicht lesbar.";
+
+const SCHLUESSELBUND_AUS: &str = "Der Schlüsselbund des Systems antwortet nicht, darum kann die App den API-Schlüssel weder lesen noch speichern. Der Tutor über das Abo braucht keinen Schlüssel und läuft weiter.";
+
+// The learner gets one calm German sentence; the raw error chain goes to the log only (TESTWEG-7).
+fn schluesselbund(e: keyring::Error) -> String {
+    eprintln!("Schlüsselbund: {}", schluesselbund_log(&e));
+    SCHLUESSELBUND_AUS.to_string()
+}
+
+/// What the log keeps of a keychain error: never the secret, never the keychain's entries.
+fn schluesselbund_log(e: &keyring::Error) -> String {
+    match e {
+        // Its Display prints the matching credentials with `{:?}`.
+        keyring::Error::Ambiguous(v) => format!("{} passende Einträge", v.len()),
+        _ => e.to_string(),
+    }
+}
+
+#[derive(Default)]
+struct KeyringSession {
+    blocked: BTreeSet<&'static str>,
+    /// Services where a read or save already succeeded; later transient errors must not block.
+    unlocked: BTreeSet<&'static str>,
+    known: BTreeMap<(&'static str, String), bool>,
+    /// Keys read or saved in this process, kept only in memory.
+    keys: BTreeMap<(&'static str, String), String>,
+}
+
+impl KeyringSession {
+    fn read(
+        &mut self,
+        service: &'static str,
+        account: &str,
+        retry: bool,
+        entry: impl FnOnce() -> Result<keyring::Entry, String>,
+    ) -> Result<Option<String>, String> {
+        let name = (service, account.to_owned());
+        if let Some(key) = self.keys.get(&name) {
+            return Ok(Some(key.clone()));
+        }
+        if self.blocked.contains(service) && !retry {
+            return Err(KEY_UNREADABLE.into());
+        }
+        let result = entry().and_then(|entry| match entry.get_password() {
+            Ok(key) if !key.trim().is_empty() => Ok(Some(key)),
+            Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(schluesselbund(error)),
+        });
+        match result {
+            Ok(key) => {
+                self.blocked.remove(service);
+                self.unlocked.insert(service);
+                self.known.insert(name.clone(), key.is_some());
+                if let Some(k) = &key {
+                    self.keys.insert(name, k.clone());
+                }
+                Ok(key)
+            }
+            Err(_) => {
+                if !self.unlocked.contains(service) {
+                    self.blocked.insert(service);
+                }
+                self.known.remove(&name);
+                Err(KEY_UNREADABLE.into())
+            }
+        }
+    }
+
+    fn save(
+        &mut self,
+        service: &'static str,
+        account: &str,
+        key: &str,
+        retry: bool,
+        entry: impl FnOnce() -> Result<keyring::Entry, String>,
+    ) -> Result<(), String> {
+        if self.blocked.contains(service) && !retry {
+            return Err(KEY_UNREADABLE.into());
+        }
+        let result = entry().and_then(|entry| entry.set_password(key).map_err(schluesselbund));
+        let name = (service, account.to_owned());
+        if result.is_ok() {
+            self.blocked.remove(service);
+            self.unlocked.insert(service);
+            self.known.insert(name.clone(), true);
+            self.keys.insert(name, key.to_owned());
+        } else if !self.unlocked.contains(service) {
+            self.blocked.insert(service);
+        }
+        result
+    }
+
+    fn remove(
+        &mut self,
+        service: &'static str,
+        account: &str,
+        entry: impl FnOnce() -> Result<keyring::Entry, String>,
+    ) -> Result<(), String> {
+        if self.blocked.contains(service) {
+            return Err(KEY_UNREADABLE.into());
+        }
+        let result = entry().and_then(|entry| match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(schluesselbund(error)),
+        });
+        let name = (service, account.to_owned());
+        if result.is_ok() {
+            self.known.insert(name.clone(), false);
+            self.keys.remove(&name);
+        } else if !self.unlocked.contains(service) {
+            self.blocked.insert(service);
+        }
+        result
+    }
+}
+
+// One prompt at a time: after a dismissal, queued automatic calls see the blocked state.
+static KEYRING: LazyLock<Mutex<KeyringSession>> = LazyLock::new(Mutex::default);
+
+pub(crate) fn known_key(account: &str) -> Option<bool> {
+    // A status must return even while a system prompt is open.
+    KEYRING
+        .try_lock()
+        .ok()?
+        .known
+        .get(&(dienst(), account.to_owned()))
+        .copied()
+}
+
+pub(crate) fn key_lesen() -> Result<Option<String>, String> {
+    key_lesen_aus(KONTO, false)
+}
+
+/// The key of one connection; the settings file only names its account.
+pub(crate) fn key_lesen_aus(account: &str, retry: bool) -> Result<Option<String>, String> {
+    let mut session = KEYRING.lock().unwrap_or_else(|e| e.into_inner());
+    let service = dienst();
+    session.read(service, account, retry, || eintrag_fuer(service, account))
+}
+
+fn standard_key_may_exist() -> bool {
+    known_key(KONTO) != Some(false)
+}
+
+/// Keychain calls block (D-Bus, Keychain, Credential Manager), so they run
+/// off the async workers.
+pub(crate) async fn blockierend<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Ready or grey (with one calm sentence), budget and history of the lesson.
+#[tauri::command]
+pub async fn tutor_stand(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+) -> Result<PanelStand, String> {
+    let vault = aktueller_vault(&state).ok();
+    let sitzung = state
+        .lernen
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|l| l.sitzung().id());
+    let mut stand = tutor.panel.stand(
+        vault.as_ref(),
+        standard_key_may_exist(),
+        sitzung,
+        STANDARD_MODELL,
+        STANDARD_MAX_TOKENS,
+    );
+    stand.grund = standard_grund(stand.grund);
+    Ok(stand)
+}
+
+/// One turn of the panel; the text arrives piece by piece through `kanal`.
+#[tauri::command]
+pub async fn tutor_frage(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    frage: String,
+    kanal: Channel<TutorStueck>,
+) -> Result<PanelAntwort, String> {
+    let vault = aktueller_vault(&state)?;
+    let mut prompt = ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
+    let lektion = state
+        .lernen
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|l| l.sitzung().lektion().clone());
+    if let Some(l) = lektion {
+        let titel = l.frontmatter.get_str("titel").unwrap_or_default();
+        let lektionen: Vec<Id> = l.id().into_iter().collect();
+        let gehirn = gefuehrt::gehirn_kontext(&vault, titel, &lektionen);
+        if !gehirn.is_empty() {
+            prompt.text.push_str("\n\n");
+            prompt.text.push_str(&gehirn);
+        }
+    }
+    let mut kern = GeteilteSitzung::neu(&state.lernen).ok_or("Gerade läuft keine Lektion.")?;
+    // The panel gets the steps from the session itself; this adds title, subject and step n/m.
+    // An unreadable log must not cost the learner the tutor.
+    if let Ok(Some(l)) = wobinich::laufend(&vault, chrono::Local::now().fixed_offset()) {
+        if l.sitzung == kern.id().to_string() {
+            prompt.text.push_str("\n\n");
+            prompt.text.push_str(&l.als_text());
+        }
+    }
+    let key = blockierend(|| key_lesen_aus(KONTO, true))
+        .await?
+        .ok_or(OHNE_STANDARD_KEY)?;
+    let client = Client::neu(&key, Konfig::default())
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(verbindungen::standard_id(&app));
+    drop(key);
+    let mut senden = |t: &str| {
+        // A closed window only loses the live view; the turn itself finishes.
+        let _ = kanal.send(TutorStueck {
+            text: t.to_string(),
+            gelesen: None,
+            vorschau: None,
+            aktion: None,
+        });
+    };
+    tutor
+        .panel
+        .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn tutor_key_da() -> Result<bool, String> {
+    Ok(standard_key_may_exist())
+}
+
+/// Stores the key in the keychain only; nothing of it is written elsewhere.
+#[tauri::command]
+pub async fn tutor_key_setzen(key: String) -> Result<(), String> {
+    blockierend(move || key_setzen_in(KONTO, &key, true)).await
+}
+
+/// Pasted keys often carry a line break; inner whitespace means a wrong paste.
+/// The message never repeats the key.
+fn pruefe_key(key: &str) -> Result<String, String> {
+    let key = key.trim();
+    if key.is_empty() || key.chars().any(char::is_whitespace) {
+        return Err("Der Schlüssel ist leer oder enthält Leerzeichen.".into());
+    }
+    Ok(key.to_string())
+}
+
+#[tauri::command]
+pub async fn tutor_key_entfernen() -> Result<(), String> {
+    blockierend(|| key_entfernen_aus(KONTO)).await
+}
+
+pub(crate) fn key_setzen_in(konto: &str, key: &str, retry: bool) -> Result<(), String> {
+    let key = pruefe_key(key)?;
+    let mut session = KEYRING.lock().unwrap_or_else(|e| e.into_inner());
+    let service = dienst();
+    session.save(service, konto, &key, retry, || eintrag_fuer(service, konto))
+}
+
+pub(crate) fn key_entfernen_aus(konto: &str) -> Result<(), String> {
+    let mut session = KEYRING.lock().unwrap_or_else(|e| e.into_inner());
+    let service = dienst();
+    session.remove(service, konto, || eintrag_fuer(service, konto))
+}
+
+/// Start of "Mit Tutor lernen": ready or not, and what can be picked or continued.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GefuehrtStand {
+    /// `false`: `grund` says why; the rest of the app goes on as usual.
+    pub bereit: bool,
+    pub grund: Option<String>,
+    pub key_da: bool,
+    pub budget: Option<Budgetstand>,
+    /// The two models of the connection: `normal` (the default) and `schnell`.
+    pub modelle: Vec<Modellwahl>,
+    pub modell: String,
+    pub aufwaende: &'static [&'static str],
+    pub aufwand: &'static str,
+    pub sitzungen: Vec<TutorSitzungZeile>,
+    pub fortschritt: TutorFortschritt,
+    /// Sources to ask about: known ones and the PDFs on this device.
+    pub quellen: Vec<QuelleZeile>,
+    /// The name of the connection the guided tutor runs on.
+    pub verbindung: Option<String>,
+    /// A running turn can be cancelled: the subscription engine ends its process.
+    pub abbrechbar: bool,
+}
+
+/// A finished guided turn and the session after it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GefuehrtZug {
+    pub antwort: GefuehrtAntwort,
+    pub ansicht: TutorAnsicht,
+    /// What the turn ran on: "Claude-Abo · Opus 5.5".
+    pub verbindung: String,
+}
+
+/// The models a connection offers for a new session, `normal` first.
+fn modelle_von(v: &Verbindung) -> Vec<Modellwahl> {
+    let mut l: Vec<Modellwahl> = [&v.modelle.normal, &v.modelle.schnell]
+        .iter()
+        .filter_map(|id| MODELLE.iter().find(|m| m.id == id.as_str()).copied())
+        .collect();
+    l.dedup();
+    l
+}
+
+fn sitzungs_id(id: &str) -> Result<Id, String> {
+    id.parse()
+        .map_err(|_| "Diese Sitzung gibt es nicht.".to_string())
+}
+
+/// Ready or not with the cheapest model: as long as that fits, a session can run. On a connection
+/// without cost per call there is no budget to fit. `key_da`: the connection has what it needs.
+#[tauri::command]
+pub async fn gefuehrt_stand(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+) -> Result<GefuehrtStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let v = verbindungen::fuer(&app, Tutor::Gefuehrt);
+    let (bereit, grund, key_da, budget) = match &v {
+        Err(grund) => (false, Some(grund.clone()), false, None),
+        Ok(v) if v.art == ART_ABO => (true, None, true, None),
+        Ok(v) => {
+            let key_da = verbindungen::key_may_exist(v);
+            let panel =
+                tutor
+                    .panel
+                    .stand(Some(&vault), key_da, None, STANDARD_MODELL, LEHR_MAX_TOKENS);
+            (panel.bereit, panel.grund, key_da, panel.budget)
+        }
+    };
+    let (modelle, modell) = match &v {
+        Ok(v) => (modelle_von(v), v.modelle.normal.clone()),
+        Err(_) => (MODELLE.to_vec(), LEHR_MODELL.to_string()),
+    };
+    Ok(GefuehrtStand {
+        bereit,
+        grund,
+        key_da,
+        budget,
+        modelle,
+        modell,
+        aufwaende: AUFWAENDE,
+        aufwand: LEHR_AUFWAND,
+        sitzungen: gefuehrt::liste(&vault).map_err(|e| e.to_string())?,
+        fortschritt: gefuehrt::fortschritt(&vault).map_err(|e| e.to_string())?,
+        quellen: quelltext::liste(&vault).map_err(|e| e.to_string())?,
+        abbrechbar: v.as_ref().is_ok_and(|v| v.art == ART_ABO),
+        verbindung: v.ok().map(|v| v.name),
+    })
+}
+
+/// Lessons of the vault on a topic; reads only and costs no call.
+#[tauri::command]
+pub async fn gefuehrt_suche(
+    state: State<'_, AppState>,
+    thema: String,
+) -> Result<Vec<TutorTreffer>, String> {
+    gefuehrt::finde(&aktueller_vault(&state)?, &thema).map_err(|e| e.to_string())
+}
+
+/// Writes the start of a session; the first paid call is `gefuehrt_zug`.
+#[tauri::command]
+pub async fn gefuehrt_start(
+    state: State<'_, AppState>,
+    thema: String,
+    modus: TutorModus,
+    modell: String,
+    aufwand: String,
+    lektionen: Vec<String>,
+    quelle: Option<String>,
+) -> Result<TutorAnsicht, String> {
+    if !wahl_gueltig(&modell, &aufwand) {
+        return Err("Dieses Modell oder dieser Aufwand steht nicht zur Wahl.".into());
+    }
+    let lektionen = lektionen
+        .iter()
+        .map(|l| l.parse())
+        .collect::<Result<Vec<Id>, _>>()
+        .map_err(|_| "Eine Lektion ist ungültig.".to_string())?;
+    let quelle = quelle
+        .map(|q| q.parse())
+        .transpose()
+        .map_err(|_| "Diese Quelle gibt es nicht.".to_string())?;
+    let vault = aktueller_vault(&state)?;
+    let start = Start {
+        thema,
+        modus,
+        modell,
+        aufwand,
+        lektionen,
+        quelle,
+    };
+    TutorSitzung::starte(&vault, start)
+        .and_then(|s| s.ansicht())
+        .map_err(|e| e.to_string())
+}
+
+/// An earlier session as it was left. Calls nothing, whatever is due.
+#[tauri::command]
+pub async fn gefuehrt_laden(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<TutorAnsicht, String> {
+    TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
+        .and_then(|s| s.ansicht())
+        .map_err(|e| e.to_string())
+}
+
+/// One action of the learner: written to the log, never a call to the model.
+#[tauri::command]
+pub async fn gefuehrt_aktion(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    id: String,
+    aktion: TutorAktion,
+) -> Result<TutorAnsicht, String> {
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let mut s = TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
+        .map_err(|e| e.to_string())?;
+    s.aktion(aktion)
+        .and_then(|()| s.ansicht())
+        .map_err(|e| e.to_string())
+}
+
+/// One paid turn, only ever on a click of the learner. Shares the slot of the panel:
+/// the budget check is not atomic.
+#[tauri::command]
+pub async fn gefuehrt_zug(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    id: String,
+    art: Zugart,
+    kanal: Channel<TutorStueck>,
+) -> Result<GefuehrtZug, String> {
+    let vault = aktueller_vault(&state)?;
+    // Slot first: read before it, a second click would pay for a turn on an old state.
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let mut sitzung = TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
+    // A session synced from another version may name a model without a price here.
+    if !wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
+        return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
+    }
+    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let verbindung = bezeichnung(&v, sitzung.modell());
+    let mut senden = |t: &str| {
+        // A closed window only loses the live view; the turn itself finishes.
+        let _ = kanal.send(TutorStueck {
+            text: t.to_string(),
+            gelesen: None,
+            vorschau: None,
+            aktion: None,
+        });
+    };
+    #[cfg(feature = "abo-motor")]
+    if v.art == ART_ABO {
+        let daten = crate::sicherung::daten_ordner(&app)?;
+        let motor = crate::abo_motor::AboTransport::neu(
+            sitzung.modell(),
+            sitzung.aufwand(),
+            &daten,
+            std::sync::Arc::clone(&tutor.abo),
+        );
+        let antwort = gefuehrter_zug(&motor, &mut sitzung, art, &mut senden)
+            .await
+            .map_err(|e| e.to_string())?;
+        let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
+        return Ok(GefuehrtZug {
+            antwort,
+            ansicht,
+            verbindung,
+        });
+    }
+    let key = verbindungen::key(&v, true).await?.ok_or(OHNE_KEY)?;
+    let konfig = Konfig {
+        modell: sitzung.modell().to_string(),
+        max_tokens: LEHR_MAX_TOKENS,
+        aufwand: sitzung.aufwand().to_string(),
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig)
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(Some(v.id.clone()));
+    drop(key);
+    let antwort = gefuehrter_zug(&client, &mut sitzung, art, &mut senden)
+        .await
+        .map_err(|e| e.to_string())?;
+    let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
+    Ok(GefuehrtZug {
+        antwort,
+        ansicht,
+        verbindung,
+    })
+}
+
+/// What the tutor is told about the learner in this session, so the learner can see it too.
+#[tauri::command]
+pub async fn gefuehrt_gehirnbild(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<TutorGehirnbild, String> {
+    TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
+        .and_then(|s| s.gehirnbild())
+        .map_err(|e| e.to_string())
+}
+
+/// The text the app read out of a PDF; the source is created on the first time.
+#[tauri::command]
+pub async fn quelle_text_ablegen(
+    state: State<'_, AppState>,
+    datei: String,
+    seiten: Vec<SeitenText>,
+    hash: Option<String>,
+) -> Result<QuelleZeile, String> {
+    quelltext::ablegen(&aktueller_vault(&state)?, &datei, &seiten, hash.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn tutor_budget(state: State<'_, AppState>) -> Result<Budgetstand, String> {
+    ki::budgetstand(&aktueller_vault(&state)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn tutor_budget_setzen(
+    state: State<'_, AppState>,
+    budget_usd: f64,
+    zeitraum: Option<ki::Zeitraum>,
+) -> Result<Budgetstand, String> {
+    let vault = aktueller_vault(&state)?;
+    ki::setze_budget(&vault, budget_usd).map_err(|e| e.to_string())?;
+    ki::setze_zeitraum(&vault, zeitraum).map_err(|e| e.to_string())?;
+    ki::budgetstand(&vault).map_err(|e| e.to_string())
+}
+
+/// The limit of one connection on top of the total; `None` removes it.
+#[tauri::command]
+pub async fn tutor_budget_verbindung_setzen(
+    state: State<'_, AppState>,
+    id: String,
+    budget_usd: Option<f64>,
+) -> Result<Budgetstand, String> {
+    let vault = aktueller_vault(&state)?;
+    ki::setze_budget_verbindung(&vault, &id, budget_usd).map_err(|e| e.to_string())?;
+    ki::budgetstand(&vault).map_err(|e| e.to_string())
+}
+
+/// What the view shows before a part is sent to the tutor. Without a key nothing is offered.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KorrekturStand {
+    pub bereit: bool,
+    pub key_da: bool,
+    pub grund: Option<String>,
+    pub kosten_usd: Option<f64>,
+    pub hat_aufgabe: bool,
+    pub hat_loesung: bool,
+    pub prof: Option<String>,
+    pub antwort: Option<String>,
+}
+
+#[tauri::command]
+pub async fn korrektur_key_da() -> Result<bool, String> {
+    Ok(standard_key_may_exist())
+}
+
+/// Reads only. `foto` says that a photo would go along; its cost is known without its bytes.
+#[tauri::command]
+pub async fn korrektur_stand(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    probe: String,
+    nr: String,
+    text: String,
+    foto: bool,
+) -> Result<KorrekturStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let probe: Id = crate::parse_id(&probe)?;
+    let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
+    let key_da = standard_key_may_exist();
+    let lage = korrektur::lage(&vault, probe, &pruefung, &nr).map_err(|e| e.to_string())?;
+    let panel = tutor.panel.stand(
+        Some(&vault),
+        key_da,
+        None,
+        LEHR_MODELL,
+        KORREKTUR_MAX_TOKENS,
+    );
+    let leer = text.trim().is_empty();
+    // The cost of an empty field is what a short answer would cost: the view needs a number
+    // before the first letter is typed.
+    let probetext = if leer && !foto { "…" } else { text.as_str() };
+    let probefoto = foto.then(|| korrektur::Foto {
+        medientyp: "image/jpeg".into(),
+        daten: String::new(),
+    });
+    let (kosten, grund) =
+        match korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(probetext), probefoto) {
+            Ok(a) => {
+                let kosten = korrektur_hoechstkosten(&a, LEHR_MODELL);
+                let reicht = panel.budget.as_ref().is_some_and(|b| kosten <= b.rest_usd);
+                let zu_wenig = "Das KI-Budget reicht dafür nicht.".to_string();
+                (
+                    Some(kosten),
+                    standard_grund(panel.grund.clone()).or((!reicht).then_some(zu_wenig)),
+                )
+            }
+            Err(e) => (None, Some(e.to_string())),
+        };
+    Ok(KorrekturStand {
+        bereit: grund.is_none() && panel.bereit && !(leer && !foto),
+        key_da,
+        grund,
+        kosten_usd: kosten,
+        hat_aufgabe: lage.hat_aufgabe,
+        hat_loesung: lage.hat_loesung,
+        prof: lage.prof,
+        antwort: lage.antwort,
+    })
+}
+
+/// One paid call, only ever on a click. Writes a proposal, never a correction: those come from
+/// the learner's confirmation in `probe_korrigieren`. `foto` is base64 and is not kept.
+#[tauri::command]
+pub async fn korrektur_vorschlag_holen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    probe: String,
+    nr: String,
+    text: String,
+    foto: Option<String>,
+) -> Result<KorrekturErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let probe: Id = crate::parse_id(&probe)?;
+    let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
+    let foto = foto
+        .as_deref()
+        .map(korrektur::foto_pruefen)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let auftrag = korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(&text), foto)
+        .map_err(|e| e.to_string())?;
+    let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
+    let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
+    let konfig = Konfig {
+        modell: LEHR_MODELL.to_string(),
+        max_tokens: KORREKTUR_MAX_TOKENS,
+        aufwand,
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig)
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(verbindungen::standard_id(&app));
+    drop(key);
+    korrektur_vorschlagen(&client, &vault, &auftrag)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The newest proposal per part; reads only.
+#[tauri::command]
+pub async fn korrektur_vorschlaege(
+    state: State<'_, AppState>,
+    probe: String,
+) -> Result<Vec<KorrekturVorschlag>, String> {
+    let probe: Id = crate::parse_id(&probe)?;
+    korrektur::vorschlaege(&aktueller_vault(&state)?, probe).map_err(|e| e.to_string())
+}
+
+/// Whether a generated exam can be written now, its mix and what it costs at most. Reads only.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KiProbeStand {
+    pub bereit: bool,
+    /// Without a key the app offers nothing here, not even a reason.
+    pub key_da: bool,
+    pub grund: Option<String>,
+    pub kosten_usd: Option<f64>,
+    pub plan: Option<ProbePlan>,
+}
+
+/// Ready, with a key and enough budget for the worst case of this very call.
+#[tauri::command]
+pub async fn ki_probe_stand(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    fach_id: String,
+    dauer_min: Option<u32>,
+) -> Result<KiProbeStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let key_da = standard_key_may_exist();
+    let panel = tutor
+        .panel
+        .stand(Some(&vault), key_da, None, LEHR_MODELL, PROBE_MAX_TOKENS);
+    let heute = chrono::Local::now().date_naive();
+    let auftrag = match kiprobe::auftrag(&vault, &fach_id, heute, dauer_min) {
+        Ok(a) => a,
+        Err(e) => {
+            return Ok(KiProbeStand {
+                bereit: false,
+                key_da,
+                grund: Some(e.to_string()),
+                kosten_usd: None,
+                plan: None,
+            })
+        }
+    };
+    let kosten = probe_hoechstkosten(&auftrag, LEHR_MODELL);
+    let reicht = panel.budget.as_ref().is_some_and(|b| kosten <= b.rest_usd);
+    let grund = match standard_grund(panel.grund) {
+        Some(g) => Some(g),
+        None if !reicht => Some("Das KI-Budget reicht für diese Prüfung nicht.".to_string()),
+        None => None,
+    };
+    Ok(KiProbeStand {
+        bereit: panel.bereit && reicht,
+        key_da,
+        grund,
+        kosten_usd: Some(kosten),
+        plan: Some(auftrag.plan),
+    })
+}
+
+/// One paid call, only ever on a click of the learner. Shares the slot of the panel: the budget
+/// check is not atomic. The answer goes through the core before it reaches the vault.
+#[tauri::command]
+pub async fn ki_probe_erzeugen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    fach_id: String,
+    dauer_min: Option<u32>,
+) -> Result<ProbeErzeugt, String> {
+    let vault = aktueller_vault(&state)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let heute = chrono::Local::now().date_naive();
+    let auftrag =
+        kiprobe::auftrag(&vault, &fach_id, heute, dauer_min).map_err(|e| e.to_string())?;
+    let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
+    let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
+    let konfig = Konfig {
+        modell: LEHR_MODELL.to_string(),
+        max_tokens: PROBE_MAX_TOKENS,
+        aufwand,
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig)
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(verbindungen::standard_id(&app));
+    drop(key);
+    probe_erzeugen(&client, &vault, &auftrag)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shared_key_is_named_as_the_standard_connection() {
+        assert_eq!(
+            standard_grund(Some(OHNE_KEY.into())).as_deref(),
+            Some(OHNE_STANDARD_KEY)
+        );
+        assert_eq!(standard_grund(Some("x".into())).as_deref(), Some("x"));
+        assert_eq!(standard_grund(None), None);
+    }
+
+    #[test]
+    fn a_session_offers_the_two_models_of_its_connection() {
+        let mut v = lern_core::verbindungen::Verbindungen::aus_alt(&Default::default(), false)
+            .verbindungen
+            .remove(0);
+        v.modelle.schnell = "claude-haiku-5-5".into();
+        let l: Vec<_> = modelle_von(&v).iter().map(|m| m.id).collect();
+        assert_eq!(l, ["claude-opus-5-5", "claude-haiku-5-5"]);
+        v.modelle.schnell = v.modelle.normal.clone();
+        assert_eq!(modelle_von(&v).len(), 1);
+    }
+
+    #[test]
+    fn a_broken_session_id_is_a_plain_message() {
+        assert_eq!(
+            sitzungs_id("kaputt").unwrap_err(),
+            "Diese Sitzung gibt es nicht."
+        );
+        let id = Id::new();
+        assert_eq!(sitzungs_id(&id.to_string()).unwrap(), id);
+    }
+
+    #[test]
+    fn a_pasted_key_is_trimmed_and_a_broken_one_refused_without_echo() {
+        assert_eq!(pruefe_key("  sk-ant-abc\n").unwrap(), "sk-ant-abc");
+        for falsch in ["", "   ", "sk-ant abc"] {
+            let e = pruefe_key(falsch).unwrap_err();
+            assert!(!e.contains("abc"), "{e}");
+        }
+    }
+
+    #[test]
+    fn keychain_error_is_german_and_keeps_raw_text_and_entries_out() {
+        let roh = keyring::Error::PlatformFailure("zbus error: os error 20".into());
+        assert_eq!(schluesselbund_log(&roh), roh.to_string());
+        let meldung = schluesselbund(roh);
+        assert_eq!(meldung, SCHLUESSELBUND_AUS);
+        assert!(meldung.contains("Abo") && !meldung.contains("Anmeldung"));
+        assert!(
+            !meldung.contains("zbus") && !meldung.contains('('),
+            "{meldung}"
+        );
+
+        let eintrag = ScheinEintrag(Schein::default(), ("d".into(), "konto-name".into()));
+        let doppelt = keyring::Error::Ambiguous(vec![Box::new(eintrag)]);
+        assert_eq!(schluesselbund_log(&doppelt), "1 passende Einträge");
+    }
+
+    /// Stand-in keychain shared by every entry, keyed by (service, account), so a test sees
+    /// which entry a call really reached. The real keychain is never touched.
+    #[derive(Debug, Default, Clone)]
+    struct Schein {
+        secrets: std::sync::Arc<Mutex<BTreeMap<DienstKonto, Vec<u8>>>>,
+        reads: std::sync::Arc<AtomicU64>,
+        locked: std::sync::Arc<AtomicBool>,
+    }
+
+    type DienstKonto = (String, String);
+
+    #[derive(Debug)]
+    struct ScheinEintrag(Schein, DienstKonto);
+
+    impl keyring::credential::CredentialApi for ScheinEintrag {
+        fn set_secret(&self, s: &[u8]) -> keyring::Result<()> {
+            self.0
+                .secrets
+                .lock()
+                .unwrap()
+                .insert(self.1.clone(), s.to_vec());
+            Ok(())
+        }
+        fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+            self.0.reads.fetch_add(1, Ordering::SeqCst);
+            if self.0.locked.load(Ordering::SeqCst) {
+                return Err(keyring::Error::NoStorageAccess(Box::new(
+                    std::io::Error::other("Unlock dismissed"),
+                )));
+            }
+            let m = self.0.secrets.lock().unwrap();
+            m.get(&self.1).cloned().ok_or(keyring::Error::NoEntry)
+        }
+        fn delete_credential(&self) -> keyring::Result<()> {
+            let mut m = self.0.secrets.lock().unwrap();
+            m.remove(&self.1).map(drop).ok_or(keyring::Error::NoEntry)
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    impl keyring::credential::CredentialBuilderApi for Schein {
+        fn build(
+            &self,
+            _: Option<&str>,
+            dienst: &str,
+            konto: &str,
+        ) -> keyring::Result<Box<keyring::credential::Credential>> {
+            let k = (dienst.to_string(), konto.to_string());
+            Ok(Box::new(ScheinEintrag(self.clone(), k)))
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn only_a_test_run_is_kept_off_the_real_keychain_entry() {
+        assert_eq!(dienst_fuer(false, false), DIENST);
+        assert_eq!(dienst_fuer(true, false), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, true), DIENST_TEST);
+        assert_eq!(dienst_fuer(true, true), DIENST_TEST);
+    }
+
+    /// The accident of 11. 11. 2026: a test run replaced the real key with a fake one.
+    #[test]
+    fn with_a_test_vault_open_replacing_the_key_never_reaches_the_real_entry() {
+        let schein = Schein::default();
+        keyring::set_default_credential_builder(Box::new(schein.clone()));
+        let echt = (DIENST.to_string(), KONTO.to_string());
+        schein
+            .secrets
+            .lock()
+            .unwrap()
+            .insert(echt.clone(), b"sk-echt".to_vec());
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut info = lern_core::Vault::init(dir.path()).unwrap().info().clone();
+        info.test = true;
+        std::fs::write(
+            dir.path().join("vault.json"),
+            serde_json::to_string(&info).unwrap(),
+        )
+        .unwrap();
+        crate::open_vault(&crate::AppState::default(), dir.path()).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            for _ in 0..2 {
+                assert!(tutor_key_da().await.unwrap());
+                assert!(korrektur_key_da().await.unwrap());
+                assert_eq!(
+                    crate::verbindungen::chatgpt_stand()
+                        .await
+                        .unwrap()
+                        .angemeldet,
+                    None
+                );
+            }
+        });
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 0);
+
+        assert_eq!(key_lesen().unwrap(), None);
+        key_setzen_in(KONTO, "sk-schein", true).unwrap();
+        assert_eq!(key_lesen().unwrap().as_deref(), Some("sk-schein"));
+        key_entfernen_aus(KONTO).unwrap();
+        assert_eq!(key_lesen().unwrap(), None);
+        let m = schein.secrets.lock().unwrap();
+        assert_eq!(m.get(&echt).map(Vec::as_slice), Some(&b"sk-echt"[..]));
+    }
+
+    #[test]
+    fn dismissed_unlock_blocks_automatic_reads_until_an_explicit_retry_or_save() {
+        let schein = Schein::default();
+        let mut session = KeyringSession::default();
+        let entry = |account: &str| {
+            keyring::Entry::new_with_credential(Box::new(ScheinEintrag(
+                schein.clone(),
+                (DIENST_TEST.into(), account.into()),
+            )))
+        };
+        schein.locked.store(true, Ordering::SeqCst);
+        assert_eq!(
+            session.read(DIENST_TEST, KONTO, false, || Ok(entry(KONTO))),
+            Err(KEY_UNREADABLE.into())
+        );
+        assert!(session
+            .read(DIENST_TEST, "other", false, || Ok(entry("other")))
+            .is_err());
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 1);
+        assert!(session
+            .read(DIENST_TEST, KONTO, true, || Ok(entry(KONTO)))
+            .is_err());
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 2);
+
+        schein.locked.store(false, Ordering::SeqCst);
+        session
+            .save(DIENST_TEST, KONTO, "sk-test", true, || Ok(entry(KONTO)))
+            .unwrap();
+        assert_eq!(
+            session
+                .read(DIENST_TEST, KONTO, false, || Ok(entry(KONTO)))
+                .unwrap()
+                .as_deref(),
+            Some("sk-test")
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            session
+                .read(DIENST_TEST, "other", false, || Ok(entry("other")))
+                .unwrap(),
+            None
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn cached_key_survives_locked_keychain_and_tracks_save_and_remove() {
+        let schein = Schein::default();
+        schein
+            .secrets
+            .lock()
+            .unwrap()
+            .insert((DIENST_TEST.into(), KONTO.into()), b"sk-1".to_vec());
+        let mut session = KeyringSession::default();
+        let entry = |account: &str| {
+            keyring::Entry::new_with_credential(Box::new(ScheinEintrag(
+                schein.clone(),
+                (DIENST_TEST.into(), account.into()),
+            )))
+        };
+
+        assert_eq!(
+            session
+                .read(DIENST_TEST, KONTO, false, || Ok(entry(KONTO)))
+                .unwrap()
+                .as_deref(),
+            Some("sk-1")
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 1);
+
+        // Keychain locks mid-session: cached key still reads from memory without touching it.
+        schein.locked.store(true, Ordering::SeqCst);
+        assert_eq!(
+            session
+                .read(DIENST_TEST, KONTO, false, || Ok(entry(KONTO)))
+                .unwrap()
+                .as_deref(),
+            Some("sk-1")
+        );
+        assert_eq!(
+            session
+                .read(DIENST_TEST, KONTO, true, || Ok(entry(KONTO)))
+                .unwrap()
+                .as_deref(),
+            Some("sk-1")
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 1);
+
+        // An uncached account fails while locked, but does not block the already-unlocked service.
+        assert_eq!(
+            session.read(DIENST_TEST, "other", false, || Ok(entry("other"))),
+            Err(KEY_UNREADABLE.into())
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 2);
+        schein.locked.store(false, Ordering::SeqCst);
+        assert_eq!(
+            session
+                .read(DIENST_TEST, "other", false, || Ok(entry("other")))
+                .unwrap(),
+            None
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 3);
+
+        // Save updates the in-memory copy; remove clears it.
+        session
+            .save(DIENST_TEST, KONTO, "sk-2", false, || Ok(entry(KONTO)))
+            .unwrap();
+        schein.locked.store(true, Ordering::SeqCst);
+        assert_eq!(
+            session
+                .read(DIENST_TEST, KONTO, false, || Ok(entry(KONTO)))
+                .unwrap()
+                .as_deref(),
+            Some("sk-2")
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 3);
+
+        schein.locked.store(false, Ordering::SeqCst);
+        session
+            .remove(DIENST_TEST, KONTO, || Ok(entry(KONTO)))
+            .unwrap();
+        assert_eq!(
+            session
+                .read(DIENST_TEST, KONTO, false, || Ok(entry(KONTO)))
+                .unwrap(),
+            None
+        );
+        assert_eq!(schein.reads.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn stream_pieces_reach_the_ui_as_text_objects() {
+        let s = serde_json::to_value(TutorStueck {
+            text: "Was ".into(),
+            gelesen: None,
+            vorschau: None,
+            aktion: None,
+        })
+        .unwrap();
+        assert_eq!(s, serde_json::json!({"text": "Was "}));
+        let g = serde_json::to_value(TutorStueck {
+            text: String::new(),
+            gelesen: Some("Notizen.md gelesen".into()),
+            vorschau: None,
+            aktion: None,
+        })
+        .unwrap();
+        assert_eq!(
+            g,
+            serde_json::json!({"text": "", "gelesen": "Notizen.md gelesen"})
+        );
+    }
+}

@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Funktionsgraph mit Reglern",
+  "description": "Plottet 1 bis 4 Funktionen f(x) mit interaktiven Schiebereglern für Parameter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["funktionen"],
+  "properties": {
+    "titel": {
+      "type": "string",
+      "maxLength": 100,
+      "examples": ["Gedämpfte Schwingung"]
+    },
+    "formel": {
+      "type": "string",
+      "maxLength": 200,
+      "examples": ["$x(t) = a e^{-\\gamma t} \\cos(b t)$"]
+    },
+    "x_min": {
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000,
+      "default": -10,
+      "examples": [-10]
+    },
+    "x_max": {
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000,
+      "default": 10,
+      "examples": [10]
+    },
+    "y_min": {
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000,
+      "examples": [-2]
+    },
+    "y_max": {
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000,
+      "examples": [2]
+    },
+    "funktionen": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ausdruck"],
+        "properties": {
+          "ausdruck": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Mathematischer Ausdruck in x und Reglern. Unterstützt Zahlen, 1e-3, pi, e, +, -, *, /, ^, sin, cos, tan, exp, sqrt, abs, ln, log, atan, asin, acos, pow(a,b).",
+            "examples": ["a * sin(b * x)"]
+          },
+          "bezeichnung": {
+            "type": "string",
+            "maxLength": 50,
+            "examples": ["f(x)"]
+          },
+          "farbe": {
+            "type": "string",
+            "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"],
+            "examples": ["accent"]
+          },
+          "stil": {
+            "type": "string",
+            "enum": ["durchgezogen", "gestrichelt", "gepunktet"],
+            "examples": ["durchgezogen"]
+          }
+        }
+      }
+    },
+    "regler": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "min", "max", "wert"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10,
+            "description": "Name des Parameters. Reservierte Namen: 'x' (Laufvariable), 'pi', 'e' (mathematische Konstanten). 'x' ist nicht als Reglername erlaubt.",
+            "examples": ["a"]
+          },
+          "titel": {
+            "type": "string",
+            "maxLength": 50,
+            "examples": ["Amplitude a"]
+          },
+          "min": {
+            "type": "number",
+            "examples": [0]
+          },
+          "max": {
+            "type": "number",
+            "examples": [5]
+          },
+          "wert": {
+            "type": "number",
+            "examples": [1]
+          },
+          "schritt": {
+            "type": "number",
+            "minimum": 0.0001,
+            "examples": [0.1]
+          },
+          "einheit": {
+            "type": "string",
+            "maxLength": 20,
+            "examples": ["m"]
+          }
+        }
+      }
+    }
+  }
+}

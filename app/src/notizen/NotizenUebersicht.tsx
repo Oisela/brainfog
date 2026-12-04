@@ -1,0 +1,273 @@
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { DoppelteId, FachZeile, Kaputt, NotizListe, NotizZeile } from "../api";
+import { gedanken } from "../sprache/gedanke";
+import { auszug, datumKurz, gliedere, neuesteZuerst, passt } from "./liste";
+
+/** How the notes are arranged: in their real folders or by subject and topic. */
+export type Sicht = "ordner" | "faecher";
+
+const SICHTEN: readonly [Sicht, string][] = [
+  ["ordner", "Ordner"],
+  ["faecher", "Fächer"],
+];
+
+/** The last pages written. A list of everything is what the tree in the sidebar is for. */
+const ZULETZT = 30;
+
+/** Where a new note goes: nowhere (a free note), into a subject or field, or to a topic. */
+export interface NeuZiel {
+  fach: string | null;
+  thema: string | null;
+}
+
+interface Props {
+  /** `null` while the notes are read. */
+  liste: NotizListe | null;
+  /** Subjects and fields with their topics; empty if unreadable, all notes are free notes then. */
+  faecher: readonly FachZeile[];
+  sicht: Sicht;
+  onSicht: (s: Sicht) => void;
+  onOeffne: (id: string) => void;
+  onAnlegen: (titel: string, ziel: NeuZiel) => Promise<void>;
+  onWiederherstellen: (id: string) => void;
+  /** Messages of the view, right under the title. */
+  children?: ReactNode;
+}
+
+const FREI: NeuZiel = { fach: null, thema: null };
+
+function Zeile({ n, onOeffne }: { n: NotizZeile; onOeffne: (id: string) => void }) {
+  const text = auszug(n.text, undefined, n.titel);
+  const datum = datumKurz(n.erstellt ?? n.geaendert);
+  return (
+    <li>
+      <button className="notiz-zeile" data-testid="notiz-zeile" onClick={() => onOeffne(n.id)}>
+        <span className="notiz-zeile-titel">{n.titel || "Ohne Titel"}</span>
+        {datum && <span className="notiz-zeile-datum klein gedaempft">{datum}</span>}
+        <span className="notiz-zeile-auszug klein gedaempft">{text || "Noch leer"}</span>
+      </button>
+    </li>
+  );
+}
+
+function Zeilen({ notizen, onOeffne }: { notizen: readonly NotizZeile[]; onOeffne: (id: string) => void }) {
+  return (
+    <ul className="notiz-zeilen">
+      {notizen.map((n) => (
+        // With the path: two files can claim one ID, and both have to show.
+        <Zeile key={`${n.id}:${n.pfad}`} n={n} onOeffne={onOeffne} />
+      ))}
+    </ul>
+  );
+}
+
+function NichtLesbar({ kaputt }: { kaputt: readonly Kaputt[] }) {
+  if (kaputt.length === 0) return null;
+  return (
+    <details className="notiz-rand">
+      <summary className="klein gedaempft">
+        Nicht lesbar <span className="anzahl">{kaputt.length}</span>
+      </summary>
+      <ul className="stapel">
+        {kaputt.map((k) => (
+          <li key={k.pfad} className="klein">
+            <span className="mono">{k.pfad}</span> <span className="gedaempft">{k.grund}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Rule 1 says this cannot be; it comes from a merge that kept both sides, or from a copy. */
+function Doppelte({ doppelte }: { doppelte: readonly DoppelteId[] }) {
+  if (doppelte.length === 0) return null;
+  return (
+    <details className="notiz-rand" data-testid="notiz-doppelte" open>
+      <summary className="klein">
+        Doppelte IDs <span className="anzahl">{doppelte.length}</span>
+      </summary>
+      <p className="klein gedaempft">Dieselbe Notiz liegt mehrfach im Vault. Lösche eine der Dateien oder gib ihr eine neue ID.</p>
+      <ul className="stapel">
+        {doppelte.map((d) => (
+          <li key={d.id} className="klein">
+            {d.pfade.map((p) => (
+              <div key={p} className="mono">
+                {p}
+              </div>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Every note: in the tree's view the last ones written, else subjects and fields first, then the free notes, the bin at the foot. */
+export function NotizenUebersicht(props: Props) {
+  const { liste, faecher, sicht, onSicht, onOeffne, onAnlegen, onWiederherstellen, children } = props;
+  const [suche, setSuche] = useState("");
+  const [fehler, setFehler] = useState<string | null>(null);
+  const sucheRef = useRef<HTMLInputElement>(null);
+  const treffer = useMemo(() => (liste?.notizen ?? []).filter((n) => passt(n, suche)), [liste, suche]);
+  const gruppen = useMemo(() => gliedere(treffer, faecher), [treffer, faecher]);
+  const zuletzt = useMemo(() => [...treffer].sort(neuesteZuerst), [treffer]);
+
+  /** Made at once, no form in the middle (2. 11.): the page opens, its title is written there. */
+  async function anlegen(ziel: NeuZiel, titel = "Ohne Titel") {
+    setFehler(null);
+    try {
+      await onAnlegen(titel, ziel);
+    } catch (f) {
+      setFehler(String(f));
+    }
+  }
+
+  function onSucheTaste(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape" && suche) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSuche("");
+    }
+    // Exactly one match: Enter opens it, so search and writing need no mouse.
+    if (e.key === "Enter" && treffer.length === 1) onOeffne(treffer[0].id);
+  }
+
+  const ruft = suche.trim() !== "";
+
+  return (
+    <section className="ansicht notizen-liste" data-testid="notizen-liste">
+      <header className="ansicht-kopf">
+        <h1>Notizen</h1>
+        <div className="notiz-werkzeug">
+          <span className="auswahl" role="group" aria-label="Ordnung der Notizen" data-testid="notiz-sicht">
+            {SICHTEN.map(([s, wort]) => (
+              <button key={s} aria-pressed={s === sicht} data-sicht={s} onClick={() => onSicht(s)}>
+                {wort}
+              </button>
+            ))}
+          </span>
+          <button data-testid="gedanke-sprechen" title="Geht überall in der App" onClick={() => gedanken.umschalten()}>
+            Gedanke sprechen <kbd>Alt+G</kbd>
+          </button>
+          <button className="primaer" data-testid="notiz-neu" onClick={() => void anlegen(FREI)}>
+            Neue Notiz
+          </button>
+        </div>
+      </header>
+      {children}
+      {fehler && (
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+      {liste === null ? (
+        <p className="gedaempft">Notizen werden gelesen …</p>
+      ) : liste.notizen.length === 0 ? (
+        <p className="gedaempft">
+          Noch keine Notiz. Eine Notiz ist eine ganze Seite, die du selbst schreibst, mit Formeln und Links. Sie liegt
+          als Markdown-Datei unter <span className="mono">notizen/</span>.
+        </p>
+      ) : (
+        <>
+          <div className="lernen-werkzeug" role="search">
+            <input
+              ref={sucheRef}
+              type="search"
+              className="lernen-suche"
+              data-testid="notiz-suche"
+              aria-label="Notiz suchen"
+              placeholder="Suchen in Titel und Text"
+              value={suche}
+              onChange={(e) => setSuche(e.target.value)}
+              onKeyDown={onSucheTaste}
+            />
+            <span className="lernen-zahl klein gedaempft" role="status">
+              {ruft ? `${treffer.length} von ${liste.notizen.length}` : liste.notizen.length}
+            </span>
+          </div>
+          {treffer.length === 0 && (
+            <p className="gedaempft">
+              Keine Notiz passt.{" "}
+              <button className="verweis" onClick={() => void anlegen(FREI, suche.trim())}>
+                Neue Notiz „{suche.trim()}“
+              </button>
+            </p>
+          )}
+          {sicht === "ordner" && treffer.length > 0 && (
+            <section className="notiz-fach" data-testid="notiz-zuletzt" aria-label={ruft ? "Treffer" : "Zuletzt geändert"}>
+              <header className="notiz-gruppe-kopf">
+                <h2>{ruft ? "Treffer" : "Zuletzt geändert"}</h2>
+              </header>
+              <Zeilen notizen={ruft ? zuletzt : zuletzt.slice(0, ZULETZT)} onOeffne={onOeffne} />
+            </section>
+          )}
+          {sicht === "faecher" && gruppen.gedanken.length > 0 && (
+            <section className="notiz-fach" data-testid="notiz-gedanken" aria-label="Gedanken">
+              <header className="notiz-gruppe-kopf">
+                <h2>Gedanken</h2>
+              </header>
+              <Zeilen notizen={gruppen.gedanken} onOeffne={onOeffne} />
+            </section>
+          )}
+          {(sicht === "faecher" ? gruppen.faecher : []).map((f) => (
+            <section key={f.id} className="notiz-fach" data-testid="notiz-fach" aria-label={f.titel}>
+              <header className="notiz-gruppe-kopf">
+                <h2>{f.titel}</h2>
+                <button
+                  className="verweis klein"
+                  onClick={() => void anlegen({ fach: f.id, thema: null })}
+                >
+                  Neu hier
+                </button>
+              </header>
+              {f.themen.map((t) => (
+                <div key={t.id ?? "ohne"} className="notiz-thema">
+                  <header className="notiz-gruppe-kopf">
+                    <h3 className="etikett">{t.titel}</h3>
+                    {t.id && (
+                      <button
+                        className="verweis klein"
+                        onClick={() => void anlegen({ fach: f.id, thema: t.id })}
+                      >
+                        Neu hier
+                      </button>
+                    )}
+                  </header>
+                  <Zeilen notizen={t.notizen} onOeffne={onOeffne} />
+                </div>
+              ))}
+            </section>
+          ))}
+          {sicht === "faecher" && gruppen.frei.length > 0 && (
+            <section className="notiz-fach" data-testid="notiz-frei" aria-label="Freie Notizen">
+              <header className="notiz-gruppe-kopf">
+                <h2>Freie Notizen</h2>
+              </header>
+              <Zeilen notizen={gruppen.frei} onOeffne={onOeffne} />
+            </section>
+          )}
+        </>
+      )}
+      {liste && liste.papierkorb.length > 0 && (
+        <details className="notiz-rand" data-testid="notiz-papierkorb">
+          <summary className="klein gedaempft">
+            Papierkorb <span className="anzahl">{liste.papierkorb.length}</span>
+          </summary>
+          <ul className="stapel">
+            {liste.papierkorb.map((n) => (
+              <li key={n.id} className="notiz-weg klein">
+                <span>{n.titel || "Ohne Titel"}</span>
+                <button className="verweis" onClick={() => onWiederherstellen(n.id)}>
+                  Zurückholen
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {liste && <Doppelte doppelte={liste.doppelte} />}
+      {liste && <NichtLesbar kaputt={liste.kaputt} />}
+    </section>
+  );
+}

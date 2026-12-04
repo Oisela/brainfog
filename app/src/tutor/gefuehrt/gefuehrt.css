@@ -1,0 +1,267 @@
+/* The guided sessions of "Tutor": a chat. Own words in a bubble on the right, the tutor as reading text on the
+   left, and what is due now stays at the bottom of the window. */
+.gefuehrt-wahl,
+.gefuehrt-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.gefuehrt-wunsch input[type="text"],
+.gefuehrt-wunsch select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.gefuehrt-wahl select {
+  width: auto;
+}
+.gefuehrt-arten {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+}
+.gefuehrt-art {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  position: relative;
+}
+.gefuehrt-link {
+  color: var(--accent);
+}
+.gefuehrt-budget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.gefuehrt-budget-knopf {
+  /* A link that acts as a button keeps the 24 px target (WCAG 2.5.8). */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--accent);
+  font-size: var(--t-s);
+  white-space: nowrap;
+}
+.gefuehrt-grund,
+.gefuehrt-stopp {
+  border-left: 2px solid var(--rule);
+  padding-left: var(--s3);
+}
+.gefuehrt-stopp {
+  border-left-color: var(--bad);
+}
+.gefuehrt-pfade,
+.gefuehrt-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* Earlier sessions read like the conversations of a chat app: rows, no boxes and no rules. */
+.gefuehrt-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gefuehrt-eintrag {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.gefuehrt-eintrag > button.gefuehrt-zeile {
+  flex: 1;
+  min-width: 0;
+}
+.gefuehrt-chat-frage {
+  display: flex;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+button.gefuehrt-zeile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  padding: var(--s2) var(--s3);
+}
+button.gefuehrt-zeile:hover {
+  background: var(--faint);
+}
+.gefuehrt-zeile-text {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gefuehrt-sitzung {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  max-width: 820px;
+  box-sizing: border-box;
+  padding-bottom: 0;
+}
+.gefuehrt-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.gefuehrt-kopf p {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gefuehrt .brotkrumen {
+  display: flex;
+  gap: var(--s1);
+  align-items: baseline;
+}
+.gefuehrt-plan {
+  margin-bottom: 0;
+  padding-left: var(--s6);
+}
+/* Titles and goals may hold formulas; they stay on one line with their state. */
+.gefuehrt-plan-titel,
+.gefuehrt-plan-ziel,
+.gefuehrt-plan .lesetext,
+.gefuehrt-plan .lesetext > p {
+  display: inline;
+  margin: 0;
+}
+.gefuehrt-plan-ziel {
+  margin-left: var(--s1);
+}
+.gefuehrt-plan li[data-stand="aktuell"] .gefuehrt-plan-titel {
+  font-weight: 600;
+  color: var(--accent);
+}
+.gefuehrt-plan li[data-stand="besucht"] .gefuehrt-plan-titel {
+  color: var(--muted);
+}
+.gefuehrt-gehirn summary {
+  cursor: pointer;
+}
+.gefuehrt-verlauf {
+  list-style: none;
+  margin-bottom: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.gefuehrt-verlauf > li[data-rolle="tutor"] {
+  align-self: stretch;
+}
+.gefuehrt-verlauf > li[data-rolle="lernender"] {
+  align-self: flex-end;
+  max-width: 80%;
+}
+.gefuehrt-eigen {
+  margin: 0;
+  background: var(--accent-soft);
+  border-radius: var(--r-md) var(--r-md) var(--r-xs) var(--r-md);
+  padding: var(--s2) var(--s3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gefuehrt-seiten {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-top: var(--s2);
+}
+button.gefuehrt-seite {
+  min-height: 0;
+  padding: 2px var(--s2);
+  border-radius: var(--r-md);
+  font-size: var(--t-xs);
+}
+.gefuehrt-angebot {
+  margin-top: var(--s2);
+}
+.gefuehrt-angebot > * + * {
+  margin-top: var(--s2);
+}
+.gefuehrt-pdf {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s2);
+}
+/* What is due now stays in reach however long the conversation gets. */
+.gefuehrt-eingabe {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-inhalt);
+  margin-top: auto;
+  padding: var(--s3) 0 var(--s4);
+  background: var(--paper);
+  border-top: 1px solid var(--rule);
+}
+/* Field and send button first, the quiet ways out share one line below them: the conversation
+   keeps the window, not the input. */
+.gefuehrt-eingabe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.gefuehrt-eingabe > :not(button):not(.gefuehrt-feld),
+.gefuehrt-eingabe > .gefuehrt-feld > :not(button) {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.gefuehrt-eingabe > .gefuehrt-feld {
+  display: contents;
+}
+.gefuehrt-eingabe > .gefuehrt-beenden {
+  margin-left: auto;
+}
+.gefuehrt-eingabe .denkfeld {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s3);
+  align-items: center;
+}
+.gefuehrt-eingabe .denkfeld > * {
+  margin: 0;
+}
+.gefuehrt-eingabe .denkfeld-titel,
+.gefuehrt-eingabe .denkfeld-eingabe,
+.gefuehrt-eingabe .denkfeld-vorschau {
+  grid-column: 1 / -1;
+}
+.gefuehrt-eingabe .denkfeld-eingabe {
+  min-height: 0;
+  height: 4.5em;
+  resize: vertical;
+}
+.gefuehrt-eingabe .denkfeld-knopf {
+  grid-column: 2;
+}
+.gefuehrt-naechstes {
+  color: var(--muted);
+}
+.gefuehrt-feld > * + * {
+  margin-top: var(--s2);
+}
+.gefuehrt-ungeprueft {
+  margin-left: var(--s2);
+}
+.gefuehrt-hinweise {
+  margin: 0;
+  padding-left: var(--s6);
+}
+.gefuehrt-loesung {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s2);
+}
+button.gefuehrt-beenden {
+  align-self: flex-start;
+}

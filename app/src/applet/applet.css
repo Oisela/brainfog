@@ -1,0 +1,26 @@
+.applet-rahmen iframe {
+  display: block;
+  width: 100%;
+  height: 440px;
+  border: 1px solid var(--rand);
+  border-radius: var(--r3);
+  background: var(--bg);
+}
+.applet-rahmen[data-sichtbar="0"] iframe {
+  visibility: hidden;
+}
+/* Collapsed on timeout so the error message sits inside the tile instead of below the 100%-tall iframe (0.7, Z5-A). */
+.applet-rahmen[data-zustand="fehlt"] iframe {
+  display: none;
+}
+.applet-rahmen-hinweis {
+  margin-top: var(--s2);
+}
+.applet-pruefstand-inhalt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
+  margin-top: var(--s2);
+  font-size: var(--t-s);
+}

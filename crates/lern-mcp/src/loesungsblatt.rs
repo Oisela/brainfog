@@ -1,0 +1,226 @@
+//! The tools of the exercise in 0.8.21 (T1a): carry the solution sheet on, a line he said,
+//! help, „Zeitdruck“, his explanation of a part, the state of the parts and a hint on the sheet.
+//! One method each, called by the tutor of the app (`tutor::TutorKasten`) and by the bridge
+//! (`server`) alike, so both follow the same rules: the core decides, the answer of a refusal is
+//! its reason word for word. Without `brett` the open exercise is meant (`wo_bin_ich`).
+
+use lern_core::bretter::uebung::{self, blatt};
+use lern_core::bruecke::{self, SpurNeu};
+use lern_core::loesungsblatt::kern::Wohin;
+use lern_core::loesungsblatt::{Anker, Fassung, Sprache};
+use lern_core::Id;
+use serde_json::{json, Value};
+
+use crate::bretter::fehler;
+use crate::schreiben::Wunsch;
+use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
+
+fn jetzt() -> chrono::DateTime<chrono::FixedOffset> {
+    chrono::Local::now().fixed_offset()
+}
+
+fn feld<T: serde::de::DeserializeOwned>(e: &Value, k: &str) -> ToolResult<Option<T>> {
+    match &e[k] {
+        Value::Null => Ok(None),
+        v => serde_json::from_value(v.clone())
+            .map(Some)
+            .map_err(|f| format!("Fehler: `{k}`: {f}")),
+    }
+}
+
+fn id(e: &Value, k: &str) -> ToolResult<Option<Id>> {
+    e[k].as_str()
+        .map(|s| {
+            s.trim()
+                .parse::<Id>()
+                .map_err(|_| format!("Fehler: `{k}` ist die ID einer Zeile des Blatts."))
+        })
+        .transpose()
+}
+
+impl Werkzeuge {
+    /// `brett`, else the board of the open exercise.
+    fn uebung_brett(&self, e: &Value) -> ToolResult<String> {
+        if let Some(b) = e["brett"].as_str() {
+            return Ok(b.trim().to_string());
+        }
+        blatt::offene(&self.vault)
+            .map_err(fehler)?
+            .map(|o| o.brett)
+            .ok_or_else(|| {
+                "Fehler: Es läuft keine Übung. Er startet sie in der App oder mit `uebung_starten`."
+                    .into()
+            })
+    }
+
+    fn spur(&self, werkzeug: &str, pfad: &str, brett: &str, w: &Wunsch) -> ToolResult<()> {
+        let spur = SpurNeu {
+            werkzeug: werkzeug.into(),
+            aktion: "neu".into(),
+            pfad: pfad.into(),
+            id: Some(brett.into()),
+            client: w.client.clone(),
+            ..SpurNeu::default()
+        };
+        bruecke::spur_anhaengen(&self.vault, &spur)
+            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts eingetragen."))
+    }
+
+    /// Writing the exercise's log: free, not dry, under the lock, with its line of the trail.
+    fn uebung_schreiben<T>(
+        &self,
+        werkzeug: &str,
+        pfad: &str,
+        brett: &str,
+        w: &Wunsch,
+        tun: impl FnOnce() -> lern_core::Result<T>,
+    ) -> ToolResult<Option<T>> {
+        self.schreiben_frei(w)?;
+        if w.trocken {
+            return Ok(None);
+        }
+        let _sperre = self.sperre(w)?;
+        self.spur(werkzeug, pfad, brett, w)?;
+        tun().map(Some).map_err(fehler)
+    }
+
+    /// One line on the solution sheet: appended (`abschnitt` opens a new section) or, with
+    /// `ersetzt`, in place of a line. Only through the gate of K2; dry runs the gate only.
+    pub fn loesungsblatt_schreiben(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let fassung: Fassung = feld(e, "zeile")?.ok_or("Fehler: `zeile` fehlt.")?;
+        let sprache: Option<Sprache> = feld(e, "sprache")?;
+        let tat = match (id(e, "ersetzt")?, &e["abschnitt"]) {
+            (Some(z), Value::Null) => blatt::Tat::Ersetzen(z),
+            (Some(_), _) => {
+                return Err(
+                    "Fehler: `ersetzt` ersetzt eine Zeile an ihrer Stelle, ohne \
+                            `abschnitt`."
+                        .into(),
+                )
+            }
+            (None, Value::Null) => blatt::Tat::Anhaengen(Wohin::Unten),
+            (None, a) => blatt::Tat::Anhaengen(Wohin::Neu {
+                art: feld(a, "art")?.ok_or("Fehler: `abschnitt.art` fehlt.")?,
+                aufgabe: feld(a, "aufgabe")?,
+                teil: feld(a, "teil")?,
+                titel: feld(a, "titel")?,
+            }),
+        };
+        // The gate before the trail: a refused line leaves no line behind (`blatt::schreiben`
+        // asks it again under the lock).
+        let ersetzt = matches!(tat, blatt::Tat::Ersetzen(_));
+        uebung::pruefe_zeile(&self.vault, &brett, fassung.herkunft, ersetzt).map_err(fehler)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let (b, zeile) = self
+            .uebung_schreiben(
+                "loesungsblatt_schreiben",
+                "loesungsblaetter",
+                &brett,
+                w,
+                || blatt::schreiben(&self.vault, &brett, tat, fassung, sprache, jetzt()),
+            )?
+            .expect("not dry");
+        pretty(&json!({
+            "loesungsblatt": b.id.to_string(),
+            "zeile": zeile.to_string(),
+            "fassung": b.fassung,
+        }))
+    }
+
+    /// He said a line: logged, so exactly one line `angesagt` may follow.
+    pub fn zeile_angesagt(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let satz = e["satz"].as_str().ok_or("Fehler: `satz` fehlt.")?;
+        if self
+            .uebung_schreiben("zeile_angesagt", "sitzungen", &brett, w, || {
+                uebung::zeile_angesagt(&self.vault, &brett, satz, jetzt())
+            })?
+            .is_none()
+        {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        pretty(&json!({
+            "gespeichert": true,
+            "hinweis": "Schreib genau diese Zeile mit `loesungsblatt_schreiben`, `herkunft` \
+                        `angesagt`, sonst nichts dazu.",
+        }))
+    }
+
+    /// „Hilfe“: the next stage, or the one he names (`stufe`).
+    pub fn uebung_hilfe(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let stufe = e["stufe"].as_u64();
+        if !e["stufe"].is_null() && stufe.is_none() {
+            return Err("Fehler: `stufe` ist 1 bis 4.".into());
+        }
+        let auftrag =
+            self.uebung_schreiben("uebung_hilfe", "sitzungen", &brett, w, || match stufe {
+                Some(s) => uebung::hilfe_waehlen(&self.vault, &brett, s, jetzt()),
+                None => uebung::hilfe(&self.vault, &brett, jetzt()),
+            })?;
+        auftrag_antwort(auftrag)
+    }
+
+    /// „Zeitdruck“, on his word only: the whole task now, counted.
+    pub fn uebung_zeitdruck(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let auftrag = self.uebung_schreiben("uebung_zeitdruck", "sitzungen", &brett, w, || {
+            uebung::zeitdruck(&self.vault, &brett, jetzt())
+        })?;
+        auftrag_antwort(auftrag)
+    }
+
+    /// Without `urteil` the order to listen to his explanation; with it, how it went.
+    pub fn uebung_erklaeren(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let Some(urteil) = e["urteil"].as_str() else {
+            let a = uebung::erklaeren_auftrag(&self.vault, &brett).map_err(fehler)?;
+            return pretty(&json!({ "auftrag": a }));
+        };
+        let r = self.uebung_schreiben("uebung_erklaeren", "sitzungen", &brett, w, || {
+            uebung::erklaeren(&self.vault, &brett, urteil, jetzt())
+        })?;
+        pretty(&json!({ "gespeichert": r.is_some(), "trocken": r.is_none() }))
+    }
+
+    /// Where every part of the exercise stands.
+    pub fn uebung_teilaufgaben(&self, e: &Value) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let t = uebung::teilaufgaben(&self.vault, &brett).map_err(fehler)?;
+        pretty(&json!({ "brett": brett, "teilaufgaben": t }))
+    }
+
+    /// A hint of the tutor's at a line of the sheet, optionally at a circled part.
+    pub fn loesungsblatt_hinweis(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let zeile = id(e, "zeile")?.ok_or("Fehler: `zeile` fehlt.")?;
+        let text = e["text"].as_str().ok_or("Fehler: `text` fehlt.")?;
+        let anker = Anker {
+            zeile,
+            ausschnitt: e["ausschnitt"].as_str().map(str::to_string),
+        };
+        let r = self.uebung_schreiben(
+            "loesungsblatt_hinweis",
+            "loesungsblaetter",
+            &brett,
+            w,
+            || blatt::hinweis(&self.vault, &brett, anker, text),
+        )?;
+        match r {
+            None => pretty(&json!({ "gespeichert": false, "trocken": true })),
+            Some((b, h)) => {
+                pretty(&json!({ "loesungsblatt": b.id.to_string(), "hinweis": h.to_string() }))
+            }
+        }
+    }
+}
+
+fn auftrag_antwort(auftrag: Option<String>) -> ToolResult {
+    match auftrag {
+        None => pretty(&json!({ "gespeichert": false, "trocken": true })),
+        Some(a) => pretty(&json!({ "auftrag": a })),
+    }
+}

@@ -1,0 +1,895 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { whiteboardOeffnen } from "./api";
+import {
+  abspiel,
+  lektionApi,
+  lektionFenster,
+  plan,
+  planWeiter,
+  type LektionVorbereitet,
+  type LektionWo,
+} from "./lektion";
+import { Text } from "./karten";
+import { ProbeLaeufer } from "./kacheln/Erklaer";
+import { tauriBrettApi } from "./api";
+import { tutorBrett } from "./seite";
+import { Dialog } from "../design/Dialog";
+import { hashFuer } from "../einstellungen/seiten";
+import { explorerApi } from "../explorer/api";
+import type { FreiKontext } from "../tutor/frei/api";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import { zettelApi } from "../zettel/zettel";
+import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
+import type { LektionNaehe } from "../../../typen/LektionNaehe";
+import type { LektionPlan } from "../../../typen/LektionPlan";
+import type { LektionQuelle } from "../../../typen/LektionQuelle";
+import type { LektionSprache } from "../../../typen/LektionSprache";
+import type { LektionStil } from "../../../typen/LektionStil";
+import type { LektionWunsch } from "../../../typen/LektionWunsch";
+import type { Genauigkeit } from "../../../typen/Genauigkeit";
+import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
+import "./lektion.css";
+
+const SEITEN = ["Quellen", "Stil", "Start"] as const;
+
+const SPRACHE: [LektionSprache, string][] = [
+  ["einfach", "einfach"],
+  ["normal", "normal"],
+  ["fachlich", "fachlich"],
+];
+const NAEHE: [LektionNaehe, string][] = [
+  ["genau", "genau wie dort"],
+  ["darueber", "darüber hinaus"],
+  ["uebersicht", "stark vereinfacht, als Übersicht"],
+];
+const GENAU: [Genauigkeit, string][] = [
+  ["kurz", "kurz"],
+  ["normal", "normal"],
+  ["streng", "streng"],
+];
+
+const dateiname = (pfad: string) => pfad.split("/").pop()!;
+export const name = (pfad: string) =>
+  dateiname(pfad).replace(/\.(pdf|md)$/i, "");
+export const art = (pfad: string) => (/\.pdf$/i.test(pfad) ? "PDF" : "Notiz");
+
+/** Without a Cortex the window offers nothing: then the search goes through all his readable files. */
+export async function alleDateien(): Promise<LektionQuelle[]> {
+  const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+  const baeume = await Promise.all(vaults.map((v) => explorerApi.baum(v.id)));
+  return baeume
+    .flatMap((b) => b.dateien)
+    .filter((d) => d.da && /\.(pdf|md)$/i.test(d.pfad))
+    .map((d) => ({ datei: d.kennung, pfad: d.pfad, gewaehlt: false }));
+}
+
+/** Lines that start a step in what he writes while planning ("1. …"), for the progress. */
+export const geplant = (text: string) =>
+  text.split("\n").filter((z) => /^\s*\d+[.)]\s/.test(z)).length;
+
+/** Seconds without incoming output/activity before showing the hang warning (LZ1). */
+const HAENGT_SEKUNDEN = 60;
+
+/** Formats the live activity line during preparation (LZ1). */
+function fortschrittText(
+  aktion: string | null,
+  gelesenAnzahl: number,
+  schritteGeplant: number,
+): string {
+  if (aktion) {
+    const schritt = /^Schritt (\d+) schreiben$/.exec(aktion);
+    if (schritt && schritteGeplant > 0) {
+      return `Schritt ${schritt[1]} von ${schritteGeplant} schreiben …`;
+    }
+    return `${aktion} …`;
+  }
+  if (schritteGeplant > 0) return `${schritteGeplant} Schritte geplant …`;
+  return gelesenAnzahl === 0
+    ? "Quelle lesen …"
+    : "Er liest die Quellen und plant …";
+}
+
+/** The chip value of "Weiß ich nicht mehr", next to the answers' indices. */
+const WEISS_NICHT = "weiss-nicht";
+
+export type Lauf =
+  | {
+      art: "liest";
+      text: string;
+      gelesen: string[];
+      aktion: string | null;
+      letzteAktivitaet: number;
+    }
+  | { art: "bereit"; v: LektionVorbereitet }
+  | { art: "go" };
+
+export function Wahl<T extends string>({
+  titel,
+  werte,
+  wert,
+  onWahl,
+  name = titel,
+}: {
+  titel: string;
+  werte: [T, string][];
+  wert: T;
+  onWahl: (w: T) => void;
+  name?: string;
+}) {
+  return (
+    <fieldset className="lektion-wahl">
+      <legend>
+        <Text text={titel} />
+      </legend>
+      {werte.map(([w, text]) => (
+        <label
+          key={w}
+          className={w === wert ? "lektion-chip gewaehlt" : "lektion-chip"}
+        >
+          <input
+            type="radio"
+            name={name}
+            checked={w === wert}
+            onChange={() => onWahl(w)}
+          />
+          <Text text={text} />
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** Starts the error of a preparation that ended in his question (`plan::RUECKFRAGE`, LZ1). */
+export const RUECKFRAGE = "Rückfrage des Tutors: ";
+
+/** His answer to the tutor's question; an empty `antwort` is „Mach einfach“. */
+export interface Antwort {
+  frage: string;
+  antwort: string;
+}
+
+/** What Los and Go call: the lesson's commands or the exercise's (0.7, K4, K6). */
+export interface Vorbereiter<W> {
+  vorbereiten: (
+    wunsch: W,
+    kontext: FreiKontext,
+    stueck: (text: string) => void,
+    gelesen: (zeile: string) => void,
+    aktion?: (text: string) => void,
+    antwort?: Antwort,
+  ) => Promise<LektionVorbereitet>;
+  go: (
+    wunsch: W,
+    plan: LektionPlan,
+    chat: string | null,
+  ) => Promise<LektionBegonnen>;
+}
+
+/**
+ * Los and Go of a window in `lektionFenster`, the same for lesson and exercise: Los prepares in a
+ * chat of its own, Go makes the new board and asks for its first dot; closing without Go goes back.
+ */
+export function useVorbereiten<W>(api: Vorbereiter<W>) {
+  const [lauf, setLauf] = useState<Lauf | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  // LZ1: a question back instead of a plan; the lesson window asks it, the exercise shows the error.
+  const [rueckfrage, setRueckfrage] = useState<string | null>(null);
+  // The board open before "Los": preparing runs in a chat of its own, so closing without Go goes back to it (K4, S2).
+  const vorher = useRef(tutorBrett.zustand());
+  const begonnen = useRef(false);
+  const gelaufen = useRef(false);
+  // The round of Los or Go still running: until it ends the shell holds the panel and refuses another board.
+  const runde = useRef<Promise<unknown>>(Promise.resolve());
+  const offen = useRef(true);
+  const abgebrochen = useRef(false);
+  const liestJetzt = useRef(false);
+  liestJetzt.current = lauf?.art === "liest";
+  // Cleanup on unmount, not only on the close button: switching the view (Ctrl+2) unmounts the page Tutor mid-Los.
+  useEffect(() => {
+    offen.current = true;
+    return () => {
+      offen.current = false;
+      if (!gelaufen.current) return;
+      if (liestJetzt.current)
+        void invoke("tutor_frei_abbrechen").catch(() => {});
+      // Otherwise the window would open again later on the page Tutor, empty, with the preparation lost.
+      lektionFenster.schliesse();
+      // Los ran without Go: the chat of the preparation must not take the next question of the board before.
+      // A Go still running decides itself: once it took the chat over, the new board is the one open.
+      void runde.current
+        .catch(() => {})
+        .then(() => {
+          if (begonnen.current) return;
+          const b = vorher.current;
+          // Without a board before, a new chat: the next free question must not land behind the planning order.
+          return b
+            ? whiteboardOeffnen(b.brett).then(() => freiSteuerung.frisch())
+            : freiSteuerung.leeren();
+        })
+        .catch(() => {});
+    };
+  }, []);
+
+  // Closing unmounts the window; its cleanup above aborts and goes back.
+  const zu = () => lektionFenster.schliesse();
+
+  function abbrechen() {
+    abgebrochen.current = true;
+    void invoke("tutor_frei_abbrechen").catch(() => {});
+    setLauf(null);
+  }
+
+  async function los(wunsch: W, antwort?: Antwort) {
+    setFehler(null);
+    setRueckfrage(null);
+    abgebrochen.current = false;
+    gelaufen.current = true;
+    setLauf({
+      art: "liest",
+      text: "",
+      gelesen: [],
+      aktion: null,
+      letzteAktivitaet: Date.now(),
+    });
+    try {
+      const v = await (runde.current = api.vorbereiten(
+        wunsch,
+        {
+          ansicht: "tutor",
+          fach: null,
+          blatt: null,
+          brett: null,
+          datei: null,
+          stift: null,
+        },
+        (t) =>
+          setLauf((l) =>
+            l?.art === "liest"
+              ? {
+                  ...l,
+                  text: l.text + t,
+                  letzteAktivitaet:
+                    t.length > 0 ? Date.now() : l.letzteAktivitaet,
+                }
+              : l,
+          ),
+        (z) =>
+          setLauf((l) =>
+            l?.art === "liest"
+              ? {
+                  ...l,
+                  gelesen: [...l.gelesen, z],
+                  letzteAktivitaet: Date.now(),
+                }
+              : l,
+          ),
+        (a) =>
+          setLauf((l) =>
+            l?.art === "liest"
+              ? { ...l, aktion: a, letzteAktivitaet: Date.now() }
+              : l,
+          ),
+        antwort,
+      ));
+      if (offen.current && !abgebrochen.current) setLauf({ art: "bereit", v });
+    } catch (e) {
+      if (!offen.current || abgebrochen.current) return;
+      setLauf(null);
+      const text = String(e);
+      if (text.startsWith(RUECKFRAGE)) setRueckfrage(text.slice(RUECKFRAGE.length));
+      setFehler(`${text} Drück noch einmal Los.`);
+    }
+    void freiSteuerung.lade();
+  }
+
+  async function go(wunsch: W, v: LektionVorbereitet) {
+    setFehler(null);
+    setLauf({ art: "go" });
+    try {
+      const b = await (runde.current = api.go(wunsch, v.plan, v.chat));
+      begonnen.current = true;
+      tutorBrett.setze({ art: "brett", brett: b.kopf.id, titel: b.kopf.titel });
+      await freiSteuerung.frisch();
+      lektionFenster.schliesse();
+      // 0.8.9, H5: a preparation that built sections plays them; „Weiter“ then needs no model.
+      // Only ready sections play; a step whose section is not ready falls to the model (`nochmal`).
+      if (v.abschnitte) {
+        const [alle, stand] = await Promise.all([
+          lektionApi.abschnitte(v.abschnitte),
+          lektionApi.vorbereitung(v.abschnitte, v.plan.schritte.length),
+        ]);
+        const bereit = alle.filter((a) => stand.abschnitte.some((s) => s.punkt === a.punkt && s.bereit));
+        if (bereit.length) abspiel.beginne(b.kopf.id, bereit);
+      }
+      await plan.lies(b.kopf.id);
+      // 0.8, I3: when the brain filled a prior-knowledge slip, Hans asks first before step 1.
+      const z = await zettelApi.stand(b.kopf.id).catch(() => null);
+      // The slip's own buttons set Hans' sentence (ZettelKnoepfe).
+      if (!(z?.zettelart === "vorwissen" && z.offen)) await planWeiter(b.kopf.id);
+    } catch (e) {
+      if (!offen.current) return;
+      setLauf({ art: "bereit", v });
+      setFehler(String(e));
+    }
+  }
+
+  return { lauf, setLauf, fehler, setFehler, rueckfrage, zu, abbrechen, los, go };
+}
+
+/**
+ * The window "Lektion erstellen" (0.7, A5; entwuerfe/v0.7/ablaeufe, "Lektion" and "Aus dem
+ * Cortex starten"): pages Quellen, Stil, Start, one main button at the bottom right that is
+ * Weiter, then Los, then Go. Los prepares in the window until "Bereit"; Go makes the new
+ * whiteboard, opens it and starts step one. Everything it decides comes from the core (K4).
+ */
+export function LektionFenster({ wo }: { wo: LektionWo }) {
+  const [seite, setSeite] = useState(wo.seite === "start" ? 2 : 0);
+  const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
+  const [liste, setListe] = useState<LektionQuelle[] | null>(null);
+  const [gewaehlt, setGewaehlt] = useState<Set<string>>(new Set());
+  const [suche, setSuche] = useState("");
+  const [was, setWas] = useState(wo.was ?? "");
+  const [stil, setStil] = useState<LektionStil>({
+    sprache: "normal",
+    naehe: "genau",
+    genauigkeit: "normal",
+  });
+  const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, abbrechen, los, go } =
+    useVorbereiten(lektionApi);
+  const [antwort, setAntwort] = useState("");
+  const [jetzt, setJetzt] = useState(() => Date.now());
+  useEffect(() => {
+    if (lauf?.art !== "liest") return;
+    setJetzt(Date.now());
+    const id = setInterval(() => setJetzt(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [lauf?.art]);
+  // "Überspringen" of the questions at the start (K7b): Go sends them without answers.
+  const [weg, setWeg] = useState(false);
+  // 0.8.9, H5: the sections of the preparation, from the log; the ID from the first probe request.
+  const [vorbereitung, setVorbereitung] = useState<ErklaerVorbereitung | null>(null);
+  const [abschnittPlan, setAbschnittPlan] = useState<string | null>(null);
+  const boxen = useRef(new Map<string, HTMLInputElement>());
+  const klappeRef = useRef<HTMLElement | null>(null);
+  const naechsterFokus = useRef<
+    { art: "datei"; id: string } | { art: "klappe" } | null
+  >(null);
+  useEffect(() => {
+    let aus = false;
+    (async () => {
+      const a = await lektionApi.start(wo);
+      const quellen = a.quellen.length ? a.quellen : await alleDateien();
+      if (aus) return;
+      setCortex(a.cortex);
+      setListe(quellen);
+      setGewaehlt(
+        new Set(
+          // Only what the list shows: a source from another Cortex would go along unseen.
+          wo.dateien?.filter((d) => quellen.some((q) => q.datei === d)) ??
+            quellen.filter((q) => q.gewaehlt).map((q) => q.datei),
+        ),
+      );
+    })().catch((e) => aus || setFehler(String(e)));
+    return () => {
+      aus = true;
+    };
+  }, [wo.datei, wo.cortex]);
+
+  const anfrage = suche.trim().toLowerCase();
+  const sichtbar = useMemo(
+    () =>
+      (liste ?? []).filter(
+        (q) => !anfrage || dateiname(q.pfad).toLowerCase().includes(anfrage),
+      ),
+    [liste, anfrage],
+  );
+  const ausgewaehlt = sichtbar.filter((q) => gewaehlt.has(q.datei));
+  const uebrige = sichtbar.filter((q) => !gewaehlt.has(q.datei));
+  // Moving a source between chosen and collapsed unmounts its checkbox; restore focus to a visible neighbour.
+  useEffect(() => {
+    const ziel = naechsterFokus.current;
+    if (!ziel) return;
+    naechsterFokus.current = null;
+    if (ziel.art === "klappe") klappeRef.current?.focus();
+    else boxen.current.get(ziel.id)?.focus();
+  }, [gewaehlt]);
+  const wunsch: LektionWunsch = {
+    cortex,
+    quellen: [...gewaehlt],
+    was: was.trim(),
+    stil,
+  };
+  const gewaehltNamen = (liste ?? [])
+    .filter((q) => gewaehlt.has(q.datei))
+    .map((q) => name(q.pfad));
+
+  const v = lauf?.art === "bereit" ? lauf.v : null;
+  const idDerAbschnitte = v ? (v.abschnitte ?? null) : lauf?.art === "liest" ? abschnittPlan : null;
+  const zahlGeplant = v ? v.plan.schritte.length : lauf?.art === "liest" ? geplant(lauf.text) : 0;
+  useEffect(() => {
+    if (!idDerAbschnitte || !zahlGeplant) return setVorbereitung(null);
+    let aus = false;
+    let weg: (() => void) | undefined;
+    const lies = () =>
+      lektionApi.vorbereitung(idDerAbschnitte, zahlGeplant).then(
+        (st) => aus || setVorbereitung(st),
+        () => {},
+      );
+    void lies();
+    tauriBrettApi.beiVerlauf(() => void lies()).then(
+      (w) => (aus ? w() : (weg = w)),
+      () => {},
+    );
+    return () => {
+      aus = true;
+      weg?.();
+    };
+  }, [idDerAbschnitte, zahlGeplant]);
+  // Sections built under this preparation: the bar counts the ready ones, Go waits for all.
+  // Also with none built yet: „0 von 7“, not a full bar.
+  const abschnitte = vorbereitung;
+  const unfertig = !!v && !!abschnitte && abschnitte.bereit < abschnitte.geplant;
+  const liest = lauf?.art === "liest" || lauf?.art === "go";
+  const stilleSek =
+    lauf?.art === "liest"
+      ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000))
+      : 0;
+  const haengt = lauf?.art === "liest" && stilleSek >= HAENGT_SEKUNDEN;
+  // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
+  const gehe = (i: number) => {
+    setSeite(i);
+    if (i < 2) setLauf(null);
+  };
+  const ohneZiel = !wunsch.was && gewaehlt.size === 0;
+  const haupt =
+    seite < 2
+      ? {
+          text: "Weiter",
+          aus: seite === 0 && ohneZiel,
+          tu: () => gehe(seite + 1),
+        }
+      : lauf?.art === "bereit"
+        ? {
+            text: unfertig ? `Mit ${abschnitte!.bereit} von ${abschnitte!.geplant} starten` : "Go",
+            aus: false,
+            tu: () =>
+              void go(
+                wunsch,
+                weg
+                  ? {
+                      ...lauf.v,
+                      plan: {
+                        ...lauf.v.plan,
+                        fragen: lauf.v.plan.fragen?.map(
+                          ({ gewaehlt: _, weiss_nicht: __, ...f }) => f,
+                        ),
+                      },
+                    }
+                  : lauf.v,
+              ),
+          }
+        : {
+            text: "Los",
+            aus: liest || ohneZiel,
+            tu: () => {
+              setWeg(false);
+              void los(wunsch);
+            },
+          };
+
+  const zusammen = [
+    gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
+    wunsch.was,
+    `${SPRACHE.find(([w]) => w === stil.sprache)![1]}e Sprache`,
+    NAEHE.find(([w]) => w === stil.naehe)![1],
+    GENAU.find(([w]) => w === stil.genauigkeit)![1],
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
+  const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
+  const teile =
+    v?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
+  const fragen = v?.plan.fragen ?? [];
+  // An answer stays once chosen: seeing whether it was right must not let him change it.
+  // "Weiß ich nicht mehr" is an answer too (Entwurf, Reiter 9).
+  const waehle = (i: number, w: string) =>
+    v &&
+    fragen[i].gewaehlt === undefined &&
+    !fragen[i].weiss_nicht &&
+    setLauf({
+      art: "bereit",
+      v: {
+        ...v,
+        plan: {
+          ...v.plan,
+          fragen: fragen.map((f, j) =>
+            j !== i
+              ? f
+              : w === WEISS_NICHT
+                ? { ...f, weiss_nicht: true }
+                : { ...f, gewaehlt: Number(w) },
+          ),
+        },
+      },
+    });
+
+  const quelleZeile = (q: LektionQuelle) => (
+    <li key={q.datei}>
+      <label
+        className={
+          gewaehlt.has(q.datei)
+            ? "lektion-quelle gewaehlt"
+            : "lektion-quelle"
+        }
+      >
+        <input
+          type="checkbox"
+          ref={(el) => {
+            if (!el) return;
+            boxen.current.set(q.datei, el);
+            return () => {
+              if (boxen.current.get(q.datei) === el)
+                boxen.current.delete(q.datei);
+            };
+          }}
+          checked={gewaehlt.has(q.datei)}
+          onChange={(e) => {
+            const an = e.target.checked;
+            if (anfrage) {
+              naechsterFokus.current = { art: "datei", id: q.datei };
+            } else {
+              const gruppe = an ? uebrige : ausgewaehlt;
+              const idx = gruppe.findIndex((x) => x.datei === q.datei);
+              const nachbar = gruppe[idx + 1] ?? gruppe[idx - 1];
+              naechsterFokus.current = nachbar
+                ? { art: "datei", id: nachbar.datei }
+                : an
+                  ? { art: "datei", id: q.datei }
+                  : { art: "klappe" };
+            }
+            const neu = new Set(gewaehlt);
+            if (an) neu.add(q.datei);
+            else neu.delete(q.datei);
+            setGewaehlt(neu);
+          }}
+        />
+        <span title={q.pfad}>{name(q.pfad)}</span>
+        <small>{art(q.pfad)}</small>
+      </label>
+    </li>
+  );
+
+  return (
+    <Dialog
+      className="lektion-fenster"
+      label="Lektion erstellen"
+      onSchliessen={zu}
+      portal
+    >
+      <header className="lektion-kopf">
+        <h2>Lektion erstellen</h2>
+        <button
+          type="button"
+          className="mit-symbol"
+          aria-label="Schließen"
+          onClick={zu}
+        >
+          ×
+        </button>
+      </header>
+      <div className="lektion-rumpf">
+        <ol className="lektion-schiene" aria-label="Seiten">
+          {SEITEN.map((t, i) => (
+            <li key={t} aria-current={i === seite ? "step" : undefined}>
+              <button
+                type="button"
+                disabled={liest || (i > 0 && ohneZiel)}
+                onClick={() => gehe(i)}
+              >
+                {i + 1}&nbsp; {t}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <div className="lektion-seite">
+          {seite === 0 && (
+            <>
+              <input
+                type="search"
+                className="lektion-suche"
+                placeholder="⌕  Quellen suchen"
+                aria-label="Quellen suchen"
+                value={suche}
+                onChange={(e) => setSuche(e.target.value)}
+              />
+              <p className="lektion-titel">
+                {cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}
+              </p>
+              {liste === null && !fehler && (
+                <p className="gedaempft">Quellen werden gesucht …</p>
+              )}
+              {liste !== null && sichtbar.length === 0 && (
+                <p className="gedaempft">
+                  {anfrage
+                    ? "Keine passende Datei."
+                    : "Keine Quellen. Er erklärt dann frei."}
+                </p>
+              )}
+              {(anfrage ? sichtbar : ausgewaehlt).length > 0 && (
+                <ul className="lektion-quellen">
+                  {(anfrage ? [...ausgewaehlt, ...uebrige] : ausgewaehlt).map(
+                    quelleZeile,
+                  )}
+                </ul>
+              )}
+              {!anfrage && uebrige.length > 0 && (
+                <details className="lektion-uebrige">
+                  <summary ref={klappeRef}>
+                    Weitere Quellen ({uebrige.length})
+                  </summary>
+                  <ul className="lektion-quellen">
+                    {uebrige.map(quelleZeile)}
+                  </ul>
+                </details>
+              )}
+              <label className="lektion-titel" htmlFor="lektion-was">
+                Welcher Teil? (leer = alles)
+              </label>
+              <input
+                id="lektion-was"
+                type="text"
+                autoFocus
+                value={was}
+                placeholder="Kapitel 2, Gaußsches Gesetz"
+                onChange={(e) => setWas(e.target.value)}
+              />
+            </>
+          )}
+          {seite === 1 && (
+            <>
+              <Wahl
+                titel="Sprache"
+                werte={SPRACHE}
+                wert={stil.sprache}
+                onWahl={(sprache) => setStil({ ...stil, sprache })}
+              />
+              <Wahl
+                titel="Nähe zum Skriptum"
+                werte={NAEHE}
+                wert={stil.naehe}
+                onWahl={(naehe) => setStil({ ...stil, naehe })}
+              />
+              <Wahl
+                titel="Wie genau"
+                werte={GENAU}
+                wert={stil.genauigkeit}
+                onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
+              />
+            </>
+          )}
+          {seite === 2 && (
+            <>
+              <p>{zusammen}</p>
+              {lauf?.art === "liest" && (
+                <ProbeLaeufer beiPlan={setAbschnittPlan} />
+              )}
+              {lauf && (
+                <div className="lektion-fortschritt" role="status">
+                  {abschnitte ? (
+                    // Honest (0.8.9, H5): full only once every section passed its probe.
+                    <span
+                      className={
+                        abschnitte.bereit >= abschnitte.geplant
+                          ? "lektion-balken voll"
+                          : "lektion-balken anteil"
+                      }
+                      role="progressbar"
+                      aria-label="Vorbereiten"
+                      aria-valuemin={0}
+                      aria-valuemax={abschnitte.geplant}
+                      aria-valuenow={abschnitte.bereit}
+                      style={
+                        {
+                          "--anteil": `${(100 * abschnitte.bereit) / abschnitte.geplant}%`,
+                        } as CSSProperties
+                      }
+                    />
+                  ) : (
+                    <span
+                      className={v ? "lektion-balken voll" : "lektion-balken"}
+                      role="progressbar"
+                      aria-label="Vorbereiten"
+                    />
+                  )}
+                  {abschnitte && (
+                    <p className="gedaempft">
+                      {abschnitte.bereit} von {abschnitte.geplant} Abschnitten
+                      bereit
+                    </p>
+                  )}
+                  {lauf.art === "liest" && (
+                    <>
+                      <p className="gedaempft">
+                        {fortschrittText(
+                          lauf.aktion,
+                          lauf.gelesen.length,
+                          zahlGeplant,
+                        )}
+                      </p>
+                      <p className="gedaempft lektion-live">
+                        {lauf.text.length > 0 && stilleSek < 2
+                          ? `Zeichen kommen an (${lauf.text.length} Zeichen)`
+                          : lauf.text.length > 0
+                            ? `${lauf.text.length} Zeichen · wartet auf Anbieter seit ${stilleSek} s`
+                            : `wartet auf Anbieter seit ${stilleSek} s`}
+                      </p>
+                      {haengt && (
+                        <div className="lektion-haengt" role="alert">
+                          <p>
+                            Seit {stilleSek} s keine Zeichen vom Anbieter. Die
+                            Anfrage hängt möglicherweise.
+                          </p>
+                          <div className="lektion-haengt-knoepfe">
+                            <button type="button" onClick={abbrechen}>
+                              Abbrechen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                abbrechen();
+                                zu();
+                                location.hash = hashFuer("verbindungen");
+                              }}
+                            >
+                              Anderer Anbieter
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {(v || gelesen.length > 0) && (
+                    <ul className="lektion-gelesen">
+                      {gelesen.map((g) => (
+                        <li key={g}>✓ {g}</li>
+                      ))}
+                      {v && (
+                        <li>
+                          ✓ „{v.plan.titel}“: {v.plan.schritte.length} Schritte
+                          geplant{teile ? `, ${teile} Teile` : ""}
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                  {v && !unfertig && <p className="lektion-bereit">Bereit.</p>}
+                  {unfertig &&
+                    abschnitte!.abschnitte
+                      .filter((a) => !a.bereit)
+                      .map((a) => (
+                        <p key={a.punkt} className="gedaempft">
+                          Schritt {a.punkt + 1}:{" "}
+                          {a.probe === "befunde"
+                            ? `Probe mit Befund: ${a.befunde[0]?.text ?? ""}`
+                            : a.drehbuch.length
+                              ? `Drehbuch passt nicht: ${a.drehbuch[0]}`
+                              : a.fragen === 0
+                                ? "keine Frage geschrieben"
+                                : "Probe läuft noch"}
+                        </p>
+                      ))}
+                  {v && fragen.length > 0 && !weg && (
+                    <div className="lektion-fragen">
+                      <p className="lektion-titel">
+                        Fragen am Anfang: Was sitzt, wird kürzer.
+                      </p>
+                      {fragen.map((f, i) => (
+                        <div key={i}>
+                          <Wahl
+                            titel={f.text}
+                            name={`frage-${i}`}
+                            werte={[
+                              ...f.optionen.map((o, j): [string, string] => [
+                                String(j),
+                                o,
+                              ]),
+                              [WEISS_NICHT, "Weiß ich nicht mehr"],
+                            ]}
+                            wert={
+                              f.weiss_nicht
+                                ? WEISS_NICHT
+                                : String(f.gewaehlt ?? "")
+                            }
+                            onWahl={(w) => waehle(i, w)}
+                          />
+                          {(f.gewaehlt !== undefined || f.weiss_nicht) && (
+                            <p className="gedaempft">
+                              {f.weiss_nicht ? (
+                                <>
+                                  Richtig ist:{" "}
+                                  <Text text={f.optionen[f.richtig]} />
+                                </>
+                              ) : f.gewaehlt === f.richtig ? (
+                                "✓ Stimmt."
+                              ) : (
+                                <>
+                                  ✗ Richtig ist:{" "}
+                                  <Text text={f.optionen[f.richtig]} />
+                                </>
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                      <button type="button" onClick={() => setWeg(true)}>
+                        Überspringen
+                      </button>
+                    </div>
+                  )}
+                  {v && fragen.length > 0 && weg && (
+                    <p className="gedaempft">Fragen übersprungen.</p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {rueckfrage !== null && !liest ? (
+            <div className="lektion-rueckfrage" role="alert">
+              <p>Der Tutor fragt: {rueckfrage}</p>
+              <textarea
+                aria-label="Deine Antwort"
+                value={antwort}
+                onChange={(e) => setAntwort(e.target.value)}
+              />
+              <div className="lektion-haengt-knoepfe">
+                <button
+                  type="button"
+                  disabled={!antwort.trim()}
+                  onClick={() => {
+                    void los(wunsch, { frage: rueckfrage, antwort });
+                    setAntwort("");
+                  }}
+                >
+                  Antworten
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void los(wunsch, { frage: rueckfrage, antwort: "" });
+                    setAntwort("");
+                  }}
+                >
+                  Mach einfach
+                </button>
+              </div>
+            </div>
+          ) : (
+            fehler && (
+              <p className="fehler" role="alert">
+                {fehler}
+              </p>
+            )
+          )}
+        </div>
+      </div>
+      <footer className="lektion-fuss">
+        <button
+          type="button"
+          disabled={seite === 0 || liest}
+          onClick={() => gehe(seite - 1)}
+        >
+          Zurück
+        </button>
+        <button
+          type="button"
+          className="primaer"
+          disabled={haupt.aus}
+          onClick={haupt.tu}
+        >
+          {haupt.text}
+        </button>
+      </footer>
+    </Dialog>
+  );
+}

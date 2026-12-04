@@ -1,0 +1,431 @@
+/* The notebook (0.8.20, A1): what the pages are built from besides the base elements. Words, lines,
+   frames, bars and small drawings as if made by hand with ink, the word mark with its light, and the
+   start. The drawings are masks from tokens.css, so each takes any color and both schemes.
+   How to use them: design/REGELN.md, "Notizbuch". Everything here is whole without its animation,
+   because "Weniger Bewegung" removes every animation at once. */
+
+/* ---- Words ---- */
+/* The one word of a title: <h1>Dein <em class="titelwort">Tag</em><span class="titelpunkt">.</span></h1> */
+.titelwort {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 1.06em;
+  letter-spacing: -0.01em;
+  color: var(--accent);
+}
+.titelpunkt {
+  color: var(--accent);
+}
+/* A small handwritten note in the margin ("1 von 3 geschafft"). Never for what must be read to act. */
+.randnotiz {
+  font-family: var(--hand);
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  color: var(--accent);
+}
+
+/* ---- Line: drawn across, as an element (<hr class="tinte-linie">) or below one (.tinte-unter) ---- */
+.tinte-linie,
+.tinte-unter::after {
+  height: 6px;
+  background: var(--strich-farbe, color-mix(in srgb, var(--accent) 55%, transparent));
+  -webkit-mask: var(--tinte-strich) center / 100% 100% no-repeat;
+  mask: var(--tinte-strich) center / 100% 100% no-repeat;
+}
+.tinte-linie {
+  display: block;
+  margin: 0;
+  border: 0;
+}
+.tinte-unter {
+  position: relative;
+}
+.tinte-unter::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+/* ---- Stroke down the left margin: a subject's row in its color (--strich-farbe), a block's inside ---- */
+.tinte-rand {
+  position: relative;
+  padding-left: var(--s5);
+}
+.tinte-rand::before {
+  content: "";
+  position: absolute;
+  left: var(--s1);
+  top: 14%;
+  bottom: 14%;
+  width: 8px;
+  background: var(--strich-farbe, var(--rule-stark));
+  -webkit-mask: var(--tinte-rand) center / 100% 100% no-repeat;
+  mask: var(--tinte-rand) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+/* ---- Frame: one page, and what matters is boxed by hand. Inside a touch whiter than the page, with
+   a hint of shadow, like paper glued onto paper. Two layers below the content of the frame. ---- */
+.rahmen {
+  position: relative;
+  isolation: isolate;
+  padding: var(--s4) var(--s6) var(--s5);
+}
+.rahmen::before,
+.rahmen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: calc(-1 * var(--z-inhalt));
+  pointer-events: none;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+.rahmen::before {
+  background: color-mix(in srgb, var(--sheet) 72%, transparent);
+  -webkit-mask-image: var(--tinte-rahmen-flaeche);
+  mask-image: var(--tinte-rahmen-flaeche);
+  filter: drop-shadow(1px 2px 0 var(--tinte-schatten));
+}
+.rahmen::after {
+  background: var(--rahmen-farbe, color-mix(in srgb, var(--ink) 50%, transparent));
+  -webkit-mask-image: var(--tinte-rahmen-linie);
+  mask-image: var(--tinte-rahmen-linie);
+}
+/* A suggestion (green) and a deadline (rust). The word inside says which; the color only repeats it. */
+.rahmen-akzent {
+  --rahmen-farbe: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.rahmen-frist {
+  --rahmen-farbe: color-mix(in srgb, var(--due) 70%, transparent);
+}
+
+/* ---- Progress as if scribbled in (design/Tinte.tsx, Balken): a drawn outline, the done part filled
+   with dense, uneven strokes in the subject's color; a few go slightly over the line. ---- */
+.kritzel {
+  display: block;
+  position: relative;
+  height: 16px;
+  padding: 0 var(--s1);
+}
+.kritzel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--ink) 50%, transparent);
+  -webkit-mask: var(--tinte-balken-rand) 0 0 / 100% 100% no-repeat;
+  mask: var(--tinte-balken-rand) 0 0 / 100% 100% no-repeat;
+}
+.kritzel > i {
+  display: block;
+  position: relative;
+  top: -3px;
+  height: 22px;
+  background: var(--kritzel-farbe, var(--accent));
+  -webkit-mask: var(--tinte-kritzel) 0 0 / 190px 100% repeat-x;
+  mask: var(--tinte-kritzel) 0 0 / 190px 100% repeat-x;
+  transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* ---- Tick, circle and sketches (design/Tinte.tsx): inline drawings in the color of the text ---- */
+.tinte-filter {
+  position: absolute;
+}
+svg.tinte {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+svg.tinte path,
+svg.skizze path {
+  filter: url(#tinte);
+}
+/* Circle of the plan: empty = planned, hatched = running, full = done. */
+.kreis-laeuft .schraffur {
+  stroke-width: 1.4;
+}
+.kreis-voll .rand {
+  fill: currentColor;
+}
+/* A stroke draws itself: its length is 1 (pathLength), so one rule fits every drawing. */
+@keyframes tinte-zieht {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  1% {
+    opacity: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+svg.tinte.zieht path {
+  animation: tinte-zieht 0.55s 0.15s ease backwards;
+}
+svg.skizze {
+  display: block;
+  width: 128px;
+  height: 96px;
+  overflow: visible;
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 60%, transparent);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+svg.skizze .gruen {
+  stroke: var(--accent);
+  stroke-width: 2.8;
+}
+svg.skizze path {
+  animation: tinte-zieht 0.7s ease backwards;
+}
+svg.skizze path:nth-child(2) {
+  animation-delay: 0.3s;
+}
+svg.skizze path:nth-child(3) {
+  animation-delay: 0.6s;
+}
+svg.skizze path:nth-child(4) {
+  animation-delay: 0.9s;
+}
+svg.skizze path:nth-child(5) {
+  animation-delay: 1.2s;
+}
+
+/* ---- Transition: what comes gets sharp (a step of the check-in, a title). Small things only: a
+   blur over a whole page costs too much in WebKit. ---- */
+@keyframes wird-scharf {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+.wird-scharf {
+  animation: wird-scharf 0.35s ease both;
+}
+
+/* ---- Word mark (design/Logo.tsx): "Brainfog", the dot of the i a small warm-white light. Always
+   Inter's display cut, so the dot sits right at every size. ---- */
+.logo {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  /* In em, so the mark can stand bigger as the title of the vault picker. */
+  height: 1.9em;
+  padding: 0 0.7em;
+  /* A hairline of its own, so the plate still reads as one on the dark sheet. */
+  border: 1px solid color-mix(in srgb, var(--logo-wort) 14%, transparent);
+  border-radius: var(--r-xs);
+  background: var(--logo-grund);
+  color: var(--logo-wort);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-weight: 650;
+  line-height: 1.5;
+  font-variation-settings: "opsz" 32;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  user-select: none;
+}
+h1 > .logo {
+  font-size: var(--t-xl);
+}
+/* The i is a dotless one in a box of its own; the dot stands on the baseline at the height the font
+   gives it (tokens --licht-*), so no engine's rounding of the font's ascent can move it. */
+.licht {
+  display: inline-block;
+  position: relative;
+  letter-spacing: 0;
+  margin-right: -0.02em;
+}
+.licht::after {
+  content: "";
+  display: inline-block;
+  width: var(--licht-d);
+  height: var(--licht-d);
+  margin-left: calc(var(--licht-x) - var(--licht-d) / 2);
+  margin-right: calc(-1 * var(--licht-x) - var(--licht-d) / 2);
+  vertical-align: calc(var(--licht-y) - var(--licht-d) / 2);
+  border-radius: 50%;
+  background: var(--licht-kern);
+  box-shadow:
+    0 0 0.12em 0.04em color-mix(in srgb, var(--licht-hof) 90%, transparent),
+    0 0 0.32em 0.1em color-mix(in srgb, var(--licht-hof) 40%, transparent);
+  /* It breathes very softly, as in the draft, by opacity alone, so the header is never repainted. */
+  animation: licht-sanft 1.6s ease-in-out infinite alternate;
+}
+@keyframes licht-sanft {
+  to {
+    opacity: 0.7;
+  }
+}
+
+/* ---- Start (design/Start.tsx): night over the loading app. The fog is pulled into the middle, the
+   letters get sharp one after another, only the dot of the i lights up once and then breathes; at
+   the very end a ring is drawn around the word and the page opens through it. ---- */
+@property --loch {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.startbild {
+  --ring: min(340px, 62vmin);
+  position: absolute;
+  inset: 0;
+  /* Above everything, like the break: nothing of the app shows before the ring opens. */
+  z-index: var(--z-pause);
+  overflow: hidden;
+  cursor: pointer;
+  background: radial-gradient(ellipse at 50% 55%, var(--start-mitte), var(--start-grund) 75%);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--loch) - 1px), black var(--loch));
+  mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--loch) - 1px), black var(--loch));
+}
+.startbild-nebel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 360px;
+  height: 360px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--start-nebel), transparent);
+  filter: blur(16px);
+  opacity: 0;
+  animation: start-sog 2.2s cubic-bezier(0.55, 0, 0.8, 0.35) both;
+}
+.startbild-nebel.gruen {
+  background: radial-gradient(closest-side, var(--start-nebel-gruen), transparent);
+}
+@keyframes start-sog {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateX(var(--d)) scale(1.15);
+  }
+  15% {
+    opacity: 0.9;
+  }
+  65% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(calc(var(--a) + 430deg)) translateX(0) scale(0.04);
+  }
+}
+.startbild-wort {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--s3);
+}
+.startbild-wort b {
+  display: flex;
+  color: var(--start-wort);
+  font-family: var(--sans);
+  font-size: calc(var(--t-titel) * 1.8);
+  font-weight: 650;
+  line-height: 1.2;
+  font-variation-settings: "opsz" 32;
+  letter-spacing: -0.02em;
+}
+.startbild-wort b > span {
+  animation: start-buchstabe 0.9s calc(0.9s + var(--i) * 0.09s) cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes start-buchstabe {
+  from {
+    opacity: 0;
+    filter: blur(18px);
+    transform: translateY(var(--y)) rotate(var(--w)) scale(1.5);
+  }
+}
+/* One warm white light for everything: plain like the letters first, one strong flash, then a very
+   soft breathing (opacity only) while the app loads. */
+.startbild .licht::after {
+  animation:
+    start-tack 0.8s 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards,
+    licht-sanft 1.4s 3.2s ease-in-out infinite alternate;
+}
+@keyframes start-tack {
+  0% {
+    background: var(--start-wort);
+    box-shadow: 0 0 0 0 transparent;
+    transform: scale(1);
+  }
+  22% {
+    background: var(--licht-kern);
+    box-shadow:
+      0 0 0.26em 0.1em var(--licht-hof),
+      0 0 0.7em 0.26em color-mix(in srgb, var(--licht-hof) 55%, transparent);
+    transform: scale(1.4);
+  }
+}
+.startbild-wort small {
+  font-family: var(--hand);
+  font-size: var(--t-l);
+  color: var(--start-gruen);
+  animation: wird-scharf 0.6s 2.3s both;
+}
+.startbild-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--ring);
+  height: var(--ring);
+  translate: -50% -52%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--start-gruen);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  visibility: hidden;
+}
+.startbild-ring path {
+  filter: url(#tinte);
+}
+/* The end, once the app is ready (class set by Start.tsx): ring, then the page through it. */
+.startbild.oeffnet {
+  animation: start-oeffnen 0.9s 0.8s cubic-bezier(0.5, 0, 0.4, 1) both;
+}
+@keyframes start-oeffnen {
+  0% {
+    --loch: 0px;
+  }
+  2% {
+    --loch: calc(var(--ring) * 0.42);
+  }
+  100% {
+    --loch: 150vmax;
+  }
+}
+.startbild.oeffnet .startbild-ring {
+  visibility: visible;
+  animation: start-weit 0.8s 0.8s cubic-bezier(0.5, 0, 0.8, 0.4) both;
+}
+.startbild.oeffnet .startbild-ring path {
+  animation: tinte-zieht 0.8s ease backwards;
+}
+@keyframes start-weit {
+  to {
+    scale: 7;
+    opacity: 0;
+  }
+}

@@ -1,0 +1,101 @@
+/* A break: the screen first goes dark, then takes on its color. Two layers, because movement only
+   runs over opacity (design/REGELN.md); with animations off it simply stands there. Above
+   everything in the app, feedback included (--z-schwebend and --z-dialog), below the marker of dev builds. */
+.pause-flaeche {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-pause);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s4);
+  padding: var(--s6);
+  background: #000;
+  color: var(--on-pause);
+  font-family: var(--sans);
+  cursor: pointer;
+  outline: none;
+  overflow: auto;
+  animation: pause-ein 0.5s ease-out both;
+}
+.pause-flaeche::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--pause);
+  animation: pause-ein 1.2s ease-in 0.4s both;
+}
+.pause-flaeche > * {
+  position: relative;
+  margin: 0;
+}
+.pause-erfolg {
+  display: grid;
+  justify-items: center;
+  gap: var(--s4);
+  text-align: center;
+}
+.pause-ring {
+  inline-size: 7rem;
+  block-size: 7rem;
+  padding: var(--s3);
+  border-radius: 50%;
+  background: conic-gradient(
+    color-mix(in srgb, var(--on-pause), var(--x2)) var(--pause-anteil),
+    color-mix(in srgb, var(--on-pause) 20%, var(--pause)) 0
+  );
+}
+.pause-ring > div {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 50%;
+  background: var(--pause);
+}
+.pause-ring strong {
+  font-size: var(--t-titel);
+  line-height: var(--lh-titel);
+}
+.pause-ring span {
+  font-size: var(--t-s);
+}
+.pause-satz {
+  margin: 0;
+  max-inline-size: 30rem;
+  overflow-wrap: anywhere;
+  font-size: var(--t-xl);
+}
+.pause-rest {
+  font-size: var(--t-l);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.pause-knopf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+}
+.pause-knopf:hover {
+  color: inherit;
+  background: transparent;
+}
+.pause-knopf kbd {
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+}
+
+@keyframes pause-ein {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

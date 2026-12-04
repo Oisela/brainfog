@@ -1,0 +1,267 @@
+//! The text of the PDFs in the folders of this device, for `suche` and `lies` (BUEHNE-4).
+//!
+//! A drive folder of a whole studies holds a thousand PDFs, so nothing of it goes into the
+//! vault or its git: the text is a cache in `.lern/pdf-text/`, one file per PDF, like the search
+//! index. The app reads the text with pdf.js in the background ([`offen`], then [`ablegen`]);
+//! the search index picks the files up from there. PDFs of exams kept back are never read, and
+//! [`lesen`] refuses them. See `docs/format/pdf-quellen.md`.
+
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::atomic::write_atomic;
+use crate::error::{Error, Result};
+use crate::quelltext::SeitenText;
+use crate::vault::LOCAL_DIR;
+use crate::{pdf, steuerung, Vault};
+
+pub(crate) const ORDNER: &str = "pdf-text";
+/// Larger files are left out: the app holds the whole file in memory while it reads it.
+pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The first line of a text file: which PDF, in which state it was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kopf {
+    pub quelle: String,
+    pub titel: String,
+    /// Size and modification time of the PDF when it was read; another one means read again.
+    pub stempel: String,
+    pub seiten: u32,
+    /// The page labels of the PDF (`/PageLabels`, LZ1), one per page from page 1: what is printed
+    /// on it, „iv“ or „17“. Empty if the PDF has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+}
+
+fn ordner(vault: &Vault) -> PathBuf {
+    vault.root().join(LOCAL_DIR).join(ORDNER)
+}
+
+/// The text file of a quelle. Hashed, so a path with folders makes one flat file name.
+fn datei(vault: &Vault, quelle: &str) -> PathBuf {
+    let hash = format!("{:x}", Sha256::digest(quelle.as_bytes()));
+    ordner(vault).join(format!("{}.jsonl", &hash[..32]))
+}
+
+/// Is `rel` (relative to the vault, with `/`) one of these text files? For the search index.
+pub(crate) fn ist_textdatei(rel: &str) -> bool {
+    rel.strip_prefix(&format!("{LOCAL_DIR}/{ORDNER}/"))
+        .is_some_and(|name| !name.contains('/') && name.ends_with(".jsonl"))
+}
+
+fn stempel(pfad: &Path) -> Option<String> {
+    let m = std::fs::metadata(pfad).ok()?;
+    let zeit = m
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(format!("{}-{zeit}", m.len()))
+}
+
+/// Head and pages of a text file's content; `None` if it is not one.
+pub(crate) fn aus_text(text: &str) -> Option<(Kopf, Vec<SeitenText>)> {
+    let mut zeilen = text.lines();
+    let kopf: Kopf = serde_json::from_str(zeilen.next()?).ok()?;
+    // A broken page line is skipped like in any JSONL file, one page less loses nothing else.
+    let seiten = zeilen
+        .filter_map(|z| serde_json::from_str(z).ok())
+        .collect();
+    Some((kopf, seiten))
+}
+
+fn kopf_von(datei: &Path) -> Option<Kopf> {
+    use std::io::BufRead;
+    let f = std::fs::File::open(datei).ok()?;
+    let mut erste = String::new();
+    std::io::BufReader::new(f).read_line(&mut erste).ok()?;
+    serde_json::from_str(&erste).ok()
+}
+
+/// The PDFs whose text is missing or older than the file, newest first: the lecture running now
+/// before the old semesters. Exams kept back and files over [`MAX_BYTES`] are left out.
+pub fn offen(vault: &Vault) -> Result<Vec<String>> {
+    let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
+    let bestand = pdf::bestand(vault)?;
+    aufraeumen(vault, &bestand, &verdeckt)?;
+    let mut out: Vec<(std::time::SystemTime, String)> = Vec::new();
+    for f in bestand {
+        if steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
+            continue;
+        }
+        let Ok(m) = std::fs::metadata(&f.pfad) else {
+            continue;
+        };
+        if m.len() > MAX_BYTES {
+            continue;
+        }
+        let aktuell = kopf_von(&datei(vault, &f.quelle)).map(|k| k.stempel);
+        if aktuell.is_none() || aktuell != stempel(&f.pfad) {
+            out.push((m.modified().unwrap_or(UNIX_EPOCH), f.quelle));
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(out.into_iter().map(|(_, q)| q).collect())
+}
+
+/// Drops the texts of PDFs kept back now or gone, so no search finds them any more (the CLI
+/// searches the index without the bridge's filters). Gone counts only while every chosen folder
+/// is there: an unplugged drive must not cost all texts.
+fn aufraeumen(
+    vault: &Vault,
+    bestand: &[pdf::Fund],
+    verdeckt: &std::collections::BTreeSet<String>,
+) -> Result<()> {
+    // A mount that is not there is often an empty folder: only one with something in it counts.
+    let alle_da = pdf::alle_ordner(vault)?
+        .iter()
+        .all(|o| std::fs::read_dir(o).is_ok_and(|mut e| e.next().is_some()));
+    let da: std::collections::HashSet<&str> = bestand.iter().map(|f| f.quelle.as_str()).collect();
+    let Ok(liste) = std::fs::read_dir(ordner(vault)) else {
+        return Ok(());
+    };
+    for e in liste.flatten() {
+        let Some(k) = kopf_von(&e.path()) else {
+            continue;
+        };
+        if steuerung::pdf_verdeckt(verdeckt, &k.quelle)
+            || (alle_da && !da.contains(k.quelle.as_str()))
+        {
+            std::fs::remove_file(e.path()).map_err(crate::error::io(e.path()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The name of a quelle without `.pdf`.
+fn titel_von(quelle: &str) -> String {
+    let name = pdf::name_von(quelle);
+    // `finde` accepted it, so it ends in `.pdf` in some case: four bytes.
+    name[..name.len().saturating_sub(4)].to_string()
+}
+
+/// Keeps the text the app read from a PDF. A scan without a text layer gives no pages; it is
+/// kept as well, so it is not read again until the file changes.
+pub fn ablegen(vault: &Vault, quelle: &str, seiten: &[SeitenText]) -> Result<()> {
+    ablegen_mit_labels(vault, quelle, seiten, &[])
+}
+
+/// [`ablegen`] with the PDF's page labels (LZ1), so „Seite 17“ finds the page printed 17.
+pub fn ablegen_mit_labels(
+    vault: &Vault,
+    quelle: &str,
+    seiten: &[SeitenText],
+    labels: &[String],
+) -> Result<()> {
+    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
+        return Err(Error::Rejected(
+            "Dieses PDF gehört zu einer zurückgehaltenen Prüfung, sein Text wird nicht gelesen."
+                .into(),
+        ));
+    }
+    let pfad = pdf::finde(vault, quelle)?
+        .ok_or_else(|| Error::InvalidObject(format!("no local PDF named {quelle}")))?;
+    let kopf = Kopf {
+        quelle: quelle.to_string(),
+        titel: titel_von(quelle),
+        stempel: stempel(&pfad).unwrap_or_default(),
+        seiten: seiten.iter().map(|s| s.seite).max().unwrap_or(0),
+        labels: labels.to_vec(),
+    };
+    let mut text = serde_json::to_string(&serde_json::to_value(&kopf)?)?;
+    text.push('\n');
+    for s in seiten.iter().filter(|s| !s.text.trim().is_empty()) {
+        let zeile = SeitenText {
+            seite: s.seite,
+            text: s.text.trim().to_string(),
+        };
+        text.push_str(&serde_json::to_string(&serde_json::to_value(&zeile)?)?);
+        text.push('\n');
+    }
+    write_atomic(&datei(vault, quelle), text.as_bytes())
+}
+
+/// The text of a PDF: `None` if it was not read yet. Exams kept back are refused.
+pub fn lesen(vault: &Vault, quelle: &str) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
+    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
+        return Err(Error::Rejected(
+            "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
+        ));
+    }
+    match std::fs::read_to_string(datei(vault, quelle)) {
+        Ok(t) => Ok(aus_text(&t)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The pages with text of a PDF whose text the app has not read yet, from page `ab` on, read now
+/// with lopdf: `n` and one more, so the caller knows where to go on, as with a read text
+/// (test F41: the tutor gave up on „noch nicht eingelesen“). Not kept: lopdf reads rougher than
+/// the app's pdf.js, which still reads the whole file later. `None` where there is no such PDF,
+/// it is over [`MAX_BYTES`] or no PDF lopdf can open. Exams kept back are refused.
+pub fn sofort(
+    vault: &Vault,
+    quelle: &str,
+    ab: u32,
+    n: usize,
+) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
+    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
+        return Err(Error::Rejected(
+            "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
+        ));
+    }
+    let Some(f) = pdf::fund(vault, quelle)? else {
+        return Ok(None);
+    };
+    if std::fs::metadata(&f.pfad).map_or(true, |m| m.len() > MAX_BYTES) {
+        return Ok(None);
+    }
+    let Ok(doc) = lopdf::Document::load(&f.pfad) else {
+        return Ok(None);
+    };
+    let gesamt = doc.get_pages().len() as u32;
+    // Pages without text are skipped as in a read text: a scanned page between costs nothing.
+    let text = (ab..=gesamt)
+        .filter_map(|s| {
+            let t = doc.extract_text(&[s]).ok()?;
+            let t = t.trim();
+            (!t.is_empty()).then(|| SeitenText {
+                seite: s,
+                text: t.to_string(),
+            })
+        })
+        .take(n.saturating_add(1))
+        .collect();
+    let kopf = Kopf {
+        titel: titel_von(&f.quelle),
+        stempel: stempel(&f.pfad).unwrap_or_default(),
+        seiten: gesamt,
+        quelle: f.quelle,
+        labels: Vec::new(),
+    };
+    Ok(Some((kopf, text)))
+}
+
+/// The pages of a PDF's text if it was read as the file is now: `None` if not read yet, or not
+/// since it changed (its pages may have moved). A page without text is missing.
+pub fn aktuell(vault: &Vault, quelle: &str) -> Result<Option<Vec<SeitenText>>> {
+    let Some((kopf, seiten)) = lesen(vault, quelle)? else {
+        return Ok(None);
+    };
+    let jetzt = pdf::finde(vault, quelle)?.and_then(|p| stempel(&p));
+    Ok((jetzt.as_deref() == Some(kopf.stempel.as_str())).then_some(seiten))
+}
+
+/// The head of the text file at `rel` (a search hit), to name its PDF.
+pub fn kopf(vault: &Vault, rel: &str) -> Option<Kopf> {
+    ist_textdatei(rel)
+        .then(|| kopf_von(&vault.root().join(rel)))
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests;

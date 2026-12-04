@@ -1,0 +1,874 @@
+use std::future::Future;
+
+use lern_core::dialog::{Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, Zug};
+use lern_core::korrektur::FOTO_TOKENS;
+use serde_json::{json, Value};
+
+use crate::anbieter::Anbieter;
+use crate::gefuehrt::Modellwahl;
+use crate::sse::{SseLeser, Zaehler};
+use crate::{geheime_kopfzeile, http_client, netzfehler, nur_ok, HttpFehler, STANDARD_MAX_TOKENS};
+
+pub const OPENAI_URL: &str = "https://api.openai.com";
+pub const OPENAI_MODELL: &str = "gpt-6.1-sol";
+
+/// OpenAI models offered in the settings dialog, in display order.
+pub const OPENAI_MODELLE: &[Modellwahl] = &[
+    Modellwahl {
+        id: "gpt-6.1-sol",
+        name: "GPT-6.1 Sol (normal)",
+        hinweis: "Erklärt und nutzt Werkzeuge (Empfehlung)",
+    },
+    Modellwahl {
+        id: "gpt-6-luna",
+        name: "GPT-6 Luna (schnell)",
+        hinweis: "Leichte Rückfragen, günstig",
+    },
+    Modellwahl {
+        id: "gpt-6.2-sol",
+        name: "GPT-6.2 Sol",
+        hinweis: "Erklärt und nutzt Werkzeuge",
+    },
+    Modellwahl {
+        id: "gpt-6.2-astra",
+        name: "GPT-6.2 Astra",
+        hinweis: "Schwere Herleitungen, teurer",
+    },
+    Modellwahl {
+        id: "gpt-6.1-terra",
+        name: "GPT-6.1 Terra",
+        hinweis: "Kompakt und zügig",
+    },
+    Modellwahl {
+        id: "gpt-6-astra",
+        name: "GPT-6 Astra",
+        hinweis: "Schwere Herleitungen, teurer",
+    },
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenAiKonfig {
+    /// Without trailing slash; the test server replaces it.
+    pub basis_url: String,
+    pub modell: String,
+    pub max_tokens: u32,
+    /// ChatGPT subscription OAuth route: omits `max_output_tokens` and skips budget/expense logging.
+    pub abo: bool,
+    /// `reasoning.effort` (`low`, `medium`, `high`); `None` leaves it to the model (0.7, K8).
+    pub aufwand: Option<String>,
+}
+
+impl Default for OpenAiKonfig {
+    fn default() -> Self {
+        OpenAiKonfig {
+            basis_url: OPENAI_URL.into(),
+            modell: OPENAI_MODELL.into(),
+            max_tokens: STANDARD_MAX_TOKENS,
+            abo: false,
+            aufwand: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct OpenAi {
+    http: reqwest::Client,
+    konfig: OpenAiKonfig,
+    api_key: String,
+    verbindung: Option<String>,
+}
+
+/// Never prints the key.
+impl std::fmt::Debug for OpenAi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAi")
+            .field("konfig", &self.konfig)
+            .field("api_key", &"<verborgen>")
+            .field("verbindung", &self.verbindung)
+            .finish()
+    }
+}
+
+impl OpenAi {
+    pub fn neu(api_key: &str, konfig: OpenAiKonfig) -> Result<Self, HttpFehler> {
+        let http = http_client()?;
+        Ok(OpenAi {
+            http,
+            konfig,
+            api_key: api_key.to_string(),
+            verbindung: None,
+        })
+    }
+
+    /// The connection this key belongs to (`verbindungen.json`).
+    pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
+        self.verbindung = verbindung;
+        self
+    }
+
+    pub fn konfig(&self) -> &OpenAiKonfig {
+        &self.konfig
+    }
+
+    pub fn body(&self, bitte: &Bitte) -> Value {
+        let mut body = bitte_aus(bitte, &self.konfig.modell, self.konfig.max_tokens);
+        if self.konfig.abo {
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("max_output_tokens");
+            }
+        }
+        if let Some(a) = &self.konfig.aufwand {
+            body["reasoning"] = json!({ "effort": a });
+        }
+        body
+    }
+
+    /// Marked sensitive so the bearer token never shows up in debug output.
+    fn auth_header(&self) -> Result<reqwest::header::HeaderValue, HttpFehler> {
+        geheime_kopfzeile(&format!("Bearer {}", self.api_key))
+    }
+
+    /// Whether the key works, for "Verbindung testen": the list of models costs no tokens.
+    pub async fn pruefen(&self) -> Result<(), HttpFehler> {
+        let url = format!("{}/v1/models", self.konfig.basis_url.trim_end_matches('/'));
+        let antwort = self
+            .http
+            .get(url)
+            .header("authorization", self.auth_header()?)
+            .send()
+            .await
+            .map_err(netzfehler)?;
+        nur_ok(antwort).await.map(drop)
+    }
+
+    async fn senden(
+        &self,
+        bitte: &Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Zug, HttpFehler> {
+        let url = format!(
+            "{}/v1/responses",
+            self.konfig.basis_url.trim_end_matches('/')
+        );
+        let body = self.body(bitte);
+        let antwort = self
+            .http
+            .post(url)
+            .header("authorization", self.auth_header()?)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(netzfehler)?;
+
+        let mut antwort = nur_ok(antwort).await?;
+        let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens);
+        loop {
+            match antwort.chunk().await {
+                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
+                Ok(None) => return sammler.ende(),
+                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+            }
+        }
+    }
+}
+
+impl Anbieter for OpenAi {
+    fn modell_name(&self) -> &str {
+        &self.konfig.modell
+    }
+
+    fn antwort_grenze(&self) -> u32 {
+        self.konfig.max_tokens
+    }
+
+    fn schaetze_bitte(&self, bitte: &Bitte) -> u64 {
+        let mut body = self.body(bitte);
+        let fotos = zaehle_und_entferne_bilder(&mut body["input"]);
+        let zeichen = body.to_string().len() as u64;
+        (zeichen / 4).saturating_add(fotos * FOTO_TOKENS)
+    }
+
+    fn verbindung(&self) -> Option<&str> {
+        self.verbindung.as_deref()
+    }
+
+    fn kostet(&self) -> bool {
+        !self.konfig.abo
+    }
+
+    fn sende_bitte(
+        &self,
+        bitte: &Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        self.senden(bitte, text)
+    }
+}
+
+/// Counts and removes `input_image` entries so base64 payloads don't inflate token estimates.
+fn zaehle_und_entferne_bilder(input: &mut Value) -> u64 {
+    let Some(items) = input.as_array_mut() else {
+        return 0;
+    };
+    let mut fotos = 0u64;
+    for item in items {
+        if let Some(content) = item.get_mut("content").and_then(Value::as_array_mut) {
+            let vorher = content.len();
+            content.retain(|c| c["type"].as_str() != Some("input_image"));
+            fotos += (vorher - content.len()) as u64;
+        }
+    }
+    fotos
+}
+
+/// Translates a provider-agnostic `Bitte` into an OpenAI Responses API JSON body.
+/// `store: false` with `include: ["reasoning.encrypted_content"]` keeps learner data stateless.
+pub fn bitte_aus(bitte: &Bitte, modell: &str, max_tokens: u32) -> Value {
+    let mut input = Vec::new();
+    for nachricht in &bitte.nachrichten {
+        nachricht_einreihen(nachricht, &mut input);
+    }
+
+    let mut body = json!({
+        "model": modell,
+        "instructions": bitte.system,
+        "input": input,
+        "max_output_tokens": max_tokens,
+        "stream": true,
+        "store": false,
+        "include": ["reasoning.encrypted_content"],
+    });
+
+    if !bitte.werkzeuge.is_empty() {
+        let tools: Vec<Value> = bitte
+            .werkzeuge
+            .iter()
+            .map(|w| {
+                json!({
+                    "type": "function",
+                    "name": w.name,
+                    "description": w.beschreibung,
+                    "parameters": w.schema,
+                    // Our schemas do not set additionalProperties: false or require every property.
+                    "strict": false,
+                })
+            })
+            .collect();
+        body["tools"] = Value::Array(tools);
+        body["parallel_tool_calls"] = Value::Bool(bitte.wahl == Wahl::Parallel);
+        body["tool_choice"] = Value::String(
+            match bitte.wahl {
+                Wahl::Auto | Wahl::Parallel => "auto",
+                Wahl::Keine => "none",
+            }
+            .into(),
+        );
+    }
+
+    body
+}
+
+fn nachricht_einreihen(nachricht: &Nachricht, input: &mut Vec<Value>) {
+    match nachricht.rolle {
+        Rolle::Nutzer => {
+            let mut nutzer_inhalt = Vec::new();
+            for teil in &nachricht.teile {
+                match teil {
+                    Teil::Text(t) => nutzer_inhalt.push(json!({"type": "input_text", "text": t})),
+                    Teil::Bild { medientyp, daten } => nutzer_inhalt.push(json!({
+                        "type": "input_image",
+                        "image_url": format!("data:{medientyp};base64,{daten}"),
+                    })),
+                    Teil::Ergebnis { id, text, .. } => {
+                        if !nutzer_inhalt.is_empty() {
+                            input.push(json!({
+                                "role": "user",
+                                "content": std::mem::take(&mut nutzer_inhalt),
+                            }));
+                        }
+                        input.push(json!({
+                            "type": "function_call_output",
+                            "call_id": id,
+                            "output": text,
+                        }));
+                    }
+                    Teil::Aufruf(_) => {}
+                }
+            }
+            if !nutzer_inhalt.is_empty() {
+                input.push(json!({
+                    "role": "user",
+                    "content": nutzer_inhalt,
+                }));
+            }
+        }
+        Rolle::Modell => {
+            if let Some(roh) = &nachricht.roh {
+                match roh {
+                    Value::Array(items) => input.extend(items.iter().cloned()),
+                    anderes => input.push(anderes.clone()),
+                }
+                return;
+            }
+            for teil in &nachricht.teile {
+                match teil {
+                    Teil::Text(t) if !t.is_empty() => {
+                        input.push(json!({"role": "assistant", "content": t}));
+                    }
+                    Teil::Aufruf(a) => {
+                        input.push(json!({
+                            "type": "function_call",
+                            "call_id": a.id,
+                            "name": a.name,
+                            "arguments": a.eingabe.to_string(),
+                        }));
+                    }
+                    Teil::Text(_) | Teil::Bild { .. } | Teil::Ergebnis { .. } => {}
+                }
+            }
+        }
+    }
+}
+
+/// I/O-free SSE collector for the OpenAI Responses API.
+pub struct OpenAiSammler {
+    sse: SseLeser,
+    modell: String,
+    z: Zaehler,
+    text: String,
+    aufrufe: Vec<WerkzeugAufruf>,
+    roh: Vec<Value>,
+    stop: Option<Stop>,
+    fertig: bool,
+}
+
+impl OpenAiSammler {
+    pub fn neu(modell: &str, max_tokens: u32) -> Self {
+        OpenAiSammler {
+            sse: SseLeser::default(),
+            modell: modell.to_string(),
+            z: Zaehler::neu(max_tokens),
+            text: String::new(),
+            aufrufe: Vec::new(),
+            roh: Vec::new(),
+            stop: None,
+            fertig: false,
+        }
+    }
+
+    /// Feeds one chunk of the body; complete SSE events are processed.
+    pub fn stueck(
+        &mut self,
+        bytes: &[u8],
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), HttpFehler> {
+        self.sse.fuettern(bytes);
+        while let Some((event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
+            self.ereignis(event.as_deref(), &data, text)?;
+        }
+        Ok(())
+    }
+
+    fn ereignis(
+        &mut self,
+        event: Option<&str>,
+        data: &str,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), HttpFehler> {
+        let v: Value =
+            serde_json::from_str(data).map_err(|_| self.abbruch("kaputte Zeile im Datenstrom"))?;
+        let typ = event
+            .filter(|e| !e.is_empty())
+            .or_else(|| v["type"].as_str())
+            .unwrap_or("");
+        match typ {
+            "response.created" => {
+                self.z.gestartet = true;
+                self.uebernimm_modell(&v["response"]);
+            }
+            "response.output_text.delta" => {
+                self.z.gestartet = true;
+                if let Some(d) = v["delta"].as_str() {
+                    if !d.is_empty() {
+                        self.text.push_str(d);
+                        text(d);
+                    }
+                }
+            }
+            "response.output_item.done" => {
+                self.z.gestartet = true;
+                let item = &v["item"];
+                if !item.is_null() {
+                    self.roh.push(item.clone());
+                    if item["type"].as_str() == Some("function_call") {
+                        self.merke_aufruf(item);
+                    }
+                }
+            }
+            "response.completed" => {
+                self.z.gestartet = true;
+                self.fertig = true;
+                self.uebernimm_antwort(&v["response"]);
+            }
+            "response.incomplete" => {
+                self.z.gestartet = true;
+                self.fertig = true;
+                let resp = &v["response"];
+                self.uebernimm_antwort(resp);
+                let grund = resp["incomplete_details"]["reason"].as_str().unwrap_or("");
+                self.stop = Some(match grund {
+                    "max_output_tokens" => Stop::Laenge,
+                    "content_filter" => Stop::Ablehnung,
+                    anderes => Stop::Anders(anderes.to_string()),
+                });
+            }
+            "response.failed" => {
+                self.uebernimm_antwort(&v["response"]);
+                let meldung = v["response"]["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Antwort fehlgeschlagen.");
+                return Err(self.z.fehler(meldung));
+            }
+            "error" => {
+                let meldung = v["error"]["message"]
+                    .as_str()
+                    .or_else(|| v["message"].as_str())
+                    .unwrap_or("Fehler im Antwortstrom.");
+                return Err(self.z.fehler(meldung));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn uebernimm_modell(&mut self, resp: &Value) {
+        if let Some(modell) = resp["model"].as_str() {
+            if !modell.is_empty() {
+                self.modell = modell.to_string();
+            }
+        }
+    }
+
+    fn uebernimm_antwort(&mut self, resp: &Value) {
+        self.uebernimm_modell(resp);
+        let u = &resp["usage"];
+        if u.is_null() {
+            return;
+        }
+        if let Some(ein) = u["input_tokens"].as_u64() {
+            let cached = u["input_tokens_details"]["cached_tokens"].as_u64();
+            self.z.verbrauch.tokens_ein = ein.saturating_sub(cached.unwrap_or(0));
+            if let Some(c) = cached {
+                self.z.verbrauch.tokens_cache_lesen = Some(c);
+            }
+        }
+        if let Some(aus) = u["output_tokens"].as_u64() {
+            self.z.ausgabe_gemeldet = true;
+            self.z.verbrauch.tokens_aus = aus;
+        }
+    }
+
+    fn merke_aufruf(&mut self, item: &Value) {
+        let id = item["call_id"]
+            .as_str()
+            .or_else(|| item["id"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let name = item["name"].as_str().unwrap_or("").to_string();
+        let eingabe = item["arguments"]
+            .as_str()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| json!({}));
+        self.aufrufe.push(WerkzeugAufruf { id, name, eingabe });
+    }
+
+    pub fn abbruch(&self, meldung: &str) -> HttpFehler {
+        self.z.abbruch(meldung)
+    }
+
+    /// End of the body: only a stream with `response.completed` or `response.incomplete` is complete.
+    pub fn ende(mut self) -> Result<Zug, HttpFehler> {
+        if !self.sse.leer() || !self.fertig {
+            return Err(self.abbruch("Verbindung vor dem Ende abgebrochen"));
+        }
+        let stop = self.stop.take().unwrap_or(if self.aufrufe.is_empty() {
+            Stop::Ende
+        } else {
+            Stop::Werkzeug
+        });
+        let roh = (!self.roh.is_empty()).then_some(Value::Array(self.roh));
+        Ok(Zug {
+            modell: self.modell,
+            text: self.text,
+            aufrufe: self.aufrufe,
+            stop,
+            verbrauch: self.z.verbrauch,
+            roh,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lern_core::dialog::WerkzeugDef;
+    use lern_core::skills;
+
+    use super::*;
+
+    fn test_bitte() -> Bitte {
+        Bitte {
+            system: "Du bist ein Tutor.".into(),
+            nachrichten: vec![
+                Nachricht::nutzer("Was ist 1/2 + 1/3?"),
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![
+                        Teil::Text("Ich schaue nach.".into()),
+                        Teil::Aufruf(WerkzeugAufruf {
+                            id: "call_1".into(),
+                            name: "brett_block".into(),
+                            eingabe: json!({"a": 1}),
+                        }),
+                    ],
+                    roh: None,
+                },
+                Nachricht {
+                    rolle: Rolle::Nutzer,
+                    teile: vec![Teil::Ergebnis {
+                        id: "call_1".into(),
+                        text: "ok".into(),
+                        fehler: false,
+                    }],
+                    roh: None,
+                },
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Fertig.".into())],
+                    roh: Some(json!([
+                        {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc_123"},
+                        {"type": "function_call", "call_id": "call_2", "name": "brett_lege", "arguments": "{\"x\":1}"},
+                    ])),
+                },
+                Nachricht {
+                    rolle: Rolle::Nutzer,
+                    teile: vec![
+                        Teil::Bild {
+                            medientyp: "image/png".into(),
+                            daten: "AAAA".into(),
+                        },
+                        Teil::Text("Siehst du das?".into()),
+                    ],
+                    roh: None,
+                },
+            ],
+            werkzeuge: vec![WerkzeugDef {
+                name: "brett_block".into(),
+                beschreibung: "Schreibt einen Block.".into(),
+                schema: json!({"type": "object"}),
+            }],
+            wahl: Wahl::Auto,
+        }
+    }
+
+    fn sse_event(typ: &str, data: Value) -> Vec<u8> {
+        format!("event: {typ}\ndata: {data}\n\n").into_bytes()
+    }
+
+    #[test]
+    fn request_shape_covers_stateless_tools_images_raw_and_history() {
+        let mut bitte = test_bitte();
+        let body = bitte_aus(&bitte, "gpt-6.1-sol", 2048);
+
+        assert_eq!(body["model"], "gpt-6.1-sol");
+        assert_eq!(body["instructions"], "Du bist ein Tutor.");
+        assert_eq!(body["max_output_tokens"], 2048);
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert!(body.get("reasoning").is_none());
+        assert_eq!(body["parallel_tool_calls"], false);
+        assert_eq!(body["tool_choice"], "auto");
+        assert_eq!(
+            body["tools"],
+            json!([{
+                "type": "function",
+                "name": "brett_block",
+                "description": "Schreibt einen Block.",
+                "parameters": {"type": "object"},
+                "strict": false,
+            }])
+        );
+
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(
+            input[0],
+            json!({"role": "user", "content": [{"type": "input_text", "text": "Was ist 1/2 + 1/3?"}]})
+        );
+        // Log history without raw items expands into assistant text + function_call.
+        assert_eq!(
+            input[1],
+            json!({"role": "assistant", "content": "Ich schaue nach."})
+        );
+        assert_eq!(
+            input[2],
+            json!({"type": "function_call", "call_id": "call_1", "name": "brett_block", "arguments": "{\"a\":1}"})
+        );
+        assert_eq!(
+            input[3],
+            json!({"type": "function_call_output", "call_id": "call_1", "output": "ok"})
+        );
+        // Message with raw items keeps reasoning + function_call verbatim.
+        assert_eq!(
+            input[4],
+            json!({"type": "reasoning", "id": "rs_1", "encrypted_content": "enc_123"})
+        );
+        assert_eq!(
+            input[5],
+            json!({"type": "function_call", "call_id": "call_2", "name": "brett_lege", "arguments": "{\"x\":1}"})
+        );
+        // Image becomes a data URL inside input_image.
+        assert_eq!(
+            input[6],
+            json!({
+                "role": "user",
+                "content": [
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                    {"type": "input_text", "text": "Siehst du das?"},
+                ],
+            })
+        );
+
+        bitte.wahl = Wahl::Parallel;
+        let parallel_body = bitte_aus(&bitte, "gpt-6.1-sol", 512);
+        assert_eq!(parallel_body["parallel_tool_calls"], true);
+        assert_eq!(parallel_body["tool_choice"], "auto");
+
+        bitte.wahl = Wahl::Keine;
+        let none_body = bitte_aus(&bitte, "gpt-6.1-sol", 512);
+        assert_eq!(none_body["tool_choice"], "none");
+    }
+
+    #[test]
+    fn stream_collector_handles_chunks_tools_cache_and_failures() {
+        // Complete answer with text deltas, tool call (and malformed JSON fallback), and cached usage.
+        let mut strom = Vec::new();
+        strom.extend_from_slice(&sse_event(
+            "response.created",
+            json!({"response": {"model": "gpt-6.1-sol-2026-11-01"}}),
+        ));
+        strom.extend_from_slice(&sse_event(
+            "response.output_item.done",
+            json!({"item": {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc"}}),
+        ));
+        strom.extend_from_slice(&sse_event(
+            "response.output_text.delta",
+            json!({"delta": "Hal"}),
+        ));
+        strom.extend_from_slice(&sse_event(
+            "response.output_text.delta",
+            json!({"delta": "lo"}),
+        ));
+        strom.extend_from_slice(&sse_event(
+            "response.output_item.done",
+            json!({"item": {"type": "function_call", "call_id": "call_ok", "name": "brett_lege", "arguments": "{\"n\":1}"}}),
+        ));
+        strom.extend_from_slice(&sse_event(
+            "response.output_item.done",
+            json!({"item": {"type": "function_call", "call_id": "call_bad", "name": "frage_stellen", "arguments": "{kaputt"}}),
+        ));
+        strom.extend_from_slice(&sse_event(
+            "response.completed",
+            json!({
+                "response": {
+                    "model": "gpt-6.1-sol-2026-11-01",
+                    "usage": {
+                        "input_tokens": 1000,
+                        "input_tokens_details": {"cached_tokens": 300},
+                        "output_tokens": 42
+                    }
+                }
+            }),
+        ));
+
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 500);
+        let mut gestreamt = String::new();
+        for stueck in strom.chunks(7) {
+            s.stueck(stueck, &mut |t| gestreamt.push_str(t)).unwrap();
+        }
+        let zug = s.ende().unwrap();
+        assert_eq!(gestreamt, "Hallo");
+        assert_eq!(zug.text, "Hallo");
+        assert_eq!(zug.modell, "gpt-6.1-sol-2026-11-01");
+        assert_eq!(zug.stop, Stop::Werkzeug);
+        assert_eq!(zug.aufrufe.len(), 2);
+        assert_eq!(zug.aufrufe[0].eingabe, json!({"n": 1}));
+        assert_eq!(zug.aufrufe[1].eingabe, json!({}));
+        assert_eq!(zug.verbrauch.tokens_ein, 700);
+        assert_eq!(zug.verbrauch.tokens_cache_lesen, Some(300));
+        assert_eq!(zug.verbrauch.tokens_aus, 42);
+        assert_eq!(zug.roh.as_ref().unwrap().as_array().unwrap().len(), 3);
+
+        // Incomplete due to token limit.
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 100);
+        s.stueck(
+            &sse_event(
+                "response.incomplete",
+                json!({"response": {"incomplete_details": {"reason": "max_output_tokens"}, "usage": {"input_tokens": 50, "output_tokens": 100}}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(s.ende().unwrap().stop, Stop::Laenge);
+
+        // Failed response returns worst-case usage (`max_tokens` when output is missing).
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 800);
+        s.stueck(
+            &sse_event(
+                "response.created",
+                json!({"response": {"model": "gpt-6.1-sol"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        let err = s
+            .stueck(
+                &sse_event(
+                    "response.failed",
+                    json!({"response": {"error": {"message": "Modell überlastet"}}}),
+                ),
+                &mut |_| {},
+            )
+            .unwrap_err();
+        match err {
+            HttpFehler::Stream { meldung, verbrauch } => {
+                assert_eq!(meldung, "Modell überlastet");
+                assert_eq!(verbrauch.unwrap().tokens_aus, 800);
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+
+        // Stream ending before `response.completed` reports truncation with worst-case usage.
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 256);
+        s.stueck(
+            &sse_event("response.output_text.delta", json!({"delta": "Anfang"})),
+            &mut |_| {},
+        )
+        .unwrap();
+        match s.ende().unwrap_err() {
+            HttpFehler::Stream { verbrauch, .. } => {
+                assert_eq!(verbrauch.unwrap().tokens_aus, 256);
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn status_errors_map_and_debug_hides_key() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let client = OpenAi::neu("sk-geheim-1234", OpenAiKonfig::default()).unwrap();
+        let debug = format!("{client:?}");
+        assert!(!debug.contains("sk-geheim-1234"));
+        assert!(debug.contains("<verborgen>"));
+
+        async fn ein_status(antwort_roh: &'static str) -> HttpFehler {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let adr = l.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf).await;
+                s.write_all(antwort_roh.as_bytes()).await.unwrap();
+            });
+            let c = OpenAi::neu(
+                "sk-test",
+                OpenAiKonfig {
+                    basis_url: format!("http://{adr}"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            c.pruefen().await.unwrap_err()
+        }
+
+        assert!(matches!(
+            ein_status("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n").await,
+            HttpFehler::Unberechtigt
+        ));
+        assert!(matches!(
+            ein_status("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n").await,
+            HttpFehler::ZuViele { retry_after } if retry_after == Some(std::time::Duration::from_secs(7))
+        ));
+        assert!(matches!(
+            ein_status("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n").await,
+            HttpFehler::Server { status: 503 }
+        ));
+        let body_400 = r#"{"error":{"message":"Ungültiges Schema"}}"#;
+        let resp_400: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n{body_400}",
+                body_400.len()
+            )
+            .into_boxed_str(),
+        );
+        assert!(matches!(
+            ein_status(resp_400).await,
+            HttpFehler::Anfrage { status: 400, meldung } if meldung == "Ungültiges Schema"
+        ));
+    }
+
+    #[test]
+    fn free_tutor_tool_names_match_openai_pattern() {
+        let wahl = skills::waehle(skills::FREI);
+        assert!(!wahl.is_empty());
+        for skill in &wahl {
+            for name in &skill.werkzeuge {
+                assert!(
+                    (1..=64).contains(&name.len())
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+                    "ungültiger Werkzeugname: {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_effort_goes_along_as_reasoning_effort() {
+        let mit = |aufwand: Option<&str>| {
+            OpenAi::neu(
+                "k",
+                OpenAiKonfig {
+                    aufwand: aufwand.map(String::from),
+                    ..OpenAiKonfig::default()
+                },
+            )
+            .unwrap()
+            .body(&test_bitte())
+        };
+        assert_eq!(mit(Some("low"))["reasoning"], json!({"effort": "low"}));
+        assert!(mit(None).get("reasoning").is_none());
+    }
+
+    #[test]
+    fn subscription_request_omits_max_output_tokens_and_skips_cost() {
+        let client = OpenAi::neu(
+            "oauth-token",
+            OpenAiKonfig {
+                abo: true,
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        assert!(!client.kostet());
+
+        let body = client.body(&test_bitte());
+        assert!(body.get("max_output_tokens").is_none());
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["instructions"], "Du bist ein Tutor.");
+    }
+}

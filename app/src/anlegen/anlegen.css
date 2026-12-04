@@ -1,0 +1,82 @@
+/* Setting up an exam or a field: one question at a time, nothing else on the page. */
+.anlegen {
+  max-width: 44rem;
+}
+.anlegen-schritt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+.anlegen-schritt input:not([type="date"]) {
+  width: 100%;
+  max-width: 28em;
+}
+.anlegen-schritt .bestand {
+  width: 100%;
+}
+.anlegen-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin-top: var(--s2);
+}
+.anlegen-zuletzt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+}
+
+.bestand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.bestand-spalten {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--s4);
+}
+.bestand-spalte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.bestand-auftrag {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+.bestand-text {
+  width: 100%;
+  max-height: 20em;
+  overflow: auto;
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+/* On the list of subjects: the two ways in, quiet next to the title. */
+.faecher-neu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.gebiete-block {
+  margin-top: var(--s8);
+}
+.gebiete-block h2 {
+  margin-bottom: var(--s1);
+}
+.gebiete-block .cortex-liste {
+  margin-top: var(--s3);
+}
+.bestand-klappe {
+  flex: 1 0 100%;
+}

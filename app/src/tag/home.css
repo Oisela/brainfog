@@ -1,0 +1,113 @@
+/* Home, tab "Heute" (0.8.20, S2): one running page, no tiles. Each part is a column of text with its
+   small sketch beside it; only "Dein Tag" is framed. Nothing has a fixed width, so a narrow or wide
+   window only changes line length, never the order (Testpunkt 26). */
+.home-abschnitt {
+  display: flex;
+  gap: var(--s6);
+  align-items: flex-start;
+  max-width: var(--seite-max, none);
+  min-width: 0;
+}
+.home-abschnitt + .home-abschnitt {
+  padding-top: var(--s4);
+}
+.home-inhalt {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--s3);
+}
+.home-inhalt h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+  margin: 0;
+}
+.home-abschnitt > .skizze {
+  flex: none;
+}
+@media (max-width: 760px) {
+  .home-abschnitt > .skizze {
+    display: none;
+  }
+}
+
+.home-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+.home-liste li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  padding: var(--s1) 0;
+  min-width: 0;
+}
+.home-liste li > button,
+.home-liste li > label,
+.home-liste li > span:first-child {
+  flex: 1 1 16em;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.home-liste label {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  cursor: pointer;
+}
+.home-liste input[type="checkbox"] {
+  accent-color: var(--accent);
+  flex: none;
+}
+.home-liste li.fertig > button {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.home-wann,
+.home-rest {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.home-pruefungen li > button {
+  flex: 0 1 auto;
+}
+.home-bereit {
+  flex: 1 1 100%;
+  display: grid;
+  gap: var(--s1);
+}
+
+.home-weiter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0;
+}
+
+.home-frist-neu,
+.home-tiefer {
+  margin: 0;
+}
+.home-frist-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+.home-frist-form input {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.home-frist-form p {
+  flex-basis: 100%;
+  margin: 0;
+}

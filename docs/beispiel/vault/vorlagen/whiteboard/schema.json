@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Whiteboard: eine Erklärung entsteht Schritt für Schritt",
+  "description": "Eine Tafel 160 × 90 Einheiten (16 : 9, Ursprung links oben, x nach rechts, y nach unten). Jeder Schritt hat einen Satz (Untertitel) und blendet seine Elemente an ihrem festen Platz ein: Kästen, Skizzen, Pfeile, Texte, Formeln, freies SVG. Was erschienen ist, bleibt stehen, bis ein Schritt mit `leeren` kommt. Die Lage steht in den Daten und wird nie neu angeordnet: Der Lernende merkt sich Inhalte über ihren Ort. Abspielen geht von selbst weiter und hält nach Schritten mit `halt` (Denkpause). Unten mittig steht der Untertitel: dort nichts Wichtiges hinsetzen (etwa y über 76 in der Mitte). Schriftgrößen: Text und Formeln etwa 4,5 Einheiten hoch je Zeile, ein Kasten von 44 Einheiten Breite fasst rund 18 Zeichen je Zeile.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["titel", "schritte"],
+  "examples": [
+    {
+      "schritte": [
+        {
+          "formeln": [{ "formel": "$\\vec E = \\begin{pmatrix} E_{0x} \\cos(\\omega t) \\\\ E_{0y} \\cos(\\omega t - \\delta) \\end{pmatrix}$", "x": 32, "y": 9 }],
+          "satz": "Zwei senkrechte Komponenten mit dem Phasenunterschied $\\delta$ legen fest, welche Bahn die Spitze von $\\vec E$ läuft.",
+          "svg": [{ "b": 34, "h": 14, "svg": "<svg viewBox=\"0 0 34 14\"><path d=\"M1 7 C4 0 7 0 9.5 7 S15 14 18 7 S23 0 26 7\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.6\"/><path d=\"M27 7 H33 M31 5.5 L33 7 L31 8.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.5\"/></svg>", "x": 118, "y": 8 }],
+          "titel": "Ansatz"
+        },
+        {
+          "formeln": [{ "farbe": "gruen", "formel": "$\\delta = n\\pi$", "x": 28, "y": 59 }],
+          "kaesten": [{ "b": 44, "farbe": "gruen", "h": 40, "titel": "Linear", "x": 6, "y": 30 }],
+          "pfeile": [{ "farbe": "gruen", "nach": [38, 35], "von": [18, 55] }],
+          "satz": "Bei $\\delta = n\\pi$ schwingen beide im Takt: Die Spitze pendelt auf einer Geraden.",
+          "skizzen": [{ "b": 32, "farbe": "muted", "form": "achsen", "h": 24, "x": 12, "y": 33 }],
+          "titel": "Linear"
+        },
+        {
+          "formeln": [{ "farbe": "accent", "formel": "$\\delta = \\tfrac{\\pi}{2},\\ E_{0x} = E_{0y}$", "x": 80, "y": 59 }],
+          "halt": true,
+          "kaesten": [{ "b": 44, "farbe": "accent", "h": 40, "titel": "Zirkular", "x": 58, "y": 30 }],
+          "satz": "Bei gleichen Amplituden und $\\delta = \\pi/2$ läuft sie auf einem Kreis. Warum gerade ein Kreis? Erst überlegen, dann weiter.",
+          "skizzen": [
+            { "b": 32, "farbe": "muted", "form": "achsen", "h": 24, "x": 64, "y": 33 },
+            { "b": 20, "farbe": "accent", "form": "kreis", "h": 20, "x": 70, "y": 35 }
+          ],
+          "titel": "Zirkular"
+        },
+        {
+          "formeln": [{ "farbe": "accent", "formel": "$E_x^2 + E_y^2 = E_0^2$", "x": 80, "y": 72 }],
+          "satz": "Mit $\\cos(x - \\pi/2) = \\sin x$ wird aus $E_y$ ein Sinus, und $\\cos^2 + \\sin^2 = 1$ ergibt die Kreisgleichung.",
+          "titel": "Kreisgleichung"
+        },
+        {
+          "formeln": [{ "farbe": "orange", "formel": "$\\delta\\ \\text{beliebig}$", "x": 132, "y": 59 }],
+          "kaesten": [{ "b": 44, "farbe": "orange", "h": 40, "titel": "Elliptisch", "x": 110, "y": 30 }],
+          "satz": "Bei jedem anderen $\\delta$ oder ungleichen Amplituden läuft die Spitze auf einer Ellipse.",
+          "skizzen": [
+            { "b": 32, "farbe": "muted", "form": "achsen", "h": 24, "x": 116, "y": 33 },
+            { "b": 24, "farbe": "orange", "form": "ellipse", "h": 12, "winkel_grad": 30, "x": 120, "y": 39 }
+          ],
+          "titel": "Elliptisch"
+        },
+        {
+          "satz": "Linear und zirkular sind Sonderfälle der Ellipse: Allgemein ist Licht elliptisch polarisiert.",
+          "texte": [{ "farbe": "muted", "groesse": "klein", "text": "allgemein: Ellipse", "x": 112, "y": 73 }],
+          "titel": "Zusammenhang"
+        }
+      ],
+      "titel": "Drei Arten der Polarisation"
+    }
+  ],
+  "properties": {
+    "titel": {
+      "type": "string",
+      "description": "Steht oben mittig auf der Tafel.",
+      "minLength": 1,
+      "maxLength": 100,
+      "examples": ["Drei Arten der Polarisation"]
+    },
+    "schritte": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["satz"],
+        "properties": {
+          "satz": {
+            "type": "string",
+            "description": "Der Untertitel des Schritts, ein bis zwei Sätze, Formeln in $…$.",
+            "minLength": 1,
+            "maxLength": 300,
+            "examples": ["Bei $\\delta = n\\pi$ schwingen beide im Takt."]
+          },
+          "titel": {
+            "type": "string",
+            "description": "Kurzer Name des Schritts für die Anzeige „Schritt 2 von 5“.",
+            "maxLength": 60,
+            "examples": ["Linear"]
+          },
+          "halt": {
+            "type": "boolean",
+            "description": "Nach diesem Schritt hält das Abspielen an (Denkpause, Vorhersage)."
+          },
+          "leeren": {
+            "type": "boolean",
+            "description": "Vor diesem Schritt wird die Tafel bis auf den Titel leer."
+          },
+          "quelle": {
+            "type": "object",
+            "description": "Die Stelle im PDF, auf die sich der Schritt stützt: `datei` und `seite` wie bei zeige_pdf, dazu `text` (eine Stelle der Seite) und/oder `bereich` (Rahmen in Anteilen der Seite 0..1 von links oben, wie `markiere.bereich`).",
+            "additionalProperties": false,
+            "required": ["datei", "seite"],
+            "properties": {
+              "datei": { "type": "string", "minLength": 1, "maxLength": 300, "examples": ["Optik/Skript.pdf"] },
+              "seite": { "type": "integer", "minimum": 1, "examples": [20] },
+              "text": { "type": "string", "minLength": 1, "maxLength": 300, "examples": ["Polarisationszustand"] },
+              "bereich": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y", "b", "h"],
+                "properties": {
+                  "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "y": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "b": { "type": "number", "minimum": 0, "maximum": 1, "examples": [0.5] },
+                  "h": { "type": "number", "minimum": 0, "maximum": 1, "examples": [0.2] }
+                }
+              }
+            }
+          },
+          "kaesten": {
+            "type": "array",
+            "description": "Rahmen mit Überschrift darüber. Inhalt sind die Skizzen, Texte und Formeln, die man hineinsetzt.",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y", "b", "h"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 20, "description": "Optionaler Name des Elements (a-z, 0-9, -), eindeutig in der Tafel, damit spätere Schritte darauf verweisen können." },
+                "x": { "type": "number", "minimum": 0, "maximum": 160 },
+                "y": { "type": "number", "minimum": 0, "maximum": 90 },
+                "b": { "type": "number", "minimum": 1, "maximum": 160 },
+                "h": { "type": "number", "minimum": 1, "maximum": 90 },
+                "titel": { "type": "string", "maxLength": 60, "examples": ["Linear"] },
+                "farbe": { "type": "string", "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"] }
+              }
+            }
+          },
+          "texte": {
+            "type": "array",
+            "description": "Text, links oben an (x, y), Formeln in $…$.",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y", "text"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 20, "description": "Optionaler Name des Elements (a-z, 0-9, -), eindeutig in der Tafel, damit spätere Schritte darauf verweisen können." },
+                "x": { "type": "number", "minimum": 0, "maximum": 160 },
+                "y": { "type": "number", "minimum": 0, "maximum": 90 },
+                "text": { "type": "string", "minLength": 1, "maxLength": 300, "examples": ["allgemein: Ellipse"] },
+                "groesse": { "type": "string", "enum": ["klein", "normal", "gross"] },
+                "farbe": { "type": "string", "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"] }
+              }
+            }
+          },
+          "formeln": {
+            "type": "array",
+            "description": "Formel in $…$, x ist ihre Mitte, y ihre Oberkante.",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y", "formel"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 20, "description": "Optionaler Name des Elements (a-z, 0-9, -), eindeutig in der Tafel, damit spätere Schritte darauf verweisen können." },
+                "x": { "type": "number", "minimum": 0, "maximum": 160 },
+                "y": { "type": "number", "minimum": 0, "maximum": 90 },
+                "formel": { "type": "string", "minLength": 1, "maxLength": 500, "examples": ["$\\delta = n\\pi$"] },
+                "farbe": { "type": "string", "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"] }
+              }
+            }
+          },
+          "pfeile": {
+            "type": "array",
+            "description": "Von [x, y] nach [x, y]; ohne Spitze (spitze: false) eine Strecke. `text` steht über der Mitte.",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["von", "nach"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 20, "description": "Optionaler Name des Elements (a-z, 0-9, -), eindeutig in der Tafel, damit spätere Schritte darauf verweisen können." },
+                "von": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0, "maximum": 160 }, "examples": [[18, 51]] },
+                "nach": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0, "maximum": 160 }, "examples": [[38, 31]] },
+                "spitze": { "type": "boolean", "default": true },
+                "gestrichelt": { "type": "boolean", "default": false },
+                "text": { "type": "string", "maxLength": 80 },
+                "farbe": { "type": "string", "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"] }
+              }
+            }
+          },
+          "skizzen": {
+            "type": "array",
+            "description": "Eine Form im Rechteck (x, y, b, h): achsen (Achsenkreuz durch die Mitte), kreis, ellipse (winkel_grad dreht sie gegen den Uhrzeigersinn), sinus (eine Periode über die Breite).",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["form", "x", "y", "b", "h"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 20, "description": "Optionaler Name des Elements (a-z, 0-9, -), eindeutig in der Tafel, damit spätere Schritte darauf verweisen können." },
+                "form": { "type": "string", "enum": ["achsen", "kreis", "ellipse", "sinus"] },
+                "x": { "type": "number", "minimum": 0, "maximum": 160 },
+                "y": { "type": "number", "minimum": 0, "maximum": 90 },
+                "b": { "type": "number", "minimum": 1, "maximum": 160 },
+                "h": { "type": "number", "minimum": 1, "maximum": 90 },
+                "winkel_grad": { "type": "number", "minimum": -360, "maximum": 360 },
+                "gestrichelt": { "type": "boolean", "default": false },
+                "farbe": { "type": "string", "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"] }
+              }
+            }
+          },
+          "svg": {
+            "type": "array",
+            "description": "Freies SVG für Skizzen, die die vier Formen nicht können (Strahlengang, Feldlinien): ein ganzes <svg viewBox=\"…\">…</svg>, eingepasst ins Rechteck (x, y, b, h). currentColor ist die Tintenfarbe. Ohne Skript, ohne Handler, ohne foreignObject, nichts nachladen.",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y", "b", "h", "svg"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 20, "description": "Optionaler Name des Elements (a-z, 0-9, -), eindeutig in der Tafel, damit spätere Schritte darauf verweisen können." },
+                "x": { "type": "number", "minimum": 0, "maximum": 160 },
+                "y": { "type": "number", "minimum": 0, "maximum": 90 },
+                "b": { "type": "number", "minimum": 1, "maximum": 160 },
+                "h": { "type": "number", "minimum": 1, "maximum": 90 },
+                "svg": { "type": "string", "minLength": 1, "maxLength": 20000, "examples": ["<svg viewBox=\"0 0 20 10\"><path d=\"M0 5 H20\" stroke=\"currentColor\"/></svg>"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

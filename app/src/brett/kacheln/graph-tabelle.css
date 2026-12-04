@@ -1,0 +1,208 @@
+/* Tiles `graph` and `tabelle` (0.6, I1). Not using `.brett-kasten` so pointer events reach controls. */
+
+.brett-el.brett-graph,
+.brett-el.brett-tabelle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-luft);
+  padding: var(--brett-abstand);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  white-space: normal;
+  font-size: var(--brett-schrift-notiz);
+  line-height: 22px;
+  overflow: hidden;
+}
+
+.brett-graph .brett-kasten-titel,
+.brett-tabelle .brett-kasten-titel {
+  position: static;
+  flex-shrink: 0;
+}
+
+.brett-graph-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brett-luft) var(--brett-abstand);
+  font-size: var(--brett-schrift-mini);
+  line-height: 18px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.brett-graph-legende-punkt {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1.5 * var(--brett-luft));
+}
+
+.brett-graph-farbe {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.brett-graph-svg {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: block;
+}
+
+.brett-graph-achse {
+  stroke: var(--muted);
+  stroke-width: 1.25;
+}
+
+.brett-graph-null {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.brett-graph-klein {
+  --brett-schrift-achse: 9px;
+}
+
+.brett-graph-gross {
+  --brett-schrift-achse: 15px;
+}
+
+.brett-graph-y,
+.brett-graph-x {
+  font-size: var(--brett-schrift-achse);
+  line-height: 1.3;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.brett-graph-y {
+  text-align: left;
+}
+
+.brett-graph-x {
+  text-align: center;
+}
+
+.brett-graph-tick {
+  fill: var(--muted);
+  font-size: var(--brett-schrift-achse);
+  font-variant-numeric: tabular-nums;
+}
+
+.brett-graph-kurve {
+  fill: none;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.brett-graph-alt {
+  fill: none;
+  stroke-width: 1.75;
+  stroke-dasharray: 5 4;
+  opacity: 0.45;
+}
+
+.brett-graph-punkt {
+  fill: var(--x3);
+  stroke: var(--paper);
+  stroke-width: 1.5;
+}
+
+.brett-graph-regler {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-luft);
+  flex-shrink: 0;
+  font-size: var(--brett-schrift-regler);
+  line-height: 20px;
+}
+
+.brett-graph-regler label {
+  display: flex;
+  align-items: center;
+  gap: calc(2 * var(--brett-luft));
+  color: var(--muted);
+}
+
+.brett-graph-regler input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.brett-graph-regler-wert {
+  min-width: 3ch;
+  text-align: right;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.brett-graph-fehler {
+  margin: 0;
+  color: var(--bad);
+  font-size: var(--brett-schrift-mini);
+  line-height: 18px;
+}
+
+.brett-tabelle-inhalt {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.brett-tabelle table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--brett-schrift-notiz);
+  line-height: 22px;
+}
+
+.brett-tabelle th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--brett-luft) calc(2 * var(--brett-luft));
+  border-bottom: 1px solid var(--rule);
+}
+
+.brett-tabelle td {
+  padding: calc(1.25 * var(--brett-luft)) calc(2 * var(--brett-luft));
+  border-top: 1px solid var(--rule);
+}
+
+.brett-tabelle th.zahl,
+.brett-tabelle td.zahl {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.brett-tabelle tbody tr {
+  cursor: pointer;
+  transition: background-color 0.12s ease-out;
+}
+
+.brett-tabelle tbody tr:hover {
+  background: var(--faint);
+}
+
+.brett-tabelle tbody tr.gewaehlt {
+  background: var(--accent-soft);
+}
+
+.brett-tabelle tbody tr:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A station of a red thread ticked off (test point 22): what is done steps back, its tick in the accent. */
+.brett-tabelle tbody tr.abgehakt {
+  color: var(--muted);
+}
+.brett-haken {
+  margin-right: var(--s1);
+  color: var(--accent);
+  font-weight: 600;
+}

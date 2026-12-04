@@ -1,0 +1,976 @@
+//! The connections of the tutor (`docs/format/verbindungen.md`) as commands, and the one place
+//! that says which connection a tutor runs on. The rules are in `lern_core::verbindungen`; here
+//! the file is found, the keys are read from the keychain, and the window may only store what
+//! passes `pruefe`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use lern_core::verbindungen::{
+    Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API, ART_ELEVENLABS, ART_GOOGLE_API,
+    ART_OPENAI_ABO, ART_OPENAI_API, OPENAI_ABO_KONTO,
+};
+use lern_ki_http::{
+    anmeldung_vorbereiten, code_tauschen, gueltiges_token, ChatGptToken, Client, ElevenLabs,
+    ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi, OpenAiKonfig,
+    ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE, LEHR_AUFWAND,
+    MODELLE, NEU_ANMELDEN, OPENAI_MODELLE,
+};
+use serde::Serialize;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::sicherung::daten_ordner;
+use crate::tutor::{blockierend, key_entfernen_aus, key_lesen_aus, key_setzen_in, known_key};
+
+const MIT_ABO: bool = cfg!(feature = "abo-motor");
+
+/// A kind this build can run, with what the settings show of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ArtWahl {
+    pub art: &'static str,
+    pub name: &'static str,
+    pub modelle: &'static [Modellwahl],
+}
+
+/// The CLI takes the full names of the API (`claude --help`: "an alias … or a model's full name").
+pub fn arten() -> Vec<ArtWahl> {
+    let mut a = vec![
+        ArtWahl {
+            art: ART_API,
+            name: "API-Schlüssel",
+            modelle: MODELLE,
+        },
+        ArtWahl {
+            art: ART_OPENAI_API,
+            name: "ChatGPT (API-Schlüssel)",
+            modelle: OPENAI_MODELLE,
+        },
+        ArtWahl {
+            art: ART_OPENAI_ABO,
+            name: "ChatGPT-Abo",
+            modelle: OPENAI_MODELLE,
+        },
+        ArtWahl {
+            art: ART_GOOGLE_API,
+            name: "Gemini (API-Schlüssel)",
+            modelle: GEMINI_MODELLE,
+        },
+        ArtWahl {
+            art: ART_ELEVENLABS,
+            name: "ElevenLabs (Stimme)",
+            modelle: &[],
+        },
+    ];
+    if MIT_ABO {
+        a.push(ArtWahl {
+            art: ART_ABO,
+            name: "Claude-Abo (Claude Code auf diesem Rechner)",
+            modelle: MODELLE,
+        });
+    }
+    a
+}
+
+/// `arten()` in the form the rules of `lern_core::verbindungen` take.
+fn mit_arten<T>(f: impl FnOnce(&[(&str, &[&str])]) -> T) -> T {
+    let liste = arten();
+    let ids: Vec<Vec<&str>> = liste
+        .iter()
+        .map(|a| a.modelle.iter().map(|m| m.id).collect())
+        .collect();
+    let arten: Vec<(&str, &[&str])> = liste
+        .iter()
+        .zip(&ids)
+        .map(|(a, m)| (a.art, &m[..]))
+        .collect();
+    f(&arten)
+}
+
+fn pruefe(v: &Verbindungen) -> Result<(), String> {
+    mit_arten(|a| v.pruefe(a))?;
+    for a in [&v.tutoren.frei_aufwand, &v.tutoren.vorbereiten_aufwand]
+        .into_iter()
+        .flatten()
+    {
+        if !AUFWAENDE.contains(&a.as_str()) {
+            return Err("Diese Denkstufe gibt es nicht.".into());
+        }
+    }
+    Ok(())
+}
+
+/// One entry of the one choice in the tutor window (0.7, K8): a model on a connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FreiModell {
+    pub verbindung: String,
+    pub modell: String,
+    /// "Claude Opus 5.5 · Claude-Abo".
+    pub name: String,
+}
+
+/// What the gear of the tutor window offers and what holds now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FreiWahl {
+    pub modelle: Vec<FreiModell>,
+    /// The connection of the free tutor and its `schnell` (conversation); `None` without one.
+    pub gewaehlt: Option<FreiModell>,
+    /// The connection for preparing lessons/exercises and its `normal` (strong); `None` without one.
+    pub vorbereiten: Option<FreiModell>,
+    pub aufwand: String,
+    pub aufwaende: &'static [&'static str],
+}
+
+fn aufwand_oder_standard(wert: Option<String>) -> String {
+    wert.filter(|a| AUFWAENDE.contains(&a.as_str()))
+        .unwrap_or_else(|| LEHR_AUFWAND.to_string())
+}
+
+/// The effort of the free tutor on every connection; the API's default if none or an unknown one
+/// is stored.
+pub fn frei_aufwand_aus(ordner: &Path) -> String {
+    aufwand_oder_standard(lade_aus(ordner).ok().and_then(|v| v.tutoren.frei_aufwand))
+}
+
+/// The effort for preparing lessons/exercises and corrections; the API's default if none or an
+/// unknown one is stored.
+pub fn vorbereiten_aufwand_aus(ordner: &Path) -> String {
+    aufwand_oder_standard(
+        lade_aus(ordner)
+            .ok()
+            .and_then(|v| v.tutoren.vorbereiten_aufwand),
+    )
+}
+
+/// Every model of every connection this build can run as a brain, the voice never among them.
+pub fn frei_wahl_aus(ordner: &Path) -> Result<FreiWahl, String> {
+    let alle = lade_aus(ordner)?;
+    let liste = arten();
+    let eintrag = |v: &Verbindung, m: &Modellwahl| FreiModell {
+        verbindung: v.id.clone(),
+        modell: m.id.to_string(),
+        name: format!("{} · {}", m.name, v.name),
+    };
+    let modelle: Vec<FreiModell> = alle
+        .verbindungen
+        .iter()
+        .filter_map(|v| liste.iter().find(|a| a.art == v.art).map(|a| (v, a)))
+        .flat_map(|(v, a)| a.modelle.iter().map(move |m| eintrag(v, m)))
+        .collect();
+    let finde = |v: &Verbindung, id: &str| {
+        modelle
+            .iter()
+            .find(|m| m.verbindung == v.id && m.modell == id)
+            .cloned()
+    };
+    let gewaehlt = alle
+        .fuer(Tutor::Frei)
+        .ok()
+        .and_then(|v| finde(v, &v.modelle.schnell));
+    let vorbereiten = alle
+        .fuer(Tutor::Vorbereiten)
+        .ok()
+        .and_then(|v| finde(v, &v.modelle.normal));
+    Ok(FreiWahl {
+        modelle,
+        gewaehlt,
+        vorbereiten,
+        aufwand: frei_aufwand_aus(ordner),
+        aufwaende: AUFWAENDE,
+    })
+}
+
+pub fn frei_waehlen_in(
+    ordner: &Path,
+    verbindung: &str,
+    modell: &str,
+    aufwand: &str,
+) -> Result<(), String> {
+    let mut alle = Verbindungen::lade(ordner)
+        .map_err(|_| KAPUTT.to_string())?
+        .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
+    mit_arten(|a| alle.waehle_frei(verbindung, modell, aufwand, a, AUFWAENDE))?;
+    pruefe(&alle)?;
+    alle.speichere(ordner).map_err(|e| e.to_string())
+}
+
+pub fn vorbereiten_waehlen_in(ordner: &Path, verbindung: &str, modell: &str) -> Result<(), String> {
+    let mut alle = Verbindungen::lade(ordner)
+        .map_err(|_| KAPUTT.to_string())?
+        .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
+    mit_arten(|a| alle.waehle_vorbereiten(verbindung, modell, a))?;
+    pruefe(&alle)?;
+    alle.speichere(ordner).map_err(|e| e.to_string())
+}
+
+/// The gear of the tutor window: conversation and preparation models, and the effort.
+#[tauri::command]
+pub fn tutor_frei_wahl(app: tauri::AppHandle) -> Result<FreiWahl, String> {
+    frei_wahl_aus(&daten_ordner(&app)?)
+}
+
+/// Sets the conversation model and effort; the next question runs on it.
+#[tauri::command]
+pub fn tutor_frei_waehlen(
+    app: tauri::AppHandle,
+    verbindung: String,
+    modell: String,
+    aufwand: String,
+) -> Result<(), String> {
+    frei_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
+}
+
+/// Sets the preparation model (0.8, S2); the next lesson/exercise preparation runs on it.
+#[tauri::command]
+pub fn tutor_vorbereiten_waehlen(
+    app: tauri::AppHandle,
+    verbindung: String,
+    modell: String,
+) -> Result<(), String> {
+    vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell)
+}
+
+/// What a tutor says while the file cannot be read; the settings offer the way back.
+pub const KAPUTT: &str = "Die Datei mit deinen Verbindungen lässt sich nicht lesen. Unter Einstellungen › Verbindungen kannst du sie neu anlegen.";
+
+/// The file, or what it would say before the window brought the old settings.
+pub fn lade_aus(ordner: &Path) -> Result<Verbindungen, String> {
+    Ok(Verbindungen::lade(ordner)
+        .map_err(|_| KAPUTT.to_string())?
+        .unwrap_or_else(|| Verbindungen::aus_alt(&Alt::default(), MIT_ABO)))
+}
+
+/// The connection a tutor runs on, if this build can run it.
+pub fn fuer_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
+    let alle = lade_aus(ordner)?;
+    let v = alle.fuer(tutor)?;
+    if !arten()
+        .iter()
+        .any(|a| a.art == v.art && !a.modelle.is_empty())
+    {
+        return Err(format!(
+            "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
+            v.name
+        ));
+    }
+    if tutor == Tutor::Gefuehrt && v.art != ART_API && v.art != ART_ABO {
+        return Err(format!(
+            "„{}“: Mit dieser Verbindung läuft der geführte Tutor noch nicht. Wähle für ihn eine andere Verbindung unter Einstellungen › Verbindungen.",
+            v.name
+        ));
+    }
+    Ok(v.clone())
+}
+
+pub fn fuer(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> {
+    fuer_aus(&daten_ordner(app)?, tutor)
+}
+
+/// The connection that holds the shared key, which corrections, generated exams, sheets and the
+/// lesson panel use; their costs count to its limit. `None` without one (or an unreadable file):
+/// then only the total applies.
+pub fn standard_id(app: &tauri::AppHandle) -> Option<String> {
+    lade_aus(&daten_ordner(app).ok()?)
+        .ok()?
+        .verbindungen
+        .into_iter()
+        .find(|v| v.schluessel.as_deref() == Some(lern_core::verbindungen::STANDARD_KONTO))
+        .map(|v| v.id)
+}
+
+/// What the tutor window says it ran on: "Claude-Abo · Opus 5.5".
+pub fn bezeichnung(v: &Verbindung, modell: &str) -> String {
+    let m = MODELLE
+        .iter()
+        .chain(OPENAI_MODELLE.iter())
+        .chain(GEMINI_MODELLE.iter())
+        .find(|m| m.id == modell)
+        .map_or(modell, |m| m.name.trim_start_matches("Claude "));
+    format!("{} · {m}", v.name)
+}
+
+/// The key of an API connection; `None` for one without a key.
+pub async fn key(v: &Verbindung, retry: bool) -> Result<Option<String>, String> {
+    match v.schluessel.clone() {
+        Some(k) => blockierend(move || key_lesen_aus(&k, retry)).await,
+        None => Ok(None),
+    }
+}
+
+pub fn key_may_exist(v: &Verbindung) -> bool {
+    v.schluessel
+        .as_deref()
+        .is_some_and(|account| known_key(account) != Some(false))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VerbindungenStand {
+    pub daten: Verbindungen,
+    pub arten: Vec<ArtWahl>,
+    /// Per connection with a known key status. Untested connections are omitted.
+    pub schluessel_da: BTreeMap<String, bool>,
+    /// The file cannot be read (why, for the curious); `daten` is then only the default and
+    /// nothing may be stored until [`verbindungen_neu_anlegen`] ran.
+    pub kaputt: Option<String>,
+    /// A subscription connection exists and `claude` is signed in to a subscription. Asked anew
+    /// on every read, so it holds over restarts without anything stored.
+    pub abo_angemeldet: bool,
+}
+
+/// Only asked when there is a subscription connection: it starts a process.
+async fn abo_angemeldet(daten: &Verbindungen) -> bool {
+    #[cfg(feature = "abo-motor")]
+    if daten.verbindungen.iter().any(|v| v.art == ART_ABO) {
+        return blockierend(|| Ok(crate::abo_motor::angemeldet()))
+            .await
+            .unwrap_or(false);
+    }
+    let _ = daten;
+    false
+}
+
+/// Reads the settings; the first time it writes them, from what the window kept until now.
+#[tauri::command]
+pub async fn verbindungen_lesen(
+    app: tauri::AppHandle,
+    alt: Option<Alt>,
+) -> Result<VerbindungenStand, String> {
+    let ordner = daten_ordner(&app)?;
+    let daten = match Verbindungen::lade(&ordner) {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            let d = Verbindungen::aus_alt(&alt.unwrap_or_default(), MIT_ABO);
+            d.speichere(&ordner).map_err(|e| e.to_string())?;
+            d
+        }
+        Err(e @ (lern_core::Error::Json(_) | lern_core::Error::Rejected(_))) => {
+            return Ok(VerbindungenStand {
+                daten: Verbindungen::aus_alt(&Alt::default(), MIT_ABO),
+                arten: arten(),
+                schluessel_da: BTreeMap::new(),
+                kaputt: Some(e.to_string()),
+                abo_angemeldet: false,
+            })
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut schluessel_da = BTreeMap::new();
+    for v in &daten.verbindungen {
+        if let Some(known) = v.schluessel.as_deref().and_then(known_key) {
+            schluessel_da.insert(v.id.clone(), known);
+        }
+    }
+    Ok(VerbindungenStand {
+        abo_angemeldet: abo_angemeldet(&daten).await,
+        daten,
+        arten: arten(),
+        schluessel_da,
+        kaputt: None,
+    })
+}
+
+/// "Verbindung testen": whether this connection would answer now, in one sentence. Costs nothing:
+/// the API is asked for its models, the subscription only for the sign-in of `claude`.
+#[tauri::command]
+pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    let ordner = daten_ordner(&app)?;
+    let v = lade_aus(&ordner)?
+        .verbindungen
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or("Diese Verbindung gibt es nicht mehr.")?;
+    match v.art.as_str() {
+        ART_API => {
+            let k = key(&v, false)
+                .await?
+                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
+            let client = Client::neu(&k, Konfig::default()).map_err(|e| e.to_string())?;
+            drop(k);
+            client.pruefen().await.map_err(|e| e.to_string())?;
+            Ok("Der Schlüssel funktioniert.".into())
+        }
+        ART_OPENAI_API => {
+            let k = key(&v, false)
+                .await?
+                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
+            let client = OpenAi::neu(&k, OpenAiKonfig::default()).map_err(|e| e.to_string())?;
+            drop(k);
+            client.pruefen().await.map_err(|e| e.to_string())?;
+            Ok("Der Schlüssel funktioniert.".into())
+        }
+        ART_GOOGLE_API => {
+            let k = key(&v, false)
+                .await?
+                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
+            let client = Gemini::neu(&k, GeminiKonfig::default()).map_err(|e| e.to_string())?;
+            drop(k);
+            client.pruefen().await.map_err(|e| e.to_string())?;
+            Ok("Der Schlüssel funktioniert.".into())
+        }
+        ART_ELEVENLABS => {
+            let k = key(&v, false)
+                .await?
+                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
+            let client =
+                ElevenLabs::neu(&k, ElevenLabsKonfig::default()).map_err(|e| e.to_string())?;
+            drop(k);
+            client.pruefen().await.map_err(|e| e.to_string())?;
+            Ok("Der Schlüssel funktioniert.".into())
+        }
+        ART_OPENAI_ABO => {
+            let token = chatgpt_token(false).await?;
+            let client = OpenAi::neu(
+                &token,
+                OpenAiKonfig {
+                    abo: true,
+                    ..OpenAiKonfig::default()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            drop(token);
+            match client.pruefen().await {
+                Ok(()) => Ok("Angemeldet, die Verbindung steht.".into()),
+                Err(HttpFehler::Unberechtigt) => Err(NEU_ANMELDEN.into()),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        #[cfg(feature = "abo-motor")]
+        ART_ABO => blockierend(move || crate::abo_motor::testen(&ordner)).await,
+        _ => Err("Diese Art von Verbindung gibt es in dieser Fassung der App nicht.".into()),
+    }
+}
+
+/// The way back from a broken file: it goes aside under a dated name, a new one is written from
+/// what this device kept. Deletes nothing; the keys stay in the keychain. Returns the new name of
+/// the old file.
+fn neu_anlegen_in(ordner: &Path, alt: &Alt, heute: chrono::NaiveDate) -> Result<String, String> {
+    let name = lern_core::verbindungen::zur_seite(ordner, heute).map_err(|e| e.to_string())?;
+    Verbindungen::aus_alt(alt, MIT_ABO)
+        .speichere(ordner)
+        .map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+#[tauri::command]
+pub async fn verbindungen_neu_anlegen(
+    app: tauri::AppHandle,
+    alt: Option<Alt>,
+) -> Result<String, String> {
+    let ordner = daten_ordner(&app)?;
+    neu_anlegen_in(
+        &ordner,
+        &alt.unwrap_or_default(),
+        chrono::Local::now().date_naive(),
+    )
+}
+
+/// Stores the settings at once. A connection that went takes its own key along, never the one the
+/// rest of the app reads.
+#[tauri::command]
+pub async fn verbindungen_speichern(
+    app: tauri::AppHandle,
+    daten: Verbindungen,
+) -> Result<(), String> {
+    pruefe(&daten)?;
+    let ordner = daten_ordner(&app)?;
+    let vorher = lade_aus(&ordner)?;
+    daten.speichere(&ordner).map_err(|e| e.to_string())?;
+    for weg in weg_ohne_standard(&vorher, &daten) {
+        blockierend(move || key_entfernen_aus(&weg)).await?;
+    }
+    Ok(())
+}
+
+/// Keychain entries of connections that are gone, except the shared one.
+fn weg_ohne_standard(vorher: &Verbindungen, nachher: &Verbindungen) -> Vec<String> {
+    let bleibt: Vec<_> = nachher
+        .verbindungen
+        .iter()
+        .filter_map(|v| v.schluessel.as_deref())
+        .collect();
+    vorher
+        .verbindungen
+        .iter()
+        .filter_map(|v| v.schluessel.clone())
+        .filter(|k| k != lern_core::verbindungen::STANDARD_KONTO && !bleibt.contains(&k.as_str()))
+        .collect()
+}
+
+fn konto(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    lade_aus(&daten_ordner(app)?)?
+        .verbindungen
+        .into_iter()
+        .find(|v| v.id == id)
+        .and_then(|v| v.schluessel)
+        .ok_or_else(|| "Diese Verbindung hat keinen Schlüssel.".to_string())
+}
+
+/// Into the keychain only; nothing of it is written elsewhere.
+#[tauri::command]
+pub async fn verbindung_key_setzen(
+    app: tauri::AppHandle,
+    id: String,
+    key: String,
+) -> Result<(), String> {
+    let konto = konto(&app, &id)?;
+    blockierend(move || key_setzen_in(&konto, &key, true)).await
+}
+
+#[tauri::command]
+pub async fn verbindung_key_entfernen(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let konto = konto(&app, &id)?;
+    blockierend(move || key_entfernen_aus(&konto)).await
+}
+
+fn chatgpt_token_lesen(retry: bool) -> Result<Option<ChatGptToken>, String> {
+    let Some(raw) = key_lesen_aus(OPENAI_ABO_KONTO, retry)? else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_str::<ChatGptToken>(&raw).ok())
+}
+
+pub(crate) fn chatgpt_may_be_signed_in() -> bool {
+    known_key(OPENAI_ABO_KONTO) != Some(false)
+}
+
+/// The access token lives only here; the keychain holds what renews it. The lock also keeps two
+/// calls from spending the same refresh token. The keychain service goes along, so a test vault
+/// opened later never saves the real token under `lernplattform-test` (audit 0.6, finding 12).
+static ZUGANG: tauri::async_runtime::Mutex<Option<(&'static str, ChatGptToken)>> =
+    tauri::async_runtime::Mutex::const_new(None);
+
+/// Only a refused sign-in needs a new one; without network or with the service down, waiting helps.
+fn erneuern_fehler(e: HttpFehler) -> String {
+    match e {
+        HttpFehler::Unberechtigt | HttpFehler::Anfrage { .. } | HttpFehler::Motor(_) => {
+            NEU_ANMELDEN.to_string()
+        }
+        e => e.to_string(),
+    }
+}
+
+/// Valid OAuth access token for ChatGPT subscription calls; refreshes when expiring in <60s and
+/// once after each start.
+pub(crate) async fn chatgpt_token(retry: bool) -> Result<String, String> {
+    let mut zugang = ZUGANG.lock().await;
+    let dienst = crate::tutor::dienst();
+    let token = match zugang.clone().filter(|(d, _)| *d == dienst) {
+        Some((_, t)) => t,
+        None => blockierend(move || chatgpt_token_lesen(retry))
+            .await?
+            .ok_or(NEU_ANMELDEN)?,
+    };
+    let (gueltig, erneuert) =
+        gueltiges_token(AUTH_BASIS_URL, &token, chrono::Utc::now().timestamp())
+            .await
+            .map_err(erneuern_fehler)?;
+    let access = gueltig.access_token.clone();
+    // The old refresh token is spent now: keep the new one even if the keychain fails below.
+    *zugang = Some((dienst, gueltig.clone()));
+    if erneuert {
+        let json = serde_json::to_string(&gueltig).map_err(|e| e.to_string())?;
+        blockierend(move || key_setzen_in(OPENAI_ABO_KONTO, &json, false)).await?;
+    }
+    Ok(access)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatGptStand {
+    pub angemeldet: Option<bool>,
+    pub email: Option<String>,
+}
+
+#[tauri::command]
+pub async fn chatgpt_stand() -> Result<ChatGptStand, String> {
+    let service = crate::tutor::dienst();
+    let email = ZUGANG.try_lock().ok().and_then(|cached| {
+        cached
+            .as_ref()
+            .filter(|(stored_service, _)| *stored_service == service)
+            .and_then(|(_, token)| token.email.clone())
+    });
+    Ok(ChatGptStand {
+        angemeldet: known_key(OPENAI_ABO_KONTO),
+        email,
+    })
+}
+
+#[tauri::command]
+pub async fn chatgpt_abmelden() -> Result<(), String> {
+    *ZUGANG.lock().await = None;
+    blockierend(|| key_entfernen_aus(OPENAI_ABO_KONTO)).await
+}
+
+#[tauri::command]
+pub async fn chatgpt_anmelden(app: tauri::AppHandle) -> Result<ChatGptStand, String> {
+    let alt_client_id = blockierend(|| chatgpt_token_lesen(true))
+        .await?
+        .map(|t| t.client_id);
+    let (empfaenger, pkce, url, redirect_uri) =
+        anmeldung_vorbereiten(AUTH_BASIS_URL, alt_client_id.as_deref())
+            .map_err(|e| e.to_string())?;
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| format!("Der Browser ließ sich nicht öffnen: {e}"))?;
+    let state = pkce.state.clone();
+    let cb = blockierend(move || {
+        empfaenger
+            .warte(&state, ANMELDUNG_TIMEOUT)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    let client_id = cb
+        .client_id
+        .or(alt_client_id)
+        .unwrap_or_else(|| ERST_CLIENT_ID.to_string());
+    let token = code_tauschen(
+        AUTH_BASIS_URL,
+        &cb.code,
+        &redirect_uri,
+        &pkce.verifier,
+        &client_id,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(&token).map_err(|e| e.to_string())?;
+    blockierend(move || key_setzen_in(OPENAI_ABO_KONTO, &json, true)).await?;
+    let stand = ChatGptStand {
+        angemeldet: Some(true),
+        email: token.email.clone(),
+    };
+    *ZUGANG.lock().await = Some((crate::tutor::dienst(), token));
+    Ok(stand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_refused_renewal_asks_for_a_new_sign_in() {
+        for e in [
+            HttpFehler::Unberechtigt,
+            HttpFehler::Anfrage {
+                status: 400,
+                meldung: "invalid_grant".into(),
+            },
+        ] {
+            assert_eq!(erneuern_fehler(e), NEU_ANMELDEN);
+        }
+        for e in [
+            HttpFehler::KeineVerbindung("dns".into()),
+            HttpFehler::Netz("timeout".into()),
+            HttpFehler::Server { status: 503 },
+        ] {
+            assert_ne!(erneuern_fehler(e), NEU_ANMELDEN);
+        }
+    }
+    use lern_core::verbindungen::{
+        elevenlabs_konto_fuer, google_konto_fuer, konto_fuer, openai_konto_fuer,
+        DATEI as DATEI_NAME, STANDARD_KONTO,
+    };
+
+    #[test]
+    fn before_the_first_write_both_tutors_take_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = fuer_aus(dir.path(), Tutor::Frei).unwrap();
+        assert_eq!(f.art, ART_API);
+        assert_eq!(fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap(), f);
+        assert_eq!(
+            bezeichnung(&f, &f.modelle.normal),
+            "API-Schlüssel · Opus 5.5"
+        );
+    }
+
+    #[test]
+    fn a_kind_this_build_cannot_run_is_a_calm_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Verbindungen::aus_alt(&Alt::default(), true);
+        v.verbindungen[1].art = "antigravity".into();
+        v.tutoren.frei = Some("abo".into());
+        v.speichere(dir.path()).unwrap();
+        let e = fuer_aus(dir.path(), Tutor::Frei).unwrap_err();
+        assert!(e.starts_with("„Claude-Abo“: Diese Art"), "{e}");
+        v.tutoren.frei = None;
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(
+            fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err(),
+            lern_core::verbindungen::OHNE_VERBINDUNG
+        );
+    }
+
+    #[test]
+    fn the_subscription_exists_only_with_the_feature() {
+        let mut v = Verbindungen::aus_alt(&Alt::default(), true);
+        v.tutoren.frei = Some("abo".into());
+        assert_eq!(pruefe(&v).is_ok(), MIT_ABO);
+        assert_eq!(arten().len(), if MIT_ABO { 6 } else { 5 });
+    }
+
+    #[test]
+    fn openai_is_offered_for_free_only_and_checked_against_gpt_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let art_liste = arten();
+        let openai = art_liste.iter().find(|a| a.art == ART_OPENAI_API).unwrap();
+        assert_eq!(openai.name, "ChatGPT (API-Schlüssel)");
+        assert_eq!(openai.modelle, OPENAI_MODELLE);
+
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "gpt".into(),
+            name: "Mein ChatGPT".into(),
+            art: ART_OPENAI_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: "gpt-6.1-sol".into(),
+                schnell: "gpt-6-luna".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some(openai_konto_fuer("gpt")),
+            rest: BTreeMap::new(),
+        });
+        v.tutoren.frei = Some("gpt".into());
+        v.tutoren.gefuehrt = Some("gpt".into());
+        assert!(pruefe(&v).is_ok());
+
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "gpt");
+        let gefuehrt_err = fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err();
+        assert!(
+            gefuehrt_err.contains("läuft der geführte Tutor noch nicht"),
+            "{gefuehrt_err}"
+        );
+
+        assert_eq!(
+            bezeichnung(&v.verbindungen[1], "gpt-6.1-sol"),
+            "Mein ChatGPT · GPT-6.1 Sol (normal)"
+        );
+
+        // Anthropic model IDs must not pass for an OpenAI connection.
+        v.verbindungen[1].modelle.normal = "claude-opus-5-5".into();
+        assert!(pruefe(&v).is_err());
+    }
+
+    #[test]
+    fn a_deleted_connection_takes_its_own_key_but_never_the_shared_one() {
+        let vorher = {
+            let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+            let mut zweite = v.verbindungen[0].clone();
+            zweite.id = "zwei".into();
+            zweite.schluessel = Some(konto_fuer("zwei"));
+            v.verbindungen.push(zweite);
+            v
+        };
+        let mut nachher = vorher.clone();
+        nachher.verbindungen.clear();
+        nachher.tutoren.frei = None;
+        assert_eq!(weg_ohne_standard(&vorher, &nachher), [konto_fuer("zwei")]);
+        assert!(!weg_ohne_standard(&vorher, &nachher).contains(&STANDARD_KONTO.to_string()));
+        assert!(weg_ohne_standard(&vorher, &vorher).is_empty());
+    }
+
+    #[test]
+    fn a_broken_file_keeps_the_tutors_calm_and_the_way_back_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(DATEI_NAME), "{ von Hand kaputt").unwrap();
+        assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap_err(), KAPUTT);
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).unwrap();
+        let name = neu_anlegen_in(dir.path(), &Alt::default(), tag).unwrap();
+        assert_eq!(name, "verbindungen.kaputt-2026-11-11.json");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(&name)).unwrap(),
+            "{ von Hand kaputt"
+        );
+        assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "api");
+    }
+
+    #[test]
+    fn fable_is_offered_and_priced() {
+        assert!(MODELLE.iter().any(|m| m.id == "claude-fable-5-2"));
+        assert_eq!(lern_core::ki::preis("claude-fable-5-2").aus, 40.0);
+    }
+
+    #[test]
+    fn openai_abo_is_always_offered_without_key_and_for_free_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let art_liste = arten();
+        let abo = art_liste.iter().find(|a| a.art == ART_OPENAI_ABO).unwrap();
+        assert_eq!(abo.name, "ChatGPT-Abo");
+        assert_eq!(abo.modelle, OPENAI_MODELLE);
+
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "gpt-abo".into(),
+            name: "Mein ChatGPT-Abo".into(),
+            art: ART_OPENAI_ABO.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: "gpt-6.1-sol".into(),
+                schnell: "gpt-6-luna".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: None,
+            rest: BTreeMap::new(),
+        });
+        v.tutoren.frei = Some("gpt-abo".into());
+        v.tutoren.gefuehrt = Some("gpt-abo".into());
+        pruefe(&v).unwrap();
+
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "gpt-abo");
+        let gefuehrt_err = fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err();
+        assert!(
+            gefuehrt_err.contains("läuft der geführte Tutor noch nicht"),
+            "{gefuehrt_err}"
+        );
+    }
+
+    #[test]
+    fn google_is_offered_for_free_only_and_checked_against_gemini_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let art_liste = arten();
+        let gemini = art_liste.iter().find(|a| a.art == ART_GOOGLE_API).unwrap();
+        assert_eq!(gemini.name, "Gemini (API-Schlüssel)");
+        assert_eq!(gemini.modelle, GEMINI_MODELLE);
+
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "gem".into(),
+            name: "Mein Gemini".into(),
+            art: ART_GOOGLE_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: "gemini-4-argon".into(),
+                schnell: "gemini-3.8-flash".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some(google_konto_fuer("gem")),
+            rest: BTreeMap::new(),
+        });
+        v.tutoren.frei = Some("gem".into());
+        v.tutoren.gefuehrt = Some("gem".into());
+        pruefe(&v).unwrap();
+
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "gem");
+        let gefuehrt_err = fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err();
+        assert!(
+            gefuehrt_err.contains("läuft der geführte Tutor noch nicht"),
+            "{gefuehrt_err}"
+        );
+
+        assert_eq!(
+            bezeichnung(&v.verbindungen[1], "gemini-4-argon"),
+            "Mein Gemini · Gemini 4 Argon (normal)"
+        );
+
+        // Non-Gemini model IDs must not pass for a Google API connection.
+        v.verbindungen[1].modelle.normal = "claude-opus-5-5".into();
+        assert!(pruefe(&v).is_err());
+    }
+
+    #[test]
+    fn the_gear_offers_every_brain_model_once_and_stores_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Verbindungen::aus_alt(&Alt::default(), MIT_ABO);
+        v.verbindungen.push(Verbindung {
+            id: "stimme".into(),
+            name: "ElevenLabs".into(),
+            art: ART_ELEVENLABS.into(),
+            modelle: lern_core::verbindungen::Modelle::default(),
+            schluessel: Some(elevenlabs_konto_fuer("stimme")),
+            rest: BTreeMap::new(),
+        });
+        v.speichere(dir.path()).unwrap();
+
+        let w = frei_wahl_aus(dir.path()).unwrap();
+        let je = if MIT_ABO { 2 } else { 1 } * MODELLE.len();
+        assert_eq!(w.modelle.len(), je);
+        assert!(w.modelle.iter().all(|m| m.verbindung != "stimme"));
+        assert_eq!(w.modelle[0].name, "Claude Opus 5.5 · API-Schlüssel");
+        // Conversation defaults to `schnell` (Sonnet), preparation to `normal` (Opus).
+        assert_eq!(w.gewaehlt.as_ref(), Some(&w.modelle[1]));
+        assert_eq!(w.vorbereiten.as_ref(), Some(&w.modelle[0]));
+        assert_eq!(w.aufwand, LEHR_AUFWAND);
+
+        frei_waehlen_in(dir.path(), "api", "claude-haiku-5-5", "low").unwrap();
+        vorbereiten_waehlen_in(dir.path(), "api", "claude-fable-5-2").unwrap();
+        let w = frei_wahl_aus(dir.path()).unwrap();
+        let g = w.gewaehlt.unwrap();
+        let vorb = w.vorbereiten.unwrap();
+        assert_eq!(
+            (g.verbindung.as_str(), g.modell.as_str()),
+            ("api", "claude-haiku-5-5")
+        );
+        assert_eq!(
+            (vorb.verbindung.as_str(), vorb.modell.as_str()),
+            ("api", "claude-fable-5-2")
+        );
+        assert_eq!(w.aufwand, "low");
+        assert_eq!(frei_aufwand_aus(dir.path()), "low");
+        assert_eq!(
+            fuer_aus(dir.path(), Tutor::Frei).unwrap().modelle.schnell,
+            "claude-haiku-5-5"
+        );
+        assert_eq!(
+            fuer_aus(dir.path(), Tutor::Vorbereiten)
+                .unwrap()
+                .modelle
+                .normal,
+            "claude-fable-5-2"
+        );
+
+        // The voice and an effort the app does not know change nothing.
+        assert!(frei_waehlen_in(dir.path(), "stimme", "claude-opus-5-5", "low").is_err());
+        assert!(frei_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
+        assert!(vorbereiten_waehlen_in(dir.path(), "stimme", "claude-opus-5-5").is_err());
+        assert_eq!(frei_aufwand_aus(dir.path()), "low");
+    }
+
+    #[test]
+    fn elevenlabs_is_stored_but_never_a_brain() {
+        let el = arten()
+            .into_iter()
+            .find(|a| a.art == ART_ELEVENLABS)
+            .expect("ElevenLabs muss als Art anlegbar sein");
+        assert!(el.modelle.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "stimme".into(),
+            name: "ElevenLabs".into(),
+            art: ART_ELEVENLABS.into(),
+            modelle: lern_core::verbindungen::Modelle::default(),
+            schluessel: Some(elevenlabs_konto_fuer("stimme")),
+            rest: BTreeMap::new(),
+        });
+        pruefe(&v).unwrap();
+
+        v.tutoren.frei = Some("stimme".into());
+        assert!(pruefe(&v).is_err());
+        // Written by hand: the tutor still refuses it.
+        v.speichere(dir.path()).unwrap();
+        assert!(fuer_aus(dir.path(), Tutor::Frei).is_err());
+    }
+
+    #[test]
+    fn preparation_effort_is_independent_validated_and_defaults_to_medium() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(vorbereiten_aufwand_aus(dir.path()), LEHR_AUFWAND);
+
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.tutoren.frei_aufwand = Some("low".into());
+        v.tutoren.vorbereiten_aufwand = Some("high".into());
+        pruefe(&v).unwrap();
+        v.speichere(dir.path()).unwrap();
+
+        assert_eq!(frei_aufwand_aus(dir.path()), "low");
+        assert_eq!(vorbereiten_aufwand_aus(dir.path()), "high");
+
+        // Unknown efforts are rejected on save and fall back to default when read.
+        v.tutoren.vorbereiten_aufwand = Some("max".into());
+        assert!(pruefe(&v).is_err());
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(vorbereiten_aufwand_aus(dir.path()), LEHR_AUFWAND);
+
+        v.tutoren.vorbereiten_aufwand = None;
+        v.tutoren.frei_aufwand = Some("max".into());
+        assert!(pruefe(&v).is_err());
+    }
+}

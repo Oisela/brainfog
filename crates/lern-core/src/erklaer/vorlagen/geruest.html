@@ -1,0 +1,60 @@
+<!--
+  Grundgerüst einer Erklärkachel (docs/format/erklaerkachel.md). Die Seite erklärt nur, was sie
+  zeigt; Schritte, Zeige-Schicht, Befehle und Probe macht das Grundgerüst `Erklaer`.
+  - Schritte: ein Element mit data-schritt erscheint ab dieser Schrittnummer.
+    Erklaer.bei(n, fn) setzt den Stand von Schritt n (setzen, nie dazuzählen: ein Sprung ruft
+    1 bis n noch einmal).
+  - Teile: data-teil benennt ein Element (a-z, 0-9, -), darauf zeigt der Tutor (Kreis, Pfeil,
+    Zeiger, Farbe, Streichen). Im Canvas oder 3D: Erklaer.teil(name, () => ({x, y, b, h})) in
+    Pixeln der Seite.
+  - Regler: Erklaer.regler(name, {titel, von, bis, wert, schritt, einheit}, fn), Leiste unten.
+  - Bewegung: Erklaer.jedesBild(fn) statt requestAnimationFrame; fn gibt false zurück, wenn fertig.
+  - Formeln als $…$ im Text, Farben nur über die Tokens (var(--ink), var(--accent) …).
+  - Beschriftungen liegen als .marke über dem Bild, in % des Bildes, und überdecken sich nicht.
+-->
+<style>
+  .titel { font-family: var(--serif); font-size: var(--t-xl); line-height: var(--lh-xl); font-weight: 600; margin: 0 0 var(--s2); }
+  .bild { position: relative; width: min(100%, calc((100vh - 150px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; }
+  .bild > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .marke { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1; font-size: var(--t-l); }
+  .strich { stroke: var(--ink); stroke-width: 2.2; fill: none; stroke-linecap: round; }
+  .feld { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+  .kraft { stroke: var(--accent); stroke-width: 3; fill: none; stroke-linecap: round; }
+  .ladung { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  .formel { position: absolute; right: 2%; bottom: 4%; padding: var(--s1) var(--s3); border: 1px solid var(--rule); border-radius: var(--r-sm); background: var(--sheet); font-size: var(--t-l); }
+</style>
+<h2 class="titel">Kraft auf eine Ladung im Feld</h2>
+<div class="bild">
+  <svg viewBox="0 0 640 360" aria-label="Ladung im homogenen Feld">
+    <defs>
+      <marker id="spitze-feld" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+      <marker id="spitze-kraft" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+    </defs>
+    <g data-schritt="1" data-teil="feld">
+      <line class="feld" x1="40" y1="70" x2="600" y2="70" marker-end="url(#spitze-feld)"/>
+      <line class="feld" x1="40" y1="290" x2="600" y2="290" marker-end="url(#spitze-feld)"/>
+    </g>
+    <g data-schritt="2" data-teil="ladung">
+      <circle class="ladung" cx="220" cy="180" r="26"/>
+      <path class="strich" d="M208,180 h24 M220,168 v24"/>
+    </g>
+    <line data-schritt="3" data-teil="kraft" id="kraft" class="kraft" x1="250" y1="180" x2="400" y2="180" marker-end="url(#spitze-kraft)"/>
+  </svg>
+  <span class="marke" data-schritt="1" style="left: 50%; top: 13%">$\vec E$</span>
+  <span class="marke" data-schritt="2" style="left: 34.4%; top: 33%">$q$</span>
+  <span class="marke" data-schritt="3" id="kraft-marke" style="left: 52%; top: 42%">$\vec F$</span>
+  <div class="formel" data-schritt="4" data-teil="formel">$\vec F = q\,\vec E$</div>
+</div>
+<script>
+  const kraft = document.getElementById("kraft");
+  const marke = document.getElementById("kraft-marke");
+  // The arrow grows with q; the label stays above its middle.
+  Erklaer.regler("q", { titel: "$q$", von: 0.5, bis: 2, wert: 1, schritt: 0.5, einheit: "nC" }, (q) => {
+    const ende = 250 + 150 * q;
+    kraft.setAttribute("x2", String(ende));
+    marke.style.left = ((250 + ende) / 2 / 6.4) + "%";
+  });
+  Erklaer.bei(4, () => {
+    kraft.style.strokeWidth = "3.6";
+  });
+</script>

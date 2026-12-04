@@ -1,0 +1,30 @@
+[package]
+name = "lern-ki-http"
+description = "HTTP/SSE transport of the tutor for the Messages API, on top of lern-core::ki"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+chrono.workspace = true
+# Reads and writes the WebSocket stream below (`StreamExt`, `SinkExt`); already in the tree.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+idna_adapter.workspace = true
+lern-core.workspace = true
+rand = "0.9"
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+# WebSocket for ElevenLabs (Scribe realtime, voice) and Gemini Live (0.6.5). Same TLS as reqwest:
+# rustls with the `ring` provider this crate installs, roots from the system store.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+
+[dev-dependencies]
+lern-mcp = { path = "../lern-mcp", default-features = false }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }

@@ -1,0 +1,2176 @@
+use super::*;
+use crate::bretter::arten::ErklaerArt;
+use crate::dateien::Schalter;
+use crate::quelltext::SeitenText;
+
+fn um() -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339("2026-11-17T10:00:00+01:00").unwrap()
+}
+
+/// A vault with the Cortex `T3`: the script of electrostatics (text read, chapter 2 on pages 12
+/// and 13), a sheet, a note, and a file of another folder.
+fn vault() -> (tempfile::TempDir, tempfile::TempDir, Vault, Id) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(drive.path().join("T3/Skriptum")).unwrap();
+    std::fs::create_dir_all(drive.path().join("Anderes")).unwrap();
+    std::fs::write(drive.path().join("T3/Skriptum/Elektrostatik.pdf"), "%PDF").unwrap();
+    std::fs::write(drive.path().join("T3/Blatt 5.pdf"), "%PDF").unwrap();
+    std::fs::write(
+        drive.path().join("T3/Notizen.md"),
+        "Gauß: Fluss gleich Ladung.",
+    )
+    .unwrap();
+    std::fs::write(drive.path().join("T3/Bild.png"), "png").unwrap();
+    std::fs::write(drive.path().join("Anderes/Fremd.pdf"), "%PDF").unwrap();
+    let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+    dateien::schalter_setzen(&v, vid, "T3", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let seite = |seite, text: &str| SeitenText {
+        seite,
+        text: text.into(),
+    };
+    pdftext::ablegen(
+        &v,
+        "T3/Skriptum/Elektrostatik.pdf",
+        &[
+            seite(1, "Inhalt: Kapitel 1 Coulomb, Kapitel 2 Gaußsches Gesetz"),
+            seite(
+                5,
+                "Kapitel 1: Das Coulombsche Gesetz zwischen zwei Ladungen",
+            ),
+            seite(
+                12,
+                "Kapitel 2: Das Gaußsche Gesetz. Der Fluss durch eine Fläche",
+            ),
+            seite(13, "Gaußsches Gesetz in Integralform, Beispiel Kugel"),
+            seite(30, "Kapitel 3: Potential und Spannung"),
+        ],
+    )
+    .unwrap();
+    (dir, drive, v, vid)
+}
+
+fn kennung(v: &Vault, vid: Id, pfad: &str) -> String {
+    dateien::dateien(v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == pfad)
+        .unwrap()
+        .kennung
+        .to_string()
+}
+
+fn stil() -> Stil {
+    Stil {
+        sprache: Sprache::Normal,
+        naehe: Naehe::Genau,
+        genauigkeit: Genauigkeit::Normal,
+    }
+}
+
+const PLAN: &str = "Gern, so würde ich es machen:\n\
+    Titel: Gaußsches Gesetz\n\
+    1. **Fluss durch eine Fläche**\n   - Was Fluss heißt\n   - Fluss einer Punktladung\n\
+    2. Das Gesetz\n\
+    3) Beispiel Kugel\n   * Feld außen\n\nViel Spaß!";
+
+/// Test point 1: on the script in the Cortex, the window offers the files of its Cortex, the
+/// script already ticked; no image, nothing from another folder.
+#[test]
+fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let a = angebot(&v, Some(&skript), None).unwrap();
+    assert_eq!(a.cortex.as_deref(), Some("T3"));
+    let pfade: Vec<(&str, bool)> = a
+        .quellen
+        .iter()
+        .map(|q| (q.pfad.as_str(), q.gewaehlt))
+        .collect();
+    assert_eq!(
+        pfade,
+        [
+            ("T3/Blatt 5.pdf", false),
+            ("T3/Notizen.md", false),
+            ("T3/Skriptum/Elektrostatik.pdf", true),
+        ]
+    );
+    // On the Cortex alone nothing is ticked; on nothing the window's search fills it.
+    let a = angebot(&v, None, Some("T3")).unwrap();
+    assert_eq!(a.quellen.len(), 3);
+    assert!(a.quellen.iter().all(|q| !q.gewaehlt));
+    assert!(angebot(&v, None, None).unwrap().quellen.is_empty());
+}
+
+/// Test point 2, before Go: preparing reads the pages that fit „Kapitel 2, Gaußsches Gesetz“
+/// and the note, says so line by line, and the tutor's outline becomes the plan.
+#[test]
+fn preparing_reads_the_fitting_pages_and_the_outline_becomes_the_plan() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![
+            kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf"),
+            kennung(&v, vid, "T3/Notizen.md"),
+        ],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    // The bar knows the preparation by this start and never shows its lines (0.8.9, R6,
+    // `HansLeiste.tsx::ausVorbereitung`).
+    assert!(
+        vb.auftrag.starts_with("Bereite eine Lektion vor"),
+        "{}",
+        vb.auftrag
+    );
+    assert_eq!(
+        vb.gelesen,
+        [
+            "Elektrostatik.pdf: Seiten 1, 5, 12, 13 gelesen",
+            "Notizen.md gelesen"
+        ]
+    );
+    assert!(vb.auftrag.contains("[Seite 12]"), "{}", vb.auftrag);
+    assert!(!vb.auftrag.contains("Potential"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("Fluss gleich Ladung"));
+    assert!(vb
+        .auftrag
+        .contains("normale Sprache, genau wie im Skriptum"));
+
+    let plan = plan_aus(PLAN).unwrap();
+    assert_eq!(plan.titel, "Gaußsches Gesetz");
+    let schritte: Vec<(&str, usize)> = plan
+        .schritte
+        .iter()
+        .map(|s| (s.titel.as_str(), s.teile.len()))
+        .collect();
+    assert_eq!(
+        schritte,
+        [
+            ("Fluss durch eine Fläche", 2),
+            ("Das Gesetz", 0),
+            ("Beispiel Kugel", 1)
+        ]
+    );
+    // K7b: the order asks for the questions at the start in a line of their own each.
+    assert!(vb
+        .auftrag
+        .contains("F<Nummer des Schritts>: <Frage> | <richtige Antwort>"));
+    // PR #644, zweite Prüfung, Soll 3: a last step „Zusammenfassung“ goes, the core closes
+    // the lesson itself (`ENDE`); else he summed up twice. Not a lone step.
+    let schluss = format!("{PLAN}\n4. **Zusammenfassung**\n   - Gedankenbild");
+    assert_eq!(plan_aus(&schluss).unwrap().schritte, plan.schritte);
+    let allein = plan_aus("Titel: Gauß\n1. Zusammenfassung").unwrap();
+    assert_eq!(allein.schritte.len(), 1);
+    // No title or no step: refused, nothing to go on with.
+    for kaputt in ["1. Schritt", "Titel: Gauß\nnur Text"] {
+        let e = plan_aus(kaputt).unwrap_err().to_string();
+        assert!(e.contains("noch einmal vorbereiten"), "{e}");
+    }
+    // A folder kept from the tutor stays closed.
+    dateien::schalter_setzen(&v, vid, "T3", Schalter::Lesen, false).unwrap();
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(
+        vb.gelesen,
+        [
+            "Elektrostatik.pdf: für den Tutor gesperrt",
+            "Notizen.md: für den Tutor gesperrt"
+        ]
+    );
+    assert!(!vb.auftrag.contains("Fluss gleich Ladung"));
+    // A wish the log would refuse costs no call.
+    let falsch = LektionWunsch {
+        quellen: vec!["kein-id".into()],
+        ..w
+    };
+    assert!(vorbereiten(&v, &falsch, um(), |_| {}).is_err());
+}
+
+/// K4b: each source is reported the moment it is read, before the tutor's turn, so the window
+/// shows its line while he plans; the log has it as `wb_quelle_gelesen` by then.
+#[test]
+fn preparing_reports_each_source_as_soon_as_it_is_read() {
+    let (_d, _dr, v, vid) = vault();
+    let pdf = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let notiz = kennung(&v, vid, "T3/Notizen.md");
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![pdf.clone(), notiz.clone()],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let mut gemeldet: Vec<(String, usize)> = Vec::new();
+    let vb = vorbereiten(&v, &w, um(), |z| {
+        let im_log = protokoll::lesen(&v, None).unwrap().len();
+        gemeldet.push((z.to_string(), im_log));
+    })
+    .unwrap();
+    assert_eq!(
+        gemeldet,
+        [
+            (
+                "Elektrostatik.pdf: Seiten 1, 5, 12, 13 gelesen".to_string(),
+                1
+            ),
+            ("Notizen.md gelesen".to_string(), 2),
+        ]
+    );
+    let log = protokoll::lesen(&v, None).unwrap();
+    let zeilen: Vec<(&str, &str, &str, &str)> = log
+        .iter()
+        .map(|e| {
+            let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default();
+            (s("art"), s("datei"), s("cortex"), s("text"))
+        })
+        .collect();
+    assert_eq!(
+        zeilen,
+        [
+            (
+                "wb_quelle_gelesen",
+                pdf.as_str(),
+                "T3",
+                vb.gelesen[0].as_str()
+            ),
+            (
+                "wb_quelle_gelesen",
+                notiz.as_str(),
+                "T3",
+                vb.gelesen[1].as_str()
+            ),
+        ]
+    );
+}
+
+/// Test points 2 and 3: Go makes a new whiteboard under the plan's title every time, the name
+/// stays when the first block names a topic, and only „Weiter“ walks the dots to the end.
+#[test]
+fn go_makes_a_new_named_whiteboard_and_weiter_walks_the_dots() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript.clone()],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(PLAN).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    assert_eq!(b.kopf.titel, "Gaußsches Gesetz");
+    assert_eq!(b.kopf.cortex.as_deref(), Some("T3"));
+    assert!(whiteboards::thema_als_name(&v, &b.kopf.id, "Anderes", um()).is_ok_and(|n| !n));
+
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    let p = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+    assert_eq!(p["ablauf"], "lektion");
+    assert_eq!(p["plan"], b.plan.as_str());
+    assert_eq!(p["cortex"], "T3");
+    assert_eq!(
+        p["quellen"],
+        json!([{"datei": skript, "abschnitt": "Kapitel 2, Gaußsches Gesetz"}])
+    );
+    assert_eq!(
+        p["stil"],
+        json!({"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"})
+    );
+    assert_eq!(
+        laufender_plan(&v, &b.kopf.id).unwrap(),
+        Some(b.plan.clone())
+    );
+
+    let punkte = |v: &Vault| {
+        let st = stand(v, &b.kopf.id).unwrap().unwrap();
+        st.schritte
+            .iter()
+            .map(|s| {
+                let k = |p: &PlanPunkt| match p.stand {
+                    TutorPlanStand::Besucht => 'x',
+                    TutorPlanStand::Aktuell => 'o',
+                    TutorPlanStand::Kommend => '.',
+                };
+                std::iter::once(k(s))
+                    .chain(s.teile.iter().map(k))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Before the first „Weiter“ every dot is coming; it starts step one with what is on board.
+    assert_eq!(punkte(&v), "... . ..");
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a.contains(&b.kopf.id), "{a}");
+    assert!(a.contains("„Gaußsches Gesetz“"), "{a}");
+    assert!(
+        a.contains("dabei: Elektrostatik.pdf (Kapitel 2, Gaußsches Gesetz)"),
+        "{a}"
+    );
+    assert!(
+        a.contains("Schritt 1 von 3: „Fluss durch eine Fläche“, Teil 1 von 2"),
+        "{a}"
+    );
+    assert!(a.contains("Stil: normale Sprache"), "{a}");
+    // K7b: the questions at the start came in the window before Go, the tutor asks none again.
+    assert!(!a.contains("einstieg_festhalten"), "{a}");
+    assert_eq!(punkte(&v), "oo. . ..");
+    assert!(weiter(&v, &b.kopf.id, um())
+        .unwrap()
+        .contains("Teil 2 von 2"));
+    assert_eq!(punkte(&v), "oxo . ..");
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a.contains("Schritt 2 von 3: „Das Gesetz“."), "{a}");
+    assert_eq!(punkte(&v), "xxx o ..");
+    assert!(weiter(&v, &b.kopf.id, um())
+        .unwrap()
+        .contains("Teil 1 von 1"));
+    assert_eq!(punkte(&v), "xxx x oo");
+    // Test point 9: the end of a lesson leads into the close, not into one more sentence.
+    let ende = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(ende.contains("letzte Schritt"), "{ende}");
+    assert!(
+        ende.contains("„zusammenfassen“") && ende.contains("`abschluss_festhalten`"),
+        "{ende}"
+    );
+    assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), ende);
+    assert_eq!(punkte(&v), "xxx x xx");
+    assert!(stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
+    assert_eq!(laufender_plan(&v, &b.kopf.id).unwrap(), None);
+    let e = weiter(&v, &b.kopf.id, um()).unwrap_err().to_string();
+    assert!(e.contains("keine Lektion"), "{e}");
+
+    // Always a new whiteboard, also for the same plan; without a Cortex one without.
+    let zweite = beginne(&v, &w, &plan, um()).unwrap();
+    assert_ne!(zweite.kopf.id, b.kopf.id);
+    let frei = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        ..w
+    };
+    let ohne = beginne(&v, &frei, &plan, um()).unwrap();
+    assert_eq!(ohne.kopf.cortex, None);
+    assert!(weiter(&v, &ohne.kopf.id, um())
+        .unwrap()
+        .contains("ohne Quellen"));
+    assert!(stand(&v, &zweite.kopf.id).unwrap().is_some());
+}
+
+/// Nachbesserung 1, M1: every step names each source so the tutor can read it (`datei_lesen`
+/// with its `kennung`) and show a PDF on the right (`zeige_pdf` with its `quelle`), not only the
+/// first one by its file name.
+#[test]
+fn every_step_names_its_sources_to_read_and_to_show() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let notiz = kennung(&v, vid, "T3/Notizen.md");
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript.clone(), notiz.clone()],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    for _ in 0..5 {
+        let a = weiter(&v, &b.kopf.id, um()).unwrap();
+        if a.contains("letzte") {
+            break;
+        }
+        assert!(
+            a.contains(&format!("`datei_lesen` mit `datei` {skript}")),
+            "{a}"
+        );
+        // The test PDF has text, so the core shows it on the right itself (PR #651, Prüfer 2).
+        assert!(a.contains("Rechts steht Elektrostatik.pdf schon"), "{a}");
+        assert!(!a.contains("`zeige_pdf` mit"), "{a}");
+        assert!(
+            a.contains(&format!("`datei_lesen` mit `datei` {notiz}")),
+            "{a}"
+        );
+        assert!(a.contains("Kapitel 2, Gaußsches Gesetz"), "{a}");
+    }
+}
+
+/// Nachbesserung 1, M2: a round that failed is asked again for the same dot; nothing is written,
+/// the bar stays where it is.
+#[test]
+fn again_gives_the_order_of_the_current_dot_and_writes_nothing() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let e = nochmal(&v, &b.kopf.id).unwrap_err().to_string();
+    assert!(e.contains("Weiter"), "{e}");
+    let erster = weiter(&v, &b.kopf.id, um()).unwrap();
+    let zeilen = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len();
+    let st = stand(&v, &b.kopf.id).unwrap();
+    assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), erster);
+    assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), erster);
+    assert_eq!(
+        protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len(),
+        zeilen
+    );
+    assert_eq!(stand(&v, &b.kopf.id).unwrap(), st);
+    let zweiter = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), zweiter);
+    for _ in 0..3 {
+        weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    assert!(stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
+    assert!(nochmal(&v, &b.kopf.id).unwrap().contains("letzte"));
+}
+
+/// Nachbesserung 1, S1 and S2: a PDF without its text sends him to no tool that cannot read it;
+/// a page too long for the budget is skipped, the others still count.
+#[test]
+fn an_unread_pdf_plans_from_the_topic_and_a_long_page_does_not_shut_out_the_others() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Blatt 5.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(vb.gelesen, ["Blatt 5.pdf: Text noch nicht gelesen"]);
+    assert!(!vb.auftrag.contains("`lies`"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("plane aus dem Thema"), "{}", vb.auftrag);
+
+    let lang = format!("Gaußsches Gesetz Kapitel 2 {}", "Fluss ".repeat(2000));
+    pdftext::ablegen(
+        &v,
+        "T3/Blatt 5.pdf",
+        &[
+            SeitenText {
+                seite: 1,
+                text: lang,
+            },
+            SeitenText {
+                seite: 2,
+                text: "Kapitel 2: Aufgabe zum Gaußschen Gesetz".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(vb.gelesen, ["Blatt 5.pdf: Seite 2 gelesen"]);
+}
+
+/// Test point 12: a big topic in free mode. After Enter the tutor's „daraus mache ich drei
+/// Schritte“ is `wb_plan` with `ablauf: frei` on the board that is open, and „Weiter“ walks it
+/// to its end like a lesson, without the lesson's opening.
+#[test]
+fn a_big_topic_in_free_mode_becomes_a_plan_on_the_open_board() {
+    let (_d, _dr, v, _) = vault();
+    let kopf = whiteboards::anlegen_frei(&v, "Wellenpakete", None, um()).unwrap();
+    let text = "Daraus mache ich drei Schritte:\n1. Was ein Wellenpaket ist\n2) Zwei \
+                Geschwindigkeiten\n- Phase\n- Gruppe\n3. Warum es zerläuft\nPasst das?";
+    let plan = plan_frei(&v, &kopf.id, text, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&kopf.id)).unwrap();
+    let p = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+    assert_eq!(p["ablauf"], "frei");
+    assert_eq!(p["plan"], plan.as_str());
+    let st = stand(&v, &kopf.id).unwrap().unwrap();
+    assert_eq!((st.ablauf.as_str(), st.schritte.len()), ("frei", 3));
+    assert_eq!(st.schritte[1].teile.len(), 2);
+
+    let a = weiter(&v, &kopf.id, um()).unwrap();
+    assert!(
+        a.contains("Schritt 1 von 3: „Was ein Wellenpaket ist“"),
+        "{a}"
+    );
+    assert!(!a.contains("Go:"), "{a}");
+    for _ in 0..3 {
+        weiter(&v, &kopf.id, um()).unwrap();
+    }
+    // Free mode closes with the skill's one sentence, not a lesson's two or three (Kann 1).
+    let ende = weiter(&v, &kopf.id, um()).unwrap();
+    assert!(
+        ende.contains("letzte Schritt") && ende.contains("einem Satz"),
+        "{ende}"
+    );
+    assert!(stand(&v, &kopf.id).unwrap().unwrap().fertig);
+    // A new big topic may replace a running free plan.
+    let zweiter = plan_frei(&v, &kopf.id, text, um()).unwrap();
+    weiter(&v, &kopf.id, um()).unwrap();
+    assert_ne!(plan_frei(&v, &kopf.id, text, um()).unwrap(), zweiter);
+
+    // No numbered steps or no such board: refused, nothing written.
+    let n = protokoll::lesen(&v, None).unwrap().len();
+    assert!(plan_frei(&v, &kopf.id, "Das ist eine kleine Frage.", um()).is_err());
+    assert!(plan_frei(&v, &Id::new().to_string(), text, um()).is_err());
+    assert_eq!(protokoll::lesen(&v, None).unwrap().len(), n);
+}
+
+/// Z4-K, item 5: an invalid proposal leaves a running lesson untouched; accepting a valid free
+/// plan ends the running lesson cleanly (`wb_plan_ende`) before writing the new free plan.
+#[test]
+fn accepting_a_free_plan_ends_running_lesson_and_invalid_proposal_keeps_it() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let n = protokoll::lesen(&v, None).unwrap().len();
+    assert!(plan_frei(&v, &b.kopf.id, "Das ist kein Plan.", um()).is_err());
+    assert_eq!(protokoll::lesen(&v, None).unwrap().len(), n);
+    assert_eq!(
+        laufender_plan(&v, &b.kopf.id).unwrap(),
+        Some(b.plan.clone())
+    );
+
+    let neu = plan_frei(&v, &b.kopf.id, "1. Eins\n2. Zwei", um()).unwrap();
+    assert_ne!(neu, b.plan);
+    assert_eq!(laufender_plan(&v, &b.kopf.id).unwrap(), Some(neu));
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    assert!(log
+        .iter()
+        .any(|e| { e["art"] == "wb_plan_ende" && e["plan"] == b.plan }));
+}
+
+/// Runde 2, Kann 1: if the order cannot be made (the file index unreadable), Weiter writes
+/// nothing, so the dot is not begun without an order; once it reads again, Weiter starts it.
+#[test]
+fn weiter_writes_nothing_when_its_order_fails() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let ordner = v.path(dateien::ORDNER);
+    let weg = v.path("dateien-weg");
+    std::fs::rename(&ordner, &weg).unwrap();
+    std::fs::write(&ordner, "kein Ordner").unwrap();
+    let n = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len();
+    assert!(weiter(&v, &b.kopf.id, um()).is_err());
+    assert_eq!(protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len(), n);
+    std::fs::remove_file(&ordner).unwrap();
+    std::fs::rename(&weg, &ordner).unwrap();
+    assert!(weiter(&v, &b.kopf.id, um())
+        .unwrap()
+        .contains("Schritt 1 von 3"));
+}
+
+/// 0.7, K7b: the questions at the start come with the plan, one line `F<step>: …` each; the right
+/// answer is first there and moves so it is not always first in the window. A line that is no
+/// question, or one about no step, does not count; at most three.
+#[test]
+fn the_questions_at_the_start_come_with_the_plan() {
+    let text = format!(
+        "{PLAN}\nF1: Was ist Fluss? | Feld mal Fläche | Ladung | Masse\n\
+         F3: Wie fällt E außen ab? | mit 1/r^2 | mit 1/r\nF9: Zu keinem Schritt? | ja | nein\n\
+         F2: Nur eine Antwort | ja\nF2: Was sagt Gauß? | Fluss gleich Ladung | nichts\n\
+         F1: Noch eine | a | b"
+    );
+    let plan = plan_aus(&text).unwrap();
+    assert_eq!(plan.schritte.len(), 3);
+    let fragen: Vec<_> = plan
+        .fragen
+        .iter()
+        .map(|f| (f.schritt, f.text.as_str(), f.optionen[f.richtig].as_str()))
+        .collect();
+    assert_eq!(
+        fragen,
+        [
+            (0, "Was ist Fluss?", "Feld mal Fläche"),
+            (2, "Wie fällt E außen ab?", "mit 1/r^2"),
+            (1, "Was sagt Gauß?", "Fluss gleich Ladung"),
+        ]
+    );
+    // Where the right one stands follows from the question, not from its number.
+    assert_eq!(
+        plan.fragen.iter().map(|f| f.richtig).collect::<Vec<_>>(),
+        [2, 0, 0]
+    );
+    assert_eq!(plan_aus(&text).unwrap().fragen, plan.fragen);
+    assert!(plan.fragen.iter().all(|f| f.gewaehlt.is_none()));
+    // LaTeX (16. 11.: „LaTeX überall, auch in den Antworten“): `|` in `$…$` splits nothing.
+    let mit = plan_aus(&format!(
+        "{PLAN}\nF3: Wie groß ist $|\\vec E|$ außen? | $\\frac{{Q}}{{r^2}}$ | $|Q|\\,r$"
+    ))
+    .unwrap();
+    let f = &mit.fragen[0];
+    assert_eq!(f.text, "Wie groß ist $|\\vec E|$ außen?");
+    assert_eq!(f.optionen.len(), 2);
+    assert_eq!(f.optionen[f.richtig], "$\\frac{Q}{r^2}$");
+    // A plan without them is a plan still.
+    assert!(plan_aus(PLAN).unwrap().fragen.is_empty());
+}
+
+/// 0.7, K7b (16. 11.): the lesson reacts to the answers. The core logs each question
+/// and answer on the new board (`wb_frage` „einstieg“, `wb_frage_beantwortet`, `wb_einstieg`), and
+/// a step whose every question was right sits: one short dot without its parts, its order says
+/// so. A wrong answer, or a step without a question, keeps the step as planned.
+#[test]
+fn right_answers_at_the_start_shorten_their_step() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let mut plan = plan_aus(&format!(
+        "{PLAN}\nF1: Was ist Fluss? | Feld mal Fläche | Ladung\n\
+         F3: Wie fällt E außen ab? | mit 1/r^2 | mit 1/r"
+    ))
+    .unwrap();
+    plan.fragen[0].gewaehlt = Some(plan.fragen[0].richtig);
+    plan.fragen[1].gewaehlt = Some(1 - plan.fragen[1].richtig);
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    let p = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+    assert_eq!(p["sitzen"], json!([0]));
+    assert_eq!(
+        p["schritte"],
+        json!([
+            {"titel": "Fluss durch eine Fläche", "teile": []},
+            {"titel": "Das Gesetz", "teile": []},
+            {"titel": "Beispiel Kugel", "teile": ["Feld außen"]}
+        ])
+    );
+    let arten: Vec<&str> = log.iter().map(|e| e["art"].as_str().unwrap()).collect();
+    assert_eq!(
+        arten[arten.len() - 5..],
+        [
+            "wb_frage",
+            "wb_frage_beantwortet",
+            "wb_frage",
+            "wb_frage_beantwortet",
+            "wb_einstieg"
+        ]
+    );
+    let gestellt: Vec<_> = log.iter().filter(|e| e["art"] == "wb_frage").collect();
+    assert!(gestellt
+        .iter()
+        .all(|e| e["form"] == "einstieg" && e["plan"] == json!(b.plan)));
+    let richtig: Vec<_> = log
+        .iter()
+        .filter(|e| e["art"] == "wb_frage_beantwortet")
+        .map(|e| e["richtig"].clone())
+        .collect();
+    assert_eq!(richtig, [json!(true), json!(false)]);
+    let e = log.last().unwrap();
+    assert_eq!(
+        e["fragen"],
+        json!([gestellt[0]["frage"], gestellt[1]["frage"]])
+    );
+    assert_eq!(e["quelle"]["abschnitt"], "Kapitel 2, Gaußsches Gesetz");
+
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        a.contains("Schritt 1 von 3: „Fluss durch eine Fläche“."),
+        "{a}"
+    );
+    assert!(a.contains("Das sitzt"), "{a}");
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(!a.contains("Das sitzt"), "{a}");
+
+    // „Überspringen“: no answer, one line that says so, the plan as the tutor made it.
+    plan.fragen.iter_mut().for_each(|f| f.gewaehlt = None);
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    assert_eq!(log.last().unwrap()["uebersprungen"], true);
+    assert!(log.iter().all(|e| e.get("sitzen").is_none()));
+    assert!(!log.iter().any(|e| e["art"] == "wb_frage"));
+    let p = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+    assert_eq!(
+        p["schritte"][0]["teile"],
+        json!(["Was Fluss heißt", "Fluss einer Punktladung"])
+    );
+
+    // An answer the question does not have is refused before any board is made.
+    let vorher = whiteboards::liste(&v).unwrap().len();
+    plan.fragen[0].gewaehlt = Some(7);
+    assert!(beginne(&v, &w, &plan, um()).is_err());
+    assert_eq!(whiteboards::liste(&v).unwrap().len(), vorher);
+}
+
+/// K7b, Prüfer Muss 1: a field it does not know on `wb_plan` (as a newer version may write) keeps
+/// the plan readable; only the steps are strict.
+#[test]
+fn a_plan_line_with_an_unknown_field_is_still_a_plan() {
+    let (_d, _dr, v, _vid) = vault();
+    let brett = whiteboards::anlegen_frei(&v, "Neu", None, um()).unwrap().id;
+    let e = json!({"art": "wb_plan", "brett": brett, "plan": "P", "ablauf": "lektion",
+        "schritte": [{"titel": "Eins", "teile": []}], "sitzen": [0], "spaeter": 1});
+    crate::log::append(
+        &v.path(protokoll::ORDNER),
+        &v.device().unwrap().unwrap(),
+        e.as_object().cloned().unwrap(),
+    )
+    .unwrap();
+    let l = super::lauf(&v, &brett).unwrap().expect("a plan");
+    assert_eq!(l.schritte.len(), 1);
+    assert_eq!(l.sitzen, [0]);
+}
+
+/// K7b, Prüfer Muss 1 (second round): „Weiß ich nicht mehr“ is an answer. That question, and any
+/// other shown but left open, still goes into the log as asked, only without an answer, and its
+/// step does not sit; a question with both an answer and „weiß ich nicht“ is refused. Third round:
+/// it is passed over at once (`wb_frage_uebergangen`, „weiß ich nicht“ marked), so the new board
+/// does not ask it again.
+#[test]
+fn not_knowing_is_logged_and_keeps_the_step() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let mut plan = plan_aus(&format!(
+        "{PLAN}\nF1: Was ist Fluss? | Feld mal Fläche | Ladung\n\
+         F3: Wie fällt E außen ab? | mit 1/r^2 | mit 1/r"
+    ))
+    .unwrap();
+    plan.fragen[0].weiss_nicht = true;
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    assert!(log.iter().all(|e| e.get("sitzen").is_none()));
+    let arten: Vec<&str> = log.iter().map(|e| e["art"].as_str().unwrap()).collect();
+    assert_eq!(
+        arten[arten.len() - 5..],
+        [
+            "wb_frage",
+            "wb_frage_uebergangen",
+            "wb_frage",
+            "wb_frage_uebergangen",
+            "wb_einstieg"
+        ]
+    );
+    let weg: Vec<_> = log
+        .iter()
+        .filter(|e| e["art"] == "wb_frage_uebergangen")
+        .collect();
+    assert_eq!(weg[0]["weiss_nicht"], json!(true));
+    assert!(weg[1].get("weiss_nicht").is_none());
+    let gestellt: Vec<_> = log.iter().filter(|e| e["art"] == "wb_frage").collect();
+    assert_eq!(
+        log.last().unwrap()["fragen"],
+        json!([gestellt[0]["frage"], gestellt[1]["frage"]])
+    );
+
+    plan.fragen[1].gewaehlt = Some(plan.fragen[1].richtig);
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    let p = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+    assert_eq!(p["sitzen"], json!([2]));
+    let arten: Vec<&str> = log.iter().map(|e| e["art"].as_str().unwrap()).collect();
+    assert_eq!(
+        arten[arten.len() - 5..],
+        [
+            "wb_frage",
+            "wb_frage_uebergangen",
+            "wb_frage",
+            "wb_frage_beantwortet",
+            "wb_einstieg"
+        ]
+    );
+
+    let vorher = whiteboards::liste(&v).unwrap().len();
+    plan.fragen[0].gewaehlt = Some(0);
+    assert!(beginne(&v, &w, &plan, um()).is_err());
+    assert_eq!(whiteboards::liste(&v).unwrap().len(), vorher);
+}
+
+/// Z2, test point 4: the script goes along by itself, from the first „Weiter“ after Go, at the
+/// page of each dot (the first of the best, never back), its line framed; the place stands at
+/// `wb_schritt`, and a block of the lesson without precision or source gets them from it (Z-E8).
+#[test]
+fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript.clone()],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: Stil {
+            genauigkeit: Genauigkeit::Kurz,
+            ..stil()
+        },
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let erster = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        erster.contains("Rechts steht Elektrostatik.pdf schon auf Seite 12"),
+        "{erster}"
+    );
+    assert!(
+        !erster.contains("`zeige_pdf` mit"),
+        "sent already: {erster}"
+    );
+    assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), erster);
+    for _ in 0..3 {
+        weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    let seiten: Vec<u64> = protokoll::lesen(&v, Some(&b.kopf.id))
+        .unwrap()
+        .iter()
+        .filter(|e| e["art"] == "wb_schritt")
+        .map(|e| {
+            assert_eq!(e["quelle"]["datei"], skript.as_str());
+            e["quelle"]["seite"].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(seiten, [12, 12, 12, 13]);
+    let gezeigt: Vec<(u32, Option<String>)> = buehne::befehle_nach(&v, None)
+        .unwrap()
+        .into_iter()
+        .map(|(_, g)| match g.befehl {
+            buehne::Befehl::Pdf {
+                seite, markiere, ..
+            } => (seite, markiere.and_then(|m| m.text)),
+            andere => panic!("{andere:?}"),
+        })
+        .collect();
+    // Weiter, again, then three more: each one at its page, the fitting line framed.
+    assert_eq!(gezeigt.len(), 5);
+    assert_eq!(
+        gezeigt[0],
+        (
+            12,
+            Some("Kapitel 2: Das Gaußsche Gesetz. Der Fluss durch eine Fläche".into())
+        )
+    );
+    assert_eq!(
+        gezeigt[4],
+        (
+            13,
+            Some("Gaußsches Gesetz in Integralform, Beispiel Kugel".into())
+        )
+    );
+    let mut block = Block {
+        id: Id::new().to_string(),
+        thema: None,
+        kacheln: Vec::new(),
+        schritte: Vec::new(),
+        art: None,
+        genauigkeit: None,
+        quelle: None,
+    };
+    ergaenze_block(&v, &b.kopf.id, &mut block).unwrap();
+    assert_eq!(block.genauigkeit, Some(Genauigkeit::Kurz));
+    assert_eq!(
+        block.quelle.map(|q| (q.datei, q.seite)),
+        Some((Some(skript), Some(13)))
+    );
+}
+
+/// PR #651, zweite Prüfung, Muss 1: where no page fits the dot, the core claims none. Nothing goes
+/// to the stage, the tutor keeps `zeige_pdf`, and neither `wb_schritt` nor a block gets a page.
+#[test]
+fn where_no_page_fits_the_core_shows_and_logs_no_page() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    // The titles of the trial run (Vortest Z2): not word for word in the script.
+    let plan =
+        "Titel: Gauß\n1. Elektrischer Fluss (Kap. 2.1)\n   - Idee: Wie viel Feld tritt durch \
+                eine Fläche\n2. Gaußsches Gesetz in Integralform";
+    let b = beginne(&v, &w, &plan_aus(plan).unwrap(), um()).unwrap();
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        !a.contains("Rechts steht") && !a.contains("eingerahmt"),
+        "{a}"
+    );
+    assert!(a.contains("`zeige_pdf` mit"), "{a}");
+    assert!(buehne::befehle_nach(&v, None).unwrap().is_empty());
+    let schritt = |v: &Vault| {
+        protokoll::lesen(v, Some(&b.kopf.id))
+            .unwrap()
+            .into_iter()
+            .rfind(|e| e["art"] == "wb_schritt")
+            .unwrap()
+    };
+    assert!(schritt(&v).get("quelle").is_none());
+    let mut block = Block {
+        id: Id::new().to_string(),
+        thema: None,
+        kacheln: Vec::new(),
+        schritte: Vec::new(),
+        art: None,
+        genauigkeit: None,
+        quelle: None,
+    };
+    ergaenze_block(&v, &b.kopf.id, &mut block).unwrap();
+    assert_eq!(block.quelle, None);
+    // The next dot fits again: it goes along as before.
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        a.contains("Rechts steht Elektrostatik.pdf schon auf Seite 13"),
+        "{a}"
+    );
+    assert_eq!(schritt(&v)["quelle"]["seite"], 13);
+}
+
+/// Z2b-K, test point 4 (Abo 15, 19, 20, 21, then 24; API then 38, then 4): the script stays at
+/// the pages read when preparing and never goes back. A later page that fits a step better was
+/// not read and is not shown; where no read page fits, the script stays and the tutor is told so,
+/// not to open it himself.
+#[test]
+fn the_script_stays_at_the_pages_read_and_never_goes_back() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let seite = |seite, text: &str| SeitenText {
+        seite,
+        text: text.into(),
+    };
+    pdftext::ablegen(
+        &v,
+        "T3/Skriptum/Elektrostatik.pdf",
+        &[
+            seite(2, "Kapitel 2: Gaußsches Gesetz, Fluss durch eine Fläche"),
+            seite(3, "Gaußsches Gesetz, Beispiel Kugel"),
+            seite(24, "Beispiel Kugel: das Feld außen und innen"),
+        ],
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let gelesen: Vec<String> = vorbereiten(&v, &w, um(), |_| {}).unwrap().gelesen;
+    assert_eq!(gelesen, ["Elektrostatik.pdf: Seiten 2, 3 gelesen"]);
+    let plan = "Titel: Gauß\n1. Fluss durch eine Fläche\n2. Beispiel Kugel\n   - Feld außen\n\
+                3. Potential und Spannung";
+    let b = beginne(&v, &w, &plan_aus(plan).unwrap(), um()).unwrap();
+    for _ in 0..2 {
+        weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    let letzter = weiter(&v, &b.kopf.id, um()).unwrap();
+    let seiten: Vec<Option<u64>> = protokoll::lesen(&v, Some(&b.kopf.id))
+        .unwrap()
+        .iter()
+        .filter(|e| e["art"] == "wb_schritt")
+        .map(|e| e.get("quelle").and_then(|q| q["seite"].as_u64()))
+        .collect();
+    assert_eq!(seiten, [Some(2), Some(3), None]);
+    assert!(
+        letzter.contains("Rechts bleibt Elektrostatik.pdf auf Seite 3"),
+        "{letzter}"
+    );
+    assert!(!letzter.contains("`zeige_pdf` mit"), "{letzter}");
+    assert_eq!(buehne::befehle_nach(&v, None).unwrap().len(), 2);
+}
+
+/// Z2b-K, Z-E4: what stuck is computed from his answers in the log, and the closing order
+/// carries it, so the tutor words what the core counted (API: „no answers“ with 24 in the log).
+#[test]
+fn what_stuck_is_computed_from_his_answers() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let plan = "Titel: Gauß\n1. Fluss";
+    let b = beginne(&v, &w, &plan_aus(plan).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    let schreib =
+        |e: Value| protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+    let mc = |text: &str, antworten: &[u64]| {
+        let frage = Id::new().to_string();
+        schreib(
+            json!({"art": "wb_frage", "brett": brett, "frage": frage, "text": text,
+            "optionen": [{"text": "a"}, {"text": "b"}], "richtig": [1], "plan": b.plan}),
+        );
+        for g in antworten {
+            schreib(
+                json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": frage, "gewaehlt": g}),
+            );
+        }
+    };
+    mc("Was ist Fluss?", &[1]);
+    mc("Wann ist E konstant?", &[0, 1]);
+    mc("Wohin zeigt dA?", &[0]);
+    let offen = |text: &str, urteile: &[&str]| {
+        let frage = Id::new().to_string();
+        schreib(
+            json!({"art": "wb_frage_offen", "brett": brett, "frage": frage,
+            "form": "feynman", "text": text, "plan": b.plan}),
+        );
+        for u in urteile {
+            schreib(
+                json!({"art": "wb_frage_bewertet", "brett": brett, "frage": frage, "urteil": u}),
+            );
+        }
+    };
+    offen("Aber wieso Q innen?", &["allein"]);
+    offen("Aber wieso die Kugel?", &["nachfrage", "allein"]);
+    offen("Aber wieso das Vorzeichen?", &["korrigiert"]);
+    let h = haengen_blieb(&v, &brett).unwrap().unwrap();
+    assert_eq!(h.allein, ["Was ist Fluss?", "Aber wieso Q innen?"]);
+    assert_eq!(
+        h.mit_hilfe,
+        ["Wann ist E konstant?", "Aber wieso die Kugel?"]
+    );
+    assert_eq!(h.offen, ["Wohin zeigt dA?", "Aber wieso das Vorzeichen?"]);
+    let ende = weiter(&v, &brett, um()).unwrap();
+    assert!(
+        ende.contains("Allein: Was ist Fluss?; Aber wieso Q innen?.")
+            && ende.contains("Noch offen: Wohin zeigt dA?; Aber wieso das Vorzeichen?."),
+        "{ende}"
+    );
+}
+
+/// Z2b-K, Z-E1 (test point „Lektion“ 1): „Mach mir eine Lektion über das Gaußsche Gesetz“ in
+/// the chat. The core finds the sources in the Cortex; on „mit diesen Quellen“ or „anpassen“ it
+/// writes `wb_lektion_start`, which the app reads until a lesson begins.
+#[test]
+fn a_lesson_asked_for_in_the_chat_finds_its_sources_and_leaves_its_line() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let quellen = quellen_im_chat(&v, None, "das Gaußsche Gesetz").unwrap();
+    let pfade: Vec<&str> = quellen.iter().map(|q| q.pfad.as_str()).collect();
+    assert_eq!(pfade, ["T3/Skriptum/Elektrostatik.pdf", "T3/Notizen.md"]);
+    assert!(quellen_im_chat(&v, Some("Anderes"), "Gaußsches Gesetz")
+        .unwrap()
+        .is_empty());
+    assert!(im_chat(&v, Some("T3"), "Gauß", "frei", None, um()).is_err());
+    assert_eq!(lektion_im_chat(&v).unwrap(), None);
+    im_chat(&v, Some("T3"), "Gaußsches Gesetz", "quellen", None, um()).unwrap();
+    let zeile = lektion_im_chat(&v).unwrap().unwrap();
+    assert_eq!(zeile.dateien[0], skript);
+    assert_eq!(zeile.was, "Gaußsches Gesetz");
+    assert_eq!(zeile.seite, "quellen");
+    assert_eq!(zeile.cortex.as_deref(), Some("T3"));
+    // Nothing found is a lesson without sources, still in the window.
+    im_chat(&v, None, "Quantenchromodynamik", "start", None, um()).unwrap();
+    let leer = lektion_im_chat(&v).unwrap().unwrap();
+    assert!(leer.dateien.is_empty() && leer.seite == "start" && leer.cortex.is_none());
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: "Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    assert_eq!(lektion_im_chat(&v).unwrap(), None);
+}
+
+/// Vorab-Prüfung #677, M1: the same request twice is two lines the app tells apart by `t`, so
+/// the window opens again after he closed it.
+#[test]
+fn the_same_lesson_asked_for_twice_is_a_new_line() {
+    let (_d, _dr, v, _vid) = vault();
+    im_chat(&v, Some("T3"), "Gaußsches Gesetz", "start", None, um()).unwrap();
+    let erste = lektion_im_chat(&v).unwrap().unwrap();
+    assert_eq!(erste.t, "2026-11-17T10:00:00+01:00");
+    let spaeter = um() + chrono::Duration::minutes(1);
+    im_chat(&v, Some("T3"), "Gaußsches Gesetz", "start", None, spaeter).unwrap();
+    let zweite = lektion_im_chat(&v).unwrap().unwrap();
+    assert_eq!((&zweite.dateien, &zweite.was), (&erste.dateien, &erste.was));
+    assert_ne!(zweite, erste);
+}
+
+/// Vorab-Prüfung #677, S1: a file with the topic in its name comes before one with it only in
+/// the text, a file counts by its best page, not by words spread over the whole text, and
+/// without a Cortex named only the Cortex of the best one is searched.
+#[test]
+fn a_lesson_in_the_chat_takes_the_name_first_and_one_cortex() {
+    let (_d, _dr, v, vid) = vault();
+    let seite = |seite, text: &str| SeitenText {
+        seite,
+        text: text.into(),
+    };
+    pdftext::ablegen(
+        &v,
+        "T3/Blatt 5.pdf",
+        &[seite(1, "Aufgaben zur Elektrostatik")],
+    )
+    .unwrap();
+    dateien::schalter_setzen(&v, vid, "Anderes", Schalter::Cortex, true).unwrap();
+    pdftext::ablegen(
+        &v,
+        "Anderes/Fremd.pdf",
+        &[seite(1, "Elektrostatik im Labor")],
+    )
+    .unwrap();
+    let pfade = |c: Option<&str>, was: &str| -> Vec<String> {
+        quellen_im_chat(&v, c, was)
+            .unwrap()
+            .into_iter()
+            .map(|q| q.pfad)
+            .collect()
+    };
+    assert_eq!(
+        pfade(None, "Elektrostatik"),
+        ["T3/Skriptum/Elektrostatik.pdf", "T3/Blatt 5.pdf"]
+    );
+    assert_eq!(
+        pfade(Some("Anderes"), "Elektrostatik"),
+        ["Anderes/Fremd.pdf"]
+    );
+    // Each word on another page of the script, one in the note: no page has half of them.
+    assert!(pfade(Some("T3"), "Coulombsche Potential Fluss Integralform").is_empty());
+}
+
+/// PR #651, Prüfer 1, 5: the script kept back as an exam after Go costs the lesson nothing,
+/// „Weiter“ and „Nochmal“ go on without showing it.
+#[test]
+fn a_script_kept_back_after_go_does_not_stop_the_lesson() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let p = v
+        .root()
+        .join("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(
+        p.parent().unwrap().join("fach.md"),
+        "---\nid: 01M61H2CE45YKR6N0PCTWSMM3C\ntyp: fach\nschema: 1\ntitel: Mechanik\nkurz: TM\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("alt.md"),
+        format!("---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: 01M61H2CE45YKR6N0PCTWSMM3C\nart: pruefung\nunberuehrt: true\nlink: Elektrostatik.pdf\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n---\n", Id::new()),
+    )
+    .unwrap();
+    assert!(pdftext::aktuell(&v, "T3/Skriptum/Elektrostatik.pdf").is_err());
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(!a.contains("Rechts steht"), "{a}");
+    nochmal(&v, &b.kopf.id).unwrap();
+}
+
+/// A tile and a block explaining it on `brett`, as the tutor lays one for a dot.
+fn ein_block(v: &Vault, brett: &str) {
+    let kachel = Id::new().to_string();
+    let lege = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "rechnung",
+        "id": kachel, "x": 0, "y": 0, "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]}});
+    crate::bretter::anhaengen(v, brett, lege.as_object().cloned().unwrap(), um()).unwrap();
+    let e = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+        "kacheln": [kachel], "schritte": [{"kachel": kachel, "satz": "Los."}]});
+    protokoll::schreibe(v, e.as_object().cloned().unwrap(), um()).unwrap();
+}
+
+/// Z2, test point 8: a question typed in a lesson lets the tutor only point until the next
+/// „Weiter“; not in an exercise, not while an open question waits for his answer, not before the
+/// dot has a block (its round was cut off: the tutor still draws it, PR #651, Prüfer 1, 3), and
+/// not once he asked for a form of question: „Was wäre wenn“ draws its consequence (Prüfer 1, 2).
+#[test]
+fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    assert!(zwischenfrage_moeglich(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    assert!(!punkt_hat_block(&v, &brett).unwrap());
+    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    assert!(
+        !nur_zeigen(&v, &brett).unwrap(),
+        "the dot is not shown yet: its round goes on"
+    );
+    ein_block(&v, &brett);
+    assert!(punkt_hat_block(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    assert!(nur_zeigen(&v, &brett).unwrap());
+    // „Was wäre wenn“ waits for his answer, judged first, then the tutor draws the consequence.
+    let frage = Id::new().to_string();
+    let e = json!({"art": "wb_frage_offen", "brett": brett, "frage": frage,
+        "form": "was_waere_wenn", "text": "Und doppelt?"});
+    protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+    assert!(!zwischenfrage_moeglich(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    let e = json!({"art": "wb_frage_bewertet", "brett": brett, "frage": frage, "urteil": "allein"});
+    protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    // A plain question in between again, then the next „Weiter“ ends it.
+    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    assert!(nur_zeigen(&v, &brett).unwrap());
+    weiter(&v, &brett, um()).unwrap();
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    assert!(!punkt_hat_block(&v, &brett).unwrap());
+}
+
+#[test]
+fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesson() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    ein_block(&v, &brett);
+    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    assert!(nur_zeigen(&v, &brett).unwrap());
+
+    // „hä?“ opens the question slip: answer tiles may now be laid on the whiteboard.
+    super::super::zettel::zeigen(&v, &brett, true, Some(protokoll::ZettelArt::Frage), um())
+        .unwrap();
+    assert!(!zwischenfrage_moeglich(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+
+    // Once all questions are ticked off, the slip closes and the lesson resumes as before.
+    let (id, _) = super::super::zettel::anlegen(
+        &v,
+        &brett,
+        &json!({"zettelart": "frage", "text": "Warum ein Minus?"}),
+        um(),
+    )
+    .unwrap();
+    super::super::zettel::abhaken(&v, &brett, &json!({"eintrag": id}), um()).unwrap();
+    assert!(zwischenfrage_moeglich(&v, &brett).unwrap());
+}
+
+/// Z2b-K, test point 8 (Abo: an answer in the window, no pointer): when the tutor answers a
+/// question in between without a block, the core points at the tile of the dot that fits it.
+#[test]
+fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    assert_eq!(
+        zeige_zwischenfrage(&v, &brett, "Warum?", None, um()).unwrap(),
+        None
+    );
+    let kachel = |text: &str| {
+        let id = Id::new().to_string();
+        let lege = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "text",
+            "id": id, "x": 0, "y": 0, "text": text}});
+        crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), um()).unwrap();
+        id
+    };
+    let fluss = kachel("Der Fluss durch die Kugelfläche");
+    let ladung = kachel("Die eingeschlossene Ladung");
+    let e = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+        "kacheln": [fluss, ladung], "schritte": [{"kachel": fluss, "satz": "Fluss."},
+        {"kachel": ladung, "satz": "Ladung."}]});
+    protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    assert!(nur_zeigen(&v, &brett).unwrap());
+    // Nothing fits: the tile shown last.
+    let gezeigt = zeige_zwischenfrage(&v, &brett, "Und dann?", None, um()).unwrap();
+    assert_eq!(gezeigt.as_deref(), Some(ladung.as_str()));
+    let seit_ms = um().timestamp_millis() - 1250;
+    let gezeigt = zeige_zwischenfrage(
+        &v,
+        &brett,
+        "Warum zählt nur der Fluss?",
+        Some(seit_ms),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(gezeigt.as_deref(), Some(fluss.as_str()));
+    let log = protokoll::lesen(&v, Some(&brett)).unwrap();
+    let letzter = log.last().unwrap();
+    assert_eq!(letzter["dauer_ms"], 1250);
+    let z = &letzter["schritte"][0]["zeiger"][0];
+    assert_eq!(
+        (&z["art"], &z["stelle"]["kachel"]),
+        (&json!("kreis"), &json!(fluss))
+    );
+    assert!(nur_zeigen(&v, &brett).unwrap(), "still only pointing");
+}
+
+/// Z2b-K, test point 5 (subscription: 3 of 12 blocks without a kind): in a lesson a block that
+/// shows a new tile names its kind; pointing at what a block showed needs none.
+#[test]
+fn in_a_lesson_a_block_with_a_new_tile_names_its_kind() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    let kachel = Id::new().to_string();
+    let block = |art: Option<ErklaerArt>| Block {
+        id: Id::new().to_string(),
+        thema: None,
+        kacheln: Vec::new(),
+        schritte: vec![BlockSchritt {
+            kachel: kachel.clone(),
+            zeile: None,
+            satz: None,
+            zeiger: Vec::new(),
+            teil: art.map(|_| "formel".to_string()),
+        }],
+        art,
+        genauigkeit: None,
+        quelle: None,
+    };
+    let f = ergaenze_block(&v, &brett, &mut block(None)).unwrap_err();
+    assert!(f.to_string().contains("`block.art`"), "{f}");
+    let mut mit = block(Some(ErklaerArt::FormelLesen));
+    ergaenze_block(&v, &brett, &mut mit).unwrap();
+    let e = protokoll::block_ereignis(&mit, &brett);
+    let lege = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "text",
+        "id": kachel, "x": 0, "y": 0, "text": "Fluss"}});
+    crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), um()).unwrap();
+    protokoll::schreibe(&v, e, um()).unwrap();
+    // The same tile again, only pointed at: no kind needed.
+    ergaenze_block(&v, &brett, &mut block(None)).unwrap();
+}
+
+/// Z3-K, test point 12: a free plan started on a full board moves with its current dot to the new
+/// whiteboard; an older plan that already laid a block stays on its board.
+#[test]
+fn a_fresh_free_plan_moves_to_a_new_whiteboard() {
+    let (_d, _dr, v, _) = vault();
+    let alt = whiteboards::anlegen_frei(&v, "Alt", None, um()).unwrap();
+    let neu = whiteboards::anlegen_frei(&v, "Neu", None, um()).unwrap();
+    plan_frei(
+        &v,
+        &alt.id,
+        "Daraus mache ich drei Schritte:\n1. Eins\n2. Zwei\n3. Drei",
+        um(),
+    )
+    .unwrap();
+    weiter(&v, &alt.id, um()).unwrap();
+    assert!(uebernehme_frei(&v, &alt.id, &neu.id, um()).unwrap());
+    assert!(stand(&v, &alt.id).unwrap().unwrap().fertig);
+    let s = stand(&v, &neu.id).unwrap().unwrap();
+    assert_eq!(s.ablauf, "frei");
+    assert_eq!(s.schritte.len(), 3);
+    assert_eq!(s.schritte[0].stand, TutorPlanStand::Aktuell);
+    assert!(!s.fertig);
+    // Once the new board has a block, another new board does not steal its plan.
+    let kachel = Id::new().to_string();
+    let lege = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "text",
+        "id": kachel, "x": 0, "y": 0, "text": "Eins"}});
+    crate::bretter::anhaengen(&v, &neu.id, lege.as_object().cloned().unwrap(), um()).unwrap();
+    let b = json!({"art": "wb_block", "brett": neu.id, "block": Id::new().to_string(),
+        "kacheln": [kachel], "schritte": [{"kachel": kachel}]});
+    protokoll::schreibe(&v, b.as_object().cloned().unwrap(), um()).unwrap();
+    let dritt = whiteboards::anlegen_frei(&v, "Dritt", None, um()).unwrap();
+    assert!(!uebernehme_frei(&v, &neu.id, &dritt.id, um()).unwrap());
+    assert!(stand(&v, &dritt.id).unwrap().is_none());
+}
+
+/// Z4-K, Z-E1: when the learner picks a subset of the found sources („nur das Skriptum“), only
+/// those IDs go into `wb_lektion_start.dateien`.
+#[test]
+fn lesson_in_chat_keeps_only_chosen_sources() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    // Without choice: both script and notes are ticked.
+    let alle = im_chat(&v, Some("T3"), "das Gaußsche Gesetz", "start", None, um()).unwrap();
+    assert_eq!(alle.len(), 2);
+
+    // By exact path: only the script.
+    let wahl = vec!["T3/Skriptum/Elektrostatik.pdf".to_string()];
+    let nur = im_chat(
+        &v,
+        Some("T3"),
+        "das Gaußsche Gesetz",
+        "start",
+        Some(&wahl),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(nur.len(), 1);
+    assert_eq!(nur[0].datei, skript);
+    assert_eq!(
+        lektion_im_chat(&v).unwrap().unwrap().dateien,
+        [skript.as_str()]
+    );
+
+    // By exact file name: only the script.
+    let per_name = vec!["Elektrostatik.pdf".to_string()];
+    let nur = im_chat(
+        &v,
+        Some("T3"),
+        "das Gaußsche Gesetz",
+        "start",
+        Some(&per_name),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(nur.len(), 1);
+    assert_eq!(nur[0].datei, skript);
+
+    // Explicit empty list: no sources ticked.
+    let leer: Vec<String> = Vec::new();
+    let keine = im_chat(
+        &v,
+        Some("T3"),
+        "das Gaußsche Gesetz",
+        "start",
+        Some(&leer),
+        um(),
+    )
+    .unwrap();
+    assert!(keine.is_empty());
+    assert!(lektion_im_chat(&v).unwrap().unwrap().dateien.is_empty());
+
+    // Unknown source is refused instead of silently opening empty.
+    let fremd = vec!["gibts-nicht.pdf".to_string()];
+    assert!(im_chat(
+        &v,
+        Some("T3"),
+        "das Gaußsche Gesetz",
+        "start",
+        Some(&fremd),
+        um(),
+    )
+    .is_err());
+}
+
+/// Z4-K, item 5: detecting a proposal does not end the running lesson; rejecting it lets the old
+/// lesson continue, while accepting it via `plan_frei` ends the old lesson and starts the new one.
+#[test]
+fn plan_proposal_keeps_old_lesson_until_accepted() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    weiter(&v, &b.kopf.id, um()).unwrap();
+
+    let vorschlag =
+        "Daraus mache ich 3 Schritte:\n1. Grundidee\n2. Herleitung\n3. Beispiel\nPasst das?";
+    assert!(!ist_vorschlag("Hier die Erklärung."));
+    assert!(ist_vorschlag(vorschlag));
+    // Proposal rejected (not accepted): old lesson is still running and `weiter` advances it.
+    assert!(!stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
+    let weiter_alt = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(weiter_alt.contains("Schritt 1 von 3"), "{weiter_alt}");
+
+    // Proposal accepted: `plan_frei` ends the old lesson cleanly and `weiter` starts step 1.
+    let neu = plan_frei(&v, &b.kopf.id, vorschlag, um()).unwrap();
+    assert_ne!(neu, b.plan);
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a.contains("Schritt 1 von 3: „Grundidee“"), "{a}");
+}
+
+/// Z4-K, test point 37: `ersetze_falsch` overwrites tile text (`brett_lege` and `brett_aendere`)
+/// AND the spoken `satz` of `teil: falsch` steps with the log-computed text.
+#[test]
+fn ersetze_falsch_overwrites_tile_text_aendere_and_satz() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let mut block = Block {
+        id: "B1".into(),
+        art: Some(crate::bretter::arten::ErklaerArt::Zusammenfassen),
+        kacheln: vec!["K1".into(), "K2".into(), "K3".into()],
+        schritte: vec![
+            crate::bretter::block::BlockSchritt {
+                kachel: "K1".into(),
+                zeile: None,
+                satz: Some("Unser Weg.".into()),
+                zeiger: Vec::new(),
+                teil: Some("weg".into()),
+            },
+            crate::bretter::block::BlockSchritt {
+                kachel: "K2".into(),
+                zeile: None,
+                satz: Some("Die Falle war das Vorzeichen.".into()),
+                zeiger: Vec::new(),
+                teil: Some("falsch".into()),
+            },
+            crate::bretter::block::BlockSchritt {
+                kachel: "K3".into(),
+                zeile: None,
+                satz: Some("Noch eine erfundene Falle.".into()),
+                zeiger: Vec::new(),
+                teil: Some("falsch".into()),
+            },
+        ],
+        genauigkeit: None,
+        quelle: None,
+        thema: None,
+    };
+    let mut ereignisse: Vec<serde_json::Map<String, Value>> = vec![
+        json!({"art": "brett_lege", "element": {"id": "K1", "art": "text", "text": "Weg"}}),
+        json!({"art": "brett_lege", "element": {"id": "K2", "art": "text", "text": "Falle: Vorzeichen"}}),
+        json!({"art": "brett_aendere", "id": "K3", "felder": {"text": "Falle im aendere"}}),
+    ]
+    .into_iter()
+    .map(|v| v.as_object().unwrap().clone())
+    .collect();
+
+    ersetze_falsch(&v, &b.kopf.id, &mut block, &mut ereignisse).unwrap();
+    assert_eq!(block.schritte[0].satz.as_deref(), Some("Unser Weg."));
+    assert_eq!(
+        block.schritte[1].satz.as_deref(),
+        Some("Nichts — alles allein geschafft.")
+    );
+    assert_eq!(
+        block.schritte[2].satz.as_deref(),
+        Some("Nichts — alles allein geschafft.")
+    );
+    assert_eq!(ereignisse[0]["element"]["text"], "Weg");
+    assert_eq!(
+        ereignisse[1]["element"]["text"],
+        "Nichts — alles allein geschafft."
+    );
+    assert_eq!(
+        ereignisse[2]["felder"]["text"],
+        "Nichts — alles allein geschafft."
+    );
+}
+
+/// Z4-K, test point 37: „Das lief falsch“ comes from the log (wrong answers / help), never from
+/// the model's invented traps.
+#[test]
+fn lief_falsch_text_comes_from_log_only() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    // Nothing wrong yet -> calm „Nichts“ text, never a trap.
+    assert_eq!(
+        lief_falsch_text(&v, &b.kopf.id).unwrap().as_deref(),
+        Some("Nichts — alles allein geschafft.")
+    );
+    // One question answered wrong first, then right -> appears in `lief_falsch_text`.
+    let fid = Id::new().to_string();
+    for e in [
+        json!({"art": "wb_frage", "brett": b.kopf.id, "frage": fid,
+            "text": "Wohin zeigt dA?", "optionen": [{"text": "innen"}, {"text": "außen"}],
+            "richtig": [1], "plan": b.plan}),
+        json!({"art": "wb_frage_beantwortet", "brett": b.kopf.id, "frage": fid, "gewaehlt": 0}),
+        json!({"art": "wb_frage_beantwortet", "brett": b.kopf.id, "frage": fid, "gewaehlt": 1}),
+    ] {
+        protokoll::schreibe(&v, e.as_object().unwrap().clone(), um()).unwrap();
+    }
+    let text = lief_falsch_text(&v, &b.kopf.id).unwrap().unwrap();
+    assert!(text.contains("Wohin zeigt dA?"), "{text}");
+    assert!(text.chars().count() <= crate::bretter::platz::MAX_MERKSATZ);
+}
+
+/// 0.8, I3 (test points 9, 10, 14): preparing asks the tutor to fetch `lernstand` for the topic
+/// on its own; `beginne` fills the prior-knowledge slip from E2's table when the brain has nodes
+/// for the topic; `plan_frei` („Frei“) never opens a slip.
+#[test]
+fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_does_not() {
+    use crate::bretter::protokoll::{VorwissenStand, ZettelArt};
+    use crate::bretter::zettel;
+
+    let (_d, _dr, v, vid) = vault();
+    // Create a topic „Gaußsches Gesetz“ with two knowledge nodes in the vault (`faecher/`).
+    let fid = Id::new();
+    let tid = Id::new();
+    let k1 = Id::new();
+    let k2 = Id::new();
+    let themen_dir = v.path("faecher").join("t3/themen");
+    std::fs::create_dir_all(&themen_dir).unwrap();
+    std::fs::create_dir_all(v.path("knoten")).unwrap();
+    std::fs::write(
+        v.path("faecher").join("t3/fach.md"),
+        format!("---\nid: {fid}\ntyp: fach\nschema: 1\ntitel: T3\nkurz: t3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        themen_dir.join(format!("{tid}.md")),
+        format!(
+            "---\nid: {tid}\ntyp: thema\nschema: 1\ntitel: Gaußsches Gesetz\nfach: {fid}\n---\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("knoten").join(format!("{k1}.md")),
+        format!("---\nid: {k1}\ntyp: knoten\nschema: 1\ntitel: Elektrischer Fluss\nart: begriff\nthemen: [{tid}]\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("knoten").join(format!("{k2}.md")),
+        format!("---\nid: {k2}\ntyp: knoten\nschema: 1\ntitel: Divergenzsatz\nart: aussage\nthemen: [{tid}]\n---\n"),
+    )
+    .unwrap();
+
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let vorb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(
+        vorb.auftrag.contains("`lernstand`"),
+        "preparing must instruct tutor to fetch lernstand table: {}",
+        vorb.auftrag
+    );
+
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let s = zettel::stand(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(s.zettelart, ZettelArt::Vorwissen);
+    assert!(s.offen);
+    assert_eq!(s.eintraege.len(), 2);
+    assert!(s
+        .eintraege
+        .iter()
+        .all(|e| e.stand == Some(VorwissenStand::Neu)));
+
+    // Free mode (`plan_frei`) must NOT open any prior-knowledge slip (test point 10).
+    let frei_brett = super::super::anlegen(&v, "Frei", None, None, None)
+        .unwrap()
+        .id;
+    plan_frei(
+        &v,
+        &frei_brett,
+        "Daraus mache ich 2 Schritte:\n1. Gaußsches Gesetz\n2. Beispiel\nPasst das?",
+        um(),
+    )
+    .unwrap();
+    assert_eq!(zettel::stand(&v, &frei_brett).unwrap(), None);
+
+    // A topic from another subject/Cortex must not be picked, and an ambiguous match in the same
+    // Cortex must leave the slip empty (same rule as MCP `lernstand`).
+    let fremd_fach = Id::new();
+    let fremd_thema = Id::new();
+    let fremd_knoten = Id::new();
+    std::fs::create_dir_all(v.path("faecher").join("optik/themen")).unwrap();
+    std::fs::write(
+        v.path("faecher").join("optik/fach.md"),
+        format!("---\nid: {fremd_fach}\ntyp: fach\nschema: 1\ntitel: Optik\nkurz: optik\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("faecher/optik/themen").join(format!("{fremd_thema}.md")),
+        format!("---\nid: {fremd_thema}\ntyp: thema\nschema: 1\ntitel: Linsen\nfach: {fremd_fach}\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("knoten").join(format!("{fremd_knoten}.md")),
+        format!("---\nid: {fremd_knoten}\ntyp: knoten\nschema: 1\ntitel: Brennweite\nart: begriff\nthemen: [{fremd_thema}]\n---\n"),
+    )
+    .unwrap();
+    let w_fremd = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![],
+        was: "Linsen".into(),
+        stil: stil(),
+    };
+    let b_fremd = beginne(
+        &v,
+        &w_fremd,
+        &plan_aus("Titel: Linsen\n1. Schritt").unwrap(),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(zettel::stand(&v, &b_fremd.kopf.id).unwrap(), None);
+
+    // Ambiguous within T3: two topics both containing „Gauß“.
+    let tid2 = Id::new();
+    std::fs::write(
+        themen_dir.join(format!("{tid2}.md")),
+        format!(
+            "---\nid: {tid2}\ntyp: thema\nschema: 1\ntitel: Gauß in Materie\nfach: {fid}\n---\n"
+        ),
+    )
+    .unwrap();
+    let w_ambig = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b_ambig = beginne(
+        &v,
+        &w_ambig,
+        &plan_aus("Titel: Gauß\n1. Schritt").unwrap(),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(zettel::stand(&v, &b_ambig.kopf.id).unwrap(), None);
+}
+
+/// 0.8, N1 (Befund 1 of the version test, test points 9, 14): a topic of the Cortex without any
+/// statement in the brain still opens the slip (one empty circle „neu“), `wb_plan` carries the
+/// topic, and Go with unanswered questions writes no `wb_einstieg` while the slip is open. Without
+/// „Welcher Teil?“ the tutor's `Thema:` line (an ID or a title of the list) picks the topic.
+#[test]
+fn lesson_on_a_topic_without_statements_opens_the_slip_and_carries_the_topic() {
+    use crate::bretter::protokoll::{VorwissenStand, ZettelArt};
+    use crate::bretter::zettel;
+
+    let (_d, _dr, v, vid) = vault();
+    let fid = Id::new();
+    let tid = Id::new();
+    let themen_dir = v.path("faecher").join("t3/themen");
+    std::fs::create_dir_all(&themen_dir).unwrap();
+    std::fs::write(
+        v.path("faecher").join("t3/fach.md"),
+        format!("---\nid: {fid}\ntyp: fach\nschema: 1\ntitel: T3\nkurz: t3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        themen_dir.join(format!("{tid}.md")),
+        format!(
+            "---\nid: {tid}\ntyp: thema\nschema: 1\ntitel: Gaußsches Gesetz\nfach: {fid}\n---\n"
+        ),
+    )
+    .unwrap();
+    let notiz = kennung(&v, vid, "T3/Notizen.md");
+    let wunsch = |was: &str| LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![notiz.clone()],
+        was: was.into(),
+        stil: stil(),
+    };
+    let mit_frage = format!("{PLAN}\nF1: Was ist Fluss? | E mal A | Ladung | Kraft");
+    let plan_von = |b: &Begonnen| {
+        protokoll::lesen(&v, Some(&b.kopf.id))
+            .unwrap()
+            .into_iter()
+            .find(|e| e["art"] == "wb_plan")
+            .unwrap()
+    };
+
+    let b = beginne(
+        &v,
+        &wunsch("Gaußsches Gesetz"),
+        &plan_aus(&mit_frage).unwrap(),
+        um(),
+    )
+    .unwrap();
+    let s = zettel::stand(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(s.zettelart, ZettelArt::Vorwissen);
+    assert!(s.offen);
+    assert_eq!(s.eintraege.len(), 1);
+    assert_eq!(s.eintraege[0].text, "Gaußsches Gesetz");
+    assert_eq!(s.eintraege[0].stand, Some(VorwissenStand::Neu));
+    assert_eq!(plan_von(&b)["thema"], tid.to_string());
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    assert!(log.iter().all(|e| e["art"] != "wb_einstieg"), "{log:?}");
+
+    // Without „Welcher Teil?“: the tutor's pick from the list, as ID or as title.
+    let auftrag = vorbereiten(&v, &wunsch(""), um(), |_| {}).unwrap().auftrag;
+    assert!(
+        auftrag.contains(&format!("- {tid}: Gaußsches Gesetz")),
+        "{auftrag}"
+    );
+    for wahl in [tid.to_string(), "Gaußsches Gesetz".into()] {
+        let text = format!("Thema: {wahl}\nTitel: Fluss und Ladung\n1. Fluss");
+        let b = beginne(&v, &wunsch(""), &plan_aus(&text).unwrap(), um()).unwrap();
+        assert_eq!(plan_von(&b)["thema"], tid.to_string());
+        assert!(zettel::stand(&v, &b.kopf.id).unwrap().is_some());
+    }
+    // „neu“ stands at the plan, but there is nothing to show on a slip.
+    let b = beginne(
+        &v,
+        &wunsch(""),
+        &plan_aus("Thema: neu\nTitel: Etwas\n1. A").unwrap(),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(plan_von(&b)["thema"], "neu");
+    assert_eq!(zettel::stand(&v, &b.kopf.id).unwrap(), None);
+}
+
+/// 0.8.9, R6 (the user's test 29. 11.: he answered the three questions in the window, then the
+/// tutor said „Bevor wir anfangen, prüfen wir mit drei kurzen Fragen …“ and asked them again).
+/// The answers lay only in the log; the order of the first dot named none of them. Now it carries
+/// each answer and says to begin, and asking a question at the start again is refused.
+#[test]
+fn the_first_order_carries_the_answers_at_the_start_and_they_are_not_asked_again() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let mut plan = plan_aus(&format!(
+        "{PLAN}\nF1: Was ist Fluss? | Feld mal Fläche | Ladung\n\
+         F3: Wie fällt E außen ab? | mit 1/r^2 | mit 1/r"
+    ))
+    .unwrap();
+    plan.fragen[0].gewaehlt = Some(plan.fragen[0].richtig);
+    plan.fragen[1].gewaehlt = Some(1 - plan.fragen[1].richtig);
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a.contains("schon beantwortet"), "{a}");
+    assert!(a.contains("„Was ist Fluss?“: richtig"), "{a}");
+    assert!(
+        a.contains("„Wie fällt E außen ab?“: falsch, er wählte „mit 1/r“, richtig ist „mit 1/r^2“"),
+        "{a}"
+    );
+    assert!(a.contains("Stell sie nicht noch einmal"), "{a}");
+    // Only the first dot: the later ones need no reminder.
+    assert!(!weiter(&v, &b.kopf.id, um())
+        .unwrap()
+        .contains("schon beantwortet"));
+
+    let noch_einmal = json!({"art": "wb_frage", "brett": b.kopf.id, "frage": Id::new().to_string(),
+        "form": "einstieg", "text": "Was ist Fluss?",
+        "optionen": [{"text": "Feld mal Fläche"}, {"text": "Ladung"}], "richtig": [0]});
+    let f = protokoll::schreibe(&v, noch_einmal.as_object().cloned().unwrap(), um())
+        .unwrap_err()
+        .to_string();
+    assert!(f.contains("schon"), "{f}");
+
+    // „Überspringen“: the order says so too.
+    plan.fragen.iter_mut().for_each(|f| f.gewaehlt = None);
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a.contains("übersprungen"), "{a}");
+    assert!(a.contains("Stell sie nicht noch einmal"), "{a}");
+}
+
+/// 0.8.9, H4: preparing builds everything. The order asks for the plan first (so the bar knows
+/// how many sections are planned), then for a section per step, built with the tools; it names
+/// the ID of the preparation and carries the templates, so choosing one costs no round.
+#[test]
+fn preparing_orders_a_section_per_step_and_names_the_plan_it_builds_for() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    let a = &vb.auftrag;
+    assert!(a.starts_with("Bereite eine Lektion vor"), "{a}");
+    // #920: the old order made a lesson of text only.
+    assert!(!a.contains("Zeichne noch nichts"), "{a}");
+    let plan = vb.plan.clone().expect("a lesson builds sections");
+    assert!(plan.parse::<Id>().is_ok(), "{plan}");
+    assert!(a.contains(&format!("`plan` {plan}")), "{a}");
+    let reihe = [
+        "`lernstand`",
+        "Titel: <Name des Whiteboards, kurz>",
+        "F<Nummer des Schritts>: <Frage> | <richtige Antwort>",
+        "`erklaer_bauen`",
+        "`drehbuch_schreiben`",
+        "Außer dem Plan schreibst du keinen Text",
+        "[Seite 12]",
+        "# Vorlagen der Erklärkachel",
+    ];
+    let orte: Vec<usize> = reihe
+        .iter()
+        .map(|t| a.find(t).unwrap_or_else(|| panic!("{t} fehlt: {a}")))
+        .collect();
+    assert!(orte.windows(2).all(|p| p[0] < p[1]), "Reihenfolge: {a}");
+    assert!(a.contains("Schritt 1 ist `punkt` 0"), "{a}");
+    assert!(a.ends_with(&crate::erklaer::vorlagen::kontext()));
+    // Every preparation is its own: two never share sections.
+    assert_ne!(vorbereiten(&v, &w, um(), |_| {}).unwrap().plan, vb.plan);
+}
+
+/// L6 (#1101): „`Titel:` fehlt“ after a long preparation. Each form a model writes its plan in
+/// is read as the plain one.
+#[test]
+fn the_plan_is_read_in_the_markdown_forms_a_model_writes() {
+    let gauss = |t: &str| {
+        plan_aus(t).ok().map(|p| {
+            let s: Vec<(String, usize)> = p
+                .schritte
+                .iter()
+                .map(|s| (s.titel.clone(), s.teile.len()))
+                .collect();
+            (p.titel, s)
+        })
+    };
+    let soll = Some((
+        "Gauß".to_string(),
+        vec![("Fluss".to_string(), 1), ("Feld".to_string(), 0)],
+    ));
+    let falsch: Vec<&str> = [
+        "## Titel: Gauß\n1. Fluss\n   - Hülle\n2. Feld",
+        "### **Titel:** Gauß\n1. Fluss\n   - Hülle\n2. Feld",
+        "Titel : Gauß\n1. Fluss\n   - Hülle\n2. Feld",
+        "*Titel:* Gauß\n1. Fluss\n   - Hülle\n2. Feld",
+        "__Titel:__ Gauß\n1. Fluss\n   - Hülle\n2. Feld",
+        "TITEL: Gauß\n1. Fluss\n   - Hülle\n2. Feld",
+        "```\nTitel: Gauß\n1. Fluss\n   - Hülle\n2. Feld\n```",
+        "```markdown\n**Titel:** Gauß\n1. Fluss\n   - Hülle\n2. Feld\n```",
+        "### 1. Fluss\n- Hülle\n### 2. Feld\n\n**Titel:** Gauß",
+        "**Titel:** Gauß\n**1. Fluss**\n- Hülle\n**2. Feld**",
+    ]
+    .into_iter()
+    .filter(|t| gauss(t) != soll)
+    .collect();
+    assert!(falsch.is_empty(), "nicht gelesen: {falsch:#?}");
+    // A word that only starts like it is no title.
+    assert!(plan_aus("Titelseite: Gauß\n1. Fluss").is_err());
+}
+
+/// L6 (#1101): steps without a title name the board after his wish; no steps (an empty or cut
+/// answer) stay refused, in a sentence without the format's words.
+#[test]
+fn a_plan_without_title_takes_the_wish_and_one_without_steps_says_so_plainly() {
+    let wunsch = |was: &str| LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: was.into(),
+        stil: stil(),
+    };
+    let w = wunsch("Kapitel 1–2");
+    let p = plan_zum_wunsch("# Plan\n1. Wellenfunktion\n2. Schrödinger", &w).unwrap();
+    assert_eq!(p.titel, "Kapitel 1–2");
+    assert_eq!(p.schritte.len(), 2);
+    // His own title stays.
+    let p = plan_zum_wunsch("Titel: Gauß\n1. Fluss", &w).unwrap();
+    assert_eq!(p.titel, "Gauß");
+    // Without words in the wish, the first step names it.
+    assert_eq!(
+        plan_zum_wunsch("1. Wellenfunktion", &wunsch(" "))
+            .unwrap()
+            .titel,
+        "Wellenfunktion"
+    );
+    for leer in [
+        "",
+        "   \n",
+        "Titel: Gauß",
+        "Ich bin zu keiner Antwort gekommen und habe abgebrochen. Frag bitte noch einmal.",
+        "Titel: Gauß\nIch lese zuerst das Skriptum und",
+    ] {
+        let e = plan_zum_wunsch(leer, &w).unwrap_err().to_string();
+        assert!(e.contains("noch einmal vorbereiten"), "{e}");
+        // The sentence around his answer has none of the format's words.
+        let satz = e.split('„').next().unwrap();
+        assert!(!satz.contains("Titel") && !e.contains('`'), "{e}");
+    }
+}
+
+/// L13 (#1136): an empty answer and one without steps say different things, and the second
+/// carries his answer (start and end, keys masked), so the report shows what came.
+#[test]
+fn a_plan_without_steps_says_whether_it_was_empty_and_shows_the_answer() {
+    let e = plan_aus("  \n").unwrap_err().to_string();
+    assert!(e.contains("leer") && !e.contains('„'), "{e}");
+    let e = plan_aus("Titel: Gauß\nIch lese zuerst das Skriptum und").unwrap_err();
+    let e = e.to_string();
+    assert!(e.contains("keine nummerierten Schritte"), "{e}");
+    assert!(
+        e.contains("„Titel: Gauß Ich lese zuerst das Skriptum und“"),
+        "{e}"
+    );
+    let lang = format!("Anfang {} sk-ant-geheim Schluss und", "x ".repeat(300));
+    let e = plan_aus(&lang).unwrap_err().to_string();
+    assert!(
+        e.contains("„Anfang x") && e.contains(" … ") && e.contains("Schluss und“"),
+        "{e}"
+    );
+    assert!(!e.contains("geheim") && e.chars().count() < 400, "{e}");
+    let e = plan_aus(
+        "Bearer abc.def und 3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c sowie Q2xhdWRlIGlzdCBnZWhlaW0gdW5kIGxhbmc=",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("„Bearer … und … sowie …“"), "{e}");
+}
+
+/// L13 (#1136): the step forms models write besides `1.` and `1)`, one test each.
+#[test]
+fn steps_are_read_in_every_numbered_form() {
+    for t in [
+        "Titel: Gauß\n1. Fluss\n2. Feld",
+        "Titel: Gauß\n1) Fluss\n2) Feld",
+        "Titel: Gauß\nSchritt 1: Fluss\nSchritt 2: Feld",
+        "Titel: Gauß\n**Schritt 1:** Fluss\n**Schritt 2:** Feld",
+        "Titel: Gauß\n1 – Fluss\n2 - Feld",
+        "Titel: Gauß\n1: Fluss\n2: Feld",
+        "Titel: Gauß\n## Schritt 1 Fluss\n## Schritt 2 – Feld",
+        "Titel: Gauß\n### Schritt 1: Fluss\n- Hülle\n### Schritt 2. Feld",
+    ] {
+        let p = plan_aus(t).unwrap_or_else(|e| panic!("{t}: {e}"));
+        let titel: Vec<&str> = p.schritte.iter().map(|s| s.titel.as_str()).collect();
+        assert_eq!(titel, ["Fluss", "Feld"], "{t}");
+    }
+    // Not steps: prose with numbers (Prüfer, #1138), and `Schritt 1 …` outside a heading.
+    for t in [
+        "12 Wellen",
+        "1-dimensional",
+        "Schrittweite: 3",
+        "Schritt 1",
+        "10:30 Uhr Pause",
+        "1:1 Übersetzung",
+        "1:30h Vorlesung",
+        "2024: Einstein",
+        "5 - 3 = 2",
+        "Schritt 1 und 2 sind leicht",
+        "1.5 Meter",
+    ] {
+        assert!(plan_aus(&format!("Titel: Gauß\n{t}")).is_err(), "{t}");
+    }
+}
+
+/// L9 (#1109): a title longer than a board's is cut to it, not refused after the preparation.
+#[test]
+fn a_too_long_title_is_cut_not_refused() {
+    let lang = "Ä".repeat(crate::bretter::MAX_TITEL + 5);
+    let p = plan_aus(&format!("Titel: {lang}\n1. Fluss")).unwrap();
+    assert_eq!(p.titel.chars().count(), crate::bretter::MAX_TITEL);
+}
+
+/// LZ1: preparing instructs one tile per tool call and keeping each tile small, so a turn does not
+/// hit `max_tokens`.
+#[test]
+fn preparing_order_asks_for_one_small_tile_per_call() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let vorb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(vorb.auftrag.contains("eine Kachel"), "{}", vorb.auftrag);
+    assert!(vorb.auftrag.contains("klein"), "{}", vorb.auftrag);
+    assert!(
+        !vorb
+            .auftrag
+            .contains("Mehrere Aufrufe in einem Zug sind erlaubt"),
+        "{}",
+        vorb.auftrag
+    );
+}
+
+/// LZ1, 9: preparing forbids questions back; one that still comes is no error but his question,
+/// which the window asks, and the answer goes into the order of the next round.
+#[test]
+fn a_question_instead_of_a_plan_comes_back_as_his_question() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let vorb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(
+        vorb.auftrag.contains("Frag nicht zurück"),
+        "{}",
+        vorb.auftrag
+    );
+    let e = plan_zum_wunsch(
+        "Bisher steht nur die Grundlage.\nSoll ich die Lektion entlang der vier Aufgaben aufbauen?",
+        &w,
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        e,
+        format!("{RUECKFRAGE}Soll ich die Lektion entlang der vier Aufgaben aufbauen?")
+    );
+    let a = auftrag_mit_antwort("Auftrag", "Soll ich?", "ja, entlang der Aufgaben");
+    assert!(
+        a.starts_with("Auftrag") && a.contains("ja, entlang der Aufgaben"),
+        "{a}"
+    );
+    let a = auftrag_mit_antwort("Auftrag", "Soll ich?", "  ");
+    assert!(a.contains("Triff selbst eine sinnvolle Annahme"), "{a}");
+}
+
+/// LZ1, 6 and 8: the line of a PDF read names the range he asked for, and an empty wish reads it
+/// from the start instead of nothing.
+#[test]
+fn preparing_reads_the_range_or_from_the_start() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let mut w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: String::new(),
+        stil: stil(),
+    };
+    let vorb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(
+        !vorb.gelesen[0].contains("keine Seite passt"),
+        "{:?}",
+        vorb.gelesen
+    );
+    assert!(vorb.gelesen[0].contains("Seiten 1"), "{:?}", vorb.gelesen);
+    w.was = "Seite 13".into();
+    let vorb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(vorb.gelesen[0].contains("Seite"), "{:?}", vorb.gelesen);
+    assert!(vorb.auftrag.contains("[Seite 13]"), "{}", vorb.auftrag);
+    assert!(!vorb.auftrag.contains("[Seite 1]"), "{}", vorb.auftrag);
+}
+
+/// Issue 1173: a step in the bar knows the tiles laid while it ran, so a click on a done step
+/// shows them again; laid before the first step or in a later one, they belong elsewhere.
+#[test]
+fn each_step_knows_the_tiles_laid_while_it_ran() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let lege = |min: i64| {
+        let id = Id::new().to_string();
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "text",
+            "id": id, "x": 0, "y": 0, "text": "Fluss"}});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+        id
+    };
+    let vorher = lege(0);
+    let leer = stand(&v, &brett).unwrap().unwrap();
+    assert!(leer.schritte.iter().all(|s| s.kacheln.is_empty()));
+    // Step 1 has two parts: both its tiles belong to it.
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    let eins = lege(2);
+    weiter(&v, &brett, spaeter(3)).unwrap();
+    let zwei = lege(4);
+    weiter(&v, &brett, spaeter(5)).unwrap();
+    let drei = lege(6);
+    let st = stand(&v, &brett).unwrap().unwrap();
+    assert_eq!(st.schritte[0].kacheln, vec![eins, zwei]);
+    assert_eq!(st.schritte[1].kacheln, vec![drei]);
+    assert!(st.schritte[2].kacheln.is_empty());
+    assert!(st.schritte[0].teile.iter().all(|t| t.kacheln.is_empty()));
+    assert!(!st.schritte.iter().any(|s| s.kacheln.contains(&vorher)));
+}
