@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fortschritt, uhr, type LaufStand } from "./fortschritt";
+import { fortschritt, uhr, verlaufZeilen, type LaufStand } from "./fortschritt";
 
 const START: LaufStand = {
   quellen: 2,
@@ -96,5 +96,33 @@ describe("Fortschritt beim Erstellen einer Lektion (LP1)", () => {
     expect(fortschritt({ ...START, gelesen: 1, seitMs: 60_000 }).zeit).toBe(
       "1:00",
     );
+  });
+});
+
+describe("was passiert ist, bleibt stehen (LP1, Nachtrag)", () => {
+  it("keeps every step with a tick, only the last one runs", () => {
+    const z = verlaufZeilen({
+      gelesen: ["Skriptum gelesen"],
+      aktionen: ["Quelle lesen", "Kachel 1 bauen", "Schritt 1 schreiben", "Schritt 2 schreiben"],
+      geplant: 3,
+      planFertig: false,
+      abschnitte: { bereit: 1, geplant: 3 },
+    });
+    expect(z).toEqual([
+      { text: "Skriptum gelesen", fertig: true },
+      { text: "Gliederung: 3 Schritte", fertig: true },
+      { text: "Kachel 1 gebaut", fertig: true },
+      { text: "Schritt 1 geschrieben", fertig: true },
+      { text: "Schritt 2 schreiben …", fertig: false },
+      { text: "Abschnitte geprüft: 1 von 3", fertig: false },
+    ]);
+  });
+
+  it("shows reading while it runs; once the plan is back everything is ticked", () => {
+    expect(verlaufZeilen({ gelesen: [], aktionen: ["Quelle lesen"], geplant: 0, planFertig: false, abschnitte: null })).toEqual([
+      { text: "Quelle lesen …", fertig: false },
+    ]);
+    const fertig = verlaufZeilen({ gelesen: [], aktionen: ["Schritt 1 schreiben"], geplant: 1, planFertig: true, abschnitte: null });
+    expect(fertig.every((z) => z.fertig)).toBe(true);
   });
 });

@@ -10,7 +10,7 @@ import {
   type LektionVorbereitet,
   type LektionWo,
 } from "./lektion";
-import { fortschritt } from "./fortschritt";
+import { fortschritt, verlaufZeilen } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -73,25 +73,6 @@ export const geplant = (text: string) =>
 /** Seconds without incoming output/activity before showing the hang warning (LZ1). */
 const HAENGT_SEKUNDEN = 60;
 
-/** Formats the live activity line during preparation (LZ1). */
-function fortschrittText(
-  aktion: string | null,
-  gelesenAnzahl: number,
-  schritteGeplant: number,
-): string {
-  if (aktion) {
-    const schritt = /^Schritt (\d+) schreiben$/.exec(aktion);
-    if (schritt && schritteGeplant > 0) {
-      return `Schritt ${schritt[1]} von ${schritteGeplant} schreiben …`;
-    }
-    return `${aktion} …`;
-  }
-  if (schritteGeplant > 0) return `${schritteGeplant} Schritte geplant …`;
-  return gelesenAnzahl === 0
-    ? "Quelle lesen …"
-    : "Er liest die Quellen und plant …";
-}
-
 const gelesenZahl = (lauf: Lauf | null) =>
   lauf?.art === "bereit" ? lauf.v.gelesen.length : lauf?.art === "liest" ? lauf.gelesen.length : 0;
 
@@ -108,6 +89,8 @@ export type Lauf =
       /** When Los was pressed, and the step whose script is being written (LP1). */
       seit: number;
       schreibt: number;
+      /** The core's live labels in order, each once in a row: the list that stays (LP1). */
+      aktionen: string[];
     }
   | { art: "bereit"; v: LektionVorbereitet }
   | { art: "go" };
@@ -241,6 +224,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>) {
       letzteAktivitaet: Date.now(),
       seit: Date.now(),
       schreibt: 0,
+      aktionen: [],
     });
     try {
       const v = await (runde.current = api.vorbereiten(
@@ -281,6 +265,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>) {
                   ...l,
                   aktion: a,
                   letzteAktivitaet: Date.now(),
+                  aktionen: l.aktionen.at(-1) === a ? l.aktionen : [...l.aktionen, a],
                   schreibt: Math.max(
                     l.schreibt,
                     Number(/^Schritt (\d+) schreiben$/.exec(a)?.[1] ?? 0),
@@ -460,6 +445,8 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
       ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000))
       : 0;
   const haengt = lauf?.art === "liest" && stilleSek >= HAENGT_SEKUNDEN;
+  // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
+  const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
   // LP1: the honest bars, from the events the run already sent; the counting is in fortschritt.ts.
   const f = fortschritt({
     quellen: gewaehlt.size,
@@ -475,6 +462,17 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   if (!lauf) hoechst.current = 0;
   else hoechst.current = f.fertig ? 1 : Math.max(hoechst.current, f.gesamt);
   const prozent = Math.floor(100 * hoechst.current);
+  // What happened stays after the run, too (Nachtrag 4. 12.): Bereit and Go keep the last list.
+  const aktionen = useRef<string[]>([]);
+  if (!lauf) aktionen.current = [];
+  else if (lauf.art === "liest") aktionen.current = lauf.aktionen;
+  const zeilen = verlaufZeilen({
+    gelesen,
+    aktionen: aktionen.current,
+    geplant: zahlGeplant,
+    planFertig: !!v,
+    abschnitte,
+  });
   const klein = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.klein);
   // Never quietly: an error, his question or a hang bring the window back at once.
   useEffect(() => {
@@ -532,8 +530,6 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
-  const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
   const teile =
     v?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
   const fragen = v?.plan.fragen ?? [];
@@ -805,13 +801,6 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
                       )}
                       {lauf.art === "liest" && (
                         <>
-                          <p className="gedaempft">
-                            {fortschrittText(
-                              lauf.aktion,
-                              lauf.gelesen.length,
-                              zahlGeplant,
-                            )}
-                          </p>
                           <p className="gedaempft lektion-live">
                             {lauf.text.length > 0 && stilleSek < 2
                               ? `Zeichen kommen an (${lauf.text.length} Zeichen)`
@@ -844,11 +833,17 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
                           )}
                         </>
                       )}
-                      {(v || gelesen.length > 0) && (
+                      {(v || zeilen.length > 0) && (
                         <ul className="lektion-gelesen">
-                          {gelesen.map((g) => (
-                            <li key={g}>✓ {g}</li>
-                          ))}
+                          {zeilen.map((z, i) =>
+                            z.fertig ? (
+                              <li key={i}>✓ {z.text}</li>
+                            ) : (
+                              <li key={i} className="laeuft">
+                                {z.text}
+                              </li>
+                            ),
+                          )}
                           {v && (
                             <li>
                               ✓ „{v.plan.titel}“: {v.plan.schritte.length} Schritte

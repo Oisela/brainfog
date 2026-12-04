@@ -104,3 +104,54 @@ export function fortschritt(l: LaufStand): Fortschritt {
   }
   return { gesamt, schritt, zeit, fertig };
 }
+
+/** One line of what happened while preparing: done lines keep their tick, the last open one runs. */
+export interface VerlaufZeile {
+  text: string;
+  fertig: boolean;
+}
+
+// The live labels of the core (tutor_frei.rs, `werkzeug_aktion`) in their done form.
+const ERLEDIGT: [RegExp, string][] = [
+  [/^Schritt (\d+) schreiben$/, "Schritt $1 geschrieben"],
+  [/^Kachel (\d+) bauen$/, "Kachel $1 gebaut"],
+  [/^Drehbuch schreiben$/, "Drehbuch geschrieben"],
+  [/^Quelle lesen$/, "Quelle gelesen"],
+];
+const erledigt = (a: string) => {
+  const r = ERLEDIGT.find(([m]) => m.test(a));
+  return r ? a.replace(r[0], r[1]) : a;
+};
+
+/**
+ * LP1 (Nachtrag 4. 12.): what happened stays as a list with ticks instead of one line that changes.
+ * `aktionen` are the core's live labels in order; "Quelle lesen" shows only while it runs, the read
+ * source then stands in `gelesen` by name.
+ */
+export function verlaufZeilen(l: {
+  gelesen: string[];
+  aktionen: string[];
+  geplant: number;
+  planFertig: boolean;
+  abschnitte: { bereit: number; geplant: number } | null;
+}): VerlaufZeile[] {
+  const zeilen: VerlaufZeile[] = l.gelesen.map((g) => ({ text: g, fertig: true }));
+  const letzte = l.aktionen.length - 1;
+  const aktionen = l.aktionen.filter((a, i) => a !== "Quelle lesen" || (i === letzte && !l.planFertig));
+  // Once the plan is back, the window names it with its title instead.
+  if (l.geplant > 0 && !l.planFertig) {
+    const fertig = aktionen.some((a) => a !== "Quelle lesen");
+    const text = `Gliederung: ${l.geplant} ${l.geplant === 1 ? "Schritt" : "Schritte"}`;
+    zeilen.push({ text: fertig ? text : `${text} …`, fertig });
+  }
+  aktionen.forEach((a, i) => {
+    const laeuft = i === aktionen.length - 1 && !l.planFertig;
+    zeilen.push(laeuft ? { text: `${a} …`, fertig: false } : { text: erledigt(a), fertig: true });
+  });
+  if (l.abschnitte && l.abschnitte.geplant > 0)
+    zeilen.push({
+      text: `Abschnitte geprüft: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
+      fertig: l.abschnitte.bereit >= l.abschnitte.geplant,
+    });
+  return zeilen;
+}

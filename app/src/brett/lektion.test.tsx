@@ -552,8 +552,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       [...document.querySelectorAll(".lektion-gelesen li")].map(
         (l) => l.textContent,
       );
-    expect(zeilen()).toEqual(["✓ Skriptum.pdf: Seiten 12, 13 gelesen"]);
-    expect(document.body.textContent).toContain("1 Schritte geplant …");
+    // LP1: the plan being written stands below what was read, without a tick yet.
+    expect(zeilen()).toEqual(["✓ Skriptum.pdf: Seiten 12, 13 gelesen", "Gliederung: 1 Schritt …"]);
     expect(document.body.textContent).not.toContain("Bereit.");
 
     await act(async () =>
@@ -702,7 +702,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
         onmessage: (m: unknown) => void;
       };
-      expect(document.body.textContent).toContain("Quelle lesen");
+      expect(document.body.textContent).toContain("Quellen lesen: 0 von 1");
 
       await act(async () =>
         kanal.onmessage({
@@ -719,7 +719,13 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await act(async () =>
         kanal.onmessage({ text: "", aktion: "Schritt 2 schreiben" }),
       );
-      expect(document.body.textContent).toContain("Schritt 2 von 3 schreiben");
+      expect(document.body.textContent).toContain("Schritte schreiben: 2 von 3");
+      // LP1, Nachtrag: what happened stays, ticked, only the last step runs.
+      expect([...document.querySelectorAll(".lektion-gelesen li")].map((l) => l.textContent)).toEqual([
+        "✓ Gliederung: 3 Schritte",
+        "✓ Kachel 1 gebaut",
+        "Schritt 2 schreiben …",
+      ]);
 
       await act(async () => {
         vi.advanceTimersByTime(5_000);
