@@ -197,6 +197,19 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     return () => clearInterval(wache);
   }, [src, lauf]);
 
+  // AP1: a tile out of sight holds back its frames. The observer reports once at the start, so
+  // each ready frame learns its state; a frame that never hears it draws as usual.
+  useEffect(() => {
+    const el = rahmenRef.current;
+    if (zustand !== "bereit" || !el || typeof IntersectionObserver === "undefined") return;
+    const beobachter = new IntersectionObserver((e) => {
+      const letzter = e[e.length - 1];
+      if (letzter) brueckeRef.current?.sichtbar(letzter.isIntersecting);
+    });
+    beobachter.observe(el);
+    return () => beobachter.disconnect();
+  }, [zustand, src, lauf, webgl]);
+
   // Declarative state is sent only to a ready applet, and again after each change.
   useEffect(() => {
     if (zustand === "bereit") brueckeRef.current?.sperre(sperre);
