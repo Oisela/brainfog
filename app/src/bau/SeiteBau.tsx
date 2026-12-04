@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
 import type { BauAgent } from "../../../typen/BauAgent";
 import type { BauGebaut } from "../../../typen/BauGebaut";
@@ -10,6 +9,7 @@ import type { Baustand } from "../../../typen/Baustand";
 import type { Guthaben } from "../../../typen/Guthaben";
 import { Hilfe } from "../design/Hilfe";
 import { zeitpunktText } from "../einstellungen/meldungen";
+import { linkOeffnen } from "../link/oeffnen";
 
 // The build state from `~/.cache/plattform/` (docs/format/plattform-stand.md), read by
 // `lern_core::baustand`. Only shows: "Aktualisieren" reads the file again, no programs started
@@ -106,6 +106,7 @@ function LaeuferZeile({ l }: { l: BauLaeufer }) {
 function PrZeile({ pr, jetzt }: { pr: Partial<BauPr> & Partial<BauGebaut>; jetzt?: Date }) {
   const titel = pr.titel || "ohne Titel";
   const url = pr.url;
+  const [fehler, setFehler] = useState<string | null>(null);
   return (
     <li className="mein-feedback">
       <div className="mein-feedback-kopf">
@@ -116,7 +117,8 @@ function PrZeile({ pr, jetzt }: { pr: Partial<BauPr> & Partial<BauGebaut>; jetzt
               href={url}
               onClick={(e) => {
                 e.preventDefault();
-                void openUrl(url).catch(() => undefined);
+                setFehler(null);
+                linkOeffnen(url).catch((err: Error) => setFehler(err.message));
               }}
             >
               {titel}
@@ -128,6 +130,11 @@ function PrZeile({ pr, jetzt }: { pr: Partial<BauPr> & Partial<BauGebaut>; jetzt
         {pr.entwurf && <span className="status status-offen">Entwurf</span>}
       </div>
       {pr.urteil && <p className="klein gedaempft mein-feedback-wann">{`Urteil: ${pr.urteil}`}</p>}
+      {fehler && (
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      )}
       {pr.am && jetzt && <p className="klein gedaempft mein-feedback-wann">{`gemergt ${wann(pr.am, jetzt)}`}</p>}
     </li>
   );

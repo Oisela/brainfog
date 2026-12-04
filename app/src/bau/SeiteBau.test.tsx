@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Baustand } from "../../../typen/Baustand";
 import type { BauAgent } from "../../../typen/BauAgent";
@@ -165,6 +166,19 @@ describe("BauAnsicht", () => {
     expect(ziel.textContent).toContain("Kein Bau-Stand auf diesem Gerät");
     expect(ziel.textContent).toContain("nur auf dem Bau-PC");
     expect(ziel.querySelector(".fehler, [role=alert]")).toBeNull();
+  });
+
+  it("opens a PR link through the shell and shows when that fails (Karte 1343)", async () => {
+    rendere(GEFUELLT);
+    const link = [...ziel.querySelectorAll("a")].find((a) => a.textContent === "feat(scripts): Ablauf-Skripte")!;
+    vi.mocked(invoke).mockClear();
+    await act(async () => link.click());
+    expect(invoke).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://github.com/Oisela/lernplattform/pull/261" });
+    expect(ziel.querySelector("[role=alert]")).toBeNull();
+
+    vi.mocked(invoke).mockRejectedValueOnce("kein Browser");
+    await act(async () => link.click());
+    expect(ziel.querySelector("[role=alert]")?.textContent).toBe("Link ließ sich nicht öffnen: kein Browser");
   });
 
   it("zeigt laufende, unklare und fertige Agenten, Helfer und offene PRs", () => {

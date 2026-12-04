@@ -4,11 +4,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => undefined) }));
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 vi.mock("./useUpdateCheck", () => ({ useReleases: () => [] }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { linkOeffnen } from "../link/oeffnen";
 import StartHinweis from "./StartHinweis";
 import UpdateBereich from "./UpdateBereich";
 import { istAelter, resetStartBericht, vorigeUrl, type StartBericht, type Wiederherstellbar } from "./sicherheit";
@@ -57,7 +57,7 @@ beforeEach(() => {
     if (a instanceof Error) throw a;
     return a;
   });
-  vi.mocked(openUrl).mockClear();
+  vi.mocked(linkOeffnen).mockClear();
 });
 
 let aufraeumen: (() => void) | null = null;
@@ -168,7 +168,7 @@ describe("UpdateBereich", () => {
     expect(reihe.indexOf("update_sichern")).toBeLessThan(reihe.indexOf("zurueck_zu"));
     expect(aufrufe("update_sichern")).toEqual([["update_sichern", { version: "0.4.0" }]]);
     expect(aufrufe("zurueck_zu")).toEqual([["zurueck_zu", { version: "0.4.0" }]]);
-    expect(openUrl).not.toHaveBeenCalled();
+    expect(linkOeffnen).not.toHaveBeenCalled();
   });
 
   it("opens the download page when installing fails", async () => {
@@ -176,7 +176,7 @@ describe("UpdateBereich", () => {
     const w = await zeige(<UpdateBereich />);
     await klick(w, "Vorige Version wiederherstellen");
     await klick(w, "Ja, zurück zu v0.4.0");
-    expect(openUrl).toHaveBeenCalledWith(`${base}/tag/v0.4.0`);
+    expect(linkOeffnen).toHaveBeenCalledWith(`${base}/tag/v0.4.0`);
     expect(w.textContent).toContain("signature mismatch");
     expect(w.textContent).toContain("Download ist im Browser geöffnet");
   });

@@ -1,6 +1,6 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { linkOeffnen } from "../link/oeffnen";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { Zeile } from "../einstellungen/Zeile";
 import { budgetAusEingabe } from "./BudgetEinstellung";
@@ -430,7 +430,10 @@ function VerbindungZeile({
               )}
               {SCHLUESSEL_SEITEN[v.art] && (
                 <p className="voll klein">
-                  <button type="button" className="verweis" onClick={() => void openUrl(SCHLUESSEL_SEITEN[v.art]).catch(() => undefined)}>
+                  <button type="button" className="verweis" onClick={() => {
+                      setKeyFehler(null);
+                      linkOeffnen(SCHLUESSEL_SEITEN[v.art]).catch((e: Error) => setKeyFehler(e.message));
+                    }}>
                     {`Schlüssel holen bei ${artName(v.art).replace(/-API$/, "")} ↗`}
                   </button>
                 </p>

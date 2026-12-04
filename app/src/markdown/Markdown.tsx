@@ -4,13 +4,14 @@ import "./markdown.css";
 import { alsDataUrl, dateiname, lade, tinte } from "../bild/bild";
 import { BildDialog, BildKontext, bildKlasse } from "../bild/BildDialog";
 import { useFarbschema } from "../lernen/farbschema";
+import { linkOeffnen } from "../link/oeffnen";
 import { renderMarkdown, type RenderOptionen } from "./render";
 
 interface Props extends RenderOptionen {
   text: string;
   /** Called with the id of a clicked `[[id|Titel]]` link. */
   onLink?: (id: string) => void;
-  /** Called with the url of a clicked web link. Without it, web links do nothing. */
+  /** Called with the url of a clicked web link. Without it, the link opens in the browser. */
   onExtern?: (url: string) => void;
   /**
    * Change this when the titles behind `titelVon` change (e.g. once they have loaded).
@@ -33,6 +34,7 @@ export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKl
   const lader = useContext(BildKontext);
   const schema = useFarbschema();
   const [gross, setGross] = useState<{ url: string; alt: string; klasse: string } | null>(null);
+  const [linkFehler, setLinkFehler] = useState<string | null>(null);
 
   // `![…](anhang/…)` renders as a placeholder; fill it with the image once it has loaded.
   // The theme is a dependency because SVGs carry the ink color in their data URL.
@@ -77,7 +79,12 @@ export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKl
     e.preventDefault();
     const id = a.dataset.id;
     if (id !== undefined) onLink?.(id);
-    else if (a.dataset.extern) onExtern?.(a.dataset.extern);
+    else if (a.dataset.extern && onExtern) onExtern(a.dataset.extern);
+    else if (a.dataset.extern) {
+      // No caller passed onExtern, so web links in lessons and notes did nothing (Karte 1343).
+      setLinkFehler(null);
+      linkOeffnen(a.dataset.extern).catch((err: Error) => setLinkFehler(err.message));
+    }
   }
 
   return (
@@ -91,6 +98,11 @@ export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKl
         // The HTML comes from renderMarkdown: raw HTML escaped, KaTeX restricted by `trust`.
         dangerouslySetInnerHTML={{ __html: html }}
       />
+      {linkFehler && (
+        <p className="klein fehler" role="alert">
+          {linkFehler}
+        </p>
+      )}
       {gross && <BildDialog {...gross} onSchliessen={() => setGross(null)} />}
     </>
   );

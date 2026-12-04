@@ -33,8 +33,8 @@ export interface UpdateInfo {
 }
 
 /**
- * Only links into this project's GitHub releases may reach the browser. The opener capability is
- * scoped the same way; checking here as well means a manipulated API answer is dropped quietly.
+ * Only links into this project's GitHub releases may reach the browser. The shell only checks for
+ * http(s) (`linkOeffnen`), so this is the check that drops a manipulated API answer quietly.
  * Comparing with the normalised `href` rejects `..` and `%2e%2e` segments that `startsWith` alone would let through.
  */
 export function isReleaseUrl(url: unknown): url is string {

@@ -81,7 +81,7 @@ export function resetStartBericht() {
 /**
  * Where the installer of `version` can be downloaded: the matching installer from the release
  * list, else the release page built from the version. `null` for anything that is no plain
- * version or would leave this project's releases (the opener is scoped the same way).
+ * version or would leave this project's releases.
  */
 export function vorigeUrl(version: string, releases: ReleaseInfo[], platform: Platform): string | null {
   const v = parseVersion(version);

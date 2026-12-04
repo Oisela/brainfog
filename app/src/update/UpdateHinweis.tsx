@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
+import { linkOeffnen } from "../link/oeffnen";
 import RueckfallHinweis from "./RueckfallHinweis";
 import StartHinweis from "./StartHinweis";
 import { updateSichern } from "./sicherung";
@@ -66,9 +66,13 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   const [schritt, setSchritt] = useState<"sichern" | "laden" | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [linkFehler, setLinkFehler] = useState<string | null>(null);
   if (!update) return null;
 
-  const oeffnen = () => void openUrl(update.url).catch(() => undefined);
+  const oeffnen = () => {
+    setLinkFehler(null);
+    linkOeffnen(update.url).catch((e: Error) => setLinkFehler(e.message));
+  };
   const klick = async () => {
     if (ladeFehler !== null) {
       oeffnen();
@@ -101,7 +105,8 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
         ? `Sicherung unvollständig: ${fehler}`
         : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
   const text =
-    schritt === "sichern"
+    linkFehler ??
+    (schritt === "sichern"
       ? "Sichere den Vault …"
       : schritt === "laden"
         ? `Lade v${update.version} …`
@@ -109,7 +114,7 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
           ? `Update ging nicht – Download-Seite öffnen`
           : fehler !== null
             ? `Sicherung unvollständig – trotzdem zu v${update.version}`
-            : (beschriftung ?? `Update verfügbar: v${update.version}`);
+            : (beschriftung ?? `Update verfügbar: v${update.version}`));
 
   return (
     <button
