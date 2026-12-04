@@ -165,9 +165,13 @@ def main():
 def selbsttest():
     import importlib.util
     pfad = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plattform-freigabe.py")
-    spec = importlib.util.spec_from_file_location("freigabe", pfad)
-    freigabe = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(freigabe)
+    # The Freigabe lives on the PC side (Build-Anything); the code repo has no copy, so the
+    # cross-check below runs only where both scripts are present.
+    freigabe = None
+    if os.path.exists(pfad):
+        spec = importlib.util.spec_from_file_location("freigabe", pfad)
+        freigabe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(freigabe)
     kopf = "0492fed8dc82d0078173c2770b91173021f8de1d"
     alt = "1111111111111111111111111111111111111111"
     erlaubt = konten(None)
@@ -223,13 +227,13 @@ def selbsttest():
         assert ist == soll, (name, ist, soll)
     # The Freigabe reads the same comments the same way (foreign accounts are this script's filter only).
     for name, liste, _, soll in mehrere:
-        if soll in ("success", "failure"):
+        if freigabe and soll in ("success", "failure"):
             worte = [w for w, _ in freigabe.urteile([{"body": b} for b, l in liste if l == "Oisela"], kopf)]
             assert ("NACHBESSERN" in worte) == (soll == "failure"), (name, worte)
     assert konten("Oisela, claude-bot ,") == {"oisela", "claude-bot"}
     # Every line that sets a status here must give the same word in the Freigabe on the PC.
     for name, body, _, soll in faelle:
-        if soll:
+        if freigabe and soll:
             worte = [w for w, _ in freigabe.urteile([{"body": body}], kopf)]
             assert ("NACHBESSERN" in worte) == (soll == "failure") and worte, (name, worte)
     selbsttest_merge()
