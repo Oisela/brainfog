@@ -159,7 +159,8 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
     await warte();
     const balken = () => document.querySelector<HTMLElement>('[role="progressbar"]')!;
     expect(aufrufe("erklaer_stand").at(-1)).toEqual({ plan: PLAN, geplant: 2 });
-    expect(balken().getAttribute("aria-valuenow")).toBe("1");
+    // LP1: the bar is the whole run in percent (fortschritt.ts); one of two sections ready counts, not full.
+    expect(balken().getAttribute("aria-valuenow")).toBe("32");
     expect(balken().className).not.toMatch(/voll/);
     expect(document.body.textContent).toContain("1 von 2 Abschnitten bereit");
 

@@ -22,7 +22,7 @@ import { umrahme } from "../ansichten/PdfFenster";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { TutorSeite } from "../tutor/TutorSeite";
 import { WhiteboardKopf } from "./Uebersicht";
-import { PlanVorschlag } from "./lektion.platz";
+import { LektionKopf, PlanVorschlag } from "./lektion.platz";
 import { fuelle } from "../design/steckplatz";
 import { ChatFrage } from "../tutor/frei/ChatFrage";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -552,8 +552,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       [...document.querySelectorAll(".lektion-gelesen li")].map(
         (l) => l.textContent,
       );
-    expect(zeilen()).toEqual(["✓ Skriptum.pdf: Seiten 12, 13 gelesen"]);
-    expect(document.body.textContent).toContain("1 Schritte geplant …");
+    // LP1: the plan being written stands below what was read, without a tick yet.
+    expect(zeilen()).toEqual(["✓ Skriptum.pdf: Seiten 12, 13 gelesen", "Gliederung: 1 Schritt …"]);
     expect(document.body.textContent).not.toContain("Bereit.");
 
     await act(async () =>
@@ -635,6 +635,53 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(document.body.textContent).not.toContain("Der Tutor fragt");
   });
 
+  it("two honest bars, time, and made small the run goes on behind a chip; an error brings it back (LP1)", async () => {
+    let scheitere: (e: unknown) => void = () => {};
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    befehle.tutor_lektion_vorbereiten = () => new Promise((_, nein) => (scheitere = nein));
+    await zeigeImKopf();
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
+      onmessage: (m: unknown) => void;
+    };
+    const balken = () => [...document.querySelectorAll('[role="progressbar"]')];
+    expect(balken().map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Lektion erstellen, gesamt",
+      "Jetzt: Quellen lesen: 0 von 1",
+    ]);
+    expect(balken()[0].getAttribute("aria-valuenow")).toBe("0");
+    expect(document.querySelector(".lektion-nebel")).not.toBeNull();
+
+    await act(async () => kanal.onmessage({ text: "", gelesen: "Skriptum gelesen" }));
+    await act(async () => kanal.onmessage({ text: "Titel: QM\n1. Zustand\n2. Operator\n3. Messung\n" }));
+    await act(async () => kanal.onmessage({ text: "", aktion: "Schritt 2 schreiben" }));
+    expect(balken()[1].getAttribute("aria-label")).toBe("Jetzt: Schritte schreiben: 2 von 3");
+    const gesamt = Number(balken()[0].getAttribute("aria-valuenow"));
+    expect(gesamt).toBeGreaterThan(30);
+    expect(gesamt).toBeLessThan(100);
+    expect(document.body.textContent).toMatch(/0:0\d/);
+
+    await klick("–");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector(".lektion-klein")?.textContent).toContain(`Lektion ${gesamt} %`);
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
+    // The run goes on while small: its events still count.
+    await act(async () => kanal.onmessage({ text: "", aktion: "Schritt 3 schreiben" }));
+    expect(document.querySelector(".lektion-klein")?.textContent).toContain("Schritte schreiben: 3 von 3");
+    await act(async () => document.querySelector<HTMLButtonElement>(".lektion-klein")!.click());
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await klick("–");
+    await act(async () => scheitere("Anbieter antwortet nicht."));
+    expect(document.querySelector(".lektion-klein")).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Anbieter antwortet nicht.");
+  });
+
   it("shows live progress (source, tile, step X of Y, incoming chars, wait timer) and 60s hang actions (LZ1)", async () => {
     vi.useFakeTimers();
     try {
@@ -655,7 +702,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
         onmessage: (m: unknown) => void;
       };
-      expect(document.body.textContent).toContain("Quelle lesen");
+      expect(document.body.textContent).toContain("Quellen lesen: 0 von 1");
 
       await act(async () =>
         kanal.onmessage({
@@ -672,7 +719,13 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await act(async () =>
         kanal.onmessage({ text: "", aktion: "Schritt 2 schreiben" }),
       );
-      expect(document.body.textContent).toContain("Schritt 2 von 3 schreiben");
+      expect(document.body.textContent).toContain("Schritte schreiben: 2 von 3");
+      // LP1, Nachtrag: what happened stays, ticked, only the last step runs.
+      expect([...document.querySelectorAll(".lektion-gelesen li")].map((l) => l.textContent)).toEqual([
+        "✓ Gliederung: 3 Schritte",
+        "✓ Kachel 1 gebaut",
+        "Schritt 2 schreiben …",
+      ]);
 
       await act(async () => {
         vi.advanceTimersByTime(5_000);
@@ -1069,7 +1122,15 @@ describe("auf der Seite Tutor (0.7, A5)", () => {
     ];
     befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [] });
     befehle.dateien_vaults = () => [];
-    await act(async () => root.render(<WhiteboardKopf />));
+    // Like the shell (LP1): the window lives above the views, next to the board's head.
+    await act(async () =>
+      root.render(
+        <>
+          <WhiteboardKopf />
+          <LektionKopf />
+        </>,
+      ),
+    );
     // The way in is the menu of the plus in the head (3. 12.), no button of its own any more.
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
     await act(async () => ziel.querySelector<HTMLButtonElement>('button[aria-label="Neu oder öffnen"]')!.click());
@@ -1227,11 +1288,16 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     const z = { dateien, was: "Gaußsches Gesetz", seite, cortex: "T3", t: `T${++t}` };
     return () => z;
   };
-  // Like Shell + WhiteboardKopf: the hook stays mounted across views and switches to Tutor on open.
+  // Like Shell + WhiteboardKopf: the hook and the window (LP1) stay mounted across views, the hook switches to Tutor on open.
   function AppKopf({ start = "tutor" }: { start?: string }) {
     const [seite, setSeite] = useState(start);
     useLektionImChat(() => setSeite("tutor"));
-    return seite === "tutor" ? <WhiteboardKopf /> : null;
+    return (
+      <>
+        {seite === "tutor" && <WhiteboardKopf />}
+        <LektionKopf />
+      </>
+    );
   }
   const einhaengen = async (start = "tutor") => {
     befehle.tutor_lektion_im_chat = () => null;

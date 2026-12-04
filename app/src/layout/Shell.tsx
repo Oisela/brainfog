@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useLektionImChat } from "../brett/lektion";
+import { lektionFenster, useLektionImChat } from "../brett/lektion";
+import { LektionKopf } from "../brett/lektion.platz";
 import { Buehne } from "../buehne/Buehne";
 import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
@@ -108,6 +109,16 @@ export function Shell({ inhalt, start = "heute" }: Props) {
 
   // Started in the chat from any view (0.7, A9): open the lesson window on the Tutor page.
   useLektionImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
+  // LP1: the lesson window brought back from its chip (or by an error) shows on the Tutor page.
+  useEffect(
+    () =>
+      lektionFenster.abonniere(() => {
+        const wo = lektionFenster.zustand();
+        if (wo && !wo.uebung && !lektionFenster.klein())
+          setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" }));
+      }),
+    [],
+  );
 
   // The tree of notes shows every subject as a folder. The order comes from the core; read again
   // when the view changes, because a priority may have moved it.
@@ -224,6 +235,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
           </NotizNavigationKontext.Provider>
         </NavigationKontext.Provider>
       </main>
+      <LektionKopf />
       {/* Hans' bar at the bottom of the places to learn, not in the workshop (UI-G-2), nor on the tab
           Tafel: there a tutor outside the app teaches (0.8.11, B3). Nor in Schreiben: its coach line
           holds the bottom (0.8.30, A1). */}
