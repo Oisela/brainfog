@@ -113,6 +113,10 @@ jobs:
         working-directory: .
         shell: bash
         run: scripts/ui-pruefe.test.sh && scripts/ui-pruefe.sh
+      - name: Namen nur in Groß-/Kleinschreibung verschieden? (Windows)
+        working-directory: .
+        shell: bash
+        run: scripts/namen-gross-klein.test.sh && scripts/namen-gross-klein.sh
       - name: System packages (Linux)
         working-directory: .
         run: |

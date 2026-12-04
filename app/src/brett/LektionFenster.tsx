@@ -22,7 +22,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-import { zettelApi } from "../zettel/zettel";
+import { zettelApi } from "../zettel/zettel.api";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
 import type { LektionNaehe } from "../../../typen/LektionNaehe";
 import type { LektionPlan } from "../../../typen/LektionPlan";
