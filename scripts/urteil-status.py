@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Urteil wird Status (N2): macht aus einem Urteil-Kommentar im PR den Commit-Status `pruefer`.
+
+Läuft in .github/workflows/urteil-status.yml auf issue_comment. Es zählt nur, wenn
+- die Zeile die Urteil-Form hat, dieselbe, die scripts/plattform-freigabe.py liest (MERGEN nur in der
+  ersten Zeile, NACHBESSERN in jeder Zeile wie in der Freigabe):
+  „Urteil Prüfer: **MERGEN** (geprüft: <volle SHA>)“ oder „Urteil Leitung …: **NACHBESSERN** (geprüft: …)“,
+- der Kommentar von einem erlaubten Konto kommt (Repo-Variable URTEIL_KONTEN, Standard Oisela),
+- die SHA genau der aktuelle Kopf des PR ist.
+Bei jedem neuen, bearbeiteten oder gelöschten Kommentar werden ALLE Kommentare des PR neu gelesen, wie in
+der Freigabe: irgendein NACHBESSERN zum Kopf → failure, sonst ein MERGEN zum Kopf → success, sonst nichts
+(pending, wenn gerade das letzte zählende Urteil bearbeitet oder gelöscht wurde).
+Ein neuer Commit hat keinen Status, ein altes Urteil zählt also nie für ihn; auch ein Merge von main braucht
+ein neues Urteil.
+
+Aufruf: urteil-status.py            (im Workflow, liest GITHUB_EVENT_PATH, setzt den Status mit gh)
+        urteil-status.py --selbsttest
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+# Same shapes as URTEIL and SHA in plattform-freigabe.py, but only MERGEN/NACHBESSERN (WARTET belongs to
+# stacking, which N3 drops). MERGEN needs the full SHA: a short one could match a later commit by accident.
+# NACHBESSERN blocks as in the Freigabe: with a short SHA that starts the head, and without SHA until a
+# later MERGEN for the head; blocking too often is safe, merging a rejected head is not.
+URTEIL = re.compile(r"^\W*Urteil (?:Leitung\b[^:\n]{0,40}|Prüfer\s*):\W*(MERGEN|NACHBESSERN)\b(.*)$")
+SHA = re.compile(r"geprüft:\s*([0-9a-f]{7,40})\b")
+ZUSTAND = {"MERGEN": "success", "NACHBESSERN": "failure"}
+
+
+def lies_urteile(body):
+    """[(Wort, SHA or None, erste Zeile?)] of every verdict line in the comment."""
+    body = body or ""
+    erste = next((i for i, z in enumerate(body.splitlines()) if z.strip()), None)
+    aus = []
+    for i, zeile in enumerate(body.splitlines()):
+        m = URTEIL.match(zeile)
+        if m:
+            sha = SHA.search(m.group(2))
+            aus.append((m.group(1), sha.group(1) if sha else None, i == erste))
+    return aus
+
+
+def konten(wert):
+    return {k.strip().lower() for k in (wert or "Oisela").split(",") if k.strip()}
+
+
+def zaehlt(body, login, erlaubt, kopf):
+    """The words of this comment that count for the head, in order: MERGEN only from the first line with the
+    full SHA; NACHBESSERN from any line, as the Freigabe reads every line ("OHNE_SHA" without SHA)."""
+    if (login or "").lower() not in erlaubt:
+        return []
+    aus = []
+    for wort, sha, erste in lies_urteile(body):
+        if wort == "MERGEN":
+            if erste and sha == kopf:
+                aus.append(wort)
+        elif sha is None:
+            aus.append("OHNE_SHA")
+        elif kopf.startswith(sha):
+            aus.append(wort)
+    return aus
+
+
+def entscheide(kommentare, erlaubt, kopf, status_da=False):
+    """(state, Grund) for the status from all comments [(body, login)] in order, or (None, Grund) to set
+    nothing. Any NACHBESSERN to the head blocks, like the Freigabe: a later MERGEN does not lift it; one
+    without SHA blocks until a later MERGEN for the head. status_da: the head already has a `pruefer`
+    status of ours; with no verdict left it goes back to pending, so an old success never outlives its
+    comment (also when concurrency dropped the run of the edit or delete)."""
+    woerter, ohne_sha = set(), False
+    for body, login in kommentare:
+        for w in zaehlt(body, login, erlaubt, kopf):
+            ohne_sha = (ohne_sha or w == "OHNE_SHA") and w != "MERGEN"
+            woerter.add(w)
+    if "NACHBESSERN" in woerter or ohne_sha:
+        return "failure", "Urteil NACHBESSERN"
+    if "MERGEN" in woerter:
+        return "success", "Urteil MERGEN"
+    if status_da:
+        return "pending", "kein Urteil mehr zum Kopf"
+    return None, f"kein Urteil zu {kopf[:7]}"
+
+
+def gh_json(*args):
+    return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout)
+
+
+def main():
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+        ev = json.load(f)
+    repo = os.environ["GITHUB_REPOSITORY"]
+    if "pull_request" not in ev["issue"]:
+        print("kein PR")
+        return 0
+    nr = ev["issue"]["number"]
+    erlaubt = konten(os.environ.get("URTEIL_KONTEN"))
+    kopf = gh_json("api", f"repos/{repo}/pulls/{nr}")["head"]["sha"]
+    # Every run reads all comments, so a run that concurrency drops loses nothing: the next one sees it too.
+    seiten = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/issues/{nr}/comments?per_page=100")
+    kommentare = [(k["body"], k["user"]["login"]) for seite in seiten for k in seite]
+    # "Text-PR" is the green that ci.yml (`fertig`) gives text-only PRs without a verdict: once it is on the
+    # head, a deleted verdict never turns it back to pending.
+    eigene = [st["description"] for st in gh_json("api", f"repos/{repo}/commits/{kopf}/statuses")
+              if st["context"] == "pruefer"]
+    status_da = bool(eigene) and "Text-PR" not in eigene
+    zustand, grund = entscheide(kommentare, erlaubt, kopf, status_da)
+    print(f"#{nr}: {grund}")
+    if zustand:
+        subprocess.run(["gh", "api", f"repos/{repo}/statuses/{kopf}", "-f", f"state={zustand}",
+                        "-f", "context=pruefer", "-f", f"description={grund}",
+                        "-f", f"target_url={ev['issue']['html_url']}"], check=True, capture_output=True)
+        print(f"Status pruefer = {zustand} auf {kopf}")
+    return 0
+
+
+def selbsttest():
+    import importlib.util
+    pfad = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plattform-freigabe.py")
+    spec = importlib.util.spec_from_file_location("freigabe", pfad)
+    freigabe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(freigabe)
+    kopf = "0492fed8dc82d0078173c2770b91173021f8de1d"
+    alt = "1111111111111111111111111111111111111111"
+    erlaubt = konten(None)
+    faelle = [
+        ("MERGEN", f"Urteil Prüfer: **MERGEN** (geprüft: {kopf})\n\nBefunde: keine", "Oisela", "success"),
+        ("NACHBESSERN", f"Urteil Prüfer: **NACHBESSERN** (geprüft: {kopf})\n\nMuss 1: …", "Oisela", "failure"),
+        ("Leitung", f"Urteil Leitung (Opus-Prüfer): **MERGEN** (geprüft: {kopf})", "Oisela", "success"),
+        ("Leerzeile davor", f"\n\n  Urteil Prüfer: **MERGEN** (geprüft: {kopf})", "Oisela", "success"),
+        ("Konto groß/klein", f"Urteil Prüfer: **MERGEN** (geprüft: {kopf})", "oisela", "success"),
+        ("fremdes Konto", f"Urteil Prüfer: **MERGEN** (geprüft: {kopf})", "fremd", None),
+        ("altes Urteil, neuer Kopf", f"Urteil Prüfer: **MERGEN** (geprüft: {alt})", "Oisela", None),
+        ("MERGEN mit kurzer SHA zählt nicht", f"Urteil Prüfer: **MERGEN** (geprüft: {kopf[:12]})", "Oisela", None),
+        ("NACHBESSERN mit kurzer SHA", f"Urteil Leitung: **NACHBESSERN** (geprüft: {kopf[:7]})", "Oisela",
+         "failure"),
+        ("NACHBESSERN ohne SHA", "Urteil Prüfer: **NACHBESSERN**\n\nMuss 1: …", "Oisela", "failure"),
+        ("NACHBESSERN kurz zu anderem Kopf", f"Urteil Prüfer: **NACHBESSERN** (geprüft: {alt[:7]})", "Oisela",
+         None),
+        ("MERGEN nicht in erster Zeile", f"Hallo\nUrteil Prüfer: **MERGEN** (geprüft: {kopf})", "Oisela", None),
+        ("NACHBESSERN in Zeile 2", f"Hallo\nUrteil Prüfer: **NACHBESSERN** (geprüft: {kopf})", "Oisela",
+         "failure"),
+        ("MERGEN Zeile 1, NACHBESSERN Zeile 2",
+         f"Urteil Prüfer: **MERGEN** (geprüft: {kopf})\nUrteil Leitung: **NACHBESSERN** (geprüft: {kopf[:7]})",
+         "Oisela", "failure"),
+        ("API-Prüfer zählt nie", f"Urteil Prüfer (API): **MERGEN** (geprüft: {kopf})", "Oisela", None),
+        ("Main zählt nicht", f"Urteil Main: **MERGEN** (geprüft: {kopf})", "Oisela", None),
+        ("WARTET setzt nichts", f"Urteil Prüfer: **WARTET** (#12 zuerst) (geprüft: {kopf})", "Oisela", None),
+        ("ohne SHA", "Urteil Prüfer: **MERGEN**", "Oisela", None),
+        ("leer", "", "Oisela", None),
+    ]
+    for name, body, login, soll in faelle:
+        ist = entscheide([(body, login)], erlaubt, kopf)[0]
+        assert ist == soll, (name, ist, soll)
+    m = f"Urteil Prüfer: **MERGEN** (geprüft: {kopf})"
+    n = f"Urteil Prüfer: **NACHBESSERN** (geprüft: {kopf})"
+    mehrere = [
+        ("NACHBESSERN, dann MERGEN auf demselben Kopf", [(n, "Oisela"), (m, "Oisela")], False, "failure"),
+        ("MERGEN, dann NACHBESSERN", [(m, "Oisela"), (n, "Oisela")], False, "failure"),
+        ("NACHBESSERN zu altem Kopf sperrt nicht", [(n.replace(kopf, alt), "Oisela"), (m, "Oisela")], False,
+         "success"),
+        ("NACHBESSERN eines fremden Kontos sperrt nicht", [(n, "fremd"), (m, "Oisela")], False, "success"),
+        ("MERGEN voll + NACHBESSERN kurz", [(m, "Oisela"), (n.replace(kopf, kopf[:7]), "Oisela")], False,
+         "failure"),
+        ("NACHBESSERN ohne SHA, dann MERGEN", [("Urteil Prüfer: **NACHBESSERN**", "Oisela"), (m, "Oisela")],
+         False, "success"),
+        ("MERGEN, dann NACHBESSERN ohne SHA", [(m, "Oisela"), ("Urteil Prüfer: **NACHBESSERN**", "Oisela")],
+         False, "failure"),
+        ("letztes Urteil gelöscht", [("Danke", "Oisela")], True, "pending"),
+        ("Kommentar ohne Urteil bearbeitet", [("Danke", "Oisela")], False, None),
+        ("gelöscht, anderes MERGEN bleibt", [(m, "Oisela")], True, "success"),
+    ]
+    for name, liste, war, soll in mehrere:
+        ist = entscheide(liste, erlaubt, kopf, war)[0]
+        assert ist == soll, (name, ist, soll)
+    # The Freigabe reads the same comments the same way (foreign accounts are this script's filter only).
+    for name, liste, _, soll in mehrere:
+        if soll in ("success", "failure"):
+            worte = [w for w, _ in freigabe.urteile([{"body": b} for b, l in liste if l == "Oisela"], kopf)]
+            assert ("NACHBESSERN" in worte) == (soll == "failure"), (name, worte)
+    assert konten("Oisela, claude-bot ,") == {"oisela", "claude-bot"}
+    # Every line that sets a status here must give the same word in the Freigabe on the PC.
+    for name, body, _, soll in faelle:
+        if soll:
+            worte = [w for w, _ in freigabe.urteile([{"body": body}], kopf)]
+            assert ("NACHBESSERN" in worte) == (soll == "failure") and worte, (name, worte)
+    print("urteil-status: Selbsttest grün")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(selbsttest() if sys.argv[1:] == ["--selbsttest"] else main())

@@ -1,0 +1,40 @@
+# Urteil wird Status (N2): verdict comments in a PR set the commit status `pruefer` on the PR head.
+# The rules (first line, allowed account, full SHA = head, any NACHBESSERN blocks) live in scripts/urteil-status.py, with tests.
+# Allowed accounts: repo variable URTEIL_KONTEN (comma-separated), default Oisela.
+name: urteil-status
+
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  statuses: write
+  pull-requests: read
+  issues: read
+  contents: read
+
+jobs:
+  pruefer:
+    # Cheap filter before a runner starts: only PR comments that mention a verdict, now or before an edit
+    # (an edit can take the verdict away). Every run reads all comments of the PR. GitHub's runner, not
+    # the PC: the job is seconds long, and issue_comment must never run on a self-hosted runner once the
+    # repo is public (anyone can comment).
+    if: >-
+      github.event.issue.pull_request && (contains(github.event.comment.body, 'Urteil ') ||
+      contains(github.event.changes.body.from || '', 'Urteil '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: urteil-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      # issue_comment always runs the default branch, so the script is main's, never the PR's.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/urteil-status.py
+          sparse-checkout-cone-mode: false
+      - name: Urteil lesen und Status setzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URTEIL_KONTEN: ${{ vars.URTEIL_KONTEN }}
+        run: python3 scripts/urteil-status.py

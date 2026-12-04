@@ -1,0 +1,37 @@
+name: Namen
+
+# Nothing personal in the public code (rule for the code repo, 4. 12.): blocks a PR whose
+# title, text, commits or added lines contain a word of the private word list (secret WORTLISTE).
+# pull_request_target, so the secret also reaches PRs from forks; the PR's code is only read by git
+# and awk, never run, and the checkout keeps no credentials.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  namen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The base branch's own copy of the script: a PR cannot weaken the check it is judged by.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: basis
+          persist-credentials: false
+      - name: Gelistete Wörter?
+        env:
+          WORTLISTE: ${{ secrets.WORTLISTE }}
+          PR_TITEL: ${{ github.event.pull_request.title }}
+          PR_TEXT: ${{ github.event.pull_request.body }}
+          BASIS: ${{ github.event.pull_request.base.sha }}
+          KOPF: ${{ github.event.pull_request.head.sha }}
+        run: bash basis/scripts/namen-pruefen.sh "$BASIS" "$KOPF"
