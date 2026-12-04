@@ -245,8 +245,8 @@ pub fn sprechbar(feld: &str, s: &str) -> Result<(), String> {
     }
 }
 
-/// A Greek letter command spoken in German, for simple formulas in [`sprechtext`].
-fn griechisch(name: &str) -> Option<&'static str> {
+/// A Greek letter command spoken in German, for formulas in [`sprechtext`].
+pub(super) fn griechisch(name: &str) -> Option<&'static str> {
     Some(match name {
         "alpha" => "Alpha",
         "beta" => "Beta",
@@ -281,23 +281,6 @@ fn einzel_symbol(s: &str) -> Option<String> {
         return Some(t.to_string());
     }
     t.strip_prefix('\\').and_then(griechisch).map(String::from)
-}
-
-/// Simple formulas (`\vec E`, `\lambda`, `r`) spoken naturally; anything complex returns `None`
-/// so [`sprechtext`] says „Formel“.
-fn einfache_formel(innen: &str) -> Option<String> {
-    let t = innen.trim();
-    if let Some(rest) = t.strip_prefix("\\vec") {
-        let ziel = rest
-            .trim()
-            .strip_prefix('{')
-            .and_then(|r| r.strip_suffix('}'))
-            .unwrap_or(rest.trim());
-        if let Some(sym) = einzel_symbol(ziel) {
-            return Some(format!("Vektor {sym}"));
-        }
-    }
-    einzel_symbol(t)
 }
 
 /// Removes stray LaTeX commands outside `$…$` so no backslash command reaches TTS.
@@ -349,24 +332,13 @@ fn ohne_befehle(s: &str) -> String {
 }
 
 /// A text as the voice says it (0.6.5), for every sentence sent to TTS (blocks, chat answers,
-/// voice probes). Simple formulas (`$\vec E$`, `$\lambda$`, `$r$`) are spoken naturally, complex
-/// formulas `$…$` / `$$…$$` / `\[…\]` become „Formel“, and stray LaTeX commands and formula signs
-/// go. What is shown keeps its LaTeX.
+/// voice probes). Formulas `$…$` / `$$…$$` / `\[…\]` are said in German words
+/// ([`super::sprechen`]); a sentence whose formula cannot be said is left out, never „Formel“
+/// (FS2). Stray LaTeX commands and formula signs go. What is shown keeps its LaTeX.
 pub fn sprechtext(s: &str) -> String {
     let s = &aussprache(s);
     let norm = s.replace("\\[", "$").replace("\\]", "$").replace("$$", "$");
-    let mut aus = String::new();
-    for (i, teil) in norm.split('$').enumerate() {
-        // Odd parts stand between two `$`; an empty formula is not said.
-        if i % 2 == 0 {
-            aus.push_str(&ohne_befehle(teil));
-        } else if !teil.trim().is_empty() {
-            match einfache_formel(teil) {
-                Some(wort) => aus.push_str(&wort),
-                None => aus.push_str("Formel"),
-            }
-        }
-    }
+    let aus = ohne_befehle(&super::sprechen::formeln_in_worten(&norm));
     let aus: String = aus.chars().filter(|c| !"$\\^_{}".contains(*c)).collect();
     aus.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1227,12 +1199,15 @@ mod tests {
     #[test]
     fn a_chat_answer_is_said_without_formula_signs() {
         let gesagt = sprechtext("Also gilt $E = \\frac{Q}{4\\pi r^2}$,\n und $$ $$ E_0 bleibt.");
-        assert_eq!(gesagt, "Also gilt Formel, und E0 bleibt.");
+        assert_eq!(
+            gesagt,
+            "Also gilt E gleich Q durch 4 Pi r hoch 2, und E0 bleibt."
+        );
         assert_eq!(sprechbar("satz", &gesagt), Ok(()));
         assert_eq!(sprechtext("Nur Text."), "Nur Text.");
         assert_eq!(
             sprechtext("Also gilt $$\\frac{Q}{\\varepsilon_0}$$ für alle r."),
-            "Also gilt Formel für alle r."
+            "Also gilt Q durch Epsilon 0 für alle r."
         );
         // Simple formulas are spoken naturally, never with dollars or backslash commands.
         assert_eq!(
@@ -1249,7 +1224,7 @@ mod tests {
         );
         assert_eq!(
             sprechtext("Im Raum \\[E = m c^2\\] gilt das."),
-            "Im Raum Formel gilt das."
+            "Im Raum E gleich m c hoch 2 gilt das."
         );
         let roh = sprechtext("Ohne Dollar \\vec E und \\frac{a}{b}.");
         assert!(
