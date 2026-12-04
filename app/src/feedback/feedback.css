@@ -576,7 +576,7 @@
   color: var(--ink);
   font-family: var(--sans);
   font-size: var(--t-s);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--ink) 12%, transparent);
 }
 .sprach-feedback-punkt {
   width: 10px;
