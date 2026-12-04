@@ -847,7 +847,7 @@ pub enum Gespraechsweg {
     Kette,
     /// Gemini Live hears, thinks and speaks.
     GeminiLive,
-    /// A model on this device hears; the brain answers as text.
+    /// A model on this device hears; the voice speaks the answer where it can, else it stays text.
     Lokal,
 }
 
@@ -857,9 +857,8 @@ impl Gespraechsweg {
         match self {
             Gespraechsweg::Kette => "Wieder mit ElevenLabs.",
             Gespraechsweg::GeminiLive => "Weiter mit Gemini Live.",
-            Gespraechsweg::Lokal => {
-                "Weiter mit der Spracherkennung auf diesem Gerät, ich antworte als Text."
-            }
+            // No "als Text": since 0.8.16 the answer is spoken here too (live.ts), text only if the voice fails.
+            Gespraechsweg::Lokal => "Weiter mit der Spracherkennung auf diesem Gerät.",
         }
     }
 }

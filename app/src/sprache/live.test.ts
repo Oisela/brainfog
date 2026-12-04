@@ -69,7 +69,7 @@ describe("the live mode", () => {
     expect(api.start).toHaveBeenCalledWith(null, expect.any(Function), "gemini_live");
     api.hoert({ art: "teil", text: "Wie viel?" });
     expect(send).not.toHaveBeenCalled();
-    const ansage = "Weiter mit der Spracherkennung auf diesem Gerät, ich antworte als Text.";
+    const ansage = "Weiter mit der Spracherkennung auf diesem Gerät.";
     api.hoert({ art: "hinweis", text: ansage });
     expect(live.zustand().hinweis).toBe(ansage);
     api.hoert({ art: "gehoert", text: "Zweite Frage" });

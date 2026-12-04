@@ -41,6 +41,12 @@ pub struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub quelle: Option<Quelle>,
+    /// He turned the talk away ("nein, zeig mir …") while a block played: this block replaces
+    /// the one cut off, which then never plays on. Without it the answer is a question in
+    /// between, and the cut block goes on after it (K3, test finding 4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub ersetzt: bool,
 }
 
 /// Where something comes from (0.7): a file and a place in it. With the cortex it is what the
@@ -150,6 +156,9 @@ struct WbBlock {
     genauigkeit: Option<Genauigkeit>,
     #[ts(optional)]
     quelle: Option<Quelle>,
+    /// [`Block::ersetzt`].
+    #[ts(optional)]
+    ersetzt: Option<bool>,
 }
 
 /// One step: a tile appears, or with `zeile` one line of a `rechnung` or row of a `tabelle`.

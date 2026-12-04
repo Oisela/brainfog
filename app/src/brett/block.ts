@@ -39,6 +39,7 @@ export function letzterBlock(verlauf: BrettEreignis[]): { block: Block; bestaeti
       ...(w.erklaerart && { art: w.erklaerart }),
       ...(w.genauigkeit && { genauigkeit: w.genauigkeit }),
       ...(w.quelle && { quelle: w.quelle }),
+      ...(w.ersetzt && { ersetzt: true }),
     };
     return { block, bestaetigt: verlauf.slice(i).some((w) => w.art === "wb_weiter" && w.block === e.block) };
   }

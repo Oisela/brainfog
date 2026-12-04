@@ -324,6 +324,7 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("aufwand", F::Text(40)),
             ("erstes_wort_ms", F::Index),
             ("werkzeug_runden", F::Index),
+            ("ersetzt", F::Bool),
         ],
     ),
     ("wb_weiter", &[BRETT, ("block", F::Id)], &[]),
@@ -1795,7 +1796,9 @@ pub fn zwischenfrage(bitte: &str, kachel: Option<&str>) -> String {
     format!(
         "Zwischenfrage: Der Nutzer hat dich unterbrochen, während du an seiner Bitte „{bitte}“ \
          gearbeitet hast{wo}. Beantworte zuerst kurz seine Frage. Mach danach in derselben \
-         Antwort von selbst dort weiter, wo du warst, ohne nachzufragen.\n"
+         Antwort von selbst dort weiter, wo du warst, ohne nachzufragen. Lenkt er um und will \
+         statt dessen etwas anderes („nein, zeig mir …“), mach nicht weiter: zeig das Neue mit \
+         `block.ersetzt: true`, dann spielt die App die alte Erklärung nicht weiter.\n"
     )
 }
 
@@ -1911,7 +1914,7 @@ mod tests {
     fn the_line_of_an_interjection_names_the_request_on_one_line_and_the_tile() {
         let z = zwischenfrage("Zeig mir\nGauß", Some("K1"));
         assert!(z.contains("„Zeig mir Gauß“") && z.contains("(zuletzt bei Kachel K1)"));
-        assert!(z.contains("von selbst dort weiter"));
+        assert!(z.contains("von selbst dort weiter") && z.contains("`block.ersetzt: true`"));
         let lang = zwischenfrage(&"a".repeat(1000), None);
         assert!(
             lang.contains(&"a".repeat(MAX_BITTE)) && !lang.contains(&"a".repeat(MAX_BITTE + 1))

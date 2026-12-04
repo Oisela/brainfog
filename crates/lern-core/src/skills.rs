@@ -392,6 +392,7 @@ mod tests {
                 seite: Some(1),
                 abschnitt: Some("a".into()),
             }),
+            ersetzt: true,
         };
         let mut block = serde_json::to_value(&block).unwrap();
         // `id` and `kacheln` sets the program.

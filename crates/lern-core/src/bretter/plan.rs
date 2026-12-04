@@ -2085,6 +2085,7 @@ pub fn zeige_zwischenfrage(
             .and_then(|l| l.stil.map(|s| s.genauigkeit))
             .or(Some(Genauigkeit::Normal)),
         quelle: None,
+        ersetzt: false,
     };
     let mut ev = protokoll::block_ereignis(&block, brett);
     let dauer_ms = seit_ms.map_or(0, |s| (jetzt.timestamp_millis() - s).max(0) as u64);
