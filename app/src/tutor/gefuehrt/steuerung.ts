@@ -10,6 +10,7 @@ import type {
   Wunsch,
   Zugart,
 } from "./api";
+import type { Modellmeldung } from "../typen";
 
 /** The core's message on the hard limit starts with this. */
 export const BUDGET_STOPP = "Budget-Stopp";
@@ -30,6 +31,8 @@ export interface GefuehrtZustand {
   liest?: boolean;
   /** What the last turn ran on: "Claude-Abo · Opus 5.5". */
   verbindung?: string | null;
+  /** The model that answered the last turn (MA1). */
+  meldung?: Modellmeldung | null;
 }
 
 const LEER: GefuehrtZustand = { stand: null, ansicht: null, angebot: null, live: null, zeile: null, stopp: false };
@@ -263,16 +266,16 @@ export class GefuehrtSteuerung {
     // The learner may close the session or open another while the tutor writes: the answer then
     // stays in the log of its own session and must not take over the view.
     const dabei = () => this.z.ansicht?.id === id;
-    this.setze({ live: "", zeile: null, stopp: false });
+    this.setze({ live: "", zeile: null, stopp: false, meldung: null });
     try {
-      const { antwort, ansicht, verbindung } = await this.api.zug(id, art, (t) => {
+      const { antwort, ansicht, verbindung, meldung } = await this.api.zug(id, art, (t) => {
         if (this.z.live !== null && dabei()) this.setze({ live: this.z.live + t });
       });
       if (!dabei()) return this.setze({ live: null });
       const zeile = antwort.abgelehnt
         ? "Der Tutor hat das abgelehnt. Formuliere es anders oder frag noch einmal."
         : antwort.warnungen[0] ?? null;
-      this.setze({ ansicht, live: null, zeile, verbindung: verbindung ?? null });
+      this.setze({ ansicht, live: null, zeile, verbindung: verbindung ?? null, meldung: meldung ?? null });
     } catch (e) {
       if (!dabei()) return this.setze({ live: null });
       const zeile = fehlerText(e);

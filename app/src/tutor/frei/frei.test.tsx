@@ -240,6 +240,28 @@ describe("Frei fragen", () => {
     await s.frage("x", KONTEXT);
     expect(s.zustand()).toMatchObject({ zeile: "Gekürzt.", hinweis: true });
   });
+
+  it("hält das gemeldete Modell der Antwort fest und leert es mit der nächsten Frage (MA1)", async () => {
+    const meldung = { gemeldet: "claude-sonnet-5-5", gewaehlt: "claude-opus-5-5", aufwand: "medium", weicht_ab: true };
+    let weiter: () => void = () => {};
+    let n = 0;
+    const s = new FreiSteuerung(
+      api({
+        frage: () =>
+          ++n === 1
+            ? Promise.resolve({ text: "Ja.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [], meldung })
+            : new Promise((ja) => (weiter = () => ja({ text: "Nein.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }))),
+      }),
+    );
+    await s.lade();
+    await s.frage("x", KONTEXT);
+    expect(s.zustand().meldung).toEqual(meldung);
+    const zweite = s.frage("y", KONTEXT);
+    expect(s.zustand().meldung).toBeNull();
+    weiter();
+    await zweite;
+    expect(s.zustand().meldung).toBeNull();
+  });
 });
 
 describe("Frühere Chats", () => {

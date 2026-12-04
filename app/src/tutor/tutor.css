@@ -338,3 +338,8 @@
 .tutor-werkzeuge summary {
   cursor: pointer;
 }
+/* Which model answered, one small line under the answer (MA1). */
+.tutor-modell {
+  margin: var(--s1) 0 0;
+  list-style: none;
+}

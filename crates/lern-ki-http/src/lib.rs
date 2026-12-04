@@ -509,6 +509,14 @@ pub struct TutorAntwort {
     pub kosten_usd: f64,
     /// Logging problems after a paid call; the answer is still valid.
     pub warnungen: Vec<String>,
+    /// The model the connection reported for this turn (MA1); `None` when it reported none.
+    pub modell: Option<String>,
+}
+
+/// A reported model, or `None` for an empty report.
+pub(crate) fn gemeldet(modell: &str) -> Option<String> {
+    let m = modell.trim();
+    (!m.is_empty()).then(|| m.to_string())
 }
 
 /// One earlier exchange of the panel, oldest first.
@@ -602,6 +610,7 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
             stop: erste.stop,
             kosten_usd: kosten,
             warnungen,
+            modell: gemeldet(&erste.modell),
         });
     };
 
@@ -637,6 +646,7 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
             stop: erste.stop,
             kosten_usd: kosten,
             warnungen,
+            modell: gemeldet(&erste.modell),
         });
     }
     // Every tool_use needs its result; only the first one is answered.
@@ -688,6 +698,7 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
                 stop: erste.stop,
                 kosten_usd: kosten,
                 warnungen,
+                modell: gemeldet(&erste.modell),
             });
         }
     };
@@ -701,6 +712,7 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
         stop: zweite.stop,
         kosten_usd: kosten,
         warnungen,
+        modell: gemeldet(&zweite.modell),
     })
 }
 

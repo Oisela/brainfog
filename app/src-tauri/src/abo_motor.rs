@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use lern_core::bretter::arten;
 use lern_core::dialog::{Bitte, Wahl};
 use lern_core::korrektur::Foto;
+use lern_core::modellmeldung::melde;
 use lern_core::skills::{self, Klasse};
 use lern_core::Vault;
 use lern_ki_http::{
@@ -297,6 +298,8 @@ pub struct Antwort {
     pub werkzeug_runden: u32,
     /// Its tool calls in the order they came (0.8, N3).
     pub aufrufe: Vec<Aufruf>,
+    /// The model the CLI reported for the run (MA1); `None` when it named none.
+    pub modell: Option<String>,
 }
 
 /// One tool call of a run as it came (0.8, N3).
@@ -347,9 +350,17 @@ struct Strom {
     vorab: Option<(String, Value)>,
     /// Each call with its ID (for its result) and stream index (for its end), 0.8, N3.
     aufrufe: Vec<(String, u64, Aufruf)>,
+    /// What the CLI said it runs on, from `init` and each `message_start` (MA1).
+    modell: Option<String>,
 }
 
 impl Strom {
+    fn merke_modell(&mut self, m: &Value) {
+        if let Some(m) = m.as_str().filter(|m| !m.trim().is_empty()) {
+            self.modell = Some(m.to_string());
+        }
+    }
+
     /// The app showed the first `schritte` steps of the block being written.
     fn vorab_gezeigt(&mut self, schritte: usize) {
         if let Some((_, _, a)) = self.aufrufe.last_mut() {
@@ -385,6 +396,7 @@ impl Strom {
         };
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
+                self.merke_modell(&v["model"]);
                 let lern = v["mcp_servers"]
                     .as_array()
                     .and_then(|l| l.iter().find(|s| s["name"] == SERVER));
@@ -396,6 +408,7 @@ impl Strom {
             Some("stream_event") if v["parent_tool_use_id"].is_null() => {
                 let e = &v["event"];
                 match e["type"].as_str() {
+                    Some("message_start") => self.merke_modell(&e["message"]["model"]),
                     Some("content_block_start") if e["content_block"]["type"] == "text" => {
                         self.neuer_block = true;
                     }
@@ -690,6 +703,7 @@ pub fn lauf_mit(
             erstes_wort: strom.erstes_wort,
             werkzeug_runden: strom.werkzeug_runden,
             aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
+            modell: strom.modell,
         }),
         _ if zustand.abgebrochen.load(Ordering::SeqCst) => Err(ABGEBROCHEN.into()),
         Some((_, r)) => Err(einordnen(&r)),
@@ -837,6 +851,7 @@ pub async fn frage(
         warnungen,
         karten: Vec::new(),
         vorhaben: Vec::new(),
+        meldung: melde(modell, aufwand, a.modell.as_deref()),
     })
 }
 
@@ -1002,7 +1017,8 @@ pub fn gefuehrt_argumente(modell: &str, aufwand: &str, a: &Anfrage) -> Vec<Strin
 }
 
 /// What the CLI said, as the API would have said it.
-pub fn api_antwort(modell: &str, a: Antwort) -> ApiAntwort {
+pub fn api_antwort(a: Antwort) -> ApiAntwort {
+    let gemeldet = a.modell.unwrap_or_default();
     let s = a.strukturiert.unwrap_or_default();
     let text = s["text"].as_str().map_or(a.text, String::from);
     let werkzeug = s["werkzeug"]
@@ -1025,7 +1041,7 @@ pub fn api_antwort(modell: &str, a: Antwort) -> ApiAntwort {
         inhalt.push(json!({"type": "tool_use", "id": w.id, "name": w.name, "input": w.eingabe}));
     }
     ApiAntwort {
-        modell: modell.into(),
+        modell: gemeldet,
         text,
         inhalt,
         stop: if werkzeug.is_some() {
@@ -1116,7 +1132,6 @@ impl Transport for AboTransport {
         befehl.args(args).current_dir(&self.ordner);
         let zustand = Arc::clone(&self.zustand);
         let ordner = self.ordner.clone();
-        let modell = self.modell.clone();
         async move {
             std::fs::create_dir_all(&ordner).map_err(|e| HttpFehler::Motor(e.to_string()))?;
             // shortcut: the answer reaches the window whole, not while it is written (`text` cannot
@@ -1132,7 +1147,7 @@ impl Transport for AboTransport {
             if a.zu_lang {
                 return Err(HttpFehler::Motor(GEFUEHRT_ZU_LANG.into()));
             }
-            let a = api_antwort(&modell, a);
+            let a = api_antwort(a);
             text(&a.text);
             Ok(a)
         }
@@ -1274,6 +1289,33 @@ mod tests {
         let s = Schein::neu(&zeilen(&[ende("end_turn"), ergebnis(false, "")]), "");
         let a = laufen(&s).0.unwrap();
         assert_eq!((a.werkzeug_runden, a.erstes_wort), (0, None));
+    }
+
+    /// MA1: the model the CLI names (`init`, then each `message_start` of the tutor itself) goes
+    /// on to the answer; a run that names none says none.
+    #[test]
+    fn a_run_keeps_the_model_the_cli_named() {
+        let mut mit_modell = init("connected");
+        mit_modell["model"] = json!("claude-opus-5-5");
+        let wechsel = json!({"type": "stream_event", "parent_tool_use_id": null,
+            "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5"}}});
+        let fremd = json!({"type": "stream_event", "parent_tool_use_id": "t1",
+            "event": {"type": "message_start", "message": {"model": "claude-haiku-5-5"}}});
+        let s = Schein::neu(&zeilen(&[mit_modell, ergebnis(false, "Hallo")]), "");
+        assert_eq!(
+            laufen(&s).0.unwrap().modell.as_deref(),
+            Some("claude-opus-5-5")
+        );
+        let s = Schein::neu(
+            &zeilen(&[init("connected"), wechsel, fremd, ergebnis(false, "Hallo")]),
+            "",
+        );
+        assert_eq!(
+            laufen(&s).0.unwrap().modell.as_deref(),
+            Some("claude-sonnet-5-5")
+        );
+        let s = Schein::neu(&zeilen(&[init("connected"), ergebnis(false, "Hallo")]), "");
+        assert_eq!(laufen(&s).0.unwrap().modell, None);
     }
 
     /// 0.8, S5 (Mitspielen): while `brett_block` is written, each new step that can play goes to
@@ -1978,18 +2020,18 @@ mod tests {
         assert!(s.datei("argumente").contains("--json-schema"));
 
         // Without a tool: the plain answer, and a calm sentence when it fails.
-        let ohne = api_antwort(
-            "m",
-            Antwort {
-                text: "Nur Text.".into(),
-                strukturiert: None,
-                geschrieben: false,
-                zu_lang: false,
-                erstes_wort: None,
-                werkzeug_runden: 0,
-                aufrufe: Vec::new(),
-            },
-        );
+        let ohne = api_antwort(Antwort {
+            text: "Nur Text.".into(),
+            strukturiert: None,
+            geschrieben: false,
+            zu_lang: false,
+            erstes_wort: None,
+            werkzeug_runden: 0,
+            aufrufe: Vec::new(),
+            modell: Some("claude-opus-5-5".into()),
+        });
+        // What the CLI named goes on to the answer, none stays none (MA1).
+        assert_eq!(ohne.modell, "claude-opus-5-5");
         assert_eq!((ohne.stop, ohne.werkzeug), (StopGrund::EndTurn, None));
         let fehler = |zeile: Value| {
             let s = Schein::neu(&zeilen(&[zeile]), "exit 1");

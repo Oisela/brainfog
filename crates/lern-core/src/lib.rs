@@ -61,6 +61,7 @@ pub mod live_log;
 pub mod loesungsblatt;
 pub mod log;
 pub mod minitest;
+pub mod modellmeldung;
 pub mod nachrichten;
 pub mod neuigkeiten;
 pub mod notiz;

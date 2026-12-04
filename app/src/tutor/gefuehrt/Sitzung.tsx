@@ -8,6 +8,7 @@ import { Abbildung } from "../../bild/Abbildung";
 import { useNotizNavigation } from "../../layout/navigation";
 import { Denkfeld } from "../../lernen/Denkfeld";
 import { Markdown } from "../../markdown/Markdown";
+import { ModellZeile } from "../ModellZeile";
 import { TutorApplet } from "../TutorPanel";
 import type { SitzungsAnsicht, TutorGehirnbild } from "./api";
 import { artVon } from "./arten";
@@ -113,6 +114,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
             {z.live ? <Markdown text={z.live} latexKlammern /> : <p className="gedaempft">…</p>}
           </li>
         )}
+        {!laeuft && <ModellZeile meldung={z.meldung} />}
       </ol>
 
       {sprung && a.pdf?.datei && (
