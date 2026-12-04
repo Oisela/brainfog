@@ -1,16 +1,20 @@
 # Urteil wird Status (N2): verdict comments in a PR set the commit status `pruefer` on the PR head.
 # The rules (first line, allowed account, full SHA = head, any NACHBESSERN blocks) live in scripts/urteil-status.py, with tests.
 # UE1: on a new head (synchronize) the status is set too, when the head only merged main into a head with MERGEN.
+# UE2: GitHub blocks pull_request_target on public repositories by default since 2. 12. 2026 (every run
+# ended in startup_failure). The new head is seen through workflow_run of the PR workflow `Namen` instead,
+# which needs no repo setting and, like _target, runs main's workflow with a token that may set statuses.
 # Allowed accounts: repo variable URTEIL_KONTEN (comma-separated), default Oisela.
 name: urteil-status
 
 on:
   issue_comment:
     types: [created, edited, deleted]
-  # _target: main's workflow and script with a token that may set statuses. The PR's commits are only
-  # fetched and compared with git, never checked out or run.
-  pull_request_target:
-    types: [synchronize]
+  # Main's workflow and script, never the PR's. The PR's commits are only fetched and compared with git,
+  # never checked out or run. `requested` fires as soon as Namen starts, without waiting for its result.
+  workflow_run:
+    workflows: [Namen]
+    types: [requested]
 
 permissions:
   statuses: write
@@ -25,12 +29,13 @@ jobs:
     # the PC: the job is seconds long, and issue_comment must never run on a self-hosted runner once the
     # repo is public (anyone can comment).
     if: >-
-      github.event_name == 'pull_request_target' || github.event.issue.pull_request && (contains(github.event.comment.body, 'Urteil ') ||
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' ||
+      github.event.issue.pull_request && (contains(github.event.comment.body, 'Urteil ') ||
       contains(github.event.changes.body.from || '', 'Urteil '))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: urteil-${{ github.event.issue.number || github.event.pull_request.number }}
+      group: urteil-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
       cancel-in-progress: false
     steps:
       # Both events run the default branch, so the script is main's, never the PR's. Full history without
