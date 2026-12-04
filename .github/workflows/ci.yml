@@ -214,6 +214,10 @@ jobs:
         run: npm test
       - name: KaTeX
         run: node pruefe-katex.mjs ../../docs/beispiel/vault
+      # The rules that turn a verdict comment into the status `pruefer` (urteil-status.yml).
+      - name: Selbsttest Urteil-Status
+        working-directory: .
+        run: python3 scripts/urteil-status.py --selbsttest
 
   # The one required check besides `pruefer`: green when every job above is green, or skipped on a
   # text PR. With code, a skipped job is red: otherwise a draft (test and app skip) would show green
