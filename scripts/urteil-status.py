@@ -13,8 +13,9 @@ der Freigabe: irgendein NACHBESSERN zum Kopf → failure, sonst ein MERGEN zum K
 Ein neuer Commit hat keinen Status, ein altes Urteil zählt also nie für ihn. Ausnahme (UE1): Ist der Kopf ein
 Merge-Commit mit den Eltern A (erster Elter) und einem Commit auf main, und ist sein Baum genau der automatische
 Merge (`git merge-tree --write-tree A <main-commit>`: keine Konflikte, keine Handarbeit), übernimmt er das
-MERGEN von A, solange es zu A und zum Kopf kein NACHBESSERN gibt. Läuft dafür auch auf pull_request_target
-(synchronize). Auch eine Kette solcher Merges übernimmt das Urteil.
+MERGEN von A, solange es zu A und zum Kopf kein NACHBESSERN gibt. Läuft dafür auch auf workflow_run des
+PR-Prüflaufs `Namen` (UE2: pull_request_target sperrt GitHub in öffentlichen Repos). Auch eine Kette solcher
+Merges übernimmt das Urteil.
 
 Aufruf: urteil-status.py            (im Workflow, liest GITHUB_EVENT_PATH, setzt den Status mit gh)
         urteil-status.py --selbsttest
@@ -127,18 +128,28 @@ def gh_json(*args):
     return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout)
 
 
+def pr_nummer(ev):
+    """The PR number of an issue_comment or workflow_run event, else None. workflow_run lists only PRs from
+    this repo; a fork PR gets no carry-over and needs a fresh verdict, which is the safe side."""
+    if "workflow_run" in ev:
+        prs = ev["workflow_run"].get("pull_requests") or []
+        return prs[0]["number"] if prs else None
+    issue = ev.get("issue") or {}
+    return issue["number"] if "pull_request" in issue else None
+
+
 def main():
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
         ev = json.load(f)
     repo = os.environ["GITHUB_REPOSITORY"]
-    pr = ev.get("pull_request") or ev["issue"]
-    if "pull_request" not in ev and "pull_request" not in ev["issue"]:
+    nr = pr_nummer(ev)
+    if nr is None:
         print("kein PR")
         return 0
-    nr = pr["number"]
     erlaubt = konten(os.environ.get("URTEIL_KONTEN"))
-    kopf = gh_json("api", f"repos/{repo}/pulls/{nr}")["head"]["sha"]
-    # Only git objects of the PR are fetched, never run: pull_request_target holds a write token.
+    pr = gh_json("api", f"repos/{repo}/pulls/{nr}")
+    kopf = pr["head"]["sha"]
+    # Only git objects of the PR are fetched, never run: workflow_run holds a write token.
     try:
         git(".", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main",
             f"+refs/pull/{nr}/head:refs/remotes/pr/{nr}")
@@ -231,6 +242,10 @@ def selbsttest():
             worte = [w for w, _ in freigabe.urteile([{"body": b} for b, l in liste if l == "Oisela"], kopf)]
             assert ("NACHBESSERN" in worte) == (soll == "failure"), (name, worte)
     assert konten("Oisela, claude-bot ,") == {"oisela", "claude-bot"}
+    assert pr_nummer({"issue": {"number": 7, "pull_request": {}}}) == 7
+    assert pr_nummer({"issue": {"number": 7}}) is None, "Kommentar an einem Issue"
+    assert pr_nummer({"workflow_run": {"pull_requests": [{"number": 9}]}}) == 9
+    assert pr_nummer({"workflow_run": {"pull_requests": []}}) is None, "PR aus einem Fork"
     # Every line that sets a status here must give the same word in the Freigabe on the PC.
     for name, body, _, soll in faelle:
         if freigabe and soll:
