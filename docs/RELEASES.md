@@ -21,7 +21,7 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 
 - **Umgebung `release`**, nur für den Zweig `main`. Nur dort liegen die Secrets, und `release.yml` hat keinen PR-Auslöser: Kein PR-Lauf sieht je den Schlüssel.
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
-- **Tag-Regel:** Tags `v*` dürfen nur GitHub Actions und Admins anlegen, ändern oder löschen (Ruleset).
+- **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
 ## v0.8.15 (4. Dezember 2026)
