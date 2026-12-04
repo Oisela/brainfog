@@ -192,10 +192,25 @@ async fn a_plain_answer_needs_no_tool_and_costs_like_any_call() {
     let r = r.unwrap();
     assert_eq!(r.text, "Hallo.");
     assert_eq!(r.werkzeug_runden, 0);
+    // The model the connection reported goes to the answer, not the one asked for (MA1).
+    assert_eq!(r.modell.as_deref(), Some("claude-opus-5-5"));
     assert!(r.kosten_usd > 0.0);
     assert!(k.karten().is_empty());
     let (ausgaben, _) = (ki::ausgegeben_usd(&v).unwrap(), ());
     assert!((ausgaben - r.kosten_usd).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn a_report_of_another_model_reaches_the_answer_as_it_came() {
+    let (_d, v) = beispiel();
+    let mut a = wort("Hallo.");
+    a.modell = "claude-sonnet-5-5".into();
+    let (r, _) = frage(&Attrappe::neu(vec![a]), &v, "Was ist ein Pendel?").await;
+    assert_eq!(r.unwrap().modell.as_deref(), Some("claude-sonnet-5-5"));
+    let mut b = wort("Hallo.");
+    b.modell = String::new();
+    let (r, _) = frage(&Attrappe::neu(vec![b]), &v, "Was ist ein Pendel?").await;
+    assert_eq!(r.unwrap().modell, None);
 }
 
 #[tokio::test]

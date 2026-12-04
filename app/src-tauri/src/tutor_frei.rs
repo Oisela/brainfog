@@ -13,6 +13,7 @@ use lern_core::bretter;
 use lern_core::buehne::BrettSicht;
 use lern_core::gefuehrt::{self, ChatAustausch, FreiChat, Messung};
 use lern_core::korrektur;
+use lern_core::modellmeldung::{melde, Modellmeldung};
 use lern_core::objekte;
 use lern_core::skills;
 use lern_core::steuerung::KlickKarte;
@@ -590,6 +591,8 @@ pub struct FreiErgebnis {
     pub warnungen: Vec<String>,
     pub karten: Vec<KlickKarte>,
     pub vorhaben: Vec<Vorhaben>,
+    /// The model that answered, as the connection reported it (MA1).
+    pub meldung: Modellmeldung,
 }
 
 /// Which model a free-tutor round runs on (0.8, S2): strong for preparing, fast for talking.
@@ -1088,6 +1091,7 @@ async fn api_frage<A: Anbieter + Sync>(
         warnungen: a.warnungen,
         karten: kasten.innen.karten().to_vec(),
         vorhaben,
+        meldung: melde(modell, aufwand, a.modell.as_deref()),
     })
 }
 

@@ -3,7 +3,7 @@ import type { BlattVorschau } from "../../../../typen/BlattVorschau";
 import type { BlattWahl } from "../../../../typen/BlattWahl";
 import type { BrettSicht } from "../../../../typen/BrettSicht";
 import type { KlickKarte } from "../../../../typen/KlickKarte";
-import type { PanelStand } from "../typen";
+import type { Modellmeldung, PanelStand } from "../typen";
 import { einrichten } from "../verbindungen";
 import { stueckOderVorschau, type Vorschau } from "../../brett/vorschau";
 
@@ -63,6 +63,8 @@ export interface FreiErgebnis {
   warnungen: string[];
   karten: KlickKarte[];
   vorhaben: Vorhaben[];
+  /** The model that answered, as reported (MA1). */
+  meldung?: Modellmeldung;
 }
 
 /** A sheet as the app read it: its text, or pictures as base64 when it has none. */

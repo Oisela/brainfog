@@ -344,10 +344,12 @@ pub struct OpenAiSammler {
 }
 
 impl OpenAiSammler {
-    pub fn neu(modell: &str, max_tokens: u32) -> Self {
+    pub fn neu(_modell: &str, max_tokens: u32) -> Self {
         OpenAiSammler {
             sse: SseLeser::default(),
-            modell: modell.to_string(),
+            // Empty until the provider names its model: a fallback to the chosen ID would show a
+            // choice as if it were a report (MA1). Prices fall back where they are needed.
+            modell: String::new(),
             z: Zaehler::neu(max_tokens),
             text: String::new(),
             aufrufe: Vec::new(),

@@ -17,6 +17,7 @@ use lern_core::ki::{self, Budgetstand};
 use lern_core::kiprobe;
 use lern_core::korrektur::{self, KorrekturVorschlag};
 use lern_core::lernen::GeteilteSitzung;
+use lern_core::modellmeldung::{melde, Modellmeldung};
 use lern_core::quelltext::{self, QuelleZeile, SeitenText};
 use lern_core::wobinich;
 use lern_core::Id;
@@ -368,7 +369,7 @@ pub async fn tutor_frage(
     tutor: State<'_, TutorState>,
     frage: String,
     kanal: Channel<TutorStueck>,
-) -> Result<PanelAntwort, String> {
+) -> Result<PanelMeldung, String> {
     let vault = aktueller_vault(&state)?;
     let mut prompt = ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
     let lektion = state
@@ -398,7 +399,9 @@ pub async fn tutor_frage(
     let key = blockierend(|| key_lesen_aus(KONTO, true))
         .await?
         .ok_or(OHNE_STANDARD_KEY)?;
-    let client = Client::neu(&key, Konfig::default())
+    let konfig = Konfig::default();
+    let (gewaehlt, aufwand) = (konfig.modell.clone(), konfig.aufwand.clone());
+    let client = Client::neu(&key, konfig)
         .map_err(|e| e.to_string())?
         .mit_verbindung(verbindungen::standard_id(&app));
     drop(key);
@@ -411,11 +414,23 @@ pub async fn tutor_frage(
             aktion: None,
         });
     };
-    tutor
+    let antwort = tutor
         .panel
         .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(PanelMeldung {
+        meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
+        antwort,
+    })
+}
+
+/// A turn of the panel with the model that answered it (MA1).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PanelMeldung {
+    #[serde(flatten)]
+    pub antwort: PanelAntwort,
+    pub meldung: Modellmeldung,
 }
 
 #[tauri::command]
@@ -487,6 +502,8 @@ pub struct GefuehrtZug {
     pub ansicht: TutorAnsicht,
     /// What the turn ran on: "Claude-Abo · Opus 5.5".
     pub verbindung: String,
+    /// The model that answered, as the connection reported it (MA1).
+    pub meldung: Modellmeldung,
 }
 
 /// The models a connection offers for a new session, `normal` first.
@@ -664,6 +681,11 @@ pub async fn gefuehrt_zug(
             .map_err(|e| e.to_string())?;
         let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
         return Ok(GefuehrtZug {
+            meldung: melde(
+                sitzung.modell(),
+                sitzung.aufwand(),
+                antwort.modell.as_deref(),
+            ),
             antwort,
             ansicht,
             verbindung,
@@ -685,6 +707,11 @@ pub async fn gefuehrt_zug(
         .map_err(|e| e.to_string())?;
     let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
     Ok(GefuehrtZug {
+        meldung: melde(
+            sitzung.modell(),
+            sitzung.aufwand(),
+            antwort.modell.as_deref(),
+        ),
         antwort,
         ansicht,
         verbindung,

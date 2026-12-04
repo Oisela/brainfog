@@ -2,7 +2,7 @@ import { protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
 import { tempo } from "../../brett/tempo";
-import type { PanelStand } from "../typen";
+import type { Modellmeldung, PanelStand } from "../typen";
 import {
   tauriFreiApi,
   type BlattDatei,
@@ -31,6 +31,8 @@ export interface FreiZustand {
   blatt: BlattLage | null;
   /** One calm line about what failed. */
   zeile: string | null;
+  /** The model that answered the last question (MA1). */
+  meldung?: Modellmeldung | null;
   /** `zeile` is only a hint or warning, not a failure. */
   hinweis?: boolean;
 }
@@ -109,7 +111,7 @@ export class FreiSteuerung {
     const lauf = ++this.lauf;
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
-    this.setze({ frage, live: "", karten: [], zeile: null });
+    this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
     try {
       const a = await ruf(frage, kontext, (t) => {
         if (this.lauf === lauf) this.setze({ live: (this.z.live ?? "") + t });
@@ -129,6 +131,7 @@ export class FreiSteuerung {
         vorhaben: [...this.z.vorhaben, ...a.vorhaben],
         zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
         hinweis: !a.abgelehnt,
+        meldung: a.meldung ?? null,
       });
       await this.lade();
       return true;

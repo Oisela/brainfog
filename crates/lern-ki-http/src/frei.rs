@@ -100,6 +100,8 @@ pub struct FreiAntwort {
     pub warnungen: Vec<String>,
     /// Rounds whose tool calls ran, refused ones too: each costs a call (0.8, S1).
     pub werkzeug_runden: u32,
+    /// The model the connection reported for the last round (MA1); `None` when it reported none.
+    pub modell: Option<String>,
 }
 
 /// Every call needs an answer. A round may bring several calls (`Wahl::Parallel`, Gemini always);
@@ -191,6 +193,7 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut gesamt = String::new();
     let mut kosten_usd = 0.0;
     let mut warnungen = Vec::new();
+    let mut modell = None;
     let mut abgelehnt = false;
     let mut geschrieben = false;
     let mut zu_lang = None;
@@ -234,6 +237,8 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             }
         };
         kosten_usd += k;
+        // A round that names no model does not wipe out what an earlier one reported.
+        modell = crate::gemeldet(&zug.modell).or(modell);
         if zug.stop == Stop::Ablehnung {
             abgelehnt = true;
             break;
@@ -315,5 +320,6 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         kosten_usd,
         warnungen,
         werkzeug_runden,
+        modell,
     })
 }

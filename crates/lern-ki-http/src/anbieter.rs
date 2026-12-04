@@ -229,7 +229,15 @@ pub async fn bezahlt<A: Anbieter>(
     };
     let ergebnis = anbieter.sende_bitte(bitte, &mut zaehlen).await;
     offen.reserviert = None;
-    let gemeldet = ergebnis.as_ref().map(|z| (z.modell.clone(), z.verbrauch));
+    // A provider that names no model is priced as the one asked for.
+    let gemeldet = ergebnis.as_ref().map(|z| {
+        let m = if z.modell.is_empty() {
+            &modell
+        } else {
+            &z.modell
+        };
+        (m.clone(), z.verbrauch)
+    });
     let kosten = abrechnen(
         vault,
         &mut OhneLektion::default(),

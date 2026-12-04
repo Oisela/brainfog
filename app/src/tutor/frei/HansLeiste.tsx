@@ -22,6 +22,7 @@ import { fordereFeedbackAn } from "../../feedback/anfrage";
 import type { AnsichtId } from "../../layout/ansichten";
 import { useNavigation } from "../../layout/navigation";
 import { istTextfeld, istTutorTaste } from "../../layout/tastatur";
+import { ModellZeile } from "../ModellZeile";
 import { trenneWerkzeuge, TutorAntwort } from "../TutorAntwort";
 import { notizWechsler } from "../../notizen/Schnellwechsler";
 import { sprachAufnahme } from "../../sprache/aufnahme";
@@ -587,6 +588,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 </li>
               )
             )}
+            {!laeuft && <ModellZeile meldung={z.meldung} />}
             <Angebote steuerung={freiSteuerung} />
           </ol>
           <BlattBereich steuerung={freiSteuerung} />

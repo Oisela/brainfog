@@ -7,6 +7,7 @@ import { istTutorTaste } from "../layout/tastatur";
 import { tauriLernApi, type LernApi } from "../lernen/api";
 import { useFarbschema } from "../lernen/farbschema";
 import type { SchrittAnsicht, Stufe } from "../lernen/typen";
+import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { LiveKnopf, VorlesenKnopf } from "../sprache/LeisteKnoepfe";
@@ -199,6 +200,7 @@ export function TutorAnsicht({
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
             </li>
           )}
+          {!laeuft && <ModellZeile meldung={z.meldung} />}
         </ol>
       )}
 

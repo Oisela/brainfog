@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Formeltext } from "../../markdown/Formeltext";
+import { ModellZeile } from "../ModellZeile";
 import { TutorAntwort } from "../TutorAntwort";
 import { useZielOeffnen, zielKnopf, zielName } from "../../steuerung/ziel";
 import { legeVor } from "../anfrage";
@@ -113,6 +114,7 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
             </li>
           )}
+          {!laeuft && <ModellZeile meldung={z.meldung} />}
           <Angebote steuerung={steuerung} />
         </ol>
       )}
