@@ -2366,6 +2366,7 @@ pub mod plan;
 pub mod platz;
 pub mod protokoll;
 pub mod schau;
+pub mod sprechen;
 mod stunde;
 pub mod uebung;
 pub mod vorab;
