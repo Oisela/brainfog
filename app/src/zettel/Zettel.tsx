@@ -13,7 +13,7 @@ import {
   useZettel,
   VORWISSEN_SATZ,
   zettelApi,
-} from "./zettel";
+} from "./zettel.api";
 import type { Plaetze } from "../design/steckplatz";
 import type { ZettelEintrag } from "../../../typen/ZettelEintrag";
 import type { ZettelStand } from "../../../typen/ZettelStand";
