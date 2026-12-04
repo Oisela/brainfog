@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat, meldeSprecher, spricht } from "../brett/chat";
 import {
+  AUS_NACH_STILLE,
   LIVE_REGELN_KEY,
   QUITTUNG_KEY,
   QUITTUNGEN,
@@ -144,12 +145,24 @@ describe("the live mode", () => {
     expect(chat.zustand().angehalten).toBe(true);
   });
 
+  it("starts the set way again after the silence switched it off (LW1)", async () => {
+    merkeGespraechsweg("gemini_live");
+    const api = attrappe();
+    const live = neuerLive(api, () => true);
+    await live.ein();
+    api.hoert({ art: "aus" });
+    expect(live.zustand().hinweis).toBe(AUS_NACH_STILLE);
+    await live.ein();
+    expect(api.start).toHaveBeenLastCalledWith(null, expect.any(Function), "gemini_live");
+    expect(live.zustand().hinweis).toBe(null);
+  });
+
   it("goes off after the silence and says why", async () => {
     const api = attrappe();
     const live = neuerLive(api, () => true);
     await live.ein();
     api.hoert({ art: "aus" });
-    expect(live.zustand()).toEqual({ an: false, grund: "stille", teil: null, hinweis: null, fehler: null });
+    expect(live.zustand()).toEqual({ an: false, grund: "stille", teil: null, hinweis: AUS_NACH_STILLE, fehler: null });
     expect(chat.zustand().stimme).toBe(null);
     // Without the voice a step waits for its reading time again.
     const ende = new AbortController();

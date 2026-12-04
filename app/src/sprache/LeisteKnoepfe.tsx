@@ -4,7 +4,7 @@ import { freiSteuerung } from "../tutor/frei/steuerung";
 import { sprachAufnahme } from "./aufnahme";
 import { SpracheFehler, useAufnahme } from "./DiktatKnopf";
 import { neueLeiste } from "./leiste";
-import { gemerkterGespraechsweg, liveModus, tauriLiveApi } from "./live";
+import { GESPRAECHSWEG_TITEL, gemerkterGespraechsweg, liveModus, tauriLiveApi } from "./live";
 import { Meldung } from "./meldung";
 
 export const leiste = neueLeiste({ api: tauriLiveApi, live: liveModus, aufnahme: sprachAufnahme, steuerung: freiSteuerung });
@@ -16,7 +16,8 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
   const live = useLive();
   const diktat = useAufnahme(sprachAufnahme).phase !== "ruhe";
   useEffect(() => leiste.zeige(), []);
-  const name = live.an ? "Live-Modus beenden" : "Live-Modus: er hört immer zu";
+  const weg = gemerkterGespraechsweg();
+  const name = live.an ? "Live-Modus beenden" : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;
   return (
     <>
       <button
@@ -25,7 +26,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
         aria-label={name}
         title={name}
         aria-pressed={live.an}
-        disabled={!live.an && (diktat || (!bereit && gemerkterGespraechsweg() === "kette"))}
+        disabled={!live.an && (diktat || (!bereit && weg === "kette"))}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => void leiste.schalteLive()}
       >
