@@ -74,6 +74,7 @@ pub fn formel_in_worten(f: &str) -> Option<String> {
         i: 0,
         worte: Vec::new(),
         betrag: false,
+        abbildung: false,
     };
     while l.i < z.len() {
         l.zeichen()?;
@@ -87,6 +88,8 @@ struct Leser<'a> {
     worte: Vec<String>,
     /// Inside `|…|`: the next `|` closes the absolute value.
     betrag: bool,
+    /// After `f:`, the arrow reads „nach“: „f von C nach C“.
+    abbildung: bool,
 }
 
 impl Leser<'_> {
@@ -169,7 +172,7 @@ impl Leser<'_> {
         self.i += 1;
         let wort = match c {
             ' ' | '&' | '(' | ')' | '[' | ']' | '.' => return Some(()),
-            ',' => {
+            ',' | ';' => {
                 if let Some(w) = self.worte.last_mut() {
                     w.push(',');
                 }
@@ -186,9 +189,18 @@ impl Leser<'_> {
             }
             '_' => return self.zeichen(),
             '^' => {
+                if self.nimm_befehl(&["circ"]) {
+                    self.wort("Grad");
+                    return Some(());
+                }
                 self.wort("hoch");
                 return self.zeichen();
             }
+            ':' => {
+                self.abbildung = true;
+                "von"
+            }
+            '°' => "Grad",
             '|' => {
                 self.betrag = !self.betrag;
                 if self.betrag {
@@ -238,12 +250,13 @@ impl Leser<'_> {
         let name: String = self.z[start..self.i].iter().collect();
         let wort = match name.as_str() {
             // `\,` `\;` `\:` `\!` `\ ` and the line break `\\` only set space.
-            "" if self.z.get(self.i).is_some_and(|c| ",;:! \\".contains(*c)) => {
+            // `\{` `\}` set braces, which are seen, not said.
+            "" if self.z.get(self.i).is_some_and(|c| ",;:! \\{}".contains(*c)) => {
                 self.i += 1;
                 return Some(());
             }
             "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "displaystyle" | "quad"
-            | "qquad" | "limits" | "nolimits" => return Some(()),
+            | "qquad" | "limits" | "nolimits" | "langle" | "rangle" => return Some(()),
             "vec" => {
                 self.wort("Vektor");
                 return self.zeichen();
@@ -310,6 +323,8 @@ impl Leser<'_> {
                     "div" => self.wort("Divergenz von"),
                     "rot" | "curl" => self.wort("Rotation von"),
                     "grad" => self.wort("Gradient von"),
+                    "Re" => self.wort("Realteil von"),
+                    "Im" => self.wort("Imaginärteil von"),
                     "" => {}
                     t => self.wort(t),
                 }
@@ -328,7 +343,16 @@ impl Leser<'_> {
             }
             "cdot" | "times" => "mal",
             "infty" => "unendlich",
+            "to" | "rightarrow" if self.abbildung => "nach",
             "to" | "rightarrow" => "gegen",
+            "mapsto" => "wird abgebildet auf",
+            "circ" => "verknüpft mit",
+            "cap" => "geschnitten",
+            "cup" => "vereinigt",
+            "setminus" => "ohne",
+            "mid" => "mit",
+            "Re" => "Realteil von",
+            "Im" => "Imaginärteil von",
             "Rightarrow" | "implies" => "daraus folgt",
             "iff" | "Leftrightarrow" => "genau dann, wenn",
             "le" | "leq" => "kleiner gleich",
@@ -338,7 +362,8 @@ impl Leser<'_> {
             "propto" => "proportional zu",
             "pm" => "plus minus",
             "partial" => "partiell",
-            "in" => "aus",
+            "in" => "Element von",
+            "notin" => "nicht Element von",
             "subset" | "subseteq" => "Teilmenge von",
             "forall" => "für alle",
             "exists" => "es gibt",
@@ -403,6 +428,24 @@ mod tests {
                 r"\oint \vec E \cdot d\vec A",
                 "Ringintegral Vektor E mal d Vektor A",
             ),
+            // Signs of the running courses must not drop their sentence (review of FS2).
+            (r"f: \mathbb{C}\to\mathbb{C}", "f von C nach C"),
+            (r"45^\circ", "45 Grad"),
+            ("30°", "30 Grad"),
+            (r"x \mapsto x^2", "x wird abgebildet auf x hoch 2"),
+            (
+                r"A \cap B \cup C \setminus D",
+                "A geschnitten B vereinigt C ohne D",
+            ),
+            (
+                r"\Re(z) + \operatorname{Im}(z)",
+                "Realteil von z plus Imaginärteil von z",
+            ),
+            (r"\{a_n\}", "a n"),
+            (r"\langle a, b\rangle", "a, b"),
+            (r"x;y", "x, y"),
+            (r"x \in \mathbb{R}", "x Element von R"),
+            (r"g \circ f", "g verknüpft mit f"),
         ] {
             assert_eq!(formel_in_worten(roh).as_deref(), Some(gesagt), "{roh}");
         }
@@ -411,7 +454,6 @@ mod tests {
     #[test]
     fn what_cannot_be_said_well_is_not_said() {
         assert_eq!(formel_in_worten(r"\wp(z)"), None);
-        assert_eq!(formel_in_worten(r"\{1, 2\}"), None);
         assert_eq!(formel_in_worten(r"\frac{a"), None);
         let lang = (1..=20)
             .map(|k| format!("a_{k}"))
