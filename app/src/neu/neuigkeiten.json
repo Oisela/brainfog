@@ -1,4 +1,71 @@
 {
+  "0.8.18": [
+    {
+      "id": "windows-bau",
+      "titel": "Windows-Update wieder da",
+      "satz": "Die Windows-App bekommt wieder Updates, der Bau dort lief nicht mehr durch."
+    },
+    {
+      "id": "modell-anzeige",
+      "titel": "Welches Modell antwortet",
+      "satz": "Jede Antwort des Tutors zeigt das Modell, das wirklich geantwortet hat, und weist auf eine Abweichung von deiner Wahl hin."
+    },
+    {
+      "id": "kurzgedaechtnis",
+      "titel": "Die KI kennt deine Kürzel",
+      "satz": "Jede KI der App kennt jetzt deine Fächer mit Kürzel wie „T3“ und deine Ausdrücke aus dem Lernprofil."
+    },
+    {
+      "id": "lektion-fortschritt",
+      "titel": "Lektion erstellen zeigt echten Fortschritt",
+      "satz": "Beim Erstellen siehst du, was schon fertig ist und was gerade läuft, und kannst das Fenster klein machen."
+    },
+    {
+      "id": "lektion-behaelt",
+      "titel": "Lektion erstellen verliert nichts mehr",
+      "satz": "Fertige Abschnitte bleiben erhalten, und Thema und Kapitel kommen richtig aus der Quelle."
+    },
+    {
+      "id": "leeres-whiteboard",
+      "titel": "Leeres Whiteboard sofort",
+      "satz": "„Leeres Whiteboard“ legt immer gleich eins an, und die Denkstufe der Vorbereitung lässt sich eigens wählen."
+    },
+    {
+      "id": "applets-fluessig",
+      "titel": "Applets laufen flüssiger",
+      "satz": "Applets, die du gerade nicht siehst, halten an, und neue Applets werden auf flüssige Bewegung geprüft."
+    },
+    {
+      "id": "sprach-feedback",
+      "titel": "Feedback per Sprache",
+      "satz": "Im Feedback-Dialog kannst du jetzt einfach drauflos reden, die App schreibt mit und merkt sich, wo du warst."
+    },
+    {
+      "id": "formeln-in-worten",
+      "titel": "Formeln in Worten",
+      "satz": "Die Stimme liest Formeln jetzt in Worten vor, statt nur „Formel“ zu sagen."
+    },
+    {
+      "id": "zum-schritt",
+      "titel": "„Zum Schritt“ trifft die Tafel",
+      "satz": "„Zum Schritt“ zeigt genau die Tafel, über die der Tutor gerade spricht, auch in einer abgespielten Lektion."
+    },
+    {
+      "id": "live-stille",
+      "titel": "Live sagt, warum er ausgeht",
+      "satz": "Geht der Live-Modus nach langer Stille aus, sagt er es dir, und der Knopf nennt den Gesprächsweg."
+    },
+    {
+      "id": "live-lektionsstand",
+      "titel": "Gemini Live weiß, wo die Lektion steht",
+      "satz": "Gemini Live startet mit dem Brett und dem Schritt der offenen Lektion."
+    },
+    {
+      "id": "oberflaeche-dev-2",
+      "titel": "Neue Oberfläche, zweiter Teil",
+      "satz": "Der Rest der Oberfläche aus deinem Entwicklermodus ist da: kleinere Fenster, neues Home, Update-Knopf oben."
+    }
+  ],
   "0.8.17": [
     {
       "id": "live-schneller",
