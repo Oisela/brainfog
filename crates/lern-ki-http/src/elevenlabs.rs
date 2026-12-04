@@ -678,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn the_voice_follows_the_language_alessio_spoke() {
+    fn the_voice_follows_the_language_the_user_spoke() {
         assert_eq!(stimme_fuer(Some("de")), STIMME_DEUTSCH);
         assert_eq!(stimme_fuer(Some("deu")), STIMME_DEUTSCH);
         assert_eq!(stimme_fuer(None), STIMME_DEUTSCH);
