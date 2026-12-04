@@ -10,7 +10,7 @@ liste=$(mktemp)
 trap 'rm -f "$liste"' EXIT
 printf '%s\n' "$WORTLISTE" | sed -e 's/\r$//' -e '/^[[:space:]]*$/d' -e '/^#/d' >"$liste"
 # The words as one extended regex, each at the start of a word.
-muster="(^|[^A-Za-z0-9_])($(sed 's/[][\.*^$+?(){}|/]/\\&/g' "$liste" | paste -sd'|'))"
+muster="(^|[^A-Za-z0-9])($(sed 's/[][\.*^$+?(){}|/]/\\&/g' "$liste" | paste -sd'|'))"
 funde=0
 melde() { echo "::error::Gelistetes Wort in $1"; funde=$((funde + 1)); }
 printf '%s\n%s\n' "${PR_TITEL:-}" "${PR_TEXT:-}" | grep -iE "$muster" >/dev/null && melde "Titel oder Text des PR"
@@ -23,7 +23,7 @@ while IFS= read -r ort; do melde "$ort"; done < <(
     /^@@/ { split($3, t, ","); zeile = substr(t[1], 2) - 1; next }
     /^\+/ { zeile++; pruefe(substr($0, 2), datei ":" zeile); next }
     function pruefe(text, ort,   n, i, w, teile) {
-      n = split(tolower(text), teile, /[^A-Za-z0-9_äöüßÄÖÜ]+/)
+      n = split(tolower(text), teile, /[^A-Za-z0-9äöüßÄÖÜ]+/)
       for (i = 1; i <= n; i++) for (w in woerter) if (index(teile[i], w) == 1) { print ort; return }
     }')
 [ "$funde" -eq 0 ] || { echo "$funde Fundstelle(n). Persönliches gehört in „Build Anything“, nicht in den Code."; exit 1; }
