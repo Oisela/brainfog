@@ -23,12 +23,13 @@ concurrency:
 
 # Where the Linux jobs run (4. 12.: GitHub's runners up to the free minutes, spending
 # limit 0 $, then the PC): one repo variable per job, RECHNER_TEST, RECHNER_APP, RECHNER_KATEX.
-# Code repo: value `pc` = the PC (self-hosted, lern), anything else or unset = GitHub's runner.
+# Code repo: value `pc` = the PC (self-hosted, lern), anything else or unset = GitHub's runner. A PR from a
+# fork never runs on the PC (public repo: a stranger's code must not run there).
 # The two small jobs (aendert, fertig) run at GitHub so text PRs never wait for the PC;
 # RECHNER_KLEIN=pc moves them to the PC once the free minutes are used up.
 jobs:
   aendert:
-    runs-on: ${{ vars.RECHNER_KLEIN == 'pc' && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RECHNER_KLEIN == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -75,7 +76,7 @@ jobs:
       matrix:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     # Linux: PC (self-hosted runner, user `server`) or GitHub, see RECHNER_* above. Windows unchanged.
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_TEST == 'pc' && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_TEST == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
     # PC schonen (PS1, the user 3. 12.): only one runner on the user's PC (kubuntu-pc-2 is off); every step
     # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so his audio stays clean.
     # GitHub's Windows runner keeps its default shell; 4 is its core count anyway.
@@ -131,7 +132,7 @@ jobs:
       matrix:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     # Linux: PC (self-hosted runner, user `server`) or GitHub, see RECHNER_* above. Windows unchanged.
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_APP == 'pc' && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_APP == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
     # PC schonen (PS1, the user 3. 12.): only one runner on the user's PC (kubuntu-pc-2 is off); every step
     # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so his audio stays clean.
     # GitHub's Windows runner keeps its default shell; 4 is its core count anyway.
@@ -251,7 +252,7 @@ jobs:
   katex:
     needs: aendert
     if: needs.aendert.outputs.code == 'true'
-    runs-on: ${{ vars.RECHNER_KATEX == 'pc' && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RECHNER_KATEX == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
     # PC schonen (PS1), see the test job.
     env:
       CARGO_BUILD_JOBS: 4
@@ -280,7 +281,7 @@ jobs:
   fertig:
     if: always()
     needs: [aendert, test, app, katex]
-    runs-on: ${{ vars.RECHNER_KLEIN == 'pc' && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RECHNER_KLEIN == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
     permissions:
       statuses: write
     steps:
