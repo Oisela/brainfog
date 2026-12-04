@@ -43,7 +43,7 @@
   text-align: left;
 }
 /* On the whiteboard the line is what the tutor says, read beside formulas at 130 % (finding 6). */
-.shell:has(.tutor-whiteboard) .hans-status-text {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text {
   font-size: var(--t-m);
   line-height: var(--lh-m);
   color: var(--ink);
@@ -78,28 +78,17 @@
 .hans-schild.z-angehalten {
   border-style: dashed;
 }
-/* While he thinks a bar runs under the line; it does not fill, nobody knows how long he takes. */
+/* Screen-reader progress indicator while thinking; visual feedback is now the glowing input field (4. 12.). */
 .hans-denkt {
-  display: block;
-  height: 3px;
-  margin: var(--s1) var(--s4) 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  background: var(--faint);
-  border-radius: 2px;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
-.hans-denkt::after {
-  content: "";
-  display: block;
-  width: 40%;
-  height: 100%;
-  background: var(--x3);
-  border-radius: 2px;
-  animation: hans-denkt 1.6s ease-in-out infinite alternate;
-}
-@keyframes hans-denkt {
-  to {
-    transform: translateX(150%);
-  }
+.hans-status > .hans-schild {
+  margin-left: auto;
 }
 .hans-status .gefuehrt-budget-knopf,
 .hans-antwort-zeigen {
@@ -139,6 +128,8 @@
   padding-right: 0;
 }
 .hans-eingabe {
+  position: relative;
+  z-index: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -488,4 +479,346 @@
   .hans-feld {
     min-width: 9em;
   }
+}
+
+/* The board's steps inside the tutor, between his answer and the field: centred, they slide open
+   (3. 12.). Back and on are two arrows of the same size. */
+.hans-schritte-platz:empty {
+  display: none;
+}
+.hans-schritte-platz {
+  display: grid;
+  animation: hans-schritte-auf 220ms ease-out;
+}
+@keyframes hans-schritte-auf {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+.hans-schritte-platz .brett-schritte {
+  min-height: 0;
+  overflow: hidden;
+  justify-content: center;
+  margin: 0;
+  padding: var(--s1) var(--s3);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--t-s);
+}
+.hans-schritte-platz .brett-schritte button {
+  min-height: 0;
+  padding: 2px var(--s2);
+  border-radius: 4px;
+}
+/* Back and on are the arrows of the JSX (BrettAbspielen.tsx, `ImTutor`). */
+.hans-schritte-platz .brett-schritte > .schritt-pfeil {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: var(--t-m);
+}
+.hans-schritte-platz .brett-satz {
+  flex-basis: 100%;
+  text-align: center;
+}
+
+/* Dictation and live mode inside the field: small and without a box, like the sheet button. */
+.hans-feld > .diktat-knopf,
+.hans-feld > .diktat > .diktat-knopf,
+.hans-feld > button:not(.hans-senden) {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.hans-feld > .diktat-knopf[data-phase="hoert"],
+.hans-feld > .diktat > .diktat-knopf[data-phase="hoert"] {
+  color: var(--accent);
+}
+/* Every key of the tutor in its field (3. 12.): symbols left, pause beside "Senden" right. */
+.hans-feld > .tutor-symbol .symbol,
+.hans-feld > button:not(.hans-senden) .symbol {
+  width: 18px;
+  height: 18px;
+}
+.shell:has(> .hans-unten.hans-seite) .hans-feld-luecke {
+  flex: 1;
+}
+
+.hans-zahnrad-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+/* The gear, rebuilt (3. 12.): one straight table, small fields, a quiet foot. */
+.hans-zahnrad {
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: 6px;
+  font-size: var(--t-s);
+  min-width: 22rem;
+}
+.modellwahl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  color: var(--muted);
+}
+.modellwahl-kopf {
+  font-size: var(--t-xs);
+}
+.modellwahl select,
+.hans-zahnrad select {
+  min-height: 0;
+  height: 26px;
+  padding: 0 var(--s1);
+  border-radius: 4px;
+  font-size: var(--t-s);
+}
+.modellwahl-fehler {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.hans-zahnrad .tempo-regler {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.hans-zahnrad-fuss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.hans-zahnrad-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--muted);
+  text-decoration: none;
+}
+.hans-zahnrad-link:hover {
+  color: var(--accent);
+}
+.hans-zahnrad-link .symbol,
+.hans-guthaben summary .symbol {
+  width: 16px;
+  height: 16px;
+}
+.hans-guthaben {
+  position: relative;
+}
+.hans-guthaben summary {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  list-style: none;
+  border-radius: 4px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.hans-guthaben summary::-webkit-details-marker {
+  display: none;
+}
+.hans-guthaben summary:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.hans-guthaben-liste {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--s1));
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px var(--s3);
+  padding: var(--s2);
+  white-space: nowrap;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.hans-guthaben-liste a {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+
+/* Hans himself at the start of the status line, small, his pose shows what the tutor does. */
+.hans-pose {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  margin: -6px 0;
+}
+
+/* Hans in the bottom corner of the window, as tall as the bar, outside it; only the sign is his bubble
+   (3. 12.). Left; with the tutor column on the left he moves to the right corner. */
+.hans-ecke {
+  --hans-h: clamp(90px, var(--leiste-unten, 120px), 150px);
+  position: fixed;
+  left: var(--s3);
+  bottom: var(--s3);
+  z-index: var(--z-leiste);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s1);
+  pointer-events: none;
+}
+.hans-unten.hans-links .hans-ecke {
+  left: auto;
+  right: var(--s3);
+  flex-direction: row-reverse;
+}
+.hans-ecke .hans-pose {
+  width: auto;
+  height: var(--hans-h);
+  margin: 0;
+}
+.hans-ecke > .hans-schild {
+  position: relative;
+  margin-top: calc(0.05 * var(--hans-h));
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  white-space: nowrap;
+}
+/* The tail of the bubble points at his beak. */
+.hans-ecke > .hans-schild::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 60%;
+  width: 10px;
+  height: 10px;
+  background: var(--sheet);
+  border-left: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  transform: rotate(45deg);
+}
+.hans-unten.hans-links .hans-ecke > .hans-schild::before {
+  left: auto;
+  right: -6px;
+  transform: rotate(-135deg);
+}
+
+/* Orbiting comet light with organically swelling outer glow around the input while Hans thinks (4. 12.). */
+.hans-feld {
+  position: relative;
+}
+@property --glow-winkel {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.hans-feld.hans-feld-denkt {
+  border-color: transparent;
+  border-width: 1.5px;
+  background:
+    linear-gradient(var(--sheet), var(--sheet)) padding-box,
+    conic-gradient(
+        from var(--glow-winkel),
+        var(--rule) 0deg,
+        var(--rule) 225deg,
+        color-mix(in srgb, var(--x2) 45%, var(--rule)) 270deg,
+        var(--accent) 318deg,
+        color-mix(in srgb, var(--x1) 80%, var(--accent)) 344deg,
+        var(--rule) 360deg
+      )
+      border-box;
+  animation: hans-umlauf 2.8s linear infinite;
+}
+.hans-feld.hans-feld-denkt:focus-within {
+  box-shadow: none;
+}
+.hans-feld.hans-feld-denkt::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: calc(var(--r-sm) + 4px);
+  z-index: -1;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--glow-winkel),
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in srgb, var(--x2) 45%, transparent) 272deg,
+    color-mix(in srgb, var(--accent) 92%, transparent) 318deg,
+    color-mix(in srgb, var(--x1) 85%, transparent) 344deg,
+    transparent 360deg
+  );
+  animation:
+    hans-umlauf 2.8s linear infinite,
+    hans-atmen 4.1s ease-in-out infinite;
+}
+@keyframes hans-umlauf {
+  to {
+    --glow-winkel: 360deg;
+  }
+}
+@keyframes hans-atmen {
+  0% {
+    opacity: 0.25;
+    filter: blur(8px);
+  }
+  30% {
+    opacity: 0.92;
+    filter: blur(14px);
+  }
+  55% {
+    opacity: 0.32;
+    filter: blur(9px);
+  }
+  82% {
+    opacity: 0.78;
+    filter: blur(13px);
+  }
+  100% {
+    opacity: 0.25;
+    filter: blur(8px);
+  }
+}
+:root[data-anim="aus"] .hans-feld.hans-feld-denkt {
+  animation: none;
+  background: var(--sheet);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+:root[data-anim="aus"] .hans-feld.hans-feld-denkt::before {
+  display: none;
+}
+/* "Antwort zeigen" and "Einklappen": one up, one down arrow, the same size (3. 12.). */
+.hans-antwort-zeigen,
+.hans-karte-kopf > button[aria-expanded="true"] {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  font-size: 0;
+}
+.hans-antwort-zeigen::before {
+  content: "↑";
+  font-size: var(--t-m);
+}
+.hans-karte-kopf > button[aria-expanded="true"]::before {
+  content: "↓";
+  font-size: var(--t-m);
 }

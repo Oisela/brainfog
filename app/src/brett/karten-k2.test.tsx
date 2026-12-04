@@ -166,7 +166,10 @@ describe("Karten ausschnitt und frage", () => {
     expect(geschlossen).toBe(1);
     expect(k("a").textContent).toContain("Skript.pdf, S. 3");
     expect(k("a").textContent).not.toContain("Optik/Skript.pdf");
-    expect(k("a").querySelector<HTMLElement>(".brett-ausschnitt-quelle > span")?.title).toBe("Optik/Skript.pdf");
+    // The file name itself is the link into the PDF; the full path stands in its title (3. 12.).
+    const verweis = k("a").querySelector<HTMLButtonElement>(".brett-ausschnitt-quelle > button.verweis")!;
+    expect(verweis.title).toBe("Optik/Skript.pdf: im PDF öffnen");
+    expect(verweis.textContent).toBe("Skript.pdf, S. 3");
     expect([...k("a").querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Im PDF öffnen"]);
   });
 

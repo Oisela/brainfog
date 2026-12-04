@@ -65,17 +65,17 @@ export function KachelLeiste({
   return (
     <div className="kachel-leiste" style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
       <div role="toolbar" aria-label={art} className="kachel-leiste-knoepfe">
-        <button type="button" aria-label="Entfernen" onClick={entferne} disabled={gesperrt}>
-          <SymbolBild name="radierer" />
+        <button type="button" aria-label="Entfernen" title="Entfernen" onClick={entferne} disabled={gesperrt}>
+          <SymbolBild name="papierkorb" />
         </button>
-        <button type="button" aria-label="Farbe" aria-expanded={offen} disabled={gesperrt} onClick={() => setOffen((o) => !o)}>
+        <button type="button" aria-label="Farbe" title="Farbe" aria-expanded={offen} disabled={gesperrt} onClick={() => setOffen((o) => !o)}>
           <span className={`kachel-farbpunkt${jetzt ? "" : " keine"}`} style={{ color: farbe(jetzt) }} aria-hidden="true" />
         </button>
-        <button type="button" aria-label="Auf die Kachel zoomen" onClick={zoome}>
+        <button type="button" aria-label="Auf die Kachel zoomen" title="Auf die Kachel zoomen" onClick={zoome}>
           <SymbolBild name="vergroessern" />
         </button>
         {bearbeite && (
-          <button type="button" aria-label="Bearbeiten" onClick={bearbeite}>
+          <button type="button" aria-label="Bearbeiten" title="Bearbeiten" onClick={bearbeite}>
             <SymbolBild name="stift" />
           </button>
         )}

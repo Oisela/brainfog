@@ -95,20 +95,23 @@ describe("PausenUhr", () => {
     await vergeht(MIN + 2000);
     expect(flaeche()!.textContent).toContain("Pause · noch");
     expect(flaeche()!.textContent).toContain("Den Anfang hast du allein gefunden.");
-    expect(flaeche()!.textContent).toContain("3allein heute");
-    expect(flaeche()!.querySelector(".pause-ring")?.getAttribute("style")).toContain("60%");
+    expect(flaeche()!.textContent).toContain("3 allein heute");
+    expect(flaeche()!.querySelector('[data-testid="pause-baum"]')).not.toBeNull();
     expect(erfolg).toHaveBeenCalledTimes(1);
     await vergeht(2000);
     expect(erfolg).toHaveBeenCalledTimes(1);
     expect(flaeche()!.getAttribute("role")).toBe("dialog");
   });
 
-  it("shows an empty ring after a phase without independent evidence", async () => {
+  it("grows the tree across the break and drops the fruit near the end", async () => {
     erfolg.mockResolvedValue({ allein: 0, gesamt: 0, satz: null });
     await zeige();
-    await vergeht(26 * MIN);
-    expect(flaeche()!.textContent).toContain("0allein heute");
-    expect(flaeche()!.querySelector(".pause-ring")?.getAttribute("style")).toContain("0%");
+    await vergeht(25 * MIN + 2000);
+    expect(flaeche()!.textContent).toContain("0 allein heute");
+    expect(flaeche()!.querySelector('[data-testid="pause-baum"]')?.getAttribute("data-gefallen")).toBe("nein");
+    // Near the end of the 5-minute break, the ripe fruit has detached and landed.
+    await act(async () => vi.advanceTimersByTimeAsync(4 * MIN + 56_000));
+    expect(flaeche()!.querySelector('[data-testid="pause-baum"]')?.getAttribute("data-gefallen")).toBe("ja");
     const button = flaeche()!.querySelector("button")!;
     expect(button.textContent).toContain("Pause beenden");
     await act(async () => button.click());

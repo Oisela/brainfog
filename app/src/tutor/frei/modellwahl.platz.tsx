@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { fuelle } from "../../design/steckplatz";
+import { nochOffen } from "../../dev/offen";
 import { AUFWAND_TEXT } from "../gefuehrt/aufwand";
 import { freiSteuerung } from "./steuerung";
 
@@ -72,64 +73,48 @@ export function Modellwahl() {
     }
   };
   const finde = (wert: string) => wahl.modelle.find((m) => schluessel(m) === wert);
+  const modellListe = (wert: FreiModell | null, waehle: (m: FreiModell | undefined) => void, name: string) => (
+    <select aria-label={name} value={wert ? schluessel(wert) : ""} onChange={(e) => waehle(finde(e.target.value))}>
+      {!wert && (
+        <option value="" disabled>
+          Keine Verbindung
+        </option>
+      )}
+      {wahl.modelle.map((m) => (
+        <option key={schluessel(m)} value={schluessel(m)}>
+          {m.name}
+        </option>
+      ))}
+    </select>
+  );
+  const stufen = (wert: string, waehle: ((a: string) => void) | null, name: string) => (
+    <select aria-label={name} value={wert} disabled={!waehle} onChange={(e) => waehle?.(e.target.value)} {...(waehle ? {} : nochOffen)}>
+      {wahl.aufwaende.map((a) => (
+        <option key={a} value={a}>
+          {AUFWAND_TEXT[a] ?? a}
+        </option>
+      ))}
+    </select>
+  );
+  // One line per job: model, then thinking level (3. 12.).
   return (
-    <>
-      <label className="tempo-regler gedaempft">
-        Gespräch
-        <select
-          value={wahl.gewaehlt ? schluessel(wahl.gewaehlt) : ""}
-          onChange={(e) => void setze(finde(e.target.value), wahl.aufwand)}
-        >
-          {!wahl.gewaehlt && (
-            <option value="" disabled>
-              Keine Verbindung gewählt
-            </option>
-          )}
-          {wahl.modelle.map((m) => (
-            <option key={schluessel(m)} value={schluessel(m)}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="tempo-regler gedaempft">
-        Vorbereiten
-        <select
-          value={wahl.vorbereiten ? schluessel(wahl.vorbereiten) : ""}
-          onChange={(e) => void setzeVorbereiten(finde(e.target.value))}
-        >
-          {!wahl.vorbereiten && (
-            <option value="" disabled>
-              Keine Verbindung gewählt
-            </option>
-          )}
-          {wahl.modelle.map((m) => (
-            <option key={schluessel(m)} value={schluessel(m)}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="tempo-regler gedaempft">
-        Denkstufe
-        <select
-          value={wahl.aufwand}
-          disabled={!wahl.gewaehlt}
-          onChange={(e) => void setze(wahl.gewaehlt ?? undefined, e.target.value)}
-        >
-          {wahl.aufwaende.map((a) => (
-            <option key={a} value={a}>
-              {AUFWAND_TEXT[a] ?? a}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="modellwahl">
+      <span className="modellwahl-kopf" />
+      <span className="modellwahl-kopf">Modell</span>
+      <span className="modellwahl-kopf">Denkstufe</span>
+      <span>Gespräch</span>
+      {modellListe(wahl.gewaehlt, (m) => void setze(m, wahl.aufwand), "Modell fürs Gespräch")}
+      {stufen(wahl.aufwand, wahl.gewaehlt ? (a) => void setze(wahl.gewaehlt ?? undefined, a) : null, "Denkstufe fürs Gespräch")}
+      <span>Vorbereitung</span>
+      {modellListe(wahl.vorbereiten, (m) => void setzeVorbereiten(m), "Modell für die Vorbereitung")}
+      {/* shortcut: the core keeps one level for both; its own level for preparing is a feature for the Main. */}
+      {stufen(wahl.aufwand, null, "Denkstufe für die Vorbereitung")}
       {fehler && (
-        <p className="klein gedaempft" role="alert">
+        <p className="klein gedaempft modellwahl-fehler" role="alert">
           {fehler}
         </p>
       )}
-    </>
+    </div>
   );
 }
 

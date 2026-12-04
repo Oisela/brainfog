@@ -21,6 +21,25 @@ Was jedes Release der App bringt, was beim Update passiert und was noch nicht ge
 - **Signier-Schlüssel:** liegt nur auf dem Release-Rechner, nie im Repo. Den Inhalt für Windows als Secret `TAURI_SIGNING_PRIVATE_KEY` eintragen und die Datei an einem sicheren Ort aufheben. **Geht er verloren, nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
 - Fehlt ein Secret, bricht `release.yml` gleich am Anfang mit einer Meldung ab.
 
+## v0.8.16 (4. Dezember 2026)
+
+Release vom Hauptzweig mit allem, was seit 0.8.15 gemergt ist. Noch nicht dabei: Verzögerung messen (LV1, #1318) und die neue Oberfläche vom 3./4. 12. (#1314), beide kommen mit dem nächsten Release.
+
+### Übung und Lektion
+- Übung 0.8.21 ganz: Werkzeuge des Tutors (T1a), Stand je Teilaufgabe im Fach (K3, A3), Hilfe mit Stufen (A2a), Notizen aufs Blatt (A2b), Blatt aus dem PDF und „schau“ (T1b) (#1312).
+- Lektion erstellen: Kapitel oder Seiten eines Skripts wählen (#1344).
+- Applet- und Tafel-Kacheln passen sich der Kachelgröße an (AR1, #1266).
+
+### Live
+- Gemini Live hört sich nicht mehr selbst (#1333); Live spricht auch nach dem Ausweichen von Gemini (#1336); Hinweis, was Gemini Live ersetzt (#1341).
+- Ordnungszahlen vor der Stimme richtig aufbereitet (#1342).
+
+### Sonst
+- Automatisch zurück auf die vorige Version, wenn ein Update nicht startet (#1320).
+- Link zur Schlüssel-Seite bei jeder API-Verbindung (#1340).
+- Schreiben 0.8.30: Einstellungen › Schreiben (A6, #1232), Kern für Auftrag, Log und Üben (K3, #1235), Wortliste als Ressource (R1, #1234).
+- Im Hintergrund: Namen aus Code und Prompts, Format `wer: nutzer` (#1346); neuer Bau-Ablauf mit Auto-Merge (N2, N4, N6, N9).
+
 ## v0.8.15 (4. Dezember 2026)
 
 Release vom Hauptzweig mit allem, was gemergt ist („immer alles shippen“, 3. 12.), auch halbfertigen Seiten.

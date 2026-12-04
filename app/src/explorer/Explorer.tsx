@@ -86,6 +86,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [lektionAlsMd, setLektionAlsMd] = useState<Set<string>>(() => new Set());
   const [vorschlaege, setVorschlaege] = useState<Vorschlag[]>([]);
   const [zeigeNeu, setZeigeNeu] = useState(false);
+  // Filters the tree by file name; while it holds text every folder with a hit stands open.
+  const [suche, setSuche] = useState("");
   const [aenderung, setAenderung] = useState<Aenderung | null>(null);
   // The already filed file whose kind is being changed.
   const [artWahl, setArtWahl] = useState<{ kennung: string; art: string } | null>(null);
@@ -165,6 +167,17 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     document.addEventListener("pointerdown", zu);
     return () => document.removeEventListener("pointerdown", zu);
   }, [zeigeNeu]);
+
+  // The folder "+" menu closes on a click outside it.
+  useEffect(() => {
+    if (!plus) return;
+    const zu = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest?.(".explorer-menue, .explorer-plus")) setPlus(null);
+    };
+    document.addEventListener("pointerdown", zu, true);
+    return () => document.removeEventListener("pointerdown", zu, true);
+  }, [plus]);
 
   function oeffne(vault: string, datei: Datei) {
     setOffen({ vault, datei });
@@ -332,7 +345,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function ordnerZeile(vault: string, k: Knoten, cortex: readonly string[]) {
     const o = { vault, pfad: k.pfad };
     const id = schluessel(o);
-    const istAuf = auf.has(id);
+    const istAuf = auf.has(id) || suche.trim() !== "";
     const menueZu = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -367,19 +380,21 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             aria-expanded={plus === id}
             onClick={() => setPlus(plus === id ? null : id)}
           >
-            <Zeichen name="plus" />
+            <Zeichen name="plus" groesse={14} />
           </button>
+          {plus === id && (
+            <div className="explorer-menue" role="menu" aria-label={`Neu in ${k.name}`} onKeyDown={menueZu}>
+              <button role="menuitem" autoFocus onClick={() => beginne({ ...o, art: "notiz" })}>
+                <Zeichen name="notiz" groesse={14} />
+                Notiz
+              </button>
+              <button role="menuitem" onClick={() => beginne({ ...o, art: "ordner" })}>
+                <Zeichen name="ordner" groesse={14} />
+                Ordner
+              </button>
+            </div>
+          )}
         </div>
-        {plus === id && (
-          <div className="explorer-menue" role="menu" aria-label={`Neu in ${k.name}`} onKeyDown={menueZu}>
-            <button role="menuitem" autoFocus onClick={() => beginne({ ...o, art: "notiz" })}>
-              Notiz
-            </button>
-            <button role="menuitem" onClick={() => beginne({ ...o, art: "ordner" })}>
-              Ordner
-            </button>
-          </div>
-        )}
         {istAuf && zeilen(vault, k.kinder!, k.pfad, cortex)}
       </li>
     );
@@ -490,7 +505,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     return (
       <li key={p.kennung} className="explorer-vorschlag">
         <span className="explorer-vorschlag-name">{name}</span>
-        <span className="gedaempft">
+        <span className="gedaempft explorer-vorschlag-wo">
           in {wo} → {p.cortex ?? "kein Cortex"}, {ARTEN[p.art] ?? p.art}
         </span>
         {a ? (
@@ -654,7 +669,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           data-ablage-ziel={ueber === schluessel({ vault: v.id, pfad: "" }) ? "" : undefined}
         >
           <h2 className="explorer-vault-name">{v.name}</h2>
-          {zeilen(v.id, baueBaum(b.dateien, b.ordner), "", b.cortex)}
+          {suche.trim()
+            ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), []), "", b.cortex)
+            : zeilen(v.id, baueBaum(b.dateien, b.ordner), "", b.cortex)}
         </section>
       );
     });
@@ -672,6 +689,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         onDrop={zugAb}
       >
         <div className="baum-kopf-aktionen explorer-symbole" ref={neuRef}>
+          <input
+            type="search"
+            className="explorer-suche"
+            placeholder="Suchen"
+            aria-label="Dateien suchen"
+            value={suche}
+            onChange={(e) => setSuche(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setSuche("")}
+          />
           {vorschlaege.length > 0 && (
             <button
               className="baum-knopf explorer-neu-knopf"
@@ -686,19 +712,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             </button>
           )}
           <button className="baum-knopf" aria-label="Neue Notiz" title="Neue Notiz" disabled={!vaults?.length} onClick={() => oben("notiz")}>
-            <Zeichen name="notiz-neu" />
+            <Zeichen name="notiz-neu" groesse={15} />
           </button>
           <button className="baum-knopf" aria-label="Neuer Ordner" title="Neuer Ordner" disabled={!vaults?.length} onClick={() => oben("ordner")}>
-            <Zeichen name="ordner-neu" />
+            <Zeichen name="ordner-neu" groesse={15} />
           </button>
           <button
             className="baum-knopf explorer-abgleich"
             aria-label={vorschlaege.length ? `Abgleich, ${vorschlaege.length} neu` : "Abgleich"}
-            title="Abgleich"
+            title={zeile ? `Abgleich (${zeile.text})` : "Abgleich"}
             disabled={abgleich.laeuft}
             onClick={() => void abgleichKlick()}
           >
-            <Zeichen name="abgleich" />
+            <Zeichen name="abgleich" groesse={15} />
             {vorschlaege.length > 0 && <span className="explorer-punkt" data-testid="abgleich-punkt" aria-hidden="true" />}
           </button>
           {zeigeNeu && vorschlaege.length > 0 && (
@@ -713,9 +739,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               }}
             >
               <div className="explorer-neu-kopf">
-                <span>Neu ({vorschlaege.length})</span>
+                <span>Neue Dateien ({vorschlaege.length})</span>
                 <button className="explorer-alle" aria-label="Allen neuen Dateien zustimmen" onClick={() => alleZustimmen(null, null)}>
                   Alle zustimmen
+                </button>
+                <button className="explorer-neu-zu" aria-label="Schließen" title="Schließen" onClick={() => setZeigeNeu(false)}>
+                  ×
                 </button>
               </div>
               {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
@@ -741,8 +770,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             </section>
           )}
         </div>
-        {zeile && (
-          <p className={`explorer-abgleich-zeile ${zeile.fehler ? "fehler" : "gedaempft"}`} role="status" title={zeile.titel} data-testid="abgleich-zeile">
+        {zeile?.fehler && (
+          <p className="explorer-abgleich-zeile fehler" role="status" title={zeile.titel} data-testid="abgleich-zeile">
             {zeile.text}
           </p>
         )}

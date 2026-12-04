@@ -57,6 +57,7 @@ pub mod lernzeit;
 pub mod lernzentrale;
 pub mod lesen;
 pub mod leseplan;
+pub mod live_log;
 pub mod loesungsblatt;
 pub mod log;
 pub mod minitest;

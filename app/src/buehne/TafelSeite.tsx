@@ -1,3 +1,4 @@
+import "./buehne.css";
 import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { TafelFlaeche, tauriTafelApi, type TafelApi } from "./TafelBuehne";
 import { tafelReiter } from "./tafelReiter";
@@ -34,7 +35,7 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
     <section className="applet-buehne" aria-label="Tafel">
       <header className="applet-buehne-kopf">
         <h2>{t.titel}</h2>
-        <div className="applet-buehne-knoepfe">
+        <div className="applet-buehne-knoepfe tafel-blaettern">
           <button aria-label="Vorige Tafel" title="Vorige Tafel" disabled={i === 0} onClick={() => tafelReiter.waehle(i - 1)}>
             ←
           </button>

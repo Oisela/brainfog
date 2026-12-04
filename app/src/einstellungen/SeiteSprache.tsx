@@ -461,6 +461,11 @@ export function SeiteSprache({
         <div className="einstellung">
           <div className="einstellung-text">
             <span className="einstellung-name">Gesprächsweg</span>
+            {gespraech === "gemini_live" && (
+              <span className="einstellung-beschreibung" data-testid="sprache-gemini-live-hinweis">
+                Ersetzt nur das gesprochene Gespräch. Vorbereiten und getippter Tutor bleiben beim eingestellten Modell.
+              </span>
+            )}
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="gespraechsweg" />

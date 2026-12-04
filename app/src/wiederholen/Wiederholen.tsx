@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { faecherUebersicht, type FachZeile } from "../api";
 import { setzeKontext } from "../feedback/kontext";
 import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
@@ -6,7 +7,7 @@ import { Markdown } from "../markdown/Markdown";
 import { useLernt } from "../pomodoro/lernt";
 import { useVault } from "../vault";
 import { nachNote, neueRunde, rundenTaste, waehle, wirkungSatz, type Runde } from "./ablauf";
-import { tauriWiederholenApi, type Karte, type McErgebnis, type Wiederholen as Heute, type WiederholenApi } from "./api";
+import { kartenListe, tauriWiederholenApi, wiederholenFach, type Karte, type McErgebnis, type Wiederholen as Heute, type WiederholenApi } from "./api";
 import { KartenEditor, type Gespeichert } from "./KartenEditor";
 import "../lernen/lernen.css";
 import "./wiederholen.css";
@@ -79,6 +80,8 @@ function Zusatz({ karte }: { karte: Karte }) {
 export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const { vault } = useVault();
   const { geheZu } = useNavigation();
+  const [fachFilter, setFachFilter] = useState<string | null>(() => wiederholenFach.lies());
+  const [faecher, setFaecher] = useState<FachZeile[]>([]);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [runde, setRunde] = useState<Runde>(() => neueRunde([]));
   useLernt(lage.art === "laeuft", runde);
@@ -102,13 +105,35 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const karte: Karte | undefined = runde.schlange[0];
   const mehrfach = (karte?.richtig.length ?? 0) > 1;
 
+  const waehleFach = (id: string | null) => {
+    wiederholenFach.setze(id);
+    setFachFilter(id);
+  };
+
+  useEffect(() => {
+    if (api !== tauriWiederholenApi) return;
+    let aktiv = true;
+    faecherUebersicht().then(
+      (u) => aktiv && setFaecher(u.faecher),
+      () => {},
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [vault.root, api]);
+
   useEffect(() => {
     let aktiv = true;
-    api
-      .heute()
-      .then(async (heute) => {
+    setLage({ art: "laedt" });
+    Promise.all([
+      api.heute(),
+      fachFilter && api === tauriWiederholenApi ? kartenListe(fachFilter).catch(() => null) : Promise.resolve(null),
+    ])
+      .then(async ([heute, fachKarten]) => {
         if (!aktiv) return;
-        if (heute.karten.length === 0) {
+        const ids = fachKarten ? new Set(fachKarten.map((k) => k.id)) : null;
+        const karten = ids ? heute.karten.filter((k) => ids.has(k.id)) : heute.karten;
+        if (karten.length === 0) {
           setLage({ art: "leer", heute });
           return;
         }
@@ -118,7 +143,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           return;
         }
         sitzung.current = id;
-        setRunde(neueRunde(heute.karten));
+        setRunde(neueRunde(karten));
         setLage({ art: "laeuft", heute });
       })
       .catch((e) => aktiv && setLage({ art: "fehler", text: String(e) }));
@@ -128,7 +153,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       if (sitzung.current) void api.beenden(sitzung.current).catch(() => {});
       sitzung.current = null;
     };
-  }, [vault.root, api]);
+  }, [vault.root, api, fachFilter]);
 
   useEffect(() => {
     if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
@@ -346,9 +371,23 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [fertig, geheZu]);
 
+  const filterLeiste = faecher.length > 0 && (
+    <div className="wiederholen-filter" role="group" aria-label="Cortex wählen">
+      <button type="button" aria-pressed={fachFilter === null} onClick={() => waehleFach(null)}>
+        Alle
+      </button>
+      {faecher.map((f) => (
+        <button key={f.id} type="button" aria-pressed={fachFilter === f.id} onClick={() => waehleFach(f.id)}>
+          {f.kurz ?? f.titel}
+        </button>
+      ))}
+    </div>
+  );
+
   if (lage.art === "laedt") {
     return (
       <section className="ansicht">
+        {filterLeiste}
         <p className="gedaempft">Die Karten werden gelesen …</p>
       </section>
     );
@@ -357,15 +396,22 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     return (
       <section className="ansicht">
         <h1>Wiederholen</h1>
+        {filterLeiste}
         <p className="fehler">Die Karten konnten nicht gelesen werden: {lage.text}</p>
       </section>
     );
   }
   if (lage.art === "leer") {
+    const fachName = faecher.find((f) => f.id === fachFilter);
     return (
       <section className="ansicht">
         <h1>Wiederholen</h1>
-        <p className="gedaempft wiederholen-leer">Heute ist nichts dran.</p>
+        {filterLeiste}
+        <p className="gedaempft wiederholen-leer">
+          {fachFilter
+            ? `In ${fachName?.kurz ?? fachName?.titel ?? "diesem Cortex"} ist heute nichts fällig.`
+            : "Heute ist nichts dran."}
+        </p>
         {lage.heute.wartet_auf_stufe && (
           <p className="gedaempft klein" data-testid="wartet-auf-stufe">
             Manche Karten haben noch kein bekanntes Thema und kommen darum nicht dran.
@@ -375,6 +421,11 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           <p className="gedaempft klein">Für heute reicht’s, neue Karten warten bis morgen.</p>
         )}
         <div className="wiederholen-knoepfe">
+          {fachFilter && (
+            <button type="button" className="primaer" onClick={() => waehleFach(null)}>
+              Alle Cortexe anzeigen
+            </button>
+          )}
           <button onClick={() => geheZu("heute")}>Zu Heute</button>
         </div>
       </section>
@@ -408,6 +459,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   return (
     <section className="wiederholen" aria-label="Wiederholen" ref={flaeche}>
       <div className="wiederholen-innen">
+        {filterLeiste}
         <header className="wiederholen-kopf">
           <span className="etikett">
             {karte.thema_titel ? `${karte.thema_titel} · ` : ""}

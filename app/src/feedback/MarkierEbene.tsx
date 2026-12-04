@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "../design/Dialog";
 import {
   FEEDBACK_UI,
@@ -62,6 +62,23 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
   const [start, setStart] = useState<Punkt | null>(null);
   const [zug, setZug] = useState<Rahmen | null>(null);
   const [aktiv, setAktiv] = useState<number | null>(null);
+  const raf = useRef<number | null>(null);
+  const punkt = useRef<Punkt | null>(null);
+
+  useEffect(
+    () => () => {
+      if (raf.current !== null) cancelAnimationFrame(raf.current);
+    },
+    [],
+  );
+
+  function setzeHoverGleich(neu: Rahmen | null) {
+    setHover((alt) => {
+      if (alt === neu) return alt;
+      if (alt && neu && alt.x === neu.x && alt.y === neu.y && alt.b === neu.b && alt.h === neu.h) return alt;
+      return neu;
+    });
+  }
 
   function onPointerDown(e: React.PointerEvent) {
     if (e.button !== 0) return;
@@ -74,12 +91,23 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
   function onPointerMove(e: React.PointerEvent) {
     const p = { x: e.clientX, y: e.clientY };
     if (start && Math.hypot(p.x - start.x, p.y - start.y) >= ZIEH_MIN) {
+      if (raf.current !== null) {
+        cancelAnimationFrame(raf.current);
+        raf.current = null;
+      }
       setZug(rahmenZwischen(start, p));
-      setHover(null);
+      setzeHoverGleich(null);
       return;
     }
-    const el = elementUnter(p.x, p.y);
-    setHover(el ? rahmenAus(el.getBoundingClientRect()) : null);
+    punkt.current = p;
+    if (raf.current !== null) return;
+    raf.current = requestAnimationFrame(() => {
+      raf.current = null;
+      const ziel = punkt.current;
+      if (!ziel) return;
+      const el = elementUnter(ziel.x, ziel.y);
+      setzeHoverGleich(el ? rahmenAus(el.getBoundingClientRect()) : null);
+    });
   }
 
   function onPointerUp(e: React.PointerEvent) {
@@ -105,6 +133,7 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
 
   return (
     <Dialog
+      portal
       schleier={false}
       className="markier-ebene"
       label="Stelle markieren"

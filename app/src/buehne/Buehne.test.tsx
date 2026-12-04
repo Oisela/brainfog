@@ -51,6 +51,16 @@ function Inhalt({ a }: { a: string }) {
   );
 }
 
+// The tab "Tafel" exists only while there is a tafel (3. 12.): put a stand-in there to reach the
+// tab, then clear it, so a test starts on the tab without a tafel, as before.
+async function zumReiter() {
+  await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "STANDIN", titel: "Standin" }));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click(),
+  );
+  await act(async () => tafelReiter.leere());
+}
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, bei: (e: { payload: BuehnenGesendet }) => void) => {
     if (name === "buehne") sende = (b) => bei({ payload: b });
@@ -727,7 +737,9 @@ describe("Bühne", () => {
   describe("the tab Tafel (0.8.11, B3)", () => {
     const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
     const reiter = () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!;
-    const zurTafel = () => act(async () => reiter().click());
+    // The tab exists only while there is a tafel (3. 12.): put a stand-in there to reach it, then clear it
+    // so the test starts on the tab without a tafel, as before.
+    const zurTafel = () => zumReiter();
 
     it("shows a new tafel there at once, even right after a click", async () => {
       await zurTafel();
@@ -1055,7 +1067,7 @@ describe("Bühne", () => {
 
     it("closes a lesson over the tab Tafel when a tafel comes, even with the split on (0.8.11, B3)", async () => {
       await geteiltAufbauen();
-      await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click());
+      await zumReiter();
       await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
       expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
       // The lesson fills the window, the tab is not beside it: the tafel must not stay hidden.
@@ -1067,7 +1079,7 @@ describe("Bühne", () => {
 
     it("swaps an old tafel right of a PDF over the tab Tafel for a new one, the PDF stays (0.8.12, L7)", async () => {
       await geteiltAufbauen();
-      await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click());
+      await zumReiter();
       await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
       await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
       await befehl({ art: "applet", key: "gauss", titel: "Gauß", spalte: "rechts" });
@@ -1084,7 +1096,7 @@ describe("Bühne", () => {
 
     describe("PDF links, tafel right in any order (0.8.12, L7)", () => {
       const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
-      const zurTafel = () => act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click());
+      const zurTafel = () => zumReiter();
       const paar = () => {
         expect(seite(true)?.querySelector("[data-testid=pdf]")?.textContent).toBe("blatt.pdf S. 2");
         expect(titel(false)).toBe("Beugung am Gitter");

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import type { FachZeile } from "../api";
 import { Haken, Kreis } from "../design/Tinte";
 import { tauriFreiApi, type FreiApi } from "../tutor/frei/api";
-import type { Frist } from "./api";
+import { tauriTagApi, type Frist } from "./api";
 import { PlanTutor, tage, zahl } from "./PlanTutor";
 import { tauriPlanApi, type PlanApi, type PlanSeiteDaten, type Woche } from "./planApi";
 import { fachVon, restText, tageText, wochenText } from "./teile";
@@ -129,6 +129,15 @@ export function PlanSeite({
     }
   }
 
+  async function hakeAb(id: string) {
+    try {
+      await tauriTagApi.punktAbhaken(id);
+      await laden();
+    } catch (e) {
+      setMeldung(String(e));
+    }
+  }
+
   const plan = seite.plan;
   const vorschlag = seite.vorschlaege.length > 0;
   const zumTutor = (
@@ -172,7 +181,7 @@ export function PlanSeite({
             <div className="plan-zwei">
               <ol className="plan-weg">
                 {plan.wochen.map((w) => (
-                  <WocheZeile key={w.ab} woche={w} seite={seite} faecher={faecher} fristen={fristen} onRest={rest} />
+                  <WocheZeile key={w.ab} woche={w} seite={seite} faecher={faecher} fristen={fristen} onRest={rest} onAbhaken={hakeAb} />
                 ))}
               </ol>
               <aside className="plan-seite-rechts">
@@ -194,12 +203,14 @@ function WocheZeile({
   faecher,
   fristen,
   onRest,
+  onAbhaken,
 }: {
   woche: Woche;
   seite: PlanSeiteDaten;
   faecher: readonly FachZeile[];
   fristen: readonly Frist[];
   onRest: (art: "verschieben" | "streichen") => void;
+  onAbhaken: (id: string) => Promise<void>;
 }) {
   const stand = seite.fortschritt?.wochen.find((x) => x.ab === w.ab);
   const status = stand?.status ?? "geplant";
@@ -215,9 +226,13 @@ function WocheZeile({
   ];
   const rest = seite.rest?.woche === w.ab ? seite.rest : null;
   const besonders = besondereTage(w);
+  // Sort subjects by Cortex order so every week reads in the same calm order (4. 12.).
+  const sortierteFaecher = [...w.faecher].sort(
+    (a, b) => (fachVon(faecher, a.fach)?.rang ?? 999) - (fachVon(faecher, b.fach)?.rang ?? 999),
+  );
 
   return (
-    <li className={`plan-woche plan-${status}${diese ? " rahmen" : ""}`} data-woche={w.ab}>
+    <li className={`plan-woche plan-${status}${diese ? " plan-jetzt" : ""}`} data-woche={w.ab}>
       <div className="plan-wann klein gedaempft">{wochenText(w.ab)}</div>
       <div className="plan-knoten" aria-hidden="true">
         <Kreis art={KREIS[status]} />
@@ -227,36 +242,70 @@ function WocheZeile({
           <span className="plan-chip">{STATUS[status]}</span> {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
         </p>
         <h3>{w.titel ?? wochenName(w.ab, seite.tag)}</h3>
-        <ul className="plan-posten">
-          {w.faecher.map((f) => {
+        <div className="plan-posten">
+          {sortierteFaecher.map((f) => {
             const fs = stand?.faecher.find((x) => x.fach === f.fach);
+            const info = fachVon(faecher, f.fach);
+            const posten = (f.posten ?? []).map((p) => {
+              const ps = fs?.posten.find((x) => x.id === p.id);
+              const fertig = Boolean(ps?.stand === "allein" || ps?.abgehakt);
+              return { p, fertig };
+            });
+            // Open items first, completed items below.
+            posten.sort((a, b) => Number(a.fertig) - Number(b.fertig));
+            const erledigt = posten.filter((x) => x.fertig).length;
             return (
-              <li key={f.fach}>
-                <p className="plan-fach-zeile">
+              <div
+                key={f.fach}
+                className="plan-fach-block"
+                style={info ? ({ "--cortex": info.farbe } as CSSProperties) : undefined}
+              >
+                <div className="plan-fach-zeile">
                   <FachName faecher={faecher} id={f.fach} />
-                  <span className="klein gedaempft">{tageText(fs?.ist_lerntage ?? 0, fs?.soll_lerntage ?? f.lerntage)}</span>
-                </p>
-                <ul>
-                  {(f.posten ?? []).map((p) => {
-                    const ps = fs?.posten.find((x) => x.id === p.id);
-                    const fertig = ps?.stand === "allein" || ps?.abgehakt;
-                    return (
-                      <li key={p.id} className={fertig ? "fertig" : undefined}>
-                        {fertig ? <Haken /> : <Kreis />}
-                        <span>{seite.titel[p.id] ?? p.text ?? "Posten"}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
+                  <span className="klein gedaempft">
+                    {tageText(fs?.ist_lerntage ?? 0, fs?.soll_lerntage ?? f.lerntage)}
+                  </span>
+                  {posten.length > 0 && (
+                    <span className="plan-fach-zahl klein gedaempft">
+                      {erledigt}/{posten.length}
+                    </span>
+                  )}
+                </div>
+                {posten.length > 0 && (
+                  <ul className="plan-fach-liste">
+                    {posten.map(({ p, fertig }) => {
+                      const titel = seite.titel[p.id] ?? p.text ?? "Posten";
+                      return (
+                        <li key={p.id} className={fertig ? "fertig" : undefined}>
+                          <label className="plan-posten-zeile">
+                            <input
+                              type="checkbox"
+                              checked={fertig}
+                              disabled={fertig}
+                              aria-label={`${titel} abhaken`}
+                              onChange={() => void onAbhaken(p.id)}
+                            />
+                            {fertig && <Haken />}
+                            <span>{titel}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             );
           })}
-          {fest.map((t) => (
-            <li key={t} className="plan-fest">
-              {t}
-            </li>
-          ))}
-        </ul>
+          {fest.length > 0 && (
+            <ul className="plan-fest-liste">
+              {fest.map((t) => (
+                <li key={t} className="plan-fest">
+                  {t}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         {besonders && <p className="randnotiz plan-tage">{besonders}</p>}
         {rest && (
           <div className="plan-rest">

@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
@@ -39,6 +40,14 @@ const ART_NAMEN: Record<string, string> = {
   elevenlabs: "ElevenLabs",
 };
 const artName = (art: string) => ART_NAMEN[art] ?? art;
+
+/** Where each kind that needs a key hands one out, so nobody has to search for it (#1327). */
+export const SCHLUESSEL_SEITEN: Record<string, string> = {
+  "anthropic-api": "https://console.anthropic.com/settings/keys",
+  "openai-api": "https://platform.openai.com/api-keys",
+  "google-api": "https://aistudio.google.com/apikey",
+  elevenlabs: "https://elevenlabs.io/app/settings/api-keys",
+};
 const keyPlatzhalter = (art: string) =>
   art === "anthropic-api" ? "sk-ant-…" : art === "openai-api" ? "sk-…" : "API-Schlüssel";
 
@@ -417,6 +426,13 @@ function VerbindungZeile({
               {keyFehler && (
                 <p className="voll fehler klein" role="alert">
                   {keyFehler}
+                </p>
+              )}
+              {SCHLUESSEL_SEITEN[v.art] && (
+                <p className="voll klein">
+                  <button type="button" className="verweis" onClick={() => void openUrl(SCHLUESSEL_SEITEN[v.art]).catch(() => undefined)}>
+                    {`Schlüssel holen bei ${artName(v.art).replace(/-API$/, "")} ↗`}
+                  </button>
                 </p>
               )}
             </>

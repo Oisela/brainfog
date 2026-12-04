@@ -8,6 +8,7 @@ import { DATEIEN_GEAENDERT, explorerApi } from "../../explorer/api";
 import { MdDatei } from "../../explorer/MdDatei";
 import { EINHEIT } from "../geometrie";
 import { BrettKontext } from "../karten";
+import { pdfLeiste } from "../pdf-leiste";
 import { NotizKachelKontext } from "../stand";
 import "./notiz.css";
 
@@ -60,6 +61,19 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
     if (!id) return false;
     const datei = inhalt.dateien.find((d) => d.kennung === id);
     if (!datei?.da) throw "Diese Datei ist auf diesem Gerät nicht verfügbar.";
+    // Beside the board, where "Dateien" opens them; the dialog stays for a board without the sidebar.
+    if (pdfLeiste.da()) {
+      if (/\.pdf$/i.test(datei.pfad)) {
+        // "X.original.pdf" is the untouched backup of "X.pdf" and never opens in the sidebar (lern-core pdf.rs): the PDF itself opens.
+        const echt = inhalt.dateien.find((d) => d.da && d.pfad === datei.pfad.replace(/\.original\.pdf$/i, ".pdf")) ?? datei;
+        pdfLeiste.zeige(echt.pfad, 1, "ich", undefined, { kennung: echt.kennung, cortex: echt.cortex ?? undefined });
+        return true;
+      }
+      if (/\.md$/i.test(datei.pfad)) {
+        pdfLeiste.zeigeNotiz({ vault: inhalt.vault, datei });
+        return true;
+      }
+    }
     if (!/\.pdf$/i.test(datei.pfad)) {
       throw "Öffne diesen Verweis in „Dateien“. Hier lassen sich PDF-Dateien öffnen.";
     }

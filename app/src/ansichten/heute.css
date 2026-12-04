@@ -1,9 +1,14 @@
-/* Home's frame: date, greeting and "Schluss für heute" (the parts below: tag/home.css).
-   Every color, spacing and radius comes from design/tokens.css. */
+/* Home's fixed architectural frame: full-width header with sleep icon top-right, fixed panes below (4. 12.). */
 .ansicht.heute {
+  max-width: none;
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--s4);
+  gap: 0;
   font-family: var(--sans);
 }
 .ansicht.heute > * + * {
@@ -12,28 +17,60 @@
 .ansicht.heute p {
   font-family: var(--sans);
 }
+.ansicht.heute > .plan,
+.ansicht.heute > p {
+  padding: var(--s5) var(--s6);
+}
 
 .heute-kopf {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: var(--s3);
+  padding: var(--s5) var(--s6) 0;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
 }
 .heute-kopf-zeile {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: var(--s3);
+  gap: var(--s4);
 }
 .heute-tag {
+  margin: 0;
   font-size: var(--t-s);
   line-height: var(--lh-s);
 }
 .heute-kopf h1 {
+  margin: 2px 0 0;
   font-family: var(--sans);
   font-weight: 700;
   font-size: var(--t-titel);
   line-height: var(--lh-titel);
+}
+.heute-kopf .home-reiter {
+  margin: 0;
+  border-bottom: 0;
+}
+
+/* Moon & stars sleep button pinned cleanly to the far top-right corner. */
+.heute-schluss-knopf {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border-color: var(--rule);
+  color: var(--muted);
+  background: transparent;
+}
+.heute-schluss-knopf:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .heute-knoepfe {
@@ -42,4 +79,14 @@
   align-items: center;
   gap: var(--s2) var(--s3);
   margin-top: var(--s4);
+}
+
+@media (max-width: 760px) {
+  .heute-kopf {
+    padding: var(--s4) var(--s4) 0;
+  }
+  .ansicht.heute > .plan,
+  .ansicht.heute > p {
+    padding: var(--s4);
+  }
 }

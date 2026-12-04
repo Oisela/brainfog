@@ -5,7 +5,6 @@ import { PdfFenster } from "../ansichten/PdfFenster";
 import { ladePdf } from "../ansichten/pdf-laden";
 import { pdfLesen } from "../api";
 import { Dialog } from "../design/Dialog";
-import { SymbolBild } from "../design/SymbolBild";
 import { EINHEIT } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import { Text } from "./karten";
@@ -92,20 +91,23 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
           </div>
         )}
       </div>
+      {/* Above the picture, small and without a frame: the file name is the link into the PDF. */}
       <p className="brett-ausschnitt-quelle">
-        <span className="gedaempft" title={pfad}>
-          {pfad.split("/").pop()}, S. {el.seite}
-        </span>
-        {lage.art === "da" && (
+        {lage.art === "da" ? (
           <button
             type="button"
+            className="verweis"
             aria-label="Im PDF öffnen"
-            title="Im PDF öffnen"
+            title={`${pfad}: im PDF öffnen`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => (pdfLeiste.da() ? pdfLeiste.zeige(lage.datei, el.seite, "ich", { bereich: el.bereich }) : setOffen(true))}
           >
-            <SymbolBild name="oeffnen" groesse={14} />
+            {pfad.split("/").pop()}, S. {el.seite}
           </button>
+        ) : (
+          <span className="gedaempft" title={pfad}>
+            {pfad.split("/").pop()}, S. {el.seite}
+          </span>
         )}
       </p>
       {/* Dragged with the tool "Auswählen", the board makes the tile wider (BrettFlaeche, F38). */}

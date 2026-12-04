@@ -38,7 +38,12 @@ describe("model choice in the gear", () => {
     vi.spyOn(modellwahlApi, "lies").mockResolvedValue(w);
     await act(async () => root.render(<Modellwahl />));
   };
-  const auswahl = () => [...box.querySelectorAll("select")];
+  // One line per job since 3. 12.: the model, then its thinking level (the one for preparing is not its own yet).
+  const wahlfeld = (name: string) => box.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
+  const gespraech = () => wahlfeld("Modell fürs Gespräch");
+  const vorbereiten = () => wahlfeld("Modell für die Vorbereitung");
+  const stufe = () => wahlfeld("Denkstufe fürs Gespräch");
+  const stufeVorbereiten = () => wahlfeld("Denkstufe für die Vorbereitung");
   const waehle = async (s: HTMLSelectElement, wert: string) => {
     await act(async () => {
       s.value = wert;
@@ -54,36 +59,39 @@ describe("model choice in the gear", () => {
     const setze = vi.spyOn(modellwahlApi, "setze").mockResolvedValue();
     const setzeVorb = vi.spyOn(modellwahlApi, "setzeVorbereiten").mockResolvedValue();
     await zeige(WAHL);
-    const [gespraech, vorbereiten, stufe] = auswahl();
-    expect([...gespraech.options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
-    expect([...vorbereiten.options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
-    expect([...stufe.options].map((o) => o.text)).toEqual(["Niedrig", "Mittel", "Hoch"]);
-    expect(gespraech.value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
-    expect(vorbereiten.value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
-    expect(stufe.value).toBe("medium");
+    expect([...gespraech().options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
+    expect([...vorbereiten().options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
+    expect([...stufe().options].map((o) => o.text)).toEqual(["Niedrig", "Mittel", "Hoch"]);
+    expect(gespraech().value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
+    expect(vorbereiten().value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
+    expect(stufe().value).toBe("medium");
+    // The core keeps one level for both jobs: the level of preparing shows it, but cannot be changed yet.
+    expect(stufeVorbereiten().value).toBe("medium");
+    expect(stufeVorbereiten().disabled).toBe(true);
 
-    await waehle(stufe, "low");
+    await waehle(stufe(), "low");
     expect(setze).toHaveBeenLastCalledWith(SONNET_ABO, "low");
-    await waehle(gespraech, `${GEMINI.verbindung}\n${GEMINI.modell}`);
+    await waehle(gespraech(), `${GEMINI.verbindung}\n${GEMINI.modell}`);
     expect(setze).toHaveBeenLastCalledWith(GEMINI, "low");
     expect(freiSteuerung.lade).toHaveBeenCalledTimes(2);
 
-    await waehle(vorbereiten, `${GEMINI.verbindung}\n${GEMINI.modell}`);
+    await waehle(vorbereiten(), `${GEMINI.verbindung}\n${GEMINI.modell}`);
     expect(setzeVorb).toHaveBeenLastCalledWith(GEMINI);
   });
 
   it("says why a pick was refused and keeps what held", async () => {
     vi.spyOn(modellwahlApi, "setze").mockRejectedValue("Diese Denkstufe gibt es nicht.");
     await zeige(WAHL);
-    await waehle(auswahl()[2], "high");
+    await waehle(stufe(), "high");
     expect(box.querySelector('[role="alert"]')?.textContent).toBe("Diese Denkstufe gibt es nicht.");
-    expect(auswahl()[2].value).toBe("medium");
+    expect(stufe().value).toBe("medium");
   });
 
   it("without a connection the effort waits for a model", async () => {
     await zeige({ ...WAHL, gewaehlt: null, vorbereiten: null });
-    expect(auswahl()[0].value).toBe("");
-    expect(auswahl()[1].value).toBe("");
-    expect(auswahl()[2].disabled).toBe(true);
+    expect(gespraech().value).toBe("");
+    expect(vorbereiten().value).toBe("");
+    expect(stufe().disabled).toBe(true);
+    expect(stufeVorbereiten().disabled).toBe(true);
   });
 });

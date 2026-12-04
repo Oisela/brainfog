@@ -11,13 +11,16 @@ export const STUFEN: readonly { id: Stufe; titel: string }[] = [
 
 const STUFE_KEY = "lern.schreiben.stufe";
 
-/** The last stage on this device; "Wörter" until Einstellungen › Schreiben (A6) offers a choice. */
-export function letzteStufe(): Stufe {
+/**
+ * The stage a text opens with, set per device in Einstellungen › Schreiben; "Wörter" if unset.
+ * Changing the stage in the coach line holds only for the open text.
+ */
+export function startStufe(): Stufe {
   const s = lies(STUFE_KEY);
   return STUFEN.some((x) => x.id === s) ? (s as Stufe) : "woerter";
 }
 
-export function merkeStufe(s: Stufe): void {
+export function merkeStartStufe(s: Stufe): void {
   schreib(STUFE_KEY, s);
 }
 

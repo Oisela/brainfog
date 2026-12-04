@@ -155,13 +155,18 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(document.body.textContent).not.toContain("1 Aufgaben");
   });
 
-  it("the pen in the head opens the exercise's window with the board's Cortex, not the lesson's", async () => {
+  it("the menu of the plus opens the exercise's window with the board's Cortex, not the lesson's", async () => {
     tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
     befehle.whiteboards_liste = () => [{ id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "" }];
     befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [] });
     befehle.dateien_vaults = () => [];
     await act(async () => root.render(<WhiteboardKopf />));
-    await act(async () => ziel.querySelector<HTMLButtonElement>('button[aria-label="Übung"]')!.click());
+    // The way in is the menu of the plus in the head (3. 12.), no button of its own any more.
+    await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
+    await act(async () => ziel.querySelector<HTMLButtonElement>('button[aria-label="Neu oder öffnen"]')!.click());
+    await act(async () =>
+      [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === "Übung")!.click(),
+    );
     expect(lektionFenster.zustand()).toEqual({ cortex: "T3", uebung: true });
     expect([...document.querySelectorAll('[role="dialog"]')].map((d) => d.getAttribute("aria-label"))).toEqual(["Übung starten"]);
   });

@@ -1,3 +1,5 @@
+import { HansBild, type HansPose } from "../../design/HansPose";
+import { useZiehBreite } from "../../layout/ziehbreite";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { chat, type ChatStand } from "../../brett/chat";
@@ -12,6 +14,7 @@ import { gezeigtesBrett } from "../../buehne/zustand";
 import { obersterDialog } from "../../design/Dialog";
 import { gefuellt, Steckplatz } from "../../design/steckplatz";
 import { SymbolBild } from "../../design/SymbolBild";
+import { guthabenText } from "../../ansichten/infofeld-text";
 import { ladeDarstellung, speichereDarstellung, wendeDarstellungAn } from "../../einstellungen/darstellung";
 import { hashFuer } from "../../einstellungen/seiten";
 import { lies, schreib } from "../../einstellungen/speicher";
@@ -89,6 +92,17 @@ export function statusZeile(z: FreiZustand, satz: string | null = null): string 
 }
 
 /** What the sign above the field says (entwuerfe/v0.7, "Tutor-Fenster und Leiste"), by the name of its state. */
+/** Which drawing of Hans goes with what the tutor does. */
+const POSE: Record<keyof typeof SCHILD, HansPose> = {
+  denkt: "denkt",
+  schreibt: "zeigt",
+  spricht: "spricht",
+  hoert: "neutral",
+  nimmt_auf: "neutral",
+  angehalten: "schlaeft",
+  wartet: "neutral",
+};
+
 export const SCHILD = {
   denkt: "denkt",
   schreibt: "schreibt",
@@ -152,6 +166,9 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): stri
 
 const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
 /** Persisted folded state of the tutor side column in "Dateien" (0.8.13, FB2). */
+const TUTOR_SEITE_KEY = "lern.tutorSeite";
+type Stellung = "unten" | "rechts" | "links";
+const WOHIN: Record<Stellung, string> = { unten: "in die Mitte", rechts: "an die Seite", links: "an die Seite" };
 export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
 
 /**
@@ -179,12 +196,57 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [karteAuf, setKarteAuf] = useState(false);
   const [gross, setGross] = useState(false);
   const [zahnradAuf, setZahnradAuf] = useState(false);
+  // A click outside the gear's panel closes it again.
+  useEffect(() => {
+    if (!zahnradAuf) return;
+    const zu = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (!t.closest?.(".hans-zahnrad, .hans-zahnrad-knopf")) setZahnradAuf(false);
+    };
+    document.addEventListener("pointerdown", zu, true);
+    return () => document.removeEventListener("pointerdown", zu, true);
+  }, [zahnradAuf]);
   const [spalteZu, setSpalteZu] = useState(() => lies(DATEIEN_TUTOR_ZU_KEY) === "1");
   const klappeSpalte = (zu: boolean) => {
     setSpalteZu(zu);
     schreib(DATEIEN_TUTOR_ZU_KEY, zu ? "1" : "0");
   };
-  const dateienSpalteZu = ansicht === "dateien" && spalteZu;
+  // Where the tutor stands, kept per page (3. 12.): the bar below, or a column right or left.
+  const [, neuLesen] = useState(0);
+  // One place for every page, or one per page (setting in the gear).
+  const ueberall = lies(`${TUTOR_SEITE_KEY}.ueberall`) === "ja";
+  // Hans can be switched off in the gear.
+  const mitHans = lies("lern.hansZeigen") !== "nein";
+  const platzKey = `${TUTOR_SEITE_KEY}.${ueberall ? "alle" : ansicht}`;
+  const gemerkt = lies(platzKey);
+  // The key only goes between the middle and the side; which side is set once in the gear (3. 12.).
+  const welcheSeite: Stellung = lies(`${TUTOR_SEITE_KEY}.seite`) === "links" ? "links" : "rechts";
+  const amRand = gemerkt === "seite" || gemerkt === "rechts" || gemerkt === "links" || (!gemerkt && ansicht === "dateien");
+  const stellung: Stellung = amRand ? welcheSeite : "unten";
+  const naechste: Stellung = amRand ? "unten" : welcheSeite;
+  const seite = stellung !== "unten";
+  const linksRef = useRef(false);
+  linksRef.current = stellung === "links";
+  const dateienSpalteZu = ansicht === "dateien" && spalteZu && seite;
+  // As a column he drags its inner edge: screens differ.
+  const spalte = seite && !dateienSpalteZu;
+  const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
+    key: "lern.hansSpalteBreite",
+    standard: Math.round(Math.min(440, Math.max(400, window.innerWidth * 0.32))),
+    min: 300,
+    max: 1200,
+    schritt: 20,
+    grenze: () => window.innerWidth * 0.6,
+    // On the left the handle is on the right edge: the drag turns around.
+    // shortcut: the arrow keys on the handle stay mirrored then; give useZiehBreite a side if that bothers.
+    proPx: () => (linksRef.current ? -1 : 1),
+  });
+  useEffect(() => {
+    if (!spalte) return;
+    const ds = document.documentElement;
+    ds.style.setProperty("--hans-spalte", `${spaltenBreite}px`);
+    return () => void ds.style.removeProperty("--hans-spalte");
+  }, [spalte, spaltenBreite]);
   const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const zahnradId = useId();
   const feld = useRef<HTMLInputElement>(null);
@@ -423,8 +485,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const hatZahnrad = ansicht === "tutor" || gefuellt("zahnrad");
 
   return (
-    <div className={dateienSpalteZu ? "hans-unten hans-spalte-zu" : "hans-unten"} ref={wurzel}>
-      {ansicht === "dateien" && (
+    <div className={`hans-unten${seite ? " hans-seite" : ""}${stellung === "links" ? " hans-links" : ""}${dateienSpalteZu ? " hans-spalte-zu" : ""}${mitHans ? "" : " hans-ohne"}`} ref={wurzel}>
+      {spalte && <div className="hans-spalte-griff" aria-label="Breite des Tutors anpassen" title="Ziehen, Doppelklick: wie vorher" {...spaltenGriff} />}
+      {ansicht === "dateien" && seite && (
         <button
           type="button"
           className="hans-spalte-knopf"
@@ -461,8 +524,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         >
           <header className="hans-karte-kopf">
             <h2>Tutor</h2>
+            {schild && schild !== "wartet" && (
+              <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
+                {SCHILD[schild]}
+              </span>
+            )}
             <button
               type="button"
+              title="Einklappen"
               aria-expanded={true}
               onClick={() => {
                 setKarteAuf(false);
@@ -558,17 +627,25 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             />
           )}
           <Steckplatz platz="inhalt" ansicht={ansicht} />
+          {/* Hans in the corner with only the sign as his bubble; the line and its keys stay in the bar (3. 12.). */}
+          {/* Hans lives on the whiteboard only (3. 12.); walking around it is a feature for later. */}
+          {mitHans && ansicht === "tutor" && (
+            <div className="hans-ecke">
+              <HansBild pose={hinweis ? "verwirrt" : schild ? POSE[schild] : "schlaeft"} />
+            </div>
+          )}
           <div className="hans-status">
-            {schild && (
-              <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
-                {SCHILD[schild]}
-              </span>
-            )}
             {/* Unfolded, what he says stands in the talk above; only a notice stays here. */}
             {(!imVerlauf || !!hinweis || !!z.zeile || !bereit) && (
               // A new arrow each render on purpose: the check runs again with every new line.
               <span className="hans-status-text" role="status" title={zeile} ref={(n) => mehrDa(n)} onScroll={(e) => mehrDa(e.currentTarget)}>
                 <Zeile text={kurzeZeile(zeile)} />
+              </span>
+            )}
+            {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.). */}
+            {!zeigeKarte && schild && schild !== "wartet" && (
+              <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
+                {SCHILD[schild]}
               </span>
             )}
             {weiter && weiter.schritte > 0 && (
@@ -589,7 +666,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               </a>
             ))}
             {!karteAuf && hatKarte && (
-              <button type="button" className="hans-antwort-zeigen" aria-expanded={false} onClick={() => setKarteAuf(true)}>
+              <button type="button" className="hans-antwort-zeigen" title="Antwort zeigen" aria-expanded={false} onClick={() => setKarteAuf(true)}>
                 Antwort zeigen
               </button>
             )}
@@ -616,6 +693,59 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               {/* Model, thinking level, then tempo, as in the design. */}
               <Steckplatz platz="zahnrad" ansicht={ansicht} />
               {ansicht === "tutor" && <TempoRegler />}
+              <label className="hans-zahnrad-zeile">
+                <input
+                  type="checkbox"
+                  checked={ueberall}
+                  onChange={(e) => {
+                    schreib(`${TUTOR_SEITE_KEY}.ueberall`, e.target.checked ? "ja" : "nein");
+                    if (e.target.checked) schreib(`${TUTOR_SEITE_KEY}.alle`, stellung === "unten" ? "unten" : "seite");
+                    neuLesen((n) => n + 1);
+                  }}
+                />
+                Tutor auf allen Seiten am selben Platz
+              </label>
+              <label className="hans-zahnrad-zeile">
+                <input
+                  type="checkbox"
+                  checked={mitHans}
+                  onChange={(e) => {
+                    schreib("lern.hansZeigen", e.target.checked ? "ja" : "nein");
+                    neuLesen((n) => n + 1);
+                  }}
+                />
+                Hans zeigen
+              </label>
+              <label className="hans-zahnrad-zeile">
+                Seite des Tutors
+                <select
+                  value={welcheSeite}
+                  onChange={(e) => {
+                    schreib(`${TUTOR_SEITE_KEY}.seite`, e.target.value);
+                    neuLesen((n) => n + 1);
+                  }}
+                >
+                  <option value="links">links</option>
+                  <option value="rechts">rechts</option>
+                </select>
+              </label>
+              <div className="hans-zahnrad-fuss">
+                <a href={hashFuer("sprache")} className="hans-zahnrad-link" onClick={() => setZahnradAuf(false)}>
+                  <SymbolBild name="live" /> Sprache und Live-Modus
+                </a>
+                <details className="hans-guthaben">
+                  <summary aria-label="Guthaben" title="Guthaben">
+                    <SymbolBild name="guthaben" />
+                  </summary>
+                  <div className="hans-guthaben-liste">
+                    <span>API</span>
+                    <span>{stand?.budget ? guthabenText(stand.budget) : "unbekannt"}</span>
+                    <a href={hashFuer("verbindungen")} onClick={() => setZahnradAuf(false)}>
+                      Verbindungen
+                    </a>
+                  </div>
+                </details>
+              </div>
             </div>
           )}
           {liste.length > 0 && (
@@ -637,6 +767,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               ))}
             </ul>
           )}
+          {/* The steps of the board beside it open here, between his answer and the field (BrettAbspielen.tsx). */}
+          <div className="hans-schritte-platz" />
           <MeldungsPlatz value={meldungsPlatz}>
           <form
             className="hans-eingabe"
@@ -645,10 +777,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               void schicke();
             }}
           >
-            <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={() => feld.current?.form?.requestSubmit()} />
-            <Steckplatz platz="links" ansicht={ansicht} />
-            <div className="hans-feld">
+            <div className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}`}>
               <BlattKnopf steuerung={freiSteuerung} aus={!bereit || freiSteuerung.laeuft()} />
+              {/* Dictation and live mode stand in the field beside the sheet button (3. 12.). */}
+              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={() => feld.current?.form?.requestSubmit()} />
+              <Steckplatz platz="links" ansicht={ansicht} />
               <input
                 ref={feld}
                 type="text"
@@ -685,6 +818,74 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 }}
               />
               <Steckplatz platz="feld" ansicht={ansicht} />
+              <Steckplatz platz="rechts" ansicht={ansicht} />
+              {/* Where the tutor stands, kept per page: below, right, left. */}
+              <button
+                type="button"
+                className="tutor-symbol"
+                aria-label={`Tutor ${WOHIN[naechste]}`}
+                title={`Tutor ${WOHIN[naechste]} stellen (gemerkt ${ueberall ? "für alle Seiten" : "für diese Seite"})`}
+                onClick={() => {
+                  schreib(platzKey, naechste === "unten" ? "unten" : "seite");
+                  neuLesen((n) => n + 1);
+                }}
+              >
+                <SymbolBild name="seitenwechsel" />
+              </button>
+              {hatZahnrad && (
+                <button
+                  type="button"
+                  className="tutor-symbol hans-zahnrad-knopf"
+                  aria-label="Einstellungen des Tutors"
+                  title="Einstellungen des Tutors"
+                  aria-expanded={zahnradAuf}
+                  aria-controls={zahnradId}
+                  onClick={() => setZahnradAuf(!zahnradAuf)}
+                >
+                  <SymbolBild name="einstellungen" />
+                </button>
+              )}
+              {/* Beside the page the newest stands at the bottom like a chat: no "whole history" key. */}
+              {!seite && (
+                <button
+                  type="button"
+                  className="tutor-symbol hans-gross-knopf"
+                  aria-label="Vergrößern: ganzer Verlauf"
+                  title="Vergrößern: ganzer Verlauf"
+                  aria-expanded={gross}
+                  onClick={() => {
+                    if (gross) setGross(false);
+                    else {
+                      setGross(true);
+                      if (hatKarte) setKarteAuf(true);
+                    }
+                  }}
+                >
+                  <SymbolBild name="vergroessern" />
+                </button>
+              )}
+              <span className="hans-feld-luecke" />
+              <button
+                type="button"
+                className="tutor-symbol"
+                aria-label={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
+                title={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
+                aria-pressed={c.angehalten}
+                // Always there, so nothing beside it moves when the tutor starts.
+                disabled={!kannAnhalten}
+                onClick={() => {
+                  // Only the voice to hold: it stops, and nothing stays paused that the next answer would meet.
+                  if (!c.angehalten && !c.satz && !laeuft) return leiste.schweige();
+                  freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
+                  if (c.angehalten) chat.setze({ angehalten: false });
+                  else {
+                    chat.setze({ angehalten: true });
+                    if (laeuft) freiSteuerung.abbrechen();
+                  }
+                }}
+              >
+                <SymbolBild name={c.angehalten ? "weiter" : "pause"} />
+              </button>
               <button
                 type="submit"
                 className="hans-senden primaer"
@@ -694,59 +895,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               >
                 {weiterDran ? "Weiter" : "Senden"} <kbd>↵</kbd>
               </button>
+              <Steckplatz platz="hinten" ansicht={ansicht} />
             </div>
-            <Steckplatz platz="rechts" ansicht={ansicht} />
-            <button
-              type="button"
-              className="tutor-symbol"
-              aria-label={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
-              title={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
-              aria-pressed={c.angehalten}
-              // Always there, so nothing beside it moves when the tutor starts.
-              disabled={!kannAnhalten}
-              onClick={() => {
-                // Only the voice to hold: it stops, and nothing stays paused that the next answer would meet.
-                if (!c.angehalten && !c.satz && !laeuft) return leiste.schweige();
-                freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
-                if (c.angehalten) chat.setze({ angehalten: false });
-                else {
-                  chat.setze({ angehalten: true });
-                  if (laeuft) freiSteuerung.abbrechen();
-                }
-              }}
-            >
-              <SymbolBild name={c.angehalten ? "weiter" : "pause"} />
-            </button>
-            <button
-              type="button"
-              className="tutor-symbol"
-              aria-label="Vergrößern: ganzer Verlauf"
-              title="Vergrößern: ganzer Verlauf"
-              aria-expanded={gross}
-              onClick={() => {
-                if (gross) setGross(false);
-                else {
-                  setGross(true);
-                  if (hatKarte) setKarteAuf(true);
-                }
-              }}
-            >
-              <SymbolBild name="vergroessern" />
-            </button>
-            <Steckplatz platz="hinten" ansicht={ansicht} />
-            {hatZahnrad && (
-              <button
-                type="button"
-                className="tutor-symbol hans-zahnrad-knopf"
-                aria-label="Einstellungen des Tutors"
-                title="Einstellungen des Tutors"
-                aria-expanded={zahnradAuf}
-                aria-controls={zahnradId}
-                onClick={() => setZahnradAuf(!zahnradAuf)}
-              >
-                <SymbolBild name="einstellungen" />
-              </button>
-            )}
           </form>
           </MeldungsPlatz>
         </div>

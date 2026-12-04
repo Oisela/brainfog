@@ -224,9 +224,9 @@ async function durchgang(thema) {
       await js(`document.querySelector('[data-testid="einstellungen-darstellung"]').click();`);
       await zeige("Tutor");
       await bild(n("7-tutor-seite"), "tutor-seite", breite, thema);
-      // The PDF beside the whiteboard (0.6, A8): the tab at the edge opens his PDFs, then one of them.
-      // From the second width on the tab brings that PDF back at once.
-      await js(`document.querySelector('.wb-pdf-reiter').click();`);
+      // The PDF beside the whiteboard (0.6, A8): "Dateien" in the head opens his PDFs, then one of them.
+      // From the second width on it brings that PDF back at once. It toggles (4. 12.), so only click while closed.
+      await js(`const b = document.querySelector('.wb-kopf [aria-label="Dateien"]'); if (b.getAttribute('aria-pressed') !== 'true') b.click();`);
       await pause(1200);
       await bild(n("7b-tutor-pdf-wahl"), "tutor-pdf", breite, thema);
       await js(`document.querySelector('.wb-pdf-wahl button')?.click();`);

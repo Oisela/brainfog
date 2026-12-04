@@ -108,11 +108,24 @@ button.cortex-stufe {
 }
 .cortex-wochentage {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7em, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(5.6em, 1fr));
   gap: var(--s2);
 }
 .cortex-wochentage label {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: 4px;
+}
+.cortex-wochentage .minuten-feld {
+  gap: 4px;
+}
+.cortex-wochentage .minuten-feld input {
+  width: 3.4em;
+  min-height: 28px;
+  padding: 0 6px;
+  font-size: var(--t-s);
+  text-align: center;
+}
+.cortex-wochentage .minuten-feld .gedaempft {
+  font-size: var(--t-xs);
 }

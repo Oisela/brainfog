@@ -288,13 +288,19 @@ describe("SeiteSprache", () => {
     expect(kette.getAttribute("aria-pressed")).toBe("true");
     expect(gemini.getAttribute("aria-pressed")).toBe("false");
 
+    const hinweis = () => ziel.querySelector('[data-testid="sprache-gemini-live-hinweis"]');
+    expect(hinweis()).toBeNull();
+
     await klick(gemini);
     expect(gemini.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem(GESPRAECHSWEG_KEY)).toBe("gemini_live");
+    // #1329: Gemini Live replaces only the spoken conversation.
+    expect(hinweis()!.textContent).toContain("Ersetzt nur das gesprochene Gespräch");
 
     await klick(kette);
     expect(kette.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem(GESPRAECHSWEG_KEY)).toBe("kette");
+    expect(hinweis()).toBeNull();
   });
 
   it("says where the voice goes for each choice (0.8, N4)", async () => {

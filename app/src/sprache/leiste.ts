@@ -108,12 +108,16 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   // The round in flight: how long the talk was, which block played before, whether a new one came,
   // how many sentences of the answer were handed to the voice, and the one still being said.
   type Runde = {
+    frage: string;
     laenge: number;
     block: string | null;
     neu: boolean;
     gesagt: number;
     lesen: AbortController | null;
     kette: Promise<void> | null;
+    vorgeladen: Set<string>;
+    /** Queued sentences that have not started yet, in order. */
+    offen: string[];
   };
   let runde: Runde | null = null;
   let lesen: AbortController | null = null;
@@ -121,15 +125,31 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   chat.abonniere(() => {
     const c = chat.zustand();
     if (runde && c.spielt && c.spielt.block !== runde.block) runde.neu = true;
-    // Only the press of "Anhalten": a question in between holds the board while its answer is read.
-    if (c.angehalten && !angehalten) lesen?.abort();
+    // Only the press of "Anhalten" or learner speaking into the tutor: drop remaining sentences.
+    if ((c.angehalten && !angehalten) || c.stimme === "nimmt_auf") lesen?.abort();
     angehalten = c.angehalten;
   });
   /** Sentences one after another; a new block of the board or "Anhalten" drops what is left. */
   function sage(r: Runde, liste: string[]) {
     for (const satz of liste) {
       const signal = (r.lesen ??= lesen = new AbortController()).signal;
-      const los = () => (r.neu || signal.aborted ? undefined : spricht(satz, signal));
+      // Only the sentence right behind the playing one is pre-synthesized: every pre-synthesis
+      // is paid for, and a dropped one would be paid for twice.
+      const vorladen = (n: string) => {
+        if (r.neu || signal.aborted || r.vorgeladen.has(n)) return;
+        r.vorgeladen.add(n);
+        void api.vorladen?.(n).catch(() => {});
+      };
+      if (r.kette) {
+        r.offen.push(satz);
+        if (r.offen.length === 1) vorladen(satz);
+      }
+      const los = () => {
+        if (r.neu || signal.aborted) return undefined;
+        if (r.offen[0] === satz) r.offen.shift();
+        if (r.offen[0]) vorladen(r.offen[0]);
+        return spricht(satz, signal);
+      };
       const p = r.kette ? r.kette.then(los) : Promise.resolve(los());
       r.kette = p;
       void p.then(() => {
@@ -142,10 +162,20 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   const beobachte = () => {
     const s = steuerung.zustand();
     const verlauf = s.stand?.verlauf ?? [];
-    if (s.frage !== null && !runde) {
+    if (s.frage !== null && (!runde || runde.frage !== s.frage)) {
       lesen?.abort();
       const block = chat.zustand().spielt?.block ?? null;
-      runde = { laenge: verlauf.length, block, neu: false, gesagt: 0, lesen: null, kette: null };
+      runde = {
+        frage: s.frage,
+        laenge: verlauf.length,
+        block,
+        neu: false,
+        gesagt: 0,
+        lesen: null,
+        kette: null,
+        vorgeladen: new Set(),
+        offen: [],
+      };
     }
     const r = runde;
     if (!r) return;

@@ -784,3 +784,57 @@
 .pdf-notiz-text textarea {
   width: 100%;
 }
+/* pdf.js's own editor pieces under our base styles: the bar of a chosen stroke stays small and its
+   color a round dot (base.css would stretch them to full button height). */
+.pdf-blatt .editToolbar button,
+.pdf-blatt .editToolbar input {
+  min-height: 0;
+}
+/* !important: pdf.js nests its own rules deeper than ours, and WebKit draws the native color
+   field unless its appearance is taken away. */
+.basicColorPicker {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  box-sizing: border-box !important;
+  flex: none !important;
+  width: 18px !important;
+  min-width: 18px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  margin: 0 5px !important;
+  padding: 0 !important;
+  border: 1px solid var(--rule-stark) !important;
+  border-radius: 50% !important;
+  background: none !important;
+  overflow: hidden;
+  cursor: pointer;
+}
+.basicColorPicker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.basicColorPicker::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+}
+/* A small cross in place of pdf.js's large pen and marker pointers: the line starts exactly at it. */
+.pdf-blatt {
+  --editorInk-editing-cursor: crosshair;
+  --editorFreeHighlight-editing-cursor: crosshair;
+  --editorHighlight-editing-cursor: text;
+}
+
+/* No visible handle any more: the bar's "Aufs Whiteboard" lays the text, Ctrl + drag carries it. */
+.pdf-text-griff {
+  transform: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.strg-gedrueckt .pdf-text-griff {
+  pointer-events: auto;
+  cursor: grab;
+}

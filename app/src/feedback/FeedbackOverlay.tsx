@@ -15,7 +15,7 @@ import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildsc
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 
 /** How long "Danke, gespeichert." stays before the overlay closes by itself. */
-const DANKE_MS = 1200;
+const DANKE_MS = 650;
 
 export const ARTEN: { wert: FeedbackArt; name: string }[] = [
   { wert: "fehler", name: "Fehler" },
@@ -341,6 +341,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
   return (
     <Dialog
+      portal
       schleier={false}
       className="feedback"
       label="Feedback"
@@ -352,7 +353,21 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       onKeyDown={onKeyDown}
       {...{ [FEEDBACK_UI]: "" }}
     >
-      <div className="auswahl feedback-art" role="group" aria-label="Art des Feedbacks">
+      <div className="feedback-kopf">
+        <span className="feedback-titel">Feedback</span>
+        <button
+          type="button"
+          className="feedback-kopf-zu"
+          disabled={danke}
+          aria-label="Feedback schließen"
+          title="Schließen (Esc)"
+          onClick={onSchliesse}
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="feedback-art" role="group" aria-label="Art des Feedbacks">
         {ARTEN.map((a) => (
           <button
             key={a.wert}
@@ -366,16 +381,22 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           </button>
         ))}
       </div>
-      <textarea
-        ref={feld}
-        value={text}
-        rows={4}
-        placeholder="Was ist dir aufgefallen? Ein Satz genügt."
-        aria-label="Feedback"
-        disabled={danke}
-        onChange={(e) => setText(e.target.value)}
-      />
-      <FeldDiktat feld={feld} wert={text} onWert={setText} deaktiviert={danke} />
+
+      <div className="feedback-feld-box">
+        <textarea
+          ref={feld}
+          value={text}
+          rows={4}
+          placeholder="Was ist dir aufgefallen? Ein Satz genügt."
+          aria-label="Feedback"
+          disabled={danke}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <div className="feedback-feld-mikro">
+          <FeldDiktat feld={feld} wert={text} onWert={setText} deaktiviert={danke} />
+        </div>
+      </div>
+
       {markierungen.length > 0 && (
         <ol className="feedback-markierungen" aria-label="Markierungen">
           {markierungen.map((m) => (
@@ -404,50 +425,47 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           ))}
         </ol>
       )}
-      <div className="feedback-zeile">
-        <label className="feedback-bild">
-          <input type="checkbox" checked={mitBild} disabled={danke} onChange={(e) => setMitBild(e.target.checked)} />
-          <span>{bildText(markierungen.length > 0)}</span>
-        </label>
+
+      {anhaenge.length > 0 && (
+        <ul className="feedback-anhaenge" aria-label="Eigene Bilder">
+          {anhaenge.map((a) => (
+            <li key={a.schluessel}>
+              <img src={a.dataUrl} alt={`Vorschau von ${a.name}`} title={a.name} />
+              <button
+                type="button"
+                className="feedback-anhang-weg"
+                disabled={danke}
+                aria-label={`${a.name} entfernen`}
+                title="Entfernen"
+                onClick={() => entferneAnhang(a)}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <input
+        ref={dateiwahl}
+        type="file"
+        hidden
+        multiple
+        accept="image/png,image/jpeg,image/webp"
+        aria-label="Bilder auswählen"
+        data-testid="feedback-dateiwahl"
+        onChange={(e) => {
+          const dateien = Array.from(e.target.files ?? []);
+          // Otherwise picking the same file again after removing it fires no change.
+          e.target.value = "";
+          haengeAn(dateien);
+        }}
+      />
+
+      <div className="feedback-werkzeuge">
         <button type="button" disabled={danke} onClick={starteMarkieren}>
           Stelle markieren <kbd>Alt+M</kbd>
         </button>
-      </div>
-      <div className="feedback-zeile">
-        {anhaenge.length > 0 && (
-          <ul className="feedback-anhaenge" aria-label="Eigene Bilder">
-            {anhaenge.map((a) => (
-              <li key={a.schluessel}>
-                <img src={a.dataUrl} alt={`Vorschau von ${a.name}`} title={a.name} />
-                <button
-                  type="button"
-                  className="feedback-anhang-weg"
-                  disabled={danke}
-                  aria-label={`${a.name} entfernen`}
-                  title="Entfernen"
-                  onClick={() => entferneAnhang(a)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <input
-          ref={dateiwahl}
-          type="file"
-          hidden
-          multiple
-          accept="image/png,image/jpeg,image/webp"
-          aria-label="Bilder auswählen"
-          data-testid="feedback-dateiwahl"
-          onChange={(e) => {
-            const dateien = Array.from(e.target.files ?? []);
-            // Otherwise picking the same file again after removing it fires no change.
-            e.target.value = "";
-            haengeAn(dateien);
-          }}
-        />
         <button
           type="button"
           className="feedback-bild-knopf"
@@ -458,10 +476,35 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           Bild anhängen <kbd>Strg+V</kbd>
         </button>
       </div>
-      <div className="feedback-zeile">
-        <Schalter an={sperrt} disabled={danke} onWechsel={setSperrt}>
-          Sperrt das Lernen
-        </Schalter>
+
+      <div className="feedback-optionen">
+        <label className="feedback-bild">
+          <input type="checkbox" checked={mitBild} disabled={danke} onChange={(e) => setMitBild(e.target.checked)} />
+          <span>{bildText(markierungen.length > 0)}</span>
+        </label>
+        <div className="feedback-sperrt">
+          <Schalter an={sperrt} disabled={danke} onWechsel={setSperrt}>
+            Sperrt das Lernen
+          </Schalter>
+        </div>
+      </div>
+
+      <div className="feedback-fuss">
+        <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">
+          {danke
+            ? "Danke, gespeichert."
+            : sendet
+              ? "Wird gespeichert …"
+              : fehler
+              ? `Nicht gespeichert: ${fehler}`
+              : zieht
+                ? "Loslassen hängt das Bild an."
+                : bildFehler
+                  ? bildFehler
+                  : fehlerZahl > 0
+                ? `${fehlerZahl === 1 ? "1 Konsolenfehler wird" : `${fehlerZahl} Konsolenfehler werden`} angehängt.`
+                : "Esc schließt, Entwurf bleibt."}
+        </p>
         <span className="feedback-knoepfe">
           <button type="button" className="feedback-schliessen" disabled={danke} onClick={onSchliesse}>
             Schließen
@@ -471,21 +514,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           </button>
         </span>
       </div>
-      <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">
-        {danke
-          ? "Danke, gespeichert."
-          : sendet
-            ? "Wird gespeichert …"
-            : fehler
-            ? `Nicht gespeichert: ${fehler}`
-            : zieht
-              ? "Loslassen hängt das Bild an."
-              : bildFehler
-                ? bildFehler
-                : fehlerZahl > 0
-              ? `Esc schließt, der Text bleibt dir erhalten. ${fehlerZahl === 1 ? "Ein Konsolenfehler wird" : `${fehlerZahl} Konsolenfehler werden`} angehängt.`
-              : "Esc schließt, der Text bleibt dir erhalten."}
-      </p>
     </Dialog>
   );
 }

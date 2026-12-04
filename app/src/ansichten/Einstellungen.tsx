@@ -5,8 +5,13 @@ import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
 import {
+  AKZENTE,
+  akzentHex,
   APPLET_BREITE_MAX,
   APPLET_BREITE_MIN,
+  aufgeloestesThema,
+  GRUND_DUNKEL,
+  GRUND_HELL,
   LESETEXT_MAX,
   LESETEXT_MIN,
   STANDARD,
@@ -18,6 +23,7 @@ import { SeiteDaten } from "../einstellungen/SeiteDaten";
 import { SeiteDateien } from "../einstellungen/SeiteDateien";
 import { GeraetEinstellung } from "../einstellungen/GeraetEinstellung";
 import { SeiteMcp } from "../einstellungen/SeiteMcp";
+import { SeiteSchreiben } from "../einstellungen/SeiteSchreiben";
 import { SeiteSprache } from "../einstellungen/SeiteSprache";
 import { Zeile } from "../einstellungen/Zeile";
 import { KalenderEinstellung, WetterEinstellung } from "../einstellungen/SeiteHeute";
@@ -132,10 +138,18 @@ function Pruefungstermine() {
 function SeiteDarstellung() {
   const [d, setzeDarstellung] = useDarstellung();
   const { melde } = useGespeichert();
+  const [bearbeiteModus, setBearbeiteModus] = useState<"hell" | "dunkel">(() => aufgeloestesThema(d.thema));
   const aendere = (teil: Partial<Darstellung>) => {
     setzeDarstellung(teil);
     melde("darstellung");
   };
+  const akzentWert = bearbeiteModus === "dunkel" ? d.akzentDunkel : d.akzentHell;
+  const akzentFarbe = akzentHex(akzentWert, bearbeiteModus);
+  const istEigenAkzent = !AKZENTE.some((a) => a.id === akzentWert);
+  const grundListe = bearbeiteModus === "dunkel" ? GRUND_DUNKEL : GRUND_HELL;
+  const grundWert = bearbeiteModus === "dunkel" ? d.grundDunkel : d.grundHell;
+  const grundAktiv = grundListe.find((g) => g.id === grundWert) ?? grundListe[0];
+
   return (
     <>
       <section id="e-aussehen" aria-labelledby="h-aussehen">
@@ -149,9 +163,106 @@ function SeiteDarstellung() {
               { wert: "hell", titel: "Hell" },
               { wert: "dunkel", titel: "Dunkel" },
             ]}
-            onWahl={(thema) => aendere({ thema })}
+            onWahl={(thema) => {
+              aendere({ thema });
+              if (thema === "hell" || thema === "dunkel") setBearbeiteModus(thema);
+            }}
           />
         </Zeile>
+
+        <Zeile
+          name="Farben bearbeiten für"
+          hilfe="Hell und Dunkel merken sich Hintergrund und Akzentfarbe getrennt."
+        >
+          <Wahl
+            name="Modus für Farben"
+            wert={bearbeiteModus}
+            optionen={[
+              { wert: "hell", titel: "Hell" },
+              { wert: "dunkel", titel: "Dunkel" },
+            ]}
+            onWahl={setBearbeiteModus}
+          />
+        </Zeile>
+
+        <Zeile name={`Hintergrund (${bearbeiteModus === "dunkel" ? "Dunkel" : "Hell"})`}>
+          <div className="farbwahl-reihe" role="group" aria-label="Hintergrund">
+            {grundListe.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                className="grund-knopf"
+                aria-pressed={grundWert === g.id}
+                onClick={() =>
+                  aendere(bearbeiteModus === "dunkel" ? { grundDunkel: g.id as Darstellung["grundDunkel"] } : { grundHell: g.id as Darstellung["grundHell"] })
+                }
+              >
+                <span className="grund-muster" style={{ background: g.farbe }} aria-hidden="true">
+                  <i style={{ background: g.flaeche }} />
+                </span>
+                {g.titel}
+              </button>
+            ))}
+          </div>
+        </Zeile>
+
+        <Zeile name={`Akzentfarbe (${bearbeiteModus === "dunkel" ? "Dunkel" : "Hell"})`}>
+          <div className="farbwahl-reihe" role="group" aria-label="Akzentfarbe">
+            {AKZENTE.map((a) => {
+              const hex = a[bearbeiteModus];
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  className="akzent-punkt"
+                  aria-label={a.titel}
+                  title={a.titel}
+                  aria-pressed={akzentWert === a.id}
+                  style={{ background: hex }}
+                  onClick={() => aendere(bearbeiteModus === "dunkel" ? { akzentDunkel: a.id } : { akzentHell: a.id })}
+                />
+              );
+            })}
+            <label
+              className={`akzent-eigen${istEigenAkzent ? " an" : ""}`}
+              title="Eigene Akzentfarbe wählen"
+            >
+              <input
+                type="color"
+                aria-label="Eigene Akzentfarbe"
+                value={akzentFarbe}
+                onChange={(e) =>
+                  aendere(bearbeiteModus === "dunkel" ? { akzentDunkel: e.target.value } : { akzentHell: e.target.value })
+                }
+              />
+              <span className="akzent-eigen-punkt" style={{ background: akzentFarbe }} aria-hidden="true" />
+              Eigene
+            </label>
+          </div>
+        </Zeile>
+
+        <div
+          className="farben-vorschau"
+          style={{
+            background: grundAktiv.farbe,
+            color: bearbeiteModus === "dunkel" ? "#e6e8ea" : "#1a1d23",
+            borderColor: bearbeiteModus === "dunkel" ? "#3b4147" : "#cdd1d5",
+          }}
+        >
+          <span
+            className="farben-vorschau-karte"
+            style={{
+              background: grundAktiv.flaeche,
+              borderColor: bearbeiteModus === "dunkel" ? "#2d3238" : "#dce0e3",
+            }}
+          >
+            <span>Vorschau ({bearbeiteModus === "dunkel" ? "Dunkel" : "Hell"})</span>
+            <span className="farben-vorschau-knopf" style={{ background: akzentFarbe, color: bearbeiteModus === "dunkel" ? "#16181a" : "#fff" }}>
+              Akzent
+            </span>
+          </span>
+        </div>
+
         <Zeile name="Dichte" hilfe="Kompakt rückt alles enger zusammen, die Schrift bleibt gleich.">
           <Wahl
             name="Dichte"
@@ -223,44 +334,47 @@ function SeiteDarstellung() {
             onWahl={(breite) => aendere({ breite })}
           />
         </Zeile>
-        <Zeile name="Applet in der Lektion" hilfe="Das Applet ist die Bühne; hier steht es.">
-          <Wahl
-            name="Lage des Applets"
-            wert={d.appletLage}
-            optionen={[
-              { wert: "links", titel: "Links" },
-              { wert: "mitte", titel: "Mitte" },
-              { wert: "rechts", titel: "Rechts" },
-            ]}
-            onWahl={(appletLage) => aendere({ appletLage })}
-          />
-        </Zeile>
-        <Zeile name="Denkfeld" hilfe="Unten: Schritte und Denkfeld teilen sich eine Spalte, das Applet wird größer.">
-          <Wahl
-            name="Lage des Denkfelds"
-            wert={d.denkfeld}
-            optionen={[
-              { wert: "rechts", titel: "Eigene Spalte" },
-              { wert: "unten", titel: "Unter den Schritten" },
-            ]}
-            onWahl={(denkfeld) => aendere({ denkfeld })}
-          />
-        </Zeile>
-        <Zeile name="Breite des Applets" hilfe="Im Verhältnis zur Spalte mit den Schritten.">
-          <label className="regler">
-            <input
-              type="range"
-              min={APPLET_BREITE_MIN}
-              max={APPLET_BREITE_MAX}
-              step={0.1}
-              value={d.appletBreite}
-              aria-label="Breite des Applets"
-              onChange={(e) => aendere({ appletBreite: Number(e.target.value) })}
+        <details className="einst-alt">
+          <summary className="klein gedaempft">Alter Lektionsspieler (veraltet – nur noch für frühere Lektionen)</summary>
+          <Zeile name="Applet in der Lektion" hilfe="Das Applet ist die Bühne; hier steht es.">
+            <Wahl
+              name="Lage des Applets"
+              wert={d.appletLage}
+              optionen={[
+                { wert: "links", titel: "Links" },
+                { wert: "mitte", titel: "Mitte" },
+                { wert: "rechts", titel: "Rechts" },
+              ]}
+              onWahl={(appletLage) => aendere({ appletLage })}
             />
-            <span className="regler-wert">{d.appletBreite.toFixed(1).replace(".", ",")} : 1</span>
-          </label>
-        </Zeile>
-        <SpielerSkizze d={d} />
+          </Zeile>
+          <Zeile name="Denkfeld" hilfe="Unten: Schritte und Denkfeld teilen sich eine Spalte, das Applet wird größer.">
+            <Wahl
+              name="Lage des Denkfelds"
+              wert={d.denkfeld}
+              optionen={[
+                { wert: "rechts", titel: "Eigene Spalte" },
+                { wert: "unten", titel: "Unter den Schritten" },
+              ]}
+              onWahl={(denkfeld) => aendere({ denkfeld })}
+            />
+          </Zeile>
+          <Zeile name="Breite des Applets" hilfe="Im Verhältnis zur Spalte mit den Schritten.">
+            <label className="regler">
+              <input
+                type="range"
+                min={APPLET_BREITE_MIN}
+                max={APPLET_BREITE_MAX}
+                step={0.1}
+                value={d.appletBreite}
+                aria-label="Breite des Applets"
+                onChange={(e) => aendere({ appletBreite: Number(e.target.value) })}
+              />
+              <span className="regler-wert">{d.appletBreite.toFixed(1).replace(".", ",")} : 1</span>
+            </label>
+          </Zeile>
+          <SpielerSkizze d={d} />
+        </details>
         <p className="zuruecksetzen">
           <button onClick={() => aendere({ ...STANDARD })}>Darstellung zurücksetzen</button>
         </p>
@@ -273,10 +387,16 @@ function SeiteLernen() {
   return (
     <>
       <section id="e-lernen" aria-labelledby="h-lernzeit">
-        <h2 id="h-lernzeit">Lernzeit</h2>
-        <PausenEinstellung />
+        <h2 id="h-lernzeit">Lernzeit & Tagesziel</h2>
         <Tagesgrenze />
         <LernzeitJeTag />
+      </section>
+      <section id="e-pausen" aria-labelledby="h-pausen">
+        <h2 id="h-pausen">Timer & Pausen</h2>
+        <PausenEinstellung />
+      </section>
+      <section id="e-karten" aria-labelledby="h-karten">
+        <h2 id="h-karten">Karten (Wiederholen)</h2>
         <KartenGrenzenEinstellung />
       </section>
       <section id="e-stufen" aria-labelledby="h-stufen">
@@ -287,23 +407,6 @@ function SeiteLernen() {
         </h2>
         <StufenZahlen />
       </section>
-      <section id="e-heute" aria-labelledby="h-auf-heute">
-        <h2 id="h-auf-heute">
-          <Hilfe name="Auf „Heute“" text="Beides ist aus, bis du es einträgst, und bleibt nur auf diesem Gerät.">
-            Auf „Heute“
-          </Hilfe>
-        </h2>
-        <WetterEinstellung />
-        <KalenderEinstellung />
-      </section>
-      <section id="e-nachrichten" aria-labelledby="h-nachrichten">
-        <h2 id="h-nachrichten">
-          <Hilfe name="Nachrichten" text="Aus, bis du sie einschaltest. Erst dann ruft die App diese Adressen ab, höchstens alle vier Stunden. Quellen und Themen gelten auf allen Geräten.">
-            Nachrichten
-          </Hilfe>
-        </h2>
-        <NachrichtenEinstellung />
-      </section>
       <section id="e-termine" aria-labelledby="h-termine">
         <h2 id="h-termine">
           <Hilfe name="Prüfungstermine" text="Kommen aus dem Feld datum im Fach. Ändern geht im Fach selbst.">
@@ -311,6 +414,16 @@ function SeiteLernen() {
           </Hilfe>
         </h2>
         <Pruefungstermine />
+      </section>
+      <section id="e-heute" aria-labelledby="h-auf-heute">
+        <details className="einst-alt">
+          <summary id="h-auf-heute" className="klein gedaempft">
+            Wetter, Kalender & Nachrichten (derzeit auf Home ausgeblendet)
+          </summary>
+          <WetterEinstellung />
+          <KalenderEinstellung />
+          <NachrichtenEinstellung />
+        </details>
       </section>
     </>
   );
@@ -336,7 +449,13 @@ function SeiteVerbindungen() {
 function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   return (
     <>
-      <TutorModelle onVerbindungen={() => onSeite("verbindungen")} />
+      <TutorModelle
+        onVerbindungen={() => onSeite("verbindungen")}
+        onLiveModus={() => {
+          onSeite("sprache");
+          setTimeout(() => document.getElementById("e-sprache-live")?.scrollIntoView?.(), 0);
+        }}
+      />
       <section id="e-tutor" aria-labelledby="h-tutor">
         <h2 id="h-tutor">Sitzungen</h2>
         <TutorStandard />
@@ -402,6 +521,8 @@ function SeitenInhalt({ seite, onSeite }: { seite: SeiteId; onSeite: (s: SeiteId
       return <SeiteTutor onSeite={onSeite} />;
     case "sprache":
       return <SeiteSprache />;
+    case "schreiben":
+      return <SeiteSchreiben />;
     case "dateien":
       return <SeiteDateien />;
     case "daten":

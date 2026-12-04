@@ -56,7 +56,7 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 | `schreib_sitzung` | `notiz`, `dauer_s`, `woerter_vorher`, `woerter_nachher`, `stufe` | beim Schließen eines Texts. `stufe` ist `aus`, `woerter` oder `saetze`, die zuletzt eingestellte. |
 | `schreibfehler` | `notiz`, `falsch`, `richtig`, `versuche`, `loesung_gezeigt` | wenn eine Marke der Rechtschreibung gelöst ist. `versuche` ≥ 1 zählt die Bestätigungen bis zur richtigen Schreibung, `loesung_gezeigt` ist `true`, wenn die Lösung dastand. |
 | `ueberdacht` | `notiz`, `anmerkungen`, `vorschlaege`, `angenommen`, `abgelehnt`, `selbst_geloest` | nach einem Durchgang „Überdenken“, wenn der Text geschlossen oder neu überdacht wird. Alles ganze Zahlen ≥ 0. |
-| `auftrag_geprueft` | `notiz`, `auftrag`, `erfuellt`, `offen`, `unklar`, `punkte` | nach „Überdenken“ mit Auftrag. `auftrag` ist die ID der Auftrag-Datei, die drei Zahlen zählen die Punkte. `punkte` ist eine Liste `{punkt, stand, frage?}`: `punkt` der Text des Punkts, `stand` `erfuellt`, `offen` oder `unklar`, `frage` die kurze Frage des Coachs. |
+| `auftrag_geprueft` | `notiz`, `auftrag`, `erfuellt`, `offen`, `unklar`, `punkte`, `stand` | nach „Überdenken“ mit Auftrag. `auftrag` ist die ID der Auftrag-Datei, die drei Zahlen zählen die Punkte in `punkte` (nur die inhaltlichen; Wörter und Termin zählt die App, nie die KI). `punkte` ist eine Liste `{punkt, stand, frage?}`: `punkt` der Text des Punkts, `stand` `erfuellt`, `offen` oder `unklar`, `frage` die kurze Frage des Coachs. `stand` ist der Stand des Texts, den die KI gelesen hat (wie ihn `notizen` beim Lesen liefert): Ein Urteil gehört zu einer Fassung des Texts. |
 | `eigenes_wort` | `wort` | der Nutzer sagt „Das Wort stimmt“. |
 | `eigenes_wort_weg` | `wort` | er nimmt es in den Einstellungen wieder heraus. |
 
@@ -66,9 +66,10 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 ```
 
 ### Nur gerechnet (Regel 7)
-- **Eigene Wörter:** je `wort` (genau so, wie es geschrieben ist) gilt das jüngste Ereignis nach `t`; ist es `eigenes_wort`, ist das Wort eigenes. Als Log statt als Datei, damit zwei Geräte beim Sync nie dieselbe Datei ändern.
+Wörter und Punkttexte werden verglichen, nachdem sie getrimmt und in Unicode-NFC gebracht sind (wie die Wortliste). Haben zwei Ereignisse dasselbe `t`, gilt die spätere Zeile im Log.
+- **Eigene Wörter:** je `wort` (verglichen wie oben) gilt das jüngste Ereignis nach `t`; ist es `eigenes_wort`, ist das Wort eigenes. Als Log statt als Datei, damit zwei Geräte beim Sync nie dieselbe Datei ändern.
 - **Wörter zum Üben:** je Paar `falsch` → `richtig` die Zahl der `schreibfehler` und wie viele davon mit `loesung_gezeigt`.
-- **Stand des Auftrags:** je Punkt das jüngste `auftrag_geprueft` desselben `auftrag`, in dem der Punkt mit genau diesem Text vorkommt. Ein Punkt ohne solches Ereignis ist ungeprüft. Der Punkt mit den Wörtern kommt immer aus dem Zählen, nie aus dem Log.
+- **Stand des Auftrags:** je Punkt das jüngste `auftrag_geprueft` desselben `auftrag`, in dem der Punkt mit genau diesem Text vorkommt. Ein Punkt ohne solches Ereignis ist ungeprüft. Ist der Text seit dem Urteil geändert (anderer `stand`), bleibt das Urteil stehen, gilt aber als veraltet, bis neu überdacht wird. Der Punkt mit den Wörtern kommt immer aus dem Zählen, nie aus dem Log.
 - **Zuletzt geöffnet:** die Texte der jüngsten `schreib_sitzung`, neueste zuerst.
 
 Unbekannte Felder und Arten werden übergangen. Eine kaputte Zeile kostet nur sich (Regel 6).

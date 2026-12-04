@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { protokolliere, type BrettEreignis } from "./api";
 import { imBlock, lesezeit } from "./block";
 import { BrettFlaeche } from "./BrettFlaeche";
 import type { Kiste } from "./geometrie";
 import { FORMEL_DAUER, FormelSpiel, ZeileAntippen } from "./formel/Rechenzeile";
 import { Text } from "./karten";
-import { bezug, kennung, kurzText, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
+import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
 import { chat, spricht } from "./chat";
 import { abonniereDran, LEKTION_WEITER, plan, planDran, planWeiter } from "./lektion";
 import { tempo } from "./tempo";
@@ -33,14 +34,32 @@ function weiterBeiMehr<T extends { n: number; ruht: boolean }>(g: T, b: Block | 
 }
 
 /**
+ * On the Tutor page the steps stand inside the tutor (`.hans-schritte-platz`, HansLeiste.tsx), not
+ * loose on the board; `children` learns where, because there back and on are two arrows.
+ */
+function ImTutor({ children }: { children: (imTutor: boolean) => ReactNode }) {
+  const hier = useRef<HTMLSpanElement>(null);
+  const [ziel, setZiel] = useState<Element | null>(null);
+  useEffect(() => {
+    setZiel(hier.current?.closest(".tutor-whiteboard") ? document.querySelector(".hans-schritte-platz") : null);
+  }, []);
+  return (
+    <>
+      <span ref={hier} hidden />
+      {ziel ? createPortal(children(true), ziel) : children(false)}
+    </>
+  );
+}
+
+/**
  * A board played step by step (B6): it opens at step 1, "Weiter" and Enter show the next, "Zurück"
  * the one before, and a finished board plays again "Von vorn". The step's sentence stands below
  * as a subtitle. A step laid live shows at once only when he stands at the last one; elements
  * without a step always show.
  *
  * Back to the tutor (B7): at the last step "Weiter" asks the tutor in Hans' bar for the next one,
- * with the board and step as context, "Stopp" ends that, and "Frage dazu" at an element puts it
- * into that bar's field. With `aendern` he writes and moves on the board himself.
+ * with the board and step as context, and "Stopp" ends that. With `aendern` he writes and moves
+ * on the board himself.
  *
  * A block (0.6, A2) plays by itself: each of its steps stands until its sentence is said (`spricht`
  * in `chat.ts`: the voice, without one the time to read it by the tempo), with its fleeting signs;
@@ -251,13 +270,6 @@ export function BrettAbspielen({
   // Without a listening tutor "Weiter" at the last step has nothing to do (UI-KLEIN V4); Enter still says why.
   const hoert = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [hinweis, setHinweis] = useState<string | null>(null);
-  // The element under the pointer or in focus shows its "Frage dazu"; nine at once hid the board (UI-KLEIN V1).
-  const [zeigt, setZeigt] = useState<string | null>(null);
-  const merke = (e: { target: EventTarget }) => {
-    const t = e.target as Element;
-    // On its own button the element stays the shown one, so the pointer can reach it.
-    if (!t.closest(".brett-nachfrage")) setZeigt(t.closest(".brett-el")?.getAttribute("data-id") ?? null);
-  };
   const weiter = () => {
     // Read now, not from the last render: a second Enter right after the first must not send again.
     // A block waits only once it is played; before that Enter does nothing.
@@ -347,27 +359,6 @@ export function BrettAbspielen({
       const { vorlauf, dauer: d } = zeitVon(j);
       return <Zeichen key={`${akt!.id}:${j}`} zeiger={akt!.schritte[j - 1].zeiger!} kisten={k} elemente={stand.elemente} ab={vorlauf} dauer={d - vorlauf + (bleibt(j) ? zeitVon(j + 1).dauer : 0)} />;
     }),
-    ...stand.elemente.flatMap((el) => {
-      // Not at his pen strokes: a written line would be dozens of buttons.
-      const kiste = el.art !== "strich" && k.get(el.id);
-      return kiste
-        ? [
-            <button
-              key={el.id}
-              type="button"
-              className={el.id === zeigt ? "brett-nachfrage zeigt" : "brett-nachfrage"}
-              style={{ left: kiste.x + kiste.b, top: kiste.y }}
-              aria-label={`Frage dazu: ${kurzText(el)}`}
-              title="Frage dazu"
-              // The click is the button's, not the start of a pan.
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => legeVor(bezug(el), kennung(el))}
-            >
-              ?<span> Frage dazu</span>
-            </button>,
-          ]
-        : [];
-    }),
   ];
   const tutorTeil = (
     <>
@@ -385,7 +376,7 @@ export function BrettAbspielen({
   );
 
   return (
-    <div className="brett-abspielen" ref={rahmen} onPointerOver={merke} onFocus={merke} onPointerLeave={() => setZeigt(null)}>
+    <div className="brett-abspielen" ref={rahmen}>
       <FormelSpiel.Provider value={schreibt}>
       <ZeileAntippen.Provider value={tippbar ? (kachel, zeile) => void uebungFrage(stand.id, { kachel, zeile }) : null}>
       <BrettFlaeche
@@ -403,7 +394,7 @@ export function BrettAbspielen({
           protokolliere({ art: "wb_gezeigt", brett: stand.id, wer: "ich", stelle }).catch((f) => setHinweis(String(f)));
         }}
         blick={bs && { id: bs.kachel, schritt: `${akt?.id}:${spiel.n}`, mit: spiel.ruht ? undefined : bs.zeiger?.flatMap((z) => [z.stelle.kachel, ...(z.nach ? [z.nach.kachel] : [])]), gruppe: akt?.kacheln }}
-        leiste={
+        leiste={<ImTutor>{(imTutor) =>
           block ? (
             // "Weiter" stands in the tutor bar; here only what the round does and a notice.
             (legt || hinweis) && (
@@ -413,8 +404,15 @@ export function BrettAbspielen({
             )
           ) : s.anzahl > 0 && (
               <div className="brett-schritte" role="toolbar" aria-label="Schritte">
-                <button type="button" disabled={s.pos === 0} onClick={() => setPos(s.pos - 1)}>
-                  Zurück
+                <button
+                  type="button"
+                  className={imTutor ? "schritt-pfeil" : undefined}
+                  aria-label={imTutor ? "Zurück" : undefined}
+                  title={imTutor ? "Zurück" : undefined}
+                  disabled={s.pos === 0}
+                  onClick={() => setPos(s.pos - 1)}
+                >
+                  {imTutor ? "←" : "Zurück"}
                 </button>
                 <span className="brett-schritt-nr" aria-live="polite">
                   Schritt {s.pos + 1} von {s.anzahl}
@@ -426,11 +424,19 @@ export function BrettAbspielen({
                 )}
                 <button
                   type="button"
+                  className={imTutor ? "schritt-pfeil" : undefined}
+                  aria-label={imTutor ? (letzter ? "Weiter mit Tutor" : "Weiter") : undefined}
                   disabled={letzter && (legt || !hoert)}
-                  title={letzter ? (hoert ? "Der Tutor legt den nächsten Schritt" : "Letzter Schritt, kein Tutor verbunden") : undefined}
+                  title={letzter ? (hoert ? "Der Tutor legt den nächsten Schritt" : "Letzter Schritt, kein Tutor verbunden") : imTutor ? "Weiter" : undefined}
                   onClick={weiter}
                 >
-                  {letzter ? "Weiter mit Tutor" : "Weiter"} <kbd>Enter</kbd>
+                  {imTutor ? (
+                    "→"
+                  ) : (
+                    <>
+                      {letzter ? "Weiter mit Tutor" : "Weiter"} <kbd>Enter</kbd>
+                    </>
+                  )}
                 </button>
                 {tutorTeil}
                 {s.satz && (
@@ -440,7 +446,7 @@ export function BrettAbspielen({
                 )}
               </div>
           )
-        }
+        }</ImTutor>}
       />
       </ZeileAntippen.Provider>
       </FormelSpiel.Provider>

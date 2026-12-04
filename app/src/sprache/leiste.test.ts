@@ -23,6 +23,7 @@ function stimme() {
       a.gesprochen.push(satz);
       return new Promise<void>((ja) => (a.fertig = ja));
     }),
+    vorladen: vi.fn(async (_satz: string) => {}),
   };
   return a satisfies LiveApi;
 }
@@ -50,7 +51,7 @@ function tutor() {
       return () => hoerer.delete(f);
     },
     fragt(frage: string) {
-      z = { ...z, frage };
+      z = { ...z, frage, live: null };
       for (const f of hoerer) f();
     },
     /** The answer so far, as it streams. */
@@ -335,5 +336,57 @@ describe("an answer sentence by sentence (LF1)", () => {
       fertig: ["Erste Zeile ohne Punkt"],
       rest: "Zweiter Satz noch offen",
     });
+  });
+
+  it("resets the spoken sentence counter when a follow-up question cuts off a running round", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    steuerung.fragt("Erste Frage");
+    steuerung.schreibt("Das ist der erste Satz. Das ist der zweite Satz. Mehr");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Das ist der erste Satz."]);
+
+    // Follow-up arrives while the first round is still active (`frage` changes, `live` resets).
+    steuerung.fragt("Zweite Frage");
+    steuerung.schreibt("");
+    steuerung.schreibt("Neue Antwort sofort. Und noch ein Satz.");
+    await vi.waitFor(() => expect(api.gesprochen).toContain("Neue Antwort sofort."));
+  });
+
+  it("aborts remaining queued sentences when the learner starts talking without a board playing", async () => {
+    const { api, live, steuerung } = baue();
+    await live.ein();
+    steuerung.fragt("Erklär mal.");
+    steuerung.schreibt("Erster Satz läuft schon. Zweiter Satz wartet noch. Dritter");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Erster Satz läuft schon."]);
+
+    // Learner interrupts: Rust stops sentence 1 (resolving its promise) and reports `beginnt`.
+    api.hoert({ art: "beginnt" });
+    api.fertig();
+    await new Promise((r) => setTimeout(r));
+    expect(api.gesprochen).toEqual(["Erster Satz läuft schon."]);
+  });
+
+  it("prefetches the next queued sentence while the current sentence is playing", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    steuerung.fragt("Erklär den Fluss.");
+    steuerung.schreibt("Der erste Satz wird jetzt gesprochen. Der zweite Satz soll schon vorgeladen sein. Weiter");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Der erste Satz wird jetzt gesprochen."]);
+    expect(api.vorladen).toHaveBeenCalledWith("Der zweite Satz soll schon vorgeladen sein.");
+  });
+
+  it("prefetches only the sentence right behind the playing one, each at most once", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    steuerung.fragt("Erklär den Fluss.");
+    steuerung.schreibt(
+      "Der erste Satz wird jetzt gesprochen. Der zweite Satz ist als Nächster dran. Der dritte Satz kommt viel später. Der vierte Satz kommt ganz zuletzt. Weiter",
+    );
+    await Promise.resolve();
+    expect(api.vorladen).toHaveBeenCalledTimes(1);
+    expect(api.vorladen).toHaveBeenCalledWith("Der zweite Satz ist als Nächster dran.");
   });
 });

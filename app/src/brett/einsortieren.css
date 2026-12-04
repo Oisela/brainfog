@@ -1,24 +1,29 @@
-/* Filing a whiteboard without a Cortex into one on this device (0.7, I6). */
+/* Filing and deleting whiteboards cleanly inline at the right edge of each row (4. 12.). */
 .wb-kachel-gruppe {
-  flex: none;
   display: flex;
-  flex-direction: column;
-  gap: var(--s1);
-  width: min-content;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
 }
 
 .wb-einsortieren {
+  flex: none;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: var(--s1);
 }
 
 .wb-einsortieren-wahl {
-  width: 100%;
-  min-height: var(--knopf-h-klein);
+  width: auto;
+  max-width: 11rem;
+  min-height: 0;
+  height: 24px;
   padding: 0 var(--s2);
   font-size: var(--t-xs);
-  border-radius: var(--r-sm);
+  border-radius: 5px;
 }
 
 .wb-einsortieren-fehler {
@@ -27,10 +32,22 @@
   color: var(--bad);
 }
 
-/* Asking before a whiteboard is deleted (0.8.11, B5): the question wraps under its tile. */
+.wb-kachel-gruppe:has(.wb-loeschen) {
+  flex-wrap: wrap;
+}
+/* Inline delete confirmation right on the row, never colliding with the title. */
 .wb-loeschen {
-  display: flex;
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s1);
+  gap: 4px;
+  max-width: 100%;
+}
+.wb-loeschen button {
+  min-height: 0;
+  height: 24px;
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
 }

@@ -1,36 +1,96 @@
-/* Home, tab "Heute" (0.8.20, S2): one running page, no tiles. Each part is a column of text with its
-   small sketch beside it; only "Dein Tag" is framed. Nothing has a fixed width, so a narrow or wide
-   window only changes line length, never the order (Testpunkt 26). */
-.home-abschnitt {
-  display: flex;
-  gap: var(--s6);
-  align-items: flex-start;
-  max-width: var(--seite-max, none);
-  min-width: 0;
-}
-.home-abschnitt + .home-abschnitt {
-  padding-top: var(--s4);
-}
-.home-inhalt {
+/* Home, tab "Heute" (4. 12.): fixed architectural split page — no floating cards.
+   Left pane: Dein Tag with "Diese Woche" directly below a hairline divider.
+   Right fixed sidebar: single-month scrollable deadline calendar + Prüfungen below a hairline divider. */
+.home-aufbau {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-width: none;
+  width: 100%;
   min-width: 0;
-  display: grid;
-  gap: var(--s3);
 }
-.home-inhalt h2 {
+.home-gitter {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 370px);
+  gap: 0;
+  align-items: stretch;
+}
+@media (max-width: 860px) {
+  .home-gitter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.home-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  padding: var(--s5) var(--s6);
+  min-width: 0;
+}
+.home-rechts {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-left: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--sheet) 45%, var(--paper));
+  min-width: 0;
+}
+@media (max-width: 860px) {
+  .home-links {
+    padding: var(--s4);
+  }
+  .home-rechts {
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+  }
+}
+
+/* Fixed flat page sections — no borders, no rounded boxes, only crisp hairline dividers. */
+.home-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+}
+.home-rechts > .home-karte {
+  padding: var(--s5) var(--s5);
+}
+.home-rechts > .home-karte + .home-karte {
+  border-top: 1px solid var(--rule);
+}
+.home-karte-kopf {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--s2) var(--s3);
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
+.home-karte-kopf h2,
+.home-karte-kopf h3 {
   margin: 0;
 }
-.home-abschnitt > .skizze {
-  flex: none;
+.home-karte-kopf h2 {
+  font-size: var(--t-l);
 }
-@media (max-width: 760px) {
-  .home-abschnitt > .skizze {
-    display: none;
-  }
+.home-karte-kopf h3 {
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+
+/* Integrated "Diese Woche" inside Dein Tag below a clean hairline divider. */
+.home-woche-innen {
+  margin-top: var(--s3);
+  padding-top: var(--s5);
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
 }
 
 .home-liste {
@@ -44,21 +104,21 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s1) var(--s3);
-  padding: var(--s1) 0;
+  gap: var(--s1) var(--s2);
+  padding: 3px 0;
   min-width: 0;
 }
 .home-liste li > button,
 .home-liste li > label,
 .home-liste li > span:first-child {
-  flex: 1 1 16em;
+  flex: 1 1 12em;
   min-width: 0;
   text-align: left;
   overflow-wrap: anywhere;
 }
 .home-liste label {
   display: flex;
-  gap: var(--s3);
+  gap: var(--s2);
   align-items: center;
   cursor: pointer;
 }
@@ -76,13 +136,22 @@
   white-space: nowrap;
 }
 
+.home-pruefungen li {
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--faint);
+}
+.home-pruefungen li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
 .home-pruefungen li > button {
   flex: 0 1 auto;
 }
 .home-bereit {
   flex: 1 1 100%;
   display: grid;
-  gap: var(--s1);
+  gap: 2px;
+  margin-top: 2px;
 }
 
 .home-weiter {
@@ -93,9 +162,145 @@
   margin: 0;
 }
 
-.home-frist-neu,
+/* Single-month scrollable calendar (Fristen). */
+.home-kalender-einzel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.home-monat-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.home-monat-titel {
+  font-size: var(--t-s);
+  font-weight: 600;
+}
+.home-monat-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.home-monat-pfeil {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 4px;
+  font-size: 16px;
+  line-height: 1;
+}
+.home-kal-gitter {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.home-kal-wt {
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+  padding-bottom: 2px;
+}
+.home-kal-tag {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+button.home-kal-tag {
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+button.home-kal-tag:hover {
+  background: var(--faint);
+}
+.home-kal-tag.ist-heute {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
+  color: var(--ink);
+}
+.home-kal-tag.hat-frist {
+  border-color: color-mix(in srgb, var(--due) 65%, transparent);
+  background: color-mix(in srgb, var(--due) 10%, var(--paper));
+}
+.home-kal-tag.hat-pruefung {
+  background: var(--ink);
+  color: var(--sheet);
+  border-color: var(--ink);
+}
+.home-kal-tag.ist-gewaehlt {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+.home-kal-punkt {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--due);
+  margin-top: -1px;
+}
+.home-kal-tag.hat-pruefung .home-kal-punkt,
+.home-kal-tag.ist-gewaehlt .home-kal-punkt {
+  background: currentColor;
+}
+
+/* Clicked date detail box or single compact "next deadline" preview. */
+.home-frist-detail {
+  padding: var(--s2) var(--s3);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--rule));
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.home-frist-detail-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.home-frist-naechste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  width: 100%;
+  min-height: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  text-align: left;
+  font-size: var(--t-s);
+  cursor: pointer;
+}
+.home-frist-naechste:hover {
+  border-color: var(--accent);
+}
+
+.home-frist-neu {
+  margin: 0;
+}
 .home-tiefer {
   margin: 0;
+  padding: var(--s3) var(--s6);
+  border-top: 1px solid var(--rule);
 }
 .home-frist-form {
   display: flex;
@@ -104,7 +309,7 @@
   align-items: center;
 }
 .home-frist-form input {
-  flex: 1 1 16em;
+  flex: 1 1 12em;
   min-width: 0;
 }
 .home-frist-form p {

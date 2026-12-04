@@ -293,6 +293,78 @@ pub(crate) fn waehle<'a>(
     }
 }
 
+/// How ticked pages stand in a source's place in words (#1337), so a dot later reads only them:
+/// „PDF-Seiten 4–5, 30“. Empty without any.
+pub(crate) fn bereiche_text(bereiche: &[(u32, u32)]) -> String {
+    if bereiche.is_empty() {
+        return String::new();
+    }
+    let teile: Vec<String> = bereiche
+        .iter()
+        .map(|(a, b)| spanne(&a.to_string(), &b.to_string()))
+        .collect();
+    format!("{PDF_SEITEN}{}", teile.join(", "))
+}
+
+const PDF_SEITEN: &str = "PDF-Seiten ";
+
+/// The pages [`bereiche_text`] wrote at the start of `abschnitt`, up to a `;`.
+pub(crate) fn bereiche_aus(abschnitt: &str) -> Option<Vec<(u32, u32)>> {
+    let rest = abschnitt.strip_prefix(PDF_SEITEN)?;
+    rest.split(';')
+        .next()?
+        .split(',')
+        .map(|t| {
+            let mut z = t.trim().split('–').map(|n| n.trim().parse::<u32>().ok());
+            let a = z.next()??;
+            let b = z.next().unwrap_or(Some(a))?;
+            Some((a, b))
+        })
+        .collect()
+}
+
+/// The pages ticked in the window (#1337, PDF pages from 1), within `budget` characters from the
+/// first on; the tutor reads the rest himself.
+pub(crate) fn in_bereichen<'a>(
+    seiten: &'a [SeitenText],
+    bereiche: &[(u32, u32)],
+    budget: usize,
+) -> Wahl<'a> {
+    let im: Vec<&SeitenText> = seiten
+        .iter()
+        .filter(|s| bereiche.iter().any(|(a, b)| (a..=b).contains(&&s.seite)))
+        .collect();
+    let wahl = der_reihe_nach(im.iter().copied(), budget);
+    let gewaehlt: Vec<String> = bereiche
+        .iter()
+        .map(|(a, b)| spanne(&a.to_string(), &b.to_string()))
+        .collect();
+    let mut meldung = match (wahl.first(), wahl.last()) {
+        (Some(a), Some(e)) => format!(
+            "gewählte Seiten {} gelesen",
+            if gewaehlt.len() == 1 {
+                spanne(&a.seite.to_string(), &e.seite.to_string())
+            } else {
+                gewaehlt.join(", ")
+            }
+        ),
+        _ => format!(
+            "gewählte Seiten {} haben keinen Text, er sucht selbst",
+            gewaehlt.join(", ")
+        ),
+    };
+    if let Some(weiter) = im.get(wahl.len()).filter(|_| !wahl.is_empty()) {
+        meldung.push_str(&format!(
+            " (zu lang für einmal, ab PDF-Seite {} liest er selbst)",
+            weiter.seite
+        ));
+    }
+    Wahl {
+        seiten: wahl,
+        meldung,
+    }
+}
+
 /// As before LZ1: the pages with half the words, best first, by number in the end.
 fn nach_woertern<'a>(
     seiten: &'a [SeitenText],
@@ -390,6 +462,15 @@ fn im_bereich<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ticked_pages_survive_the_place_in_words() {
+        let b = [(4, 5), (30, 30)];
+        assert_eq!(bereiche_text(&b), "PDF-Seiten 4–5, 30");
+        assert_eq!(bereiche_aus("PDF-Seiten 4–5, 30; Gauß"), Some(b.to_vec()));
+        assert_eq!(bereiche_text(&[]), "");
+        assert_eq!(bereiche_aus("Kapitel 2, Seite 4"), None);
+    }
 
     fn s(seite: u32, text: &str) -> SeitenText {
         SeitenText {

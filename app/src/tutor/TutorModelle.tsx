@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { Zeile } from "../einstellungen/Zeile";
+import { gemerkterGespraechsweg } from "../sprache/live";
 import { freiSteuerung } from "./frei/steuerung";
 import { AUFWAENDE, AUFWAND_TEXT, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
 import {
@@ -18,11 +19,15 @@ import {
 export function TutorModelle({
   api = tauriVerbindungenApi,
   onVerbindungen,
+  onLiveModus,
 }: {
   api?: Pick<VerbindungenApi, "lesen" | "speichern">;
   onVerbindungen?: () => void;
+  onLiveModus?: () => void;
 }) {
   const [stand, setStand] = useState<VerbindungenStand | null>(null);
+  // Gemini Live replaces only the spoken conversation; without this the model below looks unused (#1329).
+  const [geminiLive] = useState(() => gemerkterGespraechsweg() === "gemini_live");
   const [fehler, setFehler] = useState<string | null>(null);
   const { melde } = useGespeichert();
 
@@ -169,6 +174,16 @@ export function TutorModelle({
           </select>
         </span>
       </Zeile>
+      {geminiLive && (
+        <p className="klein gedaempft" data-testid="tutor-gemini-live-hinweis">
+          Live (gesprochen) läuft über Gemini Live; getippt nimmt der Tutor dieses Modell.{" "}
+          {onLiveModus && (
+            <button type="button" className="verweis" onClick={onLiveModus}>
+              Live-Modus
+            </button>
+          )}
+        </p>
+      )}
       <Zeile
         name="Lektion"
         hilfe="Vorbereiten von Lektionen und Übungen. Vorgabe für neue Lektionen; der Aufwand gilt auch für Korrektur und KI-Probeprüfung."

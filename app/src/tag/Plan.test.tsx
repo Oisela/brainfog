@@ -158,7 +158,7 @@ describe("Seite Plan (0.8.20, S3)", () => {
     const wochen = [...wurzel.querySelectorAll(".plan-woche")];
     expect(wochen.map((w) => w.querySelector("h3")!.textContent)).toEqual(["Letzte Woche", "Diese Woche", "Erste Jännerwoche"]);
     const diese = wochen[1];
-    expect(diese.classList.contains("rahmen")).toBe(true);
+    expect(diese.classList.contains("plan-jetzt")).toBe(true);
     expect(diese.textContent).toContain("14. – 20. 12.");
     expect(diese.textContent).toContain("läuft");
     expect(diese.textContent).toContain("1 von 2,5 Tagen");

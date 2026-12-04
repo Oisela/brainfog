@@ -144,7 +144,7 @@ describe("Einstellungen als Seiten", () => {
 
   it("opens the first page, remembers the chosen one in storage and address", async () => {
     await zeige();
-    expect(reiter().map((r) => r.textContent)).toEqual(["Darstellung", "Lernen", "Daten", "Dateien", "Sprache", "Verbindungen", "Tutor", "MCP", "Über"]);
+    expect(reiter().map((r) => r.textContent)).toEqual(["Darstellung", "Lernen", "Daten", "Dateien", "Sprache", "Schreiben", "Verbindungen", "Tutor", "MCP", "Über"]);
     expect(gewaehlt()).toBe("Darstellung");
     expect(ziel.textContent).toContain("Farbschema");
     expect(ziel.querySelector('[role="switch"]')).not.toBeNull();
@@ -188,7 +188,7 @@ describe("Einstellungen als Seiten", () => {
     expect(ziel.textContent).toContain("heute 35 von 60 min");
     expect((ziel.querySelector("#tagesgrenze") as HTMLInputElement).value).toBe("60");
     // Only the chosen tab is in the tab order.
-    expect(reiter().map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1, -1, -1, -1]);
+    expect(reiter().map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1, -1, -1, -1, -1]);
 
     const liste = ziel.querySelector('[role="tablist"]')!;
     await act(async () => {

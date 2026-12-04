@@ -88,35 +88,78 @@
 .plan-chip {
   font-weight: 600;
 }
-.plan-posten,
-.plan-posten ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.plan-posten {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s1);
+}
+.plan-fach-block {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--cortex, var(--rule));
+  border-radius: var(--r-sm);
+  background: var(--paper);
   display: grid;
   gap: var(--s1);
-}
-.plan-posten ul li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s2);
-  overflow-wrap: anywhere;
-}
-.plan-posten ul .tinte {
-  width: 1em;
-  height: 1em;
-  flex: none;
-  margin-top: 0.2em;
 }
 .plan-fach-zeile {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
   align-items: baseline;
-  margin: var(--s1) 0 0;
+  margin: 0;
+}
+.plan-fach-zahl {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.plan-fach-liste,
+.plan-fest-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.plan-posten-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 3px var(--s1);
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.plan-posten-zeile:hover {
+  background: var(--faint);
+}
+.plan-posten-zeile input[type="checkbox"] {
+  accent-color: var(--cortex, var(--accent));
+  flex: none;
+}
+.plan-fach-liste li.fertig .plan-posten-zeile {
+  color: var(--muted);
+  text-decoration: line-through;
+  cursor: default;
+}
+.plan-fach-liste li.fertig .plan-posten-zeile:hover {
+  background: none;
+}
+.plan-posten-zeile .tinte {
+  display: none;
+}
+.plan-fest-liste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
 }
 .plan-fest {
+  padding: 2px var(--s2);
+  border: 1px solid color-mix(in srgb, var(--due) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--due) 8%, var(--sheet));
   color: var(--due);
+  font-size: var(--t-xs);
 }
 .plan-tage {
   margin: 0;
@@ -327,4 +370,27 @@
 }
 .plan-trenn {
   flex: 0 0 var(--s4);
+}
+
+/* This week: a quiet tint at the same depth as every other week, so the line runs straight. */
+.plan-woche.plan-jetzt {
+  border-radius: 6px;
+  background: var(--sheet);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+/* Tabs without a line across the page: only the chosen one is underlined, close above its content. */
+.home-reiter,
+.plan-unter {
+  border-bottom: 0;
+}
+.home-reiter {
+  margin-bottom: var(--s2);
+}
+.plan-unter {
+  margin-bottom: 0;
+}
+/* The underline close below the word, as in the head of the app (3. 12.). */
+.home-reiter > button,
+.plan-unter > button {
+  padding: 0 0 3px;
 }

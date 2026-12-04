@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
+import { tafelReiter } from "../buehne/tafelReiter";
 import { ABLAGE_ANSICHTEN, ORTE, type AnsichtId } from "./ansichten";
 import { AblageReihe, Kopfzeile } from "./Kopfzeile";
 
@@ -18,6 +19,7 @@ describe("Kopfzeile", () => {
   const onFokus = vi.fn();
 
   beforeEach(() => {
+    tafelReiter.leere();
     onWaehle.mockClear();
     onFokus.mockClear();
     ziel = document.createElement("div");
@@ -42,10 +44,10 @@ describe("Kopfzeile", () => {
 
   const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 
-  it("carries the word mark with its light in front of the places (0.8.20, A1)", async () => {
+  it("carries the app symbol in front of the places (Alessio, 3. 12.)", async () => {
     await zeige("heute");
-    const logo = ziel.querySelector(".kopfzeile > .logo")!;
-    expect(logo.getAttribute("aria-label")).toBe("Brainfog");
+    const logo = ziel.querySelector(".kopfzeile > .kopf-symbol")!;
+    expect(logo.getAttribute("alt")).toBe("Brainfog");
     expect(ziel.querySelector(".kopfzeile")!.firstElementChild).toBe(logo);
   });
 
@@ -59,7 +61,6 @@ describe("Kopfzeile", () => {
       "Gehirn",
       "Cortex",
       "Dateien",
-      "Tafel",
       "Schreiben",
     ]);
     expect([...werkstatt.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Bau", "Einstellungen"]);
@@ -93,8 +94,20 @@ describe("Kopfzeile", () => {
     expect(aktuell).toEqual([knopf(ort)]);
   });
 
+  it("shows the tab Tafel only while there is a tafel, and puts it away with the minus on the open tab (Alessio, 3. 12.)", async () => {
+    await zeige("heute");
+    expect(ziel.querySelector('button[aria-label="Tafel"]')).toBeNull();
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
+    expect(knopf("Tafel")).not.toBeNull();
+    await zeige("tafel");
+    await act(async () => knopf("Tafel schließen").click());
+    expect(onWaehle).toHaveBeenLastCalledWith("tutor");
+    expect(tafelReiter.stand().tafeln).toEqual([]);
+  });
+
   it("leads each place to its view", async () => {
     await zeige("heute");
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
     for (const o of ORTE) await act(async () => knopf(o.titel).click());
     expect(onWaehle.mock.calls.map((c) => c[0])).toEqual([
       "heute",

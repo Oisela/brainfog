@@ -50,6 +50,15 @@ export function kartenListe(fachId: string): Promise<KartenZeile[]> {
   return invoke<KartenZeile[]>("karten_liste", { fachId });
 }
 
+/** Optional subject filter when opening "Wiederholen" from a Cortex (4. 12.). */
+let filterFach: string | null = null;
+export const wiederholenFach = {
+  lies: () => filterFach,
+  setze(id: string | null) {
+    filterFach = id;
+  },
+};
+
 export const tauriWiederholenApi: WiederholenApi = {
   heute: () => invoke<Wiederholen>("wiederholen_heute"),
   starten: () => invoke<string>("wiederholen_starten"),

@@ -4,7 +4,7 @@ import { artText, faelligHeute } from "../ansichten/karten-liste";
 import { useNavigation } from "../layout/navigation";
 import { Markdown } from "../markdown/Markdown";
 import { tauriFreiApi, type FreiApi } from "../tutor/frei/api";
-import type { KartenZeile } from "../wiederholen/api";
+import { wiederholenFach, type KartenZeile } from "../wiederholen/api";
 import {
   tauriKartenSeiteApi,
   type KartenSeiteApi,
@@ -166,11 +166,17 @@ export function FachKarten({
       <p className="zeile">
         {faellig > 0 ? (
           <>
-            <button className="primaer" data-testid="karten-faellig" onClick={() => geheZu("wiederholen")}>
+            <button
+              className="primaer"
+              data-testid="karten-faellig"
+              onClick={() => {
+                wiederholenFach.setze(fachId);
+                geheZu("wiederholen");
+              }}
+            >
               {faellig === 1 ? "1 Karte fällig" : `${faellig} fällig`}
             </button>
-            {/* shortcut: the round has no filter by subject yet, so say it honestly until the core has one. */}
-            <span className="klein gedaempft">Runde mit allen Fächern</span>
+            <span className="klein gedaempft">Nur aus diesem Cortex</span>
           </>
         ) : (
           <span className="gedaempft">Heute ist keine Karte fällig.</span>

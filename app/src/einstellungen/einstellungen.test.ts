@@ -19,7 +19,7 @@ const JETZT = new Date(2026, 9, 30, 15, 0); // 30. 10. 2026, local time
 
 describe("Seiten", () => {
   it("has the eight pages in order, the workshop pages moved to Bau", () => {
-    expect(SEITEN.map((s) => s.titel)).toEqual(["Darstellung", "Lernen", "Daten", "Dateien", "Sprache", "Verbindungen", "Tutor", "MCP", "Über"]);
+    expect(SEITEN.map((s) => s.titel)).toEqual(["Darstellung", "Lernen", "Daten", "Dateien", "Sprache", "Schreiben", "Verbindungen", "Tutor", "MCP", "Über"]);
   });
 
   it("takes the address first, then the remembered page, else the first", () => {

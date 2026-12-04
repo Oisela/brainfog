@@ -254,6 +254,50 @@
   --logo-grund: #0f1113;
 }
 
+/* Optional background presets chosen separately for light and dark (4. 12.). */
+:root[data-theme="hell"][data-grund-hell="weiss"] {
+  --paper: #ffffff;
+  --sheet: #f5f6f7;
+  --faint: #eaeced;
+  --papier-bild: none;
+}
+:root[data-theme="hell"][data-grund-hell="warm"] {
+  --paper: #f6f2ea;
+  --sheet: #fcfaf5;
+  --faint: #ebe5d9;
+  --rule: #d5cdbe;
+  --rule-stark: #b8ae9c;
+  --papier-bild:
+    radial-gradient(rgb(60 48 30 / 0.09) 0.7px, transparent 1px),
+    linear-gradient(#f8f5ee, #f2ede3);
+  --papier-mass: 22px 22px, auto;
+}
+:root[data-theme="dunkel"][data-grund-dunkel="schwarz"] {
+  --paper: #000000;
+  --sheet: #0c0d0f;
+  --faint: #16181c;
+  --rule: #262a30;
+  --rule-stark: #3d434d;
+  --papier-bild: none;
+  --logo-grund: #000000;
+}
+:root[data-theme="dunkel"][data-grund-dunkel="nacht"] {
+  --paper: #0c111a;
+  --sheet: #141b28;
+  --faint: #1c2638;
+  --rule: #2b374d;
+  --rule-stark: #415270;
+  --logo-grund: #090d14;
+}
+:root[data-theme="dunkel"][data-grund-dunkel="warm"] {
+  --paper: #121110;
+  --sheet: #1b1917;
+  --faint: #262320;
+  --rule: #3a3530;
+  --rule-stark: #544d46;
+  --logo-grund: #0d0c0b;
+}
+
 /* How far pages grow with the window. */
 :root[data-breite="breit"] {
   --seite-max: 1440px;

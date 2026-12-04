@@ -16,6 +16,7 @@ import {
 import { LektionFenster } from "./LektionFenster";
 import { PunkteFrei, PunkteUebersicht } from "./PunkteLeiste";
 import { KACHEL_ZEIGEN } from "./geometrie";
+import type { LektionWunsch } from "../../../typen/LektionWunsch";
 import { tutorBrett } from "./seite";
 import { umrahme } from "../ansichten/PdfFenster";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -307,6 +308,48 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
   });
 
+  it("#1337: a ticked chapter of the chosen PDF goes along as its pages", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    befehle.tutor_lektion_gliederung = () => ({
+      seiten: 40,
+      kapitel: [
+        { titel: "1 Coulomb", ebene: 1, von: 1, bis: 11 },
+        { titel: "2 Gauß", ebene: 1, von: 12, bis: 29 },
+      ],
+    });
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    await act(async () => freiSteuerung.lade());
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    const kapitel = [
+      ...document.querySelectorAll<HTMLInputElement>(
+        ".lektion-kapitelwahl input[type=checkbox]",
+      ),
+    ];
+    expect(kapitel.length).toBe(2);
+    await act(async () => kapitel[1].click());
+    // Weiter and back: the chapter still shows ticked (Prüfer #1344, Muss 1).
+    await klick("Weiter");
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".lektion-schiene button")][0].click(),
+    );
+    const wieder = [
+      ...document.querySelectorAll<HTMLInputElement>(
+        ".lektion-kapitelwahl input[type=checkbox]",
+      ),
+    ];
+    expect(wieder.map((b) => b.checked)).toEqual([false, true]);
+    await klick("Weiter");
+    await klick("Weiter");
+    expect(document.body.textContent).toContain("Seiten 12–29");
+    await klick("Los");
+    expect((aufrufe("tutor_lektion_vorbereiten")[0].wunsch as LektionWunsch).bereiche).toEqual([
+      { datei: "D1", von: 12, bis: 29 },
+    ]);
+  });
+
   it("goes Weiter, Weiter, Los, Bereit, Go: a new named board, then step one (test point 2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({
@@ -347,6 +390,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       quellen: ["D1"],
       was: "Kapitel 2, Gaußsches Gesetz",
       stil: { sprache: "normal", naehe: "genau", genauigkeit: "streng" },
+      bereiche: [],
     });
 
     await act(async () =>
@@ -1018,7 +1062,7 @@ describe("auf der Seite Tutor (0.7, A5)", () => {
     document.body.innerHTML = "";
   });
 
-  it("the book in the head opens the window with the Cortex of the open board", async () => {
+  it("the menu of the plus opens the window with the Cortex of the open board", async () => {
     tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
     befehle.whiteboards_liste = () => [
       { id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "" },
@@ -1026,10 +1070,11 @@ describe("auf der Seite Tutor (0.7, A5)", () => {
     befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [] });
     befehle.dateien_vaults = () => [];
     await act(async () => root.render(<WhiteboardKopf />));
+    // The way in is the menu of the plus in the head (3. 12.), no button of its own any more.
+    await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
+    await act(async () => ziel.querySelector<HTMLButtonElement>('button[aria-label="Neu oder öffnen"]')!.click());
     await act(async () =>
-      ziel
-        .querySelector<HTMLButtonElement>('button[aria-label="Lektion"]')!
-        .click(),
+      [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === "Lektion")!.click(),
     );
     expect(lektionFenster.zustand()).toEqual({ cortex: "T3" });
     expect(

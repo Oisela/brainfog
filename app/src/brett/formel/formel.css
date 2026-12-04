@@ -169,64 +169,79 @@
 }
 .brett-rechnung > .brett-herkunft > .brett-herkunft-punkt {
   position: absolute;
-  right: calc(-3.5 * var(--brett-luft) - 5px);
-  bottom: calc(var(--brett-luft) + 8px);
+  right: calc(-3 * var(--brett-luft) - 2px);
+  bottom: calc(var(--brett-luft) + 10px);
 }
-/* A dot of 8 px to see, a target of 24 px to hit. */
+/* Unobtrusive small dot without an oversized button box (4. 12.). */
 .brett-herkunft-punkt {
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 14px;
+  height: 14px;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: 50%;
   background: none;
   cursor: pointer;
 }
 .brett-herkunft-punkt::after {
   content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: var(--farbe-formel);
-  opacity: 0.6;
+  opacity: 0.55;
+  transition: opacity 0.12s ease, transform 0.12s ease;
 }
 .brett-herkunft-punkt:hover::after,
 .brett-herkunft-punkt:focus-visible::after,
 .brett-herkunft-punkt[aria-expanded="true"]::after {
   opacity: 1;
+  transform: scale(1.2);
 }
 .brett-herkunft-punkt:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 1.5px solid var(--accent);
 }
 .brett-herkunft-menue {
   position: absolute;
-  top: calc(100% + var(--brett-luft));
+  top: calc(100% + 4px);
   right: 0;
   z-index: var(--z-schwebend);
   display: flex;
   flex-direction: column;
-  gap: var(--brett-luft);
-  padding: var(--brett-luft);
+  gap: 2px;
+  padding: 4px;
   border: 1px solid var(--rule);
-  border-radius: var(--r-sm);
+  border-radius: 6px;
   background: var(--sheet);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 12%, transparent);
+  font-size: 11px;
+  line-height: 1.3;
 }
 .brett-rechnung > .brett-herkunft > .brett-herkunft-menue {
-  top: var(--brett-luft);
-  right: calc(-3.5 * var(--brett-luft));
+  top: 4px;
+  right: calc(-3 * var(--brett-luft));
 }
 .brett-herkunft-stelle {
-  padding: 0 calc(2 * var(--brett-luft));
+  padding: 2px 6px 4px;
+  margin-bottom: 1px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 10px;
+  color: var(--muted);
 }
 .brett-herkunft-menue button {
-  padding: 0 calc(2 * var(--brett-luft));
+  min-height: 0;
+  height: 22px;
+  padding: 0 7px;
   border: 1px solid transparent;
-  border-radius: var(--r-xs);
+  border-radius: 4px;
   background: none;
   color: var(--ink);
-  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
 }
@@ -235,7 +250,7 @@
   background: var(--hover);
 }
 .brett-herkunft-menue button[aria-checked="true"] {
-  border-color: var(--farbe-formel);
+  border-color: color-mix(in srgb, var(--farbe-formel) 50%, transparent);
   background: var(--farbe-formel-soft);
   color: var(--farbe-formel);
   font-weight: 600;

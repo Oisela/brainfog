@@ -111,6 +111,7 @@ fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
 fn preparing_reads_the_fitting_pages_and_the_outline_becomes_the_plan() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![
             kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf"),
@@ -198,6 +199,7 @@ fn preparing_reports_each_source_as_soon_as_it_is_read() {
     let pdf = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
     let notiz = kennung(&v, vid, "T3/Notizen.md");
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![pdf.clone(), notiz.clone()],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -253,6 +255,7 @@ fn go_makes_a_new_named_whiteboard_and_weiter_walks_the_dots() {
     let (_d, _dr, v, vid) = vault();
     let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript.clone()],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -366,6 +369,7 @@ fn every_step_names_its_sources_to_read_and_to_show() {
     let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
     let notiz = kennung(&v, vid, "T3/Notizen.md");
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript.clone(), notiz.clone()],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -398,6 +402,7 @@ fn every_step_names_its_sources_to_read_and_to_show() {
 fn again_gives_the_order_of_the_current_dot_and_writes_nothing() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -431,6 +436,7 @@ fn again_gives_the_order_of_the_current_dot_and_writes_nothing() {
 fn an_unread_pdf_plans_from_the_topic_and_a_long_page_does_not_shut_out_the_others() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Blatt 5.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -513,6 +519,7 @@ fn a_big_topic_in_free_mode_becomes_a_plan_on_the_open_board() {
 fn accepting_a_free_plan_ends_running_lesson_and_invalid_proposal_keeps_it() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Gauß".into(),
@@ -542,6 +549,7 @@ fn accepting_a_free_plan_ends_running_lesson_and_invalid_proposal_keeps_it() {
 fn weiter_writes_nothing_when_its_order_fails() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Gauß".into(),
@@ -616,6 +624,7 @@ fn the_questions_at_the_start_come_with_the_plan() {
 fn right_answers_at_the_start_shorten_their_step() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -725,6 +734,7 @@ fn a_plan_line_with_an_unknown_field_is_still_a_plan() {
 fn not_knowing_is_logged_and_keeps_the_step() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -795,6 +805,7 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
     let w = LektionWunsch {
         cortex: Some("T3".into()),
         quellen: vec![skript.clone()],
+        bereiche: Vec::new(),
         was: "Kapitel 2, Gaußsches Gesetz".into(),
         stil: Stil {
             genauigkeit: Genauigkeit::Kurz,
@@ -874,6 +885,7 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
 fn where_no_page_fits_the_core_shows_and_logs_no_page() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -942,6 +954,7 @@ fn the_script_stays_at_the_pages_read_and_never_goes_back() {
     )
     .unwrap();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -977,6 +990,7 @@ fn the_script_stays_at_the_pages_read_and_never_goes_back() {
 fn what_stuck_is_computed_from_his_answers() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: None,
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -1059,6 +1073,7 @@ fn a_lesson_asked_for_in_the_chat_finds_its_sources_and_leaves_its_line() {
     let leer = lektion_im_chat(&v).unwrap().unwrap();
     assert!(leer.dateien.is_empty() && leer.seite == "start" && leer.cortex.is_none());
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript],
         was: "Gaußsches Gesetz".into(),
@@ -1131,6 +1146,7 @@ fn a_lesson_in_the_chat_takes_the_name_first_and_one_cortex() {
 fn a_script_kept_back_after_go_does_not_stop_the_lesson() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -1176,6 +1192,7 @@ fn ein_block(v: &Vault, brett: &str) {
 fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -1219,6 +1236,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
 fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesson() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -1255,6 +1273,7 @@ fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesso
 fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: None,
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -1312,6 +1331,7 @@ fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core
 fn in_a_lesson_a_block_with_a_new_tile_names_its_kind() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: None,
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -1459,6 +1479,7 @@ fn lesson_in_chat_keeps_only_chosen_sources() {
 fn plan_proposal_keeps_old_lesson_until_accepted() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Gauß".into(),
@@ -1489,6 +1510,7 @@ fn plan_proposal_keeps_old_lesson_until_accepted() {
 fn ersetze_falsch_overwrites_tile_text_aendere_and_satz() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Gauß".into(),
@@ -1562,6 +1584,7 @@ fn ersetze_falsch_overwrites_tile_text_aendere_and_satz() {
 fn lief_falsch_text_comes_from_log_only() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Gauß".into(),
@@ -1630,6 +1653,7 @@ fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_do
     .unwrap();
 
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Gaußsches Gesetz".into(),
@@ -1687,6 +1711,7 @@ fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_do
     )
     .unwrap();
     let w_fremd = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![],
         was: "Linsen".into(),
@@ -1711,6 +1736,7 @@ fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_do
     )
     .unwrap();
     let w_ambig = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![],
         was: "Gauß".into(),
@@ -1754,6 +1780,7 @@ fn lesson_on_a_topic_without_statements_opens_the_slip_and_carries_the_topic() {
     .unwrap();
     let notiz = kennung(&v, vid, "T3/Notizen.md");
     let wunsch = |was: &str| LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![notiz.clone()],
         was: was.into(),
@@ -1817,6 +1844,7 @@ fn lesson_on_a_topic_without_statements_opens_the_slip_and_carries_the_topic() {
 fn the_first_order_carries_the_answers_at_the_start_and_they_are_not_asked_again() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -1866,6 +1894,7 @@ fn the_first_order_carries_the_answers_at_the_start_and_they_are_not_asked_again
 fn preparing_orders_a_section_per_step_and_names_the_plan_it_builds_for() {
     let (_d, _dr, v, vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
         was: "Kapitel 2, Gaußsches Gesetz".into(),
@@ -1943,6 +1972,7 @@ fn the_plan_is_read_in_the_markdown_forms_a_model_writes() {
 #[test]
 fn a_plan_without_title_takes_the_wish_and_one_without_steps_says_so_plainly() {
     let wunsch = |was: &str| LektionWunsch {
+        bereiche: Vec::new(),
         cortex: None,
         quellen: Vec::new(),
         was: was.into(),
@@ -2055,6 +2085,7 @@ fn preparing_order_asks_for_one_small_tile_per_call() {
     let (_d, _dr, v, vid) = vault();
     let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript],
         was: "Gauß".into(),
@@ -2079,6 +2110,7 @@ fn a_question_instead_of_a_plan_comes_back_as_his_question() {
     let (_d, _dr, v, vid) = vault();
     let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript],
         was: "Gauß".into(),
@@ -2116,6 +2148,7 @@ fn preparing_reads_the_range_or_from_the_start() {
     let (_d, _dr, v, vid) = vault();
     let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
     let mut w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript],
         was: String::new(),
@@ -2141,6 +2174,7 @@ fn preparing_reads_the_range_or_from_the_start() {
 fn each_step_knows_the_tiles_laid_while_it_ran() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
+        bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: Vec::new(),
         was: "Gauß".into(),
@@ -2173,4 +2207,200 @@ fn each_step_knows_the_tiles_laid_while_it_ran() {
     assert!(st.schritte[2].kacheln.is_empty());
     assert!(st.schritte[0].teile.iter().all(|t| t.kacheln.is_empty()));
     assert!(!st.schritte.iter().any(|s| s.kacheln.contains(&vorher)));
+}
+
+/// A script of six pages with bookmarks: Kapitel 1 on page 1 with 1.1 on page 2, Kapitel 2 on
+/// page 4, Kapitel 3 on page 6.
+fn skript_mit_lesezeichen() -> Vec<u8> {
+    use lopdf::{dictionary, Object};
+    let mut doc = lopdf::Document::load_mem(&crate::testvault::pdf("Skript", 6)).unwrap();
+    let seiten: Vec<_> = doc.get_pages().into_values().collect();
+    let wurzel = doc.new_object_id();
+    let marke = |doc: &mut lopdf::Document, titel: &str, seite: usize, eltern| {
+        doc.add_object(dictionary! {
+            "Title" => Object::string_literal(titel),
+            "Parent" => eltern,
+            "Dest" => vec![seiten[seite - 1].into(), "Fit".into()],
+        })
+    };
+    let k1 = marke(&mut doc, "Kapitel 1 Coulomb", 1, wurzel);
+    let k11 = marke(&mut doc, "1.1 Ladung", 2, k1);
+    let k2 = marke(&mut doc, "Kapitel 2 Gauß", 4, wurzel);
+    let k3 = marke(&mut doc, "Kapitel 3 Potential", 6, wurzel);
+    let setze = |doc: &mut lopdf::Document, id, k: &str, z: lopdf::ObjectId| {
+        doc.get_dictionary_mut(id).unwrap().set(k, z);
+    };
+    setze(&mut doc, k1, "First", k11);
+    setze(&mut doc, k1, "Last", k11);
+    setze(&mut doc, k1, "Next", k2);
+    setze(&mut doc, k2, "Prev", k1);
+    setze(&mut doc, k2, "Next", k3);
+    setze(&mut doc, k3, "Prev", k2);
+    doc.objects.insert(
+        wurzel,
+        dictionary! { "Type" => "Outlines", "First" => k1, "Last" => k3, "Count" => 4 }.into(),
+    );
+    doc.catalog_mut().unwrap().set("Outlines", wurzel);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+/// #1337: the window shows the bookmarks of a PDF, each to the page before the next of its level;
+/// ticked pages are all the tutor gets of it, also before the app has read the text.
+#[test]
+fn ticked_chapters_of_a_pdf_are_all_the_tutor_reads_of_it() {
+    let (_d, dr, v, vid) = vault();
+    std::fs::write(dr.path().join("T3/Skript.pdf"), skript_mit_lesezeichen()).unwrap();
+    std::fs::write(
+        dr.path().join("T3/Ohne.pdf"),
+        crate::testvault::pdf("Ohne", 3),
+    )
+    .unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let skript = kennung(&v, vid, "T3/Skript.pdf");
+
+    let g = pdf_gliederung(&v, &skript).unwrap().unwrap();
+    assert_eq!(g.seiten, 6);
+    let k: Vec<_> = g
+        .kapitel
+        .iter()
+        .map(|k| (k.titel.as_str(), k.ebene, k.von, k.bis))
+        .collect();
+    assert_eq!(
+        k,
+        [
+            ("Kapitel 1 Coulomb", 1, 1, 3),
+            ("1.1 Ladung", 2, 2, 3),
+            ("Kapitel 2 Gauß", 1, 4, 5),
+            ("Kapitel 3 Potential", 1, 6, 6),
+        ]
+    );
+    // No bookmarks: only the page count, for „Seiten von … bis …“; a note has no outline.
+    let ohne = pdf_gliederung(&v, &kennung(&v, vid, "T3/Ohne.pdf"))
+        .unwrap()
+        .unwrap();
+    assert_eq!((ohne.seiten, ohne.kapitel.len()), (3, 0));
+    assert!(pdf_gliederung(&v, &kennung(&v, vid, "T3/Notizen.md"))
+        .unwrap()
+        .is_none());
+
+    // Kapitel 2 ticked: pages 4 and 5 go along, read now with lopdf, nothing else of the file.
+    let w = LektionWunsch {
+        cortex: Some("T3".into()),
+        quellen: vec![skript.clone()],
+        was: "Seite 1".into(),
+        stil: stil(),
+        bereiche: vec![LektionBereich {
+            datei: skript.clone(),
+            von: 4,
+            bis: 5,
+        }],
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(vb.gelesen, ["Skript.pdf: gewählte Seiten 4–5 gelesen"]);
+    assert!(vb.auftrag.contains("[Seite 4]") && vb.auftrag.contains("[Seite 5]"));
+    for s in [1, 2, 3, 6] {
+        assert!(!vb.auftrag.contains(&format!("[Seite {s}]")), "Seite {s}");
+    }
+
+    // A text the app has read: the range wins over the words of `was` there too.
+    let elektro = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        quellen: vec![elektro.clone()],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        bereiche: vec![
+            LektionBereich {
+                datei: elektro.clone(),
+                von: 5,
+                bis: 5,
+            },
+            LektionBereich {
+                datei: elektro,
+                von: 30,
+                bis: 31,
+            },
+        ],
+        ..w
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(
+        vb.gelesen,
+        ["Elektrostatik.pdf: gewählte Seiten 5, 30–31 gelesen"]
+    );
+    assert!(vb.auftrag.contains("Coulombsche") && vb.auftrag.contains("Potential"));
+    assert!(!vb.auftrag.contains("Integralform"));
+
+    // In the lesson each dot stays within the ticked pages: only 13, never 12 of the same chapter.
+    let w = LektionWunsch {
+        bereiche: vec![LektionBereich {
+            datei: w.quellen[0].clone(),
+            von: 13,
+            bis: 13,
+        }],
+        ..w
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    for _ in 0..4 {
+        weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    let seiten: Vec<u64> = protokoll::lesen(&v, Some(&b.kopf.id))
+        .unwrap()
+        .iter()
+        .filter(|e| e["art"] == "wb_schritt")
+        .filter_map(|e| e.get("quelle")?["seite"].as_u64())
+        .collect();
+    assert!(
+        !seiten.is_empty() && seiten.iter().all(|s| *s == 13),
+        "{seiten:?}"
+    );
+}
+
+#[test]
+fn a_wish_without_ranges_still_reads_as_before() {
+    let w: LektionWunsch = serde_json::from_value(json!({
+        "cortex": null, "quellen": [], "was": "x",
+        "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}
+    }))
+    .unwrap();
+    assert!(w.bereiche.is_empty());
+}
+
+/// Prüfer #1344: sections ticked one by one join into one range, and `abschnitt` stays within
+/// `MAX_TITEL` however much is ticked or written.
+#[test]
+fn ticked_sections_side_by_side_join_into_one_range() {
+    let d = Id::new().to_string();
+    let b = |von, bis| LektionBereich {
+        datei: d.clone(),
+        von,
+        bis,
+    };
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: vec![d.clone()],
+        was: "x".repeat(250),
+        stil: stil(),
+        bereiche: (0..30)
+            .map(|i| b(100 + 7 * i, 106 + 7 * i))
+            .chain([b(5, 3), b(4, 8), b(50, 50)])
+            .collect(),
+    };
+    assert_eq!(bereiche_von(&w, &d), [(3, 8), (50, 50), (100, 309)]);
+    let plan = plan_aus(PLAN).unwrap();
+    let q = quellen_von(&w);
+    let a = q[0].abschnitt.as_deref().unwrap();
+    assert!(a.starts_with("PDF-Seiten 3–8, 50, 100–309; xxx"), "{a}");
+    assert_eq!(a.chars().count(), crate::bretter::MAX_TITEL);
+    assert_eq!(pruefe(&plan, &q, Some(&w.stil)), Ok(()));
+    // Sixty pages ticked apart: the outer span, still one line the dots can read.
+    let w = LektionWunsch {
+        bereiche: (0..60).map(|i| b(1 + 2 * i, 1 + 2 * i)).collect(),
+        ..w
+    };
+    let q = quellen_von(&w);
+    let a = q[0].abschnitt.as_deref().unwrap();
+    assert!(a.starts_with("PDF-Seiten 1–119; "), "{a}");
+    assert_eq!(seiten::bereiche_aus(a), Some(vec![(1, 119)]));
+    assert_eq!(pruefe(&plan, &q, Some(&w.stil)), Ok(()));
 }
