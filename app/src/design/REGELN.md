@@ -36,7 +36,7 @@ Höchstens 2–3 Klicks, klare Beschriftungen, keine Sackgassen. Jede Ansicht ze
 - Kanten fluchten: Karteninhalt, Raster und Knöpfe auf derselben linken Linie.
 
 ## Formen
-- Mittlere Ecken (nicht rund, nicht kantig): `--r-sm` (8 px) für Knöpfe, Felder, Zellen; `--r-md` (12 px) für Karten und Dialoge; `--r-xs` (4 px) für Marken, Chips, Kästchen und Tooltips. Kleines (Tastenkürzel, Balken) bekommt die halbe Ecke. Listenzeilen mit Haarlinie bleiben eckig. `--r-rund` nur für den Schalter. Ringe sind Kreise. Keine Pillen-Knöpfe, keine festen Pixel-Radien in Komponenten.
+- Mittlere Ecken (nicht rund, nicht kantig): `--r-sm` (6 px, wie die Werkzeuge des Whiteboards; 4. 12.) für Knöpfe, Felder, Zellen; `--r-md` (8 px) für Karten und Dialoge; `--r-xs` (4 px) für Marken, Chips, Kästchen und Tooltips. Kleines (Tastenkürzel, Balken) bekommt die halbe Ecke. Listenzeilen mit Haarlinie bleiben eckig. `--r-rund` nur für den Schalter. Ringe sind Kreise. Keine Pillen-Knöpfe, keine festen Pixel-Radien in Komponenten.
 - **Symbole** kommen aus `design/SymbolBild.tsx`: eigene Inline-SVG auf 20-px-Raster, eine Strichstärke, `currentColor`. Immer Beiwerk: Das Wort oder `aria-label` trägt die Bedeutung. Keine Symbolbibliothek.
 - **Eine Knopfhöhe:** `--knopf-h` (44 px, kompakt 30 px) für jeden Knopf, jedes einzeilige Feld und die Segmentwahl; nur Chips (Fehlertypen) nutzen `--knopf-h-klein`. Knöpfe in einer Zeile sind gleich hoch.
 - **Tastenkürzel** stehen als kleines `<kbd>` rechts neben dem Wort, nie darunter; ein Knopf mit Kürzel bricht nicht um.

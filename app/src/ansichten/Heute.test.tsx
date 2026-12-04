@@ -6,6 +6,7 @@ import type { Bereit, FachZeile, Heute as HeuteDaten, Todo, VaultSummary } from 
 import type { AnsichtId } from "../layout/ansichten";
 import { NavigationKontext, type FachZiel, type LernZiel, type Navigation } from "../layout/navigation";
 import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
+import type { PlanSeiteDaten } from "../tag/planApi";
 import { inTagen } from "../tag/Home";
 import { VaultContext } from "../vault";
 import { Heute } from "./Heute";
@@ -35,6 +36,7 @@ const zustand = vi.hoisted(() => ({
   heute: null as HeuteDaten | null,
   bereit: {} as Record<string, Bereit>,
   woche: null as WocheStand | null,
+  seite: null as PlanSeiteDaten | null,
   ziele: {} as Record<string, VorschlagPunkt | null>,
   vorschlaege: 0,
   kartenAnzahl: 0,
@@ -90,7 +92,8 @@ vi.mock("../tag/api", () => ({
 
 vi.mock("../tag/planApi", () => ({
   tauriPlanApi: {
-    seite: async () => ({ tag: "2026-12-11", plan: null, auslastung: null, fortschritt: null, rest: null, vorschlaege: [], titel: {} }),
+    seite: async () =>
+      zustand.seite ?? { tag: "2026-12-11", plan: null, auslastung: null, fortschritt: null, rest: null, vorschlaege: [], titel: {} },
     entscheiden: async () => {},
     restVorschlagen: async () => "",
   },
@@ -164,6 +167,7 @@ function basisZustand() {
       { fach: "F-OP", soll_lerntage: 1, ist_lerntage: 1, offen_lerntage: 0, anteil: 1 },
     ],
   };
+  zustand.seite = null;
   zustand.ziele = {
     "P-2": {
       punkt_id: "P-2",
@@ -187,6 +191,55 @@ function basisZustand() {
   zustand.angelegt = [];
   zustand.abgehakt = [];
   zustand.geladen = 0;
+}
+
+/** A plan of two weeks: this one with T3 (one posten done, one picked for today) and T4, the next with Optik. */
+function mitPlan() {
+  const tage = (ab: number) => Object.fromEntries([0, 1, 2].map((i) => [`2026-12-${String(ab + i).padStart(2, "0")}`, "ganz" as const]));
+  zustand.seite = {
+    tag: "2026-12-11",
+    plan: {
+      id: "P",
+      titel: "Bis zu den Prüfungen",
+      wochen: [
+        { ab: "2026-11-30", tage: tage(1), faecher: [{ fach: "F-T3", lerntage: 1, posten: [{ id: "P-0", text: "Kapitel 1 lesen" }] }] },
+        {
+          ab: "2026-12-07",
+          tage: tage(7),
+          faecher: [
+            { fach: "F-T4", lerntage: 0.5, posten: [{ id: "P-4" }] },
+            { fach: "F-T3", lerntage: 2.5, posten: [{ id: "P-1" }, { id: "P-2" }] },
+          ],
+        },
+        { ab: "2026-12-14", tage: tage(14), faecher: [{ fach: "F-OP", lerntage: 1, posten: [{ id: "P-5", text: "Blatt 9 rechnen" }] }] },
+      ],
+      meilensteine: [{ tag: "2026-12-16", titel: "Check", bedingung: "Kapitel 1 bis 3 durch" }],
+    },
+    auslastung: null,
+    fortschritt: {
+      wochen: [
+        {
+          ab: "2026-12-07",
+          status: "laeuft",
+          faecher: [
+            {
+              fach: "F-T3",
+              soll_lerntage: 2.5,
+              ist_lerntage: 1.5,
+              posten: [
+                { id: "P-1", stand: "allein", abgehakt: false },
+                { id: "P-2", stand: "offen", abgehakt: false },
+              ],
+            },
+          ],
+        },
+      ],
+      pausierte_faecher: [],
+    },
+    rest: null,
+    vorschlaege: [],
+    titel: { "P-1": "Blatt 2 · 2.3 noch einmal allein", "P-2": "Blatt 3 · 3.1", "P-4": "Energiefluktuationen" },
+  };
 }
 
 afterEach(async () => {
@@ -230,8 +283,8 @@ const abschnitt = (id: string) => wurzel.querySelector<HTMLElement>(`[data-testi
 const knopfIn = (el: HTMLElement, text: string) =>
   [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text))!;
 
-describe("Home, Reiter Heute (0.8.20, S2)", () => {
-  it("shows the four parts in order: Dein Tag (with Diese Woche inside), Fristen, Prüfungen", async () => {
+describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
+  it("shows the parts in order: the weeks on the left, Fristen and Prüfungen on the right", async () => {
     basisZustand();
     await zeige();
     const reihe = [...wurzel.querySelectorAll("[data-testid^='home-']")].map((e) => e.getAttribute("data-testid"));
@@ -240,7 +293,7 @@ describe("Home, Reiter Heute (0.8.20, S2)", () => {
     expect(wurzel.textContent).not.toContain("%");
   });
 
-  it("has a second tab Plan beside Heute (0.8.20, S3)", async () => {
+  it("has a second tab behind Geplant: why the plan is as it is (0.8.20, S3)", async () => {
     basisZustand();
     await zeige();
     await act(async () => abschnitt("reiter-plan").click());
@@ -251,11 +304,12 @@ describe("Home, Reiter Heute (0.8.20, S2)", () => {
     expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
   });
 
-  it("counts the day, ticks a point by hand and keeps it ticked after reloading (Testpunkt 7)", async () => {
+  it("lists what he picked for today outside the plan, ticks a point by hand and keeps it ticked after reloading (Testpunkt 7)", async () => {
     basisZustand();
     await zeige();
     const tag = abschnitt("home-tag");
-    expect(tag.textContent).toContain("1 von 3 geschafft");
+    // Without a plan nothing of the day is part of a week: all of it stands in the slim row.
+    expect(tag.textContent).toContain("Heute außerdem");
     const kaesten = tag.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
     expect([...kaesten].map((k) => k.checked)).toEqual([true, false, false]);
     // What the app computes it ticks itself: a done point cannot be unticked here.
@@ -263,7 +317,6 @@ describe("Home, Reiter Heute (0.8.20, S2)", () => {
 
     await act(async () => kaesten[2].click());
     expect(zustand.abgehakt).toEqual(["P-3"]);
-    expect(abschnitt("home-tag").textContent).toContain("2 von 3 geschafft");
 
     await act(async () => root!.unmount());
     wurzel.remove();
@@ -348,25 +401,47 @@ describe("Home, Reiter Heute (0.8.20, S2)", () => {
     expect(abschnitt("home-fristen").textContent).toContain("Blatt 10 abgeben");
   });
 
-  it("shows this week per subject from the plan (Testpunkt 6)", async () => {
+  it("shows the weeks from this one on, per subject every posten, the day only marked in it (Testpunkt 6)", async () => {
     basisZustand();
+    mitPlan();
     await zeige();
-    const woche = abschnitt("home-woche");
-    expect(woche.textContent).toContain("T3");
-    expect(woche.textContent).toContain("1,5 von 2,5 Tagen");
-    expect(woche.textContent).toContain("7. – 13. 12. · 3 Lerntage");
-    const zeilen = [...woche.querySelectorAll("li")].map((z) => z.textContent);
-    expect(zeilen[0]).toContain("1 Tag offen");
-    expect(zeilen[1]).toContain("½ Tag offen");
-    expect(zeilen[2]).toContain("im Plan");
-    expect(woche.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
+    const wochen = [...abschnitt("home-woche").querySelectorAll<HTMLElement>(":scope > .home-woche")];
+    expect(wochen.map((w) => w.querySelector("h2")!.textContent)).toEqual(["Diese Woche", "Nächste Woche"]);
+    const diese = wochen[0];
+    expect(diese.classList.contains("home-woche-jetzt")).toBe(true);
+    expect(diese.textContent).toContain("7. – 13. 12. · 3 Lerntage");
+    // The subjects in the order of the Cortex overview, each with its days and its single posten.
+    const zellen = [...diese.querySelectorAll<HTMLElement>(".home-fach")];
+    expect(zellen.map((z) => z.querySelector("b")!.textContent)).toEqual(["T3", "T4"]);
+    expect(zellen[0].textContent).toContain("2,5 Lerntage");
+    expect(zellen[0].textContent).toContain("1 von 2 erledigt");
+    // Open first; what he picked for today carries the word, what is done does not.
+    const zeilen = [...zellen[0].querySelectorAll("li")];
+    expect(zeilen.map((z) => z.textContent)).toEqual(["Blatt 3 · 3.1heute", "Blatt 2 · 2.3 noch einmal allein"]);
+    expect(zeilen[1].classList.contains("fertig")).toBe(true);
+    expect(diese.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
+    // Every subject keeps its column: Optik has no share this week, its place stays empty.
+    expect(diese.querySelectorAll(".home-fach-leer")).toHaveLength(1);
+    // What is fixed in a week stands under its title: deadlines and milestones.
+    expect(wochen[1].textContent).toContain("Mo 14. WSP-Vortrag halten");
+    expect(wochen[1].textContent).toContain("Mi 16. Check: Kapitel 1 bis 3 durch");
+    expect(wochen[1].textContent).toContain("Blatt 9 rechnen");
+    // Weeks behind him are folded away, and only the point outside the plan stands in the slim row.
+    expect(abschnitt("home-woche").querySelector("details summary")!.textContent).toBe("Frühere Wochen (1)");
+    expect(wurzel.querySelector(".home-ausserdem")!.textContent).toBe("Heute außerdemWSP-Vortrag üben");
+
+    await act(async () => knopfIn(zellen[1], "Energiefluktuationen").click());
+    await act(async () => zellen[1].querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+    expect(zustand.abgehakt).toEqual(["P-4"]);
   });
 
-  it("says calmly when this week has no plan", async () => {
+  it("says calmly when there is no plan, and leads to the tab behind", async () => {
     basisZustand();
-    zustand.woche = null;
     await zeige();
-    expect(abschnitt("home-woche").textContent).toContain("noch nichts geplant");
+    expect(abschnitt("home-woche").textContent).toContain("Noch nichts geplant");
+    await act(async () => knopfIn(abschnitt("home-woche"), "Plan schreiben").click());
+    expect(abschnitt("reiter-plan").getAttribute("aria-selected")).toBe("true");
+    expect(wurzel.textContent).toContain("Noch kein Plan");
   });
 
   it("lists every exam ahead with its counted date, the nearest first, and opens the subject (Testpunkt 8)", async () => {
@@ -378,8 +453,6 @@ describe("Home, Reiter Heute (0.8.20, S2)", () => {
     expect(zeilen[1].textContent).toContain("Do, 28. 1.");
     expect(zeilen[1].textContent).toContain("in 48 Tagen");
     expect(zeilen[0].textContent).toContain("10 von 41 Themen allein gekonnt");
-    // Each exam shows its subject's backlog this week.
-    expect(zeilen.map((z) => z.querySelector(".home-rest")?.textContent)).toEqual(["1 Tag offen", "im Plan", "½ Tag offen"]);
     expect(pruefungen.textContent).not.toContain("Alt");
 
     await act(async () => knopfIn(pruefungen, "Optik").click());
@@ -446,7 +519,7 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
     expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
   });
 
-  it("opens Home again after a restart even when check-out already took place (Alessio, 4. 12.)", async () => {
+  it("opens Home again after a restart even when check-out already took place (4. 12.)", async () => {
     basisZustand();
     zustand.heute!.ruhe = true;
     await zeige();

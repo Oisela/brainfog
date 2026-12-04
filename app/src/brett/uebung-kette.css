@@ -209,15 +209,9 @@
 }
 
 /* Mode switch and topic list in UebungFenster. */
-.uebung-modus {
-  display: flex;
-  gap: var(--s2);
-}
-.uebung-modus button[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+/* The segmented choice of the house (`.auswahl`), at the small height of the window. */
+.lektion-fenster .uebung-modus > button {
+  min-height: calc(var(--knopf-h-klein) - 6px);
 }
 .kette-thema-zeile {
   display: flex;

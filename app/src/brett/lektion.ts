@@ -111,9 +111,17 @@ export interface LektionImChat {
 }
 
 let fenster: LektionWo | null = null;
-// LP1: the window made small; the run goes on behind a chip, a click brings the window back.
-let klein = false;
 const fensterHoerer = new Set<() => void>();
+let fensterKlein = false;
+/** What the header shows of a preparation: it runs, it is ready, or it waits for him (an error, a question). */
+export interface FensterLauf {
+  was: "Lektion" | "Übung";
+  art: "laeuft" | "bereit" | "wartet";
+}
+let fensterLauf: FensterLauf | null = null;
+const fensterMelde = () => {
+  for (const l of fensterHoerer) l();
+};
 
 /** The lesson window (0.7, A5): the book in the head and a file in the Cortex open it, the head shows it. */
 export const lektionFenster = {
@@ -122,20 +130,29 @@ export const lektionFenster = {
     fensterHoerer.add(l);
     return () => void fensterHoerer.delete(l);
   },
-  klein: () => klein,
   oeffne(wo: LektionWo) {
     fenster = wo;
-    klein = false;
-    for (const l of fensterHoerer) l();
+    fensterKlein = false;
+    fensterMelde();
   },
   schliesse() {
     fenster = null;
-    klein = false;
-    for (const l of fensterHoerer) l();
+    fensterKlein = false;
+    fensterLauf = null;
+    fensterMelde();
   },
-  verkleinere(an: boolean) {
-    klein = an;
-    for (const l of fensterHoerer) l();
+  /** Put away while it prepares (4. 12.): it stays mounted and works on, the header brings it back. */
+  klein: (): boolean => fensterKlein,
+  setzeKlein(klein: boolean) {
+    if (!fenster || fensterKlein === klein) return;
+    fensterKlein = klein;
+    fensterMelde();
+  },
+  lauf: (): FensterLauf | null => fensterLauf,
+  melde(lauf: FensterLauf | null) {
+    if (!fenster && lauf) return;
+    fensterLauf = lauf;
+    fensterMelde();
   },
 };
 

@@ -80,6 +80,12 @@
   border-right: 1px solid var(--rule);
 }
 
+/* Device names can be very long; the choice stays a compact control at the right like the other rows. */
+#e-sprache-geraete select {
+  width: 18rem;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
 /* Level meter under the microphone choice (Einstellungen › Sprache). */
 .geraet-pegel {
   display: flex;
@@ -90,7 +96,7 @@
 .pegel {
   flex: 0 1 16rem;
   height: 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   background: var(--rule);
   overflow: hidden;
 }

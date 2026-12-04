@@ -185,7 +185,7 @@
 .gehirn-legende-schwebend {
   position: absolute;
   right: var(--s3);
-  bottom: var(--s3);
+  bottom: calc(var(--gehirn-unten, 0px) + var(--s3));
   z-index: var(--z-inhalt);
   display: inline-flex;
   align-items: center;
@@ -440,14 +440,14 @@
 }
 .gehirn-himmel .sternbild-tafel {
   top: 58px;
-  max-height: calc(100% - 110px);
+  max-height: calc(100% - 110px - var(--gehirn-unten, 0px));
 }
 /* Detail panel floats cleanly below the top-right Filter button without shrinking the canvas. */
 .gehirn-details {
   position: absolute;
   top: 58px;
   right: var(--s3);
-  bottom: 54px;
+  bottom: calc(var(--gehirn-unten, 0px) + 54px);
   z-index: var(--z-inhalt);
   flex: none;
   width: 340px;
@@ -463,7 +463,7 @@
 .gehirn-zoom {
   position: absolute;
   left: var(--s3);
-  bottom: var(--s3);
+  bottom: calc(var(--gehirn-unten, 0px) + var(--s3));
   display: flex;
   gap: var(--s1);
 }
@@ -618,4 +618,28 @@ button.chronik-zeile:active:not(:disabled) {
   .gehirn-legende {
     margin-left: 0;
   }
+}
+
+/* The Gehirn is one surface below the header (4. 12.): the tutor bar floats on it instead of
+   cutting a strip off the bottom. What sits at the lower edge keeps clear of the bar (--leiste-unten,
+   measured in HansLeiste). */
+.shell[data-ansicht="gehirn"] {
+  position: relative;
+}
+.shell[data-ansicht="gehirn"] > .hans-unten {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* Only the bar itself takes clicks; the sky beside it stays draggable. */
+  pointer-events: none;
+}
+.shell[data-ansicht="gehirn"] > .hans-unten > * {
+  pointer-events: auto;
+}
+.shell[data-ansicht="gehirn"]:has(> .hans-unten) .gehirn {
+  --gehirn-unten: var(--leiste-unten, 0px);
+}
+.gehirn .chronik {
+  padding-bottom: calc(var(--gehirn-unten, 0px) + var(--s4));
 }

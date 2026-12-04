@@ -5,20 +5,48 @@
   display: flex;
   flex-direction: column;
   gap: var(--s3);
-  width: min(600px, calc(100vw - 2 * var(--s6)));
-  max-width: none;
-  min-height: min(380px, calc(100vh - 2 * var(--s6)));
+  /* A height of its own, not one from the content: the list fills what he drags the window to. */
+  width: min(540px, calc(100vw - 2 * var(--s6)));
+  height: min(400px, calc(100vh - 2 * var(--s6)));
+  min-width: min(360px, calc(100vw - 2 * var(--s4)));
+  min-height: min(280px, calc(100vh - 2 * var(--s4)));
+  max-width: calc(100vw - 2 * var(--s4));
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+/* Small controls: the small height for all of them. */
+.lektion-fenster :is(button, select, input:not([type="radio"], [type="checkbox"])) {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
 }
 .lektion-kopf {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
+  gap: var(--s3);
 }
 .lektion-kopf h2 {
-  /* LP1: Minimieren and Schließen sit together at the right. */
   margin: 0 auto 0 0;
   font-size: var(--t-m);
+}
+/* The cross needs no frame. */
+.lektion-kopf > button[aria-label="Schließen"] {
+  min-width: var(--knopf-h-klein);
+  padding: 0;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: var(--t-l);
+  line-height: 1;
+}
+.lektion-kopf > button[aria-label="Schließen"]:hover {
+  color: var(--ink);
+}
+.lektion-erklaert {
+  margin: calc(-1 * var(--s1)) 0 0;
+  color: var(--muted);
+}
+.lektion-suche {
+  flex: none;
 }
 .lektion-rumpf {
   flex: 1;
@@ -28,7 +56,8 @@
 }
 .lektion-schiene {
   flex: none;
-  width: 8rem;
+  min-width: 6.5rem;
+  white-space: nowrap;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -66,7 +95,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 12rem;
+}
+/* One list on the page (the sheets of an exercise) takes the room and scrolls under the search. */
+.lektion-quellen:only-of-type {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 .lektion-quelle {
@@ -112,9 +145,12 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: var(--s1) var(--s3);
+  min-height: var(--knopf-h-klein);
+  box-sizing: border-box;
+  padding: 0 var(--s3);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  /* No pills (REGELN.md): a chip has the small corner. */
+  border-radius: var(--r-xs);
   color: var(--muted);
   cursor: pointer;
 }
@@ -161,10 +197,58 @@
     animation: none;
   }
 }
-.lektion-gelesen {
+/* What he does while preparing, line by line: each comes in from above, runs, gets its tick and
+   stays (4. 12.). */
+.lektion-schritte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
   margin: var(--s2) 0 0;
   padding: 0;
   list-style: none;
+}
+.lektion-schritt {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  animation: lektion-schritt-kommt 0.25s ease-out;
+}
+.lektion-schritt.laeuft {
+  color: var(--muted);
+}
+.lektion-schritt-zeichen {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--s4);
+  height: var(--s4);
+  color: var(--ok);
+}
+.lektion-schritt-zeichen .haken {
+  width: 100%;
+  height: 100%;
+}
+@keyframes lektion-schritt-kommt {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.lektion-weiter {
+  margin: var(--s2) 0 0;
+  color: var(--muted);
+}
+.lektion-fuss > .lektion-abbrechen {
+  margin-right: auto;
+}
+/* The share of sections ready sits as a thin line behind its step's words. */
+.lektion-schritt .lektion-balken {
+  display: inline-block;
+  width: 6rem;
+  height: 0.25rem;
+  margin-left: var(--s2);
+  border-radius: var(--r-xs);
+  vertical-align: middle;
 }
 .lektion-bereit {
   font-weight: 600;
@@ -465,34 +549,4 @@ button.plan-schritt:hover {
   to {
     transform: translateX(3rem) scale(1.15);
   }
-}
-/* LP1: the window made small, bottom right above the page; a click brings it back. */
-.lektion-klein {
-  /* Portaled into <body>, whose box is the app window: absolute is the corner, no fixed layer (D11). */
-  position: absolute;
-  right: var(--s4);
-  bottom: var(--s4);
-  z-index: var(--z-schwebend);
-  display: grid;
-  gap: var(--s1);
-  width: 16rem;
-  height: auto;
-  padding: var(--s2) var(--s3);
-  text-align: left;
-  background: var(--sheet);
-}
-.lektion-klein-text {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.lektion-klein .gedaempft {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--t-xs);
-}
-/* LP1: the step running now, below the ticked ones. */
-.lektion-gelesen .laeuft {
-  color: var(--muted);
-  padding-left: 1.2em;
 }

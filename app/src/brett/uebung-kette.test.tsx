@@ -269,7 +269,7 @@ describe("UebungFenster startet eine Karten-Kette (0.8.5, A2, Testpunkt 4)", () 
     befehle.steuerung_kette = () => beispielKette();
 
     await act(async () => root.render(<UebungFenster wo={{ cortex: "Optik", uebung: true }} brett="B1" />));
-    await klick("Karten-Kette");
+    await klick("Thema mit Karten");
 
     expect(document.body.textContent).toContain("Abbildung durch Linsen");
     expect(document.querySelector('[data-testid="ketten-zeichen"]')).not.toBeNull();
@@ -282,7 +282,7 @@ describe("UebungFenster startet eine Karten-Kette (0.8.5, A2, Testpunkt 4)", () 
   it("Befund 1: ohne Whiteboard ist „Runde starten“ gesperrt und sagt warum", async () => {
     befehle.kette_themen = themen;
     await act(async () => root.render(<UebungFenster wo={{ cortex: "Optik", uebung: true }} />));
-    await klick("Karten-Kette");
+    await klick("Thema mit Karten");
     expect(knopf("Runde starten").disabled).toBe(true);
     expect(document.body.textContent).toContain(OHNE_BRETT);
   });

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { lektionApi, type LektionWo } from "./lektion";
-import { alleDateien, art, geplant, name, useVorbereiten, Wahl } from "./LektionFenster";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { lektionApi, type LektionVorbereitet, type LektionWo } from "./lektion";
+import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
@@ -14,17 +14,23 @@ const SEITEN = ["Blatt", "Aufgaben", "Start"] as const;
 
 type Welche = "alle" | "diese";
 const WELCHE: [Welche, string][] = [
-  ["alle", "alle"],
-  ["diese", "nur diese"],
+  ["alle", "Alle"],
+  ["diese", "Nur einzelne"],
 ];
 const DAVOR: ["nein" | "ja", string][] = [
-  ["nein", "gleich rechnen"],
-  ["ja", "zuerst die Theorie dazu"],
+  ["nein", "Gleich rechnen"],
+  ["ja", "Erst die Theorie"],
 ];
 const RECHNEN: ["ja" | "nein", string][] = [
-  ["ja", "ich rechne selbst"],
-  ["nein", "nur zeigen, was zu rechnen ist"],
+  ["ja", "Ich rechne selbst"],
+  ["nein", "Nur den Weg zeigen"],
 ];
+
+/** What the two kinds of exercise are, in a line under the head. */
+const ERKLAERT = {
+  blatt: "Du rechnest die Aufgaben eines Blatts, der Tutor begleitet dich.",
+  kette: "Ohne Blatt: zu einem Thema erst die Formel, dann der Ansatz, dann eine neue Aufgabe.",
+};
 
 const anzahl = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
 
@@ -50,7 +56,7 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
   const [diese, setDiese] = useState("");
   const [theorie, setTheorie] = useState(false);
   const [selbst, setSelbst] = useState(true);
-  const { lauf, setLauf, fehler, setFehler, zu, los, go } = useVorbereiten(uebungApi);
+  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go } = useVorbereiten(uebungApi, "Übung");
   useEffect(() => {
     let aus = false;
     (async () => {
@@ -124,30 +130,37 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
   ]
     .filter(Boolean)
     .join(" · ");
+  // Go keeps the lines of the preparation in sight; its own line runs below them.
+  const bereit = useRef<LektionVorbereitet | null>(null);
+  if (lauf?.art === "bereit") bereit.current = lauf.v;
+  else if (lauf?.art !== "go") bereit.current = null;
   const v = lauf?.art === "bereit" ? lauf.v : null;
-  const teile = v?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
+  const fertig = bereit.current;
+  const gefunden = lauf?.art === "liest" ? geplant(lauf.text) : 0;
+  const teile = fertig?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
 
   return (
-    <Dialog className="lektion-fenster" label="Übung starten" onSchliessen={zu} portal>
+    <Dialog className="lektion-fenster" label="Übung starten" onSchliessen={ablegen} versteckt={klein} portal>
       <header className="lektion-kopf">
         <h2>Übung starten</h2>
-        <div className="uebung-modus" role="group" aria-label="Art der Übung">
+        <div className="auswahl uebung-modus" role="group" aria-label="Art der Übung">
           <button type="button" aria-pressed={modus === "blatt"} disabled={liest || startetKette} onClick={() => setModus("blatt")}>
-            Übungsblatt
+            Blatt rechnen
           </button>
           <button type="button" aria-pressed={modus === "kette"} disabled={liest || startetKette} onClick={() => setModus("kette")}>
-            Karten-Kette
+            Thema mit Karten
           </button>
         </div>
-        <button type="button" className="mit-symbol" aria-label="Schließen" onClick={zu}>
+        <button type="button" className="mit-symbol" aria-label="Schließen" onClick={ablegen}>
           ×
         </button>
       </header>
+      <p className="lektion-erklaert">{ERKLAERT[modus]}</p>
       {modus === "kette" ? (
         <>
           <div className="lektion-rumpf">
             <div className="lektion-seite">
-              <p className="lektion-titel">Themen auf „muss ich wirklich können“</p>
+              <p className="lektion-titel">Deine Themen auf „muss ich wirklich können“</p>
               {kettenThemen === null && !fehler && <p className="gedaempft">Themen werden geladen …</p>}
               {kettenThemen !== null && kettenThemen.length === 0 && (
                 <p className="gedaempft">Kein Thema steht auf „muss ich wirklich können“.</p>
@@ -241,31 +254,47 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
               {welche === "diese" && (
                 <input type="text" aria-label="Nummern der Aufgaben" autoFocus value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
               )}
-              <Wahl titel="Davor" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
-              <Wahl titel="Rechnen" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
+              <Wahl titel="Womit anfangen?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
+              <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
             </>
           )}
           {seite === 2 && (
             <>
               <p>{zusammen}</p>
               {lauf && (
-                <div className="lektion-fortschritt" role="status">
-                  <span className={v ? "lektion-balken voll" : "lektion-balken"} role="progressbar" aria-label="Vorbereiten" />
+                <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
+                  {(fertig?.gelesen ?? (lauf.art === "liest" ? lauf.gelesen : [])).map((g) => (
+                    <Schritt key={g} fertig>
+                      {g}
+                    </Schritt>
+                  ))}
                   {lauf.art === "liest" && (
-                    <p className="gedaempft">{geplant(lauf.text) ? `${anzahl(geplant(lauf.text))} gefunden …` : "Er liest das Blatt und plant …"}</p>
+                    <Schritt>
+                      {lauf.aktion
+                        ? `${lauf.aktion} …`
+                        : gefunden
+                          ? `${anzahl(gefunden)} gefunden, er plant weiter …`
+                          : lauf.gelesen.length
+                            ? "Aufgaben werden gesucht …"
+                            : "Das Blatt wird gelesen …"}
+                    </Schritt>
+                  )}
+                  {fertig && (
+                    <Schritt fertig>
+                      „{fertig.plan.titel}“ geplant: {anzahl(fertig.plan.schritte.length)}
+                      {teile ? `, ${teile} Teilaufgaben` : ""}
+                    </Schritt>
                   )}
                   {v && (
-                    <ul className="lektion-gelesen">
-                      {v.gelesen.map((g) => (
-                        <li key={g}>✓ {g}</li>
-                      ))}
-                      <li>
-                        ✓ „{v.plan.titel}“: {anzahl(v.plan.schritte.length)}{teile ? `, ${teile} Teilaufgaben` : ""}
-                      </li>
-                    </ul>
+                    <Schritt fertig>
+                      <b className="lektion-bereit">Bereit.</b>
+                    </Schritt>
                   )}
-                  {v && <p className="lektion-bereit">Bereit.</p>}
-                </div>
+                  {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
+                </ol>
+              )}
+              {lauf?.art === "liest" && (
+                <p className="lektion-weiter">Du kannst das Fenster schließen, er arbeitet weiter. Oben in der Leiste holst du es zurück.</p>
               )}
             </>
           )}
@@ -277,6 +306,12 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
         </div>
       </div>
       <footer className="lektion-fuss">
+        {/* The cross only puts the window away while he prepares; this stops it. */}
+        {lauf && (
+          <button type="button" className="lektion-abbrechen" disabled={lauf.art === "go"} onClick={lauf.art === "liest" ? abbrechen : zu}>
+            Abbrechen
+          </button>
+        )}
         <button type="button" disabled={seite === 0 || liest} onClick={() => gehe(seite - 1)}>
           Zurück
         </button>

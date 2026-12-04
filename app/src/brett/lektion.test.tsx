@@ -14,6 +14,7 @@ import {
   useLektionImChat,
 } from "./lektion";
 import { LektionFenster } from "./LektionFenster";
+import { StartFenster } from "./StartFenster";
 import { PunkteFrei, PunkteUebersicht } from "./PunkteLeiste";
 import { KACHEL_ZEIGEN } from "./geometrie";
 import type { LektionWunsch } from "../../../typen/LektionWunsch";
@@ -22,7 +23,7 @@ import { umrahme } from "../ansichten/PdfFenster";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { TutorSeite } from "../tutor/TutorSeite";
 import { WhiteboardKopf } from "./Uebersicht";
-import { LektionKopf, PlanVorschlag } from "./lektion.platz";
+import { PlanVorschlag } from "./lektion.platz";
 import { fuelle } from "../design/steckplatz";
 import { ChatFrage } from "../tutor/frei/ChatFrage";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -383,7 +384,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Weiter");
     expect(knopf("Los")).toBeDefined();
     await klick("Los");
-    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(document.querySelector(".lektion-schritt.laeuft")).not.toBeNull();
     expect(knopf("Los").disabled).toBe(true);
     expect(aufrufe("tutor_lektion_vorbereiten")[0].wunsch).toEqual({
       cortex: "T3",
@@ -405,8 +406,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       }),
     );
     expect(document.body.textContent).toContain("Bereit.");
-    expect(document.body.textContent).toContain("✓ Skriptum: Seiten 12, 13");
-    expect(document.body.textContent).toContain("2 Schritte geplant, 1 Teile");
+    expect(document.querySelector(".lektion-schritt[data-fertig]")!.textContent).toBe("Skriptum: Seiten 12, 13");
+    expect(document.body.textContent).toContain("2 Schritte geplant, 1 Teil");
 
     await klick("Go");
     expect(aufrufe("tutor_lektion_go")[0]).toMatchObject({
@@ -549,11 +550,12 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     await act(async () => kanal.onmessage({ text: "Titel: Gauß\n1. Fluss\n" }));
     const zeilen = () =>
-      [...document.querySelectorAll(".lektion-gelesen li")].map(
+      [...document.querySelectorAll(".lektion-schritt[data-fertig]")].map(
         (l) => l.textContent,
       );
+    expect(zeilen()).toEqual(["Skriptum.pdf: Seiten 12, 13 gelesen"]);
     // LP1: the plan being written stands below what was read, without a tick yet.
-    expect(zeilen()).toEqual(["✓ Skriptum.pdf: Seiten 12, 13 gelesen", "Gliederung: 1 Schritt …"]);
+    expect(document.querySelector(".lektion-schritt.laeuft")!.textContent).toBe("Gliederung: 1 Schritt …");
     expect(document.body.textContent).not.toContain("Bereit.");
 
     await act(async () =>
@@ -565,8 +567,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       }),
     );
     expect(zeilen()).toEqual([
-      "✓ Skriptum.pdf: Seiten 12, 13 gelesen",
-      "✓ „Gauß“: 1 Schritte geplant",
+      "Skriptum.pdf: Seiten 12, 13 gelesen",
+      "„Gauß“: 1 Schritt geplant",
+      "Bereit.",
     ]);
   });
 
@@ -595,8 +598,15 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
+    // The cross only puts the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
     await act(async () => knopf("×").click());
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
+    expect(lektionFenster.klein()).toBe(true);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
+    await klick("Abbrechen");
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    await act(async () => knopf("×").click());
+    expect(lektionFenster.zustand()).toBeNull();
     await act(async () => {
       haelt = false;
       endet("abgebrochen");
@@ -635,7 +645,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(document.body.textContent).not.toContain("Der Tutor fragt");
   });
 
-  it("two honest bars, time, and made small the run goes on behind a chip; an error brings it back (LP1)", async () => {
+  it("two honest bars, time, and put away the run goes on; an error brings it back (LP1)", async () => {
     let scheitere: (e: unknown) => void = () => {};
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
@@ -666,19 +676,21 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(gesamt).toBeLessThan(100);
     expect(document.body.textContent).toMatch(/0:0\d/);
 
-    await klick("–");
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.querySelector(".lektion-klein")?.textContent).toContain(`Lektion ${gesamt} %`);
+    // Put away (UI 4. 12.): the cross hides the window, the header says it runs; nothing stops.
+    await act(async () => knopf("×").click());
+    expect(lektionFenster.klein()).toBe(true);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
-    // The run goes on while small: its events still count.
+    // The run goes on while put away: its events still count.
     await act(async () => kanal.onmessage({ text: "", aktion: "Schritt 3 schreiben" }));
-    expect(document.querySelector(".lektion-klein")?.textContent).toContain("Schritte schreiben: 3 von 3");
-    await act(async () => document.querySelector<HTMLButtonElement>(".lektion-klein")!.click());
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(balken()[1].getAttribute("aria-label")).toBe("Jetzt: Schritte schreiben: 3 von 3");
+    await act(async () => lektionFenster.setzeKlein(false));
+    expect(lektionFenster.klein()).toBe(false);
 
-    await klick("–");
+    await act(async () => knopf("×").click());
     await act(async () => scheitere("Anbieter antwortet nicht."));
-    expect(document.querySelector(".lektion-klein")).toBeNull();
+    // Never quietly: the error brings the window back.
+    expect(lektionFenster.klein()).toBe(false);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Anbieter antwortet nicht.");
   });
 
@@ -702,6 +714,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
         onmessage: (m: unknown) => void;
       };
+      expect(document.body.textContent).toContain("Die Quellen werden gelesen");
       expect(document.body.textContent).toContain("Quellen lesen: 0 von 1");
 
       await act(async () =>
@@ -721,10 +734,10 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       );
       expect(document.body.textContent).toContain("Schritte schreiben: 2 von 3");
       // LP1, Nachtrag: what happened stays, ticked, only the last step runs.
-      expect([...document.querySelectorAll(".lektion-gelesen li")].map((l) => l.textContent)).toEqual([
-        "✓ Gliederung: 3 Schritte",
-        "✓ Kachel 1 gebaut",
-        "Schritt 2 schreiben …",
+      expect([...document.querySelectorAll(".lektion-schritt")].map((l) => [l.textContent, l.hasAttribute("data-fertig")])).toEqual([
+        ["Gliederung: 3 Schritte", true],
+        ["Kachel 1 gebaut", true],
+        ["Schritt 2 schreiben …", false],
       ]);
 
       await act(async () => {
@@ -809,7 +822,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
-    await act(async () => knopf("×").click());
+    // Ready: „Abbrechen“ throws the preparation away and closes.
+    await klick("Abbrechen");
     await vi.waitFor(() =>
       expect(aufrufe("tutor_frei_leeren")).toHaveLength(1),
     );
@@ -1122,15 +1136,7 @@ describe("auf der Seite Tutor (0.7, A5)", () => {
     ];
     befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [] });
     befehle.dateien_vaults = () => [];
-    // Like the shell (LP1): the window lives above the views, next to the board's head.
-    await act(async () =>
-      root.render(
-        <>
-          <WhiteboardKopf />
-          <LektionKopf />
-        </>,
-      ),
-    );
+    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     // The way in is the menu of the plus in the head (3. 12.), no button of its own any more.
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
     await act(async () => ziel.querySelector<HTMLButtonElement>('button[aria-label="Neu oder öffnen"]')!.click());
@@ -1295,7 +1301,7 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     return (
       <>
         {seite === "tutor" && <WhiteboardKopf />}
-        <LektionKopf />
+        <StartFenster />
       </>
     );
   }

@@ -216,6 +216,15 @@ kbd {
   padding: 0 var(--s1);
 }
 
+/* Text for screen readers only; shared, so no view depends on another view's stylesheet. */
+.unsichtbar {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .gedaempft {
   color: var(--muted);
 }
@@ -608,6 +617,10 @@ button.hilfe-zeichen:active:not(:disabled) {
   align-items: center;
   justify-content: center;
 }
+/* The veil is a flex box, so `hidden` needs a rule of its own (Dialog, `versteckt`). */
+.dialog-schleier[hidden] {
+  display: none;
+}
 .dialog {
   background: var(--sheet);
   color: var(--ink);
@@ -617,6 +630,8 @@ button.hilfe-zeichen:active:not(:disabled) {
   max-width: min(560px, calc(100vw - 2 * var(--s4)));
   max-height: calc(100vh - 2 * var(--s4));
   overflow: auto;
+  /* Every window can be dragged bigger or smaller at its corner (4. 12.). */
+  resize: both;
 }
 .dialog:focus {
   outline: none;
@@ -625,6 +640,22 @@ button.hilfe-zeichen:active:not(:disabled) {
   outline: 2px solid var(--accent);
 }
 
+/* Something runs: a small ring that turns, in the window of a preparation and in the header. */
+.dreht {
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--rule);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: dreht 0.9s linear infinite;
+}
+@keyframes dreht {
+  to {
+    transform: rotate(360deg);
+  }
+}
 /* A short confirmation that something changed (≤ 0.8 s, never looping). */
 @keyframes bestaetigt {
   from {

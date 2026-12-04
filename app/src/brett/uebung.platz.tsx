@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useVerlauf } from "./api";
-import { lektionFenster, plan } from "./lektion";
+import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
 import { ansatzStand, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste, zeigeBlockQuelle } from "./pdf-leiste";
 import type { Quelle } from "../../../typen/Quelle";
 import { KettenZeichen } from "./KettenZeichen";
-import { UebungFenster } from "./UebungFenster";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
@@ -15,16 +14,10 @@ import { fuelle, type Plaetze } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import "./uebung.css";
 
-/** The window of the exercise and its chain, mounted in the head slot; the menu of the plus opens it (`Uebersicht.tsx`, 3. 12.). */
-export function UebungKopf({ brett }: Plaetze["kopf"]) {
-  const wo = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.zustand);
+/** The chain of the exercise, mounted in the head slot; its window stands in the shell (`StartFenster`). */
+export function UebungKopf(_: Plaetze["kopf"]) {
   useUebungImChat();
-  return (
-    <>
-      {wo?.uebung && <UebungFenster wo={wo} brett={brett} />}
-      <UebungKette />
-    </>
-  );
+  return <UebungKette />;
 }
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;

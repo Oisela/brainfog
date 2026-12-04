@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
+import { lektionFenster } from "../brett/lektion";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { ABLAGE_ANSICHTEN, ORTE, type AnsichtId } from "./ansichten";
 import { AblageReihe, Kopfzeile } from "./Kopfzeile";
@@ -44,7 +45,26 @@ describe("Kopfzeile", () => {
 
   const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 
-  it("carries the app symbol in front of the places (Alessio, 3. 12.)", async () => {
+  it("shows where a preparation stands; a click goes to Tutor and brings its window back (4. 12.)", async () => {
+    await zeige("heute");
+    expect(ziel.querySelector(".kopf-lauf")).toBeNull();
+    act(() => {
+      lektionFenster.oeffne({ uebung: true });
+      lektionFenster.melde({ was: "Übung", art: "laeuft" });
+      lektionFenster.setzeKlein(true);
+    });
+    const marke = () => ziel.querySelector<HTMLButtonElement>(".kopf-lauf")!;
+    expect(marke().textContent).toBe("Übung wird vorbereitet");
+    act(() => lektionFenster.melde({ was: "Übung", art: "bereit" }));
+    expect(marke().textContent).toBe("Übung ist bereit");
+    act(() => marke().click());
+    expect(onWaehle).toHaveBeenCalledWith("tutor");
+    expect(lektionFenster.klein()).toBe(false);
+    act(() => lektionFenster.schliesse());
+    expect(ziel.querySelector(".kopf-lauf")).toBeNull();
+  });
+
+  it("carries the app symbol in front of the places (3. 12.)", async () => {
     await zeige("heute");
     const logo = ziel.querySelector(".kopfzeile > .kopf-symbol")!;
     expect(logo.getAttribute("alt")).toBe("Brainfog");
@@ -94,7 +114,7 @@ describe("Kopfzeile", () => {
     expect(aktuell).toEqual([knopf(ort)]);
   });
 
-  it("shows the tab Tafel only while there is a tafel, and puts it away with the minus on the open tab (Alessio, 3. 12.)", async () => {
+  it("shows the tab Tafel only while there is a tafel, and puts it away with the minus on the open tab (3. 12.)", async () => {
     await zeige("heute");
     expect(ziel.querySelector('button[aria-label="Tafel"]')).toBeNull();
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));

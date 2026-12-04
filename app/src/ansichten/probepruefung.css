@@ -193,6 +193,7 @@
   display: inline-flex;
   align-items: center;
   gap: calc(var(--s1) / 2);
+  white-space: nowrap;
 }
 /* Narrow symbols, so the row fits a sidebar of 540 px. */
 .pdf-leiste button {

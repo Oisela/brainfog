@@ -25,7 +25,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     throw `unbekannter Befehl ${befehl}`;
   }),
 }));
-vi.mock("../update/UpdateHinweis", () => ({ default: () => null }));
+vi.mock("../update/UpdateHinweis", () => ({ default: () => null, UpdateKnopf: () => null }));
 vi.mock("../update/VersionInfo", () => ({ default: () => <p>Version</p> }));
 vi.mock("../update/UpdateBereich", () => ({ default: () => null }));
 vi.mock("../feedback/FeedbackOverlay", () => ({ FeedbackOverlay: () => null }));

@@ -130,7 +130,7 @@ vi.mock("../lernen/Lernen", async (echt) => {
     },
   };
 });
-vi.mock("../update/UpdateHinweis", () => ({ default: () => null }));
+vi.mock("../update/UpdateHinweis", () => ({ default: () => null, UpdateKnopf: () => null }));
 vi.mock("../feedback/FeedbackOverlay", () => ({ FeedbackOverlay: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

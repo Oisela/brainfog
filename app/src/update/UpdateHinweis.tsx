@@ -9,7 +9,8 @@ import { useUpdateCheck } from "./useUpdateCheck";
 import "./update.css";
 
 /**
- * Quiet note in the corner. Nothing is downloaded or installed before the click. The click
+ * The button sits in the header's status area (4. 12.); this
+ * mounts only the start check. Nothing is downloaded or installed before the click. The click
  * first saves the vault (tag plus bundle, uncommitted changes included, S2), then loads the
  * signed update, installs it and restarts the app. If saving fails, the reason is shown and a
  * second click updates anyway: the update itself does not touch the vault, so a missing
@@ -23,7 +24,6 @@ export default function UpdateHinweis() {
     <>
       <RueckfallHinweis />
       <StartHinweis />
-      <UpdateKnopf />
     </>
   );
 }

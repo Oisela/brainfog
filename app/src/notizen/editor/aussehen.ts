@@ -48,8 +48,8 @@ const thema = EditorView.theme({
   // The hidden `## ` leaves CodeMirror's buffer images in the line; on the baseline they make it one
   // pixel taller than with the source shown, and the heading would jump when the cursor enters it.
   ".cm-h > .cm-widgetBuffer": { verticalAlign: "top" },
-  // The line in source: a quiet ground and a bar in the accent, drawn as a shadow so nothing moves.
-  ".cm-quelle": { backgroundColor: "var(--faint)", boxShadow: "inset 3px 0 0 var(--accent)", borderRadius: "var(--r-xs)" },
+  // The line in source (.cm-quelle) shows only the cursor, like plain text: no ground, no bar
+  // (0.5 for Dateien, 4. 12. for Schreiben).
   ".cm-zitat": { borderLeft: "1px solid var(--rule)", paddingLeft: "var(--s4) !important", color: "var(--muted)" },
   ".cm-codeblock": { fontFamily: "var(--mono)", fontSize: "0.9em", backgroundColor: "var(--faint)" },
   ".cm-trenner": { borderBottom: "1px solid var(--rule)" },

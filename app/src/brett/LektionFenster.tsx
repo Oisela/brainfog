@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { whiteboardOeffnen } from "./api";
 import {
   abspiel,
@@ -18,6 +17,7 @@ import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
+import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
@@ -37,20 +37,34 @@ import "./lektion.css";
 const SEITEN = ["Quellen", "Stil", "Start"] as const;
 
 const SPRACHE: [LektionSprache, string][] = [
-  ["einfach", "einfach"],
-  ["normal", "normal"],
-  ["fachlich", "fachlich"],
+  ["einfach", "Einfach"],
+  ["normal", "Normal"],
+  ["fachlich", "Fachlich"],
 ];
 const NAEHE: [LektionNaehe, string][] = [
-  ["genau", "genau wie dort"],
-  ["darueber", "darüber hinaus"],
-  ["uebersicht", "stark vereinfacht, als Übersicht"],
+  ["genau", "Genau wie dort"],
+  ["darueber", "Darüber hinaus"],
+  ["uebersicht", "Übersicht"],
 ];
 const GENAU: [Genauigkeit, string][] = [
-  ["kurz", "kurz"],
-  ["normal", "normal"],
-  ["streng", "streng"],
+  ["kurz", "Kurz"],
+  ["normal", "Normal"],
+  ["streng", "Streng"],
 ];
+
+/** One line of what he does while preparing: it runs, then it has its tick and stays (4. 12.). */
+export function Schritt({ fertig = false, children }: { fertig?: boolean; children: ReactNode }) {
+  return (
+    <li className={fertig ? "lektion-schritt" : "lektion-schritt laeuft"} data-fertig={fertig || undefined}>
+      <span className="lektion-schritt-zeichen" aria-hidden="true">
+        {fertig ? <Haken zieht /> : <span className="dreht" />}
+      </span>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+const schritteText = (n: number) => (n === 1 ? "1 Schritt" : `${n} Schritte`);
 
 const dateiname = (pfad: string) => pfad.split("/").pop()!;
 export const name = (pfad: string) =>
@@ -73,6 +87,11 @@ export const geplant = (text: string) =>
 
 /** Seconds without incoming output/activity before showing the hang warning (LZ1). */
 const HAENGT_SEKUNDEN = 60;
+
+/** The running line before the core names an action and before the plan has a step (LZ1). */
+function fortschrittText(gelesenAnzahl: number): string {
+  return gelesenAnzahl === 0 ? "Die Quellen werden gelesen …" : "Die Lektion wird geplant …";
+}
 
 const gelesenZahl = (lauf: Lauf | null) =>
   lauf?.art === "bereit" ? lauf.v.gelesen.length : lauf?.art === "liest" ? lauf.gelesen.length : 0;
@@ -162,8 +181,12 @@ export interface Vorbereiter<W> {
  * Los and Go of a window in `lektionFenster`, the same for lesson and exercise: Los prepares in a
  * chat of its own, Go makes the new board and asks for its first dot; closing without Go goes back.
  */
-export function useVorbereiten<W>(api: Vorbereiter<W>) {
+export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung" = "Lektion") {
   const [lauf, setLauf] = useState<Lauf | null>(null);
+  const klein = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.klein);
+  // Put away and no run any more: it ended in an error or a question, so the header says it waits.
+  const stand = lauf?.art === "bereit" ? "bereit" : lauf ? "laeuft" : klein ? "wartet" : null;
+  useEffect(() => lektionFenster.melde(stand && { was, art: stand }), [stand, was]);
   const [fehler, setFehler] = useState<string | null>(null);
   // LZ1: a question back instead of a plan; the lesson window asks it, the exercise shows the error.
   const [rueckfrage, setRueckfrage] = useState<string | null>(null);
@@ -205,6 +228,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>) {
 
   // Closing unmounts the window; its cleanup above aborts and goes back.
   const zu = () => lektionFenster.schliesse();
+  // The cross, Esc and a click beside the window: while a preparation runs or is ready they only put
+  // the window away, he gets it back from the header; "Abbrechen" is the way to stop it.
+  const ablegen = () => {
+    if (!lauf) return zu();
+    (document.activeElement as HTMLElement | null)?.blur();
+    lektionFenster.setzeKlein(true);
+  };
 
   function abbrechen() {
     abgebrochen.current = true;
@@ -318,7 +348,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>) {
     }
   }
 
-  return { lauf, setLauf, fehler, setFehler, rueckfrage, zu, abbrechen, los, go };
+  return { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go };
 }
 
 /**
@@ -342,7 +372,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     naehe: "genau",
     genauigkeit: "normal",
   });
-  const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, abbrechen, los, go } =
+  const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go } =
     useVorbereiten(lektionApi);
   const [antwort, setAntwort] = useState("");
   const [jetzt, setJetzt] = useState(() => Date.now());
@@ -472,12 +502,12 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     aktionen: aktionen.current,
     geplant: zahlGeplant,
     planFertig: !!v,
-    abschnitte,
+    // The sections have their own line with its bar below (UI 4. 12.).
+    abschnitte: null,
   });
-  const klein = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.klein);
   // Never quietly: an error, his question or a hang bring the window back at once.
   useEffect(() => {
-    if (fehler || rueckfrage !== null || haengt) lektionFenster.verkleinere(false);
+    if (fehler || rueckfrage !== null || haengt) lektionFenster.setzeKlein(false);
   }, [fehler, rueckfrage, haengt]);
   // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
   const gehe = (i: number) => {
@@ -525,9 +555,9 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
     wunsch.bereiche?.length ? `Seiten ${wunsch.bereiche.map(spanne).join(", ")}` : "",
     wunsch.was,
-    `${SPRACHE.find(([w]) => w === stil.sprache)![1]}e Sprache`,
-    NAEHE.find(([w]) => w === stil.naehe)![1],
-    GENAU.find(([w]) => w === stil.genauigkeit)![1],
+    `${SPRACHE.find(([w]) => w === stil.sprache)![1].toLowerCase()}e Sprache`,
+    NAEHE.find(([w]) => w === stil.naehe)![1].toLowerCase(),
+    GENAU.find(([w]) => w === stil.genauigkeit)![1].toLowerCase(),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -613,377 +643,367 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     </li>
   );
 
-  // The run lives in this component: made small it stays mounted, only the window gives way to a chip.
-  // In <body>, so it sits at the window's corner over any view without a new fixed layer (D11).
-  const chip = klein && createPortal(
-    <button
-      type="button"
-      className="lektion-klein"
-      onClick={() => lektionFenster.verkleinere(false)}
-      aria-label={`Lektion erstellen: ${f.fertig ? "bereit" : `${prozent} %`}. Fenster zurückholen`}
-    >
-      <span className="lektion-klein-text">
-        {f.fertig ? "Lektion bereit" : `Lektion ${prozent} %`}
-      </span>
-      <span
-        className={f.fertig ? "lektion-balken voll" : "lektion-balken anteil"}
-        style={{ "--anteil": `${prozent}%` } as CSSProperties}
-      />
-      <span className="gedaempft">{f.fertig ? "Öffnen" : f.schritt.text}</span>
-    </button>,
-    document.body,
-  );
-
   return (
     <>
-      {/* Outside the window, so making it small never stops a probe (0.8.9, H5). */}
+      {/* Outside the window, so putting it away never stops a probe (0.8.9, H5). */}
       {lauf?.art === "liest" && <ProbeLaeufer beiPlan={setAbschnittPlan} />}
-      {chip || (
-        <Dialog
-          className="lektion-fenster"
-          label="Lektion erstellen"
-          onSchliessen={zu}
-          portal
+      <Dialog
+      className="lektion-fenster"
+      label="Lektion erstellen"
+      onSchliessen={ablegen}
+      versteckt={klein}
+      portal
+    >
+      <header className="lektion-kopf">
+        <h2>Lektion erstellen</h2>
+        <button
+          type="button"
+          className="mit-symbol"
+          aria-label="Schließen"
+          onClick={ablegen}
         >
-          <header className="lektion-kopf">
-            <h2>Lektion erstellen</h2>
-            {lauf && (
+          ×
+        </button>
+      </header>
+      <p className="lektion-erklaert">Der Tutor erklärt dir ein Thema aus deinen Quellen, Schritt für Schritt.</p>
+      <div className="lektion-rumpf">
+        <ol className="lektion-schiene" aria-label="Seiten">
+          {SEITEN.map((t, i) => (
+            <li key={t} aria-current={i === seite ? "step" : undefined}>
               <button
                 type="button"
-                className="mit-symbol"
-                aria-label="Minimieren"
-                title="Minimieren: läuft im Hintergrund weiter"
-                onClick={() => lektionFenster.verkleinere(true)}
+                disabled={liest || (i > 0 && ohneZiel)}
+                onClick={() => gehe(i)}
               >
-                –
+                {i + 1}&nbsp; {t}
               </button>
-            )}
-            <button
-              type="button"
-              className="mit-symbol"
-              aria-label="Schließen"
-              onClick={zu}
-            >
-              ×
-            </button>
-          </header>
-          <div className="lektion-rumpf">
-            <ol className="lektion-schiene" aria-label="Seiten">
-              {SEITEN.map((t, i) => (
-                <li key={t} aria-current={i === seite ? "step" : undefined}>
-                  <button
-                    type="button"
-                    disabled={liest || (i > 0 && ohneZiel)}
-                    onClick={() => gehe(i)}
-                  >
-                    {i + 1}&nbsp; {t}
-                  </button>
-                </li>
-              ))}
-            </ol>
-            <div className="lektion-seite">
-              {seite === 0 && (
-                <>
-                  <input
-                    type="search"
-                    className="lektion-suche"
-                    placeholder="⌕  Quellen suchen"
-                    aria-label="Quellen suchen"
-                    value={suche}
-                    onChange={(e) => setSuche(e.target.value)}
-                  />
-                  <p className="lektion-titel">
-                    {cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}
-                  </p>
-                  {liste === null && !fehler && (
-                    <p className="gedaempft">Quellen werden gesucht …</p>
-                  )}
-                  {liste !== null && sichtbar.length === 0 && (
-                    <p className="gedaempft">
-                      {anfrage
-                        ? "Keine passende Datei."
-                        : "Keine Quellen. Er erklärt dann frei."}
-                    </p>
-                  )}
-                  {(anfrage ? sichtbar : ausgewaehlt).length > 0 && (
-                    <ul className="lektion-quellen">
-                      {(anfrage ? [...ausgewaehlt, ...uebrige] : ausgewaehlt).map(
-                        quelleZeile,
-                      )}
-                    </ul>
-                  )}
-                  {!anfrage && uebrige.length > 0 && (
-                    <details className="lektion-uebrige">
-                      <summary ref={klappeRef}>
-                        Weitere Quellen ({uebrige.length})
-                      </summary>
-                      <ul className="lektion-quellen">
-                        {uebrige.map(quelleZeile)}
-                      </ul>
-                    </details>
-                  )}
-                  <label className="lektion-titel" htmlFor="lektion-was">
-                    Welcher Teil? (leer = alles)
-                  </label>
-                  <input
-                    id="lektion-was"
-                    type="text"
-                    autoFocus
-                    value={was}
-                    placeholder="Kapitel 2, Gaußsches Gesetz"
-                    onChange={(e) => setWas(e.target.value)}
-                  />
-                </>
+            </li>
+          ))}
+        </ol>
+        <div className="lektion-seite">
+          {seite === 0 && (
+            <>
+              <input
+                type="search"
+                className="lektion-suche"
+                placeholder="⌕  Quellen suchen"
+                aria-label="Quellen suchen"
+                value={suche}
+                onChange={(e) => setSuche(e.target.value)}
+              />
+              <p className="lektion-titel">
+                {cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}
+              </p>
+              {liste === null && !fehler && (
+                <p className="gedaempft">Quellen werden gesucht …</p>
               )}
-              {seite === 1 && (
-                <>
-                  <Wahl
-                    titel="Sprache"
-                    werte={SPRACHE}
-                    wert={stil.sprache}
-                    onWahl={(sprache) => setStil({ ...stil, sprache })}
-                  />
-                  <Wahl
-                    titel="Nähe zum Skriptum"
-                    werte={NAEHE}
-                    wert={stil.naehe}
-                    onWahl={(naehe) => setStil({ ...stil, naehe })}
-                  />
-                  <Wahl
-                    titel="Wie genau"
-                    werte={GENAU}
-                    wert={stil.genauigkeit}
-                    onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
-                  />
-                </>
+              {liste !== null && sichtbar.length === 0 && (
+                <p className="gedaempft">
+                  {anfrage
+                    ? "Keine passende Datei."
+                    : "Keine Quellen. Er erklärt dann frei."}
+                </p>
               )}
-              {seite === 2 && (
-                <>
-                  <p>{zusammen}</p>
-                  {lauf && (
-                    <div className="lektion-fortschritt" role="status">
-                      {lauf.art === "liest" && <Nebel />}
-                      {/* LP1: two honest bars, the whole run and the step now; full only when done. */}
-                      <div className="lektion-balken-zeile">
-                        <span className="gedaempft">Gesamt</span>
-                        <span
-                          className={f.fertig ? "lektion-balken voll" : "lektion-balken anteil"}
-                          role="progressbar"
-                          aria-label="Lektion erstellen, gesamt"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={prozent}
-                          style={{ "--anteil": `${prozent}%` } as CSSProperties}
-                        />
-                        <span className="lektion-prozent">{prozent} %</span>
-                      </div>
-                      {!f.fertig && lauf.art !== "go" && (
-                        <div className="lektion-balken-zeile">
-                          <span className="gedaempft">{f.schritt.text}</span>
-                          <span
-                            className={
-                              f.schritt.anteil === null ? "lektion-balken" : "lektion-balken anteil"
-                            }
-                            role="progressbar"
-                            aria-label={`Jetzt: ${f.schritt.text}`}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={
-                              f.schritt.anteil === null ? undefined : Math.floor(100 * f.schritt.anteil)
-                            }
-                            style={{ "--anteil": `${100 * (f.schritt.anteil ?? 0)}%` } as CSSProperties}
-                          />
-                        </div>
-                      )}
-                      {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
-                      {abschnitte && (
-                        <p className="gedaempft">
-                          {abschnitte.bereit} von {abschnitte.geplant} Abschnitten
-                          bereit
-                        </p>
-                      )}
-                      {lauf.art === "liest" && (
-                        <>
-                          <p className="gedaempft lektion-live">
-                            {lauf.text.length > 0 && stilleSek < 2
-                              ? `Zeichen kommen an (${lauf.text.length} Zeichen)`
-                              : lauf.text.length > 0
-                                ? `${lauf.text.length} Zeichen · wartet auf Anbieter seit ${stilleSek} s`
-                                : `wartet auf Anbieter seit ${stilleSek} s`}
-                          </p>
-                          {haengt && (
-                            <div className="lektion-haengt" role="alert">
-                              <p>
-                                Seit {stilleSek} s keine Zeichen vom Anbieter. Die
-                                Anfrage hängt möglicherweise.
-                              </p>
-                              <div className="lektion-haengt-knoepfe">
-                                <button type="button" onClick={abbrechen}>
-                                  Abbrechen
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    abbrechen();
-                                    zu();
-                                    location.hash = hashFuer("verbindungen");
-                                  }}
-                                >
-                                  Anderer Anbieter
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      )}
-                      {(v || zeilen.length > 0) && (
-                        <ul className="lektion-gelesen">
-                          {zeilen.map((z, i) =>
-                            z.fertig ? (
-                              <li key={i}>✓ {z.text}</li>
-                            ) : (
-                              <li key={i} className="laeuft">
-                                {z.text}
-                              </li>
-                            ),
-                          )}
-                          {v && (
-                            <li>
-                              ✓ „{v.plan.titel}“: {v.plan.schritte.length} Schritte
-                              geplant{teile ? `, ${teile} Teile` : ""}
-                            </li>
-                          )}
-                        </ul>
-                      )}
-                      {v && !unfertig && <p className="lektion-bereit">Bereit.</p>}
-                      {unfertig &&
-                        abschnitte!.abschnitte
-                          .filter((a) => !a.bereit)
-                          .map((a) => (
-                            <p key={a.punkt} className="gedaempft">
-                              Schritt {a.punkt + 1}:{" "}
-                              {a.probe === "befunde"
-                                ? `Probe mit Befund: ${a.befunde[0]?.text ?? ""}`
-                                : a.drehbuch.length
-                                  ? `Drehbuch passt nicht: ${a.drehbuch[0]}`
-                                  : a.fragen === 0
-                                    ? "keine Frage geschrieben"
-                                    : "Probe läuft noch"}
-                            </p>
-                          ))}
-                      {v && fragen.length > 0 && !weg && (
-                        <div className="lektion-fragen">
-                          <p className="lektion-titel">
-                            Fragen am Anfang: Was sitzt, wird kürzer.
-                          </p>
-                          {fragen.map((f, i) => (
-                            <div key={i}>
-                              <Wahl
-                                titel={f.text}
-                                name={`frage-${i}`}
-                                werte={[
-                                  ...f.optionen.map((o, j): [string, string] => [
-                                    String(j),
-                                    o,
-                                  ]),
-                                  [WEISS_NICHT, "Weiß ich nicht mehr"],
-                                ]}
-                                wert={
-                                  f.weiss_nicht
-                                    ? WEISS_NICHT
-                                    : String(f.gewaehlt ?? "")
-                                }
-                                onWahl={(w) => waehle(i, w)}
-                              />
-                              {(f.gewaehlt !== undefined || f.weiss_nicht) && (
-                                <p className="gedaempft">
-                                  {f.weiss_nicht ? (
-                                    <>
-                                      Richtig ist:{" "}
-                                      <Text text={f.optionen[f.richtig]} />
-                                    </>
-                                  ) : f.gewaehlt === f.richtig ? (
-                                    "✓ Stimmt."
-                                  ) : (
-                                    <>
-                                      ✗ Richtig ist:{" "}
-                                      <Text text={f.optionen[f.richtig]} />
-                                    </>
-                                  )}
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                          <button type="button" onClick={() => setWeg(true)}>
-                            Überspringen
-                          </button>
-                        </div>
-                      )}
-                      {v && fragen.length > 0 && weg && (
-                        <p className="gedaempft">Fragen übersprungen.</p>
-                      )}
+              {(anfrage ? sichtbar : ausgewaehlt).length > 0 && (
+                <ul className="lektion-quellen">
+                  {(anfrage ? [...ausgewaehlt, ...uebrige] : ausgewaehlt).map(
+                    quelleZeile,
+                  )}
+                </ul>
+              )}
+              {!anfrage && uebrige.length > 0 && (
+                <details className="lektion-uebrige">
+                  <summary ref={klappeRef}>
+                    Weitere Quellen ({uebrige.length})
+                  </summary>
+                  <ul className="lektion-quellen">
+                    {uebrige.map(quelleZeile)}
+                  </ul>
+                </details>
+              )}
+              <label className="lektion-titel" htmlFor="lektion-was">
+                Welcher Teil? (leer = alles)
+              </label>
+              <input
+                id="lektion-was"
+                type="text"
+                autoFocus
+                value={was}
+                placeholder="Kapitel 2, Gaußsches Gesetz"
+                onChange={(e) => setWas(e.target.value)}
+              />
+            </>
+          )}
+          {seite === 1 && (
+            <>
+              <Wahl
+                titel="Sprache"
+                werte={SPRACHE}
+                wert={stil.sprache}
+                onWahl={(sprache) => setStil({ ...stil, sprache })}
+              />
+              <Wahl
+                titel="Nähe zum Skriptum"
+                werte={NAEHE}
+                wert={stil.naehe}
+                onWahl={(naehe) => setStil({ ...stil, naehe })}
+              />
+              <Wahl
+                titel="Wie genau"
+                werte={GENAU}
+                wert={stil.genauigkeit}
+                onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
+              />
+            </>
+          )}
+          {seite === 2 && (
+            <>
+              <p>{zusammen}</p>
+              {lauf && (
+                <div className="lektion-fortschritt">
+                  {lauf.art === "liest" && <Nebel />}
+                  {/* LP1: two honest bars, the whole run and the step now; full only when done. */}
+                  <div className="lektion-balken-zeile">
+                    <span className="gedaempft">Gesamt</span>
+                    <span
+                      className={f.fertig ? "lektion-balken voll" : "lektion-balken anteil"}
+                      role="progressbar"
+                      aria-label="Lektion erstellen, gesamt"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={prozent}
+                      style={{ "--anteil": `${prozent}%` } as CSSProperties}
+                    />
+                    <span className="lektion-prozent">{prozent} %</span>
+                  </div>
+                  {!f.fertig && lauf.art !== "go" && (
+                    <div className="lektion-balken-zeile">
+                      <span className="gedaempft">{f.schritt.text}</span>
+                      <span
+                        className={f.schritt.anteil === null ? "lektion-balken" : "lektion-balken anteil"}
+                        role="progressbar"
+                        aria-label={`Jetzt: ${f.schritt.text}`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={f.schritt.anteil === null ? undefined : Math.floor(100 * f.schritt.anteil)}
+                        style={{ "--anteil": `${100 * (f.schritt.anteil ?? 0)}%` } as CSSProperties}
+                      />
                     </div>
                   )}
-                </>
-              )}
-              {rueckfrage !== null && !liest ? (
-                <div className="lektion-rueckfrage" role="alert">
-                  <p>Der Tutor fragt: {rueckfrage}</p>
-                  <textarea
-                    aria-label="Deine Antwort"
-                    value={antwort}
-                    onChange={(e) => setAntwort(e.target.value)}
-                  />
-                  <div className="lektion-haengt-knoepfe">
-                    <button
-                      type="button"
-                      disabled={!antwort.trim()}
-                      onClick={() => {
-                        void los(wunsch, { frage: rueckfrage, antwort });
-                        setAntwort("");
-                      }}
-                    >
-                      Antworten
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void los(wunsch, { frage: rueckfrage, antwort: "" });
-                        setAntwort("");
-                      }}
-                    >
-                      Mach einfach
-                    </button>
-                  </div>
+                  {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
+                  <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
+                    {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
+                    {zeilen.map((z, i) => (
+                      <Schritt key={i} fertig={z.fertig}>
+                        {z.text}
+                      </Schritt>
+                    ))}
+                    {lauf.art === "liest" && !zeilen.some((z) => !z.fertig) && (
+                      <Schritt>{fortschrittText(lauf.gelesen.length)}</Schritt>
+                    )}
+                    {v && (
+                      <Schritt fertig>
+                        „{v.plan.titel}“: {schritteText(v.plan.schritte.length)} geplant
+                        {teile ? `, ${teile === 1 ? "1 Teil" : `${teile} Teile`}` : ""}
+                      </Schritt>
+                    )}
+                    {abschnitte && (
+                      // Honest (0.8.9, H5): the tick only once every section passed its probe.
+                      <Schritt fertig={abschnitte.bereit >= abschnitte.geplant}>
+                        {abschnitte.bereit} von {abschnitte.geplant} Abschnitten bereit
+                        <span
+                          className={abschnitte.bereit >= abschnitte.geplant ? "lektion-balken voll" : "lektion-balken anteil"}
+                          role="progressbar"
+                          aria-label="Abschnitte"
+                          aria-valuemin={0}
+                          aria-valuemax={abschnitte.geplant}
+                          aria-valuenow={abschnitte.bereit}
+                          style={{ "--anteil": `${(100 * abschnitte.bereit) / abschnitte.geplant}%` } as CSSProperties}
+                        />
+                      </Schritt>
+                    )}
+                    {v && !unfertig && (
+                      <Schritt fertig>
+                        <b className="lektion-bereit">Bereit.</b>
+                      </Schritt>
+                    )}
+                    {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
+                  </ol>
+                  {lauf.art === "liest" && (
+                    <>
+                      <p className="lektion-weiter">
+                        Du kannst das Fenster schließen, er arbeitet weiter. Oben in der Leiste holst du es zurück.
+                      </p>
+                      <p className="gedaempft lektion-live">
+                        {lauf.text.length > 0 && stilleSek < 2
+                          ? `Zeichen kommen an (${lauf.text.length} Zeichen)`
+                          : lauf.text.length > 0
+                            ? `${lauf.text.length} Zeichen · wartet auf Anbieter seit ${stilleSek} s`
+                            : `wartet auf Anbieter seit ${stilleSek} s`}
+                      </p>
+                      {haengt && (
+                        <div className="lektion-haengt" role="alert">
+                          <p>
+                            Seit {stilleSek} s keine Zeichen vom Anbieter. Die
+                            Anfrage hängt möglicherweise.
+                          </p>
+                          <div className="lektion-haengt-knoepfe">
+                            <button type="button" onClick={abbrechen}>
+                              Abbrechen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                abbrechen();
+                                zu();
+                                location.hash = hashFuer("verbindungen");
+                              }}
+                            >
+                              Anderer Anbieter
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {unfertig &&
+                    abschnitte!.abschnitte
+                      .filter((a) => !a.bereit)
+                      .map((a) => (
+                        <p key={a.punkt} className="gedaempft">
+                          Schritt {a.punkt + 1}:{" "}
+                          {a.probe === "befunde"
+                            ? `Probe mit Befund: ${a.befunde[0]?.text ?? ""}`
+                            : a.drehbuch.length
+                              ? `Drehbuch passt nicht: ${a.drehbuch[0]}`
+                              : a.fragen === 0
+                                ? "keine Frage geschrieben"
+                                : "Probe läuft noch"}
+                        </p>
+                      ))}
+                  {v && fragen.length > 0 && !weg && (
+                    <div className="lektion-fragen">
+                      <p className="lektion-titel">
+                        Fragen am Anfang: Was sitzt, wird kürzer.
+                      </p>
+                      {fragen.map((f, i) => (
+                        <div key={i}>
+                          <Wahl
+                            titel={f.text}
+                            name={`frage-${i}`}
+                            werte={[
+                              ...f.optionen.map((o, j): [string, string] => [
+                                String(j),
+                                o,
+                              ]),
+                              [WEISS_NICHT, "Weiß ich nicht mehr"],
+                            ]}
+                            wert={
+                              f.weiss_nicht
+                                ? WEISS_NICHT
+                                : String(f.gewaehlt ?? "")
+                            }
+                            onWahl={(w) => waehle(i, w)}
+                          />
+                          {(f.gewaehlt !== undefined || f.weiss_nicht) && (
+                            <p className="gedaempft">
+                              {f.weiss_nicht ? (
+                                <>
+                                  Richtig ist:{" "}
+                                  <Text text={f.optionen[f.richtig]} />
+                                </>
+                              ) : f.gewaehlt === f.richtig ? (
+                                "✓ Stimmt."
+                              ) : (
+                                <>
+                                  ✗ Richtig ist:{" "}
+                                  <Text text={f.optionen[f.richtig]} />
+                                </>
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                      <button type="button" onClick={() => setWeg(true)}>
+                        Überspringen
+                      </button>
+                    </div>
+                  )}
+                  {v && fragen.length > 0 && weg && (
+                    <p className="gedaempft">Fragen übersprungen.</p>
+                  )}
                 </div>
-              ) : (
-                fehler && (
-                  <p className="fehler" role="alert">
-                    {fehler}
-                  </p>
-                )
               )}
+            </>
+          )}
+          {rueckfrage !== null && !liest ? (
+            <div className="lektion-rueckfrage" role="alert">
+              <p>Der Tutor fragt: {rueckfrage}</p>
+              <textarea
+                aria-label="Deine Antwort"
+                value={antwort}
+                onChange={(e) => setAntwort(e.target.value)}
+              />
+              <div className="lektion-haengt-knoepfe">
+                <button
+                  type="button"
+                  disabled={!antwort.trim()}
+                  onClick={() => {
+                    void los(wunsch, { frage: rueckfrage, antwort });
+                    setAntwort("");
+                  }}
+                >
+                  Antworten
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void los(wunsch, { frage: rueckfrage, antwort: "" });
+                    setAntwort("");
+                  }}
+                >
+                  Mach einfach
+                </button>
+              </div>
             </div>
-          </div>
-          <footer className="lektion-fuss">
-            <button
-              type="button"
-              disabled={seite === 0 || liest}
-              onClick={() => gehe(seite - 1)}
-            >
-              Zurück
-            </button>
-            <button
-              type="button"
-              className="primaer"
-              disabled={haupt.aus}
-              onClick={haupt.tu}
-            >
-              {haupt.text}
-            </button>
-          </footer>
-        </Dialog>
-      )}
+          ) : (
+            fehler && (
+              <p className="fehler" role="alert">
+                {fehler}
+              </p>
+            )
+          )}
+        </div>
+      </div>
+      <footer className="lektion-fuss">
+        {/* The cross only puts the window away while he prepares; this stops it. */}
+        {lauf && (
+          <button
+            type="button"
+            className="lektion-abbrechen"
+            disabled={lauf.art === "go"}
+            onClick={lauf.art === "liest" ? abbrechen : zu}
+          >
+            Abbrechen
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={seite === 0 || liest}
+          onClick={() => gehe(seite - 1)}
+        >
+          Zurück
+        </button>
+        <button
+          type="button"
+          className="primaer"
+          disabled={haupt.aus}
+          onClick={haupt.tu}
+        >
+          {haupt.text}
+        </button>
+      </footer>
+      </Dialog>
     </>
   );
 }

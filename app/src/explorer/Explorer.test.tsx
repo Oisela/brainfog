@@ -168,8 +168,9 @@ describe("Explorer", () => {
     expect(knopf("Lektion daraus")).toBeUndefined();
     expect(wurzel.querySelector(".explorer-inhalt")?.textContent).toContain("Cortex");
     await klick(knopf("Blatt 5.pdf"));
-    expect(knopf("Lektion daraus").textContent).toContain("Lektion");
-    expect(knopf("Übung daraus").textContent).toContain("Übung");
+    // In the PDF's bar they are symbols only, the name is the label.
+    expect(knopf("Lektion daraus").textContent).toBe("");
+    expect(knopf("Übung daraus")).toBeTruthy();
     await klick(knopf("Lektion daraus"));
     expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf" });
     expect(geheZu).toHaveBeenCalledWith("tutor");
@@ -201,7 +202,8 @@ describe("Explorer", () => {
     await klick(knopf("T3"));
     await klick(knopf("Blatt 5.pdf"));
     expect(knopf("Lektion daraus")).toBeUndefined();
-    expect(wurzel.querySelector(".explorer-inhalt")?.textContent).toContain("Neu (1)");
+    // In the PDF's bar the reason is the name of the greyed-out symbol.
+    expect(knopf("Lektion daraus: erst unter „Neu (1)“ zustimmen").disabled).toBe(true);
     // Accepting Neu refreshes the already open file so "Lektion daraus" appears right away.
     await klick(knopf("Neu (1)"));
     await klick(knopf("Alle zustimmen"));
@@ -512,6 +514,23 @@ describe("Explorer", () => {
     expect(knopf("Blatt 5.pdf").title).toBe("Blatt 5.pdf · Skript · Prof. Huber");
     expect(knopf("fehlt.pdf").title).toBe("fehlt.pdf · kommt noch");
     expect(knopf("T3").title).toBe("T3 · Cortex");
+  });
+
+  it("marks the folders the app fills in a Cortex, and only there", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.ordner = [...b.ordner, "T3/Lektionen", "T3/Skriptum", "00_Inbox/Lektionen"];
+    a.baum.mockResolvedValue(b);
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("00_Inbox"));
+    const [sonst, imCortex] = [...wurzel.querySelectorAll("button")].filter((k) => k.textContent?.startsWith("Lektionen"));
+    expect(sonst.textContent).toBe("Lektionen");
+    expect(imCortex.textContent).toBe("LektionenApp");
+    expect(imCortex.title).toBe("Lektionen · von der App verwaltet");
+    expect(imCortex.querySelector(".explorer-app-zeichen [data-art='lektion']")).toBeTruthy();
+    expect(sonst.querySelector(".explorer-app-zeichen")).toBeNull();
+    expect(knopf("Skriptum").querySelector(".explorer-app-zeichen")).toBeNull();
   });
 
   it("lets the tree column be made wider", async () => {

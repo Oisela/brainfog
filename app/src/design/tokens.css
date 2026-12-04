@@ -146,11 +146,12 @@
   --knopf-h: 44px;
   --knopf-h-klein: 32px;
 
-  /* Middle corners (not round, not sharp): 8 px for controls and cells, 12 px for cards
-     and dialogs, 4 px for small marks and squares. Round only the switch. */
+  /* Corners as on the whiteboard's tools (4. 12.): 6 px for
+     controls and cells, 8 px for cards and dialogs, 4 px for small marks and squares. Round only
+     the switch. */
   --r-xs: 4px;
-  --r-sm: 8px;
-  --r-md: 12px;
+  --r-sm: 6px;
+  --r-md: 8px;
   --r-rund: 999px;
   --r1: var(--r-sm);
   --r2: var(--r-sm);

@@ -16,7 +16,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
-import UpdateHinweis, { fehlerUebersetzen } from "./UpdateHinweis";
+import { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
 
 const install = vi.fn(async () => undefined);
 
@@ -41,7 +41,7 @@ async function zeige() {
   const wurzel = document.createElement("div");
   document.body.appendChild(wurzel);
   const root = createRoot(wurzel);
-  await act(async () => root.render(<UpdateHinweis />));
+  await act(async () => root.render(<UpdateKnopf />));
   aufraeumen = () => {
     act(() => root.unmount());
     wurzel.remove();

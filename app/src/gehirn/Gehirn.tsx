@@ -307,7 +307,7 @@ export function Gehirn() {
 
   return (
     <section className={`gehirn${istNacht ? " gehirn-nacht" : ""}`} onKeyDown={onTaste}>
-      <h1 className="nur-fuer-leser">Gehirn</h1>
+      <h1 className="unsichtbar">Gehirn</h1>
 
       {/* Floating top-left: mode switcher (Sternbild / Liste / Was ist passiert) + unassigned entries badge. */}
       <header className="gehirn-oben-links">
@@ -491,7 +491,7 @@ export function Gehirn() {
               )
             }
           >
-            <span className="nur-fuer-leser">Bedienung</span>
+            <span className="unsichtbar">Bedienung</span>
           </Hilfe>
         </div>
       )}

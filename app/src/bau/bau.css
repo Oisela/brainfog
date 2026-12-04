@@ -67,13 +67,6 @@
   gap: var(--s2) var(--s3);
   margin: var(--s2) 0 var(--s4);
 }
-/* The update notice's button, here in the row instead of the corner. */
-.neuerungen-kopf .update-hinweis {
-  position: static;
-  font-size: var(--t-m);
-  line-height: var(--lh-m);
-  color: var(--ink);
-}
 .neu-probier {
   margin-top: var(--s1);
 }

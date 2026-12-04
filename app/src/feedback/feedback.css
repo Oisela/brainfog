@@ -296,9 +296,6 @@
   --feedback-symbol-unten: var(--s4);
 }
 /* Things that live in the bottom right corner push it up instead of being covered. */
-:root:has(.update-hinweis) {
-  --feedback-symbol-unten: calc(var(--s4) + var(--s8));
-}
 :root:has(.spieler) {
   --feedback-symbol-unten: calc(var(--s4) + var(--s12));
 }
