@@ -1,5 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { RELEASES_API, RELEASES_API_LATEST, parseReleases, type ReleaseInfo } from "./release";
+import { RELEASE_QUELLEN, parseReleases, type ReleaseInfo } from "./release";
 
 export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 // After a failed check (offline, rate limit) try again sooner than 6 h, but not on every mount.
@@ -11,7 +11,7 @@ export interface CheckResult {
   current: string | null;
   /** Stable releases, newest first. Keeps the last good answer if a later check fails. */
   releases: ReleaseInfo[];
-  /** GitHub answered 404: the releases repo is missing or private, so the app cannot see its releases (U11). */
+  /** GitHub answered 404 for every releases repo: missing or private, so the app cannot see its releases (U11). */
   privateRepo: boolean;
   /** The last check failed; kept fields are from an earlier good answer. */
   stale: boolean;
@@ -25,17 +25,9 @@ let result: CheckResult = { current: null, releases: [], privateRepo: false, sta
 let nextCheckAt = 0;
 let inflight: Promise<CheckResult> | null = null;
 
-async function fetchReleases(): Promise<CheckResult> {
-  const current = await getVersion();
-  const init: RequestInit = {
-    headers: { Accept: "application/vnd.github+json" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  };
-  const [listRes, latestRes] = await Promise.all([
-    fetch(RELEASES_API, init),
-    fetch(RELEASES_API_LATEST, init),
-  ]);
+/** The raw releases of one repository (list plus `/releases/latest`). */
+async function fetchRepo(quelle: (typeof RELEASE_QUELLEN)[number], init: RequestInit): Promise<unknown[]> {
+  const [listRes, latestRes] = await Promise.all([fetch(quelle.liste, init), fetch(quelle.latest, init)]);
   // A public repository without releases answers 200 with `[]`; 404 means it is missing or GitHub hides it from us.
   if (listRes.status === 404) throw new PrivateRepo();
   // 403/429 (rate limit) and server errors: treated like being offline.
@@ -48,7 +40,24 @@ async function fetchReleases(): Promise<CheckResult> {
   } else if (latestRes.status !== 404) {
     throw new Error(`GitHub latest answered ${latestRes.status}`);
   }
-  const raw = Array.isArray(rawList) ? (rawLatest ? [...rawList, rawLatest] : rawList) : rawLatest ? [rawLatest] : [];
+  const list = Array.isArray(rawList) ? rawList : [];
+  return rawLatest ? [...list, rawLatest] : list;
+}
+
+async function fetchReleases(): Promise<CheckResult> {
+  const current = await getVersion();
+  const init: RequestInit = {
+    headers: { Accept: "application/vnd.github+json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  };
+  const antworten = await Promise.allSettled(RELEASE_QUELLEN.map((q) => fetchRepo(q, init)));
+  // One missing repository is fine (brainfog before its first release); private only if all are.
+  const fehler = antworten.flatMap((a) => (a.status === "rejected" ? [a.reason as unknown] : []));
+  const echt = fehler.find((e) => !(e instanceof PrivateRepo));
+  if (echt !== undefined) throw echt;
+  if (fehler.length === antworten.length) throw new PrivateRepo();
+  const raw = antworten.flatMap((a) => (a.status === "fulfilled" ? a.value : []));
   return { current, releases: parseReleases(raw), privateRepo: false, stale: false };
 }
 

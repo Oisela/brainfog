@@ -48,7 +48,10 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFGQUEzM0U3QzAzRDA3RjkKUldUNUJ6M0E1ek9xSCt3Z0tKYWtneEw4d1oySC93YmM1Y0p4b0xqdmQ3Qjg0VWpTVEhSNGliZ0UK",
-      "endpoints": ["https://github.com/Oisela/lernplattform-releases/releases/latest/download/latest.json"],
+      "endpoints": [
+        "https://github.com/Oisela/brainfog/releases/latest/download/latest.json",
+        "https://github.com/Oisela/lernplattform-releases/releases/latest/download/latest.json"
+      ],
       "windows": {
         "installMode": "passive"
       }

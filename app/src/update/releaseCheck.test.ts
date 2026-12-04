@@ -4,7 +4,7 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.1.0") }
 
 import { getVersion } from "@tauri-apps/api/app";
 import { updateLage } from "../bau/neuerungen";
-import { RELEASES_API, RELEASES_API_LATEST } from "./release";
+import { RELEASE_QUELLEN } from "./release";
 import { CHECK_INTERVAL_MS, RETRY_INTERVAL_MS, checkReleases, resetReleaseCheck } from "./releaseCheck";
 
 const base = "https://github.com/Oisela/lernplattform-releases/releases";
@@ -16,9 +16,13 @@ const release = (version: string, assets: { name: string; browser_download_url: 
   assets,
 });
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+// Every check asks list and latest of each releases repo.
+const N = 2 * RELEASE_QUELLEN.length;
+const istLatest = (url: string | URL | Request) => RELEASE_QUELLEN.some((q) => q.latest === String(url));
+// Serves the same answer for every repo; the merge deduplicates by version.
 const mockEndpoints = (versions: string[], latest: string | null = versions[0] ?? null) =>
   async (url: string | URL | Request) => {
-    if (String(url) === RELEASES_API_LATEST) {
+    if (istLatest(url)) {
       return latest ? ok(release(latest)) : new Response("{}", { status: 404 });
     }
     return ok(versions.map((v) => release(v)));
@@ -43,8 +47,8 @@ afterEach(() => {
 describe("checkReleases", () => {
   it("asks both releases endpoints with no-store and returns stable releases", async () => {
     const r = await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([RELEASES_API, RELEASES_API_LATEST]);
+    expect(fetchMock).toHaveBeenCalledTimes(N);
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual(RELEASE_QUELLEN.flatMap((q) => [q.liste, q.latest]));
     for (const call of fetchMock.mock.calls) {
       expect((call[1] as RequestInit).cache).toBe("no-store");
     }
@@ -66,13 +70,37 @@ describe("checkReleases", () => {
       browser_download_url: `${base}/download/v0.8.13/Brainfog_0.8.13_amd64.AppImage`,
     };
     fetchMock.mockImplementation(async (url: string | URL | Request) => {
-      if (String(url) === RELEASES_API_LATEST) return ok(release("0.8.13", [appImage]));
+      if (istLatest(url)) return ok(release("0.8.13", [appImage]));
       return ok([release("0.8.13", []), release("0.8.12", [])]);
     });
     const r = await checkReleases();
     expect(r.releases[0].version).toBe("0.8.13");
     expect(r.releases[0].assets.linux).toBe(appImage.browser_download_url);
     expect(updateLage(true, r, "linux")).toEqual({ art: "update", version: "0.8.13" });
+  });
+
+  it("merges brainfog and the old repo: the bridge is in both, older ones only in the old repo", async () => {
+    const [neu, alt] = RELEASE_QUELLEN;
+    fetchMock.mockImplementation(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === neu.liste) return ok([release("0.8.17"), release("0.8.16")]);
+      if (u === alt.liste) return ok([release("0.8.16"), release("0.8.15")]);
+      if (u === neu.latest) return ok(release("0.8.17"));
+      return ok(release("0.8.16"));
+    });
+    const r = await checkReleases();
+    expect(r.releases.map((x) => x.version)).toEqual(["0.8.17", "0.8.16", "0.8.15"]);
+  });
+
+  it("is not private while only brainfog is missing, and private when every repo is", async () => {
+    const [neu] = RELEASE_QUELLEN;
+    const nurAlt = mockEndpoints(["0.8.15"]);
+    fetchMock.mockImplementation(async (url: string | URL | Request) =>
+      String(url) === neu.liste || String(url) === neu.latest ? new Response("{}", { status: 404 }) : nurAlt(url),
+    );
+    const r = await checkReleases();
+    expect(r.privateRepo).toBe(false);
+    expect(r.releases.map((x) => x.version)).toEqual(["0.8.15"]);
   });
 
   it("handles a public repo with no releases (empty list + 404 on latest)", async () => {
@@ -85,7 +113,7 @@ describe("checkReleases", () => {
 
   it("shares one request between simultaneous callers", async () => {
     const [a, b, c] = await Promise.all([checkReleases(), checkReleases(), checkReleases()]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(N);
     expect(b).toBe(a);
     expect(c).toBe(a);
   });
@@ -96,12 +124,12 @@ describe("checkReleases", () => {
     await checkReleases();
     vi.advanceTimersByTime(CHECK_INTERVAL_MS - 120_000);
     await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(N);
 
     vi.advanceTimersByTime(120_000);
     fetchMock.mockImplementation(mockEndpoints(["0.3.0"]));
     const r = await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2 * N);
     expect(r.releases[0].version).toBe("0.3.0");
   });
 
@@ -123,12 +151,12 @@ describe("checkReleases", () => {
     expect(r.current).toBeNull();
     vi.advanceTimersByTime(RETRY_INTERVAL_MS + 1000);
     await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(N);
 
     vi.advanceTimersByTime(CHECK_INTERVAL_MS);
     fetchMock.mockImplementation(mockEndpoints(["0.2.0"]));
     const later = await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2 * N);
     expect(later.privateRepo).toBe(false);
   });
 
@@ -145,12 +173,12 @@ describe("checkReleases", () => {
     await checkReleases();
     vi.advanceTimersByTime(RETRY_INTERVAL_MS - 1000);
     await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(N);
 
     vi.advanceTimersByTime(2000);
     fetchMock.mockImplementation(mockEndpoints(["0.2.0"]));
     const r = await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2 * N);
     expect(r.releases.map((x) => x.version)).toEqual(["0.2.0"]);
   });
 
@@ -159,7 +187,7 @@ describe("checkReleases", () => {
     vi.advanceTimersByTime(CHECK_INTERVAL_MS + 1000);
     fetchMock.mockImplementation(async () => new Response("{}", { status }));
     const r = await checkReleases();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2 * N);
     expect(r.releases.map((x) => x.version)).toEqual(["0.2.0"]);
     expect(r.current).toBe("0.1.0");
     expect(r.privateRepo).toBe(status === 404);

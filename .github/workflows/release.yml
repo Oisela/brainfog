@@ -1,0 +1,239 @@
+name: Release
+
+# Builds, signs and publishes the release (Linux and Windows) on GitHub's runners (UM2, docs/RELEASES.md).
+# Starts when a push to main changes app/package.json; it only builds if that version has no tag
+# yet, i.e. the release PR (`chore(release): vX.Y.Z`) was merged. By hand (Actions › Release ›
+# Run workflow) it does the same, e.g. after a run that stopped for a missing secret.
+#
+# The signing key: it lives only in the environment `release`, which only main may use. No
+# pull_request trigger here, so no PR run ever reaches a secret.
+on:
+  push:
+    branches: [main]
+    paths: [app/package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time; never cancel one that is uploading.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      neu: ${{ steps.v.outputs.neu }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          version=$(node -p "require('./app/package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Keine Release-Version: $version"; exit 1; }
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::notice::v$version hat schon einen Tag, kein neues Release."
+            echo "neu=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "neu=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  # Both installations (Linux and Windows) get each release. Built on GitHub's runners, free for a
+  # public repo. The key reaches only the build step; the files go to `veroeffentlichen` as artifacts.
+  bauen:
+    needs: pruefen
+    if: needs.pruefen.outputs.neu == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - art: linux
+            os: ubuntu-latest
+            bundle: appimage
+            datei: appimage/*_VERSION_*.AppImage
+            schluessel: linux-x86_64,linux-x86_64-appimage
+            mcp: lern-mcp
+          - art: windows
+            os: windows-latest
+            bundle: nsis
+            datei: nsis/*_VERSION_*-setup.exe
+            schluessel: windows-x86_64,windows-x86_64-nsis
+            mcp: lern-mcp.exe
+    runs-on: ${{ matrix.os }}
+    environment: release
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.pruefen.outputs.version }}
+    steps:
+      # Before the long build: without the key the run stops here with a message, and nothing
+      # is uploaded unsigned (docs/RELEASES.md, "Einmal einrichten").
+      - name: Signierschlüssel da?
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY fehlt in der Umgebung release (docs/RELEASES.md, Einmal einrichten). Nichts gebaut, nichts hochgeladen."; exit 1; }
+      - uses: actions/checkout@v4
+      - name: Systempakete (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf xvfb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      # No cache: a release is built from scratch, nothing from a PR run's cache gets in.
+      - run: npm ci
+        working-directory: app
+      # Released installers must be built from exactly the committed Cargo.lock.
+      - name: Lockfile der Hülle aktuell
+        run: cargo metadata --locked --manifest-path app/src-tauri/Cargo.toml --format-version 1 >/dev/null
+      # The MCP server goes into the installer, so any AI can dock on without Rust tools.
+      - name: lern-mcp für den Installer
+        run: node scripts/lern-mcp-bauen.mjs
+      # Word list of the writing coach (0.8.30), bundled as resource `wortliste/`; the build
+      # fails without it (tauri.wortliste.json).
+      - name: Wortliste für den Installer
+        run: scripts/wortliste/laden.sh --nach app/src-tauri/binaries/wortliste
+      # The key reaches only this step. abo-motor: the Claude-Abo is part of the release since 0.6.0.
+      - name: Installer bauen und signieren
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          npm run tauri build -- --bundles ${{ matrix.bundle }} --features abo-motor \
+            --config src-tauri/tauri.auslieferung.json --config src-tauri/tauri.release.json \
+            --config src-tauri/tauri.wortliste.json -- --locked
+      - name: Bau vollständig
+        run: |
+          r=app/src-tauri/target/release
+          test -f "$r/${{ matrix.mcp }}" || { echo "::error::lern-mcp fehlt neben der App (externalBin)"; exit 1; }
+          muster='${{ matrix.datei }}'
+          installer=$(ls $r/bundle/${muster/VERSION/$VERSION})
+          [ -s "$installer.sig" ] || { echo "::error::Signatur fehlt: $installer.sig"; exit 1; }
+          mkdir -p aus
+          cp "$installer" "$installer.sig" aus/
+          echo '${{ matrix.schluessel }}' >aus/schluessel.txt
+          : >aus/hinweise.txt
+      # Release gate "Applet-Sandbox" (app/README.md): passed, or only the known findings of
+      # scripts/sandbox-bekannt.json (they go into the notes). Anything else: no installer.
+      - name: Selbsttest Applet-Sandbox
+        timeout-minutes: 10
+        run: |
+          scripts/sandbox-selbsttest.sh app/src-tauri/target/release/lern-app nachweis.json || true
+          code=0
+          node scripts/sandbox-bekannt.mjs nachweis.json ${{ matrix.art }} >urteil.txt || code=$?
+          cat urteil.txt
+          case "$code" in
+            0) ;;
+            10) sed 's/^::warning:://' urteil.txt >aus/hinweise.txt ;;
+            *) echo "::error::Kein Installer: Sandbox-Selbsttest (${{ matrix.art }}) nicht bestanden"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bau-${{ matrix.art }}
+          path: aus/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Linux is the minimum; Windows comes along when it built (a red Windows build does not hold
+  # back Linux, the run's summary shows it).
+  veroeffentlichen:
+    needs: [pruefen, bauen]
+    if: always() && needs.pruefen.outputs.neu == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.pruefen.outputs.version }}
+      TAG: v${{ needs.pruefen.outputs.version }}
+      ALT: Oisela/lernplattform-releases
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bau-*
+          path: bau
+      - name: Was ist gebaut?
+        run: |
+          [ -d bau/bau-linux ] || { echo "::error::Kein Linux-Installer, kein Release."; exit 1; }
+          [ -d bau/bau-windows ] || echo "::warning::Kein Windows-Installer, $TAG nur für Linux."
+          notizen="Installer für $(ls -d bau/bau-* | sed 's#bau/bau-##' | paste -sd ' ' | sed 's/linux/Linux (.AppImage)/;s/windows/Windows (.exe)/;s/ / und /')."
+          for h in bau/bau-*/hinweise.txt; do [ -s "$h" ] && notizen="$notizen"$'\n\n'$(cat "$h"); done
+          printf '%s\n' "$notizen" >notizen.md
+          cat notizen.md
+      # One latest.json per repo: the URLs must point into the repo the app read it from.
+      # $1 = repo, $2 = output file.
+      - name: latest.json bauen
+        run: |
+          manifest() {
+            rm -f "$2"
+            for d in bau/bau-*; do
+              installer=$(ls "$d" | grep -v -e '\.sig$' -e '\.txt$')
+              node scripts/latest-json.mjs "$2" "$VERSION" "$(cat notizen.md)" "$(cat "$d/schluessel.txt")" \
+                "https://github.com/$1/releases/download/$TAG/$installer" "$d/$installer.sig" "$2"
+            done
+            cat "$2"
+          }
+          mkdir -p neu alt
+          manifest "$GITHUB_REPOSITORY" neu/latest.json
+          manifest "$ALT" alt/latest.json
+          find bau -type f ! -name '*.txt' >dateien.txt
+      # Draft first, public last: /releases/latest/download/latest.json must never point at a
+      # release whose files are not all there. On publishing, GitHub Actions sets the tag on the
+      # commit of this run (only it may create v* tags, tag rule). A draft of an earlier, broken
+      # run of this version is ours and goes first.
+      - name: Release in brainfog (Entwurf)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          mapfile -t dateien <dateien.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Brainfog $TAG" --notes-file notizen.md "${dateien[@]}" neu/latest.json
+      # Bridge (UM2): apps up to the bridge version still ask the old repo. As long as RELEASES_TOKEN
+      # is set, the same files go there too. An existing release there is never touched.
+      - name: Brücke nach lernplattform-releases (Entwurf)
+        id: bruecke
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::Kein RELEASES_TOKEN: $TAG nur in brainfog."
+            exit 0
+          fi
+          if gh release view "$TAG" --repo "$ALT" >/dev/null 2>&1; then
+            echo "::warning::$TAG gibt es in $ALT schon, dort nichts geändert."
+            exit 0
+          fi
+          mapfile -t dateien <dateien.txt
+          # Its tag is created on that repo's own main (it lacks our commits), as before.
+          gh release create "$TAG" --repo "$ALT" --draft --target main \
+            --title "Brainfog $TAG" --notes-file notizen.md "${dateien[@]}" alt/latest.json
+          echo "aktiv=true" >>"$GITHUB_OUTPUT"
+      - name: Veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALT_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          BRUECKE: ${{ steps.bruecke.outputs.aktiv }}
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          if [ "$BRUECKE" = true ]; then
+            GH_TOKEN=$ALT_TOKEN gh release edit "$TAG" --repo "$ALT" --draft=false --latest
+          fi
+          echo "::notice::$TAG veröffentlicht."

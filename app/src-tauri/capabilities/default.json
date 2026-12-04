@@ -9,7 +9,10 @@
     "dialog:allow-open",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://github.com/Oisela/lernplattform-releases/releases/*" }]
+      "allow": [
+        { "url": "https://github.com/Oisela/brainfog/releases/*" },
+        { "url": "https://github.com/Oisela/lernplattform-releases/releases/*" }
+      ]
     },
     "updater:default",
     "process:allow-restart",
