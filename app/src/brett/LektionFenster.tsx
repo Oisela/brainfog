@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { whiteboardOeffnen } from "./api";
 import {
   abspiel,
@@ -613,7 +614,8 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   );
 
   // The run lives in this component: made small it stays mounted, only the window gives way to a chip.
-  const chip = klein && (
+  // In <body>, so it sits at the window's corner over any view without a new fixed layer (D11).
+  const chip = klein && createPortal(
     <button
       type="button"
       className="lektion-klein"
@@ -628,7 +630,8 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
         style={{ "--anteil": `${prozent}%` } as CSSProperties}
       />
       <span className="gedaempft">{f.fertig ? "Öffnen" : f.schritt.text}</span>
-    </button>
+    </button>,
+    document.body,
   );
 
   return (

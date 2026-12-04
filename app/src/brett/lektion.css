@@ -468,7 +468,8 @@ button.plan-schritt:hover {
 }
 /* LP1: the window made small, bottom right above the page; a click brings it back. */
 .lektion-klein {
-  position: fixed;
+  /* Portaled into <body>, whose box is the app window: absolute is the corner, no fixed layer (D11). */
+  position: absolute;
   right: var(--s4);
   bottom: var(--s4);
   z-index: var(--z-schwebend);
