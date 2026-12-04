@@ -13,9 +13,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--s2);
 }
 .lektion-kopf h2 {
-  margin: 0;
+  /* LP1: Minimieren and Schließen sit together at the right. */
+  margin: 0 auto 0 0;
   font-size: var(--t-m);
 }
 .lektion-rumpf {
@@ -389,4 +391,102 @@ button.plan-schritt:hover {
 /* With chapters open, one scroll for the whole page, not one in another. */
 .lektion-quellen:has(.lektion-kapitelwahl) {
   max-height: none;
+}
+/* LP1: the whole run and the step now, each a word, a bar and a number. */
+.lektion-balken-zeile {
+  display: grid;
+  /* The number column is fixed, so both bars end at the same line. */
+  grid-template-columns: minmax(0, 13rem) 1fr 3rem;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s1);
+}
+.lektion-balken-zeile > .gedaempft {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lektion-prozent {
+  text-align: right;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+/* LP1: while he waits, a band of night like the start (design/Start.tsx): fog drifts slowly, the
+   light breathes. Calm on purpose; „Weniger Bewegung“ stops it and the still band stays whole. */
+.lektion-nebel {
+  position: relative;
+  height: 4rem;
+  margin-bottom: var(--s2);
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: radial-gradient(ellipse at 50% 55%, var(--start-mitte), var(--start-grund) 75%);
+}
+.lektion-nebel i {
+  position: absolute;
+  top: 50%;
+  width: 12rem;
+  height: 6rem;
+  margin-top: -3rem;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--start-nebel), transparent);
+  filter: blur(10px);
+  opacity: 0.7;
+  animation: lektion-nebel-zieht 9s ease-in-out infinite alternate;
+}
+.lektion-nebel i:nth-child(1) {
+  left: -2rem;
+}
+.lektion-nebel i:nth-child(2) {
+  left: 35%;
+  background: radial-gradient(closest-side, var(--start-nebel-gruen), transparent);
+  animation-duration: 11s;
+  animation-delay: -4s;
+}
+.lektion-nebel i:nth-child(3) {
+  right: -2rem;
+  animation-duration: 13s;
+  animation-delay: -7s;
+}
+.lektion-nebel b {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin: -0.3rem 0 0 -0.3rem;
+  border-radius: 50%;
+  background: var(--licht-kern);
+  box-shadow:
+    0 0 0.5rem 0.2rem color-mix(in srgb, var(--licht-hof) 70%, transparent),
+    0 0 1.4rem 0.5rem color-mix(in srgb, var(--licht-hof) 25%, transparent);
+  animation: licht-sanft 2.4s ease-in-out infinite alternate;
+}
+@keyframes lektion-nebel-zieht {
+  to {
+    transform: translateX(3rem) scale(1.15);
+  }
+}
+/* LP1: the window made small, bottom right above the page; a click brings it back. */
+.lektion-klein {
+  position: fixed;
+  right: var(--s4);
+  bottom: var(--s4);
+  z-index: var(--z-schwebend);
+  display: grid;
+  gap: var(--s1);
+  width: 16rem;
+  height: auto;
+  padding: var(--s2) var(--s3);
+  text-align: left;
+  background: var(--sheet);
+}
+.lektion-klein-text {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lektion-klein .gedaempft {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--t-xs);
 }

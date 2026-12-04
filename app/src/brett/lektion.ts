@@ -111,6 +111,8 @@ export interface LektionImChat {
 }
 
 let fenster: LektionWo | null = null;
+// LP1: the window made small; the run goes on behind a chip, a click brings the window back.
+let klein = false;
 const fensterHoerer = new Set<() => void>();
 
 /** The lesson window (0.7, A5): the book in the head and a file in the Cortex open it, the head shows it. */
@@ -120,12 +122,19 @@ export const lektionFenster = {
     fensterHoerer.add(l);
     return () => void fensterHoerer.delete(l);
   },
+  klein: () => klein,
   oeffne(wo: LektionWo) {
     fenster = wo;
+    klein = false;
     for (const l of fensterHoerer) l();
   },
   schliesse() {
     fenster = null;
+    klein = false;
+    for (const l of fensterHoerer) l();
+  },
+  verkleinere(an: boolean) {
+    klein = an;
     for (const l of fensterHoerer) l();
   },
 };
