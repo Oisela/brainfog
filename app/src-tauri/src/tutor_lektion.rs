@@ -130,7 +130,11 @@ pub async fn tutor_lektion_vorbereiten(
     } else {
         antwort.text.as_str()
     };
-    let plan = plan::plan_zum_wunsch(text, &wunsch).map_err(|e| e.to_string())?;
+    let (plan, hinweis) = plan::plan_der_vorbereitung(&vault, text, &wunsch, v.plan.as_deref())
+        .map_err(|e| e.to_string())?;
+    if let Some(h) = hinweis {
+        eprintln!("{h}");
+    }
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
