@@ -11,6 +11,8 @@ export const GESPRAECHSWEG_KEY = "lern.gespraechsweg";
 export const gemerkterGespraechsweg = (): Gespraechsweg =>
   lies(GESPRAECHSWEG_KEY) === "gemini_live" ? "gemini_live" : "kette";
 export const merkeGespraechsweg = (weg: Gespraechsweg): void => schreib(GESPRAECHSWEG_KEY, weg);
+/** The way as the settings name it, so the live button says which voice comes. */
+export const GESPRAECHSWEG_TITEL: Record<Gespraechsweg, string> = { kette: "Kette", gemini_live: "Gemini Live" };
 
 export const LIVE_REGELN_KEY = "lern.liveRegeln";
 /** "Kurze Rückmeldung beim Nachdenken" (LF1): on unless he switched it off. */
@@ -143,6 +145,11 @@ export interface LiveZustand {
 
 const AUS: LiveZustand = { an: false, grund: null, teil: null, hinweis: null, fehler: null };
 const NIEMAND = "Der Tutor ist hier gerade nicht da.";
+/**
+ * Said when the silence switched it off (LW1, 4. 12.): without it he kept talking while the board
+ * read on with the voice of "Vorlesen", and the next press brought back the set way as a surprise.
+ */
+export const AUS_NACH_STILLE = "Live-Modus aus: lange nichts gehört.";
 
 /**
  * The voice as the `Sprecher` of the whiteboard (`meldeSprecher` in brett/chat.ts): a step waits
@@ -279,6 +286,7 @@ export function neuerLive(
         break;
       case "aus":
         beende("stille");
+        setze({ hinweis: AUS_NACH_STILLE });
         break;
       case "fehler":
         beende("fehler", m.text);

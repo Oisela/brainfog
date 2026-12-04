@@ -328,7 +328,7 @@ describe("the bar beside the lesson", () => {
     const s = new TutorSteuerung(f.api);
     await s.lade();
     const h = html(s.zustand());
-    expect(h).toContain('title="Live-Modus: er hört immer zu"');
+    expect(h).toContain('title="Live-Modus (Kette): er hört immer zu"');
     expect(h).toContain('title="Vorlesen an"');
   });
 
