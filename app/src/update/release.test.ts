@@ -22,6 +22,7 @@ describe("isReleaseUrl", () => {
   it("accepts release pages and downloads of this project", () => {
     expect(isReleaseUrl(`${base}/tag/v0.2.0`)).toBe(true);
     expect(isReleaseUrl(`${base}/download/v0.2.0/app.AppImage`)).toBe(true);
+    expect(isReleaseUrl("https://github.com/Oisela/brainfog/releases/download/v0.8.16/latest.json")).toBe(true);
   });
 
   it("rejects other hosts, paths, schemes and non-strings", () => {
@@ -29,6 +30,8 @@ describe("isReleaseUrl", () => {
       "https://example.com/Oisela/lernplattform-releases/releases/x",
       "https://github.com/Oisela/other/releases/x",
       "https://github.com/Oisela/lernplattform/issues/1",
+      "https://github.com/Oisela/brainfog/issues/1",
+      "https://github.com/Oisela/brainfog-alt/releases/x",
       "https://github.com.evil.com/Oisela/lernplattform-releases/releases/x",
       "http://github.com/Oisela/lernplattform-releases/releases/x",
       "https://user@github.com/Oisela/lernplattform-releases/releases/x",

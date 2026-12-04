@@ -1,9 +1,16 @@
 import { compareVersions, isNewer, parseVersion } from "./version";
 
+// Releases come from brainfog since the bridge version (UM2). Releases up to the bridge stay in
+// the old repo, which is kept as an archive, so the rollback list still finds them there; the
+// bridge itself is in both. brainfog first: for a version in both, its assets win.
+export const RELEASE_REPOS = ["Oisela/brainfog", "Oisela/lernplattform-releases"] as const;
+
 // A page of 20 is enough for "newest stable" and for S2's rollback list, and stays well inside
 // GitHub's unauthenticated rate limit (60 requests/hour) given the 6 h throttle.
-export const RELEASES_API = "https://api.github.com/repos/Oisela/lernplattform-releases/releases?per_page=20";
-export const RELEASES_API_LATEST = "https://api.github.com/repos/Oisela/lernplattform-releases/releases/latest";
+export const RELEASE_QUELLEN = RELEASE_REPOS.map((repo) => ({
+  liste: `https://api.github.com/repos/${repo}/releases?per_page=20`,
+  latest: `https://api.github.com/repos/${repo}/releases/latest`,
+}));
 
 export type Platform = "windows" | "linux" | "macos" | "other";
 
@@ -42,7 +49,7 @@ export function isReleaseUrl(url: unknown): url is string {
     u.origin === "https://github.com" &&
     u.username === "" &&
     u.password === "" &&
-    u.pathname.startsWith("/Oisela/lernplattform-releases/releases/") &&
+    RELEASE_REPOS.some((repo) => u.pathname.startsWith(`/${repo}/releases/`)) &&
     u.href === url
   );
 }

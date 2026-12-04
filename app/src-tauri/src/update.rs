@@ -361,16 +361,26 @@ pub async fn backup_wiederherstellen(
     Ok(w)
 }
 
-/// The signed manifest of one release in the public releases repo. Only a plain `x.y.z` gets
+/// Repos that hold releases, asked in this order. Releases come from brainfog since the bridge
+/// version (UM2); older ones stay in the old repo, which is kept as an archive. The updater takes
+/// the first endpoint that answers, so no version cutoff is needed here.
+const RELEASE_REPOS: [&str; 2] = ["Oisela/brainfog", "Oisela/lernplattform-releases"];
+
+/// The signed manifest of one release, one URL per releases repo. Only a plain `x.y.z` gets
 /// in: the version comes from the webview and becomes part of the URL.
-fn manifest_url(version: &str) -> Option<String> {
+fn manifest_urls(version: &str) -> Option<Vec<String>> {
     let teile: Vec<&str> = version.split('.').collect();
     let ok = teile.len() == 3
         && teile
             .iter()
             .all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
     ok.then(|| {
-        format!("https://github.com/Oisela/lernplattform-releases/releases/download/v{version}/latest.json")
+        RELEASE_REPOS
+            .iter()
+            .map(|repo| {
+                format!("https://github.com/{repo}/releases/download/v{version}/latest.json")
+            })
+            .collect()
     })
 }
 
@@ -440,15 +450,17 @@ pub fn update_kanal(app: tauri::AppHandle) -> bool {
 #[tauri::command]
 pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    let url = manifest_url(&version).ok_or_else(|| format!("Keine Release-Version: {version}"))?;
-    let url = url
-        .parse::<tauri::Url>()
+    let urls = manifest_urls(&version)
+        .ok_or_else(|| format!("Keine Release-Version: {version}"))?
+        .iter()
+        .map(|u| u.parse::<tauri::Url>())
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("Ungültige Update-Adresse: {e}"))?;
     let soll = version.clone();
     let mut update = app
         .updater_builder()
         .timeout(std::time::Duration::from_secs(30))
-        .endpoints(vec![url])
+        .endpoints(urls)
         .map_err(updater_err)?
         .version_comparator(move |aktuell, ziel| {
             ist_ziel(&aktuell.to_string(), &ziel.version.to_string(), &soll)
@@ -525,10 +537,14 @@ mod tests {
     }
 
     #[test]
-    fn manifest_url_takes_only_plain_versions() {
+    fn manifest_urls_takes_only_plain_versions() {
         assert_eq!(
-            manifest_url("0.4.2").as_deref(),
-            Some("https://github.com/Oisela/lernplattform-releases/releases/download/v0.4.2/latest.json")
+            manifest_urls("0.4.2"),
+            Some(vec![
+                "https://github.com/Oisela/brainfog/releases/download/v0.4.2/latest.json".to_string(),
+                "https://github.com/Oisela/lernplattform-releases/releases/download/v0.4.2/latest.json"
+                    .to_string(),
+            ])
         );
         for bad in [
             "",
@@ -543,7 +559,7 @@ mod tests {
             " 0.4.2",
             "１.2.3",
         ] {
-            assert_eq!(manifest_url(bad), None, "{bad}");
+            assert_eq!(manifest_urls(bad), None, "{bad}");
         }
     }
 

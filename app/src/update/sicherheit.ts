@@ -89,7 +89,8 @@ export function vorigeUrl(version: string, releases: ReleaseInfo[], platform: Pl
   const release = releases.find((r) => compareVersions(r.version, version) === 0);
   const url = release
     ? downloadUrl(release, platform)
-    : `https://github.com/Oisela/lernplattform-releases/releases/tag/v${version.trim().replace(/^[vV]/, "")}`;
+    : // Not among the newest releases: an old one, and those are in the old repo (kept as archive).
+      `https://github.com/Oisela/lernplattform-releases/releases/tag/v${version.trim().replace(/^[vV]/, "")}`;
   return isReleaseUrl(url) ? url : null;
 }
 
