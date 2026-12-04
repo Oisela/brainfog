@@ -485,6 +485,39 @@ describe("BrettFlaeche", () => {
     }
   });
 
+  it("„Zum Schritt“ centres the tile the tutor is at, not the middle of his block (ZS1)", async () => {
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 200,
+      offsetHeight: () => 120,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    try {
+      // Two tiles of one block side by side; the tutor is at the right one.
+      const k1: BrettLiegend = { art: "text", id: "K1", text: "Erste Tafel", wer: "tutor", x: 0, y: 0 };
+      const k2: BrettLiegend = { art: "text", id: "K2", text: "Zweite Tafel", wer: "tutor", x: 30, y: 0 };
+      const stand: BrettStand = { id: "ZS1", titel: "Lektion", elemente: [k1, k2], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => root.render(<BrettFlaeche stand={stand} blick={{ id: "K2", schritt: "B1:2", gruppe: ["K1", "K2"] }} />));
+      const knopf = [...box.querySelectorAll("button")].find((b) => b.title === "Zum Schritt (Z)")!;
+      await act(async () => knopf.click());
+      const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      const kam = { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+      // K2 spans 300..500 px: its middle (400) lies in the middle of the 800 px view.
+      expect(kam.x + 400 * kam.k).toBeCloseTo(400, 0);
+      expect(kam.y + 60 * kam.k).toBeCloseTo(300, 0);
+    } finally {
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
   it("\"Zum Schritt\" in a played lesson frames the tafel Hans speaks about, not the middle of two (TA1)", async () => {
     const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
     const eig = {
