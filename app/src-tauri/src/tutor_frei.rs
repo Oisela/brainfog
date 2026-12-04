@@ -239,6 +239,12 @@ pub(crate) fn frage_kontext(
         text.push('\n');
         text.push_str(z);
     }
+    // Every free turn, Live included, so "T3" is understood without a lookup (0.8.18).
+    if let Some(g) = lern_core::gedaechtnis::block(vault, jetzt.date_naive()) {
+        text.push_str("\nKurzgedächtnis (Kürzel und Ausdrücke des Nutzers):\n");
+        text.push_str(&g);
+        text.push('\n');
+    }
     text
 }
 
@@ -1373,6 +1379,26 @@ pub async fn tutor_blatt_eintragen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Gemini Live builds its session from `frage_kontext`, the free tutor every turn (0.8.18).
+    #[test]
+    fn every_free_turn_and_live_know_the_short_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let f = objekte::create(&v, objekte::Typ::Fach, "Theoretische Physik 3", None).unwrap();
+        let text = std::fs::read_to_string(&f.path).unwrap();
+        std::fs::write(&f.path, text.replacen("---\n", "---\nkurz: T3\n", 1)).unwrap();
+        let jetzt = Local::now().fixed_offset();
+        for ansicht in [TUTOR, EXPLORER] {
+            let k = FreiKontext {
+                ansicht: ansicht.into(),
+                ..FreiKontext::default()
+            };
+            let t = frage_kontext(&v, &k, jetzt);
+            assert!(t.contains("Kurzgedächtnis"), "{t}");
+            assert!(t.contains("T3 = Theoretische Physik 3"), "{t}");
+        }
+    }
 
     #[test]
     fn the_context_keeps_a_plain_word_and_real_objects_only() {

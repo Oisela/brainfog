@@ -74,6 +74,9 @@ pub struct Anleitung {
     pub teile: Vec<AnleitungTeil>,
     /// Body of `profil/lernprofil.md`; `None` if the vault has none.
     pub profil: Option<String>,
+    /// The same short memory every AI of the app gets (`crate::gedaechtnis`), so Claude.ai knows
+    /// as much as the app.
+    pub gedaechtnis: Option<String>,
     /// What worked, beside `begleitung` and never in it, so the core stays as it is.
     pub erfahrungen: Vec<super::erfahrungen::Erfahrung>,
     pub modi: Vec<&'static str>,
@@ -142,6 +145,7 @@ pub fn anleitung(vault: &Vault, modus: Option<&str>) -> Result<Anleitung> {
         begleitung: teil(vault, "tutor-begleitung", BEGLEITUNG)?,
         teile,
         profil: profil(vault)?,
+        gedaechtnis: crate::gedaechtnis::block(vault, chrono::Local::now().date_naive()),
         erfahrungen: super::erfahrungen::geltende(vault)?,
         modi: MODI.iter().map(|(n, _)| *n).collect(),
     })
@@ -219,5 +223,18 @@ mod tests {
 
         std::fs::write(v.root().join(PROFIL), "kein Frontmatter").unwrap();
         assert!(anleitung(&v, None).is_err());
+    }
+
+    #[test]
+    fn the_short_memory_of_the_app_comes_along() {
+        let (_d, v) = vault();
+        assert_eq!(anleitung(&v, None).unwrap().gedaechtnis, None);
+        let f =
+            crate::objekte::create(&v, crate::objekte::Typ::Fach, "Theoretische Physik 3", None)
+                .unwrap();
+        let text = std::fs::read_to_string(&f.path).unwrap();
+        std::fs::write(&f.path, text.replacen("---\n", "---\nkurz: T3\n", 1)).unwrap();
+        let g = anleitung(&v, None).unwrap().gedaechtnis.unwrap();
+        assert!(g.contains("T3 = Theoretische Physik 3"), "{g}");
     }
 }

@@ -37,6 +37,7 @@ pub mod fortschritt;
 pub mod frage;
 pub mod frontmatter;
 pub mod fsrs;
+pub mod gedaechtnis;
 pub mod gefuehrt;
 pub mod gehirn;
 pub mod haenger;

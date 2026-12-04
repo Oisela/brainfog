@@ -565,7 +565,8 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
     }
     messages.push(json!({"role": "user", "content": frage}));
     let mut anfrage = Anfrage {
-        system: ki::system_text(prompt, &kern.kontext()),
+        system: ki::system_text(prompt, &kern.kontext())
+            + &lern_core::gedaechtnis::abschnitt(vault, chrono::Local::now().date_naive()),
         messages,
         tools: Some(ki::werkzeuge_mit(&katalog)),
         tool_choice: Some(json!({"type": "auto", "disable_parallel_tool_use": true})),
