@@ -329,17 +329,24 @@ impl Verbindungen {
         Ok(())
     }
 
-    /// The preparation choice of the tutor window (0.8, S2): a connection and one of its models as
-    /// `normal` (strong). Independent of the conversation model, on the same or another connection.
+    /// The preparation choice of the tutor window (0.8, S2): a connection, one of its models as
+    /// `normal` (strong), and its own effort (`vorbereiten_aufwand`, 0.8.18). Independent of the
+    /// conversation model and effort, on the same or another connection.
     pub fn waehle_vorbereiten(
         &mut self,
         id: &str,
         modell: &str,
+        aufwand: &str,
         arten: &[(&str, &[&str])],
+        aufwaende: &[&str],
     ) -> Result<(), String> {
+        if !aufwaende.contains(&aufwand) {
+            return Err("Diese Denkstufe gibt es nicht.".into());
+        }
         let v = self.pruefe_gehirn_modell(id, modell, arten)?;
         v.modelle.normal = modell.into();
         self.tutoren.vorbereiten = Some(id.into());
+        self.tutoren.vorbereiten_aufwand = Some(aufwand.into());
         Ok(())
     }
 }
@@ -425,13 +432,17 @@ mod tests {
 
         // Preparation can run on the same connection (abo) with its strong model without
         // overwriting the conversation model (`schnell`).
-        v.waehle_vorbereiten("abo", OPUS, ARTEN).unwrap();
+        v.waehle_vorbereiten("abo", OPUS, "high", ARTEN, AUFWAENDE)
+            .unwrap();
         let vorb = v.fuer(Tutor::Vorbereiten).unwrap();
         assert_eq!(
             (vorb.id.as_str(), vorb.modelle.normal.as_str()),
             ("abo", OPUS)
         );
         assert_eq!(v.fuer(Tutor::Frei).unwrap().modelle.schnell, SONNET);
+        // Each has its own thinking level (0.8.18).
+        assert_eq!(v.tutoren.vorbereiten_aufwand.as_deref(), Some("high"));
+        assert_eq!(v.tutoren.frei_aufwand.as_deref(), Some("low"));
 
         let ordner = tempfile::tempdir().unwrap();
         v.speichere(ordner.path()).unwrap();
@@ -468,9 +479,18 @@ mod tests {
             .is_err());
         assert!(v.waehle_frei("abo", OPUS, "max", ARTEN, AUFWAENDE).is_err());
         assert!(v.waehle_frei("weg", OPUS, "low", ARTEN, AUFWAENDE).is_err());
-        assert!(v.waehle_vorbereiten("stimme", OPUS, ARTEN).is_err());
-        assert!(v.waehle_vorbereiten("abo", "gpt-6-luna", ARTEN).is_err());
-        assert!(v.waehle_vorbereiten("weg", OPUS, ARTEN).is_err());
+        assert!(v
+            .waehle_vorbereiten("stimme", OPUS, "low", ARTEN, AUFWAENDE)
+            .is_err());
+        assert!(v
+            .waehle_vorbereiten("abo", "gpt-6-luna", "low", ARTEN, AUFWAENDE)
+            .is_err());
+        assert!(v
+            .waehle_vorbereiten("weg", OPUS, "low", ARTEN, AUFWAENDE)
+            .is_err());
+        assert!(v
+            .waehle_vorbereiten("abo", OPUS, "max", ARTEN, AUFWAENDE)
+            .is_err());
         assert_eq!(v, vorher);
 
         v.tutoren.vorbereiten = Some("stimme".into());

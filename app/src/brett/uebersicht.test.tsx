@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { type BrettApi } from "./api";
 import { tutorBrett } from "./seite";
-import { ordne, vorschau, WhiteboardKopf, zuletzt } from "./Uebersicht";
+import { letztesFach, ordne, vorschau, WhiteboardKopf, zuletzt } from "./Uebersicht";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -48,6 +48,14 @@ describe("vorschau (0.6, A6)", () => {
     // The core lists the last used first; never opened ones have no time and are left out.
     expect(zuletzt([w("a", "2026-12-02T10:00:00+01:00"), w("c", "2026-12-01T10:00:00+01:00"), w("b", "2026-11-30T10:00:00+01:00"), w("d", "2026-11-29T10:00:00+01:00"), w("e", "")]).map((x) => x.id)).toEqual(["a", "c", "b"]);
     expect(zuletzt([w("e", "")])).toEqual([]);
+  });
+
+  it("finds the Cortex of the last used sorted whiteboard for „Leeres Whiteboard“ (#1370)", () => {
+    const w = (id: string, cortex: string, zuletzt: string): Whiteboard => ({ id, titel: id, cortex, zuletzt });
+    expect(letztesFach([w("a", "", "2026-12-04T10:00:00+01:00"), w("b", "Optik", "2026-12-03T10:00:00+01:00"), w("c", "T3", "2026-12-02T10:00:00+01:00")])).toBe("Optik");
+    // Never used boards do not count, nor does an empty list.
+    expect(letztesFach([w("d", "T3", "")])).toBeNull();
+    expect(letztesFach([])).toBeNull();
   });
 
   it("computes boxes for sized tiles, text/formula/zeile/rechnung without size, strokes, arrows and empty boards", () => {
@@ -464,18 +472,22 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B2", titel: "Lorentz" });
   });
 
-  it("creates a new whiteboard from a cortex row and via the header '+' button (or opens pop-up when no cortex is open)", async () => {
-    // Without open board: '+' opens the pop-up.
+  it("creates a new whiteboard from a cortex row and via the header '+' button, never opening the list (#1370)", async () => {
+    // Without open board: „Leeres Whiteboard“ makes one at once in the last used Cortex (B1, T3), no list.
     await neuesBrett();
-    await act(() => vi.waitFor(() => expect(dialog()).not.toBeNull()));
-    await act(() => vi.waitFor(() => expect(dialog()!.querySelectorAll(".wb-reihe").length).toBe(2)));
-
-    // „Neues Whiteboard …“ with "Optik" chosen creates in Optik, a Cortex without whiteboards (issue 1172).
-    await act(async () => waehleNeu("Optik"));
-
-    expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "Optik" });
+    await act(() => vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "T3" })));
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B_NEU", titel: "Whiteboard vom 14. 11. 2026" });
     expect(frischSpy).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+    expect(ziel.querySelector('[role="menu"]')).toBeNull();
+
+    // „Neues Whiteboard …“ in the list with "Optik" chosen creates in Optik, a Cortex without whiteboards (issue 1172).
+    await act(async () => tutorBrett.setze(null));
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelector(".wb-neu-wahl")).not.toBeNull()));
+    vi.mocked(invoke).mockClear();
+    await act(async () => waehleNeu("Optik"));
+    expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "Optik" });
     expect(dialog()).toBeNull();
 
     // With open board in T3: '+' creates directly in T3 without opening pop-up.
@@ -497,6 +509,24 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     await neuesBrett();
     expect(ziel.querySelector('.brett-hinweis.fehler[role="alert"]')?.textContent).toContain("belegt");
     expect(tutorBrett.zustand()).toEqual(vorher);
+  });
+
+  it("asks for a Cortex right in the menu when no board is open and none was used (#1370)", async () => {
+    liste = liste.map((w) => ({ ...w, zuletzt: "" }));
+    await neuesBrett();
+    const wahl = () => ziel.querySelector<HTMLSelectElement>('[role="menu"] select[aria-label="Leeres Whiteboard: Fach wählen"]');
+    await act(() => vi.waitFor(() => expect(wahl()).not.toBeNull()));
+    expect(dialog()).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("whiteboard_anlegen", expect.anything());
+    expect([...wahl()!.options].map((o) => o.textContent)).toEqual(["Fach wählen …", "Elektrodynamik", "Mechanik", "Optik", "T3", "Ohne Cortex"]);
+    await act(async () => {
+      wahl()!.value = "Mechanik";
+      wahl()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "Mechanik" });
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B_NEU", titel: "Whiteboard vom 14. 11. 2026" });
+    expect(ziel.querySelector('[role="menu"]')).toBeNull();
+    expect(dialog()).toBeNull();
   });
 
   it("renames on Enter, skips empty/unchanged/Esc, handles rejection, and updates name from api.bei", async () => {

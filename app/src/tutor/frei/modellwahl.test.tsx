@@ -16,6 +16,7 @@ const WAHL: FreiWahl = {
   gewaehlt: SONNET_ABO,
   vorbereiten: OPUS_ABO,
   aufwand: "medium",
+  vorbereiten_aufwand: "high",
   aufwaende: ["low", "medium", "high"],
 };
 
@@ -38,7 +39,7 @@ describe("model choice in the gear", () => {
     vi.spyOn(modellwahlApi, "lies").mockResolvedValue(w);
     await act(async () => root.render(<Modellwahl />));
   };
-  // One line per job since 3. 12.: the model, then its thinking level (the one for preparing is not its own yet).
+  // One line per job since 3. 12.: the model, then its thinking level (each its own since 0.8.18).
   const wahlfeld = (name: string) => box.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
   const gespraech = () => wahlfeld("Modell fürs Gespräch");
   const vorbereiten = () => wahlfeld("Modell für die Vorbereitung");
@@ -65,9 +66,9 @@ describe("model choice in the gear", () => {
     expect(gespraech().value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
     expect(vorbereiten().value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
     expect(stufe().value).toBe("medium");
-    // The core keeps one level for both jobs: the level of preparing shows it, but cannot be changed yet.
-    expect(stufeVorbereiten().value).toBe("medium");
-    expect(stufeVorbereiten().disabled).toBe(true);
+    // Each job keeps its own thinking level (0.8.18, „Denkstufe getrennt“).
+    expect(stufeVorbereiten().value).toBe("high");
+    expect(stufeVorbereiten().disabled).toBe(false);
 
     await waehle(stufe(), "low");
     expect(setze).toHaveBeenLastCalledWith(SONNET_ABO, "low");
@@ -76,7 +77,12 @@ describe("model choice in the gear", () => {
     expect(freiSteuerung.lade).toHaveBeenCalledTimes(2);
 
     await waehle(vorbereiten(), `${GEMINI.verbindung}\n${GEMINI.modell}`);
-    expect(setzeVorb).toHaveBeenLastCalledWith(GEMINI);
+    expect(setzeVorb).toHaveBeenLastCalledWith(GEMINI, "high");
+    await waehle(stufeVorbereiten(), "low");
+    expect(setzeVorb).toHaveBeenLastCalledWith(GEMINI, "low");
+    // The conversation keeps its own level.
+    expect(stufe().value).toBe("low");
+    expect(setze).toHaveBeenCalledTimes(2);
   });
 
   it("says why a pick was refused and keeps what held", async () => {

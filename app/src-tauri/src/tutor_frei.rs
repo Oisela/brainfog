@@ -2130,7 +2130,8 @@ mod tests {
         );
         alle.speichere(dir.path()).unwrap();
         verbindungen::frei_waehlen_in(dir.path(), "api", "claude-haiku-5-5", "low").unwrap();
-        verbindungen::vorbereiten_waehlen_in(dir.path(), "api", "claude-fable-5-2").unwrap();
+        verbindungen::vorbereiten_waehlen_in(dir.path(), "api", "claude-fable-5-2", "medium")
+            .unwrap();
         assert_eq!(
             modell_aus(dir.path(), Zweck::Gespraech).unwrap().1,
             "claude-haiku-5-5"

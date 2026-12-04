@@ -117,6 +117,8 @@ pub struct FreiWahl {
     /// The connection for preparing lessons/exercises and its `normal` (strong); `None` without one.
     pub vorbereiten: Option<FreiModell>,
     pub aufwand: String,
+    /// The effort for preparing (0.8.18), its own since "Denkstufe getrennt".
+    pub vorbereiten_aufwand: String,
     pub aufwaende: &'static [&'static str],
 }
 
@@ -175,6 +177,7 @@ pub fn frei_wahl_aus(ordner: &Path) -> Result<FreiWahl, String> {
         gewaehlt,
         vorbereiten,
         aufwand: frei_aufwand_aus(ordner),
+        vorbereiten_aufwand: vorbereiten_aufwand_aus(ordner),
         aufwaende: AUFWAENDE,
     })
 }
@@ -193,11 +196,16 @@ pub fn frei_waehlen_in(
     alle.speichere(ordner).map_err(|e| e.to_string())
 }
 
-pub fn vorbereiten_waehlen_in(ordner: &Path, verbindung: &str, modell: &str) -> Result<(), String> {
+pub fn vorbereiten_waehlen_in(
+    ordner: &Path,
+    verbindung: &str,
+    modell: &str,
+    aufwand: &str,
+) -> Result<(), String> {
     let mut alle = Verbindungen::lade(ordner)
         .map_err(|_| KAPUTT.to_string())?
         .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
-    mit_arten(|a| alle.waehle_vorbereiten(verbindung, modell, a))?;
+    mit_arten(|a| alle.waehle_vorbereiten(verbindung, modell, aufwand, a, AUFWAENDE))?;
     pruefe(&alle)?;
     alle.speichere(ordner).map_err(|e| e.to_string())
 }
@@ -219,14 +227,16 @@ pub fn tutor_frei_waehlen(
     frei_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
 }
 
-/// Sets the preparation model (0.8, S2); the next lesson/exercise preparation runs on it.
+/// Sets the preparation model (0.8, S2) and its effort (0.8.18); the next lesson/exercise
+/// preparation runs on it.
 #[tauri::command]
 pub fn tutor_vorbereiten_waehlen(
     app: tauri::AppHandle,
     verbindung: String,
     modell: String,
+    aufwand: String,
 ) -> Result<(), String> {
-    vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell)
+    vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
 }
 
 /// What a tutor says while the file cannot be read; the settings offer the way back.
@@ -888,9 +898,10 @@ mod tests {
         assert_eq!(w.gewaehlt.as_ref(), Some(&w.modelle[1]));
         assert_eq!(w.vorbereiten.as_ref(), Some(&w.modelle[0]));
         assert_eq!(w.aufwand, LEHR_AUFWAND);
+        assert_eq!(w.vorbereiten_aufwand, LEHR_AUFWAND);
 
         frei_waehlen_in(dir.path(), "api", "claude-haiku-5-5", "low").unwrap();
-        vorbereiten_waehlen_in(dir.path(), "api", "claude-fable-5-2").unwrap();
+        vorbereiten_waehlen_in(dir.path(), "api", "claude-fable-5-2", "high").unwrap();
         let w = frei_wahl_aus(dir.path()).unwrap();
         let g = w.gewaehlt.unwrap();
         let vorb = w.vorbereiten.unwrap();
@@ -903,7 +914,10 @@ mod tests {
             ("api", "claude-fable-5-2")
         );
         assert_eq!(w.aufwand, "low");
+        // Each thinking level on its own (0.8.18, "Denkstufe getrennt").
+        assert_eq!(w.vorbereiten_aufwand, "high");
         assert_eq!(frei_aufwand_aus(dir.path()), "low");
+        assert_eq!(vorbereiten_aufwand_aus(dir.path()), "high");
         assert_eq!(
             fuer_aus(dir.path(), Tutor::Frei).unwrap().modelle.schnell,
             "claude-haiku-5-5"
@@ -919,8 +933,10 @@ mod tests {
         // The voice and an effort the app does not know change nothing.
         assert!(frei_waehlen_in(dir.path(), "stimme", "claude-opus-5-5", "low").is_err());
         assert!(frei_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
-        assert!(vorbereiten_waehlen_in(dir.path(), "stimme", "claude-opus-5-5").is_err());
+        assert!(vorbereiten_waehlen_in(dir.path(), "stimme", "claude-opus-5-5", "low").is_err());
+        assert!(vorbereiten_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
         assert_eq!(frei_aufwand_aus(dir.path()), "low");
+        assert_eq!(vorbereiten_aufwand_aus(dir.path()), "high");
     }
 
     #[test]
