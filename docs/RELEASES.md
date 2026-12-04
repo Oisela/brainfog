@@ -18,7 +18,7 @@ Was jedes Release der App bringt, was beim Update passiert und was noch nicht ge
 
 - **Repo `Oisela/lernplattform-releases`** anlegen: öffentlich, mit einer README (das Repo braucht einen ersten Commit auf `main`, dort entstehen die Tags).
 - **Token:** auf GitHub unter Settings › Developer settings › Fine-grained tokens ein Token nur für `lernplattform-releases` mit „Contents: Read and write“. In `Oisela/lernplattform` unter Settings › Secrets › Actions als `RELEASES_TOKEN` eintragen (nur für Windows). Für Linux reicht `gh` auf dem PC mit Schreibrecht auf das Repo.
-- **Signier-Schlüssel:** liegt auf dem Kubuntu-PC in `~/.tauri/lernplattform-updater.key` (ohne Passwort). Den Inhalt für Windows als Secret `TAURI_SIGNING_PRIVATE_KEY` eintragen und die Datei an einem sicheren Ort aufheben. **Geht er verloren, nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+- **Signier-Schlüssel:** liegt nur auf dem Release-Rechner, nie im Repo. Den Inhalt für Windows als Secret `TAURI_SIGNING_PRIVATE_KEY` eintragen und die Datei an einem sicheren Ort aufheben. **Geht er verloren, nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
 - Fehlt ein Secret, bricht `release.yml` gleich am Anfang mit einer Meldung ab.
 
 ## v0.8.15 (4. Dezember 2026)
