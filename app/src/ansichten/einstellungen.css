@@ -1,0 +1,983 @@
+/* Settings: an index on the left, sections with label/control rows on the right. */
+.einstellungen-raster {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--s6);
+  align-items: start;
+}
+.einstellungen-index {
+  position: sticky;
+  top: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  font-family: var(--sans);
+  min-width: 0;
+}
+.einstellungen-titel {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--t-xl);
+  font-weight: 700;
+  line-height: var(--lh-xl);
+  color: var(--ink);
+}
+.einstellungen-suche {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--knopf-h);
+  padding: 0 var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  box-sizing: border-box;
+  min-width: 0;
+}
+.einstellungen-suche:focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.einstellungen-suche-symbol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.einstellungen-suche input[type="search"] {
+  flex: 1 1 0%;
+  width: 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ink);
+  padding: 0;
+  box-shadow: none;
+}
+/* Sub-navigation: one page at a time. The chosen page carries the accent-soft background. */
+.einstellungen-index [role="tablist"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.einstellungen-index [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  min-height: var(--knopf-h);
+  padding: var(--s2) var(--s2);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.einstellungen-index [role="tab"]:hover {
+  background: var(--faint);
+}
+.einstellungen-index [role="tab"][aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 700;
+  border-color: var(--rule);
+}
+.einstellungen-index [role="tab"]:active:not(:disabled) {
+  transform: none;
+}
+.einstellungen-symbol-huelle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 calc(var(--knopf-h-klein) + 2px);
+  height: calc(var(--knopf-h-klein) + 2px);
+  border-radius: var(--r-xs);
+  box-sizing: border-box;
+}
+.symbol-darstellung { background: var(--accent); color: var(--on-accent); }
+.symbol-lernen { background: var(--x2); color: var(--on-accent); }
+.symbol-daten { background: var(--ok); color: var(--on-accent); }
+.symbol-dateien { background: var(--x1); color: var(--on-accent); }
+.symbol-feedback { background: var(--x4); color: var(--on-accent); }
+.symbol-ideen { background: var(--st1); color: var(--on-accent); }
+.symbol-stand { background: var(--x1); color: var(--on-accent); }
+.symbol-sprache { background: var(--x3); color: var(--on-accent); }
+.symbol-tutor { background: var(--x5); color: var(--on-accent); }
+.symbol-mcp { background: var(--due); color: var(--on-accent); }
+.symbol-einblick { background: var(--muted); color: var(--on-accent); }
+.symbol-features { background: var(--x2); color: var(--on-accent); }
+.symbol-ueber { background: var(--accent-soft); color: var(--accent); }
+
+.einstellungen-inhalt {
+  min-width: 0;
+}
+.einstellungen-seite-kopf {
+  margin-bottom: var(--s5);
+}
+.einstellungen-seite-kopf h2 {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--t-xl);
+  font-weight: 700;
+  line-height: var(--lh-xl);
+  color: var(--ink);
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.einstellungen-untertitel {
+  margin: var(--s1) 0 0;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  color: var(--muted);
+  line-height: var(--lh-m);
+}
+/* Sections stand side by side on a wide window, each as a distinct card. */
+.einstellungen-spalten {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: var(--s6);
+  align-items: start;
+}
+/* Settings (not Bau): one column with a readable width, so cards of unequal height leave no holes. */
+#einstellungen-seite {
+  max-width: 56rem;
+}
+#einstellungen-seite .einstellungen-spalten {
+  grid-template-columns: minmax(0, 1fr);
+}
+.einstellungen-spalten > section {
+  min-width: 0;
+  scroll-margin-top: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s4) var(--s5);
+}
+.einstellungen-spalten > section > h2 {
+  margin: 0;
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-l);
+  font-weight: 700;
+  color: var(--ink);
+}
+/* Text right below the line needs air; a settings row brings its own padding. */
+.einstellungen-spalten > section > h2 + :not(.einstellung) {
+  margin-top: var(--s3);
+}
+/* Labels here are short: a button keeps its one line, the text beside it wraps instead. */
+.einstellungen-inhalt button:not(.verweis) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.einstellung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.einstellung:last-child {
+  border-bottom: 0;
+}
+.einstellung-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 14em;
+}
+.einstellung-name {
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-weight: 700;
+  color: var(--ink);
+}
+.einstellung-beschreibung {
+  display: block;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--muted);
+  line-height: var(--lh-s);
+  margin-top: calc(var(--s1) / 2);
+}
+.einstellung-wert {
+  display: flex;
+  align-items: center;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  margin-left: auto;
+}
+.zeile-knoepfe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.geraet-feld {
+  width: 12em;
+}
+.geraet-meldung {
+  margin-top: calc(-1 * var(--s2));
+  margin-bottom: var(--s3);
+}
+
+.regler {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.regler input {
+  width: 160px;
+}
+.regler-wert {
+  min-width: 4.5em;
+  text-align: right;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+.schrift-probe {
+  margin-top: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-left: 2px solid var(--rule);
+  max-width: var(--zeile-max);
+}
+
+/* Sketch of the lesson player, follows the choices live. */
+.spieler-skizze {
+  display: grid;
+  gap: var(--s1);
+  height: 120px;
+  margin-top: var(--s3);
+  padding: var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  transition: grid-template-columns 0.2s ease-out;
+}
+.skizze-zelle,
+.skizze-stapel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.skizze-zelle > div,
+.skizze-stapel > div,
+.spieler-skizze > .skizze-applet {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  font: 600 var(--t-xs) / 1 var(--sans);
+  color: var(--muted);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--s1);
+}
+.skizze-applet {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+.skizze-stapel .skizze-feld {
+  flex: 0 0 38%;
+}
+
+.termine {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.termine li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+}
+.termin {
+  font-variant-numeric: tabular-nums;
+}
+.pfad {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  padding: var(--s1) 0 var(--s2);
+  color: var(--muted);
+}
+.mcp-eintrag {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s2) 0;
+}
+.mcp-eintrag-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.mcp-text {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+  user-select: text;
+  color: var(--muted);
+}
+.mcp-anleitung-klappe {
+  margin-top: var(--s1);
+}
+.mcp-anleitung-titel {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.mcp-anleitung-inhalt {
+  margin-top: var(--s2);
+}
+.mcp-schritte {
+  margin: var(--s2) 0 0;
+  padding-left: var(--s4);
+  display: grid;
+  gap: var(--s2);
+}
+.mcp-schritt-code {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  flex-wrap: wrap;
+}
+.mcp-schritt-tipp {
+  display: block;
+  margin-top: calc(var(--s1) / 2);
+}
+.kopier-spross {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.kopier-status,
+.visuell-verborgen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.einblick-zahlen {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s2) var(--s4);
+  margin: 0;
+}
+.einblick-zahlen dt {
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+.einblick-zahlen dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.einblick-liste {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.einblick-liste li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--s3);
+  overflow-wrap: anywhere;
+}
+.mcp-spur {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-spur li {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.zuruecksetzen {
+  margin-top: var(--s4);
+}
+
+@media (max-width: 860px) {
+  .einstellungen-raster {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s5);
+  }
+  /* Narrow: the pages become a row of tabs above the content, wrapping, never scrolling sideways. */
+  .einstellungen-index {
+    position: static;
+  }
+  .einstellungen-index [role="tablist"] {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--s1);
+  }
+  .einstellungen-index [role="tab"] {
+    width: auto;
+  }
+}
+
+/* ---- Lernen: daily limit and today's learning time ---- */
+.minuten-feld {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.minuten-feld input {
+  width: 6em;
+  font-variant-numeric: tabular-nums;
+}
+.lernzeit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) 0 var(--s3);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-variant-numeric: tabular-nums;
+}
+/* Quiet: ink on a faint track, no warning color even at the limit. */
+.lernzeit-balken {
+  display: block;
+  flex: 0 1 200px;
+  height: 6px;
+  background: var(--faint);
+  border-radius: calc(var(--r-sm) / 2);
+  overflow: hidden;
+}
+.lernzeit-balken i {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+  transition: width 0.2s ease-out;
+}
+/* Settings › Bau: the bar always under its line, so the bars of all accounts line up. */
+.guthaben-zeile > :first-child {
+  flex-basis: 100%;
+}
+
+/* ---- Daten: backup and sync ---- */
+.meldungen {
+  list-style: none;
+  margin: var(--s2) 0;
+  padding: 0;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+}
+.meldungen li + li {
+  margin-top: var(--s1);
+}
+.meldungen li.status {
+  display: flex;
+  font-size: var(--t-m);
+}
+.aktion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-top: var(--s2);
+}
+.aktion p {
+  margin: 0;
+}
+
+/* ---- Feedback: the learner's feedback with the lead's answer ---- */
+.einstellungen-inhalt h2.mit-aktion {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.einstellungen-inhalt h2.mit-aktion .verweis {
+  margin-left: auto;
+  font-size: var(--t-s);
+  font-weight: 400;
+}
+.anzahl {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.meine-feedbacks {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+.mein-feedback {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.mein-feedback-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+}
+.mein-feedback-titel {
+  flex: 1 1 14em;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.art-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.mein-feedback-wann {
+  margin: var(--s1) 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.mein-feedback-antwort {
+  margin-top: var(--s2);
+  padding-left: var(--s3);
+  border-left: 2px solid var(--rule);
+  max-width: var(--zeile-max);
+}
+.mein-feedback-antwort p {
+  margin: var(--s1) 0 0;
+  white-space: pre-wrap;
+}
+.feedback-archiv {
+  margin-top: var(--s6);
+}
+.feedback-archiv > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--knopf-h);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.feedback-archiv > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+.feedback-archiv .mein-feedback {
+  color: var(--muted);
+}/* A key is one line of characters nobody reads: the field stays narrow. */
+.key-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.key-feld {
+  width: 18rem;
+  max-width: 100%;
+}
+
+/* ---- "Gespeichert": every change is stored at once and says so, at its row and in the head ---- */
+.einstellungen-seite-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+.gespeichert-kopf {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+.gespeichert-marke {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ok);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.gespeichert-marke::before {
+  content: "✓ ";
+  font-weight: 700;
+}
+
+/* ---- Verbindungen: a list of rows, one opens into its details ---- */
+.einstellungen-spalten > section.breit {
+  grid-column: 1 / -1;
+}
+.vliste {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+}
+.vliste > li {
+  border-top: 1px solid var(--rule);
+}
+.vliste > li:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+.einstellungen-inhalt button.vzeile {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(8em, 1.3fr) minmax(6em, 1fr) minmax(7em, 1fr) minmax(7em, 1fr) auto;
+  gap: var(--s1) var(--s3);
+  align-items: center;
+  padding: var(--s3) var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  white-space: normal;
+  border-left: 3px solid transparent;
+  transition: background-color 150ms;
+}
+.einstellungen-inhalt button.vzeile:hover {
+  background: var(--faint);
+}
+.einstellungen-inhalt button.vzeile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.einstellungen-inhalt button.vzeile[aria-expanded="true"] {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+.vzeile b {
+  font-size: var(--t-m);
+  overflow-wrap: anywhere;
+}
+.vzeile-marken {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+.vmarke {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s1);
+}
+.vdetail {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr);
+  gap: var(--s2) var(--s4);
+  align-items: center;
+  padding: var(--s2) var(--s2) var(--s4) var(--s3);
+  font-family: var(--sans);
+}
+.vdetail > label,
+.vdetail-etikett {
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.vdetail > select,
+.vdetail > input {
+  max-width: 20rem;
+  width: 100%;
+}
+.vdetail-wert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.vdetail .voll {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.vdetail h3 {
+  font-size: var(--t-m);
+}
+.vneu {
+  margin-top: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s4);
+}
+.vneu-knopf {
+  margin-top: var(--s3);
+  align-items: center;
+}
+@media (max-width: 860px) {
+  .einstellungen-inhalt button.vzeile {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .vzeile > span:not(.vzeile-marken) {
+    grid-column: 1;
+  }
+  .vzeile-marken {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .vdetail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- Ideen: platform ideas from ideen.md ---- */
+.ideen-filter-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s3) 0 var(--s4);
+}
+.ideen-filter-leiste button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: transparent;
+  font-size: var(--t-s);
+  color: var(--muted);
+  cursor: pointer;
+}
+.ideen-filter-leiste button:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.ideen-filter-leiste button.aktiv {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+.neue-idee-kasten {
+  margin: var(--s3) 0 var(--s4);
+  padding: var(--s3);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-sm);
+}
+.neue-idee-schalter {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+}
+.neue-idee-form {
+  margin-top: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.neue-idee-form .form-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.neue-idee-form label {
+  font-size: var(--t-s);
+  font-weight: 500;
+}
+.neue-idee-form input[type="text"],
+.neue-idee-form select,
+.neue-idee-form textarea {
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--t-m);
+}
+.neue-idee-form textarea {
+  resize: vertical;
+}
+
+.ideen-liste {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+.idee-eintrag {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.idee-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+}
+.idee-titel {
+  flex: 1 1 14em;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.idee-id {
+  font-variant-numeric: tabular-nums;
+}
+select.idee-status-wahl {
+  padding: 2px var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--t-s);
+  cursor: pointer;
+}
+.prio-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+/* Tokens with a dark variant, no tinted fill: text keeps at least 4.5:1 on paper and sheet. */
+.prio-hoch {
+  color: var(--bad);
+  border: 1px solid currentColor;
+}
+.prio-mittel {
+  color: var(--due);
+  border: 1px solid currentColor;
+}
+.prio-niedrig {
+  background: var(--faint);
+  color: var(--muted);
+  border: 1px solid var(--rule);
+}
+.idee-text {
+  margin-top: var(--s2);
+  padding-left: var(--s3);
+  border-left: 2px solid var(--rule);
+  max-width: var(--zeile-max);
+}
+.kaputt-hinweis {
+  margin: var(--s3) 0;
+  padding: var(--s3);
+  background: rgba(220, 50, 50, 0.08);
+  border: 1px solid rgba(220, 50, 50, 0.3);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+}
+.kaputt-hinweis ul {
+  margin: var(--s1) 0 0;
+  padding-left: var(--s4);
+}
+
+/* Über die App & Vault/Gerät: Hierarchie, Typografie und Abstände (FB-UEBER-LAYOUT) */
+#e-ueber .version-info {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  margin-top: var(--s2);
+  margin-bottom: var(--s5);
+}
+
+#e-ueber .was-ist-neu {
+  padding: var(--s3) 0 var(--s4);
+}
+
+#e-ueber .update-bereich {
+  margin-top: var(--s6);
+}
+
+#e-geraet .pfad {
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Bau › Features: one column of tiles, so tiles of unequal height never leave holes. */
+.feature-liste {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+}
+.feature-liste .meine-feedbacks {
+  margin-top: 0;
+}
+.feature-kommentare .mein-feedback-antwort {
+  margin-top: var(--s1);
+}
+
+/* Settings › Dateien: folders of a vault on the left, what holds for the chosen one on the right. */
+.dateien-ordner {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) 2fr;
+  gap: var(--s4);
+  align-items: start;
+}
+/* No box of its own: the list grows with the page, the field beside it stays in view while scrolling. */
+.dateien-ordner-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dateien-ordner-feld {
+  position: sticky;
+  top: var(--s4);
+}
+/* A command with a path is long: the field takes what the line leaves, under the text if need be. */
+.drive-befehl-wert {
+  flex: 1 1 24em;
+}
+.drive-befehl-wert input {
+  flex: 1;
+  min-width: 0;
+}
+.dateien-ordner-liste .gewaehlt {
+  font-weight: 600;
+}
+.dateien-ordner-feld h3 {
+  margin: 0;
+}
+.einordnen-liste {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--s2) 0;
+  font-size: var(--t-s);
+}
+.einordnen-liste th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: normal;
+}
+.einordnen-liste td {
+  padding: var(--s1) var(--s2) var(--s1) 0;
+}

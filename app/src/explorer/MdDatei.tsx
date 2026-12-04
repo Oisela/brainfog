@@ -1,0 +1,299 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Datei } from "../../../typen/Datei";
+import type { VerweisZiel } from "../api";
+import { istAnhangPfad, type BildLader } from "../bild/bild";
+import { fensterSchliesst, notizOeffnen, offenesSchreiben } from "../ansichten/notiz-offen";
+import { notizSpeicher, type NotizSpeicher, type SpeicherZustand } from "../ansichten/notiz-speicher";
+import { NameFeld } from "../notizen/NotizBaum";
+import type { EditorGriff } from "../notizen/SeitenEditor";
+import { Zeichen } from "../notizen/Zeichen";
+import { meldeOffeneDatei } from "../tutor/frei/api";
+import { artWort } from "./ArtZeichen";
+import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
+
+const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
+
+const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
+const stammVon = (pfad: string) => nameVon(pfad).replace(/\.md$/i, "");
+
+/** Turns the vault's files into link targets; duplicate names carry their relative path. */
+export function dateiVerweisZiele(dateien: readonly Datei[]): VerweisZiel[] {
+  const anzahl = new Map<string, number>();
+  for (const d of dateien) {
+    const k = stammVon(d.pfad).toLowerCase();
+    anzahl.set(k, (anzahl.get(k) ?? 0) + 1);
+  }
+  return dateien.map((d) => {
+    const titel = stammVon(d.pfad);
+    const link = (anzahl.get(titel.toLowerCase()) ?? 0) > 1 ? d.pfad.replace(/\.md$/i, "") : titel;
+    return { id: d.kennung, link, art: d.art ? artWort(d.art) : "", titel, aussage: null, fach: null, thema: null };
+  });
+}
+
+const WORT: Record<SpeicherZustand, string> = {
+  ruhe: "Gespeichert",
+  gespeichert: "Gespeichert",
+  ungespeichert: "Nicht gespeichert",
+  speichert: "Speichert …",
+  fehler: "Nicht gespeichert",
+};
+
+/** Loads an `anhang/…` image from the Datei-Vault by looking up its vault-relative path. */
+export function bildLaderFuerVault(
+  api: Pick<ExplorerApi, "lesen">,
+  vault: string,
+  dateien: readonly Datei[],
+): BildLader {
+  return async (pfad: string) => {
+    if (!istAnhangPfad(pfad)) throw new Error(`Kein Anhang-Bild: ${pfad}`);
+    const norm = pfad.toLowerCase();
+    const gefunden =
+      dateien.find((d) => d.da && d.pfad === pfad) ??
+      dateien.find((d) => d.da && d.pfad.toLowerCase() === norm);
+    if (!gefunden) throw new Error(`Bild nicht im Vault: ${pfad}`);
+    return api.lesen(vault, gefunden.kennung);
+  };
+}
+
+/**
+ * A plain Markdown file of a Datei-Vault in the notes' editor. The text is saved as it stands:
+ * a file without a header stays without one (`lern_core::dateien::text_schreiben`). A `[[link]]`
+ * goes to `onLink`, which says whether it led anywhere; below the text the files that link here.
+ * If the file changed outside the app, saving stops and asks which text stays; with nobody left
+ * to answer (another file clicked, the window closing) the typed text goes into a copy beside it.
+ * A click on the name above renames the file (`onUmbenennen` gets the name without `.md`).
+ */
+export function MdDatei({
+  api,
+  vault,
+  datei,
+  dateien = [],
+  onLink,
+  onOeffne,
+  onUmbenennen,
+  kopf,
+  kachel,
+}: {
+  api: ExplorerApi;
+  vault: string;
+  datei: Datei;
+  dateien?: readonly Datei[];
+  onLink: (link: string) => Promise<boolean>;
+  onOeffne?: (d: Datei) => void;
+  onUmbenennen?: (name: string) => void;
+  /** More at the end of its head: "Lektion" in the Cortex (0.7, A5). */
+  kopf?: ReactNode;
+  kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void> };
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
+  const kachelRef = useRef(kachel);
+  kachelRef.current = kachel;
+  const speicher = useRef<NotizSpeicher | null>(null);
+  const griff = useRef<EditorGriff | null>(null);
+  const [hinweis, setHinweis] = useState<string | null>(null);
+  const [zurueck, setZurueck] = useState<Datei[]>([]);
+  const [benennt, setBenennt] = useState(false);
+  /** The text another program wrote while own changes were open; the user decides. */
+  const [konflikt, setKonflikt] = useState<string | null>(null);
+  /** The text last read or written: the core refuses a write if the disk holds something else. */
+  const bekannt = useRef("");
+  // A rename keeps the ID and this component: the conflict copy must land beside the file's place of now.
+  const pfad = useRef(datei.pfad);
+  pfad.current = datei.pfad;
+  const ziele = useMemo(() => dateiVerweisZiele(dateien), [dateien]);
+  const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
+
+  useEffect(() => {
+    if (kachelRef.current) return;
+    meldeOffeneDatei(datei.kennung);
+    return () => meldeOffeneDatei(null);
+  }, [datei.kennung]);
+
+  useEffect(() => {
+    if (kachelRef.current) return;
+    let lebt = true;
+    // Links back are a help beside the text: if they cannot be read, the text still opens.
+    api.rueckverweise(vault, datei.kennung).then(
+      (d) => lebt && setZurueck(d),
+      () => lebt && setZurueck([]),
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [api, vault, datei.kennung]);
+
+  function folge(link: string) {
+    setHinweis(null);
+    onLink(link).then(
+      (ok) => ok || setHinweis(`„${link}“ gibt es in diesem Vault nicht.`),
+      (e) => setHinweis(String(e)),
+    );
+  }
+
+  useEffect(() => {
+    let lebt = true;
+    let schliesse = () => {};
+    const schluessel = `datei:${datei.kennung}`;
+    offenesSchreiben(schluessel).then(() => api.textLesen(vault, datei.kennung)).then(
+      (t) => {
+        if (!lebt) return;
+        bekannt.current = t;
+        const schreibe = async (neu: string) => {
+          try {
+            const karte = kachelRef.current;
+            if (karte) await karte.speichern(bekannt.current, neu);
+            else await api.textSchreiben(vault, datei.kennung, bekannt.current, neu);
+            bekannt.current = neu;
+            return;
+          } catch (e) {
+            const aussen = await api.textLesen(vault, datei.kennung).catch(() => null);
+            if (kachelRef.current && aussen === neu) {
+              bekannt.current = neu;
+              return;
+            }
+            if (lebt && !fensterSchliesst()) {
+              // Unreadable or unchanged: not a change from outside, the plain error tells more.
+              if (aussen === null || aussen === bekannt.current) throw e;
+              setKonflikt(aussen);
+              throw "Die Datei wurde außerhalb der App geändert.";
+            }
+            // Nobody is left to decide: the text goes into a file of its own instead of getting lost.
+            const zeit = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+            const kopie = await api.notizAnlegen(vault, pfad.current.replace(/(\.md)?$/i, ` (Konfliktkopie ${zeit}).md`));
+            await api.textSchreiben(vault, kopie, "", neu);
+            window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+          }
+        };
+        speicher.current = notizSpeicher(schreibe, {
+          anfang: t,
+          onZustand: (z, f) => {
+            if (!lebt) return;
+            setZustand(z);
+            setFehler(f ?? null);
+          },
+        });
+        // Closing the window tears nothing down: registered, the last words are still written.
+        schliesse = notizOeffnen(schluessel, speicher.current);
+        setText(t);
+      },
+      (e) => lebt && setFehler(String(e)),
+    );
+    return () => {
+      lebt = false;
+      // Leaving the file must not lose what was typed during the pause.
+      schliesse();
+    };
+  }, [api, vault, datei.kennung]);
+
+  useEffect(() => {
+    if (kachel?.bearbeitet === false) void speicher.current?.sofort();
+  }, [kachel?.bearbeitet]);
+
+  function eigeneFassung() {
+    if (konflikt === null) return;
+    bekannt.current = konflikt;
+    setKonflikt(null);
+    void speicher.current?.sofort();
+  }
+
+  /** Through the editor, so that Ctrl+Z brings the own text back. */
+  function andereFassung() {
+    if (konflikt === null) return;
+    bekannt.current = konflikt;
+    griff.current?.setzeText(konflikt);
+    setKonflikt(null);
+  }
+
+  const name = nameVon(datei.pfad);
+  const stamm = name.replace(/\.md$/i, "");
+  return (
+    <article className="explorer-md" aria-label={name}>
+      {!kachel && (
+        <header className="explorer-md-kopf">
+          {benennt ? (
+            <NameFeld
+              bezeichnung="Name der Datei"
+              anfang={stamm}
+              onAbbruch={() => setBenennt(false)}
+              onFertig={(n) => {
+                setBenennt(false);
+                if (n && n !== stamm) onUmbenennen?.(n);
+              }}
+            />
+          ) : (
+            <h2 className="explorer-md-name">
+              <button type="button" title="Umbenennen" onClick={() => setBenennt(true)}>
+                {stamm}
+              </button>
+            </h2>
+          )}
+          {text !== null && (
+            <span className={zustand === "fehler" ? "klein fehler" : "klein gedaempft"} role="status">
+              {WORT[zustand]}
+            </span>
+          )}
+          {kopf}
+        </header>
+      )}
+      {konflikt !== null ? (
+        <div className="notiz-konflikt" role="alert" data-testid="md-konflikt">
+          <p className="klein">
+            Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts
+            überschrieben.
+          </p>
+          <button onClick={eigeneFassung}>Meine Fassung behalten</button>
+          <button onClick={andereFassung}>Andere Fassung laden</button>
+        </div>
+      ) : (
+        fehler && (
+          <p className="fehler" role="alert">
+            {fehler}
+          </p>
+        )
+      )}
+      {hinweis && (
+        <p className="klein fehler" role="status">
+          {hinweis}
+        </p>
+      )}
+      {text !== null && (
+        <Suspense fallback={null}>
+          <SeitenEditor
+            anfang={text}
+            eigeneId={datei.kennung}
+            bereich={name}
+            ziele={() => ziele}
+            zieleStand={ziele}
+            onLink={folge}
+            bildLader={bildLader}
+            onAendern={(t) => speicher.current?.aendern(t)}
+            onSpeichern={() => void speicher.current?.sofort()}
+            bearbeitet={kachel?.bearbeitet}
+            griff={griff}
+          />
+        </Suspense>
+      )}
+      {!kachel && text !== null && (
+        <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label="Verlinkt von">
+          <h2>Verlinkt von</h2>
+          {zurueck.length === 0 ? (
+            <p className="klein gedaempft">Keine Rückverweise</p>
+          ) : (
+            <ul className="notiz-info-links">
+              {zurueck.map((d) => (
+                <li key={d.kennung}>
+                  <button type="button" className="notiz-info-link-knopf" data-testid="md-rueckverweis" onClick={() => onOeffne?.(d)}>
+                    <Zeichen name="notiz" groesse={18} />
+                    <span>{nameVon(d.pfad)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </article>
+  );
+}

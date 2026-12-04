@@ -1,0 +1,10 @@
+# Bekannte, gewollte Funde der UI-Geometrie-Prüfung (scripts/ui-bilder.sh --geometrie).
+# Eine Zeile je Ausnahme: grund | ansicht | element | Begründung
+#   grund:   abgeschnitten, platzhalter, ueberlappung, leer, klein, ragt
+#   ansicht: dateien, dateien-pdf, dateien-md, faecher, bau, leiste-befehle,
+#            einstellungen, tutor-seite, tutor-pdf oder * für alle
+#   element: Teil des gemeldeten Selektors (bei Überlappung „a ↔ b“)
+# Greift eine Ausnahme nicht mehr, schlägt die Prüfung fehl, bis die Zeile gestrichen ist.
+
+# Das Pop-up „Neu“ im Explorer liegt mit Absicht über dem Baum (0.5, 11); die Knöpfe darunter sind verdeckt.
+ueberlappung | dateien-neu | ↔ button.baum- | Pop-up „Neu“ über dem Baum, die Zeilen darunter sind verdeckt

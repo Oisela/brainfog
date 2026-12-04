@@ -1,0 +1,291 @@
+import { useEffect, useMemo, useState } from "react";
+import { lektionApi, type LektionWo } from "./lektion";
+import { alleDateien, art, geplant, name, useVorbereiten, Wahl } from "./LektionFenster";
+import { KettenZeichen } from "./KettenZeichen";
+import { uebungApi } from "./uebung";
+import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
+import { Dialog } from "../design/Dialog";
+import type { LektionQuelle } from "../../../typen/LektionQuelle";
+import type { UebungWunsch } from "../../../typen/UebungWunsch";
+import "./lektion.css";
+import "./uebung-kette.css";
+
+const SEITEN = ["Blatt", "Aufgaben", "Start"] as const;
+
+type Welche = "alle" | "diese";
+const WELCHE: [Welche, string][] = [
+  ["alle", "alle"],
+  ["diese", "nur diese"],
+];
+const DAVOR: ["nein" | "ja", string][] = [
+  ["nein", "gleich rechnen"],
+  ["ja", "zuerst die Theorie dazu"],
+];
+const RECHNEN: ["ja" | "nein", string][] = [
+  ["ja", "ich rechne selbst"],
+  ["nein", "nur zeigen, was zu rechnen ist"],
+];
+
+const anzahl = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
+
+/** "1, 3" or "1 und 3" → [1, 3]: the numbers of the tasks on the sheet. */
+export const nummern = (text: string): number[] => [...new Set((text.match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))];
+
+/**
+ * The window "Übung starten" (0.7, A7; entwuerfe/v0.7/ablaeufe, "Übung"): pages Blatt, Aufgaben,
+ * Start, like the lesson's window. Los reads the sheet and plans tasks and parts (K6) until
+ * "Bereit"; Go makes the new whiteboard, its dots big a task, small a part, and starts the first.
+ */
+export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: string | null }) {
+  const [modus, setModus] = useState<"blatt" | "kette">("blatt");
+  const [kettenThemen, setKettenThemen] = useState<KettenThema[] | null>(null);
+  const [kettenThema, setKettenThema] = useState<string | null>(null);
+  const [startetKette, setStartetKette] = useState(false);
+  const [seite, setSeite] = useState(0);
+  const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
+  const [liste, setListe] = useState<LektionQuelle[] | null>(null);
+  const [blatt, setBlatt] = useState<string | null>(null);
+  const [suche, setSuche] = useState("");
+  const [welche, setWelche] = useState<Welche>("alle");
+  const [diese, setDiese] = useState("");
+  const [theorie, setTheorie] = useState(false);
+  const [selbst, setSelbst] = useState(true);
+  const { lauf, setLauf, fehler, setFehler, zu, los, go } = useVorbereiten(uebungApi);
+  useEffect(() => {
+    let aus = false;
+    (async () => {
+      const a = await lektionApi.start(wo);
+      const dateien = a.quellen.length ? a.quellen : await alleDateien();
+      if (aus) return;
+      setCortex(a.cortex);
+      setListe(dateien);
+      // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
+      setBlatt(wo.datei ?? null);
+    })().catch((e) => aus || setFehler(String(e)));
+    return () => {
+      aus = true;
+    };
+  }, [wo.datei, wo.cortex]);
+
+  useEffect(() => {
+    if (modus !== "kette") return;
+    let aus = false;
+    ketteApi
+      .themen(cortex)
+      .then((t) => {
+        if (aus) return;
+        setKettenThemen(t);
+        setKettenThema((alt) => (alt && t.some((x) => x.thema === alt) ? alt : (t[0]?.thema ?? null)));
+      })
+      .catch((e) => aus || setFehler(String(e)));
+    return () => {
+      aus = true;
+    };
+  }, [modus, cortex]);
+
+  async function starteKette() {
+    if (!kettenThema || startetKette) return;
+    setStartetKette(true);
+    setFehler(null);
+    try {
+      await ketteStore.starte(kettenThema, brett);
+      zu();
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      setStartetKette(false);
+    }
+  }
+
+  const anfrage = suche.trim().toLowerCase();
+  const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
+  const aufgaben = welche === "diese" ? nummern(diese) : [];
+  const wunsch: UebungWunsch | null = blatt ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst } : null;
+  const blattName = liste?.find((q) => q.datei === blatt);
+  const fehlt = !wunsch || (welche === "diese" && !aufgaben.length);
+
+  const liest = lauf?.art === "liest" || lauf?.art === "go";
+  const gehe = (i: number) => {
+    setSeite(i);
+    if (i < 2) setLauf(null);
+  };
+  const haupt =
+    seite < 2
+      ? { text: "Weiter", aus: seite === 0 ? !wunsch : fehlt, tu: () => gehe(seite + 1) }
+      : lauf?.art === "bereit"
+        ? { text: "Go", aus: false, tu: () => void go(wunsch!, lauf.v) }
+        : { text: "Los", aus: liest || fehlt, tu: () => void los(wunsch!) };
+
+  const zusammen = [
+    blattName ? name(blattName.pfad) : "",
+    aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben",
+    DAVOR[theorie ? 1 : 0][1],
+    RECHNEN[selbst ? 0 : 1][1],
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const v = lauf?.art === "bereit" ? lauf.v : null;
+  const teile = v?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
+
+  return (
+    <Dialog className="lektion-fenster" label="Übung starten" onSchliessen={zu} portal>
+      <header className="lektion-kopf">
+        <h2>Übung starten</h2>
+        <div className="uebung-modus" role="group" aria-label="Art der Übung">
+          <button type="button" aria-pressed={modus === "blatt"} disabled={liest || startetKette} onClick={() => setModus("blatt")}>
+            Übungsblatt
+          </button>
+          <button type="button" aria-pressed={modus === "kette"} disabled={liest || startetKette} onClick={() => setModus("kette")}>
+            Karten-Kette
+          </button>
+        </div>
+        <button type="button" className="mit-symbol" aria-label="Schließen" onClick={zu}>
+          ×
+        </button>
+      </header>
+      {modus === "kette" ? (
+        <>
+          <div className="lektion-rumpf">
+            <div className="lektion-seite">
+              <p className="lektion-titel">Themen auf „muss ich wirklich können“</p>
+              {kettenThemen === null && !fehler && <p className="gedaempft">Themen werden geladen …</p>}
+              {kettenThemen !== null && kettenThemen.length === 0 && (
+                <p className="gedaempft">Kein Thema steht auf „muss ich wirklich können“.</p>
+              )}
+              <ul className="lektion-quellen">
+                {(kettenThemen ?? []).map((t) => (
+                  <li key={t.thema}>
+                    <label className={kettenThema === t.thema ? "kette-thema-zeile gewaehlt" : "kette-thema-zeile"}>
+                      <input
+                        type="radio"
+                        name="KettenThema"
+                        checked={kettenThema === t.thema}
+                        onChange={() => setKettenThema(t.thema)}
+                      />
+                      <span className="kette-thema-name">
+                        {t.titel}
+                        <small>
+                          {t.fach} · {t.offen === 0 ? "alles geschafft" : `${t.offen} fällig`}
+                        </small>
+                      </span>
+                      <KettenZeichen stand={t.stand} />
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {!brett && <p className="gedaempft">{OHNE_BRETT}</p>}
+              {fehler && (
+                <p className="fehler" role="alert">
+                  {fehler}
+                </p>
+              )}
+            </div>
+          </div>
+          <footer className="lektion-fuss">
+            <button type="button" onClick={zu}>
+              Abbrechen
+            </button>
+            <button
+              type="button"
+              className="primaer"
+              disabled={!kettenThema || !brett || startetKette}
+              onClick={() => void starteKette()}
+            >
+              Runde starten
+            </button>
+          </footer>
+        </>
+      ) : (
+        <>
+      <div className="lektion-rumpf">
+        <ol className="lektion-schiene" aria-label="Seiten">
+          {SEITEN.map((t, i) => (
+            <li key={t} aria-current={i === seite ? "step" : undefined}>
+              <button type="button" disabled={liest || (i > 0 && !wunsch) || (i > 1 && fehlt)} onClick={() => gehe(i)}>
+                {i + 1}&nbsp; {t}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <div className="lektion-seite">
+          {seite === 0 && (
+            <>
+              <input
+                type="search"
+                className="lektion-suche"
+                placeholder="⌕  Blatt suchen"
+                aria-label="Blatt suchen"
+                autoFocus
+                value={suche}
+                onChange={(e) => setSuche(e.target.value)}
+              />
+              <p className="lektion-titel">{cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}</p>
+              {liste === null && !fehler && <p className="gedaempft">Blätter werden gesucht …</p>}
+              {liste !== null && sichtbar.length === 0 && <p className="gedaempft">{anfrage ? "Keine passende Datei." : "Kein Blatt gefunden."}</p>}
+              <ul className="lektion-quellen">
+                {sichtbar.map((q) => (
+                  <li key={q.datei}>
+                    <label className={blatt === q.datei ? "lektion-quelle gewaehlt" : "lektion-quelle"}>
+                      <input type="radio" name="Blatt" checked={blatt === q.datei} onChange={() => setBlatt(q.datei)} />
+                      <span title={q.pfad}>{name(q.pfad)}</span>
+                      <small>{art(q.pfad)}</small>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {seite === 1 && (
+            <>
+              <Wahl titel="Welche Aufgaben?" werte={WELCHE} wert={welche} onWahl={setWelche} />
+              {welche === "diese" && (
+                <input type="text" aria-label="Nummern der Aufgaben" autoFocus value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
+              )}
+              <Wahl titel="Davor" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
+              <Wahl titel="Rechnen" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
+            </>
+          )}
+          {seite === 2 && (
+            <>
+              <p>{zusammen}</p>
+              {lauf && (
+                <div className="lektion-fortschritt" role="status">
+                  <span className={v ? "lektion-balken voll" : "lektion-balken"} role="progressbar" aria-label="Vorbereiten" />
+                  {lauf.art === "liest" && (
+                    <p className="gedaempft">{geplant(lauf.text) ? `${anzahl(geplant(lauf.text))} gefunden …` : "Er liest das Blatt und plant …"}</p>
+                  )}
+                  {v && (
+                    <ul className="lektion-gelesen">
+                      {v.gelesen.map((g) => (
+                        <li key={g}>✓ {g}</li>
+                      ))}
+                      <li>
+                        ✓ „{v.plan.titel}“: {anzahl(v.plan.schritte.length)}{teile ? `, ${teile} Teilaufgaben` : ""}
+                      </li>
+                    </ul>
+                  )}
+                  {v && <p className="lektion-bereit">Bereit.</p>}
+                </div>
+              )}
+            </>
+          )}
+          {fehler && (
+            <p className="fehler" role="alert">
+              {fehler}
+            </p>
+          )}
+        </div>
+      </div>
+      <footer className="lektion-fuss">
+        <button type="button" disabled={seite === 0 || liest} onClick={() => gehe(seite - 1)}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" disabled={haupt.aus} onClick={haupt.tu}>
+          {haupt.text}
+        </button>
+      </footer>
+        </>
+      )}
+    </Dialog>
+  );
+}

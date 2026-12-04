@@ -1,0 +1,59 @@
+[
+  {
+    "beschreibung": "Graph einer Funktion mit Reglern, etwa sin(x) mit Amplitude und Frequenz. Anpassen: `funktionen[].ausdruck`, Achsen, `regler` (höchstens 3).",
+    "element": {
+      "art": "graph",
+      "b": 40,
+      "funktionen": [{"ausdruck": "A * sin(w * x)", "name": "$f(x)$"}],
+      "h": 28,
+      "regler": [
+        {"bis": 3, "name": "A", "schritt": 0.1, "von": 0, "wert": 1},
+        {"bis": 5, "name": "w", "schritt": 0.1, "von": 0.1, "wert": 1}
+      ],
+      "titel": "$f(x) = A \\sin(\\omega x)$",
+      "x": 0,
+      "x_achse": {"bis": 10, "name": "$x$", "von": -10},
+      "y": 0,
+      "y_achse": {"bis": 3, "name": "$f(x)$", "von": -3}
+    },
+    "key": "funktion",
+    "titel": "Funktion mit Reglern"
+  },
+  {
+    "beschreibung": "Rechnung Zeile für Zeile, am Gleichzeichen ausgerichtet, rechts eine kurze Anmerkung. Anpassen: `zeilen` (je `links`, `rechts`, `warum`, `herkunft`), eine neue Zeile ist ein `aendere` mit der ganzen Liste.",
+    "element": {
+      "art": "rechnung",
+      "titel": "Herleitung",
+      "x": 0,
+      "y": 0,
+      "zeilen": [
+        {"links": "$F$", "rechts": "$m a$", "warum": "Newton", "herkunft": {"pdf": "<Skriptum>.pdf", "seite": 1, "abschnitt": "<Stelle im Skriptum>"}},
+        {"links": "$a$", "rechts": "$\\frac{F}{m}$", "warum": "durch $m$ teilen", "herkunft": "hergeleitet"}
+      ]
+    },
+    "key": "herleitung",
+    "titel": "Herleitung"
+  },
+  {
+    "beschreibung": "Vektorfeld im Raum zum Drehen, mit Regler, hier das Feld einer Punktladung. Anpassen: `feld.x`, `feld.y`, `feld.z` (Ausdrücke in x, y, z und den Reglern), `koerper`, `pfeile`, `bereich`.",
+    "element": {
+      "art": "dreid",
+      "b": 36,
+      "bereich": 3,
+      "feld": {
+        "gitter": 5,
+        "x": "q * x / (x^2 + y^2 + z^2)^1.5",
+        "y": "q * y / (x^2 + y^2 + z^2)^1.5",
+        "z": "q * z / (x^2 + y^2 + z^2)^1.5"
+      },
+      "h": 36,
+      "koerper": [{"farbe": "rot", "form": "kugel", "mass": [0.3, 0.3, 0.3], "ort": [0, 0, 0]}],
+      "regler": [{"bis": 2, "name": "q", "schritt": 0.1, "von": -2, "wert": 1}],
+      "titel": "Feld einer Punktladung",
+      "x": 0,
+      "y": 0
+    },
+    "key": "3d-feld",
+    "titel": "3D-Feld"
+  }
+]

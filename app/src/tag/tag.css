@@ -1,0 +1,182 @@
+/* Check-in and check-out (0.8.20, S1): one framed sheet in the middle of the page, one step at a
+   time. Movement only answers a step (design/REGELN.md, "Zustände"); "Weniger Bewegung" stops it all
+   in base.css, and every step is complete without it. */
+.tag-seite {
+  padding: var(--s8) var(--seite-rand);
+}
+.tag-blatt {
+  max-width: 580px;
+  min-height: 470px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s8) var(--s8) var(--s6);
+}
+.tag-punkte {
+  display: flex;
+  gap: var(--s2);
+  margin-bottom: var(--s5);
+}
+.tag-punkte i {
+  width: 30px;
+  height: 4px;
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  transition: background 150ms;
+}
+.tag-punkte i.an {
+  background: var(--accent);
+}
+.tag-schritt {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.tag-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s4);
+}
+.tag-fuss {
+  margin-top: auto;
+  padding-top: var(--s5);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.tag-fach {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  margin-right: var(--s1);
+}
+.tag-notiz ul,
+.tag-notiz p {
+  margin: var(--s1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One after another: each item comes in sharp a quarter second after the one before. */
+.tag-reihum > li {
+  animation: wird-scharf 0.45s ease backwards;
+  animation-delay: calc(var(--i, 0) * 0.25s);
+}
+
+.tag-woche {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s3);
+}
+.tag-woche li > span {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+}
+.tag-rest {
+  margin-left: auto;
+}
+/* The week's bar grows in from the left. */
+@keyframes tag-wachsen {
+  from {
+    transform: scaleX(0);
+  }
+}
+.tag-woche .kritzel > i {
+  transform-origin: left;
+  animation: tag-wachsen 1.4s 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+.tag-wahl {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s2);
+}
+.tag-wahl label {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.tag-wahl label.an {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.tag-wahl input {
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.tag-liste,
+.tag-geschafft {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tag-liste li,
+.tag-geschafft li {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  min-height: var(--knopf-h);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-l);
+}
+.tag-nr {
+  width: var(--s4);
+  color: var(--muted);
+  font-size: var(--t-m);
+}
+.tag-geschafft svg.tinte {
+  color: var(--accent);
+}
+
+.tag-eingabe {
+  display: flex;
+  gap: var(--s2);
+}
+.tag-eingabe input {
+  flex: 1;
+}
+
+/* At rest the sheet goes dark and still: ink and paper swap places (the dark scheme is dark already). */
+.tag-nacht {
+  transition: background 0.9s, color 0.9s;
+}
+:root:not([data-theme="dunkel"]) .tag-nacht,
+:root:not([data-theme="dunkel"]) .tag-nacht h1 {
+  color: var(--paper);
+}
+:root:not([data-theme="dunkel"]) .tag-nacht::before {
+  background: var(--ink);
+}
+:root:not([data-theme="dunkel"]) .tag-nacht .gedaempft {
+  color: color-mix(in srgb, var(--paper) 75%, var(--ink));
+}
+:root:not([data-theme="dunkel"]) .tag-nacht .titelwort,
+:root:not([data-theme="dunkel"]) .tag-nacht .titelpunkt,
+:root:not([data-theme="dunkel"]) .tag-nacht .randnotiz,
+:root:not([data-theme="dunkel"]) .tag-nacht svg.skizze {
+  color: color-mix(in srgb, var(--accent) 45%, var(--paper));
+  stroke: currentColor;
+}
+.tag-nacht .tag-punkte {
+  visibility: hidden;
+}
+.tag-ruhe {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--s2);
+}

@@ -1,0 +1,148 @@
+/* "Rechnen: selbst / nur zeigen" in the solution header (0.7, A8; 0.8, F5, point 3), compact chips as in the design. */
+.uebung-selbst {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brett-luft, var(--s1));
+  color: var(--muted);
+  font-size: var(--brett-schrift-mini, var(--t-xs));
+  line-height: 20px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.uebung-selbst button {
+  min-height: 0;
+  padding: calc(var(--brett-luft) / 2) calc(2.5 * var(--brett-luft));
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--brett-schrift-mini, var(--t-xs));
+  line-height: 1.4;
+}
+.uebung-selbst button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 500;
+}
+
+/* Exercise data and hint pinned in view when their tile leaves the viewport (0.7, Z3-A, test point 31). */
+.uebung-angaben {
+  position: absolute;
+  left: calc(var(--s4) + var(--knopf-h) + var(--s4));
+  top: calc(var(--s3) + var(--wb-kopf-h, calc(var(--knopf-h) + 2 * var(--s1) + 2px)) + var(--s3));
+  z-index: var(--z-leiste);
+  max-width: min(320px, calc(100% - 2 * var(--s4) - var(--knopf-h) - var(--s4)));
+  max-height: 40%;
+  overflow: auto;
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--ink);
+}
+.uebung-angaben-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+.uebung-angaben-kopf button {
+  padding: 0 var(--s1);
+  border-color: transparent;
+  font-size: var(--t-xs);
+}
+.uebung-angaben-text {
+  margin: var(--s1) 0 0;
+  white-space: pre-wrap;
+}
+
+/* Hilfe 1 in the help colour under the task (0.8, A2, F5, point 2; entwurf/v0.8 „Übung: Ansatz“, step 2). */
+.brett-gerahmt.brett-hilfe1 {
+  background: var(--farbe-hilfe-soft);
+  border-color: var(--farbe-hilfe);
+}
+.brett-gerahmt.brett-hilfe1::before {
+  color: var(--farbe-hilfe);
+  font-weight: 600;
+}
+
+/* The solution's place, covered until his start is there (0.8, A2, F5, point 1; entwurf/v0.8 .covered). */
+.uebung-verdeckt {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-luft, var(--s2));
+  padding: calc(3 * var(--brett-luft)) var(--brett-abstand);
+  pointer-events: none;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--brett-schrift-notiz, var(--t-s));
+}
+.uebung-verdeckt-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brett-abstand, var(--s2));
+  flex-wrap: wrap;
+}
+.uebung-verdeckt-kopf > span:first-child {
+  color: var(--muted);
+  font-size: var(--brett-schrift-mini, var(--t-xs));
+}
+.uebung-verdeckt-feld {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--brett-abstand);
+  border: 1.5px dashed var(--rule);
+  border-radius: 8px;
+  background: repeating-linear-gradient(135deg, transparent 0 10px, var(--faint) 10px 20px);
+  color: var(--muted);
+  font-size: var(--brett-schrift-notiz, var(--t-s));
+}
+
+/* „Hilfe“ with its arrow to pick a stage (0.8.21, A2a); the menu opens above the row. */
+.uebung-hilfe {
+  position: relative;
+  display: inline-flex;
+  gap: var(--s1);
+}
+.uebung-hilfe-pfeil {
+  padding-inline: var(--s2);
+}
+.uebung-hilfe-menue {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + var(--s1));
+  z-index: var(--z-schwebend);
+  display: flex;
+  flex-direction: column;
+  min-width: 12em;
+  padding: var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+.uebung-hilfe-menue button {
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+}
+/* „Zeitdruck“ is small and quiet beside the field (0.8.21: „klein Zeitdruck“). */
+.uebung-zeitdruck {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
+}

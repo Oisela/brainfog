@@ -1,0 +1,2378 @@
+//! Bretter (B1): a surface the tutor and the learner put elements on, stored as a log of who
+//! laid, changed, removed or connected what. The state is always computed from the log, never
+//! saved (rule 7), so two processes and two devices only ever append. `bretter/<id>-<slug>/`
+//! holds `brett.md` (the head, frontmatter only) and `<geraet>-<JJJJ-MM>.jsonl`.
+//! See `docs/format/bretter.md`.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset, SecondsFormat};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::atomic::{rename, write_atomic};
+use crate::error::{io, Error, Result};
+use crate::frontmatter::{self, Document};
+use crate::karten::Befunde;
+use crate::lektion::Befund;
+use crate::log::{self, Event};
+use crate::slug::slug;
+use crate::{objekte, steuerung, tafeln, Id, Vault, SCHEMA_VERSION};
+
+pub const ORDNER: &str = "bretter";
+const DATEI: &str = "brett.md";
+const TYP: &str = "brett";
+/// The locks of the boards, below `.lern/` (see [`sperre`]).
+const SPERREN: &str = "brett-sperren";
+
+/// Lying elements per board, strokes not counted; the 501st is refused when written.
+pub const MAX_ELEMENTE: usize = 500;
+/// Lying strokes per board, counted apart: a page of handwriting is hundreds (audit 0.6, 3).
+pub const MAX_STRICHE: usize = 5_000;
+/// `lern pruefe` warns above this many lying elements, before writing fails.
+pub const WARN_ELEMENTE: usize = 400;
+/// `lern pruefe` warns above this many events (all files of a board).
+pub const WARN_EREIGNISSE: usize = 5_000;
+/// Bytes per log line; a longer one is refused when written and skipped when read.
+pub const MAX_ZEILE: usize = 64 * 1024;
+/// Coordinates in board units lie in `-KOORD..=KOORD`.
+pub const KOORD: f64 = 10_000.0;
+/// `b` and `h` lie in `1..=MAX_MASS`.
+pub const MAX_MASS: f64 = 2_000.0;
+pub const MAX_TITEL: usize = 200;
+pub const MAX_TEXT: usize = 2_000;
+pub const MAX_FORMEL: usize = 500;
+pub const MAX_WARUM: usize = 80;
+pub const MAX_RECHNUNG: usize = 40;
+pub const MAX_KASTEN_TITEL: usize = 60;
+pub const MAX_PFEIL_TEXT: usize = 80;
+pub const MAX_PFAD: usize = 5_000;
+pub const MAX_SATZ: usize = 300;
+pub const MAX_VERBINDUNG_TEXT: usize = 200;
+pub const MAX_FRAGE: usize = 500;
+pub const MAX_ANTWORT: usize = 200;
+/// Answers of a `frage`, as many as a multiple-choice card holds.
+pub const ANTWORTEN: std::ops::RangeInclusive<usize> = 2..=5;
+
+/// Never in `felder` of `brett_aendere`.
+const NIE_AENDERBAR: &[&str] = &["id", "art", "wer", "schritt", "satz"];
+
+/// The fields of a known `art` besides `id`, `art` and `farbe`; `None` for an unknown one.
+fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
+    Some(match art {
+        "text" => &["x", "y", "text", "groesse", "b"],
+        "formel" => &["x", "y", "formel", "herkunft", "marke"],
+        "zeile" => &["x", "y", "rechnung", "formel", "warum", "herkunft", "marke"],
+        "kasten" => &["x", "y", "b", "h", "titel"],
+        "pfeil" => &["von", "nach", "spitze", "gestrichelt", "text"],
+        "pfad" => &["x", "y", "b", "h", "d", "gestrichelt", "fuellen"],
+        "tafel" | "applet" | "lektion" | "notiz" | "pdf" | "brett" | "loesungsblatt" => {
+            &["x", "y", "b", "h", "ziel"]
+        }
+        "gruppe" => &["x", "y", "b", "h", "titel"],
+        "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
+        "bild" => &["x", "y", "b", "h", "pfad", "text"],
+        "frage" => &["x", "y", "b", "h", "text", "optionen", "richtig"],
+        "rechnung" => &["x", "y", "b", "titel", "zeilen"],
+        "graph" => &[
+            "x",
+            "y",
+            "b",
+            "h",
+            "titel",
+            "funktionen",
+            "variable",
+            "x_achse",
+            "y_achse",
+            "regler",
+            "groesse",
+        ],
+        "tabelle" => &["x", "y", "b", "h", "titel", "spalten", "zeilen", "graph"],
+        "dreid" => &[
+            "x", "y", "b", "h", "titel", "koerper", "pfeile", "feld", "bereich", "regler",
+        ],
+        "strich" => &["punkte", "breite"],
+        _ => return None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Farbe.ts"))]
+pub enum Farbe {
+    Accent,
+    Gruen,
+    Orange,
+    Pink,
+    Rot,
+    Ink,
+    Muted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Wer.ts"))]
+pub enum Wer {
+    Tutor,
+    Ich,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Groesse {
+    Klein,
+    Normal,
+    Gross,
+}
+
+/// Position and size in board units.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Rahmen {
+    pub x: f64,
+    pub y: f64,
+    pub b: f64,
+    pub h: f64,
+}
+
+/// An answer of a `frage`, like an option of `auswahl` in `sitzungen/`, with an explanation.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "BrettOption.ts"))]
+pub struct BrettOption {
+    pub text: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub erklaerung: Option<String>,
+}
+
+/// An element of a known `art`, the form the rules check. Only read: the state keeps the
+/// element's fields as written in the log, so numbers stay as written (`4`, not `4.0`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "BrettElement.ts"))]
+pub struct BrettElement {
+    pub id: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub farbe: Option<Farbe>,
+    #[serde(flatten)]
+    pub form: Form,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Form {
+    Text {
+        x: f64,
+        y: f64,
+        text: String,
+        #[cfg_attr(feature = "ts", ts(optional, inline))]
+        groesse: Option<Groesse>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        b: Option<f64>,
+    },
+    Formel {
+        x: f64,
+        y: f64,
+        formel: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        herkunft: Option<block::FormelHerkunft>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        marke: Option<block::FormelMarke>,
+    },
+    Zeile {
+        x: f64,
+        y: f64,
+        rechnung: String,
+        formel: String,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        warum: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        herkunft: Option<block::FormelHerkunft>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        marke: Option<block::FormelMarke>,
+    },
+    Kasten {
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    Pfeil {
+        von: [f64; 2],
+        nach: [f64; 2],
+        #[cfg_attr(feature = "ts", ts(optional))]
+        spitze: Option<bool>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        gestrichelt: Option<bool>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        text: Option<String>,
+    },
+    Pfad {
+        d: String,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        gestrichelt: Option<bool>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        fuellen: Option<bool>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    Tafel {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    Applet {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    Lektion {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    // The other new forms join the TypeScript union once the app draws them.
+    /// A whole PDF of a Datei-Vault in a viewer (0.8.9): `ziel` is its fixed ID.
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Pdf {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// Another board, shown small (0.8.9): `ziel` is its ID. Never the board itself, not even
+    /// over other boards.
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Brett {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A solution sheet (0.8.21, A1): `ziel` is its ULID; the content is in its file under
+    /// `loesungsblaetter/`, the tile only holds the place.
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Loesungsblatt {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A frame with a title (0.8.9). Which tiles belong to it the app sees from where they lie.
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Gruppe {
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A place in a PDF, as `buehne::PdfStelle` with a mark: `quelle` is the ID of a source under
+    /// `quellen/` or a path below a PDF folder. The picture is never stored.
+    Ausschnitt {
+        quelle: String,
+        seite: u32,
+        bereich: crate::buehne::Bereich,
+        /// Shown when the PDF is not on this device.
+        text: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A picture from `anhang/` of the vault (0.7, pasted with Strg+V): `pfad` as in a lesson
+    /// (`docs/format/bilder.md`), `text` says what it shows.
+    Bild {
+        pfad: String,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        text: Option<String>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// Multiple choice: `richtig` holds the index of the right answer, in the order of
+    /// `optionen`, as in `auswahl`.
+    Frage {
+        text: String,
+        optionen: Vec<BrettOption>,
+        richtig: Vec<usize>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A calculation (0.6): one tile whose lines grow downwards, aligned at their sign.
+    Rechnung {
+        x: f64,
+        y: f64,
+        zeilen: Vec<kacheln::BrettRechenzeile>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        b: Option<f64>,
+    },
+    /// Functions over a fixed range; the app draws them.
+    Graph {
+        funktionen: Vec<kacheln::BrettFunktion>,
+        x_achse: kacheln::BrettAchse,
+        y_achse: kacheln::BrettAchse,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        /// The name of the variable in the expressions, `x` without it.
+        #[cfg_attr(feature = "ts", ts(optional))]
+        variable: Option<String>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        regler: Option<Vec<kacheln::BrettRegler>>,
+        #[cfg_attr(feature = "ts", ts(optional, inline))]
+        groesse: Option<Groesse>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    Tabelle {
+        spalten: Vec<kacheln::BrettSpalte>,
+        zeilen: Vec<Vec<kacheln::BrettZelle>>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        /// The graph tile this table belongs to: tapping a row moves its point.
+        #[cfg_attr(feature = "ts", ts(optional))]
+        graph: Option<String>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A 3D scene from data: bodies, vector arrows and a field, in model coordinates.
+    Dreid {
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        koerper: Option<Vec<kacheln::BrettKoerper>>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        pfeile: Option<Vec<kacheln::BrettVektor>>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        feld: Option<kacheln::BrettFeld>,
+        /// Half the edge of the cube that is shown, 5 without it.
+        #[cfg_attr(feature = "ts", ts(optional))]
+        bereich: Option<f64>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        regler: Option<Vec<kacheln::BrettRegler>>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// One freehand stroke, its points in board units.
+    Strich {
+        punkte: Vec<[f64; 2]>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        breite: Option<f64>,
+    },
+    /// A Markdown file of a Datei-Vault, shown and edited on the board (0.8.9): `ziel` is its
+    /// fixed ID, so renaming or filing the file keeps the tile.
+    Notiz {
+        ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+}
+
+/// The head of a board, from `brett.md`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "BrettKopf.ts"))]
+pub struct BrettKopf {
+    pub id: String,
+    pub titel: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fach: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub thema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub lektion: Option<String>,
+    /// The Cortex of a whiteboard (0.6, K1): the name of its top folder in a Datei-Vault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cortex: Option<String>,
+    /// The folder, relative to the vault with `/`.
+    pub ordner: String,
+}
+
+/// An element in the state: as laid and changed, with who laid it and its step. In the state
+/// it holds only the fields of its `art` (a field or colour of a newer version is left out), with
+/// the numbers as written in the log.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Liegend {
+    #[serde(flatten)]
+    pub element: Map<String, Value>,
+    pub wer: Wer,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schritt: Option<u32>,
+}
+
+/// The TypeScript form of [`Liegend`]: ts-rs cannot flatten a map typed `as` another type.
+#[cfg(feature = "ts")]
+#[allow(dead_code)]
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "BrettLiegend.ts", rename = "BrettLiegend")]
+struct LiegendTs {
+    #[ts(flatten)]
+    element: BrettElement,
+    wer: Wer,
+    #[ts(optional)]
+    schritt: Option<u32>,
+}
+
+/// A lying element of an `art` this version does not know: the app does not draw it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettFremd.ts", rename = "BrettFremd")
+)]
+pub struct Fremd {
+    pub id: String,
+    pub art: String,
+    pub wer: Wer,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub schritt: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettVerbindung.ts", rename = "BrettVerbindung")
+)]
+pub struct Verbindung {
+    pub id: String,
+    pub von: String,
+    pub nach: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub richtung: Option<Richtung>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub farbe: Option<Farbe>,
+    pub wer: Wer,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "Richtung.ts")
+)]
+pub enum Richtung {
+    Ohne,
+    Ziel,
+    Beide,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettSchritt.ts", rename = "BrettSchritt")
+)]
+pub struct Schritt {
+    pub nr: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub satz: Option<String>,
+}
+
+/// A skipped log line: why, and its `id` if it has one. This reader knows file and line of every
+/// line, so they are set, except for an `ausschnitt` [`lesen`] leaves out (an exam kept back).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettGemeldet.ts", rename = "BrettGemeldet")
+)]
+pub struct Gemeldet {
+    pub grund: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub datei: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub zeile: Option<usize>,
+}
+
+/// Computed from the log, never saved.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "BrettStand.ts"))]
+pub struct BrettStand {
+    pub id: String,
+    pub titel: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fach: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub thema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub lektion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cortex: Option<String>,
+    /// In log order, which is also the stacking order.
+    #[cfg_attr(feature = "ts", ts(as = "Vec<LiegendTs>"))]
+    pub elemente: Vec<Liegend>,
+    /// Lying elements of an `art` this version does not know, in log order.
+    pub fremde: Vec<Fremd>,
+    pub verbindungen: Vec<Verbindung>,
+    /// Ascending.
+    pub schritte: Vec<Schritt>,
+    pub gemeldet: Vec<Gemeldet>,
+    /// The learner's answers to `frage` elements that lie, in log order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Antwort>>", optional))]
+    pub antworten: Vec<Antwort>,
+    /// A block with `art` was shown on this board (from the protocol, set by [`lesen`]): the app
+    /// then colours its pointers itself, so [`kurz`] names `orange` and `accent` as taken (rule 6).
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub mit_art: bool,
+}
+
+/// An answer of the learner (`brett_antwort`), graded by the core against the `frage` as it lay
+/// then: what the line says about `richtig` does not count.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettAntwort.ts", rename = "BrettAntwort")
+)]
+pub struct Antwort {
+    /// The `frage`.
+    pub id: String,
+    /// Index in `optionen`.
+    pub gewaehlt: usize,
+    /// The text of the chosen answer then.
+    pub text: String,
+    pub ist_richtig: bool,
+    pub t: String,
+}
+
+/// One line of a board's log as read from its file (1-based `zeile`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogZeile {
+    pub datei: String,
+    pub zeile: usize,
+    pub text: String,
+}
+
+fn abgelehnt(text: impl Into<String>) -> Error {
+    Error::Rejected(text.into())
+}
+
+/// What the log adds up to. Removed elements and connections stay as `None`, so the order of
+/// the rest is the log order without moving anything.
+#[derive(Default)]
+struct Zustand {
+    elemente: Vec<Option<Liegend>>,
+    element_pos: HashMap<String, usize>,
+    verbindungen: Vec<Option<Verbindung>>,
+    verbindung_pos: HashMap<String, usize>,
+    /// Every ID ever laid or connected: IDs are never reused, not even after `brett_weg`.
+    vergeben: HashSet<String>,
+    saetze: BTreeMap<u32, String>,
+    antworten: Vec<Antwort>,
+    ereignisse: usize,
+    /// The latest `t` in the log, for the next event to come after it.
+    letztes: Option<DateTime<FixedOffset>>,
+}
+
+impl Zustand {
+    /// Lying elements without strokes, and strokes.
+    fn liegend(&self) -> (usize, usize) {
+        let striche = self
+            .elemente
+            .iter()
+            .flatten()
+            .filter(|l| ist_strich(&l.element))
+            .count();
+        (self.element_pos.len() - striche, striche)
+    }
+
+    fn element(&self, id: &str) -> Option<&Liegend> {
+        self.elemente[*self.element_pos.get(id)?].as_ref()
+    }
+
+    /// Applies one event of the board, or says why the state skips it. Other `art` values
+    /// (from a newer version) are passed over without a word.
+    fn anwenden(&mut self, e: &Event) -> std::result::Result<(), String> {
+        let art = e.get("art").and_then(Value::as_str).unwrap_or_default();
+        if !matches!(
+            art,
+            "brett_lege" | "brett_aendere" | "brett_weg" | "brett_verbinde" | "brett_antwort"
+        ) {
+            return Ok(());
+        }
+        let wer: Wer = match e.get("wer") {
+            None => return Err("Pflichtfeld `wer` fehlt.".into()),
+            Some(w) => serde_json::from_value(w.clone())
+                .map_err(|_| "`wer` ist `tutor` oder `ich`.".to_string())?,
+        };
+        match art {
+            "brett_lege" => self.lege(e, wer),
+            "brett_aendere" => self.aendere(e),
+            "brett_weg" => self.weg(e),
+            "brett_antwort" => self.antwort(e, wer),
+            _ => self.verbinde(e, wer),
+        }
+    }
+
+    fn antwort(&mut self, e: &Event, wer: Wer) -> std::result::Result<(), String> {
+        if wer != Wer::Ich {
+            return Err("`brett_antwort` gibt nur der Lernende (`wer: ich`).".into());
+        }
+        let id = text_feld(e, "id")?;
+        let el = &self
+            .element(id)
+            .ok_or_else(|| {
+                format!("{id} liegt nicht auf dem Brett (nie gelegt oder weggenommen).")
+            })?
+            .element;
+        if el.get("art").and_then(Value::as_str) != Some("frage") {
+            return Err(format!("{id} ist keine `frage`."));
+        }
+        let optionen = el["optionen"].as_array().map_or(&[][..], Vec::as_slice);
+        let g = e
+            .get("gewaehlt")
+            .and_then(Value::as_u64)
+            .ok_or("`gewaehlt` fehlt oder ist keine ganze Zahl ab 0.")?;
+        let text = optionen
+            .get(g as usize)
+            .and_then(|o| o["text"].as_str())
+            .ok_or_else(|| {
+                format!(
+                    "`gewaehlt` ist {g}, die Frage hat die Antworten 0 bis {}.",
+                    optionen.len().saturating_sub(1)
+                )
+            })?;
+        let richtig = el["richtig"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|i| i.as_u64() == Some(g)));
+        self.antworten.push(Antwort {
+            id: id.to_string(),
+            gewaehlt: g as usize,
+            text: text.to_string(),
+            ist_richtig: richtig,
+            t: e.get("t")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into(),
+        });
+        Ok(())
+    }
+
+    fn lege(&mut self, e: &Event, wer: Wer) -> std::result::Result<(), String> {
+        let element = match e.get("element") {
+            Some(Value::Object(m)) => m.clone(),
+            Some(_) => return Err("`element` ist kein Objekt.".into()),
+            None => return Err("Pflichtfeld `element` fehlt.".into()),
+        };
+        pruefe_element(&element)?;
+        let id = text_feld(&element, "id")?.to_string();
+        if self.vergeben.contains(&id) {
+            return Err(format!("Die ID {id} gibt es auf diesem Brett schon."));
+        }
+        let schritt = match e.get("schritt") {
+            None | Some(Value::Null) => None,
+            Some(s) => Some(
+                s.as_u64()
+                    .filter(|n| *n >= 1 && *n <= u64::from(u32::MAX))
+                    .ok_or("`schritt` ist eine ganze Zahl ab 1.")? as u32,
+            ),
+        };
+        let satz = match e.get("satz") {
+            None | Some(Value::Null) => None,
+            Some(s) => {
+                let s = s.as_str().ok_or("`satz` ist ein Text.")?;
+                laenge("satz", s, 1, MAX_SATZ)?;
+                formel_befehle("satz", s, false)?;
+                Some(s.to_string())
+            }
+        };
+        match (schritt, satz) {
+            (Some(n), Some(s)) => {
+                self.saetze.insert(n, s);
+            }
+            (None, Some(_)) => return Err("`satz` gehört zu einem `schritt`: gib die Nummer mit, die nächste nach `schritte` aus `brett_lesen`.".into()),
+            _ => {}
+        }
+        self.vergeben.insert(id.clone());
+        self.element_pos.insert(id, self.elemente.len());
+        self.elemente.push(Some(Liegend {
+            element,
+            wer,
+            schritt,
+        }));
+        Ok(())
+    }
+
+    fn aendere(&mut self, e: &Event) -> std::result::Result<(), String> {
+        let id = text_feld(e, "id")?;
+        let felder = match e.get("felder") {
+            Some(Value::Object(m)) => m,
+            Some(_) => return Err("`felder` ist kein Objekt.".into()),
+            None => return Err("Pflichtfeld `felder` fehlt.".into()),
+        };
+        if let Some(&pos) = self.element_pos.get(id) {
+            if let Some(k) = NIE_AENDERBAR.iter().find(|k| felder.contains_key(**k)) {
+                return Err(format!("`{k}` ist nie änderbar."));
+            }
+            let liegend = self.elemente[pos].as_mut().expect("lying element");
+            let art = liegend.element["art"].as_str().unwrap_or_default();
+            if let Some(erlaubt) = felder_der_art(art) {
+                if let Some(k) = felder
+                    .keys()
+                    .find(|k| *k != "farbe" && !erlaubt.contains(&k.as_str()))
+                {
+                    return Err(format!("`{k}` gibt es bei `{art}` nicht."));
+                }
+            }
+            let mut neu = liegend.element.clone();
+            for (k, v) in felder {
+                match v {
+                    Value::Null => neu.remove(k),
+                    v => neu.insert(k.clone(), v.clone()),
+                };
+            }
+            pruefe_element(&neu)?;
+            liegend.element = neu;
+            return Ok(());
+        }
+        if let Some(&pos) = self.verbindung_pos.get(id) {
+            if let Some(k) = felder
+                .keys()
+                .find(|k| !["text", "richtung", "farbe"].contains(&k.as_str()))
+            {
+                return Err(format!(
+                    "Bei einer Verbindung sind nur `text`, `richtung` und `farbe` änderbar, nicht `{k}`."
+                ));
+            }
+            let v = self.verbindungen[pos].as_mut().expect("lying connection");
+            let text = match felder.get("text") {
+                None => v.text.clone(),
+                Some(Value::Null) => None,
+                Some(t) => Some(verbindung_text(t)?),
+            };
+            let richtung = match felder.get("richtung") {
+                None => v.richtung,
+                wert => wahl(wert, RICHTUNG_FEHLER)?,
+            };
+            let farbe = match felder.get("farbe") {
+                None => v.farbe,
+                wert => wahl(wert, FARBE_FEHLER)?,
+            };
+            v.text = text;
+            v.richtung = richtung;
+            v.farbe = farbe;
+            return Ok(());
+        }
+        Err(format!(
+            "{id} liegt nicht auf dem Brett (nie gelegt oder weggenommen)."
+        ))
+    }
+
+    fn weg(&mut self, e: &Event) -> std::result::Result<(), String> {
+        let id = text_feld(e, "id")?;
+        if let Some(pos) = self.element_pos.remove(id) {
+            self.elemente[pos] = None;
+            // Its connections leave the state with it, without a line of their own.
+            for slot in &mut self.verbindungen {
+                if slot.as_ref().is_some_and(|v| v.von == id || v.nach == id) {
+                    let v = slot.take().expect("checked");
+                    self.verbindung_pos.remove(&v.id);
+                }
+            }
+            return Ok(());
+        }
+        if let Some(pos) = self.verbindung_pos.remove(id) {
+            self.verbindungen[pos] = None;
+            return Ok(());
+        }
+        Err(format!(
+            "{id} liegt nicht auf dem Brett (nie gelegt oder weggenommen)."
+        ))
+    }
+
+    fn verbinde(&mut self, e: &Event, wer: Wer) -> std::result::Result<(), String> {
+        let id = text_feld(e, "id")?;
+        if id.parse::<Id>().is_err() {
+            return Err(format!("`id` „{id}“ ist keine ULID."));
+        }
+        if self.vergeben.contains(id) {
+            return Err(format!("Die ID {id} gibt es auf diesem Brett schon."));
+        }
+        let von = text_feld(e, "von")?;
+        let nach = text_feld(e, "nach")?;
+        for (feld, ziel) in [("von", von), ("nach", nach)] {
+            if !self.element_pos.contains_key(ziel) {
+                return Err(format!("`{feld}`: {ziel} liegt nicht auf dem Brett."));
+            }
+        }
+        if von == nach {
+            return Err("`von` und `nach` sind dasselbe Element.".into());
+        }
+        if self
+            .verbindungen
+            .iter()
+            .flatten()
+            .any(|v| v.von == von && v.nach == nach)
+        {
+            return Err(format!("{von} ist mit {nach} schon verbunden."));
+        }
+        let text = match e.get("text") {
+            None | Some(Value::Null) => None,
+            Some(t) => Some(verbindung_text(t)?),
+        };
+        let richtung = wahl(e.get("richtung"), RICHTUNG_FEHLER)?;
+        let farbe = wahl(e.get("farbe"), FARBE_FEHLER)?;
+        self.vergeben.insert(id.to_string());
+        self.verbindung_pos
+            .insert(id.to_string(), self.verbindungen.len());
+        self.verbindungen.push(Some(Verbindung {
+            id: id.to_string(),
+            von: von.to_string(),
+            nach: nach.to_string(),
+            text,
+            richtung,
+            farbe,
+            wer,
+        }));
+        Ok(())
+    }
+}
+
+fn text_feld<'a>(m: &'a Map<String, Value>, k: &str) -> std::result::Result<&'a str, String> {
+    match m.get(k) {
+        None => Err(format!("Pflichtfeld `{k}` fehlt.")),
+        Some(v) => v.as_str().ok_or_else(|| format!("`{k}` ist kein Text.")),
+    }
+}
+
+fn verbindung_text(t: &Value) -> std::result::Result<String, String> {
+    let t = t.as_str().ok_or("`text` ist ein Text.")?;
+    laenge("text", t, 1, MAX_VERBINDUNG_TEXT)?;
+    if t.contains(['\n', '\r']) {
+        return Err("`text` einer Verbindung ist eine Zeile.".into());
+    }
+    formel_befehle("text", t, false)?;
+    Ok(t.to_string())
+}
+
+const RICHTUNG_FEHLER: &str = "`richtung` ist `ohne`, `ziel` oder `beide`.";
+const FARBE_FEHLER: &str = "`farbe` ist accent, gruen, orange, pink, rot, ink oder muted.";
+
+/// An optional word of a connection: missing or `null` is none, an unknown word refuses the line.
+fn wahl<T: serde::de::DeserializeOwned>(
+    wert: Option<&Value>,
+    fehler: &str,
+) -> std::result::Result<Option<T>, String> {
+    match wert {
+        None | Some(Value::Null) => Ok(None),
+        Some(wert) => serde_json::from_value(wert.clone())
+            .map(Some)
+            .map_err(|_| fehler.into()),
+    }
+}
+
+fn ist_bekannt(element: &Map<String, Value>) -> bool {
+    element
+        .get("art")
+        .and_then(Value::as_str)
+        .and_then(felder_der_art)
+        .is_some()
+}
+
+fn bekanntes_feld(art: &str, k: &str) -> bool {
+    matches!(k, "id" | "art" | "farbe") || felder_der_art(art).is_some_and(|f| f.contains(&k))
+}
+
+/// A known element as the state shows it: only the fields of its `art`, a colour only if known.
+fn bereinigt(element: &Map<String, Value>) -> Map<String, Value> {
+    let art = element["art"].as_str().unwrap_or_default();
+    let farbe = farbe_bekannt(element);
+    element
+        .iter()
+        .filter(|(k, v)| bekanntes_feld(art, k) && !v.is_null() && (farbe || *k != "farbe"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// Checks an element against the rules of its `art`. One of an unknown `art` only needs an ID
+/// and no reserved field: its rules belong to a newer version.
+fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
+    let id = text_feld(m, "id")?;
+    if id.parse::<Id>().is_err() {
+        return Err(format!("`id` „{id}“ ist keine ULID."));
+    }
+    let art = text_feld(m, "art")?;
+    if felder_der_art(art).is_none() {
+        return Ok(());
+    }
+    let mut geprueft = m.clone();
+    // A colour of a newer version draws like none, it does not cost the element.
+    if !farbe_bekannt(m) {
+        geprueft.remove("farbe");
+    }
+    let el: BrettElement = kacheln::mit_feld(&geprueft, felder_der_art(art).unwrap_or_default())
+        .map_err(|e| format!("Element `{art}` {id}: {e}"))?;
+    for (k, v) in m.iter().filter(|(k, _)| bekanntes_feld(art, k)) {
+        if let Some(s) = v.as_str() {
+            formel_befehle(k, s, art == "zeile" && k == "formel")?;
+        }
+    }
+    let rahmen = |r: &Rahmen| -> std::result::Result<(), String> {
+        koord("x", r.x)?;
+        koord("y", r.y)?;
+        mass("b", r.b)?;
+        mass("h", r.h)
+    };
+    match &el.form {
+        Form::Text { x, y, text, b, .. } => {
+            koord("x", *x)?;
+            koord("y", *y)?;
+            laenge("text", text, 1, MAX_TEXT)?;
+            if let Some(b) = b {
+                mass("b", *b)?;
+            }
+        }
+        Form::Formel {
+            x,
+            y,
+            formel,
+            herkunft,
+            ..
+        } => {
+            koord("x", *x)?;
+            koord("y", *y)?;
+            laenge("formel", formel, 1, MAX_FORMEL)?;
+            eine_formel(formel)?;
+            if let Some(h) = herkunft {
+                block::pruefe_herkunft("herkunft", h)?;
+            }
+        }
+        Form::Zeile {
+            x,
+            y,
+            rechnung,
+            formel,
+            warum,
+            herkunft,
+            ..
+        } => {
+            koord("x", *x)?;
+            koord("y", *y)?;
+            laenge("rechnung", rechnung, 1, MAX_RECHNUNG)?;
+            if !name_zeichen(rechnung) {
+                return Err("`rechnung` hat nur `a-z`, `0-9` und `-`.".into());
+            }
+            laenge("formel", formel, 1, MAX_FORMEL)?;
+            eine_formel(formel)?;
+            if let Some(w) = warum {
+                laenge("warum", w, 0, MAX_WARUM)?;
+            }
+            if let Some(h) = herkunft {
+                block::pruefe_herkunft("herkunft", h)?;
+            }
+        }
+        Form::Kasten { titel, rahmen: r } => {
+            rahmen(r)?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+        }
+        Form::Pfeil {
+            von, nach, text, ..
+        } => {
+            for (feld, [px, py]) in [("von", von), ("nach", nach)] {
+                koord(feld, *px)?;
+                koord(feld, *py)?;
+            }
+            if let Some(t) = text {
+                laenge("text", t, 0, MAX_PFEIL_TEXT)?;
+            }
+        }
+        Form::Pfad { d, rahmen: r, .. } => {
+            rahmen(r)?;
+            laenge("d", d, 1, MAX_PFAD)?;
+            pruefe_pfad(d)?;
+        }
+        Form::Tafel { ziel, rahmen: r } => {
+            rahmen(r)?;
+            if ziel.parse::<Id>().is_err() {
+                return Err(format!("`ziel` „{ziel}“ ist keine Tafel-ID (ULID)."));
+            }
+        }
+        Form::Applet { ziel, rahmen: r } => {
+            rahmen(r)?;
+            if !crate::lernen::gueltiger_applet_key(ziel) {
+                return Err(format!(
+                    "`ziel` „{ziel}“ ist kein Applet-Key (`a-z`, `0-9`, `-`)."
+                ));
+            }
+        }
+        Form::Lektion { ziel, rahmen: r } => {
+            rahmen(r)?;
+            if ziel.parse::<Id>().is_err() {
+                return Err(format!("`ziel` „{ziel}“ ist keine Lektions-ID (ULID)."));
+            }
+        }
+        Form::Notiz { ziel, rahmen: r }
+        | Form::Pdf { ziel, rahmen: r }
+        | Form::Brett { ziel, rahmen: r }
+        | Form::Loesungsblatt { ziel, rahmen: r } => {
+            rahmen(r)?;
+            if ziel.parse::<Id>().is_err() {
+                return Err(format!("`ziel` „{ziel}“ ist keine ID (ULID)."));
+            }
+        }
+        Form::Gruppe { titel, rahmen: r } => {
+            rahmen(r)?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+        }
+        Form::Ausschnitt {
+            quelle,
+            seite,
+            bereich,
+            text,
+            rahmen: r,
+        } => {
+            rahmen(r)?;
+            if quelle.parse::<Id>().is_err() && !crate::pdf::gueltige_quelle(quelle) {
+                return Err(format!(
+                    "`quelle` „{quelle}“ ist weder die ID einer Quelle noch ein PDF-Pfad wie `Optik/Skript.pdf`."
+                ));
+            }
+            if *seite == 0 {
+                return Err("`seite` ist eine ganze Zahl ab 1.".into());
+            }
+            if !bereich.auf_seite() {
+                return Err("`bereich` ist `{x, y, b, h}` in Anteilen der Seite von links oben (0 bis 1), `b` und `h` größer als 0, ganz auf der Seite.".into());
+            }
+            laenge("text", text, 1, MAX_SATZ)?;
+        }
+        Form::Bild {
+            pfad,
+            text,
+            rahmen: r,
+        } => {
+            rahmen(r)?;
+            crate::lektion::anhang::pruefe_pfad(pfad)
+                .map_err(|f| format!("`pfad` „{pfad}“: {f}"))?;
+            if let Some(t) = text {
+                laenge("text", t, 1, MAX_SATZ)?;
+            }
+        }
+        Form::Frage {
+            text,
+            optionen,
+            richtig,
+            rahmen: r,
+        } => {
+            rahmen(r)?;
+            laenge("text", text, 1, MAX_FRAGE)?;
+            if !ANTWORTEN.contains(&optionen.len()) {
+                return Err(format!(
+                    "`optionen` hat {} Antworten, erlaubt sind 2 bis 5.",
+                    optionen.len()
+                ));
+            }
+            for o in optionen {
+                laenge("optionen.text", &o.text, 1, MAX_ANTWORT)?;
+                formel_befehle("optionen.text", &o.text, false)?;
+                if let Some(e) = &o.erklaerung {
+                    laenge("optionen.erklaerung", e, 1, MAX_SATZ)?;
+                    formel_befehle("optionen.erklaerung", e, false)?;
+                }
+            }
+            if !matches!(richtig[..], [i] if i < optionen.len()) {
+                return Err(
+                    "`richtig` nennt genau eine Antwort, ihre Nummer in `optionen` ab 0.".into(),
+                );
+            }
+        }
+        Form::Graph { rahmen: r, .. }
+        | Form::Tabelle { rahmen: r, .. }
+        | Form::Dreid { rahmen: r, .. } => rahmen(r)?,
+        Form::Rechnung { .. } | Form::Strich { .. } => {}
+    }
+    kacheln::pruefe(&el.form)
+}
+
+/// Fields inside `bereich` and the options that this version does not know; only for writing.
+fn ist_strich(el: &Map<String, Value>) -> bool {
+    el.get("art").and_then(Value::as_str) == Some("strich")
+}
+
+fn fremdes_unterfeld(el: &Map<String, Value>) -> Option<String> {
+    let bereich = el.get("bereich").and_then(Value::as_object).into_iter();
+    let optionen = el
+        .get("optionen")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object);
+    bereich
+        .flat_map(|b| {
+            b.keys()
+                .filter(|k| !["x", "y", "b", "h"].contains(&k.as_str()))
+        })
+        .chain(optionen.flat_map(|o| {
+            o.keys()
+                .filter(|k| !["text", "erklaerung"].contains(&k.as_str()))
+        }))
+        .next()
+        .cloned()
+}
+
+fn farbe_bekannt(m: &Map<String, Value>) -> bool {
+    m.get("farbe")
+        .is_none_or(|f| f.is_null() || serde_json::from_value::<Farbe>(f.clone()).is_ok())
+}
+
+/// `formel` is exactly one `$…$`, not `$$…$$` and not two formulas.
+pub(crate) fn eine_formel(s: &str) -> std::result::Result<(), String> {
+    match s.strip_prefix('$').and_then(|r| r.strip_suffix('$')) {
+        Some(innen)
+            if !innen.is_empty()
+                && !innen
+                    .char_indices()
+                    .any(|(i, c)| c == '$' && !innen[..i].ends_with('\\')) =>
+        {
+            Ok(())
+        }
+        _ => Err("`formel` ist genau eine Formel in `$…$`, etwa `$p V = n R T$`. Text dazu ist ein `text`, eine zweite Formel ein zweites Element `formel`.".into()),
+    }
+}
+
+fn name_zeichen(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn koord(feld: &str, v: f64) -> std::result::Result<(), String> {
+    if v.is_finite() && (-KOORD..=KOORD).contains(&v) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{feld}` ist {v}, erlaubt sind −10 000 bis 10 000 Brett-Einheiten."
+        ))
+    }
+}
+
+fn mass(feld: &str, v: f64) -> std::result::Result<(), String> {
+    if v.is_finite() && (1.0..=MAX_MASS).contains(&v) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{feld}` ist {v}, erlaubt sind 1 bis 2 000 Brett-Einheiten."
+        ))
+    }
+}
+
+pub(crate) fn laenge(
+    feld: &str,
+    s: &str,
+    min: usize,
+    max: usize,
+) -> std::result::Result<(), String> {
+    let n = s.chars().count();
+    if (min..=max).contains(&n) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{feld}` hat {n} Zeichen, erlaubt sind {min} bis {max}."
+        ))
+    }
+}
+
+/// KaTeX commands that reach out of the formula (links, pictures, raw HTML attributes). Only
+/// a `zeile` may use `\htmlClass`, and only with term marks `t-<name>`.
+pub(crate) fn formel_befehle(feld: &str, s: &str, marken: bool) -> std::result::Result<(), String> {
+    const BEFEHLE: &[&str] = &[
+        "\\href",
+        "\\url",
+        "\\includegraphics",
+        "\\htmlId",
+        "\\htmlStyle",
+        "\\htmlData",
+        "\\htmlClass",
+    ];
+    for (i, _) in s.match_indices('\\') {
+        let rest = &s[i..];
+        let Some(b) = BEFEHLE.iter().find(|b| {
+            rest.starts_with(**b)
+                && !rest[b.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+        }) else {
+            continue;
+        };
+        let klasse = rest[b.len()..]
+            .strip_prefix('{')
+            .and_then(|r| r.split_once('}'))
+            .map(|(k, _)| k);
+        let marke = klasse
+            .and_then(|k| k.strip_prefix("t-"))
+            .is_some_and(name_zeichen);
+        if !(marken && *b == "\\htmlClass" && marke) {
+            return Err(format!(
+                "`{feld}`: `{b}` ist nicht erlaubt (nur `\\htmlClass{{t-<name>}}` in einer `zeile`, Name nur a-z, 0-9, -)."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Path data as the contract allows them: `^[MLHVCSQTAZmlhvcsqtaz0-9.,+\- ]{1,5000}$`. No other
+/// character gets through, so `d` can never carry markup, script or a reference. The range
+/// 0..100 is how the app draws it (a 100 × 100 `viewBox`), not a rule.
+fn pruefe_pfad(d: &str) -> std::result::Result<(), String> {
+    match d
+        .chars()
+        .find(|c| !(c.is_ascii_digit() || "MLHVCSQTAZmlhvcsqtaz.,+- ".contains(*c)))
+    {
+        Some(c) => Err(format!(
+            "`d` hat nur die Befehle M L H V C S Q T A Z, Ziffern, `.`, `,`, `+`, `-` und Leerzeichen, nicht „{c}“."
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The order of a board's events: by time, at the same time by file name (`<geraet>-…`) and
+/// line, as `log::read_all` orders them. It does not depend on the order in which files arrived,
+/// so two devices compute the same state. Read line by line here, not with `read_all`, so every
+/// skipped line keeps its file and line and an event without valid `t` is skipped, not sorted last.
+fn rechnen(zeilen: &[LogZeile]) -> (Zustand, Vec<Gemeldet>) {
+    let mut gemeldet = Vec::new();
+    let mut melde = |z: &LogZeile, e: Option<&Event>, grund: String| {
+        let id = e.and_then(|e| {
+            e.get("id")
+                .or_else(|| e.get("element").and_then(|el| el.get("id")))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        gemeldet.push(Gemeldet {
+            grund,
+            id,
+            datei: Some(z.datei.clone()),
+            zeile: Some(z.zeile),
+        })
+    };
+    let mut ereignisse = Vec::new();
+    for z in zeilen {
+        if z.text.trim().is_empty() {
+            continue;
+        }
+        if z.text.len() > MAX_ZEILE {
+            melde(
+                z,
+                None,
+                format!("Die Zeile ist länger als {} KB.", MAX_ZEILE / 1024),
+            );
+            continue;
+        }
+        let Ok(Value::Object(e)) = serde_json::from_str::<Value>(&z.text) else {
+            melde(z, None, "Die Zeile ist kein JSON-Objekt.".into());
+            continue;
+        };
+        let Some(t) = e
+            .get("t")
+            .and_then(Value::as_str)
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        else {
+            melde(
+                z,
+                Some(&e),
+                "Pflichtfeld `t` fehlt oder ist keine Zeit mit Zone.".into(),
+            );
+            continue;
+        };
+        if !e.get("art").is_some_and(Value::is_string) {
+            melde(z, Some(&e), "Pflichtfeld `art` fehlt.".into());
+            continue;
+        }
+        ereignisse.push(((t, z.datei.as_str(), z.zeile), z, e));
+    }
+    ereignisse.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut zustand = Zustand {
+        letztes: ereignisse.last().map(|(k, _, _)| k.0),
+        ..Zustand::default()
+    };
+    for (_, z, e) in &ereignisse {
+        zustand.ereignisse += 1;
+        if let Err(grund) = zustand.anwenden(e) {
+            melde(z, Some(e), grund);
+        }
+    }
+    gemeldet.sort_by(|a, b| (&a.datei, a.zeile).cmp(&(&b.datei, b.zeile)));
+    (zustand, gemeldet)
+}
+
+/// The state of a board from its head and its log lines. Pure: reads and writes nothing.
+pub fn stand(kopf: &BrettKopf, zeilen: &[LogZeile]) -> BrettStand {
+    let (z, gemeldet) = rechnen(zeilen);
+    stand_aus(kopf, z, gemeldet)
+}
+
+fn stand_aus(kopf: &BrettKopf, z: Zustand, gemeldet: Vec<Gemeldet>) -> BrettStand {
+    let liegend: Vec<Liegend> = z.elemente.into_iter().flatten().collect();
+    let nummern: BTreeSet<u32> = liegend.iter().filter_map(|e| e.schritt).collect();
+    let (bekannt, fremd): (Vec<Liegend>, Vec<Liegend>) =
+        liegend.into_iter().partition(|l| ist_bekannt(&l.element));
+    let antworten = z
+        .antworten
+        .into_iter()
+        .filter(|a| z.element_pos.contains_key(&a.id))
+        .collect();
+    BrettStand {
+        id: kopf.id.clone(),
+        titel: kopf.titel.clone(),
+        fach: kopf.fach.clone(),
+        thema: kopf.thema.clone(),
+        lektion: kopf.lektion.clone(),
+        cortex: kopf.cortex.clone(),
+        elemente: bekannt
+            .into_iter()
+            .map(|l| Liegend {
+                element: bereinigt(&l.element),
+                ..l
+            })
+            .collect(),
+        fremde: fremd
+            .into_iter()
+            .map(|l| Fremd {
+                id: l.element["id"].as_str().unwrap_or_default().to_string(),
+                art: l.element["art"].as_str().unwrap_or_default().to_string(),
+                wer: l.wer,
+                schritt: l.schritt,
+            })
+            .collect(),
+        schritte: nummern
+            .into_iter()
+            .map(|nr| Schritt {
+                nr,
+                satz: z.saetze.get(&nr).cloned(),
+            })
+            .collect(),
+        verbindungen: z.verbindungen.into_iter().flatten().collect(),
+        gemeldet,
+        antworten,
+        mit_art: false,
+    }
+}
+
+/// All lines of all log files of a board folder, files sorted by name.
+pub fn log_zeilen(ordner: &Path) -> Result<Vec<LogZeile>> {
+    let mut aus = Vec::new();
+    for (name, pfad) in eintraege(ordner)? {
+        if log::device_from_log_filename(&name).is_none() || !echte_datei(&pfad) {
+            continue;
+        }
+        let bytes = std::fs::read(&pfad).map_err(io(&pfad))?;
+        for (i, zeile) in bytes.split(|b| *b == b'\n').enumerate() {
+            aus.push(LogZeile {
+                datei: name.clone(),
+                zeile: i + 1,
+                // A line torn inside a character stays a line that is no JSON and is reported.
+                text: String::from_utf8_lossy(zeile).into_owned(),
+            });
+        }
+    }
+    Ok(aus)
+}
+
+/// The names and paths in a folder, sorted by name.
+fn eintraege(ordner: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut aus: Vec<(String, PathBuf)> = std::fs::read_dir(ordner)
+        .map_err(io(ordner))?
+        .filter_map(|e| e.ok())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    aus.sort();
+    Ok(aus)
+}
+
+fn echte_datei(pfad: &Path) -> bool {
+    std::fs::symlink_metadata(pfad).is_ok_and(|m| m.is_file())
+}
+
+/// The board folders, without hidden ones (a board being built) and symlinks.
+fn ordner_liste(vault: &Vault) -> Result<Vec<PathBuf>> {
+    let wurzel = vault.path(ORDNER);
+    if !wurzel.is_dir() {
+        return Ok(Vec::new());
+    }
+    Ok(eintraege(&wurzel)?
+        .into_iter()
+        .filter(|(n, p)| {
+            !n.starts_with('.') && std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+        })
+        .map(|(_, p)| p)
+        .collect())
+}
+
+fn ordner_id(ordner: &Path) -> Option<Id> {
+    ordner.file_name()?.to_str()?.get(..26)?.parse().ok()
+}
+
+fn kopf_aus(vault: &Vault, ordner: &Path, doc: &Document) -> BrettKopf {
+    let text = |k: &str| frontmatter::text(doc, k);
+    BrettKopf {
+        id: text("id").unwrap_or_default(),
+        titel: text("titel").unwrap_or_default(),
+        fach: text("fach"),
+        thema: text("thema"),
+        lektion: text("lektion"),
+        cortex: text("cortex"),
+        ordner: crate::notiz::relativ(vault, ordner),
+    }
+}
+
+pub(crate) fn finde(vault: &Vault, id: &str) -> Result<(PathBuf, BrettKopf)> {
+    let fehlt = || abgelehnt(format!("Kein Brett mit der ID „{id}“."));
+    let gesucht: Id = id.trim().parse().map_err(|_| fehlt())?;
+    let ordner = ordner_liste(vault)?
+        .into_iter()
+        .find(|o| ordner_id(o) == Some(gesucht))
+        .ok_or_else(fehlt)?;
+    let doc = frontmatter::read(&ordner.join(DATEI))?;
+    let kopf = kopf_aus(vault, &ordner, &doc);
+    Ok((ordner, kopf))
+}
+
+/// The state of the board with this ID. A `lektion` of an exam kept back is not named, as in
+/// [`liste`].
+pub fn lesen(vault: &Vault, id: &str) -> Result<BrettStand> {
+    let (ordner, kopf) = finde(vault, id)?;
+    fertig(vault, stand(&kopf, &log_zeilen(&ordner)?))
+}
+
+/// What [`lesen`] adds to the computed state from the rest of the vault.
+fn fertig(vault: &Vault, mut st: BrettStand) -> Result<BrettStand> {
+    if let Some(l) = st.lektion.as_deref().and_then(|l| l.parse::<Id>().ok()) {
+        if steuerung::ist_zurueckgehalten(vault, l)? {
+            st.lektion = None;
+        }
+    }
+    verdeckte_weg(vault, &mut st)?;
+    // Shared, not copied: a yes or no needs no copy of every session event.
+    st.mit_art = log::read_shared(&vault.path(protokoll::ORDNER))?
+        .events
+        .iter()
+        .any(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_block")
+                && e.get("brett").and_then(Value::as_str) == Some(st.id.as_str())
+                && e.contains_key("erklaerart")
+        });
+    Ok(st)
+}
+
+/// An `ausschnitt` of an exam kept back is never shown, to the tutor neither: it leaves the state
+/// with its connections, and `gemeldet` says so. Writing one is refused; this is for one that got
+/// into the log anyway (by hand, from Git, or before the exam was kept back).
+fn verdeckte_weg(vault: &Vault, st: &mut BrettStand) -> Result<()> {
+    if !st
+        .elemente
+        .iter()
+        .any(|l| matches!(l.element["art"].as_str(), Some("ausschnitt" | "pdf")))
+    {
+        return Ok(());
+    }
+    let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
+    let mut weg = HashSet::new();
+    for l in &st.elemente {
+        if ausschnitt_verdeckt(vault, &verdeckt, &l.element)?
+            || kacheln::pdf_verdeckt(vault, &verdeckt, &l.element)?
+        {
+            weg.insert(l.element["id"].as_str().unwrap_or_default().to_string());
+        }
+    }
+    st.elemente
+        .retain(|l| !weg.contains(l.element["id"].as_str().unwrap_or_default()));
+    st.verbindungen
+        .retain(|v| !weg.contains(&v.von) && !weg.contains(&v.nach));
+    st.gemeldet.extend(weg.into_iter().map(|id| Gemeldet {
+        grund: "PDF oder Ausschnitt aus einer zurückgehaltenen Prüfung, nicht gezeigt.".into(),
+        id: Some(id),
+        datei: None,
+        zeile: None,
+    }));
+    Ok(())
+}
+
+/// The PDF of an `ausschnitt`: its `quelle` if that is a path, the `datei` of the source if it is
+/// the ID of one, `None` if there is no such source.
+fn ausschnitt_datei(vault: &Vault, el: &Map<String, Value>) -> Result<Option<String>> {
+    let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+    match quelle.parse::<Id>() {
+        Err(_) => Ok(Some(quelle.to_string())),
+        Ok(id) => Ok(objekte::find(vault, id)?
+            .filter(|o| o.doc.get_str("typ") == Some("quelle"))
+            .and_then(|o| frontmatter::text(&o.doc, "datei"))),
+    }
+}
+
+/// The PDF an `ausschnitt` shows, for the app (the `datei` of a source ID, a path as it is).
+/// Refused when the source is not there or the PDF belongs to an exam kept back.
+pub fn ausschnitt_pdf(vault: &Vault, quelle: &str) -> Result<String> {
+    let el = Map::from_iter([("quelle".to_string(), Value::from(quelle))]);
+    let datei = ausschnitt_datei(vault, &el)?
+        .ok_or_else(|| abgelehnt(format!("Die Quelle „{quelle}“ gibt es im Vault nicht.")))?;
+    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, &datei) {
+        return Err(abgelehnt(
+            "Das PDF gehört zu einer zurückgehaltenen Prüfung.",
+        ));
+    }
+    Ok(datei)
+}
+
+/// A picture pasted onto a whiteboard (0.7, I4): stored as `anhang/wb/<new id>.<ending>`, where a
+/// `bild` element can name it and sync carries it to every device. The ending comes from the
+/// bytes, the limits are the bridge's (2 MB, 4096 pixels a side), so every pasted file stays small.
+pub fn bild_ablegen(vault: &Vault, bytes: &[u8]) -> Result<String> {
+    let endung = if bytes.starts_with(b"\x89PNG") {
+        "png"
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        "jpg"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "webp"
+    } else {
+        return Err(abgelehnt("Nur PNG, JPG oder WebP lassen sich einfügen."));
+    };
+    let pfad = format!("anhang/wb/{}.{endung}", Id::new());
+    crate::bruecke::pruefe_bild(&pfad, bytes).map_err(abgelehnt)?;
+    write_atomic(&vault.root().join(&pfad), bytes)?;
+    Ok(pfad)
+}
+
+fn ausschnitt_verdeckt(
+    vault: &Vault,
+    verdeckt: &BTreeSet<String>,
+    el: &Map<String, Value>,
+) -> Result<bool> {
+    if el.get("art").and_then(Value::as_str) != Some("ausschnitt") || verdeckt.is_empty() {
+        return Ok(false);
+    }
+    Ok(ausschnitt_datei(vault, el)?.is_some_and(|d| steuerung::pdf_verdeckt(verdeckt, &d)))
+}
+
+/// The ID of an object of type `typ` that is in the vault.
+fn objekt_id(vault: &Vault, text: &str, typ: &str) -> Result<Id> {
+    let fehlt = || abgelehnt(format!("`{typ}` „{text}“ gibt es im Vault nicht."));
+    let id: Id = text.trim().parse().map_err(|_| fehlt())?;
+    objekte::find(vault, id)?
+        .filter(|o| o.doc.get_str("typ") == Some(typ))
+        .map(|_| id)
+        .ok_or_else(fehlt)
+}
+
+/// Creates a board as a whole: `brett.md` goes into a hidden folder that then takes its place.
+pub fn anlegen(
+    vault: &Vault,
+    titel: &str,
+    fach: Option<&str>,
+    thema: Option<&str>,
+    lektion: Option<&str>,
+) -> Result<BrettKopf> {
+    anlegen_mit(vault, titel, fach, thema, lektion, None)
+}
+
+/// [`anlegen`], for a whiteboard with its `cortex` (checked by the caller).
+fn anlegen_mit(
+    vault: &Vault,
+    titel: &str,
+    fach: Option<&str>,
+    thema: Option<&str>,
+    lektion: Option<&str>,
+    cortex: Option<&str>,
+) -> Result<BrettKopf> {
+    let titel = titel.trim();
+    if titel.is_empty() || titel.chars().count() > MAX_TITEL || titel.chars().any(char::is_control)
+    {
+        return Err(abgelehnt("`titel` ist eine Zeile mit 1 bis 200 Zeichen."));
+    }
+    let id = Id::new();
+    let mut doc = Document::new(id, TYP, titel);
+    for (k, v) in [("fach", fach), ("thema", thema), ("lektion", lektion)] {
+        if let Some(v) = v.map(str::trim).filter(|v| !v.is_empty()) {
+            let oid = objekt_id(vault, v, k)?;
+            if k == "lektion" && steuerung::ist_zurueckgehalten(vault, oid)? {
+                return Err(abgelehnt(
+                    "Die Lektion gehört zu einer zurückgehaltenen Prüfung.",
+                ));
+            }
+            doc.set(k, oid.to_string());
+        }
+    }
+    if let Some(c) = cortex {
+        doc.set("cortex", c);
+    }
+    let bau = vault.path(ORDNER).join(format!(".neu-{id}"));
+    let ziel = vault.path(ORDNER).join(format!("{id}-{}", slug(titel)));
+    let gebaut =
+        write_atomic(&bau.join(DATEI), doc.render().as_bytes()).and_then(|()| rename(&bau, &ziel));
+    if gebaut.is_err() {
+        let _ = std::fs::remove_dir_all(&bau);
+    }
+    gebaut?;
+    Ok(kopf_aus(vault, &ziel, &doc))
+}
+
+fn tafel_da(vault: &Vault, id: &str) -> Result<bool> {
+    Ok(tafeln::liste(vault, None)?.iter().any(|t| t.id == id))
+}
+
+fn applet_da(vault: &Vault, key: &str) -> bool {
+    crate::lernen::gueltiger_applet_key(key)
+        && std::fs::symlink_metadata(vault.path("applets").join(key)).is_ok_and(|m| m.is_dir())
+}
+
+fn lektion_da(vault: &Vault, id: &str) -> Result<bool> {
+    let Ok(id) = id.trim().parse::<Id>() else {
+        return Ok(false);
+    };
+    Ok(objekte::find(vault, id)?.is_some_and(|o| o.doc.get_str("typ") == Some("lektion")))
+}
+
+fn loesungsblatt_da(vault: &Vault, id: &str) -> Result<bool> {
+    let Ok(id) = id.trim().parse::<Id>() else {
+        return Ok(false);
+    };
+    crate::loesungsblatt::da(vault, id)
+}
+
+/// Whether the `ziel` of a card element exists; `None` for elements without one.
+fn ziel_da(vault: &Vault, element: &Map<String, Value>) -> Result<Option<bool>> {
+    let ziel = element
+        .get("ziel")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Ok(match element.get("art").and_then(Value::as_str) {
+        Some("tafel") => Some(tafel_da(vault, ziel)?),
+        Some("applet") => Some(applet_da(vault, ziel)),
+        Some("lektion") => Some(lektion_da(vault, ziel)?),
+        Some("loesungsblatt") => Some(loesungsblatt_da(vault, ziel)?),
+        // A path is only valid on devices with the same folders, so only a source ID is checked.
+        Some("ausschnitt")
+            if element
+                .get("quelle")
+                .and_then(Value::as_str)
+                .is_some_and(|q| q.parse::<Id>().is_ok()) =>
+        {
+            Some(ausschnitt_datei(vault, element)?.is_some())
+        }
+        _ => None,
+    })
+}
+
+/// Why the `ziel` of a card or the source of an `ausschnitt` cannot be laid: not in the vault, or
+/// the PDF of an exam kept back.
+fn ziel_fehler(
+    vault: &Vault,
+    brett: Option<&str>,
+    el: &Map<String, Value>,
+) -> Result<Option<String>> {
+    let art = el.get("art").and_then(Value::as_str);
+    if matches!(art, Some("notiz" | "pdf" | "brett")) {
+        return kacheln::ziel_fehler(vault, brett, el);
+    }
+    let ausschnitt = art == Some("ausschnitt");
+    if ziel_da(vault, el)? == Some(false) {
+        let k = if ausschnitt { "quelle" } else { "ziel" };
+        return Ok(Some(format!("`{k}` gibt es im Vault nicht.")));
+    }
+    if ausschnitt && ausschnitt_verdeckt(vault, &steuerung::zurueckgehaltene_pdfs(vault)?, el)? {
+        return Ok(Some(
+            "Das PDF gehört zu einer zurückgehaltenen Prüfung und wird nicht gezeigt.".into(),
+        ));
+    }
+    if art == Some("lektion") {
+        if let Some(id) = el
+            .get("ziel")
+            .and_then(Value::as_str)
+            .and_then(|z| z.parse::<Id>().ok())
+        {
+            if steuerung::ist_zurueckgehalten(vault, id)? {
+                return Ok(Some(
+                    "Die Lektion gehört zu einer zurückgehaltenen Prüfung und wird nicht gezeigt."
+                        .into(),
+                ));
+            }
+        }
+    }
+    // Checked when laid, on the device that lays it; a path laid elsewhere stays valid (ziel_da).
+    let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+    // A malformed quelle is left to the element's own check and its message.
+    if ausschnitt
+        && quelle.parse::<Id>().is_err()
+        && crate::pdf::gueltige_quelle(quelle)
+        && crate::pdf::fund(vault, quelle)?.is_none()
+    {
+        return Ok(Some(format!(
+            "Ein PDF „{quelle}“ gibt es auf diesem Gerät nicht. Schick als `quelle` `app.pdf.datei` aus `wo_bin_ich` oder die `quelle` eines `suche`-Treffers mit `typ: pdf` (vorher mit `zeige_pdf` prüfen)."
+        )));
+    }
+    Ok(None)
+}
+
+/// Checks one event against the board's state and appends it to this device's log. `t` is
+/// `jetzt`, or one second after the latest event of the board if that is later: a clock that is
+/// behind, or the same second, must not sort a change before the element it changes. Refused,
+/// with nothing appended: whatever the state would skip, an element of an unknown `art` (also
+/// changing one), an unknown `farbe`, a missing `ziel`, the 501st lying element and a line over
+/// 64 KB.
+pub fn anhaengen(
+    vault: &Vault,
+    brett: &str,
+    ereignis: Event,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<PathBuf> {
+    Ok(anhaengen_alle(vault, brett, vec![ereignis], jetzt)?
+        .pop()
+        .expect("one event, one path"))
+}
+
+/// Several events at once, all or none (B4: a step of the tutor is one call). Each is checked
+/// against the state the ones before it leave, as [`anhaengen`] would one by one; the first
+/// refused one is named by its number and nothing is appended. `t` grows by a second per event.
+pub fn anhaengen_alle(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: Vec<Event>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Vec<PathBuf>> {
+    Ok(anhaengen_aus(vault, brett, |_| Ok(ereignisse), jetzt)?.0)
+}
+
+/// [`anhaengen`] that gives the state after it, as [`lesen`] would, from the state the check
+/// already computed: a stroke costs one replay of the board, not two (audit 25. 11., point 7).
+pub fn anhaengen_und_lesen(
+    vault: &Vault,
+    brett: &str,
+    ereignis: Event,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<BrettStand> {
+    fertig(
+        vault,
+        anhaengen_aus(vault, brett, |_| Ok(vec![ereignis]), jetzt)?.1,
+    )
+}
+
+/// [`anhaengen_alle`] with the events made from the state under the lock: a change built on what
+/// lies (a whole `zeilen` list) must not undo what another writer appended meanwhile.
+fn anhaengen_aus(
+    vault: &Vault,
+    brett: &str,
+    mache: impl FnOnce(&Zustand) -> Result<Vec<Event>>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Vec<PathBuf>, BrettStand)> {
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    let (ordner, kopf) = finde(vault, brett)?;
+    // Read, check and append under the board's lock: the app and the tutor are two processes.
+    let _sperre = sperre(vault, ordner_id(&ordner).expect("found by its ID"))?;
+    // Deleted (`whiteboards::loeschen`) while this writer waited for the lock.
+    if !ordner.join(DATEI).is_file() {
+        return Err(abgelehnt(format!("Kein Brett mit der ID „{brett}“.")));
+    }
+    let (mut zustand, gemeldet) = rechnen(&log_zeilen(&ordner)?);
+    let mut ereignisse = mache(&zustand)?;
+    pruefe_alle(
+        vault,
+        Some(&kopf.id),
+        &mut zustand,
+        &mut ereignisse,
+        &geraet,
+        jetzt,
+    )?;
+    // One call: a block lands whole or not at all, with one sync, and the watch sees it once.
+    let pfade = log::append_many(&ordner, &geraet, ereignisse.clone())?;
+    kacheln::gelegt_protokollieren(vault, &kopf.id, &ereignisse, jetzt);
+    // The checked events come after every line (`t` past the latest), so this is the replay.
+    Ok((pfade, stand_aus(&kopf, zustand, gemeldet)))
+}
+
+/// One writer per board on this device, across processes: without it two writers could both
+/// check against the same state (the same free 500th place) and both append. Below `.lern/`,
+/// local like every lock; the file is named by the parsed ID, never by what a caller sent.
+pub(crate) fn sperre(vault: &Vault, id: Id) -> Result<crate::bruecke::SchreibSperre> {
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join(SPERREN)
+        .join(format!("{id}.lock"));
+    crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)
+}
+
+/// [`anhaengen_alle`] without writing: checks the events against the board `brett`, or against
+/// an empty one that is still to be made (`None`). Gives the state they would leave, so a block
+/// on them can be checked before anything is written (K2).
+pub fn pruefen(vault: &Vault, brett: Option<&str>, ereignisse: &[Event]) -> Result<BrettStand> {
+    let (mut zustand, kopf) = match brett {
+        Some(b) => {
+            let (ordner, kopf) = finde(vault, b)?;
+            (rechnen(&log_zeilen(&ordner)?).0, kopf)
+        }
+        None => (Zustand::default(), BrettKopf::default()),
+    };
+    let jetzt = chrono::Local::now().fixed_offset();
+    pruefe_alle(
+        vault,
+        brett.map(|_| kopf.id.as_str()),
+        &mut zustand,
+        &mut ereignisse.to_vec(),
+        "pruefen",
+        jetzt,
+    )?;
+    Ok(stand_aus(&kopf, zustand, Vec::new()))
+}
+
+/// Checks each event in turn and gives it `t` and `geraet`. With more than one, a refusal says
+/// which event it was.
+fn pruefe_alle(
+    vault: &Vault,
+    brett: Option<&str>,
+    zustand: &mut Zustand,
+    ereignisse: &mut [Event],
+    geraet: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let n = ereignisse.len();
+    for (i, e) in ereignisse.iter_mut().enumerate() {
+        pruefe_eines(vault, brett, zustand, e, geraet, jetzt).map_err(|f| match f {
+            Error::Rejected(t) if n > 1 => abgelehnt(format!(
+                "Ereignis {} von {n}: {t} Nichts wurde geschrieben.",
+                i + 1
+            )),
+            f => f,
+        })?;
+    }
+    Ok(())
+}
+
+fn pruefe_eines(
+    vault: &Vault,
+    brett: Option<&str>,
+    zustand: &mut Zustand,
+    ereignis: &mut Event,
+    geraet: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let art = ereignis
+        .get("art")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let nein = |grund: &str| abgelehnt(format!("`{art}` abgelehnt: {grund}"));
+    if !matches!(
+        art.as_str(),
+        "brett_lege" | "brett_aendere" | "brett_weg" | "brett_verbinde" | "brett_antwort"
+    ) {
+        return Err(nein(
+            "`art` ist `brett_lege`, `brett_aendere`, `brett_weg`, `brett_verbinde` oder `brett_antwort`.",
+        ));
+    }
+    // The learner's own things are his (B4): the tutor changes and removes only what it laid.
+    // Connecting to them stays open.
+    if matches!(art.as_str(), "brett_aendere" | "brett_weg")
+        && ereignis.get("wer").and_then(Value::as_str) == Some("tutor")
+    {
+        let id = ereignis
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let wer = zustand.element(id).map(|l| l.wer).or_else(|| {
+            let pos = *zustand.verbindung_pos.get(id)?;
+            zustand.verbindungen[pos].as_ref().map(|v| v.wer)
+        });
+        if wer == Some(Wer::Ich) {
+            return Err(nein(&format!(
+                "{id} gehört dem Lernenden (`wer: ich`); der Tutor ändert und nimmt nur weg, was er selbst gelegt hat."
+            )));
+        }
+    }
+    match art.as_str() {
+        "brett_lege" => {
+            if let Some(Value::Object(el)) = ereignis.get("element") {
+                if !ist_bekannt(el) {
+                    return Err(nein("Diese Version kennt die `art` des Elements nicht."));
+                }
+                if !farbe_bekannt(el) {
+                    return Err(nein(
+                        "`farbe` ist accent, gruen, orange, pink, rot, ink oder muted.",
+                    ));
+                }
+                let art = el["art"].as_str().unwrap_or_default();
+                if let Some(k) = el.keys().find(|k| !bekanntes_feld(art, k)) {
+                    return Err(nein(&format!("`{k}` gibt es bei `{art}` nicht.")));
+                }
+                let (kacheln, striche) = zustand.liegend();
+                if ist_strich(el) && striche >= MAX_STRICHE {
+                    return Err(nein(&format!(
+                        "Auf dem Brett liegen schon {MAX_STRICHE} Striche, mehr gehen nicht."
+                    )));
+                }
+                if !ist_strich(el) && kacheln >= MAX_ELEMENTE {
+                    return Err(nein(&format!(
+                        "Auf dem Brett liegen schon {MAX_ELEMENTE} Elemente, mehr gehen nicht."
+                    )));
+                }
+                if let Some(k) = fremdes_unterfeld(el) {
+                    return Err(nein(&format!("`{k}` gibt es bei `{art}` nicht.")));
+                }
+                if let Some(g) = ziel_fehler(vault, brett, el)? {
+                    return Err(nein(&g));
+                }
+            }
+        }
+        "brett_aendere" => {
+            let id = ereignis
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let felder = ereignis.get("felder").and_then(Value::as_object);
+            if let (Some(el), Some(f)) = (zustand.element(id), felder) {
+                if !ist_bekannt(&el.element) {
+                    return Err(nein("Diese Version kennt die `art` des Elements nicht."));
+                }
+                if !farbe_bekannt(f) {
+                    return Err(nein(
+                        "`farbe` ist accent, gruen, orange, pink, rot, ink oder muted.",
+                    ));
+                }
+                let mut neu = el.element.clone();
+                neu.extend(f.iter().map(|(k, v)| (k.clone(), v.clone())));
+                // Only what is written now: a newer version's subfield must not block a move.
+                if let Some(k) = fremdes_unterfeld(f) {
+                    return Err(nein(&format!("`{k}` gibt es hier nicht.")));
+                }
+                if f.contains_key("ziel") || f.contains_key("quelle") {
+                    if let Some(g) = ziel_fehler(vault, brett, &neu)? {
+                        return Err(nein(&g));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    let t = match zustand.letztes {
+        Some(l) if l + chrono::Duration::seconds(1) > jetzt => {
+            (l + chrono::Duration::seconds(1)).with_timezone(&jetzt.timezone())
+        }
+        _ => jetzt,
+    };
+    // Before applying: an answer takes its `t` from the event, as when the log is replayed.
+    ereignis.insert(
+        "t".into(),
+        t.to_rfc3339_opts(SecondsFormat::Secs, false).into(),
+    );
+    zustand.anwenden(ereignis).map_err(|g| nein(&g))?;
+    if art == "brett_antwort" {
+        let richtig = zustand.antworten.last().expect("just applied").ist_richtig;
+        ereignis.insert("richtig".into(), richtig.into());
+    }
+    ereignis.insert("geraet".into(), geraet.into());
+    if serde_json::to_string(&ereignis)?.len() >= MAX_ZEILE {
+        return Err(nein("Die Zeile wäre länger als 64 KB."));
+    }
+    // The next event of the same batch comes after this one.
+    zustand.letztes = Some(t);
+    Ok(())
+}
+
+/// Quiet time after a change of the log before the state is computed again, so a burst of lines
+/// (a tutor laying a step) gives one state.
+pub const RUHE: std::time::Duration = std::time::Duration::from_millis(50);
+/// At most this long a steady stream of changes postpones the state.
+pub const HOECHSTENS: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Watches the log of one board (B3) like [`crate::buehne::Wache`] watches the commands: a change
+/// from another process, another device (sync) or the app itself calls `bei_stand` with the
+/// state computed again. Dropping it ends the watch; no call comes after that.
+pub struct Wache {
+    _watcher: notify::RecommendedWatcher,
+    tx: std::sync::mpsc::Sender<()>,
+    aus: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Wache {
+    /// `bei_stand` runs on the watch's own thread.
+    pub fn start(
+        vault: &Vault,
+        id: &str,
+        bei_stand: impl Fn(Result<BrettStand>) + Send + 'static,
+    ) -> Result<Self> {
+        use notify::Watcher as _;
+        use std::sync::atomic::Ordering;
+        let (ordner, _) = finde(vault, id)?;
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let ereignis = tx.clone();
+        let mut watcher = notify::RecommendedWatcher::new(
+            move |res: notify::Result<notify::Event>| {
+                // Reading the log for the state is an access too; it must not start another round.
+                if !matches!(res, Ok(ref e) if matches!(e.kind, notify::EventKind::Access(_))) {
+                    let _ = ereignis.send(());
+                }
+            },
+            notify::Config::default(),
+        )
+        .map_err(|e| abgelehnt(format!("file watcher: {e}")))?;
+        watcher
+            .watch(&ordner, notify::RecursiveMode::NonRecursive)
+            .map_err(|e| abgelehnt(format!("file watcher: {e}")))?;
+        let aus = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ist_aus = aus.clone();
+        let (vault, id) = (vault.clone(), id.to_string());
+        let worker = std::thread::Builder::new()
+            .name("lern-brett".into())
+            .spawn(move || {
+                buendeln(
+                    &rx,
+                    || ist_aus.load(Ordering::SeqCst),
+                    || bei_stand(lesen(&vault, &id)),
+                )
+            })
+            .map_err(|e| abgelehnt(format!("file watcher: {e}")))?;
+        Ok(Wache {
+            _watcher: watcher,
+            tx,
+            aus,
+            worker: Some(worker),
+        })
+    }
+}
+
+/// The worker of [`Wache`]: after a change, waits for [`RUHE`] without another one (at most
+/// [`HOECHSTENS`]), then calls `bei` once. Ends as soon as `aus` holds or the channel closes.
+fn buendeln(rx: &std::sync::mpsc::Receiver<()>, aus: impl Fn() -> bool, mut bei: impl FnMut()) {
+    use std::sync::mpsc::RecvTimeoutError;
+    while !aus() && rx.recv().is_ok() {
+        let ende = std::time::Instant::now() + HOECHSTENS;
+        loop {
+            // The wake-up of `drop` arrives as a change: end at once, not after the bundle.
+            if aus() {
+                return;
+            }
+            let rest = ende.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(RUHE.min(rest)) {
+                Ok(()) if !rest.is_zero() => {}
+                Ok(()) | Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        if aus() {
+            return;
+        }
+        bei();
+    }
+}
+
+impl Drop for Wache {
+    fn drop(&mut self) {
+        self.aus.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Wakes the worker; it sees `aus` and ends without another call.
+        let _ = self.tx.send(());
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+/// The readable boards, by ID. A board with `thema` but no `fach` gets the topic's subject; a
+/// `lektion` of an exam kept back is left out. Free boards have none of the three.
+pub fn liste(vault: &Vault) -> Result<Vec<BrettKopf>> {
+    let zurueck = steuerung::zurueckgehaltene_lektionen(vault)?;
+    let mut aus = Vec::new();
+    for o in ordner_liste(vault)? {
+        let Ok(doc) = frontmatter::read(&o.join(DATEI)) else {
+            continue;
+        };
+        let mut k = kopf_aus(vault, &o, &doc);
+        if k.fach.is_none() {
+            if let Some(t) = k.thema.as_deref().and_then(|t| t.parse().ok()) {
+                k.fach = objekte::find(vault, t)?.and_then(|o| frontmatter::text(&o.doc, "fach"));
+            }
+        }
+        if k.lektion
+            .as_deref()
+            .and_then(|l| l.parse::<Id>().ok())
+            .is_some_and(|l| zurueck.contains(&l))
+        {
+            k.lektion = None;
+        }
+        aus.push(k);
+    }
+    aus.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(aus)
+}
+
+/// For `lern pruefe`: `brett.md` of every board and what is wrong with each board, by file.
+pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, Befunde)> {
+    let mut dateien = Vec::new();
+    let mut befunde: Befunde = Vec::new();
+    let mut ids: BTreeMap<Id, PathBuf> = BTreeMap::new();
+    let mut lektionen: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let zurueck = steuerung::zurueckgehaltene_lektionen(vault)?;
+    let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
+    let tafel_ids: HashSet<String> = tafeln::liste(vault, None)?
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    if vault.path(ORDNER).is_dir() {
+        for (name, pfad) in eintraege(&vault.path(ORDNER))? {
+            if name.starts_with(".neu-") {
+                befunde.push((
+                    pfad,
+                    Befund::warnung(None, "Abgebrochenes Anlegen eines Bretts; kann weg."),
+                ));
+            }
+        }
+    }
+    for o in ordner_liste(vault)? {
+        let datei = o.join(DATEI);
+        let fehler = |b: &mut Befunde, t: String| b.push((datei.clone(), Befund::fehler(None, t)));
+        let warnung =
+            |b: &mut Befunde, t: String| b.push((datei.clone(), Befund::warnung(None, t)));
+        dateien.push(datei.clone());
+        for (name, pfad) in eintraege(&o)? {
+            let log = log::device_from_log_filename(&name).is_some() && echte_datei(&pfad);
+            // Hidden files (`.DS_Store`, editor files) are passed over; others only warn, so a
+            // stray file does not turn the whole check red.
+            if name != DATEI && !log && !name.starts_with('.') {
+                befunde.push((
+                    pfad,
+                    Befund::warnung(
+                        None,
+                        "Gehört nicht ins Brett: nur `brett.md` und Logs `<geraet>-<JJJJ-MM>.jsonl`.",
+                    ),
+                ));
+            }
+        }
+        let text = match echte_datei(&datei).then(|| std::fs::read_to_string(&datei)) {
+            Some(Ok(t)) => t,
+            _ => {
+                fehler(
+                    &mut befunde,
+                    "`brett.md` fehlt oder ist nicht lesbar.".into(),
+                );
+                continue;
+            }
+        };
+        if crate::notiz::hat_konfliktmarken(&text) {
+            fehler(&mut befunde, "`brett.md` hat Konfliktmarken.".into());
+            continue;
+        }
+        let doc = match frontmatter::parse(&text) {
+            Ok(d) => d,
+            Err(e) => {
+                fehler(&mut befunde, format!("`brett.md` ist nicht lesbar: {e}"));
+                continue;
+            }
+        };
+        match (doc.id(), ordner_id(&o)) {
+            (Some(a), Some(b)) if a == b => match ids.get(&a) {
+                Some(erste) => fehler(
+                    &mut befunde,
+                    format!("Die Brett-ID {a} hat schon {}.", erste.display()),
+                ),
+                None => {
+                    ids.insert(a, datei.clone());
+                }
+            },
+            _ => fehler(
+                &mut befunde,
+                "`id` fehlt, ist keine ULID oder nicht der Anfang des Ordnernamens.".into(),
+            ),
+        }
+        if doc.get_str("typ") != Some(TYP) {
+            fehler(&mut befunde, "`typ` muss `brett` sein.".into());
+        }
+        if doc.meta.get("schema").and_then(serde_yaml::Value::as_u64)
+            != Some(u64::from(SCHEMA_VERSION))
+        {
+            fehler(
+                &mut befunde,
+                format!("`schema` muss {SCHEMA_VERSION} sein."),
+            );
+        }
+        match doc.get_str("titel") {
+            Some(t)
+                if !t.trim().is_empty()
+                    && t.chars().count() <= MAX_TITEL
+                    && !t.contains(['\n', '\r']) => {}
+            _ => fehler(
+                &mut befunde,
+                "`titel` ist eine Zeile mit 1 bis 200 Zeichen.".into(),
+            ),
+        }
+        let mut bezug = BTreeMap::new();
+        for k in ["fach", "thema", "lektion"] {
+            let Some(v) = frontmatter::text(&doc, k) else {
+                continue;
+            };
+            match v.parse::<Id>() {
+                Err(_) => fehler(&mut befunde, format!("`{k}` „{v}“ ist keine ULID.")),
+                Ok(id) => {
+                    match objekte::find(vault, id)?.filter(|o| o.doc.get_str("typ") == Some(k)) {
+                        None => warnung(&mut befunde, format!("`{k}` {v} gibt es im Vault nicht.")),
+                        Some(obj) => {
+                            bezug.insert(k, obj);
+                        }
+                    }
+                }
+            }
+        }
+        if let (Some(f), Some(t)) = (frontmatter::text(&doc, "fach"), bezug.get("thema")) {
+            if frontmatter::text(&t.doc, "fach").as_deref() != Some(f.as_str()) {
+                warnung(&mut befunde, "`thema` gehört nicht zu `fach`.".into());
+            }
+        }
+        if let Some(l) = bezug.get("lektion").and_then(|l| l.id()) {
+            if zurueck.contains(&l) {
+                warnung(
+                    &mut befunde,
+                    "`lektion` gehört zu einer zurückgehaltenen Prüfung.".into(),
+                );
+            }
+            match lektionen.get(&l.to_string()) {
+                Some(erstes) => warnung(
+                    &mut befunde,
+                    format!(
+                        "Die Lektion hat schon ein Brett ({}); das mit der kleinsten ID gilt.",
+                        erstes.display()
+                    ),
+                ),
+                None => {
+                    lektionen.insert(l.to_string(), datei.clone());
+                }
+            }
+        }
+        if !doc.body.trim().is_empty() {
+            warnung(
+                &mut befunde,
+                "Unter dem Frontmatter von `brett.md` steht Text; er gehört nicht dazu.".into(),
+            );
+        }
+        let (z, gemeldet) = rechnen(&log_zeilen(&o)?);
+        for g in &gemeldet {
+            let id = g.id.as_ref().map(|i| format!(" ({i})")).unwrap_or_default();
+            befunde.push((
+                o.join(g.datei.as_deref().unwrap_or_default()),
+                Befund::warnung(g.zeile, format!("übersprungen{id}: {}", g.grund)),
+            ));
+        }
+        let (kacheln, _) = z.liegend();
+        if kacheln > WARN_ELEMENTE {
+            warnung(
+                &mut befunde,
+                format!(
+                    "{kacheln} liegende Elemente ohne Striche, ab {WARN_ELEMENTE} wird es eng ({MAX_ELEMENTE} gehen)."
+                ),
+            );
+        }
+        if z.ereignisse > WARN_EREIGNISSE {
+            warnung(
+                &mut befunde,
+                format!(
+                    "{} Ereignisse im Log, mehr als {WARN_EREIGNISSE}.",
+                    z.ereignisse
+                ),
+            );
+        }
+        for l in z.elemente.iter().flatten() {
+            let id = l
+                .element
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !ist_bekannt(&l.element) {
+                warnung(
+                    &mut befunde,
+                    format!("Element {id} hat eine `art`, die diese Version nicht kennt."),
+                );
+            }
+            let ziel = l
+                .element
+                .get("ziel")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let fehlt = match l.element.get("art").and_then(Value::as_str) {
+                Some("tafel") => !tafel_ids.contains(ziel),
+                Some("applet") => !applet_da(vault, ziel),
+                Some("lektion") => !lektion_da(vault, ziel)?,
+                Some("loesungsblatt") => !loesungsblatt_da(vault, ziel)?,
+                Some("brett") => finde(vault, ziel).is_err(),
+                _ => false,
+            };
+            if fehlt {
+                warnung(
+                    &mut befunde,
+                    format!("Element {id}: `ziel` {ziel} gibt es im Vault nicht."),
+                );
+            }
+            if l.element.get("art").and_then(Value::as_str) == Some("lektion")
+                && ziel.parse::<Id>().is_ok_and(|lid| zurueck.contains(&lid))
+            {
+                warnung(
+                    &mut befunde,
+                    format!("Element {id}: Lektion aus einer zurückgehaltenen Prüfung, wird nicht gezeigt."),
+                );
+            }
+            if ziel_da(vault, &l.element)? == Some(false) && l.element["art"] == "ausschnitt" {
+                warnung(
+                    &mut befunde,
+                    format!("Element {id}: Die Quelle gibt es im Vault nicht."),
+                );
+            }
+            if ausschnitt_verdeckt(vault, &verdeckt, &l.element)?
+                || kacheln::pdf_verdeckt(vault, &verdeckt, &l.element)?
+            {
+                warnung(
+                    &mut befunde,
+                    format!("Element {id}: PDF oder Ausschnitt aus einer zurückgehaltenen Prüfung, wird nicht gezeigt."),
+                );
+            }
+        }
+    }
+    Ok((dateien, befunde))
+}
+
+pub mod abschluss;
+pub mod arten;
+pub mod block;
+pub mod formel;
+pub mod kacheln;
+pub mod plan;
+pub mod platz;
+pub mod protokoll;
+pub mod schau;
+mod stunde;
+pub mod uebung;
+pub mod vorab;
+pub mod vorlagen;
+pub mod whiteboards;
+pub mod zettel;
+pub use stunde::{der_stunde, fuer_tutor, gezeigt, kurz, neues_freies, neues_zum_thema, Wahl};
+
+#[cfg(test)]
+mod tests;

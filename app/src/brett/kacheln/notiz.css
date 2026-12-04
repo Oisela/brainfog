@@ -1,0 +1,26 @@
+.brett-notiz {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  white-space: normal;
+}
+.brett-notiz-scroll {
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.brett-notiz-scroll[data-gewaehlt] {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.brett-notiz .explorer-md {
+  margin: 0;
+  padding: 0;
+}
+.brett-notiz-name {
+  left: 0;
+  top: 0;
+}
+.brett-notiz-scroll > p {
+  margin: var(--s3) var(--s4);
+}

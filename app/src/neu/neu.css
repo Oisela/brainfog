@@ -1,0 +1,53 @@
+/* "Was ist neu" under Einstellungen › Über. */
+.neu-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.neu-liste > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.neu-liste > li:last-child {
+  border-bottom: 0;
+}
+.neu-liste input[type="checkbox"] {
+  flex: none;
+  margin: 3px 0 0;
+}
+.neu-text {
+  flex: 1 1 20ch;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 68ch;
+}
+.neu-titel {
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.neu-knoepfe {
+  display: flex;
+  flex: none;
+  gap: var(--s2);
+}
+.was-ist-neu {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.was-ist-neu-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.neu-version {
+  margin-top: var(--s4);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+}

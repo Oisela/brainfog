@@ -1,0 +1,18 @@
+[package]
+name = "lern-agent"
+description = "Agent loop of the teaching engine: session log as the only truth, tool registry, model slots"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lern-core.workspace = true
+lern-ki-http = { path = "../lern-ki-http" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }

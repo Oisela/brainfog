@@ -1,0 +1,183 @@
+/* The news line on the glass of "Heute". --leise, --linie and --licht come from that view; the
+   fallbacks follow the text color, so the line also reads on any other ground. */
+.nachrichten,
+.nachrichten-angebot {
+  --n-leise: var(--leise, color-mix(in srgb, currentColor 66%, transparent));
+  --n-linie: var(--linie, color-mix(in srgb, currentColor 22%, transparent));
+  --n-licht: var(--licht, currentColor);
+  font-family: var(--sans);
+}
+
+.nachrichten {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.nachrichten-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.nachrichten-kopf h2 {
+  margin: 0;
+  font-family: var(--schrift-titel, inherit);
+  font-size: 16px;
+  font-weight: 600;
+}
+button.nachrichten-einstellen {
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  color: var(--n-leise);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--n-linie);
+}
+button.nachrichten-einstellen:hover {
+  background: none;
+  color: inherit;
+}
+
+.nachrichten-themen {
+  --n-leise: var(--leise, color-mix(in srgb, currentColor 66%, transparent));
+  --n-linie: var(--linie, color-mix(in srgb, currentColor 22%, transparent));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+button.nachrichten-chip {
+  min-height: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--n-linie);
+  border-radius: 999px;
+  background: none;
+  color: var(--n-leise);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+button.nachrichten-chip:hover {
+  background: none;
+  border-color: var(--n-leise);
+}
+button.nachrichten-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: currentColor;
+  color: inherit;
+}
+
+.nachrichten-liste {
+  display: flex;
+  flex-direction: column;
+}
+.nachrichten-liste button {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 14px;
+  text-align: left;
+}
+.nachrichten-liste button:hover {
+  background: none;
+}
+.nachrichten-liste button > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  transition: color 0.15s ease-out;
+}
+.nachrichten-liste button:hover > span {
+  color: var(--n-licht);
+}
+.nachrichten-liste small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--n-leise);
+  font-size: 12.5px;
+}
+.nachrichten-leer {
+  margin: 0;
+  color: var(--n-leise);
+  font-size: 13px;
+}
+
+.nachrichten-angebot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--n-leise);
+  font-size: 13px;
+}
+.nachrichten-angebot p {
+  margin: 0;
+}
+.nachrichten-angebot-knoepfe {
+  display: flex;
+  gap: 12px;
+}
+.nachrichten-angebot-knoepfe button {
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--n-linie);
+}
+.nachrichten-angebot-knoepfe button:hover {
+  background: none;
+  color: var(--n-licht);
+}
+
+/* Settings page. */
+.nachrichten-einstellung > .nachrichten-themen {
+  padding-top: var(--s3);
+}
+.nachrichten-quellen {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+}
+.nachrichten-quellen li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.nachrichten-quelle-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nachrichten-neu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+.nachrichten-neu input {
+  flex: 1 1 8em;
+  min-width: 0;
+}
+.nachrichten-neu input[spellcheck="false"] {
+  flex: 3 1 16em;
+}

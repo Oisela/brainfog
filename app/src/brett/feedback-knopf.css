@@ -1,0 +1,84 @@
+/* Feedback button at a tile and in the tutor window (0.7, I1). */
+.feedback-knopf {
+  position: relative;
+  display: inline-flex;
+}
+.feedback-knopf-auf {
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  /* Not --knopf-h like every button (base.css): it has to fit the title row of a tile, else it lay
+     on the end of the first line of its formula or note (test Z1d, E5). */
+  min-height: 0;
+  line-height: 1.3;
+  /* Quiet until the tile is looked at, like "Frage dazu". */
+  opacity: 0.55;
+}
+.feedback-knopf-auf:hover,
+.feedback-knopf-auf:focus-visible,
+.feedback-knopf-auf[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.feedback-feld {
+  position: absolute;
+  /* Beside the tile, level with its top, as in the design; the tile stays readable. */
+  top: 0;
+  left: calc(100% + var(--s1));
+  z-index: var(--z-schwebend);
+  width: 250px;
+  padding: var(--s2);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.im-fenster .feedback-feld {
+  top: auto;
+  left: auto;
+  right: 0;
+  bottom: calc(100% + var(--s1));
+}
+.feedback-feld form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.feedback-wahl {
+  display: flex;
+  gap: var(--s1);
+}
+.feedback-wahl button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.feedback-feld input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.feedback-senden {
+  display: flex;
+  justify-content: flex-end;
+}
+.feedback-feld p {
+  margin: var(--s1) 0 0;
+}
+/* No frame (free formula, heading, arrow): outside the box at its top right, not on the content
+   (review of PR 555, like F22). The slot's left edge is the box's right edge. */
+.brett-kachel-platz:has(.feedback-knopf.aussen) {
+  transform: translateY(-100%);
+}
+.feedback-neu {
+  margin-top: var(--s2);
+}
+/* The slot's transform makes a stacking context: the open one goes above the other tiles' buttons. */
+.brett-kachel-platz:has(.feedback-feld) {
+  z-index: var(--z-schwebend);
+}

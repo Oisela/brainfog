@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Generated from app-icon.svg by `npm install` (postinstall), so no binaries land in Git.
+src-tauri/icons/
+src-tauri/gen/
+src-tauri/target/

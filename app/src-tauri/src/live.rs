@@ -1,0 +1,2157 @@
+//! The live mode (0.6.5) as Tauri commands: the microphone runs all the time, the ear
+//! (`lern_sprache::live`) decides when the user is done and sends his words to the window, and the
+//! voice speaks the tutor's sentences through `cpal`. Talking into the voice stops it here at
+//! once, before the window hears of it. Audio lives in memory only; only text leaves here.
+
+#[cfg(feature = "sprache")]
+mod gemini;
+#[cfg(feature = "sprache")]
+use std::collections::HashMap;
+#[cfg(feature = "sprache")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "sprache")]
+use std::sync::{Arc, Mutex};
+#[cfg(feature = "sprache")]
+use std::time::Duration;
+
+#[cfg(feature = "sprache")]
+use lern_core::ki::KiFehler;
+#[cfg(feature = "sprache")]
+use lern_core::verbindungen::ART_ELEVENLABS;
+#[cfg(feature = "sprache")]
+use lern_core::Vault;
+#[cfg(feature = "sprache")]
+use lern_ki_http::{
+    stimme_fuer, ElevenLabs, ElevenLabsKonfig, Gehoert, HttpFehler, Stimme, TutorFehler,
+    STIMME_ENGLISCH, STIMME_RATE,
+};
+#[cfg(feature = "sprache")]
+use lern_sprache::live::{self, Erkennung, Meldung, Ohr, OhrSchritt, Regeln};
+#[cfg(feature = "sprache")]
+use lern_sprache::{audio, aufschreiben, Erkenner};
+use tauri::ipc::Channel;
+#[cfg(feature = "sprache")]
+use tauri::State;
+
+#[cfg(feature = "sprache")]
+use crate::lautsprecher::{aus_pcm16, umrechnen, Wiedergabe};
+use crate::sprache::HoerenWeg;
+#[cfg(not(feature = "sprache"))]
+use crate::sprache::NICHT_EINGEBAUT;
+#[cfg(feature = "sprache")]
+use crate::sprache::{
+    haenge_text_an, scribe_hinweis, verbinde_text, vorbereite_scribe, wecker, Aufnahme,
+    ScribeFuture, ScribeLeser, ScribeSchreiber, SpracheState, SCRIBE_COMMIT_FRIST,
+};
+#[cfg(feature = "sprache")]
+use crate::AppState;
+
+#[cfg(feature = "sprache")]
+const LAEUFT_SCHON: &str = "Der Live-Modus ist schon an.";
+#[cfg(feature = "sprache")]
+pub const LIVE_OHNE_MODELL: &str = "Für den Live-Modus fehlt das lokale Sprachmodell: Es hört dir zu, ElevenLabs spricht nur. Lade es einmal unter Einstellungen › Sprache.";
+#[cfg(feature = "sprache")]
+pub const MIKROFON_WEG: &str =
+    "Das Mikrofon liefert keinen Ton mehr. Prüfe, ob es noch angeschlossen ist, und schalte den Live-Modus wieder ein.";
+#[cfg(feature = "sprache")]
+const OHNE_STIMME: &str = "Für die Stimme fehlt eine Verbindung zu ElevenLabs. Lege sie unter Einstellungen › Verbindungen an.";
+
+/// One sentence of the voice; setting it stops that sentence at once.
+#[cfg(feature = "sprache")]
+#[derive(Default)]
+pub struct Abbruch {
+    flag: AtomicBool,
+    wecker: tokio::sync::Notify,
+    /// All of it is queued and the next sentence may come: only its end still plays.
+    auslauf: AtomicBool,
+    /// Spoken text of this sentence (plus overlapping tail), used to ignore echo.
+    text: String,
+}
+
+#[cfg(feature = "sprache")]
+impl Abbruch {
+    pub fn mit_text(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+
+    pub fn setze(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+        self.wecker.notify_one();
+    }
+
+    pub fn gesetzt(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+}
+
+/// The sentence the voice speaks right now, if any.
+#[cfg(feature = "sprache")]
+pub type Satz = Arc<Mutex<Option<Arc<Abbruch>>>>;
+
+#[cfg(feature = "sprache")]
+fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the voice is speaking: then the ear needs louder speech and silence does not count.
+#[cfg(feature = "sprache")]
+pub fn spricht(satz: &Satz) -> bool {
+    sperre(satz).as_ref().is_some_and(|a| !a.gesetzt())
+}
+
+/// Text the voice is speaking right now, or empty when silent.
+#[cfg(feature = "sprache")]
+pub fn gesprochener_text(satz: &Satz) -> String {
+    sperre(satz)
+        .as_ref()
+        .filter(|a| !a.gesetzt())
+        .map(|a| a.text.clone())
+        .unwrap_or_default()
+}
+
+/// Formats one diagnostic log line explaining what triggered a live interruption.
+#[cfg(feature = "sprache")]
+pub(crate) fn abbruch_protokoll_zeile(
+    ausloeser: &str,
+    tutor_spricht: bool,
+    pegel_db: i32,
+    text: &str,
+) -> String {
+    format!(
+        "Live-Abbruch: ausloeser={ausloeser}, tutor_spricht={tutor_spricht}, pegel={pegel_db} dBFS, text={text:?}"
+    )
+}
+
+/// Stops the voice mid-word.
+#[cfg(feature = "sprache")]
+pub fn verstumme(satz: &Satz) {
+    if let Some(a) = sperre(satz).take() {
+        a.setze();
+    }
+}
+
+#[cfg(feature = "sprache")]
+#[derive(Default)]
+pub struct LiveState {
+    /// Set to end the live mode; its thread sets it too when it ends by itself.
+    ende: Mutex<Option<Arc<AtomicBool>>>,
+    satz: Satz,
+    /// Library voices found once per run: their IDs do not change.
+    stimmen: Mutex<HashMap<&'static str, Stimme>>,
+    /// The silent stream of [`halte_wach`]; every sentence plays through it.
+    wach: Mutex<Option<Arc<Wiedergabe>>>,
+    /// Sentences made once by [`stimme_vorbereiten`] and kept for the run, by voice: the short
+    /// acknowledgements of the live mode (LF1) play at once and cost nothing again.
+    vorrat: Mutex<HashMap<(&'static str, String), Pcm16>>,
+}
+
+/// One sentence as ElevenLabs sent it: 16-bit samples at [`STIMME_RATE`].
+#[cfg(feature = "sprache")]
+type Pcm16 = Arc<Vec<u8>>;
+
+#[cfg(not(feature = "sprache"))]
+#[derive(Default)]
+pub struct LiveState(());
+
+/// Holds one silent output stream open for the rest of the run, so the sound server never
+/// suspends the speakers between two answers: waking a suspended HDMI sink (the user's monitor)
+/// mutes the first word while the screen locks onto the audio again. Adds no delay; a device that
+/// does not open is tried again next time.
+// shortcut: stays on the output that was default when it opened; reopen it on a change of the
+// default output if the first word goes missing after switching speakers.
+#[cfg(feature = "sprache")]
+fn halte_wach<T>(wach: &Mutex<Option<T>>, oeffne: impl FnOnce() -> Result<T, String>) {
+    let mut w = sperre(wach);
+    if w.is_none() {
+        *w = oeffne().ok();
+    }
+}
+
+/// No audio at all for this long ends the live mode: the device is gone (USB pulled).
+#[cfg(all(feature = "sprache", not(test)))]
+const STUMM_NACH: Duration = Duration::from_secs(5);
+#[cfg(all(feature = "sprache", test))]
+const STUMM_NACH: Duration = Duration::from_millis(300);
+
+/// Listens until `ende` is set or the ear says "aus". Talking into the voice stops it before
+/// [`Meldung::Beginnt`] goes out. An error of the recognition or a microphone that delivers
+/// nothing ends the live mode with its sentence.
+#[cfg(feature = "sprache")]
+pub fn hoere(
+    mut aufnahme: Box<dyn Aufnahme>,
+    mut ohr: Ohr,
+    erkenner: &mut dyn Erkenner,
+    ende: &AtomicBool,
+    satz: &Satz,
+    melde: &mut dyn FnMut(Meldung),
+) {
+    let mut stumm_seit: Option<std::time::Instant> = None;
+    while !ende.load(Ordering::SeqCst) {
+        let a = aufnahme.nimm();
+        if a.mono.is_empty() {
+            // A working microphone delivers silence too; nothing at all means it is gone.
+            if stumm_seit
+                .get_or_insert_with(std::time::Instant::now)
+                .elapsed()
+                >= STUMM_NACH
+            {
+                melde(Meldung::Fehler {
+                    text: MIKROFON_WEG.into(),
+                });
+                ende.store(true, Ordering::SeqCst);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            continue;
+        }
+        stumm_seit = None;
+        // shortcut: each piece is brought to 16 kHz on its own (a sample lost at the border at
+        // 44.1 kHz); keep the raw turn and convert it once if recognition suffers.
+        let pcm = audio::auf_16k(&a.mono, a.rate);
+        let tutor_spricht = spricht(satz);
+        let tutor_text = gesprochener_text(satz);
+        let gehoert = ohr.hoere_mit_echo(&pcm, tutor_spricht, &tutor_text, erkenner);
+        // A batch recognition can return after the live session has been stopped.
+        if ende.load(Ordering::SeqCst) {
+            break;
+        }
+        match gehoert {
+            Ok(meldungen) => {
+                for m in meldungen {
+                    let aus = m == Meldung::Aus;
+                    if let Meldung::Beginnt {
+                        ausloeser,
+                        text,
+                        pegel_db,
+                    } = &m
+                    {
+                        eprintln!(
+                            "{}",
+                            abbruch_protokoll_zeile(ausloeser, tutor_spricht, *pegel_db, text)
+                        );
+                        verstumme(satz);
+                    }
+                    melde(m);
+                    if aus {
+                        ende.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            Err(e) => {
+                melde(Meldung::Fehler {
+                    text: e.to_string(),
+                });
+                ende.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// Takes the slot of the one live mode, or says that it is on.
+#[cfg(feature = "sprache")]
+fn beginne(state: &LiveState) -> Result<Arc<AtomicBool>, String> {
+    let mut ende = sperre(&state.ende);
+    if ende.as_ref().is_some_and(|e| !e.load(Ordering::SeqCst)) {
+        return Err(LAEUFT_SCHON.to_string());
+    }
+    let neu = Arc::new(AtomicBool::new(false));
+    *ende = Some(Arc::clone(&neu));
+    Ok(neu)
+}
+
+#[cfg(feature = "sprache")]
+type ScribePaar = (Box<dyn ScribeSchreiber>, Box<dyn ScribeLeser>);
+
+#[cfg(feature = "sprache")]
+fn melde_beginn(
+    ohr: &mut Ohr,
+    satz: &Satz,
+    ausloeser: &str,
+    text: &str,
+    melde: &mut dyn FnMut(Meldung),
+) {
+    if ohr.bestaetige(text) {
+        let m = ohr.melde_beginnt(ausloeser, text);
+        if let Meldung::Beginnt {
+            ausloeser,
+            text,
+            pegel_db,
+        } = &m
+        {
+            eprintln!(
+                "{}",
+                abbruch_protokoll_zeile(ausloeser, spricht(satz), *pegel_db, text)
+            );
+        }
+        verstumme(satz);
+        melde(m);
+    }
+}
+
+#[cfg(feature = "sprache")]
+fn melde_teil(
+    ohr: &mut Ohr,
+    satz: &Satz,
+    ausloeser: &str,
+    text: String,
+    melde: &mut dyn FnMut(Meldung),
+) {
+    melde_beginn(ohr, satz, ausloeser, &text, melde);
+    if ohr.bestaetigt() {
+        melde(Meldung::Teil { text });
+    }
+}
+
+#[cfg(feature = "sprache")]
+async fn warte_scribe_fertig(
+    leser: &mut dyn ScribeLeser,
+    praefix: &str,
+    letztes_teil: &mut String,
+    ohr: &mut Ohr,
+    satz: &Satz,
+    melde: &mut (dyn FnMut(Meldung) + Send),
+) -> Result<String, HttpFehler> {
+    let mut frist = wecker(SCRIBE_COMMIT_FRIST);
+    loop {
+        tokio::select! {
+            _ = &mut frist => return Ok(std::mem::take(letztes_teil)),
+            g = leser.naechstes() => match g? {
+                Some(Gehoert::Teil(t)) => {
+                    *letztes_teil = t;
+                    melde_teil(ohr, satz, "scribe_teil", verbinde_text(praefix, letztes_teil), melde);
+                }
+                Some(Gehoert::Fertig { text, .. }) => {
+                    letztes_teil.clear();
+                    return Ok(text);
+                }
+                None => return Ok(std::mem::take(letztes_teil)),
+            }
+        }
+    }
+}
+
+/// Switches an active live session from Scribe to local recognition, loading the local model on a
+/// blocking worker so Tokio workers stay free for TTS and stop commands.
+#[cfg(feature = "sprache")]
+async fn schalte_auf_lokal<L>(
+    grund: &str,
+    vault: &Vault,
+    offen: &mut Option<ScribePaar>,
+    lokal: &mut Option<Box<dyn Erkenner + Send>>,
+    lade_lokal: &mut Option<L>,
+    ende: &AtomicBool,
+    melde: &mut (dyn FnMut(Meldung) + Send),
+) -> bool
+where
+    L: FnOnce() -> Result<Box<dyn Erkenner + Send>, String> + Send + 'static,
+{
+    if let Some((mut s, _)) = offen.take() {
+        let _ = s.buche(vault);
+    }
+    melde(Meldung::Hinweis {
+        text: scribe_hinweis(grund),
+    });
+    if lokal.is_some() {
+        return true;
+    }
+    let lade = lade_lokal.take().expect("called once");
+    let geladen = tauri::async_runtime::spawn_blocking(lade)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    match geladen {
+        Ok(e) => {
+            *lokal = Some(e);
+            true
+        }
+        Err(e) => {
+            melde(Meldung::Fehler { text: e });
+            ende.store(true, Ordering::SeqCst);
+            false
+        }
+    }
+}
+
+#[cfg(feature = "sprache")]
+async fn erkenne_lokal(
+    lokal: &mut Option<Box<dyn Erkenner + Send>>,
+    pcm: &[f32],
+) -> Result<String, String> {
+    let mut erkenner = lokal.take().expect("local model loaded");
+    let pcm = pcm.to_vec();
+    let (erkenner, text) = tauri::async_runtime::spawn_blocking(move || {
+        let text = aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {});
+        (erkenner, text)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    *lokal = Some(erkenner);
+    text.map_err(|e| e.to_string())
+}
+
+/// Live mode via ElevenLabs Scribe: local VAD + rules (`Ohr`), audio is sent to Scribe only while
+/// speaking so partial transcripts stream live, costs are booked per turn, and any error or limit
+/// falls back seamlessly to local recognition with a German notice.
+#[cfg(feature = "sprache")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn hoere_scribe<F, L>(
+    mut aufnahme: Box<dyn Aufnahme>,
+    regeln: Regeln,
+    erkennung: Erkennung,
+    ende: Arc<AtomicBool>,
+    satz: Satz,
+    vault: Vault,
+    mut offen: Option<ScribePaar>,
+    mut oeffne_scribe: F,
+    lade_lokal: L,
+    mut melde: Box<dyn FnMut(Meldung) + Send>,
+) where
+    F: FnMut() -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> + Send,
+    L: FnOnce() -> Result<Box<dyn Erkenner + Send>, String> + Send + 'static,
+{
+    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Vec<f32>, ()>>();
+    let ende_mikro = Arc::clone(&ende);
+    std::thread::spawn(move || {
+        let mut stumm_seit: Option<std::time::Instant> = None;
+        while !ende_mikro.load(Ordering::SeqCst) {
+            let a = aufnahme.nimm();
+            if a.mono.is_empty() {
+                if stumm_seit
+                    .get_or_insert_with(std::time::Instant::now)
+                    .elapsed()
+                    >= STUMM_NACH
+                {
+                    let _ = audio_tx.send(Err(()));
+                    ende_mikro.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+                continue;
+            }
+            stumm_seit = None;
+            let _ = audio_tx.send(Ok(audio::auf_16k(&a.mono, a.rate)));
+        }
+    });
+
+    let mut ohr = Ohr::neu(regeln, erkennung);
+    let mut praefix = String::new();
+    let mut letztes_teil = String::new();
+    let mut lokal: Option<Box<dyn Erkenner + Send>> = None;
+    let mut lade_lokal = Some(lade_lokal);
+
+    'hoeren: loop {
+        let eingang = if let Some((_, ref mut leser)) = offen {
+            // Biased: what the server says comes first, so a closed idle session is dropped
+            // before the next piece of audio opens a turn.
+            tokio::select! {
+                biased;
+                g = leser.naechstes() => {
+                    match g {
+                        Ok(Some(Gehoert::Teil(t))) if ohr.redet() => {
+                            letztes_teil = t;
+                            melde_teil(
+                                &mut ohr,
+                                &satz,
+                                "scribe_teil",
+                                verbinde_text(&praefix, &letztes_teil),
+                                melde.as_mut(),
+                            );
+                        }
+                        Ok(Some(Gehoert::Fertig { text, .. })) if ohr.redet() => {
+                            haenge_text_an(&mut praefix, &text);
+                            letztes_teil.clear();
+                            melde_teil(&mut ohr, &satz, "scribe", praefix.clone(), melde.as_mut());
+                        }
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            if ohr.redet() {
+                                if !schalte_auf_lokal(
+                                    "Verbindung unerwartet beendet",
+                                    &vault,
+                                    &mut offen,
+                                    &mut lokal,
+                                    &mut lade_lokal,
+                                    &ende,
+                                    melde.as_mut(),
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                            } else {
+                                offen = None;
+                            }
+                        }
+                        // Scribe closes a session after 15 s without audio, which is what the
+                        // session opened at the start is after the tutor's first long sentence.
+                        // Between turns that is no failure: the next turn opens a new one. Falling
+                        // back here made the whole live mode listen with the small local model
+                        // from then on.
+                        Err(_) if !ohr.redet() => offen = None,
+                        Err(e) => {
+                            if !schalte_auf_lokal(
+                                &e.to_string(),
+                                &vault,
+                                &mut offen,
+                                &mut lokal,
+                                &mut lade_lokal,
+                                &ende,
+                                melde.as_mut(),
+                            )
+                            .await
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    None
+                },
+                c = audio_rx.recv() => Some(c),
+            }
+        } else {
+            Some(audio_rx.recv().await)
+        };
+
+        let Some(chunk_opt) = eingang else {
+            continue;
+        };
+        let Some(chunk_res) = chunk_opt else {
+            break;
+        };
+        let Ok(pcm) = chunk_res else {
+            melde(Meldung::Fehler {
+                text: MIKROFON_WEG.into(),
+            });
+            ende.store(true, Ordering::SeqCst);
+            break;
+        };
+
+        let tutor_spricht = spricht(&satz);
+        if tutor_spricht {
+            ohr.setze_tutor_text(&gesprochener_text(&satz));
+        }
+        let mut neu_fuer_scribe: Vec<f32> = Vec::new();
+
+        for r in ohr.nimm_rahmen(&pcm) {
+            match ohr.schritt(&r, tutor_spricht) {
+                OhrSchritt::Kandidat => {
+                    praefix.clear();
+                    letztes_teil.clear();
+                    if lokal.is_none() {
+                        if offen.is_none() {
+                            match oeffne_scribe().await {
+                                Ok(paar) => offen = Some(paar),
+                                Err(e) => {
+                                    if !schalte_auf_lokal(
+                                        &e.to_string(),
+                                        &vault,
+                                        &mut offen,
+                                        &mut lokal,
+                                        &mut lade_lokal,
+                                        &ende,
+                                        melde.as_mut(),
+                                    )
+                                    .await
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if let Some((ref mut schreiber, _)) = offen {
+                            if let Err(e) = schreiber.sende(ohr.rede(), false).await {
+                                if !schalte_auf_lokal(
+                                    &e.to_string(),
+                                    &vault,
+                                    &mut offen,
+                                    &mut lokal,
+                                    &mut lade_lokal,
+                                    &ende,
+                                    melde.as_mut(),
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                OhrSchritt::Rede => {
+                    if offen.is_some() {
+                        neu_fuer_scribe.extend_from_slice(&r);
+                    } else if let Some(pcm) = ohr.wortprobe(tutor_spricht && lokal.is_some()) {
+                        match erkenne_lokal(&mut lokal, pcm).await {
+                            Ok(text) => {
+                                melde_beginn(&mut ohr, &satz, "lokal_probe", &text, melde.as_mut())
+                            }
+                            Err(text) => {
+                                melde(Meldung::Fehler { text });
+                                ende.store(true, Ordering::SeqCst);
+                                break 'hoeren;
+                            }
+                        }
+                    }
+                }
+                OhrSchritt::Pruefe => {
+                    if !neu_fuer_scribe.is_empty() {
+                        if let Some((ref mut schreiber, _)) = offen {
+                            if let Err(e) = schreiber.sende(&neu_fuer_scribe, false).await {
+                                if !schalte_auf_lokal(
+                                    &e.to_string(),
+                                    &vault,
+                                    &mut offen,
+                                    &mut lokal,
+                                    &mut lade_lokal,
+                                    &ende,
+                                    melde.as_mut(),
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                        neu_fuer_scribe.clear();
+                    }
+
+                    let mut text_opt: Option<String> = None;
+                    let mut grenze_erreicht = false;
+
+                    if let Some((ref mut schreiber, ref mut leser)) = offen {
+                        let commit = match schreiber.sende(&[], true).await {
+                            Ok(()) => {
+                                warte_scribe_fertig(
+                                    leser.as_mut(),
+                                    &praefix,
+                                    &mut letztes_teil,
+                                    &mut ohr,
+                                    &satz,
+                                    melde.as_mut(),
+                                )
+                                .await
+                            }
+                            Err(e) => Err(e),
+                        };
+                        match commit {
+                            Ok(teil) => {
+                                if let Err(TutorFehler::Ki(KiFehler::StimmeGrenze { .. })) =
+                                    schreiber.buche(&vault)
+                                {
+                                    grenze_erreicht = true;
+                                }
+                                text_opt = Some(verbinde_text(&praefix, &teil));
+                            }
+                            Err(e) => {
+                                if !schalte_auf_lokal(
+                                    &e.to_string(),
+                                    &vault,
+                                    &mut offen,
+                                    &mut lokal,
+                                    &mut lade_lokal,
+                                    &ende,
+                                    melde.as_mut(),
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    let (text, ausloeser) = match text_opt {
+                        Some(t) => (t, "scribe"),
+                        None => {
+                            if lokal.is_none() {
+                                break;
+                            }
+                            match erkenne_lokal(&mut lokal, ohr.rede()).await {
+                                Ok(t) => (t, "lokal"),
+                                Err(text) => {
+                                    melde(Meldung::Fehler { text });
+                                    ende.store(true, Ordering::SeqCst);
+                                    break 'hoeren;
+                                }
+                            }
+                        }
+                    };
+
+                    melde_beginn(&mut ohr, &satz, ausloeser, &text, melde.as_mut());
+                    let meldung = ohr.gehoert(text.clone());
+                    if !ohr.redet() {
+                        if let Some(m) = meldung {
+                            melde(m);
+                        }
+                        praefix.clear();
+                        letztes_teil.clear();
+                        if let Some((schreiber, _)) = offen.take() {
+                            let _ = schreiber.schliesse().await;
+                        }
+                    } else {
+                        // A thinking word like "weil": keep what was heard so far as prefix.
+                        praefix = text;
+                        letztes_teil.clear();
+                    }
+
+                    if grenze_erreicht
+                        && !schalte_auf_lokal(
+                            "Monatsgrenze erreicht",
+                            &vault,
+                            &mut offen,
+                            &mut lokal,
+                            &mut lade_lokal,
+                            &ende,
+                            melde.as_mut(),
+                        )
+                        .await
+                    {
+                        break;
+                    }
+                }
+                OhrSchritt::Aus => {
+                    melde(Meldung::Aus);
+                    ende.store(true, Ordering::SeqCst);
+                    break;
+                }
+                OhrSchritt::Still => {}
+            }
+        }
+
+        if !ende.load(Ordering::SeqCst) && !neu_fuer_scribe.is_empty() {
+            if let Some((ref mut schreiber, _)) = offen {
+                if let Err(e) = schreiber.sende(&neu_fuer_scribe, false).await {
+                    if !schalte_auf_lokal(
+                        &e.to_string(),
+                        &vault,
+                        &mut offen,
+                        &mut lokal,
+                        &mut lade_lokal,
+                        &ende,
+                        melde.as_mut(),
+                    )
+                    .await
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some((mut schreiber, _)) = offen.take() {
+        let _ = schreiber.buche(&vault);
+        let _ = schreiber.schliesse().await;
+    }
+}
+
+#[cfg(feature = "sprache")]
+async fn starte_lokal(
+    variante: lern_sprache::modell::ModellVariante,
+    ordner: std::path::PathBuf,
+    sprache: &SpracheState,
+    satz: Satz,
+    ende: Arc<AtomicBool>,
+    regeln: Regeln,
+    kanal: Channel<Meldung>,
+) -> Result<(), String> {
+    let geladen = tauri::async_runtime::spawn_blocking(move || {
+        lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    let gestartet = geladen.and_then(|e| Ok((e, sprache.mikrofon.starte()?)));
+    let (mut erkenner, aufnahme) = match gestartet {
+        Ok(x) => x,
+        Err(e) => {
+            ende.store(true, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    let ohr = Ohr::neu(regeln, live::earshot());
+    std::thread::spawn(move || {
+        hoere(aufnahme, ohr, erkenner.as_mut(), &ende, &satz, &mut |m| {
+            let _ = kanal.send(m);
+        });
+    });
+    Ok(())
+}
+
+/// Switches the live mode on; its messages go to `kanal` until it is off. With `HoerenWeg::Lokal`
+/// the local model writes his words down; with `HoerenWeg::ElevenLabs` Scribe streams them live
+/// and falls back to the local model on missing key, limit or error.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn live_start(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    sprache: State<'_, SpracheState>,
+    state: State<'_, LiveState>,
+    regeln: Option<Regeln>,
+    weg: Option<HoerenWeg>,
+    kanal: Channel<Meldung>,
+) -> Result<(), String> {
+    let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
+    let regeln = regeln.unwrap_or_default();
+    halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
+
+    if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
+        let ende = beginne(&state)?;
+        let bereit = match vorbereite_scribe(&app, &app_state).await {
+            Ok((client, vault)) => match client.scribe().await {
+                Ok((s, e)) => Ok((
+                    client,
+                    vault,
+                    (
+                        Box::new(s) as Box<dyn ScribeSchreiber>,
+                        Box::new(e) as Box<dyn ScribeLeser>,
+                    ),
+                )),
+                Err(e) => Err(e.to_string()),
+            },
+            Err(e) => Err(e),
+        };
+        match bereit {
+            Ok((client, vault, erste)) => {
+                let aufnahme = match sprache.mikrofon.starte() {
+                    Ok(a) => a,
+                    Err(e) => {
+                        ende.store(true, Ordering::SeqCst);
+                        return Err(e);
+                    }
+                };
+                let satz = Arc::clone(&state.satz);
+                let lade_lokal = move || {
+                    if !variante.vorhanden(&ordner) {
+                        return Err(LIVE_OHNE_MODELL.to_string());
+                    }
+                    lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
+                };
+                tauri::async_runtime::spawn(async move {
+                    let oeffne =
+                        move || -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> {
+                            let c = client.clone();
+                            Box::pin(async move {
+                                c.scribe().await.map(|(s, e)| {
+                                    (
+                                        Box::new(s) as Box<dyn ScribeSchreiber>,
+                                        Box::new(e) as Box<dyn ScribeLeser>,
+                                    )
+                                })
+                            })
+                        };
+                    hoere_scribe(
+                        aufnahme,
+                        regeln,
+                        live::earshot(),
+                        ende,
+                        satz,
+                        vault,
+                        Some(erste),
+                        oeffne,
+                        lade_lokal,
+                        Box::new(move |m| {
+                            let _ = kanal.send(m);
+                        }),
+                    )
+                    .await;
+                });
+                return Ok(());
+            }
+            Err(grund) => {
+                let hinweis = scribe_hinweis(&grund);
+                let _ = kanal.send(Meldung::Hinweis {
+                    text: hinweis.clone(),
+                });
+                if !variante.vorhanden(&ordner) {
+                    ende.store(true, Ordering::SeqCst);
+                    return Err(format!("{hinweis} {LIVE_OHNE_MODELL}"));
+                }
+                return starte_lokal(
+                    variante,
+                    ordner,
+                    &sprache,
+                    Arc::clone(&state.satz),
+                    ende,
+                    regeln,
+                    kanal,
+                )
+                .await;
+            }
+        }
+    }
+
+    if !variante.vorhanden(&ordner) {
+        return Err(LIVE_OHNE_MODELL.to_string());
+    }
+    let ende = beginne(&state)?;
+    starte_lokal(
+        variante,
+        ordner,
+        &sprache,
+        Arc::clone(&state.satz),
+        ende,
+        regeln,
+        kanal,
+    )
+    .await
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn live_start(
+    _regeln: Option<serde_json::Value>,
+    _weg: Option<HoerenWeg>,
+    _kanal: Channel<serde_json::Value>,
+) -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn gemini_live_start(
+    app: tauri::AppHandle,
+    state: State<'_, LiveState>,
+    regeln: Option<Regeln>,
+    kanal: Channel<Meldung>,
+    turn: Channel<gemini::LiveTurn>,
+) -> Result<(), String> {
+    gemini::start(app, state, regeln, kanal, turn).await
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn gemini_live_start(
+    _regeln: Option<serde_json::Value>,
+    _kanal: Channel<serde_json::Value>,
+    _turn: Channel<serde_json::Value>,
+) -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn live_stopp(state: State<'_, LiveState>) -> Result<(), String> {
+    stop_session(&state);
+    Ok(())
+}
+
+#[cfg(feature = "sprache")]
+pub(crate) fn stop_session(state: &LiveState) {
+    if let Some(e) = sperre(&state.ende).take() {
+        e.store(true, Ordering::SeqCst);
+    }
+    verstumme(&state.satz);
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn live_stopp() -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+#[cfg(feature = "sprache")]
+pub(crate) async fn elevenlabs(app: &tauri::AppHandle) -> Result<ElevenLabs, String> {
+    let alle = crate::verbindungen::lade_aus(&crate::sicherung::daten_ordner(app)?)?;
+    let v = alle
+        .verbindungen
+        .into_iter()
+        .find(|v| v.art == ART_ELEVENLABS)
+        .ok_or(OHNE_STIMME)?;
+    let key = crate::verbindungen::key(&v, false)
+        .await?
+        .ok_or("Für die Stimme liegt kein Schlüssel im Schlüsselbund.")?;
+    ElevenLabs::neu(&key, ElevenLabsKonfig::default()).map_err(|e| e.to_string())
+}
+
+/// Speaks one sentence and returns once it is heard to its end, or cut off (`stimme_still`, a
+/// new sentence, or the user talking into it). `sprache` (ISO 639-1) picks the voice; German
+/// without it. Costs go to `ausgaben/` behind the limit of ElevenLabs. `seit_ms`: how long ago his
+/// sentence ended in the live mode; the time to the first sound then goes to the log (LF1).
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn stimme_sprich(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    state: State<'_, LiveState>,
+    satz: String,
+    sprache: Option<String>,
+    seit_ms: Option<u64>,
+) -> Result<(), String> {
+    let satz = lern_core::bretter::block::sprechtext(&satz);
+    if satz.is_empty() {
+        return Ok(());
+    }
+    let name = stimme_fuer(sprache.as_deref());
+    let beginn = std::time::Instant::now();
+    let mut gemessen = seit_ms.map(|ms| (ms, satz.clone()));
+    let mut erster_ton = move || {
+        if let Some((ms, satz)) = gemessen.take() {
+            eprintln!("{}", erster_ton_zeile(ms, beginn.elapsed(), &satz));
+        }
+    };
+    halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
+    // One stream for all sentences, so the next one queues right behind the end of this one.
+    let wach = sperre(&state.wach).clone();
+    let oeffne = || match wach {
+        Some(w) => Ok(w as Arc<dyn Ausgabe>),
+        None => Wiedergabe::oeffne().map(|w| Arc::new(w) as Arc<dyn Ausgabe>),
+    };
+    let gemacht = sperre(&state.vorrat).get(&(name, satz.clone())).cloned();
+    if let Some(pcm) = gemacht {
+        return sprich_mit(
+            &state.satz,
+            satz.clone(),
+            oeffne,
+            move |mut ton, rate| async move {
+                erster_ton();
+                ton(&umrechnen(&aus_pcm16(&pcm), STIMME_RATE, rate));
+                Ok(())
+            },
+        )
+        .await;
+    }
+    let vault = crate::aktueller_vault(&app_state)?;
+    let client = elevenlabs(&app).await?;
+    let stimme = stimme_von(&client, &state, name).await?;
+    let code = if name == STIMME_ENGLISCH { "en" } else { "de" };
+    sprich_mit(
+        &state.satz,
+        satz.clone(),
+        oeffne,
+        move |mut ton, rate| async move {
+            let mut bytes = |b: &[u8]| {
+                erster_ton();
+                ton(&umrechnen(&aus_pcm16(b), STIMME_RATE, rate))
+            };
+            client
+                .sprich_bezahlt(&vault, &satz, &stimme, code, &mut bytes)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        },
+    )
+    .await
+}
+
+/// The line for the log: from the end of his sentence to the tutor's first sound.
+#[cfg(feature = "sprache")]
+fn erster_ton_zeile(seit_ms: u64, danach: Duration, satz: &str) -> String {
+    let ms = seit_ms.saturating_add(danach.as_millis() as u64);
+    format!("Live: {ms} ms vom Satzende bis zum ersten Ton („{satz}“)")
+}
+
+/// The library voice by name, found once per run: its ID does not change.
+#[cfg(feature = "sprache")]
+async fn stimme_von(
+    client: &ElevenLabs,
+    state: &LiveState,
+    name: &'static str,
+) -> Result<Stimme, String> {
+    let gemerkt = sperre(&state.stimmen).get(name).cloned();
+    if let Some(s) = gemerkt {
+        return Ok(s);
+    }
+    let s = client
+        .stimme_suchen(name)
+        .await
+        .map_err(|e| e.to_string())?;
+    sperre(&state.stimmen).insert(name, s.clone());
+    Ok(s)
+}
+
+/// Makes the German sentences once and keeps them for the run (LF1), so [`stimme_sprich`] plays
+/// them without waiting for ElevenLabs. Sentences already kept cost nothing.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn stimme_vorbereiten(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    state: State<'_, LiveState>,
+    saetze: Vec<String>,
+) -> Result<(), String> {
+    let vault = crate::aktueller_vault(&app_state)?;
+    let client = elevenlabs(&app).await?;
+    let name = stimme_fuer(None);
+    let stimme = stimme_von(&client, &state, name).await?;
+    for satz in saetze {
+        let satz = lern_core::bretter::block::sprechtext(&satz);
+        if satz.is_empty() || sperre(&state.vorrat).contains_key(&(name, satz.clone())) {
+            continue;
+        }
+        let mut pcm = Vec::new();
+        client
+            .sprich_bezahlt(&vault, &satz, &stimme, "de", &mut |b: &[u8]| {
+                pcm.extend_from_slice(b)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        sperre(&state.vorrat).insert((name, satz), Arc::new(pcm));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn stimme_vorbereiten(_saetze: Vec<String>) -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+/// The speakers as [`sprich_mit`] needs them, so it runs in tests without a device.
+#[cfg(feature = "sprache")]
+pub trait Ausgabe: Send + Sync {
+    /// Queues mono samples at [`rate`](Self::rate).
+    fn gib(&self, pcm: &[f32]);
+    /// Samples queued and not yet taken by the device.
+    fn uebrig(&self) -> usize;
+    fn rate(&self) -> u32;
+    fn still(&self);
+}
+
+#[cfg(feature = "sprache")]
+impl Ausgabe for Wiedergabe {
+    fn gib(&self, pcm: &[f32]) {
+        Wiedergabe::gib(self, pcm)
+    }
+    fn uebrig(&self) -> usize {
+        Wiedergabe::uebrig(self)
+    }
+    fn rate(&self) -> u32 {
+        Wiedergabe::rate(self)
+    }
+    fn still(&self) {
+        Wiedergabe::still(self)
+    }
+}
+
+/// Where the voice's samples go, at the rate of the device.
+#[cfg(feature = "sprache")]
+pub type Ton = Box<dyn FnMut(&[f32]) + Send>;
+
+/// What the device gets beyond the length of what is queued before the wait gives up: a device
+/// that stopped asking for samples (headphones gone) must not hang the step.
+#[cfg(feature = "sprache")]
+pub const NACHLAUF: Duration = Duration::from_secs(1);
+
+/// How much of a sentence is still to play when the next one is asked for. Each sentence is a new
+/// call to ElevenLabs: about 0.2 s until its server answers at all (measured on the user's PC in
+/// 0.8.12) plus the model's first audio. Waiting for the end put that silence between every two
+/// sentences: the stutter. The step of the board goes on this much early, too.
+#[cfg(feature = "sprache")]
+pub const UEBERGABE: Duration = Duration::from_millis(700);
+
+/// Until the queued voice is heard, cut off, taken over by the next sentence, or its length plus
+/// [`NACHLAUF`] is over; `weiter` goes once only [`UEBERGABE`] is left. Until it ends the sentence
+/// holds `slot`, so the ear hears the tutor speaking to the last word.
+#[cfg(feature = "sprache")]
+fn warte(
+    slot: &Satz,
+    abbruch: &Arc<Abbruch>,
+    ausgabe: &dyn Ausgabe,
+    weiter: tokio::sync::oneshot::Sender<()>,
+) {
+    let rate = ausgabe.rate().max(1);
+    let laenge = ausgabe.uebrig() as f64 / f64::from(rate);
+    let frist = std::time::Instant::now() + Duration::from_secs_f64(laenge) + NACHLAUF;
+    let uebergabe = (f64::from(rate) * UEBERGABE.as_secs_f64()) as usize;
+    let eigen = || {
+        sperre(slot)
+            .as_ref()
+            .is_some_and(|a| Arc::ptr_eq(a, abbruch))
+    };
+    let mut weiter = Some(weiter);
+    while !abbruch.gesetzt() && ausgabe.uebrig() > 0 && std::time::Instant::now() < frist && eigen()
+    {
+        if ausgabe.uebrig() <= uebergabe {
+            if let Some(w) = weiter.take() {
+                abbruch.auslauf.store(true, Ordering::SeqCst);
+                let _ = w.send(());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut jetzt = sperre(slot);
+    // A next sentence plays right behind this one; its queue is not ours to clear.
+    if jetzt.as_ref().is_some_and(|a| !Arc::ptr_eq(a, abbruch)) {
+        return;
+    }
+    ausgabe.still();
+    *jetzt = None;
+}
+
+/// One sentence: takes the place of the sentence before, lets `sprich` fill the speakers (it gets
+/// the samples' way in and the device's rate) and returns once only [`UEBERGABE`] is left to hear.
+/// Keeps `satz_text` on the slot so echoed words never interrupt.
+#[cfg(feature = "sprache")]
+pub async fn sprich_mit<F>(
+    slot: &Satz,
+    satz_text: String,
+    oeffne: impl FnOnce() -> Result<Arc<dyn Ausgabe>, String>,
+    sprich: impl FnOnce(Ton, u32) -> F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
+    // Only an open device makes him "speaking": otherwise the ear would wait for louder speech
+    // and never count silence again.
+    let ausgabe = oeffne()?;
+    let abbruch = {
+        let mut guard = sperre(slot);
+        let voller_text = match guard.as_ref() {
+            Some(alt) if alt.auslauf.load(Ordering::SeqCst) && !alt.text.is_empty() => {
+                if satz_text.is_empty() {
+                    alt.text.clone()
+                } else {
+                    format!("{} {satz_text}", alt.text)
+                }
+            }
+            _ => satz_text,
+        };
+        let neu = Arc::new(Abbruch::mit_text(voller_text));
+        if let Some(alt) = guard.replace(Arc::clone(&neu)) {
+            // Only its end still plays: this one comes right behind it. Otherwise it is cut.
+            if !alt.auslauf.load(Ordering::SeqCst) {
+                alt.setze();
+                ausgabe.still();
+            }
+        }
+        neu
+    };
+    let ton: Ton = {
+        let ausgabe = Arc::clone(&ausgabe);
+        let abbruch = Arc::clone(&abbruch);
+        Box::new(move |pcm: &[f32]| {
+            if !abbruch.gesetzt() {
+                ausgabe.gib(pcm)
+            }
+        })
+    };
+    // Never dropped when cut off: the text is at ElevenLabs already, and only a call that ends
+    // is booked in `ausgaben/`. It runs on by itself; its audio after the cut goes nowhere.
+    let (fertig, gesprochen) = tokio::sync::oneshot::channel();
+    let lauf = sprich(ton, ausgabe.rate());
+    tauri::async_runtime::spawn(async move {
+        let _ = fertig.send(lauf.await);
+    });
+    let ergebnis = tokio::select! {
+        r = gesprochen => r.unwrap_or(Ok(())),
+        _ = abbruch.wecker.notified() => Ok(()),
+    };
+    if ergebnis.is_err() {
+        // What came of a failed sentence does not play on.
+        abbruch.setze();
+    }
+    let (weiter, uebergeben) = tokio::sync::oneshot::channel();
+    let slot = Arc::clone(slot);
+    tauri::async_runtime::spawn_blocking(move || warte(&slot, &abbruch, ausgabe.as_ref(), weiter));
+    // Also when `warte` ends without handing over: its sender is gone then.
+    let _ = uebergeben.await;
+    ergebnis
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn stimme_sprich(
+    _satz: String,
+    _sprache: Option<String>,
+    _seit_ms: Option<u64>,
+) -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+/// Stops the sentence the voice is speaking.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn stimme_still(state: State<'_, LiveState>) -> Result<(), String> {
+    verstumme(&state.satz);
+    Ok(())
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn stimme_still() -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+#[cfg(all(test, feature = "sprache"))]
+mod tests {
+    use super::*;
+    use crate::sprache::Aufgenommen;
+    use lern_sprache::Fehler;
+    use std::collections::VecDeque;
+
+    /// A microphone that hands out prepared pieces at 16 kHz, then says the live mode is over.
+    struct Stuecke {
+        stuecke: VecDeque<Vec<f32>>,
+        ende: Arc<AtomicBool>,
+    }
+
+    impl Aufnahme for Stuecke {
+        fn beende(self: Box<Self>) -> Aufgenommen {
+            unreachable!()
+        }
+
+        fn nimm(&mut self) -> Aufgenommen {
+            let mono = self.stuecke.pop_front().unwrap_or_else(|| {
+                self.ende.store(true, Ordering::SeqCst);
+                Vec::new()
+            });
+            Aufgenommen { mono, rate: 16_000 }
+        }
+    }
+
+    struct Text(&'static str);
+    impl Erkenner for Text {
+        fn erkenne(&mut self, _: &[f32]) -> Result<String, Fehler> {
+            Ok(self.0.into())
+        }
+    }
+
+    fn laut(ms: usize) -> Vec<f32> {
+        (0..ms * 16).map(|i| 0.3 * (i as f32 * 0.3).sin()).collect()
+    }
+
+    fn lauf(teile: Vec<Vec<f32>>, satz: &Satz, regeln: Regeln, text: &'static str) -> Vec<Meldung> {
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: teile.into(),
+            ende: Arc::clone(&ende),
+        });
+        let pegel = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        let mut meldungen = Vec::new();
+        hoere(
+            aufnahme,
+            Ohr::neu(regeln, pegel),
+            &mut Text(text),
+            &ende,
+            satz,
+            &mut |m| meldungen.push(m),
+        );
+        meldungen
+    }
+
+    #[test]
+    fn the_log_line_counts_from_the_end_of_his_sentence() {
+        let zeile = erster_ton_zeile(900, Duration::from_millis(350), "Ja, Moment.");
+        assert_eq!(
+            zeile,
+            "Live: 1250 ms vom Satzende bis zum ersten Ton („Ja, Moment.“)"
+        );
+    }
+
+    #[test]
+    fn talking_into_the_voice_stops_it_before_the_window_hears() {
+        let satz: Satz = Arc::default();
+        let abbruch = Arc::new(Abbruch::default());
+        *sperre(&satz) = Some(Arc::clone(&abbruch));
+        assert!(spricht(&satz));
+        let m = lauf(
+            vec![laut(600), vec![0.0; 16 * 1100]],
+            &satz,
+            Regeln::default(),
+            "Moment",
+        );
+        assert_eq!(m.len(), 2, "{m:?}");
+        assert!(
+            matches!(
+                &m[0],
+                Meldung::Beginnt {
+                    ausloeser,
+                    text,
+                    pegel_db,
+                } if ausloeser == "lokal_probe" && text == "Moment" && *pegel_db > -25
+            ),
+            "{m:?}"
+        );
+        assert_eq!(
+            m[1],
+            Meldung::Gehoert {
+                text: "Moment".into()
+            }
+        );
+        assert!(abbruch.gesetzt());
+        assert!(!spricht(&satz));
+    }
+
+    #[test]
+    fn tutor_voice_echo_does_not_stop_local_voice() {
+        let abbruch = Arc::new(Abbruch::mit_text(
+            "Das elektrische Feld zeigt nach außen.".into(),
+        ));
+        let satz = Arc::new(Mutex::new(Some(Arc::clone(&abbruch))));
+        let m = lauf(
+            vec![laut(650), vec![0.0; 16 * 1100]],
+            &satz,
+            Regeln::default(),
+            "elektrische Feld zeigt",
+        );
+        assert!(m.is_empty(), "{m:?}");
+        assert!(!abbruch.gesetzt());
+    }
+
+    #[test]
+    fn plan_b_keeps_voice_playing_while_tutor_speaks() {
+        let abbruch = Arc::new(Abbruch::mit_text("Hallo".into()));
+        let satz = Arc::new(Mutex::new(Some(Arc::clone(&abbruch))));
+        let regeln = Regeln {
+            unterbrechen_erlaubt: false,
+            ..Regeln::default()
+        };
+        let m = lauf(
+            vec![laut(800), vec![0.0; 16 * 1100]],
+            &satz,
+            regeln,
+            "Stopp",
+        );
+        assert!(m.is_empty(), "{m:?}");
+        assert!(!abbruch.gesetzt());
+    }
+
+    #[test]
+    fn interruption_protocol_line_names_trigger_level_and_text() {
+        let zeile = abbruch_protokoll_zeile("scribe_teil", true, -14, "Warum zeigt");
+        assert!(zeile.contains("ausloeser=scribe_teil"), "{zeile}");
+        assert!(zeile.contains("tutor_spricht=true"), "{zeile}");
+        assert!(zeile.contains("pegel=-14 dBFS"), "{zeile}");
+        assert!(zeile.contains("Warum zeigt"), "{zeile}");
+    }
+
+    #[test]
+    fn a_local_transcript_without_a_word_leaves_the_voice_playing() {
+        let abbruch = Arc::new(Abbruch::default());
+        let satz = Arc::new(Mutex::new(Some(Arc::clone(&abbruch))));
+        let m = lauf(
+            vec![laut(650), vec![0.0; 16 * 1100]],
+            &satz,
+            Regeln::default(),
+            "…",
+        );
+        assert!(m.is_empty(), "{m:?}");
+        assert!(!abbruch.gesetzt());
+    }
+
+    #[test]
+    fn silence_switches_it_off_and_ends_the_loop() {
+        let satz: Satz = Arc::default();
+        let regeln = Regeln {
+            aus_nach_s: 1,
+            ..Regeln::default()
+        };
+        let m = lauf(vec![vec![0.0; 16 * 1100], laut(600)], &satz, regeln, "nie");
+        assert_eq!(m, [Meldung::Aus], "nothing after aus is heard");
+    }
+
+    #[test]
+    fn only_one_live_mode_and_a_new_one_after_it_ended() {
+        let state = LiveState::default();
+        let ende = beginne(&state).unwrap();
+        assert_eq!(beginne(&state).unwrap_err(), LAEUFT_SCHON);
+        ende.store(true, Ordering::SeqCst);
+        beginne(&state).unwrap();
+    }
+
+    #[test]
+    fn a_new_sentence_or_silence_stops_the_old_one() {
+        let satz: Satz = Arc::default();
+        verstumme(&satz);
+        let a = Arc::new(Abbruch::default());
+        *sperre(&satz) = Some(Arc::clone(&a));
+        verstumme(&satz);
+        assert!(a.gesetzt());
+        assert!(sperre(&satz).is_none());
+    }
+
+    #[test]
+    fn a_microphone_that_delivers_nothing_ends_the_live_mode_with_a_sentence() {
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: VecDeque::new(),
+            ende: Arc::new(AtomicBool::new(false)),
+        });
+        let mut meldungen = Vec::new();
+        hoere(
+            aufnahme,
+            Ohr::neu(Regeln::default(), Box::new(|_: &[f32]| false)),
+            &mut Text("nie"),
+            &ende,
+            &Satz::default(),
+            &mut |m| meldungen.push(m),
+        );
+        assert_eq!(
+            meldungen,
+            [Meldung::Fehler {
+                text: MIKROFON_WEG.into()
+            }]
+        );
+        assert!(ende.load(Ordering::SeqCst));
+    }
+
+    /// Speakers in a test: `abrufen` false is a device that stopped asking for samples.
+    #[derive(Default)]
+    struct Probe {
+        gegeben: Mutex<Vec<f32>>,
+        abrufen: bool,
+    }
+
+    impl Ausgabe for Probe {
+        fn gib(&self, pcm: &[f32]) {
+            sperre(&self.gegeben).extend_from_slice(pcm);
+        }
+        fn uebrig(&self) -> usize {
+            if self.abrufen {
+                0
+            } else {
+                sperre(&self.gegeben).len()
+            }
+        }
+        fn rate(&self) -> u32 {
+            1_000
+        }
+        fn still(&self) {}
+    }
+
+    fn warte_auf<T>(f: impl std::future::Future<Output = T>) -> T {
+        tauri::async_runtime::block_on(f)
+    }
+
+    #[test]
+    fn a_cut_off_sentence_returns_at_once_but_its_call_runs_on_and_is_booked() {
+        let slot: Satz = Arc::default();
+        let ausgabe = Arc::new(Probe {
+            abrufen: true,
+            ..Probe::default()
+        });
+        let (los, freigabe) = tokio::sync::oneshot::channel::<()>();
+        let (gebucht, ist_gebucht) = tokio::sync::oneshot::channel::<()>();
+        let a = Arc::clone(&ausgabe);
+        let lauf = {
+            let slot = Arc::clone(&slot);
+            tauri::async_runtime::spawn(async move {
+                sprich_mit(
+                    &slot,
+                    String::new(),
+                    move || Ok(a as Arc<dyn Ausgabe>),
+                    |mut ton, _| async move {
+                        let _ = freigabe.await;
+                        // Audio after the cut goes nowhere; the call still ends and books.
+                        ton(&[0.5; 10]);
+                        let _ = gebucht.send(());
+                        Ok(())
+                    },
+                )
+                .await
+            })
+        };
+        while !spricht(&slot) {
+            std::thread::yield_now();
+        }
+        verstumme(&slot);
+        assert_eq!(warte_auf(lauf).unwrap(), Ok(()));
+        los.send(()).unwrap();
+        warte_auf(ist_gebucht).expect("the call ran to its end");
+        assert!(sperre(&ausgabe.gegeben).is_empty());
+    }
+
+    #[test]
+    fn the_first_samples_reach_the_speakers_first_and_whole() {
+        let slot: Satz = Arc::default();
+        let ausgabe = Arc::new(Probe {
+            abrufen: true,
+            ..Probe::default()
+        });
+        let a = Arc::clone(&ausgabe);
+        let r = warte_auf(sprich_mit(
+            &slot,
+            String::new(),
+            move || Ok(a as Arc<dyn Ausgabe>),
+            |mut ton, _| async move {
+                ton(&aus_pcm16(&[0x00, 0x40, 0x00, 0xc0]));
+                ton(&[0.5]);
+                Ok(())
+            },
+        ));
+        assert_eq!(r, Ok(()));
+        assert_eq!(*sperre(&ausgabe.gegeben), [0.5, -0.5, 0.5]);
+    }
+
+    #[test]
+    fn one_silent_stream_keeps_the_speakers_awake_for_the_whole_run() {
+        let wach = Mutex::new(None);
+        let mut geoeffnet = 0;
+        halte_wach(&wach, || {
+            geoeffnet += 1;
+            Err("kein Lautsprecher".to_string())
+        });
+        halte_wach(&wach, || {
+            geoeffnet += 1;
+            Ok(1)
+        });
+        halte_wach(&wach, || {
+            geoeffnet += 1;
+            Ok(2)
+        });
+        assert_eq!(geoeffnet, 2);
+        assert_eq!(*sperre(&wach), Some(1));
+    }
+
+    #[test]
+    fn speakers_that_do_not_open_leave_no_sentence_behind() {
+        let slot: Satz = Arc::default();
+        let r = warte_auf(sprich_mit(
+            &slot,
+            String::new(),
+            || Err("kein Lautsprecher".to_string()),
+            |_, _| async { Ok(()) },
+        ));
+        assert_eq!(r, Err("kein Lautsprecher".into()));
+        assert!(!spricht(&slot));
+        assert!(sperre(&slot).is_none());
+    }
+
+    #[test]
+    fn a_device_that_stops_asking_does_not_hang_the_step() {
+        let slot: Satz = Arc::default();
+        let ausgabe = Arc::new(Probe::default());
+        let a = Arc::clone(&ausgabe);
+        let beginn = std::time::Instant::now();
+        let r = warte_auf(sprich_mit(
+            &slot,
+            String::new(),
+            move || Ok(a as Arc<dyn Ausgabe>),
+            |mut ton, _| async move {
+                // 0.2 s of voice at 1 kHz that the device never takes.
+                ton(&[0.1; 200]);
+                Ok(())
+            },
+        ));
+        assert_eq!(r, Ok(()));
+        // Less than the handover is left, so the step goes on at once; the sentence lets go of
+        // the speakers after its length and NACHLAUF.
+        assert!(beginn.elapsed() < NACHLAUF, "{:?}", beginn.elapsed());
+        while spricht(&slot) {
+            assert!(beginn.elapsed() < Duration::from_secs(3), "hangs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(beginn.elapsed() >= NACHLAUF, "{:?}", beginn.elapsed());
+    }
+
+    /// Speakers that play one sample per millisecond from the start of the test.
+    struct Band {
+        gegeben: Mutex<Vec<f32>>,
+        beginn: std::time::Instant,
+        gestillt: AtomicBool,
+    }
+
+    impl Band {
+        fn neu() -> Arc<Self> {
+            Arc::new(Band {
+                gegeben: Mutex::default(),
+                beginn: std::time::Instant::now(),
+                gestillt: AtomicBool::new(false),
+            })
+        }
+    }
+
+    impl Ausgabe for Band {
+        fn gib(&self, pcm: &[f32]) {
+            sperre(&self.gegeben).extend_from_slice(pcm);
+        }
+        fn uebrig(&self) -> usize {
+            let gespielt = self.beginn.elapsed().as_millis() as usize;
+            sperre(&self.gegeben).len().saturating_sub(gespielt)
+        }
+        fn rate(&self) -> u32 {
+            1_000
+        }
+        fn still(&self) {
+            if self.uebrig() > 0 {
+                self.gestillt.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// A sentence of one second whose samples are all `wert`.
+    fn sekunde(
+        slot: &Satz,
+        band: &Arc<Band>,
+        wert: f32,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        let b = Arc::clone(band) as Arc<dyn Ausgabe>;
+        let slot = Arc::clone(slot);
+        async move {
+            sprich_mit(
+                &slot,
+                String::new(),
+                move || Ok(b),
+                move |mut ton, _| async move {
+                    ton(&[wert; 1000]);
+                    Ok(())
+                },
+            )
+            .await
+        }
+    }
+
+    #[test]
+    fn the_next_sentence_is_asked_for_while_the_last_one_ends_and_plays_right_behind_it() {
+        let slot: Satz = Arc::default();
+        let band = Band::neu();
+        assert_eq!(warte_auf(sekunde(&slot, &band, 1.0)), Ok(()));
+        let frueh = band.beginn.elapsed();
+        let rest = Duration::from_secs(1) - UEBERGABE;
+        assert!(
+            frueh >= rest && frueh < rest + Duration::from_millis(150),
+            "{frueh:?}"
+        );
+        assert!(
+            spricht(&slot),
+            "its end still plays: the ear still hears the tutor"
+        );
+        assert_eq!(warte_auf(sekunde(&slot, &band, 2.0)), Ok(()));
+        {
+            let g = sperre(&band.gegeben);
+            assert_eq!((g.len(), g[999], g[1000]), (2000, 1.0, 2.0));
+        }
+        assert!(!band.gestillt.load(Ordering::SeqCst), "nothing was cut");
+        while spricht(&slot) {
+            assert!(band.beginn.elapsed() < Duration::from_secs(4), "hangs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(band.beginn.elapsed() >= Duration::from_secs(2));
+        assert!(!band.gestillt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn talking_into_the_end_of_a_sentence_still_stops_it() {
+        let slot: Satz = Arc::default();
+        let band = Band::neu();
+        assert_eq!(warte_auf(sekunde(&slot, &band, 1.0)), Ok(()));
+        verstumme(&slot);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(band.gestillt.load(Ordering::SeqCst));
+        assert!(!spricht(&slot));
+    }
+
+    #[test]
+    fn missing_local_model_in_live_mode_explains_listening_vs_speaking() {
+        assert!(
+            LIVE_OHNE_MODELL.contains("lokale Sprachmodell")
+                && LIVE_OHNE_MODELL.contains("hört")
+                && LIVE_OHNE_MODELL.contains("ElevenLabs spricht nur"),
+            "{LIVE_OHNE_MODELL}"
+        );
+    }
+
+    struct LiveMockSchreiber {
+        samples: u64,
+        gebucht: u64,
+        fehler_beim_senden: bool,
+        tx: tokio::sync::mpsc::UnboundedSender<Result<Option<Gehoert>, HttpFehler>>,
+        teil: Option<String>,
+        fertig: String,
+    }
+
+    impl ScribeSchreiber for LiveMockSchreiber {
+        fn sende<'a>(
+            &'a mut self,
+            pcm: &'a [f32],
+            fertig: bool,
+        ) -> ScribeFuture<'a, Result<(), HttpFehler>> {
+            self.samples += pcm.len() as u64;
+            if self.fehler_beim_senden {
+                return Box::pin(async { Err(HttpFehler::KeineVerbindung("offline".into())) });
+            }
+            if !fertig {
+                if let Some(t) = self.teil.take() {
+                    let _ = self.tx.send(Ok(Some(Gehoert::Teil(t))));
+                }
+            } else {
+                let _ = self.tx.send(Ok(Some(Gehoert::Fertig {
+                    text: self.fertig.clone(),
+                    sprache: Some("deu".into()),
+                })));
+            }
+            Box::pin(async { Ok(()) })
+        }
+
+        fn buche(&mut self, vault: &Vault) -> Result<(), TutorFehler> {
+            let neu = self.samples - self.gebucht;
+            if neu > 0 {
+                let usd =
+                    lern_ki_http::scribe_kosten_usd(neu as f64 / lern_ki_http::SCRIBE_RATE as f64);
+                lern_core::ki::buche_stimme(
+                    vault,
+                    lern_core::ki::ANBIETER_ELEVENLABS,
+                    "hoeren",
+                    lern_ki_http::SCRIBE_MODELL,
+                    usd,
+                )?;
+                self.gebucht = self.samples;
+            }
+            lern_core::ki::pruefe_stimme(vault, lern_core::ki::ANBIETER_ELEVENLABS, 0.0)?;
+            Ok(())
+        }
+
+        fn schliesse(self: Box<Self>) -> ScribeFuture<'static, Result<(), HttpFehler>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct LiveMockLeser {
+        rx: tokio::sync::mpsc::UnboundedReceiver<Result<Option<Gehoert>, HttpFehler>>,
+    }
+
+    impl ScribeLeser for LiveMockLeser {
+        fn naechstes(&mut self) -> ScribeFuture<'_, Result<Option<Gehoert>, HttpFehler>> {
+            Box::pin(async move {
+                match self.rx.recv().await {
+                    Some(r) => r,
+                    None => Ok(None),
+                }
+            })
+        }
+    }
+
+    fn live_vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        (dir, v)
+    }
+
+    #[test]
+    fn scribe_live_mode_waits_for_a_word_before_stopping_and_books_costs() {
+        let fertig = "Warum zeigt das Feld nach außen?";
+        for (teil, erwartet_ausloeser) in [("Warum zeigt", "scribe_teil"), ("…", "scribe")] {
+            let (m, abbruch, kosten) = scribe_mit_sprechendem_tutor(teil, fertig, "");
+            assert!(abbruch.gesetzt());
+            assert!(
+                matches!(
+                    m.first(),
+                    Some(Meldung::Beginnt { ausloeser, .. }) if ausloeser == erwartet_ausloeser
+                ),
+                "{m:?}"
+            );
+            assert_eq!(
+                m.last(),
+                Some(&Meldung::Gehoert {
+                    text: fertig.into()
+                })
+            );
+            assert!(kosten > 0.0, "{kosten:?}");
+            if teil == "…" {
+                assert_eq!(m.len(), 2, "{m:?}");
+            } else {
+                assert_eq!(m.get(1), Some(&Meldung::Teil { text: teil.into() }));
+            }
+        }
+    }
+
+    #[test]
+    fn a_scribe_transcript_without_a_word_leaves_the_voice_playing() {
+        let (m, abbruch, _) = scribe_mit_sprechendem_tutor("…", "", "");
+        assert!(m.is_empty(), "{m:?}");
+        assert!(!abbruch.gesetzt());
+    }
+
+    #[test]
+    fn tutor_voice_echo_does_not_stop_scribe_voice() {
+        let (m, abbruch, _) = scribe_mit_sprechendem_tutor(
+            "elektrische Feld",
+            "Das elektrische Feld zeigt nach außen",
+            "Das elektrische Feld zeigt nach außen.",
+        );
+        assert!(m.is_empty(), "{m:?}");
+        assert!(!abbruch.gesetzt());
+    }
+
+    #[test]
+    fn thinking_phase_sniffle_does_not_interrupt_local_or_scribe() {
+        // Local path during thinking phase (no voice playing).
+        let satz: Satz = Arc::default();
+        let m = lauf(
+            vec![laut(650), vec![0.0; 16 * 1100]],
+            &satz,
+            Regeln::default(),
+            "[Schniefen]",
+        );
+        assert!(m.is_empty(), "{m:?}");
+
+        // Scribe path during thinking phase (no voice playing).
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![laut(600), vec![0.0; 16 * 1100]].into(),
+            ende: Arc::clone(&ende),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let erste: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: false,
+                tx,
+                teil: Some("[Schniefen]".into()),
+                fertig: "…".into(),
+            }),
+            Box::new(LiveMockLeser { rx }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende,
+            Satz::default(),
+            vault,
+            Some(erste),
+            || Box::pin(async { Err(HttpFehler::Unberechtigt) }),
+            || Ok(Box::new(Text("lokal"))),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        assert!(sperre(&meldungen).is_empty(), "{:?}", sperre(&meldungen));
+    }
+
+    fn scribe_mit_sprechendem_tutor(
+        teil: &str,
+        fertig: &str,
+        tutor_text: &str,
+    ) -> (Vec<Meldung>, Arc<Abbruch>, f64) {
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![laut(600), vec![0.0; 16 * 1100]].into(),
+            ende: Arc::clone(&ende),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let erste: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: false,
+                tx,
+                teil: Some(teil.into()),
+                fertig: fertig.into(),
+            }),
+            Box::new(LiveMockLeser { rx }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        let abbruch = Arc::new(Abbruch::mit_text(tutor_text.into()));
+        let satz = Arc::new(Mutex::new(Some(Arc::clone(&abbruch))));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende,
+            satz,
+            vault.clone(),
+            Some(erste),
+            || Box::pin(async { Err(HttpFehler::Unberechtigt) }),
+            || Ok(Box::new(Text("lokal"))),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        let m = std::mem::take(&mut *sperre(&meldungen));
+        let kosten = lern_core::ki::stimme_stand(&vault, lern_core::ki::ANBIETER_ELEVENLABS)
+            .unwrap()
+            .ausgegeben_usd;
+        (m, abbruch, kosten)
+    }
+
+    #[test]
+    fn scribe_live_mode_falls_back_to_local_on_error_with_german_notice() {
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![laut(600), vec![0.0; 16 * 1100]].into(),
+            ende: Arc::clone(&ende),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let erste: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: true,
+                tx,
+                teil: None,
+                fertig: String::new(),
+            }),
+            Box::new(LiveMockLeser { rx }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende,
+            Satz::default(),
+            vault,
+            Some(erste),
+            || Box::pin(async { Err(HttpFehler::KeineVerbindung("offline".into())) }),
+            || Ok(Box::new(Text("Lokal verstanden"))),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        let m = sperre(&meldungen);
+        assert!(
+            m.iter().any(|x| matches!(
+                x,
+                Meldung::Hinweis { text } if text.contains("höre lokal")
+            )),
+            "{m:?}"
+        );
+        assert!(
+            m.contains(&Meldung::Gehoert {
+                text: "Lokal verstanden".into()
+            }),
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn scribe_live_mode_switches_to_local_after_monthly_limit_is_reached() {
+        let (_dir, vault) = live_vault();
+        lern_core::ki::setze_grenze_stimme(
+            &vault,
+            lern_core::ki::ANBIETER_ELEVENLABS,
+            lern_ki_http::scribe_kosten_usd(0.5),
+        )
+        .unwrap();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![
+                laut(600),
+                vec![0.0; 16 * 1100],
+                laut(600),
+                vec![0.0; 16 * 1100],
+            ]
+            .into(),
+            ende: Arc::clone(&ende),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let erste: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: false,
+                tx,
+                teil: None,
+                fertig: "Erster Beitrag".into(),
+            }),
+            Box::new(LiveMockLeser { rx }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende,
+            Satz::default(),
+            vault,
+            Some(erste),
+            || Box::pin(async { unreachable!("Scribe darf nach Monatsgrenze nicht neu öffnen") }),
+            || Ok(Box::new(Text("Lokal nach Grenze"))),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        let m = sperre(&meldungen);
+        assert!(
+            m.contains(&Meldung::Gehoert {
+                text: "Erster Beitrag".into()
+            }),
+            "{m:?}"
+        );
+        assert!(
+            m.iter().any(|x| matches!(
+                x,
+                Meldung::Hinweis { text }
+                    if text.contains("Monatsgrenze") && text.contains("höre lokal")
+            )),
+            "{m:?}"
+        );
+        assert!(
+            m.contains(&Meldung::Gehoert {
+                text: "Lokal nach Grenze".into()
+            }),
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn an_idle_scribe_session_that_the_server_closed_is_no_reason_to_listen_locally() {
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![laut(600), vec![0.0; 16 * 1100]].into(),
+            ende: Arc::clone(&ende),
+        });
+        // The first session died while he was silent (15 s without audio).
+        let (tx_alt, rx_alt) = tokio::sync::mpsc::unbounded_channel();
+        tx_alt
+            .send(Err(HttpFehler::KeineVerbindung(
+                "insufficient_audio_activity".into(),
+            )))
+            .unwrap();
+        let alt: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: false,
+                tx: tx_alt,
+                teil: None,
+                fertig: String::new(),
+            }),
+            Box::new(LiveMockLeser { rx: rx_alt }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende,
+            Satz::default(),
+            vault,
+            Some(alt),
+            || {
+                Box::pin(async {
+                    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                    Ok((
+                        Box::new(LiveMockSchreiber {
+                            samples: 0,
+                            gebucht: 0,
+                            fehler_beim_senden: false,
+                            tx,
+                            teil: None,
+                            fertig: "Von Scribe".into(),
+                        }) as Box<dyn ScribeSchreiber>,
+                        Box::new(LiveMockLeser { rx }) as Box<dyn ScribeLeser>,
+                    ))
+                })
+            },
+            || Ok(Box::new(Text("lokal"))),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        let m = sperre(&meldungen);
+        assert!(
+            !m.iter().any(|x| matches!(x, Meldung::Hinweis { .. })),
+            "{m:?}"
+        );
+        assert!(
+            m.contains(&Meldung::Gehoert {
+                text: "Von Scribe".into()
+            }),
+            "{m:?}"
+        );
+    }
+}

@@ -1,0 +1,96 @@
+[package]
+name = "lern-app"
+description = "Tauri shell of the Lernplattform. UI only, all logic lives in lern-core."
+# Not the app version: that is `version` in app/package.json alone (tauri.conf.json reads it).
+version = "0.0.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+# Own workspace: the shell needs WebKitGTK/WebView2 to build, the core crates do not.
+# Keeping it separate lets `cargo test --all` in the repo root run without those system packages.
+[workspace]
+
+[lib]
+name = "lern_app_lib"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["sprache"]
+sprache = ["dep:lern-sprache", "dep:cpal"]
+# The tutor on the Claude subscription over the local `claude` CLI. Not for a published build.
+abo-motor = ["dep:libc"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+lern-core = { path = "../../crates/lern-core" }
+lern-ki-http = { path = "../../crates/lern-ki-http" }
+# The tools of the bridge without its server: the tutor goes through the same checks.
+lern-mcp = { path = "../../crates/lern-mcp", default-features = false }
+lern-sprache = { path = "../../crates/lern-sprache", optional = true }
+# Default features only: on Linux that is ALSA, which PipeWire and PulseAudio serve too.
+cpal = { version = "0.18", optional = true }
+# The API key lives only in the system keychain. Pure Rust on Linux (zbus with
+# async-io, its own executor, so no clash with Tauri's tokio runtime).
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["protocol-asset"] }
+# Already in the tree through Tauri: the turn of the free tutor and its "stop now" (0.6, K3).
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "time"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-clipboard-manager = "2"
+
+# Ends the whole process group of `claude` (abo-motor), so `lern-mcp` goes with it.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The same WebKitGTK binding Tauri uses, for the web-process-terminated signal.
+webkit2gtk = { version = "2.0.2", features = ["v2_20"] }
+
+[dev-dependencies]
+tempfile = "3"
+# Mock runtime for the tests that need an app handle; an empty feature, no new crates.
+tauri = { version = "2", features = ["test"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Path crates from the root workspace are not members of this workspace, so `"*"` would strip
+# their line tables too.
+[profile.dev.package.lern-core]
+debug = "line-tables-only"
+[profile.dev.package.lern-ki-http]
+debug = "line-tables-only"
+[profile.dev.package.lern-mcp]
+debug = "line-tables-only"
+[profile.dev.package.lern-sprache]
+debug = "line-tables-only"
+
+# Tensor code without optimization takes minutes per sentence, which makes `tauri dev` useless
+# for speech; the rest stays quick to build.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.candle-nn]
+opt-level = 3
+[profile.dev.package.candle-transformers]
+opt-level = 3
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.dev.package.pulp]
+opt-level = 3

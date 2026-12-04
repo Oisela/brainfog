@@ -1,0 +1,175 @@
+//! Plain fetches for "Heute" (weather, calendar). Here because this crate already holds the one
+//! HTTP stack of the app; nothing of the tutor is involved.
+//!
+//! A calendar address can carry a private token, so neither the errors nor the headers name the
+//! URL: [`AbrufFehler`] has no text of `reqwest` in it (whose errors print the URL), a redirect
+//! to another host gets no `Referer`, and a redirect away from https is not followed.
+
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const VERBINDEN: Duration = Duration::from_secs(5);
+/// A slow service only leaves its field empty, and it must not hold up the next look at "Heute".
+const GANZ: Duration = Duration::from_secs(15);
+const MAX_WEITERLEITUNGEN: usize = 5;
+
+/// A download may take minutes, so only silence counts as a failure.
+const STILLE: Duration = Duration::from_secs(30);
+
+/// Why a fetch failed, without any detail of the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AbrufFehler {
+    #[error("Keine Antwort.")]
+    Netz,
+    #[error("Der Dienst antwortet mit Status {0}.")]
+    Status(u16),
+    #[error("Die Antwort ist zu groß.")]
+    ZuGross,
+    #[error("Die Datei ließ sich nicht schreiben.")]
+    Datei,
+    #[error("Abgebrochen.")]
+    Abgebrochen,
+}
+
+/// Redirects are followed to https only, a few at most.
+fn auf_https(versuch: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
+    let sicher = versuch.url().scheme() == "https";
+    if sicher && versuch.previous().len() < MAX_WEITERLEITUNGEN {
+        versuch.follow()
+    } else {
+        versuch.stop()
+    }
+}
+
+/// The body of a GET, at most `max_bytes` long.
+pub async fn hole(url: &str, max_bytes: usize) -> Result<Vec<u8>, AbrufFehler> {
+    // See `Client::neu`: reqwest is built without a crypto provider.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let http = reqwest::Client::builder()
+        .connect_timeout(VERBINDEN)
+        .timeout(GANZ)
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::custom(auf_https))
+        .user_agent("lernplattform")
+        .build()
+        .map_err(|_| AbrufFehler::Netz)?;
+    let mut antwort = http.get(url).send().await.map_err(|_| AbrufFehler::Netz)?;
+    if !antwort.status().is_success() {
+        return Err(AbrufFehler::Status(antwort.status().as_u16()));
+    }
+    let mut bytes = Vec::new();
+    while let Some(stueck) = antwort.chunk().await.map_err(|_| AbrufFehler::Netz)? {
+        if bytes.len() + stueck.len() > max_bytes {
+            return Err(AbrufFehler::ZuGross);
+        }
+        bytes.extend_from_slice(&stueck);
+    }
+    Ok(bytes)
+}
+
+/// Fetches `url` into the file `ziel`, which is replaced. `fortschritt` hears the new bytes of
+/// each piece. Setting `abbruch` ends the download between two pieces; what arrived until then
+/// stays in `ziel` for the caller to deal with.
+pub async fn lade_datei(
+    url: &str,
+    ziel: &Path,
+    abbruch: &AtomicBool,
+    mut fortschritt: impl FnMut(u64),
+) -> Result<(), AbrufFehler> {
+    // See `Client::neu`: reqwest is built without a crypto provider.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let http = reqwest::Client::builder()
+        .connect_timeout(VERBINDEN)
+        .read_timeout(STILLE)
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::custom(auf_https))
+        .user_agent("lernplattform")
+        .build()
+        .map_err(|_| AbrufFehler::Netz)?;
+    let mut antwort = http.get(url).send().await.map_err(|_| AbrufFehler::Netz)?;
+    if !antwort.status().is_success() {
+        return Err(AbrufFehler::Status(antwort.status().as_u16()));
+    }
+    let mut datei = File::create(ziel).map_err(|_| AbrufFehler::Datei)?;
+    while let Some(stueck) = antwort.chunk().await.map_err(|_| AbrufFehler::Netz)? {
+        if abbruch.load(Ordering::Relaxed) {
+            return Err(AbrufFehler::Abgebrochen);
+        }
+        datei.write_all(&stueck).map_err(|_| AbrufFehler::Datei)?;
+        fortschritt(stueck.len() as u64);
+    }
+    datei.flush().map_err(|_| AbrufFehler::Datei)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Answers one request with `antwort`, then closes.
+    async fn dienst(antwort: Vec<u8>) -> String {
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut leitung, _) = hoerer.accept().await.unwrap();
+            let mut anfrage = [0u8; 1024];
+            let _ = leitung.read(&mut anfrage).await;
+            let _ = leitung.write_all(&antwort).await;
+            let _ = leitung.shutdown().await;
+        });
+        format!("http://{adresse}/modell.bin")
+    }
+
+    fn ok(inhalt: &[u8]) -> Vec<u8> {
+        let kopf = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n",
+            inhalt.len()
+        );
+        [kopf.as_bytes(), inhalt].concat()
+    }
+
+    #[tokio::test]
+    async fn a_download_lands_in_the_file_and_reports_every_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let ziel = dir.path().join("x.teil");
+        let url = dienst(ok(b"gewichte")).await;
+        let mut bytes = 0;
+        lade_datei(&url, &ziel, &AtomicBool::new(false), |n| bytes += n)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&ziel).unwrap(), b"gewichte");
+        assert_eq!(bytes, 8);
+    }
+
+    #[tokio::test]
+    async fn a_refused_download_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ziel = dir.path().join("x.teil");
+        let url = dienst(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".to_vec()).await;
+        let fehler = lade_datei(&url, &ziel, &AtomicBool::new(false), |_| {}).await;
+        assert_eq!(fehler, Err(AbrufFehler::Status(404)));
+        assert!(!ziel.exists());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_download_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let ziel = dir.path().join("x.teil");
+        let url = dienst(ok(b"gewichte")).await;
+        let fehler = lade_datei(&url, &ziel, &AtomicBool::new(true), |_| {}).await;
+        assert_eq!(fehler, Err(AbrufFehler::Abgebrochen));
+    }
+
+    #[tokio::test]
+    async fn a_broken_connection_is_no_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let ziel = dir.path().join("x.teil");
+        let url = dienst(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nkurz".to_vec()).await;
+        let fehler = lade_datei(&url, &ziel, &AtomicBool::new(false), |_| {}).await;
+        assert_eq!(fehler, Err(AbrufFehler::Netz));
+    }
+}

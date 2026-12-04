@@ -1,0 +1,674 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  blattAnsatzSetzen,
+  blattAusPdf,
+  blattNeu,
+  blattSchreiben,
+  blattStandSetzen,
+  pdfStand,
+  type Blatt,
+  type BlattTeil,
+  type TeilStand,
+} from "../api";
+import { Hilfe } from "../design/Hilfe";
+import { Formeltext } from "../markdown/Formeltext";
+import { useNavigation, useNotizNavigation } from "../layout/navigation";
+import { Bearbeitfeld } from "./Bearbeiten";
+import { abgabeText, nachAufgabe, standWort, uebungWort } from "./blatt-darstellung";
+import { blattZweckSetzen, notationSetzen, uebungZweckSetzen } from "../cortex/fachApi";
+import type { FachZeile } from "../../../typen/FachZeile";
+import type { Zweck } from "../../../typen/Zweck";
+import { PdfFenster } from "./PdfFenster";
+import { Dialog } from "../design/Dialog";
+import { explorerApi } from "../explorer/api";
+import { whiteboardOeffnen } from "../brett/api";
+import { tutorBrett } from "../brett/seite";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
+import { BlattUebung } from "../cortex/BlattUebung";
+import "./blatt.css";
+
+const STAENDE: readonly TeilStand[] = ["allein", "hilfe", "offen"];
+
+/** The ladder: first your own work, the tutor last. Every rung opens with a click. */
+const LEITER = ["Eigener Ansatz", "Eigene Notiz", "Skriptstelle", "Hinweis", "Tutor"] as const;
+
+function Skriptstelle({ teil }: { teil: BlattTeil }) {
+  const [pdf, setPdf] = useState<{ datei: string; seite: number } | null>(null);
+  const [meldung, setMeldung] = useState<string | null>(null);
+
+  async function zeige(link: string) {
+    try {
+      const s = await pdfStand(link);
+      if (s?.vorhanden) setPdf({ datei: s.datei, seite: s.seite ?? 1 });
+      else setMeldung(s ? `${s.datei} liegt nicht auf diesem Gerät.` : "Das ist kein PDF auf diesem Gerät.");
+    } catch (e) {
+      setMeldung(String(e));
+    }
+  }
+
+  if (!teil.quelle && !teil.link) return <p className="klein gedaempft">Keine Stelle hinterlegt.</p>;
+  return (
+    <>
+      {teil.quelle && <p className="klein">{teil.quelle}</p>}
+      {teil.link && !pdf && (
+        <button className="klein" onClick={() => void zeige(teil.link!)}>
+          PDF zeigen
+        </button>
+      )}
+      {meldung && <p className="klein gedaempft">{meldung}</p>}
+      {pdf && <PdfFenster datei={pdf.datei} seite={pdf.seite} onFehler={setMeldung} />}
+    </>
+  );
+}
+
+function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattTeil; onGeaendert: () => void }) {
+  const [stufe, setStufe] = useState(0);
+  const [hinweise, setHinweise] = useState(1);
+  const { geheZu } = useNavigation();
+  const { oeffneNotiz } = useNotizNavigation();
+
+  return (
+    <div className="hilfeleiter" data-testid="hilfeleiter">
+      <ol>
+        <li>
+          <span className="etikett">{LEITER[0]}</span>
+          <Bearbeitfeld
+            name={`Dein Ansatz zu ${teil.nr}`}
+            wert={teil.ansatz ?? ""}
+            platzhalter="Wie würdest du anfangen?"
+            onSpeichern={async (text) => {
+              await blattAnsatzSetzen(blatt, teil.nr, text);
+              onGeaendert();
+            }}
+          />
+        </li>
+        {stufe >= 1 && (
+          <li>
+            <span className="etikett">{LEITER[1]}</span>
+            {teil.notizen.length === 0 ? (
+              <p className="klein gedaempft">Noch keine Notiz zu dieser Aufgabe.</p>
+            ) : (
+              <ul className="liste-schlicht">
+                {teil.notizen.map((n) => (
+                  <li key={n.id}>
+                    <button className="verweis" onClick={() => oeffneNotiz(n.id)}>
+                      {n.titel}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        )}
+        {stufe >= 2 && (
+          <li>
+            <span className="etikett">{LEITER[2]}</span>
+            <Skriptstelle teil={teil} />
+          </li>
+        )}
+        {stufe >= 3 && (
+          <li>
+            <span className="etikett">{LEITER[3]}</span>
+            {teil.hinweise.length === 0 ? (
+              <p className="klein gedaempft">Kein Hinweis hinterlegt.</p>
+            ) : (
+              <>
+                {teil.hinweise.slice(0, hinweise).map((h) => (
+                  <p key={h} className="klein">
+                    {h}
+                  </p>
+                ))}
+                {hinweise < teil.hinweise.length && (
+                  <button className="klein" onClick={() => setHinweise((n) => n + 1)}>
+                    Noch ein Hinweis
+                  </button>
+                )}
+              </>
+            )}
+          </li>
+        )}
+        {stufe >= 4 && (
+          <li>
+            <span className="etikett">{LEITER[4]}</span>
+            <button onClick={() => geheZu("tutor")}>Zum Tutor</button>
+          </li>
+        )}
+      </ol>
+      {stufe < LEITER.length - 1 && (
+        <button className="klein" onClick={() => setStufe((s) => s + 1)}>
+          Weiter: {LEITER[stufe + 1]}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TeilZeile({
+  blatt,
+  teil,
+  onLektion,
+  onGeaendert,
+  uebung,
+}: {
+  blatt: Blatt;
+  teil: BlattTeil;
+  onLektion: (lektion: string, titel: string) => void;
+  onGeaendert: () => void;
+  uebung?: boolean;
+}) {
+  const [hilfe, setHilfe] = useState(uebung ?? false);
+  const [fehler, setFehler] = useState<string | null>(null);
+
+  async function setze(stand: TeilStand) {
+    if (stand === teil.stand) return;
+    try {
+      await blattStandSetzen(blatt.id, teil.nr, stand);
+      setFehler(null);
+      onGeaendert();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  const titel = teil.titel ?? `Teilaufgabe ${teil.nr}`;
+  const zeile = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (uebung) zeile.current?.focus();
+  }, [uebung]);
+  return (
+    <li className="teil-zeile" data-testid="blatt-teil" ref={zeile} tabIndex={uebung ? -1 : undefined}>
+      <span className="nr">{teil.nr}</span>
+      <span className="teil-text">
+        {teil.lektionen[0] ? (
+          <button className="verweis" onClick={() => onLektion(teil.lektionen[0], titel)}>
+            <Formeltext text={titel} />
+          </button>
+        ) : (
+          <Formeltext text={titel} />
+        )}
+        {teil.wieder && <span className="status status-hilfe">wieder dran</span>}
+        {teil.abgabe && <span className="klein gedaempft">{abgabeText(teil.abgabe, teil.abgabe_ab)}</span>}
+        {teil.themen.map((t) => (
+          <span key={t} className="chip">
+            {t}
+          </span>
+        ))}
+      </span>
+      <span className="teil-stand" role="group" aria-label={`Stand von ${teil.nr}`}>
+        {STAENDE.map((s) => (
+          <button key={s} className="segment" aria-pressed={teil.stand === s} onClick={() => void setze(s)}>
+            {standWort(s)}
+          </button>
+        ))}
+      </span>
+      <button className="klein" aria-expanded={hilfe} onClick={() => setHilfe((h) => !h)}>
+        Hilfe
+      </button>
+      {hilfe && <Hilfeleiter blatt={blatt.id} teil={teil} onGeaendert={onGeaendert} />}
+      {fehler && (
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+    </li>
+  );
+}
+
+const ZWECK_WORT: Record<Zweck, string> = { verstehen: "zum Verstehen", koennen: "muss ich können" };
+
+/** Two quiet segments; a click on the pressed one changes nothing. */
+function Zweiwahl<T extends string>({ name, werte, wert, onWahl }: {
+  name: string;
+  werte: readonly (readonly [T, string])[];
+  wert: T;
+  onWahl: (w: T) => Promise<void>;
+}) {
+  const [fehler, setFehler] = useState<string | null>(null);
+  return (
+    <span className="teil-stand" role="group" aria-label={name}>
+      {werte.map(([w, text]) => (
+        <button
+          key={w}
+          className="segment klein"
+          aria-pressed={w === wert}
+          onClick={() => {
+            if (w !== wert) onWahl(w).then(() => setFehler(null), (e) => setFehler(String(e)));
+          }}
+        >
+          {text}
+        </button>
+      ))}
+      {fehler && (
+        <span className="klein fehler" role="alert">
+          {fehler}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The switches of a subject (0.8.21, A3): exercise sheets to understand or to master, and whose
+ *  notation the solutions use. Small, above the sheets; each sheet can differ. */
+export function FachSchalter({ fach, onGeaendert }: { fach: FachZeile; onGeaendert: () => void }) {
+  return (
+    <p className="fach-schalter klein" data-testid="fach-schalter">
+      <span className="gedaempft">Übungen</span>
+      <Zweiwahl<Zweck>
+        name="Übungen im Fach"
+        werte={[["verstehen", ZWECK_WORT.verstehen], ["koennen", ZWECK_WORT.koennen]]}
+        wert={fach.uebung_zweck ?? "koennen"}
+        onWahl={(z) => uebungZweckSetzen(fach.id, z).then(onGeaendert)}
+      />
+      <span className="gedaempft">Schreibweise</span>
+      <Zweiwahl
+        name="Schreibweise im Fach"
+        werte={[["skriptum", "Skriptum"], ["eigen", "meine Notation"]] as const}
+        wert={fach.notation ?? "skriptum"}
+        onWahl={(n) => notationSetzen(fach.id, n).then(onGeaendert)}
+      />
+    </p>
+  );
+}
+
+/** Per task the boxes of its parts with their state from the whiteboard (0.8.21, A3). */
+function AufgabenKaestchen({ teile }: { teile: readonly BlattTeil[] }) {
+  return (
+    <ul className="aufgaben-kaestchen" aria-label="Stand je Aufgabe" data-testid="aufgaben-kaestchen">
+      {nachAufgabe(teile).map((g) => (
+        <li key={g.aufgabe}>
+          <span className="nr">{g.aufgabe}</span>
+          {g.teile.map(({ teil, zeichen }) => {
+            const text = `${teil.nr}: ${uebungWort(teil.uebung)}`;
+            return (
+              <span key={teil.nr} className={`kaestchen uebung-${teil.uebung}`} aria-label={text} title={text}>
+                {zeichen}
+              </span>
+            );
+          })}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The sheet opened: its deadlines stay editable, its parts carry where they stand. */
+function BlattOffen({
+  blatt,
+  onLektion,
+  onGeaendert,
+  uebung,
+}: {
+  blatt: Blatt;
+  onLektion: (lektion: string, titel: string) => void;
+  onGeaendert: () => void;
+  uebung: { nr: string } | null;
+}) {
+  const aendere = (teil: { titel?: string; abgabe?: string; abgabe_ab?: string }) =>
+    blattSchreiben({ id: blatt.id, fach: blatt.fach, ...teil }).then(onGeaendert);
+  return (
+    <div className="blatt-offen">
+      <div className="blatt-felder">
+        <label>
+          <span className="etikett">Name</span>
+          <Bearbeitfeld name="Name des Blatts" wert={blatt.titel} onSpeichern={(titel) => aendere({ titel })} />
+        </label>
+        <label>
+          <span className="etikett">Abgabe</span>
+          <Bearbeitfeld
+            name="Abgabe"
+            art="date"
+            wert={blatt.abgabe?.slice(0, 10) ?? ""}
+            onSpeichern={(abgabe) => aendere({ abgabe })}
+          />
+        </label>
+        <label>
+          <span className="etikett">Möglich ab</span>
+          <Bearbeitfeld
+            name="Abgabe möglich ab"
+            art="date"
+            wert={blatt.abgabe_ab?.slice(0, 10) ?? ""}
+            onSpeichern={(abgabe_ab) => aendere({ abgabe_ab })}
+          />
+        </label>
+        <div>
+          <span className="etikett">Übungen</span>
+          <Zweiwahl<Zweck>
+            name="Übungen in diesem Blatt"
+            werte={[["verstehen", ZWECK_WORT.verstehen], ["koennen", ZWECK_WORT.koennen]]}
+            wert={blatt.zweck}
+            onWahl={(z) => blattZweckSetzen(blatt.id, z).then(onGeaendert)}
+          />
+        </div>
+      </div>
+      {blatt.teile.length > 0 && <AufgabenKaestchen teile={blatt.teile} />}
+      {blatt.teile.length === 0 ? (
+        <p className="gedaempft klein">Dieses Blatt hat noch keine Teilaufgaben.</p>
+      ) : (
+        <ul className="teil-liste">
+          {blatt.teile.map((t) => (
+            <TeilZeile
+              key={t.nr === uebung?.nr ? "uebung-" + t.nr : t.nr}
+              blatt={blatt}
+              teil={t}
+              onLektion={onLektion}
+              onGeaendert={onGeaendert}
+              uebung={t.nr === uebung?.nr}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** A sheet by hand: name, deadline, parts. Everything else can come later. With a PDF the core
+ * reads name and numbers from it (0.8.21, T1b); what is typed counts over what it reads. */
+export function BlattNeu({
+  fachId,
+  onFertig,
+  onAbbrechen,
+}: {
+  fachId: string;
+  onFertig: (blatt: string) => void;
+  onAbbrechen: () => void;
+}) {
+  const [titel, setTitel] = useState("");
+  const [abgabe, setAbgabe] = useState("");
+  const [nummern, setNummern] = useState("");
+  const [pdf, setPdf] = useState("");
+  const [fehler, setFehler] = useState<string | null>(null);
+  // The ref blocks a second click before React has drawn the disabled button.
+  const [legtAn, setLegtAn] = useState(false);
+  const legtAnRef = useRef(false);
+
+  const ausPdf = (trocken: boolean) =>
+    blattAusPdf({
+      fach: fachId,
+      pdf: pdf.trim(),
+      titel: titel.trim() || undefined,
+      abgabe: abgabe || undefined,
+      nummern: nummern.trim() || undefined,
+      trocken,
+    });
+
+  async function einmal(tun: () => Promise<void>) {
+    if (legtAnRef.current) return;
+    legtAnRef.current = true;
+    setLegtAn(true);
+    setFehler(null);
+    try {
+      await tun();
+    } catch (x) {
+      setFehler(String(x));
+    } finally {
+      legtAnRef.current = false;
+      setLegtAn(false);
+    }
+  }
+
+  function anlegen(e: FormEvent) {
+    e.preventDefault();
+    void einmal(async () => {
+      if (pdf.trim()) {
+        const b = await ausPdf(false);
+        if (b.id) onFertig(b.id);
+      } else {
+        onFertig(await blattNeu(fachId, titel, abgabe, nummern));
+      }
+    });
+  }
+
+  function lesen() {
+    void einmal(async () => {
+      const b = await ausPdf(true);
+      setTitel(b.titel);
+      setNummern(b.nummern.join(", "));
+    });
+  }
+
+  return (
+    <form className="blatt-neu" data-testid="blatt-neu" onSubmit={anlegen}>
+      <input aria-label="Name des Blatts" placeholder="Blatt 3" autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} />
+      <input aria-label="Abgabe" type="date" value={abgabe} onChange={(e) => setAbgabe(e.target.value)} />
+      <input
+        aria-label="Teilaufgaben"
+        placeholder="5 oder 1a, 1b, 2"
+        value={nummern}
+        onChange={(e) => setNummern(e.target.value)}
+      />
+      <input aria-label="PDF des Blatts" placeholder="PDF, z. B. blatt3.pdf" value={pdf} onChange={(e) => setPdf(e.target.value)} />
+      <button type="button" disabled={legtAn || !pdf.trim()} onClick={lesen}>
+        Aus PDF lesen
+      </button>
+      <button className="primaer" type="submit" disabled={legtAn || (!titel.trim() && !pdf.trim())}>
+        Anlegen
+      </button>
+      <button type="button" onClick={onAbbrechen}>
+        Abbrechen
+      </button>
+      {fehler && (
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** The sheets of a subject in chapter order, with their existing details below the cards. */
+export function Blaetter({
+  blaetter,
+  kapitel = [{ titel: "", blaetter }],
+  offen,
+  onOffen,
+  onLektion,
+  onGeaendert,
+}: {
+  blaetter: readonly Blatt[];
+  kapitel?: readonly { titel: string; blaetter: readonly Blatt[] }[];
+  offen: string | null;
+  onOffen: (blatt: string | null) => void;
+  onLektion: (lektion: string, titel: string) => void;
+  onGeaendert: () => void;
+}) {
+  return (
+    <section className="blaetter" aria-labelledby="blaetter-titel" data-testid="blaetter">
+      <h3 id="blaetter-titel">
+        <Hilfe
+          name="Blätter"
+          text="„Allein“ zählt als guter Beleg, „mit Hilfe“ höchstens wie „schwer“ und kommt später wieder dran. Abgaben änderst du hier jederzeit."
+        >
+          Blätter
+        </Hilfe>
+      </h3>
+      {kapitel.map((k) => (
+        <div key={k.titel} className="blatt-kapitel">
+          {k.titel && <h4>{k.titel}</h4>}
+          <ul className="blatt-raster">
+            {k.blaetter.map((b) => (
+              <BlattKachel
+                key={b.id}
+                blatt={b}
+                offen={offen === b.id}
+                onOffen={() => onOffen(b.id)}
+                onUmschalten={() => onOffen(offen === b.id ? null : b.id)}
+                onLektion={onLektion}
+                onGeaendert={onGeaendert}
+              />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function BlattKachel({
+  blatt,
+  offen,
+  onOffen,
+  onUmschalten,
+  onLektion,
+  onGeaendert,
+}: {
+  blatt: Blatt;
+  offen: boolean;
+  onOffen: () => void;
+  onUmschalten: () => void;
+  onLektion: (lektion: string, titel: string) => void;
+  onGeaendert: () => void;
+}) {
+  const { geheZu } = useNavigation();
+  const [pdf, setPdf] = useState<{
+    datei: string;
+    seite: number;
+    quelle?: NonNullable<Awaited<ReturnType<typeof blattDatei>>>;
+  } | null>(null);
+  const [uebung, setUebung] = useState<{ datei: string; nr: string; aufgabe: number; buchstabe: string } | null>(null);
+  const [teilUebung, setTeilUebung] = useState<{ nr: string } | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [wartet, setWartet] = useState(false);
+  const anfrage = useRef<AbortController | null>(null);
+  useEffect(() => () => anfrage.current?.abort(), []);
+
+  async function aktion(lauf: (signal: AbortSignal) => Promise<void>) {
+    if (anfrage.current) return;
+    const controller = new AbortController();
+    anfrage.current = controller;
+    setFehler(null);
+    setWartet(true);
+    try {
+      await lauf(controller.signal);
+    } catch (e) {
+      if (!controller.signal.aborted) setFehler(e instanceof Error ? e.message : String(e));
+    } finally {
+      anfrage.current = null;
+      if (!controller.signal.aborted) setWartet(false);
+    }
+  }
+
+  const f = blatt.frist;
+  const nah = f !== null && f.tage >= 0 && f.tage <= 3;
+  // The core names the part to go on with (`weiter`) and whether anything is done (`begonnen`).
+  const naechste = blatt.teile.find((t) => t.nr === blatt.weiter);
+  const stand = blatt.teile.length > 0 && !naechste ? "fertig" : blatt.begonnen ? "angefangen" : "offen";
+  const link = blatt.link;
+  const pdfQuelle = pdf?.quelle;
+
+  function starte() {
+    if (!naechste) return;
+    const nr = naechste.nr;
+    const direkt = () => {
+      setTeilUebung({ nr });
+      onOffen();
+    };
+    const lektion = naechste.lektionen[0];
+    if (lektion) {
+      onLektion(lektion, naechste.titel ?? `Teilaufgabe ${nr}`);
+      return;
+    }
+    const nummer = /^(\d+)([a-z]?)$/i.exec(nr.trim());
+    if (link && nummer && Number(nummer[1]) > 0) {
+      void aktion(async (signal) => {
+        const quelle = await blattDatei(link);
+        if (signal.aborted) return;
+        if (quelle && /\.(pdf|md)$/i.test(quelle.datei.pfad)) {
+          setUebung({
+            datei: quelle.datei.kennung,
+            nr,
+            aufgabe: Number(nummer[1]),
+            buchstabe: nummer[2].toLowerCase(),
+          });
+        } else {
+          direkt();
+        }
+      });
+    } else {
+      direkt();
+    }
+  }
+
+  return (
+    <li className={offen ? "blatt-raster-offen" : undefined}>
+      <article
+        // "blatt-offen" is the opened sheet below (blatt.css); an untouched one must not take its grid.
+        className={`blatt-kachel-karte blatt-${stand === "offen" ? "unberuehrt" : stand}`} data-testid="blatt-zeile">
+        <h5>
+          <button className="verweis" aria-expanded={offen} onClick={() => {
+            setTeilUebung(null);
+            onUmschalten();
+          }}>
+            <Formeltext text={blatt.titel} />
+          </button>
+        </h5>
+        {naechste && blatt.begonnen && (
+          <button className="klein blatt-weiter" disabled={wartet} onClick={starte}>
+            Weitermachen
+          </button>
+        )}
+        {f && <span className={nah ? "blatt-frist nah klein" : "blatt-frist klein"}>{abgabeText(f.bis, f.ab)}</span>}
+        <span className="blatt-stand klein" aria-label={`${blatt.allein} allein, ${blatt.hilfe} mit Hilfe, ${blatt.offen} offen`}>
+          {blatt.teile.length} {blatt.teile.length === 1 ? "Aufgabe" : "Aufgaben"} · {stand}
+        </span>
+        <ul className="blatt-punkte" aria-label="Stand der Aufgaben">
+          {blatt.teile.map((t) => {
+            const text = `Aufgabe ${t.nr}: ${standWort(t.stand)}`;
+            return <li key={t.nr} className={`${t.stand} uebung-${t.uebung}`} aria-label={text} title={text} />;
+          })}
+        </ul>
+        <div className="blatt-kachel-aktionen">
+          {link && (
+            <>
+              <button className="klein" disabled={wartet} onClick={() => void aktion(async (signal) => {
+                const quelle = await blattDatei(link);
+                if (signal.aborted) return;
+                if (quelle && /\.pdf$/i.test(quelle.datei.pfad)) {
+                  const seite = Number(/[#&]page=(\d+)/.exec(link)?.[1]) || 1;
+                  setPdf({ datei: quelle.datei.pfad, seite, quelle });
+                  return;
+                }
+                const s = await pdfStand(link);
+                if (!s?.vorhanden) throw new Error(s?.hinweis ?? "Das PDF liegt nicht auf diesem Gerät.");
+                if (!signal.aborted) setPdf({ datei: s.datei, seite: s.seite ?? 1 });
+              })}>PDF</button>
+              <button className="klein" disabled={wartet} onClick={() => void aktion(async (signal) => {
+                const quelle = await blattDatei(link);
+                const brett = quelle && await blattWhiteboard(quelle.datei.kennung, signal);
+                if (signal.aborted) return;
+                if (!brett) throw new Error("Zu diesem Blatt gibt es noch kein Übungs-Whiteboard.");
+                const s = await whiteboardOeffnen(brett.id);
+                tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
+                await freiSteuerung.frisch();
+                if (!signal.aborted) geheZu("tutor");
+              })}>Whiteboard</button>
+            </>
+          )}
+          {naechste && !blatt.begonnen && (
+            <button className="primaer klein" disabled={wartet} onClick={starte}>Übung starten</button>
+          )}
+        </div>
+        {fehler && <p className="fehler klein" role="alert">{fehler}</p>}
+      </article>
+      {offen && (
+        <BlattOffen blatt={blatt} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} />
+      )}
+      {pdf && (
+        <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>
+          <button onClick={() => setPdf(null)}>Schließen</button>
+          <PdfFenster
+            datei={pdf.datei}
+            seite={pdf.seite}
+            kennung={pdfQuelle?.datei.kennung}
+            lesen={pdfQuelle ? () => explorerApi.lesen(pdfQuelle.vault, pdfQuelle.datei.kennung) : undefined}
+            onFehler={(e) => {
+              setPdf(null);
+              setFehler(e);
+            }}
+          />
+        </Dialog>
+      )}
+      {uebung && <BlattUebung {...uebung} titel={blatt.titel} pruefung={blatt.id} onZu={() => setUebung(null)} />}
+    </li>
+  );
+}

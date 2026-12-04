@@ -1,0 +1,89 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { gefuellt } from "../../design/steckplatz";
+import { Modellwahl, modellwahlApi, type FreiWahl } from "./modellwahl.platz";
+import { freiSteuerung } from "./steuerung";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const OPUS_ABO = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+const SONNET_ABO = { verbindung: "abo", modell: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 · Claude-Abo" };
+const GEMINI = { verbindung: "g", modell: "gemini-4-argon", name: "Gemini 4 Argon (normal) · Mein Gemini" };
+const WAHL: FreiWahl = {
+  modelle: [OPUS_ABO, SONNET_ABO, GEMINI],
+  gewaehlt: SONNET_ABO,
+  vorbereiten: OPUS_ABO,
+  aufwand: "medium",
+  aufwaende: ["low", "medium", "high"],
+};
+
+describe("model choice in the gear", () => {
+  let root: Root;
+  let box: HTMLDivElement;
+  beforeEach(() => {
+    box = document.createElement("div");
+    document.body.append(box);
+    root = createRoot(box);
+    vi.spyOn(freiSteuerung, "lade").mockResolvedValue();
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    box.remove();
+    vi.restoreAllMocks();
+  });
+
+  const zeige = async (w: FreiWahl) => {
+    vi.spyOn(modellwahlApi, "lies").mockResolvedValue(w);
+    await act(async () => root.render(<Modellwahl />));
+  };
+  const auswahl = () => [...box.querySelectorAll("select")];
+  const waehle = async (s: HTMLSelectElement, wert: string) => {
+    await act(async () => {
+      s.value = wert;
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+
+  it("sits in the gear slot", () => {
+    expect(gefuellt("zahnrad")).toBe(true);
+  });
+
+  it("offers conversation and preparation models and the effort, and stores each pick", async () => {
+    const setze = vi.spyOn(modellwahlApi, "setze").mockResolvedValue();
+    const setzeVorb = vi.spyOn(modellwahlApi, "setzeVorbereiten").mockResolvedValue();
+    await zeige(WAHL);
+    const [gespraech, vorbereiten, stufe] = auswahl();
+    expect([...gespraech.options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
+    expect([...vorbereiten.options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
+    expect([...stufe.options].map((o) => o.text)).toEqual(["Niedrig", "Mittel", "Hoch"]);
+    expect(gespraech.value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
+    expect(vorbereiten.value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
+    expect(stufe.value).toBe("medium");
+
+    await waehle(stufe, "low");
+    expect(setze).toHaveBeenLastCalledWith(SONNET_ABO, "low");
+    await waehle(gespraech, `${GEMINI.verbindung}\n${GEMINI.modell}`);
+    expect(setze).toHaveBeenLastCalledWith(GEMINI, "low");
+    expect(freiSteuerung.lade).toHaveBeenCalledTimes(2);
+
+    await waehle(vorbereiten, `${GEMINI.verbindung}\n${GEMINI.modell}`);
+    expect(setzeVorb).toHaveBeenLastCalledWith(GEMINI);
+  });
+
+  it("says why a pick was refused and keeps what held", async () => {
+    vi.spyOn(modellwahlApi, "setze").mockRejectedValue("Diese Denkstufe gibt es nicht.");
+    await zeige(WAHL);
+    await waehle(auswahl()[2], "high");
+    expect(box.querySelector('[role="alert"]')?.textContent).toBe("Diese Denkstufe gibt es nicht.");
+    expect(auswahl()[2].value).toBe("medium");
+  });
+
+  it("without a connection the effort waits for a model", async () => {
+    await zeige({ ...WAHL, gewaehlt: null, vorbereiten: null });
+    expect(auswahl()[0].value).toBe("");
+    expect(auswahl()[1].value).toBe("");
+    expect(auswahl()[2].disabled).toBe(true);
+  });
+});

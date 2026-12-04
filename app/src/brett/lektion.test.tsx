@@ -1,0 +1,1297 @@
+// @vitest-environment happy-dom
+import { act, useState, useSyncExternalStore } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { readFileSync } from "node:fs";
+import {
+  istVorschlag,
+  lektionFenster,
+  plan,
+  planDran,
+  planWeiter,
+  useLektionImChat,
+} from "./lektion";
+import { LektionFenster } from "./LektionFenster";
+import { PunkteFrei, PunkteUebersicht } from "./PunkteLeiste";
+import { KACHEL_ZEIGEN } from "./geometrie";
+import { tutorBrett } from "./seite";
+import { umrahme } from "../ansichten/PdfFenster";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import { TutorSeite } from "../tutor/TutorSeite";
+import { WhiteboardKopf } from "./Uebersicht";
+import { PlanVorschlag } from "./lektion.platz";
+import { fuelle } from "../design/steckplatz";
+import { ChatFrage } from "../tutor/frei/ChatFrage";
+import type { PlanStand } from "../../../typen/PlanStand";
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    onmessage?: (m: unknown) => void;
+  },
+}));
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ruf = vi.mocked(invoke);
+type Antwort = (args: Record<string, unknown>) => unknown;
+let befehle: Record<string, Antwort>;
+const aufrufe = (cmd: string) =>
+  ruf.mock.calls
+    .filter((c) => c[0] === cmd)
+    .map((c) => c[1] as Record<string, unknown>);
+
+const ergebnis = (text: string) => ({
+  text,
+  abgelehnt: false,
+  kosten_usd: 0,
+  warnungen: [],
+  karten: [],
+  vorhaben: [],
+});
+const freiStand = (antwort?: string) => ({
+  bereit: true,
+  grund: null,
+  budget: null,
+  laeuft: false,
+  verlauf: antwort ? [{ frage: "Erklär mir Wellenpakete.", antwort }] : [],
+});
+const punkt = (
+  titel: string,
+  stand: "besucht" | "aktuell" | "kommend",
+  teile: string[] = [],
+) => ({
+  titel,
+  stand,
+  teile: teile.map((t, i) => ({
+    titel: t,
+    stand: stand === "aktuell" ? (i === 0 ? "aktuell" : "kommend") : stand,
+    teile: [],
+  })),
+});
+const planStand = (ablauf = "lektion", fertig = false): PlanStand => ({
+  plan: "P1",
+  ablauf,
+  fertig,
+  selbst: true,
+  schritte: [
+    punkt("Fluss", "besucht", ["a"]),
+    punkt("Gauß", "aktuell", ["b", "c"]),
+    punkt("Anwendung", "kommend"),
+  ] as PlanStand["schritte"],
+});
+
+beforeEach(() => {
+  ruf.mockReset();
+  befehle = {
+    tutor_frei_stand: () => freiStand(),
+    verbindungen_einrichten: () => undefined,
+  };
+  ruf.mockImplementation(async (cmd: string, args?: unknown) => {
+    const a = befehle[cmd];
+    return a ? a((args ?? {}) as Record<string, unknown>) : undefined;
+  });
+  plan.leere();
+  tutorBrett.setze(null);
+  lektionFenster.schliesse();
+});
+
+describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    ziel = document.createElement("div");
+    document.body.append(ziel);
+    root = createRoot(ziel);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    ziel.remove();
+    document.body.innerHTML = "";
+  });
+
+  // Like the head of the page Tutor (lektion.platz.tsx): closing unmounts the window.
+  function ImKopf() {
+    const wo = useSyncExternalStore(
+      lektionFenster.abonniere,
+      lektionFenster.zustand,
+    );
+    return wo && <LektionFenster wo={wo} />;
+  }
+  const zeigeImKopf = () =>
+    act(async () => {
+      lektionFenster.oeffne({});
+      root.render(<ImKopf />);
+    });
+  const knopf = (text: string) =>
+    [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === text,
+    )!;
+  const klick = (text: string) => act(async () => knopf(text).click());
+  const tippe = async (el: HTMLInputElement, wert: string) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setter.call(el, wert);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  it("started at the script in the Cortex, it has the script ticked; Weiter only with „Was daraus?“ (test point 1)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true },
+        { datei: "D2", pfad: "T3/Notizen.md", gewaehlt: false },
+      ],
+    });
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    expect(aufrufe("tutor_lektion_start")[0]).toEqual({
+      datei: "D1",
+      cortex: null,
+    });
+    const boxen = [
+      ...document.querySelectorAll<HTMLInputElement>(
+        '.lektion-quellen input[type="checkbox"]',
+      ),
+    ];
+    expect(boxen.map((b) => b.checked)).toEqual([true, false]);
+    expect(document.body.textContent).toContain("In diesem Cortex: T3");
+    expect(document.body.textContent).toContain("Welcher Teil? (leer = alles)");
+    // With a source ticked, leaving the field empty means the whole source (0.7, Z5-A).
+    expect(knopf("Weiter").disabled).toBe(false);
+    // Without any source and without a topic, Weiter is disabled.
+    await act(async () => boxen[0].click());
+    expect(knopf("Weiter").disabled).toBe(true);
+    await act(async () =>
+      document
+        .querySelector<HTMLInputElement>(
+          '.lektion-quellen input[type="checkbox"]',
+        )!
+        .click(),
+    );
+    expect(knopf("Weiter").disabled).toBe(false);
+
+    // The search narrows the list by name.
+    await tippe(
+      document.querySelector<HTMLInputElement>(".lektion-suche")!,
+      "notiz",
+    );
+    expect(
+      [...document.querySelectorAll(".lektion-quelle span")].map(
+        (s) => s.textContent,
+      ),
+    ).toEqual(["Notizen"]);
+
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Kapitel 2, Gaußsches Gesetz",
+    );
+    expect(knopf("Weiter").disabled).toBe(false);
+  });
+
+  it("shows chosen sources at the top, remaining Cortex sources collapsed below, and filters by name (0.8.22, LE1)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: false },
+        { datei: "D2", pfad: "T3/Notizen.md", gewaehlt: true },
+        { datei: "D3", pfad: "T3/Blatt 5.pdf", gewaehlt: false },
+      ],
+    });
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D2" }} />));
+
+    const oben = () =>
+      [
+        ...document.querySelectorAll(
+          ".lektion-seite > .lektion-quellen .lektion-quelle span",
+        ),
+      ].map((s) => s.textContent);
+    const klappe = () =>
+      document.querySelector<HTMLDetailsElement>(".lektion-uebrige");
+
+    expect(oben()).toEqual(["Notizen"]);
+    expect(klappe()).not.toBeNull();
+    expect(klappe()!.open).toBe(false);
+    expect(klappe()!.querySelector("summary")!.textContent).toBe(
+      "Weitere Quellen (2)",
+    );
+    expect(
+      [...klappe()!.querySelectorAll(".lektion-quelle span")].map(
+        (s) => s.textContent,
+      ),
+    ).toEqual(["Skriptum", "Blatt 5"]);
+
+    // Search filters by full file name including extension (not Cortex folder prefix) and shows matches directly.
+    const suche = document.querySelector<HTMLInputElement>(".lektion-suche")!;
+    await tippe(suche, "Skriptum.pdf");
+    expect(klappe()).toBeNull();
+    expect(oben()).toEqual(["Skriptum"]);
+
+    await tippe(suche, "t3");
+    expect(oben()).toEqual([]);
+    expect(document.body.textContent).toContain("Keine passende Datei.");
+
+    // Clearing search restores chosen on top and remaining collapsed below.
+    await tippe(suche, "");
+    expect(oben()).toEqual(["Notizen"]);
+    expect(klappe()!.open).toBe(false);
+
+    // Unchecking the last chosen source collapses all sources under „Weitere Quellen“ and moves focus to its summary.
+    const obenBox = document.querySelector<HTMLInputElement>(
+      '.lektion-seite > .lektion-quellen input[type="checkbox"]',
+    )!;
+    obenBox.focus();
+    await act(async () => obenBox.click());
+    expect(oben()).toEqual([]);
+    expect(klappe()).not.toBeNull();
+    expect(klappe()!.open).toBe(false);
+    expect(klappe()!.querySelector("summary")!.textContent).toBe(
+      "Weitere Quellen (3)",
+    );
+    expect(document.activeElement).toBe(klappe()!.querySelector("summary"));
+
+    // Checking a focused source inside „Weitere Quellen“ keeps focus on the next remaining source, then on itself once none remain.
+    klappe()!.open = true;
+    const untenBoxen = () => [
+      ...klappe()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ];
+    untenBoxen()[0].focus();
+    await act(async () => untenBoxen()[0].click());
+    expect(oben()).toEqual(["Skriptum"]);
+    expect(document.activeElement).toBe(untenBoxen()[0]);
+
+    await act(async () => untenBoxen()[0].click());
+    expect(oben()).toEqual(["Skriptum", "Notizen"]);
+    expect(document.activeElement).toBe(untenBoxen()[0]);
+
+    await act(async () => untenBoxen()[0].click());
+    expect(klappe()).toBeNull();
+    expect(oben()).toEqual(["Skriptum", "Notizen", "Blatt 5"]);
+    expect(document.activeElement).toBe(
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          '.lektion-seite > .lektion-quellen input[type="checkbox"]',
+        ),
+      ][2],
+    );
+  });
+
+  it("started from a Cortex without a preselected source, collapses all sources under „Weitere Quellen“ (0.8.22, LE1)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: false },
+        { datei: "D2", pfad: "T3/Notizen.md", gewaehlt: false },
+      ],
+    });
+    await act(async () => root.render(<LektionFenster wo={{ cortex: "T3" }} />));
+
+    expect(
+      document.querySelector(".lektion-seite > .lektion-quellen"),
+    ).toBeNull();
+    const klappe = document.querySelector<HTMLDetailsElement>(".lektion-uebrige");
+    expect(klappe).not.toBeNull();
+    expect(klappe!.open).toBe(false);
+    expect(klappe!.querySelector("summary")!.textContent).toBe(
+      "Weitere Quellen (2)",
+    );
+  });
+
+  it("goes Weiter, Weiter, Los, Bereit, Go: a new named board, then step one (test point 2)", async () => {
+    tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () =>
+      new Promise((ja) => (bereit = ja));
+    befehle.tutor_lektion_go = () => ({
+      kopf: { id: "NEU", titel: "Gaußsches Gesetz", ordner: "T3" },
+      plan: "P1",
+    });
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_lektion_weiter = () => ergebnis("Schritt eins.");
+    await act(async () => freiSteuerung.lade());
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Kapitel 2, Gaußsches Gesetz",
+    );
+    await klick("Weiter");
+    // Page two: the style, "normal" is chosen; "streng" for how exact.
+    await act(async () =>
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          'input[name="Wie genau"]',
+        ),
+      ][2].click(),
+    );
+    await klick("Weiter");
+    expect(knopf("Los")).toBeDefined();
+    await klick("Los");
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(knopf("Los").disabled).toBe(true);
+    expect(aufrufe("tutor_lektion_vorbereiten")[0].wunsch).toEqual({
+      cortex: "T3",
+      quellen: ["D1"],
+      was: "Kapitel 2, Gaußsches Gesetz",
+      stil: { sprache: "normal", naehe: "genau", genauigkeit: "streng" },
+    });
+
+    await act(async () =>
+      bereit({
+        plan: {
+          titel: "Gaußsches Gesetz",
+          schritte: [{ titel: "Fluss", teile: ["a"] }, { titel: "Gauß" }],
+        },
+        gelesen: ["Skriptum: Seiten 12, 13"],
+        antwort: ergebnis("Titel: …"),
+        chat: "C1",
+      }),
+    );
+    expect(document.body.textContent).toContain("Bereit.");
+    expect(document.body.textContent).toContain("✓ Skriptum: Seiten 12, 13");
+    expect(document.body.textContent).toContain("2 Schritte geplant, 1 Teile");
+
+    await klick("Go");
+    expect(aufrufe("tutor_lektion_go")[0]).toMatchObject({
+      chat: "C1",
+      plan: { titel: "Gaußsches Gesetz" },
+    });
+    expect(tutorBrett.zustand()).toEqual({
+      art: "brett",
+      brett: "NEU",
+      titel: "Gaußsches Gesetz",
+    });
+    expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({
+      brett: "NEU",
+      nochmal: false,
+      kontext: { brett: { id: "NEU" } },
+    });
+    expect(lektionFenster.zustand()).toBeNull();
+    // Go took the chat over: the board before is not opened again.
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+  });
+
+  it("asks the questions at the start after Bereit; Go sends his answers, or none after „Überspringen“ (K7b)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    const fragen = [
+      {
+        schritt: 0,
+        text: "Was ist Fluss?",
+        optionen: ["Feld mal Fläche", "Ladung"],
+        richtig: 0,
+      },
+      {
+        schritt: 1,
+        text: "Was sagt Gauß?",
+        optionen: ["nichts", "Fluss gleich Ladung $Q/\\varepsilon_0$"],
+        richtig: 1,
+      },
+    ];
+    befehle.tutor_lektion_vorbereiten = () => ({
+      plan: {
+        titel: "Gauß",
+        schritte: [{ titel: "Fluss" }, { titel: "Gauß" }],
+        fragen,
+      },
+      gelesen: [],
+      antwort: ergebnis("…"),
+      chat: "C1",
+    });
+    befehle.tutor_lektion_go = () => Promise.reject("nein");
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Kapitel 2",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    expect(document.body.textContent).toContain("Fragen am Anfang");
+    const wahl = (frage: number, i: number) =>
+      act(async () =>
+        [
+          ...document.querySelectorAll<HTMLInputElement>(
+            `input[name="frage-${frage}"]`,
+          ),
+        ][i].click(),
+      );
+    // LaTeX in the answers (16. 11.) is set, not shown as source.
+    expect(document.querySelector(".lektion-fragen .katex")).not.toBeNull();
+    expect(
+      document.querySelector(".lektion-fragen")!.textContent,
+    ).not.toContain("$");
+    await wahl(0, 0);
+    expect(document.body.textContent).toContain("✓ Stimmt.");
+    // Chosen is chosen: after seeing it, another click changes nothing.
+    await wahl(1, 0);
+    await wahl(1, 1);
+    expect(document.body.textContent).toContain(
+      "✗ Richtig ist: Fluss gleich Ladung",
+    );
+    await klick("Go");
+    expect(
+      (aufrufe("tutor_lektion_go")[0].plan as { fragen: unknown }).fragen,
+    ).toEqual([
+      { ...fragen[0], gewaehlt: 0 },
+      { ...fragen[1], gewaehlt: 0 },
+    ]);
+
+    // Go failed: back a page and Los again, the questions come fresh.
+    await klick("Zurück");
+    await klick("Weiter");
+    await klick("Los");
+    await klick("Überspringen");
+    expect(document.body.textContent).toContain("Fragen übersprungen.");
+    expect(document.querySelector('input[name="frage-0"]')).toBeNull();
+    await klick("Go");
+    expect(
+      (aufrufe("tutor_lektion_go")[1].plan as { fragen: unknown }).fragen,
+    ).toEqual(fragen);
+
+    // "Weiß ich nicht mehr" is an answer of its own (Entwurf, Reiter 9): it shows the right one
+    // and goes with Go; the other question, left open, goes as it is.
+    await klick("Zurück");
+    await klick("Weiter");
+    await klick("Los");
+    await wahl(0, fragen[0].optionen.length);
+    expect(document.body.textContent).toContain("Richtig ist:");
+    await wahl(0, 0);
+    await klick("Go");
+    expect(
+      (aufrufe("tutor_lektion_go")[2].plan as { fragen: unknown }).fragen,
+    ).toEqual([{ ...fragen[0], weiss_nicht: true }, fragen[1]]);
+  });
+
+  it("shows each source's line the moment the core has read it, before Bereit (K4b, design „Er arbeitet“)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () =>
+      new Promise((ja) => (bereit = ja));
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Kapitel 2",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
+      onmessage: (m: unknown) => void;
+    };
+    await act(async () =>
+      kanal.onmessage({
+        text: "",
+        gelesen: "Skriptum.pdf: Seiten 12, 13 gelesen",
+      }),
+    );
+    await act(async () => kanal.onmessage({ text: "Titel: Gauß\n1. Fluss\n" }));
+    const zeilen = () =>
+      [...document.querySelectorAll(".lektion-gelesen li")].map(
+        (l) => l.textContent,
+      );
+    expect(zeilen()).toEqual(["✓ Skriptum.pdf: Seiten 12, 13 gelesen"]);
+    expect(document.body.textContent).toContain("1 Schritte geplant …");
+    expect(document.body.textContent).not.toContain("Bereit.");
+
+    await act(async () =>
+      bereit({
+        plan: { titel: "Gauß", schritte: [{ titel: "Fluss" }] },
+        gelesen: ["Skriptum.pdf: Seiten 12, 13 gelesen"],
+        antwort: ergebnis("…"),
+        chat: "C1",
+      }),
+    );
+    expect(zeilen()).toEqual([
+      "✓ Skriptum.pdf: Seiten 12, 13 gelesen",
+      "✓ „Gauß“: 1 Schritte geplant",
+    ]);
+  });
+
+  it("closed after Los without Go, the board before is opened again once the preparation has let go (K4, S2)", async () => {
+    tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    // Like the shell: while the round of the preparation holds the panel, opening a board is refused.
+    let haelt = false;
+    const geoeffnet: unknown[] = [];
+    let endet: (e: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () => {
+      haelt = true;
+      return new Promise((_, nein) => (endet = nein));
+    };
+    befehle.whiteboard_oeffnen = (a) => {
+      if (haelt) throw "Beschaeftigt";
+      geoeffnet.push(a.id);
+    };
+    await zeigeImKopf();
+    expect(document.body.textContent).toContain("Deine Dateien");
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Wellenpakete",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    await act(async () => knopf("×").click());
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    await act(async () => {
+      haelt = false;
+      endet("abgebrochen");
+    });
+    await vi.waitFor(() => expect(geoeffnet).toEqual(["ALT"]));
+  });
+
+  it("a question back instead of a plan is asked in the window, and his answer prepares again (LZ1, 9)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    let mal = 0;
+    befehle.tutor_lektion_vorbereiten = () => {
+      mal += 1;
+      if (mal === 1) throw "Rückfrage des Tutors: Soll ich entlang der Aufgaben aufbauen?";
+      return new Promise(() => {});
+    };
+    await zeigeImKopf();
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "ES01",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    expect(document.body.textContent).toContain(
+      "Der Tutor fragt: Soll ich entlang der Aufgaben aufbauen?",
+    );
+    expect(document.body.textContent).not.toContain("Drück noch einmal Los");
+    expect(knopf("Antworten").disabled).toBe(true);
+    await klick("Mach einfach");
+    const zweiter = aufrufe("tutor_lektion_vorbereiten")[1];
+    expect(zweiter.rueckfrage).toEqual({
+      frage: "Soll ich entlang der Aufgaben aufbauen?",
+      antwort: "",
+    });
+    expect(document.body.textContent).not.toContain("Der Tutor fragt");
+  });
+
+  it("shows live progress (source, tile, step X of Y, incoming chars, wait timer) and 60s hang actions (LZ1)", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.tutor_lektion_start = () => ({
+        cortex: "T3",
+        quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+      });
+      befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+      await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+      await tippe(
+        document.querySelector<HTMLInputElement>("#lektion-was")!,
+        "Kapitel 3",
+      );
+      await klick("Weiter");
+      await klick("Weiter");
+      await klick("Los");
+
+      const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
+        onmessage: (m: unknown) => void;
+      };
+      expect(document.body.textContent).toContain("Quelle lesen");
+
+      await act(async () =>
+        kanal.onmessage({
+          text: "Titel: QM\n1. Zustand\n2. Operator\n3. Messung\n",
+        }),
+      );
+      expect(document.body.textContent).toContain("Zeichen kommen an");
+
+      await act(async () =>
+        kanal.onmessage({ text: "", aktion: "Kachel 1 bauen" }),
+      );
+      expect(document.body.textContent).toContain("Kachel 1 bauen");
+
+      await act(async () =>
+        kanal.onmessage({ text: "", aktion: "Schritt 2 schreiben" }),
+      );
+      expect(document.body.textContent).toContain("Schritt 2 von 3 schreiben");
+
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(document.body.textContent).toContain("wartet auf Anbieter seit 5 s");
+      expect(document.body.textContent).not.toContain("Anderer Anbieter");
+
+      await act(async () => {
+        vi.advanceTimersByTime(55_000);
+      });
+      expect(document.body.textContent).toContain("wartet auf Anbieter seit 60 s");
+      expect(document.body.textContent).toContain("Anderer Anbieter");
+
+      await klick("Abbrechen");
+      expect(aufrufe("tutor_frei_abbrechen").length).toBeGreaterThanOrEqual(1);
+      expect(document.body.textContent).not.toContain("wartet auf Anbieter");
+
+      // Start again and test "Anderer Anbieter" after 60 s.
+      await klick("Los");
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await klick("Anderer Anbieter");
+      expect(location.hash).toBe("#einstellungen/verbindungen");
+      expect(lektionFenster.zustand()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("unmounted mid-Los (view switched), it aborts and opens the board before like closing does", async () => {
+    tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    // Like the shell: while the round of the preparation holds the panel, opening a board is refused.
+    let haelt = false;
+    const geoeffnet: unknown[] = [];
+    let endet: (e: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () => {
+      haelt = true;
+      return new Promise((_, nein) => (endet = nein));
+    };
+    befehle.whiteboard_oeffnen = (a) => {
+      if (haelt) throw "Beschaeftigt";
+      geoeffnet.push(a.id);
+    };
+    await zeigeImKopf();
+    expect(document.body.textContent).toContain("Deine Dateien");
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Wellenpakete",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    expect(lektionFenster.zustand()).toBeNull();
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    await act(async () => {
+      haelt = false;
+      endet("abgebrochen");
+    });
+    await vi.waitFor(() => expect(geoeffnet).toEqual(["ALT"]));
+  });
+
+  it("closed after Los without Go and without a board before, the chat of the preparation is left", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    befehle.tutor_lektion_vorbereiten = () => ({
+      plan: { titel: "Wellen", schritte: [{ titel: "Paket" }] },
+      gelesen: [],
+      antwort: ergebnis("…"),
+      chat: "C1",
+    });
+    await zeigeImKopf();
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Wellenpakete",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    await act(async () => knopf("×").click());
+    await vi.waitFor(() =>
+      expect(aufrufe("tutor_frei_leeren")).toHaveLength(1),
+    );
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+  });
+
+  it("closed while Go runs, the board before is not opened against the new one", async () => {
+    tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    befehle.tutor_lektion_vorbereiten = () => ({
+      plan: { titel: "Wellen", schritte: [{ titel: "Paket" }] },
+      gelesen: [],
+      antwort: ergebnis("…"),
+      chat: "C1",
+    });
+    let fertig: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_go = () => new Promise((ja) => (fertig = ja));
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_lektion_weiter = () => ergebnis("Schritt eins.");
+    await zeigeImKopf();
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Wellenpakete",
+    );
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    await klick("Go");
+    await act(async () => knopf("×").click());
+    await act(async () =>
+      fertig({
+        kopf: { id: "NEU", titel: "Wellen", ordner: null },
+        plan: "P1",
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1),
+    );
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+    expect(tutorBrett.zustand()).toMatchObject({ brett: "NEU" });
+  });
+});
+
+describe("Weiter in einem Plan (0.7, A5)", () => {
+  it("asks for the same dot again after a failed round, and never while one runs", async () => {
+    befehle.tutor_lektion_stand = () => planStand();
+    let fertig: (v: unknown) => void = () => {};
+    let scheitert: (e: unknown) => void = () => {};
+    befehle.tutor_lektion_weiter = () =>
+      new Promise((ja, nein) => {
+        fertig = ja;
+        scheitert = nein;
+      });
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    expect(planDran("B1")).toBe("plan");
+
+    const erster = planWeiter("B1");
+    await vi.waitFor(() =>
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1),
+    );
+    await planWeiter("B1");
+    expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
+    scheitert("Netz weg");
+    await erster;
+
+    const zweiter = planWeiter("B1");
+    await vi.waitFor(() =>
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(2),
+    );
+    expect(aufrufe("tutor_lektion_weiter")[1].nochmal).toBe(true);
+    fertig(ergebnis("Gauß."));
+    await zweiter;
+
+    const dritter = planWeiter("B1");
+    await vi.waitFor(() =>
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(3),
+    );
+    expect(aufrufe("tutor_lektion_weiter")[2].nochmal).toBe(false);
+    fertig(ergebnis("Weiter."));
+    await dritter;
+  });
+
+  it("the round of the end failed after the last Weiter: the next Weiter asks for it again (A8, #643)", async () => {
+    // The core wrote `wb_plan_ende` before the round of the end, so the plan reads done.
+    let fertig = false;
+    befehle.tutor_lektion_stand = () => planStand("lektion", fertig);
+    befehle.tutor_lektion_weiter = () => {
+      fertig = true;
+      return Promise.reject("Netz weg");
+    };
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    await planWeiter("B1");
+    expect(plan.stand("B1")?.fertig).toBe(true);
+    expect(planDran("B1")).toBe("plan");
+
+    befehle.tutor_lektion_weiter = () => ergebnis("Zusammengefasst.");
+    await planWeiter("B1");
+    expect(aufrufe("tutor_lektion_weiter")[1].nochmal).toBe(true);
+    expect(planDran("B1")).toBeNull();
+  });
+
+  it("free mode: Enter on „Daraus mache ich drei Schritte“ makes the plan, then step one (test point 12)", async () => {
+    const vorschlag =
+      "Daraus mache ich drei Schritte:\n1. Was ein Wellenpaket ist\n2. Zwei Geschwindigkeiten\n3. Warum es zerläuft\nPasst das?";
+    befehle.tutor_frei_stand = () => freiStand(vorschlag);
+    let gibt: PlanStand | null = null;
+    befehle.tutor_lektion_stand = () => gibt;
+    befehle.tutor_plan_frei = () => {
+      gibt = planStand("frei");
+      return "P1";
+    };
+    befehle.tutor_lektion_weiter = () => ergebnis("Ein Wellenpaket …");
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    expect(istVorschlag(vorschlag)).toBe(true);
+    expect(istVorschlag("Daraus mache ich gern etwas.")).toBe(false);
+    expect(planDran("B1")).toBe("vorschlag");
+
+    await planWeiter("B1");
+    expect(aufrufe("tutor_plan_frei")).toEqual([
+      { brett: "B1", text: vorschlag },
+    ]);
+    expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({
+      brett: "B1",
+      nochmal: false,
+    });
+    expect(plan.stand("B1")?.ablauf).toBe("frei");
+  });
+
+  it("a double Enter on the proposal makes one plan and asks for step one once", async () => {
+    const vorschlag =
+      "Daraus mache ich drei Schritte:\n1. Was ein Wellenpaket ist\n2. Zwei Geschwindigkeiten\n3. Warum es zerläuft\nPasst das?";
+    befehle.tutor_frei_stand = () => freiStand(vorschlag);
+    let gibt: PlanStand | null = null;
+    befehle.tutor_lektion_stand = () => gibt;
+    befehle.tutor_plan_frei = () => {
+      gibt = planStand("frei");
+      return "P1";
+    };
+    befehle.tutor_lektion_weiter = () => ergebnis("Ein Wellenpaket …");
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+
+    await Promise.all([planWeiter("B1"), planWeiter("B1")]);
+    expect(aufrufe("tutor_plan_frei")).toHaveLength(1);
+    expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
+  });
+
+  it("without a plan and without a proposal Weiter stays the whiteboard's own", async () => {
+    befehle.tutor_frei_stand = () =>
+      freiStand("Der k-Vektor zeigt, wohin die Welle läuft.");
+    befehle.tutor_lektion_stand = () => null;
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    expect(planDran("B1")).toBeNull();
+    befehle.tutor_lektion_stand = () => planStand("lektion", true);
+    await plan.lies("B1");
+    expect(planDran("B1")).toBeNull();
+  });
+});
+
+describe("die Punkte (0.7, A5; 0.8, A1)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    ziel = document.createElement("div");
+    root = createRoot(ziel);
+  });
+  afterEach(() => act(() => root.unmount()));
+
+  it("top bar: where he is on the left, colored steps with parts in the middle, status slot on the right, display only (0.8, A1, test point 1)", async () => {
+    const weg = fuelle("marke", ({ brett, stand }) => (
+      <span className="plan-marke" data-probe="marke">
+        {`${brett}:${stand.ablauf}`}
+      </span>
+    ));
+    try {
+      await act(async () =>
+        root.render(<PunkteUebersicht stand={planStand()} titel="Blatt 5" cortex="Optik" brett="B1" />),
+      );
+      const leiste = ziel.querySelector('[data-testid="plan-uebersicht"]')!;
+      expect(leiste.getAttribute("aria-label")).toBe(
+        "Schritt 2 von 3: Gauß, Teil 1 von 2",
+      );
+      expect(leiste.querySelector(".plan-titel")!.textContent).toBe("Blatt 5");
+      expect(leiste.querySelector(".plan-cortex")!.textContent).toBe("Optik");
+      const schritte = [...leiste.querySelectorAll<HTMLElement>(".plan-schritt")];
+      expect(schritte.map((s) => s.className)).toEqual([
+        "plan-schritt besucht",
+        "plan-schritt aktuell",
+        "plan-schritt kommend",
+      ]);
+      // Done shows a check, current shows its number and parts, open shows its number.
+      expect(schritte[0].textContent).toBe("✓");
+      expect(schritte[1].textContent).toContain("2");
+      expect(schritte[1].querySelectorAll(".plan-teil")).toHaveLength(2);
+      expect(schritte[2].textContent).toBe("3");
+      // Semantic colors from tokens.css, never green (--ok) for steps.
+      expect(schritte.map((s) => s.style.getPropertyValue("--c"))).toEqual([
+        "var(--farbe-aufgabe)",
+        "var(--farbe-skript)",
+        "var(--farbe-hilfe)",
+      ]);
+      // Right slot receives board and plan state; the bar itself has no controls.
+      expect(leiste.querySelector('.plan-marken [data-probe="marke"]')?.textContent).toBe("B1:lektion");
+      expect(leiste.querySelectorAll("button, a, input")).toHaveLength(0);
+    } finally {
+      weg();
+    }
+  });
+
+  it("a done or the current step with tiles jumps to them on the board, the plan stays; open steps do not (issue 1173)", async () => {
+    const st = planStand();
+    st.schritte[0].kacheln = ["k1", "k2"];
+    st.schritte[1].kacheln = ["k3"];
+    st.schritte[2].kacheln = ["k4"];
+    const gezeigt: unknown[] = [];
+    const hin = (e: Event) => gezeigt.push((e as CustomEvent).detail);
+    document.addEventListener(KACHEL_ZEIGEN, hin);
+    try {
+      await act(async () => root.render(<PunkteUebersicht stand={st} titel="Zustände und Messungen" cortex="Theoretische Physik III" />));
+      const knoepfe = [...ziel.querySelectorAll<HTMLButtonElement>("button.plan-schritt")];
+      expect(knoepfe.map((k) => k.getAttribute("aria-label"))).toEqual([
+        "1. Fluss: auf dem Brett zeigen",
+        "2. Gauß: auf dem Brett zeigen",
+      ]);
+      // The step to come stays a plain mark.
+      expect(ziel.querySelector("span.plan-schritt.kommend")).not.toBeNull();
+      await act(async () => knoepfe[0].click());
+      await act(async () => knoepfe[1].click());
+      expect(gezeigt).toEqual([["k1", "k2"], ["k3"]]);
+      // Nothing is asked of the core: the plan does not move.
+      expect(ruf).not.toHaveBeenCalled();
+      // Title and Cortex whole in the tooltip; cut at the end in CSS, never at the start.
+      expect(ziel.querySelector(".plan-ort")!.getAttribute("title")).toBe("Zustände und Messungen · Theoretische Physik III");
+      const css = readFileSync("src/brett/lektion.css", "utf8");
+      const regel = css.slice(css.indexOf(".plan-titel,\n.plan-cortex {"), css.indexOf("}", css.indexOf(".plan-titel,\n.plan-cortex {")));
+      expect(regel).toMatch(/text-overflow:\s*ellipsis/);
+      expect(regel).toMatch(/min-width:\s*0/);
+    } finally {
+      document.removeEventListener(KACHEL_ZEIGEN, hin);
+    }
+  });
+
+  it("the bar's height follows a wrap and shrinks back when the window widens (0.8, A1)", async () => {
+    let melde = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(f: () => void) {
+          melde = f;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let hoehe = 76;
+    const weg = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => hoehe);
+    try {
+      await act(async () => root.render(<PunkteUebersicht stand={planStand()} />));
+      expect(ziel.style.getPropertyValue("--plan-h")).toBe("76px");
+      hoehe = 44;
+      act(() => melde());
+      expect(ziel.style.getPropertyValue("--plan-h")).toBe("44px");
+    } finally {
+      weg.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    // The bar must not hold its own measured height as its floor, or it never shrinks.
+    const css = readFileSync("src/brett/lektion.css", "utf8");
+    const regel = css.slice(css.indexOf(".plan-uebersicht {"), css.indexOf("}", css.indexOf(".plan-uebersicht {")));
+    expect(regel).not.toMatch(/min-height:\s*var\(--plan-h\)/);
+  });
+
+  it("free mode: one dot per step, filled up to the step now, joined by strokes (design)", async () => {
+    await act(async () =>
+      root.render(<PunkteFrei stand={planStand("frei")} />),
+    );
+    expect(
+      [...ziel.querySelectorAll(".plan-punkt")].map((p) =>
+        p.classList.contains("voll"),
+      ),
+    ).toEqual([true, true, false]);
+    expect(
+      [...ziel.querySelector(".plan-frei")!.children].map((k) => k.tagName),
+    ).toEqual(["SPAN", "I", "SPAN", "I", "SPAN"]);
+  });
+});
+
+describe("auf der Seite Tutor (0.7, A5)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    ziel = document.createElement("div");
+    document.body.append(ziel);
+    root = createRoot(ziel);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+  });
+
+  it("the book in the head opens the window with the Cortex of the open board", async () => {
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+    befehle.whiteboards_liste = () => [
+      { id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "" },
+    ];
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [] });
+    befehle.dateien_vaults = () => [];
+    await act(async () => root.render(<WhiteboardKopf />));
+    await act(async () =>
+      ziel
+        .querySelector<HTMLButtonElement>('button[aria-label="Lektion"]')!
+        .click(),
+    );
+    expect(lektionFenster.zustand()).toEqual({ cortex: "T3" });
+    expect(
+      document.querySelector('[role="dialog"]')?.getAttribute("aria-label"),
+    ).toBe("Lektion erstellen");
+    expect(aufrufe("tutor_lektion_start")[0]).toEqual({
+      datei: null,
+      cortex: "T3",
+    });
+  });
+
+  it("free mode: the tutor window shows his steps until Enter makes them the plan (test point 12)", async () => {
+    const vorschlag =
+      "Daraus mache ich drei Schritte:\n1. Was ein Wellenpaket ist\n2. Zwei Geschwindigkeiten $v_g$\n3. Warum es zerläuft\nPasst das?";
+    befehle.tutor_frei_stand = () => freiStand(vorschlag);
+    befehle.tutor_lektion_stand = () => null;
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Wellen" });
+    await act(async () => freiSteuerung.lade());
+    await act(async () => plan.lies("B1"));
+    await act(async () => root.render(<PlanVorschlag ansicht="tutor" />));
+    const f = ziel.querySelector('[data-testid="plan-vorschlag"]')!;
+    expect(f.querySelector(".frage-kopf")!.textContent).toBe(
+      "Daraus mache ich 3 Schritte",
+    );
+    expect(f.querySelectorAll("li")).toHaveLength(3);
+    befehle.tutor_lektion_stand = () => planStand("frei");
+    await act(async () => plan.lies("B1"));
+    expect(ziel.querySelector('[data-testid="plan-vorschlag"]')).toBeNull();
+  });
+
+  it("free mode: his proposal takes the place of a question left open, one thing in the tutor window (test Z2, Z-E3)", async () => {
+    const vorschlag = "Daraus mache ich drei Schritte:\n1. Was ein Wellenpaket ist\n2. Zwei Geschwindigkeiten\n3. Warum es zerläuft\nPasst das?";
+    befehle.tutor_frei_stand = () => freiStand();
+    befehle.tutor_lektion_stand = () => null;
+    befehle.wb_verlauf = () => [];
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Wellen" });
+    await act(async () => freiSteuerung.lade());
+    await act(async () => plan.lies("B1"));
+    const frage = { brett: "B1", frage: "K1", text: "Was läuft?", optionen: [{ text: "A" }, { text: "B" }] };
+    await act(async () => root.render(<ChatFrage frage={frage} onBeantwortet={() => {}} onFehler={() => {}} />));
+    expect(ziel.querySelector('[data-testid="chat-frage"]')).not.toBeNull();
+    befehle.tutor_frei_stand = () => freiStand(vorschlag);
+    await act(async () => freiSteuerung.lade());
+    expect(ziel.querySelector('[data-testid="chat-frage"]')).toBeNull();
+  });
+
+  it("a lesson has its overview at the very top, free mode its dots in the tutor window only", async () => {
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.wb_verlauf = () => [];
+    befehle.whiteboards_liste = () => [];
+    befehle.brett_lesen = () => ({
+      id: "B1",
+      titel: "Gauß",
+      elemente: [],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    });
+    await act(async () => root.render(<TutorSeite />));
+    expect(
+      ziel.querySelector(".tutor-whiteboard")!.classList.contains("mit-plan"),
+    ).toBe(true);
+    expect(
+      ziel.querySelector(".tutor-whiteboard > .plan-uebersicht"),
+    ).not.toBeNull();
+    befehle.tutor_lektion_stand = () => planStand("frei");
+    await act(async () => plan.lies("B1"));
+    expect(ziel.querySelector(".plan-uebersicht")).toBeNull();
+    expect(
+      ziel.querySelector(".tutor-whiteboard")!.classList.contains("mit-plan"),
+    ).toBe(false);
+  });
+
+  it("offers the right-edge drawer slot `rand` on TutorSeite for the Zettel (0.8, A1)", async () => {
+    const weg = fuelle("rand", ({ brett }) => <aside data-probe="zettel">{`Zettel:${brett}`}</aside>);
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+      befehle.tutor_lektion_stand = () => null;
+      befehle.wb_verlauf = () => [];
+      befehle.whiteboards_liste = () => [{ id: "B1", titel: "Blatt 5", cortex: "Optik", zuletzt: "" }];
+      befehle.brett_lesen = () => ({
+        id: "B1",
+        titel: "Blatt 5",
+        elemente: [],
+        fremde: [],
+        verbindungen: [],
+        schritte: [],
+        gemeldet: [],
+      });
+      await act(async () => root.render(<TutorSeite />));
+      expect(ziel.querySelector('.tutor-whiteboard > .wb-rand [data-probe="zettel"]')?.textContent).toBe("Zettel:B1");
+    } finally {
+      weg();
+    }
+  });
+});
+
+describe("die eingerahmte Stelle im Skriptum (0.7, A5, test point 4)", () => {
+  it("frames the lines a text was found on, a little wider, within the page", () => {
+    expect(umrahme([])).toBeNull();
+    const r = umrahme([
+      { x: 0.2, y: 0.3, b: 0.5, h: 0.02 },
+      { x: 0.1, y: 0.32, b: 0.3, h: 0.02 },
+    ])!;
+    expect(r.x).toBeCloseTo(0.09);
+    expect(r.y).toBeCloseTo(0.29);
+    expect(r.x + r.b).toBeCloseTo(0.71);
+    expect(r.y + r.h).toBeCloseTo(0.35);
+    const rand = umrahme([{ x: 0, y: 0.99, b: 1, h: 0.01 }])!;
+    expect([rand.x, rand.b, rand.y + rand.h]).toEqual([0, 1, 1]);
+  });
+});
+
+describe("Lektion im Chat starten (0.7, A9)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  // The shell's event `wb` (a line came to the log), as `tauriBrettApi.beiVerlauf` hears it.
+  let wb: (() => void)[];
+  beforeEach(() => {
+    wb = [];
+    vi.mocked(listen).mockImplementation(async (name, bei) => {
+      const f = () => (bei as (e: unknown) => void)({ payload: null });
+      if (name === "wb") wb.push(f);
+      return () => void (wb = wb.filter((g) => g !== f));
+    });
+    ziel = document.createElement("div");
+    document.body.append(ziel);
+    root = createRoot(ziel);
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+    befehle.whiteboards_liste = () => [];
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: false },
+        { datei: "D2", pfad: "T3/Notizen.md", gewaehlt: true },
+        { datei: "D3", pfad: "T3/Blatt 5.pdf", gewaehlt: false },
+      ],
+    });
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+    vi.mocked(listen).mockImplementation(async () => () => {});
+  });
+  // Each test its own `t`: what the head noted stays between tests, as in the app.
+  let t = 0;
+  const imChat = (seite: string, dateien = ["D1", "D3"]) => {
+    const z = { dateien, was: "Gaußsches Gesetz", seite, cortex: "T3", t: `T${++t}` };
+    return () => z;
+  };
+  // Like Shell + WhiteboardKopf: the hook stays mounted across views and switches to Tutor on open.
+  function AppKopf({ start = "tutor" }: { start?: string }) {
+    const [seite, setSeite] = useState(start);
+    useLektionImChat(() => setSeite("tutor"));
+    return seite === "tutor" ? <WhiteboardKopf /> : null;
+  }
+  const einhaengen = async (start = "tutor") => {
+    befehle.tutor_lektion_im_chat = () => null;
+    await act(async () => root.render(<AppKopf start={start} />));
+  };
+  const zeile = () => act(async () => wb.forEach((f) => f()));
+  const knopf = (text: string) =>
+    [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === text,
+    )!;
+  const angehakt = () =>
+    [
+      ...document.querySelectorAll<HTMLInputElement>(
+        '.lektion-quellen input[type="checkbox"]',
+      ),
+    ].map((b) => b.checked);
+  const aktuell = () =>
+    document.querySelector('.lektion-schiene [aria-current="step"]')
+      ?.textContent;
+
+  it("„mit diesen Quellen“: the window opens on Start with his sources and topic, once per line", async () => {
+    await einhaengen();
+    befehle.tutor_lektion_im_chat = imChat("start");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await zeile();
+    expect(aufrufe("tutor_lektion_start")[0]).toEqual({
+      datei: null,
+      cortex: "T3",
+    });
+    expect(aktuell()).toContain("Start");
+    expect(document.body.textContent).toContain(
+      "Skriptum und Blatt 5 · Gaußsches Gesetz",
+    );
+    expect(knopf("Los").disabled).toBe(false);
+
+    // Closed without Go: the same line does not open it again.
+    await act(async () => knopf("×").click());
+    await zeile();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    // The same request again is a new line (Vorab-Prüfung #673, M1): it opens again.
+    befehle.tutor_lektion_im_chat = imChat("start");
+    await zeile();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("a line from before a restart opens nothing at the first event (Vorab-Prüfung #673, M1)", async () => {
+    befehle.tutor_lektion_im_chat = imChat("quellen");
+    await act(async () => root.render(<AppKopf />));
+    await zeile();
+    expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("opens from another view while the whiteboard head is unmounted (#673, M1)", async () => {
+    await einhaengen("notizen");
+    expect(ziel.querySelector('button[aria-label="Lektion"]')).toBeNull();
+    befehle.tutor_lektion_im_chat = imChat("start");
+    await zeile();
+    expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Lektion erstellen");
+    expect(aktuell()).toContain("Start");
+  });
+
+  it("a source the list does not show is not ticked and not sent (Vorab-Prüfung #673, S1)", async () => {
+    await einhaengen();
+    befehle.tutor_lektion_im_chat = imChat("start", ["D1", "X9"]);
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    await zeile();
+    await act(async () => knopf("Los").click());
+    expect(aufrufe("tutor_lektion_vorbereiten")[0].wunsch).toMatchObject({
+      quellen: ["D1"],
+    });
+  });
+
+  it("„anpassen“: the window opens on Quellen, his sources ticked, „Was daraus?“ filled", async () => {
+    await einhaengen();
+    befehle.tutor_lektion_im_chat = imChat("quellen");
+    await zeile();
+    expect(aktuell()).toContain("Quellen");
+    expect(angehakt()).toEqual([true, true, false]);
+    expect(
+      document.querySelector<HTMLInputElement>("#lektion-was")!.value,
+    ).toBe("Gaußsches Gesetz");
+  });
+
+  it("„frei ohne Quellen“ writes no line: nothing opens", async () => {
+    befehle.tutor_lektion_im_chat = () => null;
+    await act(async () => root.render(<AppKopf />));
+    await zeile();
+    expect(lektionFenster.zustand()).toBeNull();
+    // Once on mounting, once for the event.
+    expect(aufrufe("tutor_lektion_im_chat")).toHaveLength(2);
+  });
+
+  it("the questions at the start show without a box of their own that scrolls (test point 29)", () => {
+    const stil = document.createElement("style");
+    // From the app folder: under happy-dom `?raw` gives CSS empty.
+    stil.textContent = readFileSync("src/brett/lektion.css", "utf8");
+    document.head.appendChild(stil);
+    document.body.innerHTML = `<div class="lektion-seite"><div class="lektion-fragen"></div></div>`;
+    const fragen = getComputedStyle(document.querySelector(".lektion-fragen")!);
+    expect(fragen.maxHeight || "none").toBe("none");
+    expect(fragen.overflowY || "visible").toBe("visible");
+    // Too low a window scrolls the page, the buttons below stay.
+    expect(
+      getComputedStyle(document.querySelector(".lektion-seite")!).overflowY,
+    ).toBe("auto");
+    stil.remove();
+  });
+});

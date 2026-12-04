@@ -1,0 +1,107 @@
+/* Suggestions of an AI on a note (Vorschlaege.tsx): a counter beside the page, the list at the
+   right edge of the window while it is open. The marks in the text live in editor/vorschlaege.ts. */
+
+.vorschlaege {
+  display: inline-flex;
+}
+.vorschlaege-knopf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.vorschlaege-zahl {
+  min-width: 1.6em;
+  padding: 0 var(--s1);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+  color: var(--accent);
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.vorschlaege-panel {
+  position: fixed;
+  z-index: var(--z-schwebend);
+  top: calc(var(--kopf-unten, 0px) + var(--s6));
+  right: var(--ecke-rechts);
+  /* Ends above the update notice in the same corner (update/update.css), so neither covers the other (D11). */
+  bottom: calc(var(--s4) + var(--lh-xs) + var(--s2));
+  width: min(26rem, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  font-family: var(--sans);
+}
+.vorschlaege-panel > * + * {
+  margin-top: var(--s3);
+}
+.vorschlaege-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.vorschlaege-kopf h2 {
+  flex: 1;
+  margin: 0;
+}
+
+.vorschlaege-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vorschlag-eintrag {
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--rule);
+}
+.vorschlag-eintrag > * + * {
+  margin-top: var(--s2);
+}
+.vorschlag-etikett {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin: 0;
+}
+.vorschlag-diff {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: var(--s1) var(--s2);
+  font-family: var(--lesefont);
+  text-align: left;
+  white-space: pre-wrap;
+}
+.vorschlag-diff del {
+  color: var(--muted);
+}
+.vorschlag-diff ins {
+  color: var(--accent);
+  text-decoration: none;
+}
+.vorschlag-text {
+  margin: 0;
+}
+.vorschlag-antwort {
+  margin: 0;
+  padding-left: var(--s2);
+  border-left: 2px solid var(--rule);
+}
+.vorschlag-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.vorschlag-antwort-form {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-end;
+}
+.vorschlag-antwort-form textarea {
+  flex: 1;
+  resize: vertical;
+}

@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Hilfe } from "../design/Hilfe";
+import { Schalter } from "../design/Schalter";
+import UpdateBereich from "../update/UpdateBereich";
+import { UpdateKnopf } from "../update/UpdateHinweis";
+import { useVault } from "../vault";
+import { Zeile } from "./Zeile";
+import {
+  autoSyncAn,
+  autoSyncSetzen,
+  backupJetzt,
+  backupStatus,
+  syncJetzt,
+  syncStatus,
+  type BackupStatus,
+  type SyncStand,
+} from "./befehle";
+import {
+  backupMeldungen,
+  backupNeuText,
+  fehlerText,
+  syncErgebnisText,
+  syncMeldung,
+  type Meldung,
+} from "./meldungen";
+
+export type Laden<T> = { art: "laedt" } | { art: "fehler"; text: string } | { art: "da"; wert: T };
+
+export function useLaden<T>(lies: () => Promise<T>): [Laden<T>, () => void] {
+  const [stand, setStand] = useState<Laden<T>>({ art: "laedt" });
+  const [runde, setRunde] = useState(0);
+  useEffect(() => {
+    let aktiv = true;
+    lies().then(
+      (wert) => aktiv && setStand({ art: "da", wert }),
+      (e) => aktiv && setStand({ art: "fehler", text: fehlerText(e) }),
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [lies, runde]);
+  return [stand, useCallback(() => setRunde((n) => n + 1), [])];
+}
+
+function Meldungen({ zeilen }: { zeilen: readonly Meldung[] }) {
+  return (
+    <ul className="meldungen">
+      {zeilen.map((m) => (
+        <li key={m.text} className={m.warnung ? "status status-hilfe" : undefined}>
+          {m.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Backup state from data; also used by the tests. */
+export function BackupAnzeige({ s, jetzt }: { s: BackupStatus; jetzt: Date }) {
+  return (
+    <>
+      <Meldungen zeilen={backupMeldungen(s, jetzt)} />
+      <p className="klein gedaempft">
+        Ordner: <span className="mono">{s.ordner}</span>
+      </p>
+    </>
+  );
+}
+
+/** Sync state from data; also used by the tests. */
+export function SyncAnzeige({ s }: { s: SyncStand }) {
+  const m = syncMeldung(s);
+  return <Meldungen zeilen={[m]} />;
+}
+
+/** A button that runs one command and shows its result below; the state is read again afterwards. */
+function Aktion({
+  titel,
+  laeuftTitel,
+  disabled,
+  aus,
+  danach,
+}: {
+  titel: string;
+  laeuftTitel: string;
+  disabled?: boolean;
+  aus: () => Promise<Meldung>;
+  danach: () => void;
+}) {
+  const [laeuft, setLaeuft] = useState(false);
+  const [ergebnis, setErgebnis] = useState<{ text: string; fehler: boolean } | null>(null);
+  async function los() {
+    setLaeuft(true);
+    setErgebnis(null);
+    try {
+      const m = await aus();
+      setErgebnis({ text: m.text, fehler: m.warnung });
+    } catch (e) {
+      setErgebnis({ text: fehlerText(e), fehler: true });
+    } finally {
+      setLaeuft(false);
+      danach();
+    }
+  }
+  return (
+    <div className="aktion">
+      <button type="button" disabled={disabled || laeuft} onClick={() => void los()}>
+        {laeuft ? laeuftTitel : titel}
+      </button>
+      <p className={ergebnis?.fehler ? "klein fehler" : "klein erfolg"} aria-live="polite">
+        {ergebnis?.text ?? ""}
+      </p>
+    </div>
+  );
+}
+
+export function Zustand<T>({ stand, kind }: { stand: Laden<T>; kind: (wert: T) => ReactNode }) {
+  if (stand.art === "laedt") return <p className="gedaempft">Wird gelesen …</p>;
+  if (stand.art === "fehler") return <p className="fehler">{stand.text}</p>;
+  return <>{kind(stand.wert)}</>;
+}
+
+export function BackupAbschnitt() {
+  const [stand, neu] = useLaden(backupStatus);
+  return (
+    <section aria-labelledby="h-backup">
+      <h2 id="h-backup">
+        <Hilfe
+          name="Backup"
+          text="Beim Öffnen sichert die App den Vault einmal am Tag als Git-Bundle außerhalb des Vaults. Ältere Backups räumt sie selbst auf."
+        >
+          Backup
+        </Hilfe>
+      </h2>
+      <Zustand stand={stand} kind={(s) => <BackupAnzeige s={s} jetzt={new Date()} />} />
+      <Aktion
+        titel="Jetzt sichern"
+        laeuftTitel="Sichert …"
+        aus={async () => {
+          const res = await backupJetzt();
+          window.dispatchEvent(new Event("lern-backup"));
+          return { text: backupNeuText(res), warnung: false };
+        }}
+        danach={neu}
+      />
+    </section>
+  );
+}
+
+export function SyncAbschnitt() {
+  const [stand, neu] = useLaden(syncStatus);
+  const kann = stand.art === "da" && syncMeldung(stand.wert).kannSyncen;
+  return (
+    <section aria-labelledby="h-sync">
+      <h2 id="h-sync">
+        <Hilfe
+          name="Sync"
+          text="Abgleichen committet deine Änderungen, holt die vom anderen Gerät und lädt hoch. Bei einem Konflikt lädt sie nichts hoch."
+        >
+          Sync
+        </Hilfe>
+      </h2>
+      <Zustand stand={stand} kind={(s) => <SyncAnzeige s={s} />} />
+      {stand.art === "da" && stand.wert.git && stand.wert.remote && <AutoSyncSchalter />}
+      <Aktion
+        titel="Jetzt abgleichen"
+        laeuftTitel="Gleicht ab …"
+        disabled={!kann}
+        aus={async () => syncErgebnisText(await syncJetzt())}
+        danach={neu}
+      />
+    </section>
+  );
+}
+
+/**
+ * The switch of the automatic sync, for this device only (`.lern/sync.json`). Test instances and
+ * the copy of the live mode stay off whatever it says; the sign in the sidebar tells why.
+ */
+function AutoSyncSchalter() {
+  const [an, neu] = useLaden(autoSyncAn);
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  if (an.art === "laedt") return null;
+  if (an.art === "fehler") return <p className="klein fehler">{an.text}</p>;
+  async function wechsel(wert: boolean) {
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      await autoSyncSetzen(wert);
+    } catch (e) {
+      setFehler(fehlerText(e));
+    } finally {
+      setLaeuft(false);
+      neu();
+    }
+  }
+  return (
+    <div className="einstellung">
+      <div className="einstellung-text">
+        <Hilfe
+          name="Automatisch synchronisieren"
+          text="Gleicht von selbst ab: beim Öffnen des Vaults, eine Minute nach einer Änderung, alle fünf Minuten und beim Schließen. Bei einem Konflikt hält er an, bis du ihn gelöst und von Hand abgeglichen hast. Gilt nur für dieses Gerät."
+        >
+          <span className="einstellung-name">Automatisch synchronisieren</span>
+        </Hilfe>
+        {fehler && <p className="klein fehler">{fehler}</p>}
+      </div>
+      <div className="einstellung-wert">
+        <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
+          Automatisch
+        </Schalter>
+      </div>
+    </div>
+  );
+}
+
+export function UpdateAbschnitt() {
+  return (
+    <section id="e-update" tabIndex={-1} aria-labelledby="h-update">
+      <h2 id="h-update">
+        <Hilfe
+          name="Update"
+          text="Nach Updates suchen und installieren, vorige Version der App oder einen früheren Stand des Vaults wiederherstellen."
+        >
+          Update
+        </Hilfe>
+      </h2>
+      <UpdateKnopf />
+      <UpdateBereich />
+    </section>
+  );
+}
+
+export function SeiteDaten() {
+  const { vault, wechsle, fehler } = useVault();
+  return (
+    <>
+      <section id="e-vault" aria-labelledby="h-vault">
+        <h2 id="h-vault">Lern-Vault (alt)</h2>
+        <p className="klein gedaempft">Lektionen, Karten und Fortschritt. Mit 0.6 ziehen diese Inhalte in die Cortex-Ordner deiner Vaults (Einstellungen › Dateien).</p>
+        <Zeile name="Vault-Ordner" hilfe="Alles, was du lernst, liegt in diesem Ordner.">
+          <button onClick={wechsle}>Anderen Vault öffnen</button>
+        </Zeile>
+        <p className="mono pfad">{vault.root}</p>
+        {fehler && <p className="fehler klein">{fehler}</p>}
+      </section>
+      <BackupAbschnitt />
+      <SyncAbschnitt />
+      <UpdateAbschnitt />
+    </>
+  );
+}

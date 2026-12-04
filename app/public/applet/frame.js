@@ -1,0 +1,67 @@
+// Loader of the applet frame. The host passes what to load in the URL fragment (it is never
+// sent to a server): { meta, farbwelt, stile: [url], skripte: [url] }. The scripts are inserted
+// synchronously during parsing with async=false, so they run in order and all of them delay
+// the iframe's `load` event: the host sends `init` only after the applet is listening.
+(function () {
+  "use strict";
+  // Fail closed: without a clean run of haertung.js the applet could reach the Tauri IPC, so
+  // load nothing; the applet never sends `bereit` and the lesson runs on without it.
+  var h = window.__LERN_HAERTUNG__;
+  if (!h || !h.nicht_entfernbar || h.nicht_entfernbar.length) return;
+  var daten;
+  try {
+    daten = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  } catch (e) {
+    return;
+  }
+  if (!daten || typeof daten !== "object") return;
+  // The host reserves one slot for this sandbox. Reserve it for the document's lifetime:
+  // a context that was lost can still be restored by WebGL.
+  var gpu = null;
+  var owner = null;
+  var webgl = daten.webgl === true;
+  function limitCanvas(prototype) {
+    var getContext = prototype.getContext;
+    prototype.getContext = function (type) {
+      if (type !== "webgl" && type !== "webgl2" && type !== "experimental-webgl") {
+        return getContext.apply(this, arguments);
+      }
+      if (!webgl || (owner && owner !== this)) return null;
+      var context = getContext.apply(this, arguments);
+      if (context) {
+        owner = this;
+        gpu = context;
+      }
+      return context;
+    };
+  }
+  limitCanvas(HTMLCanvasElement.prototype);
+  if (typeof OffscreenCanvas !== "undefined") limitCanvas(OffscreenCanvas.prototype);
+  window.addEventListener("pagehide", function () {
+    gpu?.getExtension("WEBGL_lose_context")?.loseContext();
+  });
+  window.__APPLET_META__ = daten.meta;
+  // The app's color world, before the styles and the kit read their colors; only known names.
+  if (daten.farbwelt === "lichtbank" || daten.farbwelt === "graphit") {
+    document.documentElement.dataset.farbwelt = daten.farbwelt;
+  }
+  // A tile on the board cannot scroll: the tafel frame then fits the page to the tile (AR1).
+  if (daten.einpassen === true) document.documentElement.dataset.einpassen = "1";
+  // A tafel (docs/format/tafeln.md): its markup and data are in place before any script runs.
+  if (typeof daten.html === "string") {
+    window.__TAFEL_DATEN__ = daten.daten === undefined ? null : daten.daten;
+    document.body.insertAdjacentHTML("afterbegin", daten.html);
+  }
+  (daten.stile || []).forEach(function (url) {
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = url;
+    document.head.appendChild(link);
+  });
+  (daten.skripte || []).forEach(function (url) {
+    var s = document.createElement("script");
+    s.async = false;
+    s.src = url;
+    document.body.appendChild(s);
+  });
+})();

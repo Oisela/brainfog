@@ -1,0 +1,84 @@
+/* The bar above the chosen tile (KachelLeiste.tsx, 0.8.9 A1): on screen, not scaled with the board,
+   its middle over the tile's top edge, with room for the file name in between. */
+.kachel-leiste {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - var(--s6)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s1);
+  cursor: default;
+}
+.kachel-leiste-knoepfe,
+.kachel-farben {
+  display: flex;
+  gap: var(--s1);
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.kachel-leiste-knoepfe button {
+  display: grid;
+  place-items: center;
+  width: var(--knopf-h);
+  height: var(--knopf-h);
+  padding: 0;
+}
+/* Below the bar, out of the flow, so opening it moves nothing. */
+.kachel-farben {
+  position: absolute;
+  top: 100%;
+  margin-top: var(--s1);
+}
+.kachel-farbpunkt {
+  display: block;
+  width: var(--s4);
+  height: var(--s4);
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  background: currentColor;
+}
+.kachel-farben .kachel-farbpunkt {
+  width: var(--s6);
+  height: var(--s6);
+  min-height: 0;
+}
+.kachel-farbpunkt.keine {
+  color: var(--muted);
+  background: transparent;
+}
+.kachel-farben .kachel-farbpunkt[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* In the layer above the tiles, in world pixels: his color as frame and tint, the choice as a bold
+   accent frame. Never in the way of a click. */
+.kachel-rahmen {
+  position: absolute;
+  pointer-events: none;
+  border-radius: var(--r-md);
+}
+.kachel-rahmen.gefaerbt {
+  border: 2px solid currentColor;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.kachel-rahmen.gewaehlt {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.kachel-datei {
+  position: absolute;
+  transform: translateY(calc(-100% - var(--s1)));
+  pointer-events: none;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--brett-schrift-klein);
+}
+/* The edges and corners of the chosen tile size it like a window's (0.8.9, R3): only the pointer shows them. */
+.kachel-griff {
+  position: absolute;
+}

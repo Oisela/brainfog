@@ -1,0 +1,1251 @@
+// @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { act, useEffect, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { Dialog } from "../design/Dialog";
+import { Shell } from "../layout/Shell";
+import { notizWechsler } from "../notizen/Schnellwechsler";
+import { VaultContext } from "../vault";
+import type { BuehnenBefehl, BuehnenGesendet } from "./api";
+import { zeigeImTutor } from "./lokal";
+import { merkeTun } from "./vorrang";
+import { appZustand } from "./zustand";
+import { tafelReiter } from "./tafelReiter";
+import { useTutorFensterOffen } from "../tutor/frei/belegt";
+import { tutorBrett } from "../brett/seite";
+import { pdfLeiste } from "../brett/pdf-leiste";
+
+let sende: ((b: BuehnenGesendet) => void) | null = null;
+let mounts = 0;
+let springt = true;
+let heute: BuehnenGesendet[] = [];
+// While set, the shell answers reports only once it is resolved.
+let meldeHalt: Promise<void> | null = null;
+let zeigeDialogInAnsicht: ((an: boolean) => void) | null = null;
+const dialogSchliessen = vi.fn();
+
+function Inhalt({ a }: { a: string }) {
+  const [mitDialog, setMitDialog] = useState(false);
+  useEffect(() => {
+    zeigeDialogInAnsicht = setMitDialog;
+    return () => {
+      zeigeDialogInAnsicht = null;
+    };
+  }, []);
+  useEffect(() => {
+    mounts++;
+  }, []);
+  return (
+    <div>
+      <p data-testid="ansicht">{a}</p>
+      <textarea aria-label="Versuch" />
+      {mitDialog && (
+        <Dialog label="Ansicht-Dialog" onSchliessen={dialogSchliessen}>
+          <button type="button">Im Dialog</button>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, bei: (e: { payload: BuehnenGesendet }) => void) => {
+    if (name === "buehne") sende = (b) => bei({ payload: b });
+    return () => {};
+  }),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (befehl: string) => {
+    if (befehl === "feedback_liste") return [];
+    if (befehl === "gehirn_schritt_oeffnen") return springt;
+    if (befehl === "buehne_heute") return heute;
+    if (befehl === "buehne_zustand" && meldeHalt) return meldeHalt.then(() => null);
+    if (befehl === "buehne_zustand" || befehl === "buehne_link_oeffnen" || befehl === "brett_wache" || befehl === "wb_protokoll") return null;
+    if (befehl === "brett_lesen") {
+      const text = (id: string, schritt: number) => ({ art: "text", id, text: id, schritt, wer: "tutor", x: 0, y: 4 * schritt });
+      return { id: "01M75B3740M9S346Q3D25VT4F5", titel: "Brewster-Winkel", elemente: [text("a", 1), text("b", 2)], fremde: [], verbindungen: [], gemeldet: [], schritte: [{ nr: 1 }, { nr: 2 }] };
+    }
+    throw `unbekannter Befehl ${befehl}`;
+  }),
+}));
+vi.mock("../ansichten/PdfFenster", () => ({
+  PdfFenster: ({
+    datei,
+    seite,
+    sprung,
+    imFenster,
+  }: {
+    datei: string;
+    seite: number;
+    sprung?: { markiere?: { text?: string } };
+    imFenster?: boolean | "links";
+  }) => {
+    expect(imFenster === true || imFenster === "links").toBe(true);
+    return (
+      <p data-testid="pdf" title={sprung?.markiere?.text} data-im-fenster={String(imFenster)}>
+        {datei} S. {seite}
+      </p>
+    );
+  },
+}));
+// Stands in for "Lernen" in the window: what its navigation asked for, and how often it mounted.
+let lernenMounts = 0;
+vi.mock("../lernen/Lernen", async (echt) => {
+  const { useEffect } = await import("react");
+  const { useNavigation } = await import("../layout/navigation");
+  const { meldeStartseite } = await import("./zustand");
+  return {
+    ...(await echt<typeof import("../lernen/Lernen")>()),
+    Lernen: () => {
+      const { lernZiel } = useNavigation();
+      useEffect(() => {
+        lernenMounts++;
+        // Like the real one: its start page is there only after loading.
+        const t = setTimeout(() => meldeStartseite("L1"), 30);
+        return () => {
+          clearTimeout(t);
+          meldeStartseite(null);
+        };
+      }, []);
+      return (
+        <>
+          <p data-testid="lernen">{lernZiel ? `Wahl ${lernZiel.lektion}` : "Spieler"}</p>
+          {/* Like the question to the tutor in the player's column. */}
+          <input aria-label="Frage an den Tutor" data-entwurf="" />
+        </>
+      );
+    },
+  };
+});
+vi.mock("../update/UpdateHinweis", () => ({ default: () => null }));
+vi.mock("../feedback/FeedbackOverlay", () => ({ FeedbackOverlay: () => null }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// Stands in for the hidden lesson player: it listens on the window like the real one.
+const spielerTaste = vi.fn();
+
+describe("Bühne", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  let feld: HTMLInputElement | null = null;
+
+  beforeEach(async () => {
+    localStorage.clear();
+    // Folded by default; most tests here read the history.
+    localStorage.setItem("lern.buehneVerlauf", "offen");
+    sende = null;
+    mounts = 0;
+    lernenMounts = 0;
+    springt = true;
+    heute = [];
+    meldeHalt = null;
+    spielerTaste.mockClear();
+    dialogSchliessen.mockClear();
+    window.addEventListener("keydown", spielerTaste);
+    vi.mocked(invoke).mockClear();
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    await aufbauen();
+  });
+  async function aufbauen() {
+    root = createRoot(ziel);
+    await act(async () => {
+      root.render(
+        <VaultContext.Provider
+          value={{ vault: { root: "C:/vault", id: "v", schema: 1, device: "pc", devices: [], stats: {} }, wechsle: () => {}, fehler: null }}
+        >
+          <Shell inhalt={(a) => <Inhalt a={a} />} start="tutor" />
+        </VaultContext.Provider>,
+      );
+    });
+  }
+  afterEach(() => {
+    feld?.remove();
+    feld = null;
+    notizWechsler.schliesse();
+    window.removeEventListener("keydown", spielerTaste);
+    act(() => root.unmount());
+    ziel.remove();
+  });
+
+  /** A command while he did nothing for a while, or `beschaeftigt` right after a click. */
+  async function befehl(b: BuehnenGesendet, beschaeftigt = false) {
+    if (!beschaeftigt) merkeTun(Number.NEGATIVE_INFINITY);
+    await act(async () => {
+      sende!(b);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  // Only what is visible: under the stage the view stays mounted but hidden.
+  const ansicht = () =>
+    ziel.querySelector<HTMLElement>(".buehne-inhalt")?.hidden ? undefined : ziel.querySelector("[data-testid=ansicht]")?.textContent;
+
+  async function esc() {
+    await act(async () => {
+      ziel.querySelector(".buehne button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+  }
+
+  const lernen = () => ziel.querySelector("[data-testid=lernen]")?.textContent;
+  const hinweis = () => ziel.querySelector(".buehne-hinweis")?.textContent ?? null;
+  async function zeigen() {
+    await act(async () => {
+      [...ziel.querySelectorAll<HTMLButtonElement>(".buehne-hinweis button")].find((b) => b.textContent?.startsWith("Zeigen"))!.click();
+    });
+  }
+  async function klick() {
+    await act(async () => {
+      ziel.querySelector("textarea")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+  }
+  const verlauf = () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-verlauf li button")];
+
+  it("opens a lesson at its step in the tutor window", async () => {
+    expect(ansicht()).toBe("tutor");
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: "s-ansatz" });
+    expect(invoke).toHaveBeenCalledWith("gehirn_schritt_oeffnen", { lektion: "L1", schritt: "s-ansatz", t: expect.any(Number) });
+    // The player reads the session that was just opened; the view under it is not loaded.
+    expect(lernen()).toBe("Spieler");
+    expect(ziel.querySelector("[data-testid=ansicht]")).toBeNull();
+    expect(appZustand().ansicht).toBe("tutor");
+    // Mounted, then again once the jump opened the session (it reads it on mounting).
+    expect(lernenMounts).toBe(2);
+    // Esc belongs to the player here, so the header promises no key.
+    expect([...ziel.querySelectorAll(".tutor-fenster header button")].at(-1)?.textContent).toBe("Schließen");
+    const vorher = lernenMounts;
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: "s-periode" });
+    expect(lernenMounts).toBeGreaterThan(vorher);
+  });
+
+  it("shows a PDF in place of the view until it is closed", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+    expect(ziel.querySelector("[data-testid=pdf]")?.getAttribute("data-im-fenster")).toBe("true");
+    expect(ansicht()).toBeUndefined();
+    await esc();
+    expect(ansicht()).toBe("tutor");
+  });
+
+  it("tells Hans' bar while the window is open, so the start card makes room (TESTWEG-4)", async () => {
+    let offen: boolean | null = null;
+    function Probe() {
+      offen = useTutorFensterOffen();
+      return null;
+    }
+    const probe = createRoot(document.createElement("div"));
+    await act(async () => probe.render(<Probe />));
+    expect(offen).toBe(false);
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(offen).toBe(true);
+    await esc();
+    expect(offen).toBe(false);
+    act(() => probe.unmount());
+  });
+
+  it("hands the mark of a PDF command to the PDF window (BUEHNE-9)", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12, markiere: { text: "Brewster-Winkel" } });
+    expect(ziel.querySelector("[data-testid=pdf]")?.getAttribute("title")).toBe("Brewster-Winkel");
+  });
+
+  it("keeps what was typed in the view under the stage, and its keys away from it", async () => {
+    const feld = ziel.querySelector("textarea")!;
+    feld.value = "x = A cos(ωt)";
+    const vorher = mounts;
+    const fenster = vi.fn();
+    window.addEventListener("keydown", fenster);
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 3 });
+    // Unsent text on screen: he comes first, the PDF waits for "Zeigen".
+    expect(ziel.querySelector("[data-testid=pdf]")).toBeNull();
+    await zeigen();
+    expect(ziel.querySelector("[data-testid=pdf]")).not.toBeNull();
+    await esc();
+    window.removeEventListener("keydown", fenster);
+    expect(fenster).not.toHaveBeenCalled();
+    expect(ziel.querySelector("textarea")).toBe(feld);
+    expect(feld.value).toBe("x = A cos(ωt)");
+    expect(mounts).toBe(vorher);
+  });
+
+  it("keeps keys from the hidden view wherever the focus is, but lets the app's shortcuts through", async () => {
+    const feld = ziel.querySelector("textarea")!;
+    feld.focus();
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 3 });
+    expect(document.activeElement).toBe(ziel.querySelector(".buehne"));
+    // A click in the header or the tutor column leaves the focus on the body.
+    (document.activeElement as HTMLElement).blur();
+    const taste = (init: KeyboardEventInit) =>
+      act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+      });
+    await taste({ key: "h" });
+    await taste({ key: "1" });
+    expect(spielerTaste).not.toHaveBeenCalled();
+    await taste({ key: "5", ctrlKey: true });
+    expect(spielerTaste).toHaveBeenCalledTimes(1);
+    expect(ansicht()).toBe("dateien");
+  });
+
+  it("closes on Esc from outside the stage and gives the focus back", async () => {
+    const feld = ziel.querySelector("textarea")!;
+    feld.focus();
+    await befehl({ art: "link", url: "https://x.org", titel: "X" });
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(spielerTaste).not.toHaveBeenCalled();
+    expect(ansicht()).toBe("tutor");
+    expect(document.activeElement).toBe(feld);
+  });
+
+  it("opens a lesson through the choice of Lernen when no session was opened", async () => {
+    springt = false;
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: "s-ansatz" });
+    // "Lernen" takes the topic from the window's navigation and asks before it ends a running one.
+    expect(lernen()).toBe("Wahl L1");
+    expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+  });
+
+  it("stays the tutor window and only swaps its content, with a history to bring it back", async () => {
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: "s-ansatz" });
+    const fenster = ziel.querySelector(".tutor-fenster");
+    expect(lernen()).toBe("Spieler");
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+    expect(lernen()).toBeUndefined();
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    expect(ziel.querySelector("[data-testid=pdf]")).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Gauß");
+    // Title and buttons in one row, no "Tutor-Fenster" line above (UI-KLEIN V9).
+    expect(ziel.querySelector(".tutor-fenster .applet-buehne-kopf > h2")).not.toBeNull();
+    expect(ziel.querySelector(".tutor-fenster .etikett")).toBeNull();
+
+    expect(ziel.querySelector(".tutor-fenster")).toBe(fenster);
+    expect(ansicht()).toBeUndefined();
+    expect(appZustand()).toMatchObject({ ansicht: "tutor", buehne: { art: "applet", key: "gauss" } });
+    expect(verlauf().map((b) => b.textContent)).toEqual(["Federpendel", "optik.pdf, S. 12", "Gauß"]);
+    expect(verlauf()[2].getAttribute("aria-current")).toBe("true");
+
+    // A click brings the lesson back, without jumping to its step again (no session unasked).
+    vi.mocked(invoke).mockClear();
+    await act(async () => {
+      verlauf()[0].click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(lernen()).toBe("Wahl L1");
+    expect(invoke).not.toHaveBeenCalledWith("gehirn_schritt_oeffnen", expect.anything());
+    expect(verlauf()).toHaveLength(3);
+    expect(verlauf()[0].getAttribute("aria-current")).toBe("true");
+    expect(appZustand().ansicht).toBe("tutor");
+
+    // Alt+↓ walks the history; the keys do not reach anything else.
+    const taste = new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true });
+    await act(async () => {
+      document.activeElement!.dispatchEvent(taste);
+    });
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+    expect(spielerTaste).not.toHaveBeenCalled();
+    expect(ziel.querySelector(".tutor-fenster")).toBe(fenster);
+  });
+
+  it("reports at once after every command, also when nothing changed", async () => {
+    const meldungen = () => vi.mocked(invoke).mock.calls.filter(([b]) => b === "buehne_zustand").length;
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    const vorher = meldungen();
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    expect(meldungen()).toBe(vorher + 1);
+  });
+
+  it("starts the history with today's commands from the file", async () => {
+    act(() => root.unmount());
+    heute = [
+      { art: "link", url: "https://x.org", titel: "Video von heute" },
+      { art: "applet", key: "gauss", titel: "Gauß" },
+    ];
+    root = createRoot(ziel);
+    await act(async () => {
+      root.render(
+        <VaultContext.Provider
+          value={{ vault: { root: "C:/vault", id: "v", schema: 1, device: "pc", devices: [], stats: {} }, wechsle: () => {}, fehler: null }}
+        >
+          <Shell inhalt={(a) => <Inhalt a={a} />} start="tutor" />
+        </VaultContext.Provider>,
+      );
+    });
+    // Closed until the tutor shows something; then the history holds the morning too.
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(verlauf().map((b) => b.textContent)).toEqual(["Video von heute", "Gauß", "optik.pdf, S. 12"]);
+    expect(verlauf()[2].getAttribute("aria-current")).toBe("true");
+    await act(async () => {
+      verlauf()[1].click();
+    });
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Gauß");
+  });
+
+  it("reports a lesson only once it shows, also the same one twice", async () => {
+    const lektion: BuehnenBefehl = { art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null };
+    await befehl(lektion);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    vi.mocked(invoke).mockClear();
+    await befehl(lektion);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    const meldungen = vi
+      .mocked(invoke)
+      .mock.calls.filter(([b]) => b === "buehne_zustand")
+      .map(([, a]) => (a as { zustand: ReturnType<typeof appZustand> }).zustand);
+    // Never the empty window with a fresh `t`, which would read as "the lesson is gone".
+    expect(meldungen.length).toBeGreaterThan(0);
+    expect(meldungen.every((z) => z.lektion?.id === "L1")).toBe(true);
+    expect(meldungen.at(-1)).toMatchObject({ ansicht: "tutor", lektion: { id: "L1" } });
+  });
+
+  it("waits while he is at work and shows only on his word", async () => {
+    await klick();
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 }, true);
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(ansicht()).toBe("tutor");
+    expect(hinweis()).toContain("Der Tutor will dir „optik.pdf, S. 12“ zeigen.");
+    expect(appZustand()).toMatchObject({ ansicht: "tutor-seite", buehne_wartet: { befehl: { art: "pdf", datei: "optik.pdf" }, seit: expect.any(String) } });
+
+    // Only the newest waits; the older one is in the history.
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+    expect(hinweis()).toContain("„Gauß“");
+    await zeigen();
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Gauß");
+    expect(verlauf().map((b) => b.textContent)).toEqual(["optik.pdf, S. 12", "Gauß"]);
+    expect(appZustand().buehne_wartet).toBeNull();
+  });
+
+  it("lets the note go on Esc and shows it on Alt+Z", async () => {
+    await klick();
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(spielerTaste).not.toHaveBeenCalled();
+
+    await befehl({ art: "link", url: "https://x.org", titel: "Video" }, true);
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Video");
+    expect(spielerTaste).not.toHaveBeenCalled();
+  });
+
+  it("does not let Esc in a text field discard the note", async () => {
+    await klick();
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+    expect(hinweis()).toContain("„Gauß“");
+    const textarea = ziel.querySelector("textarea")!;
+    textarea.focus();
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(hinweis()).toContain("„Gauß“");
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+  });
+
+  it("does not discard the note when an earlier capture listener prevented default", async () => {
+    const abfangen = (e: KeyboardEvent) => {
+      if (e.key === "Escape") e.preventDefault();
+    };
+    window.addEventListener("keydown", abfangen, true);
+    try {
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+      expect(hinweis()).toContain("„Gauß“");
+      await act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(hinweis()).toContain("„Gauß“");
+    } finally {
+      window.removeEventListener("keydown", abfangen, true);
+    }
+  });
+
+  it("keeps an unsent question in the lesson when the tutor wants to show something else", async () => {
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+    const frage = ziel.querySelector<HTMLInputElement>(".tutor-fenster input[data-entwurf]")!;
+    frage.value = "Warum hängt ω nicht von A ab?";
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(hinweis()).toContain("„optik.pdf, S. 12“");
+    // The player would unmount with the question: not even "Zeigen" does that.
+    await zeigen();
+    expect(hinweis()).toContain("Erst deinen Text abschicken oder löschen");
+    expect(lernen()).toBe("Wahl L1");
+    expect(ziel.querySelector(".tutor-fenster input[data-entwurf]")).toBe(frage);
+    expect(frage.value).toBe("Warum hängt ω nicht von A ab?");
+  });
+
+  it("does not wait for text that was sent or saves itself", async () => {
+    const feld = ziel.querySelector("textarea")!;
+    feld.value = "x = A cos(ωt)";
+    feld.setAttribute("data-gesendet", "");
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector("[data-testid=pdf]")).not.toBeNull();
+  });
+
+  it("does not wait for text hidden under the window, unless a lesson would drop it", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    const feld = ziel.querySelector("textarea")!;
+    feld.value = "x = A cos(ωt)";
+    // Under the window: not his work right now, and an applet leaves it mounted.
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Gauß");
+    // A lesson would unmount it: that waits.
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+    expect(hinweis()).toContain("„Federpendel“");
+    expect(lernen()).toBeUndefined();
+    // Unless its owner keeps the draft anyway (the lesson player's answer).
+    feld.setAttribute("data-bewahrt", "");
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+    expect(hinweis()).toBeNull();
+    expect(lernen()).not.toBeUndefined();
+  });
+
+  it("lets a note in the window's header go on Esc, and the window stays", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    await klick();
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+    expect(ziel.querySelector(".applet-buehne-kopf .buehne-hinweis")?.textContent).toContain("„Gauß“");
+    await act(async () => {
+      ziel.querySelector(".buehne")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+  });
+
+  it("stops Shift+Esc when the window is open with a note in the header from reaching the hidden view", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    await klick();
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+    expect(ziel.querySelector(".applet-buehne-kopf .buehne-hinweis")?.textContent).toContain("„Gauß“");
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(spielerTaste).not.toHaveBeenCalled();
+  });
+
+  it("never lets a switch drop unsent text", async () => {
+    const feld = ziel.querySelector("textarea")!;
+    feld.value = "x = A cos(ωt)";
+    // A lesson would unmount the view with the text: not even "Zeigen" does it.
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+    expect(hinweis()).toContain("„Federpendel“");
+    await zeigen();
+    expect(hinweis()).toContain("Erst deinen Text abschicken oder löschen");
+    expect(lernen()).toBeUndefined();
+    expect(ziel.querySelector("textarea")).toBe(feld);
+
+    // A PDF keeps the view mounted under the window, so it may come.
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    await zeigen();
+    expect(ziel.querySelector("[data-testid=pdf]")).not.toBeNull();
+    // Back to the lesson from the history: refused as well, the text stays.
+    await act(async () => {
+      verlauf()[0].click();
+    });
+    expect(ziel.querySelector(".tutor-fenster .fehler")?.textContent).toContain("Erst deinen Text abschicken");
+    expect(ziel.querySelector("[data-testid=pdf]")).not.toBeNull();
+    expect(ziel.querySelector("textarea")).toBe(feld);
+    expect(feld.value).toBe("x = A cos(ωt)");
+  });
+
+  const meldungenSeit = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([b]) => b === "buehne_zustand")
+      .map(([, a]) => (a as { zustand: ReturnType<typeof appZustand> }).zustand);
+  const warte = (ms: number) =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, ms));
+    });
+
+  it("reports anything but a lesson at once, also right after a lesson", async () => {
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+    vi.mocked(invoke).mockClear();
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    // Not held back by the lesson's wait for its player.
+    expect(meldungenSeit().at(-1)).toMatchObject({ ansicht: "tutor", buehne: { art: "pdf" } });
+  });
+
+  it("does not let the answer to an older report settle a newer command", async () => {
+    const lektion: BuehnenBefehl = { art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null };
+    let los: () => void = () => {};
+    meldeHalt = new Promise((r) => (los = r));
+    await befehl(lektion);
+    await warte(300);
+    expect(meldungenSeit().some((z) => z.lektion?.id === "L1")).toBe(true);
+    // The report with the lesson is on its way; the same lesson comes again meanwhile.
+    vi.mocked(invoke).mockClear();
+    await befehl(lektion);
+    await act(async () => los());
+    await warte(400);
+    expect(meldungenSeit().some((z) => z.lektion?.id === "L1")).toBe(true);
+  });
+
+  it("gives Esc to the lesson player first and closes only on an unused one", async () => {
+    ziel.querySelector("textarea")!.focus();
+    await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: "s-ansatz" });
+    const spieler = (e: KeyboardEvent) => e.key === "Escape" && e.preventDefault();
+    window.addEventListener("keydown", spieler);
+    const escImFenster = () =>
+      act(async () => {
+        ziel.querySelector(".buehne")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    await escImFenster();
+    window.removeEventListener("keydown", spieler);
+    expect(spielerTaste).toHaveBeenCalledTimes(1);
+    expect(lernen()).toBe("Spieler");
+    await escImFenster();
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(ansicht()).toBe("tutor");
+    expect(appZustand().ansicht).toBe("tutor-seite");
+    // The view came back new, without the element that had the focus: the main area takes it.
+    expect(document.activeElement).toBe(ziel.querySelector(".hauptbereich"));
+  });
+
+  it("asks before a link opens in the browser", async () => {
+    await befehl({ art: "link", url: "https://youtu.be/x", titel: "Video zur Beugung" });
+    expect(invoke).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
+    const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent === "Im Browser öffnen")!;
+    await act(async () => {
+      knopf.click();
+    });
+    expect(invoke).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://youtu.be/x" });
+    // The window stays; only the learner closes it.
+    expect(ziel.querySelector(".tutor-fenster")?.textContent).toContain("Im Browser geöffnet.");
+  });
+
+  it("reports where the app is", async () => {
+    expect(invoke).toHaveBeenCalledWith("buehne_zustand", {
+      zustand: { ansicht: "tutor-seite", pdf: null, lektion: null, buehne: null, buehne_wartet: null, applet: null, split: false, links: null, brett: null, t: null },
+    });
+  });
+
+  it("reports what the stage shows until it closes", async () => {
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    expect(appZustand().buehne).toEqual({ art: "applet", key: "gauss", titel: "Gauß" });
+    await esc();
+    expect(appZustand().buehne).toBeNull();
+    await befehl({ art: "link", url: "https://x.org", titel: "X" });
+    expect(appZustand().buehne).toEqual({ art: "link", url: "https://x.org", titel: "X" });
+  });
+
+  it("shows a tafel in the tutor window and reports it (BUEHNE-6)", async () => {
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    const fenster = ziel.querySelector(".tutor-fenster");
+    const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
+    await befehl(tafel);
+    expect(ziel.querySelector(".tutor-fenster")).toBe(fenster);
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Beugung am Gitter");
+    expect(invoke).toHaveBeenCalledWith("tafel_quelle", { id: tafel.tafel });
+    expect(verlauf().map((b) => b.textContent)).toEqual(["Gauß", "Beugung am Gitter"]);
+    expect(appZustand()).toMatchObject({ ansicht: "tutor", buehne: tafel });
+    await esc();
+    expect(appZustand().buehne).toBeNull();
+  });
+
+  it("sends a board to the page Tutor, not into the window (0.6, A1)", async () => {
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "5", ctrlKey: true, bubbles: true })));
+    expect(ziel.querySelector(".shell")?.getAttribute("data-ansicht")).toBe("dateien");
+    const brett = { art: "brett", brett: "01M75B3740M9S346Q3D25VT4F5", titel: "Brewster-Winkel" } as const;
+    await befehl(brett);
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(ziel.querySelector(".shell")?.getAttribute("data-ansicht")).toBe("tutor");
+    expect(tutorBrett.zustand()).toEqual(brett);
+    tutorBrett.setze(null);
+  });
+
+  it("closes a window over the page Tutor when a board comes (0.6, A1)", async () => {
+    expect(ziel.querySelector(".shell")?.getAttribute("data-ansicht")).toBe("tutor");
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 42 });
+    expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+    const brett = { art: "brett", brett: "01M75B3740M9S346Q3D25VT4F5", titel: "Brewster-Winkel" } as const;
+    await befehl(brett);
+    // Otherwise the window stays over the board and the core resends it on every brett_lege.
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(tutorBrett.zustand()).toEqual(brett);
+    // The views are mocked here; with no window over it the page reports its board (TutorSeite.test).
+    expect(appZustand().buehne).toBeNull();
+    tutorBrett.setze(null);
+  });
+
+  it("opens a PDF in the sidebar of the page Tutor, not in a window over the whiteboard (0.6, A8)", async () => {
+    // The views are mocked here: the sidebar says itself that it is on screen (TutorSeite.test).
+    pdfLeiste.melde(true);
+    await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+    expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+    await befehl({ art: "pdf", datei: "T3/Skriptum.pdf", seite: 42, markiere: { text: "Gauß" } });
+    expect(ziel.querySelector("[data-testid=pdf]")).toBeNull();
+    // A window left over the page would hide the sidebar.
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "T3/Skriptum.pdf", seite: 42, markiere: { text: "Gauß" } } });
+    expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_pdf_seite", seite: 42, wer: "tutor", quelle: "T3/Skriptum.pdf" } });
+    pdfLeiste.leere();
+  });
+
+  it("opens a PDF in the sidebar right after a click, without waiting behind istBeschaeftigt", async () => {
+    pdfLeiste.melde(true);
+    await klick();
+    await befehl({ art: "pdf", datei: "T3/Elektrostatik.pdf", seite: 42 }, true);
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "T3/Elektrostatik.pdf", seite: 42 } });
+    expect(appZustand().buehne_wartet).toBeNull();
+    pdfLeiste.leere();
+  });
+
+  it("lets a tafel wait while he is at work, as a note with Zeigen (BUEHNE-6)", async () => {
+    await klick();
+    const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
+    await befehl(tafel, true);
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(hinweis()).toContain("Der Tutor will dir „Beugung am Gitter“ zeigen.");
+    expect(appZustand()).toMatchObject({ ansicht: "tutor-seite", buehne_wartet: { befehl: tafel } });
+    await zeigen();
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Beugung am Gitter");
+    expect(appZustand()).toMatchObject({ ansicht: "tutor", buehne: tafel, buehne_wartet: null });
+  });
+
+  describe("the tab Tafel (0.8.11, B3)", () => {
+    const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
+    const reiter = () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!;
+    const zurTafel = () => act(async () => reiter().click());
+
+    it("shows a new tafel there at once, even right after a click", async () => {
+      await zurTafel();
+      expect(ansicht()).toBe("tafel");
+      // He works on the tab: before, every tafel waited behind „Zeigen“ (Vorrang, RUHE_MS).
+      await klick();
+      await befehl(tafel, true);
+      expect(hinweis()).toBeNull();
+      expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+      expect(ansicht()).toBe("tafel");
+      expect(tafelReiter.stand()).toMatchObject({ tafeln: [tafel], pos: null });
+      expect(reiter().hasAttribute("data-neu")).toBe(false);
+      expect(appZustand()).toMatchObject({ ansicht: "tafel", buehne_wartet: null });
+      // Still in the history of the window.
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+      expect(verlauf().map((b) => b.textContent)).toEqual(["Beugung am Gitter", "Gauß"]);
+    });
+
+    // 0.8.12 L7: since B3 the tafel replaced the PDF here (split false). L9 (#1109): the pair stands
+    // side by side whatever the switch says, so "Nebeneinander" would only change his stored choice.
+    it("puts a tafel beside an open PDF: PDF left, tafel right, without the switch", async () => {
+      await zurTafel();
+      await befehl({ art: "pdf", datei: "optik.pdf", seite: 3 });
+      expect(appZustand().split).toBe(false);
+      await befehl(tafel, true);
+      expect(ziel.querySelector(".buehne-links [data-testid=pdf]")?.textContent).toBe("optik.pdf S. 3");
+      expect(ziel.querySelector(".buehne:not(.buehne-links) h2")?.textContent).toBe("Beugung am Gitter");
+      expect(ziel.querySelector(".geteilt")).not.toBeNull();
+      expect(hinweis()).toBeNull();
+      expect(appZustand()).toMatchObject({ split: true, buehne: tafel, links: { buehne: { art: "pdf", datei: "optik.pdf" } } });
+      const schalter = () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-fenster header button")].find((b) => b.textContent === "Nebeneinander");
+      expect(schalter()).toBeUndefined();
+      // Derived from the two sides, not from the stored choice (0.8.12, L7, S1).
+      expect(localStorage.getItem("lern.buehneGeteilt")).toBeNull();
+      expect(tafelReiter.stand().tafeln).toEqual([tafel]);
+    });
+
+    it("still closes any other window over the tab when a tafel comes", async () => {
+      await zurTafel();
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+      expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+      await befehl(tafel, true);
+      expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+      expect(ansicht()).toBe("tafel");
+    });
+
+    it("keeps the rule elsewhere, marks the tab with a dot, and drops the note there", async () => {
+      await klick();
+      await befehl(tafel, true);
+      // The app does not jump to the tab.
+      expect(ziel.querySelector(".shell")?.getAttribute("data-ansicht")).toBe("tutor");
+      expect(hinweis()).toContain("„Beugung am Gitter“");
+      expect(reiter().hasAttribute("data-neu")).toBe(true);
+      await zurTafel();
+      expect(reiter().hasAttribute("data-neu")).toBe(false);
+      expect(hinweis()).toBeNull();
+      expect(appZustand().buehne_wartet).toBeNull();
+    });
+
+    it("has today's earlier tafeln after a restart", async () => {
+      heute = [tafel];
+      await act(async () => root.unmount());
+      await aufbauen();
+      expect(tafelReiter.stand().tafeln).toEqual([tafel]);
+    });
+  });
+
+  it("leaves the stage open when Esc closes a dialog above it (quick switcher)", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "o", ctrlKey: true, bubbles: true }));
+    });
+    expect(ziel.querySelector("[data-testid=wechsler]")).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(ziel.querySelector("[data-testid=wechsler]")).toBeNull();
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+    expect(ansicht()).toBeUndefined();
+  });
+
+  it("stops Alt+letter from an outside text field before reaching the hidden player", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    feld = document.createElement("input");
+    document.body.appendChild(feld);
+    feld.focus();
+
+    await act(async () => {
+      feld!.dispatchEvent(new KeyboardEvent("keydown", { key: "w", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(spielerTaste).not.toHaveBeenCalled();
+  });
+
+  it("lets Enter in an outside text field reach the element", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    feld = document.createElement("input");
+    document.body.appendChild(feld);
+    feld.focus();
+    const feldTaste = vi.fn();
+    feld.addEventListener("keydown", feldTaste);
+
+    await act(async () => {
+      feld!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(feldTaste).toHaveBeenCalledTimes(1);
+    expect(feldTaste.mock.calls[0][0].key).toBe("Enter");
+    expect(feldTaste.mock.calls[0][0].defaultPrevented).toBe(false);
+  });
+
+  it("protects the hidden view even when it contains an open dialog", async () => {
+    await act(async () => {
+      zeigeDialogInAnsicht?.(true);
+    });
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("optik.pdf S. 12");
+
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true }));
+    });
+    expect(spielerTaste).not.toHaveBeenCalled();
+
+    let tabEreignis: KeyboardEvent;
+    await act(async () => {
+      tabEreignis = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(tabEreignis);
+    });
+    expect(tabEreignis!.defaultPrevented).toBe(false);
+
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dialogSchliessen).not.toHaveBeenCalled();
+    expect(ansicht()).toBe("tutor");
+  });
+
+  it("shows what he opened himself from the Dateien at once, even right after his click", async () => {
+    const wechsel = (key: string) =>
+      act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true }));
+      });
+    await wechsel("5");
+    expect(ansicht()).toBe("dateien");
+    await klick();
+    zeigeImTutor({ art: "link", url: "https://skript.org", titel: "Skript" });
+    await wechsel("2");
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Skript");
+    expect(hinweis()).toBeNull();
+    // Handed over once: the next switch brings nothing along.
+    await esc();
+    await wechsel("9");
+    await wechsel("2");
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+  });
+
+  it("stands beside the view on its switch, which is kept, and leaves the view its keys", async () => {
+    const vorher = mounts;
+    // An applet: a tafel alone takes the whole area (0.6.4).
+    await befehl({ art: "applet", key: "ellipse", titel: "Ellipse" });
+    expect(ansicht()).toBeUndefined();
+    const schalter = () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-fenster header button")].find((b) => b.textContent === "Nebeneinander")!;
+    expect(schalter().getAttribute("aria-pressed")).toBe("false");
+    await act(async () => schalter().click());
+    expect(localStorage.getItem("lern.buehneGeteilt")).toBe("an");
+    expect(schalter().getAttribute("aria-pressed")).toBe("true");
+    expect(ansicht()).toBe("tutor");
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Ellipse");
+    expect(appZustand()).toMatchObject({ ansicht: "tutor", buehne: { art: "applet" }, split: true });
+    // The view under the window comes into sight as it was, not mounted again.
+    expect(mounts).toBe(vorher);
+
+    // Keys in the view reach it; Esc there does not close the window.
+    const feld = ziel.querySelector("textarea")!;
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(spielerTaste).toHaveBeenCalledTimes(2);
+    expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+    // Another view comes in beside the window, which keeps what it shows.
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "5", ctrlKey: true, bubbles: true }));
+    });
+    expect(ansicht()).toBe("dateien");
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Ellipse");
+
+    // Off again: over the view as before.
+    await act(async () => schalter().click());
+    expect(localStorage.getItem("lern.buehneGeteilt")).toBe("aus");
+    expect(ansicht()).toBeUndefined();
+    expect(appZustand().split).toBe(false);
+  });
+
+  describe("two sides (BUEHNE-10)", () => {
+    // happy-dom lays nothing out, so the rule itself is held: without it the Tutor page's whiteboard
+    // (position: absolute; inset: 0) spans the whole main area and covers the window on the right
+    // (0.7, Z6-T, measured in Chromium with the app's CSS).
+    it("keeps an absolutely placed view on its own side", () => {
+      const lies = (datei: string) => readFileSync(path.join(__dirname, datei), "utf8");
+      expect(lies("buehne.css")).toMatch(/\.geteilt > \.buehne-inhalt:not\(\[hidden\]\) \{\s*position: relative;/);
+      expect(lies("../tutor/tutor-seite.css")).toMatch(/\.tutor-whiteboard \{\s*position: absolute;/);
+    });
+
+    // Same reason: the floating bar of Hans would cover a slider at the bottom of a tafel.
+    it("ends the window above the floating bar", () => {
+      const css = readFileSync(path.join(__dirname, "buehne.css"), "utf8");
+      expect(css).toMatch(/\.shell:has\(\.tutor-whiteboard\) \.tutor-fenster \{\s*padding-bottom: calc\(var\(--leiste-unten, 0rem\) \+ var\(--s4\)\);/);
+    });
+
+    const schalter = () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-fenster header button")].find((b) => b.textContent === "Nebeneinander")!;
+    const seite = (links: boolean) => ziel.querySelector<HTMLElement>(links ? ".buehne-links" : ".buehne:not(.buehne-links)");
+    const titel = (links: boolean) => seite(links)?.querySelector("h2")?.textContent;
+    const liste = () => [...ziel.querySelectorAll(".tutor-verlauf li")].map((li) => li.textContent);
+    async function geteiltAufbauen() {
+      localStorage.setItem("lern.buehneGeteilt", "an");
+      await act(async () => root.unmount());
+      await aufbauen();
+    }
+    async function taste(el: Element, init: KeyboardEventInit) {
+      await act(async () => {
+        el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      });
+    }
+
+    it("shows a PDF on the left and a tafel on the right at once, and reports both", async () => {
+      // A tafel alone has no switch (it fills the area), so the split is on from the start.
+      await geteiltAufbauen();
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
+      await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+      const pdf = seite(true)?.querySelector("[data-testid=pdf]");
+      expect(pdf?.textContent).toBe("blatt.pdf S. 2");
+      expect(pdf?.getAttribute("data-im-fenster")).toBe("links");
+      expect(titel(false)).toBe("Ellipse");
+      // The left side takes the place of the view, which stays mounted.
+      expect(ansicht()).toBeUndefined();
+      expect(appZustand()).toMatchObject({
+        ansicht: "tutor",
+        buehne: { art: "tafel", titel: "Ellipse" },
+        split: true,
+        links: { buehne: { art: "pdf", datei: "blatt.pdf", seite: 2 }, buehne_wartet: null },
+      });
+      expect(appZustand().buehne).not.toHaveProperty("spalte");
+
+      // The right side changes, the left stays; one history marks the side of each entry, and
+      // the same entry twice in a row is one line.
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß", spalte: "rechts" });
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß", spalte: "rechts" });
+      expect(titel(false)).toBe("Gauß");
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+      expect(ziel.querySelectorAll(".tutor-verlauf")).toHaveLength(1);
+      expect(liste()).toEqual(["REllipse", "Lblatt.pdf, S. 2", "RGauß"]);
+      // A click brings an entry back on its own side.
+      await act(async () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-verlauf li button")][0].click());
+      expect(titel(false)).toBe("Ellipse");
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+      await act(async () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-verlauf li button")][2].click());
+      await taste(seite(false)!, { key: "ArrowUp", altKey: true });
+      expect(titel(false)).toBe("Ellipse");
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+
+      // Esc on the left closes only it, and the tafel takes the whole area again (0.6.4).
+      await taste(seite(true)!.querySelector("button")!, { key: "Escape" });
+      expect(seite(true)).toBeNull();
+      expect(ansicht()).toBeUndefined();
+      expect(titel(false)).toBe("Ellipse");
+      expect(appZustand().links).toBeNull();
+    });
+
+    // 0.6.4: a tafel from an outside tutor (lern-mcp) was reported as shown but lay under the whiteboard.
+    describe("a tafel over the whiteboard (0.6.4)", () => {
+      const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
+      beforeEach(async () => {
+        // Wide window: the split is on, as on his screen.
+        localStorage.setItem("lern.buehneGeteilt", "an");
+        pdfLeiste.melde(true);
+        await act(async () => root.unmount());
+        await aufbauen();
+      });
+      afterEach(() => pdfLeiste.leere());
+
+      it("takes the whole area when it comes alone", async () => {
+        await befehl(tafel);
+        expect(titel(false)).toBe("Beugung am Gitter");
+        expect(ziel.querySelector(".geteilt")).toBeNull();
+        expect(ansicht()).toBeUndefined();
+        expect(appZustand()).toMatchObject({ ansicht: "tutor", buehne: tafel });
+        expect(schalter()).toBeUndefined();
+      });
+
+      it("stands right of a PDF for the left side, not behind the PDF sidebar of the whiteboard", async () => {
+        await befehl(tafel);
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+        expect(seite(true)?.querySelector("[data-testid=pdf]")?.textContent).toBe("blatt.pdf S. 2");
+        expect(titel(false)).toBe("Beugung am Gitter");
+        expect(pdfLeiste.zustand().offen).toBe(false);
+        expect(ziel.querySelector(".geteilt")).not.toBeNull();
+        // Esc on the left leaves the tafel, which takes the whole area again.
+        await taste(seite(true)!.querySelector("button")!, { key: "Escape" });
+        expect(titel(false)).toBe("Beugung am Gitter");
+        expect(ansicht()).toBeUndefined();
+        // A PDF without a side goes left of the tafel too: the sidebar would lie under it (0.8.12, L7).
+        await befehl({ art: "pdf", datei: "skript.pdf", seite: 5 });
+        expect(seite(true)?.querySelector("[data-testid=pdf]")?.textContent).toBe("skript.pdf S. 5");
+        expect(titel(false)).toBe("Beugung am Gitter");
+        expect(pdfLeiste.zustand().offen).toBe(false);
+        // Without a tafel on screen it still goes to the sidebar of the whiteboard.
+        await taste(seite(false)!.querySelector("button")!, { key: "Escape" });
+        await taste(seite(true)!.querySelector("button")!, { key: "Escape" });
+        await befehl({ art: "pdf", datei: "skript.pdf", seite: 6 });
+        expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "skript.pdf" } });
+      });
+
+      it("leaves no button on the whiteboard: the way back is the tab Tafel (0.8.11, B3)", async () => {
+        await befehl(tafel);
+        // A click on "Tutor" in the header: back to the whiteboard, the tafel goes.
+        await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tutor"]')!.click());
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(ansicht()).toBe("tutor");
+        expect(ziel.querySelector(".buehne-zurueck")).toBeNull();
+        expect(tafelReiter.stand().tafeln).toEqual([tafel]);
+      });
+    });
+
+    it("closes a lesson over the tab Tafel when a tafel comes, even with the split on (0.8.11, B3)", async () => {
+      await geteiltAufbauen();
+      await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click());
+      await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+      expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+      // The lesson fills the window, the tab is not beside it: the tafel must not stay hidden.
+      await befehl({ art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" }, true);
+      expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+      expect(ansicht()).toBe("tafel");
+      expect(appZustand()).toMatchObject({ ansicht: "tafel", buehne: null, buehne_wartet: null });
+    });
+
+    it("swaps an old tafel right of a PDF over the tab Tafel for a new one, the PDF stays (0.8.12, L7)", async () => {
+      await geteiltAufbauen();
+      await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click());
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
+      await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß", spalte: "rechts" });
+      // He brings the old tafel back on the right, beside the PDF.
+      await act(async () => verlauf().find((b) => b.textContent?.includes("Ellipse"))!.click());
+      expect(titel(false)).toBe("Ellipse");
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+      await befehl({ art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" }, true);
+      expect(titel(false)).toBe("Beugung am Gitter");
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+      expect(hinweis()).toBeNull();
+      expect(appZustand()).toMatchObject({ split: true, buehne: { art: "tafel", titel: "Beugung am Gitter" } });
+    });
+
+    describe("PDF links, tafel right in any order (0.8.12, L7)", () => {
+      const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
+      const zurTafel = () => act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click());
+      const paar = () => {
+        expect(seite(true)?.querySelector("[data-testid=pdf]")?.textContent).toBe("blatt.pdf S. 2");
+        expect(titel(false)).toBe("Beugung am Gitter");
+        expect(appZustand()).toMatchObject({ split: true, buehne: tafel, links: { buehne: { art: "pdf", datei: "blatt.pdf" } } });
+      };
+
+      it("M1: tafel first, then the PDF, on the tab, with the switch off", async () => {
+        await zurTafel();
+        await befehl({ ...tafel, spalte: "rechts" });
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+        paar();
+      });
+
+      it("M1: tafel first, then the PDF, on the view Tutor, with the switch off", async () => {
+        await befehl({ ...tafel, spalte: "rechts" });
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+        paar();
+      });
+
+      it("M2: the tab shows a tafel, a PDF without a side comes: never tafel left, PDF right", async () => {
+        await geteiltAufbauen();
+        await zurTafel();
+        await befehl(tafel);
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2 });
+        paar();
+      });
+
+      it("S1: keeps his stored choice „aus“ while the pair stands side by side", async () => {
+        localStorage.setItem("lern.buehneGeteilt", "aus");
+        await act(async () => root.unmount());
+        await aufbauen();
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2 });
+        await befehl(tafel);
+        paar();
+        expect(localStorage.getItem("lern.buehneGeteilt")).toBe("aus");
+        // An applet afterwards still covers the view, as his choice says.
+        await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+        expect(appZustand().split).toBe(false);
+        expect(localStorage.getItem("lern.buehneGeteilt")).toBe("aus");
+      });
+
+      it("S2: a PDF he cannot see does not keep a tafel off the tab", async () => {
+        await geteiltAufbauen();
+        await zurTafel();
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+        await befehl({ art: "applet", key: "gauss", titel: "Gauß", spalte: "rechts" });
+        // Switched off: the applet covers the tab, the PDF on the left is out of sight.
+        await act(async () => schalter().click());
+        expect(seite(true)).toBeNull();
+        await befehl(tafel, true);
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(ansicht()).toBe("tafel");
+        expect(localStorage.getItem("lern.buehneGeteilt")).toBe("aus");
+      });
+
+      it("a new PDF without a side replaces the PDF on the left, the tafel stays right", async () => {
+        await befehl({ art: "pdf", datei: "alt.pdf", seite: 1 });
+        await befehl(tafel);
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2 });
+        paar();
+      });
+
+      it("closing the tafel leaves the PDF in the one window when the switch is off", async () => {
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2 });
+        await befehl(tafel);
+        await act(async () => [...seite(false)!.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Schließen"))!.click());
+        expect(seite(true)).toBeNull();
+        expect(seite(false)?.querySelector("[data-testid=pdf]")?.textContent).toBe("blatt.pdf S. 2");
+        expect(appZustand().split).toBe(false);
+      });
+    });
+
+    it("puts a tafel beside a PDF the switch left in the one window, on any view (0.8.12, L7)", async () => {
+      await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2 });
+      expect(appZustand().split).toBe(false);
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+      expect(titel(false)).toBe("Ellipse");
+      expect(appZustand()).toMatchObject({ ansicht: "tutor", split: true });
+      // The PDF now belongs to the left side, in the history too.
+      expect(liste()).toEqual(["Lblatt.pdf, S. 2", "REllipse"]);
+    });
+
+    it("folds the history by default and keeps the choice", async () => {
+      localStorage.removeItem("lern.buehneVerlauf");
+      await act(async () => root.unmount());
+      await aufbauen();
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
+      const knopf = () => [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-fenster header button")].find((b) => b.textContent === "Verlauf")!;
+      expect(ziel.querySelector(".tutor-verlauf")).toBeNull();
+      expect(knopf().getAttribute("aria-expanded")).toBe("false");
+      await act(async () => knopf().click());
+      expect(ziel.querySelector(".tutor-verlauf")).not.toBeNull();
+      expect(localStorage.getItem("lern.buehneVerlauf")).toBe("offen");
+      await act(async () => knopf().click());
+      expect(ziel.querySelector(".tutor-verlauf")).toBeNull();
+      expect(localStorage.getItem("lern.buehneVerlauf")).toBe("zu");
+    });
+
+    it("has a handle between the sides only beside the view", async () => {
+      await befehl({ art: "applet", key: "ellipse", titel: "Ellipse" });
+      expect(ziel.querySelector(".buehne-ziehgriff")).toBeNull();
+      await act(async () => schalter().click());
+      const griff = ziel.querySelector<HTMLElement>(".buehne-ziehgriff")!;
+      expect(griff.getAttribute("role")).toBe("separator");
+      await taste(griff, { key: "ArrowLeft" });
+      expect(griff.getAttribute("aria-valuenow")).toBe("52");
+      expect(localStorage.getItem("lern.buehneRechtsBreite")).toBe("52");
+      // The view keeps the focus on the handle; the key did not reach the view.
+      expect(ansicht()).toBe("tutor");
+    });
+
+    it("puts a command for the left side into the one window when the switch is off", async () => {
+      await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+      expect(seite(true)).toBeNull();
+      expect(seite(false)?.querySelector("[data-testid=pdf]")?.textContent).toBe("blatt.pdf S. 2");
+      expect(appZustand()).toMatchObject({ buehne: { art: "pdf" }, split: false, links: null });
+
+      // Turned on and off again, a left side alone moves into the window instead of vanishing.
+      await act(async () => schalter().click());
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse", spalte: "links" });
+      expect(titel(true)).toBe("Ellipse");
+      await taste(seite(false)!.querySelector("button")!, { key: "Escape" });
+      expect(seite(false)).toBeNull();
+      expect(titel(true)).toBe("Ellipse");
+      await act(async () => schalter().click());
+      expect(seite(true)).toBeNull();
+      expect(titel(false)).toBe("Ellipse");
+    });
+
+    it("lets the newest of each side wait while he is at work, and shows both on his word", async () => {
+      // A tafel alone has no switch (it fills the area), so the split is on from the start.
+      await geteiltAufbauen();
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
+      await klick();
+      await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" }, true);
+      await befehl({ art: "applet", key: "gauss", titel: "Gauß" }, true);
+      expect(hinweis()).toContain("Der Tutor will dir „blatt.pdf, S. 2“ und „Gauß“ zeigen.");
+      expect(seite(true)).toBeNull();
+      expect(titel(false)).toBe("Ellipse");
+      expect(appZustand()).toMatchObject({
+        buehne_wartet: { befehl: { art: "applet", key: "gauss" } },
+        links: { buehne: null, buehne_wartet: { befehl: { art: "pdf", datei: "blatt.pdf" } } },
+      });
+      await zeigen();
+      expect(hinweis()).toBeNull();
+      expect(titel(true)).toBe("blatt.pdf, S. 2");
+      expect(titel(false)).toBe("Gauß");
+      expect(appZustand()).toMatchObject({ buehne_wartet: null, links: { buehne_wartet: null } });
+    });
+
+    it("never puts a lesson on the left, nor the left beside a lesson", async () => {
+      // A tafel alone has no switch (it fills the area), so the split is on from the start.
+      await geteiltAufbauen();
+      await befehl({ art: "tafel", tafel: "T1", titel: "Ellipse" });
+      await befehl({ art: "lektion", lektion: "L1", titel: "Optik", thema: null, schritt: null, spalte: "links" });
+      expect(seite(true)).toBeNull();
+      expect(titel(false)).toBe("Optik");
+      await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
+      expect(seite(true)).toBeNull();
+      expect(titel(false)).toBe("blatt.pdf, S. 2");
+    });
+  });
+});

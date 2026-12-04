@@ -1,0 +1,333 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { VerbindungTesten } from "../tutor/VerbindungTesten";
+import { neueVerbindung, tauriVerbindungenApi, type VerbindungenApi, type VerbindungenStand } from "../tutor/verbindungen";
+import { claudeBereit, dateienApi, nurClaude, type DateiVault, type Eingerichtet } from "./ersterStartLogik";
+import "./erster-start.css";
+
+type Gewaehlt = Eingerichtet & { pfad: string };
+
+interface Props {
+  /** 3 when only "Claude verbinden" is left (the hint at the top). */
+  seite?: 1 | 3;
+  /** `einlesen`: the vaults to read in now; `claude`: a connection is ready. */
+  onFertig: (einlesen: string[], claude: boolean) => void;
+  api?: typeof dateienApi;
+  verbindungen?: VerbindungenApi;
+}
+
+const name = (pfad: string) => pfad.split(/[\\/]/).filter(Boolean).at(-1) ?? pfad;
+
+/**
+ * The first start in three pages: the folders that are vaults, which top-level folders are Cortex,
+ * then Claude. Everything is stored as it is chosen (the core writes the log); only the Cortex
+ * ticks wait for "Weiter", so "Keine" can undo "Alle".
+ */
+export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verbindungen = tauriVerbindungenApi }: Props) {
+  const [seite, setSeite] = useState<1 | 2 | 3>(start);
+  const [gewaehlt, setGewaehlt] = useState<Gewaehlt[]>([]);
+  const [anderswo, setAnderswo] = useState<DateiVault[]>([]);
+  const [ordner, setOrdner] = useState<Record<string, string[]>>({});
+  const [cortex, setCortex] = useState<Set<string>>(new Set());
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  // A folder set up elsewhere goes from the shared log, so on every device: that takes a second click.
+  const [frage, setFrage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (start === 1) api.vaults().then((v) => setAnderswo(v.filter((d) => !d.pfad)), () => {});
+  }, [api, start]);
+
+  async function hinzufuegen() {
+    const pfad = await open({ directory: true, title: "Ordner als Vault wählen" });
+    if (typeof pfad !== "string") return;
+    try {
+      const e = await api.einrichten(pfad);
+      setGewaehlt((g) => [...g.filter((x) => x.id !== e.id), { ...e, pfad }]);
+      setAnderswo((a) => a.filter((d) => d.id !== e.id));
+      setFehler(null);
+    } catch (e) {
+      setFehler(`Ordner konnte nicht hinzugefügt werden: ${String(e)}`);
+    }
+  }
+
+  async function entfernen(id: string) {
+    try {
+      await api.entfernen(id);
+      setGewaehlt((g) => g.filter((x) => x.id !== id));
+      setFehler(null);
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  async function weiterZuCortex() {
+    if (nurClaude(gewaehlt)) return setSeite(3);
+    setLaeuft(true);
+    try {
+      const neu = gewaehlt.filter((g) => !g.schon_bekannt);
+      const listen = await Promise.all(neu.map((g) => api.ordner(g.id)));
+      setOrdner(Object.fromEntries(neu.map((g, i) => [g.id, listen[i]])));
+      setFehler(null);
+      setSeite(2);
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  async function cortexSetzen() {
+    setLaeuft(true);
+    try {
+      // Only folders still on the page: a vault removed after going back takes its ticks along.
+      for (const k of alle.filter((x) => cortex.has(x))) {
+        const [id, o] = JSON.parse(k) as [string, string];
+        await api.cortex(id, o);
+      }
+      setFehler(null);
+      setSeite(3);
+    } catch (e) {
+      setFehler(`Cortex konnte nicht gesetzt werden: ${String(e)}`);
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  const alle = Object.entries(ordner).flatMap(([id, liste]) => liste.map((o) => JSON.stringify([id, o])));
+  const umschalten = (k: string) =>
+    setCortex((c) => {
+      const n = new Set(c);
+      if (!n.delete(k)) n.add(k);
+      return n;
+    });
+
+  return (
+    <main className="start erster-start" data-testid={`erster-start-${seite}`}>
+      {start === 1 && <p className="etikett">Schritt {seite} von 3</p>}
+      {seite === 1 && (
+        <>
+          <h1>Wo sind deine Vaults?</h1>
+          {gewaehlt.length > 0 && (
+            <ul className="es-liste">
+              {gewaehlt.map((g) => (
+                <li key={g.id}>
+                  <span className="mono">{g.pfad}</span>
+                  {g.schon_bekannt && <span className="gedaempft klein">schon eingerichtet</span>}
+                  {frage === g.id ? (
+                    <>
+                      <button type="button" onClick={() => void entfernen(g.id)}>
+                        Auf allen Geräten entfernen
+                      </button>
+                      <button type="button" onClick={() => setFrage(null)}>
+                        Behalten
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => (g.schon_bekannt ? setFrage(g.id) : void entfernen(g.id))}
+                      aria-label={`${name(g.pfad)} entfernen`}
+                    >
+                      Entfernen
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {anderswo.length > 0 && (
+            <p className="gedaempft klein">
+              Auf einem anderen Gerät eingerichtet: {anderswo.map((d) => d.name).join(", ")}. Wähle hier seinen Ordner.
+            </p>
+          )}
+          <p>
+            <button type="button" onClick={() => void hinzufuegen()} autoFocus>
+              Ordner hinzufügen
+            </button>
+          </p>
+          <Fuss fehler={fehler}>
+            <button type="button" className="primaer" disabled={gewaehlt.length === 0 || laeuft} onClick={() => void weiterZuCortex()}>
+              Weiter
+            </button>
+          </Fuss>
+        </>
+      )}
+      {seite === 2 && (
+        <>
+          <h1>Welche Ordner sind Cortex?</h1>
+          <p className="zeile-knoepfe">
+            <button type="button" onClick={() => setCortex(new Set(alle))}>
+              Alle
+            </button>
+            <button type="button" onClick={() => setCortex(new Set())}>
+              Keine
+            </button>
+          </p>
+          {gewaehlt
+            .filter((g) => ordner[g.id])
+            .map((g) => (
+              <section key={g.id} aria-labelledby={`es-${g.id}`}>
+                <h2 id={`es-${g.id}`}>{name(g.pfad)}</h2>
+                {ordner[g.id].length === 0 ? (
+                  <p className="gedaempft">Keine Ordner auf der obersten Ebene.</p>
+                ) : (
+                  <ul className="es-liste">
+                    {ordner[g.id].map((o) => {
+                      const k = JSON.stringify([g.id, o]);
+                      return (
+                        <li key={o}>
+                          <label>
+                            <input type="checkbox" checked={cortex.has(k)} onChange={() => umschalten(k)} />
+                            {o}
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            ))}
+          <Fuss fehler={fehler}>
+            <button type="button" onClick={() => setSeite(1)}>
+              Zurück
+            </button>
+            <button type="button" className="primaer" disabled={laeuft} onClick={() => void cortexSetzen()}>
+              Weiter
+            </button>
+          </Fuss>
+        </>
+      )}
+      {seite === 3 && (
+        <ClaudeVerbinden
+          api={verbindungen}
+          onFertig={(ok) => onFertig(gewaehlt.map((g) => g.id), ok)}
+        />
+      )}
+    </main>
+  );
+}
+
+function Fuss({ fehler, children }: { fehler: string | null; children: ReactNode }) {
+  return (
+    <>
+      {fehler && (
+        <p className="fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+      <p className="zeile-knoepfe es-fuss">{children}</p>
+    </>
+  );
+}
+
+/** Subscription and API key side by side, each with its state. Skippable: "Fertig" always works. */
+function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (ok: boolean) => void }) {
+  const [stand, setStand] = useState<VerbindungenStand | null>(null);
+  const [key, setKey] = useState("");
+  const [fehler, setFehler] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.lesen().then(setStand, (e) => setFehler(String(e)));
+  }, [api]);
+
+  /** The connection of `art`, created first if there is none; the free tutor takes it if it has none. */
+  async function verbindung(s: VerbindungenStand, art: string) {
+    const da = s.daten.verbindungen.find((v) => v.art === art);
+    if (da) return da;
+    const wahl = s.arten.find((a) => a.art === art);
+    if (!wahl) throw new Error("Diese Art ist in dieser Fassung der App nicht eingebaut.");
+    const v = neueVerbindung(wahl, s.daten.verbindungen);
+    const d = s.daten;
+    await api.speichern({ ...d, verbindungen: [...d.verbindungen, v], tutoren: { ...d.tutoren, frei: d.tutoren.frei ?? v.id } });
+    return v;
+  }
+
+  async function verbinde(art: string, schluessel?: string) {
+    if (!stand) return;
+    try {
+      const v = await verbindung(stand, art);
+      if (schluessel) await api.keySetzen(v.id, schluessel);
+      setStand(await api.lesen());
+      setKey("");
+      setFehler(null);
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  const zustand = (art: string) =>
+    stand && claudeBereit(stand, art) ? (
+      <span className="status status-geloest">Verbunden</span>
+    ) : (
+      <span className="status status-offen">Nicht verbunden</span>
+    );
+  const abo = stand?.arten.some((a) => a.art === "claude-abo") ?? false;
+  const aboDa = stand?.daten.verbindungen.some((v) => v.art === "claude-abo") ?? false;
+
+  return (
+    <>
+      <h1>Claude verbinden</h1>
+      {stand?.kaputt ? (
+        <p className="fehler">
+          Die Verbindungen lassen sich nicht lesen ({stand.kaputt}). Lege sie unter Einstellungen › Verbindungen neu an.
+        </p>
+      ) : (
+        <div className="es-wahl">
+          <section className="karte stapel" aria-labelledby="es-abo">
+            <h2 id="es-abo">Abo</h2>
+            {zustand("claude-abo")}
+            {aboDa && <Testen api={api} stand={stand} art="claude-abo" />}
+            {!stand || aboDa ? null : abo ? (
+              <button type="button" onClick={() => void verbinde("claude-abo")}>
+                Abo verbinden
+              </button>
+            ) : (
+              <p className="gedaempft klein">In dieser Fassung der App nicht eingebaut.</p>
+            )}
+          </section>
+          <section className="karte stapel" aria-labelledby="es-api">
+            <h2 id="es-api">API-Schlüssel</h2>
+            {zustand("anthropic-api")}
+            {stand && claudeBereit(stand, "anthropic-api") && <Testen api={api} stand={stand} art="anthropic-api" />}
+            {stand && !claudeBereit(stand, "anthropic-api") && (
+              <form
+                className="zeile-knoepfe"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (key.trim()) void verbinde("anthropic-api", key.trim());
+                }}
+              >
+                <input
+                  className="key-feld"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="sk-ant-…"
+                  aria-label="API-Schlüssel"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                />
+                <button type="submit" disabled={!key.trim()}>
+                  Hinterlegen
+                </button>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+      <Fuss fehler={fehler}>
+        <button type="button" className="primaer" onClick={() => onFertig(stand !== null && claudeBereit(stand))}>
+          Fertig
+        </button>
+      </Fuss>
+      {stand && !claudeBereit(stand) && <p className="gedaempft klein">Geht auch später, dann erinnert dich oben ein Hinweis.</p>}
+    </>
+  );
+}
+
+/** "Verbindung testen" for the first connection of a kind. */
+function Testen({ api, stand, art }: { api: VerbindungenApi; stand: VerbindungenStand | null; art: string }) {
+  const v = stand?.daten.verbindungen.find((v) => v.art === art);
+  return v ? <VerbindungTesten api={api} id={v.id} /> : null;
+}

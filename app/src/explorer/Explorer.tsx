@@ -1,0 +1,755 @@
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import type { Datei } from "../../../typen/Datei";
+import type { DateiVault } from "../../../typen/DateiVault";
+import type { Vorschlag } from "../../../typen/Vorschlag";
+import { PdfFenster } from "../ansichten/PdfFenster";
+import { lektionFenster } from "../brett/lektion";
+import { SymbolBild } from "../design/SymbolBild";
+import { useNavigation } from "../layout/navigation";
+import { useZiehBreite } from "../layout/ziehbreite";
+import { NameFeld } from "../notizen/NotizBaum";
+import { Zeichen } from "../notizen/Zeichen";
+import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich } from "./abgleich";
+import { ArtZeichen, artWort } from "./ArtZeichen";
+import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
+import { baueBaum, ordnerVon, type Knoten } from "./baum";
+import { LektionDatei } from "./LektionDatei";
+import { MdDatei } from "./MdDatei";
+import "../notizen/notizen.css";
+import "../ansichten/probepruefung.css";
+import "./explorer.css";
+
+/** A folder or file of one Datei-Vault. */
+interface Ort {
+  vault: string;
+  pfad: string;
+}
+
+type Neu = Ort & { art: "notiz" | "ordner" };
+
+/** A proposal being changed before it is filed. */
+interface Aenderung {
+  kennung: string;
+  art: string;
+  cortex: string | null;
+}
+
+/** What stays over a change of page: the open folders and the open file. */
+interface Gemerkt {
+  auf: string[];
+  offen: { vault: string; datei: Datei } | null;
+  hier: Ort | null;
+}
+
+// Per session: the tree on disk may be different when the app starts again.
+const GEMERKT_KEY = "lern.explorer";
+
+function gemerkt(): Gemerkt {
+  const leer: Gemerkt = { auf: [], offen: null, hier: null };
+  try {
+    return { ...leer, ...JSON.parse(sessionStorage.getItem(GEMERKT_KEY) ?? "{}") };
+  } catch {
+    return leer;
+  }
+}
+
+const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
+const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
+const endung = (pfad: string) => pfad.slice(pfad.lastIndexOf(".") + 1).toLowerCase();
+const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
+const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
+
+/** The folder a row of the tree stands for, from its `data-ablage-*` (a file: the folder it lies in). */
+function ablageVon(el: Element | null): Ort | null {
+  const z = el?.closest("[data-ablage-pfad]");
+  return z ? { vault: z.getAttribute("data-ablage-vault")!, pfad: z.getAttribute("data-ablage-pfad")! } : null;
+}
+
+/**
+ * "Dateien" (0.5, D5): every Datei-Vault as a plain tree on the left, the file clicked on the right,
+ * a PDF in `PdfFenster`, a Markdown file in the notes' editor. Replaces Ablage and Notizen.
+ */
+export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
+  const [vaults, setVaults] = useState<DateiVault[] | null>(null);
+  const [baeume, setBaeume] = useState<Record<string, Baum>>({});
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [langsam, setLangsam] = useState(false);
+  const [start] = useState(gemerkt);
+  const [auf, setAuf] = useState<Set<string>>(() => new Set(start.auf));
+  const [offen, setOffen] = useState(start.offen);
+  const { geheZu } = useNavigation();
+  // Where the three symbols at the top create something: the folder clicked last.
+  const [hier, setHier] = useState(start.hier);
+  const [plus, setPlus] = useState<string | null>(null);
+  const [neu, setNeu] = useState<Neu | null>(null);
+  const [anzeigeFehler, setAnzeigeFehler] = useState<string | null>(null);
+  const [lektionAlsMd, setLektionAlsMd] = useState<Set<string>>(() => new Set());
+  const [vorschlaege, setVorschlaege] = useState<Vorschlag[]>([]);
+  const [zeigeNeu, setZeigeNeu] = useState(false);
+  const [aenderung, setAenderung] = useState<Aenderung | null>(null);
+  // The already filed file whose kind is being changed.
+  const [artWahl, setArtWahl] = useState<{ kennung: string; art: string } | null>(null);
+  // The file dragged inside the tree, and the folder it would land in.
+  const gezogen = useRef<{ vault: string; datei: Datei } | null>(null);
+  const [ueber, setUeber] = useState<string | null>(null);
+  const neuRef = useRef<HTMLDivElement>(null);
+  const abgleich = useSyncExternalStore(beiAbgleich, abgleichStand);
+  // The handle stands on the tree's right edge: -1 turns the hook's direction (made for a left edge) around.
+  const { breite, griff } = useZiehBreite({
+    key: "lern.explorerBaumBreite",
+    standard: 320,
+    min: 200,
+    max: 640,
+    schritt: -20,
+    proPx: () => -1,
+    grenze: () => window.innerWidth / 2,
+  });
+
+  useEffect(() => {
+    sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));
+  }, [auf, offen, hier]);
+
+  const laden = useCallback(async () => {
+    setFehler(null);
+    try {
+      // Vaults set up on another device only have no folder here.
+      const v = (await api.vaults()).filter((d) => d.pfad);
+      const [b, p] = await Promise.all([
+        Promise.all(v.map((d) => api.baum(d.id))),
+        Promise.all(v.map((d) => api.vorschlaege(d.id))),
+      ]);
+      const neuBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
+      setBaeume(neuBaeume);
+      setVorschlaege(p.flat());
+      setVaults(v);
+      // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A).
+      setOffen((o) => {
+        if (!o) return o;
+        const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
+        return frisch ? { vault: o.vault, datei: frisch } : o;
+      });
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void laden();
+    const uhr = setTimeout(() => setLangsam(true), 200);
+    window.addEventListener(DATEIEN_GEAENDERT, laden);
+    return () => {
+      clearTimeout(uhr);
+      window.removeEventListener(DATEIEN_GEAENDERT, laden);
+    };
+  }, [laden]);
+
+  // A file from the system's file manager dropped on a folder of the tree is copied in, the original stays.
+  useEffect(
+    () =>
+      api.abwurf((pfade, x, y) => {
+        const o = ablageVon(document.elementFromPoint(x, y));
+        if (!o || !pfade.length) return;
+        void tue(async () => {
+          for (const p of pfade) await api.hineinlegen(o.vault, p, o.pfad);
+          if (o.pfad) setAuf((s) => new Set(s).add(schluessel(o)));
+        });
+      }),
+    // `tue` only uses setters and `laden`, which changes with `api`.
+    [api],
+  );
+
+  // The pop-up of new files closes on a click outside it and its symbol.
+  useEffect(() => {
+    if (!zeigeNeu) return;
+    const zu = (e: PointerEvent) => neuRef.current?.contains(e.target as Node) || setZeigeNeu(false);
+    document.addEventListener("pointerdown", zu);
+    return () => document.removeEventListener("pointerdown", zu);
+  }, [zeigeNeu]);
+
+  function oeffne(vault: string, datei: Datei) {
+    setOffen({ vault, datei });
+    setAnzeigeFehler(null);
+    setHier({ vault, pfad: ordnerVon(datei.pfad) });
+    if (!datei.da) return;
+    // The log is a record, not a condition for reading: a failed entry must not keep the file shut.
+    api.geoeffnet(vault, datei.kennung).catch(() => {});
+  }
+
+  /** Opens the file a `[[link]]` in `von` leads to, with its folders; `false` if there is none. */
+  async function folge(vault: string, von: Datei, link: string): Promise<boolean> {
+    const kennung = await api.verweis(vault, von.kennung, link);
+    const d = kennung ? baeume[vault]?.dateien.find((x) => x.kennung === kennung) : undefined;
+    if (!d) return false;
+    setAuf((s) => {
+      const n = new Set(s);
+      for (let o = ordnerVon(d.pfad); o; o = ordnerVon(o)) n.add(schluessel({ vault, pfad: o }));
+      return n;
+    });
+    oeffne(vault, d);
+    return true;
+  }
+
+  function klappe(o: Ort) {
+    setHier(o);
+    setAuf((s) => {
+      const n = new Set(s);
+      if (!n.delete(schluessel(o))) n.add(schluessel(o));
+      return n;
+    });
+  }
+
+  function beginne(n: Neu) {
+    setPlus(null);
+    setNeu(n);
+    if (n.pfad) setAuf((s) => new Set(s).add(schluessel(n)));
+  }
+
+  async function lege(n: Neu, name: string) {
+    setNeu(null);
+    if (!name) return;
+    setAnzeigeFehler(null);
+    try {
+      if (n.art === "ordner") {
+        const pfad = verbinde(n.pfad, name);
+        await api.ordnerAnlegen(n.vault, pfad);
+        await laden();
+        setAuf((s) => new Set(s).add(schluessel({ vault: n.vault, pfad })));
+        setHier({ vault: n.vault, pfad });
+      } else {
+        const pfad = verbinde(n.pfad, mitMd(name));
+        const kennung = await api.notizAnlegen(n.vault, pfad);
+        await laden();
+        oeffne(n.vault, { kennung, pfad, art: null, cortex: null, herkunft: null, da: true });
+      }
+    } catch (e) {
+      setAnzeigeFehler(String(e));
+    }
+  }
+
+  /** Runs `schritt`, shows its error on the right, and reads the tree again. */
+  async function tue(schritt: () => Promise<void>) {
+    setAnzeigeFehler(null);
+    try {
+      await schritt();
+    } catch (e) {
+      setAnzeigeFehler(String(e));
+    }
+    await laden();
+  }
+
+  async function abgleichKlick() {
+    await abgleichen(api, false);
+    setZeigeNeu(true);
+  }
+
+  function uebernimm(p: Vorschlag, art: string, cortex: string | null) {
+    setAenderung(null);
+    void tue(() => api.uebernehmen(p.vault, p.kennung, art, cortex));
+  }
+
+  /** `ordner` `null`: every proposal of every vault. */
+  function alleZustimmen(vault: string | null, ordner: string | null) {
+    const welche = vault ? [vault] : [...new Set(vorschlaege.map((p) => p.vault))];
+    void tue(async () => {
+      for (const v of welche) await api.alleZustimmen(v, ordner);
+    });
+  }
+
+  /** Moves or renames `d`; the open file stays open under its new path. */
+  function verschiebe(vault: string, d: Datei, nach: string) {
+    if (!nach || nach === d.pfad) return;
+    void tue(async () => {
+      await api.verschieben(vault, d.kennung, nach);
+      setOffen((o) => (o?.vault === vault && o.datei.kennung === d.kennung ? { vault, datei: { ...o.datei, pfad: nach } } : o));
+    });
+  }
+
+  /** Updates the kind of an already filed file, keeping its Cortex if still valid. */
+  function ordneEin(vault: string, d: Datei, art: string, cortex: string | null) {
+    setArtWahl(null);
+    if (art === d.art) return;
+    void tue(async () => {
+      await api.einordnen(vault, d.kennung, art, cortex);
+      setOffen((o) => (o?.vault === vault && o.datei.kennung === d.kennung ? { vault, datei: { ...o.datei, art, cortex } } : o));
+    });
+  }
+
+  /** Where a dragged file would land: a folder of its own vault. */
+  function ablageFuerZug(e: DragEvent): Ort | null {
+    const o = ablageVon(e.target as Element);
+    return o && gezogen.current?.vault === o.vault ? o : null;
+  }
+
+  function zugUeber(e: DragEvent) {
+    const o = ablageFuerZug(e);
+    if (!o) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    setUeber(schluessel(o));
+  }
+
+  function zugAb(e: DragEvent) {
+    const o = ablageFuerZug(e);
+    const g = gezogen.current;
+    zugEnde();
+    if (!o || !g) return;
+    e.preventDefault();
+    verschiebe(o.vault, g.datei, verbinde(o.pfad, nameVon(g.datei.pfad)));
+  }
+
+  function zugEnde() {
+    gezogen.current = null;
+    setUeber(null);
+  }
+
+  function oben(art: Neu["art"]) {
+    const ziel = hier ?? (vaults?.[0] ? { vault: vaults[0].id, pfad: "" } : null);
+    if (ziel) beginne({ ...ziel, art });
+  }
+
+  function nameFeld(n: Neu) {
+    return (
+      <li>
+        <NameFeld
+          bezeichnung={n.art === "notiz" ? "Name der Notiz" : "Name des Ordners"}
+          onAbbruch={() => setNeu(null)}
+          onFertig={(name) => void lege(n, name)}
+        />
+      </li>
+    );
+  }
+
+  function zeilen(vault: string, knoten: readonly Knoten[], ordner: string, cortex: readonly string[]) {
+    const hierNeu = neu && neu.vault === vault && neu.pfad === ordner ? neu : null;
+    return (
+      <ul className="baum-liste">
+        {hierNeu && nameFeld(hierNeu)}
+        {knoten.map((k) => (k.kinder ? ordnerZeile(vault, k, cortex) : dateiZeile(vault, k.datei!)))}
+      </ul>
+    );
+  }
+
+  function ordnerZeile(vault: string, k: Knoten, cortex: readonly string[]) {
+    const o = { vault, pfad: k.pfad };
+    const id = schluessel(o);
+    const istAuf = auf.has(id);
+    const menueZu = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPlus(null);
+    };
+    return (
+      <li key={k.pfad}>
+        <div
+          className="baum-zeile explorer-ordner"
+          data-ablage-vault={vault}
+          data-ablage-pfad={k.pfad}
+          data-ablage-ziel={ueber === id ? "" : undefined}
+        >
+          <button
+            className="baum-ordner"
+            aria-expanded={istAuf}
+            title={cortex.includes(k.pfad) ? `${k.name} · Cortex` : k.name}
+            onClick={() => klappe(o)}
+          >
+            <span className="baum-pfeil" aria-hidden="true">
+              <Zeichen name="pfeil" />
+            </span>
+            <span className="baum-titel">{k.name}</span>
+            {cortex.includes(k.pfad) && <span className="gedaempft">Cortex</span>}
+          </button>
+          <button
+            className="baum-knopf explorer-plus"
+            aria-label={`Neu in ${k.name}`}
+            title={`Neu in ${k.name}`}
+            aria-haspopup="menu"
+            aria-expanded={plus === id}
+            onClick={() => setPlus(plus === id ? null : id)}
+          >
+            <Zeichen name="plus" />
+          </button>
+        </div>
+        {plus === id && (
+          <div className="explorer-menue" role="menu" aria-label={`Neu in ${k.name}`} onKeyDown={menueZu}>
+            <button role="menuitem" autoFocus onClick={() => beginne({ ...o, art: "notiz" })}>
+              Notiz
+            </button>
+            <button role="menuitem" onClick={() => beginne({ ...o, art: "ordner" })}>
+              Ordner
+            </button>
+          </div>
+        )}
+        {istAuf && zeilen(vault, k.kinder!, k.pfad, cortex)}
+      </li>
+    );
+  }
+
+  function artAuswahl(name: string, value: string, onChange: (art: string) => void) {
+    return (
+      <select aria-label={`Art von ${name}`} value={value} onChange={(e) => onChange(e.target.value)}>
+        {Object.entries(ARTEN).map(([k, t]) => (
+          <option key={k} value={k}>
+            {t}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  function dateiZeile(vault: string, d: Datei) {
+    const name = nameVon(d.pfad);
+    const gewaehlt = offen?.vault === vault && offen.datei.kennung === d.kennung;
+    if (artWahl?.kennung === d.kennung) {
+      const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
+      return (
+        <li
+          key={d.kennung}
+          className="explorer-vorschlag"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            setArtWahl(null);
+          }}
+        >
+          <span className="explorer-vorschlag-name">{name}</span>
+          <span className="explorer-vorschlag-knoepfe">
+            {artAuswahl(name, artWahl.art, (art) => setArtWahl({ ...artWahl, art }))}
+            <button type="button" onClick={() => ordneEin(vault, d, artWahl.art, cortex)}>
+              Speichern
+            </button>
+            <button type="button" onClick={() => setArtWahl(null)}>
+              Abbrechen
+            </button>
+          </span>
+        </li>
+      );
+    }
+    return (
+      <li key={d.kennung}>
+        <div
+          className="baum-zeile explorer-datei"
+          data-gewaehlt={gewaehlt ? "" : undefined}
+          data-ablage-vault={vault}
+          data-ablage-pfad={ordnerVon(d.pfad)}
+        >
+          {/* Known, but Drive has not brought it yet: grey, and opening it only says so. */}
+          <button
+            className="baum-notiz"
+            title={[name, d.da ? d.art && artWort(d.art) : "kommt noch", d.da && d.herkunft].filter(Boolean).join(" · ")}
+            aria-current={gewaehlt ? "page" : undefined}
+            data-kommt-noch={d.da ? undefined : ""}
+            draggable={!!d.da}
+            onDragStart={(e) => {
+              gezogen.current = { vault, datei: d };
+              // WebKit starts no drag without data.
+              e.dataTransfer?.setData("text/plain", name);
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragEnd={zugEnde}
+            onClick={() => oeffne(vault, d)}
+          >
+            <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
+            {name}
+            {!d.da && <span className="gedaempft"> kommt noch</span>}
+            {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
+          </button>
+          {d.da && d.art && d.art in ARTEN && (
+            <button
+              type="button"
+              className="baum-knopf explorer-plus"
+              aria-label={`Art von ${name} ändern`}
+              title={`Art ändern (${artWort(d.art)})`}
+              onClick={() => setArtWahl({ kennung: d.kennung, art: d.art! })}
+            >
+              <Zeichen name="mehr" />
+            </button>
+          )}
+        </div>
+      </li>
+    );
+  }
+
+  const woVon = (p: Vorschlag) => ordnerVon(p.pfad) || (vaults?.find((v) => v.id === p.vault)?.name ?? "");
+
+  /** Proposals by vault and folder, in the order they come (sorted by path). */
+  function gruppen() {
+    const out = new Map<string, Vorschlag[]>();
+    for (const p of vorschlaege) {
+      const k = schluessel({ vault: p.vault, pfad: ordnerVon(p.pfad) });
+      out.set(k, [...(out.get(k) ?? []), p]);
+    }
+    return [...out.entries()];
+  }
+
+  function vorschlagZeile(p: Vorschlag) {
+    const name = nameVon(p.pfad);
+    const wo = woVon(p);
+    const a = aenderung?.kennung === p.kennung ? aenderung : null;
+    const cortexe = [...new Set([...(baeume[p.vault]?.cortex ?? []), ...(p.cortex ? [p.cortex] : [])])];
+    return (
+      <li key={p.kennung} className="explorer-vorschlag">
+        <span className="explorer-vorschlag-name">{name}</span>
+        <span className="gedaempft">
+          in {wo} → {p.cortex ?? "kein Cortex"}, {ARTEN[p.art] ?? p.art}
+        </span>
+        {a ? (
+          <span className="explorer-vorschlag-knoepfe">
+            {artAuswahl(name, a.art, (art) => setAenderung({ ...a, art }))}
+            <select
+              aria-label={`Cortex von ${name}`}
+              value={a.cortex ?? ""}
+              onChange={(e) => setAenderung({ ...a, cortex: e.target.value || null })}
+            >
+              <option value="">kein Cortex</option>
+              {cortexe.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => uebernimm(p, a.art, a.cortex)}>Speichern</button>
+            <button onClick={() => setAenderung(null)}>Abbrechen</button>
+          </span>
+        ) : (
+          <span className="explorer-vorschlag-knoepfe">
+            <button onClick={() => uebernimm(p, p.art, p.cortex)}>Zustimmen</button>
+            <button onClick={() => setAenderung({ kennung: p.kennung, art: p.art, cortex: p.cortex })}>Ändern</button>
+          </span>
+        )}
+      </li>
+    );
+  }
+
+  function rechts() {
+    if (anzeigeFehler) return <p className="fehler" role="alert">{anzeigeFehler}</p>;
+    if (!offen) {
+      return (
+        <p className="gedaempft explorer-leer">
+          {vorschlaege.length > 0
+            ? `Wähle links eine Datei. Für „Lektion daraus“ zuerst oben links unter „Neu (${vorschlaege.length})“ zustimmen.`
+            : "Wähle links eine Datei."}
+        </p>
+      );
+    }
+    const { vault, datei } = offen;
+    if (!datei.da) {
+      return <p className="gedaempft explorer-leer">Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.</p>;
+    }
+    const art = endung(datei.pfad);
+    // At the open file of a Cortex (0.7, A5): the window of the lesson on the tutor page, this file ticked.
+    const lektion = datei.cortex && (
+      <button
+        type="button"
+        className="mit-symbol"
+        aria-label="Lektion daraus"
+        title="Lektion daraus"
+        onClick={() => {
+          lektionFenster.oeffne({ datei: datei.kennung });
+          geheZu("tutor");
+        }}
+      >
+        <SymbolBild name="buch" />
+        Lektion
+      </button>
+    );
+    // Beside it the exercise (0.7, A7): the window of the exercise, this file the sheet.
+    const uebung = datei.cortex && (
+      <button
+        type="button"
+        className="mit-symbol"
+        aria-label="Übung daraus"
+        title="Übung daraus"
+        onClick={() => {
+          lektionFenster.oeffne({ datei: datei.kennung, uebung: true });
+          geheZu("tutor");
+        }}
+      >
+        <SymbolBild name="stift" />
+        Übung
+      </button>
+    );
+    // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing (0.7, Z3-A, point 1).
+    const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
+    const kopf = datei.cortex ? (
+      <>
+        {lektion}
+        {uebung}
+      </>
+    ) : (
+      <span className="gedaempft klein">
+        {neuOffen ? `Für Lektion oder Übung erst unter „Neu (${vorschlaege.length})“ zustimmen.` : "Für Lektion oder Übung erst in einen Cortex legen."}
+      </span>
+    );
+    if (art === "pdf") {
+      return (
+        <PdfFenster
+          key={datei.kennung}
+          datei={datei.pfad}
+          seite={1}
+          lesen={() => api.lesen(vault, datei.kennung)}
+          schreiben={(_d, daten, stand) => api.pdfSchreiben(vault, datei.kennung, daten, stand)}
+          notizenLesen={() => api.pdfNotizen(vault, datei.kennung)}
+          notizSetzen={(_d, s, x, y, t) => api.pdfNotizSetzen(vault, datei.kennung, s, x, y, t)}
+          kennung={datei.kennung}
+          cortex={datei.cortex ?? undefined}
+          onFehler={setAnzeigeFehler}
+          kopf={kopf}
+        />
+      );
+    }
+    if (art === "md") {
+      const schluessel = `${vault}:${datei.kennung}`;
+      if (datei.art === "lektion" && !lektionAlsMd.has(schluessel)) {
+        return (
+          <LektionDatei
+            key={datei.kennung}
+            api={api}
+            vault={vault}
+            datei={datei}
+            dateien={baeume[vault]?.dateien ?? []}
+            onFehltKopf={() => setLektionAlsMd((s) => new Set(s).add(schluessel))}
+          />
+        );
+      }
+      return (
+        <MdDatei
+          key={datei.kennung}
+          api={api}
+          vault={vault}
+          datei={datei}
+          dateien={baeume[vault]?.dateien ?? []}
+          onLink={(link) => folge(vault, datei, link)}
+          onOeffne={(d) => oeffne(vault, d)}
+          onUmbenennen={(name) => verschiebe(vault, datei, verbinde(ordnerVon(datei.pfad), mitMd(name)))}
+          kopf={kopf}
+        />
+      );
+    }
+    return <p className="gedaempft explorer-leer">Diese Art Datei kann die App noch nicht zeigen.</p>;
+  }
+
+  let baum;
+  if (fehler) {
+    baum = (
+      <div role="alert">
+        <p className="fehler">Die Dateien lassen sich nicht lesen: {fehler}</p>
+        <button onClick={() => void laden()}>Erneut versuchen</button>
+      </div>
+    );
+  } else if (!vaults) {
+    baum = langsam ? <p className="gedaempft">Die Dateien werden gelesen …</p> : null;
+  } else if (vaults.length === 0) {
+    baum = <p className="gedaempft">Hier ist noch kein Ordner eingerichtet. Beim ersten Start wählst du deine Vaults.</p>;
+  } else {
+    baum = vaults.map((v) => {
+      const b = baeume[v.id];
+      return (
+        <section
+          key={v.id}
+          className="explorer-vault"
+          aria-label={v.name}
+          data-ablage-vault={v.id}
+          data-ablage-pfad=""
+          data-ablage-ziel={ueber === schluessel({ vault: v.id, pfad: "" }) ? "" : undefined}
+        >
+          <h2 className="explorer-vault-name">{v.name}</h2>
+          {zeilen(v.id, baueBaum(b.dateien, b.ordner), "", b.cortex)}
+        </section>
+      );
+    });
+  }
+
+  const zeile = abgleichText(abgleich, new Date());
+
+  return (
+    <div className="explorer" style={{ "--baum-breite": `${breite}px` } as CSSProperties}>
+      <nav
+        className="explorer-baum"
+        aria-label="Dateien"
+        data-testid="explorer-baum"
+        onDragOver={zugUeber}
+        onDrop={zugAb}
+      >
+        <div className="baum-kopf-aktionen explorer-symbole" ref={neuRef}>
+          {vorschlaege.length > 0 && (
+            <button
+              className="baum-knopf explorer-neu-knopf"
+              aria-label={`Neu (${vorschlaege.length})`}
+              title="Neue Dateien"
+              aria-haspopup="dialog"
+              aria-expanded={zeigeNeu}
+              onClick={() => setZeigeNeu(!zeigeNeu)}
+            >
+              <ArtZeichen art="neu" />
+              <span className="explorer-zahl">{vorschlaege.length}</span>
+            </button>
+          )}
+          <button className="baum-knopf" aria-label="Neue Notiz" title="Neue Notiz" disabled={!vaults?.length} onClick={() => oben("notiz")}>
+            <Zeichen name="notiz-neu" />
+          </button>
+          <button className="baum-knopf" aria-label="Neuer Ordner" title="Neuer Ordner" disabled={!vaults?.length} onClick={() => oben("ordner")}>
+            <Zeichen name="ordner-neu" />
+          </button>
+          <button
+            className="baum-knopf explorer-abgleich"
+            aria-label={vorschlaege.length ? `Abgleich, ${vorschlaege.length} neu` : "Abgleich"}
+            title="Abgleich"
+            disabled={abgleich.laeuft}
+            onClick={() => void abgleichKlick()}
+          >
+            <Zeichen name="abgleich" />
+            {vorschlaege.length > 0 && <span className="explorer-punkt" data-testid="abgleich-punkt" aria-hidden="true" />}
+          </button>
+          {zeigeNeu && vorschlaege.length > 0 && (
+            <section
+              className="explorer-neu"
+              role="dialog"
+              aria-label="Neue Dateien"
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                setZeigeNeu(false);
+              }}
+            >
+              <div className="explorer-neu-kopf">
+                <span>Neu ({vorschlaege.length})</span>
+                <button className="explorer-alle" aria-label="Allen neuen Dateien zustimmen" onClick={() => alleZustimmen(null, null)}>
+                  Alle zustimmen
+                </button>
+              </div>
+              {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
+              <ul className="explorer-neu-liste">
+                {gruppen().map(([k, ps]) => (
+                  <Fragment key={k}>
+                    <li className="explorer-neu-ordner">
+                      <span className="gedaempft">
+                        {woVon(ps[0])} ({ps.length})
+                      </span>
+                      <button
+                        className="explorer-alle"
+                        aria-label={`Alle in ${woVon(ps[0])} zustimmen`}
+                        onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
+                      >
+                        Alle zustimmen
+                      </button>
+                    </li>
+                    {ps.map(vorschlagZeile)}
+                  </Fragment>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+        {zeile && (
+          <p className={`explorer-abgleich-zeile ${zeile.fehler ? "fehler" : "gedaempft"}`} role="status" title={zeile.titel} data-testid="abgleich-zeile">
+            {zeile.text}
+          </p>
+        )}
+        {baum}
+      </nav>
+      <div className="explorer-ziehgriff" aria-label="Breite des Baums anpassen" title="Ziehen, Doppelklick: Standardbreite" {...griff} />
+      <div className="explorer-inhalt">{rechts()}</div>
+    </div>
+  );
+}

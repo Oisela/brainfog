@@ -1,0 +1,786 @@
+/* Mock exam: a quiet full surface above the shell, laid out like an exam sheet. Muted colors
+   only, no alarm red. It uses the whole window: the head with clock and actions stays in sight,
+   parts stand side by side as sheets, sub-parts hang off a line under their part. */
+.probe {
+  --probe-nr: 32px;
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-vollbild);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--bg);
+  color: var(--text);
+}
+.probe-kopf {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-inhalt);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+.probe-kopf-innen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s6);
+  max-width: var(--seite-max);
+  margin: 0 auto;
+  padding: var(--s3) var(--seite-rand);
+}
+.probe-kopf-titel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.probe-uhr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s6);
+}
+.rest {
+  font-family: var(--serif);
+  font-size: var(--t-titel);
+  line-height: var(--lh-titel);
+  color: var(--text);
+  white-space: nowrap;
+}
+/* The time left as a hairline along the head. A transform, so the second tick lays out nothing. */
+.probe-zeit {
+  display: block;
+  height: 3px;
+  margin-bottom: -1px;
+  background: var(--faint);
+  overflow: hidden;
+}
+.probe-zeit i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 1s linear;
+}
+.probe-zeit.pausiert i {
+  background: var(--muted);
+}
+.probe-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+.probe-innen {
+  max-width: var(--seite-max);
+  margin: 0 auto;
+  padding: var(--s5) var(--seite-rand) var(--s16);
+}
+.probe-rechnen > p {
+  margin-bottom: var(--s3);
+}
+.probe-rechnen-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s3);
+}
+.probe-rechnen > .probe-pdf-hinweis {
+  margin-bottom: var(--s3);
+}
+
+/* ---- Before the clock: what is allowed, the sheet, how it goes ---- */
+.probe-erlaubt {
+  display: flex;
+  flex-direction: column;
+}
+.probe-pdf-hinweis {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+.probe-ablauf {
+  width: 100%;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.probe-ablauf > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.probe-ablauf > summary:hover {
+  color: var(--ink);
+}
+.probe-ablauf ol {
+  margin: var(--s2) 0 0;
+  padding-left: var(--s4);
+}
+.probe-ablauf li + li {
+  margin-top: var(--s1);
+}
+.probe-ablauf p {
+  margin-top: var(--s2);
+  color: var(--muted);
+}
+
+/* ---- The exam sheet as a PDF: it gets the height of the window under the head ---- */
+.probe-mit-pdf .probe-innen {
+  max-width: none;
+  padding-bottom: var(--s4);
+}
+.probe-pdf {
+  display: grid;
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  gap: var(--s4);
+  align-items: start;
+}
+.probe-pdf-teile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-height: calc(100vh - 170px);
+  overflow: auto;
+}
+.probe-pdf-teile > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s1) var(--s2);
+  padding: var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+/* Without parts the sheet takes the whole width. */
+.probe-pdf > .pdf-fenster:only-child {
+  grid-column: 1 / -1;
+}
+.pdf-fenster {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 170px);
+  min-height: 360px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+/* One slim row of symbols (0.6, T2, F46); the name of each is its tooltip. */
+.pdf-leiste {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--s1) / 2);
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+/* base.css comes later and would make it as tall as a big button. */
+.pdf-fenster .pdf-leiste input {
+  width: 3em;
+  min-height: 0;
+  height: var(--knopf-h-klein);
+  padding-block: 0;
+  text-align: right;
+}
+.pdf-leiste .pdf-zoom {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--s1) / 2);
+}
+/* Narrow symbols, so the row fits a sidebar of 540 px. */
+.pdf-leiste button {
+  min-width: 28px;
+  min-height: var(--knopf-h-klein);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pdf-leiste button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* The PDF's outline (F45), above the pages, folding open level by level. */
+.pdf-inhalt {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.pdf-inhalt ul {
+  margin: 0;
+  padding-left: var(--s3);
+  list-style: none;
+}
+.pdf-inhalt > ul {
+  padding-left: 0;
+}
+.pdf-inhalt li {
+  margin: var(--s1) 0;
+}
+.pdf-flaeche {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  padding-bottom: var(--s2);
+  background: var(--faint);
+}
+/* Every page below the other, each keeps its box while it is not drawn; a page stays white in the
+   dark theme too. */
+.pdf-blatt {
+  position: relative;
+  margin: var(--s2) auto 0;
+  background: #fff;
+}
+/* Only pdf.js's layers are clipped: its text layer, a pixel wider, made a bar below (F46). The page
+   itself is not, so a note low on it hangs over its edge, field and "Speichern" in view. */
+.pdf-blatt > :is(.textLayer, .annotationEditorLayer, .pdf-mal) {
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+.pdf-blatt canvas {
+  display: block;
+}
+/* What lies on a page in view (marks, notes, the frame), over its canvas. */
+.pdf-auflage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-auflage > :not(.pdf-marke) {
+  pointer-events: auto;
+}
+/* pdf.js's strokes and highlights (pdf-laden.ts): over the canvas, under its text and editor layer. */
+.pdf-mal {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-marke {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--pdf-marke) 60%, transparent);
+  mix-blend-mode: multiply;
+}
+.pdf-rahmen {
+  background: none;
+  mix-blend-mode: normal;
+  border: 3px solid var(--pdf-rahmen);
+  border-radius: var(--r-xs);
+}
+/* Internal PDF link annotations (0.8.9, A3, point 17): transparent until hovered or focused. */
+.pdf-link {
+  position: absolute;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  cursor: pointer;
+}
+.pdf-link:hover,
+.pdf-link:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* "Ausschnitt" (0.6, A8): the plane he frames a place on, the frame, and the frame in his hand. */
+.pdf-schnitt {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-inhalt);
+  cursor: crosshair;
+  touch-action: none;
+}
+.pdf-auswahl {
+  position: absolute;
+  z-index: var(--z-leiste);
+  min-height: 0;
+  padding: 0 var(--s1);
+  align-items: flex-end;
+  justify-content: flex-start;
+  background: color-mix(in srgb, var(--pdf-marke) 35%, transparent);
+  border: 2px solid var(--pdf-rahmen);
+  border-radius: var(--r-xs);
+  color: var(--pdf-text);
+  font-size: var(--t-xs);
+  cursor: grab;
+  touch-action: none;
+  overflow: hidden;
+}
+/* "Textabsatz ziehen" (0.7, I5): handle above a text selection in the PDF, draggable onto the board. */
+.pdf-text-griff {
+  position: absolute;
+  z-index: var(--z-leiste);
+  min-height: 0;
+  padding: var(--s1) var(--s2);
+  transform: translateY(calc(-100% - 2px));
+  background: var(--paper);
+  border: 1px solid var(--pdf-rahmen);
+  border-radius: var(--r-xs);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+}
+.pdf-getragen {
+  position: fixed;
+  z-index: var(--z-schwebend);
+  width: 120px;
+  height: 48px;
+  transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--pdf-marke) 35%, transparent);
+  border: 2px solid var(--pdf-rahmen);
+  border-radius: var(--r-xs);
+  pointer-events: none;
+}
+@media (max-width: 860px) {
+  .probe-pdf {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .probe-pdf-teile {
+    max-height: none;
+  }
+}
+/* Start and expectation: one question, in the middle of the window. */
+.probe-mitte {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s4);
+  width: min(100%, 480px);
+  margin: var(--s12) auto 0;
+  padding: var(--s6);
+}
+.limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.limit input {
+  width: 6em;
+}
+.liste-schlicht {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---- The parts of the exam: sheets side by side, as many as the window holds ---- */
+.probe-aufgaben {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+.probe-teil {
+  min-width: 0;
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  transition: border-color 0.15s ease-out;
+}
+.probe-teil:hover {
+  border-color: var(--muted);
+}
+.probe-teil > .gedaempft {
+  margin-top: var(--s2);
+  padding-left: calc(var(--probe-nr) + var(--s3));
+}
+.probe-teil-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.probe-kopfzeile {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  min-width: 0;
+}
+/* The number of a part: the one thing to find a part by, so it carries the accent. */
+.probe .probe-nr {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--probe-nr);
+  height: var(--probe-nr);
+  padding: 0 var(--s1);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--sans);
+  font-size: var(--t-l);
+  line-height: 1;
+  font-weight: 700;
+}
+.probe-kopftext {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: 3px;
+  font-family: var(--sans);
+}
+.probe-kopftext > .probe-teil-titel:first-child {
+  font-size: var(--t-l);
+  line-height: var(--lh-m);
+  font-weight: 700;
+}
+.probe-teil-rest {
+  margin-top: 2px;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--muted);
+}
+.probe-punkte {
+  flex: none;
+  padding-top: 5px;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.probe-teil-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+}
+.probe-teil-name .mono {
+  flex: none;
+  font-weight: 700;
+  color: var(--accent);
+}
+.probe-teil-titel {
+  min-width: 0;
+}
+/* A title is one line of Markdown; its paragraph must not break the row. */
+.probe-teil-titel p,
+.probe-teil-titel div {
+  display: inline;
+  margin: 0;
+}
+.probe-teil-titel .lesetext {
+  max-width: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.probe-unterpunkt-kopf {
+  font-weight: 600;
+}
+
+/* Sub-parts hang off one line under the heading of their part. */
+.probe-unterpunkte {
+  margin: var(--s3) 0 0 calc(var(--probe-nr) / 2 - 1px);
+  padding-left: calc(var(--probe-nr) / 2 + var(--s3) - var(--s2) - 1px);
+  border-left: 2px solid var(--rule);
+}
+.probe-text + .probe-text {
+  margin-top: var(--s1);
+}
+.probe-text > summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  list-style: none;
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  color: var(--muted);
+  transition:
+    background-color 0.15s ease-out,
+    color 0.15s ease-out;
+}
+.probe-text > summary::-webkit-details-marker {
+  display: none;
+}
+/* The fold mark, drawn so it can turn with the open state. */
+.probe-text > summary::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin-right: var(--s1);
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease-out;
+}
+.probe-text[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+.probe-text > summary:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.probe-text[open] > summary {
+  color: var(--ink);
+}
+.probe-text-inhalt {
+  padding: var(--s1) var(--s2) var(--s3) calc(var(--s2) + 7px + var(--s1) + var(--s2));
+}
+.probe-text-inhalt .abbildung:first-child {
+  margin-top: var(--s2);
+}
+
+/* ---- After the hand-in: correction on the left, the result beside it once it is complete ---- */
+.probe-nach {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s6);
+  align-items: start;
+}
+.probe-nach.mit-auswertung {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+}
+.mit-auswertung > .auswertung {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  /* Clear of the sticky head of the exam. */
+  top: calc(var(--s6) + var(--lh-titel) + var(--lh-s) + var(--s5));
+}
+.mit-auswertung > .probe-korrektur {
+  grid-column: 1;
+  grid-row: 1;
+}
+.probe-korrektur.stapel > * + * {
+  margin-top: var(--s3);
+}
+.auswertung-punkte {
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 700;
+}
+.auswertung-punkte .gedaempft {
+  display: block;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  font-weight: 400;
+}
+.note {
+  color: var(--accent);
+  font-weight: 600;
+}
+.auswertung h3 {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--gedaempft);
+  margin: var(--s2) 0 0;
+}
+.korrektur-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+/* One sheet per part. The eight error types get the width they need, the note the rest of it,
+   so nothing stands in a narrow column; the fields keep their order for Tab. */
+.korrektur-zeile {
+  display: grid;
+  /* Fixed middle column, so points and error types line up from one part to the next. */
+  grid-template-columns: minmax(200px, 1fr) 9.5em minmax(0, 2.2fr);
+  grid-template-areas:
+    "nr punkte fehler"
+    "nr status notiz"
+    "loesung loesung loesung";
+  align-items: center;
+  gap: var(--s2) var(--s6);
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  transition: border-color 0.15s ease-out;
+}
+.korrektur-zeile:focus-within {
+  border-color: var(--accent);
+}
+.korrektur-nr {
+  grid-area: nr;
+  align-self: start;
+  min-width: 0;
+}
+.korrektur-familie {
+  display: block;
+  margin: var(--s1) 0 0 calc(var(--probe-nr) + var(--s3));
+}
+.korrektur-punkte {
+  grid-area: punkte;
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  white-space: nowrap;
+}
+.korrektur-punkte input {
+  width: 4.5em;
+  text-align: right;
+  font-size: var(--t-l);
+  font-weight: 600;
+}
+.fehlertypen {
+  grid-area: fehler;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  border-radius: var(--r-sm);
+}
+.fehlertypen button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+.fehlertypen button > kbd {
+  margin-left: 0;
+  padding: 0 3px;
+  border-color: transparent;
+  background: var(--faint);
+}
+.fehlertypen button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.fehlertypen button[aria-pressed="true"] > kbd {
+  background: transparent;
+  color: var(--accent);
+}
+.korrektur-notiz {
+  grid-area: notiz;
+  width: 100%;
+}
+.korrektur-status {
+  grid-area: status;
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  white-space: nowrap;
+}
+.korrektur-loesung {
+  grid-area: loesung;
+  margin: 0 calc(-1 * var(--s2));
+}
+/* One line under everything else, across the whole row. */
+.korrektur-tutor {
+  grid-column: 1 / -1;
+  margin: 0 calc(-1 * var(--s2));
+}
+.korrektur-antwort {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.korrektur-vorschlag {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s2);
+}
+
+@media (max-width: 1180px) {
+  .probe-nach.mit-auswertung {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mit-auswertung > .auswertung,
+  .mit-auswertung > .probe-korrektur {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .mit-auswertung > .auswertung {
+    position: static;
+  }
+}
+@media (max-width: 1000px) {
+  .korrektur-zeile {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "nr punkte"
+      "fehler fehler"
+      "notiz notiz"
+      "status status"
+      "loesung loesung";
+  }
+}
+/* Notes at a place (0.6, P2): the plane a click picks the place on, the mark, and its text. */
+.pdf-notiz-flaeche {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-inhalt);
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  cursor: crosshair;
+}
+.pdf-notiz {
+  position: absolute;
+  z-index: var(--z-leiste);
+}
+.pdf-notiz-marke {
+  min-height: 0;
+  padding: 0 var(--s1);
+  background: var(--pdf-marke);
+  border: 1px solid var(--pdf-rahmen);
+  border-radius: var(--r-xs);
+  color: var(--pdf-text);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+.pdf-notiz-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  width: 260px;
+  max-width: 80vw;
+  max-height: 50vh;
+  overflow: auto;
+  padding: var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  white-space: pre-wrap;
+}
+.pdf-notiz-text textarea {
+  width: 100%;
+}

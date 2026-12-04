@@ -1,0 +1,356 @@
+import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { chat } from "../brett/chat";
+import { KACHEL_ZEIGEN } from "../brett/geometrie";
+import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
+import { sendeAnTutor } from "../tutor/anfrage";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import {
+  abgehakt,
+  aktuelleFrage,
+  fertig,
+  fragenAntworten,
+  useZettel,
+  VORWISSEN_SATZ,
+  zettelApi,
+} from "./zettel";
+import type { Plaetze } from "../design/steckplatz";
+import type { ZettelEintrag } from "../../../typen/ZettelEintrag";
+import type { ZettelStand } from "../../../typen/ZettelStand";
+import "./zettel.css";
+
+/** Meanings, not tones (v0.8.md): prior knowledge blue, questions violet, all done green. */
+function farbe(s: ZettelStand): CSSProperties {
+  const f = fertig(s)
+    ? "allein"
+    : s.zettelart === "frage"
+      ? "skript"
+      : "aufgabe";
+  return {
+    "--c": `var(--farbe-${f})`,
+    "--s": `var(--farbe-${f}-soft)`,
+  } as CSSProperties;
+}
+
+/** Circle label plus what the tutor does with it (v0.8.md, I3; entwurf „Lektion: Vorwissen“). */
+const WORT = {
+  sitzt: "sitzt · überspringe ich",
+  unsicher: "lange her oder mit Hilfe · frage ich kurz ab",
+  neu: "neu · erkläre ich von Grund auf",
+} as const;
+
+function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
+  if (s.zettelart === "frage")
+    return (
+      <span className={`zettel-haken${e.abgehakt ? " ja" : ""}`}>
+        {e.abgehakt ? "✓" : ""}
+      </span>
+    );
+  const st = e.abgehakt ? "sitzt" : (e.stand ?? "neu");
+  return (
+    <span className={`zettel-kreis ${st}`}>{st === "sitzt" ? "✓" : ""}</span>
+  );
+}
+
+/**
+ * The slip at the right edge (0.8, I1; entwurf v0.8 „Lektion: Vorwissen“, „Fragen-Zettel“): only
+ * the state to tick off, never an explanation. Hans writes it; a tap on the sign changes an
+ * entry (circle round, question ticked), a tap on the text goes to its tile on the board.
+ */
+export function ZettelRand({ brett }: Plaetze["rand"]) {
+  const s = useZettel(brett);
+  if (!brett || !s?.offen) return null;
+  const titel = s.zettelart === "frage" ? "Deine Fragen" : "Vorwissen";
+  const aktuell = aktuelleFrage(s);
+  const hinweis =
+    s.zettelart === "frage"
+      ? s.eintraege.some((e) => e.kachel)
+        ? "Antippen springt zur Antwort auf dem Whiteboard."
+        : "So viele Fragen, wie du hast."
+      : "Du redest einfach. Hans schreibt mit. Antippen ändert einen Eintrag.";
+  return (
+    <aside
+      className="zettel"
+      style={farbe(s)}
+      aria-label={`Zettel: ${titel}`}
+      data-testid="zettel"
+    >
+      <h4>
+        <span>Zettel · {titel}</span>
+        <span className="zettel-zahl">
+          {abgehakt(s)} / {s.eintraege.length}
+        </span>
+      </h4>
+      <ul>
+        {s.eintraege.map((e) => {
+          const dran = aktuell?.eintrag === e.eintrag;
+          const wie =
+            s.zettelart === "frage"
+              ? e.abgehakt
+                ? "geklärt"
+                : "abhaken"
+              : `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
+          return (
+            <li
+              key={e.eintrag}
+              className={
+                dran
+                  ? "zettel-aktuell"
+                  : e.abgehakt
+                    ? "abgehakt"
+                    : undefined
+              }
+            >
+              <button
+                type="button"
+                className="zettel-zeichen"
+                aria-label={`${e.text}: ${wie}`}
+                onClick={() =>
+                  void zettelApi.tippen(brett, e.eintrag).catch(() => {})
+                }
+              >
+                <Zeichen s={s} e={e} />
+              </button>
+              {e.kachel ? (
+                <button
+                  type="button"
+                  className="zettel-text verweis"
+                  onClick={() =>
+                    document.dispatchEvent(
+                      new CustomEvent(KACHEL_ZEIGEN, { detail: e.kachel }),
+                    )
+                  }
+                >
+                  {e.nummer != null && <b>{e.nummer} </b>}
+                  {e.text}
+                  {dran && <small>wird gerade besprochen</small>}
+                </button>
+              ) : (
+                <span className="zettel-text">
+                  {e.nummer != null && <b>{e.nummer} </b>}
+                  {e.text}
+                  {e.stand ? (
+                    <small>
+                      {e.hinweis
+                        ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
+                        : WORT[e.abgehakt ? "sitzt" : e.stand]}
+                    </small>
+                  ) : (
+                    e.hinweis && <small>{e.hinweis}</small>
+                  )}
+                </span>
+              )}
+            </li>
+          );
+        })}
+        {s.zettelart === "frage" && !fertig(s) && (
+          <li className="zettel-naechste">nächste Frage …</li>
+        )}
+      </ul>
+      <p className="zettel-hinweis">{hinweis}</p>
+    </aside>
+  );
+}
+
+/** Starts dictation; the text field only gets focus when the microphone is unavailable. */
+function sagen() {
+  const mik = document.querySelector<HTMLButtonElement>(
+    '[data-testid="diktat-knopf"]',
+  );
+  if (mik && !mik.disabled) mik.click();
+  else
+    document
+      .querySelector<HTMLInputElement>('[data-testid="frei-feld"]')
+      ?.focus();
+}
+
+/**
+ * Action buttons in the tutor window while a slip is open (0.8, I2/I3):
+ * - Prior knowledge at the start of a lesson (never in „Frei“, never once a step started):
+ *   „Sagen“, „Stimmt so“, „Überspringen ›“.
+ * - Question slip: collecting („Frage sagen“, „Das waren alle“, „Doch klar ›“) or discussing
+ *   („Klar, abhaken“, „Noch nicht“).
+ */
+export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
+  const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
+  const brettId = ansicht === "tutor" ? (brett?.brett ?? null) : null;
+  const s = useZettel(brettId);
+  const p = usePlanStand(brettId);
+  const z = useSyncExternalStore(
+    freiSteuerung.abonniere,
+    freiSteuerung.zustand,
+    freiSteuerung.zustand,
+  );
+  const nochNichtBegonnen = !!p?.schritte.every((x) => x.stand === "kommend");
+  const vorwissenAktiv =
+    !!brettId &&
+    s?.zettelart === "vorwissen" &&
+    s.offen &&
+    p?.ablauf === "lektion" &&
+    nochNichtBegonnen;
+  useEffect(() => {
+    if (
+      (!vorwissenAktiv || z.frage !== null) &&
+      chat.zustand().satz === VORWISSEN_SATZ
+    ) {
+      chat.setze({ satz: null });
+    } else if (
+      vorwissenAktiv &&
+      z.frage === null &&
+      (z.stand?.verlauf.length ?? 0) === 0 &&
+      chat.zustand().satz === null
+    ) {
+      chat.setze({ satz: VORWISSEN_SATZ });
+    }
+  }, [vorwissenAktiv, z.frage, z.stand?.verlauf.length]);
+
+  if (!brettId || !s?.offen) return null;
+  if (s.zettelart === "vorwissen") {
+    if (!vorwissenAktiv) return null;
+    return (
+      <>
+        <button
+          type="button"
+          className="primaer"
+          onClick={sagen}
+        >
+          Sagen
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            chat.setze({ satz: null });
+            void freiSteuerung.frage("Stimmt so.", kontext(brettId));
+          }}
+        >
+          Stimmt so
+        </button>
+        <button
+          type="button"
+          className="hans-knopf-leise"
+          onClick={() => {
+            chat.setze({ satz: null });
+            void zettelApi
+              .ueberspringen(brettId)
+              .then(() => planWeiter(brettId))
+              .catch(() => {});
+          }}
+        >
+          Überspringen ›
+        </button>
+      </>
+    );
+  }
+
+  const aktuell = aktuelleFrage(s);
+  if (aktuell) {
+    const nr = aktuell.nummer ?? 1;
+    const nochOffen = s.eintraege.filter(
+      (e) => !e.abgehakt && e.eintrag !== aktuell.eintrag,
+    ).length;
+    return (
+      <>
+        <button
+          type="button"
+          className="primaer"
+          onClick={async () => {
+            // Written before the round builds its context, or the tutor ticks it off again.
+            await zettelApi.tippen(brettId, aktuell.eintrag).catch(() => {});
+            sendeAnTutor({
+              aktion: "weiter",
+              text:
+                nochOffen > 0
+                  ? `Frage ${nr} ist klar, abgehakt. Weiter mit der nächsten Frage.`
+                  : `Frage ${nr} ist klar, alle Fragen abgehakt.`,
+            });
+          }}
+        >
+          Klar, abhaken
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            sendeAnTutor({
+              aktion: "weiter",
+              text: `Frage ${nr} ist mir noch nicht klar.`,
+            })
+          }
+        >
+          Noch nicht
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="primaer"
+        onClick={sagen}
+      >
+        Frage sagen
+      </button>
+      {s.eintraege.length > 0 && (
+        <button
+          type="button"
+          onClick={() =>
+            sendeAnTutor({
+              aktion: "weiter",
+              text: "Das waren alle Fragen. Lass sie uns nacheinander durchgehen.",
+            })
+          }
+        >
+          Das waren alle
+        </button>
+      )}
+      <button
+        type="button"
+        className="hans-knopf-leise"
+        onClick={() => void zettelApi.schliessen(brettId).catch(() => {})}
+      >
+        Doch klar ›
+      </button>
+    </>
+  );
+}
+
+/**
+ * Violet number badge and left accent bar on every answer tile of a question slip (0.8, I2;
+ * entwurf/v0.8 „Fragen-Zettel“). Stays on the whiteboard after the slip closes.
+ */
+export function ZettelAntworten({ stand, kisten }: Plaetze["ebene"]) {
+  const antworten = fragenAntworten(stand.id);
+  if (!antworten.length) return null;
+  return (
+    <>
+      {antworten.map((a) => {
+        const k = kisten.get(a.kachel);
+        if (!k) return null;
+        return (
+          <div
+            key={a.kachel}
+            className="zettel-antwort"
+            style={{ left: k.x, top: k.y, height: k.h }}
+            title={`Frage ${a.nummer}: ${a.text}`}
+          >
+            <span className="zettel-antwort-nr" aria-label={`Antwort zu Frage ${a.nummer}`}>
+              {a.nummer}
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+/** The count in the top bar: „Vorwissen 1 von 3“, „Fragen 2 von 2 ✓“. */
+export function ZettelMarke({ brett }: Plaetze["marke"]) {
+  const s = useZettel(brett);
+  if (!s || !s.eintraege.length || !(s.offen || fertig(s))) return null;
+  const wort = s.zettelart === "frage" ? "Fragen" : "Vorwissen";
+  return (
+    <span className="plan-marke" style={farbe(s)} data-testid="zettel-marke">
+      {wort} {abgehakt(s)} von {s.eintraege.length}
+      {fertig(s) && " ✓"}
+    </span>
+  );
+}

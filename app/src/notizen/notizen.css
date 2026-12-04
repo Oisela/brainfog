@@ -1,0 +1,821 @@
+/* The notes area: a list on the paper, and a whole page that fills the window. */
+
+/* ---- Area ---- */
+/* As in entwuerfe/gesamt: one sheet on the paper (no dot grid and the card radius of design/REGELN.md,
+   until the rules change), the folders from the left and the outline
+   from the right only on request. Below stays room for Hans' bar (UI-G-2, not built yet). */
+.notizen-flaeche {
+  --notizen-unten: 132px;
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--paper);
+}
+.notizen-baum-spalte {
+  flex: 0 0 280px;
+  min-width: 0;
+  background: var(--sheet);
+  border-right: 1px solid var(--rule);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s4) var(--s3) var(--notizen-unten);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  box-sizing: border-box;
+}
+.notizen-inhalt {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  padding: var(--s4) var(--s4) var(--notizen-unten);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+/* The sheet: tabs on top, the page below; only the page scrolls. */
+.notiz-bogen {
+  flex: 1;
+  min-width: 0;
+  max-width: 1080px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.notiz-bogen > .notizen-liste {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---- Tree ---- */
+/* Quiet like the tree of Obsidian: rows without frames, the current one a soft ground. It stands
+   in the sidebar, or in the overview when the sidebar shows only symbols. */
+.notiz-baum {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  font-size: var(--t-s);
+}
+.notiz-baum > * + * {
+  margin-top: var(--s1);
+}
+.notizen-liste > .notiz-baum {
+  max-width: 28em;
+}
+.notiz-baum-leer {
+  margin: 0;
+  padding: 2px var(--s1);
+}
+.leiste .notiz-baum li + li {
+  margin-top: 0;
+}
+/* A narrow sidebar breaks the buttons onto a second line instead of squeezing the search field. */
+.baum-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+.baum-suche-feld {
+  /* Room for symbol, padding and the placeholder "Suchen" (UI-GEOMETRIE, 11. 11.). */
+  flex: 1 1 9em;
+  min-width: 9em;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: var(--knopf-h);
+  padding: 0 var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+.baum-suche-feld svg {
+  flex: none;
+  color: var(--muted);
+}
+.baum-suche-feld input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  color: inherit;
+}
+.baum-suche-feld:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+}
+.baum-kopf-aktionen {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.baum-kopf-aktionen .baum-knopf {
+  width: var(--knopf-h);
+  height: var(--knopf-h);
+  border-radius: var(--r-sm);
+}
+.baum-knopf {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+/* The main action of the tree: an accent symbol, not the filled `button.primaer` (its blue
+   background swallowed the blue symbol). */
+.baum-knopf.akzent {
+  color: var(--accent);
+}
+.baum-knopf:hover,
+.baum-knopf:focus-visible {
+  background: var(--faint);
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+}
+.baum-wurzel.abwurf,
+.baum-zeile.abwurf {
+  background: var(--accent-soft);
+  border-radius: var(--r-xs);
+}
+.baum-wurzel {
+  min-height: var(--s6);
+}
+.baum-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* What lies in a folder stands clearly in, behind a quiet line under the middle of the folder's
+   arrow, as in Obsidian; a little air keeps it apart from the folder's row (2. 11.). */
+.baum-liste .baum-liste,
+.baum-gedanken > .baum-liste {
+  margin: 2px 0 2px calc(var(--s1) + 7px);
+  padding-left: calc(var(--s1) + 2px);
+  border-left: 1px solid var(--rule);
+}
+.baum-zeile {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--r-xs);
+}
+.baum-zeile:hover,
+.baum-zeile:focus-within {
+  background: var(--faint);
+}
+.baum-zeile.zieht {
+  opacity: 0.5;
+}
+.baum-zeile > button {
+  min-height: 28px;
+  padding: 1px var(--s1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  font-size: var(--t-s);
+  font-weight: 400;
+  text-align: left;
+}
+.baum-ordner,
+.baum-notiz {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.baum-notiz {
+  /* In line with the names of folders, which have an arrow in front. */
+  padding-left: calc(var(--s1) + 16px) !important;
+  color: color-mix(in srgb, var(--ink) 84%, transparent);
+}
+.baum-ordner {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+.baum-ordner-symbol {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+.baum-ordner > .gedaempft,
+.baum-ordner > .anzahl {
+  margin-left: auto;
+  padding-left: var(--s1);
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--muted);
+}
+.baum-titel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.baum-pfeil {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--muted);
+}
+.baum-pfeil svg {
+  transition: transform 0.12s ease-out;
+}
+.baum-ordner[aria-expanded="true"] .baum-pfeil svg {
+  transform: rotate(90deg);
+}
+.baum-ordner[data-leer] .baum-pfeil svg {
+  transform: none;
+  opacity: 0.4;
+}
+.baum-ordner-symbol[data-farbe="x1"] { color: var(--x1); }
+.baum-ordner-symbol[data-farbe="x2"] { color: var(--x2); }
+.baum-ordner-symbol[data-farbe="x3"] { color: var(--x3); }
+.baum-ordner-symbol[data-farbe="x4"] { color: var(--x4); }
+.baum-ordner-symbol[data-farbe="x5"] { color: var(--x5); }
+.baum-notiz[aria-current="page"],
+.baum-notiz[data-aktiv] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+/* Handle, menu and the way to the subject step back until the row is meant. */
+.baum-griff,
+.baum-mehr,
+.baum-fach {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
+  cursor: pointer;
+}
+.baum-griff {
+  cursor: grab;
+  touch-action: none;
+  padding: 0 !important;
+}
+.baum-zeile:hover > .baum-griff,
+.baum-zeile:hover > .baum-mehr,
+.baum-zeile:hover > .baum-fach,
+.baum-zeile:focus-within > .baum-griff,
+.baum-zeile:focus-within > .baum-mehr,
+.baum-zeile:focus-within > .baum-fach,
+.baum-mehr[aria-expanded="true"] {
+  opacity: 1;
+}
+.baum-fach:hover,
+.baum-mehr:hover {
+  color: var(--accent);
+}
+@media (hover: none) {
+  .baum-griff,
+  .baum-mehr,
+  .baum-fach {
+    opacity: 1;
+  }
+}
+.baum-menue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2) var(--s2) var(--s4);
+}
+.baum-menue label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+}
+.baum-menue select {
+  width: 100%;
+}
+.baum-feld {
+  padding: 2px 0;
+}
+.baum-feld input {
+  width: 100%;
+}
+.baum-vault {
+  margin-top: auto;
+  padding: var(--s3) var(--s2) var(--s2);
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-m);
+  color: var(--muted);
+}
+.baum-vault svg {
+  flex: none;
+}
+.notiz-baum > .notiz-rueckgaengig {
+  flex-wrap: wrap;
+  padding: 0 var(--s1);
+}
+/* The way back from a column; only narrow, where the column hides the sheet. */
+.notizen-zu {
+  display: none;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--s2);
+}
+/* Narrow, an open column takes the place of the sheet: one thing at a time, nothing covered.
+   Choosing a note (or a heading) closes it again. */
+@media (max-width: 860px) {
+  .notizen-baum-spalte {
+    flex: 1 1 auto;
+    border-right: 0;
+  }
+  .notizen-flaeche[data-ordner] .notizen-inhalt {
+    display: none;
+  }
+  .notizen-zu {
+    display: inline-flex;
+  }
+  .notizen-inhalt {
+    padding: var(--s2) var(--s2) var(--notizen-unten);
+  }
+}
+
+/* ---- List ---- */
+.notiz-rueckgaengig {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.notiz-fach {
+  margin-top: var(--s8);
+}
+.notiz-gruppe-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.notiz-gruppe-kopf .verweis {
+  color: var(--muted);
+}
+.notiz-gruppe-kopf .verweis:hover,
+.notiz-gruppe-kopf .verweis:focus-visible {
+  color: var(--accent);
+}
+.notiz-thema {
+  margin-top: var(--s4);
+}
+.notiz-zeilen {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(22em, 100%), 1fr));
+  gap: 0 var(--s6);
+}
+.notiz-zeile {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--s3);
+  padding: var(--s2) 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  text-align: left;
+}
+.notiz-zeile:hover {
+  background: none;
+  border-color: var(--muted);
+}
+.notiz-zeile:hover .notiz-zeile-titel {
+  color: var(--accent);
+}
+.notiz-zeile-titel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notiz-zeile-datum {
+  font-variant-numeric: tabular-nums;
+}
+.notiz-zeile-auszug {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notiz-rand {
+  margin-top: var(--s8);
+}
+.notiz-rand > summary {
+  cursor: pointer;
+}
+.notiz-rand > ul {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+.notiz-weg {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+
+/* ---- Page ---- */
+/* The sheet and, on request, the outline beside it on the bench. */
+.notiz-seite {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: var(--s4);
+  padding: 0;
+  overflow: hidden;
+}
+/* Without a tab row (tests, other places) the actions stand above the page. */
+.notiz-werkzeug {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: var(--s1) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Three-dots menu */
+.notiz-mehr-behaelter {
+  position: relative;
+  display: inline-flex;
+}
+.notiz-mehr-knopf {
+  display: grid;
+  place-items: center;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.notiz-mehr-knopf:hover,
+.notiz-mehr-knopf:focus-visible,
+.notiz-mehr-knopf[aria-expanded="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+}
+.notiz-mehr-menue {
+  position: absolute;
+  top: calc(100% + var(--s1));
+  right: 0;
+  z-index: var(--z-dialog);
+  min-width: 13rem;
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.notiz-mehr-menue[hidden] {
+  display: none;
+}
+.notiz-menue-punkt {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--s1) var(--s3);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  text-align: left;
+  cursor: pointer;
+}
+.notiz-menue-punkt:hover,
+.notiz-menue-punkt:focus-visible {
+  background: var(--faint);
+  color: var(--accent);
+  outline: 2px solid var(--accent);
+}
+.notiz-menue-punkt.aktiv {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.notiz-menue-punkt.gefahr {
+  color: var(--bad);
+}
+.notiz-menue-punkt.gefahr:hover,
+.notiz-menue-punkt.gefahr:focus-visible {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+.notiz-menue-punkt kbd {
+  margin-left: auto;
+}
+.notiz-menue-trenner {
+  height: 1px;
+  background: var(--rule);
+  margin: var(--s1) 0;
+}
+.notiz-menue-ueberschrift {
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.notiz-blatt {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s6) clamp(var(--s4), 4vw, var(--s8)) var(--s8);
+  box-sizing: border-box;
+}
+.notiz-blatt > * {
+  max-width: 46rem;
+}
+.notiz-blatt > * + * {
+  margin-top: var(--s2);
+}
+.notiz-ueberschrift {
+  margin: 0 0 var(--s2);
+}
+.notiz-titel {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding: var(--s1) 0;
+  font-family: var(--titelfont);
+  font-size: var(--t-titel);
+  line-height: var(--lh-titel);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  transition: border-color 0.15s ease-out;
+}
+.notiz-titel:hover {
+  border-bottom-color: var(--rule);
+}
+.notiz-titel:focus,
+.notiz-titel:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--accent);
+}
+
+/* Properties: marks under the title; a click opens the fields to change them. */
+.notiz-bezug > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.notiz-bezug > summary::-webkit-details-marker {
+  display: none;
+}
+.notiz-eigenschaften {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-height: var(--knopf-h-klein);
+  margin-bottom: var(--s4);
+}
+.notiz-bezug[open] > summary {
+  margin-bottom: var(--s1);
+}
+.notiz-bezug-felder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s6);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.notiz-bezug-felder label,
+.notiz-marken {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.notiz-marken input {
+  width: 13em;
+}
+.notiz-marke {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 2px var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 700;
+  color: var(--ink);
+}
+.notiz-marke[data-art="fach"] {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.notiz-marke[data-art="thema"] {
+  background: color-mix(in srgb, var(--due) 14%, var(--sheet));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--due) 30%, transparent);
+}
+.notiz-marke[data-art="knoten"] {
+  background: color-mix(in srgb, var(--ok) 14%, var(--sheet));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+}
+.notiz-marke > button {
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  color: var(--muted);
+  line-height: 1;
+  cursor: pointer;
+}
+.notiz-verschieben {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.notiz-verschieben label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.notiz-konflikt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--bad);
+}
+.notiz-konflikt > p {
+  flex: 1 1 24em;
+}
+
+/* The text: no frame and no scroll bar of its own, it is the page. */
+.notiz-text {
+  padding-top: var(--s3);
+}
+.notiz-text[hidden] {
+  display: none;
+}
+.notiz-lesen {
+  padding-top: var(--s3);
+  padding-bottom: var(--s16);
+}
+/* Lines get a little room on both sides for the ground of the source line (editor/aussehen.ts);
+   the content steps back by as much, so the text stays in line with the title. */
+.notiz-blatt .notiz-editor .cm-content {
+  margin: 0 calc(-1 * var(--s2));
+  padding: 0 0 var(--s16);
+}
+.notiz-blatt .notiz-editor .cm-line {
+  padding: 0 var(--s2);
+}
+.notiz-laedt {
+  padding: var(--s3) 0;
+}
+
+/* ---- Outline & backlinks, on request (L) ---- */
+.notiz-info {
+  flex: 0 0 260px;
+  min-width: 0;
+  align-self: flex-start;
+  max-height: 100%;
+  padding: var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  font-family: var(--sans);
+  box-sizing: border-box;
+}
+.notiz-info-abschnitt h2 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--muted);
+}
+.notiz-info-link {
+  display: block;
+  min-height: 24px;
+  padding: var(--s1) 0;
+  color: var(--ink);
+  font-size: var(--t-m);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notiz-info-link:hover,
+.notiz-info-link:focus-visible {
+  color: var(--accent);
+  outline: 2px solid var(--accent);
+}
+.notiz-info-link[data-ebene="3"] {
+  padding-left: var(--s2);
+}
+.notiz-info-link[data-ebene="4"] {
+  padding-left: var(--s4);
+}
+.notiz-info-link[data-ebene="5"] {
+  padding-left: var(--s6);
+}
+.notiz-info-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.notiz-info-link-knopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 28px;
+  padding: var(--s1) 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  text-align: left;
+  cursor: pointer;
+}
+.notiz-info-link-knopf:hover,
+.notiz-info-link-knopf:focus-visible {
+  color: var(--accent);
+  background: var(--faint);
+  outline: 2px solid var(--accent);
+}
+.notiz-info-link-knopf svg {
+  flex: none;
+  stroke: var(--accent);
+}
+@media (max-width: 860px) {
+  .notiz-seite[data-gliederung] .notiz-bogen {
+    display: none;
+  }
+  .notiz-info {
+    flex: 1 1 auto;
+  }
+}

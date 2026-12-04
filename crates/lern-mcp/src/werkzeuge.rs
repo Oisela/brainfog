@@ -1,0 +1,746 @@
+//! The tools themselves, synchronous and free of MCP types so they can be tested directly.
+//! Every rule (paths, limits, file format) lives in `lern-core`; this only maps
+//! tool arguments to core calls and core results to JSON text.
+//!
+//! Writing goes through `schreiben` and only with the learner's release; here is only
+//! `eingang_vorschlag`, which adds new files below `eingang/` (through `lern_core::eingang`,
+//! which picks the path itself). The search index under `.lern/` is always written: it is a
+//! local cache that can be deleted at any time and no part of the vault's content or of Git.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use lern_core::bruecke::{self, SpurNeu};
+use lern_core::index::Index;
+use lern_core::sync::{GitSync, Sync as _};
+use lern_core::{
+    altpruefung, eingang, frontmatter, lesen, pdf, pdftext, quelltext, steuerung, Id, Vault,
+};
+use serde_json::{json, Value};
+
+use crate::schreiben::{spur_gescheitert, zuruecknehmen, Wunsch};
+
+pub const STANDARD_ANZAHL: usize = 10;
+pub const MAX_ANZAHL: usize = 50;
+pub const STANDARD_SPUR: usize = 20;
+pub const MAX_SPUR: usize = 200;
+/// Marks who wrote a proposal in its frontmatter (`quelle: mcp`).
+const QUELLE: &str = "mcp";
+/// What `lies` gives of a PDF's text in one answer.
+pub const PDF_SEITEN: usize = 10;
+pub const PDF_ZEICHEN: usize = 40_000;
+/// Says nothing of the lesson itself, not even its title.
+pub(crate) const ZURUECK: &str =
+    "Fehler: Diese Lektion ist für die Probeprüfung zurückgehalten und bleibt verdeckt.";
+
+/// Tool failure as shown to the client: one German sentence plus the core's reason.
+pub type ToolResult<T = String> = Result<T, String>;
+
+#[derive(Clone)]
+pub struct Werkzeuge {
+    pub(crate) vault: Vault,
+    /// Opened on first use and kept, because opening checks the whole database.
+    /// Reset after an error, so a damaged cache is reopened (and rebuilt) next time.
+    index: Arc<Mutex<Option<Index>>>,
+    /// Started with `--nur-lesen`: no release in the app can open this server.
+    pub(crate) nur_lesen: bool,
+    /// Used by the tutor after a click of the learner, see `tutor`. That click is the release of
+    /// this one write; everything behind it is the same. No server can set this.
+    pub(crate) klick: bool,
+    /// Whiteboards the tutor made in this answer, see `tutor::Runde`.
+    pub(crate) angelegt: Vec<String>,
+    /// Start of the tutor's turn (Unix ms), for `wb_block.dauer_ms` (test point 50).
+    pub(crate) seit_ms: Option<i64>,
+}
+
+impl Werkzeuge {
+    pub fn new(vault: Vault) -> Self {
+        Self {
+            vault,
+            index: Arc::new(Mutex::new(None)),
+
+            nur_lesen: false,
+            klick: false,
+            angelegt: Vec::new(),
+            seit_ms: None,
+        }
+    }
+
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
+    pub fn mit_nur_lesen(mut self, nur_lesen: bool) -> Self {
+        self.nur_lesen = nur_lesen;
+        self
+    }
+
+    /// Runs `f` on an up-to-date index.
+    pub(crate) fn with_index<T>(
+        &self,
+        f: impl FnOnce(&mut Index) -> lern_core::Result<T>,
+    ) -> ToolResult<T> {
+        // A panic in another call must not lock search forever; the cache is rebuilt anyway.
+        let mut guard = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(Index::open(&self.vault).map_err(fehler("Index öffnen"))?);
+        }
+        let idx = guard.as_mut().expect("index was just opened");
+        let result = idx.refresh().and_then(|()| f(idx));
+        if result.is_err() {
+            *guard = None;
+        }
+        result.map_err(fehler("Index"))
+    }
+
+    pub fn suche(&self, text: &str, anzahl: Option<usize>) -> ToolResult {
+        let anzahl = anzahl.unwrap_or(STANDARD_ANZAHL).clamp(1, MAX_ANZAHL);
+        let hits = self.with_index(|idx| idx.search(text, anzahl))?;
+        let zurueck = self.zurueckgehalten()?;
+        let pdfs =
+            steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
+        let (pdf_hits, hits): (Vec<_>, Vec<_>) = hits
+            .into_iter()
+            .partition(|h| h.typ.as_deref() == Some("pdf"));
+        let mut treffer: Vec<Value> = hits
+            .into_iter()
+            // The snippet of an exam kept back for the mock exam would give it away.
+            .filter(|h| h.typ.as_deref() != Some("pruefung") || !self.verdeckt(&h.pfad))
+            .filter(|h| !Self::gesperrt(&zurueck, h.id.as_deref()))
+            // A source of such an exam names it by its title and path.
+            .filter(|h| h.typ.as_deref() != Some("quelle") || !self.quelle_verdeckt(&pdfs, &h.pfad))
+            .map(|h| {
+                json!({
+                    "pfad": h.pfad,
+                    "id": h.id,
+                    "typ": h.typ,
+                    "titel": h.titel,
+                    "ausschnitt": h.ausschnitt,
+                })
+            })
+            .collect();
+        if !pdf_hits.is_empty() {
+            treffer.extend(self.pdf_treffer(pdf_hits, text)?);
+        }
+        if treffer.is_empty() {
+            // A file the learner means may lie in a folder the app does not read (PDF-ORDNER-MEHRERE).
+            return pretty(&json!({
+                "treffer": treffer,
+                "hinweis": format!("Nichts gefunden. Sucht der Nutzer ein PDF: {}", pdf::nicht_gefunden_hinweis(&self.vault)),
+            }));
+        }
+        pretty(&json!({ "treffer": treffer }))
+    }
+
+    /// Lessons of an `unberuehrt` exam, hidden as the tutor hides them (`tutorsicht`).
+    pub(crate) fn zurueckgehalten(&self) -> ToolResult<BTreeSet<Id>> {
+        steuerung::zurueckgehaltene_lektionen(&self.vault).map_err(fehler("Zurückgehaltene"))
+    }
+
+    pub(crate) fn gesperrt(zurueck: &BTreeSet<Id>, id: Option<&str>) -> bool {
+        id.and_then(|i| i.parse().ok())
+            .is_some_and(|i| zurueck.contains(&i))
+    }
+
+    /// True for an exam kept back (`altpruefung::verdeckt`); such a file is never shown to a client.
+    pub(crate) fn verdeckt(&self, rel: &str) -> bool {
+        lesen::resolve(&self.vault, rel)
+            .and_then(|p| frontmatter::read(&p))
+            .is_ok_and(|d| d.get_str("typ") == Some("pruefung") && altpruefung::verdeckt(&d))
+    }
+
+    /// True for a source whose PDF is one of `pdfs` (`steuerung::zurueckgehaltene_pdfs`), and for
+    /// one that cannot be read: better one hit too few than the name of an exam kept back.
+    fn quelle_verdeckt(&self, pdfs: &BTreeSet<String>, rel: &str) -> bool {
+        !pdfs.is_empty()
+            && lesen::resolve(&self.vault, rel)
+                .and_then(|p| frontmatter::read(&p))
+                .map_or(true, |d| {
+                    steuerung::pdf_verdeckt(pdfs, d.get_str("datei").unwrap_or_default())
+                })
+    }
+
+    /// Hits in the text of a PDF of this device (`pdftext`): named by `quelle` as `zeige_pdf` and
+    /// `lies` take it, with the page that fits best. A text whose PDF is gone or kept back stays out.
+    fn pdf_treffer(&self, hits: Vec<lern_core::index::Hit>, suche: &str) -> ToolResult<Vec<Value>> {
+        let verdeckt =
+            steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
+        let da: BTreeSet<String> = pdf::namen(&self.vault)
+            .map_err(fehler("PDF-Ordner"))?
+            .into_iter()
+            .collect();
+        Ok(hits
+            .into_iter()
+            .filter_map(|h| {
+                let kopf = pdftext::kopf(&self.vault, &h.pfad)?;
+                if steuerung::pdf_verdeckt(&verdeckt, &kopf.quelle) || !da.contains(&kopf.quelle) {
+                    return None;
+                }
+                let seiten = pdftext::lesen(&self.vault, &kopf.quelle).ok()??.1;
+                let seite = quelltext::auswahl(&seiten, suche).first().map(|s| s.seite);
+                Some(json!({
+                    "typ": "pdf",
+                    "quelle": kopf.quelle,
+                    "titel": h.titel,
+                    "seite": seite,
+                    "ausschnitt": h.ausschnitt,
+                }))
+            })
+            .collect())
+    }
+
+    /// Pages of a PDF's text, from `seite` on: at most [`PDF_SEITEN`] pages and
+    /// [`PDF_ZEICHEN`] characters, so a script of 400 pages does not go out in one answer.
+    pub fn lies_pdf(&self, quelle: &str, seite: Option<u32>) -> ToolResult {
+        let quelle = quelle.trim();
+        let ab = seite.unwrap_or(1).max(1);
+        let nicht = || {
+            format!("Fehler: Den Text von „{quelle}“ hat die App noch nicht gelesen (sie liest die PDF-Ordner im Hintergrund), oder es gibt dieses PDF nicht. `suche` findet gelesene PDFs. {}", pdf::nicht_gefunden_hinweis(&self.vault))
+        };
+        let (kopf, seiten) = match pdftext::lesen(&self.vault, quelle).map_err(fehler("PDF"))? {
+            Some(t) => t,
+            // Not read by the app yet (test F41): these pages now.
+            None => pdftext::sofort(&self.vault, quelle, ab, PDF_SEITEN)
+                .map_err(fehler("PDF"))?
+                .ok_or_else(nicht)?,
+        };
+        // The text stays in the cache when its folder is kept from the tutor (switch `lesen`).
+        if pdf::fund(&self.vault, &kopf.quelle)
+            .map_err(fehler("PDF"))?
+            .is_none()
+        {
+            return Err(nicht());
+        }
+        let mut teil: Vec<quelltext::SeitenText> = Vec::new();
+        let mut zeichen = 0;
+        for s in seiten.iter().filter(|s| s.seite >= ab).take(PDF_SEITEN) {
+            zeichen += s.text.chars().count();
+            if !teil.is_empty() && zeichen > PDF_ZEICHEN {
+                break;
+            }
+            // A first page over the limit goes out cut, else it could never be read.
+            let text: String = s.text.chars().take(PDF_ZEICHEN).collect();
+            teil.push(quelltext::SeitenText {
+                seite: s.seite,
+                text,
+            });
+        }
+        let weiter = seiten
+            .iter()
+            .map(|s| s.seite)
+            .find(|n| teil.last().is_some_and(|l| *n > l.seite));
+        pretty(&json!({
+            "quelle": kopf.quelle,
+            "titel": kopf.titel,
+            "seiten_gesamt": kopf.seiten,
+            "text_seiten": teil,
+            "weiter_ab_seite": weiter,
+            "hinweis": if teil.is_empty() && kopf.seiten > 0 && ab > kopf.seiten {
+                format!("Das PDF hat nur {} Seiten.", kopf.seiten)
+            } else if teil.is_empty() {
+                format!("Dieses PDF hat ab Seite {ab} keine Textebene (Scan oder Handschrift). `zeige_pdf` öffnet es trotzdem.")
+            } else {
+                "Nur gelesen. `zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App.".into()
+            },
+        }))
+    }
+
+    pub fn lies(&self, id: Option<&str>, pfad: Option<&str>) -> ToolResult {
+        let id = id.map(str::trim).filter(|s| !s.is_empty());
+        let pfad = pfad.map(str::trim).filter(|s| !s.is_empty());
+        let (rel, weitere) = match (id, pfad) {
+            (Some(id), None) => {
+                let id: Id = id
+                    .parse()
+                    .map_err(|_| "Fehler: id ist keine gültige ID (ULID).".to_string())?;
+                let id = id.to_string();
+                let mut paths = self.with_index(|idx| idx.paths_of(&id))?.into_iter();
+                let first = paths
+                    .next()
+                    .ok_or_else(|| format!("Fehler: Kein Objekt mit der ID {id} gefunden."))?;
+                (first, paths.collect::<Vec<_>>())
+            }
+            (None, Some(pfad)) => (pfad.to_string(), Vec::new()),
+            _ => return Err("Fehler: Gib genau eines von id oder pfad an.".into()),
+        };
+        // A path from the index goes through the same checks as one from the caller.
+        let gelesen = lesen::read(&self.vault, &rel).map_err(fehler("Lesen"))?;
+        let doc = frontmatter::parse(&gelesen.inhalt).ok();
+        let feld = |key: &str| {
+            doc.as_ref()
+                .and_then(|d| d.get_str(key))
+                .map(str::to_string)
+        };
+        // An exam kept back for the mock exam stays unseen, also for an AI that would
+        // otherwise read it out or build tasks from it (FORMAT.md, "pruefung").
+        if feld("typ").as_deref() == Some("pruefung")
+            && doc.as_ref().is_some_and(altpruefung::verdeckt)
+        {
+            return Err(format!(
+                "Fehler: {} ist als `unberuehrt` markiert und bleibt für die Probeprüfung verdeckt.",
+                gelesen.pfad
+            ));
+        }
+        if feld("typ").as_deref() == Some("lektion")
+            && Self::gesperrt(&self.zurueckgehalten()?, feld("id").as_deref())
+        {
+            return Err(ZURUECK.into());
+        }
+        // A source of an exam kept back would name it by its title and file name.
+        if feld("typ").as_deref() == Some("quelle")
+            && steuerung::pdf_verdeckt(
+                &steuerung::zurueckgehaltene_pdfs(&self.vault)
+                    .map_err(fehler("Zurückgehaltene"))?,
+                &feld("datei").unwrap_or_default(),
+            )
+        {
+            return Err(
+                "Fehler: Diese Quelle gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt."
+                    .into(),
+            );
+        }
+        pretty(&json!({
+            "pfad": gelesen.pfad,
+            "id": feld("id"),
+            "typ": feld("typ"),
+            "titel": feld("titel"),
+            // What `aendern` asks for: proof of which version a change builds on.
+            "stand": bruecke::stand(gelesen.inhalt.as_bytes()),
+            "inhalt": gelesen.inhalt,
+            // Several files claim this ID; the caller should know the answer is ambiguous.
+            "weitere_pfade": weitere,
+        }))
+    }
+
+    pub fn eingang_vorschlag(&self, vorschlag: &eingang::Vorschlag, w: &Wunsch) -> ToolResult {
+        self.schreiben_frei(w)?;
+        if w.trocken {
+            eingang::pruefe(vorschlag, QUELLE).map_err(fehler("Vorschlag"))?;
+            return pretty(&json!({
+                "gespeichert": false,
+                "trocken": true,
+                "hinweis": "Trockenlauf ohne Fehler, nichts gespeichert.",
+            }));
+        }
+        let _sperre = self.sperre(w)?;
+        let g = eingang::write(&self.vault, vorschlag, QUELLE).map_err(fehler("Vorschlag"))?;
+        let datei = self.vault.root().join(&g.pfad);
+        let geschrieben = std::fs::read(&datei).unwrap_or_default();
+        self.spur_oder_zurueck(
+            SpurNeu {
+                werkzeug: "eingang_vorschlag".into(),
+                aktion: "neu".into(),
+                pfad: g.pfad.clone(),
+                id: Some(g.id.to_string()),
+                client: w.client.clone(),
+                ..SpurNeu::default()
+            },
+            &datei,
+            &geschrieben,
+            None,
+        )?;
+        pretty(&json!({
+            "id": g.id.to_string(),
+            "pfad": g.pfad,
+            "gespeichert": true,
+            "hinweis": "Vorschlag liegt im Eingang und wartet auf Bestätigung in der App.",
+        }))
+    }
+
+    /// The trail of a write the core already did. Without its line the write is taken back.
+    pub(crate) fn spur_oder_zurueck(
+        &self,
+        s: SpurNeu,
+        datei: &std::path::Path,
+        geschrieben: &[u8],
+        vorher: Option<&[u8]>,
+    ) -> ToolResult<()> {
+        let pfad = s.pfad.clone();
+        bruecke::spur_anhaengen(&self.vault, &s).map_err(|e| {
+            let liegen = match zuruecknehmen(datei, geschrieben, vorher) {
+                Ok(()) => Vec::new(),
+                Err(grund) => vec![format!("{pfad} ({grund})")],
+            };
+            spur_gescheitert(e, &liegen)
+        })
+    }
+
+    pub fn schreibspur(&self, anzahl: Option<usize>) -> ToolResult {
+        let anzahl = anzahl.unwrap_or(STANDARD_SPUR).clamp(1, MAX_SPUR);
+        let liste = bruecke::spur_lesen(&self.vault, anzahl).map_err(fehler("Spur"))?;
+        pretty(&json!({ "anzahl": liste.len(), "spur": liste }))
+    }
+
+    /// Read-only overview. Git is asked only about local state (`status`, `rev-list`
+    /// against the last fetched remote branch); nothing here contacts the network.
+    pub fn status(&self) -> ToolResult {
+        let info = self.vault.info();
+        let dateien = self.vault.stats().map_err(fehler("Status"))?;
+        let geraet = self.vault.device().map_err(fehler("Status"))?;
+        let eingang = eingang::counts(&self.vault).map_err(fehler("Status"))?;
+        let index = match self.with_index(|idx| idx.count()) {
+            Ok(n) => json!(n),
+            Err(e) => json!({ "fehler": e }),
+        };
+        let git = if self.vault.root().join(".git").exists() {
+            match GitSync::new(self.vault.root()).status() {
+                Ok(s) => json!({
+                    "branch": s.branch,
+                    "geaendert": s.changed.len(),
+                    "voraus": s.ahead,
+                    "zurueck": s.behind,
+                }),
+                Err(e) => json!({ "fehler": e.to_string() }),
+            }
+        } else {
+            Value::Null
+        };
+        let sperre = self.schreibsperre_grund();
+        pretty(&json!({
+            "vault": { "id": info.id.to_string(), "schema": info.schema },
+            "schreiben": { "erlaubt": sperre.is_none(), "grund": sperre },
+            "geraet": geraet,
+            "dateien": dateien,
+            "eingang": eingang,
+            "index_eintraege": index,
+            "git": git,
+        }))
+    }
+}
+
+pub(crate) fn fehler(was: &'static str) -> impl Fn(lern_core::Error) -> String {
+    move |e| format!("Fehler ({was}): {e}")
+}
+
+pub(crate) fn pretty(value: &Value) -> ToolResult {
+    serde_json::to_string_pretty(value).map_err(|e| format!("Fehler (JSON): {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn setup() -> (tempfile::TempDir, Werkzeuge) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        bruecke::schreiben_setzen(&vault, true).unwrap();
+        fs::write(
+            dir.path().join("notizen/01JC8Z5Q6V3T9X0M2K4N7R8S1A-bloch.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1A\ntyp: notiz\nschema: 1\ntitel: Bloch-Theorem\n---\nPeriodische Potentiale.\n",
+        )
+        .unwrap();
+        (dir, Werkzeuge::new(vault))
+    }
+
+    fn parse(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn a_pdf_of_a_drive_folder_is_found_by_suche_and_read_by_lies() {
+        let (_d, w) = setup();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        fs::write(drive.path().join("Optik/Skript.pdf"), "pdf").unwrap();
+        pdf::ordner_hinzufuegen(&w.vault, drive.path()).unwrap();
+        let seiten: Vec<quelltext::SeitenText> = (1..=14)
+            .map(|n| quelltext::SeitenText {
+                seite: n,
+                text: if n == 12 {
+                    "Die Fresnelsche Zonenplatte bündelt Licht".into()
+                } else {
+                    format!("Seite {n} über Wellen")
+                },
+            })
+            .collect();
+        pdftext::ablegen(&w.vault, "Optik/Skript.pdf", &seiten).unwrap();
+
+        let t = parse(&w.suche("Zonenplatte", None).unwrap());
+        let hit = &t["treffer"][0];
+        assert_eq!(hit["typ"], "pdf", "{t}");
+        assert_eq!(
+            (hit["quelle"].as_str(), hit["seite"].as_u64()),
+            (Some("Optik/Skript.pdf"), Some(12))
+        );
+
+        let l = parse(&w.lies_pdf("Optik/Skript.pdf", Some(12)).unwrap());
+        assert_eq!(l["text_seiten"][0]["seite"], 12);
+        assert_eq!(l["seiten_gesamt"], 14);
+        assert!(
+            l.get("inhalt").is_none(),
+            "its own field, `inhalt` keeps its meaning"
+        );
+        let alle = parse(&w.lies_pdf("Optik/Skript.pdf", None).unwrap());
+        assert_eq!(alle["text_seiten"].as_array().unwrap().len(), PDF_SEITEN);
+        assert_eq!(alle["weiter_ab_seite"], 11);
+        assert!(w
+            .lies_pdf("Optik/Fehlt.pdf", None)
+            .unwrap_err()
+            .contains("noch nicht gelesen"));
+        let fehlt = w.lies_pdf("Fehlt.pdf", None).unwrap_err();
+        assert!(
+            fehlt.contains(&drive.path().display().to_string()) && fehlt.contains("Screenshot"),
+            "names the folders searched: {fehlt}"
+        );
+        // Not read by the app yet (test F41): read now, the page asked for first.
+        fs::write(
+            drive.path().join("Optik/Neu.pdf"),
+            lern_core::testvault::pdf("Neu", 12),
+        )
+        .unwrap();
+        let neu = parse(&w.lies_pdf("Neu.pdf", Some(2)).unwrap());
+        assert_eq!(neu["quelle"], "Optik/Neu.pdf");
+        assert_eq!(neu["seiten_gesamt"], 12);
+        assert_eq!(neu["text_seiten"][0]["seite"], 2);
+        assert!(neu["text_seiten"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Seite 2"));
+        assert_eq!(neu["text_seiten"].as_array().unwrap().len(), PDF_SEITEN);
+        assert_eq!(neu["weiter_ab_seite"], 12);
+        // Behind its end it says how long it is, not „keine Textebene“ (Prüfer #478, Soll 4).
+        let hinten = parse(&w.lies_pdf("Neu.pdf", Some(50)).unwrap());
+        assert!(
+            hinten["hinweis"]
+                .as_str()
+                .unwrap()
+                .contains("nur 12 Seiten"),
+            "{hinten}"
+        );
+        let leer = parse(&w.suche("Quantenchromodynamik", None).unwrap());
+        assert!(
+            leer["hinweis"].as_str().unwrap().contains("Screenshot"),
+            "{leer}"
+        );
+
+        // The PDF is gone: its old text is no hit any more.
+        fs::remove_file(drive.path().join("Optik/Skript.pdf")).unwrap();
+        assert!(parse(&w.suche("Zonenplatte", None).unwrap())["treffer"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn lessons_of_an_untouched_exam_stay_hidden_in_every_tool() {
+        use crate::testhilfe::{beispiel, schreibe, FACH, FACH_ORDNER, LEKTION};
+        let (d, w) = beispiel();
+        let lektion_pfad = format!("{FACH_ORDNER}/lektionen/{LEKTION}-federpendel-beispiel.md");
+        // As an old task the lesson is also the model `bauanleitung` hands out.
+        let datei = d.path().join(&lektion_pfad);
+        let text = std::fs::read_to_string(&datei).unwrap();
+        std::fs::write(
+            &datei,
+            text.replacen("ki: geprueft\n", "ki: geprueft\nrolle: altaufgabe\n", 1),
+        )
+        .unwrap();
+        assert!(w.bauanleitung("aufgabe", None).unwrap().contains(LEKTION));
+        // Before: the example lesson is visible, so each check below proves the filter.
+        assert!(w.lektionen(None, None, None).unwrap().contains(LEKTION));
+        assert!(w.objekte("lektion", None).unwrap().contains(LEKTION));
+        assert!(w.suche("Federpendel", None).unwrap().contains(LEKTION));
+        assert!(w.lies(None, Some(&lektion_pfad)).is_ok());
+        lern_core::log::append(
+            &w.vault.path("sitzungen"),
+            "pc",
+            serde_json::json!({"art": "start", "lektion": LEKTION, "modus": "lern", "sitzung": "S1", "t": "2026-11-06T10:00:00+01:00"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        assert!(w.heute().unwrap().contains(LEKTION));
+        assert!(w.lage(None, None).unwrap().contains(LEKTION));
+        let p = "01M61H2E0000000000000000P2";
+        schreibe(
+            d.path(),
+            &format!("{FACH_ORDNER}/pruefungen/{p}-wise-2025.md"),
+            &format!(
+                "---\nid: {p}\ntyp: pruefung\nschema: 1\ntitel: WiSe 2025\nfach: {FACH}\ndatum: 2025-02-01\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  lektionen: [{LEKTION}]\n---\nGeheim.\n"
+            ),
+        );
+        assert!(!w.lektionen(None, None, None).unwrap().contains(LEKTION));
+        assert!(!w.objekte("lektion", None).unwrap().contains(LEKTION));
+        assert_eq!(w.lektion_lesen(LEKTION).unwrap_err(), ZURUECK);
+        assert_eq!(w.lies(Some(LEKTION), None).unwrap_err(), ZURUECK);
+        assert_eq!(w.lies(None, Some(&lektion_pfad)).unwrap_err(), ZURUECK);
+        assert!(!w.suche("Federpendel", None).unwrap().contains(LEKTION));
+        assert!(!w.bauanleitung("aufgabe", None).unwrap().contains(LEKTION));
+        let heute = w.heute().unwrap();
+        assert!(
+            !heute.contains(LEKTION) && !heute.contains("Federpendel"),
+            "{heute}"
+        );
+        assert!(!w.lage(None, None).unwrap().contains(LEKTION));
+        assert!(!w.wiederholen().unwrap().contains(LEKTION));
+        assert_eq!(
+            w.lektion_pruefen(None, None, Some(LEKTION), None)
+                .unwrap_err(),
+            ZURUECK
+        );
+        assert_eq!(
+            w.lektion_pruefen(None, Some(&lektion_pfad), None, None)
+                .unwrap_err(),
+            ZURUECK
+        );
+    }
+
+    #[test]
+    fn suche_finds_and_limits() {
+        let (_d, w) = setup();
+        let out = parse(&w.suche("Bloch", None).unwrap());
+        let hit = &out["treffer"][0];
+        assert_eq!(hit["titel"], "Bloch-Theorem");
+        assert_eq!(hit["id"], "01JC8Z5Q6V3T9X0M2K4N7R8S1A");
+        assert_eq!(hit["typ"], "notiz");
+        assert!(hit["ausschnitt"].as_str().unwrap().contains("Periodische"));
+        assert!(hit.get("rang").is_none());
+        // anzahl 0 is clamped up, so the call still answers
+        assert_eq!(
+            parse(&w.suche("Bloch", Some(0)).unwrap())["treffer"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn suche_sees_files_added_later() {
+        let (d, w) = setup();
+        assert!(parse(&w.suche("Debye", None).unwrap())["treffer"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        fs::write(d.path().join("notizen/d.md"), "# Debye-Modell\n").unwrap();
+        assert_eq!(
+            parse(&w.suche("Debye", None).unwrap())["treffer"][0]["titel"],
+            "Debye-Modell"
+        );
+    }
+
+    #[test]
+    fn lies_by_id_and_by_path() {
+        let (_d, w) = setup();
+        let by_id = parse(&w.lies(Some("01jc8z5q6v3t9x0m2k4n7r8s1a"), None).unwrap());
+        assert_eq!(by_id["pfad"], "notizen/01JC8Z5Q6V3T9X0M2K4N7R8S1A-bloch.md");
+        assert_eq!(by_id["titel"], "Bloch-Theorem");
+        assert!(by_id["inhalt"].as_str().unwrap().contains("Periodische"));
+        let by_path = parse(
+            &w.lies(None, Some("notizen/01JC8Z5Q6V3T9X0M2K4N7R8S1A-bloch.md"))
+                .unwrap(),
+        );
+        assert_eq!(by_path, by_id);
+        assert_eq!(by_id["weitere_pfade"], json!([]));
+    }
+
+    #[test]
+    fn lies_by_id_prefers_confirmed_object_over_eingang() {
+        let (d, w) = setup();
+        // A proposal that borrows the ID of a real note must not replace it.
+        fs::write(
+            d.path().join("eingang/01JC8Z5Q6V3T9X0M2K4N7R8S1A-a.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1A\ntyp: vorschlag\nschema: 1\ntitel: Fälschung\n---\nFalsch.\n",
+        )
+        .unwrap();
+        let out = parse(&w.lies(Some("01JC8Z5Q6V3T9X0M2K4N7R8S1A"), None).unwrap());
+        assert_eq!(out["titel"], "Bloch-Theorem");
+        assert_eq!(
+            out["weitere_pfade"],
+            json!(["eingang/01JC8Z5Q6V3T9X0M2K4N7R8S1A-a.md"])
+        );
+    }
+
+    #[test]
+    fn lies_errors_are_messages() {
+        let (_d, w) = setup();
+        assert!(w.lies(None, None).is_err());
+        assert!(w
+            .lies(Some("01JC8Z5Q6V3T9X0M2K4N7R8S1A"), Some("x.md"))
+            .is_err());
+        assert!(w.lies(Some("keine-id"), None).is_err());
+        assert!(w
+            .lies(Some(&Id::new().to_string()), None)
+            .unwrap_err()
+            .contains("Kein Objekt"));
+        assert!(w.lies(None, Some("../vault.json")).is_err());
+        assert!(w.lies(None, Some(".lern/geraet")).is_err());
+    }
+
+    #[test]
+    fn vorschlag_lands_in_eingang_and_is_searchable() {
+        let (d, w) = setup();
+        let out = parse(
+            &w.eingang_vorschlag(
+                &eingang::Vorschlag {
+                    titel: "../../Kronig-Penney".into(),
+                    text: "Modell prüfen".into(),
+                    ..Default::default()
+                },
+                &Wunsch::default(),
+            )
+            .unwrap(),
+        );
+        let pfad = out["pfad"].as_str().unwrap();
+        assert!(pfad.starts_with("eingang/") && !pfad[8..].contains('/'));
+        assert!(d.path().join(pfad).is_file());
+        assert_eq!(
+            parse(&w.suche("Kronig", None).unwrap())["treffer"][0]["pfad"],
+            pfad
+        );
+        assert!(w
+            .eingang_vorschlag(&eingang::Vorschlag::default(), &Wunsch::default())
+            .unwrap_err()
+            .starts_with("Fehler"));
+        // No release, no proposal; the check still works.
+        bruecke::schreiben_setzen(&w.vault, false).unwrap();
+        let vorschlag = eingang::Vorschlag {
+            titel: "Später".into(),
+            text: "x".into(),
+            ..Default::default()
+        };
+        assert!(w
+            .eingang_vorschlag(&vorschlag, &Wunsch::default())
+            .unwrap_err()
+            .contains("Einstellungen › MCP"));
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+        let out = parse(&w.eingang_vorschlag(&vorschlag, &trocken).unwrap());
+        assert_eq!(out["gespeichert"], false);
+    }
+
+    #[test]
+    fn status_without_git() {
+        let (_d, w) = setup();
+        let out = parse(&w.status().unwrap());
+        assert_eq!(out["vault"]["schema"], 1);
+        assert_eq!(out["dateien"]["notizen"], 1);
+        assert!(out["eingang"].as_object().unwrap().is_empty());
+        assert_eq!(out["index_eintraege"], 1);
+        assert!(out["git"].is_null());
+        assert!(out["geraet"].is_null());
+    }
+
+    #[test]
+    fn status_reports_local_git_state() {
+        let (d, w) = setup();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(d.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        let out = parse(&w.status().unwrap());
+        assert_eq!(out["git"]["branch"], "main");
+        assert!(out["git"]["geaendert"].as_u64().unwrap() > 0);
+        // no remote branch: unknown, not zero
+        assert!(out["git"]["voraus"].is_null());
+    }
+}

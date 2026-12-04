@@ -1,0 +1,330 @@
+/* Home, tab "Plan" (0.8.20, S3): the weeks as a path (date, drawn circle on a line, the week in
+   words), the small calendar beside it, and "Mit dem Tutor planen". Nothing has a fixed width: a
+   narrow window puts the calendar under the path, never beside it out of view (Testpunkt 26). */
+.home-reiter {
+  margin-bottom: var(--s4);
+}
+.plan {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+.plan-wartet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0;
+}
+.plan-unter {
+  margin-bottom: var(--s2);
+}
+.plan-zwei {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14em, 17em);
+  gap: var(--s8);
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .plan-zwei {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- The path ---- */
+.plan-weg {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  min-width: 0;
+}
+.plan-woche {
+  display: grid;
+  grid-template-columns: 6.5em var(--s8) minmax(0, 1fr);
+  gap: 0 var(--s3);
+  padding: var(--s3) var(--s3) var(--s4);
+  min-width: 0;
+}
+.plan-wann {
+  padding-top: var(--s1);
+}
+.plan-knoten {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.plan-knoten .kreis {
+  width: var(--s6);
+  height: var(--s6);
+  flex: none;
+}
+/* The line between circles: drawn in the past, dotted in what is still to come. */
+.plan-knoten::after {
+  content: "";
+  flex: 1;
+  margin-top: var(--s1);
+  border-left: 2px solid color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.plan-geplant .plan-knoten::after {
+  border-left-style: dotted;
+}
+.plan-woche:last-child .plan-knoten::after {
+  display: none;
+}
+/* What is planned is lighter; what is done stays strong. */
+.plan-geplant .plan-inhalt {
+  color: color-mix(in srgb, var(--ink) 72%, var(--sheet));
+}
+.plan-inhalt {
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+}
+.plan-inhalt > p,
+.plan-inhalt > h3 {
+  margin: 0;
+}
+.plan-chip {
+  font-weight: 600;
+}
+.plan-posten,
+.plan-posten ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+.plan-posten ul li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  overflow-wrap: anywhere;
+}
+.plan-posten ul .tinte {
+  width: 1em;
+  height: 1em;
+  flex: none;
+  margin-top: 0.2em;
+}
+.plan-fach-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: baseline;
+  margin: var(--s1) 0 0;
+}
+.plan-fest {
+  color: var(--due);
+}
+.plan-tage {
+  margin: 0;
+}
+.plan-rest {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+.plan-rest p,
+.plan-rest-knoepfe {
+  margin: 0;
+}
+.plan-rest-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+@keyframes plan-blitz {
+  from {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+}
+.plan-woche.blitz {
+  animation: plan-blitz 1.2s ease;
+}
+
+/* ---- Small calendar with real boxes ---- */
+.plan-seite-rechts {
+  display: grid;
+  gap: var(--s4);
+  align-content: start;
+}
+.plan-kalender {
+  display: grid;
+  gap: var(--s4);
+}
+.plan-tage-gitter {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--s1);
+  margin-top: var(--s1);
+}
+.plan-tage-gitter > * {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  font-size: var(--t-s);
+  padding: 0;
+  min-width: 0;
+}
+.plan-tage-gitter > button {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+.plan-wt {
+  color: var(--muted);
+}
+.plan-kalender .frei {
+  background: color-mix(in srgb, var(--ink) 9%, var(--sheet));
+}
+.plan-kalender .halb,
+.plan-kalender .reise {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ink) 9%, var(--sheet)) 50%, var(--sheet) 50%);
+}
+.plan-kalender .frist {
+  border-color: var(--due);
+  border-width: 2px;
+}
+.plan-kalender .pruefung {
+  background: var(--ink);
+  color: var(--sheet);
+}
+.plan-kalender .heute {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.plan-legende {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin: 0;
+}
+.plan-legende i {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+}
+
+/* ---- Overview ---- */
+.plan-uebersicht {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr));
+  gap: var(--s4) var(--s8);
+}
+.plan-uebersicht h2 {
+  margin: 0 0 var(--s2);
+}
+
+/* ---- With the tutor ---- */
+.plan-tutor {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+.plan-tutor > p,
+.plan-tutor > h1 {
+  margin: 0;
+}
+.plan-tutor-zwei {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14em, 20em);
+  gap: var(--s8);
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .plan-tutor-zwei {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.plan-tutor h2 {
+  margin: var(--s4) 0 var(--s2);
+}
+.plan-tutor-woche {
+  display: grid;
+  gap: var(--s2);
+}
+.plan-last {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr) auto;
+  gap: var(--s3);
+  align-items: center;
+}
+.plan-last-balken {
+  position: relative;
+  display: flex;
+  height: 1.6em;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  overflow: visible;
+}
+.plan-last-balken i {
+  font-style: normal;
+  font-size: var(--t-s);
+  color: var(--sheet);
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 var(--s1);
+  display: flex;
+  align-items: center;
+}
+/* The mark: how many learning days the week has. */
+.plan-last-balken u {
+  position: absolute;
+  top: calc(-1 * var(--s1));
+  bottom: calc(-1 * var(--s1));
+  border-left: 2px solid var(--ink);
+}
+.plan-z {
+  display: inline-block;
+  width: 1em;
+  flex: none;
+  text-align: center;
+}
+.plan-chat {
+  display: grid;
+  gap: var(--s2);
+  align-content: start;
+}
+.plan-chat > p {
+  margin: 0;
+}
+.plan-blase {
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+}
+.plan-blase-ich {
+  background: color-mix(in srgb, var(--accent) 12%, var(--sheet));
+  justify-self: end;
+}
+.plan-blase-er {
+  background: color-mix(in srgb, var(--ink) 6%, var(--sheet));
+}
+/* "Lassen" and "Übernehmen" stay at the bottom while the page scrolls, as in the tutor. */
+.plan-leiste {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) 0;
+  background: var(--sheet);
+  border-top: 1px solid var(--rule);
+}
+.plan-leiste > input {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.plan-trenn {
+  flex: 0 0 var(--s4);
+}

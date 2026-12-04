@@ -1,0 +1,114 @@
+/* The way back after an update. Calm on purpose: the questions sit inline, no modal. */
+.update-bereich {
+  display: grid;
+  gap: var(--s5);
+}
+.ub-teil > * + * {
+  margin-top: var(--s2);
+}
+.ub-teil h3 {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+}
+.ub-leise {
+  font-family: var(--sans);
+  color: var(--muted);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.ub-frage {
+  margin-top: var(--s2);
+  padding-left: var(--s3);
+  border-left: 2px solid var(--rule);
+}
+.ub-frage > * + * {
+  margin-top: var(--s2);
+}
+.ub-frage ol,
+.ub-frage ul {
+  margin: 0;
+  padding-left: var(--s5);
+}
+.ub-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.ub-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.ub-liste > li {
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ub-liste > li > .ub-frage {
+  margin-top: var(--s2);
+}
+.ub-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+.ub-zeile-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ub-zeile button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.ub-erfolg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.ub-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* After a failed start check: impossible to miss, but no blocking modal. */
+.start-hinweis {
+  position: fixed;
+  right: var(--ecke-rechts);
+  bottom: var(--s4);
+  z-index: var(--z-schwebend);
+  width: min(560px, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  max-height: calc(100vh - 2 * var(--s4));
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 2px solid var(--bad);
+  border-radius: var(--r-md);
+  padding: var(--s4);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.25);
+}
+.start-hinweis > * + * {
+  margin-top: var(--s3);
+}
+.start-hinweis h2 {
+  margin: 0;
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  color: var(--bad);
+}
+.start-hinweis ul {
+  margin: 0;
+  padding-left: var(--s5);
+}

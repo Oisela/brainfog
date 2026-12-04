@@ -1,0 +1,226 @@
+//! Where each part of an exercise sheet stands (0.8.21, K3, `docs/format/fach.md`): explained,
+//! worked out, shown or open, always computed from the logs and never stored. The exercise on the
+//! whiteboard names its sheet by ID (`wb_plan.pruefung`, since K3) or, on older whiteboards, only
+//! by file name (`wb_plan.blatt`, matched to the sheet's `link`); its parts are places in the plan
+//! (`schritt`, `teil`), which become the `nr` of the sheet's part here.
+
+use std::collections::BTreeMap;
+
+use chrono::DateTime;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::ablauf::Note;
+use crate::altpruefung::{Art, Pruefung};
+use crate::blatt::{self, TeilStand};
+use crate::bretter::uebung::{teil_buchstabe, zahlen};
+use crate::gehirn::lernstand::{Versuch, WbKontext};
+use crate::log::Event;
+use crate::{pdf, Id};
+
+/// The state of a part as the subject shows it, in the order a later state wins: explained
+/// beats shown beats skipped explaining beats worked out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "UebungStand.ts"))]
+pub enum UebungStand {
+    #[default]
+    Offen,
+    /// Worked out (alone or with help), not explained yet.
+    Gerechnet,
+    /// Worked out, explaining skipped (test point 15).
+    Uebersprungen,
+    /// The tutor wrote the whole solution: "Zeitdruck" or "nur zeigen" (test point 16).
+    Gezeigt,
+    /// He explained it, with or without a correction at the end (test point 14).
+    Erklaert,
+}
+
+/// A part of a sheet: its state and its attempts on the whiteboard (for coming again).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TeilVerlauf {
+    pub stand: UebungStand,
+    pub versuche: Vec<Versuch>,
+}
+
+#[derive(Default)]
+struct Spur {
+    erklaert: bool,
+    uebersprungen: bool,
+    gezeigt: bool,
+    fertig: bool,
+    versuche: Vec<Versuch>,
+}
+
+impl Spur {
+    fn stand(&self) -> UebungStand {
+        if self.erklaert {
+            UebungStand::Erklaert
+        } else if self.gezeigt {
+            UebungStand::Gezeigt
+        } else if self.uebersprungen {
+            UebungStand::Uebersprungen
+        } else if self.fertig {
+            UebungStand::Gerechnet
+        } else {
+            UebungStand::Offen
+        }
+    }
+}
+
+/// Every part of the given sheets with anything in the logs, by `(sheet, nr)`. Answers of
+/// `blatt_stand` count as worked out; the whiteboard adds shown and explained.
+pub(crate) fn verlauf(
+    sitzungen: &[Event],
+    pruefungen: &[&Pruefung],
+) -> BTreeMap<(Id, String), TeilVerlauf> {
+    let blaetter: Vec<&Pruefung> = pruefungen
+        .iter()
+        .copied()
+        .filter(|p| p.art == Art::Uebung)
+        .collect();
+    let mut spuren: BTreeMap<(Id, String), Spur> = BTreeMap::new();
+
+    for a in blatt::antworten(sitzungen) {
+        if a.stand != TeilStand::Offen {
+            spuren.entry((a.blatt, a.nr)).or_default().fertig = true;
+        }
+    }
+
+    let orte = orte(sitzungen, &blaetter);
+    let ctx = WbKontext::aus(sitzungen);
+    for e in sitzungen {
+        let text = |k: &str| e.get(k).and_then(Value::as_str);
+        let (Some(plan), Some(schritt)) = (text("plan"), e.get("schritt").and_then(Value::as_u64))
+        else {
+            continue;
+        };
+        let teil = e.get("teil").and_then(Value::as_u64);
+        let Some(ort) = orte.get(&(plan.to_string(), schritt, teil)) else {
+            continue;
+        };
+        let s = spuren.entry(ort.clone()).or_default();
+        match text("art") {
+            Some("wb_teilaufgabe") => {
+                let Some(t) = text("t").and_then(|t| DateTime::parse_from_rfc3339(t).ok()) else {
+                    continue;
+                };
+                let Some((allein, _)) = ctx.teilaufgabe_wert(e, t) else {
+                    continue;
+                };
+                s.fertig = true;
+                s.versuche.push(Versuch {
+                    tag: t.date_naive(),
+                    note: if allein { Note::Gut } else { Note::Schwer },
+                });
+            }
+            // The step shown at the top of the ladder (`hilfe: 4`) is help: he works on after
+            // it. Only the whole solution from the tutor is shown.
+            Some("wb_ansatz") if text("urteil") == Some("gezeigt") => {
+                let hilfe = e.get("hilfe").and_then(Value::as_u64).unwrap_or(0);
+                if text("grund") == Some("zeitdruck") || hilfe < 4 {
+                    s.gezeigt = true;
+                }
+            }
+            Some("wb_erklaeren") => match text("urteil") {
+                Some("ohne_korrektur" | "mit_korrektur") => s.erklaert = true,
+                Some("uebersprungen") => s.uebersprungen = true,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    spuren
+        .into_iter()
+        .map(|(k, s)| {
+            let mut versuche = s.versuche.clone();
+            // A shown part was not his work: it comes again like one he could not do.
+            if s.gezeigt {
+                for v in &mut versuche {
+                    v.note = Note::Nochmal;
+                }
+            }
+            versuche.sort_by_key(|v| v.tag);
+            (
+                k,
+                TeilVerlauf {
+                    stand: s.stand(),
+                    versuche,
+                },
+            )
+        })
+        .collect()
+}
+
+/// `(plan, schritt, teil)` of every exercise plan whose sheet file is the `link` of a sheet, to
+/// `(sheet, nr)`. A task is the first number in its title ("Aufgabe 3: …"), else its place; a
+/// part its letter ("b) …"), else its place. A place without a matching `nr` stays out.
+fn orte(
+    sitzungen: &[Event],
+    blaetter: &[&Pruefung],
+) -> BTreeMap<(String, u64, Option<u64>), (Id, String)> {
+    let mut out = BTreeMap::new();
+    for e in sitzungen {
+        let text = |k: &str| e.get(k).and_then(Value::as_str);
+        if text("art") != Some("wb_plan") || text("ablauf") != Some("uebung") {
+            continue;
+        }
+        let Some(plan) = text("plan") else {
+            continue;
+        };
+        // The sheet's ID since K3; older whiteboards only name the file.
+        let id = text("pruefung").and_then(|p| p.parse::<Id>().ok());
+        let datei = text("blatt").map(|d| d.trim().to_lowercase());
+        let Some(p) = blaetter.iter().find(|p| match (id, &datei) {
+            (Some(id), _) => p.id == id,
+            (None, Some(datei)) => p
+                .link
+                .as_deref()
+                .and_then(pdf::verweis)
+                .is_some_and(|v| v.datei.to_lowercase() == *datei),
+            (None, None) => false,
+        }) else {
+            continue;
+        };
+        let schritte = e.get("schritte").and_then(Value::as_array);
+        for (i, s) in schritte.into_iter().flatten().enumerate() {
+            let titel = s.get("titel").and_then(Value::as_str).unwrap_or_default();
+            let aufgabe = zahlen(titel).first().copied().unwrap_or(i as u32 + 1);
+            let teile = s.get("teile").and_then(Value::as_array);
+            let teile: Vec<&str> = teile
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let mut setze = |teil: Option<u64>, nr: String| {
+                if let Some(t) = p.teilaufgaben.iter().find(|t| gleich(&t.nr, &nr)) {
+                    out.insert((plan.to_string(), i as u64, teil), (p.id, t.nr.clone()));
+                }
+            };
+            if teile.is_empty() {
+                setze(None, aufgabe.to_string());
+            }
+            for (j, t) in teile.iter().enumerate() {
+                let b = teil_buchstabe(t).map_or((b'a' + j as u8) as char, |(b, _)| b);
+                setze(Some(j as u64), format!("{aufgabe}{b}"));
+            }
+        }
+    }
+    out
+}
+
+/// `1a`, `1 a)` and `1.A` name the same part.
+fn gleich(nr: &str, kandidat: &str) -> bool {
+    let rein = |s: &str| -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    };
+    rein(nr) == rein(kandidat)
+}
+
+#[cfg(test)]
+mod tests;

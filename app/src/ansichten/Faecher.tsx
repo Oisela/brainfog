@@ -1,0 +1,1219 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  altpruefungen,
+  blaetter as blaetterLesen,
+  fachJetzt,
+  kiProbeStand,
+  leseplan,
+  prioSetzen,
+  pruefbereich,
+  anschauen as anschauenListe,
+  appletsListe,
+  faecherUebersicht,
+  kapitelTitelSetzen,
+  themaVerschieben,
+  themenTauschen,
+  titelSetzen,
+  wirkungen,
+  type Altpruefungen as AltpruefungenDaten,
+  type AnschauenThema,
+  type AppletZeile,
+  type Blatt,
+  type FachJetzt,
+  type FachZeile,
+  type KapitelWahl,
+  type Leseplan,
+  type Prio,
+  type ThemaZeile,
+  type Uebersicht,
+  type Wirkung,
+} from "../api";
+import { Anlegen } from "../anlegen/Anlegen";
+import type { AnlegeArt } from "../anlegen/ablauf";
+import { Abdeckung } from "../anlegen/Abdeckung";
+import { Bestand } from "../anlegen/Bestand";
+import { Hilfe } from "../design/Hilfe";
+import { SymbolBild } from "../design/SymbolBild";
+import { FACH_REITER, MEHR_REITER, useNavigation, type FachReiter, type FachZiel, type LernZiel } from "../layout/navigation";
+import { steuerungLage, type SteuerLage } from "../steuerung/api";
+import { useVault } from "../vault";
+import type { ProbeZiel } from "./Altpruefungen";
+import { FachKarten } from "../cortex/FachKarten";
+import { FachPruefung } from "../cortex/FachPruefung";
+import { AnschauenListe } from "./Anschauen";
+import { Applets } from "./Applets";
+import { Aufgaben } from "./Aufgaben";
+import { Blaetter, BlattNeu, FachSchalter } from "./Blaetter";
+import { JetztZeile } from "./JetztZeile";
+import { LeseplanListe } from "./Leseplan";
+import type { LektionKurz } from "../lernen/typen";
+import { Bearbeitfeld } from "./Bearbeiten";
+import { AppletBuehne } from "../lernen/AppletBuehne";
+import { tauriLernApi } from "../lernen/api";
+import { Probepruefung } from "./Probepruefung";
+import { AngabenZeile, Pruefungsangaben } from "./Pruefungsangaben";
+import { kartenListe, type KartenZeile } from "../wiederholen/api";
+import { KapitelOptionen, kapitelWahl, ThemaNeu } from "./ThemaNeu";
+import { ThemaEinstufung } from "./ThemaEinstufung";
+import { ThemaNotiz } from "./ThemaNotiz";
+import { useThemenZiehen, type Abwurf } from "./themen-ziehen";
+import { StufenBalken, StufenMarke } from "./Stufen";
+import { CortexThemen } from "../cortex/CortexThemen";
+import { blattKapitel } from "../cortex/aufgaben";
+import { CortexUebersicht } from "../cortex/CortexUebersicht";
+import { FachKopf, FachThemen } from "../cortex/FachThemen";
+import { fachPauseSetzen, themenBloecke, type ThemenBlock } from "../cortex/fachApi";
+import {
+  hatFortschritt,
+  kapitelVon,
+  naechsterIndex,
+  naechstesThema,
+  stufenWort,
+  themaNummer,
+  wirkungSatz,
+} from "./faecher-darstellung";
+import "./faecher.css";
+
+/** The "what moved" section looks back one week. */
+const WIRKUNG_TAGE = 7;
+
+/** Subject color: the one chosen (`farbe`, 0.8.20), else x1–x5 by position. */
+export function fachFarbe(index: number, farbe?: string | null): string {
+  return farbe ?? `var(--x${(index % 5) + 1})`;
+}
+
+function themaZiel(t: ThemaZeile): LernZiel {
+  return { thema: t.id, titel: t.titel };
+}
+
+function kapitelSchluessel(t: ThemaZeile): string {
+  return t.kapitel === null ? "ohne" : String(t.kapitel);
+}
+
+/**
+ * The priority of a subject. The date decides until someone sets it, so the field stays out of the
+ * way of fields and of exams that are over, unless a value is there to be taken back.
+ */
+function PrioWahl({ fach, onGeaendert }: { fach: FachZeile; onGeaendert: () => void }) {
+  const [fehler, setFehler] = useState<string | null>(null);
+  const wirkt = !fach.gebiet && (fach.tage_bis === null || fach.tage_bis >= 0);
+  if (!wirkt && !fach.prio) return null;
+
+  async function setze(wert: string) {
+    try {
+      await prioSetzen(fach.id, (wert || null) as Prio | null);
+      setFehler(null);
+      onGeaendert();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  return (
+    <span className="prio-wahl klein">
+      {fach.prio && <span className="status status-laeuft">von Hand</span>}
+      <select aria-label={`Priorität von ${fach.titel}`} value={fach.prio ?? ""} onChange={(e) => void setze(e.target.value)}>
+        <option value="">Aus dem Termin</option>
+        <option value="hoch">Hoch</option>
+        <option value="mittel">Mittel</option>
+        <option value="niedrig">Niedrig</option>
+      </select>
+      {fehler && (
+        <span className="fehler" role="alert">
+          {fehler}
+        </span>
+      )}
+    </span>
+  );
+}
+
+interface AnsichtProps {
+  fach: FachZeile;
+  index: number;
+  start: FachZiel;
+  onZurueck: () => void;
+  onLernpfad: (ziel: LernZiel) => void;
+  onProbe: (ziel: ProbeZiel) => void;
+  version: number;
+  /** After an edit: read the overview again. */
+  onGeaendert?: () => void;
+  /** All lessons of the vault: applet keys and the tasks (`rolle`) of each topic. */
+  lektionen?: readonly LektionKurz[];
+  /** A view lies over this one and owns the keyboard. */
+  ruht?: boolean;
+  cortexWahl?: (reiter: FachReiter) => ReactNode;
+}
+
+const AUFGABEN_ROLLEN = new Set(["uebung", "altaufgabe"]);
+
+/** Keys typed into a field stay text. */
+function schreibtGerade(ziel: EventTarget | null): boolean {
+  return ziel instanceof HTMLElement && (ziel.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ziel.tagName));
+}
+
+/** A subject: the tabs under its title, in Themen the chapters as tabs. */
+export function FachAnsicht({
+  fach,
+  index,
+  start,
+  onZurueck,
+  onLernpfad,
+  onProbe,
+  version,
+  onGeaendert = () => {},
+  lektionen = [],
+  ruht = false,
+  cortexWahl,
+}: AnsichtProps) {
+  const { meldeFachOffen } = useNavigation();
+  const [bearbeiten, setBearbeiten] = useState(false);
+  const [buehne, setBuehne] = useState<{ key: string; titel: string } | null>(null);
+  const [fachReiter, setFachReiter] = useState<FachReiter>(start.reiter ?? "themen");
+  const [alt, setAlt] = useState<AltpruefungenDaten | null>(null);
+  const [pruefenMoeglich, setPruefenMoeglich] = useState(false);
+  const [appletListe, setAppletListe] = useState<AppletZeile[]>([]);
+  const [anschauen, setAnschauen] = useState<AnschauenThema[]>([]);
+  const [anschauenVon, setAnschauenVon] = useState<string | null>(null);
+  const [karten, setKarten] = useState<KartenZeile[]>([]);
+  const [kartenStand, setKartenStand] = useState(0);
+  const [bestandOffen, setBestandOffen] = useState(false);
+  const [abdeckungOffen, setAbdeckungOffen] = useState(false);
+  const [offen, setOffen] = useState<ReadonlySet<string>>(new Set());
+  const [notizVon, setNotizVon] = useState<string | null>(null);
+  const [einstufungVon, setEinstufungVon] = useState<string | null>(null);
+  const [lage, setLage] = useState<SteuerLage | null>(null);
+  const [jetzt, setJetzt] = useState<FachJetzt | null>(null);
+  const [blaetter, setBlaetter] = useState<Blatt[]>([]);
+  const [blattStand, setBlattStand] = useState(0);
+  const [blattOffen, setBlattOffen] = useState<string | null>(start.blatt ?? null);
+  const [blattNeu, setBlattNeu] = useState(false);
+  const [plan, setPlan] = useState<Leseplan | null>(null);
+  const [planFehler, setPlanFehler] = useState<string | null>(null);
+  const [leseStand, setLeseStand] = useState(0);
+  const [bloecke, setBloecke] = useState<ThemenBlock[] | null>(null);
+  const [bloeckeFehler, setBloeckeFehler] = useState<string | null>(null);
+  const [pauseFehler, setPauseFehler] = useState<string | null>(null);
+  const kapitel = kapitelVon(fach.themen);
+  const naechstes = naechstesThema(fach.themen);
+  const mitStufen = hatFortschritt(fach.themen);
+  const erstes = start.kapitel ?? (naechstes ? kapitelSchluessel(naechstes) : kapitel[0]?.schluessel);
+  const [gewaehlt, setReiter] = useState<string>(erstes ?? "");
+  // A chapter can vanish while editing (its last topic moved away): then the first one counts.
+  const reiter = kapitel.some((k) => k.schluessel === gewaehlt) ? gewaehlt : (kapitel[0]?.schluessel ?? "");
+  const [markiert, setMarkiert] = useState<string | null>(start.thema ?? null);
+  const listeRef = useRef<HTMLOListElement>(null);
+  const aktuell = kapitel.find((k) => k.schluessel === reiter);
+  // Moving a topic: busy while the core writes, the error stays until the next move.
+  const [tauscht, setTauscht] = useState(false);
+  const tauschtRef = useRef(false);
+  const [reihenFehler, setReihenFehler] = useState<string | null>(null);
+  // After a move the focus follows the topic to its new place (the list is read again).
+  const folgen = useRef<{ thema: string; richtung: -1 | 1 } | null>(null);
+
+  useEffect(() => {
+    const f = folgen.current;
+    if (!f) return;
+    const zeile = listeRef.current?.querySelector<HTMLElement>(`[data-thema="${f.thema}"]`);
+    if (!zeile) return;
+    folgen.current = null;
+    const knoepfe = [...zeile.querySelectorAll<HTMLButtonElement>("button.verschieben")];
+    const ziel = knoepfe.find((b) => b.dataset.richtung === String(f.richtung) && !b.disabled) ?? knoepfe.find((b) => !b.disabled);
+    ziel?.focus();
+  }, [fach.themen]);
+
+  async function verschiebe(themen: readonly ThemaZeile[], i: number, richtung: -1 | 1) {
+    const nachbar = themen[i + richtung];
+    if (!nachbar || tauschtRef.current) return;
+    tauschtRef.current = true;
+    setTauscht(true);
+    try {
+      await themenTauschen(themen[i].id, nachbar.id);
+      setReihenFehler(null);
+      folgen.current = { thema: themen[i].id, richtung };
+      onGeaendert();
+    } catch (e) {
+      setReihenFehler(String(e));
+    } finally {
+      tauschtRef.current = false;
+      setTauscht(false);
+    }
+  }
+
+  /** The drag and the chapter choice: to another chapter, or within this one to any place. */
+  async function bringe(themaId: string, ziel: KapitelWahl, vor: string | null) {
+    if (tauschtRef.current) return;
+    tauschtRef.current = true;
+    setTauscht(true);
+    try {
+      await themaVerschieben(themaId, ziel, vor);
+      setReihenFehler(null);
+      onGeaendert();
+    } catch (e) {
+      setReihenFehler(String(e));
+    } finally {
+      tauschtRef.current = false;
+      setTauscht(false);
+    }
+  }
+
+  const ziehen = useThemenZiehen(reiter, (thema: string, a: Abwurf) => {
+    void bringe(thema, kapitelWahl(a.kapitel), a.vor);
+  });
+
+  useEffect(() => {
+    let lebt = true;
+    // Without the blocks the tab says why; "Mehr" still has the list of topics.
+    themenBloecke(fach.id).then(
+      (b) => {
+        if (!lebt) return;
+        setBloecke(b);
+        setBloeckeFehler(null);
+      },
+      (e) => lebt && setBloeckeFehler(String(e)),
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version, blattStand, fach.themen]);
+
+  useEffect(() => {
+    let lebt = true;
+    altpruefungen(fach.id).then(
+      (d) => lebt && setAlt(d),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version]);
+
+  useEffect(() => {
+    let lebt = true;
+    // Without an answer the tab follows the past exams alone, as it always did.
+    Promise.allSettled([pruefbereich(fach.id), kiProbeStand(fach.id)]).then(([b, k]) => {
+      if (!lebt) return;
+      const mini = b.status === "fulfilled" && b.value.mini.frei.length + b.value.mini.warten.length > 0;
+      setPruefenMoeglich(mini || (k.status === "fulfilled" && k.value.key_da && k.value.plan !== null));
+    });
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version]);
+
+  useEffect(() => {
+    let lebt = true;
+    // Without the list the tab stays hidden; the rest of the subject works as before.
+    appletsListe(fach.id).then(
+      (d) => lebt && setAppletListe(d),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version]);
+
+  useEffect(() => {
+    let lebt = true;
+    // Without the list the topics show no "Anschauen"; the rest of the subject works as before.
+    // Opening a topic's list reads it again, so a tafel the tutor just built is there.
+    anschauenListe(fach.id).then(
+      (d) => lebt && setAnschauen(d),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version, anschauenVon]);
+
+  useEffect(() => {
+    let lebt = true;
+    // Without the list the tab stays hidden; the rest of the subject works as before.
+    kartenListe(fach.id).then(
+      (d) => lebt && setKarten(d),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version, kartenStand]);
+
+  useEffect(() => {
+    let lebt = true;
+    // Without it the subject shows what it always showed, in the order of the list.
+    steuerungLage(fach.id).then(
+      (l) => lebt && setLage(l),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version, blattStand]);
+
+  useEffect(() => {
+    let lebt = true;
+    // Without these the subject has no button and no sheets; everything else works as before.
+    fachJetzt(fach.id).then(
+      (j) => lebt && setJetzt(j),
+      () => {},
+    );
+    blaetterLesen(fach.id).then(
+      (b) => lebt && setBlaetter(b),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version, blattStand, fach.themen]);
+
+  useEffect(() => {
+    let lebt = true;
+    // A subject without a plan has no tab; a file that cannot be read says so there.
+    leseplan(fach.id).then(
+      (p) => {
+        if (!lebt) return;
+        setPlan(p);
+        setPlanFehler(null);
+      },
+      (e) => {
+        if (!lebt) return;
+        setPlan(null);
+        setPlanFehler(String(e));
+      },
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, version, leseStand, fach.themen]);
+
+  // A jump inside the open subject brings the same `start` key along, so only a new target moves.
+  useEffect(() => {
+    if (start.reiter) setFachReiter(start.reiter);
+    if (start.blatt) setBlattOffen(start.blatt);
+  }, [start]);
+
+  const applets = new Map<string, string>();
+  const aufgabenVon = new Map<string, LektionKurz[]>();
+  for (const l of lektionen) {
+    if (!l.thema) continue;
+    if (l.applet && !applets.has(l.thema)) applets.set(l.thema, l.applet);
+    if (l.rolle && AUFGABEN_ROLLEN.has(l.rolle)) {
+      aufgabenVon.set(l.thema, [...(aufgabenVon.get(l.thema) ?? []), l]);
+    }
+  }
+  const mitAufgaben = fach.themen.some((t) => aufgabenVon.has(t.id));
+  const anschauenBei = new Map(anschauen.map((g) => [g.thema, g.eintraege]));
+  const ohneThema = anschauenBei.get(null) ?? [];
+  // The order of practice comes from the core: what a result moved up stands first.
+  const stand = new Map((lage?.uebungen ?? []).map((u, i) => [u.lektion, { ...u, platz: i }]));
+  for (const liste of aufgabenVon.values()) {
+    const platz = (l: LektionKurz) => stand.get(l.id)?.platz ?? Number.MAX_SAFE_INTEGER;
+    liste.sort((a, b) => platz(a) - platz(b));
+  }
+
+  const echte = alt?.pruefungen.filter((p) => p.art !== "ki_probe" && p.art !== "uebung") ?? [];
+  const altMitTeilen = echte.some((p) => p.teilaufgaben && p.teilaufgaben.length > 0);
+  const uebungen = lage?.uebungen ?? [];
+  const belegt: Record<FachReiter, boolean> = {
+    themen: true,
+    stufen: true,
+    aufgaben: altMitTeilen || blaetter.length > 0 || uebungen.length > 0 || blattNeu,
+    // Nothing here needs an exam: mini-tests and generated exams carry the tab on their own.
+    // Every exam subject: the tab holds what is decided about it (0.8.20, S5).
+    probe: !fach.gebiet || echte.length > 0 || (alt?.pruefungen.some((p) => p.art === "ki_probe") ?? false) || pruefenMoeglich,
+    karten: karten.length > 0,
+    applets: appletListe.length > 0,
+    lesen: (plan?.abschnitte.length ?? 0) > 0 || planFehler !== null,
+  };
+  const sichtbar = FACH_REITER.filter((r) => belegt[r.id]);
+  const zeigeReiter = belegt[fachReiter] ? fachReiter : "themen";
+  const imMehr = MEHR_REITER.some((r) => r.id === zeigeReiter);
+  const sichtbarSchluessel = sichtbar.map((r) => r.id).join(" ");
+
+  // The sidebar shows the tabs of the open subject.
+  useEffect(() => {
+    meldeFachOffen?.({ fach: fach.id, reiter: sichtbarSchluessel.split(" ") as FachReiter[], aktuell: zeigeReiter });
+    return () => meldeFachOffen?.(null);
+  }, [fach.id, sichtbarSchluessel, zeigeReiter, meldeFachOffen]);
+
+  // The digits go to the tabs. A hidden tab keeps its digit, so the same key always means the same.
+  useEffect(() => {
+    if (ruht || bearbeiten || buehne) return;
+    function onTaste(e: globalThis.KeyboardEvent) {
+      if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (schreibtGerade(e.target)) return;
+      const r = FACH_REITER.find((x) => x.taste === e.key);
+      if (r && sichtbarSchluessel.split(" ").includes(r.id)) setFachReiter(r.id);
+    }
+    window.addEventListener("keydown", onTaste);
+    return () => window.removeEventListener("keydown", onTaste);
+  }, [ruht, bearbeiten, buehne, sichtbarSchluessel]);
+
+  // A grid cell opened this view: bring that topic into sight and onto the keyboard.
+  useEffect(() => {
+    if (!markiert) return;
+    const zeile = listeRef.current?.querySelector<HTMLElement>(`[data-thema="${markiert}"]`);
+    zeile?.scrollIntoView?.({ block: "nearest" });
+    zeile?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [markiert]);
+
+  /** From a section of the reading plan to its topic. */
+  function zeigeThema(id: string) {
+    const t = fach.themen.find((x) => x.id === id);
+    if (!t) return;
+    setFachReiter("stufen");
+    setReiter(kapitelSchluessel(t));
+    setMarkiert(id);
+  }
+
+  function waehle(schluessel: string) {
+    setReiter(schluessel);
+    setMarkiert(null);
+  }
+
+  function umschalten(id: string) {
+    setOffen((o) => {
+      const n = new Set(o);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  }
+
+  function onReiterTaste(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const schluessel = kapitel.map((k) => k.schluessel);
+    const i = schluessel.indexOf(reiter);
+    const neu = schluessel[naechsterIndex(i, e.key === "ArrowLeft" ? -1 : 1, schluessel.length)];
+    waehle(neu);
+    e.currentTarget.querySelector<HTMLButtonElement>(`[data-reiter="${neu}"]`)?.focus();
+    e.preventDefault();
+  }
+
+  function onListeTaste(e: KeyboardEvent<HTMLOListElement>) {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    if (bearbeiten) {
+      // Alt+↑/↓ moves the topic of the focused row; plain arrows stay with the text fields.
+      if (!e.altKey || !aktuell) return;
+      const id = (e.target as HTMLElement).closest<HTMLElement>("[data-thema]")?.dataset.thema;
+      const i = aktuell.themen.findIndex((t) => t.id === id);
+      if (i < 0) return;
+      e.preventDefault();
+      void verschiebe(aktuell.themen, i, e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+    const knoepfe = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button.lernpfad")];
+    const i = knoepfe.findIndex((b) => b === document.activeElement);
+    const ziel = i < 0 ? 0 : naechsterIndex(i, e.key === "ArrowUp" ? -1 : 1, knoepfe.length);
+    knoepfe[ziel]?.focus();
+    e.preventDefault();
+  }
+
+  const aufA = aktuell ? aktuell.themen.filter((t) => t.stufe === "A").length : 0;
+
+  if (buehne) {
+    return <AppletBuehne appletKey={buehne.key} titel={buehne.titel} onSchliessen={() => setBuehne(null)} />;
+  }
+
+  return (
+    <section className="ansicht fach-ansicht" data-testid="fach-ansicht" style={{ ["--fach" as string]: fachFarbe(index, fach.farbe) }}>
+      <nav className="brotkrumen klein" aria-label="Pfad">
+        <button className="verweis" onClick={onZurueck}>
+          Übersicht
+        </button>
+        <span aria-hidden="true">/</span>
+        {cortexWahl ? cortexWahl(zeigeReiter) : <span aria-current="page">{fach.titel}</span>}
+        {!bearbeiten && (
+          <button
+            className="verweis brotkrumen-aktion"
+            onClick={() => {
+              setBearbeiten(true);
+              setFachReiter("stufen");
+            }}
+          >
+            Bearbeiten
+          </button>
+        )}
+      </nav>
+
+      {bearbeiten ? (
+        <div className="fach-bearbeiten">
+          <label>
+            <span className="etikett">{fach.gebiet ? "Name des Bereichs" : "Name des Fachs"}</span>
+            <Bearbeitfeld
+              name={fach.gebiet ? "Name des Bereichs" : "Name des Fachs"}
+              wert={fach.titel}
+              className="gross"
+              onSpeichern={async (t) => {
+                await titelSetzen("fach", fach.id, t);
+                onGeaendert();
+              }}
+            />
+          </label>
+          <button className="primaer" onClick={() => setBearbeiten(false)}>
+            Fertig
+          </button>
+          <PrioWahl fach={fach} onGeaendert={onGeaendert} />
+          <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} />
+          <p>
+            <button
+              data-testid="fach-pause"
+              onClick={async () => {
+                try {
+                  await fachPauseSetzen(fach.id, !fach.pausiert);
+                  setPauseFehler(null);
+                  onGeaendert();
+                } catch (e) {
+                  setPauseFehler(String(e));
+                }
+              }}
+            >
+              {fach.pausiert ? "Pause beenden" : "Fach pausieren"}
+            </button>
+            {pauseFehler && (
+              <span className="klein fehler" role="alert">
+                {" "}
+                {pauseFehler}
+              </span>
+            )}
+          </p>
+          <details className="bestand-klappe" onToggle={(e) => setBestandOffen(e.currentTarget.open)}>
+            <summary>Bestand und Auftrag für eine KI</summary>
+            {bestandOffen && <Bestand fachId={fach.id} pruefung={!fach.gebiet} />}
+          </details>
+          <details className="bestand-klappe" onToggle={(e) => setAbdeckungOffen(e.currentTarget.open)}>
+            <summary>Abdeckung der Lernpfade</summary>
+            {abdeckungOffen && <Abdeckung fachId={fach.id} />}
+          </details>
+        </div>
+      ) : (
+        <header>
+          <h1>{fach.titel}</h1>
+          {fach.pausiert && <p className="klein gedaempft">pausiert</p>}
+          <FachKopf fach={fach} />
+        </header>
+      )}
+
+      <div className="fach-reiter" role="tablist" aria-label="Reiter des Fachs">
+        {sichtbar.map((r) => (
+          <button
+            key={r.id}
+            role="tab"
+            data-testid={`fach-reiter-${r.id}`}
+            aria-label={r.titel}
+            aria-keyshortcuts={r.taste}
+            aria-selected={r.id === "stufen" ? imMehr : zeigeReiter === r.id}
+            onClick={() => setFachReiter(r.id)}
+          >
+            <SymbolBild name={r.symbol} groesse={16} />
+            {r.titel}
+            <kbd>{r.taste}</kbd>
+          </button>
+        ))}
+        {!bearbeiten && (
+          <button
+            className="fach-reiter-neu klein"
+            data-testid="blatt-anlegen"
+            onClick={() => {
+              setBlattNeu(true);
+              setFachReiter("aufgaben");
+            }}
+          >
+            Blatt anlegen
+          </button>
+        )}
+      </div>
+
+      {!bearbeiten && (
+        <JetztZeile
+          schritt={jetzt?.jetzt ?? null}
+          onImFach={(z) => {
+            if (z.art === "blatt") setBlattOffen(z.blatt);
+            setFachReiter(z.art === "blatt" ? "aufgaben" : "probe");
+          }}
+        />
+      )}
+
+      {imMehr && !bearbeiten && (
+        <div className="reiter" role="tablist" aria-label="Mehr">
+          {MEHR_REITER.filter((r) => belegt[r.id]).map((r) => (
+            <button key={r.id} role="tab" aria-selected={zeigeReiter === r.id} onClick={() => setFachReiter(r.id)}>
+              {r.titel}
+            </button>
+          ))}
+        </div>
+      )}
+      {zeigeReiter === "stufen" && !bearbeiten && <AngabenZeile angaben={fach.angaben} />}
+      {zeigeReiter === "stufen" && !bearbeiten && (
+        <CortexThemen
+          fach={fach}
+          onGeaendert={onGeaendert}
+          onThema={(id, titel) => onLernpfad({ thema: id, titel })}
+          version={blattStand}
+        />
+      )}
+      {zeigeReiter === "stufen" && mitStufen && <StufenBalken themen={fach.themen} />}
+
+      {zeigeReiter === "themen" ? (
+        bloecke ? (
+          <FachThemen
+            bloecke={bloecke}
+            start={start.thema}
+            onLernpfad={onLernpfad}
+            onAufgabe={(pruefung) => {
+              // shortcut: opens the sheet, not its part `nr`; the sheet view has no jump to a part yet.
+              setBlattOffen(pruefung);
+              setFachReiter("aufgaben");
+            }}
+            onBlatt={(pruefung) => {
+              setBlattOffen(pruefung);
+              setFachReiter("aufgaben");
+            }}
+            onLesen={() => setFachReiter("lesen")}
+            onKarten={() => setFachReiter("karten")}
+          />
+        ) : bloeckeFehler ? (
+          <p className="klein fehler" role="alert">
+            Die Themen konnten nicht gelesen werden: {bloeckeFehler}
+          </p>
+        ) : (
+          <p className="gedaempft">Themen werden gelesen …</p>
+        )
+      ) : zeigeReiter === "karten" ? (
+        <FachKarten fachId={fach.id} alle={karten} onGeaendert={() => setKartenStand((n) => n + 1)} />
+      ) : zeigeReiter === "lesen" ? (
+        <div role="tabpanel" aria-label="Lesen">
+          {planFehler && (
+            <p className="klein fehler" role="alert">
+              Der Leseplan konnte nicht gelesen werden: {planFehler}
+            </p>
+          )}
+          {plan && <LeseplanListe plan={plan} onThema={zeigeThema} onGeaendert={() => setLeseStand((n) => n + 1)} />}
+        </div>
+      ) : zeigeReiter === "aufgaben" ? (
+        <div role="tabpanel" aria-label="Aufgaben" className="stapel">
+          {!fach.gebiet && (
+            <FachSchalter
+              fach={fach}
+              onGeaendert={() => {
+                onGeaendert();
+                setBlattStand((n) => n + 1);
+              }}
+            />
+          )}
+          {blattNeu && (
+            <BlattNeu
+              fachId={fach.id}
+              onAbbrechen={() => setBlattNeu(false)}
+              onFertig={(id) => {
+                setBlattNeu(false);
+                setBlattOffen(id);
+                setBlattStand((n) => n + 1);
+              }}
+            />
+          )}
+          {blaetter.length > 0 && (
+            <Blaetter
+              blaetter={blaetter}
+              kapitel={blattKapitel(kapitel, blaetter, alt?.pruefungen ?? [])}
+              offen={blattOffen}
+              onOffen={setBlattOffen}
+              onLektion={(lektion, titel) => onLernpfad({ thema: lektionen.find((l) => l.id === lektion)?.thema ?? "", titel, lektion })}
+              onGeaendert={() => setBlattStand((n) => n + 1)}
+            />
+          )}
+          <Aufgaben
+            fach={fach}
+            daten={alt}
+            blaetter={[]}
+            blattOffen={blattOffen}
+            onBlattOffen={setBlattOffen}
+            onBlattGeaendert={() => setBlattStand((n) => n + 1)}
+            uebungen={uebungen}
+            gemischt={jetzt?.gemischt ?? []}
+            onLektion={(lektion, titel, thema) => onLernpfad({ thema: thema ?? "", titel, lektion })}
+          />
+        </div>
+      ) : zeigeReiter === "probe" ? (
+        <FachPruefung fach={fach} onGeaendert={onGeaendert} onProbe={onProbe} version={version} />
+      ) : zeigeReiter === "applets" ? (
+        <div role="tabpanel" aria-label="Applets">
+          <Applets fach={fach} applets={appletListe} onOeffne={(a) => setBuehne({ key: a.key, titel: a.titel })} />
+        </div>
+      ) : (
+        <>
+          {kapitel.length > 0 && (
+            <div className="reiter" role="tablist" aria-label="Kapitel" onKeyDown={onReiterTaste}>
+              {kapitel.map((k) => (
+                <button
+                  key={k.schluessel}
+                  role="tab"
+                  data-reiter={k.schluessel}
+                  className={ziehen.abwurf?.kapitel === k.schluessel && reiter !== k.schluessel ? "abwurf" : undefined}
+                  aria-selected={reiter === k.schluessel}
+                  tabIndex={reiter === k.schluessel ? 0 : -1}
+                  onClick={() => waehle(k.schluessel)}
+                >
+                  {k.nr !== null && <span className="nr">{k.nr}</span>}
+                  {k.titel}
+                  <span className="anzahl">{k.themen.length}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {aktuell ? (
+            <div role="tabpanel" aria-label={aktuell.titel} className="kapitel">
+              <h2 className="kapitel-titel">
+                {aktuell.nr !== null && <span className="nr">{aktuell.nr}</span>}
+                {bearbeiten && aktuell.nr !== null ? (
+                  <Bearbeitfeld
+                    name={`Name von Kapitel ${aktuell.nr}`}
+                    wert={aktuell.themen.find((t) => t.kapitel_titel)?.kapitel_titel ?? ""}
+                    platzhalter={`Kapitel ${aktuell.nr}`}
+                    onSpeichern={async (neu) => {
+                      await kapitelTitelSetzen(fach.id, aktuell.nr!, neu);
+                      onGeaendert();
+                    }}
+                  />
+                ) : (
+                  aktuell.titel
+                )}
+                <span className="kapitel-stand klein gedaempft">
+                  {mitStufen
+                    ? `${aufA} von ${aktuell.themen.length} auf A`
+                    : `${aktuell.themen.length} ${aktuell.themen.length === 1 ? "Thema" : "Themen"}`}
+                </span>
+                {bearbeiten ? (
+                  <Hilfe
+                    name="Themen ordnen"
+                    text={
+                      <>
+                        Namen ändern sich beim Verlassen des Felds oder mit Enter. Zieh ein Thema am Griff an seinen Platz
+                        oder auf einen Kapitel-Reiter. Ohne Maus: Die Pfeile tauschen es mit seinem Nachbarn, auch mit{" "}
+                        <kbd>Alt+↑</kbd> und <kbd>Alt+↓</kbd>, die Auswahl darunter bringt es in ein anderes Kapitel.
+                        Nummern, Fortschritt und Notizen bleiben beim Thema. Inhalte ändert die KI über den MCP.
+                      </>
+                    }
+                  />
+                ) : (
+                  !mitAufgaben && (
+                    <Hilfe
+                      name="Themen"
+                      text="Ein Klick auf ein Thema startet seinen Lernpfad. Übungs- und Altaufgaben erscheinen hier beim Thema, sobald sie im Vault sind."
+                    />
+                  )
+                )}
+              </h2>
+              <ol
+                className={
+                  ziehen.abwurf?.kapitel === reiter && ziehen.abwurf.vor === null
+                    ? "themen-liste abwurf-ende"
+                    : "themen-liste"
+                }
+                ref={listeRef}
+                onKeyDown={onListeTaste}
+              >
+                {aktuell.themen.map((t, i) => {
+                  const aufgaben = aufgabenVon.get(t.id) ?? [];
+                  const auf = offen.has(t.id);
+                  return (
+                    <li
+                      key={t.id}
+                      data-thema={t.id}
+                      className={[
+                        "thema-zeile",
+                        t.id === markiert ? "bestaetigt markiert" : "",
+                        t.id === naechstes?.id ? "ist-naechstes" : "",
+                        ziehen.zieht === t.id ? "zieht" : "",
+                        ziehen.abwurf?.kapitel === reiter && ziehen.abwurf.vor === t.id ? "abwurf-vor" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    >
+                      <span className="nr">
+                        {bearbeiten && (
+                          // No tab stop: the arrows and the chapter choice are the way without a mouse.
+                          <button
+                            className="griff"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            title="Ziehen, um das Thema zu verschieben"
+                            disabled={tauscht}
+                            {...ziehen.griff(t.id)}
+                          >
+                            <SymbolBild name="griff" groesse={16} />
+                          </button>
+                        )}
+                        {themaNummer(t)}
+                      </span>
+                      <span className="thema-text">
+                        {bearbeiten ? (
+                          <>
+                            <Bearbeitfeld
+                              name={`Titel von ${themaNummer(t)}`}
+                              wert={t.titel}
+                              onSpeichern={async (neu) => {
+                                await titelSetzen("thema", t.id, neu);
+                                onGeaendert();
+                              }}
+                            />
+                            <select
+                              className="thema-kapitel"
+                              aria-label={`Kapitel von ${t.titel}`}
+                              value={aktuell.schluessel}
+                              disabled={tauscht}
+                              onChange={(e) => void bringe(t.id, kapitelWahl(e.target.value), null)}
+                            >
+                              <KapitelOptionen kapitel={kapitel} />
+                            </select>
+                          </>
+                        ) : (
+                          <button
+                            className="thema-titel lernpfad"
+                            data-testid="thema-lernpfad"
+                            title="Lernpfad starten"
+                            onClick={() => onLernpfad(themaZiel(t))}
+                          >
+                            {t.titel}
+                          </button>
+                        )}
+                        {mitStufen && <span className="klein gedaempft">{stufenWort(t.stufe)}</span>}
+                      </span>
+                      {mitStufen ? <StufenMarke stufe={t.stufe} /> : <span />}
+                      {bearbeiten ? (
+                        <span className="thema-knoepfe" role="group" aria-label={`Reihenfolge von ${t.titel}`}>
+                          {([-1, 1] as const).map((richtung) => (
+                            <button
+                              key={richtung}
+                              className="verschieben"
+                              data-richtung={richtung}
+                              aria-label={richtung < 0 ? `${t.titel} nach oben` : `${t.titel} nach unten`}
+                              title={richtung < 0 ? "Nach oben (Alt+↑)" : "Nach unten (Alt+↓)"}
+                              disabled={tauscht || !aktuell.themen[i + richtung]}
+                              onClick={() => void verschiebe(aktuell.themen, i, richtung)}
+                            >
+                              {richtung < 0 ? "↑" : "↓"}
+                            </button>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="thema-knoepfe">
+                          {applets.has(t.id) && (
+                            <button
+                              className="applet-knopf"
+                              title="Das Applet ohne Lektion öffnen"
+                              onClick={() => setBuehne({ key: applets.get(t.id)!, titel: t.titel })}
+                            >
+                              Applet
+                            </button>
+                          )}
+                          {anschauenBei.has(t.id) && (
+                            <button
+                              className="aufgaben-knopf"
+                              data-testid="anschauen-knopf"
+                              title="Tafeln und Applets zu diesem Thema"
+                              aria-expanded={anschauenVon === t.id}
+                              onClick={() => setAnschauenVon((n) => (n === t.id ? null : t.id))}
+                            >
+                              Anschauen <span className="anzahl">{anschauenBei.get(t.id)!.length}</span>
+                            </button>
+                          )}
+                          {mitAufgaben && (
+                            <button
+                              className="aufgaben-knopf"
+                              aria-expanded={auf}
+                              onClick={() => umschalten(t.id)}
+                              disabled={aufgaben.length === 0}
+                            >
+                              Aufgaben <span className="anzahl">{aufgaben.length}</span>
+                            </button>
+                          )}
+                          <button
+                            className="notiz-knopf"
+                            data-testid="notiz-knopf"
+                            aria-expanded={notizVon === t.id}
+                            onClick={() => setNotizVon((n) => (n === t.id ? null : t.id))}
+                          >
+                            Notiz
+                          </button>
+                          <button
+                            className="einstufen-knopf"
+                            data-testid="einstufen-knopf"
+                            aria-expanded={einstufungVon === t.id}
+                            onClick={() => setEinstufungVon((n) => (n === t.id ? null : t.id))}
+                          >
+                            Einstufen
+                          </button>
+                        </span>
+                      )}
+                      {auf && !bearbeiten && (
+                        <ul className="thema-aufgaben">
+                          {aufgaben.map((l) => (
+                            <li key={l.id}>
+                              <button className="verweis" onClick={() => onLernpfad({ thema: t.id, titel: l.titel, lektion: l.id })}>
+                                {l.titel}
+                              </button>
+                              <span className="klein gedaempft">
+                                {l.rolle === "altaufgabe" ? "Altaufgabe" : "Übung"}
+                                {stand.get(l.id)?.warum && ` · ${stand.get(l.id)?.warum}`}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {anschauenVon === t.id && !bearbeiten && <AnschauenListe eintraege={anschauenBei.get(t.id) ?? []} />}
+                      {notizVon === t.id && <ThemaNotiz themaId={t.id} titel={t.titel} />}
+                      {einstufungVon === t.id && !bearbeiten && (
+                        <ThemaEinstufung
+                          themaId={t.id}
+                          titel={t.titel}
+                          // A premise's path belongs to another topic: the lesson knows which.
+                          onLernpfad={(p) =>
+                            onLernpfad({
+                              thema: lektionen.find((l) => l.id === p.id)?.thema ?? t.id,
+                              titel: p.titel,
+                              lektion: p.id,
+                            })
+                          }
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+              {bearbeiten && reihenFehler && (
+                <p className="klein fehler" role="alert">
+                  {reihenFehler}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="gedaempft">In diesem Fach gibt es noch keine Themen.</p>
+          )}
+          {!bearbeiten && ohneThema.length > 0 && (
+            <section className="anschauen-ohne" aria-label="Anschauen ohne Thema">
+              <h3 className="etikett">Anschauen · Ohne Thema</h3>
+              <AnschauenListe eintraege={ohneThema} />
+            </section>
+          )}
+          {bearbeiten && (
+            <ThemaNeu
+              fachId={fach.id}
+              kapitel={kapitel}
+              vorgabe={aktuell?.schluessel ?? ""}
+              onAngelegt={(k) => {
+                setReiter(k === null ? "ohne" : String(k));
+                onGeaendert();
+              }}
+            />
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function Faecher() {
+  const { vault } = useVault();
+  const [daten, setDaten] = useState<Uebersicht | null>(null);
+  const [bewegt, setBewegt] = useState<Wirkung[]>([]);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [probeZiel, setProbeZiel] = useState<ProbeZiel | null>(null);
+  const [probeVersion, setProbeVersion] = useState(0);
+  const [anlegen, setAnlegen] = useState<AnlegeArt | null>(null);
+  const { lernpfad, fachZiel, leistenKlick } = useNavigation();
+  const [offen, setOffen] = useState<FachZiel | null>(fachZiel);
+  const titelRef = useRef<HTMLHeadingElement>(null);
+  const cortexRef = useRef<HTMLSelectElement>(null);
+  const [stand, setStand] = useState(0);
+  const [lektionen, setLektionen] = useState<readonly LektionKurz[]>([]);
+  useEffect(() => {
+    // For "Applet" and the tasks of a topic; without the list the rest works as before.
+    tauriLernApi.lektionen().then(setLektionen, () => {});
+  }, [vault.root]);
+  const ersterKlick = useRef(leistenKlick);
+
+  useEffect(() => {
+    if (fachZiel) setOffen(fachZiel);
+  }, [fachZiel]);
+  // "Fächer" in the sidebar while a subject is open leads back to the overview.
+  useEffect(() => {
+    if (leistenKlick !== ersterKlick.current) {
+      setOffen(null);
+      setAnlegen(null);
+    }
+  }, [leistenKlick]);
+
+  useEffect(() => {
+    let aktuell = true;
+    setFehler(null);
+    Promise.all([faecherUebersicht(), wirkungen(WIRKUNG_TAGE)])
+      .then(([u, w]) => {
+        if (!aktuell) return;
+        setDaten(u);
+        setBewegt(w);
+      })
+      .catch((e) => aktuell && setFehler(String(e)));
+    return () => {
+      aktuell = false;
+    };
+  }, [vault.root, stand]);
+
+  const probe = probeZiel && (
+    <Probepruefung
+      ziel={probeZiel}
+      onEnde={() => {
+        setProbeZiel(null);
+        setProbeVersion((v) => v + 1);
+      }}
+    />
+  );
+
+  if (fehler) {
+    return (
+      <section className="ansicht">
+        <h1>Cortex</h1>
+        <p className="fehler">Die Fächer konnten nicht gelesen werden: {fehler}</p>
+      </section>
+    );
+  }
+  if (!daten) {
+    return (
+      <section className="ansicht">
+        <h1>Cortex</h1>
+        <p className="gedaempft">Fächer werden gelesen …</p>
+      </section>
+    );
+  }
+
+  if (anlegen) {
+    return (
+      <Anlegen
+        art={anlegen}
+        onAbbrechen={() => setAnlegen(null)}
+        onFertig={(fach) => {
+          setAnlegen(null);
+          setOffen({ fach });
+          setStand((n) => n + 1);
+        }}
+      />
+    );
+  }
+
+  const index = offen ? daten.faecher.findIndex((f) => f.id === offen.fach) : -1;
+  const cortexWahl = (reiter?: FachReiter) => (
+    <select
+      ref={cortexRef}
+      aria-label="Cortex wählen"
+      value={index >= 0 ? daten.faecher[index].id : ""}
+      onChange={(e) => {
+        const fokussiert = document.activeElement === e.currentTarget;
+        setOffen({ fach: e.target.value, reiter });
+        if (fokussiert) requestAnimationFrame(() => cortexRef.current?.focus());
+      }}
+    >
+      {index < 0 && <option value="" disabled>Cortex wählen</option>}
+      {daten.faecher.map((f) => <option key={f.id} value={f.id}>{f.titel}</option>)}
+    </select>
+  );
+  if (offen && index >= 0) {
+    return (
+      <>
+        <FachAnsicht
+          key={`${offen.fach}-${offen.kapitel ?? ""}-${offen.thema ?? ""}-${offen.reiter ?? ""}`}
+          fach={daten.faecher[index]}
+          index={index}
+          start={offen}
+          onZurueck={() => {
+            setOffen(null);
+            requestAnimationFrame(() => titelRef.current?.focus());
+          }}
+          onLernpfad={lernpfad}
+          onProbe={setProbeZiel}
+          version={probeVersion}
+          onGeaendert={() => setStand((n) => n + 1)}
+          lektionen={lektionen}
+          ruht={probeZiel !== null}
+          cortexWahl={cortexWahl}
+        />
+        {probe}
+      </>
+    );
+  }
+
+  const fachTitel = (id: string) => daten.faecher.find((f) => f.id === id)?.titel;
+  const uni = daten.faecher.filter((f) => !f.gebiet);
+  const gebiete = daten.faecher.filter((f) => f.gebiet);
+  const zeilen = (faecher: FachZeile[]) => (
+    <CortexUebersicht faecher={faecher} alle={daten.faecher} onOeffne={setOffen} onGeaendert={() => setStand((n) => n + 1)} />
+  );
+
+  return (
+    <section className="ansicht faecher">
+      <header className="ansicht-kopf">
+        <h1 ref={titelRef} tabIndex={-1}>
+          Cortex
+        </h1>
+        <div className="faecher-neu">
+          {daten.faecher.length > 0 && cortexWahl()}
+          <button data-testid="neue-pruefung" onClick={() => setAnlegen("pruefung")}>
+            Ich habe jetzt eine Prüfung
+          </button>
+          <button data-testid="neues-gebiet" onClick={() => setAnlegen("gebiet")}>
+            Neuer Bereich
+          </button>
+        </div>
+      </header>
+
+      {daten.faecher.length === 0 ? (
+        <p className="gedaempft">
+          Noch keine Fächer im Vault. Ein Fach ist ein Ordner unter <span className="mono">faecher/</span> mit einer
+          Datei <span className="mono">fach.md</span>.
+        </p>
+      ) : (
+        uni.length > 0 && zeilen(uni)
+      )}
+
+      {gebiete.length > 0 && (
+        <section className="gebiete-block" aria-labelledby="gebiete-titel" data-testid="gebiete">
+          <h2 id="gebiete-titel">
+            <Hilfe name="Bereiche" text="Ohne Prüfung, einfach weil es dich interessiert. Die Uni geht vor.">
+              Bereiche
+            </Hilfe>
+          </h2>
+          {zeilen(gebiete)}
+        </section>
+      )}
+
+      {bewegt.length > 0 && (
+        <section className="bewegt-block" aria-labelledby="bewegt-titel">
+          <h2 id="bewegt-titel">Was sich bewegt hat</h2>
+          <ul className="bewegt">
+            {bewegt.map((w) => (
+              <li key={`${w.t}-${w.thema}-${w.nach}`}>
+                {wirkungSatz(w.titel, w.nach)}
+                {fachTitel(w.fach) && <span className="gedaempft">, {fachTitel(w.fach)}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {daten.kaputt.length > 0 && (
+        <details className="gedaempft kaputt">
+          <summary>
+            {daten.kaputt.length === 1
+              ? "Eine Datei konnte nicht gelesen werden."
+              : `${daten.kaputt.length} Dateien konnten nicht gelesen werden.`}
+          </summary>
+          <ul>
+            {daten.kaputt.map((k) => (
+              <li key={k.pfad} className="mono">
+                {k.pfad}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {probe}
+    </section>
+  );
+}

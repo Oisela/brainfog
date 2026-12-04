@@ -1,0 +1,45 @@
+/* Home's frame: date, greeting and "Schluss für heute" (the parts below: tag/home.css).
+   Every color, spacing and radius comes from design/tokens.css. */
+.ansicht.heute {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  font-family: var(--sans);
+}
+.ansicht.heute > * + * {
+  margin-top: 0;
+}
+.ansicht.heute p {
+  font-family: var(--sans);
+}
+
+.heute-kopf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.heute-kopf-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.heute-tag {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.heute-kopf h1 {
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: var(--t-titel);
+  line-height: var(--lh-titel);
+}
+
+.heute-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s4);
+}

@@ -1,0 +1,213 @@
+//! The files of the Datei-Vaults for the tutor and the bridge (0.5, D8): list a folder, find a
+//! file, read it. What may be seen decides `lern_core::dateien::tutor` (the switch `lesen`); here
+//! only arguments become calls and results JSON.
+
+use lern_core::dateien::tutor::{self, Inhalt};
+use lern_core::{pdf, Id};
+use serde_json::json;
+
+use crate::werkzeuge::{fehler, pretty, ToolResult, Werkzeuge};
+
+const OHNE_VAULT: &str = "Fehler: Auf diesem Gerät ist noch kein Ordner mit Dateien eingerichtet (Einstellungen › Dateien).";
+
+impl Werkzeuge {
+    fn mit_vault(&self) -> ToolResult<()> {
+        let da = lern_core::dateien::vaults(&self.vault)
+            .map_err(fehler("Dateien"))?
+            .iter()
+            .any(|d| d.pfad.is_some());
+        if da {
+            Ok(())
+        } else {
+            Err(OHNE_VAULT.into())
+        }
+    }
+
+    pub fn dateien_ordner(&self, ordner: Option<&str>) -> ToolResult {
+        self.mit_vault()?;
+        let ordner = ordner.unwrap_or_default();
+        let liste = tutor::ordner(&self.vault, ordner).map_err(fehler("Dateien"))?;
+        if liste.is_empty() {
+            return Err(format!(
+                "Fehler: Einen Ordner „{}“ gibt es nicht, oder der Tutor darf dort nicht lesen. `datei_finden` sucht nach Datei- und Ordnernamen.",
+                ordner.trim()
+            ));
+        }
+        pretty(&json!({
+            "ordner": liste,
+            "hinweis": "`da: false` heißt: Drive hat die Datei auf dieses Gerät noch nicht gebracht. Lesen mit `datei_lesen` und `kennung`.",
+        }))
+    }
+
+    pub fn datei_finden(&self, text: &str) -> ToolResult {
+        self.mit_vault()?;
+        let funde = tutor::finden(&self.vault, text).map_err(fehler("Dateien"))?;
+        pretty(&json!({
+            "funde": funde,
+            "hinweis": if funde.is_empty() {
+                "Nichts gefunden. Andere Wörter aus dem Datei- oder Ordnernamen versuchen, oder `dateien_ordner` ansehen."
+            } else if funde.len() >= tutor::MAX_FUNDE {
+                "Nur die ersten Funde, es kann mehr geben: mit mehr Wörtern genauer suchen. Lesen mit `datei_lesen` und `kennung`."
+            } else {
+                "Lesen mit `datei_lesen` und `kennung`."
+            },
+        }))
+    }
+
+    /// A PDF is read from the text the app took out of it, as `lies` with `quelle` does, and only
+    /// if that text belongs to this very file (two folders may hold a PDF of the same name).
+    pub fn datei_lesen(&self, datei: &str, seite: Option<u32>) -> ToolResult {
+        let id: Id = datei.trim().parse().map_err(|_| {
+            "Fehler: `datei` ist die `kennung` aus `dateien_ordner` oder `datei_finden`."
+                .to_string()
+        })?;
+        let g = tutor::lesen(&self.vault, id).map_err(fehler("Datei"))?;
+        let datei = &g.fund.datei;
+        match g.inhalt {
+            Inhalt::Text { text, gekuerzt } => pretty(&json!({
+                "vault": g.fund.vault,
+                "pfad": datei.pfad,
+                "art": datei.art,
+                "cortex": datei.cortex,
+                "text": text,
+                "gekuerzt": gekuerzt,
+            })),
+            Inhalt::Pdf { pfad } => {
+                let echt = |p: &std::path::Path| p.canonicalize().ok();
+                match pdf::fund(&self.vault, &datei.pfad).map_err(fehler("PDF"))? {
+                    Some(f) if echt(&f.pfad) == echt(&pfad) => self.lies_pdf(&f.quelle, seite),
+                    _ => Err(format!(
+                        "Fehler: Den Text von {} kann der Tutor nicht lesen, weil ein anderes PDF denselben Namen hat. Frag den Lernenden nach der Stelle.",
+                        datei.pfad
+                    )),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use lern_core::dateien::{self, Schalter};
+    use lern_core::{pdftext, quelltext, Vault};
+    use serde_json::Value;
+
+    use super::*;
+
+    fn parse(t: &str) -> Value {
+        serde_json::from_str(t).unwrap()
+    }
+
+    #[test]
+    fn datei_finden_says_when_there_may_be_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for n in 0..tutor::MAX_FUNDE + 1 {
+            fs::write(drive.path().join(format!("blatt {n}.md")), "x").unwrap();
+        }
+        let id = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, id).unwrap();
+        let r = parse(&Werkzeuge::new(vault).datei_finden("blatt").unwrap());
+        assert_eq!(r["funde"].as_array().unwrap().len(), tutor::MAX_FUNDE);
+        assert!(r["hinweis"].as_str().unwrap().contains("mehr geben"));
+    }
+
+    #[test]
+    fn the_tools_keep_to_the_switch_also_for_the_text_of_a_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let w = Werkzeuge::new(vault.clone());
+        assert_eq!(w.dateien_ordner(None).unwrap_err(), OHNE_VAULT);
+
+        let drive = tempfile::tempdir().unwrap();
+        for rel in ["T3/Blatt 5.pdf", "T3/privat/Blatt 6.pdf"] {
+            fs::create_dir_all(drive.path().join(rel).parent().unwrap()).unwrap();
+            fs::write(drive.path().join(rel), "pdf").unwrap();
+        }
+        fs::write(drive.path().join("T3/notiz.md"), "Fresnel").unwrap();
+        let id = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, id).unwrap();
+        for q in ["T3/Blatt 5.pdf", "T3/privat/Blatt 6.pdf"] {
+            let seiten = [quelltext::SeitenText {
+                seite: 1,
+                text: format!("Text von {q}"),
+            }];
+            pdftext::ablegen(&vault, q, &seiten).unwrap();
+        }
+        dateien::schalter_setzen(&vault, id, "T3/privat", Schalter::Lesen, false).unwrap();
+
+        let t3 = parse(&w.dateien_ordner(Some("T3")).unwrap());
+        let namen: Vec<_> = t3["ordner"][0]["dateien"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["pfad"].as_str().unwrap())
+            .collect();
+        assert_eq!(namen, ["T3/Blatt 5.pdf", "T3/notiz.md"]);
+        assert!(w
+            .dateien_ordner(Some("privat"))
+            .unwrap_err()
+            .contains("gibt es nicht"));
+
+        let blatt = parse(&w.datei_finden("blatt").unwrap());
+        assert!(!blatt["hinweis"].as_str().unwrap().contains("mehr geben"));
+        let funde = blatt["funde"].clone();
+        assert_eq!(funde.as_array().unwrap().len(), 1, "{funde}");
+        let pdf = parse(
+            &w.datei_lesen(funde[0]["kennung"].as_str().unwrap(), None)
+                .unwrap(),
+        );
+        assert_eq!(pdf["text_seiten"][0]["text"], "Text von T3/Blatt 5.pdf");
+
+        let notiz = parse(&w.datei_finden("notiz").unwrap())["funde"][0]["kennung"].clone();
+        assert_eq!(
+            parse(&w.datei_lesen(notiz.as_str().unwrap(), None).unwrap())["text"],
+            "Fresnel"
+        );
+
+        let privat = dateien::dateien(&vault, id)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "T3/privat/Blatt 6.pdf")
+            .unwrap()
+            .kennung;
+        assert!(w
+            .datei_lesen(&privat.to_string(), None)
+            .unwrap_err()
+            .contains("gibt es nicht"));
+        // The old way to the same text, `lies` with `quelle`, is closed as well.
+        assert!(w
+            .lies_pdf("T3/privat/Blatt 6.pdf", None)
+            .unwrap_err()
+            .contains("noch nicht gelesen"));
+        assert!(w.lies_pdf("T3/Blatt 5.pdf", None).is_ok());
+
+        // An exam kept back for the mock exam (`unberuehrt`) hides its PDF on both ways.
+        use crate::testhilfe::{schreibe, FACH, FACH_ORDNER};
+        schreibe(
+            dir.path(),
+            &format!("{FACH_ORDNER}/fach.md"),
+            &format!("---\nid: {FACH}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+        );
+        schreibe(
+            dir.path(),
+            &format!("{FACH_ORDNER}/pruefungen/01M61H2E0000000000000000P2-wise.md"),
+            &format!(
+                "---\nid: 01M61H2E0000000000000000P2\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: Blatt 5.pdf\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n---\n"
+            ),
+        );
+        assert!(w
+            .lies_pdf("T3/Blatt 5.pdf", None)
+            .unwrap_err()
+            .contains("bleibt verdeckt"));
+        assert!(w
+            .datei_lesen(funde[0]["kennung"].as_str().unwrap(), None)
+            .unwrap_err()
+            .contains("bleibt verdeckt"));
+    }
+}

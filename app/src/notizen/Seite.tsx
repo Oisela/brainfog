@@ -1,0 +1,567 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { Extension } from "@codemirror/state";
+import {
+  notizLoeschen,
+  notizSeiteAnlegen,
+  notizSeiteLesen,
+  notizSeiteSpeichern,
+  notizTitelSetzen,
+  notizVerschieben,
+  notizVerschiebenZurueck,
+  notizZuordnen,
+  verweisZiele,
+  type FachZeile,
+  type NotizSeite,
+  type NotizVerschoben,
+  type VerweisZiel,
+} from "../api";
+import { alleOffenen, fensterSchliesst, notizOeffnen } from "../ansichten/notiz-offen";
+import {
+  notizSpeicher,
+  zustandText,
+  type NotizSpeicher,
+  type SpeicherZustand,
+} from "../ansichten/notiz-speicher";
+import { lies, schreib } from "../einstellungen/speicher";
+import { useNavigation } from "../layout/navigation";
+import { Markdown } from "../markdown/Markdown";
+import { DiktatKnopf } from "../sprache/DiktatKnopf";
+import { notizBestand } from "./bestand";
+import type { EditorGriff } from "./SeitenEditor";
+import { NotizInfo } from "./NotizInfo";
+import { echteAblage } from "./NotizLeiste";
+import { NotizMenue, NotizVerschieben } from "./NotizMenue";
+import { Zeichen } from "./Zeichen";
+import { artWort, zielVon } from "./verweise";
+import { Zuordnung, type Bezuege } from "./Zuordnung";
+// Suggestions over the bridge (notiz-vorschlaege): marks in the editor, counter and list beside it.
+import { vorschlagSteuerung } from "./editor/vorschlaege";
+import { Vorschlaege } from "./Vorschlaege";
+
+// CodeMirror is large and only needed once a page opens: it must not slow the start of the app.
+const SeitenEditor = lazy(() => import("./SeitenEditor"));
+
+/** How the shell says that a note does not exist (`fehler` in src-tauri/src/notizen.rs). */
+export const NOTIZ_FEHLT = "Diese Notiz gibt es nicht mehr.";
+
+/**
+ * One field: the page reads as finished, only the cursor's line shows its source. "quelltext"
+ * (three dots) shows the plain Markdown, if the live preview is ever in the way. "Lesen" (three
+ * dots, Esc back) shows the reading view of a lesson: images and tables, which the field cannot draw.
+ */
+const ANSICHT_KEY = "lern.notizen.ansicht";
+
+/** Below this width the folders and the outline take the place of the sheet instead of standing beside it. */
+export const SCHMAL = "(max-width: 860px)";
+
+/** How often an open note looks whether its file changed outside the app (Obsidian, Git, MCP). */
+export const AUSSEN_MS = 2000;
+
+/** The word in the tab row: always there, with the time of the last write once there was one. */
+export function standWort(zustand: SpeicherZustand, um: Date | null, fehler: string | null, neuGeladen: boolean): string {
+  if (neuGeladen && zustand === "ruhe") return "Von außen neu geladen";
+  if (zustand === "gespeichert" || zustand === "ruhe") {
+    return um ? `Gespeichert ${um.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })}` : "Gespeichert";
+  }
+  return `${zustandText(zustand)}${fehler ? `: ${fehler}` : ""}`;
+}
+
+/** A move from the three dots that can still be taken back. */
+interface Gezogen extends NotizVerschoben {
+  wohin: string;
+}
+
+interface Props {
+  id: string;
+  faecher: readonly FachZeile[];
+  /** A note that does not exist any more goes back without a word. */
+  stillBeiFehlen?: boolean;
+  onZurueck: () => void;
+  /** Opens another note in this view. */
+  onOeffne: (id: string) => void;
+  /** The note went to the bin. */
+  onGeloescht: (titel: string) => void;
+  /** The tree beside the page shows the title too. */
+  onTitelGeaendert?: () => void;
+  /** More editor extensions (suggestions and comments by Claude); keep the array stable. */
+  erweiterungen?: readonly Extension[];
+  /** Puts the actions of the page into the tab row; without it they stand above the page. */
+  kopf?: (rechts: ReactNode) => ReactNode;
+  /** The outline beside the page is open (L). */
+  gliederung?: boolean;
+  onGliederung?: () => void;
+  /** Opens the quick switcher (Ctrl+O). */
+  onSuche?: () => void;
+}
+
+/** One note as a whole page: title, properties, and the text in one sheet, saved while writing. */
+export function Seite({
+  id,
+  faecher,
+  stillBeiFehlen = false,
+  onZurueck,
+  onOeffne,
+  onGeloescht,
+  onTitelGeaendert,
+  erweiterungen,
+  kopf,
+  gliederung = false,
+  onGliederung,
+  onSuche,
+}: Props) {
+  const { lernpfad, oeffneFach, oeffneKnoten } = useNavigation();
+  const [seite, setSeite] = useState<NotizSeite | null>(null);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [titel, setTitel] = useState("");
+  const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
+  const [fehler, setFehler] = useState<string | null>(null);
+  // Another text stands in the file: the writer decides, nothing is overwritten by itself.
+  const [konflikt, setKonflikt] = useState<{ text: string; stand: string } | null>(null);
+  const [neuGeladen, setNeuGeladen] = useState(false);
+  const [ziele, setZiele] = useState<VerweisZiel[]>([]);
+  const [quelltext, setQuelltext] = useState(() => lies(ANSICHT_KEY) === "quelltext");
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const [gespeichertUm, setGespeichertUm] = useState<Date | null>(null);
+  const [gezogen, setGezogen] = useState<Gezogen | null>(null);
+  const [wohin, setWohin] = useState(false);
+  const [lesen, setLesen] = useState(false);
+  // Suggestions: one link between editor and list per note, its extension before the given ones.
+  const vorschlaege = useMemo(() => vorschlagSteuerung(), [id]);
+  const alleErweiterungen = useMemo(
+    () => [vorschlaege.erweiterung, ...(erweiterungen ?? [])],
+    [vorschlaege, erweiterungen],
+  );
+
+  const stand = useRef("");
+  const textSpeicher = useRef<NotizSpeicher | null>(null);
+  const titelSpeicher = useRef<NotizSpeicher | null>(null);
+  const griff = useRef<EditorGriff | null>(null);
+  const titelFeld = useRef<HTMLInputElement>(null);
+  const zieleRef = useRef(ziele);
+  zieleRef.current = ziele;
+  const titelRef = useRef(titel);
+  titelRef.current = titel;
+  const konfliktRef = useRef(konflikt);
+  konfliktRef.current = konflikt;
+
+  useEffect(() => {
+    let lebt = true;
+    const schliessen: (() => void)[] = [];
+    let schaut = false;
+
+    async function schreibeText(t: string) {
+      const r = await notizSeiteSpeichern(id, t, stand.current);
+      if (r.art === "ok") {
+        stand.current = r.stand;
+        if (lebt) {
+          setSeite((s) => s && { ...s, knoten: r.knoten });
+          setKonflikt(null);
+        }
+        return;
+      }
+      if (lebt && !fensterSchliesst()) {
+        setKonflikt({ text: r.text, stand: r.stand });
+        throw "Die Datei wurde außerhalb der App geändert.";
+      }
+      // Nobody is left to decide: the text goes into a note of its own instead of getting lost.
+      const kopie = await notizSeiteAnlegen(`${titelRef.current} (Konfliktkopie)`, null, [], []);
+      await notizSeiteSpeichern(kopie.id, t, kopie.stand);
+    }
+
+    /**
+     * The file changed outside the app (Obsidian, a sync, the bridge): without own unsaved
+     * changes the page simply shows the new text. With them, saving stops at the other text
+     * and asks, as before.
+     */
+    async function schaueNachAussen() {
+      const speicher = textSpeicher.current;
+      if (!lebt || schaut || !speicher || speicher.offen() || konfliktRef.current) return;
+      schaut = true;
+      const vorher = stand.current;
+      try {
+        const n = await notizSeiteLesen(id);
+        // Typed, saved or asked in the meantime: what was read may be old already.
+        if (!lebt || stand.current !== vorher || speicher.offen() || konfliktRef.current) return;
+        if (n.stand !== vorher && speicher.uebernehmen(n.text)) {
+          stand.current = n.stand;
+          griff.current?.neuLaden(n.text);
+          // The lazy editor may not stand yet (no `griff`): it starts from `seite.text`, so that
+          // must be the new text too, or the next keystroke would write the old one back.
+          setSeite((s) => s && { ...s, text: n.text });
+          setText(n.text);
+          setNeuGeladen(true);
+        }
+        const titelSp = titelSpeicher.current;
+        if (titelSp && !titelSp.offen() && n.titel !== titelRef.current && titelSp.uebernehmen(n.titel)) setTitel(n.titel);
+        setSeite((s) =>
+          s &&
+          (s.fach !== n.fach || s.themen.join() !== n.themen.join() || s.knoten.join() !== n.knoten.join() || s.titel !== n.titel)
+            ? { ...s, fach: n.fach, themen: n.themen, knoten: n.knoten, titel: n.titel }
+            : s,
+        );
+      } catch {
+        // Gone or unreadable for a moment (a sync writes it): the next look or saving tells.
+      } finally {
+        schaut = false;
+      }
+    }
+
+    alleOffenen()
+      .then(() => notizSeiteLesen(id))
+      .then(
+        (n) => {
+          if (!lebt) return;
+          stand.current = n.stand;
+          setSeite(n);
+          setText(n.text);
+          setTitel(n.titel);
+          const melde = (z: SpeicherZustand, f?: string) => {
+            if (!lebt) return;
+            setZustand(z);
+            setFehler(f ?? null);
+            setNeuGeladen(false);
+            if (z === "gespeichert") setGespeichertUm(new Date());
+          };
+          textSpeicher.current = notizSpeicher(schreibeText, { anfang: n.text, onZustand: melde });
+          // An emptied field writes nothing: a note always has a title, the last one stays.
+          titelSpeicher.current = notizSpeicher(async (t) => (t.trim() ? notizTitelSetzen(id, t) : undefined), {
+            anfang: n.titel,
+            onZustand: melde,
+          });
+          // Under its topic if it has one: the note at the topic waits for this file then.
+          schliessen.push(notizOeffnen(n.themen[0] ?? `notiz:${id}`, textSpeicher.current));
+          schliessen.push(notizOeffnen(`notiz:${id}:titel`, titelSpeicher.current));
+          // Coming back from Obsidian is the usual moment; the clock catches Git and the bridge.
+          const uhr = setInterval(() => {
+            if (document.visibilityState === "visible") void schaueNachAussen();
+          }, AUSSEN_MS);
+          const zurueck = () => void schaueNachAussen();
+          window.addEventListener("focus", zurueck);
+          schliessen.push(() => {
+            clearInterval(uhr);
+            window.removeEventListener("focus", zurueck);
+          });
+        },
+        (e) => {
+          if (!lebt) return;
+          if (stillBeiFehlen && String(e) === NOTIZ_FEHLT) onZurueck();
+          else setLadeFehler(String(e));
+        },
+      );
+    // Links work without suggestions too, so a failure here costs nothing but the list.
+    verweisZiele().then(
+      (z) => lebt && setZiele(z),
+      () => {},
+    );
+    return () => {
+      lebt = false;
+      // Leaving the note or the view: write what is still open.
+      for (const s of schliessen) s();
+      textSpeicher.current = null;
+      titelSpeicher.current = null;
+    };
+  }, [id]);
+
+  // A page just made (no title, no text) asks for its title first, as in Obsidian: typing replaces it.
+  const frisch = seite !== null && seite.titel === "Ohne Titel" && !seite.text.trim();
+  useEffect(() => {
+    if (!frisch) return;
+    titelFeld.current?.focus();
+    titelFeld.current?.select();
+  }, [frisch]);
+
+  const titelVon = useMemo(() => {
+    const m = new Map(ziele.map((z) => [z.id.toUpperCase(), z.titel]));
+    return (ziel: string) => m.get(ziel.toUpperCase());
+  }, [ziele]);
+
+  // Esc leaves reading, unless something else (a menu, a field) took the key first.
+  useEffect(() => {
+    if (!lesen) return;
+    function onTaste(e: globalThis.KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      setLesen(false);
+    }
+    window.addEventListener("keydown", onTaste);
+    return () => window.removeEventListener("keydown", onTaste);
+  }, [lesen]);
+
+  function zeigeQuelltext(an: boolean) {
+    setQuelltext(an);
+    schreib(ANSICHT_KEY, an ? "quelltext" : "schreiben");
+  }
+
+  function umbenennen() {
+    titelFeld.current?.focus();
+    titelFeld.current?.select();
+  }
+
+  async function verschieben(ablage: string, wohin: string) {
+    setWohin(false);
+    setMeldung(null);
+    setGezogen(null);
+    try {
+      setGezogen({ ...(await notizVerschieben(id, await echteAblage(ablage))), wohin });
+    } catch (e) {
+      setMeldung(String(e));
+    }
+    void notizBestand.laden();
+  }
+
+  async function verschiebenZurueck(g: Gezogen) {
+    setGezogen(null);
+    try {
+      await notizVerschiebenZurueck(g.id, g.von, g.fach);
+    } catch (e) {
+      setMeldung(String(e));
+    }
+    void notizBestand.laden();
+  }
+
+  /** Narrow, the outline stands in place of the page: it gives the place back for the jump. */
+  function springeZu(zeile: number, _titel: string, index: number) {
+    if (window.matchMedia?.(SCHMAL).matches) onGliederung?.();
+    if (lesen) {
+      // The reading view has its own headings; the index counts them in the same order.
+      requestAnimationFrame(() =>
+        document.querySelectorAll(".notiz-lesen :is(h1, h2, h3, h4, h5, h6)")[index]?.scrollIntoView({ block: "start" }),
+      );
+      return;
+    }
+    // After the page is back on screen, or CodeMirror measures a hidden editor.
+    requestAnimationFrame(() => griff.current?.zuZeile(zeile));
+  }
+
+  /** Esc ends writing: the cursor's line shows as finished text again, as in the design. */
+  function onTextTaste(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    const feld = griff.current?.ansicht()?.contentDOM;
+    if (!feld || !feld.contains(e.target as Node)) return;
+    e.preventDefault();
+    feld.blur();
+  }
+
+  function aendern(neu: string) {
+    setText(neu);
+    textSpeicher.current?.aendern(neu);
+  }
+
+  function onTitelTaste(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" || e.key === "ArrowDown") {
+      e.preventDefault();
+      griff.current?.fokus();
+    }
+  }
+
+  function onTitelEnde() {
+    void titelSpeicher.current?.sofort()?.then(onTitelGeaendert);
+    if (!titel.trim() && seite) setTitel(seite.titel);
+  }
+
+  /** Follows a link of the text. A dead link says so, it must not look like a broken click. */
+  function folge(ziel: string) {
+    setMeldung(null);
+    const z = zielVon(ziele, ziel);
+    if (!z) setMeldung("Dieser Link führt ins Leere: Das Ziel gibt es nicht mehr.");
+    else if (z.art === "notiz") onOeffne(z.id);
+    else if (z.art === "lektion") lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.id });
+    else if (z.art === "thema" && z.fach) oeffneFach({ fach: z.fach, thema: z.id });
+    else if (z.art === "knoten") oeffneKnoten(z.id);
+    else setMeldung(`${artWort(z.art)} „${z.titel}“ lässt sich von hier nicht öffnen.`);
+  }
+
+  async function zuordnen(aendere: (b: Bezuege) => Bezuege) {
+    setMeldung(null);
+    try {
+      // From the file, not from this page: saving may have added nodes in the meantime.
+      await textSpeicher.current?.sofort();
+      const a = await notizSeiteLesen(id);
+      const b = aendere({ fach: a.fach, themen: a.themen, knoten: a.knoten });
+      setSeite(await notizZuordnen(id, b.fach, b.themen, b.knoten));
+    } catch (e) {
+      setMeldung(String(e));
+    }
+  }
+
+  function eigeneFassung() {
+    if (!konflikt) return;
+    stand.current = konflikt.stand;
+    setKonflikt(null);
+    void textSpeicher.current?.sofort();
+  }
+
+  /** Through the editor, so that Ctrl+Z brings the own text back. */
+  function andereFassung() {
+    if (!konflikt) return;
+    stand.current = konflikt.stand;
+    griff.current?.setzeText(konflikt.text);
+    setKonflikt(null);
+  }
+
+  async function loeschen() {
+    setMeldung(null);
+    try {
+      await textSpeicher.current?.sofort();
+      await titelSpeicher.current?.sofort();
+      await notizLoeschen(id);
+      onGeloescht(titel.trim() || seite?.titel || "Ohne Titel");
+    } catch (e) {
+      setMeldung(String(e));
+    }
+  }
+
+  // The tabs stay while a note is read or cannot be shown: its tab is the way to another one.
+  if (ladeFehler || !seite) {
+    return (
+      <section className="ansicht notiz-seite">
+        <div className="notiz-bogen">
+          {kopf?.(null)}
+          <div className="notiz-blatt">
+            {ladeFehler ? (
+              <>
+                <p className="fehler">{ladeFehler}</p>
+                <button onClick={onZurueck}>Zur Liste</button>
+              </>
+            ) : (
+              <p className="gedaempft">Notiz wird gelesen …</p>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const status = standWort(zustand, gespeichertUm, fehler, neuGeladen);
+  const rechts = (
+    <>
+      <span
+        className={zustand === "fehler" ? "tab-status fehler" : zustand === "ruhe" || zustand === "gespeichert" ? "tab-status" : "tab-status gedaempft"}
+        role="status"
+        data-testid="notiz-status"
+      >
+        {(zustand === "ruhe" || zustand === "gespeichert") && <Zeichen name="haken" groesse={16} />}
+        <span>{status}</span>
+      </span>
+      <DiktatKnopf
+        ziel={() => griff.current?.wurzel() ?? null}
+        deaktiviert={lesen}
+        onText={(t) => griff.current?.einfuegen(t)}
+      />
+      <Vorschlaege notiz={id} steuerung={vorschlaege} />
+      {onGliederung && (
+        <button type="button" className="klein" aria-pressed={gliederung} data-testid="notiz-gliederung" onClick={onGliederung}>
+          Gliederung <kbd>L</kbd>
+        </button>
+      )}
+      <NotizMenue
+        konflikt={konflikt !== null}
+        quelltext={quelltext}
+        onQuelltext={zeigeQuelltext}
+        lesen={lesen}
+        onLesen={setLesen}
+        onUmbenennen={umbenennen}
+        onVerschieben={() => setWohin(true)}
+        onSuche={() => onSuche?.()}
+        onAlle={onZurueck}
+        onLoeschen={() => void loeschen()}
+      />
+    </>
+  );
+
+  return (
+    <section className="ansicht notiz-seite" data-testid="notiz-seite" data-gliederung={gliederung ? "" : undefined}>
+      <div className="notiz-bogen">
+        {kopf ? kopf(rechts) : <div className="notiz-werkzeug">{rechts}</div>}
+        <article className="notiz-blatt">
+          <h1 className="notiz-ueberschrift">
+            <input
+              ref={titelFeld}
+              className="notiz-titel"
+              data-testid="notiz-titel"
+              aria-label="Titel der Notiz"
+              placeholder="Titel"
+              value={titel}
+              onChange={(e) => {
+                setTitel(e.target.value);
+                titelSpeicher.current?.aendern(e.target.value);
+              }}
+              onBlur={onTitelEnde}
+              onKeyDown={onTitelTaste}
+            />
+          </h1>
+          <Zuordnung seite={seite} faecher={faecher} ziele={ziele} text={text} onAendern={(f) => void zuordnen(f)} />
+          {konflikt && (
+            <div className="notiz-konflikt" role="alert" data-testid="notiz-konflikt">
+              <p className="klein">
+                Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts
+                überschrieben.
+              </p>
+              <button onClick={eigeneFassung}>Meine Fassung behalten</button>
+              <button onClick={andereFassung}>Andere Fassung laden</button>
+            </div>
+          )}
+          {wohin && (
+            <NotizVerschieben id={id} onVerschieben={(a, w) => void verschieben(a, w)} onAbbrechen={() => setWohin(false)} />
+          )}
+          {meldung && (
+            <p className="klein gedaempft" role="status">
+              {meldung}
+            </p>
+          )}
+          {gezogen && (
+            <p className="notiz-rueckgaengig klein" role="status" data-testid="notiz-gezogen">
+              <span>
+                „{titel.trim() || seite.titel}“ liegt jetzt in {gezogen.wohin}.
+              </span>
+              <button className="verweis" onClick={() => void verschiebenZurueck(gezogen)}>
+                Rückgängig
+              </button>
+            </p>
+          )}
+          <div className="notiz-text" onKeyDown={onTextTaste} hidden={lesen}>
+            <Suspense fallback={<p className="klein gedaempft notiz-laedt">Editor wird geladen …</p>}>
+              <SeitenEditor
+                anfang={seite.text}
+                eigeneId={id}
+                bereich={`Text von ${seite.titel}`}
+                ziele={() => zieleRef.current}
+                zieleStand={ziele}
+                onAendern={aendern}
+                onSpeichern={() => void textSpeicher.current?.sofort()}
+                onLink={folge}
+                quelltext={quelltext}
+                erweiterungen={alleErweiterungen}
+                griff={griff}
+              />
+            </Suspense>
+          </div>
+          {lesen && (
+            <div className="notiz-lesen" data-testid="notiz-vorschau" role="region" aria-label="Lesen">
+              {text.trim() === "" ? (
+                <p className="klein gedaempft">Diese Seite ist noch leer.</p>
+              ) : (
+                <Markdown text={text} onLink={folge} titelVon={titelVon} titelStand={ziele} />
+              )}
+            </div>
+          )}
+        </article>
+      </div>
+      {gliederung && (
+        <NotizInfo text={text} notizId={id} onOeffne={onOeffne} onSpringeZu={springeZu} onSchliessen={onGliederung}>
+          <h2>Schreiben</h2>
+          <p className="klein gedaempft">
+            Die Zeile mit dem Cursor zeigt den Quelltext, alles andere steht da wie fertig; Esc beendet das Schreiben.
+            Formeln mit <span className="mono">$…$</span> oder <span className="mono">mk</span> und Tab, auf eigenen
+            Zeilen mit <span className="mono">dm</span> und Tab. In Formeln wird <span className="mono">@a</span> zu α
+            und <span className="mono">x/</span> zum Bruch; <span className="mono">dv</span>,{" "}
+            <span className="mono">vb</span>, <span className="mono">ket</span> oder <span className="mono">pmat</span>{" "}
+            mit Tab setzen die Makros. Tab springt weiter, Strg+Z nimmt eine Ersetzung zurück, Strg+Enter folgt einem
+            Link. <kbd>U</kbd> zeigt die Ordner, <kbd>L</kbd> diese Spalte.
+          </p>
+        </NotizInfo>
+      )}
+    </section>
+  );
+}

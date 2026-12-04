@@ -1,0 +1,552 @@
+# Releases
+
+Was jedes Release der App bringt, was beim Update passiert und was noch nicht geht. Die Texte unter „Neu“ sind dieselben, die die App unter Einstellungen › Über („Was ist neu“) zeigt (`app/src/neu/neuigkeiten.ts`), ergänzt um Punkte im Hintergrund, die die App nicht zeigt.
+
+## Der Weg eines Releases
+
+**Von selbst unter 0.9 (0.8.14 RL1, #1165):** Ist der Release-PR (`chore(release): vX.Y.Z`) gemergt und steht diese Version in `app/package.json` auf `main`, startet der Freigabe-Timer am PC (`scripts/plattform-freigabe.py`) die Schritte 2 bis 4 selbst, ohne Sitzung und ohne Rechteprüfung: Unit `plattform-release` mit `scripts/release-auto.sh` (Tag auf dem Merge-Commit, falls noch keiner da ist, saubere Arbeitskopie `/mnt/daten/bau/release`, Bau, Veröffentlichen). Danach prüft es, ob die Release-Liste von GitHub (`GET /releases`, die liest die Update-Suche der App) den Tag zeigt. Ergebnis und Fehler stehen in einem Kommentar auf #1135 (Marke `<!-- release-auto -->`), Log: `journalctl --user -u plattform-release`. Ein Lauf auf einmal, höchstens zwei Versuche je Version (Zähler in `/mnt/daten/bau/release-versuche/<version>`; löschen = neuer Versuch). Ab 0.9 nicht, dann wieder mit des Nutzers Go. Von Hand nachsehen: `python3 scripts/plattform-freigabe.py --streng --trocken`, oder `scripts/release-auto.sh <version> <commit> --trocken`.
+
+1. **Version erhöhen:** `version` in `app/package.json`, Eintrag hier und in `app/src/neu/neuigkeiten.ts`. PR, Merge auf `main`.
+2. **Tag setzen:** `git tag v<version>` auf dem Merge-Commit, `git push origin v<version>`. Wer den Tag setzt, regelt `docs/ABLAUF.md` („Release“): bei einem Feature-Release Main nach des Nutzers Go, bei einem Bug-Release Main selbst. Der Tag baut nichts mehr.
+3. **Linux auf dem PC bauen (Entwurf):** gleich danach, in einer sauberen Arbeitskopie des Tags, `scripts/release-lokal.sh <version>`. Es baut das AppImage wie früher der Linux-Job (gleiche Configs, `--locked`, `lern-mcp` dabei, dazu die Wortliste des Schreib-Coachs: `scripts/wortliste/laden.sh --nach app/src-tauri/binaries/wortliste` lädt sie mit fester SHA-256, `tauri.wortliste.json` bündelt `wortliste.fst` und `QUELLEN.md` unter `wortliste/`; fehlt eine Datei, bricht der Bau ab. Der Entwicklungs-Bau braucht sie nicht, die App sucht dann im Cache), signiert mit `~/.tauri/lernplattform-updater.key`, läuft durch den Sandbox-Selbsttest und lädt AppImage, `.sig` und `latest.json` (nur der Linux-Eintrag) als **Entwurf** ins **öffentliche** Repo `Oisela/lernplattform-releases`. Zum Testen das AppImage von der Entwurfsseite laden. `--trocken` macht alles bis vor den ersten Upload. Der Code bleibt privat; öffentlich sind nur Installer, Signaturen und `latest.json`.
+4. **Freigabe:** `scripts/release-lokal.sh <version> --veroeffentlichen` stellt den Entwurf auf öffentlich und baut nichts. Ab dann zeigt `…/releases/latest/download/latest.json` auf die neue Version.
+   - **Windows** (ruht; kommt als eigenes Feature nach 1.0, `docs/FAHRPLAN.md`): GitHub › Actions › „Release Windows“ › Run workflow mit dem Tag. Der Lauf testet, baut den Installer, prüft die Sandbox und fügt `.exe`, `.sig` und den Windows-Eintrag in die `latest.json` desselben Releases (`scripts/latest-json.mjs` lässt den Linux-Eintrag stehen). Hat ein Release kein `.exe`, zeigt die Windows-App einfach kein Update. Der Lauf braucht den eigenen Runner `windows-pc` (PC an, Runner gestartet); ob der Runner bauen kann, zeigt vorher „Windows-Probe“ (baut nur, signiert nichts, lädt nichts hoch). Das Claude-Abo ist wie unter Linux dabei (`--features abo-motor`), unter Windows aber noch nie gelaufen: Die App findet `claude` nur als `claude.exe` im `PATH`, und die Tests des Abo-Motors laufen nur unter Unix.
+5. **In der App:** Höchstens 6 h später erscheint unten rechts „Update verfügbar“. Ein Klick sichert den Vault, lädt das Update, prüft die Signatur, installiert es und startet die App neu. Ohne Klick passiert nichts.
+6. **Zurück:** Einstellungen › Über › „Vorige Version wiederherstellen“ sichert den Vault und installiert die vorige Version genauso, über die `latest.json` ihres eigenen Releases. Deshalb **`latest.json` und die signierten Dateien alter Releases nie löschen**; fehlen sie, öffnet die App nur den Download im Browser.
+
+### Einmal einrichten
+
+- **Repo `Oisela/lernplattform-releases`** anlegen: öffentlich, mit einer README (das Repo braucht einen ersten Commit auf `main`, dort entstehen die Tags).
+- **Token:** auf GitHub unter Settings › Developer settings › Fine-grained tokens ein Token nur für `lernplattform-releases` mit „Contents: Read and write“. In `Oisela/lernplattform` unter Settings › Secrets › Actions als `RELEASES_TOKEN` eintragen (nur für Windows). Für Linux reicht `gh` auf dem PC mit Schreibrecht auf das Repo.
+- **Signier-Schlüssel:** liegt nur auf dem Release-Rechner, nie im Repo. Den Inhalt für Windows als Secret `TAURI_SIGNING_PRIVATE_KEY` eintragen und die Datei an einem sicheren Ort aufheben. **Geht er verloren, nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+- Fehlt ein Secret, bricht `release.yml` gleich am Anfang mit einer Meldung ab.
+
+## v0.8.15 (4. Dezember 2026)
+
+Release vom Hauptzweig mit allem, was gemergt ist („immer alles shippen“, 3. 12.), auch halbfertigen Seiten.
+
+### Live
+- Fällt nach einer Pause nicht mehr dauerhaft auf lokale Erkennung zurück (ST1, #1280).
+- Unterbricht erst bei einem erkannten Wort (L14, #1154); kurze Rückmeldung beim Nachdenken, Antwort satzweise (LF1, #1184).
+- Mikrofon und Ausgabegerät wählbar, Pegel und Testton (AG1, #1281).
+- Gemini Live (Gemini 4 Live) als Gesprächsweg (GL4 #1245, GL5 #1247).
+
+### Sonst
+- WebKit-Abstürze abfangen, WebGL begrenzen (AB1, #1204); API-Schlüssel für die Sitzung im Speicher (SK1, #1207).
+- Übung 0.8.21, erster Teil: im Tutor Übung oder Lektion wählen (A4), Lösungsblatt als Kachel und als PDF (A1, A1b). Das Füllen durch den Tutor fehlt noch (T1a).
+- Schreiben 0.8.30: eigener Ort mit A4-Seite und Coach-Zeile (A1), Wortliste im Kern (K2).
+
+## v0.8.14 (4. Dezember 2026)
+
+Bug-Release auf 0.8.13, wieder ohne die umgebauten Seiten von 0.8.20.
+
+### Behoben
+
+- **Lektion erstellen** bricht nicht mehr ab: liest die gewünschten Seiten oder das ganze PDF, keine Rückfrage (LZ1, #1185).
+- **Drehbuch** beginnt mit einem Schritt, sonst blieb die Kachel leer (LK1, #1187).
+- **Update-Suche** fragt `/releases/latest` ohne Cache und meldet veraltete Ergebnisse (US1, #1171).
+
+## v0.8.13 (2. Dezember 2026)
+
+Bug-Release auf 0.8.12, wieder ohne die umgebauten Seiten von 0.8.20.
+
+### Behoben
+
+- **Vorlesen in Dateien** lässt sich anhalten (L11, #1130).
+- **Lektion-Plan** liest mehr Schrittformen und zeigt die Antwort (L13, #1138).
+- **Zurücksetzen:** verwaiste Lektionen kommen in den Papierkorb (#1128, #1131).
+
+## v0.8.12 (2. Dezember 2026)
+
+Bug-Release nur mit Korrekturen; die umgebauten Seiten von 0.8.20 sind noch nicht dabei.
+
+### Behoben
+
+- **Lektion erstellen** hängt nicht mehr und meldet kein „Titel fehlt“ (#1105).
+- **Tafel** erscheint neben dem PDF, „Nebeneinander“ ist wieder da (#1106).
+- **Markieren im PDF** klappt, auch mit Umlauten (#1108).
+- **Stimme:** Das erste Wort ist hörbar, Reinreden erst bei echter Sprache (#1060, #1064).
+- **Brücke:** `buehne_bild` zeigt die ganze Tafel (#1051).
+
+### Noch nicht
+
+- Semesterplan und die umgebauten Seiten (0.8.20).
+
+## v0.8.11 (1. Dezember 2026)
+
+Bug-Release nach des Nutzers Feedback vom 1. 12.: Die Tafel bekommt einen eigenen Reiter, die App stürzt nicht mehr ab.
+
+### Neu
+
+- **Tafel als eigener Reiter** neben Dateien. Dort erscheint jede neue Tafel sofort, ohne „Zeigen“ und ohne Vorrang; woanders zeigt ein Punkt eine neue Tafel. Der Knopf „Tafel „…““ auf dem Whiteboard entfällt (#1030).
+- **Neues Aussehen „Notizbuch“:** Farben, Schrift, Tinte-Bausteine, Logo, Start-Animation (#1021).
+- **Vorbereitete Lektion abspielen**, mit Probe und ehrlichem Balken (#1038, #945).
+
+### Behoben
+
+- **Absturz mit NVIDIA:** WebKitGTK-Renderer umgangen (#1022).
+- **Schlüsselbund:** Das Fenster des Schlüsselbunds kommt erst bei einem Tutoraufruf, nicht beim Start (#1036).
+- **Feedback:** Feld sofort bereit, Screenshot von jetzt statt des letzten, Bild per Strg+V (#1034).
+- **Whiteboard:** Stift hört auf, Whiteboard löschen, Anlegen ohne Cortex (#1033); geschlossene Tafel lässt keinen Knopf zurück (#1015).
+- **Tutor** bleibt gestoppt über einen Wechsel der Ansicht (#1032).
+- **Brücke:** `anleitung_aendern` lässt reine Formatregeln durch (500 Zeichen), `pruefungen` mit Filter nach Art und Titel (#1045).
+
+### Im Hintergrund
+
+- Kern von 0.8.20: Format Fach und Plan, Kern Tag, Plan, Fortschritt und Fach (#1009, #1010, #1011, #1029, #1043). In der App noch nicht zu sehen.
+
+### Noch nicht
+
+- Semesterplan und die umgebauten Seiten (0.8.20).
+- Tafel fortschreiben und Vorlage „Lösungsblatt“ (vorgemerkt, `docs/FAHRPLAN.md`).
+
+## v0.8.10 (30. November 2026)
+
+Erstes Bug-Release nach 0.8.9: Das Whiteboard läuft wieder flüssig, dazu die Korrekturen aus dem Test vom 29. 11.
+
+### Behoben
+
+- **Whiteboard flüssig:** Schieben und Zoomen sind wieder so schnell wie in 0.6.4, Klicken rund achtmal schneller; Klicks in eine Simulation stocken nicht mehr. Beim Ziehen der Fläche bleibt die Hand offen (#998).
+- **PDF-Kachel:** Ein Whiteboard mit einer PDF-Kachel ließ die App weiß werden (#998).
+- **Prüfungstermin:** Countdown und Prüfungsband zeigen das Datum des nächsten Termins, bis zu dem gezählt wird; `pruefung_lesen` nennt den Stand (#958).
+- **Aus dem Test vom 29. 11.:** Das Diktat hört Deutsch, die Stimme sagt nie „Formel“ (#938); die Herkunft einer Formel ist ein kleiner Punkt (#939); Auswahlrahmen und Leiste sitzen richtig, Kacheln lassen sich ziehen (#941); der Lektionsstart fragt nichts doppelt (#942); Skizzen als HTML-Kachel, Kontrollfrage und Merksatz nur bei Bedarf (#943); die Eingabeleiste hält ihre Knöpfe (#944).
+
+### Im Hintergrund
+
+- Kern der vorbereiteten Lektion: Erklärkachel mit Probe, Vorlagen, Drehbuch und Vorschlag zum Abschluss (#946, #947, #948, #978). In der App ist sie noch nicht zu sehen.
+
+### Noch nicht
+
+- Die vorbereitete Lektion in der App.
+- Semesterplan und neues Aussehen (0.8.20).
+
+## v0.8.9 (30. November 2026)
+
+Enthält die Versionen 0.6.5 „Stimme“, 0.7 „Der Tutor lehrt“, 0.8 „Selbst anfangen und Gehirn“, 0.8.5 „Karten und Verblassen“, 0.8.7 „Home“ und 0.8.9 „Kacheln für eigene Übersichten“ (keine davon kam mit eigenem Release), dazu die Korrekturen aus 0.6.2 bis 0.6.5.
+
+### Neu
+
+- **Mit dem Tutor reden:** Diktat und Live-Modus mit Reinreden, Vorlesen; ElevenLabs Scribe und Stimme, Gemini Live als Sparmodus, lokal Whisper, Voxtral und Parakeet (#490, #494, #497, #538, #585, #601, #808).
+- **Frei, Lektion, Übung:** Lektion mit Quellen, Vorbereiten und Punkte-Leiste (#539, #595, #673); Übung liest das Blatt, die Lösung geht Zeile für Zeile auf, Hilfe in zwei Stufen, du sagst zuerst, wie du anfängst (#593, #626, #678, #784, #795).
+- **Erklären und Nachfragen:** feste Erklär-Arten mit Tutor-Maus (#530, #533), Kontrollfrage, In eigenen Worten, Feynman, Was wäre wenn, Fragen am Anfang (#536, #560, #599); der Tutor rechnet auf deinem Weg weiter (#781).
+- **Zettel und schöne Lösung:** Zettel am Rand für Vorwissen und deine Fragen (#782, #792, #805); schöne Lösung als PDF oder Markdown, Aufräumen als Mindmap (#592, #628, #635, #640).
+- **Woher die Formel kommt:** Herkunft und Marke an jeder Formel (#796, #820); Skizzen wie im Skriptum (#829).
+- **Gehirn:** liest die Whiteboards, zwei Werte je Thema, Sternbild mit Farben und blassen Sternen, „Was bei dir wirkt“ (#780, #785, #790).
+- **Karten-Kette und Stufen:** Formel, Ansatz, Variante, Lückentext, Wellen, FSRS für Themen und Aufgaben, drei Stufen je Thema, Seite „Wiederholen“ wieder sichtbar (#839, #844, #854, #858, #859, #870); Cortex-Liste mit Themen und Übungsblättern nach Kapiteln (#857, #900).
+- **Home und neues Menü:** Home, Tutor, Gehirn, Cortex, Dateien (#874); Abend-Checkout (#877); Pomodoro-Pause über der ganzen App (#878); To-dos und Wochenplan im Kern und für den Tutor (#850, #856, #867, #871).
+- **Eigene Übersichten:** Notiz-, PDF- und Whiteboard-Kacheln, sieben Farben, Verbindungen mit Text, Rechtsklick-Menü und Gruppen; der Tutor liest und legt sie (#838, #840, #875, #879, #880, #909, #915, #917).
+- **Kleineres:** Bild mit Strg+V aufs Whiteboard, Textabsatz aus dem PDF ziehen, Suchleiste für PDF und Markdown, Whiteboards ohne Cortex (#600, #603, #611, #641); Modelle für Vorbereiten und Gespräch getrennt (#791).
+- **Die App heißt Brainfog:** neuer Name und neues Zeichen; innere Kennung, Daten und Einstellungen bleiben (#918).
+
+### Behoben
+
+- Die Korrekturen aus 0.6.2 bis 0.6.5 sind jetzt auch hier: Abbrechen beendet unter Windows auch `lern-mcp`, eine Tafel nimmt die ganze Fläche ein und der Knopf „Tafel“ holt sie zurück, die neuen Modelle Gemini 4 Neon, GPT-6.2 Astra und Sol.
+- Die Chat-Leiste verdeckt keine Tafel mehr (#712, #789); Fehler aus den Tests von 0.7 und 0.8 (#710, #711, #817, #830, #848, #860, #891 bis #894).
+
+### Noch nicht
+
+- Die Korrekturen R1–R6 aus dem Test vom 29. 11. kommen mit 0.8.10, die vorbereitete Lektion (Erklärkachel, H1–H8) später.
+- Home mit Ringen, Prüfungsband und Woche als Grafiken.
+- Bug-Releases heißen ab jetzt 0.8.10, 0.8.11 und so weiter: Der Updater kennt nur drei Zahlen.
+
+## v0.6.5 (November 2026)
+
+Kleines Bug-Release mit neuen Modellen. Nicht die Version „Stimme“ aus dem Fahrplan; die kommt mit dem Release von 0.7.
+
+### Neu
+
+- Neue Modelle zur Wahl: Gemini 4 Neon, GPT-6.2 Astra und GPT-6.2 Sol.
+
+## v0.6.4 (November 2026)
+
+Wie 0.6.3, dazu ein Fehler weniger beim Tutor.
+
+### Behoben
+
+- **Tafel:** Zeigt dir ein Tutor über MCP eine Tafel (`zeige_tafel`), lag sie bisher unter dem Whiteboard: Die App meldete sie als gezeigt, aber du sahst sie nicht. Jetzt nimmt sie die ganze Fläche ein, und du kannst sie bedienen (Regler, Ziehen). Zeigt der Tutor dazu ein PDF mit `spalte: links`, stehen PDF und Tafel nebeneinander. Gehst du zurück aufs Whiteboard, bleibt die Tafel im Hintergrund, und der Knopf „Tafel“ unten rechts holt sie wieder.
+
+### Noch nicht
+
+- Alles aus 0.7, auch ein Reiter „Tafel“ im Cortex.
+
+## v0.6.3 (November 2026)
+
+Wie 0.6.2; der Windows-Installer ist das erste, das mit allen Tests unter Windows gebaut wurde. v0.6.2 ging nie als Windows-Installer hinaus (die Tests scheiterten unter Windows).
+
+### Behoben
+
+- **Windows:** Tests laufen unter Windows (Pfadvergleich, Attrappe von ElevenLabs, Manifest der Testprogramme, Vorabladen von three.js/pdf.js) (#683). Das Windows-Programm bekommt sein Manifest jetzt vom Linker.
+
+## v0.6.2 (November 2026)
+
+Wie 0.6.1, dazu wieder ein Installer für Windows.
+
+### Behoben
+
+- **Windows:** Die App baut wieder unter Windows; `ersterStart.ts` heißt jetzt `ersterStartLogik.ts`, weil Windows es nicht von `ErsterStart.tsx` unterscheidet (#532).
+- **Windows, Claude-Abo:** „Abbrechen“ beendet unter Windows auch `lern-mcp`, das `claude` gestartet hat.
+
+### Noch nicht
+
+- Unter Windows ist 0.6.2 noch nicht von Hand durchgetestet.
+- Das Claude-Abo ist unter Windows dabei, aber dort noch nie gelaufen: Die App findet `claude` nur als `claude.exe` im `PATH`.
+
+## v0.6.1 (16. November 2026)
+
+Bug-Release nach dem ersten Test von 0.6.0.
+
+### Neu
+
+- **Farbschema Papier:** warm wie ein Skriptum, neben Hell und Dunkel; die Zeile in Einstellungen › Darstellung heißt jetzt Farbschema (#485).
+
+### Behoben
+
+- **Claude-Abo** wird gefunden, auch wenn die App aus dem Startmenü startet (#487).
+- **Tippen unter Wayland:** Tippen und Einfügen gehen wieder; das AppImage läuft dafür über X11 (#492).
+- **Schlüssel hinterlegen:** Scheitert der Schlüsselbund (z. B. KWallet gesperrt), bleibt der Schlüssel im Feld und die Meldung steht direkt darunter (#492).
+- Im Hintergrund: Prüfläufe mit zwei Runnern stabil (#493); Vorbereitung für 0.7.
+
+### Noch nicht
+
+- Ob Tippen unter Wayland auch ohne X11 geht, ist nicht nachgestellt.
+
+## v0.6.0 (16. November 2026)
+
+Enthält die Versionen 0.5 „Dateien“ und 0.6 „Tutor als Whiteboard“ (0.5 kam ohne eigenes Release).
+
+### Neu
+
+- **Deine Ordner sind die Vaults:** Beim ersten Start wählst du deine Ordner (z. B. in Google Drive) und hakst an, welche Ordner ein Cortex sind; danach liest die App im Hintergrund ein (#350, #354).
+- **Cortex statt Ablage und Notizen:** ein Explorer mit Ordnerbaum, PDF und Notiz, Tutor-Spalte rechts, Ziehen im Baum zum Verschieben (#355, #361, #367, #369). Neue Dateien bekommen einen Vorschlag, was sie sind; ganze Ordner lässt du von Claude einordnen (#352, #356, #357).
+- **Kopfzeile Tutor, Gehirn, Cortex** mit Strg+1, Strg+2, Strg+3 (#371).
+- **Die Seite Tutor ist ein Whiteboard:** Werkzeugleiste und Chat schweben, das Whiteboard füllt alles (#378). Der Tutor legt Blöcke an, die App spielt sie im eingestellten Tempo ab, Enter oder „weiter“ holt den nächsten (#379, #382).
+- **Kacheln:** Rechnung, in der jede Zeile unter der vorigen entsteht, jede Formel vorher geprüft (#385); Graph und Tabelle (#384); 3D zum Drehen (#386); alte Applets, Tafeln und Lektionen (#390); Vorlagen, Neues landet unter `Applets/` (#381).
+- **Du machst mit:** Stift, Text, Formel, Verbinden, Radierer, Rückgängig und Zeigen (#388); der Tutor sieht ein Bild von deinem Stift (#394); eine Zwischenfrage hält ihn sofort an, danach macht er weiter (#453); Chat-Leiste mit großem Verlauf, Anhalten und Multiple Choice (#391).
+- **Whiteboards bleiben:** je Cortex unter `Whiteboards/`, Name vom Thema, umbenennen, Übersicht mit Neu; beim Öffnen geht das Gespräch weiter (#383, #452).
+- **PDF daneben:** als Seitenleiste, Stelle aufs Whiteboard ziehen (#454), fließend scrollen und Inhaltsverzeichnis (#476). Textmarker, Stift und Notizen stehen echt in der PDF-Datei, auch in Okular (#375); mit `@Tutor` in einer Notiz antwortet er dort (#455).
+- **Mehr Wege zum Tutor:** ein Tutor auf jeder Verbindung (#377); ChatGPT über API und Abo, Gemini über API (#389, #392, #393). Das Claude-Abo ist jetzt im Release enthalten.
+- **„Soll ich mir das merken?“:** Sagst du zu einer Kachel „mach das anders“, ändert er sie und merkt es sich auf Wunsch (#387).
+- **Kleinigkeiten:** `[[` öffnet eine Liste mit Dateien, die Art einer Datei lässt sich ändern, die offene MD-Datei geht an den Tutor (#371).
+- Im Hintergrund: Umzug-Befehl `lern umzug` (#372, #461), Test-Umgebung und Test-Vaults (#348, #353, #360, #380), Linux-Release lokal gebaut (#345), Pläne und Abläufe (#347, #349, #351, #363, #366, #370, #373, #374, #475, #477, #480).
+
+### Behoben
+
+- **Nach dem Test von 0.5:** der freie Tutor antwortet nie mehr leer (#359, #364); Tutor-Spalte erst ab 1000 px (#365); Explorer und Einstellungen › Dateien aufgeräumt (#362, #368).
+- **Nach den ersten Tests von 0.6:** Whiteboard beim Losschreiben, Graph-Achsen, Textmarker, Titel nach dem Umzug, Tutor sieht seine Kacheln (#456, #457, #459, #460, #461); Gemini lehnte die Anfrage ab (#458).
+- **Flüssig und sparsam (Audit):** Schieben 26 statt 236 ms je Bild (#464), Strich ohne Hänger (#472), sparsamer Start und PDF-Ausschnitt (#473), API-Frage dank Cache billiger (#456).
+- **Whiteboard:** Kamera folgt dem Block (#470), eine Lage für Tutor und App (#466), Rechnung so breit wie ihre längste Zeile (#467), Leiste mit gesetzten Formeln (#468), Block ganz oder gar nicht (#462), Werkzeuge des Tutors (#469, #471).
+- **Verbindungen:** ChatGPT-Abo meldet sich nur bei Ablehnung neu an, Gemini führt alle Werkzeug-Aufrufe aus (#465); ein Abbruch wird abgerechnet (#463).
+- **Nach des Nutzers Test (16. 11.):** Symbole mittig, PDF-Knopf, „Weiter“, Zoom unten rechts (#474); Kamera mittig, „Zum Schritt“, Mausrad schiebt, Esc wählt den Zeiger, ein gespielter Block spielt nicht noch einmal, Whiteboards ohne Cortex in der Übersicht, Versionsanzeige (#479).
+- Im Hintergrund: `main` wieder grün nach A7 (#451).
+
+### Noch nicht
+
+- Ein Bild mit Strg+V aufs Whiteboard oder in den Chat einfügen: kommt mit 0.7.
+- Geführte Lektion und Übungsblatt auf dem Whiteboard: 0.7. Stimme: 0.6.5.
+- ChatGPT über API und Abo ist nur automatisch getestet, nicht mit einem echten Konto.
+- Heute, Lektionen lernen und Wiederholen sind ausgeblendet.
+- Eine außerhalb der App gelöschte Datei steht weiter als „kommt noch“ im Explorer.
+
+### Was beim Update passiert
+
+- **Erster Start:** Solange auf diesem Gerät kein Datei-Vault eingerichtet ist, zeigt die App die drei Seiten „Wo sind deine Vaults?“, „Welche Ordner sind Cortex?“ und „Claude verbinden“ (#354). Wird ein Ordner Cortex, legt die App darin `Whiteboards/`, `Applets/` und `Lektionen/` an.
+- **Im Drive-Ordner** liegt nur die kleine Datei `.lern-vault.json`; was die App über deine Dateien weiß, steht im Vault unter `dateien/`.
+- **Alte Inhalte ziehen nicht von selbst um:** `lern umzug --nach <datei-vault>` zeigt erst, was passieren würde; mit `--wirklich` kopiert es alte Lektionen, Tafeln, Applets und Notizen in die Cortex-Ordner. Nichts wird gelöscht, ein zweiter Lauf ändert nichts (#372, #461).
+- **PDFs:** Bevor die App eine PDF zum ersten Mal ändert, legt sie daneben `<name>.original.pdf` an (#375).
+- **Vault:** keine Schema-Änderung, die Version bleibt 1. Neu sind nur Ordner und Felder, die ältere Versionen liegen lassen (`dateien/`, neue Kacheln, Log-Einträge `wb_…`).
+
+## v0.4.12 (13. November 2026)
+
+### Neu
+
+- **Kopfzeile mit fünf Orten:** Tutor, Ablage, Notizen | Bau, Einstellungen statt der Seitenleiste; die App startet beim Tutor (#286).
+- **Hans' Leiste** unten in Tutor, Ablage und Notizen, mit `/`-Befehlen wie `/erklären`, `/üben`, `/blatt` oder `/feedback` (#294).
+- **Startkarte des Tutors:** Beim Start bietet der Tutor an, dort weiterzulernen, wo du aufgehört hast, oder einfach zu üben (#300, Kern #282).
+- **Ruhiger Start im Tutor:** nur Startkarte und Hans' Leiste; Modi, frühere Sitzungen und Beispielfragen über `/sitzung…` und `/hilfe…` (#302).
+- **Ablage:** je Thema vier feste Fächer (Lernpfade, Tafeln, Applets, Unterlagen) und eine Leiter, mit „Im Tutor öffnen“ (#291).
+- **Notizen als ein Blatt;** Ordner und Gliederung nur, wenn du sie aufklappst (#292).
+- **Einstellungen › Verbindungen:** mehrere API-Schlüssel, je Verbindung mit eigenen Modellen, und je Tutor eine Verbindung (#268, #284, #290).
+- **Bau als eigener Bereich:** Stand mit Agenten, offenen PRs, Guthaben und nächster Version, dazu Ideen, Feedback und Einblick (#263, #264, #266, #277, #299).
+- **Brett-Probe** unter Einstellungen › Über, nur im Test-Vault: die Brett-Fläche mit den echten Brettern des Vaults und einem Probe-Brett, das sich live füllt (#275, #285, #289, #295).
+- **Wissensmodell im Hintergrund:** Vertrauen je Knoten neben der Stärke, was der Tutor je Knoten als Nächstes tut, und Belege je Frage und Lösungsschritt (#270, #276, #278).
+- **Der Tutor schreibt aufs Brett:** Erklärungen als Schritte, die du abspielst; du schreibst selbst dazu und schiebst Teile (#297, #311, #314, #316, #317, #318).
+- **Übungsblatt mit dem Tutor:** Sagst du „Übungsblatt“ oder öffnest ein Blatt, führt er dich Teilaufgabe für Teilaufgabe durch (#320). Die Probeprüfung als Abfolge nur mit freigegebenen Altprüfungen (#328).
+- **Budget je Verbindung:** jede Verbindung hat ihr eigenes Budget (#315).
+- **Feedback oben in der Kopfzeile:** Strg+Umschalt+M öffnet es; der runde Knopf unten rechts ist weg (#310).
+- **Einstellungen in einer Spalte,** Verbindungen verständlicher beschrieben (#313).
+- **Tutor findet PDFs und Hinweise:** Der Tutor in der App findet PDFs über die Suche und sieht die Hinweise eines Übungsblatts; er gibt sie der Reihe nach (#341).
+- Im Hintergrund: Lernstunde mit Modi und Test-Vault zum Zeigen (#258, #259, #272), Tutor-Rolle für den MCP (#281), Leseplan-Abschnitte mit Stand (#283), Tafel-Vorlage `whiteboard` (#280).
+- Für Tutor und MCP: Brett lesen und schreiben (#296), Üben als Werkzeuge für jeden Tutor (#301) und über die MCP-Brücke (#326), Belege zurücknehmen mit `tutor_beleg_zurueck` (#298).
+
+### Behoben
+
+- Testläufe erreichen den echten Schlüsselbund nie mehr (#293).
+- Der PDF-Name einer unberührten Prüfung bleibt verdeckt (#274); Schriften in Applets und Tafeln unter Windows (#273).
+- Lektions-Spieler nutzt die volle Höhe; eine Meldung zum Schlüsselbund steht auf Deutsch statt als englische Fehlerkette (#338).
+- Brett: Text unter Kasten und Frage-Karte, der Platz am Tutor-Start, die freie Höhe (#332, #333, #334); Übungsblatt: PDF-Angabe, Ausschnitt prüfen, Frage vor Weiter (#329).
+- Wiederherstellen sperrt Sync und Brücke und behält alle Logs (#337).
+- Guthaben zeigt das Datum auf Deutsch (#309); die Karte „Stand“ nutzt die volle Breite (#308); Tasten U/L in den Notizen sind bei offenem Dialog aus (#307); `brett_lesen` zählt als lesend (#321); die App baut wieder (#319).
+- Tutor-Werkzeuge: Ein Aufruf mit falschem Feld oder falscher Form wird mit einer Meldung abgelehnt, die sagt, wie es richtig geht, statt still etwas Falsches zu zeigen (#341).
+- Brett fährt zum Schritt: Bei jedem neuen Schritt zoomt es auf genau diesen Schritt, die Schrift wird nie kleiner als 100 %; ist der Schritt größer als das Fenster, steht er oben links und man kann schieben. „Ganzes Brett“ zeigt weiter alles (#343).
+- Brett und Tutor-Fenster: Das „?“ erscheint am Element nur bei Zeiger oder Fokus; im letzten Schritt heißt der Knopf „Weiter mit Tutor“ und ist ohne verbundenen Tutor grau; ausgegraute Hauptknöpfe wie „Prüfen“ sind als grau erkennbar; die Zeile „Tutor-Fenster“ über dem Titel ist weg (#342).
+- Im Hintergrund: Testbuild und Testweg (#331, #336), Freigabe gestapelter PRs (#324), Linux-CI (#323), Doku und Modellwahl (#322, #325, #330, #335), Abo-Motor ohne API-Umgebung und Abbruch beim Beenden (#339; im Release nicht enthalten).
+- Im Hintergrund: Windows-Tests (#265, #267), Freigabe-Skript (#261, #288), Test der abgelehnten Verbindung (#279), UI-Geometrie (#260), Pläne und Abläufe (#256, #257, #262, #269, #271, #287).
+- Im Hintergrund: ungenutzte Funktion `melde_belastungsprobe` entfernt (#344).
+
+### Noch nicht
+
+- Die Brett-Probe unter Einstellungen › Über gibt es nur im Test-Vault.
+- Der Tutor über das Claude-Abo ist in 0.4.12 nicht im Release (seit 0.6.0 ist er drin, Linux über `scripts/release-lokal.sh`, Windows über `release.yml`). In 0.4.12 geht der Tutor nur über eine API-Verbindung: Das Release wurde ohne `--features abo-motor` gebaut, und das Feature ist nicht Standard (`app/src-tauri/Cargo.toml`). Darum fehlt dort in Einstellungen › Verbindungen die Art „Claude-Abo“.
+
+### Was beim Update passiert
+
+- **API-Schlüssel neu eintragen (nur Linux-PC):** Auf dem Linux-PC muss der Anthropic-API-Schlüssel einmal neu eingetragen werden (Einstellungen › Verbindungen), weil sein Eintrag im Schlüsselbund dort am 11. 11. bei einem Testlauf überschrieben wurde (#293).
+- **Verbindungen:** Beim ersten Start legt die App `verbindungen.json` im Datenordner der App an, aus den bisherigen Einstellungen des Geräts (nicht im Vault).
+- **Vault:** keine Schema-Änderung; neu sind nur der Ordner `bretter/` und optionale Felder.
+
+## v0.4.11 (11. November 2026)
+
+### Neu
+
+- **Tutor-Fenster als fester Ort:** eigenes Fenster neben der Ansicht mit Verlauf, Vorrang des Lernenden (#218, #223, #242); Splitscreen mit zwei Seiten, ziehbare Trennlinie, ein eingeklappter Verlauf (#247, #249).
+- **Claude zeigt im PDF:** schlägt Stellen im Skript auf und markiert sie (#241, #243); Bühnenkanal zum Zeigen und Zurückmelden (#209, #215, #216, #230).
+- **Tafeln:** der Tutor baut live eine Erklärseite (#224), drei Vorlagen `funktion`, `zeiger`, `herleitung` (#238), Herleitung mit Übergängen zwischen den Schritten (#253).
+- **Liste „Anschauen“** je Thema mit Tafeln und Applets (#251).
+- **Claude sieht die Bühne:** `applet_lesen`, Live-Werte, `buehne_bild` (#234).
+- **Handschrift vom Boox:** MCP-Werkzeug `handschrift` (#225).
+- **Lichtbank:** neues Aussehen hell und dunkel mit gebündelten Schriften (#231, #237), Heute (#236), Notizen (#239), Einstellungen (#240), Ebenen-Skala (#202), Dialog-Baustein (#203).
+- **Mehrere PDF-Ordner** mit Kommentaren und Fundort-Hinweis (#252), Uni-Ordner als PDF-Quelle (#214).
+- MCP: `blatt_stand` und Liste „nochmal rechnen“ (#220), Lernstunde als gemeinsame Tutor-Regeln (#208), Anleitung lernt aus Erfahrungen (#232), vollständige Annotationen (#250).
+
+### Behoben
+
+- Tutor-Leiste drückt den Inhalt nicht mehr zusammen (#201); Feedback-Knopf richtig beschriftet (#222); Leerzeichen vor Klammern bei verbotenen Wörtern (#233).
+- Im Hintergrund: kürzere Vault-Sperre (#197), CSS-Wächter und Kontrast-Test (#198), kleinerer Build-Cache (#204), Release-Gate mit `tafel.html` (#235), Nachbesserungen (#226, #227, #244, #245, #246, #254).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung; neu sind nur Ordner und optionale Felder (`tafeln/`, `vorlagen/`, `handschrift/`, `erfahrungen/`, `quelle` in `blatt_stand`, Pfade unter PDF-Ordnern in `quelle.datei`).
+
+## v0.4.10 (8. November 2026)
+
+### Neu
+
+- **Themen einstufen:** Knopf „Einstufen“ an jedem Thema im Fach; Karten, Multiple Choice sowie Zahl- und Formelaufgaben, die der Kern prüft (#187, #191).
+- **MCP-Anleitung:** Einstellungen › MCP erklärt Schritt für Schritt die Einrichtung für Claude Desktop, Claude Code, Claude.ai und andere Clients, mit Pfaden je Betriebssystem (#190).
+- **Notation des Skripts:** Der Leseplan kann die Notation des Skripts festhalten; `lektion_pruefen` und `lern pruefe` warnen bei Abweichungen (#189).
+
+### Behoben
+
+- Ein Log-Dateiname mit Sonderzeichen brachte den Start zum Absturz (#194).
+- Unberührte Prüfungen bleiben überall verdeckt, mit einer Regel im Kern statt drei verschiedenen (#195).
+- Im Hintergrund: Ladeprobe für Applets (#199), prüfbare Design-Regeln (#196), Linux-CI auf eigenem Runner (#188).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung; neu sind nur optionale Felder (Einstufung unter `fortschritt/`, Notation im Leseplan).
+
+## v0.4.9 (7. November 2026)
+
+### Neu
+
+- **Markierten Text an den Tutor:** Bei markiertem Text steht neben „Kommentieren“ der Punkt „Tutor“ mit „Erklären“ und „Übersetzen“; die Stelle geht samt Lektionskontext an die Tutor-Seitenleiste (#182).
+- **Abdeckung der Lernpfade:** Fach › Bearbeiten › „Abdeckung der Lernpfade“ vergleicht Leseplan-Abschnitte und Altprüfungs-Teilaufgaben mit den Lernpfaden; dasselbe als MCP-Werkzeug `abdeckung`, die Bauanleitung nennt es zuerst (#181).
+- **Tutor kennt die App:** Wissensbasis `app-hilfe` (Tastenkürzel, Ansichten, Abläufe) und Vorschläge im leeren Chat (#177).
+- Im Hintergrund: App und MCP prüfen Fach, Thema, Notiz und Prüfungskopf mit denselben Regeln im Kern (#183), Prüfliste je MCP-Schreibwerkzeug (#179), Folge-PR (#184).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung.
+
+## v0.4.8 (6. November 2026)
+
+### Neu
+
+- **Tutor kennt die offene Lektion:** Fach, Thema, Schritt n von m und die letzte Eingabe gehen an den Tutor; die feste Rückfrage „nächster kleiner Schritt“ ist weg (#171).
+- **Bilder mit Strg+V unter Linux** (Plugin `tauri-plugin-clipboard-manager`; unter Windows mit zwei BSL-1.0-Paketen, Lizenz freigegeben in #176) (#174). Nur automatisch getestet: einmal von Hand ein Bild aus Spectacle in den Feedback-Dialog einfügen.
+- **Tutor** auf breiten Fenstern breiter (Formeln und Bilder volle Breite), Seitenleiste per Ziehgriff oder Pfeiltasten 280–700 px breit (lokal gemerkt), Symbol statt Streifen zum Öffnen (#170).
+- **Update-Knopf** unter der Sync-Anzeige auf der Seite Daten (#172), Über-Seite aufgeräumt (#173).
+- **Feedback-Knopf** öffnet sofort (#164); in „Lernen“ liegt nichts mehr unter der Scrollleiste (#165).
+- Im Hintergrund: Test-Helfer für Git mit `--git-dir` (#169).
+- **Schon seit v0.4.7 dabei, dort nicht genannt:** dezentere Knotennamen im Brain auf „Heute“ (#157), lesbare Auswahl beim Prüfungstermin (#163), „Alle abhaken“ in „Was ist neu“ (#167).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung.
+
+## v0.4.7 (6. November 2026)
+
+### Neu
+
+- **Backup-Prüfung mit neuerem Git:** Mit `safe.bareRepository=explicit` (aufgefallen unter Git 2.53) wurde jedes Backup beim Prüfen verworfen und gemeinsame Backups fehlten in der Wiederherstellen-Liste; die Wegwerf-Repos sind jetzt normale Repos (#166).
+- **Tutor-Budget pro Woche oder Monat** (`zeitraum` in `ki.json`, optional; ohne Angabe zählt wie bisher die ganze Geschichte) (#156).
+- **Tutor-Chat** mit ruhigeren Abständen (#159).
+- **Enter beim Diktat** beendet die Aufnahme, das nächste Enter sendet (#162).
+- **lern-mcp:** Bauanleitung und Vorlagen berichtigt (erst Entwurf, Altaufgaben mit ihrer Prüfung verknüpfen, keine erfundenen Angaben) (#154); eindeutiger Lernstand (`spielstufe`, `stufe_erreicht`, `ohne_stufe`) und neue Lese-Werkzeuge `heute`, `wiederholen`, `lage` (#158); Folge-Korrekturen aus #152/#153 (#161).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung; `zeitraum` in `ki.json` ist additiv und wird nur geschrieben, wenn du Woche oder Monat wählst.
+
+## v0.4.6 (6. November 2026)
+
+### Neu
+
+- **Voraussetzungen je Lernpfad:** Lernpfade können ihre Voraussetzungs-Knoten nennen (die bestehenden Optik-Lernpfade bekommen das Feld nachträglich); fehlt eine Grundlage im Lernstand, bietet die App vor dem Start „Erst auffrischen“ an (#152).
+- **Multiple Choice beim Auswerten** in Karten und Mini-Tests farbig umrahmt mit Symbol, Rot nur für falsch gewählte Optionen (#148).
+- **Pausen-Schalter** in den Einstellungen (neues Feld `pomodoro_an`); wer die Pausen bisher mit Arbeitszeit 0 abgeschaltet hatte, bleibt abgeschaltet, beim Einschalten gelten 25 Minuten (#149).
+- **`wo_bin_ich` im lern-mcp:** ein Aufruf zeigt Claude die laufende Lektion, den Schritt, den sichtbaren Inhalt (dieselbe Sicht wie der App-Tutor), Versuche aus allen Sitzungen, geöffnete Hinweise und das Applet; Hinweise und Lösung erst nach eigenem Versuch wie beim App-Tutor; zurückgehaltene Lektionen bleiben verdeckt (#151, #153).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung; das Feld für Voraussetzungen in Lernpfaden ist additiv.
+
+## v0.4.5 (6. November 2026)
+
+### Neu
+
+- **Plattform-Tutor für Claude.ai:** Der lern-mcp liefert die Tutor-Anleitung (`tutor_anleitung`, mit Lernprofil aus dem Vault), trägt Gespräche als Tutor-Sitzung ein (`tutor_sitzung_eintragen`, in der App als „Zusammenfassung (Claude)“) und bietet die Vorlagen „Tutor-Begleitung“ und „Status besprechen“ (#145).
+- **„Fertig“ richtig gezählt:** Lektionen haben im Kern ein eigenes `abgeschlossen`; „Heute“ und der MCP melden angefangene Lernpfade nicht mehr als fertig (#145).
+- **Probeprüfungen geschützt:** Altaufgaben einer zurückgehaltenen Prüfung sind über den MCP nicht mehr lesbar, auch nicht als Vorbild in der Bauanleitung (#144).
+- **Whisper large-v3-turbo** als wählbares Sprachmodell, Standard für neue Downloads; base bleibt wählbar (#136).
+- **Gerätename ändern** unter Einstellungen › Über die App; die Namensregeln prüft der Kern, die App warnt, wenn der Name schon in den Logs vorkommt (#131).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung; additiv neu sind Tutor-Sitzungen von außen (`tutor_extern`, `modus: extern`) und das optionale Lernprofil `profil/lernprofil.md`.
+- **Whisper turbo:** großer Download und deutlich mehr Arbeitsspeicher beim Laden (geschätzt einige GB, nicht gemessen). Ist der Rechner knapp, in Einstellungen › Sprache bei base bleiben.
+
+## v0.4.4 (6. November 2026)
+
+### Neu
+
+- **Zurück zu einer älteren Version:** Einstellungen › Über holt mit einem Klick die vorige Version zurück, der Vault wird vorher gesichert (#122). Die Prüfung auf ein Update bricht nach 30 s ab, der Download hat 900 s Zeit, ein Sprung im Vault-Schema wird vorher gewarnt (#129).
+- **Notizen wie in Obsidian:** neue Notiz direkt im Ordner, Einrücken und Ausrücken im Baum (#124), Ordner-Regeln im Kern (#110, #117).
+- **Ideen in der App:** Einstellungen › Ideen zeigt die Ideen-Liste (#111, #119).
+- **Nichts überlappt mehr** am rechten Rand (#116).
+- **Wett-Zahl:** Einheiten werden umgerechnet statt verworfen (#107, #118).
+- Im Hintergrund: Agenten-Grundgerüst (#114) und zusammengelegte Duplikate im Kern (#115).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung.
+- **Zurück-Knopf:** Bisher nur in Tests geprüft. Klemmt er, liegt v0.4.3 weiter in `Oisela/lernplattform-releases` zum Herunterladen.
+
+## v0.4.3 (5. November 2026)
+
+### Neu
+
+- **Update hat geklappt:** Diese Version kam über den neuen Update-Knopf: Vault gesichert, signiertes Update installiert, App neu gestartet (#108).
+- Im Hintergrund: Token-Pflicht für MCP hinter Funnel und Notiz-Vorschläge beim Zurückspielen erhalten (#104), Doku zu Aufgaben (#105) sowie Modellen und Spuren (#103, #106).
+
+### Was beim Update passiert
+
+- **Vault:** keine Schema-Änderung.
+- **Ein-Klick-Update:** Erster Test des Updaters aus v0.4.2.
+
+## v0.4.2 (November 2026)
+
+### Neu
+
+- **Deine Chats bleiben:** Freie Tutor-Chats werden nach jeder Antwort gesichert und stehen unter „Frühere Sitzungen“, mit Öffnen, Weiterschreiben und Löschen.
+- **Updates mit einem Klick:** „Update verfügbar“ sichert den Vault, installiert das neue Release und startet die App neu, ohne Download im Browser.
+
+### Was beim Update passiert
+
+- **Vault:** Die Schema-Version bleibt 1. Ein Chat steht als `tutor_start` mit `modus: "frei"` und `tutor_nachricht` in `sitzungen/`, siehe [`docs/format/tutor.md`](format/tutor.md).
+- **Alte Chats:** Was vor dem Update im Speicher stand, gibt es danach nicht mehr. Gesichert wird ab der ersten Antwort in 0.4.2.
+- **Erstes Release mit Updater:** 0.4.2 installierst du einmal per Hand aus `Oisela/lernplattform-releases` (Windows `.exe`, Linux `.AppImage`). Ab dem nächsten Release geht es mit einem Klick. Ältere Versionen sehen das neue Repo nicht und zeigen kein Update an.
+
+### Bekannte Grenzen
+
+- **Beide Geräte zugleich auf 0.4.2 bringen.** Eine ältere App liest `modus: "frei"` als `lehren`: Sie zeigt einen Chat wie eine Sitzung „Lernen“, zählt ihn mit, sieht das Löschen nicht und kann ihn nicht sinnvoll fortsetzen.
+- **Löschen nimmt den Chat aus der Liste, nicht aus dem Log.** Der Text bleibt in `sitzungen/`, die Brücke (`sitzungen`) zeigt ihn weiter, und in der App gibt es kein Zurückholen.
+- **Klick-Karten und Vorschläge** bleiben nicht im Chat, gespeichert wird der Text.
+- **AppImage:** Das Update ersetzt die Datei, aus der die App gestartet wurde. Liegt sie in einem schreibgeschützten Ordner, scheitert es; dann öffnet ein zweiter Klick die Download-Seite.
+
+## v0.4.1 (November 2026)
+
+### Neu
+
+- **Weiterlesen:** Ein Leseplan im Fach, auf Heute der nächste Abschnitt, Abhaken auch ohne Öffnen.
+- **Eigene Bilder im Feedback:** bis zu vier, mit Strg+V, Ziehen oder Dateiauswahl.
+- **Tutor nimmt seinen Platz:** Das offene Feld verdeckt die Seite nicht mehr.
+
+### Was beim Update passiert
+
+- **Vault:** Die Schema-Version bleibt 1, `leseplan.md` ist optional und additiv.
+- **`lern-mcp`:** Version 0.4.0 mit `leseplan_schreiben`, die übrigen Werkzeuge bleiben.
+
+### Bekannte Grenzen
+
+- **Seite im Skript:** „Weiterlesen“ öffnet das Skript vorn, die Seiten stehen in der Zeile.
+
+## v0.4.0 (November 2026)
+
+### Neu
+
+- **Heute unterm Himmel:** Wien als flache Illustration, Wetter und Tageszeit kommen automatisch.
+- **Brain als Sternbild:** auf Heute und unter Gehirn, aus den echten Knoten.
+- **Nachrichten:** aus RSS-Quellen, Auswahl per Regel, aus bis zum Einschalten.
+
+### Bekannte Grenzen
+
+- **Heute bleibt dunkel,** auch im hellen Design.
+- **Ohne WebGL** steht dort ein ruhiger Farbverlauf.
+
+## v0.3.0 (November 2026)
+
+### Neu
+
+- **Tutor:** Ein Chat in der Mitte mit „Neuer Chat“, aus jeder Ansicht mit Alt+T. Er zeigt Klick-Karten und liest Übungsblätter als PDF oder Foto ein.
+- **Ordner für Notizen:** Echte Ordner wie in Obsidian, mit Verschieben und Papierkorb.
+- **Fach:** Reiter direkt unterm Titel, Jetzt-Knopf, Priorität, Übungsblätter mit Teilaufgaben.
+
+### Was beim Update passiert
+
+- **Vault:** Die Schema-Version bleibt 1, neue Dateien und Felder sind additiv.
+- **`lern-mcp`:** Version 0.3.0. Das Verhalten der Schreibwerkzeuge hat sich geändert, siehe „Geändert gegenüber 0.1.0“ in `docs/MCP.md`.
+
+### Bekannte Grenzen
+
+- **Erst alle Geräte auf 0.3.0 bringen, dann Notizen bearbeiten.** v0.3.0 schreibt Links beim Speichern in die Form `[[<id>-<slug>|…]]`. v0.2.0 zeigt bei so einem Link „Ziel fehlt“.
+- **Konflikte ohne Marken:** Verschieben gegen Verschieben oder gegen den Papierkorb hält den Sync an, bis du in Git entschieden hast.
+- **Freie Tutor-Chats** werden nicht gespeichert, „Neuer Chat“ fängt frisch an.
+
+## v0.2.0 (31. 10. 2026)
+
+### Neu
+
+- **Wiederholen mit Karten:** Formeln, Begriffe und MC-Fragen kommen nach FSRS wieder; „Heute“ schlägt die Runde vor (Strg+4). Der Stand wird nur aus den Logs berechnet.
+- **Mit Tutor lernen:** Geführte Sitzungen zum Lehren und Üben (Strg+6) über deinen API-Schlüssel, mit Budget-Grenze. Vorhandene Lernpfade werden zuerst angeboten.
+- **Gehirn:** Der Wissensgraph mit Begründungstiefe und Beherrschung (Strg+7).
+- **Feedback überall:** Über das runde Symbol unten rechts schickst du Feedback, markierst Stellen und hängst einen Screenshot an. Unter Einstellungen › Feedback siehst du Status und Antwort der Leitung.
+- **Einstellungen als Seiten:** Darstellung, Lernen, Daten, Feedback und Über. Ein Link auf eine Seite (`#einstellungen/<seite>`) öffnet sie direkt, auch beim Start.
+- **Notiz pro Thema:** Im Fach hat jedes Thema einen Knopf „Notiz“ für deine eigenen Gedanken.
+- **Tagesobergrenze:** Unter Einstellungen › Lernen legst du fest, wie lange du pro Tag lernen willst; „Heute“ zeigt dazu eine ruhige Zeile.
+- **Probeprüfung:** Im Fach schreibst du eine Probeprüfung mit Aufgaben, Lösungen und Note am Ende.
+- **Bilder und Skizzen:** Lektionen können Bilder und Skizzen zeigen.
+- **Fehlertypen:** Nach einem Fehler hältst du mit „Woran lag's?“ fest, woran es lag; was sich häuft, wird zum Pflicht-Check.
+- **Backup und Sync:** Unter Einstellungen › Daten sicherst und synchronisierst du deinen Vault; unter Über kommst du zur vorigen Version oder zu einem Backup zurück.
+- **Themen umbenennen und verschieben:** Im Fach unter „Bearbeiten“.
+- **Applets pro Fach:** Jedes Fach hat einen Reiter „Applets“, nach Kapiteln geordnet.
+
+### Was beim Update passiert
+
+- **Nichts automatisch:** Die App zeigt unten rechts „Update verfügbar: v0.2.0“. Erst dein Klick öffnet den Installer im Browser, starten tust du ihn selbst. Lerndaten und Vault bleiben, wo sie sind.
+- **Backup vor dem Update:** Ab v0.2.0 sichert die App den Vault vor dem Öffnen des Installers (Git-Tag `vor-update-<version>` plus geprüftes Bundle), auch was noch nicht committet ist. Das gilt erst für das Update **nach** v0.2.0, siehe „Bekannte Grenzen“.
+- **Start-Prüfung:** Beim ersten Start von v0.2.0 öffnet die App den Vault und prüft ihn wie `lern pruefe`. Gibt es Fehler, die vorher nicht da waren, oder öffnet sich der Vault nicht mehr, erscheint unten rechts ein deutlicher Hinweis mit dem Weg zurück.
+- **„Neu in dieser Version“:** Einmal pro Gerät erscheint auf „Heute“ eine Karte mit den Neuerungen; „Zeigen“ führt jeweils an die Stelle.
+- **Weg zurück** (Einstellungen › Über):
+  - „Vorige Version wiederherstellen“ sichert den Vault und öffnet den Installer der vorigen Version.
+  - „Vault-Stand wiederherstellen“ setzt den Vault auf ein Backup zurück, als neuen Commit; der jetzige Stand wird vorher gesichert. Log-Zeilen (Sitzungen, Fortschritt, Reviews, Journal, Ausgaben) gehen dabei nie verloren, sie werden mit denen des Backups zusammengeführt. Ist der gesicherte Arbeitsstand eines Backups unbrauchbar (Konfliktmarken eines offenen Abgleichs, kaputte `vault.json`), gilt der letzte Commit des Backups samt den Log-Zeilen des Arbeitsstands, und die App sagt das.
+
+### Bekannte Grenzen
+
+- **Erstes Update mit diesen Funktionen (0.1.0 → 0.2.0):** Die installierte 0.1.0 hat weder „Jetzt sichern“ noch eine Sicherung vor dem Update. Beides kommt erst mit v0.2.0.
+  - **Sicherung:** Vor diesem Update sichert die Leitung den Vault von außen: im Vault alles committen und pushen (`git add -A`, `git commit`, `git push`), dazu `lern backup <ziel>` in einen Ordner außerhalb des Vaults. Das Backup enthält auch nicht Committetes, nur der Push bringt es auf andere Geräte. Die App macht dabei nichts von selbst.
+  - **Weg zurück:** Für dieses eine Update gibt es keinen fertigen Weg zurück. „Vorige Version wiederherstellen“ erscheint erst nach dem **nächsten** Update, und für 0.1.0 gibt es kein Release mit Installer. Wer zurück will, braucht eine selbst aufgehobene Installer-Datei von 0.1.0 oder baut sie aus dem Repo. Der Vault selbst hängt nicht daran: v0.2.0 schreibt beim Start nichts hinein, Schema und Dateien bleiben gleich. Vault-Stände lassen sich ab v0.2.0 über „Vault-Stand wiederherstellen“ oder `lern backup wiederherstellen <datei>` einspielen.
+  - **Start-Prüfung:** Ohne Vergleichsbasis meldet sie beim ersten Mal nur „Vault öffnet nicht“.
+- **Applet-iframes bleiben im Screenshot leer.** Applets laufen abgeschottet in einer Sandbox, die App kann ihren Inhalt nicht lesen. Das ist gewollt. Markieren lässt sich ein Applet nur als Ganzes.
+- **Ältere Versionen lehnen `:::bild` ab.** Eine Lektion mit Bildern lässt sich in einer Version vor 0.2.0 nicht abspielen. Bilder also erst in den echten Vault, wenn v0.2.0 auf allen deinen Geräten läuft (`docs/format/bilder.md`).
+- **Kein automatisches Installieren:** Den Installer startest du selbst; die App lädt nichts im Hintergrund.

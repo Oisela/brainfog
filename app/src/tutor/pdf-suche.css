@@ -1,0 +1,24 @@
+.wb-pdf-suche {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--s3);
+}
+
+.wb-pdf-md {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s3);
+}
+
+.wb-pdf-md > .fehler,
+.wb-pdf-md > .gedaempft {
+  margin: 0;
+}
+
+.wb-notiz-marke {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+}

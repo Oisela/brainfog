@@ -1,0 +1,491 @@
+/* Hans' bar (UI-G-2, entwuerfe/gesamt): at the bottom of every place to learn, at the same spot. It
+   stands in the flow of the shell, so the view above ends where the bar begins and nothing of it
+   hides behind the bar. The card with the answer comes up from it and lies over the view. */
+.hans-unten {
+  flex: none;
+  position: relative;
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 var(--s3);
+  font-family: var(--sans);
+}
+.hans-leiste {
+  box-sizing: border-box;
+  width: min(100%, 1040px);
+  display: flex;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-bottom: 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+}
+.hans-rechts {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.hans-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4) 0;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--muted);
+}
+.hans-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+/* On the whiteboard the line is what the tutor says, read beside formulas at 130 % (finding 6). */
+.shell:has(.tutor-whiteboard) .hans-status-text {
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  color: var(--ink);
+}
+/* The sign above the field (0.7, entwuerfe/v0.7 "Tutor-Fenster und Leiste"): what the tutor does
+   right now, one word, its color by the state. */
+.hans-schild {
+  flex: none;
+  align-self: flex-start;
+  padding: 0 var(--s2);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  line-height: var(--lh-s);
+  white-space: nowrap;
+}
+.hans-schild.z-denkt {
+  color: var(--x3);
+}
+.hans-schild:is(.z-schreibt, .z-spricht) {
+  color: var(--accent);
+}
+.hans-schild.z-spricht {
+  background: var(--accent-soft);
+}
+.hans-schild.z-hoert {
+  color: var(--x2);
+}
+.hans-schild.z-nimmt_auf {
+  color: var(--bad);
+}
+.hans-schild.z-angehalten {
+  border-style: dashed;
+}
+/* While he thinks a bar runs under the line; it does not fill, nobody knows how long he takes. */
+.hans-denkt {
+  display: block;
+  height: 3px;
+  margin: var(--s1) var(--s4) 0;
+  overflow: hidden;
+  background: var(--faint);
+  border-radius: 2px;
+}
+.hans-denkt::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--x3);
+  border-radius: 2px;
+  animation: hans-denkt 1.6s ease-in-out infinite alternate;
+}
+@keyframes hans-denkt {
+  to {
+    transform: translateX(150%);
+  }
+}
+.hans-status .gefuehrt-budget-knopf,
+.hans-antwort-zeigen {
+  flex: none;
+}
+/* Small enough for the one line, still a full target. */
+.hans-antwort-zeigen {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-s);
+}
+/* Action buttons row below Hans' sentence (0.8, A1; entwurf/v0.8 .act): main button left,
+   secondary beside it, quiet skip button at the far right. Hidden while the slot is empty. */
+.hans-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4) 0;
+}
+.hans-knoepfe:empty {
+  display: none;
+}
+.hans-knoepfe button {
+  white-space: nowrap;
+}
+.hans-knoepfe .primaer {
+  font-weight: 600;
+}
+.hans-knoepfe .hans-knopf-leise {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
+  padding-right: 0;
+}
+.hans-eingabe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4) var(--s3);
+}
+/* The field holds the sheet button, the text and "Weiter"/"Senden" in one frame, as in the design. */
+.hans-feld {
+  flex: 1 1 14em;
+  min-width: 14em;
+  box-sizing: border-box;
+  min-height: var(--knopf-h);
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0 var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  transition: border-color 0.15s ease-out;
+}
+.hans-feld:hover {
+  border-color: var(--muted);
+}
+.hans-feld:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.hans-feld > input:not([hidden]) {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* The frame pads already; twice cut „oder schreib hier …“ beside the PDF at 1000 px (F5, point 5). */
+  padding-inline: var(--s1);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.hans-senden {
+  flex: none;
+  min-height: var(--knopf-h-klein);
+  white-space: nowrap;
+}
+/* Never two blue primary buttons at once (0.8, F5, Befund 1): when the action row has the primary button, Senden/Weiter steps back. */
+.hans-rechts:has(.hans-knoepfe .primaer) .hans-senden.primaer {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--rule);
+  font-weight: 400;
+}
+/* Nothing to send yet: the key hint gives its room to the placeholder (F5, point 5: cut at 1000 px). */
+.hans-senden:disabled kbd {
+  display: none;
+}
+/* Dictation text and voice notices (dictation, live, reading aloud) have a row of their own on top
+   of the bar (HansLeiste.tsx, `Meldung`): floating they covered the line and its buttons, in the input
+   row they wrapped the buttons and squeezed the field (test 29. 11.). */
+.hans-meldung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  padding: var(--s2) var(--s4) 0;
+  min-width: 0;
+}
+.hans-meldung:empty {
+  display: none;
+}
+/* Here the whole sentence he says, not cut at 36 characters: the row has the width. */
+.hans-meldung .diktat-vorschau {
+  display: inline;
+  max-width: none;
+  white-space: normal;
+}
+/* What the gear opens: above the whole window at its right end, so it covers no line of it. */
+.hans-zahnrad {
+  position: absolute;
+  right: var(--s4);
+  bottom: calc(100% + var(--s2));
+  z-index: var(--z-inhalt);
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--s4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+
+/* The commands open upwards over the status line, as in the design. */
+.hans-befehle {
+  position: absolute;
+  left: var(--s4);
+  bottom: calc(var(--knopf-h) + var(--s4));
+  z-index: var(--z-inhalt);
+  box-sizing: border-box;
+  width: min(440px, 100% - 2 * var(--s4));
+  max-height: 50dvh;
+  overflow: auto;
+  margin: 0;
+  padding: var(--s1);
+  list-style: none;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.hans-befehle li {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+.hans-befehle li:hover {
+  background: var(--faint);
+}
+.hans-befehle li[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+.hans-befehle li[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.45;
+}
+.hans-befehle b {
+  flex: none;
+  min-width: 8em;
+}
+.hans-befehle span {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+
+/* The answer: a card from the bar upwards, a little narrower, folds away. */
+.hans-karte {
+  position: absolute;
+  bottom: 100%;
+  box-sizing: border-box;
+  width: min(100% - 2 * var(--s3) - 2 * var(--s4), 1040px - 2 * var(--s4));
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-bottom: 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  animation: hans-karte-kommt 260ms ease-out;
+}
+@keyframes hans-karte-kommt {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+.hans-karte-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3) var(--s2) var(--s4);
+}
+.hans-karte-kopf h2 {
+  margin: 0 auto 0 0;
+}
+/* Two classes: buehne.css gives .tutor-verlauf a narrow side column of its own. */
+.hans-karte .hans-karte-inhalt {
+  flex: 0 1 auto;
+  border-left: 0;
+  overflow: auto;
+  max-height: min(46dvh, 440px);
+  margin: 0;
+  padding: 0 var(--s4) var(--s4);
+}
+/* Enlarged it is really big (Z1: it stayed as high as its few lines), and still leaves the head of
+   the page above it. */
+.hans-karte.gross {
+  height: min(70dvh, 100dvh - var(--leiste-unten, 0px) - 6rem);
+}
+.hans-karte.gross .hans-karte-inhalt {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+/* The talk in the window without bubbles (design abl-8.5): his question set off by a line on the left. */
+.hans-karte .tutor-frage {
+  align-self: stretch;
+  max-width: none;
+  background: none;
+  border-left: 2px solid var(--rule);
+  border-radius: 0;
+  padding: 0 0 0 var(--s2);
+  color: var(--muted);
+}
+.hans-karte > .blatt-vorschau,
+.hans-karte > [role="status"],
+.hans-karte > .zeile-knoepfe {
+  margin: 0 var(--s4) var(--s4);
+}
+/* The start card (UI-G-3) stands in the flow above the bar: the page above ends where it begins,
+   so nothing of the start hides behind it. */
+.hans-karte.hans-start {
+  position: relative;
+  bottom: auto;
+  max-height: min(50dvh, 420px);
+  overflow: auto;
+}
+.hans-start-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: 0 var(--s4) var(--s4);
+}
+.hans-start-inhalt > p {
+  margin: 0;
+}
+.hans-start-satz {
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  max-width: var(--zeile-max);
+}
+.hans-wege {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(210px, 30%), 1fr));
+  gap: var(--s2);
+}
+.hans-weg {
+  height: auto;
+  min-height: var(--knopf-h);
+  padding: var(--s2) var(--s3);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 var(--s2);
+  align-items: start;
+  text-align: left;
+  white-space: normal;
+}
+.hans-weg > span {
+  grid-column: 1;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-weight: 400;
+}
+.hans-weg > kbd {
+  grid-column: 2;
+  grid-row: 1;
+}
+.hans-start-reihe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+/* Where the lesson to go on stands, up to the step it opens at, as in the design. */
+.hans-balken {
+  flex: none;
+  width: 110px;
+  height: 8px;
+  overflow: hidden;
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+}
+.hans-balken > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* On the page "Tutor" the whole talk stands above, so only the small card would repeat it. */
+.hauptbereich:has(.tutor-seite) ~ .hans-unten :is(.hans-karte:not(.hans-start):not(.gross), .hans-antwort-zeigen) {
+  display: none;
+}
+
+.chat-frage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--faint);
+}
+.chat-frage-text {
+  margin: 0;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+/* One answer a line over the whole width, its letter in a circle on the left (0.7, A4; design
+   ablaeufe "Fragen im Tutor-Fenster", rahmen.js::MC). */
+.chat-frage-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.chat-frage-knopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  height: auto;
+  min-height: var(--knopf-h);
+  padding: var(--s1) var(--s2);
+  white-space: normal;
+  text-align: left;
+}
+.chat-frage-nr {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: 1.5em;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+/* Pause, enlarge and settings framed and as high as the field, like dictation on the left (Z1,
+   design abl-8.5: they were 26 px and bare). */
+.hans-eingabe > .tutor-symbol {
+  width: var(--knopf-h);
+  height: var(--knopf-h);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.hans-eingabe > .tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .hans-unten {
+    padding: 0;
+  }
+  .hans-leiste,
+  .hans-karte {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+  .hans-karte {
+    width: 100%;
+  }
+  .hans-eingabe {
+    padding-left: var(--s2);
+    padding-right: var(--s2);
+  }
+  .hans-feld {
+    min-width: 9em;
+  }
+}

@@ -1,0 +1,342 @@
+use chrono::{DateTime, FixedOffset};
+
+use super::*;
+use crate::bretter;
+
+fn jetzt() -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339("2026-12-03T09:00:00+01:00").unwrap()
+}
+
+fn vault() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    (dir, v)
+}
+
+fn formel(f: &str, herkunft: Herkunft) -> Fassung {
+    Fassung {
+        inhalt: Inhalt::Formel {
+            formel: f.into(),
+            nr: None,
+        },
+        herkunft,
+        skript: None,
+    }
+}
+
+fn neu(art: AbschnittArt, titel: Option<&str>) -> Wohin {
+    Wohin::Neu {
+        art,
+        aufgabe: Some("1".into()),
+        teil: Some("a".into()),
+        titel: titel.map(Into::into),
+    }
+}
+
+/// A sheet on a real board with Given `n = 1,5` and a step with Snell's law (with page).
+fn blatt(v: &Vault) -> (Loesungsblatt, Id, Id) {
+    let brett = bretter::anlegen(v, "Optik", None, None, None).unwrap();
+    let b = anlegen(
+        v,
+        "Blatt 8, Aufgabe 1",
+        brett.id.parse().unwrap(),
+        Sprache::En,
+        None,
+        None,
+    )
+    .unwrap();
+    let (_, n) = anhaengen(
+        v,
+        b.id,
+        neu(AbschnittArt::Gegeben, None),
+        formel("$n = 1{,}5$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    let mut snell = formel("$n_1 \\sin\\alpha = n_2 \\sin\\beta$", Herkunft::Hilfe(2));
+    snell.skript = Some(Skript {
+        quelle: "Optik/Skript.pdf".into(),
+        seite: 42,
+    });
+    let (b, s) = anhaengen(
+        v,
+        b.id,
+        neu(AbschnittArt::Schritt, Some("Snell's law")),
+        snell,
+        jetzt(),
+    )
+    .unwrap();
+    (b, n, s)
+}
+
+fn log(v: &Vault, b: &Loesungsblatt) -> Vec<crate::log::Event> {
+    protokoll::lesen(v, Some(&b.brett.to_string()))
+        .unwrap()
+        .into_iter()
+        .filter(|e| e["art"] == "wb_blatt_geaendert")
+        .collect()
+}
+
+#[test]
+fn appended_at_the_bottom_and_logged() {
+    let (_d, v) = vault();
+    let (b, n, s) = blatt(&v);
+    assert_eq!(b.fassung, 3);
+    let (b, e) = anhaengen(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$\\beta = 19{,}5^\\circ$", Herkunft::Zeitdruck),
+        jetzt(),
+    )
+    .unwrap();
+    let ids: Vec<Vec<Id>> = b
+        .abschnitte
+        .iter()
+        .map(|a| a.zeilen.iter().map(|z| z.id).collect())
+        .collect();
+    assert_eq!(ids, vec![vec![n], vec![s, e]]);
+    assert_eq!(
+        b.zeile(s).unwrap().fassung.skript.as_ref().unwrap().seite,
+        42
+    );
+
+    let log = log(&v, &b);
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[2]["tat"], "angehaengt");
+    assert_eq!(log[2]["zeile"], e.to_string());
+    assert_eq!(log[2]["abschnitt"], b.abschnitte[1].id.to_string());
+    assert_eq!(log[2]["herkunft"], "zeitdruck");
+
+    // An empty sheet has no bottom yet.
+    let leer = anlegen(&v, "Leer", b.brett, Sprache::De, None, None).unwrap();
+    let f = anhaengen(
+        &v,
+        leer.id,
+        Wohin::Unten,
+        formel("$x$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(f.contains("keinen Abschnitt"), "{f}");
+}
+
+#[test]
+fn replaced_in_place_without_moving_and_marked() {
+    let (_d, v) = vault();
+    let (b, n, s) = blatt(&v);
+    let vorher = b.clone();
+    let b = ersetzen(
+        &v,
+        b.id,
+        n,
+        formel("$n = 1{,}33$", Herkunft::TutorHinweis),
+        jetzt(),
+    )
+    .unwrap();
+    let z = &b.abschnitte[0].zeilen[0];
+    assert_eq!(z.id, n);
+    assert_eq!(
+        z.vorher,
+        vec![vorher.abschnitte[0].zeilen[0].fassung.clone()]
+    );
+    // Nothing else changed: the step below is as it was.
+    assert_eq!(b.abschnitte[1], vorher.abschnitte[1]);
+    assert_eq!(b.zeile(s), vorher.zeile(s));
+
+    let log = log(&v, &b);
+    let e = log.last().unwrap();
+    assert_eq!(e["tat"], "ersetzt");
+    assert_eq!(e["herkunft"], "tutor_hinweis");
+    assert!(e["womit"].get("vorher").is_none());
+
+    // The same again, or a line that is not there: refused, nothing written.
+    let gleich = formel("$n = 1{,}33$", Herkunft::TutorHinweis);
+    assert!(ersetzen(&v, b.id, n, gleich, jetzt()).is_err());
+    assert!(ersetzen(
+        &v,
+        b.id,
+        Id::new(),
+        formel("$x$", Herkunft::Angesagt),
+        jetzt()
+    )
+    .is_err());
+    assert_eq!(lesen(&v, b.id).unwrap().unwrap(), b);
+}
+
+#[test]
+fn notes_are_never_the_tutors_to_change() {
+    let (_d, v) = vault();
+    let (b, n, s) = blatt(&v);
+    let (_, notiz) = super::notiz(
+        &v,
+        b.id,
+        Wer::Nutzer,
+        Anker {
+            zeile: n,
+            ausschnitt: None,
+        },
+        "Glas, nicht Wasser!",
+    )
+    .unwrap();
+    let (b, hinweis) = super::notiz(
+        &v,
+        b.id,
+        Wer::Tutor,
+        Anker {
+            zeile: s,
+            ausschnitt: Some("\\sin\\beta".into()),
+        },
+        "Hier steht der gesuchte Winkel.",
+    )
+    .unwrap();
+    assert_eq!(b.notizen[0].id, notiz);
+    assert_eq!(b.hinweise[0].id, hinweis);
+
+    let f = notiz_aendern(&v, b.id, Wer::Tutor, notiz, Some("anders"))
+        .unwrap_err()
+        .to_string();
+    assert!(f.contains("nie"), "{f}");
+    assert!(notiz_aendern(&v, b.id, Wer::Tutor, notiz, None).is_err());
+    assert!(notiz_aendern(&v, b.id, Wer::Nutzer, hinweis, None).is_err());
+    assert_eq!(lesen(&v, b.id).unwrap().unwrap(), b);
+
+    // Each changes and takes away their own.
+    let b = notiz_aendern(&v, b.id, Wer::Nutzer, notiz, Some("Glas: $n = 1{,}5$")).unwrap();
+    assert_eq!(b.notizen[0].text, "Glas: $n = 1{,}5$");
+    let b = notiz_aendern(&v, b.id, Wer::Tutor, hinweis, None).unwrap();
+    assert!(b.hinweise.is_empty());
+
+    // A cut-out that is not in the formula is refused by the format.
+    let falsch = Anker {
+        zeile: s,
+        ausschnitt: Some("\\cos".into()),
+    };
+    assert!(super::notiz(&v, b.id, Wer::Tutor, falsch, "x").is_err());
+}
+
+#[test]
+fn symbols_with_meaning_and_unit_and_headings_by_language() {
+    let (_d, v) = vault();
+    let (b, _, _) = blatt(&v);
+    let n = |bedeutung: &str| Symbol {
+        zeichen: "$n$".into(),
+        bedeutung: bedeutung.into(),
+        einheit: Some("1".into()),
+    };
+    symbol(&v, b.id, n("index")).unwrap();
+    let b = symbol(&v, b.id, n("refractive index")).unwrap();
+    assert_eq!(b.symbole, vec![n("refractive index")]);
+
+    assert_eq!(b.sprache.ueberschrift(AbschnittArt::Gegeben), Some("Given"));
+    assert_eq!(
+        Sprache::De.ueberschrift(AbschnittArt::Gesucht),
+        Some("Gesucht")
+    );
+    assert_eq!(Sprache::De.ueberschrift(AbschnittArt::Schritt), None);
+}
+
+#[test]
+fn a_restart_reads_the_same_state_and_lost_lines_come_back_from_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let (b, n, _) = {
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        blatt(&v)
+    };
+    let v = Vault::open(dir.path()).unwrap();
+    assert_eq!(stand(&v, b.id).unwrap(), Some(b.clone()));
+
+    // The file loses the next two changes (e.g. an older version synced over it).
+    let alt = std::fs::read_dir(v.path(ORDNER))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let gesichert = std::fs::read(&alt).unwrap();
+    ersetzen(
+        &v,
+        b.id,
+        n,
+        formel("$n = 1{,}4$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    let (voll, e) = anhaengen(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$\\beta = 19{,}5^\\circ$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    std::fs::write(&alt, gesichert).unwrap();
+    assert_eq!(lesen(&v, b.id).unwrap().unwrap(), b);
+
+    let s = stand(&v, b.id).unwrap().unwrap();
+    assert_eq!(s.abschnitte, voll.abschnitte);
+    // The next change builds on that state and writes it back.
+    let (s, _) = anhaengen(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$c$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(s.zeile(e).is_some());
+    assert_eq!(lesen(&v, b.id).unwrap().unwrap(), s);
+    assert_eq!(stand(&v, b.id).unwrap().unwrap(), s);
+}
+
+#[test]
+fn diverging_replacements_from_two_devices_never_go_back_to_an_older_version() {
+    let (_d, v) = vault();
+    let (b, n, _) = blatt(&v);
+    let a = b.zeile(n).unwrap().fassung.clone();
+    let alt = std::fs::read_dir(v.path(ORDNER))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let gesichert = std::fs::read(&alt).unwrap();
+    // Device 1 replaces A by B; its file is lost. Device 2 replaces A by C.
+    let fb = formel("$n = 1{,}4$", Herkunft::Angesagt);
+    let fc = formel("$n = 1{,}33$", Herkunft::TutorHinweis);
+    ersetzen(&v, b.id, n, fb.clone(), jetzt()).unwrap();
+    std::fs::write(&alt, &gesichert).unwrap();
+    let c = ersetzen(&v, b.id, n, fc.clone(), jetzt()).unwrap();
+    // C built on the recovered B, so the file has the whole history already.
+    assert_eq!(c.zeile(n).unwrap().vorher, vec![a.clone(), fb.clone()]);
+
+    // The file only has C with vorher [A] (the other device's), the log has B before C.
+    let mut nur_c = c.clone();
+    let z = nur_c.abschnitte[0]
+        .zeilen
+        .iter_mut()
+        .find(|z| z.id == n)
+        .unwrap();
+    z.vorher = vec![a.clone()];
+    crate::atomic::write_json(&alt, &serde_json::to_value(&nur_c).unwrap()).unwrap();
+    let s = stand(&v, b.id).unwrap().unwrap();
+    let z = s.zeile(n).unwrap();
+    assert_eq!(z.fassung, fc);
+    assert_eq!(z.vorher, vec![a.clone(), fb.clone()]);
+    // The next change writes that state back.
+    anhaengen(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$c$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(
+        lesen(&v, b.id).unwrap().unwrap().zeile(n).unwrap().vorher,
+        vec![a, fb]
+    );
+}

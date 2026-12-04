@@ -1,0 +1,282 @@
+//! The plan page on Home (0.8.20, S3): weeks, overview, calendar and the tutor's proposals with
+//! before and after. Every number comes from `lern_core::plan`; the page only shows it, and the
+//! plan changes only by the learner's click on "Übernehmen".
+
+use std::collections::BTreeMap;
+
+use chrono::NaiveDate;
+use lern_core::{heute, plan, Id};
+use serde::Serialize;
+use tauri::State;
+
+use crate::{with_vault, AppState};
+
+#[derive(Debug, Serialize)]
+pub struct PlanSeite {
+    tag: NaiveDate,
+    plan: Option<plan::Plan>,
+    auslastung: Option<plan::PlanAuslastung>,
+    fortschritt: Option<plan::PlanFortschritt>,
+    /// On the last learning day of a week with work left: the rest and what to do with it.
+    rest: Option<plan::WochenendeVorschlag>,
+    /// Open proposals, oldest first; each carries its before and after.
+    vorschlaege: Vec<plan::PlanVorschlag>,
+    /// Title of every posten in the plan and in the proposals.
+    titel: BTreeMap<Id, String>,
+}
+
+/// The plan in force on `tag`, else the next one still to come (as `plan_lesen` of the bridge).
+fn plan_am(v: &lern_core::Vault, tag: NaiveDate) -> lern_core::Result<Option<plan::Plan>> {
+    if let Some(p) = plan::gilt_am(v, tag)? {
+        return Ok(Some(p));
+    }
+    Ok(plan::alle(v)?
+        .0
+        .into_iter()
+        .map(|(_, p)| p)
+        .rfind(|p| p.wochen.iter().any(|w| w.ab >= tag)))
+}
+
+pub fn seite_am(state: &AppState, tag: NaiveDate) -> Result<PlanSeite, String> {
+    with_vault(state, |v| {
+        let p = plan_am(v, tag)?;
+        let vorschlaege = plan::offene_vorschlaege(v)?;
+        let mut alle: Vec<&plan::Plan> = p.iter().collect();
+        for x in &vorschlaege {
+            alle.extend(x.vorher.iter());
+            alle.push(&x.nachher);
+        }
+        let titel = plan::posten_titel_von(v, &alle)?;
+        let (auslastung, fortschritt, rest) = match &p {
+            Some(p) => (
+                Some(plan::auslastung(p)),
+                Some(plan::fortschritt(v, p, tag)?),
+                plan::wochenende_vorschlag(v, p, tag)?,
+            ),
+            None => (None, None, None),
+        };
+        Ok(PlanSeite {
+            tag,
+            plan: p,
+            auslastung,
+            fortschritt,
+            rest,
+            vorschlaege,
+            titel,
+        })
+    })
+}
+
+pub fn entscheiden_in(state: &AppState, id: &str, uebernehmen: bool) -> Result<(), String> {
+    let id: Id = id
+        .trim()
+        .parse()
+        .map_err(|_| format!("Ungültige Vorschlags-ID: {id}"))?;
+    with_vault(state, |v| {
+        if uebernehmen {
+            plan::vorschlag_uebernehmen(v, id).map(|_| ())
+        } else {
+            plan::vorschlag_lassen(v, id)
+        }
+    })
+}
+
+/// Turns the end-of-week option `art` ("verschieben" or "streichen") into a proposal; nothing
+/// is dropped before the learner takes it. Gives the proposal's ID.
+pub fn rest_vorschlagen_am(state: &AppState, tag: NaiveDate, art: &str) -> Result<String, String> {
+    let fehlt = || "Für diese Woche gibt es dazu keinen Vorschlag.".to_string();
+    let p = with_vault(state, |v| plan_am(v, tag))?.ok_or_else(fehlt)?;
+    let rest = with_vault(state, |v| plan::wochenende_vorschlag(v, &p, tag))?.ok_or_else(fehlt)?;
+    let mut eingabe = match art {
+        "verschieben" => {
+            let o = rest.verschieben.ok_or_else(fehlt)?;
+            let mut e = plan::VorschlagEingabe::neu(o.nachher, Some("app"));
+            e.grund = Some("Rest dieser Woche in die nächste verschieben".into());
+            e
+        }
+        "streichen" => {
+            let o = rest.streichen.ok_or_else(fehlt)?;
+            let nachher = o.nachher.ok_or_else(fehlt)?;
+            let mut e = plan::VorschlagEingabe::neu(nachher, Some("app"));
+            e.grund = Some("Rest nach deiner Streichreihenfolge weglassen".into());
+            e.bedacht = o
+                .schritte
+                .iter()
+                .map(|s| format!("Deine Streichreihenfolge: {s}"))
+                .collect();
+            e.nachteile = o.hinweise;
+            e
+        }
+        _ => return Err(format!("Unbekannte Art: {art}")),
+    };
+    eingabe
+        .bedacht
+        .push("Ohne deinen Klick fällt nichts weg.".into());
+    with_vault(state, |v| plan::vorschlagen(v, &eingabe)).map(|x| x.id.to_string())
+}
+
+fn lerntag() -> NaiveDate {
+    heute::lerntag(chrono::Local::now().fixed_offset())
+}
+
+#[tauri::command]
+pub async fn plan_seite(state: State<'_, AppState>) -> Result<PlanSeite, String> {
+    seite_am(&state, lerntag())
+}
+
+#[tauri::command]
+pub async fn plan_vorschlag_entscheiden(
+    state: State<'_, AppState>,
+    id: String,
+    uebernehmen: bool,
+) -> Result<(), String> {
+    entscheiden_in(&state, &id, uebernehmen)
+}
+
+#[tauri::command]
+pub async fn plan_rest_vorschlagen(
+    state: State<'_, AppState>,
+    art: String,
+) -> Result<String, String> {
+    rest_vorschlagen_am(&state, lerntag(), &art)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{aktueller_vault, open_vault, NO_VAULT};
+    use lern_core::plan::{FachWoche, Plan, Posten, Tagesart, Woche};
+    use lern_core::Vault;
+
+    fn posten(text: &str) -> Posten {
+        Posten {
+            id: Id::new(),
+            thema: None,
+            lektion: None,
+            pruefung: None,
+            nr: None,
+            datei: None,
+            seite: None,
+            text: Some(text.into()),
+            weitere: Default::default(),
+        }
+    }
+
+    fn woche(ab: NaiveDate, fach: Id, posten: Vec<Posten>) -> Woche {
+        Woche {
+            ab,
+            titel: None,
+            tage: (0..5)
+                .map(|i| (ab + chrono::Duration::days(i), Tagesart::Ganz))
+                .collect(),
+            faecher: vec![FachWoche {
+                fach,
+                lerntage: 1.0,
+                posten,
+                weitere: Default::default(),
+            }],
+            weitere: Default::default(),
+        }
+    }
+
+    fn aufbau() -> (tempfile::TempDir, AppState, Vault, Plan, NaiveDate) {
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        let fach = Id::new();
+        std::fs::create_dir_all(dir.path().join("faecher/t4")).unwrap();
+        std::fs::write(
+            dir.path().join("faecher/t4/fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T4\n---\n"),
+        )
+        .unwrap();
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+        let montag: NaiveDate = "2026-12-14".parse().unwrap();
+        let plan = Plan {
+            id: Id::new(),
+            titel: "Semesterplan".into(),
+            wochen: vec![
+                woche(montag, fach, vec![posten("Gas im Potential")]),
+                woche(montag + chrono::Duration::days(7), fach, Vec::new()),
+            ],
+            meilensteine: Vec::new(),
+            streichen: Vec::new(),
+            hintergrund: Default::default(),
+            text: String::new(),
+        };
+        let vault = aktueller_vault(&state).unwrap();
+        plan::schreiben(&vault, &plan, None).unwrap();
+        (dir, state, vault, plan, montag)
+    }
+
+    #[test]
+    fn seite_shows_plan_titles_and_open_proposals_and_changes_only_on_click() {
+        let state = AppState::default();
+        let montag: NaiveDate = "2026-12-14".parse().unwrap();
+        assert_eq!(seite_am(&state, montag).unwrap_err(), NO_VAULT);
+        let (_d, state, vault, plan, montag) = aufbau();
+
+        // A week before the plan starts still shows the plan to come.
+        let s = seite_am(&state, montag - chrono::Duration::days(3)).unwrap();
+        assert_eq!(s.plan.as_ref().map(|p| p.id), Some(plan.id));
+        let s = seite_am(&state, montag).unwrap();
+        assert!(s.vorschlaege.is_empty() && s.rest.is_none());
+        assert_eq!(s.fortschritt.unwrap().wochen.len(), 2);
+        assert_eq!(s.auslastung.unwrap().wochen.len(), 2);
+
+        // Testpunkt 12: the tutor proposes, the new posten has its title, the plan stays.
+        let mut nachher = plan.clone();
+        let neu = posten("Temperaturausgleich");
+        nachher.wochen[1].faecher[0].posten.push(neu.clone());
+        let v = plan::vorschlagen(
+            &vault,
+            &plan::VorschlagEingabe::neu(nachher.clone(), Some("tutor")),
+        )
+        .unwrap();
+        let s = seite_am(&state, montag).unwrap();
+        assert_eq!(s.vorschlaege.len(), 1);
+        assert_eq!(s.titel[&neu.id], "Temperaturausgleich");
+        assert_eq!(s.plan.unwrap(), plan);
+
+        // Testpunkt 13: "Lassen" changes nothing.
+        entscheiden_in(&state, &v.id.to_string(), false).unwrap();
+        let s = seite_am(&state, montag).unwrap();
+        assert!(s.vorschlaege.is_empty());
+        assert_eq!(s.plan.unwrap(), plan);
+
+        // "Übernehmen" writes the plan.
+        let v = plan::vorschlagen(
+            &vault,
+            &plan::VorschlagEingabe::neu(nachher.clone(), Some("tutor")),
+        )
+        .unwrap();
+        entscheiden_in(&state, &v.id.to_string(), true).unwrap();
+        assert_eq!(seite_am(&state, montag).unwrap().plan.unwrap(), nachher);
+        assert!(entscheiden_in(&state, &v.id.to_string(), true).is_err());
+        assert!(entscheiden_in(&state, "kaputt", true).is_err());
+    }
+
+    #[test]
+    fn rest_of_the_week_becomes_a_proposal_never_a_change() {
+        let (_d, state, _vault, plan, montag) = aufbau();
+        let freitag = montag + chrono::Duration::days(4);
+        assert!(rest_vorschlagen_am(&state, montag, "verschieben").is_err());
+
+        // Testpunkt 14: on the last learning day the open posten shows as rest.
+        let s = seite_am(&state, freitag).unwrap();
+        let rest = s.rest.unwrap();
+        assert_eq!(rest.faecher.len(), 1);
+        assert!(rest.verschieben.is_some());
+
+        assert!(rest_vorschlagen_am(&state, freitag, "irgendwas").is_err());
+        let id = rest_vorschlagen_am(&state, freitag, "verschieben").unwrap();
+        let s = seite_am(&state, freitag).unwrap();
+        assert_eq!(s.vorschlaege.len(), 1);
+        assert_eq!(s.vorschlaege[0].id.to_string(), id);
+        assert_eq!(s.vorschlaege[0].quelle.as_deref(), Some("app"));
+        // Nothing moved before the click.
+        assert_eq!(s.plan.unwrap(), plan);
+        // Without `streichen` in the plan there is nothing to drop.
+        assert!(rest_vorschlagen_am(&state, freitag, "streichen").is_err());
+    }
+}

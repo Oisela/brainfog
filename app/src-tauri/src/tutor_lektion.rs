@@ -1,0 +1,537 @@
+//! The lesson as Tauri commands (0.7, K4): start, prepare, Go, Weiter, and the dots of the bar;
+//! also the plan of a big topic in free mode.
+//! The rules are in `lern_core::bretter::plan`; a turn of the tutor is the free tutor's own
+//! (`frage_runde`), with the order the core wrote. Nothing here keeps state: the window
+//! holds the wish and the plan until Go, the log holds everything after it.
+
+use chrono::{DateTime, FixedOffset, Local};
+use lern_core::bretter::plan::{
+    self, Begonnen, LektionAngebot, LektionImChat, LektionPlan, LektionWunsch, PlanStand,
+};
+use lern_core::gefuehrt::FreiChat;
+use lern_core::gefuehrt::TutorPlanStand;
+use lern_core::Vault;
+use lern_ki_http::FREI_OHNE_ANTWORT;
+use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
+use tauri::{Emitter, State};
+
+use crate::tutor::{TutorState, TutorStueck};
+use crate::tutor_frei::{
+    frage_runde, tutor_frei_leeren, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+};
+use crate::{aktueller_vault, AppState};
+
+/// The window on a file of a Cortex or on a Cortex (test point 1): what it offers, that file
+/// already ticked.
+#[tauri::command]
+pub fn tutor_lektion_start(
+    state: State<'_, AppState>,
+    datei: Option<String>,
+    cortex: Option<String>,
+) -> Result<LektionAngebot, String> {
+    let vault = aktueller_vault(&state)?;
+    plan::angebot(&vault, datei.as_deref(), cortex.as_deref()).map_err(|e| e.to_string())
+}
+
+/// What preparing gave: the plan for Go, one line per source read, the tutor's turn, and the
+/// chat it ran in, which Go gets back.
+#[derive(Debug, Clone, Serialize)]
+pub struct LektionVorbereitet {
+    pub plan: LektionPlan,
+    pub gelesen: Vec<String>,
+    pub antwort: FreiErgebnis,
+    pub chat: Option<String>,
+    /// The ID the sections were built under (`wb_abschnitt`, 0.8.9 H5): the bar and the playing read them with it.
+    pub abschnitte: Option<String>,
+}
+
+/// The tutor's question back of the last round and his answer, empty for „Mach einfach“ (LZ1).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Rueckfrage {
+    pub frage: String,
+    pub antwort: String,
+}
+
+/// „Los“: the core reads the sources, the tutor plans in the window (his answer streams to
+/// `kanal`, that is the progress), the core reads the plan out of it. Then „Bereit“. It runs in a
+/// new, empty chat (Main, Nachbesserung 1), which Go carries over to the lesson.
+#[tauri::command]
+pub async fn tutor_lektion_vorbereiten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    wunsch: LektionWunsch,
+    mut kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+    rueckfrage: Option<Rueckfrage>,
+) -> Result<LektionVorbereitet, String> {
+    let vault = aktueller_vault(&state)?;
+    let _ = kanal.send(TutorStueck {
+        text: String::new(),
+        gelesen: None,
+        vorschau: None,
+        aktion: Some("Quelle lesen".into()),
+    });
+    let v = plan::vorbereiten(&vault, &wunsch, Local::now().fixed_offset(), |z| {
+        // A closed window only loses the live line; the answer still carries all of them.
+        let _ = kanal.send(TutorStueck {
+            text: String::new(),
+            gelesen: Some(z.to_string()),
+            vorschau: None,
+            aktion: None,
+        });
+    })
+    .map_err(|e| e.to_string())?;
+    // LZ1, 9: his answer to the question the last round ended with goes into this round's order.
+    let auftrag = match &rueckfrage {
+        Some(r) => plan::auftrag_mit_antwort(&v.auftrag, &r.frage, &r.antwort),
+        None => v.auftrag,
+    };
+    tutor_frei_leeren(state.clone(), tutor.clone()).await?;
+    // Planning draws nothing: no board in sight for this turn.
+    kontext.brett = None;
+    // H5: the app probes each tile the tutor builds (`wb_probe_bitte`) and fills the bar. With no
+    // board open nothing else tells it the log grew, so it is watched while the round runs.
+    let ordner = vault.path(lern_core::bretter::protokoll::ORDNER);
+    let handle = app.clone();
+    let _wache = std::fs::create_dir_all(&ordner).ok().and_then(|()| {
+        lern_core::sync::AenderungsWache::start(&ordner, move || {
+            let _ = handle.emit(crate::brett::VERLAUF_EREIGNIS, ());
+        })
+        .ok()
+    });
+    let runde = frage_runde(
+        app,
+        state,
+        tutor.clone(),
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Vorbereiten,
+    );
+    let antwort = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    // L13 (#1136): a run whose `result` line came empty gets the stand-in sentence; for the plan
+    // that is an empty answer, not one in another shape.
+    let text = if antwort.text == FREI_OHNE_ANTWORT {
+        ""
+    } else {
+        antwort.text.as_str()
+    };
+    let plan = plan::plan_zum_wunsch(text, &wunsch).map_err(|e| e.to_string())?;
+    Ok(LektionVorbereitet {
+        plan,
+        gelesen: v.gelesen,
+        antwort,
+        chat: vorbereitungs_chat(&tutor),
+        abschnitte: v.plan,
+    })
+}
+
+/// L6 (#1101): no connection limits a whole preparation; the subscription only ends after ten
+/// minutes without a line, the API key after its rounds. The spinner must not turn for ever.
+const VORBEREITEN_FRIST: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// `runde`, or after `frist` the round is ended (`abbrechen` stops a `claude` still running) and
+/// he reads why, the window adds „Drück noch einmal Los.“
+async fn bis_frist<T>(
+    frist: std::time::Duration,
+    runde: impl std::future::Future<Output = Result<T, String>>,
+    abbrechen: impl FnOnce(),
+) -> Result<T, String> {
+    match tokio::time::timeout(frist, runde).await {
+        Ok(a) => a,
+        Err(_) => {
+            abbrechen();
+            Err(format!(
+                "Der Tutor ist nach {} Minuten nicht fertig geworden; ich habe abgebrochen.",
+                frist.as_secs() / 60
+            ))
+        }
+    }
+}
+
+pub(crate) fn vorbereitungs_chat(tutor: &TutorState) -> Option<String> {
+    let chat = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
+    chat.id().map(|i| i.to_string())
+}
+
+/// „Go“: always a new whiteboard with the plan, opened, its chat the one of the preparation, so
+/// the pages read there reach the lesson. `chat` is the one `tutor_lektion_vorbereiten` gave.
+/// The first `tutor_lektion_weiter` starts step one.
+#[tauri::command]
+pub async fn tutor_lektion_go(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    wunsch: LektionWunsch,
+    plan: LektionPlan,
+    chat: Option<String>,
+) -> Result<Begonnen, String> {
+    let vault = aktueller_vault(&state)?;
+    let seit = Local::now().fixed_offset();
+    let b = plan::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
+    if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
+        whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
+    }
+    Ok(b)
+}
+
+/// The running chat becomes the new board's chat, only if it is still the preparation's (`von`;
+/// Runde 2, S1: an old chat opened in between stays its own). Whether it did; if not, Go opens
+/// the board with a chat of its own.
+pub(crate) fn nimm_vorbereitung_mit(
+    tutor: &TutorState,
+    vault: &Vault,
+    brett: &str,
+    von: Option<&str>,
+    seit: DateTime<FixedOffset>,
+) -> Result<bool, String> {
+    let mut chat = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
+    let id = chat.id().map(|i| i.to_string());
+    if id.is_none() || id.as_deref() != von {
+        return Ok(false);
+    }
+    chat.zum_neuen_whiteboard(vault, seit)
+        .map_err(|e| e.to_string())?;
+    let gebunden = FreiChat::zum_brett(vault, brett).map_err(|e| e.to_string())?;
+    Ok(gebunden.id() == chat.id())
+}
+
+/// „Weiter“ in a lesson: the core moves to the next dot (or ends the plan), the tutor explains it.
+/// With `nochmal` after a round that failed: the same dot again, nothing written (M2).
+#[tauri::command]
+pub async fn tutor_lektion_weiter(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    nochmal: bool,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+) -> Result<FreiErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let auftrag = match nochmal {
+        true => plan::nochmal(&vault, &brett),
+        false => plan::weiter(&vault, &brett, Local::now().fixed_offset()),
+    }
+    .map_err(|e| e.to_string())?;
+    frage_runde(
+        app,
+        state,
+        tutor,
+        auftrag,
+        kontext,
+        kanal,
+        false,
+        Zweck::Gespraech,
+    )
+    .await
+}
+
+/// Enter on „daraus mache ich drei Schritte“ in free mode (test point 12): the tutor's answer
+/// becomes the plan of the open board, the plan's ID comes back. Then `tutor_lektion_weiter`.
+#[tauri::command]
+pub fn tutor_plan_frei(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+    text: String,
+) -> Result<String, String> {
+    let vault = aktueller_vault(&state)?;
+    let id = plan::plan_frei(&vault, &brett, &text, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())?;
+    *tutor
+        .vorschlag_brett
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(id)
+}
+
+/// „Weiter“ into the next section of a prepared lesson (0.8.9, H5) without the model: the dots
+/// run past the parts of the step that was played to the next step, which is begun. Its index,
+/// or `None` when no step is left: then the model's „Weiter“ ends the lesson as before.
+pub(crate) fn abschnitt_weiter(
+    vault: &Vault,
+    brett: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Option<usize>, String> {
+    loop {
+        let Some(st) = plan::stand(vault, brett).map_err(|e| e.to_string())? else {
+            return Err("Auf diesem Whiteboard läuft keine Lektion.".into());
+        };
+        let jetzt_bei = st
+            .schritte
+            .iter()
+            .position(|s| s.stand == TutorPlanStand::Aktuell);
+        let teil_offen = jetzt_bei.is_some_and(|i| {
+            st.schritte[i]
+                .teile
+                .iter()
+                .any(|t| t.stand == TutorPlanStand::Kommend)
+        });
+        let neu = st
+            .schritte
+            .iter()
+            .position(|s| s.stand == TutorPlanStand::Kommend);
+        if st.fertig || (!teil_offen && neu.is_none()) {
+            return Ok(None);
+        }
+        // The order for the dot is the model's; played from the section, nobody reads it.
+        plan::weiter(vault, brett, jetzt).map_err(|e| e.to_string())?;
+        if !teil_offen {
+            return Ok(neu);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn tutor_lektion_abschnitt(
+    state: State<'_, AppState>,
+    brett: String,
+) -> Result<Option<usize>, String> {
+    abschnitt_weiter(
+        &aktueller_vault(&state)?,
+        &brett,
+        Local::now().fixed_offset(),
+    )
+}
+
+/// The dots of the bar on a board (test point 3); `None` without a plan, or while a fresh plan
+/// proposal waits for Enter/rejection on `brett` (Z4-K, item 5).
+fn plan_stand(vault: &Vault, tutor: &TutorState, brett: &str) -> Result<Option<PlanStand>, String> {
+    if tutor
+        .vorschlag_brett
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        == Some(brett)
+    {
+        return Ok(None);
+    }
+    plan::stand(vault, brett).map_err(|e| e.to_string())
+}
+
+/// The dots of the bar on a board (test point 3); `None` without a plan.
+#[tauri::command]
+pub fn tutor_lektion_stand(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+) -> Result<Option<PlanStand>, String> {
+    let vault = aktueller_vault(&state)?;
+    plan_stand(&vault, &tutor, &brett)
+}
+
+/// The lesson the tutor started in the chat (Z2b-K, Z-E1), for the window: the last
+/// `wb_lektion_start` with no lesson begun after it. The app hears of it through the event of
+/// the log (`brett::VERLAUF_EREIGNIS`).
+#[tauri::command]
+pub fn tutor_lektion_im_chat(state: State<'_, AppState>) -> Result<Option<LektionImChat>, String> {
+    let vault = aktueller_vault(&state)?;
+    plan::lektion_im_chat(&vault).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tutor_frei::merke;
+    use lern_core::dateien;
+    use std::sync::atomic::Ordering;
+
+    /// L6 (#1101): a preparation that does not end is stopped after its time, with a sentence
+    /// for him; one in time is left alone.
+    #[test]
+    fn a_preparation_past_its_time_is_stopped_with_a_plain_sentence() {
+        let kurz = std::time::Duration::from_millis(20);
+        let gestoppt = std::cell::Cell::new(false);
+        let e = tauri::async_runtime::block_on(bis_frist(
+            kurz,
+            std::future::pending::<Result<(), String>>(),
+            || gestoppt.set(true),
+        ))
+        .unwrap_err();
+        assert!(gestoppt.get());
+        assert_eq!(
+            e,
+            "Der Tutor ist nach 0 Minuten nicht fertig geworden; ich habe abgebrochen."
+        );
+        let gestoppt = std::cell::Cell::new(false);
+        let ok =
+            tauri::async_runtime::block_on(bis_frist(kurz, async { Ok(7) }, || gestoppt.set(true)));
+        assert_eq!(ok, Ok(7));
+        assert!(!gestoppt.get());
+    }
+
+    /// M1: what the preparation read (its exchange in the chat) is the lesson's chat after Go.
+    #[test]
+    fn go_carries_the_chat_of_the_preparation_over_to_the_new_board() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("T3")).unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::schalter_setzen(&v, vid, "T3", dateien::Schalter::Cortex, true).unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "cortex": "T3", "was": "Gauß",
+            "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}}))
+        .unwrap();
+        let plan = plan::plan_aus("Titel: Gauß\n1. Fluss").unwrap();
+        let jetzt = || Local::now().fixed_offset();
+
+        // Nothing in the running chat: nothing to carry, Go opens the board as before.
+        let t = TutorState::default();
+        let b = plan::beginne(&v, &wunsch, &plan, jetzt()).unwrap();
+        assert!(!nimm_vorbereitung_mit(&t, &v, &b.kopf.id, None, jetzt()).unwrap());
+
+        let stand = t.frei_stand.load(Ordering::SeqCst);
+        merke(
+            &t,
+            &v,
+            stand,
+            jetzt(),
+            "Bereite vor … [Seite 12] Gauß",
+            "Titel: Gauß",
+            "m",
+            "a",
+            None,
+        )
+        .unwrap();
+        let vorbereitet = vorbereitungs_chat(&t);
+        assert!(vorbereitet.is_some());
+
+        // Runde 2, S1: another chat running at Go (an old one opened from the list) stays out.
+        let seit = jetzt();
+        let b = plan::beginne(&v, &wunsch, &plan, seit).unwrap();
+        let fremd = Some(lern_core::Id::new().to_string());
+        assert!(!nimm_vorbereitung_mit(&t, &v, &b.kopf.id, fremd.as_deref(), seit).unwrap());
+        assert!(FreiChat::zum_brett(&v, &b.kopf.id)
+            .unwrap()
+            .verlauf()
+            .is_empty());
+
+        let seit = jetzt();
+        let b = plan::beginne(&v, &wunsch, &plan, seit).unwrap();
+        assert!(nimm_vorbereitung_mit(&t, &v, &b.kopf.id, vorbereitet.as_deref(), seit).unwrap());
+        let chat = FreiChat::zum_brett(&v, &b.kopf.id).unwrap();
+        assert!(chat.verlauf()[0].frage.contains("[Seite 12]"));
+    }
+
+    /// H5: „Weiter“ of a played section runs past the parts of its step and begins the next step;
+    /// after the last one it gives `None` and writes nothing, the model's „Weiter“ ends the lesson.
+    #[test]
+    fn a_section_weiter_begins_the_next_step_past_the_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "was": "Gauß",
+            "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}}))
+        .unwrap();
+        let plan =
+            plan::plan_aus("Titel: Gauß\n1. Fluss\n   - Hülle\n   - Deckel\n2. Feld").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = plan::beginne(&v, &wunsch, &plan, jetzt).unwrap();
+        let aktuell = || {
+            let st = plan::stand(&v, &b.kopf.id).unwrap().unwrap();
+            let s = st
+                .schritte
+                .iter()
+                .position(|s| s.stand == TutorPlanStand::Aktuell);
+            let t = s.and_then(|s| {
+                st.schritte[s]
+                    .teile
+                    .iter()
+                    .position(|t| t.stand == TutorPlanStand::Aktuell)
+            });
+            (s, t)
+        };
+        assert_eq!(abschnitt_weiter(&v, &b.kopf.id, jetzt), Ok(Some(0)));
+        assert_eq!(aktuell(), (Some(0), Some(0)));
+        assert_eq!(abschnitt_weiter(&v, &b.kopf.id, jetzt), Ok(Some(1)));
+        assert_eq!(aktuell(), (Some(1), None));
+        assert_eq!(abschnitt_weiter(&v, &b.kopf.id, jetzt), Ok(None));
+        assert!(!plan::stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
+    }
+
+    /// Review #566, finding 1: the kind comes only from what he types, never from the core's
+    /// order for a step, even when its words would name one.
+    #[test]
+    fn a_step_of_the_lesson_forces_no_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "was": "Gauß",
+            "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}}))
+        .unwrap();
+        let plan = plan::plan_aus("Titel: Gauß\n1. Rechne den Fluss").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = plan::beginne(&v, &wunsch, &plan, jetzt).unwrap();
+        let auftrag = plan::weiter(&v, &b.kopf.id, jetzt).unwrap();
+        assert!(
+            lern_core::bretter::arten::aus_auftrag(&auftrag).is_some(),
+            "{auftrag}"
+        );
+        assert_eq!(crate::tutor_frei::getippt(&auftrag, false), "");
+        assert_eq!(crate::tutor_frei::getippt("Rechne!", true), "Rechne!");
+    }
+
+    /// Z4-K, item 5: a proposal over a running lesson hides the old plan from `plan_stand` so the
+    /// proposal card appears, without ending the lesson in the log. Rejecting it brings the old
+    /// lesson back; accepting it via `plan_frei` ends the old lesson and starts the new free plan.
+    #[test]
+    fn proposal_hides_running_lesson_without_ending_it_until_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "was": "Gauß",
+            "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}}))
+        .unwrap();
+        let lektion = plan::plan_aus("Titel: Gauß\n1. Fluss\n2. Anwendung").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = plan::beginne(&v, &wunsch, &lektion, jetzt).unwrap();
+        plan::weiter(&v, &b.kopf.id, jetzt).unwrap();
+
+        let t = TutorState::default();
+        assert_eq!(
+            plan_stand(&v, &t, &b.kopf.id).unwrap().unwrap().plan,
+            b.plan
+        );
+
+        // Proposal arrives: `plan_stand` returns `None` (so frontend `planDran` becomes
+        // `"vorschlag"`), while the log still has the old lesson running (`fertig == false`).
+        *t.vorschlag_brett.lock().unwrap() = Some(b.kopf.id.clone());
+        assert!(plan_stand(&v, &t, &b.kopf.id).unwrap().is_none());
+        assert!(!plan::stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
+
+        // Proposal rejected (next round clears `vorschlag_brett`): old lesson is still running
+        // and continues at step 2.
+        *t.vorschlag_brett.lock().unwrap() = None;
+        let zurueck = plan_stand(&v, &t, &b.kopf.id).unwrap().unwrap();
+        assert_eq!(zurueck.plan, b.plan);
+        assert!(!zurueck.fertig);
+        let schritt2 = plan::weiter(&v, &b.kopf.id, jetzt).unwrap();
+        assert!(
+            schritt2.contains("Schritt 2 von 2: „Anwendung“"),
+            "{schritt2}"
+        );
+
+        // Proposal arrives again and is accepted: `plan_frei` ends the old lesson and clears flag.
+        *t.vorschlag_brett.lock().unwrap() = Some(b.kopf.id.clone());
+        let neu = plan::plan_frei(
+            &v,
+            &b.kopf.id,
+            "Daraus mache ich 2 Schritte:\n1. Idee\n2. Rechnung\nPasst das?",
+            jetzt,
+        )
+        .unwrap();
+        *t.vorschlag_brett.lock().unwrap() = None;
+        let nach = plan_stand(&v, &t, &b.kopf.id).unwrap().unwrap();
+        assert_eq!(nach.plan, neu);
+        assert_eq!(nach.ablauf, "frei");
+        assert!(!nach.fertig);
+    }
+}

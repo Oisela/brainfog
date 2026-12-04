@@ -1,0 +1,249 @@
+/* Tabs of the open notes and the quick switcher. The division and spacing follow the Lichtbank
+   design system (docs/design/lichtbank/A-Notizen.dc.html): clean tabstrip, active tab joins page. */
+
+/* ---- Tabs ---- */
+/* The top of the sheet (entwuerfe/gesamt): the open notes as words, the shown one underlined in
+   the accent; on the right the save word and the actions. Narrow, the actions wrap below. */
+.tab-leiste {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s3);
+  min-width: 0;
+  min-height: var(--knopf-h);
+  padding: 0 var(--s4);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+  box-sizing: border-box;
+}
+.tab-rand-links {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.tabs {
+  flex: 1 1 12rem;
+  display: flex;
+  align-items: stretch;
+  gap: var(--s1);
+  min-width: 0;
+  align-self: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+.tab {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  max-width: 240px;
+  min-width: 96px;
+  min-height: var(--knopf-h);
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  transition: color 0.15s ease-out;
+  box-sizing: border-box;
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab[data-aktiv] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--accent);
+}
+.tab-name {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 24px;
+  padding: 0 var(--s1) 0 var(--s3);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  font-weight: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tab-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tab-zu {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  min-width: 24px;
+  margin-right: var(--s1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+  cursor: pointer;
+}
+.tab:hover .tab-zu,
+.tab[data-aktiv] .tab-zu,
+.tab-zu:focus-visible {
+  opacity: 1;
+}
+.tab-zu:hover,
+.tab-zu:focus-visible {
+  background: var(--faint);
+  color: var(--ink);
+  outline: 2px solid var(--accent);
+}
+@media (hover: none) {
+  .tab-zu {
+    opacity: 1;
+  }
+}
+
+/* Right-side actions in the tab strip: status and three-dots menu */
+.tab-rand-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+  padding: var(--s1) 0;
+}
+/* The actions are small and quiet; a column that is open shows it on its button. */
+.tab-leiste button:not(.tab-name):not(.tab-zu) {
+  min-height: var(--knopf-h-klein);
+  border-color: transparent;
+  background: transparent;
+}
+.tab-leiste button:not(.tab-name):not(.tab-zu):hover {
+  background: var(--faint);
+}
+.tab-leiste button:not(.tab-name):not(.tab-zu)[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.tab-leiste .diktat-knopf {
+  width: var(--knopf-h-klein);
+}
+.tab-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ok);
+  white-space: nowrap;
+}
+.tab-status.fehler {
+  color: var(--bad);
+}
+.tab-status.gedaempft {
+  color: var(--muted);
+}
+.tab-status svg {
+  flex: none;
+}
+
+/* ---- Quick switcher ---- */
+.wechsler-schleier {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-vollbild);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh var(--s4) var(--s4);
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.wechsler {
+  width: min(560px, 100%);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--ink) 22%, transparent);
+  overflow: hidden;
+}
+.wechsler-feld {
+  flex: none;
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  background: none;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  color: var(--ink);
+}
+.wechsler-feld:focus,
+.wechsler-feld:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.wechsler-liste {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+  margin: 0;
+  padding: var(--s1);
+}
+.wechsler-liste > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-height: 32px;
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.wechsler-liste > li:hover {
+  background: var(--faint);
+}
+.wechsler-liste > li[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.wechsler-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wechsler-pfad {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.wechsler-leer,
+.wechsler-fuss {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+}
+.wechsler-fuss {
+  border-top: 1px solid var(--rule);
+}
+.wechsler-fuss kbd + kbd {
+  margin-left: 2px;
+}

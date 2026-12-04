@@ -1,0 +1,18 @@
+/target/
+node_modules/
+dist/
+# Built for the installer by scripts/lern-mcp-bauen.mjs
+app/src-tauri/binaries/
+.lern/
+# Never commit binaries or private study material
+*.pdf
+*.zip
+*.xopp
+quellen/dateien/
+import/
+.env
+# Screenshots from scripts/ui-bilder.sh
+/ui-bilder/
+__pycache__/
+# Evidence file of scripts/sandbox-selbsttest.sh (scripts/bau/pruefe-alles.sh writes it to the repo root)
+/sandbox-nachweis.json

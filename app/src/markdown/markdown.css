@@ -1,0 +1,134 @@
+/* Reading text: font and size from the settings (Textschrift, Lesemodus, Schriftgröße). */
+.lesetext {
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  line-height: 1.6;
+  color: var(--text);
+  max-width: var(--zeile-max);
+}
+:root[data-lesemodus="an"] .lesetext {
+  font-size: calc(var(--lesetext) + 2px);
+}
+.lesetext > * {
+  margin: 0;
+}
+.lesetext > * + * {
+  margin-top: var(--s3);
+}
+.lesetext > h2,
+.lesetext > h3 {
+  margin-top: var(--s6);
+}
+.lesetext > h2 + *,
+.lesetext > h3 + * {
+  margin-top: var(--s2);
+}
+.lesetext h2,
+.lesetext h3 {
+  line-height: 1.3;
+}
+.lesetext h2 {
+  font-size: var(--t-xl);
+}
+.lesetext h3 {
+  font-size: var(--t-l);
+}
+.lesetext h4,
+.lesetext h5,
+.lesetext h6 {
+  font-family: var(--sans);
+  font-size: inherit;
+  margin: 0;
+}
+
+.lesetext ul,
+.lesetext ol {
+  padding-left: var(--s6);
+}
+.lesetext li + li {
+  margin-top: var(--s1);
+}
+.lesetext li > p {
+  margin: 0;
+}
+
+.lesetext blockquote {
+  padding-left: var(--s4);
+  border-left: 1px solid var(--rand);
+  color: var(--gedaempft);
+}
+
+.lesetext code {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  background: var(--flaeche);
+  border-radius: var(--r1);
+  padding: 0 var(--s1);
+}
+.lesetext pre {
+  background: var(--flaeche);
+  border: 1px solid var(--rand);
+  border-radius: var(--r2);
+  padding: var(--s3) var(--s4);
+  overflow-x: auto;
+}
+.lesetext pre code {
+  background: none;
+  padding: 0;
+}
+
+.lesetext hr {
+  border: none;
+  border-top: 1px solid var(--rand);
+  margin: var(--s6) 0;
+}
+
+.lesetext table {
+  border-collapse: collapse;
+}
+.lesetext th,
+.lesetext td {
+  border: 1px solid var(--rand);
+  padding: var(--s1) var(--s3);
+  text-align: left;
+}
+
+/* Links: underlined, no color. Internal ones are calmer than web links. */
+.lesetext a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--gedaempft);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.lesetext a:hover {
+  text-decoration-color: var(--text);
+}
+.lesetext a.verweis {
+  text-decoration-style: dotted;
+}
+
+/* New term for the lesson player: `==Begriff==` and `\neu{…}` in formulas. */
+.neu {
+  background: var(--neu);
+  border-radius: var(--r1);
+}
+.lesetext mark.neu {
+  color: inherit;
+  padding: 0 var(--s1);
+}
+
+/* Formulas: long display formulas scroll instead of breaking the layout. */
+.lesetext .katex-display {
+  margin: var(--s4) 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.lesetext .katex {
+  font-size: 1.1em;
+}
+.lesetext .katex-error {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  color: var(--gedaempft);
+}

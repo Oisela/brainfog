@@ -1,0 +1,1055 @@
+//! Generated exams (`art: ki_probe`, `docs/format/ki-probe.md`).
+//!
+//! An exam written by an AI holds its own task texts, in the body of one file: nothing of it
+//! appears as a task of a topic, and it goes away as a whole. Two ways lead here, the MCP bridge
+//! and the button in the app, and both end in [`pruefe`]. The transport of the app way lives in
+//! `lern-ki-http`; what the model sees and what comes back into the vault is decided here.
+//!
+//! An exam kept back (`unberuehrt`) never reaches a model: neither its tasks nor the lessons
+//! that hold them are part of the context.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use chrono::NaiveDate;
+use serde::Serialize;
+use serde_json::{json, Value};
+use serde_yaml::{Mapping, Value as Yaml};
+
+use crate::altpruefung::{self, Art, KiBeleg, Pruefung};
+use crate::atomic::write_atomic_new;
+use crate::ausblick::{self, ProbePlan};
+use crate::bruecke::MAX_TEXT;
+use crate::error::Error;
+use crate::frontmatter::{self, Document};
+use crate::ki::{self, KiFehler, Prompt};
+use crate::objekte::{self, Typ};
+use crate::probepruefung;
+use crate::{angaben, eingang, log, slug, uebersicht, Id, Vault};
+
+/// The tool the model hands the exam in with.
+pub const WERKZEUG: &str = "probe_abgeben";
+/// Name of the prompt in `prompts/tutor/` that overrides the bundled one.
+pub const PROMPT_NAME: &str = "ki-probe";
+pub const STANDARD_PROMPT: &str = include_str!("ki/ki-probe.md");
+
+/// A large exam is no reason for a large context: enough for the style, not the whole subject.
+const MAX_KONTEXT: usize = 60_000;
+const MAX_THEMA_TEXT: usize = 1_500;
+const MAX_KNOTEN_JE_THEMA: usize = 15;
+const MAX_BEISPIELE: usize = 6;
+const MAX_BEISPIEL_TEXT: usize = 800;
+const MAX_TEILE: usize = 30;
+const MAX_AUFGABE: usize = 8 * 1024;
+const MAX_LOESUNG: usize = 16 * 1024;
+
+/// The texts of one part, from the body of the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TeilText {
+    pub aufgabe: String,
+    pub loesung: String,
+}
+
+#[derive(Default)]
+struct Gelesen {
+    teile: BTreeMap<String, TeilText>,
+    fehler: Vec<String>,
+}
+
+/// One part is `## <nr>` with `:::frage` and `:::loesung`; text before the first part is free.
+fn lesen(body: &str) -> Gelesen {
+    let mut g = Gelesen::default();
+    let mut nr: Option<String> = None;
+    let mut block: Option<bool> = None;
+    let mut puffer: Vec<&str> = Vec::new();
+    let mut code = false;
+    for z in body.lines() {
+        let t = z.trim_end();
+        if t.trim_start().starts_with("```") {
+            code = !code;
+        }
+        match block {
+            Some(frage) if !code && t == ":::" => {
+                let text = puffer.join("\n").trim().to_string();
+                puffer.clear();
+                block = None;
+                if let Some(n) = &nr {
+                    let e = g.teile.entry(n.clone()).or_default();
+                    let ziel = if frage {
+                        &mut e.aufgabe
+                    } else {
+                        &mut e.loesung
+                    };
+                    *ziel = text;
+                }
+            }
+            Some(_) => puffer.push(z),
+            None if code => {}
+            None if t == ":::frage" || t == ":::loesung" => {
+                if nr.is_none() {
+                    g.fehler
+                        .push(format!("`{t}` steht vor der ersten Teilaufgabe"));
+                }
+                block = Some(t == ":::frage");
+            }
+            None if z.starts_with("## ") => {
+                let name = z[3..].trim().to_string();
+                if g.teile.contains_key(&name) {
+                    g.fehler.push(format!("`## {name}` steht zweimal im Text"));
+                }
+                g.teile.entry(name.clone()).or_default();
+                nr = Some(name);
+            }
+            None => {}
+        }
+    }
+    if block.is_some() {
+        g.fehler
+            .push("Ein Block `:::` ist nicht geschlossen".into());
+    }
+    g
+}
+
+/// The texts of all parts, by number. Tolerant, as for reading: [`pruefe`] reports what is wrong.
+pub fn teile(body: &str) -> BTreeMap<String, TeilText> {
+    lesen(body).teile
+}
+
+/// Everything that makes a generated exam invalid, in German, for the MCP findings and the app.
+/// `neu`: the text comes from outside; what the learner confirmed may stay `geprueft` in the
+/// file, but nothing that arrives may claim it.
+pub fn pruefe(doc: &Document, neu: bool) -> Vec<String> {
+    let mut f = Vec::new();
+    let get = |k: &str| doc.meta.get(k).filter(|v| !v.is_null());
+    match (doc.get_str("ki").map(str::trim), neu) {
+        (Some("ungeprueft"), _) | (Some("geprueft"), false) => {}
+        (Some("geprueft"), true) => f.push(
+            "`ki: geprueft` setzt nur der Nutzer in der App; was neu ankommt, ist `ki: ungeprueft`"
+                .to_string(),
+        ),
+        _ => f.push("`ki: ungeprueft` ist Pflicht".to_string()),
+    }
+    for (feld, warum) in [
+        ("datum", "sie wurde nie geschrieben"),
+        ("prof", "kein Prof hat sie gestellt"),
+        ("link", "sie hat kein Aufgabenblatt"),
+        ("herkunft", "das setzt nur ein Import"),
+    ] {
+        if get(feld).is_some() {
+            f.push(format!(
+                "`{feld}` gehört nicht in eine KI-Probeprüfung: {warum}"
+            ));
+        }
+    }
+    if neu && get("ki_bestaetigt").is_some() {
+        f.push("`ki_bestaetigt` schreibt nur die App".into());
+    }
+    if altpruefung::verdeckt(doc) {
+        f.push("`unberuehrt` gibt es nur bei echten Prüfungen".into());
+    }
+    if !get("dauer")
+        .and_then(Yaml::as_u64)
+        .is_some_and(|d| (1..=600).contains(&d))
+    {
+        f.push("`dauer` fehlt: ganze Minuten, die Uhr braucht sie".into());
+    }
+    let liste = match get("teilaufgaben") {
+        Some(Yaml::Sequence(l)) if !l.is_empty() => l,
+        _ => {
+            f.push("`teilaufgaben` fehlen".into());
+            return f;
+        }
+    };
+    if liste.len() > MAX_TEILE {
+        f.push(format!("Mehr als {MAX_TEILE} Teilaufgaben"));
+    }
+    let gelesen = lesen(&doc.body);
+    f.extend(gelesen.fehler);
+    let mut genannt = BTreeSet::new();
+    let mut summe = 0.0;
+    for t in liste {
+        let nr = match t.get("nr") {
+            Some(Yaml::String(s)) => s.trim().to_string(),
+            Some(Yaml::Number(n)) => n.to_string(),
+            _ => continue, // reported by the exam check
+        };
+        let punkte = t.get("punkte").and_then(Yaml::as_f64).unwrap_or(0.0);
+        summe += punkte;
+        if punkte <= 0.0 {
+            f.push(format!(
+                "Teilaufgabe {nr}: `punkte` müssen größer als 0 sein"
+            ));
+        }
+        let themen = t.get("themen").and_then(Yaml::as_sequence);
+        if themen.is_none_or(|l| l.is_empty()) {
+            f.push(format!(
+                "Teilaufgabe {nr}: `themen` fehlt; ohne Thema steht nichts im Lernstand"
+            ));
+        }
+        if t.get("lektionen").is_some_and(|l| !l.is_null()) {
+            f.push(format!(
+                "Teilaufgabe {nr}: keine `lektionen`, die Texte stehen in der Datei selbst"
+            ));
+        }
+        match gelesen.teile.get(&nr) {
+            None => f.push(format!("Teilaufgabe {nr}: `## {nr}` fehlt im Text")),
+            Some(text) => {
+                if text.aufgabe.is_empty() {
+                    f.push(format!("Teilaufgabe {nr}: `:::frage` fehlt oder ist leer"));
+                }
+                if text.loesung.is_empty() {
+                    f.push(format!(
+                        "Teilaufgabe {nr}: `:::loesung` fehlt oder ist leer; ohne sie gibt es keine Selbstkorrektur"
+                    ));
+                }
+            }
+        }
+        genannt.insert(nr);
+    }
+    for nr in gelesen.teile.keys().filter(|n| !genannt.contains(*n)) {
+        f.push(format!(
+            "`## {nr}` steht im Text, aber nicht in `teilaufgaben`"
+        ));
+    }
+    if let Some(max) = get("max").and_then(Yaml::as_f64) {
+        if (max - summe).abs() > 1e-9 {
+            f.push(format!("`max` ist {max}, die Teilaufgaben ergeben {summe}"));
+        }
+    }
+    f
+}
+
+// ---------------------------------------------------------------------------
+// The way through the app
+
+#[derive(Debug, thiserror::Error)]
+pub enum KiProbeFehler {
+    #[error("Für dieses Fach gibt es noch keine Themen, also keine Grundlage.")]
+    OhneThemen,
+    #[error("Die Antwort passt nicht, es wurde nichts gespeichert: {}", .0.join("; "))]
+    Ungueltig(Vec<String>),
+    #[error(transparent)]
+    Ki(#[from] KiFehler),
+    #[error(transparent)]
+    Kern(#[from] Error),
+}
+
+/// What a generated exam is written from. Shown before anything is paid.
+#[derive(Debug, Clone)]
+pub struct Auftrag {
+    pub fach: String,
+    pub ordner: PathBuf,
+    pub plan: ProbePlan,
+    pub prompt: Prompt,
+    /// What the vault knows, already without anything kept back.
+    pub kontext: String,
+    /// Number of the new exam among the generated ones.
+    pub nummer: usize,
+    pub heute: NaiveDate,
+}
+
+fn gekuerzt(text: &str, max: usize) -> &str {
+    let mut ende = max.min(text.len());
+    while !text.is_char_boundary(ende) {
+        ende -= 1;
+    }
+    &text[..ende]
+}
+
+fn stoff(vault: &Vault, plan: &ProbePlan) -> crate::Result<String> {
+    let (knoten, _) = objekte::list(vault, Typ::Knoten)?;
+    let (themen, _) = objekte::list(vault, Typ::Thema)?;
+    let mut t = String::new();
+    for p in &plan.themen {
+        t.push_str(&format!("### {}\n\n", p.titel));
+        if let Some(o) = themen
+            .iter()
+            .find(|o| o.id().is_some_and(|i| i.to_string() == p.thema))
+        {
+            let text = o.doc.body.trim();
+            if !text.is_empty() {
+                t.push_str(&format!("{}\n\n", gekuerzt(text, MAX_THEMA_TEXT)));
+            }
+        }
+        let gehoert = |o: &&objekte::Objekt| {
+            o.doc
+                .meta
+                .get("themen")
+                .and_then(Yaml::as_sequence)
+                .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(p.thema.as_str())))
+        };
+        for k in knoten.iter().filter(gehoert).take(MAX_KNOTEN_JE_THEMA) {
+            let aussage = k.doc.get_str("aussage").unwrap_or_default();
+            t.push_str(&format!("- {}: {aussage}\n", k.titel()));
+        }
+        t.push('\n');
+    }
+    Ok(t)
+}
+
+/// Style samples from real, visible exams. The exam kept back is out by [`ausblick::belege`].
+fn beispiele(pruefungen: &[Pruefung]) -> String {
+    let mut t = String::new();
+    let teile = ausblick::belege(pruefungen).flat_map(|p| &p.teilaufgaben);
+    for a in teile
+        .filter(|a| !a.altaufgaben.is_empty())
+        .take(MAX_BEISPIELE)
+    {
+        for text in &a.altaufgaben {
+            t.push_str(&format!(
+                "- {} Punkte: {}\n",
+                a.punkte,
+                gekuerzt(text.aufgabe.trim(), MAX_BEISPIEL_TEXT)
+            ));
+        }
+    }
+    if t.is_empty() {
+        for a in ausblick::belege(pruefungen)
+            .flat_map(|p| &p.teilaufgaben)
+            .filter(|a| a.titel.is_some())
+            .take(MAX_BEISPIELE * 3)
+        {
+            t.push_str(&format!(
+                "- {} Punkte: {}\n",
+                a.punkte,
+                a.titel.as_deref().unwrap_or_default()
+            ));
+        }
+    }
+    t
+}
+
+/// What a model gets to see for a subject. The exam kept back has no way in here.
+fn kontext(
+    vault: &Vault,
+    fach: &Document,
+    plan: &ProbePlan,
+    pruefungen: &[Pruefung],
+) -> crate::Result<String> {
+    let mut t = format!(
+        "# Fach\n\n{}\n\n# Plan\n\nDauer: {} Minuten, Höchstpunktzahl: {}.\n\n",
+        fach.get_str("titel").unwrap_or_default(),
+        plan.dauer_min,
+        plan.max
+    );
+    // What the tab "Prüfung" says about the coming exam (0.8.20, F2).
+    let a = angaben::lies(fach).unwrap_or_default();
+    if let Some(p) = a.prof {
+        t.push_str(&format!("Prüfer: {p}\n\n"));
+    }
+    if let Some(form) = a.form {
+        let teile = [
+            form.art,
+            form.dauer.map(|d| format!("{d} Minuten")),
+            form.punkte.map(|p| format!("{p} Punkte")),
+            form.text,
+        ];
+        let teile: Vec<String> = teile.into_iter().flatten().collect();
+        t.push_str(&format!("Form: {}\n\n", teile.join(", ")));
+    }
+    if let Some(text) = a.hilfsmittel.and_then(|h| h.text.or(h.modus)) {
+        t.push_str(&format!("Hilfsmittel in der Prüfung: {text}\n\n"));
+    }
+    if let Some(erlaubt) = a.taschenrechner {
+        let wort = if erlaubt { "erlaubt" } else { "nicht erlaubt" };
+        t.push_str(&format!("Taschenrechner: {wort}\n\n"));
+    }
+    for p in &plan.themen {
+        t.push_str(&format!(
+            "- Thema `{}`: {}, {} Punkte ({})\n",
+            p.thema, p.titel, p.punkte, p.grund
+        ));
+    }
+    t.push_str("\n# Was der Vault dazu weiß\n\n## Stoff\n\n");
+    t.push_str(&stoff(vault, plan)?);
+    let proben = beispiele(pruefungen);
+    if !proben.is_empty() {
+        t.push_str("## Beispiele echter Prüfungen\n\n");
+        t.push_str(&proben);
+        t.push('\n');
+    }
+    let schon: Vec<&str> = pruefungen
+        .iter()
+        .filter(|p| !p.art.ist_echt())
+        .flat_map(|p| &p.teilaufgaben)
+        .filter_map(|a| a.titel.as_deref())
+        .collect();
+    if !schon.is_empty() {
+        t.push_str("## Schon erzeugt, bitte nicht wiederholen\n\n");
+        for s in schon {
+            t.push_str(&format!("- {s}\n"));
+        }
+    }
+    Ok(gekuerzt(&t, MAX_KONTEXT).to_string())
+}
+
+/// Puts together what a generated exam is written from. Reads only; nothing is paid yet.
+pub fn auftrag(
+    vault: &Vault,
+    fach_id: &str,
+    heute: NaiveDate,
+    dauer_min: Option<u32>,
+) -> Result<Auftrag, KiProbeFehler> {
+    let ordner = uebersicht::fach_verzeichnis(vault, fach_id)?
+        .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
+    let plan = ausblick::lage(vault, fach_id, heute, dauer_min)?
+        .plan
+        .ok_or(KiProbeFehler::OhneThemen)?;
+    let (pruefungen, _) = altpruefung::lade_fach(&ordner)?;
+    let doc = frontmatter::read(&ordner.join("fach.md"))?;
+    Ok(Auftrag {
+        fach: fach_id.to_string(),
+        kontext: kontext(vault, &doc, &plan, &pruefungen)?,
+        prompt: ki::lade_prompt_mit(vault, PROMPT_NAME, STANDARD_PROMPT)?,
+        nummer: pruefungen.iter().filter(|p| !p.art.ist_echt()).count() + 1,
+        heute,
+        ordner,
+        plan,
+    })
+}
+
+/// The tool of the Messages API. Its input is the exam; [`annehmen`] checks every field.
+pub fn werkzeug() -> Value {
+    json!([{
+        "name": WERKZEUG,
+        "description": "Gibt die fertige Probeprüfung ab. Genau einmal aufrufen, mit allen Teilaufgaben.",
+        "input_schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["teilaufgaben"],
+            "properties": {
+                "teilaufgaben": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["nr", "titel", "punkte", "thema", "aufgabe", "loesung"],
+                        "properties": {
+                            "nr": {"type": "string", "description": "z. B. 1 oder 2b, eindeutig"},
+                            "titel": {"type": "string", "description": "kurz, eine Zeile"},
+                            "punkte": {"type": "number", "description": "ganz oder halb"},
+                            "thema": {"type": "string", "description": "Thema-ID aus dem Plan"},
+                            "aufgabe": {"type": "string", "description": "Aufgabenstellung als Markdown"},
+                            "loesung": {"type": "string", "description": "ganzer Lösungsweg als Markdown"},
+                        },
+                    },
+                },
+            },
+        },
+    }])
+}
+
+struct Teil {
+    nr: String,
+    titel: String,
+    punkte: f64,
+    thema: String,
+    aufgabe: String,
+    loesung: String,
+}
+
+fn nr_gueltig(nr: &str) -> bool {
+    !nr.is_empty()
+        && nr.len() <= 8
+        && nr.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && nr
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+}
+
+/// A line the file format reads as structure must not come out of a model's text.
+fn zeilen_fehler(text: &str) -> Option<&'static str> {
+    text.lines().find_map(|z| {
+        if z.starts_with("## ") {
+            Some("eine Zeile beginnt mit `## `")
+        } else if z.trim_start().starts_with(":::") {
+            Some("eine Zeile beginnt mit `:::`")
+        } else if z.trim_start().starts_with("```") {
+            Some("Code-Blöcke gehören nicht in eine Prüfung")
+        } else {
+            None
+        }
+    })
+}
+
+fn teil_lesen(wert: &Value, plan: &ProbePlan, f: &mut Vec<String>) -> Option<Teil> {
+    let Some(o) = wert.as_object() else {
+        f.push("Eine Teilaufgabe ist kein Objekt".into());
+        return None;
+    };
+    const FELDER: [&str; 6] = ["nr", "titel", "punkte", "thema", "aufgabe", "loesung"];
+    if let Some(k) = o.keys().find(|k| !FELDER.contains(&k.as_str())) {
+        f.push(format!("Unbekanntes Feld `{k}`"));
+    }
+    let text = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+    };
+    let nr = text("nr").to_string();
+    if !nr_gueltig(&nr) {
+        f.push(format!("Ungültige Nummer {nr:?}"));
+        return None;
+    }
+    let titel = text("titel");
+    if eingang::check_title(titel).is_err() || titel.contains(":::") {
+        f.push(format!("Teilaufgabe {nr}: ungültiger Titel"));
+    }
+    let punkte = o.get("punkte").and_then(Value::as_f64).unwrap_or(0.0);
+    if !(punkte > 0.0 && punkte.is_finite() && (punkte * 2.0).fract() == 0.0) {
+        f.push(format!(
+            "Teilaufgabe {nr}: Punkte sind ganz oder halb und größer als 0"
+        ));
+    }
+    let thema = text("thema");
+    if !plan.themen.iter().any(|t| t.thema == thema) {
+        f.push(format!(
+            "Teilaufgabe {nr}: Thema {thema:?} steht nicht im Plan"
+        ));
+    }
+    for (name, wert, max) in [
+        ("aufgabe", text("aufgabe"), MAX_AUFGABE),
+        ("loesung", text("loesung"), MAX_LOESUNG),
+    ] {
+        if wert.is_empty() {
+            f.push(format!("Teilaufgabe {nr}: `{name}` fehlt"));
+        } else if wert.len() > max {
+            f.push(format!("Teilaufgabe {nr}: `{name}` ist zu lang"));
+        } else if let Some(warum) = zeilen_fehler(wert) {
+            f.push(format!("Teilaufgabe {nr}: `{name}`: {warum}"));
+        }
+    }
+    Some(Teil {
+        titel: titel.to_string(),
+        punkte,
+        thema: thema.to_string(),
+        aufgabe: text("aufgabe").to_string(),
+        loesung: text("loesung").to_string(),
+        nr,
+    })
+}
+
+/// The mix has to be the plan: all topics in, the points close to it, the sum exact. An exam that
+/// drifts from the plan would not be what the app showed before the call.
+fn mischung_fehler(teile: &[Teil], plan: &ProbePlan, f: &mut Vec<String>) {
+    let summe: f64 = teile.iter().map(|t| t.punkte).sum();
+    if (summe - f64::from(plan.max)).abs() > 1e-9 {
+        f.push(format!(
+            "Die Punkte ergeben {summe}, geplant sind {}",
+            plan.max
+        ));
+    }
+    for p in &plan.themen {
+        let ist: f64 = teile
+            .iter()
+            .filter(|t| t.thema == p.thema)
+            .map(|t| t.punkte)
+            .sum();
+        let soll = f64::from(p.punkte);
+        if ist == 0.0 {
+            f.push(format!("Thema {:?} fehlt", p.titel));
+        } else if (ist - soll).abs() > f64::max(1.0, soll * 0.25) {
+            f.push(format!("Thema {:?} hat {ist} statt {soll} Punkte", p.titel));
+        }
+    }
+}
+
+fn datei_text(auftrag: &Auftrag, teile: &[Teil], modell: &str) -> (Id, String, String) {
+    let id = Id::new();
+    let titel = format!("KI-Probeprüfung {}", auftrag.nummer);
+    let mut doc = Document::new(id, "pruefung", &titel);
+    doc.set("fach", auftrag.fach.as_str());
+    doc.set("art", "ki_probe");
+    doc.set("ki", "ungeprueft");
+    doc.set("dauer", u64::from(auftrag.plan.dauer_min));
+    doc.set("max", u64::from(auftrag.plan.max));
+    doc.set("quelle", format!("{modell}, erzeugt am {}", auftrag.heute));
+    let liste: Vec<Yaml> = teile
+        .iter()
+        .map(|t| {
+            let mut m = Mapping::new();
+            m.insert("nr".into(), t.nr.as_str().into());
+            m.insert("punkte".into(), t.punkte.into());
+            m.insert("titel".into(), t.titel.as_str().into());
+            m.insert(
+                "themen".into(),
+                Yaml::Sequence(vec![t.thema.as_str().into()]),
+            );
+            Yaml::Mapping(m)
+        })
+        .collect();
+    doc.set("teilaufgaben", Yaml::Sequence(liste));
+    let mut body = String::from("Von einer KI erzeugt, von niemandem geprüft.\n");
+    for t in teile {
+        body.push_str(&format!(
+            "\n## {}\n\n:::frage\n{}\n:::\n\n:::loesung\n{}\n:::\n",
+            t.nr, t.aufgabe, t.loesung
+        ));
+    }
+    doc.body = body;
+    (id, titel, doc.render())
+}
+
+/// A generated exam that made it into the vault.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Angelegt {
+    pub pruefung: Id,
+    pub titel: String,
+    pub datei: PathBuf,
+}
+
+/// Takes the tool input of the model: everything is checked before one byte reaches the vault,
+/// and nothing that fails leaves a file behind.
+pub fn annehmen(
+    auftrag: &Auftrag,
+    eingabe: &Value,
+    modell: &str,
+) -> Result<Angelegt, KiProbeFehler> {
+    let mut f = Vec::new();
+    let liste = eingabe
+        .as_object()
+        .filter(|o| o.keys().all(|k| k == "teilaufgaben"))
+        .and_then(|o| o.get("teilaufgaben"))
+        .and_then(Value::as_array)
+        .filter(|l| !l.is_empty() && l.len() <= MAX_TEILE);
+    let Some(liste) = liste else {
+        return Err(KiProbeFehler::Ungueltig(vec![
+            "`teilaufgaben` fehlt oder hat nicht 1 bis 30 Einträge".into(),
+        ]));
+    };
+    let teile: Vec<Teil> = liste
+        .iter()
+        .filter_map(|t| teil_lesen(t, &auftrag.plan, &mut f))
+        .collect();
+    let mut nummern = BTreeSet::new();
+    for t in &teile {
+        if !nummern.insert(&t.nr) {
+            f.push(format!("Teilaufgabe {} gibt es zweimal", t.nr));
+        }
+    }
+    mischung_fehler(&teile, &auftrag.plan, &mut f);
+    if !f.is_empty() {
+        return Err(KiProbeFehler::Ungueltig(f));
+    }
+
+    let (id, titel, text) = datei_text(auftrag, &teile, modell);
+    if text.len() > MAX_TEXT {
+        return Err(KiProbeFehler::Ungueltig(vec![
+            "Die Prüfung ist zu groß".into()
+        ]));
+    }
+    // The same checks as for the bridge, on the file as it would be read back.
+    let doc = frontmatter::parse(&text).map_err(|e| KiProbeFehler::Ungueltig(vec![e]))?;
+    let befunde = pruefe(&doc, true);
+    if !befunde.is_empty() {
+        return Err(KiProbeFehler::Ungueltig(befunde));
+    }
+    let gelesen =
+        Pruefung::from_document(&doc).map_err(|e| KiProbeFehler::Ungueltig(vec![e.to_string()]))?;
+    if gelesen
+        .teilaufgaben
+        .iter()
+        .any(|t| t.altaufgaben.is_empty())
+    {
+        return Err(KiProbeFehler::Ungueltig(vec![
+            "Ein Aufgabentext ließ sich nicht zurücklesen".into(),
+        ]));
+    }
+    let ordner = auftrag.ordner.join("pruefungen");
+    std::fs::create_dir_all(&ordner).map_err(crate::error::io(&ordner))?;
+    let datei = ordner.join(format!("{id}-{}.md", slug::slug(&titel)));
+    write_atomic_new(&datei, text.as_bytes())?;
+    Ok(Angelegt {
+        pruefung: id,
+        titel,
+        datei,
+    })
+}
+
+/// Confirms a generated exam. If it was worked through and every part corrected, that is what
+/// confirms it; otherwise the learner's word. Either way only the learner's click gets here, and
+/// nothing an AI writes can do it. A finished run alone proves nothing: a wrong solution can go
+/// unnoticed.
+pub fn bestaetigen(vault: &Vault, pruefung: Id) -> crate::Result<KiBeleg> {
+    let g = uebersicht::finde_pruefung(vault, pruefung)?
+        .ok_or_else(|| Error::Rejected("Diese Prüfung gibt es nicht.".into()))?;
+    if g.pruefung.art != Art::KiProbe {
+        return Err(Error::Rejected("Das ist keine KI-Probeprüfung.".into()));
+    }
+    let events = log::read_all(&vault.path("sitzungen"))?.events;
+    let durchgerechnet = probepruefung::probe_ids(&events)
+        .iter()
+        .filter(|(_, p, _)| *p == pruefung)
+        .any(|(probe, _, _)| {
+            probepruefung::stand(&events, *probe, Some(&g.pruefung)).is_some_and(|s| s.vollstaendig)
+        });
+    let beleg = if durchgerechnet {
+        KiBeleg::Rechnung
+    } else {
+        KiBeleg::Nutzer
+    };
+    altpruefung::markiere_ki_geprueft(&g.datei, beleg)?;
+    Ok(beleg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::objekte;
+
+    const FACH: &str = "01M61H2CE45YKR6N0PCTWSMM3C";
+
+    fn eingabe(plan: &ProbePlan) -> Value {
+        let teile: Vec<Value> = plan
+            .themen
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                json!({
+                    "nr": format!("{}", i + 1),
+                    "titel": format!("Teil zu {}", t.titel),
+                    "punkte": t.punkte,
+                    "thema": t.thema,
+                    "aufgabe": "Berechne $x$.",
+                    "loesung": "Es ist $x = 1$.",
+                })
+            })
+            .collect();
+        json!({"teilaufgaben": teile})
+    }
+
+    struct Aufbau {
+        _dir: tempfile::TempDir,
+        vault: Vault,
+        fach: String,
+        ordner: PathBuf,
+        themen: Vec<String>,
+    }
+
+    fn aufbau() -> Aufbau {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach = objekte::create(&vault, Typ::Fach, "Festkörper", None).unwrap();
+        let mut themen = Vec::new();
+        for t in ["Fermigas", "Phononen", "Bloch"] {
+            let o = objekte::create(&vault, Typ::Thema, t, fach.id()).unwrap();
+            themen.push(o.id().unwrap().to_string());
+        }
+        let ordner = fach.path.parent().unwrap().to_path_buf();
+        Aufbau {
+            fach: fach.id().unwrap().to_string(),
+            _dir: dir,
+            vault,
+            ordner,
+            themen,
+        }
+    }
+
+    fn heute() -> NaiveDate {
+        "2026-10-31".parse().unwrap()
+    }
+
+    fn pruefung_datei(a: &Aufbau, name: &str, kopf: &str, teile: &str, body: &str) {
+        let dir = a.ordner.join("pruefungen");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = Id::new();
+        std::fs::write(
+            dir.join(format!("{id}-{name}.md")),
+            format!(
+                "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: {name}\nfach: {}\n{kopf}teilaufgaben:\n{teile}---\n{body}",
+                a.fach
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_bundled_prompt_is_valid() {
+        let p = ki::prompt_aus_text(STANDARD_PROMPT, None).unwrap();
+        assert!(p.text.contains(WERKZEUG));
+    }
+
+    #[test]
+    fn a_good_answer_becomes_one_file_that_runs_as_a_mock_exam() {
+        let a = aufbau();
+        let auftrag = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        assert_eq!(auftrag.plan.themen.len(), 3);
+        let ok = annehmen(&auftrag, &eingabe(&auftrag.plan), "claude-opus-5-5").unwrap();
+        assert_eq!(ok.titel, "KI-Probeprüfung 1");
+
+        let (p, kaputt) = altpruefung::lade_fach(&a.ordner).unwrap();
+        assert!(kaputt.is_empty(), "{kaputt:?}");
+        assert_eq!(p[0].art, Art::KiProbe);
+        assert_eq!(p[0].ki, Some(altpruefung::KiStand::Ungeprueft));
+        assert_eq!(p[0].dauer_min, Some(90));
+        assert_eq!(p[0].teilaufgaben[0].altaufgaben[0].aufgabe, "Berechne $x$.");
+        assert_eq!(
+            p[0].teilaufgaben[0].altaufgaben[0].loesung.as_deref(),
+            Some("Es ist $x = 1$.")
+        );
+        assert!(altpruefung::heatmap(&p).familien.is_empty());
+
+        // The clock runs as for any exam, and the solution stays hidden until the hand-in.
+        let probe = probepruefung::starte(&a.vault, &p[0], None).unwrap();
+        let events = log::read_all(&a.vault.path("sitzungen")).unwrap().events;
+        let teile = probepruefung::aufgaben(&events, probe, &p[0]).unwrap();
+        assert_eq!(teile[0].altaufgaben[0].loesung, None);
+        assert_eq!(teile[0].altaufgaben[0].aufgabe, "Berechne $x$.");
+    }
+
+    #[test]
+    fn a_bad_answer_leaves_nothing_behind() {
+        let a = aufbau();
+        let auftrag = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        let gut = eingabe(&auftrag.plan);
+        let falsch = |aendern: &dyn Fn(&mut Value)| {
+            let mut v = gut.clone();
+            aendern(&mut v);
+            annehmen(&auftrag, &v, "m").unwrap_err().to_string()
+        };
+        assert!(falsch(&|v| v["teilaufgaben"][0]["thema"] = json!("erfunden")).contains("Plan"));
+        assert!(falsch(&|v| v["teilaufgaben"][0]["punkte"] = json!(1.3)).contains("halb"));
+        assert!(falsch(&|v| v["teilaufgaben"][0]["loesung"] = json!("")).contains("loesung"));
+        assert!(falsch(&|v| v["teilaufgaben"][0]["aufgabe"] = json!("a\n## 2\nb")).contains("##"));
+        assert!(falsch(&|v| v["teilaufgaben"][0]["aufgabe"] = json!(":::loesung")).contains(":::"));
+        assert!(falsch(&|v| v["teilaufgaben"][1]["nr"] = json!("1")).contains("zweimal"));
+        assert!(falsch(&|v| v["teilaufgaben"][0]["nr"] = json!("../x")).contains("Nummer"));
+        assert!(falsch(&|v| v["teilaufgaben"][0]["neu"] = json!(1)).contains("Unbekannt"));
+        assert!(falsch(&|v| v["extra"] = json!(1)).contains("teilaufgaben"));
+        assert!(falsch(&|v| {
+            v["teilaufgaben"].as_array_mut().unwrap().pop();
+        })
+        .contains("fehlt"));
+        assert!(annehmen(&auftrag, &json!("kein Objekt"), "m").is_err());
+        assert!(!a.ordner.join("pruefungen").exists());
+    }
+
+    #[test]
+    fn nothing_of_an_exam_kept_back_reaches_the_model() {
+        let a = aufbau();
+        // An exercise that holds a task of the exam kept back must not count for its topic.
+        let fach: Id = a.fach.parse().unwrap();
+        let mut l = objekte::create(&a.vault, Typ::Lektion, "GEHEIMLEKTION", Some(fach)).unwrap();
+        l.doc.set("rolle", "uebung");
+        l.doc.set("thema", a.themen[2].as_str());
+        frontmatter::write(&l.path, &l.doc).unwrap();
+        pruefung_datei(
+            &a,
+            "verdeckt",
+            "art: pruefung\ndatum: 2026-01-01\nunberuehrt: true\n",
+            &format!(
+                "- nr: '1'\n  punkte: 90\n  titel: GEHEIMTITEL\n  themen: [{}]\n  lektionen: [{}]\n",
+                a.themen[2],
+                l.id().unwrap()
+            ),
+            "GEHEIMTEXT\n",
+        );
+        pruefung_datei(
+            &a,
+            "offen",
+            "art: pruefung\ndatum: 2025-01-01\n",
+            &format!(
+                "- nr: '1'\n  punkte: 10\n  titel: Sichtbarer Titel\n  themen: [{}]\n",
+                a.themen[0]
+            ),
+            "Text\n",
+        );
+        let auftrag = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        assert!(auftrag.kontext.contains("Sichtbarer Titel"));
+        assert!(!auftrag.kontext.contains("GEHEIM"), "{}", auftrag.kontext);
+        // Its topic gets no extra weight from it either.
+        let lage = ausblick::lage(&a.vault, &a.fach, heute(), None).unwrap();
+        let aus = lage.ausblick.unwrap();
+        assert_eq!((aus.pruefungen, aus.uebungen), (1, 0));
+        assert_eq!(aus.themen[0].thema, a.themen[0]);
+    }
+
+    #[test]
+    fn the_context_names_the_plan_and_earlier_generated_tasks() {
+        let a = aufbau();
+        let erste = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        annehmen(&erste, &eingabe(&erste.plan), "m").unwrap();
+        let zweite = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        assert_eq!(zweite.nummer, 2);
+        assert!(zweite
+            .kontext
+            .contains(&format!("Thema `{}`", zweite.plan.themen[0].thema)));
+        assert!(zweite.kontext.contains("nicht wiederholen"));
+        assert!(zweite.kontext.contains("Teil zu"));
+        let dritte = annehmen(&zweite, &eingabe(&zweite.plan), "m").unwrap();
+        assert_eq!(dritte.titel, "KI-Probeprüfung 2");
+    }
+
+    #[test]
+    fn a_vault_prompt_replaces_the_bundled_one() {
+        let a = aufbau();
+        let dir = a.vault.path("prompts").join("tutor");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ki-probe.md"),
+            "---\nid: 01M62K1T0RPR0MPT00000000B1\ntyp: prompt\nschema: 1\ntitel: Eigen\nversion: 7\n---\nEigener Text\n",
+        )
+        .unwrap();
+        let auftrag = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        assert_eq!(auftrag.prompt.version, 7);
+    }
+
+    #[test]
+    fn without_topics_there_is_no_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let fach = objekte::create(&vault, Typ::Fach, "Leer", None).unwrap();
+        let id = fach.id().unwrap().to_string();
+        assert!(matches!(
+            auftrag(&vault, &id, heute(), None),
+            Err(KiProbeFehler::OhneThemen)
+        ));
+    }
+
+    #[test]
+    fn the_check_catches_what_the_bridge_must_refuse() {
+        let kopf = format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: X\nfach: {FACH}\nart: ki_probe\n",
+            Id::new()
+        );
+        let gut = "ki: ungeprueft\ndauer: 60\nmax: 5\nteilaufgaben:\n- nr: '1'\n  punkte: 5\n  themen: [T]\n---\nVorwort\n\n## 1\n\n:::frage\nA\n:::\n\n:::loesung\nB\n:::\n";
+        let befunde = |rest: &str, neu: bool| {
+            pruefe(&frontmatter::parse(&format!("{kopf}{rest}")).unwrap(), neu)
+        };
+        assert_eq!(befunde(gut, true), Vec::<String>::new());
+        let hat = |rest: String, neu: bool, wort: &str| {
+            let b = befunde(&rest, neu);
+            assert!(b.iter().any(|x| x.contains(wort)), "{wort}: {b:?}");
+        };
+        hat(
+            gut.replace("ki: ungeprueft", "ki: geprueft"),
+            true,
+            "nur der Nutzer",
+        );
+        assert!(befunde(&gut.replace("ki: ungeprueft", "ki: geprueft"), false).is_empty());
+        hat(gut.replace("ki: ungeprueft\n", ""), true, "Pflicht");
+        hat(gut.replace("dauer: 60\n", ""), true, "`dauer`");
+        hat(gut.replace("max: 5", "max: 6"), true, "`max`");
+        hat(
+            gut.replace("dauer: 60", "dauer: 60\ndatum: 2026-01-01"),
+            true,
+            "`datum`",
+        );
+        hat(
+            gut.replace("dauer: 60", "dauer: 60\nprof: X"),
+            true,
+            "`prof`",
+        );
+        hat(
+            gut.replace("dauer: 60", "dauer: 60\nunberuehrt: true"),
+            true,
+            "unberuehrt",
+        );
+        hat(
+            gut.replace("dauer: 60", "dauer: 60\nunberuehrt: ja"),
+            true,
+            "unberuehrt",
+        );
+        hat(gut.replace("  themen: [T]\n", ""), true, "`themen`");
+        hat(
+            gut.replace("  themen: [T]", "  themen: [T]\n  lektionen: [L]"),
+            true,
+            "lektionen",
+        );
+        hat(gut.replace(":::loesung\nB\n:::", ""), true, "loesung");
+        hat(gut.replace("B\n:::", "B"), true, "geschlossen");
+        hat(gut.replace("## 1", "## 2"), true, "fehlt im Text");
+        hat(format!("{gut}\n## 9\n"), true, "nicht in `teilaufgaben`");
+        hat(format!("{gut}\n## 1\n"), true, "zweimal");
+    }
+
+    #[test]
+    fn code_fences_do_not_end_a_block() {
+        let t = teile("## 1\n\n:::frage\nA\n```\n:::\n## 2\n```\nB\n:::\n");
+        assert_eq!(t.len(), 1);
+        assert!(t["1"].aufgabe.contains(":::") && t["1"].aufgabe.ends_with('B'));
+    }
+
+    #[test]
+    fn only_a_click_confirms_and_a_finished_run_is_named() {
+        let a = aufbau();
+        let auftrag = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        let ok = annehmen(&auftrag, &eingabe(&auftrag.plan), "m").unwrap();
+        let lies = || altpruefung::lade_fach(&a.ordner).unwrap().0[0].clone();
+
+        // Handed in but not corrected: that is no calculation yet.
+        let p = lies();
+        let probe = probepruefung::starte(&a.vault, &p, None).unwrap();
+        probepruefung::gib_ab(&a.vault, probe).unwrap();
+        for t in &p.teilaufgaben[1..] {
+            probepruefung::korrigiere(&a.vault, probe, &p, &t.nr, 1.0, None, None).unwrap();
+        }
+        assert_eq!(
+            lies().ki,
+            Some(altpruefung::KiStand::Ungeprueft),
+            "a run alone confirms nothing"
+        );
+        let text = std::fs::read_to_string(&ok.datei).unwrap();
+        probepruefung::korrigiere(&a.vault, probe, &p, &p.teilaufgaben[0].nr, 1.0, None, None)
+            .unwrap();
+        assert_eq!(
+            bestaetigen(&a.vault, ok.pruefung).unwrap(),
+            KiBeleg::Rechnung
+        );
+        assert_eq!(lies().ki, Some(altpruefung::KiStand::Geprueft));
+        assert_eq!(lies().ki_bestaetigt, Some(KiBeleg::Rechnung));
+
+        // Only the two lines changed.
+        let danach = std::fs::read_to_string(&ok.datei).unwrap();
+        assert_eq!(
+            danach
+                .replace("ki: geprueft\n", "ki: ungeprueft\n")
+                .replace("ki_bestaetigt: rechnung\n", ""),
+            text
+        );
+    }
+
+    #[test]
+    fn the_word_of_the_learner_counts_and_real_exams_have_no_such_state() {
+        let a = aufbau();
+        let auftrag = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        let ok = annehmen(&auftrag, &eingabe(&auftrag.plan), "m").unwrap();
+        assert_eq!(bestaetigen(&a.vault, ok.pruefung).unwrap(), KiBeleg::Nutzer);
+
+        pruefung_datei(
+            &a,
+            "echt",
+            "art: pruefung\n",
+            "- nr: '1'\n  punkte: 1\n",
+            "",
+        );
+        let (p, _) = altpruefung::lade_fach(&a.ordner).unwrap();
+        let echt = p.iter().find(|p| p.art.ist_echt()).unwrap();
+        assert!(bestaetigen(&a.vault, echt.id).is_err());
+    }
+
+    /// Testpunkt 24: a generated exam follows examiner, form and aids of the tab "Prüfung".
+    #[test]
+    fn the_context_names_examiner_form_and_aids_of_the_subject() {
+        let a = aufbau();
+        crate::bearbeiten::setze_pruefer(&a.vault, &a.fach, "Pichler").unwrap();
+        crate::bearbeiten::setze_taschenrechner(&a.vault, &a.fach, Some(false)).unwrap();
+        let form = crate::fachformat::Form {
+            art: Some("schriftlich".into()),
+            dauer: Some(90),
+            punkte: Some(40.0),
+            text: Some("fünf Rechenaufgaben".into()),
+        };
+        crate::bearbeiten::setze_form(&a.vault, &a.fach, &form).unwrap();
+        let k = auftrag(&a.vault, &a.fach, heute(), None).unwrap().kontext;
+        assert!(k.contains("Prüfer: Pichler"), "{k}");
+        assert!(k.contains("Taschenrechner: nicht erlaubt"), "{k}");
+        assert!(
+            k.contains("Form: schriftlich, 90 Minuten, 40 Punkte, fünf Rechenaufgaben"),
+            "{k}"
+        );
+    }
+}

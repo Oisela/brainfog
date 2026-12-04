@@ -1,0 +1,243 @@
+import { protokolliere } from "../../brett/api";
+import { lesezeit } from "../../brett/block";
+import { chat } from "../../brett/chat";
+import { tempo } from "../../brett/tempo";
+import type { PanelStand } from "../typen";
+import {
+  tauriFreiApi,
+  type BlattDatei,
+  type BlattEingetragen,
+  type BlattGelesen,
+  type BlattWahl,
+  type FreiApi,
+  type FreiKontext,
+  type FreiStand,
+  type KlickKarte,
+  type Vorhaben,
+} from "./api";
+
+export type BlattLage =
+  | { art: "liest"; name: string | null }
+  | { art: "vorschau"; gelesen: BlattGelesen }
+  | { art: "fertig"; ergebnis: BlattEingetragen; titel: string };
+
+export interface FreiZustand {
+  /** `null` while the first state is on its way. */
+  stand: FreiStand | null;
+  frage: string | null;
+  live: string | null;
+  karten: KlickKarte[];
+  vorhaben: Vorhaben[];
+  blatt: BlattLage | null;
+  /** One calm line about what failed. */
+  zeile: string | null;
+  /** `zeile` is only a hint or warning, not a failure. */
+  hinweis?: boolean;
+}
+
+const LEER: FreiZustand = { stand: null, frage: null, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
+
+function text(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return "Unbekannter Fehler.";
+}
+
+function grau(grund: string): PanelStand {
+  return { bereit: false, grund, budget: null, verlauf: [], laeuft: false };
+}
+
+/**
+ * Drives the free tutor. One per app: the panel and the page show the same talk. It holds no rules:
+ * what the tutor may reach and what goes on a card is decided behind the shell, and what waits for
+ * a click stays there too, so here there are only IDs to say yes or no to.
+ */
+export class FreiSteuerung {
+  private z: FreiZustand = LEER;
+  private lauscher = new Set<() => void>();
+  /** Counts the questions: one cut off by the next leaves the state to that one. */
+  private lauf = 0;
+
+  constructor(private readonly api: FreiApi) {}
+
+  zustand = (): FreiZustand => this.z;
+
+  /** How many questions were asked so far: what the whiteboard said before the last one is older. */
+  runde = (): number => this.lauf;
+
+  /**
+   * The round in which he stopped the tutor himself, `null` if he did not (0.8.11, B6): leaving the
+   * board clears `angehalten` (BrettAbspielen), the Tutor page sets it again from this. Only his own
+   * stop, set by the button: a pause of ours (a question in between, the voice) lets go by itself.
+   */
+  gestoppt: number | null = null;
+
+  abonniere = (l: () => void): (() => void) => {
+    this.lauscher.add(l);
+    return () => this.lauscher.delete(l);
+  };
+
+  async lade(): Promise<void> {
+    try {
+      this.setze({ stand: await this.api.stand() });
+    } catch (e) {
+      this.setze({ stand: grau(text(e)) });
+    }
+  }
+
+  liveAntwort(karten: KlickKarte[], vorhaben: Vorhaben[]): void {
+    this.setze({ karten, vorhaben: [...this.z.vorhaben, ...vorhaben] });
+    void this.lade();
+  }
+
+  laeuft(): boolean {
+    return this.z.frage !== null || this.z.blatt?.art === "liest";
+  }
+
+  /** `ruf` asks in place of the free question, with the same window: "Weiter" of a lesson (0.7, A5). */
+  async frage(eingabe: string, kontext: FreiKontext, ruf: FreiApi["frage"] = (f, k, s) => this.api.frage(f, k, s)): Promise<boolean> {
+    const frage = eingabe.trim();
+    if (!frage || this.z.blatt?.art === "liest" || !this.z.stand?.bereit) return false;
+    // Sent into a running round (0.6, K3): the shell ends that round, the tutor answers and goes on
+    // from there by himself. What plays on the whiteboard stands still until he has answered.
+    // A block still plays after its round is over, with the Abo for a long time (test finding 4):
+    // a question then is one in between too. The shell knows only rounds, so that line is written here.
+    const spielt = chat.zustand().spielt;
+    const dazwischen = this.z.frage !== null || spielt !== null;
+    if (dazwischen) chat.setze({ angehalten: true });
+    if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
+    const lauf = ++this.lauf;
+    // The answer to a question in between, so it stands its reading time before the board goes on.
+    let antwort = "";
+    this.setze({ frage, live: "", karten: [], zeile: null });
+    try {
+      const a = await ruf(frage, kontext, (t) => {
+        if (this.lauf === lauf) this.setze({ live: (this.z.live ?? "") + t });
+      });
+      if (this.lauf !== lauf) {
+        // Answered just before it was cut off: what it proposed still waits for its click.
+        this.setze({ vorhaben: [...this.z.vorhaben, ...a.vorhaben] });
+        return true;
+      }
+      antwort = a.text;
+      const stand = this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }] };
+      this.setze({
+        frage: null,
+        live: null,
+        stand,
+        karten: a.karten,
+        vorhaben: [...this.z.vorhaben, ...a.vorhaben],
+        zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
+        hinweis: !a.abgelehnt,
+      });
+      await this.lade();
+      return true;
+    } catch (e) {
+      // The one cut off says nothing: its successor is on screen.
+      if (this.lauf !== lauf) return true;
+      this.setze({ frage: null, live: null, zeile: text(e) });
+      await this.lade();
+      return false;
+    } finally {
+      // Not at once (N4): the next step would take the bar before the answer could be read.
+      const weiter = () => this.lauf === lauf && chat.setze({ angehalten: false });
+      if (dazwischen && antwort) setTimeout(weiter, lesezeit(antwort, tempo.wert()));
+      else if (dazwischen) weiter();
+    }
+  }
+
+  /** The question in flight ends with its own calm line. */
+  abbrechen(): void {
+    if (this.z.frage !== null) void this.api.abbrechen().catch(() => {});
+  }
+
+  async leeren(): Promise<void> {
+    if (this.laeuft()) return;
+    try {
+      await this.api.leeren();
+    } catch (e) {
+      this.setze({ zeile: text(e) });
+      return;
+    }
+    await this.frisch();
+  }
+
+  /** An earlier chat, to read and go on with. Calls no model. */
+  async oeffnen(id: string): Promise<boolean> {
+    if (this.laeuft()) return false;
+    try {
+      await this.api.oeffnen(id);
+    } catch (e) {
+      this.setze({ zeile: text(e) });
+      return false;
+    }
+    await this.frisch();
+    return true;
+  }
+
+  async loeschen(id: string): Promise<void> {
+    if (this.laeuft()) return;
+    try {
+      await this.api.loeschen(id);
+      await this.lade();
+    } catch (e) {
+      this.setze({ zeile: text(e) });
+    }
+  }
+
+  /** Cards and proposals belong to the talk they came from. */
+  async frisch(): Promise<void> {
+    this.setze({ karten: [], vorhaben: [], blatt: null, zeile: null });
+    await this.lade();
+  }
+
+  async vorhabenAusfuehren(id: string): Promise<void> {
+    try {
+      await this.api.vorhabenAusfuehren(id);
+      this.setze({ vorhaben: this.z.vorhaben.filter((v) => v.id !== id), zeile: "Liegt im Eingang.", hinweis: true });
+    } catch (e) {
+      this.setze({ zeile: text(e) });
+    }
+  }
+
+  async vorhabenVerwerfen(id: string): Promise<void> {
+    this.setze({ vorhaben: this.z.vorhaben.filter((v) => v.id !== id) });
+    await this.api.vorhabenVerwerfen(id).catch(() => {});
+  }
+
+  /** The file is in; reading it may take a moment, and the call only starts with text or pictures. */
+  async blattGeben(name: string | null, lesen: () => Promise<BlattDatei>): Promise<void> {
+    if (this.laeuft()) return;
+    this.setze({ blatt: { art: "liest", name }, zeile: null });
+    try {
+      const gelesen = await this.api.blattLesen(await lesen());
+      this.setze({ blatt: { art: "vorschau", gelesen }, zeile: gelesen.warnungen[0] ?? null, hinweis: true });
+    } catch (e) {
+      this.setze({ blatt: null, zeile: text(e) });
+    }
+    await this.lade();
+  }
+
+  async blattEintragen(wahl: BlattWahl): Promise<void> {
+    const b = this.z.blatt;
+    if (b?.art !== "vorschau") return;
+    try {
+      const ergebnis = await this.api.blattEintragen(b.gelesen.schluessel, wahl);
+      this.setze({ blatt: { art: "fertig", ergebnis, titel: wahl.titel }, zeile: null });
+    } catch (e) {
+      this.setze({ zeile: text(e) });
+    }
+  }
+
+  blattZu(): void {
+    this.setze({ blatt: null });
+  }
+
+  private setze(teil: Partial<FreiZustand>): void {
+    // A new line is a failure unless its setter says otherwise.
+    this.z = { ...this.z, ...("zeile" in teil ? { hinweis: false } : {}), ...teil };
+    for (const l of this.lauscher) l();
+  }
+}
+
+export const freiSteuerung = new FreiSteuerung(tauriFreiApi);

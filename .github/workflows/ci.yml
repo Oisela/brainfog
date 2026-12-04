@@ -1,0 +1,309 @@
+name: CI
+
+on:
+  # `paths` with negations instead of `paths-ignore`, because the last matching pattern wins:
+  # docs and Markdown do not trigger CI, except the test fixtures in docs/beispiel (reference
+  # vault, KaTeX check) and Markdown compiled into the crates (include_str!, e.g. ki/tutor.md).
+  push:
+    branches: [main]
+    paths: ['**', '!**.md', '!docs/**', '!scripts/*.ps1', 'docs/beispiel/**', 'crates/*/src/**.md']
+  # No `paths` on PRs: `fertig` must report on every PR, also text-only ones (a required check
+  # that never runs blocks the merge). The job `aendert` applies the same patterns instead.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Windows only on demand (Actions tab) and before a release: it counts double.
+  workflow_dispatch:
+
+# Actions minutes are limited (private repo, Windows counts double): a new push to
+# the same PR cancels the run that is still going, draft PRs do not run, and Windows
+# only runs when started by hand (workflow_dispatch), e.g. before a release.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Where the Linux jobs run (4. 12.: GitHub's runners up to the free minutes, spending
+# limit 0 $, then the PC): one repo variable per job, RECHNER_TEST, RECHNER_APP, RECHNER_KATEX.
+# Code repo: value `pc` = the PC (self-hosted, lern), anything else or unset = GitHub's runner. A PR from a
+# fork never runs on the PC (public repo: a stranger's code must not run there).
+# The two small jobs (aendert, fertig) run at GitHub so text PRs never wait for the PC;
+# RECHNER_KLEIN=pc moves them to the PC once the free minutes are used up.
+jobs:
+  aendert:
+    runs-on: ${{ vars.RECHNER_KLEIN == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.dateien.outputs.code }}
+      nur_doku: ${{ steps.dateien.outputs.nur_doku }}
+    steps:
+      # code: same patterns as `paths` under `push` (scripts/plattform-freigabe.py reads that line too).
+      # In `case`, * also matches /, hence scripts/*/* first. Renames count with their old name too.
+      # nur_doku: only Markdown under docs/ (not docs/beispiel), the rule of nur_doku() in
+      # plattform-freigabe.py; only then `pruefer` turns green without a verdict (see `fertig`).
+      - id: dateien
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then printf 'code=true\nnur_doku=false\n' >>"$GITHUB_OUTPUT"; exit 0; fi
+          dateien=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          code=false
+          nur_doku=true
+          while IFS= read -r f; do
+            case "$f" in
+              docs/beispiel/*) nur_doku=false ;;
+              docs/*.md) ;;
+              *) nur_doku=false ;;
+            esac
+            case "$f" in
+              docs/beispiel/*|crates/*/src/*.md) code=true ;;
+              *.md|docs/*) ;;
+              scripts/*/*) code=true ;;
+              scripts/*.ps1) ;;
+              *) code=true ;;
+            esac
+          done <<<"$dateien"
+          printf 'code=%s\nnur_doku=%s\n' "$code" "$nur_doku" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: aendert
+    if: needs.aendert.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    # Linux: PC (self-hosted runner) or GitHub, see RECHNER_* above. Windows unchanged.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_TEST == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
+    # Spare the self-hosted machine (PS1): only one runner there; every step
+    # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so the machine stays usable.
+    # GitHub's Windows runner keeps its default shell; 4 is its core count anyway.
+    env:
+      CARGO_BUILD_JOBS: 4
+      RUST_TEST_THREADS: 4
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'ubuntu-latest' && 'nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}' || 'pwsh' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Self-hosted runners share one ~/.cargo; without rustup-init (dtolnay only runs it when rustup
+      # is missing) nothing else puts its bin on the PATH of the runner.
+      - name: Cargo in den PATH (eigene Runner)
+        if: runner.environment == 'self-hosted'
+        working-directory: .
+        shell: bash
+        run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # cache-bin: false, its post step deletes every file in $CARGO_HOME/bin that existed at start
+      # (cargo, rustup, tauri-driver), which on the home the runners share breaks a parallel job.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --all
+      - name: Clippy (Feature ts)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo clippy --all-targets --features lern-core/ts -- -D warnings
+      - name: TypeScript-Typen aktuell?
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          scripts/typen.sh
+          # Catches both changed and new/removed files in typen/.
+          if [ -n "$(git status --porcelain -- typen/)" ]; then
+            git status --porcelain -- typen/
+            git diff -- typen/
+            echo "typen/ ist veraltet. Lokal 'scripts/typen.sh' ausführen und das Ergebnis committen."
+            exit 1
+          fi
+
+  app:
+    needs: aendert
+    if: needs.aendert.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    # Linux: PC (self-hosted runner) or GitHub, see RECHNER_* above. Windows unchanged.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_APP == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
+    # Spare the self-hosted machine (PS1): only one runner there; every step
+    # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so the machine stays usable.
+    # GitHub's Windows runner keeps its default shell; 4 is its core count anyway.
+    env:
+      CARGO_BUILD_JOBS: 4
+      RUST_TEST_THREADS: 4
+    defaults:
+      run:
+        working-directory: app
+        shell: ${{ matrix.os == 'ubuntu-latest' && 'nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}' || 'pwsh' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Self-hosted runners share one ~/.cargo; without rustup-init (dtolnay only runs it when rustup
+      # is missing) nothing else puts its bin on the PATH of the runner.
+      - name: Cargo in den PATH (eigene Runner)
+        if: runner.environment == 'self-hosted'
+        working-directory: .
+        shell: bash
+        run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - name: CSS-Wächter (UI-PRUEFE)
+        working-directory: .
+        shell: bash
+        run: . scripts/bau/schonen.sh && scripts/ui-pruefe.test.sh && scripts/ui-pruefe.sh
+      - name: System packages (Linux)
+        # The self-hosted runner has the packages installed and no sudo.
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev xvfb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # cache-bin: false, see the test job.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+          cache-bin: false
+      - run: npm ci
+      - run: npm run build
+      # At most 2 vitest workers on the own runners (PS1); GitHub's runners stay as they were.
+      - run: npm test -- ${{ runner.environment == 'self-hosted' && '--maxWorkers=2' || '' }}
+      - name: Format (shell)
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      # --locked: the shell is its own workspace with its own Cargo.lock; a stale
+      # lockfile must fail here instead of being silently rewritten.
+      - name: Clippy (shell)
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Test (shell)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # abo-motor is only built by scripts/release-lokal.sh (Linux release, since v0.6.0), so no other
+      # CI step compiles it (a red test went unnoticed for weeks, #321). Linux only; reuses the dependencies built just above.
+      - name: Clippy und Test (shell, abo-motor)
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --features abo-motor -- -D warnings
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --features abo-motor
+      # The release gate (release.yml) on every PR, so a broken gate or a frame that reaches
+      # the IPC shows up here and not only after a tag. A debug build is enough: the webview
+      # and the bundled UI are the same as in the release.
+      - name: App bauen (Selbsttest)
+        run: npx tauri build --debug --no-bundle -- --locked
+      # The step itself fails on every finding; the next one judges the evidence file against
+      # the known findings (scripts/sandbox-bekannt.json, open decision #42), so the bridge
+      # that is already on main does not turn main red, but missing evidence (e.g. a CSP that
+      # stops the frame) or any new finding does.
+      - name: Selbsttest Applet-Sandbox
+        shell: bash
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          . ../scripts/bau/schonen.sh
+          ../scripts/sandbox-selbsttest.sh src-tauri/target/debug/lern-app ../sandbox-nachweis.json
+      - name: Urteil Applet-Sandbox (bekannte Befunde warnen nur)
+        shell: bash
+        run: |
+          code=0
+          node ../scripts/sandbox-bekannt.mjs ../sandbox-nachweis.json "$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')" || code=$?
+          [ "$code" -eq 0 ] || [ "$code" -eq 10 ]
+      # UI-GEOMETRIE (11. 11.): pictures alone let a search field squeezed to "Su" through.
+      # This measures every main view at 1024/1280/1920 px, light and dark, in the debug app and fails
+      # on any fault not in scripts/ui-geometrie.ausnahmen. tauri-driver and WebKitWebDriver go to the
+      # runner user's home (cargo install, apt-get download), no system package, no sudo.
+      - name: UI-Geometrie (Selbsttest und Prüfung)
+        if: runner.os == 'Linux'
+        working-directory: .
+        shell: nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}
+        timeout-minutes: 25
+        env:
+          # Two runners on one machine: the second one's driver also takes PORT+1.
+          UI_BILDER_PORT: ${{ endsWith(runner.name, '-2') && 4464 || 4454 }}
+        run: |
+          command -v tauri-driver >/dev/null || cargo install tauri-driver --locked
+          node --test scripts/ui-geometrie.test.mjs scripts/latest-json.test.mjs
+          scripts/ui-bilder.sh --selbsttest --app app/src-tauri/target/debug/lern-app
+          scripts/ui-bilder.sh --geometrie --app app/src-tauri/target/debug/lern-app
+      - name: UI-Geometrie-Bilder aufbewahren
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-geometrie
+          path: ui-bilder/
+          if-no-files-found: ignore
+      - name: Nachweis aufbewahren
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-nachweis-${{ matrix.os }}
+          path: sandbox-nachweis.json
+          if-no-files-found: ignore
+
+  katex:
+    needs: aendert
+    if: needs.aendert.outputs.code == 'true'
+    runs-on: ${{ vars.RECHNER_KATEX == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
+    # PC schonen (PS1), see the test job.
+    env:
+      CARGO_BUILD_JOBS: 4
+      RUST_TEST_THREADS: 4
+    defaults:
+      run:
+        working-directory: scripts/katex
+        shell: nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/katex/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Self-test
+        run: npm test
+      - name: KaTeX
+        run: node pruefe-katex.mjs ../../docs/beispiel/vault
+
+  # The one required check besides `pruefer`: green when every job above is green, or skipped on a
+  # text PR. With code, a skipped job is red: otherwise a draft (test and app skip) would show green
+  # and auto-merge could merge unchecked code the moment it is marked ready. Runs always.
+  fertig:
+    if: always()
+    needs: [aendert, test, app, katex]
+    runs-on: ${{ vars.RECHNER_KLEIN == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest' }}
+    permissions:
+      statuses: write
+    steps:
+      - name: Nötige Jobs grün (bei Text-PRs übersprungen)?
+        env:
+          CODE: ${{ needs.aendert.outputs.code }}
+          AENDERT: ${{ needs.aendert.result }}
+          JOBS: ${{ needs.test.result }} ${{ needs.app.result }} ${{ needs.katex.result }}
+        shell: bash
+        run: |
+          echo "aendert: $AENDERT, code: $CODE, test app katex: $JOBS"
+          [ "$AENDERT" = success ] || exit 1
+          case " $JOBS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
+          if [ "$CODE" = true ]; then case " $JOBS " in *" skipped "*) echo "Code geändert, aber ein Job übersprungen (Entwurf?)"; exit 1 ;; esac; fi
+      # Text PRs need no verdict (4. 12.: "Ja, automatisch grün"), but branch protection
+      # requires `pruefer`. Only Markdown under docs/: agent and reviewer instructions (.claude/**,
+      # AGENTS.md, CLAUDE.md) and .ps1 still need a verdict. Only on the PR's head SHA: a later
+      # commit has no status and needs a verdict again.
+      - name: Text-PR, Status pruefer grün
+        if: github.event_name == 'pull_request' && needs.aendert.outputs.nur_doku == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=pruefer -f description=Text-PR

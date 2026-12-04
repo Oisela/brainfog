@@ -1,0 +1,102 @@
+/* The microphone next to a field and the thin bar of a spoken thought. */
+.diktat {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  max-width: 100%;
+}
+.diktat-knopf {
+  width: var(--knopf-h);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.diktat-knopf[data-phase="hoert"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.diktat-knopf[data-phase="schreibt"] {
+  opacity: 0.6;
+}
+.diktat-vorschau {
+  color: var(--ink);
+  max-width: 36ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+.gedanke-leiste {
+  position: fixed;
+  /* Centred in what the right edge leaves free (layout/layout.css). */
+  left: calc(50% - (var(--ecke-rechts) - var(--s4)) / 2);
+  bottom: var(--s6);
+  transform: translateX(-50%);
+  /* Above the mock exam and image dialog (--z-vollbild): speaking works from there too. */
+  z-index: var(--z-dialog);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  max-width: min(640px, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  padding: var(--s2) var(--s4);
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  font-size: var(--t-s);
+}
+.gedanke-punkt {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sprache-fortschritt {
+  width: 100%;
+}
+/* Model names with descriptions are wide: wrap across rows so none is clipped at any width (0.7, Z5-A). */
+.auswahl.sprache-modelle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.auswahl.sprache-modelle > button {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  white-space: normal;
+  text-align: left;
+}
+.auswahl.sprache-modelle > button:last-child {
+  border-right: 1px solid var(--rule);
+}
+
+/* Level meter under the microphone choice (Einstellungen › Sprache). */
+.geraet-pegel {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding-bottom: var(--s2);
+}
+.pegel {
+  flex: 0 1 16rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--rule);
+  overflow: hidden;
+}
+.pegel-fuellung {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 80ms linear;
+}

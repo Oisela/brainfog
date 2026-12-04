@@ -1,0 +1,219 @@
+//! Rounds of cards as Tauri commands. All rules live in `lern_core::karten`; this only reads the
+//! clock and translates errors.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, FixedOffset, Local};
+use lern_core::karten::bearbeiten::{self, KarteGespeichert, KartenEntwurf};
+use lern_core::karten::liste::{self, KartenZeile};
+use lern_core::karten::{self, Karte, McAntwort, McErgebnis, SitzungsWirkung, Wiederholen};
+use tauri::State;
+
+use crate::{aktueller_vault, AppState};
+
+fn jetzt() -> DateTime<FixedOffset> {
+    Local::now().fixed_offset()
+}
+
+pub fn runde_von(state: &AppState, jetzt: DateTime<FixedOffset>) -> Result<Wiederholen, String> {
+    let vault = aktueller_vault(state)?;
+    karten::wiederholen_heute(&vault, jetzt).map_err(|e| e.to_string())
+}
+
+pub fn starten_von(state: &AppState, jetzt: DateTime<FixedOffset>) -> Result<String, String> {
+    let vault = aktueller_vault(state)?;
+    karten::sitzung_starten(&vault, jetzt).map_err(|e| e.to_string())
+}
+
+pub fn bewerten_von(
+    state: &AppState,
+    sitzung: &str,
+    karte: &str,
+    note: u8,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Option<Karte>, String> {
+    let vault = aktueller_vault(state)?;
+    karten::bewerten(&vault, sitzung, karte, note, jetzt).map_err(|e| e.to_string())
+}
+
+pub fn mc_von(
+    state: &AppState,
+    sitzung: &str,
+    karte: &str,
+    antwort: &McAntwort,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<McErgebnis, String> {
+    let vault = aktueller_vault(state)?;
+    karten::mc_bewerten(&vault, sitzung, karte, antwort, jetzt).map_err(|e| e.to_string())
+}
+
+pub fn beenden_von(
+    state: &AppState,
+    sitzung: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Option<SitzungsWirkung>, String> {
+    let vault = aktueller_vault(state)?;
+    karten::sitzung_beenden(&vault, sitzung, jetzt).map_err(|e| e.to_string())
+}
+
+pub fn entwurf_von(state: &AppState, karte: &str) -> Result<KartenEntwurf, String> {
+    let vault = aktueller_vault(state)?;
+    bearbeiten::entwurf(&vault, karte).map_err(|e| e.to_string())
+}
+
+pub fn speichern_von(
+    state: &AppState,
+    karte: &str,
+    stand: &str,
+    felder: &BTreeMap<String, String>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<KarteGespeichert, String> {
+    let vault = aktueller_vault(state)?;
+    bearbeiten::speichern(&vault, karte, stand, felder, jetzt.date_naive())
+        .map_err(|e| e.to_string())
+}
+
+pub fn liste_von(
+    state: &AppState,
+    fach_id: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Vec<KartenZeile>, String> {
+    let vault = aktueller_vault(state)?;
+    liste::liste(&vault, fach_id, jetzt.date_naive()).map_err(|e| e.to_string())
+}
+
+// async: each of these reads all logs and every card of the vault.
+#[tauri::command]
+pub async fn wiederholen_heute(state: State<'_, AppState>) -> Result<Wiederholen, String> {
+    runde_von(&state, jetzt())
+}
+
+#[tauri::command]
+pub async fn wiederholen_starten(state: State<'_, AppState>) -> Result<String, String> {
+    starten_von(&state, jetzt())
+}
+
+#[tauri::command]
+pub async fn karte_bewerten(
+    state: State<'_, AppState>,
+    sitzung: String,
+    karte: String,
+    note: u8,
+) -> Result<Option<Karte>, String> {
+    bewerten_von(&state, &sitzung, &karte, note, jetzt())
+}
+
+#[tauri::command]
+pub async fn karte_mc_bewerten(
+    state: State<'_, AppState>,
+    sitzung: String,
+    karte: String,
+    antwort: McAntwort,
+) -> Result<McErgebnis, String> {
+    mc_von(&state, &sitzung, &karte, &antwort, jetzt())
+}
+
+#[tauri::command]
+pub async fn wiederholen_beenden(
+    state: State<'_, AppState>,
+    sitzung: String,
+) -> Result<Option<SitzungsWirkung>, String> {
+    beenden_von(&state, &sitzung, jetzt())
+}
+
+#[tauri::command]
+pub async fn karte_entwurf(
+    state: State<'_, AppState>,
+    karte: String,
+) -> Result<KartenEntwurf, String> {
+    entwurf_von(&state, &karte)
+}
+
+#[tauri::command]
+pub async fn karte_speichern(
+    state: State<'_, AppState>,
+    karte: String,
+    stand: String,
+    felder: BTreeMap<String, String>,
+) -> Result<KarteGespeichert, String> {
+    speichern_von(&state, &karte, &stand, &felder, jetzt())
+}
+
+#[tauri::command]
+pub async fn karten_liste(
+    state: State<'_, AppState>,
+    fach_id: String,
+) -> Result<Vec<KartenZeile>, String> {
+    liste_von(&state, &fach_id, jetzt())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_vault;
+    use lern_core::objekte::{self, Typ};
+    use lern_core::Vault;
+
+    #[test]
+    fn a_round_through_the_commands() {
+        let state = AppState::default();
+        let t = jetzt();
+        assert!(runde_von(&state, t).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach = objekte::create(&vault, Typ::Fach, "Fach", None).unwrap();
+        let thema = objekte::create(&vault, Typ::Thema, "Drude", fach.id()).unwrap();
+        let themen = vec![thema.id().unwrap().to_string()];
+        let schreibe = |titel: &str, art: &str| {
+            let mut k = objekte::create(&vault, Typ::Knoten, titel, None).unwrap();
+            k.doc.set("art", art);
+            k.doc.set("themen", themen.clone());
+            k.doc.body = "$$\\sigma$$\n".into();
+            lern_core::frontmatter::write(&k.path, &k.doc).unwrap();
+            k.id().unwrap().to_string()
+        };
+        schreibe("Leitfähigkeit", "formel");
+        schreibe("Methode", "methode");
+        open_vault(&state, dir.path()).unwrap();
+
+        // Cards come at every stage of their topic (0.8.5, K3). The list has them.
+        let zeilen = liste_von(&state, &fach.id().unwrap().to_string(), t).unwrap();
+        assert_eq!(zeilen.len(), 1);
+        assert!(!zeilen[0].gesperrt);
+
+        let runde = runde_von(&state, t).unwrap();
+        assert_eq!(runde.karten.len(), 1);
+        assert_eq!(runde.minuten, 1);
+        let karte = runde.karten[0].id.clone();
+
+        // The text of a card changes under its ID.
+        let e = entwurf_von(&state, &karte).unwrap();
+        let felder = BTreeMap::from([("text".to_string(), "$$\\sigma_0$$".to_string())]);
+        let neu = speichern_von(&state, &karte, &e.stand, &felder, t).unwrap();
+        assert_eq!(neu.karte.unwrap().antwort, "$$\\sigma_0$$");
+        assert!(speichern_von(&state, &karte, &e.stand, &felder, t).is_err());
+
+        let sitzung = starten_von(&state, t).unwrap();
+        bewerten_von(&state, &sitzung, &karte, 3, t).unwrap();
+        assert!(bewerten_von(&state, &sitzung, &karte, 9, t).is_err());
+        let antwort = McAntwort::default();
+        assert!(mc_von(&state, &sitzung, &karte, &antwort, t).is_err());
+
+        let wirkung = beenden_von(&state, &sitzung, t).unwrap().unwrap();
+        assert_eq!((wirkung.karten, wirkung.haelt_tage), (1, 2));
+        assert!(runde_von(&state, t).unwrap().karten.is_empty());
+
+        // "Karte ist schlecht": the card never comes again, not even when due.
+        let spaeter = t + chrono::Duration::days(400);
+        assert_eq!(runde_von(&state, spaeter).unwrap().karten.len(), 1);
+        let sitzung = starten_von(&state, spaeter).unwrap();
+        // The command is `kette::karte_schlecht` (A2), the round calls it with its session.
+        crate::kette::karte_schlecht_von(&state, &karte, Some(&sitzung), None, spaeter).unwrap();
+        assert!(
+            crate::kette::karte_schlecht_von(&state, " ", Some(&sitzung), None, spaeter).is_err()
+        );
+        assert!(runde_von(&state, spaeter).unwrap().karten.is_empty());
+    }
+}

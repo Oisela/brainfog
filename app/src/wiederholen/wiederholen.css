@@ -1,0 +1,238 @@
+/* "Wiederholen": one card on a quiet surface that fills the main area, so the sidebar stays
+   reachable; below the sidebar's tooltips and the feedback dialog.
+   Left aligned like everything else, only the column sits in the middle of the area. */
+.hauptbereich:has(.wiederholen) {
+  scrollbar-gutter: auto;
+}
+.wiederholen {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-inhalt);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--paper);
+  color: var(--ink);
+}
+/* min-height instead of a fixed height: a card taller than the window grows the column, so its
+   top stays reachable by scrolling instead of being centered out of view. */
+.wiederholen-innen {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s4);
+  min-height: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--s8) var(--s6);
+}
+.wiederholen-kopf {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s4);
+}
+.wiederholen-kopf button {
+  color: var(--muted);
+}
+.wiederholen-kopf-knoepfe {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s4);
+}
+.karte-frage,
+.karte-frage .lesetext {
+  font-family: var(--serif);
+  font-size: var(--t-titel);
+  line-height: var(--lh-titel);
+  font-weight: 700;
+  overflow-wrap: break-word;
+}
+.karte-rueckseite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
+}
+.karte-zusatz {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.karte-optionen {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+}
+.karte-optionen li {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.karte-option {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--s3);
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  text-align: left;
+  white-space: normal;
+}
+.karte-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.karte-option.richtig {
+  border-color: var(--status-geloest);
+  border-style: dashed;
+  box-shadow: none;
+}
+.karte-option.richtig[aria-pressed="true"] {
+  border-style: solid;
+  box-shadow: inset 0 0 0 1px var(--status-geloest);
+}
+.karte-option.falsch {
+  border-color: var(--status-fehler);
+  box-shadow: inset 0 0 0 1px var(--status-fehler);
+}
+.karte-option-symbol {
+  font-weight: 700;
+  line-height: 1;
+}
+.karte-option.richtig .karte-option-symbol {
+  color: var(--status-geloest);
+}
+.karte-option.falsch .karte-option-symbol {
+  color: var(--status-fehler);
+}
+.karte-option:disabled {
+  opacity: 1;
+}
+.wiederholen-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+/* The three grades are one choice: the same width, so none looks like the bigger answer. */
+.wiederholen-knoepfe[role="group"] {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+@media (max-width: 560px) {
+  .wiederholen-knoepfe[role="group"] {
+    grid-auto-flow: row;
+  }
+}
+/* With a long answer the next step stays in sight while the text scrolls below it. */
+.wiederholen-haftend {
+  position: sticky;
+  bottom: 0;
+  padding: var(--s3) 0;
+  background: var(--paper);
+}
+.wiederholen-leer {
+  margin-top: var(--s4);
+}
+.ansicht .wiederholen-knoepfe {
+  margin-top: var(--s4);
+}
+
+.karte-gespeichert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+}
+
+/* A card open for editing: the editor of the notes, each field with its preview below it. */
+.karte-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.karte-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.karte-feld-editor {
+  min-height: 4em;
+  max-height: 16em;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+.karte-feld-editor:focus-within {
+  border-color: var(--accent);
+}
+.karte-feld-editor .cm-content {
+  padding: var(--s2) var(--s3);
+}
+.karte-feld-vorschau {
+  padding: var(--s1) var(--s3);
+  border-left: 2px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+/* The cards of a subject: search, topic, one row per card. */
+.karten-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin-top: var(--s4);
+}
+.karten-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.karten-filter input {
+  flex: 1 1 14em;
+}
+.karten-filter select {
+  max-width: 100%;
+}
+.karten-zeilen {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.karten-zeilen li {
+  border-bottom: 1px solid var(--rule);
+}
+button.karten-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+  height: auto;
+  padding: var(--s2) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.karten-zeile:hover {
+  background: var(--faint);
+}
+button.karten-zeile .lesetext p {
+  margin: 0;
+}
+
+/* On "Heute": one quiet line, like the daily limit. */
+.wiederholen-zeile {
+  margin-top: var(--s2);
+}

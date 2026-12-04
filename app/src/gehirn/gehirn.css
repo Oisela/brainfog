@@ -1,0 +1,432 @@
+/* The brain fills the whole main area: the graph needs every pixel, the page itself never scrolls. */
+.gehirn {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--s3) var(--s4) var(--s2);
+  gap: var(--s2);
+}
+
+.gehirn-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+.gehirn-leiste h1 {
+  margin: 0;
+}
+.gehirn-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  list-style: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+}
+.gehirn-legende b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.gehirn-legende-punkt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-s);
+}
+.gehirn-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex: none;
+}
+.gehirn-dot.dot-allein {
+  background: var(--farbe-allein);
+}
+.gehirn-dot.dot-gefuehrt {
+  background: var(--farbe-hilfe);
+}
+.gehirn-dot.dot-offen {
+  border: 1.5px dashed var(--muted);
+}
+.gehirn-zirkel {
+  color: var(--due);
+}
+
+.gehirn-koerper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--s3);
+  position: relative;
+}
+
+.gehirn-flaeche {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.gehirn-flaeche:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.gehirn-flaeche svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  /* The drag belongs to the graph, also on a touch screen. */
+  touch-action: none;
+  user-select: none;
+}
+.gehirn-flaeche svg:active {
+  cursor: grabbing;
+}
+
+.gehirn-leer {
+  display: grid;
+  place-items: center;
+}
+.gehirn-reiter {
+  margin: 0;
+  border-bottom: 0;
+}
+
+/* Lines keep their width at any zoom: at the overview a thin border would vanish. */
+.gk rect,
+.gk-kante,
+.gk-verwechslung,
+.gk-spalte,
+.gk-ebene {
+  vector-effect: non-scaling-stroke;
+}
+
+.gk-gruppe {
+  fill: var(--sheet);
+}
+.gk-spalte {
+  stroke: var(--faint);
+  stroke-width: 1;
+}
+.gk-ebene {
+  stroke: var(--rule);
+  stroke-width: 1;
+  stroke-dasharray: 2 6;
+}
+
+.gk-kante {
+  fill: none;
+  stroke: var(--muted);
+  stroke-opacity: 0.45;
+  stroke-width: 1;
+}
+.gk-kante.aktiv {
+  stroke: var(--accent);
+  stroke-opacity: 1;
+  stroke-width: 1.5;
+}
+.gk-kante.gedimmt {
+  stroke-opacity: 0.15;
+}
+.gk-verwechslung {
+  fill: none;
+  stroke: var(--due);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+/* Mastery: the status colors as a border. Color and form say the same, the word comes along
+   in the legend, the tooltip and the details. */
+.gk {
+  --gk-farbe: var(--status-offen);
+  cursor: pointer;
+}
+.gk rect {
+  fill: var(--sheet);
+  stroke: var(--gk-farbe);
+  stroke-width: 1.5;
+}
+.gk-neu rect {
+  stroke-dasharray: 4 3;
+}
+.gk-gesehen {
+  --gk-farbe: var(--status-laeuft);
+}
+.gk-mit_hilfe {
+  --gk-farbe: var(--status-hilfe);
+}
+.gk-mit_hilfe rect {
+  fill: color-mix(in srgb, var(--gk-farbe) 12%, var(--sheet));
+}
+.gk-allein {
+  --gk-farbe: var(--status-geloest);
+}
+.gk-allein rect {
+  fill: color-mix(in srgb, var(--gk-farbe) 22%, var(--sheet));
+  stroke-width: 2.5;
+}
+.gk text {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  pointer-events: none;
+}
+.gk:hover rect {
+  stroke-width: 2.5;
+}
+.gk.gedimmt {
+  opacity: 0.3;
+}
+.gk .gk-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+
+/* Labels and axis keep their size at any zoom, so the overview stays readable. */
+.gehirn-kopfzeile {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 52px;
+  overflow: hidden;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+.gehirn-marke {
+  position: absolute;
+  min-height: 0;
+  height: 24px;
+  padding: 0 var(--s1);
+  border: 0;
+  border-radius: calc(var(--r-sm) / 2);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gehirn-marke:active:not(:disabled) {
+  transform: none;
+}
+.gehirn-marke-gruppe {
+  top: 2px;
+  font-weight: 600;
+}
+.gehirn-marke-spalte {
+  top: 26px;
+  color: var(--muted);
+}
+
+.gehirn-achse {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  background: var(--paper);
+  border-right: 1px solid var(--rule);
+  pointer-events: none;
+}
+.gehirn-achse-marke {
+  position: absolute;
+  left: var(--s2);
+  transform: translateY(-50%);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* The constellation needs its night here too: this view has no sky of its own. */
+.gehirn-himmel {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, #16203a, #0b0f1a 75%);
+  border-radius: var(--r-md);
+}
+/* The whole node lies over the sky: the picture beneath it stays as it is. */
+.gehirn-himmel + .gehirn-details {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: var(--z-inhalt);
+}
+
+.gehirn-zoom {
+  position: absolute;
+  right: var(--s2);
+  bottom: var(--s2);
+  display: flex;
+  gap: var(--s1);
+}
+.gehirn-zoom button {
+  background: var(--sheet);
+  min-width: var(--knopf-h);
+  padding: 0 var(--s2);
+}
+.gehirn-zoom button:hover {
+  background: var(--faint);
+}
+
+.gehirn-details {
+  flex: none;
+  width: 340px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+.gehirn-details > * + * {
+  margin-top: var(--s3);
+}
+.gehirn-details h2 {
+  margin-bottom: 0;
+}
+.gehirn-details h3 {
+  margin: 0 0 var(--s1);
+}
+.gd-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gd-stand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  margin: 0;
+}
+.gd-zahlen {
+  margin: 0;
+}
+.gd-balken {
+  display: inline-block;
+  flex: none;
+  width: 72px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--faint);
+  border-radius: calc(var(--r-sm) / 2);
+}
+.gd-balken > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.gd-beleg-kopf {
+  display: block;
+}
+.gd-belege > li + li {
+  margin-top: var(--s2);
+}
+.gd-verbindung {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.gd-aussage {
+  font-family: var(--lesefont);
+}
+.gd-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gd-liste > li + li {
+  margin-top: var(--s1);
+}
+.gd-knoten {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s1);
+}
+.gd-oder {
+  display: block;
+  margin-bottom: 2px;
+}
+.gd-genannt {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+
+.gehirn-tasten {
+  margin: 0;
+}
+
+/* "Was ist passiert": a quiet list, read from top to bottom. */
+.chronik {
+  overflow: auto;
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+}
+.chronik h2 {
+  margin: 0 0 var(--s2);
+}
+.chronik h3 {
+  margin: var(--s3) 0 var(--s1);
+  font-weight: 600;
+}
+.chronik-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 62ch;
+}
+.chronik-zeile {
+  display: grid;
+  grid-template-columns: 3.5em 1fr;
+  gap: 0 var(--s2);
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.chronik-zeile:hover {
+  background: var(--faint);
+}
+button.chronik-zeile:active:not(:disabled) {
+  transform: none;
+}
+.chronik-zeit {
+  font-variant-numeric: tabular-nums;
+}
+.chronik-titel {
+  grid-column: 2;
+}
+
+@media (max-width: 760px) {
+  .gehirn-details {
+    position: absolute;
+    inset: auto 0 0 0;
+    width: auto;
+    max-height: 60%;
+    z-index: var(--z-inhalt);
+  }
+  .gehirn-tasten {
+    display: none;
+  }
+  .gehirn-legende {
+    margin-left: 0;
+  }
+}

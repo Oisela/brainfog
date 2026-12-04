@@ -1,0 +1,906 @@
+{
+  "0.8.15": [
+    {
+      "id": "live-bleibt-online",
+      "titel": "Live bleibt bei der Online-Erkennung",
+      "satz": "Nach einer Pause fällt der Live-Modus nicht mehr dauerhaft auf die lokale Erkennung zurück."
+    },
+    {
+      "id": "live-unterbricht-bei-wort",
+      "titel": "Unterbrechen nur bei echtem Wort",
+      "satz": "Der Tutor hört erst auf zu sprechen, wenn du wirklich etwas sagst."
+    },
+    {
+      "id": "geraete-waehlen",
+      "titel": "Mikrofon und Ausgabe wählen",
+      "satz": "In den Einstellungen Mikrofon und Lautsprecher wählen, mit Pegel und Testton."
+    },
+    {
+      "id": "gemini-live",
+      "titel": "Gemini Live als Gesprächsweg",
+      "satz": "Live kann jetzt auch über Gemini Live laufen."
+    },
+    {
+      "id": "uebung-einstieg",
+      "titel": "Übung im Tutor wählen",
+      "satz": "Im Tutor gleich Übung oder Lektion wählen, das Lösungsblatt kommt als Kachel aufs Whiteboard."
+    },
+    {
+      "id": "schreiben-ort",
+      "titel": "Schreiben als eigener Ort",
+      "satz": "Eine eigene A4-Seite mit Coach-Zeile, die Rechtschreibprüfung folgt."
+    }
+  ],
+  "0.8.14": [
+    {
+      "id": "lektion-erstellen-bricht-nicht-ab",
+      "titel": "Lektion erstellen bricht nicht mehr ab",
+      "satz": "Der Tutor liest die gewünschten Seiten oder das ganze PDF und fragt nicht mehr zurück."
+    },
+    {
+      "id": "drehbuch-erster-schritt",
+      "titel": "Keine leere Kachel mehr",
+      "satz": "Das Drehbuch einer Lektion beginnt immer mit einem Schritt."
+    },
+    {
+      "id": "update-suche",
+      "titel": "Update-Suche ist verlässlich",
+      "satz": "Die App sieht ein neues Update sofort und meldet, wenn die Antwort veraltet ist."
+    }
+  ],
+  "0.8.13": [
+    {
+      "id": "vorlesen-anhalten",
+      "titel": "Vorlesen lässt sich anhalten",
+      "satz": "Das Vorlesen in Dateien hört auf, sobald du es anhältst."
+    },
+    {
+      "id": "lektion-plan",
+      "titel": "Lektion-Plan zeigt die Antwort",
+      "satz": "Der Plan einer Lektion liest mehr Schrittformen und zeigt die Antwort dazu."
+    },
+    {
+      "id": "verwaiste-lektionen",
+      "titel": "Aufgeräumt nach dem Zurücksetzen",
+      "satz": "Lektionen ohne Fach landen nach dem Zurücksetzen im Papierkorb."
+    }
+  ],
+  "0.8.12": [
+    {
+      "id": "lektion-erstellen",
+      "titel": "Lektion erstellen hängt nicht mehr",
+      "satz": "Eine neue Lektion entsteht ohne Hänger und ohne die Meldung „Titel fehlt“."
+    },
+    {
+      "id": "tafel-neben-pdf",
+      "titel": "Tafel neben dem PDF",
+      "satz": "Die Tafel erscheint wieder neben dem PDF, und „Nebeneinander“ ist zurück."
+    },
+    {
+      "id": "pdf-markieren",
+      "titel": "Markieren im PDF",
+      "satz": "Der Tutor markiert im PDF wieder die richtige Stelle, auch bei Wörtern mit Umlauten."
+    },
+    {
+      "id": "stimme-erstes-wort",
+      "titel": "Stimme ohne verschlucktes Wort",
+      "satz": "Du hörst das erste Wort jeder Antwort, und der Tutor hält erst an, wenn du wirklich sprichst."
+    }
+  ],
+  "0.8.11": [
+    {
+      "id": "tafel-reiter",
+      "titel": "Tafel als eigener Reiter",
+      "satz": "Auf dem eigenen Reiter „Tafel“ neben Dateien erscheint jede neue Tafel sofort, ohne Klick auf „Zeigen“, und bist du woanders, zeigt ein Punkt eine neue an.",
+      "ziel": "tafel"
+    },
+    {
+      "id": "absturz-schluesselbund",
+      "titel": "Kein Absturz, kein Schlüsselbund-Fenster",
+      "satz": "Die App stürzt mit der NVIDIA-Grafik nicht mehr ab, und das Fenster des Schlüsselbunds kommt erst, wenn der Tutor wirklich einen Schlüssel braucht."
+    },
+    {
+      "id": "feedback-sofort",
+      "titel": "Feedback sofort bereit",
+      "satz": "Das Feedback-Feld nimmt sofort Text, hängt den Screenshot von jetzt an und übernimmt ein Bild mit Strg+V."
+    },
+    {
+      "id": "aussehen-notizbuch",
+      "titel": "Neues Aussehen",
+      "satz": "Die App sieht aus wie ein Notizbuch: neue Farben, neue Schrift und ein Logo, die Seiten selbst baut 0.8.20 um."
+    }
+  ],
+  "0.8.10": [
+    {
+      "id": "whiteboard-fluessig",
+      "titel": "Whiteboard wieder flüssig",
+      "satz": "Schieben, Zoomen und Klicken auf dem Whiteboard laufen wieder flüssig, auch mit vielen Kacheln und in Simulationen.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "test-29-11",
+      "titel": "Korrekturen aus deinem Test",
+      "satz": "Das Diktat hört Deutsch, Auswahl und Leiste sitzen richtig, die Lektion fragt nichts doppelt, und ein Whiteboard mit PDF-Kachel bleibt nicht mehr weiß.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "pruefung-naechster-termin",
+      "titel": "Nächster Prüfungstermin",
+      "satz": "Der Countdown zeigt das Datum des Termins, bis zu dem er zählt.",
+      "ziel": "faecher"
+    }
+  ],
+  "0.8.9": [
+    {
+      "id": "stimme-reden",
+      "titel": "Mit dem Tutor reden",
+      "satz": "Du kannst diktieren oder im Live-Modus einfach reden und dazwischenreden; der Tutor liest auf Wunsch vor, über ElevenLabs oder lokal.",
+      "ziel": "einstellungen/sprache"
+    },
+    {
+      "id": "tutor-lehrt",
+      "titel": "Frei, Lektion, Übung",
+      "satz": "Der Tutor lehrt in drei Abläufen: frei, als Lektion mit Quellen und Punkte-Leiste oder als Übung, in der die Lösung Zeile für Zeile aufgeht und du zuerst sagst, wie du anfängst.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "erklaeren-fragen",
+      "titel": "Erklären und Nachfragen",
+      "satz": "Er erklärt in festen Arten mit der Tutor-Maus, rechnet auf deinem Weg weiter und fragt nach: Kontrollfrage, In eigenen Worten, Feynman, Was wäre wenn.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "abschliessen-zettel",
+      "titel": "Zettel und schöne Lösung",
+      "satz": "Am Rand hält ein Zettel dein Vorwissen und deine Fragen; am Schluss speicherst du die schöne Lösung als PDF oder räumst das Whiteboard zur Mindmap auf.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "formel-herkunft",
+      "titel": "Woher die Formel kommt",
+      "satz": "Jede Formel zeigt, woher sie kommt, und eine Marke: auswendig, Formelblatt oder hergeleitet.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "gehirn-sternbild",
+      "titel": "Das Gehirn weiß mehr",
+      "satz": "Das Gehirn liest deine Whiteboards und zeigt je Thema, ob du allein angefangen und allein durchgerechnet hast, als Sternbild mit blassen Sternen für das, was noch kommt.",
+      "ziel": "gehirn"
+    },
+    {
+      "id": "karten-kette",
+      "titel": "Karten-Kette und Stufen",
+      "satz": "Prüfungswichtiges übst du als Kette aus Formel, Ansatz und Variante, alles verblasst mit FSRS, und je Thema legst du eine von drei Stufen fest.",
+      "ziel": "wiederholen"
+    },
+    {
+      "id": "home-menue",
+      "titel": "Home und neues Menü",
+      "satz": "Oben stehen jetzt Home, Tutor, Gehirn, Cortex und Dateien; auf Home machst du abends den Checkout, und die Pause im Pomodoro legt sich über die ganze App.",
+      "ziel": "heute"
+    },
+    {
+      "id": "kacheln-uebersicht",
+      "titel": "Eigene Übersichten",
+      "satz": "Auf dem Whiteboard legst du Notizen, PDFs und ganze Whiteboards als Kacheln an, färbst sie, verbindest sie mit beschrifteten Linien und gruppierst sie über das Rechtsklick-Menü.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "name-brainfog",
+      "titel": "Die App heißt Brainfog",
+      "satz": "Neuer Name und neues Zeichen; deine Daten und Einstellungen bleiben, wo sie sind."
+    }
+  ],
+  "0.6.5": [
+    {
+      "id": "modelle-0-6-5",
+      "titel": "Neue Modelle zur Wahl",
+      "satz": "Unter Einstellungen › Verbindungen stehen jetzt auch Gemini 4 Neon, GPT-6.2 Astra und GPT-6.2 Sol zur Wahl.",
+      "ziel": "einstellungen/verbindungen"
+    }
+  ],
+  "0.6.4": [
+    {
+      "id": "tafel-sichtbar",
+      "titel": "Tafel wieder sichtbar",
+      "satz": "Zeigt dir ein Tutor eine Tafel, nimmt sie die ganze Fläche ein; mit einem PDF links steht sie rechts daneben, und vom Whiteboard holt dich der Knopf „Tafel“ zu ihr zurück.",
+      "ziel": "tutor"
+    }
+  ],
+  "0.6.3": [
+    {
+      "id": "windows-tests",
+      "titel": "Windows geprüft",
+      "satz": "Der Windows-Installer ist jetzt mit allen Tests unter Windows gebaut; sonst ist alles wie in 0.6.1."
+    }
+  ],
+  "0.6.2": [
+    {
+      "id": "windows-installer",
+      "titel": "Installer für Windows",
+      "satz": "Die App gibt es wieder als Installer für Windows; sonst ist alles wie in 0.6.1."
+    }
+  ],
+  "0.6.1": [
+    {
+      "id": "farbschema-papier",
+      "titel": "Farbschema Papier",
+      "satz": "Neben Hell und Dunkel gibt es jetzt Papier, warm wie ein Skriptum; die Zeile in Einstellungen › Darstellung heißt dafür Farbschema.",
+      "ziel": "einstellungen/darstellung"
+    },
+    {
+      "id": "claude-abo-startmenue",
+      "titel": "Claude-Abo aus dem Startmenü",
+      "satz": "Das Claude-Abo wird jetzt auch gefunden, wenn du die App aus dem Startmenü startest.",
+      "ziel": "einstellungen/verbindungen"
+    },
+    {
+      "id": "wayland-tippen",
+      "titel": "Tippen unter Wayland",
+      "satz": "Unter Wayland kannst du wieder tippen und einfügen; die App läuft dafür über X11."
+    },
+    {
+      "id": "schluessel-hinterlegen-fehler",
+      "titel": "Schlüssel hinterlegen",
+      "satz": "Scheitert der Schlüsselbund, etwa weil KWallet gesperrt ist, bleibt dein Schlüssel im Feld und die Meldung steht direkt darunter.",
+      "ziel": "einstellungen/verbindungen"
+    }
+  ],
+  "0.6.0": [
+    {
+      "id": "vaults-ordner",
+      "titel": "Deine Ordner sind die Vaults",
+      "satz": "Beim ersten Start wählst du deine Ordner, etwa in Google Drive, und hakst an, welche ein Cortex sind; die App liest sie im Hintergrund ein.",
+      "ziel": "einstellungen/dateien"
+    },
+    {
+      "id": "cortex-explorer",
+      "titel": "Cortex statt Ablage und Notizen",
+      "satz": "Unter Cortex findest du einen Explorer mit Ordnerbaum, PDF und Notiz; neue Dateien bekommen einen Vorschlag, was sie sind, und du verschiebst durch Ziehen im Baum.",
+      "ziel": "dateien"
+    },
+    {
+      "id": "kopfzeile-tutor-gehirn-cortex",
+      "titel": "Tutor, Gehirn, Cortex",
+      "satz": "Oben stehen jetzt Tutor, Gehirn und Cortex, erreichbar mit Strg+1, Strg+2 und Strg+3.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-whiteboard",
+      "titel": "Der Tutor auf dem Whiteboard",
+      "satz": "Die Seite Tutor ist ein großes Whiteboard: Der Tutor legt Blöcke mit Rechnung, Graph, Tabelle oder 3D an, die App spielt sie in deinem Tempo ab, und Enter holt den nächsten.",
+      "ziel": "tutor",
+      "probier": "Schreib im Tutor „Zeig mir schnell das Gauß'sche Gesetz für eine Punktladung“."
+    },
+    {
+      "id": "whiteboard-mitmachen",
+      "titel": "Du machst mit",
+      "satz": "Mit Stift, Text, Formel, Verbinden, Radierer und Zeigen arbeitest du selbst auf dem Whiteboard; fragst du dazwischen, hält der Tutor sofort an und macht danach weiter.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "whiteboards-bleiben",
+      "titel": "Whiteboards bleiben stehen",
+      "satz": "Jedes Whiteboard speichert sich im Cortex unter Whiteboards, du kannst es umbenennen und über die Übersicht wieder öffnen, und das Gespräch geht dort weiter.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "pdf-daneben",
+      "titel": "PDF daneben",
+      "satz": "Das PDF liegt als Seitenleiste neben dem Whiteboard; Textmarker, Stift und Notizen stehen echt in der Datei, und mit @Tutor in einer Notiz antwortet er dort.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "mehr-anbieter",
+      "titel": "Mehr Wege zum Tutor",
+      "satz": "Der Tutor läuft über das Claude-Abo, die Claude-API, ChatGPT über API oder Abo und Gemini über die API, immer mit denselben Werkzeugen.",
+      "ziel": "einstellungen/verbindungen"
+    },
+    {
+      "id": "tutor-merken",
+      "titel": "„Soll ich mir das merken?“",
+      "satz": "Sagst du zu einer Kachel „mach das anders“, ändert der Tutor sie und merkt es sich auf Wunsch für die nächsten Male.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "notiz-verweise",
+      "titel": "Verweise und Art ändern",
+      "satz": "Tippst du in einer Notiz „[[“, geht eine Liste mit Dateien auf; die Art einer schon eingeordneten Datei kannst du jetzt ändern.",
+      "ziel": "dateien"
+    }
+  ],
+  "0.4.12": [
+    {
+      "id": "api-schluessel-neu",
+      "titel": "API-Schlüssel einmal neu eintragen",
+      "satz": "Auf dem Linux-PC trägst du deinen Anthropic-API-Schlüssel bitte einmal neu ein, weil ein Testlauf am 11. 11. ihn dort überschrieben hat.",
+      "ziel": "einstellungen/verbindungen"
+    },
+    {
+      "id": "kopfzeile-fuenf-orte",
+      "titel": "Fünf Orte in der Kopfzeile",
+      "satz": "Oben findest du Tutor, Ablage und Notizen zum Lernen, daneben Bau und Einstellungen und das Feedback mit Strg+Umschalt+M; die App startet beim Tutor.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "hans-leiste",
+      "titel": "Hans' Leiste mit /-Befehlen",
+      "satz": "Unten in Tutor, Ablage und Notizen tippst du „/“ und wählst einen Befehl, etwa /erklären, /üben oder /blatt.",
+      "ziel": "tutor",
+      "probier": "Tipp im Tutor unten „/üben“ und lass dir eine Aufgabe geben."
+    },
+    {
+      "id": "tutor-startkarte",
+      "titel": "Startkarte des Tutors",
+      "satz": "Beim Start begrüßt dich der Tutor mit einer Karte, auf der du weiterlernen oder einfach üben kannst; Modi, frühere Sitzungen und Beispielfragen holst du über /sitzung und /hilfe.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-brett",
+      "titel": "Brett und Übungsblatt mit dem Tutor",
+      "satz": "Sagst du „Übungsblatt“, führt dich der Tutor Teilaufgabe für Teilaufgabe durch; seine Erklärungen legt er als Schritte aufs Brett, die du abspielst.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "verbindungen",
+      "titel": "Verbindungen",
+      "satz": "Unter Einstellungen › Verbindungen legst du mehrere API-Schlüssel an; jede hat eigene Modelle und ein eigenes Budget, und je Tutor wählst du eine.",
+      "ziel": "einstellungen/verbindungen"
+    },
+    {
+      "id": "tutor-pdf-hinweise",
+      "titel": "Tutor findet PDFs und Hinweise",
+      "satz": "Der Tutor findet PDFs jetzt über die Suche und sieht die Hinweise eines Übungsblatts; die gibt er dir der Reihe nach.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "brett-schritt",
+      "titel": "Brett fährt zum Schritt",
+      "satz": "Bei jedem neuen Schritt fährt das Brett zu genau diesem Schritt, die Schrift wird nie kleiner als 100 %, und „Ganzes Brett“ zeigt weiter alles.",
+      "ziel": "tutor"
+    }
+  ],
+  "0.4.11": [
+    {
+      "id": "tutor-fenster",
+      "titel": "Tutor-Fenster mit festem Platz",
+      "satz": "Der Tutor hat jetzt ein eigenes Fenster neben deiner Ansicht, mit zwei Seiten und einer Trennlinie, die du verschieben kannst; der Verlauf ist eingeklappt, bis du ihn brauchst.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "pdf-zeigen",
+      "titel": "Claude zeigt im PDF",
+      "satz": "Claude kann dir eine Stelle im Skript direkt im PDF aufschlagen und markieren."
+    },
+    {
+      "id": "tafeln",
+      "titel": "Tafeln",
+      "satz": "Claude baut dir live eine Erklärseite, auch aus Vorlagen; bei Herleitungen siehst du, wie ein Schritt in den nächsten übergeht."
+    },
+    {
+      "id": "anschauen-liste",
+      "titel": "Anschauen je Thema",
+      "satz": "An jedem Thema im Fach findest du unter „Anschauen“ seine Tafeln und Applets.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "buehne-sehen",
+      "titel": "Claude sieht, was du siehst",
+      "satz": "Claude liest die Werte deiner Applets und sieht ein Bild der Bühne, damit er sich auf genau das bezieht, was gerade vor dir steht."
+    },
+    {
+      "id": "handschrift-boox",
+      "titel": "Handschrift vom Boox",
+      "satz": "Was du auf dem Boox schreibst, hat Claude in Sekunden als Bild vor sich."
+    },
+    {
+      "id": "lichtbank",
+      "titel": "Neues Aussehen",
+      "satz": "Heute, Notizen und Einstellungen haben das neue Lichtbank-Aussehen, hell und dunkel, mit eigenen Schriften.",
+      "ziel": "einstellungen/darstellung"
+    },
+    {
+      "id": "pdf-ordner-mehrere",
+      "titel": "Mehrere PDF-Ordner",
+      "satz": "Unter Einstellungen › Daten kannst du mehrere PDF-Ordner angeben, auch deinen Uni-Ordner; fehlt eine Datei, sagt die App, wo sie sie zuletzt gefunden hat.",
+      "ziel": "einstellungen/daten"
+    }
+  ],
+  "0.4.10": [
+    {
+      "id": "thema-einstufen",
+      "titel": "Themen einstufen",
+      "satz": "Am Thema im Fach gibt es jetzt „Einstufen“: ein paar kurze Fragen, und die Plattform weiss, was du schon kannst; Zahlen und Formeln tippst du direkt ein.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "mcp-anleitung",
+      "titel": "Schritt für Schritt zum MCP",
+      "satz": "Unter Einstellungen › MCP findest du für Claude Desktop, Claude Code und Claude.ai eine aufklappbare Anleitung, mit den Pfaden für dein Betriebssystem.",
+      "ziel": "einstellungen/mcp"
+    },
+    {
+      "id": "notation-skript",
+      "titel": "Notation wie im Skript",
+      "satz": "Lektionen werden jetzt mit der Notation deines Skripts verglichen; weicht ein Symbol ab, gibt es beim Prüfen eine Warnung."
+    }
+  ],
+  "0.4.9": [
+    {
+      "id": "markieren-tutor",
+      "titel": "Markierten Text an den Tutor",
+      "satz": "Markierst du Text, findest du neben „Kommentieren“ jetzt „Tutor“: Mit „Erklären“ oder „Übersetzen“ geht die Stelle direkt an den Tutor, samt deiner offenen Lektion.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "abdeckung-lernpfade",
+      "titel": "Abdeckung der Lernpfade",
+      "satz": "Unter Fach › Bearbeiten zeigt „Abdeckung der Lernpfade“, welche Skript-Abschnitte und Prüfungsaufgaben noch keinen Lernpfad haben und welche Lernpfade weder im Skript noch in Prüfungen vorkommen.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "tutor-app-hilfe",
+      "titel": "Der Tutor kennt die App",
+      "satz": "Frag den Tutor nach Tastenkürzeln, Ansichten oder Abläufen der Plattform; im leeren Chat schlägt er dir ein paar Fragen vor.",
+      "ziel": "tutor"
+    }
+  ],
+  "0.4.8": [
+    {
+      "id": "tutor-kennt-lektion",
+      "titel": "Der Tutor weiß, wo du bist",
+      "satz": "Der Tutor in der App kennt jetzt deine offene Lektion: Fach, Thema, Schritt und deine letzte Eingabe, und er fragt nicht mehr starr nach dem nächsten kleinen Schritt.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "bilder-einfuegen-linux",
+      "titel": "Bilder mit Strg+V unter Linux",
+      "satz": "Screenshots fügst du jetzt auch unter Linux mit Strg+V ein, zum Beispiel ins Feedback."
+    },
+    {
+      "id": "tutor-breiter",
+      "titel": "Tutor breiter und verstellbar",
+      "satz": "Auf großen Bildschirmen hat der Tutor mehr Platz für Formeln und Bilder; die Seitenleiste ziehst du am Rand breiter oder schmaler, und geöffnet wird sie über ein Symbol.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "update-auf-daten",
+      "titel": "Update-Knopf bei Daten",
+      "satz": "Nach Updates suchen findest du jetzt unter Einstellungen › Daten direkt unter der Sync-Anzeige; die Seite „Über die App“ ist aufgeräumt.",
+      "ziel": "einstellungen/daten"
+    },
+    {
+      "id": "feedback-schnell",
+      "titel": "Feedback öffnet sofort",
+      "satz": "Der Feedback-Knopf öffnet den Dialog ohne Verzögerung, und in „Lernen“ liegt nichts mehr unter der Scrollleiste."
+    }
+  ],
+  "0.4.7": [
+    {
+      "id": "backup-git-neu",
+      "titel": "Backups wieder zuverlässig",
+      "satz": "Mit neueren Git-Versionen wurden Backups fälschlich verworfen und fehlten in der Liste zum Wiederherstellen; das ist behoben.",
+      "ziel": "einstellungen/daten"
+    },
+    {
+      "id": "tutor-budget-zeitraum",
+      "titel": "Tutor-Budget pro Woche oder Monat",
+      "satz": "Unter Einstellungen › Tutor legst du fest, ob dein Budget pro Woche, pro Monat oder insgesamt gilt; bestehende Budgets zählen weiter wie bisher.",
+      "ziel": "einstellungen/tutor"
+    },
+    {
+      "id": "tutor-chat-layout",
+      "titel": "Tutor-Chat aufgeräumt",
+      "satz": "Der Chat mit dem Tutor hat ruhigere Abstände und ist leichter zu lesen.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "diktat-enter",
+      "titel": "Enter beendet das Diktat",
+      "satz": "Während du diktierst, beendet Enter die Aufnahme, ohne abzuschicken; erst das nächste Enter sendet."
+    }
+  ],
+  "0.4.6": [
+    {
+      "id": "voraussetzungen",
+      "titel": "Erst auffrischen, dann loslegen",
+      "satz": "Lernpfade können jetzt ihre Voraussetzungen nennen: Fehlt dir eine Grundlage, schlägt die App vor dem Start eine kurze Auffrischung vor.",
+      "ziel": "lernen"
+    },
+    {
+      "id": "mc-farbe",
+      "titel": "Multiple Choice klarer",
+      "satz": "Bei Karten und Mini-Tests sind nach dem Auswerten richtige Antworten grün umrahmt und deine falsch gewählten rot, jeweils mit Symbol."
+    },
+    {
+      "id": "pausen-schalter",
+      "titel": "Pausen ein- und ausschalten",
+      "satz": "Die Pausen-Erinnerung schaltest du jetzt mit einem eigenen Schalter in den Einstellungen ein oder aus.",
+      "ziel": "einstellungen/lernen"
+    },
+    {
+      "id": "wo-bin-ich",
+      "titel": "Claude sieht, wo du gerade bist",
+      "satz": "Lernst du mit Claude über die Vorlage „Tutor-Begleitung“, sieht er deine laufende Lektion und den Schritt; Hinweise und Lösung erst nach deinem eigenen Versuch, wie beim Tutor der App."
+    }
+  ],
+  "0.4.5": [
+    {
+      "id": "tutor-claude-ai",
+      "titel": "Lernen im Gespräch mit Claude",
+      "satz": "In Claude.ai findest du beim Connector der App die Vorlagen „Tutor-Begleitung“ und „Status besprechen“: Claude kennt dann deinen Lernstand und dein Lernprofil, und das Gespräch erscheint hier als „Zusammenfassung (Claude)“."
+    },
+    {
+      "id": "heute-fertig-richtig",
+      "titel": "„Fertig“ heißt jetzt wirklich fertig",
+      "satz": "Heute zählt einen Lernpfad erst als geschafft, wenn du ihn abgeschlossen hast, nicht schon, wenn du ihn angefangen hast.",
+      "ziel": "heute"
+    },
+    {
+      "id": "whisper-turbo",
+      "titel": "Besseres Sprachmodell",
+      "satz": "Unter Einstellungen › Sprache kannst du jetzt Whisper large-v3-turbo wählen; es versteht dich genauer, braucht aber deutlich mehr Arbeitsspeicher.",
+      "ziel": "einstellungen/sprache"
+    },
+    {
+      "id": "geraetename",
+      "titel": "Gerätename ändern",
+      "satz": "Unter Einstellungen › Über die App gibst du jedem Rechner einen eigenen Namen, damit Windows, Linux und Laptop ihre Lernstände sauber getrennt führen.",
+      "ziel": "einstellungen/ueber"
+    }
+  ],
+  "0.4.4": [
+    {
+      "id": "zurueck-version",
+      "titel": "Zurück zu einer älteren Version",
+      "satz": "Macht ein Update Ärger, holst du unter Einstellungen › Über mit einem Klick die vorige Version zurück; dein Vault wird vorher gesichert.",
+      "ziel": "einstellungen/ueber"
+    },
+    {
+      "id": "notizen-obsidian",
+      "titel": "Notizen wie in Obsidian",
+      "satz": "Neue Notizen legst du direkt im passenden Ordner an und rückst sie im Baum ein und aus, so wie du es von Obsidian kennst.",
+      "ziel": "notizen"
+    },
+    {
+      "id": "ideen-in-app",
+      "titel": "Deine Ideen in der App",
+      "satz": "Unter Bau › Ideen siehst du deine Ideen für Brainfog und was daraus geworden ist.",
+      "ziel": "bau/ideen"
+    },
+    {
+      "id": "rand-frei",
+      "titel": "Nichts überlappt mehr",
+      "satz": "Tutor-Knopf, Mikrofon und Panels lassen am rechten Rand Platz und verdecken sich nicht mehr gegenseitig."
+    },
+    {
+      "id": "wett-zahl-einheit",
+      "titel": "Wett-Zahl",
+      "satz": "In der Wett-Zahl darfst du jetzt eine Einheit mitschreiben (wie „1200 ms“); sie wird in die Einheit der Messgröße umgerechnet."
+    }
+  ],
+  "0.4.3": [
+    {
+      "id": "update-test",
+      "titel": "Update hat geklappt",
+      "satz": "Diese Version kam über den neuen Update-Knopf: Vault gesichert, signiertes Update installiert, App neu gestartet."
+    }
+  ],
+  "0.4.2": [
+    {
+      "id": "tutor-chats",
+      "titel": "Deine Chats bleiben",
+      "satz": "„Neuer Chat“ löscht nichts mehr: Freie Chats werden nach jeder Antwort gesichert und stehen unter „Frühere Sitzungen“, dort öffnest du sie, schreibst weiter oder löschst sie.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "update-ein-klick",
+      "titel": "Updates mit einem Klick",
+      "satz": "Erscheint unten rechts „Update verfügbar“, sichert ein Klick deinen Vault, installiert die neue Version und startet die App neu, ganz ohne Download im Browser."
+    }
+  ],
+  "0.4.1": [
+    {
+      "id": "leseplan",
+      "titel": "Weiterlesen",
+      "satz": "Hat ein Fach einen Leseplan, bringt dich „Weiterlesen“ auf Heute genau zum nächsten Abschnitt, und mit „Gelesen“ hakst du ihn ab, auch wenn du ihn woanders gelesen hast.",
+      "ziel": "heute"
+    },
+    {
+      "id": "feedback-bilder",
+      "titel": "Eigene Bilder im Feedback",
+      "satz": "Im Feedback hängst du jetzt bis zu vier eigene Bilder an: mit Strg+V, per Ziehen ins Fenster oder über den Knopf."
+    },
+    {
+      "id": "tutor-platz",
+      "titel": "Tutor nimmt seinen Platz",
+      "satz": "Das offene Tutor-Feld verdeckt nichts mehr: Die Seite rückt zur Seite, und die Knöpfe unten liegen neben dem Feld."
+    }
+  ],
+  "0.4.0": [
+    {
+      "id": "heute-himmel",
+      "titel": "Heute unterm Himmel",
+      "satz": "Heute zeigt jetzt Wien mit dem Wetter und der Tageszeit von gerade eben, dafür braucht die App einmal deinen Ort.",
+      "ziel": "heute"
+    },
+    {
+      "id": "brain-sternbild",
+      "titel": "Dein Brain als Sternbild",
+      "satz": "Auf Heute und unter Gehirn lassen sich Punkte ziehen und bleiben liegen, und was seit deinem letzten Besuch neu ist, leuchtet kurz auf.",
+      "ziel": "gehirn"
+    },
+    {
+      "id": "nachrichten",
+      "titel": "Nachrichten auf Heute",
+      "satz": "Unter „Karten wiederholen“ können Nachrichten aus deinen Themen stehen, sie bleiben aus, bis du sie einschaltest.",
+      "ziel": "einstellungen/lernen"
+    }
+  ],
+  "0.3.0": [
+    {
+      "id": "tutor-chat-mitte",
+      "titel": "Der Tutor ist jetzt ein klarer Chat",
+      "satz": "Eine Spalte in der Mitte, das Feld bleibt unten und „Neuer Chat“ fängt frisch an; Lernen, Üben und die anderen Sitzungen sind einen Klick entfernt.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-knopf-unten",
+      "titel": "Tutor-Knopf neben Feedback",
+      "satz": "Den Tutor öffnest du jetzt unten rechts, gleich neben dem Feedback-Knopf."
+    }
+  ],
+  "0.2.0": [
+    {
+      "id": "tutor-frei",
+      "titel": "Der Tutor ist überall",
+      "satz": "Mit Alt+T fragst du den Tutor aus jeder Ansicht frei, auch wie du etwas gemacht hast; er liest deinen Vault, Lösungen vor deinem Versuch und zurückgehaltene Prüfungen bleiben ihm aber verschlossen.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-blatt",
+      "titel": "Blatt geben, fertig",
+      "satz": "Gib dem Tutor dein Übungsblatt als PDF oder Foto: Er erkennt Fach, Abgabe und Teilaufgaben, du siehst eine Vorschau und trägst mit einem Klick ein, ohne Lösung und ohne Methode.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-karten",
+      "titel": "Karten aus dem Tutor",
+      "satz": "Sagt der Tutor, was dran ist, zeigt er eine Karte: Ein Klick öffnet den Lernpfad, die Aufgabe oder die Probeprüfung auf deiner Stufe.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-einstellungen",
+      "titel": "Tutor in den Einstellungen",
+      "satz": "KI-Schlüssel und Budget haben jetzt eine eigene Seite.",
+      "ziel": "einstellungen/tutor"
+    },
+    {
+      "id": "notizen-ordner",
+      "titel": "Ordner für deine Notizen",
+      "satz": "Links in Notizen siehst du jetzt deine echten Ordner wie in Obsidian: Du legst sie an, ziehst Notizen hinein und benennst sie um, und die Sicht nach Fächern ist nur einen Klick entfernt.",
+      "ziel": "notizen"
+    },
+    {
+      "id": "uebungsblatt",
+      "titel": "Übungsblätter",
+      "satz": "Im Fach unter „Aufgaben“ stehen jetzt deine Blätter mit Abgabe und Stand: Du legst sie selbst an, hakst pro Teilaufgabe allein, mit Hilfe oder offen ab, und auf Heute siehst du jede Abgabe der nächsten drei Tage.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "fach-reiter",
+      "titel": "Reiter direkt unterm Titel",
+      "satz": "Themen, Aufgaben, Probeprüfungen, Karten und Applets stehen jetzt gleich unter dem Fachnamen, und mit den Tasten 1 bis 5 springst du hin; die Seitenleiste zeigt dir dazu deine drei wichtigsten Fächer.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "jetzt-knopf",
+      "titel": "Ein Knopf für jetzt",
+      "satz": "Ein Knopf im Fach sagt dir, was gerade dran ist, und warum; alle anderen Wege bleiben frei.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "prio-von-hand",
+      "titel": "Priorität von Hand",
+      "satz": "Auf der Fachkarte stellst du die Priorität selbst ein, sonst kommt sie aus dem Termin; Bereiche ohne Prüfung bleiben dabei immer hinter der Uni.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "sprache",
+      "titel": "Reden statt tippen",
+      "satz": "Mit Alt+D diktierst du in Antworten, Notizen und Feedback, und mit Alt+G sammelst du Gedanken von überall; die Spracherkennung lädst du einmal unter Einstellungen › Sprache, danach läuft sie nur auf deinem Gerät.",
+      "ziel": "einstellungen/sprache"
+    },
+    {
+      "id": "ruhigere-seiten",
+      "titel": "Ruhigere Seiten",
+      "satz": "Erklärungen stecken jetzt hinter einem kleinen i und erscheinen beim Drüberfahren."
+    },
+    {
+      "id": "tutor-chat",
+      "titel": "Tutor als Chat",
+      "satz": "Der Tutor kennt jetzt deinen Lernstand, steht als Leiste neben der Lektion (Alt+T), begleitet Aufgaben, beantwortet Fragen zu Quellen und macht aus einer Sitzung auf Klick eine Notizseite.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "probe-tutor-korrektur",
+      "titel": "Tutor korrigiert auf Wunsch",
+      "satz": "In der Probeprüfung schlägt dir der Tutor pro Teilaufgabe Punkte vor, und zur Korrektur werden sie erst, wenn du sie übernimmst.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "wolke-wachstum",
+      "titel": "Wachsende Wolke",
+      "satz": "Die Wolke zeigt Themen als Farbflächen, lässt Neues leuchten, und mit dem Regler schaust du dir frühere Tage an.",
+      "ziel": "gehirn"
+    },
+    {
+      "id": "was-ist-passiert",
+      "titel": "Was ist passiert",
+      "satz": "Ein neuer Reiter im Gehirn zeigt Tag für Tag, was du gemacht hast und was dazugekommen ist.",
+      "ziel": "gehirn"
+    },
+    {
+      "id": "einblick",
+      "titel": "Einblick",
+      "satz": "Unter Bau › Einblick siehst du, was im Hintergrund läuft, was die KI gekostet hat und wo Fehler aufgetreten sind.",
+      "ziel": "bau/einblick"
+    },
+    {
+      "id": "gebiete",
+      "titel": "Bereiche",
+      "satz": "Themen außerhalb der Uni legst du als Bereiche an; sie kommen ohne Termin aus und lassen den Prüfungen den Vortritt.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "gefuehrt-anlegen",
+      "titel": "Geführt anlegen",
+      "satz": "Sag „Ich habe jetzt eine Prüfung“, und die App fragt dich Schritt für Schritt nach Termin, Prof und Dateien und trägt alles ein.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "karten-liste",
+      "titel": "Karten im Fach",
+      "satz": "Im Fach zeigt der Reiter „Karten“ alle Karten mit Suche, und auch importierte Karten kannst du jetzt ändern.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "heute-infofeld",
+      "titel": "Heute als Infofeld",
+      "satz": "Heute zeigt rechts dein nächstes Ziel, die Zeitskala und ob du im Plan bist; Wetter und Kalender schaltest du unter Einstellungen › Lernen dazu.",
+      "ziel": "heute"
+    },
+    {
+      "id": "pomodoro",
+      "titel": "Lernzeit und Pausen",
+      "satz": "Die App misst deine Lernzeit im Hintergrund und erinnert dich an Pausen; die Längen stellst du unter Einstellungen › Lernen ein.",
+      "ziel": "einstellungen/lernen"
+    },
+    {
+      "id": "altpruefungen-bereich",
+      "titel": "Altprüfungen und Probeprüfung",
+      "satz": "Jede Altprüfung sagt dir, ob sie vom aktuellen Prof ist und wie alt sie ist, und in der Probeprüfung rechnest du mit Uhr und auf Wunsch neben dem PDF.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "ki-probe",
+      "titel": "KI-Probeprüfungen und Mini-Tests",
+      "satz": "Gibt es wenig Altprüfungen, erzeugt eine KI Probeprüfungen, klar als ungeprüft markiert, und Mini-Tests fragen MC-Karten aus Themen, die du schon allein kannst.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "ergebnisse-steuern",
+      "titel": "Ergebnisse steuern das Üben",
+      "satz": "Was hakt, rückt nach vorn: Lernen zeigt es unter „Zuerst dran“, und eine schwache Teilaufgabe bleibt offen, bis sie an zwei späteren Tagen gut lief.",
+      "ziel": "lernen"
+    },
+    {
+      "id": "karten-tiefe",
+      "titel": "Karten mit zwei Tiefen",
+      "satz": "Erst Multiple Choice, nach zweimal richtig die freie Abfrage, bei „Wusste ich nicht“ wieder zurück, und in einer Runde bearbeitest du Karten mit E.",
+      "ziel": "wiederholen"
+    },
+    {
+      "id": "notizen-seiten",
+      "titel": "Notizen als ganze Seiten",
+      "satz": "Unter Notizen schreibst du ganze Seiten mit Formeln, Vorschau und Links; alles speichert sich selbst.",
+      "ziel": "notizen"
+    },
+    {
+      "id": "eingang-knoten",
+      "titel": "Vorschläge im Eingang",
+      "satz": "Was eine KI fürs Gehirn vorschlägt, wartet im Eingang: ansehen, ändern, bestätigen oder ablehnen.",
+      "ziel": "eingang"
+    },
+    {
+      "id": "mcp-bruecke",
+      "titel": "Brücke für KIs",
+      "satz": "Unter Einstellungen › MCP trägst du Claude oder eine andere KI ein und schaltest frei, ob sie Inhalte in deinen Vault schreiben darf; ohne Freigabe liest sie nur.",
+      "ziel": "einstellungen/mcp"
+    },
+    {
+      "id": "wiederholen-karten",
+      "titel": "Wiederholen mit Karten",
+      "satz": "Formeln und Begriffe kommen als Karten genau dann wieder, wenn du sie sonst vergessen würdest; „Heute“ schlägt dir die Runde vor.",
+      "ziel": "wiederholen"
+    },
+    {
+      "id": "tutor",
+      "titel": "Mit Tutor lernen",
+      "satz": "Sag, was du lernen willst: Mit deinem API-Schlüssel führt dich der Tutor durch das Thema, bietet zuerst vorhandene Lernpfade an und zeigt Lösungen erst nach deinem Versuch.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "gehirn-wolke",
+      "titel": "Gehirn als Wolke",
+      "satz": "Dein Gehirn zeigt dein Wissen jetzt als bewegliche Wolke: Die Farbe sagt, wie sicher etwas sitzt, die Linie, wie fest die Verbindung ist, und ein Klick, woher das kommt.",
+      "ziel": "gehirn"
+    },
+    {
+      "id": "gehirn",
+      "titel": "Gehirn",
+      "satz": "Dein Wissen als Graph, Grundlagen unten und nach Beherrschung gefärbt, und ein Klick zeigt, was du dafür brauchst und was daran hängt.",
+      "ziel": "gehirn"
+    },
+    {
+      "id": "feedback-ueberall",
+      "titel": "Feedback überall",
+      "satz": "Über das runde Symbol unten rechts schickst du Feedback, markierst Stellen und hängst einen Screenshot an; unter Bau › Feedback siehst du Status und Antwort.",
+      "ziel": "bau/feedback"
+    },
+    {
+      "id": "einstellungen-seiten",
+      "titel": "Einstellungen als Seiten",
+      "satz": "Die Einstellungen sind jetzt in Seiten geteilt: Darstellung, Lernen, Daten, Feedback, MCP und Über.",
+      "ziel": "einstellungen/darstellung"
+    },
+    {
+      "id": "notiz-thema",
+      "titel": "Notiz pro Thema",
+      "satz": "Im Fach hat jedes Thema einen Knopf „Notiz“ für deine eigenen Gedanken dazu.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "tagesobergrenze",
+      "titel": "Tagesobergrenze",
+      "satz": "Unter Einstellungen › Lernen legst du fest, wie lange du pro Tag lernen willst; Heute zeigt dazu eine ruhige Zeile.",
+      "ziel": "einstellungen/lernen"
+    },
+    {
+      "id": "probepruefung",
+      "titel": "Probeprüfung",
+      "satz": "Im Fach kannst du eine Probeprüfung schreiben, mit Aufgaben, Lösungen und Note am Ende.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "bilder-skizzen",
+      "titel": "Bilder und Skizzen",
+      "satz": "Lektionen können jetzt Bilder und Skizzen zeigen.",
+      "ziel": "lernen"
+    },
+    {
+      "id": "fehlertypen",
+      "titel": "Fehlertypen",
+      "satz": "Nach einem Fehler hältst du mit „Woran lag's?“ fest, woran es lag; was sich häuft, wird zum Pflicht-Check.",
+      "ziel": "lernen"
+    },
+    {
+      "id": "backup-sync",
+      "titel": "Backup und Sync",
+      "satz": "Unter Einstellungen › Daten sicherst und synchronisierst du deinen Vault; unter Über kommst du zur vorigen Version oder zu einem Backup zurück.",
+      "ziel": "einstellungen/daten"
+    },
+    {
+      "id": "themen-bearbeiten",
+      "titel": "Themen umbenennen und verschieben",
+      "satz": "Im Fach unter „Bearbeiten“ gibst du Themen einen neuen Namen oder einen anderen Platz.",
+      "ziel": "faecher"
+    },
+    {
+      "id": "applets-fach",
+      "titel": "Applets pro Fach",
+      "satz": "Jedes Fach hat einen Reiter „Applets“ mit allen Applets, nach Kapiteln geordnet.",
+      "ziel": "faecher"
+    }
+  ]
+}

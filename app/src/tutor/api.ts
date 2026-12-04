@@ -1,0 +1,42 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { BudgetZeitraum } from "../../../typen/BudgetZeitraum";
+import type { Budgetstand, PanelAntwort, PanelStand } from "./typen";
+
+/**
+ * The tutor commands of the shell (`app/src-tauri/src/tutor.rs`). An interface, so the panel
+ * can be tested against a fake. The API key never comes back from the shell: the UI only
+ * learns whether one is set.
+ */
+export interface TutorApi {
+  stand(): Promise<PanelStand>;
+  /** One turn. `stueck` gets the streamed text piece by piece, always a prefix of the answer. */
+  frage(frage: string, stueck: (text: string) => void): Promise<PanelAntwort>;
+  keyDa(): Promise<boolean>;
+  keySetzen(key: string): Promise<void>;
+  keyEntfernen(): Promise<void>;
+}
+
+export function tutorBudget(): Promise<Budgetstand> {
+  return invoke<Budgetstand>("tutor_budget");
+}
+
+export function tutorBudgetSetzen(budgetUsd: number, zeitraum: BudgetZeitraum | null): Promise<Budgetstand> {
+  return invoke<Budgetstand>("tutor_budget_setzen", { budgetUsd, zeitraum });
+}
+
+/** The limit of one connection on top of the total; `null` removes it. */
+export function tutorBudgetVerbindungSetzen(id: string, budgetUsd: number | null): Promise<Budgetstand> {
+  return invoke<Budgetstand>("tutor_budget_verbindung_setzen", { id, budgetUsd });
+}
+
+export const tauriTutorApi: TutorApi = {
+  stand: () => invoke<PanelStand>("tutor_stand"),
+  frage: (frage, stueck) => {
+    const kanal = new Channel<{ text: string }>();
+    kanal.onmessage = (m) => stueck(m.text);
+    return invoke<PanelAntwort>("tutor_frage", { frage, kanal });
+  },
+  keyDa: () => invoke<boolean>("tutor_key_da"),
+  keySetzen: (key) => invoke<void>("tutor_key_setzen", { key }),
+  keyEntfernen: () => invoke<void>("tutor_key_entfernen"),
+};

@@ -1,0 +1,370 @@
+use serde_json::{json, Value};
+
+use super::*;
+use crate::bretter;
+use crate::lektion::Schwere;
+
+fn vault() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    (dir, v)
+}
+
+fn zeile(inhalt: Inhalt, herkunft: Herkunft) -> Zeile {
+    Zeile {
+        id: Id::new(),
+        fassung: Fassung {
+            inhalt,
+            herkunft,
+            skript: None,
+        },
+        vorher: Vec::new(),
+    }
+}
+
+fn formel(f: &str) -> Inhalt {
+    Inhalt::Formel {
+        formel: f.into(),
+        nr: None,
+    }
+}
+
+fn abschnitt(art: AbschnittArt, titel: Option<&str>, zeilen: Vec<Zeile>) -> Abschnitt {
+    Abschnitt {
+        id: Id::new(),
+        art,
+        aufgabe: Some("1".into()),
+        teil: Some("a".into()),
+        titel: titel.map(Into::into),
+        zeilen,
+    }
+}
+
+/// A sheet on a real whiteboard: Given with one line, a step with one formula.
+fn blatt(v: &Vault) -> Loesungsblatt {
+    let brett = bretter::anlegen(v, "Optik", None, None, None).unwrap();
+    let mut b = Loesungsblatt::neu("Blatt 8, Aufgabe 1", brett.id.parse().unwrap(), Sprache::En);
+    b.abschnitte = vec![
+        abschnitt(
+            AbschnittArt::Gegeben,
+            None,
+            vec![zeile(formel("$n = 1{,}5$"), Herkunft::Angesagt)],
+        ),
+        abschnitt(
+            AbschnittArt::Schritt,
+            Some("Snell's law"),
+            vec![zeile(
+                formel("$n_1 \\sin\\alpha = n_2 \\sin\\beta$"),
+                Herkunft::Hilfe(2),
+            )],
+        ),
+    ];
+    b.symbole = vec![Symbol {
+        zeichen: "$n$".into(),
+        bedeutung: "refractive index".into(),
+        einheit: Some("1".into()),
+    }];
+    b
+}
+
+#[test]
+fn written_and_read_back_sorted_with_version_one() {
+    let (_d, v) = vault();
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+    assert_eq!(b.fassung, 1);
+    assert_eq!(lesen(&v, b.id).unwrap(), Some(b.clone()));
+    let pfad = v
+        .path(ORDNER)
+        .join(format!("{}-blatt-8-aufgabe-1.json", b.id));
+    let text = std::fs::read_to_string(pfad).unwrap();
+    assert!(text.find("\"abschnitte\"").unwrap() < text.find("\"brett\"").unwrap());
+    assert!(text.contains("\"herkunft\": \"hilfe:2\""));
+    assert!(text.ends_with("}\n"));
+    assert_eq!(lesen(&v, Id::new()).unwrap(), None);
+}
+
+#[test]
+fn herkunft_is_one_word() {
+    let h = |s: &str| Herkunft::try_from(s.to_string());
+    assert_eq!(h("angesagt"), Ok(Herkunft::Angesagt));
+    assert_eq!(h("hilfe:4"), Ok(Herkunft::Hilfe(4)));
+    assert_eq!(h("zeitdruck"), Ok(Herkunft::Zeitdruck));
+    assert_eq!(h("tutor_hinweis"), Ok(Herkunft::TutorHinweis));
+    for falsch in ["hilfe:0", "hilfe:5", "hilfe", "tutor", ""] {
+        assert!(h(falsch).is_err(), "{falsch}");
+    }
+}
+
+#[test]
+fn only_appended_at_the_bottom_or_replaced_in_place() {
+    let (_d, v) = vault();
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+
+    // A line at the end of the last section and a new section: fine.
+    let mut neu = b.clone();
+    neu.abschnitte[1].zeilen.push(zeile(
+        Inhalt::Ergebnis {
+            formel: "$\\beta = 19{,}5^\\circ$".into(),
+            stufe: Stufe::Schluss,
+        },
+        Herkunft::Angesagt,
+    ));
+    neu.abschnitte
+        .push(abschnitt(AbschnittArt::Schritt, Some("b"), vec![]));
+    let neu = schreiben(&v, neu, Some(1)).unwrap();
+    assert_eq!(neu.fassung, 2);
+
+    // Replaced in its place, the old version kept: the mark „geändert“.
+    let mut ersetzt = neu.clone();
+    let z = &mut ersetzt.abschnitte[0].zeilen[0];
+    z.vorher.push(z.fassung.clone());
+    z.fassung = Fassung {
+        inhalt: formel("$n = 1{,}33$"),
+        herkunft: Herkunft::TutorHinweis,
+        skript: None,
+    };
+    let ersetzt = schreiben(&v, ersetzt, Some(2)).unwrap();
+    assert_eq!(ersetzt.abschnitte[0].zeilen[0].vorher.len(), 1);
+
+    let abgelehnt = |aendern: &dyn Fn(&mut Loesungsblatt)| {
+        let mut x = ersetzt.clone();
+        aendern(&mut x);
+        let f = schreiben(&v, x, Some(3)).unwrap_err().to_string();
+        assert_eq!(lesen(&v, ersetzt.id).unwrap().unwrap().fassung, 3);
+        f
+    };
+    // A line in an earlier section would move everything below it.
+    let f = abgelehnt(&|x| {
+        x.abschnitte[0]
+            .zeilen
+            .push(zeile(formel("$c$"), Herkunft::Angesagt))
+    });
+    assert!(f.contains("Ende des letzten Abschnitts"), "{f}");
+    // Replaced without the old version.
+    let f = abgelehnt(&|x| x.abschnitte[1].zeilen[0].fassung.inhalt = formel("$x$"));
+    assert!(f.contains("vorher"), "{f}");
+    // A line taken away, sections swapped, the language changed.
+    abgelehnt(&|x| {
+        x.abschnitte[1].zeilen.pop();
+    });
+    abgelehnt(&|x| x.abschnitte.swap(0, 1));
+    abgelehnt(&|x| x.sprache = Sprache::De);
+}
+
+#[test]
+fn another_writer_in_between_is_refused() {
+    let (_d, v) = vault();
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+    schreiben(&v, b.clone(), Some(1)).unwrap();
+    let f = schreiben(&v, b.clone(), Some(1)).unwrap_err().to_string();
+    assert!(f.contains("inzwischen"), "{f}");
+    assert!(schreiben(&v, b.clone(), None).is_err());
+    let mut fremd = b;
+    fremd.id = Id::new();
+    assert!(schreiben(&v, fremd, Some(1)).is_err());
+}
+
+#[test]
+fn notes_and_hints_are_anchored_to_a_line_of_the_sheet() {
+    let (_d, v) = vault();
+    let mut b = blatt(&v);
+    let z = b.abschnitte[1].zeilen[0].id;
+    b.notizen.push(Notiz {
+        id: Id::new(),
+        anker: Anker {
+            zeile: z,
+            ausschnitt: None,
+        },
+        text: "Winkel zum Lot, nicht zur Fläche: $\\alpha$".into(),
+    });
+    b.hinweise.push(Notiz {
+        id: Id::new(),
+        anker: Anker {
+            zeile: z,
+            ausschnitt: Some("\\sin\\beta".into()),
+        },
+        text: "der gebrochene Strahl".into(),
+    });
+    let b = schreiben(&v, b, None).unwrap();
+
+    let mut x = b.clone();
+    x.hinweise[0].anker.ausschnitt = Some("\\cos".into());
+    assert!(x.pruefe().unwrap_err().contains("keiner Formel"));
+    let mut x = b.clone();
+    x.notizen[0].anker.zeile = Id::new();
+    assert!(x
+        .pruefe()
+        .unwrap_err()
+        .contains("gibt es auf dem Blatt nicht"));
+}
+
+#[test]
+fn format_rules_say_what_is_wrong() {
+    let (_d, v) = vault();
+    let gut = blatt(&v);
+    let fehler = |aendern: &dyn Fn(&mut Loesungsblatt)| {
+        let mut x = gut.clone();
+        aendern(&mut x);
+        x.pruefe().unwrap_err()
+    };
+    assert!(fehler(&|x| x.abschnitte[1].titel = None).contains("braucht einen `titel`"));
+    assert!(fehler(&|x| x.abschnitte[0].titel = Some("Given".into())).contains("nur ein `schritt`"));
+    assert!(fehler(&|x| x.abschnitte[0].aufgabe = None).contains("`teil` steht nur mit `aufgabe`"));
+    assert!(
+        fehler(&|x| x.abschnitte[0].zeilen[0].fassung.inhalt = formel("n = 1"))
+            .contains("genau eine Formel")
+    );
+    assert!(fehler(
+        &|x| x.abschnitte[0].zeilen[0].fassung.inhalt = Inhalt::Kette {
+            formeln: vec!["$a$".into()]
+        }
+    )
+    .contains("2 bis 20"));
+    assert!(
+        fehler(&|x| x.abschnitte[0].zeilen[0].fassung.inhalt = formel("$\\href{x}{y}$"))
+            .contains("nicht erlaubt")
+    );
+    assert!(fehler(&|x| x.abschnitte[0].zeilen[0].fassung = Fassung {
+        inhalt: Inhalt::Satz {
+            text: "Snell".into()
+        },
+        herkunft: Herkunft::Angesagt,
+        skript: Some(Skript {
+            quelle: "Optik/Skript.pdf".into(),
+            seite: 81
+        }),
+    })
+    .contains("nur an einer Formel"));
+    assert!(fehler(&|x| {
+        let z = x.abschnitte[0].zeilen[0].clone();
+        x.abschnitte[1].zeilen.push(z);
+    })
+    .contains("zweimal"));
+    assert!(fehler(&|x| x.symbole.push(x.symbole[0].clone())).contains("zweimal"));
+}
+
+#[test]
+fn lern_pruefe_names_broken_files_and_a_missing_board() {
+    let (_d, v) = vault();
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+    let ordner = v.path(ORDNER);
+    let kaputt = ordner.join(format!("{}-kaputt.json", Id::new()));
+    std::fs::write(&kaputt, "{").unwrap();
+    std::fs::write(ordner.join("notiz.txt"), "x").unwrap();
+    let mut ohne_brett = b.clone();
+    ohne_brett.id = Id::new();
+    ohne_brett.brett = Id::new();
+    let pfad = ordner.join(format!("{}-x.json", ohne_brett.id));
+    crate::atomic::write_json(&pfad, &serde_json::to_value(&ohne_brett).unwrap()).unwrap();
+
+    let (dateien, befunde) = pruefe(&v).unwrap();
+    assert_eq!(dateien.len(), 4);
+    let bei = |p: &Path| -> Vec<&Befund> {
+        befunde
+            .iter()
+            .filter(|(d, _)| d == p)
+            .map(|(_, b)| b)
+            .collect()
+    };
+    let gut = ordner.join(format!("{}-blatt-8-aufgabe-1.json", b.id));
+    assert!(bei(&gut).is_empty());
+    assert_eq!(bei(&kaputt)[0].schwere, Schwere::Fehler);
+    assert_eq!(bei(&ordner.join("notiz.txt"))[0].schwere, Schwere::Fehler);
+    let w = bei(&pfad);
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].schwere, Schwere::Warnung);
+}
+
+#[test]
+fn lern_pruefe_names_a_sheet_id_in_two_files() {
+    let (_d, v) = vault();
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+    let ordner = v.path(ORDNER);
+    let gut = ordner.join(format!("{}-blatt-8-aufgabe-1.json", b.id));
+    std::fs::copy(&gut, ordner.join(format!("{}-kopie.json", b.id))).unwrap();
+    let (_, befunde) = pruefe(&v).unwrap();
+    assert_eq!(befunde.len(), 1, "{befunde:?}");
+    assert!(befunde[0].1.text.contains("andere Datei"));
+}
+
+#[test]
+fn log_lines_for_the_sheet_and_for_explaining() {
+    use crate::bretter::protokoll::pruefe as pruefe_zeile;
+    let z = zeile(formel("$n = 1{,}5$"), Herkunft::Hilfe(3));
+    let ev = |v: Value| v.as_object().unwrap().clone();
+    let gut = json!({"art": "wb_blatt_geaendert", "brett": Id::new().to_string(),
+        "loesungsblatt": Id::new().to_string(), "tat": "angehaengt",
+        "abschnitt": Id::new().to_string(), "zeile": z.id.to_string(),
+        "womit": serde_json::to_value(&z).unwrap(), "herkunft": "hilfe:3"});
+    pruefe_zeile(&ev(gut.clone())).unwrap();
+    let mit = |k: &str, w: Value| {
+        let mut e = gut.clone();
+        e[k] = w;
+        pruefe_zeile(&ev(e)).unwrap_err()
+    };
+    assert!(mit("herkunft", json!("angesagt")).contains("dieselbe"));
+    assert!(mit("herkunft", json!("hilfe:9")).contains("herkunft"));
+    assert!(mit("tat", json!("geloescht")).contains("tat"));
+    assert!(mit("zeile", json!(Id::new().to_string())).contains("`id` der Zeile"));
+    assert!(mit("womit", json!({"art": "formel", "formel": "x"})).contains("womit"));
+
+    let erklaert = |u: &str| {
+        pruefe_zeile(&ev(
+            json!({"art": "wb_erklaeren", "brett": Id::new().to_string(),
+            "plan": Id::new().to_string(), "schritt": 0, "teil": 1, "urteil": u}),
+        ))
+    };
+    for u in ["ohne_korrektur", "mit_korrektur", "uebersprungen"] {
+        erklaert(u).unwrap();
+    }
+    assert!(erklaert("gut").is_err());
+}
+
+/// A1b: the sheet as a PDF of the app's pages lands beside the exercise sheet, never over a file.
+#[test]
+fn saved_as_pdf_beside_its_exercise_sheet() {
+    use crate::dateien;
+    let (_d, v) = vault();
+    let drive = tempfile::tempdir().unwrap();
+    let ordner = drive.path().join("Optik/Übungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(ordner.join("Blatt 8.pdf"), b"pdf").unwrap();
+    let dv = dateien::einrichten(&v, drive.path()).unwrap().id;
+    dateien::einlesen(&v, dv).unwrap();
+    let neben = dateien::dateien(&v, dv).unwrap()[0].kennung;
+
+    // A small JPEG page, as the app sends it.
+    let mut jpeg = Vec::new();
+    image::RgbImage::from_pixel(21, 30, image::Rgb([250, 250, 250]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+    let ohne = als_pdf_speichern(&v, b.id, &[jpeg.clone()], None).unwrap_err();
+    assert!(ohne.to_string().contains("Übungsblatt"), "{ohne}");
+
+    let pfad = als_pdf_speichern(&v, b.id, &[jpeg.clone(), jpeg.clone()], Some(neben)).unwrap();
+    assert_eq!(pfad, "Optik/Übungen/Blatt 8, Aufgabe 1 Lösung.pdf");
+    let doc = lopdf::Document::load(drive.path().join(&pfad)).unwrap();
+    assert_eq!(doc.get_pages().len(), 2);
+
+    // The sheet's own exercise sheet comes first; a second save takes the next name.
+    let mut mit = lesen(&v, b.id).unwrap().unwrap();
+    mit.datei = Some(neben);
+    let f = mit.fassung;
+    schreiben(&v, mit, Some(f)).unwrap();
+    assert_eq!(
+        als_pdf_speichern(&v, b.id, &[jpeg.clone()], None).unwrap(),
+        "Optik/Übungen/Blatt 8, Aufgabe 1 Lösung 2.pdf"
+    );
+
+    // No picture, too many, or not a JPEG: nothing is written.
+    for seiten in [vec![], vec![jpeg.clone(); 21], vec![b"kein jpeg".to_vec()]] {
+        assert!(als_pdf_speichern(&v, b.id, &seiten, Some(neben)).is_err());
+    }
+    assert_eq!(std::fs::read_dir(&ordner).unwrap().count(), 3);
+}

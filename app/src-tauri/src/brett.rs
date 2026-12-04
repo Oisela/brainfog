@@ -1,0 +1,450 @@
+//! Boards (B3) as Tauri commands, plus the watch of the open board. What a board is, how its
+//! state is computed and which events are refused decides `lern_core::bretter`.
+
+use std::sync::Mutex;
+
+use lern_core::bretter::whiteboards::{self, Whiteboard};
+use lern_core::bretter::{self, BrettKopf, BrettStand, Wache, Wer};
+use lern_core::log::Event;
+use lern_core::sync::AenderungsWache;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::{aktueller_vault, AppState};
+
+/// Event with the new state of the watched board, see `BRETT_EREIGNIS` in `app/src/brett/api.ts`.
+pub const EREIGNIS: &str = "brett";
+
+/// Event without a payload: a line was appended in `sitzungen/`, where the blocks of a whiteboard
+/// land (`wb_block`); see `VERLAUF_EREIGNIS` in `app/src/brett/api.ts`.
+pub const VERLAUF_EREIGNIS: &str = "wb";
+
+/// The watch of the board that is open, with the one of its `wb_…` events; at most one.
+#[derive(Default)]
+pub struct BrettState {
+    wache: Mutex<Option<(Wache, Option<AenderungsWache>)>>,
+}
+
+pub fn liste_von(state: &AppState) -> Result<Vec<BrettKopf>, String> {
+    bretter::liste(&aktueller_vault(state)?).map_err(|e| e.to_string())
+}
+
+pub fn lesen_von(state: &AppState, id: &str) -> Result<BrettStand, String> {
+    bretter::lesen(&aktueller_vault(state)?, id).map_err(|e| e.to_string())
+}
+
+/// `fach`, `thema` and `lektion` are IDs; without all three it is a free board.
+pub fn anlegen_von(
+    state: &AppState,
+    titel: &str,
+    fach: Option<&str>,
+    thema: Option<&str>,
+    lektion: Option<&str>,
+) -> Result<BrettKopf, String> {
+    bretter::anlegen(&aktueller_vault(state)?, titel, fach, thema, lektion)
+        .map_err(|e| e.to_string())
+}
+
+/// Appends one event and gives the state after it, so the app needs not wait for the watch.
+pub fn anhaengen_von(state: &AppState, id: &str, ereignis: Event) -> Result<BrettStand, String> {
+    let vault = aktueller_vault(state)?;
+    bretter::anhaengen_und_lesen(&vault, id, ereignis, chrono::Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn bretter_liste(state: State<'_, AppState>) -> Result<Vec<BrettKopf>, String> {
+    liste_von(&state)
+}
+
+#[tauri::command]
+pub async fn brett_lesen(state: State<'_, AppState>, id: String) -> Result<BrettStand, String> {
+    lesen_von(&state, &id)
+}
+
+#[tauri::command]
+pub async fn brett_anlegen(
+    state: State<'_, AppState>,
+    titel: String,
+    fach: Option<String>,
+    thema: Option<String>,
+    lektion: Option<String>,
+) -> Result<BrettKopf, String> {
+    anlegen_von(
+        &state,
+        &titel,
+        fach.as_deref(),
+        thema.as_deref(),
+        lektion.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn brett_anhaengen(
+    state: State<'_, AppState>,
+    id: String,
+    ereignis: Event,
+) -> Result<BrettStand, String> {
+    anhaengen_von(&state, &id, ereignis)
+}
+
+#[tauri::command]
+pub async fn brett_karte_anlegen(
+    state: State<'_, AppState>,
+    id: String,
+    x: f64,
+    y: f64,
+    von: Option<String>,
+) -> Result<bretter::kacheln::NeueKarte, String> {
+    let vault = aktueller_vault(&state)?;
+    bretter::kacheln::karte_anlegen_mit_verbindung(
+        &vault,
+        &id,
+        x,
+        y,
+        von.as_deref(),
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The learner changes the mark of a formula (0.8, K3): `zeile` is the line of a `rechnung`, none
+/// for a `formel` or `zeile`. Gives the state after it, like [`brett_anhaengen`].
+#[tauri::command]
+pub async fn brett_marke(
+    state: State<'_, AppState>,
+    id: String,
+    kachel: String,
+    zeile: Option<usize>,
+    marke: bretter::block::FormelMarke,
+) -> Result<BrettStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = chrono::Local::now().fixed_offset();
+    bretter::formel::marke_setzen(&vault, &id, &kachel, zeile, marke, jetzt)
+        .and_then(|_| bretter::lesen(&vault, &id))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn brett_kachel_datei(
+    state: State<'_, AppState>,
+    ziel: String,
+) -> Result<Option<(lern_core::Id, lern_core::dateien::Datei)>, String> {
+    crate::with_vault(&state, |v| {
+        lern_core::bretter::kacheln::kachel_datei(v, &ziel)
+    })
+}
+
+#[tauri::command]
+pub async fn brett_notiz_schreiben(
+    state: State<'_, AppState>,
+    brett: String,
+    kachel: String,
+    vorher: String,
+    text: String,
+) -> Result<(), String> {
+    crate::with_vault(&state, |v| {
+        lern_core::bretter::kacheln::notiz_schreiben(
+            v,
+            &brett,
+            &kachel,
+            &vorher,
+            &text,
+            chrono::Local::now().fixed_offset(),
+        )
+    })
+}
+
+/// The PDF of an `ausschnitt` card (BRETT-K2); its bytes come through `pdf_lesen` like every PDF.
+#[tauri::command]
+pub async fn brett_ausschnitt_pdf(
+    state: State<'_, AppState>,
+    quelle: String,
+) -> Result<String, String> {
+    bretter::ausschnitt_pdf(&aktueller_vault(&state)?, &quelle).map_err(|e| e.to_string())
+}
+
+/// A picture pasted with Strg+V (0.7, I4), as base64 without the `data:` prefix: stored under
+/// `anhang/wb/`, the path comes back for the `bild` element.
+#[tauri::command]
+pub async fn brett_bild_ablegen(
+    state: State<'_, AppState>,
+    bild: String,
+) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bild)
+        .map_err(|_| "Bild nicht lesbar".to_string())?;
+    bretter::bild_ablegen(&aktueller_vault(&state)?, &bytes).map_err(|e| e.to_string())
+}
+
+/// Title and Markdown text of a `lektion` tile (0.6, I3); refused when kept back for an exam.
+#[tauri::command]
+pub async fn brett_lektion(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<lern_core::lektion::LektionInhalt, String> {
+    lern_core::lektion::lesen(&aktueller_vault(&state)?, &id).map_err(|e| e.to_string())
+}
+
+/// The solution sheet of a tile `loesungsblatt` as it stands (0.8.21, A1), with what only the
+/// log still has; the core refuses a sheet that is not there.
+#[tauri::command]
+pub async fn loesungsblatt_lesen(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
+    let vault = aktueller_vault(&state)?;
+    let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
+    lern_core::loesungsblatt::kern::stand(&vault, id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Dieses Lösungsblatt gibt es auf diesem Gerät nicht.".to_string())
+}
+
+/// „Als PDF speichern“ at a solution sheet (0.8.21, A1b): `seiten` are its A4 pages as JPEG in
+/// base64, laid out by the app; `blatt` the fixed ID of the sheet beside the board, if any. Gives
+/// the new file's path in its Datei-Vault.
+#[tauri::command]
+pub async fn loesungsblatt_pdf_speichern(
+    state: State<'_, AppState>,
+    id: String,
+    seiten: Vec<String>,
+    blatt: Option<String>,
+) -> Result<String, String> {
+    use base64::Engine;
+    let vault = aktueller_vault(&state)?;
+    let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
+    let blatt = blatt
+        .map(|b| b.parse().map_err(|_| format!("{b} ist keine Kennung")))
+        .transpose()?;
+    let seiten = seiten
+        .iter()
+        .map(|s| base64::engine::general_purpose::STANDARD.decode(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Eine Seite ist kein Base64: {e}"))?;
+    lern_core::loesungsblatt::als_pdf_speichern(&vault, id, &seiten, blatt)
+        .map_err(|e| e.to_string())
+}
+
+/// His note at a line of the sheet (0.8.21, A2b, test point 10): text with LaTeX in `$…$`. The
+/// core keeps notes his and hints the tutor's; it checks the line is on the sheet.
+#[tauri::command]
+pub async fn loesungsblatt_notiz(
+    state: State<'_, AppState>,
+    id: String,
+    zeile: String,
+    text: String,
+) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
+    use lern_core::loesungsblatt::{kern, Anker};
+    let vault = aktueller_vault(&state)?;
+    let anker = Anker {
+        zeile: id_von(&zeile)?,
+        ausschnitt: None,
+    };
+    kern::notiz(&vault, id_von(&id)?, kern::Wer::Nutzer, anker, &text)
+        .map(|(b, _)| b)
+        .map_err(|e| e.to_string())
+}
+
+/// Changes his own note, `None` takes it away (0.8.21, A2b); a hint of the tutor's the core refuses.
+#[tauri::command]
+pub async fn loesungsblatt_notiz_aendern(
+    state: State<'_, AppState>,
+    id: String,
+    notiz: String,
+    text: Option<String>,
+) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
+    use lern_core::loesungsblatt::kern;
+    let vault = aktueller_vault(&state)?;
+    kern::notiz_aendern(
+        &vault,
+        id_von(&id)?,
+        kern::Wer::Nutzer,
+        id_von(&notiz)?,
+        text.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn id_von(id: &str) -> Result<lern_core::Id, String> {
+    id.parse().map_err(|_| format!("„{id}“ ist keine ID."))
+}
+
+/// The whiteboards of every Cortex, the last used first (0.6, K1).
+#[tauri::command]
+pub async fn whiteboards_liste(state: State<'_, AppState>) -> Result<Vec<Whiteboard>, String> {
+    whiteboards::liste(&aktueller_vault(&state)?).map_err(|e| e.to_string())
+}
+
+/// A click on the name (0.6, K1): the title and the file under `Whiteboards/`.
+#[tauri::command]
+pub async fn whiteboard_umbenennen(
+    state: State<'_, AppState>,
+    id: String,
+    titel: String,
+) -> Result<BrettKopf, String> {
+    whiteboards::umbenennen(
+        &aktueller_vault(&state)?,
+        &id,
+        &titel,
+        Wer::Ich,
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// What happened at a whiteboard (0.6, F1): one `wb_…` event into `sitzungen/`. The core checks
+/// it and sets `t` and `geraet`; a refused one rejects with the core's message.
+#[tauri::command]
+pub async fn wb_protokoll(state: State<'_, AppState>, ereignis: Event) -> Result<(), String> {
+    bretter::protokoll::schreibe(
+        &aktueller_vault(&state)?,
+        ereignis,
+        chrono::Local::now().fixed_offset(),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// The feedback button at a tile, or in the tutor window without `kachel` (0.7, I1): the
+/// judgement goes into the history, the rule to the kind of the block. Gives the rule, none
+/// after „gut“ without a sentence.
+#[tauri::command]
+pub async fn wb_feedback_knopf(
+    state: State<'_, AppState>,
+    brett: String,
+    kachel: Option<String>,
+    gut: bool,
+    betrifft: String,
+    text: String,
+) -> Result<Option<lern_core::gefuehrt::erfahrungen::Erfahrung>, String> {
+    lern_core::gefuehrt::erfahrungen::von_knopf(
+        &aktueller_vault(&state)?,
+        &brett,
+        kachel.as_deref(),
+        gut,
+        &betrifft,
+        &text,
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The `wb_…` events of one whiteboard in log order (0.6, A2): the app plays the block shown last.
+#[tauri::command]
+pub async fn wb_verlauf(state: State<'_, AppState>, id: String) -> Result<Vec<Event>, String> {
+    verlauf_von(&state, &id)
+}
+
+pub fn verlauf_von(state: &AppState, id: &str) -> Result<Vec<Event>, String> {
+    bretter::protokoll::lesen(&aktueller_vault(state)?, Some(id)).map_err(|e| e.to_string())
+}
+
+/// Ends the watch of the open board; the vault changes, its boards are not the new vault's.
+pub fn wache_beenden<R: tauri::Runtime>(app: &AppHandle<R>) {
+    *app.state::<BrettState>()
+        .wache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Watches the board `id` instead of the one before; `None` ends the watch (board closed).
+// Not async: the calls run in the order the app sends them, so closing one board and opening the
+// next cannot swap.
+#[tauri::command]
+pub fn brett_wache(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> Result<(), String> {
+    let brett = app.state::<BrettState>();
+    // The old watch ends first, so it cannot send a state of the board before.
+    let mut wache = brett.wache.lock().unwrap_or_else(|e| e.into_inner());
+    *wache = None;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let vault = aktueller_vault(&state)?;
+    let handle = app.clone();
+    let brett = Wache::start(&vault, &id, move |stand| {
+        if let Ok(stand) = stand {
+            let _ = handle.emit(EREIGNIS, stand);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    // A block changes nothing in the board's log when it only points at tiles that lie (A2), so
+    // the app is also told when `sitzungen/` changes. Without this watch the board still works.
+    let ordner = vault.path(bretter::protokoll::ORDNER);
+    let handle = app.clone();
+    let verlauf = std::fs::create_dir_all(&ordner)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            AenderungsWache::start(&ordner, move || {
+                let _ = handle.emit(VERLAUF_EREIGNIS, ());
+            })
+            .map_err(|e| e.to_string())
+        })
+        .inspect_err(|e| eprintln!("Whiteboard ohne Wache des Verlaufs: {e}"))
+        .ok();
+    *wache = Some((brett, verlauf));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_vault;
+    use lern_core::Vault;
+    use serde_json::json;
+
+    fn ev(v: serde_json::Value) -> Event {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_board_is_created_written_and_read_through_the_commands() {
+        let state = AppState::default();
+        assert_eq!(liste_von(&state).unwrap_err(), crate::NO_VAULT);
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap().set_device("pc").unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let kopf = anlegen_von(&state, "Probe", None, None, None).unwrap();
+        assert_eq!(liste_von(&state).unwrap(), std::slice::from_ref(&kopf));
+        let lege = json!({"art": "brett_lege", "wer": "ich", "element":
+            {"art": "text", "id": "01M75B3838V37E3S3E28JT97KB", "text": "Hallo", "x": 1, "y": 2}});
+        let st = anhaengen_von(&state, &kopf.id, ev(lege.clone())).unwrap();
+        assert_eq!(st.elemente.len(), 1);
+        assert_eq!(lesen_von(&state, &kopf.id).unwrap(), st);
+
+        // Refused by the core: its message comes through, nothing is appended.
+        let fehler = anhaengen_von(&state, &kopf.id, ev(lege)).unwrap_err();
+        let kern = bretter::anhaengen(
+            &Vault::open(dir.path()).unwrap(),
+            &kopf.id,
+            ev(json!({"art": "brett_lege", "wer": "ich", "element":
+                {"art": "text", "id": "01M75B3838V37E3S3E28JT97KB", "text": "Hallo", "x": 1, "y": 2}})),
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(fehler, kern);
+        assert!(fehler.starts_with("`brett_lege` abgelehnt"), "{fehler}");
+        assert_eq!(lesen_von(&state, &kopf.id).unwrap(), st);
+        // What happened at the whiteboard comes back in log order, only its own.
+        assert!(verlauf_von(&state, &kopf.id).unwrap().is_empty());
+        let vault = Vault::open(dir.path()).unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let anderes = anlegen_von(&state, "Anderes", None, None, None).unwrap();
+        for brett in [&kopf.id, &anderes.id] {
+            let e = ev(json!({"art": "wb_geoeffnet", "brett": brett}));
+            bretter::protokoll::schreibe(&vault, e, jetzt).unwrap();
+        }
+        let verlauf = verlauf_von(&state, &kopf.id).unwrap();
+        assert_eq!(verlauf.len(), 1);
+        assert_eq!(verlauf[0]["brett"], json!(kopf.id));
+
+        assert!(anlegen_von(&state, " ", None, None, None).is_err());
+        let fehlt = anlegen_von(&state, "B", Some(&kopf.id), None, None).unwrap_err();
+        assert!(fehlt.contains("gibt es im Vault nicht"), "{fehlt}");
+    }
+}

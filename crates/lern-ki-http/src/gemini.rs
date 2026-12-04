@@ -1,0 +1,1024 @@
+use std::future::Future;
+
+use lern_core::dialog::{Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, Zug};
+use lern_core::korrektur::FOTO_TOKENS;
+use serde_json::{json, Value};
+
+use crate::anbieter::Anbieter;
+use crate::gefuehrt::Modellwahl;
+use crate::sse::{SseLeser, Zaehler};
+use crate::{
+    geheime_kopfzeile, http_client_mit, netzfehler, nur_ok, HttpFehler, STANDARD_MAX_TOKENS,
+};
+
+pub const GEMINI_URL: &str = "https://generativelanguage.googleapis.com";
+pub const GEMINI_MODELL: &str = "gemini-4-argon";
+
+/// How long Gemini may stay silent. It sends nothing while it thinks, not even the head of the
+/// answer; Gemini 4 Carbon at „Mittel“ and „Hoch“ thought longer than the usual 60 s, and 4 of 4
+/// runs ended in „error sending request“ (Z1b, test point 38).
+const GEMINI_STILLE: std::time::Duration = std::time::Duration::from_secs(240);
+
+/// Gemini models offered in the settings dialog, in display order.
+pub const GEMINI_MODELLE: &[Modellwahl] = &[
+    Modellwahl {
+        id: "gemini-4-argon",
+        name: "Gemini 4 Argon (normal)",
+        hinweis: "Stark, Standard (Empfehlung)",
+    },
+    Modellwahl {
+        id: "gemini-3.8-flash",
+        name: "Gemini 3.8 Flash (schnell)",
+        hinweis: "Schnell und günstig",
+    },
+    Modellwahl {
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        hinweis: "Stark, günstiger als Argon",
+    },
+    Modellwahl {
+        id: "gemini-4-carbon",
+        name: "Gemini 4 Carbon",
+        hinweis: "Stark und schnell",
+    },
+    Modellwahl {
+        id: "gemini-3.5-flash-lite",
+        name: "Gemini 3.5 Flash-Lite",
+        hinweis: "Sehr günstig, einfache Fragen",
+    },
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeminiKonfig {
+    /// Without trailing slash; the test server replaces it.
+    pub basis_url: String,
+    pub modell: String,
+    pub max_tokens: u32,
+    /// `thinkingConfig.thinkingLevel` (`low`, `medium`, `high`); `None` leaves it to the model
+    /// (0.7, K8).
+    pub aufwand: Option<String>,
+}
+
+impl Default for GeminiKonfig {
+    fn default() -> Self {
+        GeminiKonfig {
+            basis_url: GEMINI_URL.into(),
+            modell: GEMINI_MODELL.into(),
+            max_tokens: STANDARD_MAX_TOKENS,
+            aufwand: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Gemini {
+    http: reqwest::Client,
+    konfig: GeminiKonfig,
+    api_key: String,
+    verbindung: Option<String>,
+}
+
+/// Never prints the key.
+impl std::fmt::Debug for Gemini {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Gemini")
+            .field("konfig", &self.konfig)
+            .field("api_key", &"<verborgen>")
+            .field("verbindung", &self.verbindung)
+            .finish()
+    }
+}
+
+impl Gemini {
+    pub fn neu(api_key: &str, konfig: GeminiKonfig) -> Result<Self, HttpFehler> {
+        let http = http_client_mit(GEMINI_STILLE)?;
+        Ok(Gemini {
+            http,
+            konfig,
+            api_key: api_key.to_string(),
+            verbindung: None,
+        })
+    }
+
+    /// The connection this key belongs to (`verbindungen.json`).
+    pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
+        self.verbindung = verbindung;
+        self
+    }
+
+    pub fn konfig(&self) -> &GeminiKonfig {
+        &self.konfig
+    }
+
+    pub fn body(&self, bitte: &Bitte) -> Value {
+        let mut body = bitte_aus(bitte, self.konfig.max_tokens);
+        if let Some(a) = &self.konfig.aufwand {
+            body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": a });
+        }
+        body
+    }
+
+    /// Marked sensitive so the key never shows up in debug output. Key goes only in this header,
+    /// never in the URL.
+    fn key_header(&self) -> Result<reqwest::header::HeaderValue, HttpFehler> {
+        geheime_kopfzeile(&self.api_key)
+    }
+
+    /// Whether the key works, for "Verbindung testen": the list of models costs no tokens.
+    pub async fn pruefen(&self) -> Result<(), HttpFehler> {
+        let url = format!(
+            "{}/v1beta/models",
+            self.konfig.basis_url.trim_end_matches('/')
+        );
+        let antwort = self
+            .http
+            .get(url)
+            .header("x-goog-api-key", self.key_header()?)
+            .send()
+            .await
+            .map_err(netzfehler)?;
+        nur_ok(antwort).await.map(drop)
+    }
+
+    async fn senden(
+        &self,
+        bitte: &Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Zug, HttpFehler> {
+        let url = format!(
+            "{}/v1beta/models/{}:streamGenerateContent?alt=sse",
+            self.konfig.basis_url.trim_end_matches('/'),
+            self.konfig.modell
+        );
+        let body = self.body(bitte);
+        let antwort = self
+            .http
+            .post(url)
+            .header("x-goog-api-key", self.key_header()?)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(netzfehler)?;
+
+        let mut antwort = nur_ok(antwort).await?;
+        let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens);
+        loop {
+            match antwort.chunk().await {
+                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
+                Ok(None) => return sammler.ende(),
+                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+            }
+        }
+    }
+}
+
+impl Anbieter for Gemini {
+    fn modell_name(&self) -> &str {
+        &self.konfig.modell
+    }
+
+    fn antwort_grenze(&self) -> u32 {
+        self.konfig.max_tokens
+    }
+
+    fn schaetze_bitte(&self, bitte: &Bitte) -> u64 {
+        let mut body = self.body(bitte);
+        let fotos = zaehle_und_entferne_bilder(&mut body["contents"]);
+        let zeichen = body.to_string().len() as u64;
+        (zeichen / 4).saturating_add(fotos * FOTO_TOKENS)
+    }
+
+    fn verbindung(&self) -> Option<&str> {
+        self.verbindung.as_deref()
+    }
+
+    fn sende_bitte(
+        &self,
+        bitte: &Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        self.senden(bitte, text)
+    }
+}
+
+/// Counts and removes `inlineData` image parts so base64 payloads don't inflate token estimates.
+fn zaehle_und_entferne_bilder(contents: &mut Value) -> u64 {
+    let Some(items) = contents.as_array_mut() else {
+        return 0;
+    };
+    let mut fotos = 0u64;
+    for item in items {
+        if let Some(parts) = item.get_mut("parts").and_then(Value::as_array_mut) {
+            let vorher = parts.len();
+            parts.retain(|p| p.get("inlineData").is_none());
+            fotos += (vorher - parts.len()) as u64;
+        }
+    }
+    fotos
+}
+
+/// Translates a provider-agnostic `Bitte` into a Gemini `generateContent` JSON body.
+pub fn bitte_aus(bitte: &Bitte, max_tokens: u32) -> Value {
+    let mut contents = Vec::new();
+    for (i, nachricht) in bitte.nachrichten.iter().enumerate() {
+        let vorherige_modell = bitte.nachrichten[..i]
+            .iter()
+            .rev()
+            .find(|n| n.rolle == Rolle::Modell);
+        nachricht_einreihen(nachricht, vorherige_modell, &mut contents);
+    }
+
+    let mut body = json!({
+        "systemInstruction": {"parts": [{"text": bitte.system}]},
+        "contents": contents,
+        "generationConfig": {"maxOutputTokens": max_tokens},
+    });
+
+    if !bitte.werkzeuge.is_empty() {
+        let declarations: Vec<Value> = bitte
+            .werkzeuge
+            .iter()
+            .map(|w| {
+                json!({
+                    "name": w.name,
+                    "description": w.beschreibung,
+                    "parametersJsonSchema": w.schema,
+                })
+            })
+            .collect();
+        body["tools"] = json!([{"functionDeclarations": declarations}]);
+        body["toolConfig"] = json!({
+            "functionCallingConfig": {
+                "mode": match bitte.wahl {
+                    Wahl::Auto | Wahl::Parallel => "AUTO",
+                    Wahl::Keine => "NONE",
+                }
+            }
+        });
+    }
+
+    body
+}
+
+/// Finds `(function_name, gemini_gave_id)` for a `Teil::Ergebnis` in the preceding model message.
+fn finde_aufruf(modell: Option<&Nachricht>, id: &str) -> (String, bool) {
+    let Some(m) = modell else {
+        return (String::new(), false);
+    };
+    if let Some(Value::Array(parts)) = &m.roh {
+        let mut fc_nr = 0usize;
+        for part in parts {
+            let Some(fc) = part.get("functionCall").filter(|v| v.is_object()) else {
+                continue;
+            };
+            let fc_id = fc["id"].as_str().filter(|s| !s.is_empty());
+            let pos = fc_nr;
+            fc_nr += 1;
+            if fc_id == Some(id) {
+                return (fc["name"].as_str().unwrap_or("").to_string(), true);
+            }
+            if fc_id.is_none() && format!("gemini-{pos}") == id {
+                return (fc["name"].as_str().unwrap_or("").to_string(), false);
+            }
+        }
+    }
+    for teil in &m.teile {
+        if let Teil::Aufruf(a) = teil {
+            if a.id == id {
+                return (a.name.clone(), false);
+            }
+        }
+    }
+    (String::new(), false)
+}
+
+fn nachricht_einreihen(
+    nachricht: &Nachricht,
+    vorherige_modell: Option<&Nachricht>,
+    contents: &mut Vec<Value>,
+) {
+    match nachricht.rolle {
+        Rolle::Nutzer => {
+            let mut parts = Vec::new();
+            for teil in &nachricht.teile {
+                match teil {
+                    Teil::Text(t) => parts.push(json!({"text": t})),
+                    Teil::Bild { medientyp, daten } => parts.push(json!({
+                        "inlineData": {
+                            "mimeType": medientyp,
+                            "data": daten,
+                        }
+                    })),
+                    Teil::Ergebnis { id, text, fehler } => {
+                        let (name, hat_id) = finde_aufruf(vorherige_modell, id);
+                        let response = if *fehler {
+                            json!({"error": text})
+                        } else {
+                            json!({"output": text})
+                        };
+                        let mut fr = json!({
+                            "name": name,
+                            "response": response,
+                        });
+                        if hat_id {
+                            fr["id"] = json!(id);
+                        }
+                        parts.push(json!({"functionResponse": fr}));
+                    }
+                    Teil::Aufruf(_) => {}
+                }
+            }
+            if !parts.is_empty() {
+                contents.push(json!({
+                    "role": "user",
+                    "parts": parts,
+                }));
+            }
+        }
+        Rolle::Modell => {
+            if let Some(roh) = &nachricht.roh {
+                contents.push(json!({
+                    "role": "model",
+                    "parts": roh,
+                }));
+                return;
+            }
+            let mut parts = Vec::new();
+            let mut erster_aufruf = true;
+            for teil in &nachricht.teile {
+                match teil {
+                    Teil::Text(t) if !t.is_empty() => parts.push(json!({"text": t})),
+                    Teil::Aufruf(a) => {
+                        let mut part = json!({
+                            "functionCall": {
+                                "name": a.name,
+                                "args": a.eingabe,
+                            }
+                        });
+                        // Gemini 3+ rejects model turns without a thoughtSignature on the first
+                        // functionCall; this bypass string marks adopted history from logs/other APIs.
+                        if std::mem::take(&mut erster_aufruf) {
+                            part["thoughtSignature"] = json!("skip_thought_signature_validator");
+                        }
+                        parts.push(part);
+                    }
+                    Teil::Text(_) | Teil::Bild { .. } | Teil::Ergebnis { .. } => {}
+                }
+            }
+            if !parts.is_empty() {
+                contents.push(json!({
+                    "role": "model",
+                    "parts": parts,
+                }));
+            }
+        }
+    }
+}
+
+/// I/O-free SSE collector for the Gemini `streamGenerateContent?alt=sse` endpoint.
+pub struct GeminiSammler {
+    sse: SseLeser,
+    modell: String,
+    z: Zaehler,
+    text: String,
+    aufrufe: Vec<WerkzeugAufruf>,
+    roh: Vec<Value>,
+    finish_reason: Option<String>,
+    blockiert: bool,
+    fertig: bool,
+}
+
+impl GeminiSammler {
+    pub fn neu(modell: &str, max_tokens: u32) -> Self {
+        GeminiSammler {
+            sse: SseLeser::default(),
+            modell: modell.to_string(),
+            z: Zaehler::neu(max_tokens),
+            text: String::new(),
+            aufrufe: Vec::new(),
+            roh: Vec::new(),
+            finish_reason: None,
+            blockiert: false,
+            fertig: false,
+        }
+    }
+
+    /// Feeds one chunk of the body; complete SSE events are processed.
+    pub fn stueck(
+        &mut self,
+        bytes: &[u8],
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), HttpFehler> {
+        self.sse.fuettern(bytes);
+        while let Some((_event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
+            self.ereignis(&data, text)?;
+        }
+        Ok(())
+    }
+
+    fn ereignis(
+        &mut self,
+        data: &str,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), HttpFehler> {
+        let v: Value =
+            serde_json::from_str(data).map_err(|_| self.abbruch("kaputte Zeile im Datenstrom"))?;
+        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+            let meldung = err["message"]
+                .as_str()
+                .or_else(|| err.as_str())
+                .unwrap_or("Fehler im Antwortstrom.");
+            return Err(self.z.fehler(meldung));
+        }
+        self.z.gestartet = true;
+
+        if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
+            for part in parts {
+                self.roh.push(part.clone());
+                if part["thought"].as_bool() != Some(true) {
+                    if let Some(t) = part["text"].as_str().filter(|s| !s.is_empty()) {
+                        self.text.push_str(t);
+                        text(t);
+                    }
+                }
+                if let Some(fc) = part.get("functionCall").filter(|f| f.is_object()) {
+                    let id = fc["id"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("gemini-{}", self.aufrufe.len()));
+                    let name = fc["name"].as_str().unwrap_or("").to_string();
+                    let eingabe = fc
+                        .get("args")
+                        .filter(|a| !a.is_null())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    self.aufrufe.push(WerkzeugAufruf { id, name, eingabe });
+                }
+            }
+        }
+
+        if v["promptFeedback"]["blockReason"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        {
+            self.blockiert = true;
+            self.fertig = true;
+        }
+        if let Some(reason) = v["candidates"][0]["finishReason"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            self.finish_reason = Some(reason.to_string());
+            self.fertig = true;
+        }
+
+        if let Some(u) = v.get("usageMetadata").filter(|u| !u.is_null()) {
+            let prompt = u["promptTokenCount"].as_u64().unwrap_or(0);
+            let cached = u["cachedContentTokenCount"].as_u64();
+            self.z.verbrauch.tokens_ein = prompt.saturating_sub(cached.unwrap_or(0));
+            self.z.verbrauch.tokens_cache_lesen = cached;
+            let candidates = u["candidatesTokenCount"].as_u64().unwrap_or(0);
+            let thoughts = u["thoughtsTokenCount"].as_u64().unwrap_or(0);
+            self.z.verbrauch.tokens_aus = candidates.saturating_add(thoughts);
+            if self.fertig {
+                self.z.ausgabe_gemeldet = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn abbruch(&self, meldung: &str) -> HttpFehler {
+        self.z.abbruch(meldung)
+    }
+
+    /// End of the body: only a stream with `finishReason` or `promptFeedback.blockReason` is complete.
+    pub fn ende(self) -> Result<Zug, HttpFehler> {
+        if !self.sse.leer() || !self.fertig {
+            return Err(self.abbruch("Verbindung vor dem Ende abgebrochen"));
+        }
+        let stop = if self.blockiert {
+            Stop::Ablehnung
+        } else {
+            match self.finish_reason.as_deref() {
+                Some("MAX_TOKENS") => Stop::Laenge,
+                Some("SAFETY" | "RECITATION" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII") => {
+                    Stop::Ablehnung
+                }
+                _ if !self.aufrufe.is_empty() => Stop::Werkzeug,
+                _ => Stop::Ende,
+            }
+        };
+        let roh = (!self.roh.is_empty()).then_some(Value::Array(self.roh));
+        Ok(Zug {
+            modell: self.modell,
+            text: self.text,
+            aufrufe: self.aufrufe,
+            stop,
+            verbrauch: self.z.verbrauch,
+            roh,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lern_core::dialog::WerkzeugDef;
+    use lern_core::skills;
+
+    use super::*;
+
+    fn test_bitte() -> Bitte {
+        Bitte {
+            system: "Du bist ein Tutor.".into(),
+            nachrichten: vec![
+                Nachricht::nutzer("Was ist 1/2 + 1/3?"),
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![
+                        Teil::Text("Ich schaue nach.".into()),
+                        Teil::Aufruf(WerkzeugAufruf {
+                            id: "call_1".into(),
+                            name: "brett_block".into(),
+                            eingabe: json!({"a": 1}),
+                        }),
+                    ],
+                    roh: None,
+                },
+                Nachricht {
+                    rolle: Rolle::Nutzer,
+                    teile: vec![Teil::Ergebnis {
+                        id: "call_1".into(),
+                        text: "Fehler aufgetreten".into(),
+                        fehler: true,
+                    }],
+                    roh: None,
+                },
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Fertig.".into())],
+                    roh: Some(json!([
+                        {"text": "Ich denke nach", "thought": true},
+                        {"functionCall": {"id": "g_2", "name": "brett_lege", "args": {"x": 1}}, "thoughtSignature": "sig_abc"},
+                    ])),
+                },
+                Nachricht {
+                    rolle: Rolle::Nutzer,
+                    teile: vec![
+                        Teil::Ergebnis {
+                            id: "g_2".into(),
+                            text: "ok".into(),
+                            fehler: false,
+                        },
+                        Teil::Bild {
+                            medientyp: "image/png".into(),
+                            daten: "AAAA".into(),
+                        },
+                        Teil::Text("Siehst du das?".into()),
+                    ],
+                    roh: None,
+                },
+            ],
+            werkzeuge: vec![WerkzeugDef {
+                name: "brett_block".into(),
+                beschreibung: "Schreibt einen Block.".into(),
+                schema: json!({"type": "object"}),
+            }],
+            wahl: Wahl::Auto,
+        }
+    }
+
+    fn sse_data(data: Value) -> Vec<u8> {
+        format!("data: {data}\n\n").into_bytes()
+    }
+
+    #[test]
+    fn the_effort_goes_along_as_thinking_level() {
+        let mit = |aufwand: Option<&str>| {
+            Gemini::neu(
+                "AIza-test",
+                GeminiKonfig {
+                    aufwand: aufwand.map(String::from),
+                    ..GeminiKonfig::default()
+                },
+            )
+            .unwrap()
+            .body(&test_bitte())
+        };
+        assert_eq!(
+            mit(Some("high"))["generationConfig"]["thinkingConfig"],
+            json!({"thinkingLevel": "high"})
+        );
+        assert!(mit(None)["generationConfig"]
+            .get("thinkingConfig")
+            .is_none());
+    }
+
+    #[test]
+    fn request_shape_covers_tools_images_raw_history_and_tool_results() {
+        let mut bitte = test_bitte();
+        let body = bitte_aus(&bitte, 2048);
+
+        assert_eq!(
+            body["systemInstruction"],
+            json!({"parts": [{"text": "Du bist ein Tutor."}]})
+        );
+        assert_eq!(body["generationConfig"], json!({"maxOutputTokens": 2048}));
+        assert!(body["generationConfig"].get("thinkingConfig").is_none());
+        assert_eq!(
+            body["tools"],
+            json!([{
+                "functionDeclarations": [{
+                    "name": "brett_block",
+                    "description": "Schreibt einen Block.",
+                    "parametersJsonSchema": {"type": "object"},
+                }]
+            }])
+        );
+        assert_eq!(
+            body["toolConfig"],
+            json!({"functionCallingConfig": {"mode": "AUTO"}})
+        );
+
+        let contents = body["contents"].as_array().unwrap();
+        assert_eq!(
+            contents[0],
+            json!({"role": "user", "parts": [{"text": "Was ist 1/2 + 1/3?"}]})
+        );
+        // Log history without raw items gets skip_thought_signature_validator on the first functionCall.
+        assert_eq!(
+            contents[1],
+            json!({
+                "role": "model",
+                "parts": [
+                    {"text": "Ich schaue nach."},
+                    {
+                        "functionCall": {"name": "brett_block", "args": {"a": 1}},
+                        "thoughtSignature": "skip_thought_signature_validator",
+                    },
+                ],
+            })
+        );
+        // Error result takes name from preceding model call; omits id since Gemini gave none.
+        assert_eq!(
+            contents[2],
+            json!({
+                "role": "user",
+                "parts": [{
+                    "functionResponse": {
+                        "name": "brett_block",
+                        "response": {"error": "Fehler aufgetreten"},
+                    }
+                }],
+            })
+        );
+        // Message with raw parts stays verbatim (thought + thoughtSignature).
+        assert_eq!(
+            contents[3],
+            json!({
+                "role": "model",
+                "parts": [
+                    {"text": "Ich denke nach", "thought": true},
+                    {"functionCall": {"id": "g_2", "name": "brett_lege", "args": {"x": 1}}, "thoughtSignature": "sig_abc"},
+                ],
+            })
+        );
+        // Result from Gemini call with id keeps id; image becomes inlineData.
+        assert_eq!(
+            contents[4],
+            json!({
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "brett_lege",
+                            "id": "g_2",
+                            "response": {"output": "ok"},
+                        }
+                    },
+                    {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
+                    {"text": "Siehst du das?"},
+                ],
+            })
+        );
+
+        bitte.wahl = Wahl::Keine;
+        let none_body = bitte_aus(&bitte, 512);
+        assert_eq!(
+            none_body["toolConfig"],
+            json!({"functionCallingConfig": {"mode": "NONE"}})
+        );
+
+        bitte.werkzeuge.clear();
+        let no_tools = bitte_aus(&bitte, 512);
+        assert!(no_tools.get("tools").is_none());
+        assert!(no_tools.get("toolConfig").is_none());
+    }
+
+    #[test]
+    fn request_omits_id_when_gemini_function_call_had_none() {
+        let bitte = Bitte {
+            system: "S".into(),
+            nachrichten: vec![
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![],
+                    roh: Some(json!([
+                        {"functionCall": {"name": "suche", "args": {"text": "Kraft"}}, "thoughtSignature": "sig_1"},
+                    ])),
+                },
+                Nachricht {
+                    rolle: Rolle::Nutzer,
+                    teile: vec![Teil::Ergebnis {
+                        id: "gemini-0".into(),
+                        text: "gefunden".into(),
+                        fehler: false,
+                    }],
+                    roh: None,
+                },
+            ],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        let body = bitte_aus(&bitte, 256);
+        assert_eq!(
+            body["contents"][1]["parts"][0],
+            json!({
+                "functionResponse": {
+                    "name": "suche",
+                    "response": {"output": "gefunden"},
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn stream_collector_handles_chunks_thoughts_calls_usage_and_failures() {
+        let mut strom = Vec::new();
+        strom.extend_from_slice(&sse_data(json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        {"text": "Internes Denken", "thought": true, "thoughtSignature": "sig_t"},
+                        {"text": "Hal"},
+                    ]
+                }
+            }],
+            "usageMetadata": {"promptTokenCount": 500}
+        })));
+        strom.extend_from_slice(&sse_data(json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        {"text": "lo"},
+                        {"functionCall": {"id": "g_call_1", "name": "brett_lege", "args": {"n": 1}}, "thoughtSignature": "sig_c"},
+                        {"functionCall": {"name": "suche"}},
+                    ]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 1000,
+                "cachedContentTokenCount": 300,
+                "candidatesTokenCount": 42,
+                "thoughtsTokenCount": 18
+            }
+        })));
+
+        let mut s = GeminiSammler::neu("gemini-4-argon", 500);
+        let mut gestreamt = String::new();
+        for stueck in strom.chunks(7) {
+            s.stueck(stueck, &mut |t| gestreamt.push_str(t)).unwrap();
+        }
+        let zug = s.ende().unwrap();
+        assert_eq!(gestreamt, "Hallo");
+        assert_eq!(zug.text, "Hallo");
+        assert_eq!(zug.modell, "gemini-4-argon");
+        assert_eq!(zug.stop, Stop::Werkzeug);
+        assert_eq!(zug.aufrufe.len(), 2);
+        assert_eq!(zug.aufrufe[0].id, "g_call_1");
+        assert_eq!(zug.aufrufe[0].name, "brett_lege");
+        assert_eq!(zug.aufrufe[0].eingabe, json!({"n": 1}));
+        assert_eq!(zug.aufrufe[1].id, "gemini-1");
+        assert_eq!(zug.aufrufe[1].name, "suche");
+        assert_eq!(zug.aufrufe[1].eingabe, json!({}));
+        assert_eq!(zug.verbrauch.tokens_ein, 700);
+        assert_eq!(zug.verbrauch.tokens_cache_lesen, Some(300));
+        assert_eq!(zug.verbrauch.tokens_aus, 60);
+        // Raw parts preserved verbatim without merging text chunks and keeping thought parts.
+        let roh = zug.roh.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(roh.len(), 5);
+        assert_eq!(roh[0]["thought"], true);
+        assert_eq!(roh[1]["text"], "Hal");
+        assert_eq!(roh[2]["text"], "lo");
+
+        // MAX_TOKENS -> Stop::Laenge.
+        let mut s = GeminiSammler::neu("gemini-4-argon", 100);
+        s.stueck(
+            &sse_data(json!({
+                "candidates": [{"content": {"parts": [{"text": "zu lang"}]}, "finishReason": "MAX_TOKENS"}],
+                "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 100}
+            })),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(s.ende().unwrap().stop, Stop::Laenge);
+
+        // SAFETY/RECITATION/PROHIBITED_CONTENT/BLOCKLIST/SPII and promptFeedback.blockReason -> Stop::Ablehnung.
+        for payload in [
+            json!({"candidates": [{"finishReason": "SAFETY"}]}),
+            json!({"candidates": [{"finishReason": "RECITATION"}]}),
+            json!({"candidates": [{"finishReason": "PROHIBITED_CONTENT"}]}),
+            json!({"candidates": [{"finishReason": "BLOCKLIST"}]}),
+            json!({"candidates": [{"finishReason": "SPII"}]}),
+            json!({"promptFeedback": {"blockReason": "SAFETY"}}),
+        ] {
+            let mut s = GeminiSammler::neu("gemini-4-argon", 100);
+            s.stueck(&sse_data(payload), &mut |_| {}).unwrap();
+            assert_eq!(s.ende().unwrap().stop, Stop::Ablehnung);
+        }
+
+        // Other finishReason behaves like STOP.
+        let mut s = GeminiSammler::neu("gemini-4-argon", 100);
+        s.stueck(
+            &sse_data(json!({"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "OTHER"}]})),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(s.ende().unwrap().stop, Stop::Ende);
+
+        // Stream error event returns worst-case usage (`max_tokens`) once started.
+        let mut s = GeminiSammler::neu("gemini-4-argon", 800);
+        s.stueck(
+            &sse_data(json!({"candidates": [{"content": {"parts": [{"text": "An"}]}}], "usageMetadata": {"promptTokenCount": 90}})),
+            &mut |_| {},
+        )
+        .unwrap();
+        let err = s
+            .stueck(
+                &sse_data(json!({"error": {"code": 503, "message": "Modell überlastet"}})),
+                &mut |_| {},
+            )
+            .unwrap_err();
+        match err {
+            HttpFehler::Stream { meldung, verbrauch } => {
+                assert_eq!(meldung, "Modell überlastet");
+                let v = verbrauch.unwrap();
+                assert_eq!(v.tokens_ein, 90);
+                assert_eq!(v.tokens_aus, 800);
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+
+        // Stream ending without finishReason reports truncation with worst-case usage.
+        let mut s = GeminiSammler::neu("gemini-4-argon", 256);
+        s.stueck(
+            &sse_data(json!({"candidates": [{"content": {"parts": [{"text": "Anfang"}]}}]})),
+            &mut |_| {},
+        )
+        .unwrap();
+        match s.ende().unwrap_err() {
+            HttpFehler::Stream { verbrauch, .. } => {
+                assert_eq!(verbrauch.unwrap().tokens_aus, 256);
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn status_errors_map_and_debug_hides_key() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let client = Gemini::neu("AIza-geheim-1234", GeminiKonfig::default()).unwrap();
+        let debug = format!("{client:?}");
+        assert!(!debug.contains("AIza-geheim-1234"));
+        assert!(debug.contains("<verborgen>"));
+
+        async fn ein_status(antwort_roh: &'static str) -> (HttpFehler, String) {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let adr = l.local_addr().unwrap();
+            let srv = tokio::spawn(async move {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).await.unwrap();
+                s.write_all(antwort_roh.as_bytes()).await.unwrap();
+                String::from_utf8_lossy(&buf[..n]).to_string()
+            });
+            let c = Gemini::neu(
+                "AIza-test",
+                GeminiKonfig {
+                    basis_url: format!("http://{adr}"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let err = c.pruefen().await.unwrap_err();
+            let req = srv.await.unwrap();
+            (err, req)
+        }
+
+        let (err, req) = ein_status("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n").await;
+        assert!(matches!(err, HttpFehler::Unberechtigt));
+        assert!(req.starts_with("GET /v1beta/models "));
+        assert!(!req.contains("?key="));
+        assert!(req
+            .to_ascii_lowercase()
+            .contains("x-goog-api-key: aiza-test"));
+
+        let (err, _) = ein_status("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
+        assert!(matches!(err, HttpFehler::Unberechtigt));
+
+        let body_invalid = r#"{"error":{"code":400,"message":"API key not valid.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}"#;
+        let resp_invalid: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n{body_invalid}",
+                body_invalid.len()
+            )
+            .into_boxed_str(),
+        );
+        assert!(matches!(
+            ein_status(resp_invalid).await.0,
+            HttpFehler::Unberechtigt
+        ));
+
+        assert!(matches!(
+            ein_status("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n").await.0,
+            HttpFehler::ZuViele { retry_after } if retry_after == Some(std::time::Duration::from_secs(7))
+        ));
+        assert!(matches!(
+            ein_status("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .0,
+            HttpFehler::Server { status: 500 }
+        ));
+
+        let body_400 = r#"{"error":{"message":"Ungültiges Schema"}}"#;
+        let resp_400: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n{body_400}",
+                body_400.len()
+            )
+            .into_boxed_str(),
+        );
+        assert!(matches!(
+            ein_status(resp_400).await.0,
+            HttpFehler::Anfrage { status: 400, meldung } if meldung == "Ungültiges Schema"
+        ));
+    }
+
+    #[test]
+    fn free_tutor_tool_names_match_gemini_pattern() {
+        let wahl = skills::waehle(skills::FREI);
+        assert!(!wahl.is_empty());
+        for skill in &wahl {
+            for name in &skill.werkzeuge {
+                let bytes = name.as_bytes();
+                let erster_ok = bytes
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+                let rest_ok = bytes
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
+                assert!(
+                    (1..=64).contains(&bytes.len()) && erster_ok && rest_ok,
+                    "ungültiger Werkzeugname: {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn estimate_removes_inline_images_and_counts_photo_tokens() {
+        let client = Gemini::neu("AIza-test", GeminiKonfig::default()).unwrap();
+        let mit_bild = Bitte {
+            system: "S".into(),
+            nachrichten: vec![Nachricht {
+                rolle: Rolle::Nutzer,
+                teile: vec![
+                    Teil::Bild {
+                        medientyp: "image/png".into(),
+                        daten: "A".repeat(20_000),
+                    },
+                    Teil::Text("Was steht da?".into()),
+                ],
+                roh: None,
+            }],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        let ohne_bild = Bitte {
+            system: "S".into(),
+            nachrichten: vec![Nachricht::nutzer("Was steht da?")],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        assert_eq!(
+            client.schaetze_bitte(&mit_bild),
+            client.schaetze_bitte(&ohne_bild) + FOTO_TOKENS
+        );
+    }
+}

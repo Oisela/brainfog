@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Release gate only (app/README.md): the probe in a sandboxed frame WITHOUT haertung.js, to
+      measure what the webview itself exposes to a frame and whether a call from there reaches
+      the shell. Same CSP as frame.html. It loads nothing but sonde.js (no URL fragment is read),
+      so an applet that navigates its frame here cannot bring its own code along.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' tauri://localhost http://tauri.localhost; style-src 'self' tauri://localhost http://tauri.localhost; img-src data:; frame-src 'none'; child-src 'none'; worker-src 'none'"
+    />
+    <title>Sonde</title>
+  </head>
+  <body>
+    <script src="sonde.js"></script>
+  </body>
+</html>

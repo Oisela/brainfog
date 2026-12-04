@@ -1,0 +1,63 @@
+import type { SchreibMarken, SchreibZaehlung } from "./api";
+import { KLASSE, sprungTaste } from "./reparatur";
+import { STUFEN, markenText, woerterText, type Stufe } from "./stufe";
+
+interface Props {
+  stufe: Stufe;
+  onStufe: (s: Stufe) => void;
+  zaehlung: SchreibZaehlung | null;
+  marken: SchreibMarken | null;
+}
+
+/**
+ * Everything of the coach in one line below the page, which stays while the page scrolls
+ * (feature 1). "Überdenken" and "Auftrag" come with the next pieces (A4, A5), each with its own
+ * control here; nothing stands in the line before it works.
+ */
+export function CoachZeile({ stufe, onStufe, zaehlung, marken }: Props) {
+  const an = stufe !== "aus";
+  const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
+  const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
+  return (
+    <div className="coach-zeile" role="toolbar" aria-label="Coach" data-testid="coach-zeile">
+      <span className="coach-name">Coach</span>
+      <span className="auswahl" role="group" aria-label="Stufe">
+        {STUFEN.map((s) => (
+          <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)}>
+            {s.titel}
+          </button>
+        ))}
+      </span>
+      {an && (
+        <span className="coach-legende" data-testid="coach-legende">
+          <span>
+            <b className="schreib-falsch">abc</b> Rechtschreibung
+          </span>
+          {(stufe === "saetze" || arten.has("zeichen")) && (
+            <span>
+              <b className="schreib-zeichen">abc</b> Satzzeichen
+            </span>
+          )}
+          {(stufe === "saetze" || arten.has("grammatik")) && (
+            <span>
+              <b className="schreib-grammatik">abc</b> Grammatik
+            </span>
+          )}
+        </span>
+      )}
+      {an && marken && !marken.wortliste && (
+        <span className="klein gedaempft" data-testid="coach-ohne-liste">
+          Ohne Wortliste nur Satzzeichen und Satzanfang. Liste bauen: <code>scripts/wortliste/laden.sh</code>
+          {marken.fehler && ` (${marken.fehler})`}
+        </span>
+      )}
+      <span className="schreiben-frei" />
+      <span data-testid="coach-woerter">{woerterText(zaehlung)}</span>
+      {anzahl && (
+        <span data-testid="coach-marken">
+          {anzahl}, springen <kbd>{sprungTaste().label}</kbd>
+        </span>
+      )}
+    </div>
+  );
+}

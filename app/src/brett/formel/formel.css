@@ -1,0 +1,242 @@
+/* The tile `rechnung` and how its lines come (0.6, A3; design entwuerfe/v0.6/formeln). Fixed
+   pixel sizes like all board content. Everything that moves takes the one tempo (`--tempo-k`);
+   with animations off the engine plays no phases at all, so nothing here is needed then. */
+
+.brett-el.brett-rechnung {
+  box-sizing: border-box;
+  padding: calc(2.5 * var(--brett-luft)) calc(3.5 * var(--brett-luft));
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--sheet);
+  font-size: var(--brett-schrift-klein);
+  /* The columns of all lines, as wide as the widest left side, the sign, the widest right side and
+     the note; the tile is as wide as that (`width: max-content`, Rechnung.tsx), so no formula runs
+     into the note (finding 4). */
+  display: grid;
+  grid-template-columns: auto 36px auto var(--rz-warum, 0px);
+}
+.brett-rechnung > * {
+  grid-column: 1 / -1;
+}
+/* Header row: title left, optional „Rechnen: selbst / nur zeigen“ right, room on the far right for the feedback flag (0.8, F5, point 3). */
+.brett-rechnung-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brett-abstand);
+  flex-wrap: wrap;
+  padding-right: calc(8 * var(--brett-luft));
+  margin-bottom: var(--brett-luft);
+}
+.brett-rechnung-titel {
+  font-size: var(--brett-schrift-notiz);
+  line-height: 22px;
+  color: var(--muted);
+}
+
+/* Every line takes the tile's columns: the sign stands in every line at the same place. */
+.brett-rz {
+  position: relative;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 40px;
+  padding: var(--brett-luft) 0;
+}
+/* While an exercise runs a line can be tapped: "das verstehe ich nicht" (0.7, A7). */
+.brett-rz[role="button"] {
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+.brett-rz[role="button"]:hover,
+.brett-rz[role="button"]:focus-visible {
+  background: var(--hover);
+}
+.brett-rz-l {
+  justify-self: end;
+}
+.brett-rz-q {
+  text-align: center;
+}
+/* The note: grey, never the accent color. */
+.brett-rz-w {
+  padding-left: calc(3 * var(--brett-luft));
+  font-size: var(--brett-schrift-notiz);
+  line-height: 20px;
+  color: var(--muted);
+  text-align: right;
+  white-space: normal;
+  /* Breaks between words; only a word longer than the column breaks, then hyphenated
+     (test finding 3, finding 4: not "Kugeloberflä/che"). */
+  min-width: 0;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.brett-rz-kaputt,
+.brett-formel-kaputt {
+  font-size: var(--brett-schrift-notiz);
+  color: var(--muted);
+}
+
+/* The first line is typed: each side is uncovered from the left, the cursor runs along. */
+.brett-rz .verborgen {
+  visibility: hidden;
+}
+.brett-rz .tippt .katex {
+  display: inline-block;
+  animation: formel-tippt calc(700ms * var(--tempo-k, 1)) linear both;
+}
+@keyframes formel-tippt {
+  from {
+    clip-path: inset(-12px 100% -12px 0);
+  }
+  to {
+    clip-path: inset(-12px 0 -12px 0);
+  }
+}
+
+/* A changed line: what goes away is marked (with the cursor), turns red and fades; what is new
+   fades in. Formulas are black, color only for this moment. */
+.brett-rz .f-weg,
+.brett-rz .f-neu {
+  border-radius: 4px;
+}
+.ph-markiert .f-weg,
+.ph-weg .f-weg {
+  background: var(--accent-soft);
+}
+.ph-weg .f-weg {
+  animation: formel-aus calc(400ms * var(--tempo-k, 1)) ease forwards;
+}
+.ph-neu .f-neu {
+  animation: formel-ein calc(600ms * var(--tempo-k, 1)) ease both;
+}
+@keyframes formel-aus {
+  to {
+    opacity: 0;
+    color: var(--bad);
+  }
+}
+@keyframes formel-ein {
+  from {
+    opacity: 0;
+    color: var(--accent);
+  }
+}
+
+.brett-rz-cursor {
+  position: absolute;
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.brett-rz-cursor.blinkt {
+  animation: formel-blinkt 0.7s steps(2) infinite;
+}
+@keyframes formel-blinkt {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* A formula with origin and mark (0.8, A3; design ablaeufe/, „Übung: Ansatz“, step 4): the tile in
+   the formula color, and at the line only a small dot (0.8.9, R4); the place in the script and the
+   mark are in the menu it opens. */
+.brett-gerahmt.brett-mit-herkunft {
+  border-left: 5px solid var(--farbe-formel);
+}
+.brett-gerahmt.brett-mit-herkunft::before {
+  color: var(--farbe-formel);
+  font-weight: 600;
+}
+.brett-herkunft {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-left: var(--brett-luft);
+  font-size: var(--brett-schrift-mini);
+  line-height: 20px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* In a calculation it has a row of no height under its line and sits in the tile's right padding,
+   halfway up a line of the usual height, so the columns of the lines stay as they are. */
+.brett-rechnung > .brett-herkunft {
+  display: block;
+  height: 0;
+  margin: 0;
+}
+.brett-rechnung > .brett-herkunft > .brett-herkunft-punkt {
+  position: absolute;
+  right: calc(-3.5 * var(--brett-luft) - 5px);
+  bottom: calc(var(--brett-luft) + 8px);
+}
+/* A dot of 8 px to see, a target of 24 px to hit. */
+.brett-herkunft-punkt {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+}
+.brett-herkunft-punkt::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--farbe-formel);
+  opacity: 0.6;
+}
+.brett-herkunft-punkt:hover::after,
+.brett-herkunft-punkt:focus-visible::after,
+.brett-herkunft-punkt[aria-expanded="true"]::after {
+  opacity: 1;
+}
+.brett-herkunft-punkt:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.brett-herkunft-menue {
+  position: absolute;
+  top: calc(100% + var(--brett-luft));
+  right: 0;
+  z-index: var(--z-schwebend);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-luft);
+  padding: var(--brett-luft);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+.brett-rechnung > .brett-herkunft > .brett-herkunft-menue {
+  top: var(--brett-luft);
+  right: calc(-3.5 * var(--brett-luft));
+}
+.brett-herkunft-stelle {
+  padding: 0 calc(2 * var(--brett-luft));
+}
+.brett-herkunft-menue button {
+  padding: 0 calc(2 * var(--brett-luft));
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brett-herkunft-menue button:hover,
+.brett-herkunft-menue button:focus-visible {
+  background: var(--hover);
+}
+.brett-herkunft-menue button[aria-checked="true"] {
+  border-color: var(--farbe-formel);
+  background: var(--farbe-formel-soft);
+  color: var(--farbe-formel);
+  font-weight: 600;
+}

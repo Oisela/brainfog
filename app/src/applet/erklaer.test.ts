@@ -1,0 +1,433 @@
+// The Grundgerüst of an explanation tile (public/applet/erklaer.js, docs/versionen/v0.8.9.md,
+// "Vertrag des Grundgerüsts"), run in a fresh window per test as the frame page runs it. What
+// needs real layout (where a circle lies, what overlaps) is in erklaer.browser.test.ts.
+import { readFileSync } from "node:fs";
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { parseAppletNachricht, type AppletNachricht } from "./protokoll";
+
+const erklaerJs = readFileSync(new URL("../../public/applet/erklaer.js", import.meta.url), "utf8");
+
+type Fenster = Window & { Erklaer: Record<string, (...a: never[]) => unknown>; __erklaerTakt: () => void };
+
+function kachel(html: string, seite = "", vorher = "") {
+  const win = new Window() as unknown as Fenster;
+  const gesendet: AppletNachricht[] = [];
+  win.postMessage = ((n: unknown) => {
+    const p = parseAppletNachricht(n);
+    if (p) gesendet.push(p);
+  }) as never;
+  win.document.body.innerHTML = html;
+  if (vorher) win.eval(vorher);
+  win.eval(erklaerJs);
+  if (seite) win.eval(seite);
+  // The page's own `window` inside happy-dom's context is not the Window object outside it.
+  const innen = win.eval("window");
+  const sende = (d: object) =>
+    win.dispatchEvent(new win.MessageEvent("message", { source: innen, data: { protokoll: 1, ...d } }) as never);
+  let nr = 0;
+  const befehl = (b: object) => {
+    sende({ typ: "befehl", nr: ++nr, befehl: b });
+    return gesendet.filter((n) => "nr" in n && n.nr === nr).at(-1);
+  };
+  const doc = win.document as unknown as Document;
+  return { win, doc, gesendet, sende, befehl };
+}
+
+const SKIZZE = `
+  <svg><g data-schritt="1" data-teil="linie"><line x1="0" y1="0" x2="1" y2="1"/></g>
+  <g data-schritt="2" data-teil="zylinder"><ellipse data-teil="deckel" cx="1" cy="1" rx="1" ry="1"/></g></svg>
+  <p data-schritt="3" id="satz">Ergebnis</p>`;
+
+describe("Schritte", () => {
+  it("shows an element from its step on and calls bei on entering, a jump as if 1..n had run", () => {
+    const { win, doc, befehl } = kachel(SKIZZE, "window.lauf = []; [1, 2, 3].forEach(function (n) { Erklaer.bei(n, function () { lauf.push(n); }); });");
+    const an = () => [...doc.querySelectorAll("[data-schritt]")].map((e) => e.classList.contains("erklaer-an"));
+    expect(an()).toEqual([false, false, false]);
+    expect(befehl({ schritt: 2 })).toEqual({ typ: "getan", nr: 1 });
+    expect(an()).toEqual([true, true, false]);
+    expect(befehl({ schritt: 3 })?.typ).toBe("getan");
+    expect(an()).toEqual([true, true, true]);
+    // Back to 1: the state as if only step 1 had run.
+    befehl({ schritt: 1 });
+    expect(an()).toEqual([true, false, false]);
+    expect((win as unknown as { lauf: number[] }).lauf).toEqual([1, 2, 3, 1]);
+  });
+
+  it("shows its whole picture on `ende`, still and without the mouse, from step 0 (LK1)", () => {
+    const { win, doc, befehl } = kachel(SKIZZE, "window.lauf = []; [1, 2, 3].forEach(function (n) { Erklaer.bei(n, function () { lauf.push(n); }); });");
+    expect(befehl({ ende: true })).toEqual({ typ: "getan", nr: 1 });
+    expect([...doc.querySelectorAll("[data-schritt]")].every((e) => e.classList.contains("erklaer-an"))).toBe(true);
+    expect((win as unknown as { lauf: number[] }).lauf).toEqual([1, 2, 3]);
+    expect(doc.querySelectorAll(".erklaer-maus").length).toBe(0);
+  });
+
+  it("names the steps the tile has when asked for one it has not", () => {
+    const { befehl } = kachel(SKIZZE);
+    expect(befehl({ schritt: 9 })).toEqual({ typ: "befehl_fehler", nr: 1, grund: "Schritt 9 gibt es nicht; die Kachel hat die Schritte 1 bis 3." });
+  });
+
+  it("reports an error in a step function as the command's answer", () => {
+    const { befehl } = kachel(SKIZZE, "Erklaer.bei(2, function () { throw new Error('kaputt'); });");
+    const antwort = befehl({ schritt: 2 });
+    expect(antwort?.typ).toBe("befehl_fehler");
+    expect(antwort && "grund" in antwort && antwort.grund).toContain("kaputt");
+  });
+});
+
+describe("Teile und Zeige-Schicht", () => {
+  it("draws on a layer without the mouse, and lists the parts there are when one is missing", () => {
+    const { doc, befehl } = kachel(SKIZZE);
+    befehl({ schritt: 2 });
+    expect(befehl({ zeige: { art: "kreis", teil: "zylinder" } })?.typ).toBe("getan");
+    const schicht = doc.querySelector("svg.erklaer-zeige")!;
+    expect(schicht.querySelector("g[data-art=kreis] path")).not.toBeNull();
+    expect(befehl({ zeige: { art: "kreis", teil: "gibtsnicht" } })).toEqual({
+      typ: "befehl_fehler",
+      nr: 3,
+      grund: "Teil „gibtsnicht“ gibt es nicht; es gibt: deckel, linie, zylinder.",
+    });
+    expect(befehl({ zeige: { art: "kreis", teil: "linie" } })?.typ).toBe("getan");
+    // Not yet on: the tutor learns from which step it is.
+    const spaeter = befehl({ zeige: { art: "kreis", teil: "linie", nach: "x" } });
+    expect(spaeter?.typ).toBe("befehl_fehler");
+    expect(befehl({ zeige: { art: "pfeil", teil: "linie" } })).toMatchObject({ typ: "befehl_fehler", grund: expect.stringContaining("nach") });
+    expect(befehl({ zeige: { art: "blinken", teil: "linie" } })).toMatchObject({ typ: "befehl_fehler", grund: expect.stringContaining("zeiger, kreis, pfeil, farbe, streichen") });
+  });
+
+  it("says when a part is there but not yet shown", () => {
+    const { befehl } = kachel(SKIZZE);
+    befehl({ schritt: 1 });
+    expect(befehl({ zeige: { art: "zeiger", teil: "deckel" } })).toEqual({
+      typ: "befehl_fehler",
+      nr: 2,
+      grund: "Teil „deckel“ ist erst ab Schritt 2 zu sehen (jetzt Schritt 1).",
+    });
+  });
+
+  it("keeps strike-throughs over a step, other marks go with it, weg takes all", () => {
+    const { doc, befehl } = kachel(SKIZZE);
+    befehl({ schritt: 2 });
+    befehl({ zeige: { art: "streichen", teil: "deckel" } });
+    befehl({ zeige: { art: "farbe", teil: "linie" } });
+    const marken = () => [...doc.querySelectorAll("svg.erklaer-zeige > g[data-art]:not(.erklaer-geht)")].map((g) => g.getAttribute("data-art"));
+    expect(marken()).toEqual(["streichen", "farbe"]);
+    befehl({ schritt: 3 });
+    expect(marken()).toEqual(["streichen"]);
+    befehl({ weg: true });
+    expect(marken()).toEqual([]);
+  });
+
+  it("wipes only the fleeting marks for a sentence without a new step (H5, Für H5 Punkt 2)", () => {
+    const { doc, befehl } = kachel(SKIZZE);
+    befehl({ schritt: 2 });
+    befehl({ zeige: { art: "streichen", teil: "deckel" } });
+    befehl({ zeige: { art: "kreis", teil: "linie" } });
+    const marken = () => [...doc.querySelectorAll("svg.erklaer-zeige > g[data-art]:not(.erklaer-geht)")].map((g) => g.getAttribute("data-art"));
+    expect(befehl({ weg: "fluechtig" })?.typ).toBe("getan");
+    expect(marken()).toEqual(["streichen"]);
+  });
+
+  // Rule 1: one mouse in the tile, there while Hans is. Where it travels and rests needs layout
+  // (erklaer.browser.test.ts).
+  it("has one mouse, on top of the marks, which stays over weg and goes when Hans leaves the tile", () => {
+    const { doc, befehl } = kachel(SKIZZE);
+    const maeuse = () => doc.querySelectorAll("svg.erklaer-zeige > .erklaer-maus").length;
+    befehl({ schritt: 2 });
+    expect(maeuse()).toBe(0);
+    befehl({ zeige: { art: "zeiger", teil: "linie" } });
+    befehl({ zeige: { art: "kreis", teil: "zylinder" } });
+    expect(maeuse()).toBe(1);
+    expect(doc.querySelector("svg.erklaer-zeige")!.lastElementChild!.getAttribute("class")).toBe("erklaer-maus");
+    befehl({ weg: true });
+    expect(maeuse()).toBe(1);
+    expect(befehl({ maus: false })?.typ).toBe("getan");
+    expect(maeuse()).toBe(0);
+    befehl({ zeige: { art: "zeiger", teil: "linie" } });
+    befehl({ schritt: 0 });
+    expect(maeuse()).toBe(0);
+  });
+
+  it("takes parts from canvas or 3D as a function, and only valid names", () => {
+    const { win, befehl } = kachel("<canvas></canvas>", "Erklaer.teil('ring-nah', function () { return { x: 10, y: 10, b: 20, h: 20 }; });");
+    expect(befehl({ zeige: { art: "kreis", teil: "ring-nah" } })?.typ).toBe("getan");
+    expect(() => win.eval("Erklaer.teil('Ring Nah', function () {})")).toThrow(/a-z/);
+  });
+});
+
+describe("Regler", () => {
+  it("lays a slider into the bar at the bottom, calls fn at once and on a command, sofort", () => {
+    const { win, doc, befehl } = kachel(
+      "<p>x</p>",
+      "window.werte = []; Erklaer.regler('lambda', { titel: 'λ', von: -3, bis: 3, wert: 1, schritt: 0.5, einheit: 'nC/m' }, function (w) { werte.push(w); });",
+    );
+    const leiste = doc.querySelector(".erklaer-leiste")!;
+    const input = leiste.querySelector("input[type=range]") as HTMLInputElement;
+    expect(input.min).toBe("-3");
+    expect(befehl({ regler: { name: "lambda", wert: 2 } })?.typ).toBe("getan");
+    // Answered and drawn in the same task as the command: well within 100 ms.
+    expect((win as unknown as { werte: number[] }).werte).toEqual([1, 2]);
+    expect(input.value).toBe("2");
+    expect(leiste.querySelector("output")?.textContent).toBe("2 nC/m");
+    // Out of range: kept inside, as the slider would.
+    befehl({ regler: { name: "lambda", wert: 9 } });
+    expect((win as unknown as { werte: number[] }).werte.at(-1)).toBe(3);
+    // Not snapped to a raster that does not hold the value (default step: a hundredth of the range).
+    win.eval("Erklaer.regler('q', { von: 0, bis: 3, wert: 1 }, function (w) { werte.push(w); });");
+    befehl({ regler: { name: "q", wert: 2 } });
+    expect((win as unknown as { werte: number[] }).werte.at(-1)).toBe(2);
+    expect(befehl({ regler: { name: "mu", wert: 1 } })).toMatchObject({ typ: "befehl_fehler", grund: "Regler „mu“ gibt es nicht; es gibt: lambda, q." });
+    expect(doc.querySelector("[data-teil='regler-lambda']")).not.toBeNull();
+  });
+
+  // A jump restores the state as if only 1..n had run: a slider laid in step 3 is no part of step 1.
+  it("takes the sliders of later steps away on a jump back and lays them once again", async () => {
+    const inDrei = "Erklaer.bei(3, function () { Erklaer.regler('lambda', { von: 0, bis: 2, wert: 1 }, function () {}); });";
+    const { doc, befehl, sende, gesendet } = kachel(SKIZZE, inDrei);
+    befehl({ schritt: 3 });
+    expect(doc.querySelectorAll(".erklaer-regler")).toHaveLength(1);
+    befehl({ schritt: 1 });
+    expect(doc.querySelector(".erklaer-leiste")).toBeNull();
+    expect(befehl({ regler: { name: "lambda", wert: 2 } })).toMatchObject({ typ: "befehl_fehler", grund: "Regler „lambda“ gibt es nicht; es gibt: keine." });
+    befehl({ schritt: 3 });
+    expect(doc.querySelectorAll(".erklaer-regler")).toHaveLength(1);
+    expect(befehl({ regler: { name: "lambda", wert: 2 } })?.typ).toBe("getan");
+    // The probe still lists it for the Drehbuch, though the tile is back at the step it was in.
+    befehl({ schritt: 1 });
+    sende({ typ: "probe", nr: 9 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(gesendet.at(-1)).toMatchObject({ typ: "probe_ende", teile: ["deckel", "linie", "regler-lambda", "zylinder"], regler: ["lambda"] });
+    expect(doc.querySelector(".erklaer-leiste")).toBeNull();
+    // A slider the page itself laid belongs to no step and stays.
+    const mitEigenem = kachel(SKIZZE, "Erklaer.regler('q', { von: 0, bis: 3 }, function () {});" + inDrei);
+    mitEigenem.befehl({ schritt: 3 });
+    mitEigenem.befehl({ schritt: 2 });
+    expect([...mitEigenem.doc.querySelectorAll(".erklaer-regler")].map((e) => e.getAttribute("data-teil"))).toEqual(["regler-q"]);
+  });
+});
+
+describe("Rechenzeit", () => {
+  it("stops an endless loop after 200 ms with the notice and Neu starten, and stays stopped", () => {
+    const { win, doc } = kachel("<p>x</p>", "window.bilder = 0; Erklaer.jedesBild(function () { bilder++; });");
+    const t0 = Date.now();
+    expect(() => win.eval("for (;;) { __erklaerTakt(); }")).toThrow(/rechnet zu lange/);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    const hinweis = doc.querySelector(".erklaer-angehalten")!;
+    expect(hinweis.textContent).toContain("Diese Kachel rechnet zu lange und ist angehalten");
+    expect(hinweis.querySelector("button")?.textContent).toBe("Neu starten");
+    expect(() => win.eval("__erklaerTakt()")).toThrow();
+  });
+
+  it("counts only work in one go: two short tasks one after another are fine", async () => {
+    const { win } = kachel("<p>x</p>");
+    const kurz = "var t = Date.now(); while (Date.now() - t < 120) { __erklaerTakt(); }";
+    win.eval(kurz);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(() => win.eval(kurz)).not.toThrow();
+  });
+
+  // A jump runs bei 1..n in one task: each step's work counts on its own, as in single steps.
+  it("counts each step function on its own, in a jump and in the probe", async () => {
+    const lang = "[1, 2, 3, 4].forEach(function (n) { Erklaer.bei(n, function () { var t = Date.now(); while (Date.now() - t < 70) { __erklaerTakt(); } }); });";
+    const { gesendet, sende, befehl } = kachel('<svg><g data-schritt="1"/><g data-schritt="2"/><g data-schritt="3"/><g data-schritt="4"/></svg>', lang);
+    expect(befehl({ schritt: 4 })).toEqual({ typ: "getan", nr: 1 });
+    sende({ typ: "probe", nr: 2 });
+    await new Promise((r) => setTimeout(r, 50));
+    const probe = gesendet.filter((n) => n.typ === "probe");
+    expect(probe.map((n) => n.typ === "probe" && n.befunde)).toEqual([[], [], [], []]);
+    expect(gesendet.find((n) => n.typ === "probe_ende")).toMatchObject({ nr: 2, schritte: 4 });
+  });
+
+  it("keeps its takt from being replaced by the page", () => {
+    const { win } = kachel("<p>x</p>");
+    const takt = win.__erklaerTakt;
+    try {
+      win.eval("window.__erklaerTakt = function () {};");
+    } catch {
+      // strict code throws; either way the takt stays
+    }
+    expect(win.__erklaerTakt).toBe(takt);
+  });
+
+  // Layer 2: pictures driven by hand, each taking as long as the page's function says.
+  const vonHand = "window.warten = []; window.requestAnimationFrame = function (f) { warten.push(f); return warten.length; };";
+  const rechne = "window.rechne = function (ms) { var t = performance.now(); while (performance.now() - t < ms) {} };";
+  const bilder = (win: Fenster, n: number) => {
+    for (let i = 0; i < n; i++) win.eval("(function () { var f = warten.splice(0); f.forEach(function (g) { g(performance.now()); }); })()");
+  };
+  const zahl = (win: Fenster, name: string) => (win as unknown as Record<string, number>)[name];
+
+  it("thins out pictures over 50 ms: after one of 60 ms the next ones are skipped", () => {
+    const { win, doc } = kachel("<p>x</p>", rechne + "window.n = 0; Erklaer.jedesBild(function () { n++; rechne(60); });", vonHand);
+    bilder(win, 1);
+    expect(zahl(win, "n")).toBe(1);
+    // ceil(60 / 16) = 4 pictures left out, then it draws again. On a busy machine the 60 ms take
+    // longer by the clock, so more are left out, at most 10.
+    bilder(win, 4);
+    expect(zahl(win, "n")).toBe(1);
+    let aus = 4;
+    for (; zahl(win, "n") < 2 && aus < 20; aus++) bilder(win, 1);
+    expect(aus).toBeLessThanOrEqual(11);
+    expect(doc.querySelector(".erklaer-angehalten")).toBeNull();
+  });
+
+  // zuLang counts over the whole run: three slow pictures stop the tile even with fast ones between.
+  it("stops after the third picture over 200 ms, counted over the whole run", () => {
+    const seite = rechne + "window.n = 0; Erklaer.jedesBild(function () { n++; if (n % 2) rechne(210); });";
+    const { win, doc, befehl } = kachel("<p>x</p>", seite, vonHand);
+    const bisBild = (k: number) => {
+      while (zahl(win, "n") < k) bilder(win, 1);
+    };
+    bisBild(4);
+    expect(doc.querySelector(".erklaer-angehalten")).toBeNull();
+    bisBild(5);
+    expect(doc.querySelector(".erklaer-angehalten")?.textContent).toContain("Diese Kachel rechnet zu lange und ist angehalten");
+    bilder(win, 20);
+    expect(zahl(win, "n")).toBe(5);
+    // Stopped stays stopped: a new motion is not taken.
+    win.eval("Erklaer.jedesBild(function () { n++; });");
+    bilder(win, 3);
+    expect(zahl(win, "n")).toBe(5);
+    expect(befehl({ weg: true })?.typ).toBe("getan");
+  });
+
+  it("drops a picture function that throws and keeps the others", () => {
+    const seite = "window.a = 0; window.b = 0; Erklaer.jedesBild(function () { a++; throw new Error('kaputt'); }); Erklaer.jedesBild(function () { b++; });";
+    const { win } = kachel("<p>x</p>", seite, vonHand);
+    bilder(win, 3);
+    expect([zahl(win, "a"), zahl(win, "b")]).toEqual([1, 3]);
+  });
+
+  // A jump runs bei 1..n anew; a motion laid in step k must not run twice after it.
+  it("lays a step's motion anew on a jump instead of a second time", () => {
+    const seite = "window.n = 0; Erklaer.bei(3, function () { Erklaer.jedesBild(function () { n++; }); });";
+    const { win, befehl } = kachel(SKIZZE, seite, vonHand);
+    befehl({ schritt: 3 });
+    befehl({ schritt: 2 });
+    bilder(win, 1);
+    // Back in step 2, the motion of step 3 is gone.
+    expect(zahl(win, "n")).toBe(0);
+    befehl({ schritt: 3 });
+    befehl({ schritt: 1 });
+    befehl({ schritt: 3 });
+    bilder(win, 1);
+    expect(zahl(win, "n")).toBe(1);
+  });
+
+  it("sends puls at once and every 500 ms", async () => {
+    const { gesendet } = kachel("<p>x</p>");
+    expect(gesendet.filter((n) => n.typ === "puls")).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 1100));
+    expect(gesendet.filter((n) => n.typ === "puls").length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("Probe", () => {
+  it("walks every step, reports each and lists steps, parts and sliders, then returns to where it was", async () => {
+    const { doc, gesendet, sende, befehl } = kachel(
+      SKIZZE + '<span class="katex-error" data-schritt="3" title="ParseError: Undefined control sequence: \\fraq">\\fraq</span>',
+      "Erklaer.regler('lambda', { titel: 'λ', von: 0, bis: 2, wert: 1 }, function () {});",
+    );
+    befehl({ schritt: 1 });
+    sende({ typ: "probe", nr: 7 });
+    await new Promise((r) => setTimeout(r, 50));
+    const probe = gesendet.filter((n) => n.typ === "probe");
+    expect(probe.map((n) => n.typ === "probe" && n.schritt)).toEqual([1, 2, 3]);
+    const drei = probe[2];
+    expect(drei.typ === "probe" && drei.befunde.join(" ")).toMatch(/Schritt 3: KaTeX-Fehler .*\\fraq/);
+    expect(gesendet.at(-1)).toEqual({
+      typ: "probe_ende",
+      nr: 7,
+      schritte: 3,
+      teile: ["deckel", "linie", "regler-lambda", "zylinder"],
+      regler: ["lambda"],
+      bereiche: [{ name: "lambda", von: 0, bis: 2 }],
+    });
+    // Each step names what can be pointed at there (H5: `ab` of each part in `wb_probe`).
+    expect(probe.map((n) => n.typ === "probe" && n.teile)).toEqual([
+      ["linie", "regler-lambda"],
+      ["deckel", "linie", "regler-lambda", "zylinder"],
+      ["deckel", "linie", "regler-lambda", "zylinder"],
+    ]);
+    expect([...doc.querySelectorAll("[data-schritt]")].map((e) => e.classList.contains("erklaer-an"))).toEqual([true, false, false, false]);
+  });
+
+  it("draws the marks of the Drehbuch at their step, reports one that cannot be drawn and leaves none behind", async () => {
+    const { doc, gesendet, sende } = kachel(SKIZZE);
+    const zeichen = [
+      { schritt: 2, zeige: { art: "kreis", teil: "zylinder" } },
+      { schritt: 2, zeige: { art: "kreis", teil: "gibtsnicht" } },
+      { schritt: 1, zeige: { art: "streichen", teil: "deckel" } },
+    ];
+    sende({ typ: "probe", nr: 4, zeichen });
+    await new Promise((r) => setTimeout(r, 50));
+    const probe = gesendet.filter((n) => n.typ === "probe");
+    expect(probe.map((n) => n.typ === "probe" && n.befunde)).toEqual([
+      ["Schritt 1: Zeichen geht nicht: Teil „deckel“ ist erst ab Schritt 2 zu sehen (jetzt Schritt 1)."],
+      ["Schritt 2: Zeichen geht nicht: Teil „gibtsnicht“ gibt es nicht; es gibt: deckel, linie, zylinder."],
+      [],
+    ]);
+    expect(doc.querySelectorAll("svg.erklaer-zeige > g:not(.erklaer-geht)")).toHaveLength(0);
+  });
+
+  it("still ends with probe_ende when the tile has more parts than the protocol carries", async () => {
+    const viele = Array.from({ length: 250 }, (_, i) => `<span data-teil="t${i}"></span>`).join("");
+    const { gesendet, sende } = kachel(viele);
+    sende({ typ: "probe", nr: 3 });
+    await new Promise((r) => setTimeout(r, 50));
+    const ende = gesendet.find((n) => n.typ === "probe_ende");
+    expect(ende?.typ === "probe_ende" && ende.teile.length).toBe(200);
+  });
+
+  it("reports script errors the page threw", async () => {
+    const { win, gesendet, sende } = kachel(SKIZZE);
+    win.dispatchEvent(new win.ErrorEvent("error", { message: "ReferenceError: ctx is not defined" }) as never);
+    sende({ typ: "probe", nr: 1 });
+    await new Promise((r) => setTimeout(r, 50));
+    const erste = gesendet.find((n) => n.typ === "probe");
+    expect(erste?.typ === "probe" && erste.befunde).toEqual(["Schritt 1: Skriptfehler: ReferenceError: ctx is not defined"]);
+  });
+});
+
+// Rules 5 and 12: a line of a derivation is typed with its step, a gap filled by the carried copy.
+describe("getippte Zeilen", () => {
+  const HERLEITUNG = `
+    <div class="rechnung">
+      <div class="zeile" data-schritt="1"><span class="tx" data-teil="q">Q</span><span class="tx">=</span><span class="tx">λL</span></div>
+      <div class="zeile" data-schritt="2"><span class="tx">E</span><span class="tx">=</span><span class="tx">x <span data-von="q" id="luecke">Q</span></span></div>
+    </div>`;
+
+  it("covers a line when its step comes next and writes it out, the gap shows only at the end", async () => {
+    const { doc, befehl } = kachel(HERLEITUNG);
+    befehl({ schritt: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    const zwei = [...doc.querySelectorAll<HTMLElement>('.zeile[data-schritt="2"] .tx')];
+    const luecke = doc.getElementById("luecke")!;
+    befehl({ schritt: 2 });
+    // Right after the command: covered from the left, the gap hidden, the cursor on.
+    expect(zwei.map((e) => e.style.clipPath)).toEqual(Array(3).fill("inset(-12px 100% -12px 0)"));
+    expect(luecke.style.visibility).toBe("hidden");
+    expect(doc.querySelector(".erklaer-cursor.an")).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(zwei.map((e) => e.style.clipPath)).toEqual(["", "", ""]);
+    expect(luecke.style.visibility).toBe("");
+    expect(doc.querySelector(".erklaer-cursor.an")).toBeNull();
+    // The carried copy is gone and was never a part.
+    expect(doc.querySelector(".erklaer-geist")).toBeNull();
+    expect(doc.querySelectorAll('[data-teil="q"]').length).toBe(1);
+  });
+
+  it("types nothing on a jump, in the probe, or with the app's motion off", async () => {
+    const { doc, befehl, sende } = kachel(HERLEITUNG);
+    const gedeckt = () => [...doc.querySelectorAll<HTMLElement>(".tx")].some((e) => e.style.clipPath);
+    befehl({ schritt: 2 });
+    expect(gedeckt()).toBe(false);
+    befehl({ schritt: 0 });
+    sende({ typ: "probe", nr: 3 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(gedeckt()).toBe(false);
+    sende({ typ: "init", bewegung: "aus" });
+    befehl({ schritt: 1 });
+    expect(gedeckt()).toBe(false);
+  });
+});

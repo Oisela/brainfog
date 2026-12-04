@@ -1,0 +1,62 @@
+/* Cards `tafel` and `applet` (B5). The frame fills the card; the camera scales it with the world. */
+
+.brett-karte {
+  overflow: hidden;
+  border-radius: 12px;
+}
+/* A live card is its frame at the tutor's size plus a strip below for the hint (test Z1: the hint
+   covered the applet's last line), on the tiles' sheet like every tile. */
+.brett-karte[data-lebt="1"] {
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  cursor: pointer;
+  padding-bottom: calc(7 * var(--brett-luft));
+  /* The strip comes below the tutor's size, not out of it (test Z1b: the last line still lay under the hint). */
+  box-sizing: content-box;
+}
+.brett-karte.aktiv {
+  cursor: auto;
+  outline: 2px solid var(--accent);
+}
+.brett-karte:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.brett-karte-rahmen,
+.brett-karte .applet-rahmen {
+  width: 100%;
+  height: 100%;
+}
+/* Belt to `inert`: until the card is clicked, a drag over the frame pans the surface. */
+.brett-karte:not(.aktiv) .brett-karte-rahmen {
+  pointer-events: none;
+}
+.brett-karte .applet-rahmen iframe {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.brett-karte .applet-rahmen-hinweis {
+  margin: 0;
+  padding: var(--s3);
+  white-space: normal;
+  font-size: var(--brett-schrift-notiz);
+  line-height: 22px;
+}
+.brett-karte-hinweis {
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  color: var(--muted);
+  font-size: var(--brett-schrift-notiz);
+  line-height: 20px;
+}
+.brett-karte-grund {
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: normal;
+  text-align: center;
+  font-size: var(--brett-schrift-notiz);
+  line-height: 20px;
+}

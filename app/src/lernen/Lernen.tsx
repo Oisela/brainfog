@@ -1,0 +1,272 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useNavigation, type LernZiel } from "../layout/navigation";
+import { parseMeta } from "../applet/protokoll";
+import { testFeder } from "../applet/test-applet";
+import { mitFeedbackKontext } from "../feedback/spielerKontext";
+import { tauriLernApi, type LernApi } from "./api";
+import { laufendeLektion, lektionenZumThema, lernpfadSchritt } from "./lernpfad";
+import { faecherUebersicht, titelSetzen, type FachZeile } from "../api";
+import { steuerungLage, type SteuerLage } from "../steuerung/api";
+import { naechstesThema, themaNummer } from "../ansichten/faecher-darstellung";
+import { Lektionsliste } from "./Lektionsliste";
+import { Spieler, type AppletLage, type Empfehlung } from "./Spieler";
+import { StartWahl } from "./StartWahl";
+import { Steuerung } from "./steuerung";
+import type { Voraussetzung } from "../../../typen/Voraussetzung";
+import type { LektionKurz, Stufe } from "./typen";
+import "./lernen.css";
+
+/** "E4, Thema 1.2 in Kristallstruktur": where a lesson sits, for the choice before the start. */
+export function ortVon(l: LektionKurz, faecher: readonly FachZeile[] | null): string | null {
+  for (const f of faecher ?? []) {
+    const t = f.themen.find((t) => t.id === l.thema);
+    if (!t) continue;
+    const nr = themaNummer(t);
+    const kapitel = t.kapitel_titel ?? (t.kapitel !== null ? `Kapitel ${t.kapitel}` : null);
+    const thema = t.titel.trim() !== l.titel.trim() ? `${nr} ${t.titel}`.trim() : nr;
+    const wo = [thema ? `Thema ${thema}` : null, kapitel ? `in ${kapitel}` : null].filter(Boolean).join(" ");
+    return [f.kurz ?? f.titel, wo].filter(Boolean).join(", ");
+  }
+  return null;
+}
+
+/**
+ * Applet of the vault (`applets/<key>/`). Without `applet.js` there the built-in synthetic
+ * test applet stands in for its own key, so the example lesson works out of the box.
+ */
+export async function ladeApplet(api: LernApi, key: string): Promise<AppletLage> {
+  try {
+    const daten = await api.applet(key);
+    if (daten) return { art: "da", quelle: { meta: parseMeta(daten.meta), codeUrl: api.codeUrl(daten.code) } };
+  } catch {
+    // A broken meta.json is reported by `lern pruefe`; the lesson runs without the applet.
+  }
+  return key === testFeder.meta.key ? { art: "da", quelle: testFeder } : { art: "fehlt" };
+}
+
+interface Props {
+  api?: LernApi;
+}
+
+/**
+ * "Lernen": pick a lesson, choose how to learn it (C, H or A), then play it. A running lesson
+ * survives switching views.
+ */
+export function Lernen({ api = tauriLernApi }: Props) {
+  const steuerung = useMemo(() => new Steuerung(mitFeedbackKontext(api)), [api]);
+  const z = useSyncExternalStore(steuerung.abonniere, steuerung.zustand, steuerung.zustand);
+  const [liste, setListe] = useState<LektionKurz[] | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [waehlen, setWaehlen] = useState(false);
+  const [applet, setApplet] = useState<AppletLage>({ art: "laedt" });
+  const { lernZiel, alleLektionen, lernpfad, oeffneKnoten } = useNavigation();
+  const [empfehlung, setEmpfehlung] = useState<Empfehlung | null>(null);
+  // Set once the core said whether a lesson is running; only then a topic may start one.
+  const [fortgesetzt, setFortgesetzt] = useState(false);
+  const [zielErledigt, setZielErledigt] = useState<LernZiel | null>(null);
+  // The lesson whose start choice is open (C, H or A).
+  const [wahl, setWahl] = useState<LektionKurz | null>(null);
+  const [faecher, setFaecher] = useState<FachZeile[] | null>(null);
+  const [lage, setLage] = useState<SteuerLage | null>(null);
+  const [voraus, setVoraus] = useState<Voraussetzung[]>([]);
+
+  useEffect(() => {
+    void steuerung.fortsetzen().then(() => setFortgesetzt(true));
+    return () => steuerung.beende();
+  }, [steuerung]);
+
+  // Opened from a topic in "Fächer": its only lesson asks for the level, several are listed.
+  useEffect(() => {
+    if (!lernZiel || !liste || !fortgesetzt || zielErledigt === lernZiel) return;
+    setZielErledigt(lernZiel);
+    const schritt = lernpfadSchritt(lektionenZumThema(liste, lernZiel.thema, lernZiel.lektion), steuerung.zustand().stand, lernZiel.stufe);
+    if (schritt.art === "starte") void starteOderWaehle(liste, schritt.id, schritt.stufe);
+    else if (schritt.art === "waehle") {
+      setWahl(liste.find((l) => l.id === schritt.id) ?? null);
+      setWaehlen(true);
+    } else if (schritt.art === "liste") {
+      setWahl(null);
+      setWaehlen(true);
+    } else {
+      // The running lesson itself: back to its player, also from the choice of another lesson.
+      weiter();
+    }
+  }, [lernZiel, liste, fortgesetzt, zielErledigt]);
+
+  // Before the choice of the level: what the path takes for granted and does not sit yet.
+  useEffect(() => {
+    setVoraus([]);
+    if (!wahl || !api.voraussetzungen) return;
+    let aktuell = true;
+    api.voraussetzungen(wahl.id).then(
+      (v) => aktuell && setVoraus(v),
+      () => {},
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [api, wahl]);
+
+  useEffect(() => {
+    api.lektionen().then(setListe, (e) => setFehler(String(e)));
+    // Chapters are a convenience: without them the list is one plain list.
+    faecherUebersicht().then(
+      (u) => setFaecher(u.faecher),
+      () => setFaecher([]),
+    );
+  }, [api]);
+
+  const key = z.stand?.applet ?? null;
+  useEffect(() => {
+    let aktuell = true;
+    setApplet({ art: "laedt" });
+    if (key) void ladeApplet(api, key).then((l) => aktuell && setApplet(l));
+    return () => {
+      aktuell = false;
+    };
+  }, [api, key, z.stand?.sitzung]);
+
+  // At the end of a lesson: what a result moved up, otherwise the next open topic of the same
+  // subject (U10).
+  const beendet = z.stand?.ansicht.phase === "beendet";
+  const lektionId = z.stand?.lektion;
+
+  useEffect(() => {
+    let aktuell = true;
+    // Only the block above the list and a better next step hang on it.
+    steuerungLage(null).then(
+      (l) => aktuell && setLage(l),
+      () => {},
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [beendet]);
+
+  useEffect(() => {
+    setEmpfehlung(null);
+    if (!beendet || !liste || !lektionId) return;
+    const thema = liste.find((l) => l.id === lektionId)?.thema;
+    if (!thema) return;
+    let aktuell = true;
+    faecherUebersicht()
+      .then((u) => {
+        const fach = u.faecher.find((f) => f.themen.some((t) => t.id === thema));
+        if (!fach || !aktuell) return;
+        const vorn = lage?.uebungen.find((a) => a.vorn && a.lektion !== lektionId);
+        if (vorn) {
+          setEmpfehlung({
+            titel: vorn.titel,
+            onStart: () => lernpfad({ thema: vorn.thema ?? "", titel: vorn.titel, lektion: vorn.lektion }),
+          });
+          return;
+        }
+        const i = fach.themen.findIndex((t) => t.id === thema);
+        const naechstes = naechstesThema(fach.themen.slice(i + 1));
+        if (!naechstes) return;
+        setEmpfehlung({
+          titel: `${themaNummer(naechstes)} ${naechstes.titel}`.trim(),
+          onStart: () => lernpfad({ thema: naechstes.id, titel: naechstes.titel }),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      aktuell = false;
+    };
+  }, [beendet, liste, lektionId, lage]);
+
+  // On a refusal the picker stays and shows the core's reason as the one quiet line.
+  async function starte(id: string, stufe: Stufe) {
+    if (await steuerung.starte(id, stufe)) {
+      setWahl(null);
+      setWaehlen(false);
+    }
+  }
+
+  // A topic that starts at a known level still stops at the choice while a prerequisite is shaky.
+  async function starteOderWaehle(alle: readonly LektionKurz[], id: string, stufe: Stufe) {
+    const offen = api.voraussetzungen ? await api.voraussetzungen(id).catch(() => []) : [];
+    if (offen.length === 0) return starte(id, stufe);
+    setWahl(alle.find((l) => l.id === id) ?? null);
+    setWaehlen(true);
+  }
+
+  function weiter() {
+    setWahl(null);
+    setWaehlen(false);
+  }
+
+  const laufend = laufendeLektion(z.stand);
+  if (wahl) {
+    return (
+      <StartWahl
+        lektion={wahl}
+        ort={ortVon(wahl, faecher)}
+        laufend={laufend}
+        zeile={z.zeile}
+        voraussetzungen={voraus}
+        onKnoten={oeffneKnoten}
+        onStart={(stufe) => void starte(wahl.id, stufe)}
+        onWeiter={weiter}
+        onZurueck={() => setWahl(null)}
+      />
+    );
+  }
+
+  // Until the topic is handled, an empty view instead of a list that flashes up and goes.
+  // Checked before the player: `fortsetzen()` may report another running lesson before the
+  // list is loaded, and its player must not flash up before the topic's list replaces it.
+  if (lernZiel && zielErledigt !== lernZiel && !fehler) {
+    return (
+      <section className="ansicht">
+        <h1>Lernen</h1>
+        <p className="gedaempft">Lernpfad zu „{lernZiel.titel}“ wird geöffnet …</p>
+      </section>
+    );
+  }
+  const laeuft = z.stand && z.stand.ansicht.phase !== "bereit" && !waehlen;
+  if (laeuft) {
+    return (
+      <Spieler steuerung={steuerung} applet={applet} onZurueck={() => setWaehlen(true)} empfehlung={empfehlung} />
+    );
+  }
+
+  const gezeigt = lernZiel && liste ? lektionenZumThema(liste, lernZiel.thema, lernZiel.lektion) : liste;
+
+  return (
+    <section className="ansicht lernen-ansicht">
+      <header className="ansicht-kopf">
+        <h1>Lernen</h1>
+      </header>
+      {lernZiel && (
+        <p className="lernpfad-filter klein">
+          <span>Lektionen zu „{lernZiel.titel}“</span>
+          <button className="verweis" onClick={alleLektionen}>
+            Alle Lektionen
+          </button>
+        </p>
+      )}
+      {fehler && <p className="fehler">{fehler}</p>}
+      {z.zeile && <p className="gedaempft">{z.zeile}</p>}
+      {lernZiel && gezeigt?.length === 0 ? (
+        <p className="gedaempft">Zu diesem Thema gibt es noch keine Lektion.</p>
+      ) : (
+        !fehler && (
+          <Lektionsliste
+            liste={faecher === null ? null : gezeigt}
+            faecher={faecher}
+            laufend={laufend}
+            onWaehle={(l) => setWahl(l)}
+            onWeiter={weiter}
+            zuerst={lernZiel ? [] : lage?.uebungen.filter((u) => u.vorn)}
+            onUmbenennen={async (l, titel) => {
+              await titelSetzen("lektion", l.id, titel);
+              // Read the lessons again so the new title (and its sort place) shows.
+              setListe(await api.lektionen());
+            }}
+          />
+        )
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,36 @@
+[package]
+name = "lern-core"
+description = "Core logic of the Lernplattform: vault format, atomic writes, append-only logs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Generates the TypeScript types in `<repo>/typen/` (see typen/README.md). Off by default so
+# normal builds (and later Android) do not pull in ts-rs.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+chrono.workspace = true
+notify.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+ts-rs = { workspace = true, optional = true }
+# Handwriting from the Boox: screenshots are PNG, phone photos JPEG; nothing else is decoded.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+roxmltree = "0.21.2"
+sha2 = "0.10"
+# Notes as real PDF annotations (`pdf_notizen`), appended as an incremental update. MIT, pure Rust.
+lopdf = { version = "0.47.0", default-features = false }
+# Word list of the writing coach (0.8.30): a compact sorted set, looked up and searched with a
+# Levenshtein automaton for the nearest word. MIT (or Unlicense), as is its `utf8-ranges`.
+fst = { version = "0.4.7", features = ["levenshtein"] }
+# Same spelling for the same word: typed text and word lists may differ in Unicode form.
+# Already in the lock through other crates; MIT or Apache-2.0.
+unicode-normalization = "0.1.26"

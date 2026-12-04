@@ -1,0 +1,211 @@
+import { useEffect, useRef, useState } from "react";
+import { alleBlaetter, type Blatt } from "../api";
+import { fristWort } from "../ansichten/blatt-darstellung";
+import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
+import { lektionApi, lektionFenster, plan, planWeiter } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
+import { uebungApi } from "../brett/uebung";
+import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
+import { Dialog } from "../design/Dialog";
+import { useNavigation } from "../layout/navigation";
+import { Formeltext } from "../markdown/Formeltext";
+import type { LektionPlan } from "../../../typen/LektionPlan";
+import type { Whiteboard } from "../../../typen/Whiteboard";
+import { freiSteuerung } from "./frei/steuerung";
+import "../brett/lektion.css";
+import "../brett/uebung-kette.css";
+import "./hineinspringen.css";
+
+export type Sprung = "uebung" | "lektion";
+
+/**
+ * The exercise of a sheet as the core's plan wants it (`uebung::plan_aus` form), built from the
+ * numbers the sheet already has: no preparation by the model, so nothing holds the exercise up
+ * (0.8.21, A4). It begins at the first part still to do; tasks keep their order on the sheet.
+ * `null` if a part has no number like `2` or `1a`.
+ */
+export function planAusBlatt(b: Pick<Blatt, "titel" | "teile">): { plan: LektionPlan; aufgaben: number[] } | null {
+  const teile = b.teile.map((t) => ({ t, m: /^\s*(\d+)\s*([a-z])?\s*$/i.exec(t.nr) }));
+  if (!teile.length || teile.some(({ m }) => !m)) return null;
+  const ab = Math.max(0, teile.findIndex(({ t }) => t.stand === "offen" || t.wieder));
+  const aufgaben = new Map<number, string[]>();
+  for (const { t, m } of teile.slice(ab)) {
+    const nr = Number(m![1]);
+    const liste = aufgaben.get(nr) ?? [];
+    if (m![2]) liste.push(`${m![2].toLowerCase()}) ${t.titel ?? ""}`.trim());
+    aufgaben.set(nr, liste);
+  }
+  return {
+    plan: {
+      titel: b.titel,
+      schritte: [...aufgaben].map(([nr, teile]) => (teile.length ? { titel: `Aufgabe ${nr}`, teile } : { titel: `Aufgabe ${nr}` })),
+    },
+    aufgaben: [...aufgaben.keys()],
+  };
+}
+
+/** Sheets with something open first, the nearest deadline first, a past one after; the rest keep the core's order. */
+export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Blatt][] {
+  const rang = ([, b]: [string, Blatt]) => (b.offen > 0 ? 0 : 1) * 1e6 + (b.frist && b.frist.tage >= 0 ? b.frist.tage : 1e5);
+  return [...liste].sort((a, b) => rang(a) - rang(b));
+}
+
+/** Opens a board on the page Tutor as it was left: its overview shows the part he is at. */
+async function oeffneBrett(id: string) {
+  const s = await whiteboardOeffnen(id);
+  tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
+  await freiSteuerung.frisch();
+  await plan.lies(s.id);
+}
+
+/**
+ * The sheet's exercise: its board if one still runs, else a new one begun at once from the
+ * sheet's numbers. The tutor reads the sheet in his first round, on the board, not before it.
+ */
+async function springeInUebung(b: Blatt, signal: AbortSignal) {
+  if (!b.link) throw new Error("Zu diesem Blatt ist keine Datei hinterlegt.");
+  const quelle = await blattDatei(b.link);
+  if (!quelle) throw new Error("Die Datei des Blatts liegt nicht auf diesem Gerät.");
+  const brett = await blattWhiteboard(quelle.datei.kennung, signal);
+  if (signal.aborted) return;
+  if (brett && !(await lektionApi.stand(brett.id))?.fertig) return oeffneBrett(brett.id);
+  const p = planAusBlatt(b);
+  if (!p) throw new Error("Die Aufgaben des Blatts haben keine Nummern wie 1a oder 2.");
+  const begonnen = await uebungApi.go({ cortex: null, blatt: quelle.datei.kennung, aufgaben: p.aufgaben, theorie_zuerst: false, selbst: true, pruefung: b.id }, p.plan, null);
+  tutorBrett.setze({ art: "brett", brett: begonnen.kopf.id, titel: begonnen.kopf.titel });
+  await freiSteuerung.frisch();
+  await plan.lies(begonnen.kopf.id);
+  await planWeiter(begonnen.kopf.id);
+}
+
+/** Lesson boards, the last used first, unfinished ones before finished ones. */
+async function lektionsBretter(): Promise<{ w: Whiteboard; fertig: boolean }[]> {
+  const alle = await whiteboardsListe();
+  const staende = await Promise.all(alle.map((w) => lektionApi.stand(w.id).catch(() => null)));
+  const liste = alle.flatMap((w, i) => (staende[i]?.ablauf === "lektion" ? [{ w, fertig: staende[i]!.fertig }] : []));
+  return [...liste.filter((l) => !l.fertig), ...liste.filter((l) => l.fertig)];
+}
+
+/**
+ * „Gleich hineinspringen“ (0.8.21, A4, test point 29): „Übung“ or „Lektion“, pick which, and he is
+ * in. An exercise never waits for a preparation; a new lesson still opens its window, because
+ * it is built from sources first.
+ */
+export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => void }) {
+  const { geheZu } = useNavigation();
+  const [art, setArt] = useState<Sprung>(start);
+  const [blaetter, setBlaetter] = useState<[string, Blatt][] | null>(null);
+  const [lektionen, setLektionen] = useState<{ w: Whiteboard; fertig: boolean }[] | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [wartet, setWartet] = useState<string | null>(null);
+  const anfrage = useRef<AbortController | null>(null);
+  useEffect(() => () => anfrage.current?.abort(), []);
+
+  useEffect(() => {
+    let aus = false;
+    setFehler(null);
+    const laden = art === "uebung" ? alleBlaetter().then((l) => aus || setBlaetter(blattReihenfolge(l))) : lektionsBretter().then((l) => aus || setLektionen(l));
+    laden.catch((e) => aus || setFehler(String(e)));
+    return () => {
+      aus = true;
+    };
+  }, [art]);
+
+  async function springe(id: string, lauf: (signal: AbortSignal) => Promise<void>) {
+    if (anfrage.current) return;
+    const c = new AbortController();
+    anfrage.current = c;
+    setFehler(null);
+    setWartet(id);
+    try {
+      await lauf(c.signal);
+      if (c.signal.aborted) return;
+      geheZu("tutor");
+      onZu();
+    } catch (e) {
+      if (!c.signal.aborted) setFehler(e instanceof Error ? e.message : String(e));
+    } finally {
+      anfrage.current = null;
+      if (!c.signal.aborted) setWartet(null);
+    }
+  }
+
+  const liste = art === "uebung" ? blaetter : lektionen;
+  return (
+    <Dialog className="lektion-fenster" label="Gleich hineinspringen" onSchliessen={onZu} portal>
+      <header className="lektion-kopf">
+        <h2>Gleich hineinspringen</h2>
+        <div className="uebung-modus" role="group" aria-label="Was willst du machen?">
+          <button type="button" aria-pressed={art === "uebung"} disabled={!!wartet} onClick={() => setArt("uebung")}>
+            Übung
+          </button>
+          <button type="button" aria-pressed={art === "lektion"} disabled={!!wartet} onClick={() => setArt("lektion")}>
+            Lektion
+          </button>
+        </div>
+        <button type="button" className="mit-symbol" aria-label="Schließen" onClick={onZu}>
+          ×
+        </button>
+      </header>
+      <div className="lektion-seite">
+        {liste === null && !fehler && <p className="gedaempft">Wird geladen …</p>}
+        {art === "uebung" && blaetter?.length === 0 && <p className="gedaempft">Noch kein Übungsblatt. Leg eines im Fach an.</p>}
+        {art === "lektion" && lektionen?.length === 0 && <p className="gedaempft">Noch keine Lektion auf einem Whiteboard.</p>}
+        <ul className="lektion-quellen sprung-liste" data-testid="sprung-liste">
+          {art === "uebung" &&
+            blaetter?.map(([fach, b]) => (
+              <li key={b.id}>
+                <button
+                  type="button"
+                  className="lektion-quelle sprung-ziel"
+                  disabled={!!wartet || !b.link}
+                  title={b.link ? undefined : "Zu diesem Blatt ist keine Datei hinterlegt."}
+                  onClick={() => void springe(b.id, (s) => springeInUebung(b, s))}
+                >
+                  <span>
+                    <Formeltext text={b.titel} />
+                  </span>
+                  <small>
+                    {[fach, b.frist && (b.frist.tage < 0 ? "Abgabe vorbei" : `Abgabe ${fristWort(b.frist.tage)}`), b.offen ? `${b.offen} offen` : "fertig"].filter(Boolean).join(" · ")}
+                    {wartet === b.id && " · öffnet …"}
+                  </small>
+                </button>
+              </li>
+            ))}
+          {art === "lektion" &&
+            lektionen?.map(({ w, fertig }) => (
+              <li key={w.id}>
+                <button type="button" className="lektion-quelle sprung-ziel" disabled={!!wartet} onClick={() => void springe(w.id, () => oeffneBrett(w.id))}>
+                  <span>{w.titel}</span>
+                  <small>
+                    {fertig ? "fertig" : "weitermachen"}
+                    {wartet === w.id && " · öffnet …"}
+                  </small>
+                </button>
+              </li>
+            ))}
+        </ul>
+        {art === "lektion" && (
+          <p>
+            <button
+              type="button"
+              disabled={!!wartet}
+              onClick={() => {
+                lektionFenster.oeffne({ cortex: null });
+                geheZu("tutor");
+                onZu();
+              }}
+            >
+              Neue Lektion aus Quellen …
+            </button>
+          </p>
+        )}
+        {fehler && (
+          <p className="fehler" role="alert">
+            {fehler}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

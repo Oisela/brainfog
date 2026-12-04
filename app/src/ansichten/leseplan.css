@@ -1,0 +1,57 @@
+/* One line on "Heute": what is next on the left, the two buttons on the right. */
+.lese-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
+.lese-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.lese-knoepfe {
+  display: inline-flex;
+  gap: var(--s2);
+}
+.lese-knoepfe button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.lese-zeile > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* The table of a subject. */
+.leseplan {
+  display: grid;
+  gap: var(--s2);
+}
+.leseplan p {
+  margin: 0;
+}
+.leseplan .nr {
+  color: var(--muted);
+}
+.leseplan .lese-naechster .nr {
+  color: var(--accent);
+  font-weight: 600;
+}
+.lese-titel {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+.lese-themen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+}
+.lese-zahl {
+  font-variant-numeric: tabular-nums;
+}

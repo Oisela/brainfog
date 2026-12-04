@@ -1,0 +1,15 @@
+/* The layer above the tiles (0.7, G3, BrettFlaeche.tsx): no size of its own, so the board below
+   keeps every click; what lies in it stands in world pixels and above all tiles. */
+.brett-ebene {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+/* The slot at the top right corner of a tile (karten.tsx): inside the corner, its parts in a row. */
+.brett-kachel-platz {
+  position: absolute;
+  transform: translateX(-100%);
+  display: flex;
+  gap: var(--s1);
+  padding: var(--s1);
+}

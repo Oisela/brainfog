@@ -1,0 +1,31 @@
+[package]
+name = "lern-sprache"
+description = "Local speech to text for the Lernplattform: audio preparation, Whisper on candle, the model files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Apart from lern-core on purpose: the core has to build for Android later and stays free of
+# tensor code; only the desktop shell links this crate.
+[features]
+default = ["parakeet"]
+# ONNX Runtime for Parakeet v3, which candle has no model for. Its own switch because the build
+# fetches the prebuilt runtime (MIT, linked statically, no system library).
+parakeet = ["dep:ort"]
+
+[dependencies]
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+# "Is he speaking?" for the live mode (0.6.5): pure Rust, no model file, so silence costs nothing.
+earshot = "1.2"
+# Pinned: a release candidate, and the version decides which ONNX Runtime the build fetches.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

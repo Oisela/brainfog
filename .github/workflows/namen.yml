@@ -2,10 +2,11 @@ name: Namen
 
 # Nothing personal in the public code (rule for the code repo, 4. 12.): blocks a PR whose
 # title, text, commits or added lines contain a word of the private word list (secret WORTLISTE).
-# pull_request_target, so the secret also reaches PRs from forks; the PR's code is only read by git
-# and awk, never run, and the checkout keeps no credentials.
+# pull_request, not pull_request_target (GitHub restricts that on public repositories). A PR from
+# a fork gets no secrets, so the script fails for lack of WORTLISTE and the PR stays blocked until
+# a maintainer checks it; fork PRs also need approval before any workflow runs.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:

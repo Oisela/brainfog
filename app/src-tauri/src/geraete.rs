@@ -1,0 +1,234 @@
+//! Which microphone and which output the learner picked (Einstellungen › Sprache). The choice is
+//! made per device: the webview keeps it in its own storage and hands it over at app start, so
+//! it never reaches the vault (device names differ on every machine). Dictation, the live mode and
+//! reading aloud open their devices through [`eingang`] and [`ausgang`], so one choice covers all.
+
+use serde::Serialize;
+
+#[cfg(feature = "sprache")]
+mod echt {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    use cpal::traits::{DeviceTrait, HostTrait};
+    use lern_sprache::geraete::{pegel, testton, waehle};
+
+    use crate::lautsprecher::Wiedergabe;
+    use crate::mikrofon::SystemMikrofon;
+    use crate::sprache::{Aufnahme, Mikrofon};
+
+    #[derive(Default)]
+    pub struct Wahl {
+        eingang: Option<String>,
+        ausgang: Option<String>,
+    }
+
+    static WAHL: Mutex<Wahl> = Mutex::new(Wahl {
+        eingang: None,
+        ausgang: None,
+    });
+    /// The microphone behind the level meter while the settings page shows it.
+    static PEGEL: Mutex<Option<Box<dyn Aufnahme>>> = Mutex::new(None);
+
+    pub fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn setze(eingang: Option<String>, ausgang: Option<String>) {
+        *sperre(&WAHL) = Wahl { eingang, ausgang };
+    }
+
+    fn name_von(geraet: &cpal::Device) -> String {
+        geraet
+            .description()
+            .map(|d| d.name().to_string())
+            .unwrap_or_default()
+    }
+
+    pub fn eingaenge() -> Vec<String> {
+        let host = cpal::default_host();
+        host.input_devices()
+            .map(|i| i.map(|g| name_von(&g)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn ausgaenge() -> Vec<String> {
+        let host = cpal::default_host();
+        host.output_devices()
+            .map(|i| i.map(|g| name_von(&g)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn standard_eingang() -> Option<String> {
+        cpal::default_host()
+            .default_input_device()
+            .map(|g| name_von(&g))
+    }
+
+    pub fn standard_ausgang() -> Option<String> {
+        cpal::default_host()
+            .default_output_device()
+            .map(|g| name_von(&g))
+    }
+
+    /// The chosen microphone, or the system default when none is chosen or the chosen one is not
+    /// plugged in any more (then it says so on stderr, the settings page says it too).
+    pub fn eingang() -> Option<cpal::Device> {
+        let host = cpal::default_host();
+        let gewuenscht = sperre(&WAHL).eingang.clone();
+        if gewuenscht.is_some() {
+            let geraete: Vec<cpal::Device> = host
+                .input_devices()
+                .map(|i| i.collect())
+                .unwrap_or_default();
+            let namen: Vec<String> = geraete.iter().map(name_von).collect();
+            let treffer = waehle(&namen, gewuenscht.as_deref());
+            if let Some(i) = treffer.index {
+                return geraete.into_iter().nth(i);
+            }
+            eprintln!("Mikrofon: das gewählte Gerät fehlt, der Systemstandard wird benutzt.");
+        }
+        host.default_input_device()
+    }
+
+    /// Like [`eingang`], for the output.
+    pub fn ausgang() -> Option<cpal::Device> {
+        let host = cpal::default_host();
+        let gewuenscht = sperre(&WAHL).ausgang.clone();
+        if gewuenscht.is_some() {
+            let geraete: Vec<cpal::Device> = host
+                .output_devices()
+                .map(|i| i.collect())
+                .unwrap_or_default();
+            let namen: Vec<String> = geraete.iter().map(name_von).collect();
+            let treffer = waehle(&namen, gewuenscht.as_deref());
+            if let Some(i) = treffer.index {
+                return geraete.into_iter().nth(i);
+            }
+            eprintln!("Lautsprecher: das gewählte Gerät fehlt, der Systemstandard wird benutzt.");
+        }
+        host.default_output_device()
+    }
+
+    pub fn pegel_start() -> Result<(), String> {
+        let mut offen = sperre(&PEGEL);
+        if offen.is_none() {
+            *offen = Some(SystemMikrofon.starte()?);
+        }
+        Ok(())
+    }
+
+    /// 0 to 1 for what came in since the last call.
+    pub fn pegel_lies() -> f32 {
+        sperre(&PEGEL)
+            .as_mut()
+            .map_or(0.0, |a| pegel(&a.nimm().mono))
+    }
+
+    pub fn pegel_stopp() {
+        *sperre(&PEGEL) = None;
+    }
+
+    /// Plays a short tone on the chosen output and returns when it has sounded.
+    pub fn teste_ausgang() -> Result<(), String> {
+        let w = Wiedergabe::oeffne()?;
+        w.gib(&testton(w.rate()));
+        let frist = Instant::now() + Duration::from_secs(3);
+        while w.uebrig() > 0 && Instant::now() < frist {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The device still holds a buffer of what it just took.
+        std::thread::sleep(Duration::from_millis(200));
+        Ok(())
+    }
+}
+
+#[cfg(feature = "sprache")]
+pub use echt::{ausgang, eingang};
+
+/// What the settings page lists: the names the system reports and its defaults.
+#[derive(Debug, Serialize)]
+pub struct Geraete {
+    pub eingaenge: Vec<String>,
+    pub ausgaenge: Vec<String>,
+    pub standard_eingang: Option<String>,
+    pub standard_ausgang: Option<String>,
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn geraete_liste() -> Result<Geraete, String> {
+    // Asking the system for devices can take a moment (WASAPI), so not on the async runtime.
+    tauri::async_runtime::spawn_blocking(|| Geraete {
+        eingaenge: echt::eingaenge(),
+        ausgaenge: echt::ausgaenge(),
+        standard_eingang: echt::standard_eingang(),
+        standard_ausgang: echt::standard_ausgang(),
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// `None` is the system default. Applies to the next recording or playback, not to a running one.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub fn geraete_waehlen(eingang: Option<String>, ausgang: Option<String>) {
+    echt::setze(eingang, ausgang);
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn geraete_testton() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(echt::teste_ausgang)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn geraete_pegel_start() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(echt::pegel_start)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub fn geraete_pegel() -> f32 {
+    echt::pegel_lies()
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub fn geraete_pegel_stopp() {
+    echt::pegel_stopp();
+}
+
+#[cfg(not(feature = "sprache"))]
+mod ohne {
+    use super::Geraete;
+    const NICHT_EINGEBAUT: &str = "Diese Fassung hat keine Sprache eingebaut.";
+
+    #[tauri::command]
+    pub async fn geraete_liste() -> Result<Geraete, String> {
+        Err(NICHT_EINGEBAUT.to_string())
+    }
+    #[tauri::command]
+    pub fn geraete_waehlen(_eingang: Option<String>, _ausgang: Option<String>) {}
+    #[tauri::command]
+    pub async fn geraete_testton() -> Result<(), String> {
+        Err(NICHT_EINGEBAUT.to_string())
+    }
+    #[tauri::command]
+    pub async fn geraete_pegel_start() -> Result<(), String> {
+        Err(NICHT_EINGEBAUT.to_string())
+    }
+    #[tauri::command]
+    pub fn geraete_pegel() -> f32 {
+        0.0
+    }
+    #[tauri::command]
+    pub fn geraete_pegel_stopp() {}
+}
+#[cfg(not(feature = "sprache"))]
+pub use ohne::*;

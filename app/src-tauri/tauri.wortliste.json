@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/wortliste/wortliste.fst": "wortliste/wortliste.fst",
+      "binaries/wortliste/QUELLEN.md": "wortliste/QUELLEN.md"
+    }
+  }
+}

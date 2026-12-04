@@ -1,0 +1,196 @@
+/* Sheets stand as a table: name, deadline, how far. The parts open below their row. */
+.blaetter {
+  display: grid;
+  gap: var(--s2);
+}
+.blatt-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-m);
+}
+.blatt-tabelle th {
+  text-align: left;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.blatt-tabelle td {
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: baseline;
+}
+.blatt-frist {
+  font-variant-numeric: tabular-nums;
+}
+.blatt-frist.nah {
+  color: var(--due);
+}
+.blatt-stand {
+  display: flex;
+  gap: var(--s1);
+  font-variant-numeric: tabular-nums;
+}
+.blatt-offen {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+}
+.blatt-felder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+}
+.blatt-felder label,
+.blatt-felder > div {
+  display: grid;
+  gap: var(--s1);
+}
+.teil-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.teil-zeile {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto auto;
+  gap: var(--s1) var(--s3);
+  align-items: center;
+  padding: var(--s1) 0;
+}
+.teil-zeile + .teil-zeile {
+  border-top: 1px solid var(--rule);
+}
+.teil-zeile > .hilfeleiter,
+.teil-zeile > p {
+  grid-column: 2 / -1;
+}
+.teil-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.teil-stand {
+  display: inline-flex;
+}
+.teil-stand .segment {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.teil-stand .segment:first-child {
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+  margin-left: 0;
+}
+.teil-stand .segment:last-child {
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.teil-stand .segment[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.hilfeleiter {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+  padding: var(--s2) 0;
+}
+.hilfeleiter ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s2);
+}
+.hilfeleiter li {
+  display: grid;
+  gap: var(--s1);
+}
+.blatt-neu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+.blatt-neu input[aria-label="Name des Blatts"],
+.blatt-neu input[aria-label="Teilaufgaben"],
+.blatt-neu input[aria-label="PDF des Blatts"] {
+  flex: 1 1 12em;
+}
+.blatt-neu p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.aufgaben-liste {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-m);
+}
+.aufgaben-liste td {
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: baseline;
+}
+.aufgaben-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+
+/* Switches of the subject and of a sheet (0.8.21, A3): quiet, one line. */
+.fach-schalter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin: 0;
+}
+/* Per task the boxes of its parts (0.8.21, A3): filled = explained, tinted = worked out,
+   ochre = shown, dashed = explaining skipped, empty = open. */
+.aufgaben-kaestchen {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  margin: var(--s2) 0;
+  padding: 0;
+}
+.aufgaben-kaestchen li {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.aufgaben-kaestchen .nr {
+  font-weight: 600;
+  margin-right: var(--s1);
+}
+.kaestchen {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.6em;
+  height: 1.6em;
+  border: 1px solid var(--muted);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+}
+.kaestchen.uebung-gerechnet {
+  background: var(--farbe-allein-soft);
+  border-color: var(--farbe-allein);
+}
+.kaestchen.uebung-uebersprungen {
+  background: var(--farbe-allein-soft);
+  border: 1px dashed var(--farbe-allein);
+}
+.kaestchen.uebung-gezeigt {
+  background: var(--farbe-hilfe-soft);
+  border-color: var(--farbe-hilfe);
+}
+.kaestchen.uebung-erklaert {
+  background: var(--farbe-allein);
+  border-color: var(--farbe-allein);
+  color: var(--sheet);
+}

@@ -1,0 +1,2130 @@
+//! The lesson on the whiteboard (0.7, K4): sources and style, the plan the tutor prepares from
+//! them, always a new whiteboard on Go, and the steps one „Weiter“ at a time. Plan and position
+//! live in the log of the board (`wb_plan`, `wb_schritt`, `wb_plan_ende`), never in a file; the
+//! tutor only words what the code hands him. See `docs/format/whiteboard.md`, „Lektion“.
+
+use chrono::{DateTime, FixedOffset};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use super::arten::Genauigkeit;
+use super::block::{Block, BlockSchritt, Quelle, Stelle, Zeiger, ZeigerArt};
+use super::protokoll::{self, WbPlanSchritt, THEMA_NEU};
+use super::{abgelehnt, whiteboards, BrettKopf};
+use crate::buehne::{self, Markierung};
+use crate::gefuehrt::inhalte::{anteil, woerter, MAX_KONTEXT_ZEICHEN, MIN_ANTEIL};
+use crate::gefuehrt::TutorPlanStand;
+use crate::{dateien, pdftext, Id, Result, Vault};
+
+/// How plain he speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "LektionSprache.ts", rename = "LektionSprache")
+)]
+pub enum Sprache {
+    Einfach,
+    Normal,
+    Fachlich,
+}
+
+/// How close he stays to the script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "LektionNaehe.ts", rename = "LektionNaehe")
+)]
+pub enum Naehe {
+    /// „genau wie dort“
+    Genau,
+    /// „darüber hinaus“
+    Darueber,
+    /// „stark vereinfacht, als Übersicht“
+    Uebersicht,
+}
+
+/// The page „Stil“ of the lesson window; goes into `wb_plan.stil` as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "LektionStil.ts", rename = "LektionStil")
+)]
+pub struct Stil {
+    pub sprache: Sprache,
+    pub naehe: Naehe,
+    pub genauigkeit: Genauigkeit,
+}
+
+/// A file of the Cortex the window offers as a source.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionQuelle.ts"))]
+pub struct LektionQuelle {
+    /// The fixed ID of the file (`dateien`).
+    pub datei: String,
+    /// Relative to its Datei-Vault, with `/`.
+    pub pfad: String,
+    /// Ticked when the window opens: the file the lesson was started on.
+    pub gewaehlt: bool,
+}
+
+/// What the lesson window shows first (test point 1).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionAngebot.ts"))]
+pub struct LektionAngebot {
+    pub cortex: Option<String>,
+    pub quellen: Vec<LektionQuelle>,
+}
+
+/// Pages „Quellen“ and „Stil“ of the window, as the learner left them.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionWunsch.ts"))]
+pub struct LektionWunsch {
+    /// Where the new whiteboard goes; without, it has no Cortex.
+    #[serde(default)]
+    pub cortex: Option<String>,
+    /// Fixed IDs of the chosen files.
+    #[serde(default)]
+    pub quellen: Vec<String>,
+    /// „Was daraus?“ in his words, one line: „Kapitel 2, Gaußsches Gesetz“.
+    pub was: String,
+    pub stil: Stil,
+}
+
+/// The plan the tutor prepared: the name of the whiteboard and the big and small dots.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionPlan.ts"))]
+pub struct LektionPlan {
+    pub titel: String,
+    pub schritte: Vec<WbPlanSchritt>,
+    /// The questions at the start (0.7, K7b), asked in the window before Go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<EinstiegFrage>>", optional))]
+    pub fragen: Vec<EinstiegFrage>,
+    /// The topic the tutor picked while preparing an exercise (0.8, F2): an ID of the Cortex's
+    /// topic list or `neu`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub thema: Option<String>,
+}
+
+/// A question at the start (0.7, K7b; Decided 16. 11.: multiple choice only, „Überspringen“
+/// possible): planned with the lesson, about one of its steps, asked in the window before Go.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "EinstiegFrage.ts"))]
+pub struct EinstiegFrage {
+    /// The step it asks about, from 0.
+    pub schritt: usize,
+    pub text: String,
+    pub optionen: Vec<String>,
+    /// The right one in `optionen`, from 0.
+    pub richtig: usize,
+    /// His answer, set by the window; none on all of them is „Überspringen“.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub gewaehlt: Option<usize>,
+    /// „Weiß ich nicht mehr“, set by the window: an answer too, logged as asked without one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub weiss_nicht: bool,
+}
+
+/// What preparing reads before the tutor plans: his order, and one line per source for the
+/// progress in the window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vorbereitung {
+    pub auftrag: String,
+    pub gelesen: Vec<String>,
+    /// The ID the sections of a lesson are built under (`wb_abschnitt`, `wb_probe_bitte`), named
+    /// in the order; the caller reads their state with it (`erklaer::stand`). An exercise builds
+    /// none.
+    pub plan: Option<String>,
+}
+
+/// A dot of the bar: a step (big) or a part of one (small).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "PlanPunkt.ts"))]
+pub struct PlanPunkt {
+    pub titel: String,
+    pub stand: TutorPlanStand,
+    /// The parts of a step; empty for a part.
+    pub teile: Vec<PlanPunkt>,
+    /// Of a step: the tiles laid on the board while it ran, so a click on it in the bar shows
+    /// them again (issue 1173). Empty for a part and a step not begun.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub kacheln: Vec<String>,
+}
+
+/// The plan running on a whiteboard and how far it is, computed from its log.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "PlanStand.ts"))]
+pub struct PlanStand {
+    pub plan: String,
+    /// `frei`, `lektion` or `uebung`.
+    pub ablauf: String,
+    pub schritte: Vec<PlanPunkt>,
+    /// `wb_plan_ende` was written: every dot is done.
+    pub fertig: bool,
+    /// Of an exercise: „ich rechne selbst“ (else „nur zeigen“), newest of `wb_plan` and `wb_selbst`.
+    pub selbst: bool,
+}
+
+/// A new lesson's whiteboard and the ID of its plan.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "LektionBegonnen.ts", rename = "LektionBegonnen")
+)]
+pub struct Begonnen {
+    pub kopf: BrettKopf,
+    pub plan: String,
+}
+
+/// The window on a file of a Cortex (`datei`) or on a Cortex: its PDFs and notes, the file
+/// itself ticked. Neither gives an empty offer; the window's search list fills it then.
+pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Result<LektionAngebot> {
+    // Each file with the Cortex it lies in, found by folder as `protokoll` does for a PDF.
+    let mut alle = Vec::new();
+    for dv in dateien::vaults(vault)? {
+        if dv.pfad.is_none() {
+            continue;
+        }
+        let cortexe = dateien::cortexe(vault, dv.id)?;
+        for d in dateien::dateien(vault, dv.id)? {
+            let c = cortexe
+                .iter()
+                .find(|c| d.pfad.starts_with(&format!("{c}/")))
+                .cloned();
+            alle.push((d, c));
+        }
+    }
+    let gestartet = datei.and_then(|id| alle.iter().find(|(d, _)| d.kennung.to_string() == id));
+    let cortex = cortex
+        .map(str::to_string)
+        .or_else(|| gestartet.and_then(|(_, c)| c.clone()));
+    let quellen = alle
+        .iter()
+        .filter(|(d, c)| {
+            gestartet.is_some_and(|(g, _)| g.kennung == d.kennung)
+                || (d.da && cortex.is_some() && *c == cortex && lesbar(&d.pfad))
+        })
+        .map(|(d, _)| LektionQuelle {
+            datei: d.kennung.to_string(),
+            pfad: d.pfad.clone(),
+            gewaehlt: gestartet.is_some_and(|(g, _)| g.kennung == d.kennung),
+        })
+        .collect();
+    Ok(LektionAngebot { cortex, quellen })
+}
+
+/// Most sources a lesson started in the chat names.
+const MAX_IM_CHAT: usize = 5;
+
+/// The sources of a lesson started in the chat (Z2b-K, Z-E1): the PDFs and notes of the Cortex
+/// whose name or one page has half the words of `was`, those with it in the name first, then by
+/// their best page, at most [`MAX_IM_CHAT`]; without `cortex` only in the Cortex of the best one.
+/// Nothing kept from the tutor. Computed, so the tutor names what lies there instead of guessing.
+/// By page, not the whole text: in a long script every word of a topic stands somewhere
+/// (Vorab-Prüfung #677, S1).
+pub fn quellen_im_chat(
+    vault: &Vault,
+    cortex: Option<&str>,
+    was: &str,
+) -> Result<Vec<LektionQuelle>> {
+    let gesucht = woerter(was);
+    let darf = dateien::tutor_darf(vault)?;
+    let mut funde = Vec::new();
+    for dv in dateien::vaults(vault)? {
+        let Some(wurzel) = dv.pfad.clone() else {
+            continue;
+        };
+        for d in dateien::dateien(vault, dv.id)? {
+            let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+            if !d.da
+                || !lesbar(&d.pfad)
+                || cortex.is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
+                || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
+            {
+                continue;
+            }
+            let seiten = match d.pfad.to_lowercase().ends_with(".pdf") {
+                // An exam kept back refuses its text (`pdftext`): not offered at all.
+                true => match pdftext::aktuell(vault, &d.pfad) {
+                    Err(_) => continue,
+                    Ok(s) => s.unwrap_or_default().into_iter().map(|s| s.text).collect(),
+                },
+                // shortcut: a note counts as one page; split it by headings if long notes win.
+                false => vec![std::fs::read_to_string(&ort).unwrap_or_default()],
+            };
+            let name = anteil(&gesucht, &d.pfad) >= MIN_ANTEIL;
+            let seite = seiten
+                .iter()
+                .map(|t| anteil(&gesucht, t))
+                .fold(0.0, f64::max);
+            if name || seite >= MIN_ANTEIL {
+                funde.push((name, seite, d));
+            }
+        }
+    }
+    funde.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+    let beste = funde.first().map(|(_, _, d)| d.kennung.to_string());
+    let im = match cortex {
+        Some(c) => Some(c.to_string()),
+        None => angebot(vault, beste.as_deref(), None)?.cortex,
+    };
+    Ok(funde
+        .into_iter()
+        .filter(|(_, _, d)| {
+            im.as_ref()
+                .is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
+        })
+        .take(MAX_IM_CHAT)
+        .map(|(_, _, d)| LektionQuelle {
+            datei: d.kennung.to_string(),
+            pfad: d.pfad,
+            gewaehlt: true,
+        })
+        .collect())
+}
+
+/// Matches one chosen path, file ID or exact file name against `kandidaten`.
+fn finde_quelle<'a>(kandidaten: &'a [LektionQuelle], wahl: &str) -> Option<&'a LektionQuelle> {
+    let roh = wahl
+        .trim()
+        .trim_matches(|c| matches!(c, '`' | '"' | '\'' | '„' | '“'));
+    let gesucht = dateien::gefaltet(roh);
+    if gesucht.is_empty() {
+        return None;
+    }
+    let name = |p: &str| dateien::gefaltet(p.rsplit('/').next().unwrap_or(p));
+    kandidaten
+        .iter()
+        .find(|q| q.datei == roh || dateien::gefaltet(&q.pfad) == gesucht)
+        .or_else(|| kandidaten.iter().find(|q| name(&q.pfad) == gesucht))
+}
+
+/// He chose „mit diesen Quellen“ (`seite` `start`) or „anpassen“ (`quellen`) for a lesson asked
+/// for in the chat: a line `wb_lektion_start` with the sources [`quellen_im_chat`] finds (or only
+/// those named in `auswahl`, Z4-K, Z-E1), `was` and their Cortex, from which the app opens the
+/// lesson window. „frei ohne Quellen“ needs none.
+pub fn im_chat(
+    vault: &Vault,
+    cortex: Option<&str>,
+    was: &str,
+    seite: &str,
+    auswahl: Option<&[String]>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Vec<LektionQuelle>> {
+    let gefunden = quellen_im_chat(vault, cortex, was)?;
+    let quellen = match auswahl {
+        None => gefunden,
+        Some([]) => Vec::new(),
+        Some(liste) => {
+            let mut gewaehlt: Vec<LektionQuelle> = Vec::new();
+            let mut alle_cache: Option<Vec<LektionQuelle>> = None;
+            for w in liste {
+                let treffer = finde_quelle(&gefunden, w).cloned().or_else(|| {
+                    let alle = alle_cache.get_or_insert_with(|| {
+                        let Ok(darf) = dateien::tutor_darf(vault) else {
+                            return Vec::new();
+                        };
+                        let mut v = Vec::new();
+                        for dv in dateien::vaults(vault).unwrap_or_default() {
+                            let Some(wurzel) = dv.pfad else { continue };
+                            for d in dateien::dateien(vault, dv.id).unwrap_or_default() {
+                                let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+                                if d.da
+                                    && lesbar(&d.pfad)
+                                    && cortex.is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
+                                    && darf(&ort.canonicalize().unwrap_or(ort))
+                                {
+                                    v.push(LektionQuelle {
+                                        datei: d.kennung.to_string(),
+                                        pfad: d.pfad,
+                                        gewaehlt: true,
+                                    });
+                                }
+                            }
+                        }
+                        v
+                    });
+                    finde_quelle(alle, w).cloned()
+                });
+                let Some(q) = treffer else {
+                    return Err(abgelehnt(format!(
+                        "Quelle „{w}“ nicht gefunden. Nenn den Pfad oder die Kennung aus der Suche."
+                    )));
+                };
+                if !gewaehlt.iter().any(|x| x.datei == q.datei) {
+                    gewaehlt.push(q);
+                }
+            }
+            gewaehlt
+        }
+    };
+    let dateien: Vec<&str> = quellen.iter().map(|q| q.datei.as_str()).collect();
+    let mut e = json!({"art": "wb_lektion_start", "dateien": dateien, "was": was.trim(),
+        "seite": seite});
+    let erste = quellen.first().map(|q| q.datei.as_str());
+    if let Some(c) = angebot(vault, erste, cortex)?.cortex {
+        e["cortex"] = c.into();
+    }
+    protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
+    Ok(quellen)
+}
+
+/// A lesson started in the chat, for the app to open its window (Z2b-K, Z-E1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionImChat.ts"))]
+pub struct LektionImChat {
+    /// Fixed IDs of the sources found; may be empty.
+    pub dateien: Vec<String>,
+    /// The topic from his sentence.
+    pub was: String,
+    /// `start` („mit diesen Quellen“) or `quellen` („anpassen“).
+    pub seite: String,
+    pub cortex: Option<String>,
+    /// When the line was written: the app and the shell tell two equal requests apart by it
+    /// (Vorab-Prüfung #677, M1).
+    pub t: String,
+}
+
+/// The lesson the app is to open from the chat: the last `wb_lektion_start` with no lesson
+/// begun after it (`wb_plan` with `ablauf: lektion`), else `None`.
+pub fn lektion_im_chat(vault: &Vault) -> Result<Option<LektionImChat>> {
+    for e in protokoll::lesen(vault, None)?.into_iter().rev() {
+        match e.get("art").and_then(Value::as_str) {
+            Some("wb_plan") if e.get("ablauf") == Some(&json!("lektion")) => return Ok(None),
+            Some("wb_lektion_start") => {
+                let lies = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
+                return Ok(Some(LektionImChat {
+                    dateien: serde_json::from_value(lies("dateien")).unwrap_or_default(),
+                    was: lies("was").as_str().unwrap_or_default().to_string(),
+                    seite: lies("seite").as_str().unwrap_or_default().to_string(),
+                    cortex: lies("cortex").as_str().map(str::to_string),
+                    t: lies("t").as_str().unwrap_or_default().to_string(),
+                }));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn lesbar(pfad: &str) -> bool {
+    let p = pfad.to_lowercase();
+    p.ends_with(".pdf") || p.ends_with(".md")
+}
+
+/// Reads the chosen sources for the tutor: of a PDF the pages that fit `was` best (half its
+/// words, as `finde`), of a note its text, all within [`MAX_KONTEXT_ZEICHEN`]; he may read more
+/// with `datei_lesen`. A folder kept from the tutor stays closed. Checks the wish first, so a bad
+/// one costs no call. Each source's line goes to `melde` and into the log (`wb_quelle_gelesen`)
+/// the moment it is read, so the window shows it while the tutor plans (K4b).
+pub fn vorbereiten(
+    vault: &Vault,
+    w: &LektionWunsch,
+    jetzt: DateTime<FixedOffset>,
+    mut melde: impl FnMut(&str),
+) -> Result<Vorbereitung> {
+    let probe = LektionPlan {
+        titel: "Probe".into(),
+        schritte: vec![WbPlanSchritt {
+            titel: "Probe".into(),
+            teile: Vec::new(),
+        }],
+        fragen: Vec::new(),
+        thema: None,
+    };
+    pruefe(&probe, &quellen_von(w), Some(&w.stil)).map_err(abgelehnt)?;
+    let budget = MAX_KONTEXT_ZEICHEN / w.quellen.len().max(1);
+    let mut text = String::new();
+    let mut gelesen = Vec::new();
+    let darf = dateien::tutor_darf(vault)?;
+    for id in &w.quellen {
+        let zeile = 'quelle: {
+            let Some((pfad, ort)) = datei_von(vault, id)? else {
+                break 'quelle format!("{id}: nicht auf diesem Gerät");
+            };
+            let name = pfad.rsplit('/').next().unwrap_or(&pfad).to_string();
+            if !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) {
+                break 'quelle format!("{name}: für den Tutor gesperrt");
+            }
+            if !pfad.to_lowercase().ends_with(".pdf") {
+                let inhalt = std::fs::read_to_string(&ort).unwrap_or_default();
+                let stueck: String = inhalt.chars().take(budget).collect();
+                text.push_str(&format!("\n## {pfad}\n{stueck}\n"));
+                break 'quelle format!("{name} gelesen");
+            }
+            // shortcut: the quelle of a PDF in a Datei-Vault is its path there; a file of the same
+            // path in an earlier PDF folder would win. Upgrade if two folders ever share paths.
+            let Some(seiten) = pdftext::aktuell(vault, &pfad)? else {
+                text.push_str(&format!(
+                    "\n## {pfad}\nDer Text ist noch nicht gelesen; plane aus dem Thema.\n"
+                ));
+                break 'quelle format!("{name}: Text noch nicht gelesen");
+            };
+            // LZ1: a range in the wish wins, else the words, else from the start (`seiten`).
+            let labels = pdftext::lesen(vault, &pfad)?.map_or_else(Vec::new, |(k, _)| k.labels);
+            let wahl = seiten::waehle(&seiten, &labels, &w.was, budget);
+            text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
+            for s in &wahl.seiten {
+                text.push_str(&format!("[Seite {}]\n{}\n", s.seite, s.text));
+            }
+            format!("{name}: {}", wahl.meldung)
+        };
+        let mut e = json!({"art": "wb_quelle_gelesen", "datei": id, "text": zeile});
+        if let Some(c) = &w.cortex {
+            e["cortex"] = json!(c);
+        }
+        protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
+        melde(&zeile);
+        gelesen.push(zeile);
+    }
+    // N1: as in the exercise (F2), he picks the topic from the Cortex's list, never free text.
+    let themen = match &w.cortex {
+        Some(c) => protokoll::themen_des_cortex(vault, c)?,
+        None => Vec::new(),
+    };
+    let themenliste = if themen.is_empty() {
+        String::new()
+    } else {
+        let liste: String = themen
+            .iter()
+            .map(|t| format!("- {}: {}\n", t.id, t.titel))
+            .collect();
+        format!(
+            "Schreib vor `Titel:` die Zeile `Thema: <Kennung aus der Themenliste oder \
+             {THEMA_NEU}>`: das Thema, zu dem die Lektion am besten passt; passt keines, \
+             `{THEMA_NEU}`. Kein freier Text.\nThemenliste (Kennung: Titel):\n{liste}"
+        )
+    };
+    // 0.8.9, H4 (#920: the old order gave a lesson of text, every block was made live): the
+    // plan first, so the window knows how many sections are planned, then a section per step.
+    // The templates last, behind what changes from lesson to lesson.
+    let plan = Id::new().to_string();
+    let auftrag = format!(
+        "Bereite eine Lektion vor: Du baust sie jetzt ganz fertig, sie wird später nur noch \
+         abgespielt. Aufs Whiteboard kommt jetzt nichts (kein `brett_block`, kein \
+         `kachel_bauen`).\n\
+         Thema: {was}\nStil: {stil}\n\
+         Hol zuerst von selbst mit `lernstand` (`thema`) die Vorwissen-Tabelle zum Thema, bevor \
+         du den Plan schreibst.\n\
+         Zuerst der Plan. Plane die Schritte, wie sie im Skriptum stehen, und schreib ihn genau \
+         in dieser Form, als Text vor dem ersten Werkzeug, ohne `#` und ohne Codeblock:\n\
+         Titel: <Name des Whiteboards, kurz>\n1. <Schritt>\n   - <Teil>\n   - <Teil>\n2. <Schritt>\n\
+         Dazu zwei, drei Fragen am Anfang, Multiple Choice, je eine Zeile zu einem Schritt, \
+         ob er ihn schon kann:\n\
+         F<Nummer des Schritts>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
+         Höchstens 7 Schritte mit je 1 bis 4 Teilen, jede Zeile kurz; LaTeX in $…$ nur in den \
+         Fragen und Antworten.\n\
+         {themenliste}\
+         Danach baust du zu jedem Schritt des Plans einen Abschnitt, mit `plan` {plan} und \
+         seinem `punkt` (Schritt 1 ist `punkt` 0):\n\
+         - `erklaer_bauen`: die Erklärkachel des Schritts, aus einer Vorlage unten oder frei auf \
+         dem Grundgerüst. Sie zeigt in ihren Schritten, was die Teile des Plans sagen. Die \
+         Antwort bringt die Probe: Schritte, Teile, Regler und Befunde. Befunde berichtigst du \
+         und schickst die Kachel mit demselben `titel` noch einmal, höchstens einmal.\n\
+         - `drehbuch_schreiben`: je Schritt der Kachel der Satz, den du sagst, und die Befehle \
+         an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei Fragen mit \
+         Rückmeldung je Antwort und alle Formeln des Abschnitts.\n\
+         Frag nicht zurück, er wartet nicht auf eine Antwort: Ist etwas unklar, triff eine \
+         sinnvolle Annahme und nenne sie in einem Satz über dem Plan.\n\
+         Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und halt \
+         jede Kachel klein und schlank (nur das Nötige an HTML/JS). Außer dem Plan schreibst du \
+         keinen Text: keine Liste, keine Zusammenfassung.\n\
+         Was er gewählt hat:{quellen}\n\n{vorlagen}",
+        was = w.was,
+        stil = stil_text(&w.stil),
+        quellen = if text.is_empty() {
+            " keine Quelle, frei erklären.".to_string()
+        } else {
+            text
+        },
+        vorlagen = crate::erklaer::vorlagen::kontext(),
+    );
+    Ok(Vorbereitung {
+        auftrag,
+        gelesen,
+        plan: Some(plan),
+    })
+}
+
+/// The file of a fixed ID on this device: its path in its Datei-Vault and where it lies.
+pub(super) fn datei_von(vault: &Vault, id: &str) -> Result<Option<(String, std::path::PathBuf)>> {
+    for dv in dateien::vaults(vault)? {
+        let Some(wurzel) = dv.pfad.clone() else {
+            continue;
+        };
+        if let Some(d) = dateien::dateien(vault, dv.id)?
+            .into_iter()
+            .find(|d| d.kennung.to_string() == id && d.da)
+        {
+            let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+            return Ok(Some((d.pfad, ort)));
+        }
+    }
+    Ok(None)
+}
+
+fn stil_text(s: &Stil) -> String {
+    let sprache = match s.sprache {
+        Sprache::Einfach => "einfache Sprache",
+        Sprache::Normal => "normale Sprache",
+        Sprache::Fachlich => "fachliche Sprache",
+    };
+    let naehe = match s.naehe {
+        Naehe::Genau => "genau wie im Skriptum",
+        Naehe::Darueber => "über das Skriptum hinaus",
+        Naehe::Uebersicht => "stark vereinfacht, als Übersicht",
+    };
+    let genau = match s.genauigkeit {
+        Genauigkeit::Kurz => "kurz",
+        Genauigkeit::Normal => "normal genau",
+        Genauigkeit::Streng => "streng (mit wann es gilt)",
+    };
+    format!("{sprache}, {naehe}, {genau}")
+}
+
+/// The plan out of the tutor's answer: `Titel: …`, numbered lines are steps, `-` lines below
+/// them their parts; anything else around it does not count. Checked like `wb_plan`. A last
+/// step „Zusammenfassung“ goes: the core closes the lesson itself (`ENDE`), else he summed up
+/// twice (PR #644, zweite Prüfung, Soll 3).
+pub fn plan_aus(text: &str) -> Result<LektionPlan> {
+    plan_mit(text, |_| String::new())
+}
+
+/// [`plan_aus`] for his wish (L6, #1101): steps without a title name the board after what he
+/// asked for, else after the first step, instead of failing after the long preparation.
+pub fn plan_zum_wunsch(text: &str, w: &LektionWunsch) -> Result<LektionPlan> {
+    plan_mit(text, |p| {
+        let was = w.was.trim();
+        if was.is_empty() {
+            p.schritte[0].titel.clone()
+        } else {
+            was.to_string()
+        }
+    })
+}
+
+/// Starts the error of a preparation that ended in a question instead of a plan (LZ1, 9): the
+/// window shows the question with an answer field instead of an error.
+pub const RUECKFRAGE: &str = "Rückfrage des Tutors: ";
+
+/// His question, if the answer has no steps and ends in one: its last line, short.
+fn rueckfrage(text: &str) -> Option<String> {
+    let t = text.trim_end();
+    if !t.ends_with('?') {
+        return None;
+    }
+    let zeile = t.lines().last()?.trim();
+    let n = zeile.chars().count();
+    Some(zeile.chars().skip(n.saturating_sub(400)).collect())
+}
+
+/// The order again with his answer to [`RUECKFRAGE`]; an empty answer is „Mach einfach“.
+pub fn auftrag_mit_antwort(auftrag: &str, frage: &str, antwort: &str) -> String {
+    let antwort = antwort.trim();
+    let dazu = if antwort.is_empty() {
+        "Er überlässt es dir: Triff selbst eine sinnvolle Annahme und plane.".to_string()
+    } else {
+        format!("Seine Antwort: {antwort}\nPlane jetzt danach.")
+    };
+    format!("{auftrag}\n\nDu hast vorhin zurückgefragt: „{frage}“\n{dazu} Frag nicht noch einmal.")
+}
+
+fn plan_mit(text: &str, ersatz: impl Fn(&LektionPlan) -> String) -> Result<LektionPlan> {
+    let mut plan = gliederung(text);
+    if plan.schritte.is_empty() {
+        if let Some(frage) = rueckfrage(text) {
+            return Err(abgelehnt(format!("{RUECKFRAGE}{frage}")));
+        }
+        // L13 (#1136): his raw answer goes along, so the next report shows whether it was empty,
+        // cut off or only shaped differently.
+        return Err(abgelehnt(if text.trim().is_empty() {
+            "Der Tutor hat aufgehört, ohne etwas zu schreiben: seine Antwort war leer. Bitte noch \
+             einmal vorbereiten."
+                .to_string()
+        } else {
+            format!(
+                "Der Tutor hat geantwortet, aber ich finde darin keine nummerierten Schritte. \
+                 Seine Antwort: „{}“ Bitte noch einmal vorbereiten.",
+                auszug(text)
+            )
+        }));
+    }
+    if plan.titel.is_empty() {
+        plan.titel = ersatz(&plan);
+    }
+    // A long title is cut, not refused after the long preparation (L9, #1109).
+    plan.titel = plan.titel.chars().take(super::MAX_TITEL).collect();
+    if plan.schritte.len() > 1
+        && plan
+            .schritte
+            .last()
+            .is_some_and(|s| s.titel.to_lowercase().starts_with("zusammenfass"))
+    {
+        plan.schritte.pop();
+    }
+    pruefe(&plan, &[], None).map_err(|f| {
+        abgelehnt(format!(
+            "Der Plan des Tutors ließ sich nicht lesen ({f}). Bitte noch einmal vorbereiten."
+        ))
+    })?;
+    // The questions are a help, not the plan: one the log would refuse is left out, not the plan.
+    let x = Id::new().to_string();
+    let n = plan.schritte.len();
+    plan.fragen.retain(|f| {
+        f.schritt < n && super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_ok()
+    });
+    plan.fragen.truncate(3);
+    // The tutor writes the right answer first; it moves by its content, not by its number, so
+    // there is no pattern to learn and yet the same plan always looks the same.
+    for f in plan.fragen.iter_mut() {
+        let r = f.optionen.remove(0);
+        let summe: usize = f.text.bytes().chain(r.bytes()).map(usize::from).sum();
+        f.richtig = summe % (f.optionen.len() + 1);
+        f.optionen.insert(f.richtig, r);
+    }
+    Ok(plan)
+}
+
+/// `wb_frage` of a question at the start, with `form` „einstieg“.
+fn frage(brett: &str, id: &str, plan: &str, f: &EinstiegFrage) -> Map<String, Value> {
+    let optionen: Vec<Value> = f.optionen.iter().map(|o| json!({"text": o})).collect();
+    let e = json!({"art": "wb_frage", "brett": brett, "frage": id, "plan": plan,
+        "form": "einstieg", "text": f.text, "optionen": optionen, "richtig": [f.richtig]});
+    e.as_object().cloned().unwrap_or_default()
+}
+
+/// The outline as written, unchecked.
+fn gliederung(text: &str) -> LektionPlan {
+    let mut titel = String::new();
+    let mut schritte: Vec<WbPlanSchritt> = Vec::new();
+    let mut fragen = Vec::new();
+    let mut thema = None;
+    for zeile in text.lines() {
+        // Models dress the plan in Markdown: `## Titel: …`, `### 1. …`, `**Titel:**` (L6, #1101).
+        let z = zeile.trim().replace("**", "");
+        let ueberschrift = z.starts_with('#');
+        let z = z.trim().trim_start_matches('#').trim();
+        if let Some(t) = kopf(z, "Titel") {
+            titel = t.to_string();
+        } else if let Some(t) = kopf(z, "Thema") {
+            let t = t.trim().trim_matches(['`', '<', '>', '„', '“', '"']).trim();
+            thema = Some(t.to_string()).filter(|t| !t.is_empty());
+        } else if let Some(f) = einstieg_aus(z) {
+            fragen.push(f);
+        } else if let Some(t) = z.strip_prefix(['-', '*', '•']) {
+            if let Some(s) = schritte.last_mut() {
+                s.teile.push(t.trim().to_string());
+            }
+        } else if let Some(t) = schritt_aus(z, ueberschrift) {
+            schritte.push(WbPlanSchritt {
+                titel: t.to_string(),
+                teile: Vec::new(),
+            });
+        }
+    }
+    LektionPlan {
+        titel,
+        schritte,
+        fragen,
+        thema,
+    }
+}
+
+/// The title of a step line: `1. …`, `1) …`, `1: …`, `1 – …`, `Schritt 1: …` or, in a heading,
+/// `Schritt 1 …` (L13, #1136: models number their plan in all of these). Prose must stay prose
+/// (Prüfer, #1138): a mark needs a space after it, a dash a letter, the number at most two
+/// digits, so `10:30 Uhr`, `1:1`, `2024: Einstein`, `5 - 3 = 2` and „Schritt 1 und 2 …“ are text.
+fn schritt_aus(z: &str, ueberschrift: bool) -> Option<&str> {
+    let wort = z
+        .get(..7)
+        .filter(|w| w.eq_ignore_ascii_case("schritt"))
+        .map(|_| z[7..].trim_start());
+    let rest = wort.unwrap_or(z);
+    let ende = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if !(1..=2).contains(&ende) {
+        return None;
+    }
+    let nach = &rest[ende..];
+    let t = if let Some(t) = nach.strip_prefix(['.', ')', ':']) {
+        t.starts_with(' ').then_some(t)?
+    } else if let Some(t) = nach
+        .strip_prefix(' ')
+        .and_then(|n| n.strip_prefix(['–', '—', '-']))
+    {
+        let t = t.strip_prefix(' ')?;
+        t.starts_with(char::is_alphabetic).then_some(t)?
+    } else if wort.is_some() && ueberschrift && nach.starts_with(' ') {
+        nach
+    } else {
+        return None;
+    };
+    Some(t.trim()).filter(|t| !t.is_empty())
+}
+
+/// A word that looks like a key: `sk-…`, or a long run of hex or Base64 with letters and digits.
+fn schluessel(w: &str) -> bool {
+    let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    w.contains("sk-")
+        || (w.len() >= 24
+            && w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+/=_-".contains(c))
+            && w.chars().any(|c| c.is_ascii_digit())
+            && w.chars().any(|c| c.is_ascii_alphabetic()))
+}
+
+/// His answer, shortened for a message: its start and end (where a cut answer shows), keys
+/// masked (also the word after „Bearer“), on one line.
+fn auszug(text: &str) -> String {
+    const RAND: usize = 120;
+    let mut nach_bearer = false;
+    let flach = text
+        .split_whitespace()
+        .map(|w| {
+            let weg = nach_bearer || schluessel(w);
+            nach_bearer = w.eq_ignore_ascii_case("bearer");
+            if weg {
+                "…"
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let flach: Vec<char> = flach.chars().collect();
+    if flach.len() <= 2 * RAND {
+        return flach.into_iter().collect();
+    }
+    let anfang: String = flach[..RAND].iter().collect();
+    let ende: String = flach[flach.len() - RAND..].iter().collect();
+    format!("{anfang} … {ende}")
+}
+
+/// The rest of a line `<wort>: …`, any case, with emphasis (`*`, `_`) and a space before the colon.
+pub(super) fn kopf<'a>(z: &'a str, wort: &str) -> Option<&'a str> {
+    let z = z.trim_start_matches(['*', '_']);
+    let rest = z
+        .get(wort.len()..)
+        .filter(|_| z[..wort.len()].eq_ignore_ascii_case(wort))?;
+    let rest = rest.trim_start_matches(['*', '_', ' ']).strip_prefix(':')?;
+    Some(rest.trim().trim_matches(['*', '_']).trim())
+}
+
+/// `F<step>: <question> | <right answer> | <wrong> …`, the right answer still first.
+fn einstieg_aus(z: &str) -> Option<EinstiegFrage> {
+    let (nr, rest) = z.strip_prefix('F')?.split_once(':')?;
+    let schritt = nr.trim().parse::<usize>().ok()?.checked_sub(1)?;
+    let mut teile = ausser_formeln(rest).into_iter();
+    let text = teile.next()?;
+    let optionen: Vec<String> = teile.collect();
+    // At least two answers, so the right one can move (`plan_aus`).
+    (optionen.len() >= 2).then_some(EinstiegFrage {
+        schritt,
+        text,
+        optionen,
+        richtig: 0,
+        gewaehlt: None,
+        weiss_nicht: false,
+    })
+}
+
+/// Splits at `|` outside `$…$`, so `$|\vec E|$` stays whole.
+fn ausser_formeln(z: &str) -> Vec<String> {
+    let mut teile = vec![String::new()];
+    let mut formel = false;
+    for c in z.chars() {
+        match c {
+            '|' if !formel => teile.push(String::new()),
+            _ => {
+                formel ^= c == '$';
+                teile.last_mut().expect("never empty").push(c);
+            }
+        }
+    }
+    teile.iter().map(|t| t.trim().to_string()).collect()
+}
+
+fn quellen_von(w: &LektionWunsch) -> Vec<Quelle> {
+    w.quellen
+        .iter()
+        .map(|d| Quelle {
+            datei: Some(d.clone()),
+            abschnitt: Some(w.was.trim().to_string()).filter(|a| !a.is_empty()),
+            ..Quelle::default()
+        })
+        .collect()
+}
+
+/// The rules of the lines it ends up in (`wb_angelegt` for the title, `wb_plan`), checked before
+/// anything costs a call or a file.
+pub(super) fn pruefe(
+    plan: &LektionPlan,
+    quellen: &[Quelle],
+    stil: Option<&Stil>,
+) -> std::result::Result<(), String> {
+    if plan.titel.trim().is_empty() {
+        return Err("`Titel:` fehlt".into());
+    }
+    let x = Id::new().to_string();
+    let titel = json!({"art": "wb_angelegt", "brett": x, "titel": plan.titel});
+    protokoll::pruefe(titel.as_object().expect("an object"))?;
+    protokoll::pruefe(&plan_ereignis(
+        &x,
+        &x,
+        "lektion",
+        &plan.schritte,
+        quellen,
+        stil,
+    ))
+}
+
+pub(super) fn plan_ereignis(
+    brett: &str,
+    plan: &str,
+    ablauf: &str,
+    schritte: &[WbPlanSchritt],
+    quellen: &[Quelle],
+    stil: Option<&Stil>,
+) -> Map<String, Value> {
+    let mut e = json!({
+        "art": "wb_plan", "brett": brett, "plan": plan, "ablauf": ablauf,
+        "schritte": schritte,
+    });
+    if !quellen.is_empty() {
+        e["quellen"] = json!(quellen);
+    }
+    if let Some(s) = stil {
+        e["stil"] = json!(s);
+    }
+    let Value::Object(e) = e else {
+        unreachable!("an object");
+    };
+    e
+}
+
+/// Creates a new board named after `titel` and logs the `wb_plan` event built by `baue`.
+pub(super) fn oeffne_plan(
+    vault: &Vault,
+    cortex: Option<&str>,
+    titel: &str,
+    jetzt: DateTime<FixedOffset>,
+    baue: impl Fn(&str, &str) -> Map<String, Value>,
+) -> Result<Begonnen> {
+    let probe = Id::new().to_string();
+    protokoll::pruefe(&baue(&probe, &probe)).map_err(abgelehnt)?;
+    let kopf = match cortex {
+        Some(c) => whiteboards::anlegen_als(vault, c, titel, None, None, jetzt)?,
+        None => whiteboards::anlegen_frei(vault, titel, None, jetzt)?,
+    };
+    whiteboards::thema_als_name(vault, &kopf.id, titel, jetzt)?;
+    let id = Id::new().to_string();
+    protokoll::schreibe(vault, baue(&kopf.id, &id), jetzt)?;
+    Ok(Begonnen { kopf, plan: id })
+}
+
+/// Go: always a new whiteboard under the plan's title, named for good (`wb_umbenannt`, so the
+/// first block's topic does not rename it), and `wb_plan`. The first „Weiter“ starts step one.
+/// With questions at the start (K7b) the plan reacts to his answers: a step whose every question
+/// he got right sits, one short dot without parts. Unless he skipped (no answer and no „weiß ich
+/// nicht mehr“), every question goes into the log of the new board, an answer after its question
+/// if he gave one, then `wb_einstieg`. The topic goes to `wb_plan` and fills the prior-knowledge
+/// slip (`docs/format/whiteboard.md`, „Thema und Vorwissen einer Lektion“).
+pub fn beginne(
+    vault: &Vault,
+    w: &LektionWunsch,
+    plan: &LektionPlan,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Begonnen> {
+    let quellen = quellen_von(w);
+    pruefe(plan, &quellen, Some(&w.stil)).map_err(abgelehnt)?;
+    let uebersprungen = plan
+        .fragen
+        .iter()
+        .all(|f| f.gewaehlt.is_none() && !f.weiss_nicht);
+    // Checked before the board is made, so a refused line cannot leave a board without them.
+    let x = Id::new().to_string();
+    if plan.fragen.iter().any(|f| {
+        f.gewaehlt
+            .is_some_and(|g| g >= f.optionen.len() || f.weiss_nicht)
+            || f.schritt >= plan.schritte.len()
+            || super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_err()
+    }) {
+        return Err(abgelehnt(
+            "Eine Antwort am Anfang passt nicht zu ihrer Frage. Bitte noch einmal vorbereiten.",
+        ));
+    }
+    // N1 (code before AI): his „Welcher Teil?“ first, then the tutor's `Thema:` (an ID or a
+    // title of the Cortex's list, or `neu`), then the plan's title; same resolver as MCP
+    // `lernstand`. Anything else stays „ohne Thema“.
+    let themen = w
+        .cortex
+        .as_deref()
+        .and_then(|c| protokoll::themen_des_cortex(vault, c).ok())
+        .unwrap_or_default();
+    let eindeutig = |s: &str| match protokoll::thema_aufloesen(&themen, s) {
+        protokoll::ThemaTreffer::Eindeutig(t) => Some(t),
+        _ => None,
+    };
+    let gewaehlt = plan.thema.as_deref();
+    let thema = eindeutig(&w.was)
+        .or_else(|| {
+            gewaehlt.and_then(|t| themen.iter().find(|x| x.id == t).cloned().or(eindeutig(t)))
+        })
+        .or_else(|| eindeutig(&plan.titel));
+    let thema_feld = thema
+        .as_ref()
+        .map(|t| t.id.clone())
+        .or_else(|| gewaehlt.filter(|t| *t == THEMA_NEU).map(str::to_string));
+    let mut schritte = plan.schritte.clone();
+    let mut sitzen = Vec::new();
+    for (i, s) in schritte.iter_mut().enumerate() {
+        // Every question of the step right: one he did not know or left open keeps it.
+        let mut dazu = plan.fragen.iter().filter(|f| f.schritt == i).peekable();
+        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig)) {
+            sitzen.push(i);
+            s.teile.clear();
+        }
+    }
+    let b = oeffne_plan(
+        vault,
+        w.cortex.as_deref(),
+        &plan.titel,
+        jetzt,
+        |brett, id| {
+            let mut e = plan_ereignis(brett, id, "lektion", &schritte, &quellen, Some(&w.stil));
+            if !sitzen.is_empty() {
+                e.insert("sitzen".into(), json!(sitzen));
+            }
+            if let Some(t) = &thema_feld {
+                e.insert("thema".into(), t.as_str().into());
+            }
+            e
+        },
+    )?;
+    // 0.8, I3: populate the prior-knowledge slip from E2's brain table at the start of a lesson.
+    let mut vorwissen = false;
+    if let Some((tid, ttitel)) = thema.and_then(|t| t.id.parse::<Id>().ok().map(|id| (id, t.titel)))
+    {
+        // Logged, not raised: a failing brain must not stop the lesson, but must show (Befund 1).
+        match crate::gehirn::tabelle::tabelle(vault, jetzt, tid, Some(ttitel)) {
+            Ok(tab) => match super::zettel::vorwissen_aus_tabelle(vault, &b.kopf.id, &tab, jetzt) {
+                Ok(ids) => vorwissen = !ids.is_empty(),
+                Err(err) => eprintln!(
+                    "vorwissen_aus_tabelle failed for board {}: {err}",
+                    b.kopf.id
+                ),
+            },
+            Err(err) => eprintln!("tabelle failed for topic {tid}: {err}"),
+        }
+    }
+    // Go without an answer is no skip while the slip asks him: its own `wb_einstieg` follows.
+    if plan.fragen.is_empty() || (uebersprungen && vorwissen) {
+        return Ok(b);
+    }
+    let mut ids = Vec::new();
+    for f in plan.fragen.iter().filter(|_| !uebersprungen) {
+        let id = Id::new().to_string();
+        protokoll::schreibe(vault, frage(&b.kopf.id, &id, &b.plan, f), jetzt)?;
+        if let Some(g) = f.gewaehlt {
+            let antwort = json!({"art": "wb_frage_beantwortet", "brett": b.kopf.id, "frage": id,
+                "gewaehlt": g});
+            protokoll::schreibe(
+                vault,
+                antwort.as_object().cloned().unwrap_or_default(),
+                jetzt,
+            )?;
+        } else {
+            // Passed over at once, or the new board would show it as its open question.
+            let mut weg = json!({"art": "wb_frage_uebergangen", "brett": b.kopf.id, "frage": id});
+            if f.weiss_nicht {
+                weg["weiss_nicht"] = true.into();
+            }
+            protokoll::schreibe(vault, weg.as_object().cloned().unwrap_or_default(), jetzt)?;
+        }
+        ids.push(id);
+    }
+    let mut e = json!({"art": "wb_einstieg", "brett": b.kopf.id, "plan": b.plan});
+    if ids.is_empty() {
+        e["uebersprungen"] = true.into();
+    } else {
+        e["fragen"] = json!(ids);
+    }
+    if let Some(q) = quellen.first() {
+        e["quelle"] = json!(q);
+    }
+    protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
+    Ok(b)
+}
+
+/// True when `text` is a free-mode plan proposal („Daraus mache ich N Schritte:\n1. …“), matching
+/// `app/src/brett/lektion.ts::istVorschlag`.
+pub fn ist_vorschlag(text: &str) -> bool {
+    let klein = text.to_lowercase();
+    klein.contains("daraus mache ich")
+        && text.lines().any(|z| {
+            let t = z.trim_start();
+            t.starts_with("1. ") || t.starts_with("1) ")
+        })
+        && !gliederung(text).schritte.is_empty()
+}
+
+/// A big topic in free mode (test point 12): after Enter, the steps of the tutor's
+/// „daraus mache ich drei Schritte“ become `wb_plan` with `ablauf: frei` on the open board, so
+/// „Weiter“ and `stand` walk it like a lesson. Back comes the plan's ID; a `Titel:` is not needed.
+/// If another plan (lesson, exercise or free) is still running on `brett`, accepting the new plan
+/// ends the old one cleanly with `wb_plan_ende` first (Z4-K, item 5).
+pub fn plan_frei(
+    vault: &Vault,
+    brett: &str,
+    text: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<String> {
+    super::finde(vault, brett)?;
+    let id = Id::new().to_string();
+    let e = plan_ereignis(brett, &id, "frei", &gliederung(text).schritte, &[], None);
+    protokoll::pruefe(&e)
+        .map_err(|f| abgelehnt(format!("Der Plan des Tutors ließ sich nicht lesen ({f}).")))?;
+    if let Some(l) = laufend(vault, brett)? {
+        let ende = json!({"art": "wb_plan_ende", "brett": brett, "plan": l.plan});
+        protokoll::schreibe(vault, ende.as_object().cloned().unwrap_or_default(), jetzt)?;
+    }
+    protokoll::schreibe(vault, e, jetzt)?;
+    Ok(id)
+}
+
+/// Moves a just-started free plan (`ablauf: frei`) from the open board `von` onto a newly created
+/// whiteboard `nach` when the tutor opens a new board for its first step (Z3-K, test point 12:
+/// big topic from a full whiteboard left the plan and dots on the old board). Only moves when no
+/// `wb_block` was laid on `von` since the `wb_plan`, so an older plan is never stolen.
+pub fn uebernehme_frei(
+    vault: &Vault,
+    von: &str,
+    nach: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<bool> {
+    if von == nach {
+        return Ok(false);
+    }
+    let Some(l) = laufend(vault, von)?.filter(|l| l.ablauf == "frei") else {
+        return Ok(false);
+    };
+    let log = protokoll::lesen(vault, Some(von))?;
+    let ab = log
+        .iter()
+        .rposition(|e| {
+            e.get("art") == Some(&json!("wb_plan")) && e.get("plan") == Some(&json!(l.plan))
+        })
+        .unwrap_or(log.len());
+    if log[ab..]
+        .iter()
+        .any(|e| e.get("art").and_then(Value::as_str) == Some("wb_block"))
+    {
+        return Ok(false);
+    }
+    let neu_plan = Id::new().to_string();
+    let e = plan_ereignis(nach, &neu_plan, "frei", &l.schritte, &[], None);
+    protokoll::schreibe(vault, e, jetzt)?;
+    if let Some((s, t)) = l.bei {
+        let mut schritt =
+            json!({"art": "wb_schritt", "brett": nach, "plan": neu_plan, "schritt": s});
+        if let Some(t) = t {
+            schritt["teil"] = t.into();
+        }
+        protokoll::schreibe(
+            vault,
+            schritt.as_object().cloned().unwrap_or_default(),
+            jetzt,
+        )?;
+    }
+    let ende = json!({"art": "wb_plan_ende", "brett": von, "plan": l.plan});
+    protokoll::schreibe(vault, ende.as_object().cloned().unwrap_or_default(), jetzt)?;
+    Ok(true)
+}
+
+/// The last plan of a board as its log has it.
+pub(super) struct Lauf {
+    pub(super) plan: String,
+    pub(super) ablauf: String,
+    pub(super) schritte: Vec<WbPlanSchritt>,
+    /// The dot it is at: step and part; `None` before the first „Weiter“.
+    pub(super) bei: Option<(usize, Option<usize>)>,
+    pub(super) fertig: bool,
+    stil: Option<Stil>,
+    pub(super) quellen: Vec<Quelle>,
+    /// Of an exercise: „ich rechne selbst“ (else „nur zeigen“) and theory before each task.
+    pub(super) selbst: bool,
+    pub(super) theorie_zuerst: bool,
+    /// The steps he had right at the start (K7b).
+    sitzen: Vec<usize>,
+}
+
+pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
+    let Some(p) = log.iter().rev().find(|e| art(e, "wb_plan")) else {
+        return Ok(None);
+    };
+    // The log checked these on writing; a line it cannot read is no plan.
+    let lies = |k: &str| p.get(k).cloned().unwrap_or(Value::Null);
+    let Ok(schritte) = serde_json::from_value::<Vec<WbPlanSchritt>>(lies("schritte")) else {
+        return Ok(None);
+    };
+    let plan = lies("plan");
+    let von_ihm = |e: &&Map<String, Value>| e.get("plan") == Some(&plan);
+    let bei = log
+        .iter()
+        .rev()
+        .filter(von_ihm)
+        .find(|e| art(e, "wb_schritt"))
+        .map(|e| {
+            (
+                e["schritt"].as_u64().unwrap_or(0) as usize,
+                e.get("teil").and_then(Value::as_u64).map(|t| t as usize),
+            )
+        });
+    Ok(Some(Lauf {
+        plan: plan.as_str().unwrap_or_default().to_string(),
+        ablauf: lies("ablauf").as_str().unwrap_or_default().to_string(),
+        schritte,
+        bei,
+        fertig: log.iter().filter(von_ihm).any(|e| art(e, "wb_plan_ende")),
+        stil: serde_json::from_value(lies("stil")).ok(),
+        quellen: serde_json::from_value(lies("quellen")).unwrap_or_default(),
+        // The newest of `wb_plan` and a `wb_selbst` at the solution tile (K6b).
+        selbst: log
+            .iter()
+            .rev()
+            .filter(von_ihm)
+            .find_map(|e| e.get("selbst").and_then(Value::as_bool))
+            .unwrap_or(true),
+        theorie_zuerst: lies("theorie_zuerst").as_bool().unwrap_or(false),
+        sitzen: serde_json::from_value(lies("sitzen")).unwrap_or_default(),
+    }))
+}
+
+pub(super) fn laufend(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
+    Ok(lauf(vault, brett)?.filter(|l| !l.fertig))
+}
+
+/// The ID of the plan running on the board, for `plan` at the tutor's questions.
+pub fn laufender_plan(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    Ok(laufend(vault, brett)?.map(|l| l.plan))
+}
+
+/// A lesson ends in its close (test point 9): the core says when, so the skill need not guess.
+const ENDE: &str = "Das war der letzte Schritt. Schließ die Lektion jetzt ab: Zusammenfassen \
+                    als `brett_block` mit `art` „zusammenfassen“, alle fünf Teile bis zum \
+                    Gedankenbild, das geholfen hat; danach `abschluss_festhalten`.";
+/// Free mode ends as the skill says: one sentence that it was all (Nachbesserung 2, Kann 1).
+const ENDE_FREI: &str = "Das war der letzte Schritt. Sag in einem Satz, dass es das war, und \
+                         zeichne nichts Neues.";
+
+/// Formatted „Was hängen blieb“ summary line from the log for closing orders (lesson and exercise).
+pub(super) fn haengen_zeile(vault: &Vault, brett: &str) -> Result<String> {
+    let Some(h) = haengen_blieb(vault, brett)? else {
+        return Ok(String::new());
+    };
+    let zeile = |l: &[String]| match l {
+        [] => "nichts".to_string(),
+        _ => l.join("; "),
+    };
+    Ok(format!(
+        "\nWas hängen blieb, aus seinen Antworten gerechnet (so hält es \
+         `abschluss_festhalten` fest; für `teil` `falsch` nur was hier unter Mit Hilfe oder \
+         Noch offen steht, sonst nichts — keine erfundenen Fallen): Allein: {}. Mit Hilfe: {}. \
+         Noch offen: {}.",
+        zeile(&h.allein),
+        zeile(&h.mit_hilfe),
+        zeile(&h.offen)
+    ))
+}
+
+fn schluss(vault: &Vault, brett: &str, l: &Lauf) -> Result<String> {
+    if l.ablauf == "frei" {
+        return Ok(ENDE_FREI.into());
+    }
+    Ok(format!("{ENDE}{}", haengen_zeile(vault, brett)?))
+}
+
+/// Text for the `falsch` („Das lief falsch“) tile of a `zusammenfassen` block, computed purely
+/// from the log (`haengen_blieb`: `mit_hilfe` + `offen`), never from the model (Z4-K, test point
+/// 37). Fits [`super::platz::MAX_MERKSATZ`]. `None` without a lesson or exercise on `brett`.
+pub fn lief_falsch_text(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    let Some(h) = haengen_blieb(vault, brett)? else {
+        return Ok(None);
+    };
+    let punkte: Vec<&str> = h
+        .mit_hilfe
+        .iter()
+        .chain(h.offen.iter())
+        .map(String::as_str)
+        .collect();
+    if punkte.is_empty() {
+        return Ok(Some("Nichts — alles allein geschafft.".to_string()));
+    }
+    let voll = punkte.join(" · ");
+    let max = super::platz::MAX_MERKSATZ;
+    let text = if voll.chars().count() <= max {
+        voll
+    } else {
+        let mut s: String = voll.chars().take(max - 1).collect();
+        s.push('…');
+        s
+    };
+    Ok(Some(text))
+}
+
+/// Code before AI (Z4-K, test point 37): in a `zusammenfassen` block, overwrites both the spoken
+/// `satz` of every `teil: falsch` step and the `text` of its tile (whether laid via `brett_lege`
+/// or updated via `brett_aendere`) with [`lief_falsch_text`] from the log.
+pub fn ersetze_falsch(
+    vault: &Vault,
+    brett: &str,
+    block: &mut Block,
+    ereignisse: &mut [Map<String, Value>],
+) -> Result<()> {
+    if block.art != Some(super::arten::ErklaerArt::Zusammenfassen) {
+        return Ok(());
+    }
+    let Some(falsch_text) = lief_falsch_text(vault, brett)? else {
+        return Ok(());
+    };
+    let mut falsch_ids = Vec::new();
+    for s in &mut block.schritte {
+        if s.teil.as_deref() == Some("falsch") {
+            s.satz = Some(falsch_text.clone());
+            falsch_ids.push(s.kachel.clone());
+        }
+    }
+    if falsch_ids.is_empty() {
+        return Ok(());
+    }
+    for ev in ereignisse {
+        match ev.get("art").and_then(Value::as_str) {
+            Some("brett_lege") => {
+                let Some(el) = ev.get_mut("element").and_then(Value::as_object_mut) else {
+                    continue;
+                };
+                let passt = el
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| falsch_ids.iter().any(|id| id == k))
+                    && matches!(
+                        el.get("art").and_then(Value::as_str),
+                        Some("text" | "kasten")
+                    );
+                if passt {
+                    el.insert("text".into(), Value::String(falsch_text.clone()));
+                }
+            }
+            Some("brett_aendere") => {
+                let passt = ev
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| falsch_ids.iter().any(|id| id == k));
+                if passt {
+                    if let Some(felder) = ev.get_mut("felder").and_then(Value::as_object_mut) {
+                        if felder.contains_key("text") {
+                            felder.insert("text".into(), Value::String(falsch_text.clone()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The three lists of „Was hängen blieb“ (Z2b-K, Z-E4).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HaengenBlieb {
+    pub allein: Vec<String>,
+    pub mit_hilfe: Vec<String>,
+    pub offen: Vec<String>,
+}
+
+/// What stuck in the lesson or exercise on `brett`, computed from his answers in the log since
+/// its `wb_plan`, never from the tutor's memory (Z2: over the API he saw none of 24 answers).
+/// A question (not those at the start) right at the first try is `allein`, right later
+/// `mit_hilfe`, never right `offen`; an open question by its judgements: all `allein`, any
+/// `nachfrage` `mit_hilfe`, any `korrigiert` or none `offen`; a part of an exercise without help
+/// or theory and with his start judged `allein` (or none logged) `allein`, else `mit_hilfe`. `None` without a lesson or exercise.
+pub fn haengen_blieb(vault: &Vault, brett: &str) -> Result<Option<HaengenBlieb>> {
+    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf != "frei") else {
+        return Ok(None);
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    fn art(e: &Map<String, Value>) -> &str {
+        e.get("art").and_then(Value::as_str).unwrap_or_default()
+    }
+    fn zu<'a>(
+        log: &'a [Map<String, Value>],
+        a: &str,
+        id: Option<&Value>,
+    ) -> Vec<&'a Map<String, Value>> {
+        log.iter()
+            .filter(|e| art(e) == a && e.get("frage") == id)
+            .collect()
+    }
+    let ab = log
+        .iter()
+        .position(|e| art(e) == "wb_plan" && e.get("plan") == Some(&json!(l.plan)))
+        .unwrap_or(0);
+    let log = &log[ab..];
+    let mut h = HaengenBlieb::default();
+    // Questions he asks on after the end carry no plan and are not the lesson's (#677, S2).
+    for e in log.iter().filter(|e| e.get("plan") == Some(&json!(l.plan))) {
+        let text = e.get("text").and_then(Value::as_str).unwrap_or_default();
+        let (liste, text) = match art(e) {
+            "wb_frage" if e.get("form") != Some(&json!("einstieg")) => {
+                let erst = zu(log, "wb_frage_beantwortet", e.get("frage"))
+                    .iter()
+                    .position(|a| a.get("richtig") == Some(&json!(true)));
+                let liste = match erst {
+                    Some(0) => &mut h.allein,
+                    Some(_) => &mut h.mit_hilfe,
+                    None => &mut h.offen,
+                };
+                (liste, text.to_string())
+            }
+            "wb_frage_offen" => {
+                let urteile: Vec<&str> = zu(log, "wb_frage_bewertet", e.get("frage"))
+                    .iter()
+                    .filter_map(|b| b.get("urteil")?.as_str())
+                    .collect();
+                let liste = if urteile.is_empty() || urteile.contains(&"korrigiert") {
+                    &mut h.offen
+                } else if urteile.contains(&"nachfrage") {
+                    &mut h.mit_hilfe
+                } else {
+                    &mut h.allein
+                };
+                (liste, text.to_string())
+            }
+            "wb_teilaufgabe" => {
+                let zahl = |k: &str| e.get(k).and_then(Value::as_u64).map(|n| n as usize);
+                let Some(aufgabe) = zahl("schritt").and_then(|s| l.schritte.get(s)) else {
+                    continue;
+                };
+                let name = match zahl("teil").and_then(|t| aufgabe.teile.get(t)) {
+                    Some(t) => format!("{}, Teilaufgabe „{t}“", aufgabe.titel),
+                    None => aufgabe.titel.clone(),
+                };
+                // Skipped or only shown counts as guided (#717); logs before 0.8 carry no `wb_ansatz`.
+                let ansatz = log.iter().rev().find(|a| {
+                    art(a) == "wb_ansatz"
+                        && ["plan", "schritt", "teil"]
+                            .iter()
+                            .all(|k| a.get(*k) == e.get(*k))
+                });
+                let allein = zahl("hilfe") == Some(0)
+                    && e.get("theorie") != Some(&json!(true))
+                    && ansatz.is_none_or(|a| a.get("urteil") == Some(&json!("allein")));
+                (
+                    if allein {
+                        &mut h.allein
+                    } else {
+                        &mut h.mit_hilfe
+                    },
+                    name,
+                )
+            }
+            _ => continue,
+        };
+        // The line `wb_abschluss` takes at most this many, each one line of up to `MAX_SATZ`.
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text: String = text.chars().take(super::MAX_SATZ).collect();
+        if !text.is_empty() && liste.len() < super::block::MAX_SCHRITTE {
+            liste.push(text);
+        }
+    }
+    Ok(Some(h))
+}
+
+/// „Weiter“ in a lesson: the first dot after Go, then the next part, else the next step, else
+/// `wb_plan_ende`. Back comes the tutor's order for it. Refused where no plan runs.
+pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
+    let Some(l) = laufend(vault, brett)? else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Lektion."));
+    };
+    // An exercise has its own „Weiter“: the next line, the next part only once one is solved.
+    if l.ablauf == "uebung" {
+        return super::uebung::weiter(vault, brett, jetzt);
+    }
+    let Some((s, t)) = naechster(&l) else {
+        let ende = json!({"art": "wb_plan_ende", "brett": brett, "plan": l.plan});
+        protokoll::schreibe(vault, ende.as_object().cloned().unwrap_or_default(), jetzt)?;
+        return schluss(vault, brett, &l);
+    };
+    // The order first: a dot is only begun once there is an order for it (Runde 2, Kann 1).
+    let mut a = auftrag(vault, brett, &l, s, t)?;
+    let quelle = mit_skriptum(vault, brett, &l, s, t, &mut a)?;
+    let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s});
+    if let Some(t) = t {
+        e["teil"] = t.into();
+    }
+    if let Some(q) = quelle {
+        e["quelle"] = json!(q);
+    }
+    protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
+    Ok(a)
+}
+
+/// The script goes along by itself (test point 4; Z2: the tutor opened it late or on the wrong
+/// page): the place of the dot ([`stelle`]) goes to the stage, its line framed, and the order
+/// says so. Back comes the place for `wb_schritt`. A stage that cannot show it costs nothing.
+fn mit_skriptum(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+    auftrag: &mut String,
+) -> Result<Option<Quelle>> {
+    let Some((pfad, q, zeile)) = stelle(vault, brett, l, s, t)? else {
+        // Never back, never beyond (Z2b-K, test point 4: the tutor opened pages 38, then 4): where
+        // no read page fits, the script stays where an earlier dot left it.
+        if let Some((pfad, seite)) = zuletzt_gezeigt(vault, brett, &l.plan)? {
+            let name = pfad.rsplit('/').next().unwrap_or(&pfad);
+            *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
+            auftrag.push_str(&format!(
+                "\nRechts bleibt {name} auf Seite {seite}; dafür kein `zeige_pdf`."
+            ));
+        }
+        return Ok(None);
+    };
+    if let Some(gerahmt) = zeige_gerahmt(vault, &pfad, q.seite, zeile) {
+        let name = pfad.rsplit('/').next().unwrap_or(&pfad);
+        let rahmen = if gerahmt {
+            ", die Stelle eingerahmt"
+        } else {
+            ""
+        };
+        *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
+        auftrag.push_str(&format!(
+            "\nRechts steht {name} schon auf Seite {}{rahmen}; dafür kein `zeige_pdf`.",
+            q.seite.unwrap_or(1)
+        ));
+    }
+    Ok(Some(q))
+}
+
+/// Where the script has this dot (test point 4): of the first PDF among the sources, the page
+/// whose text fits the step's title and part best, not before the page of the dot before, and
+/// on it the line that fits best, to be framed. `None` without a PDF, without its text, or where
+/// no page fits: a guessed page would be shown, claimed and logged for good (zweite Prüfung,
+/// Muss 1); then the tutor opens the script himself. Back come its path, the place and the line.
+fn stelle(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+) -> Result<Option<(String, Quelle, Option<String>)>> {
+    let mut pdf = None;
+    for q in &l.quellen {
+        let Some(id) = q.datei.as_deref() else {
+            continue;
+        };
+        if let Some((pfad, _)) =
+            datei_von(vault, id)?.filter(|(p, _)| p.to_lowercase().ends_with(".pdf"))
+        {
+            pdf = Some((q, pfad));
+            break;
+        }
+    }
+    let Some((q, pfad)) = pdf else {
+        return Ok(None);
+    };
+    let schritt = &l.schritte[s];
+    let gesucht = woerter(&match t {
+        Some(t) => format!("{} {}", schritt.titel, schritt.teile[t]),
+        None => schritt.titel.clone(),
+    });
+    // Never back: from the page of the last dot that had one.
+    let ab = zuletzt_gezeigt(vault, brett, &l.plan)?.map_or(1, |(_, s)| u64::from(s));
+    // Kept back as an exam after Go: the lesson goes on without its pages.
+    let Some(seiten) = pdftext::aktuell(vault, &pfad).ok().flatten() else {
+        return Ok(None);
+    };
+    // Only the pages read when preparing (Z2b-K, test point 4: read were 15 and 19 to 23, shown
+    // came 24 and 38); a script none of whose pages fit „Was daraus?“ is searched whole.
+    let budget = MAX_KONTEXT_ZEICHEN / l.quellen.len().max(1);
+    let labels = pdftext::lesen(vault, &pfad)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |(k, _)| k.labels);
+    let gelesen: Vec<u32> = seiten::waehle(
+        &seiten,
+        &labels,
+        q.abschnitt.as_deref().unwrap_or_default(),
+        budget,
+    )
+    .seiten
+    .iter()
+    .map(|x| x.seite)
+    .collect();
+    let Some((_, x)) = erste_beste(
+        seiten
+            .iter()
+            .filter(|x| u64::from(x.seite) >= ab)
+            .filter(|x| gelesen.is_empty() || gelesen.contains(&x.seite))
+            .map(|x| (anteil(&gesucht, &x.text), x))
+            .filter(|(a, _)| *a >= MIN_ANTEIL),
+    ) else {
+        return Ok(None);
+    };
+    let zeile = beste_zeile(&gesucht, &x.text);
+    Ok(Some((
+        pfad,
+        Quelle {
+            datei: q.datei.clone(),
+            seite: Some(x.seite),
+            abschnitt: q.abschnitt.clone(),
+            ..Quelle::default()
+        },
+        zeile,
+    )))
+}
+
+// The first of the best: a later page with the same words is a later step's.
+fn erste_beste<T>(v: impl Iterator<Item = (f64, T)>) -> Option<(f64, T)> {
+    v.fold(None, |b, (a, x)| match b {
+        Some((ba, _)) if ba >= a => b,
+        _ => Some((a, x)),
+    })
+}
+
+/// The line of a page that fits the words best and is short enough to be framed.
+pub(super) fn beste_zeile(gesucht: &[String], text: &str) -> Option<String> {
+    erste_beste(
+        text.lines()
+            .map(str::trim)
+            .filter(|z| (1..=MAX_RAHMEN).contains(&z.chars().count()))
+            .map(|z| (anteil(gesucht, z), z))
+            .filter(|(a, _)| *a > 0.0),
+    )
+    .map(|(_, z)| z.to_string())
+}
+
+/// Sends the page to the stage, `zeile` framed if the stage can; a frame it cannot draw falls
+/// back to the bare page. Back comes whether a line is framed, `None` if nothing was shown:
+/// „eingerahmt“ only where a line is framed (zweite Prüfung, Muss 1).
+pub(super) fn zeige_gerahmt(
+    vault: &Vault,
+    pfad: &str,
+    seite: Option<u32>,
+    zeile: Option<String>,
+) -> Option<bool> {
+    let markiere = zeile.map(|text| Markierung {
+        text: Some(text),
+        ..Markierung::default()
+    });
+    let (b, gerahmt) = match buehne::pdf(vault, pfad, seite, markiere.clone()) {
+        Ok(b) => (b, markiere.is_some()),
+        Err(_) => (buehne::pdf(vault, pfad, seite, None).ok()?, false),
+    };
+    buehne::senden(vault, &b, None).ok().map(|_| gerahmt)
+}
+
+/// The PDF and page of the last dot of `plan` that had one in the script.
+fn zuletzt_gezeigt(vault: &Vault, brett: &str, plan: &str) -> Result<Option<(String, u32)>> {
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let Some(q) = log
+        .iter()
+        .rev()
+        .filter(|e| {
+            e.get("art") == Some(&json!("wb_schritt")) && e.get("plan") == Some(&json!(plan))
+        })
+        .find_map(|e| serde_json::from_value::<Quelle>(e.get("quelle")?.clone()).ok())
+    else {
+        return Ok(None);
+    };
+    let (Some(id), Some(seite)) = (q.datei, q.seite) else {
+        return Ok(None);
+    };
+    Ok(datei_von(vault, &id)?.map(|(pfad, _)| (pfad, seite)))
+}
+
+/// Characters of the line framed in the script; a mark has at most 300 (`buehne`).
+pub(super) const MAX_RAHMEN: usize = 200;
+
+/// The place in the script of the dot the plan is at, as `wb_schritt` has it.
+fn stelle_zuletzt(vault: &Vault, brett: &str, plan: &str) -> Result<Option<Quelle>> {
+    Ok(protokoll::lesen(vault, Some(brett))?
+        .iter()
+        .rev()
+        .find(|e| e.get("art") == Some(&json!("wb_schritt")) && e.get("plan") == Some(&json!(plan)))
+        .and_then(|e| serde_json::from_value(e.get("quelle")?.clone()).ok()))
+}
+
+/// What a block of a running lesson leaves out comes from the lesson (Z2, Z-E8; test point 50):
+/// its precision from the style chosen, its source from the place of the dot in the script. In
+/// a lesson it refuses a block without a kind that shows a tile no block showed (Z2b-K, 5).
+pub fn ergaenze_block(vault: &Vault, brett: &str, b: &mut Block) -> Result<()> {
+    let Some(l) = laufend(vault, brett)? else {
+        return Ok(());
+    };
+    // Z2b-K, test point 5 (subscription: 3 of 12 blocks without a kind, `frei` or tiles laid
+    // with `brett_lege` first): in a lesson a block showing a tile no block showed names its kind.
+    if l.ablauf == "lektion" && b.art.is_none() {
+        let log = protokoll::lesen(vault, Some(brett))?;
+        let gezeigt = |k: &str| {
+            log.iter()
+                .filter(|e| e.get("art") == Some(&json!("wb_block")))
+                .any(|e| {
+                    let liste = |f: &str| e.get(f).and_then(Value::as_array).cloned();
+                    liste("kacheln").into_iter().flatten().any(|x| x == k)
+                        || liste("schritte")
+                            .into_iter()
+                            .flatten()
+                            .any(|s| s.get("kachel") == Some(&json!(k)))
+                })
+        };
+        let mut kacheln = b.kacheln.iter().chain(b.schritte.iter().map(|s| &s.kachel));
+        if let Some(k) = kacheln.find(|k| !gezeigt(k)) {
+            return Err(abgelehnt(format!(
+                "In einer Lektion erklärt jeder Block mit einer Art aus dem Katalog, `frei` geht \
+                 hier nicht: Die Kachel {k} zeigt noch kein Block. Nenn `block.art` und je \
+                 Schritt den `teil`."
+            )));
+        }
+    }
+    if b.genauigkeit.is_none() {
+        b.genauigkeit = l.stil.map(|s| s.genauigkeit);
+    }
+    if b.quelle.is_none() {
+        b.quelle = stelle_zuletzt(vault, brett, &l.plan)?.or_else(|| {
+            (l.ablauf == "uebung")
+                .then(|| l.quellen.first().cloned())
+                .flatten()
+        });
+    }
+    Ok(())
+}
+
+/// What the tutor reads with a question in between in a lesson (test point 8).
+pub const ZWISCHENFRAGE: &str = "Zwischenfrage mitten in der Lektion: Antworte kurz im Chat. Zeig \
+     nur auf das, was liegt (`brett_block` ohne `elemente`, Schritte mit `kachel` und `zeiger`); \
+     keine neue Kachel, keine Kontrollfrage; außer er bittet, eine Kachel anders zu zeichnen: \
+     dann `brett_block` mit `feedback`. Die Lektion geht danach mit seinem Weiter am selben \
+     Punkt weiter.\n";
+
+/// A question he types while a lesson runs is one in between (test point 8). Not in an exercise
+/// (the theory he asks for there is a block, test point 35) and not while an open question waits
+/// for his answer (after „Was wäre wenn“ the tutor draws the consequence).
+pub fn zwischenfrage_moeglich(vault: &Vault, brett: &str) -> Result<bool> {
+    Ok(laufend(vault, brett)?.is_some_and(|l| l.ablauf != "uebung")
+        && protokoll::offene_frage(vault, brett)?.is_none()
+        && !super::zettel::offene_fragen(vault, brett)?)
+}
+
+/// [`zwischenfrage_moeglich`], and his question is the last thing: `wb_unterbrochen` after a
+/// `wb_block` of the current dot, with no `wb_frage_offen` since. Then the tutor lays no new tile
+/// and asks no check question; the next „Weiter“ ends it. A dot without a block is not shown yet
+/// (its round was cut off), and a form of question he asked for draws its consequence.
+pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
+    if !zwischenfrage_moeglich(vault, brett)? {
+        return Ok(false);
+    }
+    let mut gefragt = false;
+    for e in protokoll::lesen(vault, Some(brett))?.iter().rev() {
+        match e.get("art").and_then(Value::as_str) {
+            Some("wb_frage_offen") if !gefragt => return Ok(false),
+            Some("wb_unterbrochen") => gefragt = true,
+            Some("wb_block") if gefragt => return Ok(true),
+            Some("wb_schritt" | "wb_plan") => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// The tutor answered a question in between without pointing (Z2b-K, test point 8: over the
+/// subscription no pointer): the core points itself, a block of one step with a circle on the
+/// tile of the current dot that has most words of his question and the answer, at a tie the one
+/// shown last. Only while [`nur_zeigen`]; back comes the tile, `None` when nothing was written.
+pub fn zeige_zwischenfrage(
+    vault: &Vault,
+    brett: &str,
+    worte: &str,
+    seit_ms: Option<i64>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Option<String>> {
+    if !nur_zeigen(vault, brett)? {
+        return Ok(None);
+    }
+    // The tiles of the current dot, newest first.
+    let mut kacheln: Vec<String> = Vec::new();
+    for e in protokoll::lesen(vault, Some(brett))?.iter().rev() {
+        match e.get("art").and_then(Value::as_str) {
+            Some("wb_schritt" | "wb_plan") => break,
+            Some("wb_block") => {
+                let schritte = e.get("schritte").and_then(Value::as_array);
+                for k in schritte.into_iter().flatten().rev() {
+                    if let Some(k) = k.get("kachel").and_then(Value::as_str) {
+                        if !kacheln.iter().any(|x| x == k) {
+                            kacheln.push(k.to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let stand = super::lesen(vault, brett)?;
+    let gesucht = woerter(worte);
+    let beste = kacheln
+        .iter()
+        .filter_map(|k| {
+            let l = stand
+                .elemente
+                .iter()
+                .find(|l| l.element.get("id") == Some(&json!(k)))?;
+            Some((
+                k,
+                anteil(&gesucht, &Value::Object(l.element.clone()).to_string()),
+            ))
+        })
+        .fold(None, |b, (k, a)| match b {
+            Some((_, ba)) if ba >= a => b,
+            _ => Some((k, a)),
+        });
+    let Some((kachel, _)) = beste else {
+        return Ok(None);
+    };
+    let stelle = Stelle {
+        kachel: kachel.clone(),
+        zeile: None,
+        marke: None,
+        punkt: None,
+    };
+    let block = Block {
+        id: Id::new().to_string(),
+        thema: None,
+        kacheln: Vec::new(),
+        schritte: vec![BlockSchritt {
+            kachel: kachel.clone(),
+            zeile: None,
+            satz: None,
+            zeiger: vec![Zeiger {
+                art: ZeigerArt::Kreis,
+                stelle,
+                nach: None,
+                farbe: None,
+            }],
+            teil: None,
+        }],
+        art: None,
+        genauigkeit: laufend(vault, brett)?
+            .and_then(|l| l.stil.map(|s| s.genauigkeit))
+            .or(Some(Genauigkeit::Normal)),
+        quelle: None,
+    };
+    let mut ev = protokoll::block_ereignis(&block, brett);
+    let dauer_ms = seit_ms.map_or(0, |s| (jetzt.timestamp_millis() - s).max(0) as u64);
+    ev.insert("dauer_ms".into(), dauer_ms.into());
+    protokoll::schreibe(vault, ev, jetzt)?;
+    Ok(Some(kachel.clone()))
+}
+
+/// The current dot of the lesson has a block already: only then is a question typed in it one in
+/// between (`wb_unterbrochen` once, PR #651, Prüfer 2).
+pub fn punkt_hat_block(vault: &Vault, brett: &str) -> Result<bool> {
+    for e in protokoll::lesen(vault, Some(brett))?.iter().rev() {
+        match e.get("art").and_then(Value::as_str) {
+            Some("wb_block") => return Ok(true),
+            Some("wb_schritt" | "wb_plan") => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// The dot after the current one: the first after Go, then the next part, else the next step;
+/// `None` after the last.
+pub(super) fn naechster(l: &Lauf) -> Option<(usize, Option<usize>)> {
+    let erster = |s: usize| (s, l.schritte[s].teile.first().map(|_| 0));
+    match l.bei {
+        None => Some(erster(0)),
+        Some((s, Some(t))) if t + 1 < l.schritte[s].teile.len() => Some((s, Some(t + 1))),
+        Some((s, _)) if s + 1 < l.schritte.len() => Some(erster(s + 1)),
+        Some(_) => None,
+    }
+}
+
+/// The order of the dot the lesson is at, again, writing nothing: for a round that failed, so
+/// the dot is not skipped (Nachbesserung 1, M2). After the end it is the closing order again.
+pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
+    let Some(l) = lauf(vault, brett)? else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Lektion."));
+    };
+    if l.ablauf == "uebung" {
+        return super::uebung::nochmal(vault, brett);
+    }
+    if l.fertig {
+        return schluss(vault, brett, &l);
+    }
+    let Some((s, t)) = l.bei else {
+        return Err(abgelehnt(
+            "Die Lektion hat noch nicht begonnen: erst Weiter.",
+        ));
+    };
+    let mut a = auftrag(vault, brett, &l, s, t)?;
+    mit_skriptum(vault, brett, &l, s, t, &mut a)?;
+    Ok(a)
+}
+
+/// The part of an order that says to show the PDF at `pfad` on the right.
+fn zeige_pdf(pfad: &str) -> String {
+    format!("; rechts zeigen: `zeige_pdf` mit `quelle` `{pfad}`")
+}
+
+/// The order for one dot: what to explain, in which style, and each source with how to read it
+/// (`datei_lesen`) and show a PDF on the right (`zeige_pdf`). The first dot also names the board.
+fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> Result<String> {
+    let schritt = &l.schritte[s];
+    let teil = t.map_or(String::new(), |t| {
+        format!(
+            ", Teil {} von {}: „{}“",
+            t + 1,
+            schritt.teile.len(),
+            schritt.teile[t]
+        )
+    });
+    let stil = l
+        .stil
+        .as_ref()
+        .map_or(String::new(), |s| format!(" Stil: {}.", stil_text(s)));
+    let erklaere = match l.sitzen.contains(&s) {
+        true => {
+            "Das sitzt (am Anfang richtig beantwortet): wiederhole es nur knapp mit einem \
+                 kleinen Block (`brett_block`)"
+        }
+        false => "Erkläre genau das mit einem Block (`brett_block`)",
+    };
+    let mut auftrag = format!(
+        "Schritt {} von {}: „{}“{teil}. {erklaere}, dann halte an: Weiter drückt er.{stil}",
+        s + 1,
+        l.schritte.len(),
+        schritt.titel,
+    );
+    let mut namen = Vec::new();
+    for q in &l.quellen {
+        let Some(id) = q.datei.as_deref() else {
+            continue;
+        };
+        let pfad = datei_von(vault, id)?.map(|(p, _)| p);
+        let name = pfad
+            .as_deref()
+            .map_or(id, |p| p.rsplit('/').next().unwrap_or(p))
+            .to_string();
+        let zeigen = pfad
+            .filter(|p| p.to_lowercase().ends_with(".pdf"))
+            .map_or(String::new(), |p| zeige_pdf(&p));
+        let was = q
+            .abschnitt
+            .as_deref()
+            .map_or(String::new(), |a| format!(", daraus: {a}"));
+        auftrag.push_str(&format!(
+            "\nQuelle {name}{was} (lesen: `datei_lesen` mit `datei` {id}{zeigen})."
+        ));
+        namen.push(name);
+    }
+    // Free mode has no Go: the board and its name are there already.
+    if l.ablauf == "lektion" && (s, t) == (0, schritt.teile.first().map(|_| 0)) {
+        let (_, kopf) = super::finde(vault, brett)?;
+        let was = l.quellen.iter().find_map(|q| q.abschnitt.clone());
+        let dabei = match (namen.is_empty(), was) {
+            (true, _) => "ohne Quellen, frei erklärt".to_string(),
+            (false, Some(w)) => format!("dabei: {} ({w})", namen.join(", ")),
+            (false, None) => format!("dabei: {}", namen.join(", ")),
+        };
+        auftrag = format!(
+            "Go: Die Lektion beginnt auf dem neuen Whiteboard „{titel}“ (`brett` {brett}), \
+             {dabei}. Sag in einem Satz, wie es heißt und was dabei ist.\n{einstieg}{auftrag}",
+            titel = kopf.titel,
+            einstieg = einstieg_zeilen(vault, brett, &l.plan)?,
+        );
+    }
+    Ok(auftrag)
+}
+
+/// What came of the questions at the start of this plan, for the order of the first dot (0.8.9,
+/// R6): they lie only in the log, and without them the tutor asked them a second time.
+fn einstieg_zeilen(vault: &Vault, brett: &str, plan: &str) -> Result<String> {
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
+    let Some(ein) = log
+        .iter()
+        .find(|e| art(e, "wb_einstieg") && e.get("plan") == Some(&json!(plan)))
+    else {
+        return Ok(String::new());
+    };
+    const NICHT: &str = "Stell sie nicht noch einmal und frag kein Vorwissen ab, beginn gleich \
+                         mit dem Schritt; was sitzt, kürzer.\n";
+    let Some(ids) = ein.get("fragen").and_then(Value::as_array) else {
+        return Ok(format!(
+            "Die Fragen am Anfang hat er im Fenster übersprungen. {NICHT}"
+        ));
+    };
+    let mut z = String::from("Die Fragen am Anfang hat er im Fenster schon beantwortet:\n");
+    for id in ids {
+        let von = |a: &str| log.iter().find(|e| art(e, a) && e.get("frage") == Some(id));
+        let Some(f) = von("wb_frage") else {
+            continue;
+        };
+        let option = |i: Option<u64>| {
+            let o = &f["optionen"][i.unwrap_or(u64::MAX) as usize];
+            o["text"].as_str().unwrap_or_default().to_string()
+        };
+        let richtig = option(f["richtig"][0].as_u64());
+        let urteil = match (von("wb_frage_beantwortet"), von("wb_frage_uebergangen")) {
+            (Some(a), _) if a["richtig"] == json!(true) => "richtig".to_string(),
+            (Some(a), _) => format!(
+                "falsch, er wählte „{}“, richtig ist „{richtig}“",
+                option(a["gewaehlt"].as_u64())
+            ),
+            (None, Some(u)) if u["weiss_nicht"] == json!(true) => {
+                format!("weiß er nicht mehr, richtig ist „{richtig}“")
+            }
+            _ => "offen gelassen".to_string(),
+        };
+        z.push_str(&format!(
+            "- „{}“: {urteil}\n",
+            f["text"].as_str().unwrap_or_default()
+        ));
+    }
+    z.push_str(NICHT);
+    Ok(z)
+}
+
+/// The dots of the bar (test point 3): before the current one done, it current, after it coming;
+/// all done once the plan ended, all coming before the first „Weiter“. `None` without a plan.
+pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
+    let Some(l) = lauf(vault, brett)? else {
+        return Ok(None);
+    };
+    let fertig = l.fertig;
+    let je_schritt = kacheln_je_schritt(vault, brett, &l.plan)?;
+    let wo = |i: usize, bei: Option<usize>| match bei.map(|b| i.cmp(&b)) {
+        _ if fertig => TutorPlanStand::Besucht,
+        None | Some(std::cmp::Ordering::Greater) => TutorPlanStand::Kommend,
+        Some(std::cmp::Ordering::Less) => TutorPlanStand::Besucht,
+        Some(std::cmp::Ordering::Equal) => TutorPlanStand::Aktuell,
+    };
+    let schritte = l
+        .schritte
+        .into_iter()
+        .enumerate()
+        .map(|(i, sch)| {
+            let stand = wo(i, l.bei.map(|(s, _)| s));
+            let teile = sch
+                .teile
+                .into_iter()
+                .enumerate()
+                .map(|(j, titel)| PlanPunkt {
+                    titel,
+                    stand: match stand {
+                        TutorPlanStand::Aktuell => wo(j, l.bei.and_then(|(_, t)| t)),
+                        andere => andere,
+                    },
+                    teile: Vec::new(),
+                    kacheln: Vec::new(),
+                })
+                .collect();
+            PlanPunkt {
+                titel: sch.titel,
+                stand,
+                teile,
+                kacheln: je_schritt.get(i).cloned().unwrap_or_default(),
+            }
+        })
+        .collect();
+    Ok(Some(PlanStand {
+        plan: l.plan,
+        ablauf: l.ablauf,
+        schritte,
+        fertig,
+        selbst: l.selbst,
+    }))
+}
+
+/// The IDs of the tiles laid on `brett` while each step of `plan` ran, by step. By time: the
+/// steps (`wb_schritt`) are in the session log, the tiles (`brett_lege`) in the board's own log,
+/// both blocks and the tiles of a prepared lesson.
+fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<String>>> {
+    let zeit = |e: &Map<String, Value>| {
+        e.get("t")
+            .and_then(Value::as_str)
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+    };
+    let mut schritte: Vec<(DateTime<FixedOffset>, usize)> = protokoll::lesen(vault, Some(brett))?
+        .iter()
+        .filter(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_schritt")
+                && e.get("plan").and_then(Value::as_str) == Some(plan)
+        })
+        .filter_map(|e| Some((zeit(e)?, e.get("schritt")?.as_u64()? as usize)))
+        .collect();
+    schritte.sort_by_key(|(t, _)| *t);
+    let mut aus: Vec<Vec<String>> = Vec::new();
+    if schritte.is_empty() {
+        return Ok(aus);
+    }
+    let (ordner, _) = super::finde(vault, brett)?;
+    let mut gelegt: Vec<(DateTime<FixedOffset>, String)> = super::log_zeilen(&ordner)?
+        .iter()
+        .filter_map(|z| serde_json::from_str::<Map<String, Value>>(&z.text).ok())
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("brett_lege"))
+        .filter_map(|e| {
+            Some((
+                zeit(&e)?,
+                e.get("element")?.get("id")?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    gelegt.sort_by_key(|(t, _)| *t);
+    for (t, id) in gelegt {
+        // The step that ran when the tile was laid: the last begun at or before it.
+        let Some(&(_, s)) = schritte.iter().rev().find(|(st, _)| *st <= t) else {
+            continue;
+        };
+        if aus.len() <= s {
+            aus.resize(s + 1, Vec::new());
+        }
+        if !aus[s].contains(&id) {
+            aus[s].push(id);
+        }
+    }
+    Ok(aus)
+}
+
+mod seiten;
+
+#[cfg(test)]
+mod tests;

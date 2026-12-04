@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Selbsttest für scripts/ui-pruefe.sh
+# Testet:
+# 1. Eine Hex-Farbe zu viel führt zum Fehler (Exit-Code 1).
+# 2. Grenze erhöht -> erfolgreich (Exit-Code 0).
+# 3. position: fixed in Ausnahmepfaden (z. B. feedback) wird nicht als Verstoß gezählt.
+# 4. position: fixed in regulären Pfaden zählt als Verstoß und führt bei Grenze 0 zum Fehler.
+# 5. Grenze für position_fixed erhöht -> erfolgreich (Exit-Code 0).
+set -euo pipefail
+
+SKRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ui-pruefe.sh"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+GRENZEN="$TMP_DIR/test.grenzen"
+CSS_DIR="$TMP_DIR/css"
+mkdir -p "$CSS_DIR"
+
+cat <<'EOF' > "$GRENZEN"
+farben_hex=0
+farben_rgb=0
+abstaende_px=0
+schriftgroessen_px=0
+z_index=0
+outline_none=0
+transition_all=0
+position_fixed=0
+EOF
+
+cat <<'EOF' > "$CSS_DIR/test.css"
+.test {
+  color: #ff0000;
+}
+EOF
+
+# 1. Fall: 1 Hex-Farbe bei Grenze 0 -> MUSS fehlschlagen
+if "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte fehlschlagen müssen (1 Hex-Farbe > Grenze 0), war aber erfolgreich." >&2
+  exit 1
+fi
+
+# 2. Fall: Grenze auf 1 erhöhen -> MUSS erfolgreich sein
+sed -i 's/farben_hex=0/farben_hex=1/' "$GRENZEN"
+if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte erfolgreich sein müssen (1 Hex-Farbe <= Grenze 1), ist aber fehlgeschlagen." >&2
+  exit 1
+fi
+
+# 3. Fall: position: fixed in Ausnahme-Pfad (feedback) bei position_fixed=0 -> MUSS erfolgreich sein
+rm -f "$CSS_DIR/test.css"
+sed -i 's/farben_hex=1/farben_hex=0/' "$GRENZEN"
+mkdir -p "$CSS_DIR/feedback"
+cat <<'EOF' > "$CSS_DIR/feedback/modal.css"
+.dialog {
+  position: fixed;
+}
+EOF
+
+if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte erfolgreich sein müssen (position: fixed in feedback/* ist Ausnahme), ist aber fehlgeschlagen." >&2
+  exit 1
+fi
+
+# 4. Fall: position: fixed in Nicht-Ausnahme-Pfad bei position_fixed=0 -> MUSS fehlschlagen
+mkdir -p "$CSS_DIR/ansichten"
+cat <<'EOF' > "$CSS_DIR/ansichten/seite.css"
+.unberechtigt {
+  position: fixed;
+}
+EOF
+
+if "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte fehlschlagen müssen (position: fixed außerhalb Ausnahme > Grenze 0), war aber erfolgreich." >&2
+  exit 1
+fi
+
+# 5. Fall: Grenze position_fixed auf 1 erhöhen -> MUSS erfolgreich sein
+sed -i 's/position_fixed=0/position_fixed=1/' "$GRENZEN"
+if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte erfolgreich sein müssen (position: fixed <= Grenze 1), ist aber fehlgeschlagen." >&2
+  exit 1
+fi
+
+echo "Selbsttest ui-pruefe.sh erfolgreich (Hex-Farben und position:fixed-Ausnahmen geprüft)."
+exit 0

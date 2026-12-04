@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="240" height="200" fill="none" stroke="currentColor" stroke-width="2" font-family="sans-serif" font-size="14">
+  <title>Federpendel: Decke, Feder mit D, Masse m, Auslenkung x nach unten</title>
+  <!-- ceiling -->
+  <line x1="60" y1="20" x2="140" y2="20"/>
+  <path d="M68 20 l-8 -10 M84 20 l-8 -10 M100 20 l-8 -10 M116 20 l-8 -10 M132 20 l-8 -10" stroke-width="1.5"/>
+  <!-- spring -->
+  <polyline points="100,20 100,34 88,42 112,52 88,62 112,72 88,82 112,92 100,100 100,112"/>
+  <text x="122" y="70" fill="currentColor" stroke="none">D</text>
+  <!-- mass: the one colored part, so the sketch shows what a non-currentColor stroke does -->
+  <rect x="80" y="112" width="40" height="32" rx="3" stroke="#c0392b"/>
+  <text x="95" y="133" fill="#c0392b" stroke="none">m</text>
+  <!-- rest position and displacement -->
+  <line x1="150" y1="112" x2="210" y2="112" stroke-dasharray="4 4" stroke-width="1"/>
+  <line x1="190" y1="112" x2="190" y2="160"/>
+  <path d="M184 152 l6 10 l6 -10" />
+  <text x="198" y="146" fill="currentColor" stroke="none">x</text>
+</svg>

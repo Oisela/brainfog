@@ -1,0 +1,157 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { PdfFenster, type PdfAusschnitt } from "../ansichten/PdfFenster";
+import { whiteboardsListe } from "../brett/api";
+import { PDF_ABWURF, pdfLeiste, type PdfAbwurf } from "../brett/pdf-leiste";
+import { SymbolBild } from "../design/SymbolBild";
+import { PdfNotiz, PdfSuche, type PdfSucheApi, type SuchDatei } from "./PdfSuche";
+
+/**
+ * The PDF or Markdown note beside the whiteboard (0.6, A8; 0.7, I3): the only thing pinned on the
+ * page "Tutor". Closed it is a small tab at the edge; open it is a fixed sidebar, right or left,
+ * with the PDF the tutor showed, a cut-out tile led to, or a PDF or note he chose. With a
+ * whiteboard open (`brett`) a framed place in a PDF goes over to it as a tile.
+ */
+export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSucheApi }) {
+  const z = useSyncExternalStore(pdfLeiste.abonniere, pdfLeiste.zustand);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [waehlen, setWaehlen] = useState(false);
+  const md = z.notiz ?? null;
+  // The cortex of the whiteboard beside it, for what he draws into the PDF (`wb_pdf_gezeichnet`).
+  const [brettCortex, setBrettCortex] = useState<string>();
+  const wbRef = api?.whiteboards ?? whiteboardsListe;
+  useEffect(() => {
+    setBrettCortex(undefined);
+    if (!brett) return;
+    let aus = false;
+    wbRef().then(
+      (l) => aus || setBrettCortex(l.find((w) => w.id === brett)?.cortex),
+      () => {},
+    );
+    return () => {
+      aus = true;
+    };
+  }, [brett]);
+  useEffect(() => {
+    pdfLeiste.melde(true);
+    return () => pdfLeiste.melde(false);
+  }, []);
+  useEffect(() => {
+    setFehler(null);
+    setWaehlen(false);
+  }, [z.pdf?.datei, z.pdf?.nr, z.notiz?.nr]);
+  useEffect(() => {
+    if (!z.offen) setWaehlen(false);
+  }, [z.offen]);
+
+  if (!z.offen) {
+    return (
+      <button type="button" className="wb-pdf-reiter" aria-label="PDF öffnen" title="PDF daneben öffnen" onClick={pdfLeiste.oeffne}>
+        PDF
+      </button>
+    );
+  }
+  const pdf = z.pdf;
+
+  function waehle(eintrag: SuchDatei) {
+    const d = eintrag.datei;
+    setFehler(null);
+    setWaehlen(false);
+    if (/\.md$/i.test(d.pfad)) {
+      pdfLeiste.zeigeNotiz(eintrag);
+      return;
+    }
+    pdfLeiste.zeige(d.pfad, 1, "ich", undefined, { kennung: d.kennung, cortex: d.cortex ?? undefined });
+  }
+
+  function lege(stelle: PdfAusschnitt, punkt: { x: number; y: number } | null) {
+    if (!pdf) return;
+    // Let go over the board: there. Clicked or by keyboard: in the middle of it. Anywhere else: nothing.
+    const raum = punkt ? document.elementFromPoint(punkt.x, punkt.y)?.closest(".brett-raum") : document.querySelector(".tutor-whiteboard .brett-raum");
+    if (!raum) return;
+    const r = raum.getBoundingClientRect();
+    const detail: PdfAbwurf = {
+      ...stelle,
+      quelle: pdf.datei,
+      x: punkt?.x ?? r.left + r.width / 2,
+      y: punkt?.y ?? r.top + r.height / 2,
+      gelegt: (kachel) => pdfLeiste.gezogen(stelle.seite, kachel),
+    };
+    raum.dispatchEvent(new CustomEvent(PDF_ABWURF, { detail }));
+  }
+
+  const zeigeSuche = waehlen || (!pdf && !md);
+  const zeigeMd = !waehlen && Boolean(md);
+  const zeigePdf = Boolean(pdf) && !waehlen && !md;
+  const offen = md ? md.datei.pfad : pdf?.datei;
+  const name = offen ? offen.split("/").pop()! : "PDF";
+  const seitenwechsel = z.rand === "rechts" ? "Nach links" : "Nach rechts";
+  // The sidebar's own switches, as symbols; with a PDF they end its bar, so all is one row (F46).
+  const knoepfe = (
+    <>
+      {(pdf || md) && (
+        <button type="button" aria-label="Anderes PDF" title={`Anderes PDF (offen: ${name})`} aria-pressed={waehlen} onClick={() => setWaehlen(!waehlen)}>
+          <SymbolBild name="ordner" />
+        </button>
+      )}
+      <button type="button" aria-label={seitenwechsel} title={`${seitenwechsel}: Seitenleiste auf die andere Seite stellen`} onClick={pdfLeiste.wechsle}>
+        <SymbolBild name="seitenwechsel" />
+      </button>
+      <button type="button" aria-label="Schließen" title="Schließen (bleibt als Knopf oben rechts)" onClick={pdfLeiste.schliesse}>
+        <SymbolBild name="schliessen" />
+      </button>
+    </>
+  );
+
+  return (
+    <aside className="wb-pdf" aria-label={md ? `Notiz ${name}` : pdf ? `PDF ${name}` : "PDF"}>
+      {/* With the PDF on screen its name is the tooltip of "Anderes PDF". */}
+      {!zeigePdf && (
+        <header className="wb-pdf-kopf">
+          <span className="wb-pdf-name" title={offen}>
+            {name}
+          </span>
+          {knoepfe}
+        </header>
+      )}
+      {(fehler ?? z.fehler) && (
+        <p className="fehler" role="alert">
+          {fehler ?? z.fehler}
+        </p>
+      )}
+      {/* Hidden, not unmounted: what he drew into the PDF and the page he was at stay while he looks at the list or a note. */}
+      {pdf && (
+        <div className="wb-pdf-blatt" hidden={!zeigePdf}>
+          <PdfFenster
+            key={pdf.datei}
+            datei={pdf.datei}
+            kennung={pdf.kennung}
+            cortex={brettCortex ?? pdf.cortex}
+            brett={brett ?? undefined}
+            seite={pdf.seite}
+            sprung={pdf.nr ? { seite: pdf.seite, nr: pdf.nr, markiere: pdf.markiere } : null}
+            onFehler={setFehler}
+            onAusschnitt={brett ? lege : undefined}
+            kopf={zeigePdf && knoepfe}
+          />
+        </div>
+      )}
+      {zeigeMd && md && (
+        <div className="wb-pdf-md">
+          <PdfNotiz vault={md.vault} datei={md.datei} abschnitt={md.abschnitt} textLesen={api?.textLesen} />
+        </div>
+      )}
+      {zeigeSuche && (
+        <div className="wb-pdf-liste">
+          <PdfSuche
+            brett={brett}
+            gleich={!pdf && !md}
+            onWaehle={waehle}
+            vaults={api?.vaults}
+            baum={api?.baum}
+            whiteboards={api?.whiteboards}
+          />
+        </div>
+      )}
+    </aside>
+  );
+}

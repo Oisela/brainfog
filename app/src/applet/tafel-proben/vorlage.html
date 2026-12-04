@@ -1,0 +1,113 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--paper, #fff);
+    color: var(--ink, #111);
+    padding: 16px;
+    line-height: 1.4;
+  }
+  .tf-container {
+    max-width: 640px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tf-kopf { text-align: center; }
+  .tf-titel { font-size: 1.15rem; font-weight: 600; margin-bottom: 4px; }
+  .tf-formel { font-size: 1.05rem; color: var(--ink, #111); min-height: 1.4em; }
+  .tf-fehler {
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--bad, #dc2626);
+    color: var(--bad, #dc2626);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    line-height: 1.4;
+  }
+  .tf-plot-box {
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: 8px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  svg.tf-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+  .tf-legende {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 8px;
+    justify-content: center;
+    font-size: 0.85rem;
+  }
+  .tf-leg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .tf-leg-linie { width: 18px; height: 3px; border-radius: 2px; }
+  .tf-regler-box {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 8px 16px;
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .tf-regler-zeile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tf-regler-kopf {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: var(--muted, #6b7280);
+  }
+  .tf-regler-wert {
+    font-family: var(--mono, monospace);
+    color: var(--ink, #111);
+    font-weight: 600;
+  }
+  input[type="range"].tf-range {
+    width: 100%;
+    accent-color: var(--accent, #2563eb);
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="tf-container">
+  <header class="tf-kopf">
+    <h2 id="tf-titel" class="tf-titel"></h2>
+    <div id="tf-formel" class="tf-formel"></div>
+  </header>
+  <div id="tf-fehler" class="tf-fehler" role="alert" style="display: none;"></div>
+  <div class="tf-plot-box">
+    <svg id="tf-svg" class="tf-svg" viewBox="0 0 600 360" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path d="M 40 0 L 0 0 0 40" fill="none" stroke="var(--rule, #e5e7eb)" stroke-width="0.5" stroke-dasharray="2 2" />
+        </pattern>
+      </defs>
+      <rect width="600" height="360" fill="url(#grid)" opacity="0.6" />
+      <g id="tf-achsen"></g>
+      <g id="tf-kurven"></g>
+    </svg>
+    <div id="tf-legende" class="tf-legende"></div>
+  </div>
+  <div id="tf-regler-box" class="tf-regler-box"></div>
+</div>
+
+</body>
+</html>

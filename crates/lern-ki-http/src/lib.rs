@@ -1,0 +1,865 @@
+//! HTTP/SSE transport of the tutor for the Messages API, and one tutor turn on
+//! top of `lern_core::ki`.
+//!
+//! Everything about money and lesson content is decided in the core; this
+//! crate only moves bytes. [`Transport`] keeps the network replaceable, so a
+//! turn can be tested without it.
+
+use std::future::Future;
+use std::time::Duration;
+
+use lern_core::ki::{
+    self, AppletEintrag, Aufruf, KiFehler, Prompt, TutorKern, Verbrauch, Zuschnitt,
+};
+use lern_core::Vault;
+use serde_json::{json, Value};
+
+mod abruf;
+mod anbieter;
+mod blatt;
+mod chatgpt_anmeldung;
+mod einordnen;
+mod elevenlabs;
+mod frei;
+mod gefuehrt;
+mod gemini;
+mod gemini_live;
+mod handschrift;
+mod korrektur;
+mod openai;
+mod panel;
+mod probe;
+mod sse;
+
+pub use abruf::{hole, lade_datei, AbrufFehler};
+pub use anbieter::{anfrage_aus, bezahlt, zug_aus, Anbieter};
+pub use blatt::{
+    blatt_bitte, blatt_lesen, BlattGelesen, BlattQuelle, BLATT_MAX_TOKENS, MAX_BLATT_FOTOS,
+    MAX_BLATT_ZEICHEN,
+};
+pub use chatgpt_anmeldung::{
+    anmelde_url, anmeldung_vorbereiten, challenge_fuer, code_tauschen, gueltiges_token,
+    token_erneuern, CallbackErgebnis, ChatGptToken, Empfaenger, Pkce, ANMELDUNG_SCOPES,
+    ANMELDUNG_TIMEOUT, AUTH_BASIS_URL, ERST_CLIENT_ID, NEU_ANMELDEN, PFLICHT_SCOPE,
+};
+pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
+pub use elevenlabs::{
+    gehoert_aus, scribe_kosten_usd, stimme_fuer, stimme_kosten_usd, ElevenLabs, ElevenLabsKonfig,
+    Gehoert, Gesprochen, ScribeEmpfaenger, ScribeSender, Stimme, ELEVENLABS_URL, SCRIBE_MODELL,
+    SCRIBE_RATE, SCRIBE_USD_JE_STUNDE, STIMME_DEUTSCH, STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE,
+    STIMME_USD_JE_1000_ZEICHEN,
+};
+pub use frei::{
+    frei_zug, gesagt, gespraech, FreiAntwort, FREI_BLOCK_ZU_LANG, FREI_MAX_ABSCHNITT_RUNDEN,
+    FREI_MAX_NACHBESSERN, FREI_MAX_RUNDEN, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, FREI_OHNE_ANTWORT,
+    FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
+};
+pub use gefuehrt::{
+    budget_stopp, gefuehrter_zug, wahl_gueltig, GefuehrtAntwort, Modellwahl, AUFWAENDE,
+    LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE,
+};
+pub use gemini::{Gemini, GeminiKonfig, GeminiSammler, GEMINI_MODELL, GEMINI_MODELLE, GEMINI_URL};
+pub use gemini_live::{
+    live_aus, live_kosten_usd, GeminiLive, GeminiLiveKonfig, Live, LiveEmpfaenger, LiveSender,
+    GEMINI_LIVE_MODELL, LIVE_AUS_RATE, LIVE_EIN_RATE, LIVE_PFAD, LIVE_USD_AUS_TEXT,
+    LIVE_USD_AUS_TON, LIVE_USD_EIN_TEXT, LIVE_USD_EIN_TON,
+};
+pub use handschrift::{
+    handschrift_bitte, handschrift_erkennen, HANDSCHRIFT_MAX_TOKENS, MAX_NOTIZEN_JE_AUFRUF,
+};
+pub use korrektur::{
+    korrektur_anfrage, korrektur_hoechstkosten, korrektur_vorschlagen, KorrekturErgebnis,
+    KORREKTUR_MAX_TOKENS,
+};
+pub use openai::{
+    bitte_aus, OpenAi, OpenAiKonfig, OpenAiSammler, OPENAI_MODELL, OPENAI_MODELLE, OPENAI_URL,
+};
+pub use panel::{
+    Belegt, PanelAntwort, PanelStand, TutorPanel, MAX_VERLAUF, OHNE_BUDGET, OHNE_KEY, OHNE_VAULT,
+};
+pub use probe::{
+    probe_anfrage, probe_erzeugen, probe_hoechstkosten, ProbeErzeugt, PROBE_MAX_TOKENS,
+};
+pub use sse::Sammler;
+
+pub const API_URL: &str = "https://api.anthropic.com";
+pub const API_VERSION: &str = "2026-10-21";
+pub const STANDARD_MODELL: &str = "claude-haiku-5-5";
+pub const STANDARD_MAX_TOKENS: u32 = 1024;
+
+/// Wording is German because the tutor panel shows these messages as they are.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum HttpFehler {
+    #[error("Der API-Schlüssel wurde abgelehnt.")]
+    Unberechtigt,
+    #[error("Zu viele Anfragen. Versuch es später noch einmal.")]
+    ZuViele { retry_after: Option<Duration> },
+    #[error("Der KI-Dienst hat gerade ein Problem ({status}).")]
+    Server { status: u16 },
+    #[error("Die Anfrage wurde abgelehnt ({status}): {meldung}")]
+    Anfrage { status: u16, meldung: String },
+    /// DNS failure or refused connection: the request provably never left.
+    #[error("Keine Verbindung zum KI-Dienst: {0}")]
+    KeineVerbindung(String),
+    /// Timeout or failure after connecting: the request may have arrived.
+    #[error("Netzfehler beim KI-Dienst: {0}")]
+    Netz(String),
+    /// Broken line or connection lost mid-stream. `verbrauch` is the worst
+    /// case once the call has started, so it can still be accounted.
+    #[error("Die Antwort brach ab: {meldung}")]
+    Stream {
+        meldung: String,
+        verbrauch: Option<Verbrauch>,
+    },
+    #[error("Der KI-Dienst meldet {typ}: {meldung}")]
+    Api {
+        typ: String,
+        meldung: String,
+        verbrauch: Option<Verbrauch>,
+    },
+    #[error("Der HTTP-Client ließ sich nicht einrichten: {0}")]
+    Einrichtung(String),
+    /// A way without HTTP (the local `claude`) says in its own words what went wrong.
+    #[error("{0}")]
+    Motor(String),
+}
+
+impl HttpFehler {
+    /// Tokens that were (possibly) billed although the call failed.
+    pub fn verbrauch(&self) -> Option<Verbrauch> {
+        match self {
+            HttpFehler::Stream { verbrauch, .. } | HttpFehler::Api { verbrauch, .. } => *verbrauch,
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopGrund {
+    EndTurn,
+    MaxTokens,
+    StopSequence,
+    ToolUse,
+    PauseTurn,
+    /// The model declined; the panel shows this calmly.
+    Refusal,
+    Andere(String),
+}
+
+impl StopGrund {
+    fn aus(s: &str) -> Self {
+        match s {
+            "end_turn" => StopGrund::EndTurn,
+            "max_tokens" => StopGrund::MaxTokens,
+            "stop_sequence" => StopGrund::StopSequence,
+            "tool_use" => StopGrund::ToolUse,
+            "pause_turn" => StopGrund::PauseTurn,
+            "refusal" => StopGrund::Refusal,
+            other => StopGrund::Andere(other.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Werkzeugaufruf {
+    pub id: String,
+    pub name: String,
+    pub eingabe: Value,
+}
+
+/// A finished call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Antwort {
+    /// Model that answered (from `message_start`), for the price.
+    pub modell: String,
+    pub text: String,
+    /// Content blocks (text, tool_use) for the assistant turn of a follow-up.
+    pub inhalt: Vec<Value>,
+    pub werkzeug: Option<Werkzeugaufruf>,
+    pub stop: StopGrund,
+    pub verbrauch: Verbrauch,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Anfrage {
+    pub system: String,
+    pub messages: Vec<Value>,
+    pub tools: Option<Value>,
+    pub tool_choice: Option<Value>,
+}
+
+/// One streamed call of the Messages API.
+pub trait Transport {
+    fn modell(&self) -> &str;
+    fn max_tokens(&self) -> u32;
+    /// Whether a call costs money. One that does not (a subscription) skips budget and `ausgaben/`.
+    fn kostet(&self) -> bool {
+        true
+    }
+    /// `id` of the connection the call runs on; goes into `ausgaben/` and picks its own limit.
+    fn verbindung(&self) -> Option<&str> {
+        None
+    }
+    /// Text deltas go to `text` as they arrive (e.g. into a Tauri channel).
+    fn sende(
+        &self,
+        anfrage: &Anfrage,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Antwort, HttpFehler>> + Send;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Konfig {
+    /// Without trailing slash; the test server replaces it.
+    pub basis_url: String,
+    pub modell: String,
+    pub max_tokens: u32,
+    /// `output_config.effort`.
+    pub aufwand: String,
+}
+
+impl Default for Konfig {
+    fn default() -> Self {
+        Konfig {
+            basis_url: API_URL.into(),
+            modell: STANDARD_MODELL.into(),
+            max_tokens: STANDARD_MAX_TOKENS,
+            aufwand: "low".into(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    konfig: Konfig,
+    api_key: String,
+    verbindung: Option<String>,
+}
+
+/// Never prints the key.
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("konfig", &self.konfig)
+            .field("api_key", &"<verborgen>")
+            .field("verbindung", &self.verbindung)
+            .finish()
+    }
+}
+
+impl Client {
+    pub fn neu(api_key: &str, konfig: Konfig) -> Result<Self, HttpFehler> {
+        let http = http_client()?;
+        Ok(Client {
+            http,
+            konfig,
+            api_key: api_key.to_string(),
+            verbindung: None,
+        })
+    }
+
+    /// The connection this key belongs to (`verbindungen.json`).
+    pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
+        self.verbindung = verbindung;
+        self
+    }
+
+    /// Marked sensitive so it never shows up in debug output of the stack.
+    fn key_header(&self) -> Result<reqwest::header::HeaderValue, HttpFehler> {
+        geheime_kopfzeile(&self.api_key)
+    }
+
+    pub fn konfig(&self) -> &Konfig {
+        &self.konfig
+    }
+
+    /// Request body. No `temperature`/`top_p`/`top_k` (rejected since
+    /// 2026-10-21) and no prefill. A call without tools is one of a kind and is not cached:
+    /// writing the cache costs a quarter more.
+    pub fn body(&self, anfrage: &Anfrage) -> Value {
+        let mut b = json!({
+            "model": self.konfig.modell,
+            "max_tokens": self.konfig.max_tokens,
+            "system": anfrage.system,
+            "messages": anfrage.messages,
+            "stream": true,
+            "output_config": {"effort": self.konfig.aufwand},
+        });
+        if let Some(t) = &anfrage.tools {
+            b["tools"] = t.clone();
+            // A turn with tools sends the same tools and rules with every round and every
+            // question, and each round the conversation before it again: a read from the cache
+            // costs a tenth or less (15. 11.: 28 000 tokens of input per call). The
+            // prefix is tools, then system, then messages. One mark ends the fixed text, where
+            // the learner is comes after it; the mark of the request moves with the last message.
+            let ephemeral = json!({"type": "ephemeral"});
+            let fest = anfrage
+                .system
+                .find(lern_core::skills::ANSICHT_KOPF)
+                .unwrap_or(anfrage.system.len());
+            let (fest, ansicht) = anfrage.system.split_at(fest);
+            // The API takes no empty text block.
+            if !fest.is_empty() {
+                let mut system =
+                    vec![json!({"type": "text", "text": fest, "cache_control": ephemeral})];
+                if !ansicht.is_empty() {
+                    system.push(json!({"type": "text", "text": ansicht}));
+                }
+                b["system"] = system.into();
+            }
+            b["cache_control"] = ephemeral;
+        }
+        if let Some(c) = &anfrage.tool_choice {
+            b["tool_choice"] = c.clone();
+        }
+        b
+    }
+
+    async fn senden(
+        &self,
+        anfrage: &Anfrage,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Antwort, HttpFehler> {
+        let url = format!(
+            "{}/v1/messages",
+            self.konfig.basis_url.trim_end_matches('/')
+        );
+        let antwort = self
+            .http
+            .post(url)
+            .header("x-api-key", self.key_header()?)
+            .header("anthropic-version", API_VERSION)
+            .header("content-type", "application/json")
+            .body(self.body(anfrage).to_string())
+            .send()
+            .await
+            .map_err(netzfehler)?;
+
+        let antwort = nur_ok(antwort).await?;
+        let mut sammler = Sammler::neu(&self.konfig.modell, self.konfig.max_tokens);
+        let mut antwort = antwort;
+        loop {
+            match antwort.chunk().await {
+                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
+                Ok(None) => return sammler.ende(),
+                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+            }
+        }
+    }
+}
+
+/// Shared reqwest client builder using `ring` so `aws-lc` stays out of the tree.
+pub(crate) fn http_client() -> Result<reqwest::Client, HttpFehler> {
+    http_client_mit(Duration::from_secs(60))
+}
+
+/// [`http_client`] with its own wait for the next byte, the answer's head included.
+pub(crate) fn http_client_mit(lesen: Duration) -> Result<reqwest::Client, HttpFehler> {
+    // reqwest is built without a crypto provider, so aws-lc stays out of
+    // the tree; ring is installed once per process. A second install
+    // fails harmlessly.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        // A stalled stream must end instead of hanging the panel.
+        .read_timeout(lesen)
+        .build()
+        .map_err(|e| HttpFehler::Einrichtung(e.to_string()))
+}
+
+/// Header value marked sensitive so keys never leak into debug output.
+pub(crate) fn geheime_kopfzeile(wert: &str) -> Result<reqwest::header::HeaderValue, HttpFehler> {
+    let mut v = reqwest::header::HeaderValue::from_str(wert).map_err(|_| {
+        HttpFehler::Einrichtung("Der API-Schlüssel enthält ungültige Zeichen.".into())
+    })?;
+    v.set_sensitive(true);
+    Ok(v)
+}
+
+/// A connection error as the panel shows it; the address stays out (it may hold a test port).
+pub(crate) fn netzfehler(e: reqwest::Error) -> HttpFehler {
+    if e.is_connect() {
+        HttpFehler::KeineVerbindung(e.without_url().to_string())
+    } else {
+        HttpFehler::Netz(e.without_url().to_string())
+    }
+}
+
+/// The answer if its status is 200, else what the status means.
+pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Response, HttpFehler> {
+    let status = antwort.status().as_u16();
+    if status == 200 {
+        return Ok(antwort);
+    }
+    let retry_after = antwort
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_secs);
+    let text = antwort.text().await.unwrap_or_default();
+    let v = serde_json::from_str::<Value>(&text).ok();
+    let ungueltiger_schluessel = status == 400
+        && v.as_ref().is_some_and(|v| {
+            v["error"]["details"]
+                .as_array()
+                .is_some_and(|d| d.iter().any(|e| e["reason"] == "API_KEY_INVALID"))
+                || v["error"]["status"] == "API_KEY_INVALID"
+                || v["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("API_KEY_INVALID"))
+        });
+    Err(match status {
+        401 | 403 => HttpFehler::Unberechtigt,
+        _ if ungueltiger_schluessel => HttpFehler::Unberechtigt,
+        429 => HttpFehler::ZuViele { retry_after },
+        500..=599 => HttpFehler::Server { status },
+        _ => HttpFehler::Anfrage {
+            status,
+            meldung: v
+                .and_then(|v| v["error"]["message"].as_str().map(String::from))
+                .unwrap_or(text),
+        },
+    })
+}
+
+impl Client {
+    /// Whether the key works, for "Verbindung testen": the list of models costs no tokens.
+    pub async fn pruefen(&self) -> Result<(), HttpFehler> {
+        let url = format!(
+            "{}/v1/models?limit=1",
+            self.konfig.basis_url.trim_end_matches('/')
+        );
+        let antwort = self
+            .http
+            .get(url)
+            .header("x-api-key", self.key_header()?)
+            .header("anthropic-version", API_VERSION)
+            .send()
+            .await
+            .map_err(netzfehler)?;
+        nur_ok(antwort).await.map(drop)
+    }
+}
+
+impl Transport for Client {
+    fn modell(&self) -> &str {
+        &self.konfig.modell
+    }
+
+    fn max_tokens(&self) -> u32 {
+        self.konfig.max_tokens
+    }
+
+    fn verbindung(&self) -> Option<&str> {
+        self.verbindung.as_deref()
+    }
+
+    fn sende(
+        &self,
+        anfrage: &Anfrage,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Antwort, HttpFehler>> + Send {
+        self.senden(anfrage, text)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One tutor turn
+
+#[derive(Debug, thiserror::Error)]
+pub enum TutorFehler {
+    #[error("Die Frage ist leer.")]
+    LeereFrage,
+    /// Turns run one after another (the budget check is not atomic).
+    #[error("Der Tutor antwortet noch. Einen Moment.")]
+    Beschaeftigt,
+    /// The hard limit of `ki.json` in a guided session.
+    #[error(
+        "Budget-Stopp: {ausgegeben:.2} $ von {budget:.2} $ sind ausgegeben, der nächste Aufruf \
+         passt nicht mehr hinein. Die Sitzung bleibt gespeichert, du kannst sie fortsetzen, \
+         sobald das Budget höher ist (Einstellungen › Lernen)."
+    )]
+    BudgetStopp { ausgegeben: f64, budget: f64 },
+    /// A paid call that brought nothing usable. The cost is named: it is spent.
+    #[error("{meldung} Der Aufruf hat {kosten_usd:.2} $ gekostet.")]
+    ProbeUngueltig { meldung: String, kosten_usd: f64 },
+    #[error(transparent)]
+    Gefuehrt(#[from] lern_core::gefuehrt::GefuehrtFehler),
+    #[error(transparent)]
+    Ki(#[from] KiFehler),
+    #[error(transparent)]
+    Http(#[from] HttpFehler),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TutorAntwort {
+    pub text: String,
+    /// The model declined; show a calm note instead of an error.
+    pub abgelehnt: bool,
+    /// Hint level offered through `hinweis_anfordern`. The app shows a button;
+    /// only its click calls `Sitzung::hinweis`, which releases and logs it.
+    pub hinweis_angeboten: Option<usize>,
+    /// Applet from the vault's catalog offered through `zeige_applet`, shown
+    /// as a button as well.
+    pub applet_angeboten: Option<AppletEintrag>,
+    pub stop: StopGrund,
+    /// Cost of this turn (all calls), computed from the usage.
+    pub kosten_usd: f64,
+    /// Logging problems after a paid call; the answer is still valid.
+    pub warnungen: Vec<String>,
+}
+
+/// One earlier exchange of the panel, oldest first.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Austausch {
+    pub frage: String,
+    pub antwort: String,
+}
+
+/// One turn: budget → context → request → stream → at most one round of
+/// `hinweis_anfordern` or `zeige_applet` through the core → expenses and
+/// `tutor` logged after every call.
+///
+/// The streamed text is cut after [`ki::MAX_SAETZE`] sentences (PLAN §5: the
+/// strictness sits in the app). `text` only ever receives a prefix of the final
+/// text.
+///
+/// The app runs turns one after another: the budget check and the reservation
+/// are not atomic, so two turns at the same time could both pass the check.
+///
+/// If the second round fails (budget, network), the first round is not lost:
+/// the turn still answers with its text and the offer, plus a warning.
+pub async fn tutor_zug<T: Transport, K: TutorKern>(
+    transport: &T,
+    vault: &Vault,
+    kern: &mut K,
+    prompt: &Prompt,
+    verlauf: &[Austausch],
+    frage: &str,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<TutorAntwort, TutorFehler> {
+    if frage.trim().is_empty() {
+        return Err(TutorFehler::LeereFrage);
+    }
+    // Fails before any paid call if the cost could not be logged.
+    ki::geraet(vault)?;
+    kern.bereit()?;
+    let mut warnungen = Vec::new();
+    // A broken applets folder must not cost the learner the tutor.
+    let katalog = ki::applet_katalog(vault).unwrap_or_else(|e| {
+        warnungen.push(format!("Applets nicht lesbar: {e}"));
+        Vec::new()
+    });
+    let mut messages = Vec::new();
+    // The API rejects empty text content; an exchange with an empty side
+    // (e.g. a refusal with `text: ""`) is skipped as a whole, so the roles
+    // keep alternating.
+    for a in verlauf
+        .iter()
+        .filter(|a| !a.frage.trim().is_empty() && !a.antwort.trim().is_empty())
+    {
+        messages.push(json!({"role": "user", "content": a.frage}));
+        messages.push(json!({"role": "assistant", "content": a.antwort}));
+    }
+    messages.push(json!({"role": "user", "content": frage}));
+    let mut anfrage = Anfrage {
+        system: ki::system_text(prompt, &kern.kontext()),
+        messages,
+        tools: Some(ki::werkzeuge_mit(&katalog)),
+        tool_choice: Some(json!({"type": "auto", "disable_parallel_tool_use": true})),
+    };
+    let mut ausgabe = Ausgabe {
+        zuschnitt: Zuschnitt::neu(),
+        text,
+        trenner: false,
+    };
+
+    let (erste, mut kosten) = aufruf(
+        transport,
+        vault,
+        kern,
+        "tutor",
+        prompt,
+        &anfrage,
+        &mut |d: &str| ausgabe.stueck(d),
+        &mut warnungen,
+    )
+    .await?;
+
+    let Some(w) = erste
+        .werkzeug
+        .as_ref()
+        .filter(|_| erste.stop == StopGrund::ToolUse)
+    else {
+        let abgelehnt = erste.stop == StopGrund::Refusal;
+        return Ok(TutorAntwort {
+            text: ausgabe.ende(),
+            abgelehnt,
+            hinweis_angeboten: None,
+            applet_angeboten: None,
+            stop: erste.stop,
+            kosten_usd: kosten,
+            warnungen,
+        });
+    };
+
+    let ergebnis = match w.name.as_str() {
+        ki::WERKZEUG_HINWEIS => kern.hinweis_anbieten(),
+        ki::WERKZEUG_APPLET => {
+            let gesperrt = ki::AppletSperre {
+                wette_aktiv: kern.wette_aktiv(),
+                frage_offen: kern.frage_offen(),
+            };
+            ki::applet_anbieten(&katalog, &w.eingabe, kern.stufe(), gesperrt)
+        }
+        _ => ki::Werkzeugergebnis {
+            text: format!("Unbekanntes Werkzeug {}.", w.name),
+            fehler: true,
+            angeboten: None,
+            applet: None,
+        },
+    };
+    let hinweis_angeboten = ergebnis.angeboten;
+    let applet_angeboten = ergebnis
+        .applet
+        .as_ref()
+        .and_then(|k| katalog.iter().find(|a| &a.key == k).cloned());
+    if ausgabe.zuschnitt.voll() {
+        // The answer is already as long as it may get: a second, paid round
+        // would only be cut away. The offer stands.
+        return Ok(TutorAntwort {
+            text: ausgabe.ende(),
+            abgelehnt: false,
+            hinweis_angeboten,
+            applet_angeboten,
+            stop: erste.stop,
+            kosten_usd: kosten,
+            warnungen,
+        });
+    }
+    // Every tool_use needs its result; only the first one is answered.
+    let ergebnisse: Vec<Value> = erste
+        .inhalt
+        .iter()
+        .filter(|b| b["type"] == "tool_use")
+        .map(|b| {
+            let (inhalt, fehler) = if b["id"] == w.id.as_str() {
+                (ergebnis.text.clone(), ergebnis.fehler)
+            } else {
+                ("Nur ein Werkzeug pro Zug.".to_string(), true)
+            };
+            json!({"type": "tool_result", "tool_use_id": b["id"], "content": inhalt, "is_error": fehler})
+        })
+        .collect();
+    anfrage
+        .messages
+        .push(json!({"role": "assistant", "content": erste.inhalt}));
+    anfrage
+        .messages
+        .push(json!({"role": "user", "content": ergebnisse}));
+    // At most one round: the second call may not use tools again.
+    anfrage.tool_choice = Some(json!({"type": "none"}));
+    ausgabe.trenner = true;
+
+    let (zweite, k) = match aufruf(
+        transport,
+        vault,
+        kern,
+        "tutor",
+        prompt,
+        &anfrage,
+        &mut |d: &str| ausgabe.stueck(d),
+        &mut warnungen,
+    )
+    .await
+    {
+        Ok(z) => z,
+        Err(e) => {
+            // The first round is paid and the offer stands; losing both over
+            // a failed follow-up would only cost the learner.
+            warnungen.push(format!("Die zweite Runde ging nicht: {e}"));
+            return Ok(TutorAntwort {
+                text: ausgabe.ende(),
+                abgelehnt: false,
+                hinweis_angeboten,
+                applet_angeboten,
+                stop: erste.stop,
+                kosten_usd: kosten,
+                warnungen,
+            });
+        }
+    };
+    kosten += k;
+    let abgelehnt = zweite.stop == StopGrund::Refusal;
+    Ok(TutorAntwort {
+        text: ausgabe.ende(),
+        abgelehnt,
+        hinweis_angeboten,
+        applet_angeboten,
+        stop: zweite.stop,
+        kosten_usd: kosten,
+        warnungen,
+    })
+}
+
+/// The text side of a turn: both rounds go through one cut, so the limit
+/// holds for the whole answer.
+pub(crate) struct Ausgabe<'a> {
+    pub(crate) zuschnitt: Zuschnitt,
+    pub(crate) text: &'a mut (dyn FnMut(&str) + Send),
+    /// A second round starts on a new line once it has text.
+    pub(crate) trenner: bool,
+}
+
+impl Ausgabe<'_> {
+    /// Goes straight to the stream, outside the cut.
+    pub(crate) fn vorspann(&mut self, text: &str) {
+        (self.text)(text);
+    }
+
+    pub(crate) fn stueck(&mut self, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        if std::mem::take(&mut self.trenner) && !self.zuschnitt.leer() {
+            let s = self.zuschnitt.stueck("\n");
+            if !s.is_empty() {
+                (self.text)(&s);
+            }
+        }
+        let s = self.zuschnitt.stueck(delta);
+        if !s.is_empty() {
+            (self.text)(&s);
+        }
+    }
+
+    /// Final text; whatever was not streamed yet (a held-back last word)
+    /// goes out now, so a front end that only listens to the stream sees it too.
+    pub(crate) fn ende(self) -> String {
+        let (text, nachtrag) = self.zuschnitt.ende();
+        if !nachtrag.is_empty() {
+            (self.text)(&nachtrag);
+        }
+        text
+    }
+}
+
+/// Input tokens of a request. A photo counts by what it costs, not by the length of its
+/// base64: that would look like hundreds of thousands of tokens and stop a call that fits.
+pub(crate) fn schaetze_anfrage(anfrage: &Anfrage) -> u64 {
+    let mut fotos = 0;
+    let mut nachrichten = anfrage.messages.clone();
+    for m in &mut nachrichten {
+        if let Some(inhalt) = m["content"].as_array_mut() {
+            inhalt.retain(|b| {
+                let foto = b["type"] == "image";
+                fotos += u64::from(foto);
+                !foto
+            });
+        }
+    }
+    ki::schaetze_tokens(&anfrage.system)
+        + ki::schaetze_tokens(&Value::from(nachrichten).to_string())
+        + anfrage
+            .tools
+            .as_ref()
+            .map_or(0, |t| ki::schaetze_tokens(&t.to_string()))
+        + fotos * lern_core::korrektur::FOTO_TOKENS
+}
+
+/// One paid call with the budget check before and the logs after it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
+    transport: &T,
+    vault: &Vault,
+    kern: &mut K,
+    zweck: &str,
+    prompt: &Prompt,
+    anfrage: &Anfrage,
+    text: &mut (dyn FnMut(&str) + Send),
+    warnungen: &mut Vec<String>,
+) -> Result<(Antwort, f64), TutorFehler> {
+    if !transport.kostet() {
+        return Ok((transport.sende(anfrage, text).await?, 0.0));
+    }
+    let geschaetzt = schaetze_anfrage(anfrage);
+    let reserviert = ki::reserviere(
+        vault,
+        zweck,
+        transport.modell(),
+        prompt.version,
+        geschaetzt,
+        u64::from(transport.max_tokens()),
+        kern.sitzung(),
+        transport.verbindung(),
+    )?;
+
+    let ergebnis = transport.sende(anfrage, text).await;
+    let gemeldet = ergebnis.as_ref().map(|a| (a.modell.clone(), a.verbrauch));
+    let sitzung = kern.sitzung();
+    let aufruf = |modell: String, verbrauch| Aufruf {
+        zweck: zweck.into(),
+        modell,
+        prompt_version: prompt.version,
+        verbrauch,
+        sitzung,
+        verbindung: transport.verbindung().map(str::to_string),
+    };
+    let kosten = abrechnen(
+        vault,
+        kern,
+        transport.modell(),
+        reserviert,
+        gemeldet,
+        &aufruf,
+        warnungen,
+    );
+    Ok((ergebnis?, kosten))
+}
+
+/// Closes a reservation with what the call really used, for every kind of call and provider.
+pub(crate) fn abrechnen<K: TutorKern>(
+    vault: &Vault,
+    kern: &mut K,
+    modell: &str,
+    reserviert: lern_core::Id,
+    gemeldet: Result<(String, Verbrauch), &HttpFehler>,
+    aufruf: &dyn Fn(String, Verbrauch) -> Aufruf,
+    warnungen: &mut Vec<String>,
+) -> f64 {
+    let verbrauch = match gemeldet {
+        Ok(v) => Some(v),
+        // Provably not billed: never sent, or rejected by status.
+        Err(
+            HttpFehler::KeineVerbindung(_)
+            | HttpFehler::Unberechtigt
+            | HttpFehler::ZuViele { .. }
+            | HttpFehler::Server { .. }
+            | HttpFehler::Anfrage { .. }
+            | HttpFehler::Einrichtung(_)
+            | HttpFehler::Motor(_),
+        ) => Some((modell.to_string(), Verbrauch::default())),
+        // Broken after the call started: worst case known from message_start.
+        Err(e @ (HttpFehler::Stream { .. } | HttpFehler::Api { .. })) => {
+            e.verbrauch().map(|v| (modell.to_string(), v))
+        }
+        // Possibly billed without any count (timeout, cut before
+        // message_start): the reservation stays open with the worst case.
+        Err(HttpFehler::Netz(_)) => None,
+    };
+    let Some((modell, verbrauch)) = verbrauch else {
+        return 0.0;
+    };
+    let a = aufruf(modell, verbrauch);
+    // The call is paid for; a failing log must not throw the answer away.
+    // An unclosed reservation still counts with its worst case.
+    if let Err(e) = ki::schreibe_ausgabe(vault, reserviert, &a) {
+        warnungen.push(format!("Ausgabe nicht abgeschlossen: {e}"));
+    }
+    if let Err(e) = kern.tutor_protokollieren(&a) {
+        warnungen.push(format!("Tutor-Ereignis nicht geschrieben: {e}"));
+    }
+    a.kosten_usd()
+}

@@ -1,0 +1,14 @@
+/* „Gleich hineinspringen“ (0.8.21, A4): one row per sheet or lesson, the whole row is the button. */
+.sprung-liste {
+  max-height: 22rem;
+}
+.lektion-quelle.sprung-ziel {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: none;
+}
+.lektion-quelle.sprung-ziel:hover:not(:disabled),
+.lektion-quelle.sprung-ziel:focus-visible {
+  background: var(--accent-soft);
+}

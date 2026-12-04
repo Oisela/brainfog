@@ -1,0 +1,1018 @@
+//! Where the tutor's elements go (0.7, G2). The tutor never gives board coordinates: he says
+//! `neben`, `unter` or `an` another element, or nothing, and the core finds the place, by the
+//! boxes the app shows (else guessed ones, `stunde::rahmen`). See `docs/format/bretter.md`,
+//! "Der Tutor am Brett".
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Map, Value};
+
+use super::stunde::{rahmen, umfasst};
+use super::{BrettStand, Wer};
+
+/// Whether a `brett` tile showing `ziel` on `brett` closes a circle (0.8.9): `brett` is `ziel` or
+/// lies as a tile on it or on a board shown there, at any depth. Boards that are not there end the
+/// way; each board is read once, so a circle already in the logs (two devices) ends too.
+pub(super) fn kreis(vault: &crate::Vault, brett: &str, ziel: &str) -> crate::error::Result<bool> {
+    let mut offen = vec![ziel.to_string()];
+    let mut gesehen = std::collections::HashSet::new();
+    while let Some(b) = offen.pop() {
+        if b == brett {
+            return Ok(true);
+        }
+        if !gesehen.insert(b.clone()) {
+            continue;
+        }
+        let Ok((ordner, _)) = super::finde(vault, &b) else {
+            continue;
+        };
+        let (z, _) = super::rechnen(&super::log_zeilen(&ordner)?);
+        offen.extend(
+            z.elemente
+                .iter()
+                .flatten()
+                .filter(|l| art(&l.element) == "brett")
+                .filter_map(|l| l.element.get("ziel")?.as_str().map(str::to_string)),
+        );
+    }
+    Ok(false)
+}
+
+/// `[x, y, b, h]` in board units.
+pub type Kiste = [f64; 4];
+
+/// Room between two tiles of a call, and between a block and what lies above it.
+const ABSTAND: f64 = 2.0;
+const BLOCK: f64 = 4.0;
+/// A row of a block is at most this wide (about what he sees at 100 %), then the next begins.
+const BREITE: f64 = 100.0;
+/// What lies is taller than this share of its width: the next block starts a new column at the
+/// top, so "Ganzes Brett" fills a wide screen instead of one narrow column (test Z1).
+const HOCH: f64 = 0.75;
+/// The app frames a sketch of the tutor with its title 3 units above the drawing (test Z1); that
+/// head is kept free like the drawing.
+const KOPF: f64 = 3.0;
+/// The frame reaches 1.4 units left and right of the drawing and 1.2 below it (test Z1b: a note
+/// lay on its bottom edge); kept free like its head, rounded up to whole units.
+const RAND: f64 = 2.0;
+/// A note on the whiteboard, counted without its formulas; more is said in the `satz` (rule 8).
+pub const MAX_MERKSATZ: usize = 80;
+/// Kinds a label or a part of a sketch may sit on: drawings, which the surface never pushes apart.
+const WIRTE: &[&str] = &["pfad", "kasten", "bild"];
+
+/// An element that lies: its box, kind, number of lines (of a `rechnung` or `tabelle`), for
+/// a `zeile` the calculation it belongs to, for a `pfeil` its line `[x0, y0, x1, y1]`, and whether
+/// the learner laid it.
+#[derive(Debug, Clone)]
+pub struct Liegt {
+    pub id: String,
+    pub kiste: Kiste,
+    pub art: String,
+    pub zeilen: usize,
+    pub rechnung: String,
+    pub linie: Option<[f64; 4]>,
+    pub ich: bool,
+}
+
+impl Liegt {
+    /// Its box with the frame of a sketch ([`KOPF`], [`RAND`]), which nothing may cover.
+    fn platz(&self) -> Kiste {
+        let [x, y, b, h] = self.kiste;
+        match self.art.as_str() {
+            "pfad" if !self.ich => [x - RAND, y - KOPF, b + 2.0 * RAND, h + KOPF + RAND],
+            _ => self.kiste,
+        }
+    }
+}
+
+fn art(el: &Map<String, Value>) -> &str {
+    el.get("art").and_then(Value::as_str).unwrap_or_default()
+}
+
+fn rechnung(el: &Map<String, Value>) -> String {
+    el.get("rechnung")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .into()
+}
+
+fn linie(el: &Map<String, Value>) -> Option<[f64; 4]> {
+    let p = |k: &str, i: usize| el.get(k)?.get(i)?.as_f64();
+    (art(el) == "pfeil").then_some([p("von", 0)?, p("von", 1)?, p("nach", 0)?, p("nach", 1)?])
+}
+
+fn zeilen(el: &Map<String, Value>) -> usize {
+    el.get("zeilen")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+/// What lies on `st`, each with the box the app shows (`gezeigt`), else the guessed one.
+pub fn liegt(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Vec<Liegt> {
+    st.elemente
+        .iter()
+        .map(|l| {
+            let id = l.element.get("id").and_then(Value::as_str).unwrap_or("");
+            Liegt {
+                id: id.to_string(),
+                kiste: gezeigt
+                    .get(id)
+                    .map_or_else(|| rahmen(&l.element), |k| k.map(f64::from)),
+                art: art(&l.element).to_string(),
+                zeilen: zeilen(&l.element),
+                rechnung: rechnung(&l.element),
+                linie: linie(&l.element),
+                ich: l.wer == Wer::Ich,
+            }
+        })
+        .collect()
+}
+
+/// A text of the tutor is a note, not running text (rule 8): at most [`MAX_MERKSATZ`] characters
+/// outside `$…$`.
+pub fn pruefe_merksatz(text: &str) -> Result<(), String> {
+    let n = text.split('$').step_by(2).flat_map(str::chars).count();
+    if n > MAX_MERKSATZ {
+        return Err(format!(
+            "`text` hat {n} Zeichen; auf dem Whiteboard steht nur ein Merksatz (höchstens {MAX_MERKSATZ}, Formeln in $…$ nicht gezählt). Längeres sagst du im `satz`."
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn auf(a: &Kiste, b: &Kiste) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+/// Whether the line `[x0, y0, x1, y1]` runs through the box (Liang–Barsky); touching is not through.
+pub(super) fn quer(l: &[f64; 4], k: &Kiste) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for (d, von, bis) in [
+        (l[2] - l[0], k[0] - l[0], k[0] + k[2] - l[0]),
+        (l[3] - l[1], k[1] - l[1], k[1] + k[3] - l[1]),
+    ] {
+        if d == 0.0 {
+            if von >= 0.0 || bis <= 0.0 {
+                return false;
+            }
+            continue;
+        }
+        t0 = t0.max((von / d).min(bis / d));
+        t1 = t1.min((von / d).max(bis / d));
+    }
+    t0 < t1
+}
+
+/// A label off the arrows that lie (test Z1: "E" sat on its arrow's head): beside a steep arrow,
+/// above or below a flat one, the first side that stays in `feld` (the drawing) and is free.
+fn neben_pfeilen(mut k: Kiste, feld: Option<Kiste>, liegt: &[Liegt]) -> Kiste {
+    let drin = |k: &Kiste| {
+        feld.is_none_or(|f| {
+            k[0] >= f[0] && k[1] >= f[1] && k[0] + k[2] <= f[0] + f[2] && k[1] + k[3] <= f[1] + f[3]
+        })
+    };
+    let frei = |k: &Kiste| !liegt.iter().filter_map(|l| l.linie).any(|l| quer(&l, k));
+    // Each move clears one arrow; a label among more arrows than that keeps the last try.
+    for _ in 0..liegt.len() {
+        let Some(l) = liegt.iter().filter_map(|l| l.linie).find(|l| quer(l, &k)) else {
+            break;
+        };
+        let steil = (l[3] - l[1]).abs() > (l[2] - l[0]).abs();
+        let seiten = if steil {
+            [
+                [l[0].max(l[2]) + 0.5, k[1]],
+                [l[0].min(l[2]) - 0.5 - k[2], k[1]],
+            ]
+        } else {
+            [
+                [k[0], l[1].min(l[3]) - 0.5 - k[3]],
+                [k[0], l[1].max(l[3]) + 0.5],
+            ]
+        };
+        let versuche = seiten.map(|[x, y]| [x, y, k[2], k[3]]);
+        k = versuche
+            .into_iter()
+            .find(|v| drin(v) && frei(v))
+            .or_else(|| versuche.into_iter().find(drin))
+            .unwrap_or(versuche[0]);
+    }
+    k
+}
+
+/// A label off the labels already on its drawing `feld` (Befund 3 of the version test 0.8: „Normale
+/// n“ on „Feld E“): the nearest free place in whole units below, above, right or left, inside the
+/// drawing and off the arrows; with none free it keeps its place.
+fn neben_namen(k: Kiste, feld: Kiste, liegt: &[Liegt]) -> Kiste {
+    let innen = |k: &Kiste| {
+        k[0] >= feld[0]
+            && k[1] >= feld[1]
+            && k[0] + k[2] <= feld[0] + feld[2]
+            && k[1] + k[3] <= feld[1] + feld[3]
+    };
+    let namen: Vec<Kiste> = liegt
+        .iter()
+        .filter(|l| l.art == "text" && innen(&l.kiste))
+        .map(|l| l.kiste)
+        .collect();
+    let frei = |k: &Kiste| {
+        !namen.iter().any(|n| auf(k, n))
+            && !liegt.iter().filter_map(|l| l.linie).any(|l| quer(&l, k))
+    };
+    if !namen.iter().any(|n| auf(&k, n)) {
+        return k;
+    }
+    // Whole units, as the place is rounded to them afterwards.
+    let [x, y] = [k[0].round(), k[1].round()];
+    (1..=feld[2].max(feld[3]) as i64)
+        .map(|i| i as f64)
+        .flat_map(|s| [[0.0, s], [0.0, -s], [s, 0.0], [-s, 0.0]])
+        .map(|[dx, dy]| [x + dx, y + dy, k[2], k[3]])
+        .find(|v| innen(v) && frei(v))
+        .unwrap_or(k)
+}
+
+/// Minimum size of a newly laid `dreid` tile in board units so its content stays readable (Z3-K, 23).
+const MIN_DREID_B: f64 = 28.0;
+const MIN_DREID_H: f64 = 24.0;
+
+/// The elements of a call with their number, a 3D model moved to right after the sketch before it
+/// and its parts (`an` it): laid there, nothing laid between takes its place beside the sketch
+/// (Z1d, Z3-K, point 23). Explicit `neben`/`unter` pointing to the sketch or one of its parts stays.
+fn skizze_dann_dreid(neu: Vec<&mut Map<String, Value>>) -> Vec<(usize, &mut Map<String, Value>)> {
+    let ohne = |el: &Map<String, Value>, k: &str| el.get(k).is_none_or(Value::is_null);
+    let mut neu: Vec<_> = neu.into_iter().enumerate().collect();
+    for i in 0..neu.len() {
+        let el = &neu[i].1;
+        if art(el) != "dreid" || !ohne(el, "an") {
+            continue;
+        }
+        let Some(s) = (0..i).rev().find(|&j| {
+            let el = &neu[j].1;
+            matches!(art(el), "pfad" | "kasten") && ohne(el, "an")
+        }) else {
+            continue;
+        };
+        let id = neu[s].1.get("id").cloned();
+        let skizze_ids: Vec<Value> = neu[s..i]
+            .iter()
+            .filter(|(_, e)| {
+                id.as_ref()
+                    .is_some_and(|sid| e.get("id") == Some(sid) || e.get("an") == Some(sid))
+            })
+            .filter_map(|(_, e)| e.get("id").cloned())
+            .collect();
+        let auf_skizze = |k: &str| neu[i].1.get(k).is_some_and(|v| skizze_ids.contains(v));
+        if auf_skizze("neben") || auf_skizze("unter") {
+            continue;
+        }
+        let nach = (s..i)
+            .rev()
+            .find(|&j| j == s || neu[j].1.get("an") == id.as_ref())
+            .unwrap_or(s);
+        let d = neu.remove(i);
+        // Beside the sketch wins over an `unter`/`neben` on a formula or other tile between them.
+        d.1.remove("unter");
+        d.1.remove("neben");
+        neu.insert(nach + 1, d);
+    }
+    neu
+}
+
+/// How far past its field a point still means the edge (0.8, S5); farther is something else.
+const UEBER_RAND: f64 = 25.0;
+
+/// `[px, py]` in the field 0–100 of a tile, as in `pfad.d`.
+fn im_feld(v: &Value, feld: &str) -> Result<[f64; 2], String> {
+    let p: Vec<f64> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .filter(|z| (-UEBER_RAND..=100.0 + UEBER_RAND).contains(z))
+        .map(|z| z.clamp(0.0, 100.0))
+        .collect();
+    <[f64; 2]>::try_from(p)
+        .map_err(|_| format!("`{feld}` ist `[x, y]` im Feld der Kachel, je 0 bis 100."))
+}
+
+/// Sets the place of each new element of one call, in order, and takes the tutor's words for it
+/// (`neben`, `unter`, `an`, `zeile`, `punkt`) off again, so the log keeps the format it has.
+///
+/// - `an`: on a drawing ([`WIRTE`]): at `punkt` of its field (0–100), without one right beside it
+///   at half height (a label sits at its part, rule 4). `pfeil` and `strich` always need it; their
+///   points are in that field.
+/// - `neben`: right of that element, with `zeile` at the height of that line (a side calculation).
+/// - `unter`: below that element.
+/// - nothing, for a `zeile`: below the last `zeile` of its `rechnung`, so the steps of one
+///   calculation stand one under the other (rule 5).
+/// - nothing: the first below everything that lies, the next ones right of the one before, a new
+///   row once [`BREITE`] is full.
+///
+/// A place that is taken moves on (right or down) until it is free: tiles never overlap (rule 1).
+/// `x` and `y` of the tutor do not count.
+pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), String> {
+    let neu = skizze_dann_dreid(neu);
+    // His own notes and strokes do not steer the tutor's flow; they only stand in its way.
+    // With a sketch's head: a column that begins with a sketch begins at its title (review 2).
+    let alles: Vec<Kiste> = liegt.iter().filter(|l| !l.ich).map(Liegt::platz).collect();
+    let vor = |x: f64| {
+        umfasst(
+            &alles
+                .iter()
+                .copied()
+                .filter(|k| k[0] < x)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let start = match umfasst(&alles) {
+        None => [2.0, 2.0],
+        Some(a) if a[3] > a[2] * HOCH => [a[0] + a[2] + BLOCK, a[1]],
+        Some(a) => {
+            // Below the last column. A column began at the top, [`BLOCK`] right of all before it
+            // (less 1 for rounding; a row keeps [`ABSTAND`]), and only when that was taller than wide.
+            let links = alles
+                .iter()
+                .filter(|k| k[1] < a[1] + ABSTAND)
+                .map(|k| k[0])
+                .filter(|&x| {
+                    vor(x).is_some_and(|v| v[0] + v[2] <= x - (BLOCK - 1.0) && v[3] > v[2] * HOCH)
+                })
+                .fold(a[0], f64::max);
+            let spalte: Vec<Kiste> = alles.iter().copied().filter(|k| k[0] >= links).collect();
+            let s = umfasst(&spalte).unwrap_or(a);
+            [links, s[1] + s[3] + BLOCK]
+        }
+    };
+    // The tile before in the flow, the top of its row, and the bottom of all this call laid.
+    let mut letzte: Option<Kiste> = None;
+    // The frame of the last sketch this call laid, for a 3D model beside it.
+    let mut skizze: Option<Kiste> = None;
+    let (mut reihe, mut unten) = (start[1], start[1] - ABSTAND);
+    for (i, el) in neu {
+        let feld = format!("elemente[{i}]");
+        let [neben, unter, an, zeile, punkt] = ["neben", "unter", "an", "zeile", "punkt"]
+            .map(|k| el.remove(k).filter(|v| !v.is_null()));
+        if [&neben, &unter, &an].iter().filter(|v| v.is_some()).count() > 1 {
+            return Err(format!(
+                "`{feld}`: nur eines von `neben`, `unter` und `an`."
+            ));
+        }
+        let finde = |v: &Value, k: &str| -> Result<Liegt, String> {
+            liegt
+                .iter()
+                .find(|l| Some(l.id.as_str()) == v.as_str())
+                .cloned()
+                .ok_or(format!(
+                    "`{feld}.{k}`: {v} liegt nicht auf diesem Brett und nicht vor diesem Element im Aufruf."
+                ))
+        };
+        let art = art(el).to_string();
+        let unter = unter.or_else(|| {
+            let r = rechnung(el);
+            (art == "zeile" && neben.is_none() && an.is_none())
+                .then(|| {
+                    liegt
+                        .iter()
+                        .rev()
+                        .find(|l| l.art == "zeile" && l.rechnung == r)
+                })
+                .flatten()
+                .map(|l| json!(l.id))
+        });
+        if art == "text" {
+            let text = el.get("text").and_then(Value::as_str).unwrap_or_default();
+            pruefe_merksatz(text).map_err(|f| format!("`{feld}`: {f}"))?;
+        }
+        let frei = matches!(art.as_str(), "pfeil" | "strich");
+        if !frei {
+            el.remove("x");
+            el.remove("y");
+        }
+        let [_, _, b, h] = rahmen(el);
+        if art == "dreid" && (b < MIN_DREID_B || h < MIN_DREID_H) {
+            return Err(format!(
+                "`{feld}`: Eine `dreid`-Kachel ist mindestens {MIN_DREID_B} mal {MIN_DREID_H} \
+                 Einheiten groß (hier {b} × {h}), damit man darin etwas erkennt (Vorlage `3d-feld`: 36 × 36)."
+            ));
+        }
+        let (rand, kopf) = if art == "pfad" {
+            (RAND, KOPF)
+        } else {
+            (0.0, 0.0)
+        };
+        let kiste = if let Some(an) = &an {
+            let w = finde(an, "an")?;
+            if !WIRTE.contains(&w.art.as_str()) {
+                return Err(format!(
+                    "`{feld}.an`: nur an eine Zeichnung ({}); eine Kachel ({}) beschriftest du in ihren eigenen Feldern oder legst es `neben` sie.",
+                    WIRTE.join(", "),
+                    w.art
+                ));
+            }
+            let [wx, wy, wb, wh] = w.kiste;
+            let welt = |p: [f64; 2]| [wx + p[0] / 100.0 * wb, wy + p[1] / 100.0 * wh];
+            if frei {
+                // In whole numbers the core would move a short arrow; these keep their decimals.
+                let um =
+                    |v: &Value, k: &str| im_feld(v, &format!("{feld}.{k}")).map(|p| json!(welt(p)));
+                match art.as_str() {
+                    "pfeil" => {
+                        for k in ["von", "nach"] {
+                            let p = um(el.get(k).unwrap_or(&Value::Null), k)?;
+                            el.insert(k.into(), p);
+                        }
+                    }
+                    _ => {
+                        let punkte = el.get("punkte").and_then(Value::as_array).cloned();
+                        let punkte: Vec<Value> = punkte
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|p| um(p, "punkte"))
+                            .collect::<Result<_, _>>()?;
+                        el.insert("punkte".into(), punkte.into());
+                    }
+                }
+                rahmen(el)
+            } else {
+                let (k, feld) = match &punkt {
+                    // Inside the drawing, even at its edge: "Q" hung out below its frame (test Z1).
+                    Some(p) => {
+                        let [x, y] = welt(im_feld(p, &format!("{feld}.punkt"))?);
+                        // A part of the drawing sits on its point, a label at it (Z1d, point
+                        // 23: the charge's circle sat beside the middle of its field lines).
+                        let [x, y] = match WIRTE.contains(&art.as_str()) {
+                            true => [x - b / 2.0, y - h / 2.0],
+                            false => [x, y],
+                        };
+                        let x = x.min(wx + wb - b).max(wx);
+                        let y = y.min(wy + wh - h).max(wy);
+                        ([x, y, b, h], Some(w.kiste))
+                    }
+                    None => ([wx + wb + 1.0, wy + (wh - h) / 2.0, b, h], None),
+                };
+                let k = neben_pfeilen(k, feld, &liegt);
+                let [x, y, _, _] = match (feld, art.as_str()) {
+                    (Some(f), "text") => neben_namen(k, f, &liegt),
+                    _ => k,
+                };
+                // Whole units, without rounding out of the drawing again.
+                let [x, y] = match feld {
+                    Some([fx, fy, fb, fh]) => [
+                        x.round().min((fx + fb - b).floor()),
+                        y.round().min((fy + fh - h).floor()),
+                    ],
+                    None => [x.round(), y.round()],
+                };
+                [x, y, b, h]
+            }
+        } else if frei {
+            return Err(format!(
+                "`{feld}`: `an` fehlt. Ein {art} gehört an eine Zeichnung (`an`: ID oder Nummer, Punkte in ihrem Feld 0–100); ein Pfeil zwischen Kacheln ist `verbinde`."
+            ));
+        } else {
+            // Where it would like to lie, with a sketch's frame, and which way it gives way: 0 right, 1 down.
+            let (b, h) = (b + 2.0 * rand, h + kopf + rand);
+            let (mut k, weg) = if let Some(n) = &neben {
+                let w = finde(n, "neben")?;
+                let dy = match zeile.as_ref().map(|z| z.as_u64().map(|z| z as usize)) {
+                    None => 0.0,
+                    Some(Some(z)) if z < w.zeilen => w.kiste[3] * z as f64 / w.zeilen as f64,
+                    Some(_) => {
+                        return Err(format!(
+                            "`{feld}.zeile`: {} hat {} Zeilen (ab 0).",
+                            w.id, w.zeilen
+                        ))
+                    }
+                };
+                // Past a sketch's frame, not only its drawing.
+                let wp = w.platz();
+                ([wp[0] + wp[2] + ABSTAND, w.kiste[1] + dy, b, h], 0)
+            } else if let Some(u) = &unter {
+                let w = finde(u, "unter")?;
+                let wp = w.platz();
+                ([wp[0], wp[1] + wp[3] + ABSTAND, b, h], 1)
+            } else {
+                match letzte {
+                    // "Skizze und daneben 3D" (test Z1b, point 23): a legend or formula between
+                    // them must not push the model below everything.
+                    _ if art == "dreid" && skizze.is_some() => {
+                        let s = skizze.unwrap_or_default();
+                        ([s[0] + s[2] + ABSTAND, s[1], b, h], 0)
+                    }
+                    // A note (Merksatz, Schluss) starts its own row at the block's left edge (test Z1).
+                    Some(l) if art != "text" && l[0] + l[2] + ABSTAND + b <= start[0] + BREITE => {
+                        ([l[0] + l[2] + ABSTAND, reihe, b, h], 0)
+                    }
+                    _ => ([start[0], unten + ABSTAND, b, h], 1),
+                }
+            };
+            k[0] = k[0].round();
+            k[1] = k[1].round();
+            // Each move passes one more box and only goes one way, so this ends.
+            while let Some(im) = liegt.iter().map(Liegt::platz).find(|l| auf(&k, l)) {
+                k[weg] = (im[weg] + im[weg + 2] + ABSTAND).ceil();
+            }
+            letzte = Some(k);
+            if matches!(art.as_str(), "pfad" | "kasten" | "graph") {
+                skizze = Some(k);
+            }
+            if neben.is_some() || unter.is_some() || weg == 1 {
+                reihe = k[1];
+            }
+            [k[0] + rand, k[1] + kopf, b - 2.0 * rand, h - kopf - rand]
+        };
+        if !frei {
+            el.insert("x".into(), json!(kiste[0] as i64));
+            el.insert("y".into(), json!(kiste[1] as i64));
+        }
+        let neu = Liegt {
+            id: el.get("id").and_then(Value::as_str).unwrap_or("").into(),
+            kiste,
+            zeilen: zeilen(el),
+            rechnung: rechnung(el),
+            linie: linie(el),
+            art,
+            ich: false,
+        };
+        let p = neu.platz();
+        unten = unten.max(p[1] + p[3]);
+        liegt.push(neu);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    fn lege_alle(liegt: Vec<Liegt>, neu: &mut [Map<String, Value>]) -> Result<Vec<Kiste>, String> {
+        lege(liegt, neu.iter_mut().collect())?;
+        Ok(neu.iter().map(rahmen).collect())
+    }
+
+    fn alt(id: &str, kiste: Kiste) -> Liegt {
+        Liegt {
+            id: id.into(),
+            kiste,
+            art: "graph".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        }
+    }
+
+    #[test]
+    fn a_block_goes_below_everything_in_rows_and_nothing_overlaps() {
+        let liegt = vec![
+            alt("a", [10.0, 5.0, 40.0, 20.0]),
+            alt("b", [60.0, 0.0, 30.0, 50.0]),
+        ];
+        let mut neu = vec![
+            // His own coordinates do not count: this one would lie on `a`.
+            el(json!({"id": "1", "art": "graph", "x": 12, "y": 6, "b": 40, "h": 30})),
+            el(json!({"id": "2", "art": "rechnung", "zeilen": [{}, {}, {}]})),
+            el(json!({"id": "3", "art": "graph", "b": 40, "h": 20})),
+            el(json!({"id": "4", "art": "text", "text": "Merksatz"})),
+        ];
+        let k = lege_alle(liegt.clone(), &mut neu).unwrap();
+        // Below all that lies, at its left edge; the calculation right beside the graph.
+        assert_eq!(k[0][..2], [10.0, 54.0]);
+        assert_eq!(k[1][..2], [52.0, 54.0]);
+        // 40 more do not fit into 100: a new row below the highest of the first.
+        assert_eq!(k[2][..2], [10.0, 86.0]);
+        // The note starts its own row at the left edge, below the row before (test Z1).
+        assert_eq!(k[3][..2], [10.0, 108.0]);
+        let alle: Vec<Kiste> = liegt.iter().map(|l| l.kiste).chain(k).collect();
+        for (i, a) in alle.iter().enumerate() {
+            assert!(alle[i + 1..].iter().all(|b| !auf(a, b)), "{a:?} overlaps");
+        }
+        // The words of the tutor are gone, the log keeps its format.
+        assert!(neu.iter().all(|e| e["x"].is_i64() && e["y"].is_i64()));
+
+        let mut leer = vec![el(json!({"id": "1", "art": "formel", "formel": "E"}))];
+        assert_eq!(lege_alle(vec![], &mut leer).unwrap()[0][..2], [2.0, 2.0]);
+    }
+
+    #[test]
+    fn beside_and_below_give_way_until_the_place_is_free() {
+        let liegt = vec![
+            alt("a", [0.0, 0.0, 20.0, 20.0]),
+            alt("b", [22.0, 0.0, 20.0, 10.0]),
+            alt("c", [0.0, 22.0, 10.0, 10.0]),
+            Liegt {
+                id: "r".into(),
+                kiste: [0.0, 40.0, 40.0, 30.0],
+                art: "rechnung".into(),
+                zeilen: 3,
+                rechnung: String::new(),
+                linie: None,
+                ich: false,
+            },
+        ];
+        let mut neu = vec![
+            el(json!({"id": "1", "art": "kasten", "b": 5, "h": 5, "neben": "a"})),
+            el(json!({"id": "2", "art": "kasten", "b": 5, "h": 5, "unter": "a"})),
+            // A side calculation at the height of line 2 of 3.
+            el(json!({"id": "3", "art": "formel", "formel": "x", "neben": "r", "zeile": 2})),
+            el(json!({"id": "4", "art": "kasten", "b": 5, "h": 5, "unter": "3"})),
+        ];
+        let k = lege_alle(liegt, &mut neu).unwrap();
+        assert_eq!(k[0][..2], [44.0, 0.0], "past b");
+        assert_eq!(k[1][..2], [0.0, 34.0], "past c");
+        assert_eq!(k[2][..2], [42.0, 60.0]);
+        assert_eq!(k[3][..2], [42.0, 66.0], "an element of this call");
+        assert!(neu[2].get("neben").is_none() && neu[2].get("zeile").is_none());
+
+        let fehler = |v: Value| lege_alle(vec![alt("a", [0.0; 4])], &mut [el(v)]).unwrap_err();
+        assert!(fehler(json!({"art": "text", "text": "a", "neben": "z"})).contains("liegt nicht"));
+        assert!(
+            fehler(json!({"art": "text", "text": "a", "neben": "a", "zeile": 0}))
+                .contains("0 Zeilen")
+        );
+        assert!(
+            fehler(json!({"art": "text", "text": "a", "neben": "a", "unter": "a"}))
+                .contains("nur eines")
+        );
+    }
+
+    #[test]
+    fn the_lines_of_a_calculation_stand_one_under_the_other() {
+        let zeile = |id: &str, r: &str| {
+            el(json!({"id": id, "art": "zeile", "rechnung": r, "formel": "$a=b$"}))
+        };
+        let mut neu = vec![zeile("1", "r"), zeile("2", "r"), zeile("3", "s")];
+        let k = lege_alle(vec![alt("g", [0.0, 0.0, 30.0, 10.0])], &mut neu).unwrap();
+        assert_eq!(k[1][0], k[0][0]);
+        assert!(k[1][1] >= k[0][1] + k[0][3], "{k:?}");
+        // Another calculation is not a step of this one.
+        assert!(k[2][0] > k[0][0], "{k:?}");
+
+        // The next call goes on below the last line, not below everything.
+        let mut liegt: Vec<Liegt> = neu
+            .iter()
+            .zip(&k)
+            .map(|(e, &kiste)| Liegt {
+                id: e["id"].as_str().unwrap().into(),
+                kiste,
+                art: "zeile".into(),
+                zeilen: 0,
+                rechnung: rechnung(e),
+                linie: None,
+                ich: false,
+            })
+            .collect();
+        liegt.push(alt("hoch", [60.0, 0.0, 20.0, 80.0]));
+        let mut weiter = vec![zeile("4", "r")];
+        let k4 = lege_alle(liegt, &mut weiter).unwrap()[0];
+        assert_eq!(k4[0], k[0][0]);
+        assert!(k4[1] >= k[1][1] + k[1][3] && k4[1] < 80.0, "{k4:?}");
+    }
+
+    #[test]
+    fn labels_and_arrows_sit_on_the_drawing_they_belong_to() {
+        let skizze = Liegt {
+            id: "s".into(),
+            kiste: [10.0, 20.0, 40.0, 20.0],
+            art: "pfad".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        };
+        let mut neu = vec![
+            el(json!({"id": "1", "art": "text", "text": "Ladung", "an": "s"})),
+            el(json!({"id": "2", "art": "text", "text": "r", "an": "s", "punkt": [50, 0]})),
+            el(json!({"id": "3", "art": "pfeil", "an": "s", "von": [0, 50], "nach": [100, 100]})),
+            el(json!({"id": "4", "art": "strich", "an": "s", "punkte": [[25, 25], [50, 50]]})),
+            // The next tile keeps clear of the label too.
+            el(json!({"id": "5", "art": "graph", "b": 10, "h": 10, "neben": "s"})),
+        ];
+        let k = lege_alle(vec![skizze.clone()], &mut neu).unwrap();
+        assert_eq!(k[0][..2], [51.0, 29.0], "right beside it, at half height");
+        assert_eq!(k[1][..2], [30.0, 20.0]);
+        assert_eq!(neu[2]["von"], json!([10.0, 30.0]));
+        assert_eq!(neu[2]["nach"], json!([50.0, 40.0]));
+        assert_eq!(neu[3]["punkte"], json!([[20.0, 25.0], [30.0, 30.0]]));
+        assert!(neu[2].get("x").is_none() && neu[2].get("an").is_none());
+        assert!(k[4][0] >= k[0][0] + k[0][2]);
+
+        let fehler = |liegt: Liegt, v: Value| lege_alle(vec![liegt], &mut [el(v)]).unwrap_err();
+        let pfeil = json!({"art": "pfeil", "von": [0, 0], "nach": [5, 5]});
+        assert!(fehler(skizze.clone(), pfeil).contains("`an` fehlt"));
+        let weit = json!({"art": "pfeil", "an": "s", "von": [0, 0], "nach": [500, 5]});
+        assert!(fehler(skizze.clone(), weit).contains("0 bis 100"));
+        // Just past the edge means the edge (0.8, S5: 8 of 58 refusals).
+        let mut knapp = [el(
+            json!({"art": "pfeil", "an": "s", "von": [-5, 50], "nach": [110, 120]}),
+        )];
+        lege_alle(vec![skizze.clone()], &mut knapp).unwrap();
+        assert_eq!(knapp[0]["von"], json!([10.0, 30.0]));
+        assert_eq!(knapp[0]["nach"], json!([50.0, 40.0]));
+        // On a tile the surface would push the label away.
+        let kachel = json!({"art": "text", "text": "a", "an": "a"});
+        assert!(fehler(alt("a", [0.0; 4]), kachel).contains("nur an eine Zeichnung"));
+    }
+
+    #[test]
+    fn a_board_taller_than_wide_goes_on_in_a_new_column() {
+        // One column, taller than wide: the next block starts right of it, at the top.
+        let spalte = vec![
+            alt("a", [0.0, 0.0, 100.0, 40.0]),
+            alt("b", [0.0, 44.0, 100.0, 46.0]),
+        ];
+        let mut neu = vec![el(json!({"id": "1", "art": "formel", "formel": "E"}))];
+        assert_eq!(
+            lege_alle(spalte.clone(), &mut neu).unwrap()[0][..2],
+            [104.0, 0.0]
+        );
+
+        // Wide again: the next block goes below the last column, not below the first.
+        let mut zwei = spalte;
+        zwei.push(alt("c", [104.0, 0.0, 100.0, 40.0]));
+        let mut neu = vec![el(json!({"id": "1", "art": "formel", "formel": "E"}))];
+        assert_eq!(lege_alle(zwei, &mut neu).unwrap()[0][..2], [104.0, 44.0]);
+    }
+
+    #[test]
+    fn narrow_blocks_go_on_below_the_last_column_not_back_to_the_first() {
+        // Blocks 60 wide, one after the other (finding 1 of the review): they used to jump back.
+        let mut liegt: Vec<Liegt> = Vec::new();
+        let mut orte = Vec::new();
+        for i in 0..5 {
+            let mut neu = vec![el(
+                json!({"id": i.to_string(), "art": "graph", "b": 60, "h": 30}),
+            )];
+            let k = lege_alle(liegt.clone(), &mut neu).unwrap()[0];
+            orte.push([k[0], k[1]]);
+            liegt.push(alt(&i.to_string(), k));
+        }
+        assert_eq!(
+            orte,
+            [
+                [2.0, 2.0],
+                [2.0, 36.0],
+                [66.0, 2.0],
+                [66.0, 36.0],
+                [66.0, 70.0]
+            ]
+        );
+
+        // A stroke of his own right of the tutor's content: the next block stays below that content.
+        let mut liegt = vec![alt("a", [2.0, 2.0, 100.0, 40.0])];
+        liegt.push(Liegt {
+            art: "strich".into(),
+            ich: true,
+            ..alt("s", [300.0, 0.0, 50.0, 10.0])
+        });
+        let mut neu = vec![el(json!({"id": "1", "art": "graph", "b": 20, "h": 10}))];
+        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [2.0, 46.0]);
+
+        // Each block begins with a sketch: its head starts the column, not its drawing (review 2).
+        let mut liegt: Vec<Liegt> = Vec::new();
+        let mut orte = Vec::new();
+        for i in 0..4 {
+            let mut neu = vec![el(
+                json!({"id": i.to_string(), "art": "pfad", "b": 30, "h": 40}),
+            )];
+            let k = lege_alle(liegt.clone(), &mut neu).unwrap()[0];
+            orte.push([k[0], k[1]]);
+            liegt.push(Liegt {
+                art: "pfad".into(),
+                ..alt(&i.to_string(), k)
+            });
+        }
+        assert_eq!(orte, [[4.0, 5.0], [42.0, 5.0], [42.0, 54.0], [80.0, 5.0]]);
+    }
+
+    #[test]
+    fn the_head_of_a_sketch_stays_free() {
+        // The frame's title sits 3 units above the drawing: a new sketch leaves room for it ...
+        let mut neu = vec![el(json!({"id": "p", "art": "pfad", "b": 20, "h": 10}))];
+        let k = lege_alle(vec![alt("a", [0.0, 0.0, 100.0, 10.0])], &mut neu).unwrap()[0];
+        assert_eq!(k[..2], [2.0, 17.0]);
+        // ... and nothing is laid on the head of one that lies.
+        let skizze = Liegt {
+            art: "pfad".into(),
+            ..alt("p", [0.0, 20.0, 20.0, 10.0])
+        };
+        let mut neu = vec![el(
+            json!({"id": "1", "art": "kasten", "b": 20, "h": 2, "unter": "a"}),
+        )];
+        let liegt = vec![alt("a", [0.0, 0.0, 20.0, 15.0]), skizze.clone()];
+        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 34.0]);
+        // His own drawing has no frame.
+        let seine = Liegt {
+            ich: true,
+            ..skizze
+        };
+        let mut neu = vec![el(
+            json!({"id": "1", "art": "kasten", "b": 20, "h": 2, "unter": "a"}),
+        )];
+        let liegt = vec![alt("a", [0.0, 0.0, 20.0, 15.0]), seine];
+        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 17.0]);
+    }
+
+    #[test]
+    fn nothing_is_laid_on_the_frame_of_a_sketch() {
+        // Test Z1b (api-14, abo-26): the note below a sketch lay on the bottom of its frame, which
+        // the app draws 1.4 units left and right of the drawing and 1.2 below it.
+        let mut neu = vec![
+            el(json!({"id": "p", "art": "pfad", "b": 26, "h": 24})),
+            el(json!({"id": "t", "art": "text", "text": "Merksatz"})),
+            el(json!({"id": "f", "art": "formel", "formel": "E", "neben": "p"})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        let [px, py, pb, ph] = k[0];
+        assert!(k[1][1] >= py + ph + RAND + ABSTAND, "{k:?}");
+        assert!(k[2][0] >= px + pb + RAND + ABSTAND, "{k:?}");
+        // Its frame stays on the board's edge too.
+        assert!(px >= RAND && py >= KOPF, "{k:?}");
+    }
+
+    #[test]
+    fn a_3d_model_stands_beside_the_sketch_of_its_call() {
+        // Test Z1b, point 23 (abo): sketch, legend, formula, 3D; the legend opened a new row and
+        // the 3D went below everything, where the API (sketch, formula, 3D) had it beside the sketch.
+        let mut neu = vec![
+            el(json!({"id": "p", "art": "pfad", "b": 30, "h": 30})),
+            el(
+                json!({"id": "t", "art": "text", "b": 30, "text": "Rot: Ladung $q$. Pfeile: Feld $\\vec E$"}),
+            ),
+            el(
+                json!({"id": "f", "art": "formel", "formel": "$\\vec E(\\vec r)=\\dfrac{1}{4\\pi\\varepsilon_0}\\,\\dfrac{q}{r^2}\\,\\hat r$"}),
+            ),
+            el(json!({"id": "d", "art": "dreid", "b": 36, "h": 36})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        let (p, d) = (k[0], k[3]);
+        assert!(d[0] >= p[0] + p[2], "right of the sketch: {k:?}");
+        assert!(d[1] < p[1] + p[3], "at its height, not below it: {k:?}");
+        for (i, a) in k.iter().enumerate() {
+            assert!(
+                k[i + 1..].iter().all(|b| !auf(a, b)),
+                "{a:?} overlaps: {k:?}"
+            );
+        }
+    }
+
+    /// Z1d, point 23 (abo): run 1 drew the sketch as a `kasten` with the charge's circle `an` its
+    /// middle, the 3D went below; run 2 had sketch and 3D in a row, 72 units apart, a formula between.
+    #[test]
+    fn a_3d_model_stands_right_beside_its_sketch_and_a_part_sits_on_its_point() {
+        let formel = "$\\vec E = \\dfrac{q}{4\\pi\\varepsilon_0 r^2}\\hat r$";
+        let mut neu = vec![
+            el(json!({"id": "k", "art": "kasten", "b": 30, "h": 30, "titel": "Feld"})),
+            el(
+                json!({"id": "q", "art": "pfad", "b": 4, "h": 4, "d": "M 50 2 A 48 48 0 1 1 49.9 2 Z", "an": "k", "punkt": [50, 50]}),
+            ),
+            el(json!({"id": "f", "art": "formel", "formel": formel})),
+            el(json!({"id": "d", "art": "dreid", "b": 36, "h": 36})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        let (s, q, d) = (k[0], k[1], k[3]);
+        assert_eq!(
+            [q[0] + q[2] / 2.0, q[1] + q[3] / 2.0],
+            [s[0] + s[2] / 2.0, s[1] + s[3] / 2.0],
+            "the circle on the middle: {k:?}"
+        );
+        assert!(
+            d[0] >= s[0] + s[2] && d[0] <= s[0] + s[2] + 2.0 * ABSTAND,
+            "{k:?}"
+        );
+        assert_eq!(d[1], s[1], "{k:?}");
+
+        let mut neu = vec![
+            el(json!({"id": "p", "art": "pfad", "b": 30, "h": 30, "d": "M 0 0 L 100 100"})),
+            el(json!({"id": "t", "art": "text", "text": "q", "an": "p"})),
+            el(json!({"id": "f", "art": "formel", "formel": formel})),
+            el(json!({"id": "d", "art": "dreid", "b": 36, "h": 36})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        let (p, d) = (k[0], k[3]);
+        assert!(
+            d[0] - (p[0] + p[2]) <= 10.0,
+            "beside, not 72 units off: {k:?}"
+        );
+        for (i, a) in k.iter().enumerate().filter(|(i, _)| *i != 1) {
+            assert!(
+                k[i + 1..].iter().all(|b| !auf(a, b)),
+                "{a:?} overlaps: {k:?}"
+            );
+        }
+        // Z3-K, point 23: when the tutor puts `neben` a formula below the sketch on `dreid`, 3D
+        // still lands right beside the sketch, not diagonally below it.
+        let mut neu = vec![
+            el(json!({"id": "p", "art": "pfad", "b": 30, "h": 30, "d": "M 0 0 L 100 100"})),
+            el(json!({"id": "f", "art": "formel", "formel": formel, "unter": "p"})),
+            el(json!({"id": "d", "art": "dreid", "b": 36, "h": 36, "neben": "f"})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        let (p, d) = (k[0], k[2]);
+        assert!(d[0] >= p[0] + p[2], "right of sketch: {k:?}");
+        assert!(
+            d[1] < p[1] + p[3],
+            "same height as sketch, not below: {k:?}"
+        );
+        // Explicit `unter` on the sketch itself or on a `graph` is kept.
+        let mut neu = vec![
+            el(json!({"id": "p", "art": "pfad", "b": 30, "h": 30, "d": "M 0 0 L 100 100"})),
+            el(json!({"id": "d", "art": "dreid", "b": 36, "h": 36, "unter": "p"})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        assert!(k[1][1] >= k[0][1] + k[0][3], "below sketch: {k:?}");
+        let mut neu = vec![
+            el(json!({"id": "g", "art": "graph", "b": 30, "h": 24})),
+            el(json!({"id": "d", "art": "dreid", "b": 36, "h": 36, "unter": "g"})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        assert!(k[1][1] >= k[0][1] + k[0][3], "below graph: {k:?}");
+        // Newly laid `dreid` tiles smaller than 28×24 are refused.
+        let mut klein = vec![el(json!({"id": "d", "art": "dreid", "b": 16, "h": 16}))];
+        assert!(lege_alle(vec![], &mut klein)
+            .unwrap_err()
+            .contains("mindestens 28 mal 24"));
+    }
+
+    #[test]
+    fn a_label_stays_inside_its_drawing_and_off_its_arrows() {
+        let skizze = Liegt {
+            id: "s".into(),
+            kiste: [10.0, 20.0, 40.0, 20.0],
+            art: "pfad".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        };
+        let mut neu = vec![
+            // At the bottom edge it would hang out below the drawing.
+            el(json!({"id": "1", "art": "text", "text": "Q", "an": "s", "punkt": [50, 100]})),
+            // A steep arrow through the middle, then a label laid across it.
+            el(json!({"id": "2", "art": "pfeil", "an": "s", "von": [50, 100], "nach": [50, 0]})),
+            el(
+                json!({"id": "3", "art": "text", "text": "Wärme rein", "an": "s", "punkt": [45, 50]}),
+            ),
+        ];
+        let k = lege_alle(vec![skizze], &mut neu).unwrap();
+        assert!(k[0][1] + k[0][3] <= 40.0, "{:?}", k[0]);
+        assert!(k[2][0] > 30.0 && k[2][0] + k[2][2] <= 50.0, "{:?}", k[2]);
+        assert!(!quer(&[30.0, 40.0, 30.0, 20.0], &k[2]));
+    }
+
+    /// Befund 3 of the version test 0.8: in the lesson „Normale n“ sat on „Feld E“, „Fläche A“ on
+    /// „Flächenelement dA“. A label the tutor sets onto another of the same drawing moves off it.
+    #[test]
+    fn a_label_moves_off_the_labels_of_its_drawing() {
+        let skizze = Liegt {
+            id: "s".into(),
+            kiste: [10.0, 20.0, 40.0, 20.0],
+            art: "pfad".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        };
+        let name = |id: &str, text: &str, y: f64| {
+            el(
+                json!({"id": id, "art": "text", "text": text, "groesse": "klein", "an": "s", "punkt": [40, y]}),
+            )
+        };
+        let mut neu = vec![
+            name("1", "Feld $E$", 30.0),
+            name("2", "Normale $n$", 32.0),
+            name("3", "Fläche $A$", 30.0),
+        ];
+        let k = lege_alle(vec![skizze.clone()], &mut neu).unwrap();
+        for (i, a) in k.iter().enumerate() {
+            assert!(
+                auf(a, &skizze.kiste) && a[0] >= 10.0 && a[1] + a[3] <= 40.0,
+                "{a:?}"
+            );
+            for b in &k[i + 1..] {
+                assert!(!auf(a, b), "{a:?} on {b:?}");
+            }
+        }
+        // The first keeps the place it was given.
+        assert_eq!((k[0][0], k[0][1]), (26.0, 26.0));
+    }
+
+    #[test]
+    fn a_text_is_a_note_not_running_text() {
+        let lang = "Wort ".repeat(17);
+        let fehler =
+            lege_alle(vec![], &mut [el(json!({"art": "text", "text": lang}))]).unwrap_err();
+        assert!(
+            fehler.contains("elemente[0]") && fehler.contains("85 Zeichen"),
+            "{fehler}"
+        );
+        // Formulas are not counted: their source is long, what he reads is short.
+        let formel = format!("Es gilt ${}$ immer.", "\\alpha".repeat(30));
+        assert!(pruefe_merksatz(&formel).is_ok());
+        assert!(pruefe_merksatz(&"a".repeat(80)).is_ok());
+    }
+}

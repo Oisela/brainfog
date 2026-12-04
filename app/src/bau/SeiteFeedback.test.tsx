@@ -1,0 +1,51 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import type { FeedbackEintrag } from "../einstellungen/befehle";
+import { FeedbackListe } from "./SeiteFeedback";
+
+// Own entry, so the release editing the real list does not break this test.
+vi.mock("../neu/neuigkeiten", () => ({
+  NEUIGKEITEN: { "0.4.12": [{ id: "bau-bereich", titel: "Bau als eigener Bereich", satz: "Bau." }] },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const fb = (id: string, erstellt: string | null, status: FeedbackEintrag["status"], mehr: Partial<FeedbackEintrag> = {}): FeedbackEintrag => ({
+  id,
+  titel: `Titel ${id}`,
+  art: null,
+  erstellt,
+  ansicht: null,
+  status,
+  antwort: null,
+  antwort_am: null,
+  ...mehr,
+});
+
+const LISTE = [
+  fb("alt", "2026-11-01T10:00:00+01:00", "in-arbeit"),
+  fb("neu", "2026-11-12T10:00:00+01:00", "geplant", { ansicht: "bau/neuerungen", neuerung: "bau-bereich" }),
+  fb("mitte", "2026-11-05T10:00:00+01:00", "neu"),
+];
+
+describe("FeedbackListe als Tabelle", () => {
+  it("sorts newest first, by status on a click, and names a novelty as reference", async () => {
+    const ziel = document.createElement("div");
+    const root = createRoot(ziel);
+    await act(async () => root.render(<FeedbackListe liste={LISTE} jetzt={new Date(2026, 10, 12, 12)} />));
+    const ids = () => [...ziel.querySelectorAll("tbody tr")].map((z) => z.querySelector(".bau-text summary")!.textContent!.trim());
+    expect(ids()).toEqual(["Titel neu", "Titel mitte", "Titel alt"]);
+    const kopf = (name: string) => [...ziel.querySelectorAll<HTMLButtonElement>("th button")].find((b) => b.textContent?.startsWith(name))!;
+    await act(async () => kopf("Status").click());
+    expect(ids()).toEqual(["Titel mitte", "Titel neu", "Titel alt"]);
+    expect(kopf("Status").closest("th")!.getAttribute("aria-sort")).toBe("ascending");
+    await act(async () => kopf("Status").click());
+    expect(ids()).toEqual(["Titel alt", "Titel neu", "Titel mitte"]);
+    await act(async () => kopf("Datum").click());
+    expect(ids()).toEqual(["Titel neu", "Titel mitte", "Titel alt"]);
+    expect(ziel.textContent).toContain("Bau / Neuerungen · Neuerung: Bau als eigener Bereich");
+    act(() => root.unmount());
+  });
+});

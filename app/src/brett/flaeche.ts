@@ -1,0 +1,118 @@
+import type { BrettEreignis } from "./api";
+import { EINHEIT, huelle, type Kiste } from "./geometrie";
+import { explorerApi } from "../explorer/api";
+import type { Datei } from "../../../typen/Datei";
+import type { Farbe } from "../../../typen/Farbe";
+
+// The right-click menu on the plane and groups (0.8.9, A6; docs/nachbau/obsidian-canvas.md, Teile 6
+// und 7): what it lays and how a group finds its tiles. Behaviour after Obsidian Canvas, nothing taken from it.
+
+/** Board element `gruppe` (0.8.9, G1): a frame with a title; what belongs to it is never stored. */
+export interface GruppeEl {
+  art: "gruppe";
+  id: string;
+  titel?: string;
+  x: number;
+  y: number;
+  b: number;
+  h: number;
+  farbe?: Farbe;
+}
+
+// Not a type guard: `BrettLiegend` (generated) does not know the art yet, a guard would narrow to `never`.
+export const istGruppe = (el: { art: string }) => el.art === "gruppe";
+
+/** The title a group shows without one of its own. */
+export const GRUPPE = "Gruppe";
+
+/** How far a frame laid around tiles reaches past them, in units; the top leaves room for the title. */
+const RAND = 2;
+const KOPF = 4;
+
+/**
+ * The tiles of group `g` by where they lie (bretter.md: one wholly inside the frame belongs to it),
+ * in the measured world pixels of `kisten`; never the group itself.
+ */
+export function mitglieder(g: string, kisten: ReadonlyMap<string, Kiste>): string[] {
+  const r = kisten.get(g);
+  if (!r) return [];
+  const drin = (k: Kiste) => k.x >= r.x && k.y >= r.y && k.x + k.b <= r.x + r.b && k.y + k.h <= r.y + r.h;
+  return [...kisten].filter(([id, k]) => id !== g && drin(k)).map(([id]) => id);
+}
+
+/** A new group with `wer: ich`: around these boxes (world pixels) with a margin, or empty at world pixel (px, py). */
+export function gruppeLegen(id: string, um: Kiste[], px = 0, py = 0): BrettEreignis {
+  const k = huelle(um);
+  const rahmen = k
+    ? {
+        x: Math.floor(k.x / EINHEIT) - RAND,
+        y: Math.floor(k.y / EINHEIT) - KOPF,
+        b: Math.ceil(k.b / EINHEIT) + 2 * RAND,
+        h: Math.ceil(k.h / EINHEIT) + KOPF + RAND,
+      }
+    : { x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 40, h: 30 };
+  return { art: "brett_lege", wer: "ich", element: { art: "gruppe", id, titel: GRUPPE, ...rahmen } };
+}
+
+/** His new title for a group (point 37): one line of at most 60 characters; `null` for a blank one or the same. */
+export function titelNeu(g: GruppeEl, text: string): BrettEreignis | null {
+  const t = [...text.replace(/\s+/g, " ").trim()].slice(0, 60).join("");
+  return !t || t === (g.titel ?? GRUPPE) ? null : { art: "brett_aendere", wer: "ich", id: g.id, felder: { titel: t } };
+}
+
+/** Sizes of a tile laid from the menu, in units; a note as `kacheln::karte_anlegen` lays a new card. */
+const GROESSE = { notiz: [26, 14], pdf: [40, 52], brett: [30, 20] } as const;
+
+/** A note, a PDF or a whiteboard from the Cortex as a tile with `wer: ich`, its top left at world pixel (px, py). */
+export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number, py: number, id: string): BrettEreignis {
+  const [b, h] = GROESSE[art];
+  return { art: "brett_lege", wer: "ich", element: { art, id, ziel, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b, h } };
+}
+
+/** The dot grid of the plane, in world pixels (`BrettFlaeche`, `raster`). */
+export const RASTER = 40;
+
+/**
+ * Where a tile with box `k` dragged by (dx, dy) world pixels comes to rest (point 33): with `objekte`
+ * an edge or middle closer than `fang` to one of `andere` snaps to it, else with `raster` its corner
+ * to the dot grid; each axis on its own.
+ */
+export function einrasten(k: Kiste, dx: number, dy: number, andere: Kiste[], an: { raster: boolean; objekte: boolean }, fang = 8): [number, number] {
+  const achse = (start: number, groesse: number, d: number, linien: number[]) => {
+    const ort = start + d;
+    if (an.objekte) {
+      let best: number | null = null;
+      for (const kante of [0, groesse / 2, groesse]) {
+        for (const l of linien) {
+          const n = l - kante - ort;
+          if (Math.abs(n) <= fang && (best === null || Math.abs(n) < Math.abs(best))) best = n;
+        }
+      }
+      if (best !== null) return d + best;
+    }
+    return an.raster ? Math.round(ort / RASTER) * RASTER - start : d;
+  };
+  return [
+    achse(k.x, k.b, dx, andere.flatMap((o) => [o.x, o.x + o.b / 2, o.x + o.b])),
+    achse(k.y, k.h, dy, andere.flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])),
+  ];
+}
+
+/** Pictures the core stores under `anhang/wb/` (`brett_bild_ablegen`), by their ending. */
+export const BILD = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" } as const;
+const endung = (pfad: string) => pfad.split(".").at(-1)!.toLowerCase();
+
+/**
+ * The files of the Cortex `cortex` on this device for "… aus Cortex hinzufügen" (points 30, 31):
+ * notes (`.md`), or media (PDFs and pictures). One filed to it or lying in its folder; without a
+ * Cortex (a board of the tutor) all of them.
+ */
+export async function cortexDateien(cortex: string | undefined, art: "notiz" | "medien"): Promise<{ vault: string; datei: Datei }[]> {
+  const passt = (d: Datei) =>
+    d.da &&
+    (!cortex || d.cortex === cortex || d.pfad.startsWith(`${cortex}/`)) &&
+    (art === "notiz" ? endung(d.pfad) === "md" : endung(d.pfad) === "pdf" || Object.hasOwn(BILD, endung(d.pfad)));
+  const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+  const listen = await Promise.all(vaults.map(async (v) => (await explorerApi.baum(v.id)).dateien.filter(passt).map((datei) => ({ vault: v.id, datei }))));
+  return listen.flat().sort((a, b) => a.datei.pfad.localeCompare(b.datei.pfad));
+}

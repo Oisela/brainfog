@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mathematische Herleitung",
+  "description": "Schrittweises Aufdecken einer mathematischen Herleitung mit Formeln, Erklärungen und Hinweisen. Der Übergang zwischen zwei Schritten wird animiert: Teile, die in beiden Formeln mit derselben Marke \\htmlClass{t-name}{…} stehen, wandern an ihren neuen Platz, alles andere blendet aus bzw. ein. Ohne Marken wird weich überblendet.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schritte"],
+  "properties": {
+    "titel": {
+      "type": "string",
+      "maxLength": 100,
+      "examples": ["Wellengleichung aus ebenem Wellenansatz"]
+    },
+    "ziel": {
+      "type": "string",
+      "maxLength": 200,
+      "examples": ["Beweis, dass der Kosinusansatz die Wellengleichung löst"]
+    },
+    "schritte": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["formel"],
+        "properties": {
+          "formel": {
+            "type": "string",
+            "description": "KaTeX in $…$. Optional Teile markieren: \\htmlClass{t-name}{…} (Name aus a-z, 0-9, -). Gleicher Name im vorigen Schritt = derselbe Term, er wandert. Beispiel Wurzel ziehen: aus $\\htmlClass{t-w}{w(z)}^2 = \\htmlClass{t-w0}{w_0}^2 \\left(\\htmlClass{t-b}{1 + \\frac{z^2}{z_0^2}}\\right)$ wird $\\htmlClass{t-w}{w(z)} = \\htmlClass{t-w0}{w_0} \\sqrt{\\htmlClass{t-b}{1 + \\frac{z^2}{z_0^2}}}$: w(z), w_0 und der Klammerinhalt wandern, die Quadrate und Klammern blenden aus, die Wurzel blendet ein.",
+            "minLength": 1,
+            "maxLength": 500,
+            "examples": ["$E(z, t) = E_0 \\cos(k z - \\omega t)$"]
+          },
+          "erklaerung": {
+            "type": "string",
+            "maxLength": 500,
+            "examples": ["Ansatz: ebene Welle in Ausbreitungsrichtung $z$."]
+          },
+          "hinweis": {
+            "type": "string",
+            "maxLength": 300,
+            "examples": ["Kettenregel anwenden."]
+          },
+          "nummer": {
+            "type": "string",
+            "maxLength": 20,
+            "examples": ["(1)"]
+          }
+        }
+      }
+    }
+  }
+}

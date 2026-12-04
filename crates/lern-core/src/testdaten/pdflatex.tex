@@ -1,0 +1,12 @@
+% Source of pdflatex.pdf, the fixture of a real script for the PDF notes (audit 0.6, finding 17).
+% pdfTeX writes PDF 1.5+ with object streams and an xref stream, as every lecture script has;
+% hyperref adds the outline and links a script has. Kept to few fonts, so the file stays small.
+% Build: pdflatex pdflatex.tex (twice, for the reference)
+\documentclass{article}
+\usepackage{hyperref}
+\pagestyle{empty}
+\begin{document}
+Der Fluss durch eine Kugel ist $Q/\epsilon$.\label{eins}
+\newpage
+Siehe Seite~\pageref{eins}.
+\end{document}

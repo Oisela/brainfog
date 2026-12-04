@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Host page of a tafel (docs/format/tafeln.md): the applet frame page (read the notes in
+      frame.html first) with the same CSP and two additions for pages the tutor writes, both only
+      from the app itself: 'unsafe-inline' styles for <style> and style=, and fonts for KaTeX.
+      Scripts stay as strict as for applets: the page's own scripts come as tafel.js through the
+      asset protocol, whose scope allows only `tafeln/*/tafel.js` besides the applets.
+      This file must never hold an inline <style> or <script>: Tauri would put its hash or nonce
+      into the CSP, and a hash switches 'unsafe-inline' off.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' tauri://localhost http://tauri.localhost asset: http://asset.localhost; style-src 'self' 'unsafe-inline' tauri://localhost http://tauri.localhost; font-src 'self' tauri://localhost http://tauri.localhost; img-src data:; frame-src 'none'; child-src 'none'; worker-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tafel</title>
+  </head>
+  <body>
+    <!-- Order matters: the hardening runs before frame.js inserts the markup and the scripts. -->
+    <script src="haertung.js"></script>
+    <script src="frame.js"></script>
+  </body>
+</html>

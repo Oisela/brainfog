@@ -1,0 +1,596 @@
+/* "Fächer": subject cards (overview) and the subject view with chapter tabs. */
+.faecher-neu select,
+.fach-ansicht .brotkrumen select {
+  max-width: min(100%, 24em);
+}
+
+.blatt-kapitel {
+  margin-block: var(--s3);
+}
+.blatt-kapitel h4 {
+  margin-block: 0 var(--s2);
+}
+.blatt-raster,
+.blatt-punkte {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* One row per sheet, closed (0.8.21, A3): "zugeklappt und übersichtlich". */
+.blatt-raster {
+  display: grid;
+  gap: var(--s2);
+}
+.blatt-raster-offen {
+  grid-column: 1 / -1;
+}
+.blatt-kachel-karte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--muted);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.blatt-kachel-karte.blatt-angefangen {
+  border-top-color: var(--farbe-hilfe);
+}
+.blatt-kachel-karte.blatt-fertig {
+  border-top-color: var(--accent);
+}
+.blatt-kachel-karte h5 {
+  margin: 0;
+  font-size: var(--t-m);
+}
+.blatt-punkte,
+.blatt-kachel-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.blatt-kachel-aktionen {
+  margin-left: auto;
+}
+.blatt-punkte li {
+  width: 0.65em;
+  height: 0.65em;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+.blatt-punkte .allein {
+  background: var(--farbe-allein);
+  border-color: var(--farbe-allein);
+}
+.blatt-punkte .hilfe,
+.blatt-punkte .uebung-gezeigt {
+  background: var(--farbe-hilfe);
+  border-color: var(--farbe-hilfe);
+}
+/* Done on the whiteboard counts like done (0.8.21, A3); the boxes inside tell which way. */
+.blatt-punkte .uebung-gerechnet,
+.blatt-punkte .uebung-uebersprungen,
+.blatt-punkte .uebung-erklaert {
+  background: var(--farbe-allein);
+  border-color: var(--farbe-allein);
+}
+.blatt-pdf-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(90vw, 64em);
+  max-width: min(90vw, 64em);
+  height: 85vh;
+  background: var(--sheet);
+  padding: var(--s3);
+}
+
+.bewegt,
+.kaputt ul,
+.themen-liste,
+.zaehler {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---- Stage bar with counts ---- */
+.stufen-balken {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.zaehler {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+.zaehler li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.zaehler b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.zaehler .mk {
+  width: 20px;
+  height: 16px;
+  font-size: var(--t-xs);
+}
+.zaehler li.null {
+  opacity: 0.55;
+}
+
+.nr {
+  font-family: var(--sans);
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+/* ---- Subject view ---- */
+.brotkrumen {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  color: var(--muted);
+}
+.fach-ansicht > .stufen-balken {
+  margin-top: var(--s2);
+}
+.fach-ansicht .reiter {
+  margin-top: var(--s6);
+}
+.reiter-extra {
+  margin-left: auto;
+}
+
+.kapitel-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  margin: var(--s4) 0 var(--s2);
+}
+.kapitel-stand {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+/* Topics fill the page in as many columns as stay readable, read row by row. */
+.themen-liste {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr));
+  gap: 0 var(--s6);
+  align-items: start;
+}
+.thema-zeile {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  transition: background-color 0.15s ease-out;
+}
+.thema-zeile:hover {
+  background: var(--faint);
+}
+.thema-zeile:hover > .nr {
+  color: var(--ink);
+}
+.thema-zeile.ist-naechstes {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.thema-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.thema-titel {
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.thema-zeile .lernpfad {
+  font-size: var(--t-s);
+}
+
+/* ---- Below the cards ---- */
+.bewegt-block {
+  margin-top: var(--s8);
+}
+.bewegt-block h2 {
+  margin-bottom: var(--s2);
+}
+.bewegt li + li {
+  margin-top: var(--s1);
+}
+.kaputt {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+
+/* The heading only takes the start focus; it is no control, so no ring. */
+.faecher h1:focus-visible {
+  outline: none;
+}
+
+@media (max-width: 560px) {
+  .thema-zeile {
+    grid-template-columns: 2.6em minmax(0, 1fr) auto;
+  }
+  .thema-zeile .lernpfad {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+}
+
+/* Examiner, aids, further dates: only there when the subject states them. */
+.fach-angaben {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s6);
+  margin: var(--s2) 0 0;
+}
+.fach-angaben > div {
+  display: flex;
+  gap: var(--s2);
+  min-width: 0;
+}
+.fach-angaben dt {
+  color: var(--muted);
+}
+.fach-angaben dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Editing a subject ---- */
+.brotkrumen-aktion {
+  margin-left: auto;
+}
+.pruefungsangaben {
+  flex: 1 0 100%;
+}
+.pruefungsangaben > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.pruefungsangaben > summary:hover {
+  color: var(--ink);
+}
+.pruefungsangaben-felder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s3) var(--s6);
+  margin-top: var(--s3);
+}
+.pruefungsangaben-felder label,
+.termine,
+.thema-neu label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.termine {
+  margin-top: var(--s3);
+  align-items: flex-start;
+}
+.termine ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.termine li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-bottom: var(--s2);
+}
+.thema-neu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3) var(--s4);
+  margin-top: var(--s4);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.thema-neu input {
+  min-width: 16em;
+}
+.thema-neu > p {
+  flex: 1 0 100%;
+}
+
+/* Dragging a topic: the handle, the row under way, and a line where it would land. */
+.thema-zeile .nr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+button.griff {
+  min-width: 0;
+  min-height: 0;
+  width: 20px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+button.griff:hover {
+  color: var(--ink);
+}
+button.griff:active:not(:disabled) {
+  cursor: grabbing;
+  transform: none;
+}
+.thema-zeile.zieht {
+  opacity: 0.5;
+}
+.thema-zeile.abwurf-vor {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.themen-liste.abwurf-ende > .thema-zeile:last-child {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.reiter > button.abwurf {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.thema-kapitel {
+  align-self: flex-start;
+  margin-top: var(--s1);
+  max-width: 100%;
+  font-size: var(--t-xs);
+}
+.fach-bearbeiten {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3) var(--s6);
+  padding: var(--s3) var(--s4);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-md);
+}
+.fach-bearbeiten label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.bearbeitfeld {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.bearbeitfeld input[type="text"] {
+  min-width: 16em;
+  max-width: 100%;
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+}
+.bearbeitfeld.gross input {
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  font-weight: 700;
+  min-width: 18em;
+}
+.thema-zeile .bearbeitfeld input {
+  width: 100%;
+}
+
+.thema-knoepfe {
+  display: inline-flex;
+  gap: var(--s2);
+}
+/* Moving a topic in edit mode: two square buttons of the one button height. */
+.thema-knoepfe button.verschieben {
+  width: var(--knopf-h);
+  padding: 0;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.kapitel-titel .bearbeitfeld input[type="text"] {
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  font-weight: 700;
+}
+.thema-zeile .applet-knopf {
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+/* ---- Tabs of a subject (above the chapter tabs): underlined, calmer than chapters ---- */
+.fach-reiter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+/* Quiet until it is of use, like the shortcuts of the sidebar. */
+.fach-reiter > button > kbd {
+  opacity: 0;
+}
+.fach-reiter > button:hover > kbd,
+.fach-reiter > button:focus-visible > kbd {
+  opacity: 1;
+}
+.fach-reiter > button.fach-reiter-neu {
+  margin-left: auto;
+  font-weight: 400;
+}
+.jetzt-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.jetzt-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.jetzt-name {
+  font-weight: 600;
+}
+.prio-wahl {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.prio-wahl select {
+  min-height: 0;
+  height: var(--knopf-h-klein);
+  font-size: var(--t-s);
+}
+.fach-reiter > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: var(--s1) 0 var(--s2);
+  color: var(--muted);
+  font-weight: 600;
+}
+.fach-reiter > button:hover {
+  background: none;
+  color: var(--ink);
+}
+.fach-reiter > button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.fach-reiter > button[aria-selected="true"] .symbol {
+  color: var(--accent);
+}
+.fach-reiter + .reiter,
+.fach-reiter + [role="tabpanel"] {
+  margin-top: var(--s4);
+}
+
+/* The topic title starts its learning path. */
+.thema-zeile button.thema-titel {
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  font-weight: 600;
+  color: var(--ink);
+}
+.thema-zeile button.thema-titel:hover {
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.aufgaben-knopf .anzahl {
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+.thema-aufgaben {
+  grid-column: 2 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--s1);
+}
+.thema-aufgaben li {
+  display: flex;
+  gap: var(--s3);
+  align-items: baseline;
+  padding: 2px 0;
+}
+.thema-hinweis {
+  margin-top: var(--s3);
+}
+
+/* ---- Tasks of past exams ---- */
+.nie-gefragt {
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--due);
+  margin-bottom: var(--s4);
+}
+.aufgaben-block + .aufgaben-block {
+  margin-top: var(--s6);
+}
+.aufgaben-block h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid var(--ink);
+}
+.aufgaben-einschaetzung {
+  margin: var(--s1) 0 0;
+}
+.aufgaben-block ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.aufgaben-block li {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto;
+  gap: var(--s3);
+  align-items: baseline;
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.aufgabe-themen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.chip {
+  display: inline-block;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.punkte {
+  font-family: var(--sans);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- "Anschauen": tafeln and applets of a topic ---- */
+.anschauen-art {
+  flex: none;
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s1);
+}
+.anschauen-ohne {
+  margin-top: var(--s5);
+}
+.anschauen-ohne .thema-aufgaben {
+  padding-left: 0;
+}

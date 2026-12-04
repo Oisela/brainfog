@@ -1,0 +1,120 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { BlattVorschau } from "../../../../typen/BlattVorschau";
+import type { BlattWahl } from "../../../../typen/BlattWahl";
+import type { BrettSicht } from "../../../../typen/BrettSicht";
+import type { KlickKarte } from "../../../../typen/KlickKarte";
+import type { PanelStand } from "../typen";
+import { einrichten } from "../verbindungen";
+import { stueckOderVorschau, type Vorschau } from "../../brett/vorschau";
+
+export type { BlattVorschau, BlattWahl, KlickKarte };
+
+/** Mirrors `lern_mcp::tutor::Vorhaben`: a write that waits for a click. */
+export interface Vorhaben {
+  id: string;
+  titel: string;
+  art: string;
+  vorschau: string;
+}
+
+/** `PanelStand` and the connection of the free tutor (`tutor_frei.rs`, `FreiStand`). */
+export interface FreiStand extends PanelStand {
+  /** "Claude-Abo · Opus 5.5"; `null` without a connection. */
+  verbindung?: string | null;
+  /** A running question can be ended (only on the subscription). */
+  abbrechbar?: boolean;
+}
+
+/** Unsent pen strokes of the open whiteboard as PNG base64 and one-line position (0.6, A7). */
+export interface StiftBild {
+  bild: string;
+  ort: string;
+}
+
+/** Where the learner is; the shell looks the IDs up and keeps only what it finds. */
+export interface FreiKontext {
+  ansicht: string;
+  fach: string | null;
+  blatt: string | null;
+  /** The board on screen and the step he sees (B7); the shell looks it up like the rest. */
+  brett?: BrettSicht | null;
+  /** Fixed ID of the Markdown file open in the Explorer (`lern_core::dateien`). */
+  datei?: string | null;
+  /** Unsent pen strokes of the open whiteboard (0.6, A7). */
+  stift?: StiftBild | null;
+  /** What "Frage dazu" points at (`kennung`), sent unseen beside the question (finding 6). */
+  bezug?: string;
+}
+
+let offen: string | null = null;
+
+/** Reports the open Explorer Markdown file ID to the tutor bar (`null` when none is open). */
+export function meldeOffeneDatei(id: string | null): void {
+  offen = id;
+}
+
+/** Fixed ID of the Markdown file currently open in the Explorer, if any. */
+export const offeneDatei = (): string | null => offen;
+
+export interface FreiErgebnis {
+  text: string;
+  abgelehnt: boolean;
+  kosten_usd: number;
+  warnungen: string[];
+  karten: KlickKarte[];
+  vorhaben: Vorhaben[];
+}
+
+/** A sheet as the app read it: its text, or pictures as base64 when it has none. */
+export interface BlattDatei {
+  name: string | null;
+  text: string | null;
+  fotos: string[];
+}
+
+export interface BlattGelesen {
+  schluessel: string;
+  vorschau: BlattVorschau;
+  kosten_usd: number;
+  warnungen: string[];
+}
+
+export interface BlattEingetragen {
+  blatt: string;
+  fach: string;
+}
+
+/** The commands of `app/src-tauri/src/tutor_frei.rs`. An interface, so tests need no shell. */
+export interface FreiApi {
+  stand(): Promise<FreiStand>;
+  frage(frage: string, kontext: FreiKontext, stueck: (text: string) => void): Promise<FreiErgebnis>;
+  /** A new chat; the old one stays in the log. */
+  leeren(): Promise<void>;
+  /** Goes on with an earlier chat. Reads only, the next `stand` shows it. */
+  oeffnen(id: string): Promise<void>;
+  /** Takes a chat out of the list. */
+  loeschen(id: string): Promise<void>;
+  vorhabenAusfuehren(id: string): Promise<void>;
+  vorhabenVerwerfen(id: string): Promise<void>;
+  blattLesen(datei: BlattDatei): Promise<BlattGelesen>;
+  blattEintragen(schluessel: string, wahl: BlattWahl): Promise<BlattEingetragen>;
+  /** Ends a running question on the Claude subscription. */
+  abbrechen(): Promise<void>;
+}
+
+export const tauriFreiApi: FreiApi = {
+  stand: () => einrichten().then(() => invoke<FreiStand>("tutor_frei_stand")),
+  frage: (frage, kontext, stueck) => {
+    const kanal = new Channel<{ text: string; vorschau?: Vorschau }>();
+    kanal.onmessage = (m) => stueckOderVorschau(m, stueck);
+    return invoke<FreiErgebnis>("tutor_frei_frage", { frage, kontext, kanal });
+  },
+  leeren: () => invoke<void>("tutor_frei_leeren"),
+  oeffnen: (id) => invoke<void>("tutor_frei_oeffnen", { id }),
+  loeschen: (id) => invoke<void>("tutor_frei_loeschen", { id }),
+  vorhabenAusfuehren: (id) => invoke<void>("tutor_vorhaben_ausfuehren", { id }),
+  vorhabenVerwerfen: (id) => invoke<void>("tutor_vorhaben_verwerfen", { id }),
+  blattLesen: (datei) => invoke<BlattGelesen>("tutor_blatt_lesen", { datei }),
+  blattEintragen: (schluessel, wahl) => invoke<BlattEingetragen>("tutor_blatt_eintragen", { schluessel, wahl }),
+  abbrechen: () => invoke<void>("tutor_frei_abbrechen"),
+};

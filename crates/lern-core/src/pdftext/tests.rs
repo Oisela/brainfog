@@ -1,0 +1,175 @@
+use super::*;
+use crate::index::Index;
+use crate::Id;
+
+const FACH: &str = "01M61H2CE45YKR6N0PCTWSMM3C";
+
+fn vault_mit_uni() -> (tempfile::TempDir, Vault, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(&dir.path().join("v")).unwrap();
+    let uni = dir.path().join("uni");
+    std::fs::create_dir_all(uni.join("Optik")).unwrap();
+    std::fs::create_dir_all(uni.join("Altklausuren")).unwrap();
+    std::fs::write(uni.join("Optik/Skript.pdf"), "pdf").unwrap();
+    std::fs::write(uni.join("Altklausuren/SoSe.pdf"), "pdf").unwrap();
+    pdf::ordner_hinzufuegen(&v, &uni).unwrap();
+    (dir, v, uni)
+}
+
+fn seite(seite: u32, text: &str) -> SeitenText {
+    SeitenText {
+        seite,
+        text: text.into(),
+    }
+}
+
+fn zurueckhalten(v: &Vault, link: &str) {
+    let fach = v.path("faecher").join(format!("{FACH}-optik"));
+    let ordner = fach.join("pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        fach.join("fach.md"),
+        format!("---\nid: {FACH}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        ordner.join("p.md"),
+        format!("---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: SoSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: {link}\nteilaufgaben: []\n---\n", Id::new()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn what_is_read_once_is_not_open_until_the_file_changes() {
+    let (_d, v, uni) = vault_mit_uni();
+    let mut offen_jetzt = offen(&v).unwrap();
+    offen_jetzt.sort();
+    assert_eq!(offen_jetzt, ["Altklausuren/SoSe.pdf", "Optik/Skript.pdf"]);
+
+    ablegen(
+        &v,
+        "Optik/Skript.pdf",
+        &[seite(1, " Fresnel "), seite(2, " "), seite(3, "Beugung")],
+    )
+    .unwrap();
+    assert_eq!(offen(&v).unwrap(), ["Altklausuren/SoSe.pdf"]);
+    let (kopf, seiten) = lesen(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!((kopf.titel.as_str(), kopf.seiten), ("Skript", 3));
+    assert_eq!(seiten, [seite(1, "Fresnel"), seite(3, "Beugung")]);
+
+    // A scan has no text; it is kept too, so it is not read again and again.
+    ablegen(&v, "Altklausuren/SoSe.pdf", &[]).unwrap();
+    assert!(offen(&v).unwrap().is_empty());
+    assert_eq!(lesen(&v, "Altklausuren/SoSe.pdf").unwrap().unwrap().1, []);
+
+    std::fs::write(uni.join("Optik/Skript.pdf"), "neue fassung").unwrap();
+    assert_eq!(offen(&v).unwrap(), ["Optik/Skript.pdf"]);
+
+    // Nothing of it goes into the vault's git: no source object, no file outside `.lern/`.
+    assert!(v.root().join(".lern/pdf-text").is_dir());
+    assert!(crate::objekte::list(&v, crate::objekte::Typ::Quelle)
+        .unwrap()
+        .0
+        .is_empty());
+    assert!(crate::quelltext::liste(&v)
+        .unwrap()
+        .iter()
+        .all(|q| q.id.is_none()));
+    assert!(lesen(&v, "Optik/Fehlt.pdf").unwrap().is_none());
+    assert!(ablegen(&v, "Optik/Fehlt.pdf", &[seite(1, "x")]).is_err());
+}
+
+#[test]
+fn an_exam_kept_back_is_never_read_or_shown() {
+    let (_d, v, _uni) = vault_mit_uni();
+    ablegen(
+        &v,
+        "Altklausuren/SoSe.pdf",
+        &[seite(1, "Aufgabe 1: Gitter")],
+    )
+    .unwrap();
+    let textdatei = datei(&v, "Altklausuren/SoSe.pdf");
+    assert!(textdatei.is_file());
+    zurueckhalten(&v, "sose.pdf#page=2");
+    assert_eq!(offen(&v).unwrap(), ["Optik/Skript.pdf"]);
+    assert!(!textdatei.exists(), "its old text is gone too");
+    assert!(ablegen(&v, "Altklausuren/SoSe.pdf", &[seite(1, "x")]).is_err());
+    assert!(lesen(&v, "Altklausuren/SoSe.pdf").is_err());
+}
+
+#[test]
+fn the_text_of_a_vanished_pdf_goes_unless_a_folder_is_missing() {
+    let (d, v, uni) = vault_mit_uni();
+    ablegen(&v, "Optik/Skript.pdf", &[seite(1, "Fresnel")]).unwrap();
+    std::fs::remove_file(uni.join("Optik/Skript.pdf")).unwrap();
+    // A second folder that is not there (drive not mounted): nothing is dropped.
+    let weg = d.path().join("usb");
+    std::fs::create_dir_all(&weg).unwrap();
+    pdf::ordner_hinzufuegen(&v, &weg).unwrap();
+    std::fs::remove_dir(&weg).unwrap();
+    offen(&v).unwrap();
+    assert!(datei(&v, "Optik/Skript.pdf").is_file());
+    // An empty folder is a mount point without its drive: nothing is dropped either.
+    std::fs::create_dir_all(&weg).unwrap();
+    offen(&v).unwrap();
+    assert!(datei(&v, "Optik/Skript.pdf").is_file());
+    pdf::ordner_entfernen(&v, &weg).unwrap();
+    offen(&v).unwrap();
+    assert!(!datei(&v, "Optik/Skript.pdf").exists());
+}
+
+#[test]
+fn the_search_index_finds_the_text_of_a_pdf() {
+    let (_d, v, _uni) = vault_mit_uni();
+    ablegen(
+        &v,
+        "Optik/Skript.pdf",
+        &[seite(4, "Die Fresnelsche Zonenplatte")],
+    )
+    .unwrap();
+    let mut idx = Index::open(&v).unwrap();
+    idx.refresh().unwrap();
+    let hits = idx.search("Zonenplatte", 5).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].typ.as_deref(), Some("pdf"));
+    assert_eq!(kopf(&v, &hits[0].pfad).unwrap().quelle, "Optik/Skript.pdf");
+
+    // Read again: the index follows on the next refresh, and a rebuild keeps it.
+    ablegen(&v, "Optik/Skript.pdf", &[seite(1, "Huygens")]).unwrap();
+    idx.refresh().unwrap();
+    assert!(idx.search("Zonenplatte", 5).unwrap().is_empty());
+    assert_eq!(idx.rebuild().unwrap(), 1);
+    assert_eq!(idx.search("Huygens", 5).unwrap().len(), 1);
+    assert!(kopf(&v, "notizen/x.md").is_none());
+}
+
+/// Test F41: a PDF the app has not read yet is read at once, only the pages asked for, and not
+/// kept (the app's pdf.js reads it whole later).
+#[test]
+fn pages_not_read_yet_are_read_at_once() {
+    let (_d, v, uni) = vault_mit_uni();
+    std::fs::write(
+        uni.join("Optik/Skript.pdf"),
+        crate::testvault::pdf("Skript", 3),
+    )
+    .unwrap();
+    let (kopf, seiten) = sofort(&v, "Skript.pdf", 2, 5).unwrap().unwrap();
+    assert_eq!(
+        (kopf.quelle.as_str(), kopf.titel.as_str(), kopf.seiten),
+        ("Optik/Skript.pdf", "Skript", 3)
+    );
+    assert_eq!(seiten.iter().map(|s| s.seite).collect::<Vec<_>>(), [2, 3]);
+    assert!(seiten[0].text.contains("Seite 2"), "{seiten:?}");
+    assert!(lesen(&v, "Optik/Skript.pdf").unwrap().is_none(), "not kept");
+    let (_, eine) = sofort(&v, "Skript.pdf", 1, 0).unwrap().unwrap();
+    assert_eq!(
+        eine.len(),
+        1,
+        "one more than asked for, for `weiter_ab_seite`"
+    );
+    assert!(sofort(&v, "Fehlt.pdf", 1, 2).unwrap().is_none());
+    // Not a PDF inside: nothing to read, no error for the tutor to stop at.
+    assert!(sofort(&v, "Altklausuren/SoSe.pdf", 1, 2).unwrap().is_none());
+    zurueckhalten(&v, "skript.pdf");
+    assert!(sofort(&v, "Optik/Skript.pdf", 1, 2).is_err());
+}

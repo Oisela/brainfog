@@ -1,0 +1,2682 @@
+//! Files in the user's own folders (a Google Drive folder, a "Datei-Vault"), see
+//! `docs/format/dateien.md`. The folder holds only a small recognition file; what the app knows
+//! about each file lives as events in `dateien/` of the Git vault and is recomputed from them.
+//! Files there are plain files: no frontmatter, no ID in the name, and they are never read here.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::atomic::{read_json_object, write_atomic_new, write_json};
+use crate::error::{io, Error, Result};
+use crate::log::{self, Event};
+use crate::vault::LOCAL_DIR;
+use crate::{Id, Vault};
+
+pub mod tutor;
+
+/// Log folder of the memory in the Git vault.
+pub const ORDNER: &str = "dateien";
+/// The one file the app writes into a Datei-Vault.
+pub const ERKENNUNG: &str = ".lern-vault.json";
+/// Version of the recognition file's format.
+pub const SCHEMA: u32 = 1;
+/// Kinds of files (v0.5, confirmed by the user on 13 Nov).
+pub const ARTEN: &[&str] = &[
+    "skript",
+    "uebungsblatt",
+    "altpruefung",
+    "loesung",
+    "buch",
+    "handschrift",
+    "notiz",
+    "whiteboard",
+    "applet",
+    "lektion",
+    "sonstiges",
+];
+/// Kinds the user and Claude may choose (14 Nov): Skript, Übung, Prüfung, Notiz, Buch,
+/// Sonstiges.
+pub const WAEHLBAR: &[&str] = &[
+    "skript",
+    "uebungsblatt",
+    "altpruefung",
+    "notiz",
+    "buch",
+    "sonstiges",
+];
+/// Kinds only the app gives, from the place in a Cortex: the same order as [`CORTEX_ORDNER`].
+pub const APP_ARTEN: &[&str] = &["whiteboard", "applet", "lektion"];
+/// Folders a Cortex gets when it is switched on.
+pub const CORTEX_ORDNER: &[&str] = &["Whiteboards", "Applets", "Lektionen"];
+
+/// Whether a directory contains all required cortex subdirectories.
+pub fn ist_cortex_ordner(ordner: &Path) -> bool {
+    ordner.is_dir() && CORTEX_ORDNER.iter().all(|sub| ordner.join(sub).is_dir())
+}
+
+/// A kind as it is shown today; logs before 14 Nov may hold the two no longer chosen.
+pub fn heutige_art(art: &str) -> &str {
+    match art {
+        "loesung" => "altpruefung",
+        "handschrift" => "notiz",
+        a => a,
+    }
+}
+/// Where this device keeps the local path of each Datei-Vault (`.lern/`, not in Git).
+const LOKAL: &str = "dateien.json";
+
+#[derive(Serialize, Deserialize)]
+struct Erkennung {
+    id: Id,
+    schema: u32,
+}
+
+/// The four switches of a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Schalter.ts"))]
+pub enum Schalter {
+    Cortex,
+    Lesen,
+    Ablegen,
+    Verschieben,
+}
+
+impl Schalter {
+    pub const ALLE: [Schalter; 4] = [
+        Schalter::Cortex,
+        Schalter::Lesen,
+        Schalter::Ablegen,
+        Schalter::Verschieben,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Schalter::Cortex => "cortex",
+            Schalter::Lesen => "lesen",
+            Schalter::Ablegen => "ablegen",
+            Schalter::Verschieben => "verschieben",
+        }
+    }
+
+    pub fn aus_name(name: &str) -> Option<Self> {
+        Self::ALLE.into_iter().find(|s| s.name() == name)
+    }
+
+    fn standard(self) -> bool {
+        self == Schalter::Lesen
+    }
+}
+
+/// Result of [`einrichten`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Eingerichtet.ts"))]
+pub struct Eingerichtet {
+    pub id: Id,
+    /// The memory already knew this folder (set up on another device): skip the onboarding.
+    pub schon_bekannt: bool,
+}
+
+/// A Datei-Vault the memory knows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "DateiVault.ts"))]
+pub struct DateiVault {
+    pub id: Id,
+    pub name: String,
+    /// Where it lies on this device; `None` if it was set up on another device only.
+    pub pfad: Option<String>,
+}
+
+/// What the memory knows about one file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Datei.ts"))]
+pub struct Datei {
+    /// Fixed ID, survives moving and renaming.
+    pub kennung: Id,
+    /// Relative to the Datei-Vault, `/`-separated.
+    pub pfad: String,
+    pub art: Option<String>,
+    pub cortex: Option<String>,
+    /// Who made it (professor, script), as confirmed from a proposal of Claude.
+    pub herkunft: Option<String>,
+    /// On disk here. `false` is "kommt noch": known, but Drive has not brought it yet.
+    pub da: bool,
+}
+
+/// The switches that apply to a folder (own setting, else the nearest parent's, else default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "OrdnerSchalter.ts"))]
+pub struct OrdnerSchalter {
+    pub cortex: bool,
+    pub lesen: bool,
+    pub ablegen: bool,
+    pub verschieben: bool,
+}
+
+/// Result of [`einlesen`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Einlesen.ts"))]
+pub struct Einlesen {
+    /// Files on disk.
+    pub gesamt: usize,
+    /// Files found for the first time, for proposals.
+    pub neu: Vec<Id>,
+    /// Moves and renames recognised.
+    pub verschoben: usize,
+}
+
+struct Eintrag {
+    pfad: String,
+    /// Moved or renamed at least once (`datei_verschoben`).
+    verschoben: bool,
+    groesse: u64,
+    geaendert: i64,
+    art: Option<String>,
+    cortex: Option<String>,
+    herkunft: Option<String>,
+}
+
+/// Everything about one Datei-Vault, replayed from the log.
+#[derive(Default)]
+struct Stand {
+    dateien: BTreeMap<Id, Eintrag>,
+    schalter: HashMap<(String, Schalter), bool>,
+}
+
+fn abgelehnt(text: impl Into<String>) -> Error {
+    Error::Rejected(text.into())
+}
+
+fn ereignis(v: Value) -> Event {
+    match v {
+        Value::Object(m) => m,
+        _ => unreachable!("events are objects"),
+    }
+}
+
+fn text<'a>(e: &'a Event, k: &str) -> Option<&'a str> {
+    e.get(k).and_then(Value::as_str)
+}
+
+fn kennung(e: &Event, k: &str) -> Option<Id> {
+    text(e, k)?.parse().ok()
+}
+
+fn ereignisse(v: &Vault) -> Result<std::sync::Arc<log::LogRead>> {
+    log::read_shared(&v.path(ORDNER))
+}
+
+fn anhaengen(v: &Vault, events: Vec<Event>) -> Result<()> {
+    let geraet = v.device()?.ok_or(Error::NoDevice)?;
+    log::append_many(&v.path(ORDNER), &geraet, events).map(drop)
+}
+
+/// Active Datei-Vaults and their names: the last of `vault_hinzugefuegt` and `vault_entfernt`.
+fn aktive(events: &[Event]) -> BTreeMap<Id, String> {
+    let mut out = BTreeMap::new();
+    for e in events {
+        let Some(id) = kennung(e, "vault") else {
+            continue;
+        };
+        match text(e, "art") {
+            Some("vault_hinzugefuegt") => {
+                out.insert(id, text(e, "name").unwrap_or_default().to_string());
+            }
+            Some("vault_entfernt") => {
+                out.remove(&id);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn stand(events: &[Event], vault: Id) -> Stand {
+    let mut s = Stand::default();
+    // The log comes through the sync: a path that would leave the folder is dropped.
+    let pfad_von = |e, k| text(e, k).filter(|p| pruefe_pfad(p).is_ok());
+    for e in events.iter().filter(|e| kennung(e, "vault") == Some(vault)) {
+        match text(e, "art") {
+            Some("datei_neu") => {
+                let (Some(id), Some(pfad)) = (kennung(e, "datei"), pfad_von(e, "pfad")) else {
+                    continue;
+                };
+                s.dateien.entry(id).or_insert(Eintrag {
+                    pfad: pfad.to_string(),
+                    verschoben: false,
+                    groesse: e.get("groesse").and_then(Value::as_u64).unwrap_or(0),
+                    geaendert: e.get("geaendert").and_then(Value::as_i64).unwrap_or(0),
+                    art: None,
+                    cortex: None,
+                    herkunft: None,
+                });
+            }
+            Some("datei_verschoben") => {
+                if let (Some(d), Some(nach)) = (
+                    kennung(e, "datei").and_then(|id| s.dateien.get_mut(&id)),
+                    pfad_von(e, "nach"),
+                ) {
+                    d.pfad = nach.to_string();
+                    d.verschoben = true;
+                }
+            }
+            Some("datei_geaendert") => {
+                let groesse = e.get("groesse").and_then(Value::as_u64);
+                let geaendert = e.get("geaendert").and_then(Value::as_i64);
+                if let (Some(d), Some(g), Some(t)) = (
+                    kennung(e, "datei").and_then(|id| s.dateien.get_mut(&id)),
+                    groesse,
+                    geaendert,
+                ) {
+                    (d.groesse, d.geaendert) = (g, t);
+                }
+            }
+            Some("datei_eingeordnet") => {
+                if let (Some(d), Some(art)) = (
+                    kennung(e, "datei").and_then(|id| s.dateien.get_mut(&id)),
+                    text(e, "dateiart"),
+                ) {
+                    d.art = Some(heutige_art(art).to_string());
+                    d.cortex = text(e, "cortex").map(str::to_string);
+                    d.herkunft = text(e, "herkunft").map(str::to_string);
+                }
+            }
+            Some("ordner_schalter") => {
+                let schalter = text(e, "schalter").and_then(Schalter::aus_name);
+                let an = e.get("an").and_then(Value::as_bool);
+                if let (Some(o), Some(sch), Some(an)) = (text(e, "ordner"), schalter, an) {
+                    s.schalter.insert((o.to_string(), sch), an);
+                }
+            }
+            _ => {}
+        }
+    }
+    s
+}
+
+impl Stand {
+    /// Path to file ID; two entries on one path (two devices scanned at once): smallest ID wins.
+    fn nach_pfad(&self) -> HashMap<&str, Id> {
+        let mut out = HashMap::new();
+        for (id, d) in &self.dateien {
+            out.entry(d.pfad.as_str()).or_insert(*id);
+        }
+        out
+    }
+
+    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+        if s == Schalter::Cortex {
+            return self.schalter.get(&(ordner.to_string(), s)).copied() == Some(true);
+        }
+        // Walks up to the root `""`, which may carry its own setting too.
+        let mut o = ordner;
+        loop {
+            if let Some(an) = self.schalter.get(&(o.to_string(), s)) {
+                return *an;
+            }
+            if o.is_empty() {
+                return s.standard();
+            }
+            o = o.rsplit_once('/').map_or("", |(eltern, _)| eltern);
+        }
+    }
+}
+
+/// A relative, `/`-separated path inside a Datei-Vault: no `..`, no hidden parts, no backslash.
+fn pruefe_pfad(pfad: &str) -> Result<()> {
+    let ok = !pfad.is_empty()
+        && !pfad.contains('\\')
+        && pfad
+            .split('/')
+            .all(|teil| !teil.is_empty() && !teil.starts_with('.'));
+    if ok {
+        Ok(())
+    } else {
+        Err(abgelehnt(format!(
+            "ungültiger Pfad {pfad:?}: relativ, mit / getrennt, ohne .. und ohne versteckte Teile"
+        )))
+    }
+}
+
+/// Like [`pruefe_pfad`], but `""` (the top level of the Datei-Vault) is allowed.
+fn pruefe_ordner(ordner: &str) -> Result<()> {
+    if ordner.is_empty() {
+        Ok(())
+    } else {
+        pruefe_pfad(ordner)
+    }
+}
+
+fn lokal(v: &Vault) -> PathBuf {
+    v.path(LOCAL_DIR).join(LOKAL)
+}
+
+/// Where the Datei-Vault lies on this device.
+fn wurzel(v: &Vault, vault: Id) -> Result<PathBuf> {
+    read_json_object(&lokal(v))
+        .get(&vault.to_string())
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            abgelehnt(format!(
+                "Datei-Vault {vault} ist auf diesem Gerät nicht eingerichtet"
+            ))
+        })
+}
+
+fn merke_wurzel(v: &Vault, vault: Id, pfad: Option<&Path>) -> Result<()> {
+    let mut karte = read_json_object(&lokal(v));
+    match pfad {
+        Some(p) => karte.insert(vault.to_string(), p.to_string_lossy().into_owned().into()),
+        None => karte.remove(&vault.to_string()),
+    };
+    write_json(&lokal(v), &karte)
+}
+
+/// Makes `ordner` a Datei-Vault, or recognises it by its [`ERKENNUNG`] file (second device).
+/// Writes the recognition file only if there is none; an unreadable one is never replaced.
+pub fn einrichten(v: &Vault, ordner: &Path) -> Result<Eingerichtet> {
+    v.device()?.ok_or(Error::NoDevice)?;
+    let ordner = std::fs::canonicalize(ordner).map_err(io(ordner))?;
+    if !ordner.is_dir() {
+        return Err(abgelehnt(format!("{} ist kein Ordner", ordner.display())));
+    }
+    let datei = ordner.join(ERKENNUNG);
+    let id = match std::fs::read_to_string(&datei) {
+        Ok(t) => {
+            let e: Erkennung = serde_json::from_str(&t).map_err(|e| {
+                abgelehnt(format!(
+                    "{} ist unlesbar ({e}), bitte von Hand reparieren",
+                    datei.display()
+                ))
+            })?;
+            if e.schema > SCHEMA {
+                return Err(Error::SchemaTooNew {
+                    found: e.schema,
+                    supported: SCHEMA,
+                });
+            }
+            e.id
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let neu = Erkennung {
+                id: Id::new(),
+                schema: SCHEMA,
+            };
+            let mut t = serde_json::to_string_pretty(&neu)?;
+            t.push('\n');
+            write_atomic_new(&datei, t.as_bytes())?;
+            neu.id
+        }
+        Err(e) => return Err(io(datei)(e)),
+    };
+    let schon_bekannt = aktive(&ereignisse(v)?.events).contains_key(&id);
+    if !schon_bekannt {
+        let name = ordner
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        anhaengen(
+            v,
+            vec![ereignis(
+                json!({"art": "vault_hinzugefuegt", "vault": id.to_string(), "name": name}),
+            )],
+        )?;
+    }
+    merke_wurzel(v, id, Some(&ordner))?;
+    Ok(Eingerichtet { id, schon_bekannt })
+}
+
+/// Takes a Datei-Vault out of the app. Deletes nothing: files, recognition file and memory stay.
+pub fn entfernen(v: &Vault, vault: Id) -> Result<()> {
+    if aktive(&ereignisse(v)?.events).contains_key(&vault) {
+        anhaengen(
+            v,
+            vec![ereignis(
+                json!({"art": "vault_entfernt", "vault": vault.to_string()}),
+            )],
+        )?;
+    }
+    merke_wurzel(v, vault, None)
+}
+
+/// All active Datei-Vaults, side by side.
+pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
+    let karte = read_json_object(&lokal(v));
+    Ok(aktive(&ereignisse(v)?.events)
+        .into_iter()
+        .map(|(id, name)| DateiVault {
+            id,
+            name,
+            pfad: karte
+                .get(&id.to_string())
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
+        .collect())
+}
+
+type Gefunden = (Vec<(String, u64, i64)>, Vec<String>);
+
+/// Path, size and modification time (s) of every file below `wurzel`, and every folder; contents
+/// are never read. Lists first and stats after, so `melde(done, files)` knows the total.
+fn gefundene(wurzel: &Path, melde: &mut dyn FnMut(usize, usize)) -> Result<Gefunden> {
+    let mut dateien = Vec::new();
+    let mut ordner = Vec::new();
+    let mut offen = vec![(wurzel.to_path_buf(), String::new())];
+    while let Some((dir, rel)) = offen.pop() {
+        let liste = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rel.is_empty() => continue,
+            r => r.map_err(io(&dir))?,
+        };
+        for entry in liste {
+            let entry = entry.map_err(io(&dir))?;
+            // shortcut: names that are not UTF-8 are skipped, upgrade if Windows or Android bring any.
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            // `.partial`: a file rclone bisync is still writing, renamed once it is complete.
+            if name.starts_with('.') || name.ends_with(".partial") {
+                continue;
+            }
+            let pfad = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            // `file_type` does not follow symlinks, so a link loop cannot trap the scan.
+            let typ = match entry.file_type() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                r => r.map_err(io(entry.path()))?,
+            };
+            if typ.is_dir() {
+                ordner.push(pfad.clone());
+                offen.push((entry.path(), pfad));
+            } else if typ.is_file() {
+                dateien.push((pfad, entry.path()));
+            }
+        }
+    }
+    let gesamt = dateien.len();
+    melde(0, gesamt);
+    let mut out = Vec::with_capacity(gesamt);
+    for (i, (pfad, ort)) in dateien.into_iter().enumerate() {
+        // Gone between listing and reading (a sync renamed it): the next scan sees it.
+        // `symlink_metadata` as `DirEntry::metadata` did: never follows a link.
+        match std::fs::symlink_metadata(&ort) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            r => {
+                let m = r.map_err(io(&ort))?;
+                let geaendert = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs() as i64);
+                out.push((pfad, m.len(), geaendert));
+            }
+        }
+        melde(i + 1, gesamt);
+    }
+    out.sort();
+    ordner.sort();
+    Ok((out, ordner))
+}
+
+/// Reads the folder of a Datei-Vault and records what is new or moved.
+pub fn einlesen(v: &Vault, vault: Id) -> Result<Einlesen> {
+    einlesen_mit(v, vault, &mut |_, _| {})
+}
+
+/// [`einlesen`] that reports `(files read, files on disk)` while it reads, for the band of the app.
+pub fn einlesen_mit(v: &Vault, vault: Id, melde: &mut dyn FnMut(usize, usize)) -> Result<Einlesen> {
+    let wurzel = wurzel(v, vault)?;
+    let s = stand(&ereignisse(v)?.events, vault);
+    let (gefunden, _) = gefundene(&wurzel, melde)?;
+    let bekannt = s.nach_pfad();
+    let da: HashSet<&str> = gefunden.iter().map(|(p, _, _)| p.as_str()).collect();
+    let mut fehlend: HashMap<(u64, i64), Vec<Id>> = HashMap::new();
+    for (id, d) in &s.dateien {
+        if !da.contains(d.pfad.as_str()) {
+            fehlend
+                .entry((d.groesse, d.geaendert))
+                .or_default()
+                .push(*id);
+        }
+    }
+    let mut events = Vec::new();
+    let mut neu = Vec::new();
+    let mut verschoben = 0;
+    for (pfad, groesse, geaendert) in &gefunden {
+        if let Some(id) = bekannt.get(pfad.as_str()) {
+            // Keeps size and time current, else a later rename by hand is not recognised.
+            let d = &s.dateien[id];
+            if (d.groesse, d.geaendert) != (*groesse, *geaendert) {
+                events.push(ereignis(
+                    json!({"art": "datei_geaendert", "vault": vault.to_string(),
+                    "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
+                ));
+            }
+            continue;
+        }
+        let schluessel = (*groesse, *geaendert);
+        if let Some([id]) = fehlend.get(&schluessel).map(Vec::as_slice) {
+            let d = &s.dateien[id];
+            events.push(ereignis(
+                json!({"art": "datei_verschoben", "vault": vault.to_string(),
+                "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
+            ));
+            fehlend.remove(&schluessel);
+            verschoben += 1;
+            continue;
+        }
+        let abgeleitet = Id::from_parts(
+            0,
+            crate::learnharness::fnv1a_128(format!("{vault}/{pfad}/{groesse}").as_bytes()),
+        );
+        let id = if s.dateien.contains_key(&abgeleitet) || neu.contains(&abgeleitet) {
+            Id::new()
+        } else {
+            abgeleitet
+        };
+        events.push(ereignis(
+            json!({"art": "datei_neu", "vault": vault.to_string(),
+            "datei": id.to_string(), "pfad": pfad, "groesse": groesse, "geaendert": geaendert}),
+        ));
+        neu.push(id);
+    }
+    if !events.is_empty() {
+        anhaengen(v, events)?;
+    }
+    Ok(Einlesen {
+        gesamt: gefunden.len(),
+        neu,
+        verschoben,
+    })
+}
+
+/// Every file the memory knows, sorted by path, with `da: false` for "kommt noch".
+pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
+    let wurzel = wurzel(v, vault)?;
+    let s = stand(&ereignisse(v)?.events, vault);
+    let mut out: Vec<Datei> = s
+        .nach_pfad()
+        .into_iter()
+        .map(|(pfad, id)| {
+            let d = &s.dateien[&id];
+            Datei {
+                kennung: id,
+                pfad: pfad.to_string(),
+                art: d.art.clone(),
+                cortex: d.cortex.clone(),
+                herkunft: d.herkunft.clone(),
+                da: wurzel.join(pfad).is_file(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.pfad.cmp(&b.pfad));
+    Ok(out)
+}
+
+/// Whether the tutor may read a file, by its resolved path: no only below a folder of a
+/// Datei-Vault whose switch „lesen“ is off. Reads the memory once for many files.
+pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
+    let events = ereignisse(v)?;
+    let wurzeln: Vec<(PathBuf, Stand)> = vaults(v)?
+        .into_iter()
+        .filter_map(|d| {
+            let echt = Path::new(&d.pfad?).canonicalize().ok()?;
+            Some((echt, stand(&events.events, d.id)))
+        })
+        .collect();
+    Ok(move |datei: &Path| {
+        wurzeln.iter().all(|(w, s)| {
+            let Some(ordner) = datei.strip_prefix(w).ok().and_then(Path::parent) else {
+                return true;
+            };
+            let ordner: Vec<_> = ordner.iter().map(|t| t.to_string_lossy()).collect();
+            s.gilt(&ordner.join("/"), Schalter::Lesen)
+        })
+    })
+}
+
+/// Whether the tutor may read files in a folder (relative path) of `vault`; replays the logs
+/// once for all folders instead of once per call like [`schalter`].
+pub fn lesen_erlaubt(v: &Vault, vault: Id) -> Result<impl Fn(&str) -> bool> {
+    let s = stand(&ereignisse(v)?.events, vault);
+    Ok(move |ordner: &str| s.gilt(ordner, Schalter::Lesen))
+}
+
+/// The switches that apply to `ordner` (relative path).
+pub fn schalter(v: &Vault, vault: Id, ordner: &str) -> Result<OrdnerSchalter> {
+    pruefe_ordner(ordner)?;
+    let s = stand(&ereignisse(v)?.events, vault);
+    Ok(OrdnerSchalter {
+        cortex: s.gilt(ordner, Schalter::Cortex),
+        lesen: s.gilt(ordner, Schalter::Lesen),
+        ablegen: s.gilt(ordner, Schalter::Ablegen),
+        verschieben: s.gilt(ordner, Schalter::Verschieben),
+    })
+}
+
+/// Sets one switch of a folder. Cortex only on top-level folders; switching it on creates
+/// [`CORTEX_ORDNER`] there, switching it off deletes nothing.
+pub fn schalter_setzen(
+    v: &Vault,
+    vault: Id,
+    ordner: &str,
+    schalter: Schalter,
+    an: bool,
+) -> Result<()> {
+    pruefe_ordner(ordner)?;
+    let dir = wurzel(v, vault)?.join(ordner);
+    if !dir.is_dir() {
+        return Err(abgelehnt(format!("Ordner {ordner:?} gibt es nicht")));
+    }
+    if schalter == Schalter::Cortex && (ordner.is_empty() || ordner.contains('/')) {
+        return Err(abgelehnt("Cortex geht nur für Ordner der obersten Ebene"));
+    }
+    if schalter == Schalter::Cortex && an {
+        for name in CORTEX_ORDNER {
+            let unter = dir.join(name);
+            std::fs::create_dir_all(&unter).map_err(io(&unter))?;
+        }
+    }
+    anhaengen(
+        v,
+        vec![ereignis(
+            json!({"art": "ordner_schalter", "vault": vault.to_string(),
+            "ordner": ordner, "schalter": schalter.name(), "an": an}),
+        )],
+    )
+}
+
+/// Recognised words, checked in this order on the file name, then on its folders.
+/// shortcut: plain word parts, no learning from earlier choices; upgrade if proposals miss often.
+const WOERTER: &[(&str, &[&str])] = &[
+    (
+        "altpruefung",
+        &[
+            "loesung",
+            "solution",
+            "altpruefung",
+            "altklausur",
+            "klausur",
+            "pruefung",
+        ],
+    ),
+    (
+        "uebungsblatt",
+        &["blatt", "uebung", "aufgabe", "exercise", "sheet"],
+    ),
+    (
+        "skript",
+        &[
+            "skript",
+            "script",
+            "vorlesung",
+            "folien",
+            "lecture",
+            "slides",
+        ],
+    ),
+    ("buch", &["buch"]),
+    ("notiz", &["handschrift", "mitschrift", "notiz"]),
+];
+
+pub fn gefaltet(t: &str) -> String {
+    t.to_lowercase()
+        .replace('ä', "ae")
+        .replace('ö', "oe")
+        .replace('ü', "ue")
+        .replace('ß', "ss")
+}
+
+fn art_aus(text: &str) -> Option<&'static str> {
+    let text = gefaltet(text);
+    WOERTER
+        .iter()
+        .find(|(_, w)| w.iter().any(|w| text.contains(w)))
+        .map(|(art, _)| *art)
+}
+
+/// `name` stands in `text` as a whole word (not inside `WT3` for `T3`).
+fn als_wort(text: &str, name: &str) -> bool {
+    let rand = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    text.match_indices(name)
+        .any(|(i, _)| rand(text[..i].chars().last()) && rand(text[i + name.len()..].chars().next()))
+}
+
+/// The rule behind a proposal, from folder and file name only: no AI, no file contents.
+/// Kind: one of [`APP_ARTEN`] below its folder of [`CORTEX_ORDNER`] in a Cortex, else a word of
+/// [`WOERTER`] in the file name, else in its folders, else by extension.
+/// Cortex: the top-level folder if it is one, else the one Cortex whose name is a word of the path.
+pub fn vorschlagen(pfad: &str, cortexe: &[&str]) -> (&'static str, Option<String>) {
+    let (ordner, name) = pfad.rsplit_once('/').unwrap_or(("", pfad));
+    let (stamm, endung) = name.rsplit_once('.').unwrap_or((name, ""));
+    let mut teile = pfad.split('/');
+    let oben = teile.next().unwrap_or_default();
+    let im_cortex = teile
+        .next()
+        .filter(|_| cortexe.contains(&oben) && ordner.contains('/'));
+    let app_art = CORTEX_ORDNER
+        .iter()
+        .position(|o| im_cortex.is_some_and(|t| t.eq_ignore_ascii_case(o)))
+        .map(|i| APP_ARTEN[i])
+        // A new card lies beside the whiteboards as a Markdown file (0.8.9): not a whiteboard.
+        .filter(|a| *a != "whiteboard" || !endung.eq_ignore_ascii_case("md"));
+    let art = app_art
+        .or_else(|| art_aus(stamm))
+        .or_else(|| art_aus(ordner))
+        .unwrap_or(match endung.to_lowercase().as_str() {
+            "md" | "txt" => "notiz",
+            _ => "sonstiges",
+        });
+    let klein = pfad.to_lowercase();
+    let im_pfad: Vec<_> = cortexe
+        .iter()
+        .filter(|c| als_wort(&klein, &c.to_lowercase()))
+        .collect();
+    let cortex = if cortexe.contains(&oben) {
+        Some(oben.to_string())
+    } else if let [c] = im_pfad.as_slice() {
+        Some(c.to_string())
+    } else {
+        None
+    };
+    (art, cortex)
+}
+
+/// A Markdown file right in `Whiteboards/` of a Cortex: a new card of a whiteboard (0.8.9). It gets
+/// its proposal only once the learner renamed it („wenn ich sie umbenenne, wird sie einsortiert“).
+fn neue_karte(pfad: &str, cortexe: &[&str]) -> bool {
+    let teile: Vec<&str> = pfad.split('/').collect();
+    matches!(teile[..], [c, o, name] if cortexe.contains(&c)
+        && o.eq_ignore_ascii_case(CORTEX_ORDNER[0])
+        && name.to_lowercase().ends_with(".md"))
+}
+
+/// A file the app proposes to file: what [`vorschlagen`] says.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Vorschlag.ts"))]
+pub struct Vorschlag {
+    pub vault: Id,
+    pub kennung: Id,
+    pub pfad: String,
+    pub art: String,
+    pub cortex: Option<String>,
+}
+
+impl Stand {
+    fn cortexe(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .schalter
+            .keys()
+            .filter(|(o, s)| *s == Schalter::Cortex && self.gilt(o, *s))
+            .map(|(o, _)| o.as_str())
+            .collect();
+        out.sort();
+        out
+    }
+}
+
+/// The active cortexe of a Datei-Vault.
+pub fn cortexe(v: &Vault, vault: Id) -> Result<Vec<String>> {
+    let s = stand(&ereignisse(v)?.events, vault);
+    Ok(s.cortexe().into_iter().map(str::to_string).collect())
+}
+
+impl Stand {
+    /// Proposals for `kennungen`. For a path that names no Cortex: the one Cortex of filed files
+    /// whose name matches without digits (`Blatt 4.pdf` for `Blatt 5.pdf`).
+    fn vorschlaege(&self, vault: Id, kennungen: impl IntoIterator<Item = Id>) -> Vec<Vorschlag> {
+        let muster = |p: &str| {
+            let name = p.rsplit('/').next().unwrap_or(p);
+            name.replace(|c: char| c.is_ascii_digit(), "")
+        };
+        let cortexe = self.cortexe();
+        // Built once per call: the first sync after setting up reads thousands of files.
+        let mut geschwister: HashMap<String, BTreeSet<&str>> = HashMap::new();
+        for d in self.dateien.values() {
+            if let Some(c) = d.cortex.as_deref().filter(|c| cortexe.contains(c)) {
+                geschwister.entry(muster(&d.pfad)).or_default().insert(c);
+            }
+        }
+        kennungen
+            .into_iter()
+            .filter_map(|kennung| {
+                let d = self.dateien.get(&kennung)?;
+                if !d.verschoben && neue_karte(&d.pfad, &cortexe) {
+                    return None;
+                }
+                let (art, cortex) = vorschlagen(&d.pfad, &cortexe);
+                let cortex = cortex.or_else(|| {
+                    let c = geschwister.get(&muster(&d.pfad))?;
+                    (c.len() == 1).then(|| c.first().unwrap().to_string())
+                });
+                Some(Vorschlag {
+                    vault,
+                    kennung,
+                    pfad: d.pfad.clone(),
+                    art: art.to_string(),
+                    cortex,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Files on disk that are not filed yet, each with a proposal, sorted by path.
+pub fn vorschlaege(v: &Vault, vault: Id) -> Result<Vec<Vorschlag>> {
+    let s = stand(&ereignisse(v)?.events, vault);
+    let offen = dateien(v, vault)?
+        .into_iter()
+        .filter(|d| d.da && d.art.is_none())
+        .map(|d| d.kennung);
+    Ok(s.vorschlaege(vault, offen))
+}
+
+/// Files a file as the user decided and records whether that was the proposal or a change.
+/// A file that got no proposal (filed already, not on disk) records neither.
+pub fn vorschlag_uebernehmen(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    art: &str,
+    cortex: Option<&str>,
+) -> Result<()> {
+    let herkunft = vorschlaege(v, vault)?
+        .into_iter()
+        .find(|p| p.kennung == datei)
+        .map(|p| {
+            if p.art == art && p.cortex.as_deref() == cortex {
+                "bestaetigt"
+            } else {
+                "geaendert"
+            }
+        });
+    einordnen_mit(v, vault, datei, art, cortex, herkunft, None)
+}
+
+/// Agrees to every open proposal in the folder `ordner` (its own files, not those of subfolders;
+/// `None`: the whole Datei-Vault), one entry per file as with [`vorschlag_uebernehmen`]. Gives how
+/// many were filed. The first read of a big folder makes thousands, nobody agrees to them singly.
+pub fn alle_zustimmen(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<usize> {
+    let events: Vec<Event> = vorschlaege(v, vault)?
+        .into_iter()
+        .filter(|p| ordner.is_none_or(|o| p.pfad.rsplit_once('/').map_or("", |(e, _)| e) == o))
+        .map(|p| {
+            ereignis(eingeordnet(
+                vault,
+                p.kennung,
+                &p.art,
+                p.cortex.as_deref(),
+                Some("bestaetigt"),
+            ))
+        })
+        .collect();
+    let n = events.len();
+    if n > 0 {
+        anhaengen(v, events)?;
+    }
+    Ok(n)
+}
+
+// ---- Abgleich: Drive, memory, folders ----
+
+/// Local settings and last run of [`abgleichen`] on this device (`.lern/`, not in Git).
+const ABGLEICH: &str = "abgleich.json";
+/// The Drive sync the user already set up on the PC (a oneshot service, `start` waits for it).
+pub const DRIVE_STANDARD: &[&str] = &[
+    "systemctl",
+    "--user",
+    "start",
+    "rclone-gdrive-bisync.service",
+];
+
+#[derive(Default, Serialize, Deserialize)]
+struct AbgleichDatei {
+    drive_befehl: Option<Vec<String>>,
+    zuletzt: Option<String>,
+}
+
+fn abgleich_datei(v: &Vault) -> PathBuf {
+    v.path(LOCAL_DIR).join(ABGLEICH)
+}
+
+fn abgleich_lesen(v: &Vault) -> AbgleichDatei {
+    std::fs::read_to_string(abgleich_datei(v))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// The command that syncs Google Drive (program and arguments, no shell); empty: no Drive step.
+pub fn drive_befehl(v: &Vault) -> Vec<String> {
+    abgleich_lesen(v)
+        .drive_befehl
+        .unwrap_or_else(|| DRIVE_STANDARD.iter().map(|t| t.to_string()).collect())
+}
+
+pub fn drive_befehl_setzen(v: &Vault, befehl: &[String]) -> Result<()> {
+    let mut d = abgleich_lesen(v);
+    d.drive_befehl = Some(befehl.to_vec());
+    write_json(&abgleich_datei(v), &d)
+}
+
+/// A step of [`abgleichen`] that failed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AbgleichFehler.ts"))]
+pub struct AbgleichFehler {
+    /// `drive`, `gedaechtnis`, `einlesen` or `zeit`.
+    pub schritt: String,
+    pub text: String,
+}
+
+/// Result of [`abgleichen`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Abgleich.ts"))]
+pub struct Abgleich {
+    /// When it ran (RFC 3339).
+    pub zeit: String,
+    /// Files found for the first time in this run, with proposals.
+    pub neu: Vec<Vorschlag>,
+    pub fehler: Vec<AbgleichFehler>,
+    /// Why the memory step was left out on purpose (unattended run only); not an error.
+    pub gedaechtnis_aus: Option<crate::sync::AutoAus>,
+}
+
+fn drive_abgleichen(befehl: &[String]) -> std::result::Result<(), String> {
+    let Some((programm, args)) = befehl.split_first() else {
+        return Ok(());
+    };
+    let out = crate::sync::ohne_konsole(&mut std::process::Command::new(programm))
+        .args(args)
+        .output()
+        .map_err(|e| format!("{programm}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if text.is_empty() {
+        format!("{programm} endete mit {}", out.status)
+    } else {
+        text
+    })
+}
+
+fn gedaechtnis_abgleichen(v: &Vault, auto: Option<bool>) -> Result<Option<crate::sync::AutoAus>> {
+    let r = if let Some(testinstanz) = auto {
+        // Same guard as the app's automatic sync: a copy may carry the real remote.
+        if let Some(grund) = crate::sync::auto_sperre(v.root(), testinstanz)? {
+            return Ok(Some(grund));
+        }
+        crate::sync::sync_jetzt_unbeaufsichtigt(v.root(), "abgleich")?
+    } else {
+        crate::sync::sync_jetzt(v.root(), "abgleich")?
+    };
+    match r.geholt {
+        crate::sync::PullOutcome::Conflicts(k) => Err(Error::Git(format!(
+            "Konflikt in: {}",
+            k.into_iter().map(|c| c.path).collect::<Vec<_>>().join(", ")
+        ))),
+        _ => Ok(None),
+    }
+}
+
+/// One after the other: sync Google Drive with [`drive_befehl`], the memory over Git, then read
+/// every Datei-Vault of this device anew. A failed step (no network) is reported and the rest
+/// still runs, so the folders stay current. `auto`: `None` by hand; `Some(testinstanz)` nobody
+/// watches (the app's start), git must not ask for a sign-in and [`crate::sync::auto_sperre`]
+/// decides, with the app's own `testinstanz`, whether the memory step runs at all.
+pub fn abgleichen(v: &Vault, auto: Option<bool>) -> Abgleich {
+    abgleichen_mit(v, auto, &mut |_, _, _| {})
+}
+
+/// [`abgleichen`] that reports `(step, files read, files on disk)` as it goes: each step once when
+/// it starts (`0, 0`), then the files of [`einlesen_mit`], so the app can show where it is.
+pub fn abgleichen_mit(
+    v: &Vault,
+    auto: Option<bool>,
+    melde: &mut dyn FnMut(&str, usize, usize),
+) -> Abgleich {
+    let mut fehler = Vec::new();
+    let mut fehlt = |schritt: &str, text: String| {
+        fehler.push(AbgleichFehler {
+            schritt: schritt.to_string(),
+            text,
+        })
+    };
+    melde("drive", 0, 0);
+    if let Err(e) = drive_abgleichen(&drive_befehl(v)) {
+        fehlt("drive", e);
+    }
+    melde("gedaechtnis", 0, 0);
+    let gedaechtnis_aus = gedaechtnis_abgleichen(v, auto).unwrap_or_else(|e| {
+        fehlt("gedaechtnis", e.to_string());
+        None
+    });
+    let mut neu = Vec::new();
+    match vaults(v) {
+        Err(e) => fehlt("einlesen", e.to_string()),
+        Ok(liste) => {
+            for dv in liste.into_iter().filter(|d| d.pfad.is_some()) {
+                let gefunden = einlesen_mit(v, dv.id, &mut |f, g| melde("einlesen", f, g))
+                    .and_then(|r| {
+                        let s = stand(&ereignisse(v)?.events, dv.id);
+                        Ok(s.vorschlaege(dv.id, r.neu))
+                    });
+                match gefunden {
+                    Ok(n) => neu.extend(n),
+                    Err(e) => fehlt("einlesen", format!("{}: {e}", dv.name)),
+                }
+            }
+        }
+    }
+    let zeit = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    let mut d = abgleich_lesen(v);
+    d.zuletzt = Some(zeit.clone());
+    if let Err(e) = write_json(&abgleich_datei(v), &d) {
+        fehlt("zeit", e.to_string());
+    }
+    Abgleich {
+        zeit,
+        neu,
+        fehler,
+        gedaechtnis_aus,
+    }
+}
+
+/// Records what a file is. `cortex` must be a folder that is a Cortex now.
+pub fn einordnen(v: &Vault, vault: Id, datei: Id, art: &str, cortex: Option<&str>) -> Result<()> {
+    einordnen_mit(v, vault, datei, art, cortex, None, None)
+}
+
+/// Longest origin ("Prof. Huber, Skriptum WS 25") a file keeps.
+pub const MAX_HERKUNFT: usize = 120;
+
+/// Files a file as the user confirmed it from a proposal of Claude ("Ordner einordnen lassen"),
+/// logged with `von: claude`. `geaendert`: the user changed the proposal before saying yes. The
+/// Cortex stays the file's own while that is still one, else the rule of [`vorschlagen`] decides.
+pub fn claude_uebernehmen(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    art: &str,
+    herkunft: Option<&str>,
+    geaendert: bool,
+) -> Result<()> {
+    let herkunft = herkunft.map(str::trim).filter(|h| !h.is_empty());
+    if let Some(h) = herkunft {
+        if h.chars().count() > MAX_HERKUNFT || h.contains(char::is_control) {
+            return Err(abgelehnt(format!(
+                "Herkunft: eine Zeile mit höchstens {MAX_HERKUNFT} Zeichen"
+            )));
+        }
+    }
+    let s = stand(&ereignisse(v)?.events, vault);
+    let Some(d) = s.dateien.get(&datei) else {
+        return Err(abgelehnt(format!(
+            "Datei {datei} ist im Gedächtnis nicht bekannt"
+        )));
+    };
+    let cortex = match d.cortex.as_deref() {
+        Some(c) if s.gilt(c, Schalter::Cortex) => Some(c.to_string()),
+        _ => vorschlagen(&d.pfad, &s.cortexe()).1,
+    };
+    let vorschlag = if geaendert { "geaendert" } else { "bestaetigt" };
+    einordnen_mit(
+        v,
+        vault,
+        datei,
+        art,
+        cortex.as_deref(),
+        Some(vorschlag),
+        Some((herkunft, "claude")),
+    )
+}
+
+/// [`einordnen`]; `vorschlag` (`bestaetigt` or `geaendert`) says how it came from a proposal,
+/// `von` who proposed (with the origin), when it was not the rule.
+fn einordnen_mit(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    art: &str,
+    cortex: Option<&str>,
+    vorschlag: Option<&str>,
+    von: Option<(Option<&str>, &str)>,
+) -> Result<()> {
+    let s = stand(&ereignisse(v)?.events, vault);
+    let Some(d) = s.dateien.get(&datei) else {
+        return Err(abgelehnt(format!(
+            "Datei {datei} ist im Gedächtnis nicht bekannt"
+        )));
+    };
+    // An app kind only where the app gives it: below its folder in a Cortex.
+    let app_art = APP_ARTEN.contains(&art) && vorschlagen(&d.pfad, &s.cortexe()).0 == art;
+    if !WAEHLBAR.contains(&art) && !app_art {
+        return Err(abgelehnt(format!(
+            "unbekannte Art {art:?}, erlaubt: {}",
+            WAEHLBAR.join(", ")
+        )));
+    }
+    if let Some(c) = cortex.filter(|c| !s.gilt(c, Schalter::Cortex)) {
+        return Err(abgelehnt(format!("{c:?} ist kein Cortex")));
+    }
+    let mut e = eingeordnet(vault, datei, art, cortex, vorschlag);
+    if let Some((herkunft, wer)) = von {
+        e["von"] = wer.into();
+        if let Some(h) = herkunft {
+            e["herkunft"] = h.into();
+        }
+    } else if let Some(h) = &d.herkunft {
+        e["herkunft"] = h.as_str().into();
+    }
+    anhaengen(v, vec![ereignis(e)])
+}
+
+/// The `datei_eingeordnet` event, unchecked.
+fn eingeordnet(
+    vault: Id,
+    datei: Id,
+    art: &str,
+    cortex: Option<&str>,
+    vorschlag: Option<&str>,
+) -> Value {
+    let mut e = json!({"art": "datei_eingeordnet", "vault": vault.to_string(),
+        "datei": datei.to_string(), "dateiart": art});
+    if let Some(c) = cortex {
+        e["cortex"] = c.into();
+    }
+    if let Some(w) = vorschlag {
+        e["vorschlag"] = w.into();
+    }
+    e
+}
+
+/// Moves or renames a file on disk, on the user's own action: always allowed, the switch
+/// `verschieben` is for the tutor only. `nach` is relative.
+pub fn verschieben(v: &Vault, vault: Id, datei: Id, nach: &str) -> Result<()> {
+    pruefe_pfad(nach)?;
+    let wurzel = wurzel(v, vault)?;
+    let s = stand(&ereignisse(v)?.events, vault);
+    let Some(d) = s.dateien.get(&datei) else {
+        return Err(abgelehnt(format!(
+            "Datei {datei} ist im Gedächtnis nicht bekannt"
+        )));
+    };
+    let quelle = wurzel.join(&d.pfad);
+    let ziel = wurzel.join(nach);
+    if !quelle.is_file() {
+        return Err(abgelehnt(
+            "die Datei kommt noch, sie liegt hier nicht auf der Platte",
+        ));
+    }
+    if ziel.symlink_metadata().is_ok() || s.nach_pfad().contains_key(nach) {
+        return Err(abgelehnt(format!("am Ziel {nach:?} liegt schon etwas")));
+    }
+    if !ziel.parent().is_some_and(Path::is_dir) {
+        return Err(abgelehnt(format!(
+            "den Zielordner von {nach:?} gibt es nicht"
+        )));
+    }
+    crate::atomic::rename(&quelle, &ziel)?;
+    anhaengen(
+        v,
+        vec![ereignis(
+            json!({"art": "datei_verschoben", "vault": vault.to_string(),
+            "datei": datei.to_string(), "von": d.pfad, "nach": nach}),
+        )],
+    )
+}
+
+/// Records that the user opened a file in the app.
+pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
+    if !stand(&ereignisse(v)?.events, vault)
+        .dateien
+        .contains_key(&datei)
+    {
+        return Err(abgelehnt(format!(
+            "Datei {datei} ist im Gedächtnis nicht bekannt"
+        )));
+    }
+    anhaengen(
+        v,
+        vec![ereignis(
+            json!({"art": "datei_geoeffnet", "vault": vault.to_string(),
+            "datei": datei.to_string()}),
+        )],
+    )
+}
+
+/// Every folder below the Datei-Vault on this device, sorted, also the empty ones the memory
+/// cannot know (it only holds files). Hidden names and symlinks are left out, as in [`einlesen`].
+pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
+    Ok(gefundene(&wurzel(v, vault)?, &mut |_, _| {})?.1)
+}
+
+/// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
+fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
+    let wurzel = wurzel(v, vault)?;
+    let s = stand(&ereignisse(v)?.events, vault);
+    let d = s
+        .dateien
+        .get(&datei)
+        .ok_or_else(|| abgelehnt(format!("Datei {datei} ist im Gedächtnis nicht bekannt")))?;
+    let pfad = wurzel.join(&d.pfad);
+    if !pfad.is_file() {
+        return Err(abgelehnt(format!(
+            "{} kommt noch, sie liegt hier nicht auf der Platte",
+            d.pfad
+        )));
+    }
+    Ok((pfad, d.pfad.clone()))
+}
+
+/// The bytes of a known file (a PDF to show), up to [`crate::pdf::MAX_BYTES`].
+pub fn lies(v: &Vault, vault: Id, datei: Id) -> Result<Vec<u8>> {
+    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    let groesse = std::fs::metadata(&pfad).map_err(io(&pfad))?.len();
+    if groesse > crate::pdf::MAX_BYTES {
+        return Err(abgelehnt(format!(
+            "{rel} ist zu groß, um es hier zu öffnen"
+        )));
+    }
+    std::fs::read(&pfad).map_err(io(&pfad))
+}
+
+/// Writes annotated PDF bytes of a known file back to disk, creating `<name>.original.pdf` once beforehand.
+/// `stand` as in [`crate::pdf_anmerkungen::schreibe`].
+pub fn pdf_schreiben(v: &Vault, vault: Id, datei: Id, bytes: &[u8], stand: &str) -> Result<()> {
+    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    if !rel.to_ascii_lowercase().ends_with(".pdf") {
+        return Err(abgelehnt(format!("{rel} ist keine PDF-Datei")));
+    }
+    let _sperre = crate::bruecke::sperre_nehmen(v)?;
+    crate::pdf_anmerkungen::schreibe_pfad(&pfad, &rel, bytes, stand)
+}
+
+/// Sticky notes inside a known PDF of a Datei-Vault (`crate::pdf_notizen`).
+pub fn pdf_notizen(v: &Vault, vault: Id, datei: Id) -> Result<Vec<crate::pdf_notizen::Notiz>> {
+    let bytes = lies(v, vault, datei)?;
+    crate::pdf_notizen::liste(&bytes)
+}
+
+/// Sets a sticky note inside a known PDF of a Datei-Vault; with `@Tutor` returns the tutor prompt.
+pub fn pdf_notiz_setzen(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    seite: u32,
+    ort: (f64, f64),
+    text: &str,
+) -> Result<(crate::pdf_notizen::Notiz, Option<String>)> {
+    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    if !rel.to_ascii_lowercase().ends_with(".pdf") {
+        return Err(abgelehnt(format!("{rel} ist keine PDF-Datei")));
+    }
+    let _sperre = crate::bruecke::sperre_nehmen(v)?;
+    let alt = std::fs::read(&pfad).map_err(io(&pfad))?;
+    let (neu, notiz) =
+        crate::pdf_notizen::setze(&alt, seite, Some(ort), text, crate::bretter::Wer::Ich)?;
+    let stand = crate::pdf_anmerkungen::stand(&alt);
+    crate::pdf_anmerkungen::schreibe_pfad(&pfad, &rel, &neu, &stand)?;
+    let frage = crate::pdf_notizen::fragt_tutor(&notiz.text)
+        .then(|| crate::pdf_notizen::frage_an_tutor(&rel, &notiz));
+    Ok((notiz, frage))
+}
+
+fn ist_md(pfad: &str) -> bool {
+    pfad.to_lowercase().ends_with(".md")
+}
+
+/// The text of a known Markdown file, as it is: a file without frontmatter stays without.
+pub fn text_lesen(v: &Vault, vault: Id, datei: Id) -> Result<String> {
+    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    if !ist_md(&rel) {
+        return Err(abgelehnt(format!("{rel} ist keine Markdown-Datei")));
+    }
+    // Not lossy: a file that is not UTF-8 would be damaged by saving it back.
+    String::from_utf8(std::fs::read(&pfad).map_err(io(&pfad))?)
+        .map_err(|_| abgelehnt(format!("{rel} ist kein UTF-8-Text")))
+}
+
+/// Saves the text of a known Markdown file exactly as given; the app never adds a header.
+/// `vorher` is the text the caller last read or wrote: if the disk holds something else, another
+/// device or program changed the file, and saving would destroy that change.
+pub fn text_schreiben(v: &Vault, vault: Id, datei: Id, vorher: &str, text: &str) -> Result<()> {
+    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    if !ist_md(&rel) {
+        return Err(abgelehnt(format!("{rel} ist keine Markdown-Datei")));
+    }
+    // shortcut: a change landing between this read and the write is not caught; needs a file lock if sync tools ever race this closely.
+    if std::fs::read(&pfad).map_err(io(&pfad))? != vorher.as_bytes() {
+        return Err(abgelehnt(format!(
+            "{rel} wurde außerhalb der App geändert; öffne die Datei neu, damit nichts verloren geht"
+        )));
+    }
+    crate::atomic::write_atomic(&pfad, text.as_bytes())
+}
+
+/// Checks a new name in an existing folder of the Datei-Vault and gives its place on disk.
+fn neuer_platz(v: &Vault, vault: Id, pfad: &str) -> Result<PathBuf> {
+    pruefe_pfad(pfad)?;
+    let ziel = wurzel(v, vault)?.join(pfad);
+    if !ziel.parent().is_some_and(Path::is_dir) {
+        return Err(abgelehnt(format!("den Ordner von {pfad:?} gibt es nicht")));
+    }
+    if ziel.symlink_metadata().is_ok() {
+        return Err(abgelehnt(format!("{pfad:?} gibt es schon")));
+    }
+    Ok(ziel)
+}
+
+/// Creates an empty Markdown file (no header) and records it as found, so it has its fixed ID.
+pub fn notiz_anlegen(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
+    if !ist_md(pfad) {
+        return Err(abgelehnt(format!("{pfad:?} muss auf .md enden")));
+    }
+    anlegen(v, vault, pfad, b"")
+}
+
+/// Like [`notiz_anlegen`], with `inhalt` in it (the clean solution as a PDF).
+pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
+    let ziel = neuer_platz(v, vault, pfad)?;
+    crate::atomic::write_atomic_new(&ziel, inhalt)?;
+    einlesen(v, vault)?;
+    let s = stand(&ereignisse(v)?.events, vault);
+    let id = s
+        .nach_pfad()
+        .get(pfad)
+        .copied()
+        .ok_or_else(|| abgelehnt(format!("{pfad:?} wurde nicht eingelesen")))?;
+    // Made here as a note, so it is no proposal under "Neu"; the Cortex as the rule would give it.
+    let cortex = vorschlagen(pfad, &s.cortexe()).1;
+    einordnen(v, vault, id, "notiz", cortex.as_deref())?;
+    Ok(id)
+}
+
+/// Copies a file from anywhere on disk into `ordner` of the Datei-Vault under its own name (the
+/// original stays) and reads it in, so it has its fixed ID and a proposal under "Neu". Never
+/// overwrites what lies there.
+// shortcut: the file is read into memory whole (at most `pdf::MAX_BYTES`); stream it if big files
+// (videos) are ever dropped in.
+pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<Id> {
+    pruefe_ordner(ordner)?;
+    let meta = std::fs::metadata(quelle).map_err(io(quelle))?;
+    let name = quelle
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|_| meta.is_file());
+    let Some(name) = name else {
+        return Err(abgelehnt(format!("{} ist keine Datei", quelle.display())));
+    };
+    if meta.len() > crate::pdf::MAX_BYTES {
+        return Err(abgelehnt(format!("{name} ist zu groß zum Hineinlegen")));
+    }
+    let pfad = if ordner.is_empty() {
+        name.to_string()
+    } else {
+        format!("{ordner}/{name}")
+    };
+    let ziel = neuer_platz(v, vault, &pfad)?;
+    crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
+    einlesen(v, vault)?;
+    stand(&ereignisse(v)?.events, vault)
+        .nach_pfad()
+        .get(pfad.as_str())
+        .copied()
+        .ok_or_else(|| abgelehnt(format!("{pfad:?} wurde nicht eingelesen")))
+}
+
+/// Creates a folder. Folders have no event: the memory only knows files.
+pub fn ordner_anlegen(v: &Vault, vault: Id, pfad: &str) -> Result<()> {
+    let ziel = neuer_platz(v, vault, pfad)?;
+    std::fs::create_dir(&ziel).map_err(io(&ziel))
+}
+
+/// What a `[[…]]` link in a plain Markdown file names, as Obsidian reads it: the part before `|`
+/// and `#`, without its folders and `.md`, in lower case.
+fn link_name(inhalt: &str) -> String {
+    let ziel = inhalt.split(['|', '#']).next().unwrap_or("").trim();
+    let teil = ziel.rsplit('/').next().unwrap_or(ziel).to_lowercase();
+    teil.strip_suffix(".md").unwrap_or(&teil).to_string()
+}
+
+fn ordner_teil(pfad: &str) -> &str {
+    pfad.rsplit_once('/').map_or("", |(o, _)| o)
+}
+
+/// `pfad` (lower case) without `.md`, and without any other extension, for comparing with a link.
+fn link_formen(pfad: &str) -> [&str; 2] {
+    let ohne_md = pfad.strip_suffix(".md").unwrap_or(pfad);
+    let name_ab = pfad.rfind('/').map_or(0, |i| i + 1);
+    let ohne_endung = pfad[name_ab..]
+        .rfind('.')
+        .filter(|&i| i > 0)
+        .map_or(pfad, |i| &pfad[..name_ab + i]);
+    [ohne_md, ohne_endung]
+}
+
+/// Every file by link name, built once: looking a link up stays cheap in a big vault. A file is
+/// there under its name without `.md` (`true`, the exact name) and, if it has another extension,
+/// also under its name without it (`false`), so `[[Blatt 5]]` finds `Blatt 5.pdf`.
+fn nach_link_name(alle: &[Datei]) -> HashMap<String, Vec<(&Datei, bool)>> {
+    let mut out: HashMap<String, Vec<(&Datei, bool)>> = HashMap::new();
+    for d in alle {
+        let genau = link_name(&d.pfad);
+        let klein = d.pfad.to_lowercase();
+        let stamm = link_name(link_formen(&klein)[1]);
+        let id_str = crate::notizen::link_ziel(&d.pfad).map(|i| i.to_string().to_lowercase());
+        if let Some(ref s) = id_str {
+            if s != &genau && s != &stamm {
+                out.entry(s.clone()).or_default().push((d, false));
+            }
+        }
+        if stamm != genau {
+            out.entry(stamm).or_default().push((d, false));
+        }
+        out.entry(genau).or_default().push((d, true));
+    }
+    out
+}
+
+/// The file a link `ziel` in a file of folder `hier` leads to: one on disk before one that is
+/// "kommt noch", then the exact name (`Name.md` for `[[Name]]`) before one with another extension,
+/// then one in the same folder, as Obsidian takes the nearest. A link with folders
+/// (`[[Ordner/Name]]`, what Obsidian writes when a name is twice) only takes a path ending in them.
+fn ziel_in(namen: &HashMap<String, Vec<(&Datei, bool)>>, hier: &str, ziel: &str) -> Option<Id> {
+    let voll = ziel
+        .split(['|', '#'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let voll = voll.strip_suffix(".md").unwrap_or(&voll);
+    namen
+        .get(&link_name(ziel))?
+        .iter()
+        .filter(|(d, _)| {
+            let pfad = d.pfad.to_lowercase();
+            !voll.contains('/')
+                || link_formen(&pfad)
+                    .iter()
+                    .any(|p| *p == voll || p.ends_with(&format!("/{voll}")))
+        })
+        .min_by_key(|(d, genau)| (!d.da, !genau, ordner_teil(&d.pfad) != hier))
+        .map(|(d, _)| d.kennung)
+}
+
+/// Where a click on `[[ziel]]` in file `von` goes; `None` if no file of that name is known.
+pub fn verweis_ziel(v: &Vault, vault: Id, von: Id, ziel: &str) -> Result<Option<Id>> {
+    let alle = dateien(v, vault)?;
+    let hier = alle
+        .iter()
+        .find(|d| d.kennung == von)
+        .map_or("", |d| ordner_teil(&d.pfad));
+    Ok(ziel_in(&nach_link_name(&alle), hier, ziel))
+}
+
+/// The Markdown files of the Datei-Vault whose links lead to `datei`; links in code do not count.
+/// Reads each one: there is no index of plain files.
+pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
+    let alle = dateien(v, vault)?;
+    let namen = nach_link_name(&alle);
+    Ok(alle
+        .iter()
+        .filter(|d| d.da && d.kennung != datei && ist_md(&d.pfad))
+        .filter(|d| {
+            let hier = ordner_teil(&d.pfad);
+            // A file that cannot be read now links nowhere; the others still show.
+            text_lesen(v, vault, d.kennung).is_ok_and(|t| {
+                crate::notizen::link_stellen(&t)
+                    .into_iter()
+                    .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
+            })
+        })
+        .cloned()
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Git vault with a device name, as on one machine.
+    fn geraet(name: &str) -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device(name).unwrap();
+        (dir, v)
+    }
+
+    fn datei(root: &Path, rel: &str, inhalt: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, inhalt).unwrap();
+    }
+
+    /// The memory as a second device gets it through Git: the logs, not `.lern/`.
+    fn zweites_geraet(von: &Vault) -> (tempfile::TempDir, Vault) {
+        let (dir, v) = geraet("laptop");
+        let ziel = v.path(ORDNER);
+        std::fs::create_dir_all(&ziel).unwrap();
+        for e in std::fs::read_dir(von.path(ORDNER)).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(e.path(), ziel.join(e.file_name())).unwrap();
+        }
+        (dir, v)
+    }
+
+    fn nach_pfad(v: &Vault, id: Id) -> BTreeMap<String, Datei> {
+        dateien(v, id)
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.pfad.clone(), d))
+            .collect()
+    }
+
+    #[test]
+    fn a_second_device_recognises_the_folder_and_shows_what_has_not_arrived() {
+        let (_g, pc) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Blatt 5.pdf", "pdf");
+        datei(drive.path(), "00_Inbox/notiz.md", "# ohne Kopf");
+        let e = einrichten(&pc, drive.path()).unwrap();
+        assert!(!e.schon_bekannt);
+        let erkennung = std::fs::read_to_string(drive.path().join(ERKENNUNG)).unwrap();
+        assert_eq!(
+            erkennung,
+            format!("{{\n  \"id\": \"{}\",\n  \"schema\": 1\n}}\n", e.id)
+        );
+        assert_eq!(einlesen(&pc, e.id).unwrap().neu.len(), 2);
+        assert!(
+            einlesen(&pc, e.id).unwrap().neu.is_empty(),
+            "a second scan finds nothing new"
+        );
+        assert_eq!(
+            einrichten(&pc, drive.path()).unwrap(),
+            Eingerichtet {
+                id: e.id,
+                schon_bekannt: true
+            }
+        );
+
+        // Drive has brought the folder, but not yet the PDF.
+        let (_l, laptop) = zweites_geraet(&pc);
+        let drive2 = tempfile::tempdir().unwrap();
+        std::fs::copy(drive.path().join(ERKENNUNG), drive2.path().join(ERKENNUNG)).unwrap();
+        datei(drive2.path(), "00_Inbox/notiz.md", "# ohne Kopf");
+        let e2 = einrichten(&laptop, drive2.path()).unwrap();
+        assert_eq!(
+            e2,
+            Eingerichtet {
+                id: e.id,
+                schon_bekannt: true
+            }
+        );
+        let liste = nach_pfad(&laptop, e.id);
+        assert!(!liste["T3/Blatt 5.pdf"].da, "kommt noch");
+        assert!(liste["00_Inbox/notiz.md"].da);
+        assert_eq!(
+            einlesen(&laptop, e.id).unwrap().neu,
+            Vec::<Id>::new(),
+            "the missing file is not taken for a new or moved one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(drive2.path().join("00_Inbox/notiz.md")).unwrap(),
+            "# ohne Kopf"
+        );
+    }
+
+    #[test]
+    fn hidden_files_and_symlinks_are_not_read() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/x.pdf", "1");
+        datei(drive.path(), ".versteckt/y.pdf", "2");
+        datei(drive.path(), "a/.~lock.x#", "3");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(drive.path(), drive.path().join("a/schleife")).unwrap();
+        let e = einrichten(&v, drive.path()).unwrap();
+        let r = einlesen(&v, e.id).unwrap();
+        assert_eq!(r.gesamt, 1);
+        assert_eq!(nach_pfad(&v, e.id).keys().collect::<Vec<_>>(), ["a/x.pdf"]);
+    }
+
+    #[test]
+    fn an_unreadable_recognition_file_is_never_replaced() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), ERKENNUNG, "<<<<<<< konflikt");
+        assert!(einrichten(&v, drive.path()).is_err());
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join(ERKENNUNG)).unwrap(),
+            "<<<<<<< konflikt"
+        );
+        datei(
+            drive.path(),
+            ERKENNUNG,
+            &format!("{{\"id\":\"{}\",\"schema\":2}}", Id::new()),
+        );
+        assert!(matches!(
+            einrichten(&v, drive.path()),
+            Err(Error::SchemaTooNew { found: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn two_devices_scanning_before_a_sync_give_a_file_the_same_id() {
+        let (_g, pc) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/x.pdf", "pdf");
+        let id = einrichten(&pc, drive.path()).unwrap().id;
+        let (_l, laptop) = zweites_geraet(&pc);
+        einrichten(&laptop, drive.path()).unwrap();
+        let a = einlesen(&pc, id).unwrap().neu;
+        let b = einlesen(&laptop, id).unwrap().neu;
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 1);
+    }
+
+    #[test]
+    fn a_move_on_disk_keeps_id_kind_and_cortex() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "00_Inbox/Blatt 5.pdf", "pdf");
+        datei(drive.path(), "T3/alt.pdf", "anders");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        let k = nach_pfad(&v, id)["00_Inbox/Blatt 5.pdf"].kennung;
+        assert!(einordnen(&v, id, k, "quatsch", None).is_err());
+        assert!(
+            einordnen(&v, id, k, "skript", Some("00_Inbox")).is_err(),
+            "not a Cortex"
+        );
+        einordnen(&v, id, k, "uebungsblatt", Some("T3")).unwrap();
+
+        std::fs::rename(
+            drive.path().join("00_Inbox/Blatt 5.pdf"),
+            drive.path().join("T3/Blatt 5.pdf"),
+        )
+        .unwrap();
+        let r = einlesen(&v, id).unwrap();
+        assert_eq!((r.verschoben, r.neu.len()), (1, 0));
+        let d = &nach_pfad(&v, id)["T3/Blatt 5.pdf"];
+        assert_eq!(
+            (d.kennung, d.art.as_deref(), d.cortex.as_deref()),
+            (k, Some("uebungsblatt"), Some("T3"))
+        );
+    }
+
+    #[test]
+    fn reclassifying_without_origin_keeps_existing_herkunft() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Skript.pdf", "pdf");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["T3/Skript.pdf"].kennung;
+        claude_uebernehmen(
+            &v,
+            id,
+            k,
+            "notiz",
+            Some("Prof. Huber, Skriptum WS 25"),
+            false,
+        )
+        .unwrap();
+
+        einordnen(&v, id, k, "skript", Some("T3")).unwrap();
+        let d = &nach_pfad(&v, id)["T3/Skript.pdf"];
+        assert_eq!(d.art.as_deref(), Some("skript"));
+        assert_eq!(d.herkunft.as_deref(), Some("Prof. Huber, Skriptum WS 25"));
+    }
+
+    #[test]
+    fn a_file_changed_after_the_first_scan_keeps_its_id_when_renamed_by_hand() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "00_Inbox/notiz.md", "kurz");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["00_Inbox/notiz.md"].kennung;
+        einordnen(&v, id, k, "notiz", None).unwrap();
+
+        // Written in the editor: other size and time, same path.
+        let p = drive.path().join("00_Inbox/notiz.md");
+        std::fs::write(&p, "viel länger als vorher").unwrap();
+        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(spaeter)
+            .unwrap();
+        einlesen(&v, id).unwrap();
+
+        std::fs::rename(&p, drive.path().join("00_Inbox/umbenannt.md")).unwrap();
+        let r = einlesen(&v, id).unwrap();
+        assert_eq!((r.verschoben, r.neu.len()), (1, 0));
+        let liste = nach_pfad(&v, id);
+        assert_eq!(liste.len(), 1, "no ghost entry left behind");
+        let d = &liste["00_Inbox/umbenannt.md"];
+        assert_eq!((d.kennung, d.art.as_deref()), (k, Some("notiz")));
+    }
+
+    #[test]
+    fn partial_files_of_a_running_sync_are_not_read() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/x.pdf", "1");
+        datei(drive.path(), "a/y.pdf.partial", "2");
+        let e = einrichten(&v, drive.path()).unwrap();
+        assert_eq!(einlesen(&v, e.id).unwrap().gesamt, 1);
+        assert_eq!(nach_pfad(&v, e.id).keys().collect::<Vec<_>>(), ["a/x.pdf"]);
+    }
+
+    #[test]
+    fn reading_in_reports_files_done_of_files_listed() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/x.pdf", "1");
+        datei(drive.path(), "a/b/y.pdf", "2");
+        datei(drive.path(), "z.md", "3");
+        let e = einrichten(&v, drive.path()).unwrap();
+        let mut gesehen = Vec::new();
+        einlesen_mit(&v, e.id, &mut |f, g| gesehen.push((f, g))).unwrap();
+        assert_eq!(gesehen, [(0, 3), (1, 3), (2, 3), (3, 3)]);
+    }
+
+    #[test]
+    fn the_switch_of_moving_is_inherited_from_the_top_level() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "x.pdf", "x");
+        datei(drive.path(), "b/y.pdf", "y");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["x.pdf"].kennung;
+        assert!(schalter_setzen(&v, id, "", Schalter::Cortex, true).is_err());
+        schalter_setzen(&v, id, "", Schalter::Verschieben, true).unwrap();
+        assert!(schalter(&v, id, "b").unwrap().verschieben, "inherited");
+        verschieben(&v, id, k, "b/x.pdf").unwrap();
+        assert_eq!(nach_pfad(&v, id)["b/x.pdf"].kennung, k);
+    }
+
+    #[test]
+    fn the_user_always_moves_and_never_overwrites() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/sub/x.pdf", "x");
+        datei(drive.path(), "b/y.pdf", "y");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["a/sub/x.pdf"].kennung;
+        assert!(!schalter(&v, id, "a/sub").unwrap().verschieben);
+        verschieben(&v, id, k, "a/x.pdf").unwrap();
+        verschieben(&v, id, k, "a/sub/x.pdf").unwrap();
+
+        schalter_setzen(&v, id, "a", Schalter::Verschieben, true).unwrap();
+        assert!(schalter(&v, id, "a/sub").unwrap().verschieben, "inherited");
+        assert!(verschieben(&v, id, k, "b/y.pdf").is_err(), "target exists");
+        assert!(verschieben(&v, id, k, "../x.pdf").is_err());
+        assert!(verschieben(&v, id, k, "c/x.pdf").is_err(), "no such folder");
+        verschieben(&v, id, k, "b/x.pdf").unwrap();
+        assert!(drive.path().join("b/x.pdf").is_file());
+        assert!(!drive.path().join("a/sub/x.pdf").exists());
+        assert_eq!(nach_pfad(&v, id)["b/x.pdf"].kennung, k);
+        assert_eq!(
+            einlesen(&v, id).unwrap(),
+            Einlesen {
+                gesamt: 2,
+                neu: vec![],
+                verschoben: 0
+            },
+            "the moves were recorded, none is found again"
+        );
+
+        schalter_setzen(&v, id, "a/sub", Schalter::Verschieben, false).unwrap();
+        assert!(
+            !schalter(&v, id, "a/sub").unwrap().verschieben,
+            "own setting wins"
+        );
+        assert!(schalter(&v, id, "a").unwrap().verschieben);
+    }
+
+    #[test]
+    fn cortex_on_creates_folders_and_off_deletes_nothing() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Skript.pdf", "s");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        let vorher = schalter(&v, id, "T3").unwrap();
+        assert_eq!(
+            vorher,
+            OrdnerSchalter {
+                cortex: false,
+                lesen: true,
+                ablegen: false,
+                verschieben: false
+            }
+        );
+
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        assert!(schalter(&v, id, "T3").unwrap().cortex);
+        assert!(
+            !schalter(&v, id, "T3/Lektionen").unwrap().cortex,
+            "not inherited"
+        );
+        for o in CORTEX_ORDNER {
+            assert!(drive.path().join("T3").join(o).is_dir());
+        }
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, false).unwrap();
+        assert!(!schalter(&v, id, "T3").unwrap().cortex);
+        for o in CORTEX_ORDNER {
+            assert!(drive.path().join("T3").join(o).is_dir());
+        }
+        assert!(drive.path().join("T3/Skript.pdf").is_file());
+        assert!(schalter_setzen(&v, id, "T3/Lektionen", Schalter::Cortex, true).is_err());
+        assert!(schalter_setzen(&v, id, "fehlt", Schalter::Lesen, false).is_err());
+    }
+
+    #[test]
+    fn several_vaults_side_by_side_and_removing_deletes_nothing() {
+        let (_g, v) = geraet("pc");
+        let uni = tempfile::tempdir().unwrap();
+        let onyx = tempfile::tempdir().unwrap();
+        datei(onyx.path(), "boox/a.pdf", "a");
+        let a = einrichten(&v, uni.path()).unwrap().id;
+        let b = einrichten(&v, onyx.path()).unwrap().id;
+        assert_ne!(a, b);
+        einlesen(&v, b).unwrap();
+        assert_eq!(vaults(&v).unwrap().len(), 2);
+        assert!(dateien(&v, a).unwrap().is_empty());
+
+        entfernen(&v, b).unwrap();
+        assert_eq!(
+            vaults(&v).unwrap().iter().map(|d| d.id).collect::<Vec<_>>(),
+            [a]
+        );
+        assert!(onyx.path().join(ERKENNUNG).is_file());
+        assert!(onyx.path().join("boox/a.pdf").is_file());
+        let wieder = einrichten(&v, onyx.path()).unwrap();
+        assert_eq!(
+            wieder,
+            Eingerichtet {
+                id: b,
+                schon_bekannt: false
+            }
+        );
+        assert_eq!(dateien(&v, b).unwrap().len(), 1, "the memory stayed");
+    }
+    #[test]
+    fn the_rule_proposes_kind_and_cortex_from_folder_and_file_name() {
+        let c = ["T3", "09-Theoretische Physik III"];
+        let fall = |pfad| vorschlagen(pfad, &c);
+        assert_eq!(fall("T3/Blatt 5.pdf"), ("uebungsblatt", Some("T3".into())));
+        assert_eq!(
+            fall("00_Inbox/T3 Lösung Blatt 5.pdf"),
+            ("altpruefung", Some("T3".into()))
+        );
+        assert_eq!(fall("00_Inbox/Blatt 5.pdf"), ("uebungsblatt", None));
+        assert_eq!(
+            fall("00_Inbox/WT3 Skript.pdf"),
+            ("skript", None),
+            "word only"
+        );
+        assert_eq!(
+            fall("09-Theoretische Physik III/Altprüfungen/2019.pdf"),
+            ("altpruefung", Some("09-Theoretische Physik III".into()))
+        );
+        assert_eq!(
+            fall("T3/Lektionen/Welle.md"),
+            ("lektion", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Whiteboards/a/Welle.json"),
+            ("whiteboard", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Whiteboards/Neue Karte.md"),
+            ("notiz", Some("T3".into())),
+            "a new card (0.8.9)"
+        );
+        assert_eq!(
+            fall("Inbox/Lektionen/Welle.md"),
+            ("notiz", None),
+            "only the place in a Cortex makes an app kind"
+        );
+        assert_eq!(fall("onyx/Mitschrift 3.pdf"), ("notiz", None));
+        assert_eq!(fall("onyx/gedanken.md"), ("notiz", None));
+        assert_eq!(fall("onyx/foto.jpg"), ("sonstiges", None));
+    }
+
+    #[test]
+    fn agreeing_or_changing_a_proposal_records_which_and_leaves_the_file() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Blatt 5.pdf", "pdf");
+        datei(drive.path(), "T3/Notizen.pdf", "anders");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let offen = vorschlaege(&v, id).unwrap();
+        assert_eq!(offen.len(), 2);
+        let blatt = offen.iter().find(|p| p.pfad == "T3/Blatt 5.pdf").unwrap();
+        assert_eq!(
+            (blatt.art.as_str(), blatt.cortex.as_deref()),
+            ("uebungsblatt", Some("T3"))
+        );
+        let notizen = offen.iter().find(|p| p.pfad == "T3/Notizen.pdf").unwrap();
+
+        vorschlag_uebernehmen(&v, id, blatt.kennung, "uebungsblatt", Some("T3")).unwrap();
+        vorschlag_uebernehmen(&v, id, notizen.kennung, "buch", Some("T3")).unwrap();
+        assert!(vorschlaege(&v, id).unwrap().is_empty());
+        // Already filed: no proposal was shown, so none is recorded.
+        vorschlag_uebernehmen(&v, id, blatt.kennung, "uebungsblatt", Some("T3")).unwrap();
+        let wie: Vec<_> = ereignisse(&v)
+            .unwrap()
+            .events
+            .iter()
+            .filter_map(|e| text(e, "vorschlag").map(str::to_string))
+            .collect();
+        assert_eq!(wie, ["bestaetigt", "geaendert"]);
+        assert!(drive.path().join("T3/Blatt 5.pdf").is_file());
+        assert_eq!(
+            nach_pfad(&v, id)["T3/Notizen.pdf"].art.as_deref(),
+            Some("buch")
+        );
+    }
+
+    #[test]
+    fn agreeing_to_all_of_a_folder_files_each_and_logs_each() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Blatt 5.pdf", "pdf");
+        datei(drive.path(), "T3/Skript.pdf", "skript");
+        datei(drive.path(), "T3/Alt/Klausur.pdf", "alt");
+        datei(drive.path(), "Inbox/x.md", "x");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let vorher = vorschlaege(&v, id).unwrap();
+
+        assert_eq!(alle_zustimmen(&v, id, Some("T3")).unwrap(), 2);
+        let offen: Vec<_> = vorschlaege(&v, id)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.pfad)
+            .collect();
+        assert_eq!(
+            offen,
+            ["Inbox/x.md", "T3/Alt/Klausur.pdf"],
+            "only that folder"
+        );
+        let liste = nach_pfad(&v, id);
+        let blatt = vorher.iter().find(|p| p.pfad == "T3/Blatt 5.pdf").unwrap();
+        assert_eq!(
+            (
+                liste["T3/Blatt 5.pdf"].art.as_deref(),
+                liste["T3/Blatt 5.pdf"].cortex.as_deref()
+            ),
+            (Some(blatt.art.as_str()), blatt.cortex.as_deref())
+        );
+
+        assert_eq!(alle_zustimmen(&v, id, None).unwrap(), 2);
+        assert!(vorschlaege(&v, id).unwrap().is_empty());
+        let wie = ereignisse(&v)
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| text(e, "vorschlag") == Some("bestaetigt"))
+            .count();
+        assert_eq!(wie, 4, "one entry per file");
+        assert!(drive.path().join("T3/Blatt 5.pdf").is_file());
+    }
+
+    #[test]
+    fn a_note_created_in_the_app_is_a_note_and_not_new() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("04-Optik")).unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "04-Optik", Schalter::Cortex, true).unwrap();
+        let pfad = "04-Optik/Brewster-Winkel Übung.md";
+        let neu = notiz_anlegen(&v, id, pfad).unwrap();
+        let d = &nach_pfad(&v, id)[pfad];
+        assert_eq!((d.kennung, d.art.as_deref()), (neu, Some("notiz")));
+        assert_eq!(
+            d.cortex.as_deref(),
+            Some("04-Optik"),
+            "keeps the Cortex of its folder"
+        );
+        assert!(vorschlaege(&v, id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_file_without_a_cortex_in_its_path_gets_the_one_of_its_siblings_by_name() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Blatt 4.pdf", "4");
+        datei(drive.path(), "WT3/Blatt 4.pdf", "w4");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let alt = nach_pfad(&v, id)["T3/Blatt 4.pdf"].kennung;
+        einordnen(&v, id, alt, "uebungsblatt", Some("T3")).unwrap();
+        datei(drive.path(), "00_Inbox/Blatt 5.pdf", "5");
+        datei(drive.path(), "00_Inbox/Skript 5.pdf", "s");
+        einlesen(&v, id).unwrap();
+        let wie: BTreeMap<_, _> = vorschlaege(&v, id)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.pfad, (p.art, p.cortex)))
+            .collect();
+        assert_eq!(
+            wie["00_Inbox/Blatt 5.pdf"],
+            ("uebungsblatt".into(), Some("T3".into()))
+        );
+        assert_eq!(wie["00_Inbox/Skript 5.pdf"].1, None, "other name");
+
+        // Two Cortexe with the same pattern: no guess.
+        schalter_setzen(&v, id, "WT3", Schalter::Cortex, true).unwrap();
+        let w4 = nach_pfad(&v, id)["WT3/Blatt 4.pdf"].kennung;
+        einordnen(&v, id, w4, "uebungsblatt", Some("WT3")).unwrap();
+        let blatt5 = vorschlaege(&v, id)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.pfad == "00_Inbox/Blatt 5.pdf")
+            .unwrap();
+        assert_eq!(blatt5.cortex, None);
+    }
+
+    #[test]
+    fn the_unattended_sync_never_pushes_from_a_live_copy() {
+        let git = |dir: &Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let remote = tmp.path().join("remote.git");
+        std::fs::create_dir(&remote).unwrap();
+        git(&remote, &["init", "--bare", "-q"]);
+        let root = tmp.path().join("vault");
+        let v = Vault::init(&root).unwrap();
+        v.set_device("pc").unwrap();
+        git(&root, &["init", "-q"]);
+        git(
+            &root,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        drive_befehl_setzen(&v, &[]).unwrap();
+        let im_remote = || {
+            std::process::Command::new("git")
+                .args(["log", "--all", "--oneline"])
+                .current_dir(&remote)
+                .output()
+                .unwrap()
+                .stdout
+        };
+
+        // A test instance of the app on a copy without the live mark.
+        let a = abgleichen(&v, Some(true));
+        assert!(im_remote().is_empty(), "nothing reached the remote");
+        assert_eq!(a.gedaechtnis_aus, Some(crate::sync::AutoAus::Testinstanz));
+        assert!(a.fehler.is_empty(), "a guard is no error: {:?}", a.fehler);
+
+        std::fs::write(tmp.path().join(crate::sync::LIVE_MARKE), "/echter/vault\n").unwrap();
+        let b = abgleichen(&v, Some(false));
+        assert!(im_remote().is_empty(), "nothing reached the remote");
+        assert_eq!(b.gedaechtnis_aus, Some(crate::sync::AutoAus::LiveKopie));
+        assert!(b.fehler.is_empty(), "{:?}", b.fehler);
+    }
+
+    #[test]
+    fn a_sync_runs_every_step_even_when_one_fails() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let quelle = tempfile::tempdir().unwrap();
+        datei(quelle.path(), "Blatt 5.pdf", "pdf");
+        std::fs::create_dir(drive.path().join("00_Inbox")).unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        assert_eq!(drive_befehl(&v), DRIVE_STANDARD);
+
+        // The test's Drive: copies one file into the folder.
+        let kopie = [
+            "cp".to_string(),
+            quelle.path().join("Blatt 5.pdf").display().to_string(),
+            drive.path().join("00_Inbox").display().to_string(),
+        ];
+        drive_befehl_setzen(&v, &kopie).unwrap();
+        let a = abgleichen(&v, None);
+        assert_eq!(
+            a.neu
+                .iter()
+                .map(|p| (p.vault, p.pfad.as_str(), p.art.as_str()))
+                .collect::<Vec<_>>(),
+            [(id, "00_Inbox/Blatt 5.pdf", "uebungsblatt")]
+        );
+        assert_eq!(
+            a.fehler
+                .iter()
+                .map(|f| f.schritt.as_str())
+                .collect::<Vec<_>>(),
+            ["gedaechtnis"],
+            "the temp vault has no git"
+        );
+        assert_eq!(abgleich_lesen(&v).zuletzt.as_deref(), Some(a.zeit.as_str()));
+
+        // No network: Drive fails, the folder is read anyway.
+        drive_befehl_setzen(&v, &["false".to_string()]).unwrap();
+        datei(drive.path(), "00_Inbox/Skript.pdf", "s");
+        let b = abgleichen(&v, None);
+        assert_eq!(b.fehler[0].schritt, "drive");
+        assert_eq!(b.neu.len(), 1);
+        drive_befehl_setzen(&v, &["gibt-es-nicht-xyz".to_string()]).unwrap();
+        assert_eq!(abgleichen(&v, None).fehler[0].schritt, "drive");
+
+        // An empty command switches the step off.
+        drive_befehl_setzen(&v, &[]).unwrap();
+        assert!(abgleichen(&v, None)
+            .fehler
+            .iter()
+            .all(|f| f.schritt != "drive"));
+    }
+
+    #[test]
+    fn a_sync_reports_each_step_and_the_files_it_reads() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        for i in 0..3 {
+            datei(drive.path(), &format!("T3/Blatt {i}.pdf"), "pdf");
+        }
+        einrichten(&v, drive.path()).unwrap();
+        drive_befehl_setzen(&v, &[]).unwrap();
+        let mut stand = Vec::new();
+        abgleichen_mit(&v, None, &mut |s, f, g| stand.push((s.to_string(), f, g)));
+        let stand: Vec<_> = stand.iter().map(|(s, f, g)| (s.as_str(), *f, *g)).collect();
+        assert_eq!(
+            stand,
+            [
+                ("drive", 0, 0),
+                ("gedaechtnis", 0, 0),
+                ("einlesen", 0, 3),
+                ("einlesen", 1, 3),
+                ("einlesen", 2, 3),
+                ("einlesen", 3, 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_explorer_opens_plain_markdown_and_creates_notes_and_folders() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/alt.md", "# Spin\n$x$ und [[Verweis]]\n");
+        datei(drive.path(), "T3/Blatt.pdf", "pdf");
+        std::fs::create_dir_all(drive.path().join("leer/tief")).unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        assert_eq!(ordner_liste(&v, id).unwrap(), ["T3", "leer", "leer/tief"]);
+
+        let liste = nach_pfad(&v, id);
+        let md = liste["T3/alt.md"].kennung;
+        assert_eq!(
+            text_lesen(&v, id, md).unwrap(),
+            "# Spin\n$x$ und [[Verweis]]\n"
+        );
+        text_schreiben(&v, id, md, "# Spin\n$x$ und [[Verweis]]\n", "neu").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/alt.md")).unwrap(),
+            "neu",
+            "no header is written into the file"
+        );
+        datei(drive.path(), "T3/alt.md", "vom Laptop");
+        assert!(
+            text_schreiben(&v, id, md, "neu", "neu!").is_err(),
+            "a change from outside is never overwritten"
+        );
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/alt.md")).unwrap(),
+            "vom Laptop"
+        );
+        let pdf = liste["T3/Blatt.pdf"].kennung;
+        assert!(text_lesen(&v, id, pdf).is_err());
+        assert!(text_schreiben(&v, id, pdf, "pdf", "x").is_err());
+        assert_eq!(lies(&v, id, pdf).unwrap(), b"pdf");
+
+        let neu = notiz_anlegen(&v, id, "leer/tief/Idee.md").unwrap();
+        assert_eq!(nach_pfad(&v, id)["leer/tief/Idee.md"].kennung, neu);
+        assert_eq!(text_lesen(&v, id, neu).unwrap(), "");
+        assert!(
+            notiz_anlegen(&v, id, "leer/tief/Idee.md").is_err(),
+            "never overwrites"
+        );
+        assert!(notiz_anlegen(&v, id, "fehlt/x.md").is_err());
+        assert!(notiz_anlegen(&v, id, "T3/x.pdf").is_err());
+        assert!(notiz_anlegen(&v, id, "../x.md").is_err());
+
+        ordner_anlegen(&v, id, "T3/Neu").unwrap();
+        assert!(drive.path().join("T3/Neu").is_dir());
+        assert!(ordner_anlegen(&v, id, "T3/Neu").is_err());
+
+        geoeffnet(&v, id, md).unwrap();
+        let arten: Vec<String> = ereignisse(&v)
+            .unwrap()
+            .events
+            .iter()
+            .filter_map(|e| text(e, "art").map(str::to_string))
+            .collect();
+        assert!(arten.contains(&"datei_geoeffnet".to_string()));
+    }
+
+    #[test]
+    fn a_link_leads_to_the_file_of_that_name_nearest_first_and_back() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        for (pfad, text) in [
+            (
+                "M/Feder.md",
+                "[[Harmonischer Oszillator]] und [[andere/ziel.md#Teil|Ziel]] [[Weg]]\n",
+            ),
+            ("M/Harmonischer Oszillator.md", "kein Link, [[offen\n]]"),
+            ("Q/Harmonischer Oszillator.md", ""),
+            ("andere/Ziel.md", ""),
+            ("C/Mehr.md", "[[Q/Harmonischer Oszillator]]"),
+            ("C/Code.md", "```\n[[Ziel]]\n```\nund `[[Ziel]]`\n"),
+            ("M/Weg.md", ""),
+            ("Z/Weg.md", ""),
+        ] {
+            datei(drive.path(), pfad, text);
+        }
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        // Gone from disk, the memory keeps it as "kommt noch".
+        std::fs::remove_file(drive.path().join("M/Weg.md")).unwrap();
+        einlesen(&v, id).unwrap();
+        let alle = nach_pfad(&v, id);
+        assert!(!alle["M/Weg.md"].da);
+        let k = |pfad: &str| alle[pfad].kennung;
+        let ziel = |von: &str, z: &str| verweis_ziel(&v, id, k(von), z).unwrap();
+        let feder = "M/Feder.md";
+
+        assert_eq!(
+            ziel(feder, "Harmonischer Oszillator"),
+            Some(k("M/Harmonischer Oszillator.md"))
+        );
+        assert_eq!(
+            ziel("Q/Harmonischer Oszillator.md", "harmonischer oszillator"),
+            Some(k("Q/Harmonischer Oszillator.md"))
+        );
+        assert_eq!(
+            ziel(feder, "andere/ziel.md#Teil"),
+            Some(k("andere/Ziel.md"))
+        );
+        assert_eq!(
+            ziel(feder, "q/Harmonischer Oszillator.md"),
+            Some(k("Q/Harmonischer Oszillator.md")),
+            "a folder in the link picks among files of the same name"
+        );
+        assert_eq!(ziel(feder, "X/Harmonischer Oszillator"), None);
+        assert_eq!(ziel(feder, "Gibt es nicht"), None);
+        assert_eq!(
+            ziel(feder, "Weg"),
+            Some(k("Z/Weg.md")),
+            "one on disk before a nearer grey one"
+        );
+
+        let zurueck = |pfad: &str| -> Vec<String> {
+            rueckverweise(&v, id, k(pfad))
+                .unwrap()
+                .into_iter()
+                .map(|d| d.pfad)
+                .collect()
+        };
+        assert_eq!(zurueck("M/Harmonischer Oszillator.md"), [feder]);
+        assert_eq!(
+            zurueck("andere/Ziel.md"),
+            [feder],
+            "links in code do not count"
+        );
+        assert_eq!(zurueck("Z/Weg.md"), [feder]);
+        assert_eq!(
+            zurueck("Q/Harmonischer Oszillator.md"),
+            ["C/Mehr.md"],
+            "the plain link leads to the nearer file, the one with a folder here"
+        );
+        assert!(
+            zurueck(feder).is_empty(),
+            "a link over a line break is none"
+        );
+    }
+
+    #[test]
+    fn short_id_link_resolves_to_id_slug_note_and_backlink() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let ziel_id = Id::new();
+        let ziel_pfad = format!("Mechanik/{ziel_id}-bloch-theorem.md");
+        datei(drive.path(), &ziel_pfad, "# Bloch-Theorem\n");
+        datei(
+            drive.path(),
+            "Mechanik/Notiz.md",
+            &format!("Siehe [[{ziel_id}|Bloch]].\n"),
+        );
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let alle = nach_pfad(&v, id);
+        let ziel_k = alle[&ziel_pfad].kennung;
+        let notiz_k = alle["Mechanik/Notiz.md"].kennung;
+
+        assert_eq!(
+            verweis_ziel(&v, id, notiz_k, &format!("{ziel_id}|Bloch")).unwrap(),
+            Some(ziel_k)
+        );
+        let back: Vec<String> = rueckverweise(&v, id, ziel_k)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.pfad)
+            .collect();
+        assert_eq!(back, ["Mechanik/Notiz.md"]);
+    }
+
+    #[test]
+    fn paths_from_the_log_never_leave_the_folder() {
+        let (_g, v) = geraet("pc");
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "geheim.pdf", "geheim");
+        datei(aussen.path(), "drive/a.pdf", "a");
+        let drive = aussen.path().join("drive");
+        let id = einrichten(&v, &drive).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let a = nach_pfad(&v, id)["a.pdf"].kennung;
+        // As a hand-edited or foreign log line could bring them in through the sync.
+        let (absolut, hoch) = (Id::new(), Id::new());
+        let geheim = aussen.path().join("geheim.pdf");
+        anhaengen(
+            &v,
+            vec![
+                ereignis(json!({"art": "datei_neu", "vault": id.to_string(),
+                    "datei": absolut.to_string(), "pfad": geheim.to_str().unwrap()})),
+                ereignis(json!({"art": "datei_neu", "vault": id.to_string(),
+                    "datei": hoch.to_string(), "pfad": "../geheim.pdf"})),
+                ereignis(json!({"art": "datei_verschoben", "vault": id.to_string(),
+                    "datei": a.to_string(), "von": "a.pdf", "nach": "../geheim.pdf"})),
+            ],
+        )
+        .unwrap();
+        for d in [absolut, hoch] {
+            assert!(lies(&v, id, d).is_err(), "unknown, not read");
+        }
+        assert_eq!(lies(&v, id, a).unwrap(), b"a", "the move is ignored");
+    }
+
+    #[test]
+    fn old_kinds_are_read_as_todays_and_app_kinds_only_at_their_place() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        for p in [
+            "T3/a.pdf",
+            "T3/b.pdf",
+            "T3/c.pdf",
+            "T3/d.pdf",
+            "T3/Lektionen/w.md",
+        ] {
+            datei(drive.path(), p, p);
+        }
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let k = |p: &str| nach_pfad(&v, id)[p].kennung;
+        // As the log of 0.5 before 14 Nov wrote them.
+        let alt = [
+            ("T3/a.pdf", "uebungsblatt"),
+            ("T3/b.pdf", "loesung"),
+            ("T3/c.pdf", "altpruefung"),
+            ("T3/d.pdf", "handschrift"),
+        ];
+        let events = alt
+            .iter()
+            .map(|(p, art)| ereignis(eingeordnet(id, k(p), art, Some("T3"), None)))
+            .collect();
+        anhaengen(&v, events).unwrap();
+        let arten: Vec<_> = alt
+            .iter()
+            .map(|(p, _)| nach_pfad(&v, id)[*p].art.clone().unwrap())
+            .collect();
+        assert_eq!(
+            arten,
+            ["uebungsblatt", "altpruefung", "altpruefung", "notiz"]
+        );
+        einordnen(&v, id, k("T3/a.pdf"), "uebungsblatt", None).unwrap();
+        assert!(
+            einordnen(&v, id, k("T3/b.pdf"), "loesung", None).is_err(),
+            "no longer chosen"
+        );
+
+        assert!(
+            einordnen(&v, id, k("T3/a.pdf"), "lektion", Some("T3")).is_err(),
+            "not chosen by hand"
+        );
+        einordnen(&v, id, k("T3/Lektionen/w.md"), "lektion", Some("T3")).unwrap();
+    }
+
+    #[test]
+    fn a_file_from_outside_is_copied_in_and_read_in() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let aussen = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/da.pdf", "da");
+        datei(aussen.path(), "Blatt 6.pdf", "neu");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let quelle = aussen.path().join("Blatt 6.pdf");
+
+        let k = hineinlegen(&v, id, &quelle, "T3").unwrap();
+        assert_eq!(nach_pfad(&v, id)["T3/Blatt 6.pdf"].kennung, k);
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/Blatt 6.pdf")).unwrap(),
+            "neu"
+        );
+        assert!(quelle.is_file(), "the original stays");
+        assert!(vorschlaege(&v, id).unwrap().iter().any(|p| p.kennung == k));
+
+        datei(aussen.path(), "Blatt 6.pdf", "anders");
+        assert!(
+            hineinlegen(&v, id, &quelle, "T3").is_err(),
+            "never overwrites"
+        );
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/Blatt 6.pdf")).unwrap(),
+            "neu"
+        );
+        assert!(hineinlegen(&v, id, &quelle, "fehlt").is_err());
+        assert!(hineinlegen(&v, id, &quelle, "../x").is_err());
+        assert!(
+            hineinlegen(&v, id, aussen.path(), "T3").is_err(),
+            "a folder"
+        );
+        hineinlegen(&v, id, &quelle, "").unwrap();
+        assert!(drive.path().join("Blatt 6.pdf").is_file());
+    }
+
+    #[test]
+    fn a_link_typed_into_a_new_note_opens_any_file_also_without_extension() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "Handschrift/test.pdf", "pdf");
+        datei(drive.path(), "T3/Blatt 5.pdf", "pdf");
+        datei(drive.path(), "T3/Blatt 5.md", "notiz");
+        datei(drive.path(), "E/Protokoll.tex", "tex");
+        datei(drive.path(), "M/Federpendel.md", "");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let neu = notiz_anlegen(&v, id, "M/Neue Notiz.md").unwrap();
+        let k = |p: &str| nach_pfad(&v, id)[p].kennung;
+        let ziel = |z: &str| verweis_ziel(&v, id, neu, z).unwrap();
+
+        assert_eq!(ziel("Federpendel"), Some(k("M/Federpendel.md")));
+        assert_eq!(ziel("test"), Some(k("Handschrift/test.pdf")));
+        assert_eq!(ziel("Test.pdf"), Some(k("Handschrift/test.pdf")));
+        assert_eq!(ziel("Protokoll"), Some(k("E/Protokoll.tex")));
+        assert_eq!(
+            ziel("Blatt 5"),
+            Some(k("T3/Blatt 5.md")),
+            "without extension the note comes first"
+        );
+        assert_eq!(ziel("Blatt 5.pdf"), Some(k("T3/Blatt 5.pdf")));
+        assert_eq!(ziel("T3/Blatt 5.pdf"), Some(k("T3/Blatt 5.pdf")));
+        assert_eq!(ziel("t3/blatt 5"), Some(k("T3/Blatt 5.md")));
+        assert_eq!(ziel("X/test"), None);
+
+        datei(drive.path(), "M/Neue Notiz.md", "[[test]]");
+        assert_eq!(
+            rueckverweise(&v, id, k("Handschrift/test.pdf"))
+                .unwrap()
+                .into_iter()
+                .map(|d| d.pfad)
+                .collect::<Vec<_>>(),
+            ["M/Neue Notiz.md"]
+        );
+    }
+
+    #[test]
+    fn pdf_schreiben_writes_to_the_selected_vault_even_when_names_collide_or_tutor_cannot_read() {
+        let (_g, v) = geraet("pc");
+        let a_dir = tempfile::tempdir().unwrap();
+        let b_dir = tempfile::tempdir().unwrap();
+        datei(a_dir.path(), "Uebung.pdf", "%PDF-1.4\nA\n");
+        datei(b_dir.path(), "Uebung.pdf", "%PDF-1.4\nB\n");
+        datei(b_dir.path(), "Privat/Geheim.pdf", "%PDF-1.4\ngeheim\n");
+        let a = einrichten(&v, a_dir.path()).unwrap().id;
+        let b = einrichten(&v, b_dir.path()).unwrap().id;
+        schalter_setzen(&v, b, "Privat", Schalter::Lesen, false).unwrap();
+        einlesen(&v, a).unwrap();
+        einlesen(&v, b).unwrap();
+
+        let b_map = nach_pfad(&v, b);
+        let b_uebung = b_map["Uebung.pdf"].kennung;
+        let b_geheim = b_map["Privat/Geheim.pdf"].kennung;
+
+        let stand = |s: &[u8]| crate::pdf_anmerkungen::stand(s);
+        pdf_schreiben(
+            &v,
+            b,
+            b_uebung,
+            b"%PDF-1.4\nB-markiert\n",
+            &stand(b"%PDF-1.4\nB\n"),
+        )
+        .unwrap();
+        // Bytes made from the version before are refused, the file keeps what is in it.
+        assert!(pdf_schreiben(
+            &v,
+            b,
+            b_uebung,
+            b"%PDF-1.4\nalt\n",
+            &stand(b"%PDF-1.4\nB\n")
+        )
+        .is_err());
+        assert_eq!(
+            std::fs::read(a_dir.path().join("Uebung.pdf")).unwrap(),
+            b"%PDF-1.4\nA\n"
+        );
+        assert!(!a_dir.path().join("Uebung.original.pdf").exists());
+        assert_eq!(
+            std::fs::read(b_dir.path().join("Uebung.pdf")).unwrap(),
+            b"%PDF-1.4\nB-markiert\n"
+        );
+        assert_eq!(
+            std::fs::read(b_dir.path().join("Uebung.original.pdf")).unwrap(),
+            b"%PDF-1.4\nB\n"
+        );
+
+        pdf_schreiben(
+            &v,
+            b,
+            b_geheim,
+            b"%PDF-1.4\ngeheim-markiert\n",
+            &stand(b"%PDF-1.4\ngeheim\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(b_dir.path().join("Privat/Geheim.pdf")).unwrap(),
+            b"%PDF-1.4\ngeheim-markiert\n"
+        );
+        assert_eq!(
+            std::fs::read(b_dir.path().join("Privat/Geheim.original.pdf")).unwrap(),
+            b"%PDF-1.4\ngeheim\n"
+        );
+    }
+
+    #[test]
+    fn pdf_notizen_reads_and_writes_sticky_notes_in_a_datei_vault_pdf() {
+        use lopdf::dictionary;
+
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let eins = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! {
+                "Type" => "Pages", "Kids" => vec![eins.into()], "Count" => 1,
+            }
+            .into(),
+        );
+        let katalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", katalog);
+        let mut pdf_bytes = Vec::new();
+        doc.save_to(&mut pdf_bytes).unwrap();
+
+        let (_g, v) = geraet("pc");
+        let d_dir = tempfile::tempdir().unwrap();
+        std::fs::write(d_dir.path().join("Skript.pdf"), &pdf_bytes).unwrap();
+        std::fs::write(d_dir.path().join("Notiz.md"), "Hallo").unwrap();
+        let dv = einrichten(&v, d_dir.path()).unwrap().id;
+        einlesen(&v, dv).unwrap();
+        let liste = dateien(&v, dv).unwrap();
+        let pdf_id = liste
+            .iter()
+            .find(|d| d.pfad == "Skript.pdf")
+            .unwrap()
+            .kennung;
+        let md_id = liste.iter().find(|d| d.pfad == "Notiz.md").unwrap().kennung;
+
+        assert!(pdf_notizen(&v, dv, pdf_id).unwrap().is_empty());
+        let (notiz, frage) =
+            pdf_notiz_setzen(&v, dv, pdf_id, 1, (0.3, 0.4), "@Tutor woher kommt das?").unwrap();
+        assert_eq!(notiz.seite, 1);
+        assert_eq!(notiz.text, "@Tutor woher kommt das?");
+        assert!(frage.as_deref().unwrap_or("").contains("Skript.pdf"));
+
+        let danach = pdf_notizen(&v, dv, pdf_id).unwrap();
+        assert_eq!(danach.len(), 1);
+        assert_eq!(danach[0].notiz, notiz.notiz);
+        assert!(d_dir.path().join("Skript.original.pdf").exists());
+        assert!(pdf_notiz_setzen(&v, dv, md_id, 1, (0.5, 0.5), "x").is_err());
+    }
+}

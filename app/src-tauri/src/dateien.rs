@@ -1,0 +1,662 @@
+//! Tauri commands for the Datei-Vaults (`docs/format/dateien.md`): what the first start needs.
+//! Rules live in `lern_core::dateien`.
+
+use std::path::Path;
+
+use lern_core::dateien::{
+    self, Abgleich, Datei, DateiVault, Eingerichtet, Einlesen, OrdnerSchalter, Schalter, Vorschlag,
+};
+use lern_core::einordnen;
+use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::{Id, Vault};
+use lern_ki_http::{
+    einordnen_vorschlagen, Client, Eingeordnet, Konfig, EINORDNEN_MAX_TOKENS, OHNE_KEY,
+};
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{Manager, State};
+
+use crate::sicherung::{AutoSync, Botschaft};
+use crate::tutor::TutorState;
+use crate::verbindungen;
+use crate::{aktueller_vault, with_vault, with_vault_text, AppState};
+
+/// Top-level folders of a Datei-Vault on this device, sorted, for the Cortex page. Hidden names
+/// and symlinks are left out, as the scan of `dateien::einlesen` does.
+pub fn ordner_von(state: &AppState, vault: Id) -> Result<Vec<String>, String> {
+    with_vault_text(state, |v| {
+        let pfad = dateien::vaults(v)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|d| d.id == vault)
+            .and_then(|d| d.pfad)
+            .ok_or("Dieser Vault ist auf diesem Gerät nicht eingerichtet.")?;
+        let liste = std::fs::read_dir(&pfad).map_err(|e| format!("{pfad}: {e}"))?;
+        let mut out: Vec<String> = liste
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        out.sort();
+        Ok(out)
+    })
+}
+
+// async: all of these read or append the memory's log; einlesen walks the whole folder.
+#[tauri::command]
+pub async fn dateien_vaults(state: State<'_, AppState>) -> Result<Vec<DateiVault>, String> {
+    with_vault(&state, dateien::vaults)
+}
+
+#[tauri::command]
+pub async fn dateien_einrichten(
+    state: State<'_, AppState>,
+    pfad: String,
+) -> Result<Eingerichtet, String> {
+    with_vault(&state, |v| dateien::einrichten(v, Path::new(&pfad)))
+}
+
+#[tauri::command]
+pub async fn dateien_entfernen(state: State<'_, AppState>, vault: Id) -> Result<(), String> {
+    with_vault(&state, |v| dateien::entfernen(v, vault))
+}
+
+#[tauri::command]
+pub async fn dateien_ordner(state: State<'_, AppState>, vault: Id) -> Result<Vec<String>, String> {
+    ordner_von(&state, vault)
+}
+
+#[tauri::command]
+pub async fn dateien_schalter_setzen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+    schalter: Schalter,
+    an: bool,
+) -> Result<(), String> {
+    with_vault(&state, |v| {
+        dateien::schalter_setzen(v, vault, &ordner, schalter, an)
+    })
+}
+
+/// The command that syncs Google Drive on this device; empty: no Drive step.
+#[tauri::command]
+pub async fn dateien_drive_befehl(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    with_vault(&state, |v| Ok(dateien::drive_befehl(v)))
+}
+
+#[tauri::command]
+pub async fn dateien_drive_befehl_setzen(
+    state: State<'_, AppState>,
+    befehl: Vec<String>,
+) -> Result<(), String> {
+    with_vault(&state, |v| dateien::drive_befehl_setzen(v, &befehl))
+}
+
+/// Files read of files on disk, for the band "Dateien werden eingelesen".
+#[derive(Clone, Serialize)]
+pub struct Einlesestand {
+    pub fertig: usize,
+    pub gesamt: usize,
+}
+
+#[tauri::command]
+pub async fn dateien_einlesen(
+    state: State<'_, AppState>,
+    vault: Id,
+    kanal: Channel<Einlesestand>,
+) -> Result<Einlesen, String> {
+    with_vault(&state, |v| {
+        dateien::einlesen_mit(v, vault, &mut |fertig, gesamt| {
+            // Every 50 files is enough for the band; one message per file of 2274 would flood the page.
+            if fertig % 50 == 0 || fertig == gesamt {
+                let _ = kanal.send(Einlesestand { fertig, gesamt });
+            }
+        })
+    })
+}
+
+/// What the Explorer shows of one Datei-Vault: the files the memory knows, every folder on disk
+/// (also empty ones), the top-level folders that are a Cortex and the folders (`""` the root)
+/// whose files the tutor may move (the user always may).
+#[derive(Debug, Serialize)]
+pub struct Baum {
+    pub dateien: Vec<Datei>,
+    pub ordner: Vec<String>,
+    pub cortex: Vec<String>,
+    pub verschieben: Vec<String>,
+}
+
+pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
+    let ordner = dateien::ordner_liste(v, vault)?;
+    let mut cortex = Vec::new();
+    let mut verschieben = Vec::new();
+    for o in std::iter::once("").chain(ordner.iter().map(String::as_str)) {
+        let s = dateien::schalter(v, vault, o)?;
+        if s.cortex && !o.is_empty() && !o.contains('/') {
+            cortex.push(o.to_string());
+        }
+        if s.verschieben {
+            verschieben.push(o.to_string());
+        }
+    }
+    Ok(Baum {
+        dateien: dateien::dateien(v, vault)?,
+        ordner,
+        cortex,
+        verschieben,
+    })
+}
+
+/// The sync of the Explorer's symbol. `beim_start`: nobody watches, so `dateien::abgleichen` asks
+/// `sync::auto_sperre` with the app's `testinstanz` first; a copy must never push to the real remote.
+pub fn abgleich_von(
+    state: &AppState,
+    beim_start: bool,
+    testinstanz: bool,
+    melde: &mut dyn FnMut(&str, usize, usize),
+) -> Result<Abgleich, String> {
+    // Not the vault lock: Drive and the network may be slow. This one keeps a restore out.
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = aktueller_vault(state)?;
+    Ok(dateien::abgleichen_mit(
+        &vault,
+        beim_start.then_some(testinstanz),
+        melde,
+    ))
+}
+
+/// Where the sync is, for the line beside the symbol: `schritt` as in `AbgleichFehler`, and the
+/// files read while it reads the folders.
+#[derive(Clone, Serialize)]
+pub struct Abgleichstand {
+    pub schritt: String,
+    pub fertig: usize,
+    pub gesamt: usize,
+}
+
+#[tauri::command]
+pub async fn dateien_abgleichen(
+    app: tauri::AppHandle,
+    auto: State<'_, AutoSync>,
+    beim_start: bool,
+    kanal: Channel<Abgleichstand>,
+) -> Result<Abgleich, String> {
+    let testinstanz = crate::sicherung::ist_testinstanz(&app);
+    let h = app.clone();
+    // Drive and git take minutes with many files: off the async workers, so the commands that
+    // open a file meanwhile never queue behind it (#1113).
+    let a = crate::tutor::blockierend(move || {
+        abgleich_von(
+            &h.state::<AppState>(),
+            beim_start,
+            testinstanz,
+            &mut |schritt, fertig, gesamt| {
+                // Every 50 files, as the band of `dateien_einlesen`.
+                if fertig % 50 == 0 || fertig == gesamt {
+                    let schritt = schritt.to_string();
+                    let _ = kanal.send(Abgleichstand {
+                        schritt,
+                        fertig,
+                        gesamt,
+                    });
+                }
+            },
+        )
+    })
+    .await?;
+    // Like "Jetzt abgleichen": the sign shows the memory step's outcome instead of an old error.
+    let fehler = a.fehler.iter().find(|f| f.schritt == "gedaechtnis");
+    auto.senden(Botschaft::NachHand(fehler.map(|f| f.text.clone())));
+    Ok(a)
+}
+
+#[tauri::command]
+pub async fn dateien_vorschlaege(
+    state: State<'_, AppState>,
+    vault: Id,
+) -> Result<Vec<Vorschlag>, String> {
+    with_vault(&state, |v| dateien::vorschlaege(v, vault))
+}
+
+#[tauri::command]
+pub async fn dateien_vorschlag_uebernehmen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    art: String,
+    cortex: Option<String>,
+) -> Result<(), String> {
+    with_vault(&state, |v| {
+        dateien::vorschlag_uebernehmen(v, vault, datei, &art, cortex.as_deref())
+    })
+}
+
+pub fn einordnen_von(
+    state: &AppState,
+    vault: Id,
+    datei: Id,
+    art: &str,
+    cortex: Option<&str>,
+) -> Result<(), String> {
+    with_vault(state, |v| dateien::einordnen(v, vault, datei, art, cortex))
+}
+
+#[tauri::command]
+pub async fn dateien_einordnen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    art: String,
+    cortex: Option<String>,
+) -> Result<(), String> {
+    einordnen_von(&state, vault, datei, &art, cortex.as_deref())
+}
+
+#[tauri::command]
+pub async fn dateien_alle_zustimmen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: Option<String>,
+) -> Result<usize, String> {
+    with_vault(&state, |v| {
+        dateien::alle_zustimmen(v, vault, ordner.as_deref())
+    })
+}
+
+#[tauri::command]
+pub async fn dateien_verschieben(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    nach: String,
+) -> Result<(), String> {
+    with_vault(&state, |v| dateien::verschieben(v, vault, datei, &nach))
+}
+
+/// A file dropped in from outside the app: copied into `ordner`, the original stays.
+#[tauri::command]
+pub async fn dateien_hineinlegen(
+    state: State<'_, AppState>,
+    vault: Id,
+    quelle: String,
+    ordner: String,
+) -> Result<Id, String> {
+    with_vault(&state, |v| {
+        dateien::hineinlegen(v, vault, Path::new(&quelle), &ordner)
+    })
+}
+
+#[tauri::command]
+pub async fn dateien_baum(state: State<'_, AppState>, vault: Id) -> Result<Baum, String> {
+    with_vault(&state, |v| baum_von(v, vault))
+}
+
+/// The bytes of a file (a PDF for `PdfFenster`), without a JSON detour.
+#[tauri::command]
+pub async fn dateien_lesen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<tauri::ipc::Response, String> {
+    with_vault(&state, |v| dateien::lies(v, vault, datei)).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub async fn dateien_pdf_schreiben(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    use crate::pruefungsbereich::{kopf, roh_pdf_bytes};
+    let id = |name| crate::parse_id(&kopf(request.headers(), name)?);
+    let (vault, datei) = (id("vault")?, id("datei")?);
+    let bytes = roh_pdf_bytes(&datei.to_string(), request.body())?;
+    let stand = kopf(request.headers(), "stand")?;
+    with_vault(&state, |v| {
+        dateien::pdf_schreiben(v, vault, datei, bytes, &stand)
+    })
+}
+
+#[tauri::command]
+pub async fn dateien_pdf_notizen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<Vec<lern_core::pdf_notizen::Notiz>, String> {
+    with_vault(&state, |v| dateien::pdf_notizen(v, vault, datei))
+}
+
+#[tauri::command]
+pub async fn dateien_pdf_notiz_setzen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    seite: u32,
+    x: f64,
+    y: f64,
+    text: String,
+) -> Result<(lern_core::pdf_notizen::Notiz, Option<String>), String> {
+    with_vault(&state, |v| {
+        dateien::pdf_notiz_setzen(v, vault, datei, seite, (x, y), &text)
+    })
+}
+
+#[tauri::command]
+pub async fn dateien_text_lesen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<String, String> {
+    with_vault(&state, |v| dateien::text_lesen(v, vault, datei))
+}
+
+#[tauri::command]
+pub async fn dateien_lektion(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<lern_core::lektion::LektionInhalt, String> {
+    with_vault(&state, |v| lern_core::lektion::lesen_datei(v, vault, datei))
+}
+
+#[tauri::command]
+pub async fn dateien_text_schreiben(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    vorher: String,
+    text: String,
+) -> Result<(), String> {
+    with_vault(&state, |v| {
+        dateien::text_schreiben(v, vault, datei, &vorher, &text)
+    })
+}
+
+#[tauri::command]
+pub async fn dateien_notiz_anlegen(
+    state: State<'_, AppState>,
+    vault: Id,
+    pfad: String,
+) -> Result<Id, String> {
+    with_vault(&state, |v| dateien::notiz_anlegen(v, vault, &pfad))
+}
+
+#[tauri::command]
+pub async fn dateien_ordner_anlegen(
+    state: State<'_, AppState>,
+    vault: Id,
+    pfad: String,
+) -> Result<(), String> {
+    with_vault(&state, |v| dateien::ordner_anlegen(v, vault, &pfad))
+}
+
+#[tauri::command]
+pub async fn dateien_geoeffnet(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<(), String> {
+    with_vault(&state, |v| dateien::geoeffnet(v, vault, datei))
+}
+
+#[tauri::command]
+pub async fn dateien_schalter(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+) -> Result<OrdnerSchalter, String> {
+    with_vault(&state, |v| dateien::schalter(v, vault, &ordner))
+}
+
+/// "Ordner einordnen lassen": one call for one folder, only on a click, on the connection of the
+/// guided tutor (subscription or API) with its fast model. Shares the tutor's slot, so two folders
+/// never run at once. Returns proposals only; each file is filed by `dateien_einordnen_bestaetigen`.
+#[tauri::command]
+pub async fn dateien_einordnen_vorschlagen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    vault: Id,
+    ordner: String,
+) -> Result<Eingeordnet, String> {
+    let gedaechtnis = aktueller_vault(&state)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let auftrag = einordnen::auftrag(&gedaechtnis, vault, &ordner).map_err(|e| e.to_string())?;
+    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let modell = v.modelle.schnell.clone();
+    #[cfg(feature = "abo-motor")]
+    if v.art == ART_ABO {
+        let daten = crate::sicherung::daten_ordner(&app)?;
+        let motor = crate::abo_motor::AboTransport::neu(
+            &modell,
+            "low",
+            &daten,
+            std::sync::Arc::clone(&tutor.abo),
+        );
+        return einordnen_vorschlagen(&motor, &gedaechtnis, &auftrag)
+            .await
+            .map_err(|e| e.to_string());
+    }
+    if v.art == ART_ABO {
+        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
+    }
+    let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+    let konfig = Konfig {
+        modell,
+        max_tokens: EINORDNEN_MAX_TOKENS,
+        aufwand: "low".into(),
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig)
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(Some(v.id.clone()));
+    drop(key);
+    einordnen_vorschlagen(&client, &gedaechtnis, &auftrag)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The user's yes to one proposal of Claude; `geaendert` if they changed it first.
+#[tauri::command]
+pub async fn dateien_einordnen_bestaetigen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    art: String,
+    herkunft: Option<String>,
+    geaendert: bool,
+) -> Result<(), String> {
+    with_vault(&state, |v| {
+        dateien::claude_uebernehmen(v, vault, datei, &art, herkunft.as_deref(), geaendert)
+    })
+}
+
+/// Where a click on `[[ziel]]` in file `von` goes; `None` if no file of that name is there.
+#[tauri::command]
+pub async fn dateien_verweis(
+    state: State<'_, AppState>,
+    vault: Id,
+    von: Id,
+    ziel: String,
+) -> Result<Option<Id>, String> {
+    with_vault(&state, |v| dateien::verweis_ziel(v, vault, von, &ziel))
+}
+
+#[tauri::command]
+pub async fn dateien_rueckverweise(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<Vec<Datei>, String> {
+    with_vault(&state, |v| dateien::rueckverweise(v, vault, datei))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_vault;
+    use lern_core::Vault;
+
+    #[test]
+    fn lists_top_level_folders_without_hidden_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        Vault::init(&gedaechtnis).unwrap();
+        let ordner = tmp.path().join("uni");
+        for d in ["09-Theorie III", "00_Inbox/tief", ".versteckt"] {
+            std::fs::create_dir_all(ordner.join(d)).unwrap();
+        }
+        std::fs::write(ordner.join("lose.pdf"), b"x").unwrap();
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let id = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        assert_eq!(
+            ordner_von(&state, id).unwrap(),
+            ["00_Inbox", "09-Theorie III"]
+        );
+        assert!(ordner_von(&state, Id::new()).is_err());
+
+        with_vault(&state, |v| {
+            dateien::schalter_setzen(v, id, "09-Theorie III", Schalter::Cortex, true)
+        })
+        .unwrap();
+        let baum = with_vault(&state, |v| baum_von(v, id)).unwrap();
+        assert_eq!(baum.cortex, ["09-Theorie III"]);
+        assert!(
+            baum.ordner.contains(&"00_Inbox/tief".to_string()),
+            "empty folders are shown"
+        );
+        assert!(baum.verschieben.is_empty(), "moving is off by default");
+        with_vault(&state, |v| {
+            dateien::schalter_setzen(v, id, "00_Inbox", Schalter::Verschieben, true)
+        })
+        .unwrap();
+        let baum = with_vault(&state, |v| baum_von(v, id)).unwrap();
+        assert_eq!(baum.verschieben, ["00_Inbox", "00_Inbox/tief"]);
+    }
+
+    #[test]
+    fn the_sync_at_start_never_pushes_from_a_test_instance_or_a_live_copy() {
+        let git = |dir: &Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let remote = tmp.path().join("remote.git");
+        std::fs::create_dir(&remote).unwrap();
+        git(&remote, &["init", "--bare", "-q"]);
+        let root = tmp.path().join("vault");
+        let v = Vault::init(&root).unwrap();
+        v.set_device("pc").unwrap();
+        git(&root, &["init", "-q"]);
+        git(
+            &root,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        dateien::drive_befehl_setzen(&v, &[]).unwrap();
+        let state = AppState::default();
+        open_vault(&state, &root).unwrap();
+        let im_remote = || {
+            std::process::Command::new("git")
+                .args(["log", "--all", "--oneline"])
+                .current_dir(&remote)
+                .output()
+                .unwrap()
+                .stdout
+        };
+
+        let a = abgleich_von(&state, true, true, &mut |_, _, _| {}).unwrap();
+        assert_eq!(
+            a.gedaechtnis_aus,
+            Some(lern_core::sync::AutoAus::Testinstanz)
+        );
+        std::fs::write(tmp.path().join(lern_core::sync::LIVE_MARKE), "/echt\n").unwrap();
+        let b = abgleich_von(&state, true, false, &mut |_, _, _| {}).unwrap();
+        assert_eq!(b.gedaechtnis_aus, Some(lern_core::sync::AutoAus::LiveKopie));
+        assert!(im_remote().is_empty(), "nothing reached the remote");
+        assert!(a.fehler.is_empty() && b.fehler.is_empty());
+    }
+
+    #[test]
+    fn a_file_opens_while_a_slow_sync_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        Vault::init(&gedaechtnis).unwrap();
+        let ordner = tmp.path().join("uni");
+        for i in 0..200 {
+            std::fs::create_dir_all(ordner.join("T3")).unwrap();
+            std::fs::write(ordner.join(format!("T3/Blatt {i}.pdf")), b"%PDF").unwrap();
+        }
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let id = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        // A slow Drive: the sync holds `git_lauf` for two seconds.
+        let langsam = ["sleep".to_string(), "2".to_string()];
+        with_vault(&state, |v| dateien::drive_befehl_setzen(v, &langsam)).unwrap();
+        with_vault(&state, |v| dateien::einlesen(v, id)).unwrap();
+        let datei = with_vault(&state, |v| dateien::dateien(v, id)).unwrap()[0].kennung;
+        let (los, drive) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let lauf = s.spawn(|| {
+                let mut stand = Vec::new();
+                abgleich_von(&state, false, true, &mut |schritt, f, g| {
+                    stand.push((schritt.to_string(), f, g));
+                    if schritt == "drive" {
+                        los.send(()).unwrap();
+                    }
+                })
+                .map(|_| stand)
+            });
+            drive.recv().unwrap();
+            let start = std::time::Instant::now();
+            let bytes = with_vault(&state, |v| dateien::lies(v, id, datei)).unwrap();
+            assert_eq!(bytes, b"%PDF");
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(1),
+                "opening waited for the sync"
+            );
+            assert!(!lauf.is_finished(), "the sync still runs");
+            let stand = lauf.join().unwrap().unwrap();
+            assert_eq!(stand.last(), Some(&("einlesen".to_string(), 200, 200)));
+        });
+    }
+
+    #[test]
+    fn reclassifies_an_already_filed_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        Vault::init(&gedaechtnis).unwrap();
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("T3")).unwrap();
+        std::fs::write(ordner.join("T3/Notiz.md"), "x").unwrap();
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        with_vault(&state, |v| {
+            dateien::schalter_setzen(v, vault, "T3", Schalter::Cortex, true)
+        })
+        .unwrap();
+        with_vault(&state, |v| dateien::einlesen(v, vault)).unwrap();
+        let datei = with_vault(&state, |v| baum_von(v, vault)).unwrap().dateien[0].kennung;
+
+        einordnen_von(&state, vault, datei, "notiz", Some("T3")).unwrap();
+        einordnen_von(&state, vault, datei, "skript", Some("T3")).unwrap();
+        let nachher = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        assert_eq!(nachher.dateien[0].art.as_deref(), Some("skript"));
+        assert_eq!(nachher.dateien[0].cortex.as_deref(), Some("T3"));
+        assert!(einordnen_von(&state, vault, datei, "quatsch", None).is_err());
+    }
+}

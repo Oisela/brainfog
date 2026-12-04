@@ -1,0 +1,74 @@
+/* First start (ErsterStart.tsx): plain rows with hairlines, the main button at the foot. */
+/* Full width up to the cap: shrunk to its content, the grid below had room for one column only. */
+.start.erster-start {
+  width: 100%;
+  max-width: 720px;
+}
+.es-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.es-liste > li {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: var(--knopf-h);
+  border-top: 1px solid var(--rule);
+}
+.es-liste > li:first-child {
+  border-top: 0;
+}
+.es-liste > li > .mono {
+  flex: 1;
+}
+.es-liste label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 1;
+}
+.es-wahl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--s4);
+}
+/* State on its own line, not glued to "Verbindung testen". */
+.es-wahl .status {
+  display: flex;
+}
+.es-fuss {
+  display: flex;
+  gap: var(--s2);
+  justify-content: flex-end;
+}
+
+/* Bands above the shell (App.tsx): reading in, Claude not connected. A row, not an overlay. */
+.mit-baendern {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.mit-baendern > .shell {
+  flex: 1;
+  min-height: 0;
+}
+.start-band {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s1) var(--s4);
+  border-bottom: 1px solid var(--rule);
+  background: var(--sheet);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.start-band progress {
+  width: 160px;
+}
+.testvault-rahmen > .mit-baendern {
+  flex: 1;
+  min-height: 0;
+}

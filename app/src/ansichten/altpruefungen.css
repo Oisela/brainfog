@@ -1,0 +1,224 @@
+/* Past exams: calm bars in the stage ramp, gray for what has no family. No signal colors. */
+.altpruefungen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  align-items: start;
+  margin-top: var(--s4);
+}
+.altpruefungen.stapel > * + * {
+  margin-top: 0;
+}
+.altpruefungen h2 {
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+}
+.altpruefungen h3 {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--gedaempft);
+  margin: 0;
+}
+.pruefung-einschaetzung {
+  margin-top: var(--s1);
+}
+.ausblick-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-m);
+}
+.ausblick-tabelle th {
+  text-align: left;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ausblick-tabelle td {
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ausblick-tabelle .zahl {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ausblick-stufe {
+  display: inline-flex;
+  gap: 3px;
+}
+.ausblick-stufe i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+.ausblick-stufe i.voll {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.unsichtbar {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ki-plan {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ki-plan li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+  padding: var(--s1) 0;
+}
+.ausblick-hinweis.unsicher {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  margin: 0;
+}
+.ki-kasten,
+.mini-frage {
+  border: 1px solid var(--rand);
+  border-radius: var(--r2);
+  padding: var(--s3);
+}
+.ki-aktionen,
+.mini-aktionen,
+.mini-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.mini-optionen {
+  list-style: none;
+  margin: var(--s2) 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+.mini-optionen li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.mini-option {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+  text-align: left;
+}
+.mini-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.mini-option.richtig {
+  border-color: var(--status-geloest);
+  border-style: dashed;
+  box-shadow: none;
+}
+.mini-option.richtig[aria-pressed="true"] {
+  border-style: solid;
+  box-shadow: inset 0 0 0 1px var(--status-geloest);
+}
+.mini-option.falsch {
+  border-color: var(--status-fehler);
+  box-shadow: inset 0 0 0 1px var(--status-fehler);
+}
+.mini-option-symbol {
+  font-weight: 700;
+  line-height: 1;
+}
+.mini-option.richtig .mini-option-symbol {
+  color: var(--status-geloest);
+}
+.mini-option.falsch .mini-option-symbol {
+  color: var(--status-fehler);
+}
+.mini-option:disabled {
+  opacity: 1;
+}
+.heatmap,
+.pruefungen,
+.pruefung-teile ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.heat-zeile {
+  display: grid;
+  grid-template-columns: minmax(80px, 28%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s1) 0;
+}
+.heat-balken {
+  display: block;
+  height: var(--s2);
+  border-radius: var(--r1);
+  background: var(--stufe-offen);
+  overflow: hidden;
+}
+.heat-fuellung {
+  display: block;
+  height: 100%;
+  background: var(--stufe-h);
+}
+.heat-zeile.ohne .heat-fuellung {
+  background: var(--gedaempft);
+  opacity: 0.5;
+}
+.heat-zeile.ohne .heat-name {
+  color: var(--gedaempft);
+}
+.heat-zahlen {
+  font-family: var(--mono);
+  font-size: var(--t-s);
+  white-space: nowrap;
+}
+.vorschlag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  background: var(--neu);
+  border-radius: var(--r2);
+  padding: var(--s2) var(--s3);
+}
+.vorschlag span {
+  flex: 1 1 auto;
+}
+.pruefung {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.pruefung:first-child {
+  padding-top: 0;
+}
+.pruefung-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.marke {
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  border: 1px solid var(--rand);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s1);
+}
+.pruefung-teile {
+  font-size: var(--t-s);
+  margin-top: var(--s1);
+}

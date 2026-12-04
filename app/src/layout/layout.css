@@ -1,0 +1,294 @@
+.shell {
+  container: shell / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+/* One rule for whatever floats at the right edge (feedback, its dialog, notices, the tutor tab): it keeps
+   clear of an open tutor bar (--ecke-frei, tutor/tutor.css). */
+:root {
+  --ecke-rechts: calc(var(--rechts-frei, 0px) + var(--ecke-frei, 0px) + var(--s4));
+}
+
+/* The narrow header with the five places (UI-G-1, entwuerfe/gesamt): the word mark, to learn on the
+   left, the workshop on the right behind a rule. It stands on the paper itself, with a drawn line
+   below (.tinte-unter). The current place is marked like a tab: word in ink, a bar in the accent. */
+.kopfzeile {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: var(--s1);
+  min-height: calc(var(--knopf-h) + 2px);
+  padding: 0 var(--s3) var(--s1);
+  font-family: var(--sans);
+  /* Above the main area, below full-surface modes like the mock exam (--z-vollbild). */
+  position: relative;
+  z-index: var(--z-leiste);
+}
+.kopfzeile > .logo {
+  align-self: center;
+  margin-right: var(--s2);
+}
+.kopf-orte {
+  display: flex;
+  min-width: 0;
+}
+.ort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 0;
+  padding: 0 var(--s3);
+  border: 0;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  font-size: var(--t-m);
+  white-space: nowrap;
+}
+.ort:hover {
+  color: var(--ink);
+  background: var(--faint);
+}
+.ort[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--accent);
+}
+.ort:focus-visible {
+  outline-offset: -3px;
+}
+/* A new tafel on the tab "Tafel" (0.8.11, B3). */
+.ort-punkt {
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--accent);
+}
+/* Quiet like the design: the shortcut stands in the tooltip and in aria-keyshortcuts. The design
+   shows every key on "?"; that switch is not part of UI-G-1, the <kbd> stays for it. */
+.ort > kbd {
+  display: none;
+}
+.kopf-rechts {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.kopf-rechts .sync-zeichen,
+.kopf-rechts .version-marke {
+  margin: 0;
+  padding: 0;
+}
+.kopf-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-color: transparent;
+  color: var(--muted);
+}
+.kopf-knopf:hover {
+  color: var(--ink);
+}
+.kopf-teiler {
+  flex: none;
+  width: 1px;
+  margin: var(--s2);
+  background: var(--rule);
+}
+/* Narrow: the places keep their words to learn, the workshop only its symbols. From 920 px down,
+   so the header with the word mark still fits the smallest window (800 px). */
+@media (max-width: 920px) {
+  .kopfzeile {
+    padding: 0 var(--s1) var(--s1);
+    gap: 0;
+  }
+  .ort {
+    padding: 0 var(--s2);
+  }
+  .ort-wort,
+  .kopf-version {
+    display: none;
+  }
+  .kopf-teiler {
+    margin: var(--s2) var(--s1);
+  }
+}
+
+/* Today's views under "Ablage" until UI-G-7 (removed with UI-G-12): a quiet row of tabs on top of the
+   main area, wrapping on narrow windows instead of scrolling sideways. */
+.ablage-reihe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s1);
+  padding: 0 var(--seite-rand);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+}
+.ablage-reihe .ort {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-s);
+}
+
+.hauptbereich {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  position: relative;
+}
+
+/* Answers a change of view; on the compositor, so it costs nothing however big the page is. */
+@keyframes ansicht-kommt {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.ansicht {
+  max-width: var(--seite-max);
+  margin: 0 auto;
+  padding: var(--s6) var(--seite-rand) var(--s12);
+  animation: ansicht-kommt 0.16s ease-out;
+}
+.ansicht > * + * {
+  margin-top: var(--s4);
+}
+@media (max-width: 760px) {
+  .ansicht {
+    padding: var(--s6) var(--s4) var(--s8);
+  }
+}
+/* Title row of a view: title left, at most one quiet action right. */
+.ansicht-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+
+.shell.fokus .ansicht {
+  padding-top: var(--s16);
+}
+.fokus-ende {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s3);
+  color: var(--gedaempft);
+  border-color: transparent;
+}
+
+.start {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--s16) var(--s4);
+}
+.start > * + * {
+  margin-top: var(--s4);
+}
+
+/* main only takes focus programmatically (focus mode); no ring around the whole page. */
+.hauptbereich:focus-visible {
+  outline: none;
+}
+
+/* Development builds only (LiveMarke): a band no one can mistake for the installed app. The red is fixed on
+   purpose and the same in light and dark, like a warning light. */
+.live-marke {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-entwicklung);
+  padding: 3px 14px;
+  border-radius: 0 0 var(--r-xs) var(--r-xs);
+  background: #b3261e;
+  color: #fff;
+  font: 700 12px/1.4 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+/* Not over a test vault: there it is no copy and progress is kept, and it would cover the stripe. */
+body:has(.testvault-streifen) .live-marke {
+  display: none;
+}
+/* Test vault (vault.json `test: true`): a row above the shell, not an overlay, so it hides nothing
+   and stays on every view. Lichtbank tokens; --due on --paper reads in light and dark. */
+.testvault-rahmen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.testvault-rahmen > .shell {
+  flex: 1;
+  min-height: 0;
+}
+.testvault-streifen {
+  flex: none;
+  padding: var(--s1) var(--s2);
+  background: var(--due);
+  color: var(--paper);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-weight: 700;
+  text-align: center;
+}
+/* The sign of the automatic sync (SyncZeichen.tsx), beside the version in the header: a dot and a few words,
+   quiet unless something needs the learner (a conflict, an error). */
+.sync-zeichen {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s2) 0 0;
+  padding: 0 var(--s2);
+  color: var(--gedaempft);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  min-width: 0;
+}
+.sync-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-punkt {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-geloest);
+}
+.sync-zeichen.laeuft .sync-punkt {
+  background: var(--status-laeuft);
+  animation: sync-puls 1.2s ease-in-out infinite;
+}
+.sync-zeichen.warnung {
+  color: var(--status-hilfe);
+}
+.sync-zeichen.warnung .sync-punkt {
+  background: var(--status-hilfe);
+}
+.sync-zeichen.fehler {
+  color: var(--status-fehler);
+}
+.sync-zeichen.fehler .sync-punkt {
+  background: var(--status-fehler);
+}
+@keyframes sync-puls {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Hans' bar (UI-G-2, tutor/frei/HansLeiste) stands at the bottom of the places to learn: what floats
+   in the bottom corner sits above it instead of over its field. --leiste-unten is measured. */
+:root:has(.hans-leiste) :is(.feedback, .update-hinweis, .start-hinweis, .gedanke-leiste, .buehne-hinweis, .vorschlaege-panel) {
+  bottom: calc(var(--leiste-unten, 0px) + var(--s4));
+}

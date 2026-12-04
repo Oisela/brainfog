@@ -1,0 +1,340 @@
+/* The tutor beside the lesson: a chat in a bar on the right. Calm: grey means "rests". */
+/* Folded away it is a quiet symbol button on the edge. */
+.tutor-griff {
+  align-self: flex-start;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--knopf-h);
+  height: var(--knopf-h);
+  min-height: 0;
+  margin: var(--s3) var(--s2) 0 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  cursor: pointer;
+  transition: opacity 0.15s ease-out, color 0.15s ease-out, border-color 0.15s ease-out, background 0.15s ease-out;
+}
+.tutor-griff:hover,
+.tutor-griff:focus-visible {
+  color: var(--ink);
+  border-color: var(--muted);
+  background: var(--paper);
+}
+.tutor-leiste {
+  position: relative;
+  z-index: var(--z-leiste);
+  flex: none;
+  box-sizing: border-box;
+  width: var(--tutor-breite, 340px);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--rule);
+  background: var(--sheet);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+.tutor-leiste[hidden] {
+  display: none;
+}
+/* Resize handle on the left edge of the sidebar. */
+.tutor-ziehgriff {
+  position: absolute;
+  top: 0;
+  /* Only to the right: on the left lies the (overlay) scroll bar of the main area. */
+  left: 0;
+  width: 24px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: var(--z-leiste);
+  touch-action: none;
+}
+.tutor-ziehgriff::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 100%;
+  background: transparent;
+  transition: background 0.15s ease-out;
+}
+.tutor-ziehgriff:hover::after,
+.tutor-ziehgriff:focus-visible::after {
+  background: var(--accent);
+}
+.tutor-ziehgriff:focus-visible {
+  outline: none;
+}
+/* On the line of the heading, at the right edge of the bar. */
+.tutor-einklappen {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s4);
+  z-index: var(--z-inhalt);
+}
+.tutor-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.tutor-symbol:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+.tutor-fuss {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--s2);
+}
+.tutor-schleier {
+  display: none;
+}
+/* Too narrow for both: the bar lies over the lesson, which stays where it was. */
+@container spieler-huelle (max-width: 899px) {
+  .tutor-leiste {
+    /* As wide as its reserve (--ecke-frei), so the corner buttons stay beside it. */
+    width: min(var(--tutor-breite, 340px), 92cqw);
+    margin-left: calc(-1 * min(var(--tutor-breite, 340px), 92cqw));
+  }
+  .tutor-schleier {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-inhalt);
+    background: rgb(0 0 0 / 0.25);
+  }
+}
+.tutor {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.tutor.grau .tutor-eingabe,
+.tutor.grau .tutor-kopf {
+  opacity: 0.55;
+}
+.tutor-kopf {
+  font-size: var(--t-s);
+  font-weight: 500;
+}
+/* Leaves room for the fold button on the right of the bar. */
+.tutor-kopfzeile {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  padding-right: 32px;
+}
+.tutor-grund,
+.tutor-zeile {
+  font-size: var(--t-s);
+}
+.tutor-verlauf {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+  padding: var(--s3) 0 var(--s4);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+/* buehne.css styles its own history with the same class (a narrow side column); not here. */
+.tutor-seite .tutor-verlauf {
+  flex: 1 1 auto;
+  border-left: 0;
+  padding: var(--s4) 0 var(--s6);
+  gap: var(--s5);
+}
+.tutor-verlauf > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.tutor-frage {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--accent-soft);
+  border-radius: var(--r-md) var(--r-md) var(--r-xs) var(--r-md);
+  padding: var(--s2) var(--s3);
+  font-size: var(--t-s);
+  overflow-wrap: anywhere;
+}
+.tutor-angebot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+/* Dictation text and voice notices above the row (TutorPanel.tsx), so its buttons never move. */
+.tutor-meldung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.tutor-meldung:empty {
+  display: none;
+}
+.tutor-eingabe {
+  margin-top: auto;
+  padding-top: var(--s2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.tutor-seite .tutor-eingabe {
+  padding-top: var(--s3);
+}
+.tutor-eingabe > .tutor-symbol[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.tutor-eingabe input {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 var(--s3);
+  border-radius: var(--r-md);
+}
+.tutor-applet .tutor-zu {
+  margin-top: var(--s2);
+}
+:root:has(.tutor-leiste:not([hidden])) {
+  --ecke-frei: var(--tutor-breite, 340px);
+}
+/* The page "Tutor": one centred column. Before a chat it stands in the middle of the window, during
+   one the talk takes the height and the field stays at the bottom. */
+.gefuehrt.tutor-start {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 820px;
+  min-height: 100%;
+  justify-content: center;
+}
+/* Wide screens: tutor chat gets more room for formulas and drawings. */
+@media (min-width: 1200px) {
+  .gefuehrt.tutor-start,
+  .gefuehrt.gefuehrt-sitzung {
+    max-width: 1040px;
+  }
+}
+@media (min-width: 1600px) {
+  .gefuehrt.tutor-start,
+  .gefuehrt.gefuehrt-sitzung {
+    max-width: 1200px;
+  }
+}
+/* In the tutor chat, reading text stays at reading length while formulas and images use full width. */
+.tutor-verlauf .lesetext,
+.gefuehrt-verlauf .lesetext {
+  max-width: 100%;
+}
+.tutor-verlauf .lesetext > p,
+.tutor-verlauf .lesetext > ul,
+.tutor-verlauf .lesetext > ol,
+.gefuehrt-verlauf .lesetext > p,
+.gefuehrt-verlauf .lesetext > ul,
+.gefuehrt-verlauf .lesetext > ol {
+  max-width: var(--zeile-max);
+}
+.tutor-verlauf .katex-display,
+.gefuehrt-verlauf .katex-display,
+.tutor-verlauf .abbildung,
+.gefuehrt-verlauf .abbildung {
+  max-width: 100%;
+}
+.tutor-start-kopf button {
+  white-space: nowrap;
+}
+.tutor-start-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s3);
+}
+.tutor-seite {
+  flex: none;
+}
+.tutor-start .gefuehrt-arten,
+.tutor-start .gefuehrt-budget {
+  justify-content: center;
+}
+.gefuehrt.tutor-start.im-gespraech {
+  height: 100%;
+  justify-content: flex-start;
+  padding-top: var(--s4);
+  padding-bottom: var(--s6);
+}
+.hauptbereich:has(.im-gespraech) {
+  overflow: hidden;
+}
+.im-gespraech .tutor-start-kopf {
+  justify-content: space-between;
+}
+.im-gespraech .tutor-seite {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.klick-karten {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.klick-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+.klick-karte-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.blatt-vorschau {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.blatt-vorschau label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.blatt-vorschau-teile {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+/* The tools of an answer stand as one small line; the names only when opened (0.5, Befund 4). */
+.tutor-werkzeuge {
+  margin: 0 0 var(--s2);
+}
+.tutor-werkzeuge summary {
+  cursor: pointer;
+}

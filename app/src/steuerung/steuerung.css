@@ -1,0 +1,93 @@
+/* What results mean for practice: quiet lines on paper, the one button of a line beside it. */
+.was-dran {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.was-dran h2,
+.was-dran h3 {
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  margin: 0;
+}
+.was-dran-liste {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+.was-dran-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--rule);
+}
+.was-dran-text {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+.was-dran-text > p {
+  margin: 0;
+}
+.was-dran-text > p + p {
+  margin-top: var(--s1);
+}
+.was-dran-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-b);
+}
+.was-dran-knoten button + button {
+  margin-left: var(--s2);
+}
+.was-dran-ziel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s1);
+  max-width: 100%;
+}
+.was-dran-ziel > span {
+  max-width: 24rem;
+  text-align: right;
+}
+@media (max-width: 760px) {
+  .was-dran-ziel {
+    align-items: flex-start;
+  }
+  .was-dran-ziel > span {
+    text-align: left;
+  }
+}
+
+/* The tasks a result moved up, above the list of "Lernen". */
+.zuerst-dran {
+  margin: var(--s3) 0;
+}
+.zuerst-dran h2 {
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  margin: 0 0 var(--s2);
+}
+.zuerst-dran ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.zuerst-dran li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+  padding: var(--s1) 0;
+}
+.ueben-zeile {
+  margin: var(--s2) 0 0;
+}

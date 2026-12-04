@@ -1,0 +1,72 @@
+/* The placement test under a topic row: free on the paper like the note, one question at a time. */
+.thema-einstufung {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s1) 0 var(--s2) var(--s3);
+  border-left: 2px solid var(--rule);
+  max-width: var(--zeile-max);
+}
+.thema-einstufung > div[role="status"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  align-items: flex-start;
+}
+.einstufung-kopf,
+.einstufung-knoepfe,
+.einstufung-urteil,
+.einstufung-eingabe,
+.einstufung-antwort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+}
+.einstufung-frage {
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+}
+.einstufung-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.einstufung-optionen label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.einstufung-eingabe input {
+  flex: 1 1 16em;
+}
+.einstufung-knoten,
+.einstufung-pfade {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.einstufung-knoten li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.einstufung-pfade ul {
+  padding-left: var(--s4);
+  list-style: none;
+}
+.thema-zeile .einstufen-knopf {
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+.thema-zeile .einstufen-knopf[aria-expanded="true"] {
+  color: var(--ink);
+  border-color: var(--muted);
+}
