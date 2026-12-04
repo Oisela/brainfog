@@ -170,6 +170,9 @@ where
                 if ende.load(Ordering::SeqCst) {
                     return Ok(());
                 }
+                if crate::tutor_lektion::vorbereitung_laeuft() {
+                    activity = Instant::now();
+                }
                 if !stand_ok() || activity.elapsed() >= Duration::from_secs(regeln.aus_nach_s) {
                     melde(Meldung::Aus);
                     return Ok(());

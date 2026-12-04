@@ -659,6 +659,9 @@ async fn hoere_scribe_mit<F, L>(
         if tutor_spricht {
             ohr.setze_tutor_text(&gesprochener_text(&satz));
         }
+        if crate::tutor_lektion::vorbereitung_laeuft() {
+            ohr.wach();
+        }
         let mut neu_fuer_scribe: Vec<f32> = Vec::new();
 
         for r in ohr.nimm_rahmen(&pcm) {

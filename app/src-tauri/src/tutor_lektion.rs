@@ -77,6 +77,7 @@ pub async fn tutor_lektion_vorbereiten(
     kanal: Channel<TutorStueck>,
     rueckfrage: Option<Rueckfrage>,
 ) -> Result<LektionVorbereitet, String> {
+    let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
     let _ = kanal.send(TutorStueck {
         text: String::new(),
@@ -142,6 +143,30 @@ pub async fn tutor_lektion_vorbereiten(
         chat: vorbereitungs_chat(&tutor),
         abschnitte: v.plan,
     })
+}
+
+/// Preparations in flight. The live mode reads it: a preparation takes minutes in which nobody
+/// speaks, and that silence must not switch it off (LW2).
+static VORBEREITUNGEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held while a lesson or exercise is prepared; dropping it, also on an error or a cancel, ends it.
+pub(crate) struct Vorbereitung(());
+
+impl Vorbereitung {
+    pub(crate) fn beginnt() -> Self {
+        VORBEREITUNGEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Vorbereitung(())
+    }
+}
+
+impl Drop for Vorbereitung {
+    fn drop(&mut self) {
+        VORBEREITUNGEN.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn vorbereitung_laeuft() -> bool {
+    VORBEREITUNGEN.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 /// L6 (#1101): no connection limits a whole preparation; the subscription only ends after ten
@@ -350,6 +375,16 @@ pub fn tutor_lektion_im_chat(state: State<'_, AppState>) -> Result<Option<Lektio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preparation_runs_until_its_guard_is_dropped() {
+        let a = Vorbereitung::beginnt();
+        let b = Vorbereitung::beginnt();
+        assert!(vorbereitung_laeuft());
+        drop(a);
+        assert!(vorbereitung_laeuft(), "the other one still runs");
+        drop(b);
+    }
     use crate::tutor_frei::merke;
     use lern_core::dateien;
     use std::sync::atomic::Ordering;
