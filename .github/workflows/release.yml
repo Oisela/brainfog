@@ -23,6 +23,8 @@ concurrency:
 
 jobs:
   pruefen:
+    # By hand only from main: the environment `release` refuses other branches anyway.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -78,6 +80,14 @@ jobs:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY fehlt in der Umgebung release (docs/RELEASES.md, Einmal einrichten). Nichts gebaut, nichts hochgeladen."; exit 1; }
+      # Until both installations have the bridge version, a release without the bridge would
+      # leave them behind silently. Variable BRUECKE_FERTIG=true (repo or environment) ends that.
+      - name: Brücke möglich?
+        env:
+          TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          FERTIG: ${{ vars.BRUECKE_FERTIG }}
+        run: |
+          [ -n "$TOKEN" ] || [ "$FERTIG" = true ] || { echo "::error::Secret RELEASES_TOKEN fehlt in der Umgebung release, die Brücke ins alte Repo ginge verloren (docs/RELEASES.md). Ist die Brücke fertig: Variable BRUECKE_FERTIG=true setzen."; exit 1; }
       - uses: actions/checkout@v4
       - name: Systempakete (Linux)
         if: runner.os == 'Linux'
@@ -90,7 +100,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      # No cache: a release is built from scratch, nothing from a PR run's cache gets in.
+      # No Rust cache: the Rust part is built from scratch (npm's cache holds only lockfile-pinned packages).
       - run: npm ci
         working-directory: app
       # Released installers must be built from exactly the committed Cargo.lock.
@@ -149,7 +159,7 @@ jobs:
   # back Linux, the run's summary shows it).
   veroeffentlichen:
     needs: [pruefen, bauen]
-    if: always() && needs.pruefen.outputs.neu == 'true'
+    if: ${{ !cancelled() && needs.pruefen.outputs.neu == 'true' }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -171,7 +181,9 @@ jobs:
         run: |
           [ -d bau/bau-linux ] || { echo "::error::Kein Linux-Installer, kein Release."; exit 1; }
           [ -d bau/bau-windows ] || echo "::warning::Kein Windows-Installer, $TAG nur für Linux."
-          notizen="Installer für $(ls -d bau/bau-* | sed 's#bau/bau-##' | paste -sd ' ' | sed 's/linux/Linux (.AppImage)/;s/windows/Windows (.exe)/;s/ / und /')."
+          teile=("Linux (.AppImage)")
+          [ -d bau/bau-windows ] && teile+=("Windows (.exe)")
+          if [ ${#teile[@]} = 2 ]; then notizen="Installer für ${teile[0]} und ${teile[1]}."; else notizen="Installer für ${teile[0]}."; fi
           for h in bau/bau-*/hinweise.txt; do [ -s "$h" ] && notizen="$notizen"$'\n\n'$(cat "$h"); done
           printf '%s\n' "$notizen" >notizen.md
           cat notizen.md
@@ -207,7 +219,8 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
             --title "Brainfog $TAG" --notes-file notizen.md "${dateien[@]}" neu/latest.json
       # Bridge (UM2): apps up to the bridge version still ask the old repo. As long as RELEASES_TOKEN
-      # is set, the same files go there too. An existing release there is never touched.
+      # is set, the same files go there too. A public release there is never touched; a draft is
+      # left over from a broken run and is replaced.
       - name: Brücke nach lernplattform-releases (Entwurf)
         id: bruecke
         env:
@@ -217,10 +230,12 @@ jobs:
             echo "::notice::Kein RELEASES_TOKEN: $TAG nur in brainfog."
             exit 0
           fi
-          if gh release view "$TAG" --repo "$ALT" >/dev/null 2>&1; then
-            echo "::warning::$TAG gibt es in $ALT schon, dort nichts geändert."
+          entwurf=$(gh release view "$TAG" --repo "$ALT" --json isDraft -q .isDraft 2>/dev/null || echo keins)
+          if [ "$entwurf" = false ]; then
+            echo "::warning::$TAG ist in $ALT schon öffentlich, dort nichts geändert."
             exit 0
           fi
+          [ "$entwurf" = true ] && gh release delete "$TAG" --repo "$ALT" --yes
           mapfile -t dateien <dateien.txt
           # Its tag is created on that repo's own main (it lacks our commits), as before.
           gh release create "$TAG" --repo "$ALT" --draft --target main \
@@ -231,9 +246,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ALT_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           BRUECKE: ${{ steps.bruecke.outputs.aktiv }}
+        # The old repo first: publishing brainfog sets the tag there, and with the tag a new run
+        # does nothing, so a bridge still in draft would stay one.
         run: |
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           if [ "$BRUECKE" = true ]; then
             GH_TOKEN=$ALT_TOKEN gh release edit "$TAG" --repo "$ALT" --draft=false --latest
           fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           echo "::notice::$TAG veröffentlicht."
