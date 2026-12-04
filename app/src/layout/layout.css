@@ -59,6 +59,35 @@
 .ort:focus-visible {
   outline-offset: -3px;
 }
+/* The open tab "Tafel" with its minus to put it away. */
+.ort-gruppe {
+  display: inline-flex;
+  align-items: stretch;
+  padding-right: var(--s2);
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid var(--accent);
+}
+/* The underline belongs to the whole group, minus included. */
+.ort-gruppe > .ort {
+  border-top: 0;
+  border-bottom: 0;
+}
+.ort-zu {
+  align-self: center;
+  min-height: 0;
+  margin-left: calc(-1 * var(--s2));
+  padding: 0 0.3em;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--muted);
+  font-size: var(--t-s, 0.8em);
+  line-height: 1.2;
+}
+.ort-zu:hover {
+  color: var(--ink);
+  background: var(--faint);
+}
 /* A new tafel on the tab "Tafel" (0.8.11, B3). */
 .ort-punkt {
   width: 0.5em;
@@ -291,4 +320,58 @@ body:has(.testvault-streifen) .live-marke {
    in the bottom corner sits above it instead of over its field. --leiste-unten is measured. */
 :root:has(.hans-leiste) :is(.feedback, .update-hinweis, .start-hinweis, .gedanke-leiste, .buehne-hinweis, .vorschlaege-panel) {
   bottom: calc(var(--leiste-unten, 0px) + var(--s4));
+}
+/* The switcher for design proposals in the test-vault strip (dev/Variante.tsx, dev server only). */
+.varianten-leiste {
+  margin-left: var(--s4);
+  display: inline-flex;
+  gap: var(--s3);
+}
+.varianten-knopf {
+  min-height: 0;
+  margin-left: var(--s1);
+  padding: 0 0.5em;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.varianten-knopf[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--due);
+}
+.testvault-neustart {
+  margin-left: var(--s3);
+  cursor: pointer;
+}
+.testvault-neustart:hover {
+  background: var(--paper);
+  color: var(--due);
+}
+
+/* The places on top: no box on hover, only the colour and the line below (3. 12.). */
+.ort:hover {
+  background: none;
+}
+
+.kopfzeile > .kopf-symbol {
+  align-self: center;
+  margin-right: var(--s2);
+  border-radius: 5px;
+}
+/* Hover marks only the line below, never one above (the base button's hover border lit both). */
+.ort:hover,
+.ort:focus-visible {
+  border-top-color: transparent;
+  border-left-color: transparent;
+  border-right-color: transparent;
+}
+.ort:hover:not([aria-current="page"]) {
+  border-bottom-color: var(--rule);
+}
+/* Below the header: a pencil line, almost straight, as if drawn along a ruler (3. 12.). */
+.kopfzeile.tinte-unter::after {
+  height: 3px;
+  --strich-farbe: color-mix(in srgb, var(--ink) 40%, transparent);
 }

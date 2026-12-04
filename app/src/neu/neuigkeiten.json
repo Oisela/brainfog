@@ -1,4 +1,61 @@
 {
+  "0.8.16": [
+    {
+      "id": "uebung-tutor-fuellt",
+      "titel": "Übung mit dem Tutor",
+      "satz": "Der Tutor füllt jetzt das Lösungsblatt, gibt Hilfe in Stufen und liest mit „schau“ deine Handschrift."
+    },
+    {
+      "id": "uebung-im-fach",
+      "titel": "Übungsblätter im Fach",
+      "satz": "Im Fach siehst du je Blatt und Teilaufgabe, was erledigt ist, und machst dort weiter."
+    },
+    {
+      "id": "lektion-kapitel",
+      "titel": "Kapitel fürs Lektion-Erstellen wählen",
+      "satz": "Bei großen Skripten wählst du Kapitel oder Seiten, nur diese gehen an das Modell."
+    },
+    {
+      "id": "gemini-echo",
+      "titel": "Gemini Live ohne Echo",
+      "satz": "Gemini Live hört sich nicht mehr selbst, Kopfhörer sind nicht mehr nötig."
+    },
+    {
+      "id": "live-spricht-wieder",
+      "titel": "Live spricht wieder",
+      "satz": "Bricht Gemini Live ab, spricht der Tutor die Antworten trotzdem."
+    },
+    {
+      "id": "gemini-hinweis",
+      "titel": "Was Gemini Live ersetzt",
+      "satz": "Die Einstellungen sagen, dass Gemini Live nur das gesprochene Gespräch übernimmt."
+    },
+    {
+      "id": "applet-kachel",
+      "titel": "Applets passen in die Kachel",
+      "satz": "Eine Tafel oder ein Applet passt sich der Größe seiner Kachel an."
+    },
+    {
+      "id": "update-zurueck",
+      "titel": "Sicheres Update",
+      "satz": "Startet eine neue Version zweimal nicht, geht die App von selbst auf die vorige zurück."
+    },
+    {
+      "id": "schluessel-link",
+      "titel": "Link zur Schlüssel-Seite",
+      "satz": "Unter jedem API-Schlüssel führt ein Link zur Seite, wo du ihn holst."
+    },
+    {
+      "id": "schreiben-einstellungen",
+      "titel": "Einstellungen › Schreiben",
+      "satz": "Sprungtaste, Hinweise, Coach beim Öffnen und ß oder ss stellst du auf einer eigenen Seite ein."
+    },
+    {
+      "id": "stimme-zahlen",
+      "titel": "Stimme liest Zahlen richtig",
+      "satz": "Ordnungszahlen und „Erstens“ klingen beim Vorlesen richtig."
+    }
+  ],
   "0.8.15": [
     {
       "id": "live-bleibt-online",

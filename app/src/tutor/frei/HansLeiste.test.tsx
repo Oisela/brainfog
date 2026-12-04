@@ -547,11 +547,11 @@ describe("Hans' bar", () => {
     await act(async () => zahnrad.click());
     expect(zahnrad.getAttribute("aria-expanded")).toBe("true");
     expect(box.querySelector(`#${CSS.escape(zahnrad.getAttribute("aria-controls")!)} .tempo-regler`)).not.toBeNull();
-    // Model and thinking level (slot `zahnrad`) first, then the tempo, as in the design (0.7, A5).
+    // Model and thinking level (slot `zahnrad`) first, then the tempo, then the rows of where the tutor stands, Hans, side, and the foot with voice and credit (3. 12.).
     const modell = fuelle("zahnrad", () => <b data-probe="modell" />);
     await act(async () => zahnrad.click());
     await act(async () => zahnrad.click());
-    expect([...box.querySelectorAll(".hans-zahnrad > *")].map((n) => n.getAttribute("data-probe") ?? n.classList[0])).toEqual(["modell", "tempo-regler"]);
+    expect([...box.querySelectorAll(".hans-zahnrad > *")].map((n) => n.getAttribute("data-probe") ?? n.classList[0])).toEqual(["modell", "tempo-regler", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-fuss"]);
     modell();
     await taste("Escape", box.querySelector(".tempo-regler input")!);
     expect(box.querySelector(".tempo-regler")).toBeNull();
@@ -647,7 +647,7 @@ describe("Hans' bar", () => {
     });
 
     it("a long sentence on the whiteboard takes up to four lines and a fraction's height before scrolling (0.8, F5, point 5)", () => {
-      const r = regel(seite, ".shell:has(.tutor-whiteboard) .hans-status-text");
+      const r = regel(seite, ".shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text");
       expect(r).toContain("max-height: calc(4 * var(--lh-m) + 1em);");
       expect(r).toContain("overflow-y: auto;");
     });
@@ -659,7 +659,7 @@ describe("Hans' bar", () => {
       expect(regel(leiste, ".hans-meldung")).not.toContain("position");
       // An empty field leaves the placeholder the room of the key hint (point 5).
       expect(regel(leiste, ".hans-senden:disabled kbd")).toContain("display: none;");
-      expect(regel(seite, ".shell:has(.tutor-whiteboard) .hans-rechts > .chat-frage")).toContain("max-height: 28dvh;");
+      expect(regel(seite, ".shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > .chat-frage")).toContain("max-height: 28dvh;");
     });
 
     it("on a low window (800 × 600) the tools get small instead of being cut off", () => {
@@ -772,7 +772,8 @@ describe("Hans' bar", () => {
     await zeige(null, "tutor");
     const schild = () => box.querySelector('[data-testid="hans-schild"]');
     const pause = () => box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
-    expect(schild()?.textContent).toBe("wartet auf dich");
+    // Idle ("wartet") shows no badge (4. 12.).
+    expect(schild()).toBeNull();
     expect(box.querySelector('[role="progressbar"]')).toBeNull();
     expect(box.querySelector(".hans")).toBeNull();
     // Nothing runs: the button keeps its place, switched off.
@@ -826,13 +827,29 @@ describe("Hans' bar", () => {
     ];
     try {
       await zeige(<i />);
-      const reihe = [...box.querySelectorAll(".hans-eingabe > *")].map((n) => n.getAttribute("data-probe") ?? n.getAttribute("aria-label") ?? n.className);
-      expect(reihe).toEqual(["diktat", "links", "hans-feld", "rechts-1", "rechts-2", "Tutor anhalten", "Vergrößern: ganzer Verlauf", "hinten", "Einstellungen des Tutors"]);
+      const reihe = [...box.querySelectorAll(".hans-feld > *")].map((n) => n.getAttribute("data-probe") ?? n.getAttribute("aria-label") ?? n.className);
+      // All buttons stand inside the field since 3. 12.: sheet, dictation, `links`, the line, `rechts`, where the tutor stands, gear, enlarge, pause, send, `hinten`.
+      expect(reihe).toEqual([
+        "Blatt als PDF oder Foto",
+        "Blatt geben",
+        "diktat",
+        "links",
+        "Frage an den Tutor oder Befehl",
+        "rechts-1",
+        "rechts-2",
+        "Tutor an die Seite",
+        "Einstellungen des Tutors",
+        "Vergrößern: ganzer Verlauf",
+        "hans-feld-luecke",
+        "Tutor anhalten",
+        "hans-senden primaer",
+        "hinten",
+      ]);
       expect(box.querySelector('[data-probe="links"]')?.textContent).toBe("faecher");
       expect(box.querySelector('.hans-status > [data-probe="ueber"]')).not.toBeNull();
       expect(box.querySelector('.hans-rechts > [data-probe="inhalt"] + .hans-status')).not.toBeNull();
-      // Action buttons sit in their own row below Hans' sentence and above the input row (0.8, A1).
-      expect(box.querySelector('.hans-rechts > .hans-status + .hans-knoepfe + .hans-eingabe')).not.toBeNull();
+      // Action buttons sit in their own row below Hans' sentence and above the input row (0.8, A1); the steps of a board open between (3. 12.).
+      expect(box.querySelector('.hans-rechts > .hans-status + .hans-knoepfe + .hans-schritte-platz + .hans-eingabe')).not.toBeNull();
       expect(box.querySelector('.hans-knoepfe > [data-probe="knopf-haupt"]')?.textContent).toBe("faecher");
       expect(box.querySelector('.hans-knoepfe > [data-probe="knopf-leise"]')?.textContent).toBe("Überspringen");
       expect(box.querySelector('[data-probe="zahnrad"]')).toBeNull();

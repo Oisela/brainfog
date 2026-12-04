@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GespeichertKopf, GespeichertRahmen } from "../einstellungen/gespeichert";
+import { GESPRAECHSWEG_KEY } from "../sprache/live";
 import { TutorModelle } from "./TutorModelle";
 import type { ArtWahl, Verbindungen, VerbindungenStand } from "./verbindungen";
 
@@ -62,14 +63,14 @@ function fake(stand: Partial<VerbindungenStand> = {}) {
   return { api, gespeichert };
 }
 
-async function zeige(api: ReturnType<typeof fake>["api"], onVerbindungen?: () => void) {
+async function zeige(api: ReturnType<typeof fake>["api"], onVerbindungen?: () => void, onLiveModus?: () => void) {
   const div = document.createElement("div");
   document.body.append(div);
   await act(async () =>
     createRoot(div).render(
       <GespeichertRahmen>
         <GespeichertKopf />
-        <TutorModelle api={api} onVerbindungen={onVerbindungen} />
+        <TutorModelle api={api} onVerbindungen={onVerbindungen} onLiveModus={onLiveModus} />
       </GespeichertRahmen>,
     ),
   );
@@ -88,6 +89,19 @@ describe("TutorModelle (0.8.22, VB1)", () => {
   afterEach(() => {
     vi.useRealTimers();
     document.body.innerHTML = "";
+    localStorage.removeItem(GESPRAECHSWEG_KEY);
+  });
+
+  it("says that Gemini Live replaces only the spoken conversation and links to the live mode (#1329)", async () => {
+    const hinweis = (div: HTMLElement) => div.querySelector('[data-testid="tutor-gemini-live-hinweis"]');
+    expect(hinweis(await zeige(fake().api))).toBeNull();
+
+    localStorage.setItem(GESPRAECHSWEG_KEY, "gemini_live");
+    const onLiveModus = vi.fn();
+    const div = await zeige(fake().api, undefined, onLiveModus);
+    expect(hinweis(div)!.textContent).toContain("Live (gesprochen) läuft über Gemini Live; getippt nimmt der Tutor dieses Modell.");
+    await act(async () => hinweis(div)!.querySelector<HTMLButtonElement>("button")!.click());
+    expect(onLiveModus).toHaveBeenCalledTimes(1);
   });
 
   it("lets the user pick default model and effort for conversation and lessons, excluding voice-only connections", async () => {

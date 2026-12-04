@@ -369,14 +369,15 @@ describe("Explorer", () => {
     expect(wurzel.querySelector("h2")?.textContent).toBe("Studium");
   });
 
-  it("syncs on a click, shows the new file with its proposal, a dot and the time, and files it", async () => {
+  it("syncs on a click, shows the new file with its proposal and a dot, and files it", async () => {
     const a = api();
     await render(a);
     expect(wurzel.querySelector("[data-testid=abgleich-punkt]")).toBeNull();
     await klick(knopf("Abgleich"));
     expect(a.abgleichen).toHaveBeenCalledWith(false, expect.any(Function));
     expect(wurzel.querySelector("[data-testid=abgleich-punkt]")).not.toBeNull();
-    expect(wurzel.querySelector("[data-testid=abgleich-zeile]")?.textContent).toMatch(/^Abgeglichen heute \d\d:\d\d$/);
+    // 4. 12.: the sync line only shows up on an error.
+    expect(wurzel.querySelector("[data-testid=abgleich-zeile]")).toBeNull();
     const neu = wurzel.querySelector("[aria-label='Neue Dateien']")!;
     expect(neu.textContent).toContain("Blatt 5.pdf");
     expect(neu.textContent).toContain("in 00_Inbox → T3, Übung");

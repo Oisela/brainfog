@@ -1,0 +1,97 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { hinweisStufe, schweizerSs, sprungTaste } from "../schreiben/reparatur";
+import { startStufe } from "../schreiben/stufe";
+import { GespeichertRahmen } from "./gespeichert";
+import { SeiteSchreiben, tasteAus } from "./SeiteSchreiben";
+
+let root: Root;
+let wurzel: HTMLElement;
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+beforeEach(async () => {
+  localStorage.clear();
+  wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  root = createRoot(wurzel);
+  await act(async () =>
+    root.render(
+      <GespeichertRahmen>
+        <SeiteSchreiben />
+      </GespeichertRahmen>,
+    ),
+  );
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  wurzel.remove();
+});
+
+const knopf = (text: string, gruppe?: string) =>
+  [...wurzel.querySelectorAll<HTMLButtonElement>(gruppe ? `[aria-label="${gruppe}"] button` : "button")].find(
+    (b) => b.textContent === text,
+  )!;
+const per = (id: string) => wurzel.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const taste = (code: string, key: string, mehr: KeyboardEventInit = {}) =>
+  act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, ...mehr }));
+  });
+
+describe("Einstellungen › Schreiben", () => {
+  it("shows the defaults: §, grob, Wörter, ß", () => {
+    expect(per("sprungtaste")!.textContent).toBe("§");
+    expect(knopf("grob", "Hinweis beim Sprung").getAttribute("aria-pressed")).toBe("true");
+    expect(knopf("Wörter", "Coach beim Öffnen").getAttribute("aria-pressed")).toBe("true");
+    expect(knopf("ß", "ß oder ss").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("stores each choice at once, for the coach to read", async () => {
+    await act(async () => knopf("Frage", "Hinweis beim Sprung").click());
+    await act(async () => knopf("Aus", "Coach beim Öffnen").click());
+    await act(async () => knopf("ss", "ß oder ss").click());
+    expect(hinweisStufe()).toBe("frage");
+    expect(startStufe()).toBe("aus");
+    expect(schweizerSs()).toBe(true);
+    expect(knopf("Frage", "Hinweis beim Sprung").getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.textContent).toContain("Gespeichert");
+  });
+
+  it("takes the next key as jump key and keeps it from the rest of the app", async () => {
+    let durch = 0;
+    const zaehle = () => durch++;
+    window.addEventListener("keydown", zaehle);
+    await act(async () => knopf("Ändern").click());
+    expect(per("sprungtaste-wartet")).not.toBeNull();
+    await taste("F2", "F2");
+    window.removeEventListener("keydown", zaehle);
+    expect(durch).toBe(0);
+    expect(sprungTaste()).toEqual({ code: "F2", label: "F2" });
+    expect(per("sprungtaste")!.textContent).toBe("F2");
+  });
+
+  it("refuses a key that types or moves, and Esc keeps the old one", async () => {
+    await act(async () => knopf("Ändern").click());
+    await taste("KeyA", "a");
+    expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("Nimm eine andere");
+    expect(per("sprungtaste-wartet")).not.toBeNull();
+    for (const [code, key] of [["BracketLeft", "ü"], ["Semicolon", "ö"], ["Quote", "ä"], ["Minus", "ß"], ["Period", "."], ["Comma", ","]]) {
+      await taste(code, key);
+      expect(sprungTaste().code).toBe("Backquote");
+    }
+    await taste("Escape", "Escape");
+    expect(per("sprungtaste")!.textContent).toBe("§");
+    expect(sprungTaste().code).toBe("Backquote");
+  });
+
+  it("names a key by what it types, else by its code", () => {
+    expect(tasteAus({ code: "Backquote", key: "§" })).toEqual({ code: "Backquote", label: "§" });
+    expect(tasteAus({ code: "F4", key: "F4" })).toEqual({ code: "F4", label: "F4" });
+    expect(tasteAus({ code: "Insert", key: "Insert" })).toEqual({ code: "Insert", label: "Insert" });
+  });
+});

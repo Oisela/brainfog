@@ -3,11 +3,11 @@ import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import { themaNummer } from "../ansichten/faecher-darstellung";
 
 /** Size of a node in the graph's own units. */
-export const KNOTEN_B = 132;
-export const KNOTEN_H = 56;
+export const KNOTEN_B = 164;
+export const KNOTEN_H = 54;
 const ZEILE = 12;
-const SPALTE = 12;
-const EBENEN_ABSTAND = 140;
+const SPALTE = 14;
+const EBENEN_ABSTAND = 72;
 const KAPITEL_ABSTAND = 40;
 const FACH_ABSTAND = 96;
 

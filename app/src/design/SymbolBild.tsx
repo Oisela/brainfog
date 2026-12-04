@@ -46,6 +46,8 @@ const FORMEN = {
     <>
       <path d="M10 4.5 2.5 8l7.5 3.5L17.5 8Z" />
       <path d="M5.5 9.7v3.5c1.2 1 2.8 1.5 4.5 1.5s3.3-.5 4.5-1.5V9.7" />
+      {/* The tassel: without it the cap read as a roof. */}
+      <path d="M17.5 8v4.5" />
     </>
   ),
   // A written page with a folded corner.
@@ -79,7 +81,13 @@ const FORMEN = {
       <circle cx="10" cy="10" r="1.8" />
     </>
   ),
-  feedback: <path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" />,
+  // A speech bubble with an exclamation mark: "I have something to say about this".
+  feedback: (
+    <>
+      <path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" />
+      <path d="M10 6.6v3.2M10 11.7v.1" />
+    </>
+  ),
   // A lightbulb: an idea for the platform.
   idee: (
     <>
@@ -234,7 +242,24 @@ const FORMEN = {
       <rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1" />
     </>
   ),
+  // A target: jump to where the lesson is right now.
+  ziel: (
+    <>
+      <circle cx="10" cy="10" r="4.5" />
+      <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" />
+    </>
+  ),
   plus: <path d="M10 4.5v11M4.5 10h11" />,
+  // The usual bin for deleting (3. 12.).
+  papierkorb: <path d="M3.5 5.5h13M8 5.5V3.5h4v2M5 5.5l.8 11h8.4l.8-11M8.5 8.5v5.5M11.5 8.5v5.5" />,
+  // Two coins: credit (tutor gear, 3. 12.).
+  guthaben: (
+    <>
+      <ellipse cx="8" cy="6" rx="5" ry="2.5" />
+      <path d="M3 6v4c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5V6" />
+      <path d="M7 12.4v1.6c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5v-4c0-1.2-1.6-2.2-3.9-2.4" />
+    </>
+  ),
   // An open book: the lesson (0.7, A5), as in entwuerfe/v0.7/ablaeufe.
   buch: <path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h5.5v12.5H4A1.5 1.5 0 0 0 2.5 17ZM17.5 4.5A1.5 1.5 0 0 0 16 3h-5.5v12.5H16a1.5 1.5 0 0 1 1.5 1.5Z" />,
   // The PDF's bar (0.6, T2): its outline, a highlighter, a cut-out's corners, another file, the other side, close, open there.

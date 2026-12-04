@@ -15,6 +15,8 @@ export interface AuswahlAktionen {
   farben?: readonly MarkerFarbe[];
   markiere?: (farbe?: string) => void;
   notiz?: (rahmen: Rahmen, ziel: Element | null) => void;
+  /** Puts the selected text onto the open whiteboard; only offered while one is open. */
+  whiteboard?: () => void;
 }
 
 const eintraege = new WeakMap<Element, AuswahlAktionen>();

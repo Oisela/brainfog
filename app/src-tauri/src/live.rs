@@ -6,13 +6,20 @@
 #[cfg(feature = "sprache")]
 mod gemini;
 #[cfg(feature = "sprache")]
+mod messung;
+#[cfg(feature = "sprache")]
 use std::collections::HashMap;
+#[cfg(feature = "sprache")]
+use std::path::PathBuf;
 #[cfg(feature = "sprache")]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "sprache")]
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "sprache")]
 use std::time::Duration;
+
+#[cfg(feature = "sprache")]
+use self::messung::LiveMessung;
 
 #[cfg(feature = "sprache")]
 use lern_core::ki::KiFehler;
@@ -34,7 +41,7 @@ use tauri::ipc::Channel;
 use tauri::State;
 
 #[cfg(feature = "sprache")]
-use crate::lautsprecher::{aus_pcm16, umrechnen, Wiedergabe};
+use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
 use crate::sprache::HoerenWeg;
 #[cfg(not(feature = "sprache"))]
 use crate::sprache::NICHT_EINGEBAUT;
@@ -134,6 +141,12 @@ pub fn verstumme(satz: &Satz) {
 }
 
 #[cfg(feature = "sprache")]
+enum VorlaufEintrag {
+    Laeuft(tokio::sync::watch::Receiver<Option<Result<Pcm16, String>>>),
+    Fertig(Pcm16),
+}
+
+#[cfg(feature = "sprache")]
 #[derive(Default)]
 pub struct LiveState {
     /// Set to end the live mode; its thread sets it too when it ends by itself.
@@ -146,15 +159,58 @@ pub struct LiveState {
     /// Sentences made once by [`stimme_vorbereiten`] and kept for the run, by voice: the short
     /// acknowledgements of the live mode (LF1) play at once and cost nothing again.
     vorrat: Mutex<HashMap<(&'static str, String), Pcm16>>,
+    /// Ephemeral pre-synthesis of upcoming sentences while the current one plays (0.8.14, LV1).
+    vorlauf: Mutex<HashMap<(&'static str, String), VorlaufEintrag>>,
+    /// Device-local per-round latency and audio diagnostics (0.8.14, LV1).
+    messung: Arc<LiveMessung>,
 }
 
 /// One sentence as ElevenLabs sent it: 16-bit samples at [`STIMME_RATE`].
 #[cfg(feature = "sprache")]
 type Pcm16 = Arc<Vec<u8>>;
 
+#[cfg(feature = "sprache")]
+impl LiveState {
+    pub(crate) fn merke_anfrage(&self, weg: &str, vorige_abgebrochen: bool) {
+        self.messung.anfrage_modell(weg, vorige_abgebrochen);
+    }
+
+    pub(crate) fn merke_erstes_token(&self) {
+        self.messung.erstes_token();
+    }
+
+    pub(crate) fn merke_werkzeug(&self, name: String, dauer_ms: u64) {
+        self.messung.werkzeug(name, dauer_ms);
+    }
+
+    fn unterlaeufe_nehmen(&self) -> (u64, u64) {
+        unterlaeufe_aus(&self.wach)
+    }
+}
+
+#[cfg(feature = "sprache")]
+fn unterlaeufe_aus(wach: &Mutex<Option<Arc<Wiedergabe>>>) -> (u64, u64) {
+    let w = sperre(wach).clone();
+    match w {
+        Some(w) => {
+            let u = w.unterlaeufe();
+            w.unterlaeufe_zuruecksetzen();
+            u
+        }
+        None => (0, 0),
+    }
+}
+
 #[cfg(not(feature = "sprache"))]
 #[derive(Default)]
 pub struct LiveState(());
+
+#[cfg(not(feature = "sprache"))]
+impl LiveState {
+    pub(crate) fn merke_anfrage(&self, _weg: &str, _vorige_abgebrochen: bool) {}
+    pub(crate) fn merke_erstes_token(&self) {}
+    pub(crate) fn merke_werkzeug(&self, _name: String, _dauer_ms: u64) {}
+}
 
 /// Holds one silent output stream open for the rest of the run, so the sound server never
 /// suspends the speakers between two answers: waking a suspended HDMI sink (the user's monitor)
@@ -392,12 +448,81 @@ async fn erkenne_lokal(
     text.map_err(|e| e.to_string())
 }
 
+#[cfg(feature = "sprache")]
+type MessKontext = (Arc<LiveMessung>, PathBuf, Option<Arc<Wiedergabe>>);
+
+#[cfg(feature = "sprache")]
+fn melde_mit_messung(
+    m: Meldung,
+    messung: &Option<MessKontext>,
+    lokal_start: bool,
+    kanal: &Channel<Meldung>,
+) {
+    if let Some((mess, pfad, wach)) = messung {
+        let u = || match wach {
+            Some(w) => {
+                let x = w.unterlaeufe();
+                w.unterlaeufe_zuruecksetzen();
+                x
+            }
+            None => (0, 0),
+        };
+        match &m {
+            Meldung::Beginnt { .. } => mess.abbruch("unterbrechen"),
+            Meldung::Gehoert { .. } => {
+                if lokal_start {
+                    mess.sprachende(pfad.clone(), u());
+                }
+                mess.erkennung_fertig();
+            }
+            Meldung::Aus | Meldung::Fehler { .. } => mess.abschliessen(u()),
+            _ => {}
+        }
+    }
+    let _ = kanal.send(m);
+}
+
 /// Live mode via ElevenLabs Scribe: local VAD + rules (`Ohr`), audio is sent to Scribe only while
 /// speaking so partial transcripts stream live, costs are booked per turn, and any error or limit
 /// falls back seamlessly to local recognition with a German notice.
-#[cfg(feature = "sprache")]
+/// The app itself calls `hoere_scribe_mit` (with the latency measurement, LV1); this wrapper
+/// without measurement is only left for the tests.
+#[cfg(all(feature = "sprache", test))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn hoere_scribe<F, L>(
+    aufnahme: Box<dyn Aufnahme>,
+    regeln: Regeln,
+    erkennung: Erkennung,
+    ende: Arc<AtomicBool>,
+    satz: Satz,
+    vault: Vault,
+    offen: Option<ScribePaar>,
+    oeffne_scribe: F,
+    lade_lokal: L,
+    melde: Box<dyn FnMut(Meldung) + Send>,
+) where
+    F: FnMut() -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> + Send,
+    L: FnOnce() -> Result<Box<dyn Erkenner + Send>, String> + Send + 'static,
+{
+    hoere_scribe_mit(
+        aufnahme,
+        regeln,
+        erkennung,
+        ende,
+        satz,
+        vault,
+        offen,
+        oeffne_scribe,
+        lade_lokal,
+        melde,
+        None,
+    )
+    .await;
+}
+
+#[cfg(feature = "sprache")]
+#[allow(clippy::too_many_arguments)]
+async fn hoere_scribe_mit<F, L>(
     mut aufnahme: Box<dyn Aufnahme>,
     regeln: Regeln,
     erkennung: Erkennung,
@@ -408,6 +533,7 @@ pub(crate) async fn hoere_scribe<F, L>(
     mut oeffne_scribe: F,
     lade_lokal: L,
     mut melde: Box<dyn FnMut(Meldung) + Send>,
+    messung: Option<MessKontext>,
 ) where
     F: FnMut() -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> + Send,
     L: FnOnce() -> Result<Box<dyn Erkenner + Send>, String> + Send + 'static,
@@ -597,6 +723,17 @@ pub(crate) async fn hoere_scribe<F, L>(
                     }
                 }
                 OhrSchritt::Pruefe => {
+                    if let Some((mess, pfad, wach)) = &messung {
+                        let u = match wach {
+                            Some(w) => {
+                                let x = w.unterlaeufe();
+                                w.unterlaeufe_zuruecksetzen();
+                                x
+                            }
+                            None => (0, 0),
+                        };
+                        mess.sprachende(pfad.clone(), u);
+                    }
                     if !neu_fuer_scribe.is_empty() {
                         if let Some((ref mut schreiber, _)) = offen {
                             if let Err(e) = schreiber.sende(&neu_fuer_scribe, false).await {
@@ -749,6 +886,7 @@ pub(crate) async fn hoere_scribe<F, L>(
 }
 
 #[cfg(feature = "sprache")]
+#[allow(clippy::too_many_arguments)]
 async fn starte_lokal(
     variante: lern_sprache::modell::ModellVariante,
     ordner: std::path::PathBuf,
@@ -756,6 +894,7 @@ async fn starte_lokal(
     satz: Satz,
     ende: Arc<AtomicBool>,
     regeln: Regeln,
+    messung: Option<MessKontext>,
     kanal: Channel<Meldung>,
 ) -> Result<(), String> {
     let geladen = tauri::async_runtime::spawn_blocking(move || {
@@ -775,7 +914,7 @@ async fn starte_lokal(
     let ohr = Ohr::neu(regeln, live::earshot());
     std::thread::spawn(move || {
         hoere(aufnahme, ohr, erkenner.as_mut(), &ende, &satz, &mut |m| {
-            let _ = kanal.send(m);
+            melde_mit_messung(m, &messung, true, &kanal);
         });
     });
     Ok(())
@@ -798,6 +937,13 @@ pub async fn live_start(
     let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
     let regeln = regeln.unwrap_or_default();
     halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
+    let messung: Option<MessKontext> = crate::sicherung::daten_ordner(&app).ok().map(|d| {
+        (
+            Arc::clone(&state.messung),
+            d.join(lern_core::live_log::DATEINAME),
+            sperre(&state.wach).clone(),
+        )
+    });
 
     if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
         let ende = beginne(&state)?;
@@ -844,7 +990,8 @@ pub async fn live_start(
                                 })
                             })
                         };
-                    hoere_scribe(
+                    let messung_melde = messung.clone();
+                    hoere_scribe_mit(
                         aufnahme,
                         regeln,
                         live::earshot(),
@@ -855,8 +1002,9 @@ pub async fn live_start(
                         oeffne,
                         lade_lokal,
                         Box::new(move |m| {
-                            let _ = kanal.send(m);
+                            melde_mit_messung(m, &messung_melde, false, &kanal);
                         }),
+                        messung,
                     )
                     .await;
                 });
@@ -878,6 +1026,7 @@ pub async fn live_start(
                     Arc::clone(&state.satz),
                     ende,
                     regeln,
+                    messung,
                     kanal,
                 )
                 .await;
@@ -896,6 +1045,7 @@ pub async fn live_start(
         Arc::clone(&state.satz),
         ende,
         regeln,
+        messung,
         kanal,
     )
     .await
@@ -945,6 +1095,8 @@ pub(crate) fn stop_session(state: &LiveState) {
     if let Some(e) = sperre(&state.ende).take() {
         e.store(true, Ordering::SeqCst);
     }
+    sperre(&state.vorlauf).clear();
+    state.messung.abschliessen(state.unterlaeufe_nehmen());
     verstumme(&state.satz);
 }
 
@@ -981,15 +1133,24 @@ pub async fn stimme_sprich(
     satz: String,
     sprache: Option<String>,
     seit_ms: Option<u64>,
+    ist_quittung: Option<bool>,
 ) -> Result<(), String> {
+    let roh_nicht_leer = !satz.trim().is_empty();
     let satz = lern_core::bretter::block::sprechtext(&satz);
     if satz.is_empty() {
+        if roh_nicht_leer {
+            state.messung.gefiltert_leer();
+        }
         return Ok(());
     }
+    let quittung = ist_quittung.unwrap_or(false);
+    state.messung.stimme_start(quittung);
     let name = stimme_fuer(sprache.as_deref());
     let beginn = std::time::Instant::now();
     let mut gemessen = seit_ms.map(|ms| (ms, satz.clone()));
+    let messung = Arc::clone(&state.messung);
     let mut erster_ton = move || {
+        messung.ton_hoerbar(quittung);
         if let Some((ms, satz)) = gemessen.take() {
             eprintln!("{}", erster_ton_zeile(ms, beginn.elapsed(), &satz));
         }
@@ -1001,7 +1162,21 @@ pub async fn stimme_sprich(
         Some(w) => Ok(w as Arc<dyn Ausgabe>),
         None => Wiedergabe::oeffne().map(|w| Arc::new(w) as Arc<dyn Ausgabe>),
     };
-    let gemacht = sperre(&state.vorrat).get(&(name, satz.clone())).cloned();
+    let mut gemacht = sperre(&state.vorrat).get(&(name, satz.clone())).cloned();
+    if gemacht.is_none() {
+        let eintrag = sperre(&state.vorlauf).remove(&(name, satz.clone()));
+        match eintrag {
+            Some(VorlaufEintrag::Fertig(pcm)) => gemacht = Some(pcm),
+            Some(VorlaufEintrag::Laeuft(mut rx)) => {
+                if let Ok(wert) = rx.wait_for(|v| v.is_some()).await {
+                    if let Some(Ok(pcm)) = wert.as_ref() {
+                        gemacht = Some(Arc::clone(pcm));
+                    }
+                }
+            }
+            None => {}
+        }
+    }
     if let Some(pcm) = gemacht {
         return sprich_mit(
             &state.satz,
@@ -1009,7 +1184,12 @@ pub async fn stimme_sprich(
             oeffne,
             move |mut ton, rate| async move {
                 erster_ton();
-                ton(&umrechnen(&aus_pcm16(&pcm), STIMME_RATE, rate));
+                let mut umr = PcmUmrechner::neu(STIMME_RATE, rate);
+                ton(&umr.verarbeite(&pcm));
+                let rest = umr.beende();
+                if !rest.is_empty() {
+                    ton(&rest);
+                }
                 Ok(())
             },
         )
@@ -1024,18 +1204,96 @@ pub async fn stimme_sprich(
         satz.clone(),
         oeffne,
         move |mut ton, rate| async move {
+            let mut umr = PcmUmrechner::neu(STIMME_RATE, rate);
             let mut bytes = |b: &[u8]| {
-                erster_ton();
-                ton(&umrechnen(&aus_pcm16(b), STIMME_RATE, rate))
+                let s = umr.verarbeite(b);
+                if !s.is_empty() {
+                    erster_ton();
+                    ton(&s);
+                }
             };
             client
                 .sprich_bezahlt(&vault, &satz, &stimme, code, &mut bytes)
                 .await
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            let rest = umr.beende();
+            if !rest.is_empty() {
+                erster_ton();
+                ton(&rest);
+            }
+            Ok(())
         },
     )
     .await
+}
+
+/// Pre-synthesizes one upcoming sentence while the previous sentence plays (0.8.14, LV1), so
+/// `stimme_sprich` can queue it with zero network delay. Deduplicated against in-flight calls.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn stimme_vorladen(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    state: State<'_, LiveState>,
+    satz: String,
+    sprache: Option<String>,
+) -> Result<(), String> {
+    let satz = lern_core::bretter::block::sprechtext(&satz);
+    if satz.is_empty() {
+        return Ok(());
+    }
+    let name = stimme_fuer(sprache.as_deref());
+    let schluessel = (name, satz.clone());
+    if sperre(&state.vorrat).contains_key(&schluessel) {
+        return Ok(());
+    }
+    let tx = {
+        let mut v = sperre(&state.vorlauf);
+        if v.contains_key(&schluessel) {
+            return Ok(());
+        }
+        // Full store: skip this pre-synthesis. Dropping running entries would make
+        // `stimme_sprich` synthesize (and pay for) the same sentence a second time.
+        if v.len() >= 3 {
+            return Ok(());
+        }
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        v.insert(schluessel.clone(), VorlaufEintrag::Laeuft(rx));
+        tx
+    };
+    let ergebnis: Result<Pcm16, String> = async {
+        let vault = crate::aktueller_vault(&app_state)?;
+        let client = elevenlabs(&app).await?;
+        let stimme = stimme_von(&client, &state, name).await?;
+        let code = if name == STIMME_ENGLISCH { "en" } else { "de" };
+        let mut pcm = Vec::new();
+        client
+            .sprich_bezahlt(&vault, &satz, &stimme, code, &mut |b: &[u8]| {
+                pcm.extend_from_slice(b)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Arc::new(pcm))
+    }
+    .await;
+    match ergebnis {
+        Ok(pcm) => {
+            sperre(&state.vorlauf).insert(schluessel, VorlaufEintrag::Fertig(Arc::clone(&pcm)));
+            let _ = tx.send(Some(Ok(pcm)));
+            Ok(())
+        }
+        Err(e) => {
+            sperre(&state.vorlauf).remove(&schluessel);
+            let _ = tx.send(Some(Err(e.clone())));
+            Err(e)
+        }
+    }
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn stimme_vorladen(_satz: String, _sprache: Option<String>) -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
 }
 
 /// The line for the log: from the end of his sentence to the tutor's first sound.
@@ -1106,6 +1364,8 @@ pub async fn stimme_vorbereiten(_saetze: Vec<String>) -> Result<(), String> {
 pub trait Ausgabe: Send + Sync {
     /// Queues mono samples at [`rate`](Self::rate).
     fn gib(&self, pcm: &[f32]);
+    /// Flushes any pre-buffered tail at the end of a sentence.
+    fn freigeben(&self) {}
     /// Samples queued and not yet taken by the device.
     fn uebrig(&self) -> usize;
     fn rate(&self) -> u32;
@@ -1116,6 +1376,9 @@ pub trait Ausgabe: Send + Sync {
 impl Ausgabe for Wiedergabe {
     fn gib(&self, pcm: &[f32]) {
         Wiedergabe::gib(self, pcm)
+    }
+    fn freigeben(&self) {
+        Wiedergabe::freigeben(self)
     }
     fn uebrig(&self) -> usize {
         Wiedergabe::uebrig(self)
@@ -1244,6 +1507,8 @@ where
     if ergebnis.is_err() {
         // What came of a failed sentence does not play on.
         abbruch.setze();
+    } else if !abbruch.gesetzt() {
+        ausgabe.freigeben();
     }
     let (weiter, uebergeben) = tokio::sync::oneshot::channel();
     let slot = Arc::clone(slot);
@@ -1259,6 +1524,7 @@ pub async fn stimme_sprich(
     _satz: String,
     _sprache: Option<String>,
     _seit_ms: Option<u64>,
+    _ist_quittung: Option<bool>,
 ) -> Result<(), String> {
     Err(NICHT_EINGEBAUT.to_string())
 }
@@ -1267,6 +1533,8 @@ pub async fn stimme_sprich(
 #[cfg(feature = "sprache")]
 #[tauri::command]
 pub async fn stimme_still(state: State<'_, LiveState>) -> Result<(), String> {
+    state.messung.abbruch("nutzer");
+    sperre(&state.vorlauf).clear();
     verstumme(&state.satz);
     Ok(())
 }
@@ -1280,6 +1548,7 @@ pub async fn stimme_still() -> Result<(), String> {
 #[cfg(all(test, feature = "sprache"))]
 mod tests {
     use super::*;
+    use crate::lautsprecher::aus_pcm16;
     use crate::sprache::Aufgenommen;
     use lern_sprache::Fehler;
     use std::collections::VecDeque;

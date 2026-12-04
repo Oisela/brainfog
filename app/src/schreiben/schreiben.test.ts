@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { NotizZeile } from "../api";
 import { geaendertWort } from "./Schreiben";
-import { letzteStufe, merkeStufe, woerterText } from "./stufe";
+import { startStufe, merkeStartStufe, woerterText } from "./stufe";
 import { textMelder } from "./textMelder";
 import { merke, ordnerVon, ZULETZT_KEY, ZULETZT_MAX, zuletzt, zuletztZeilen } from "./zuletzt";
 
@@ -54,11 +54,11 @@ describe("zuletzt", () => {
 
 describe("Stufe und Wörter", () => {
   it("remembers the stage on this device, Wörter at first", () => {
-    expect(letzteStufe()).toBe("woerter");
-    merkeStufe("saetze");
-    expect(letzteStufe()).toBe("saetze");
+    expect(startStufe()).toBe("woerter");
+    merkeStartStufe("saetze");
+    expect(startStufe()).toBe("saetze");
     localStorage.setItem("lern.schreiben.stufe", "quatsch");
-    expect(letzteStufe()).toBe("woerter");
+    expect(startStufe()).toBe("woerter");
   });
 
   it("says the words, and without the references only when they differ", () => {

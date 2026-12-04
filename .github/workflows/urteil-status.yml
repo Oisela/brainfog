@@ -1,11 +1,16 @@
 # Urteil wird Status (N2): verdict comments in a PR set the commit status `pruefer` on the PR head.
 # The rules (first line, allowed account, full SHA = head, any NACHBESSERN blocks) live in scripts/urteil-status.py, with tests.
+# UE1: on a new head (synchronize) the status is set too, when the head only merged main into a head with MERGEN.
 # Allowed accounts: repo variable URTEIL_KONTEN (comma-separated), default Oisela.
 name: urteil-status
 
 on:
   issue_comment:
     types: [created, edited, deleted]
+  # _target: main's workflow and script with a token that may set statuses. The PR's commits are only
+  # fetched and compared with git, never checked out or run.
+  pull_request_target:
+    types: [synchronize]
 
 permissions:
   statuses: write
@@ -20,19 +25,21 @@ jobs:
     # the PC: the job is seconds long, and issue_comment must never run on a self-hosted runner once the
     # repo is public (anyone can comment).
     if: >-
-      github.event.issue.pull_request && (contains(github.event.comment.body, 'Urteil ') ||
+      github.event_name == 'pull_request_target' || github.event.issue.pull_request && (contains(github.event.comment.body, 'Urteil ') ||
       contains(github.event.changes.body.from || '', 'Urteil '))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: urteil-${{ github.event.issue.number }}
+      group: urteil-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
     steps:
-      # issue_comment always runs the default branch, so the script is main's, never the PR's.
+      # Both events run the default branch, so the script is main's, never the PR's. Full history without
+      # blobs: git merge-tree needs the merge base and fetches only the blobs it compares.
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/urteil-status.py
-          sparse-checkout-cone-mode: false
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
       - name: Urteil lesen und Status setzen
         env:
           GH_TOKEN: ${{ github.token }}

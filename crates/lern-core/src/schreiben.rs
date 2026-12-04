@@ -8,9 +8,15 @@
 //! - The behaviour follows the `logic` block of `docs/entwurf/v0.8.30/schreib-coach/index.html`;
 //!   its tests are ported to `schreiben/tests.rs`.
 
+pub mod auftrag;
+pub mod ereignisse;
 mod text;
 mod wortliste;
 
+pub use auftrag::{Auftrag, AuftragInhalt, AuftragStand, Punkt};
+pub use ereignisse::{
+    eigene_woerter, eintragen, ueben, zuletzt, Ereignis, PunktStand, PunktUrteil, Stufe, UebWort,
+};
 pub use wortliste::{normal, Schreibung, Wortliste};
 
 use std::collections::HashMap;

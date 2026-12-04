@@ -1,14 +1,17 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { FachZeile } from "../api";
 import { todoBisText } from "../ansichten/heute-karten";
-import { Skizze } from "../design/Tinte";
+import { Haken, Skizze } from "../design/Tinte";
 import { tauriTagApi, type CheckinVorschau, type TagApi, type WocheStand } from "./api";
-import { Blatt, PunktText, umschalten, Wahl, WocheBalken, fachVon } from "./teile";
+import { Blatt, PunktText, restText, umschalten, Wahl, WocheBalken, fachVon } from "./teile";
+
+const SCHRITTE = ["Überblick", "Heute wählen", "Dein Tag"] as const;
 
 /**
- * Morning check-in (0.8.20, S1; Entwurf "Check-in"): this week, deadlines and yesterday's note; then
- * what to take on today, pre-ticked with what yesterday's check-out planned; then "Dein Tag" and "Los".
- * Comes once per learning day; Home decides that from `checkin_faellig`.
+ * Morning check-in (0.8.20, S1): full-page calm start to lower mental load.
+ * Step 0: reassurance ("alles im Plan" or calm catch-up shift), week & deadlines, yesterday's note.
+ * Step 1: pick today's items (chosen always on top, grouped by Cortex, actions at the top).
+ * Step 2: clear first-step anchor ("Als Erstes") + calm day plan + "Los".
  */
 export function Checkin({
   datum,
@@ -25,6 +28,7 @@ export function Checkin({
   const [woche, setWoche] = useState<WocheStand | null>(null);
   const [gewaehlt, setGewaehlt] = useState<string[]>([]);
   const [schritt, setSchritt] = useState(0);
+  const [planBestaetigt, setPlanBestaetigt] = useState(false);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -74,78 +78,175 @@ export function Checkin({
     );
   }
 
-  const tag = vorschau.auswahl.filter((p) => gewaehlt.includes(p.id));
-  const fristen = vorschau.fristen.filter((f) => f.tage >= 0).slice(0, 3);
+  // Sort today's chosen points by Cortex so Step 2 matches Step 1's calm grouping.
+  const tag = vorschau.auswahl
+    .filter((p) => gewaehlt.includes(p.id))
+    .sort((a, b) => {
+      const ra = fachVon(faecher, a.fach)?.rang ?? 999;
+      const rb = fachVon(faecher, b.fach)?.rang ?? 999;
+      return ra - rb;
+    });
+  const fristen = vorschau.fristen.filter((f) => f.tage >= 0).slice(0, 4);
+  const offeneFaecher = woche?.faecher.filter((f) => f.offen_lerntage > 0) ?? [];
+  const erster = tag[0] ?? null;
+  const ersterFach = erster ? fachVon(faecher, erster.fach) : null;
+
+  const aktionen =
+    schritt === 0 ? (
+      <button type="button" className="primaer" onClick={() => setSchritt(1)}>
+        Weiter
+      </button>
+    ) : schritt === 1 ? (
+      <>
+        <button type="button" onClick={() => setSchritt(0)}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" onClick={() => setSchritt(2)}>
+          Passt so
+        </button>
+      </>
+    ) : (
+      <>
+        <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" disabled={speichert} onClick={() => void los()}>
+          Los
+        </button>
+      </>
+    );
 
   return (
     <div className="tag-seite" data-testid="checkin">
-      <Blatt schritt={schritt} von={3}>
+      <Blatt
+        schritt={schritt}
+        von={3}
+        schritte={SCHRITTE}
+        aktionen={aktionen}
+        onSchritt={(i) => !speichert && setSchritt(i)}
+      >
         {schritt === 0 && (
-          <>
-            <div className="tag-kopf">
-              <div>
-                <p className="klein gedaempft">{datum}</p>
-                <h1>
-                  Guten <em className="titelwort">Morgen</em>
-                  <span className="titelpunkt">.</span>
-                </h1>
+          <div className="tag-fluss">
+            <div className="tag-spalte">
+              <div className="tag-kopf">
+                <div>
+                  <p className="klein gedaempft">{datum}</p>
+                  <h1>
+                    Guten <em className="titelwort">Morgen</em>
+                    <span className="titelpunkt">.</span>
+                  </h1>
+                </div>
+                <Skizze name="sonne" />
               </div>
-              <Skizze name="sonne" />
-            </div>
-            {woche && woche.faecher.length > 0 ? (
-              <>
-                <p className="klein gedaempft">Das ist diese Woche geplant.</p>
-                <WocheBalken woche={woche} faecher={faecher} />
-              </>
-            ) : (
-              <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>
-            )}
-            {fristen.length > 0 && (
-              <div className="tag-notiz">
-                <span className="klein gedaempft">Fristen</span>
-                <ul>
-                  {fristen.map((f, i) => {
-                    const fach = fachVon(faecher, f.fach);
-                    return (
-                      <li key={f.id ?? `${f.tag}-${i}`}>
-                        <b>{todoBisText(f.tag)}</b>{" "}
-                        {fach && (
-                          <b className="tag-fach" style={{ color: fach.farbe } as CSSProperties}>
-                            {fach.name}
+
+              {/* Calm reassurance or gentle catch-up shift to lower morning mental load. */}
+              {offeneFaecher.length > 0 ? (
+                <div className={`tag-plancheck${planBestaetigt ? " bestaetigt" : ""}`}>
+                  <div className="tag-plancheck-kopf">
+                    <span className="tag-status-punkt" aria-hidden="true" />
+                    <strong>
+                      {planBestaetigt ? "Neuer Plan übernommen – alles wieder ruhig im Takt." : "Kurz nachjustieren – kein Stress"}
+                    </strong>
+                  </div>
+                  <p className="klein gedaempft">
+                    {planBestaetigt
+                      ? "Die offenen Stücke wandern entspannt in die nächsten Lerntage."
+                      : "Das blieb noch offen und wird ruhig in diese Woche mitgenommen:"}
+                  </p>
+                  <ul className="tag-schieben-liste">
+                    {offeneFaecher.map((f) => {
+                      const info = fachVon(faecher, f.fach);
+                      return (
+                        <li key={f.fach}>
+                          <b className="tag-fach" style={info ? ({ color: info.farbe } as CSSProperties) : undefined}>
+                            {info?.name ?? "Fach"}
                           </b>
-                        )}
-                        {f.titel}
-                        {f.gesamt ? ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig` : ""}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-            {vorschau.notiz && (
-              <div className="tag-notiz" data-testid="checkin-notiz">
-                <span className="klein gedaempft">Gestern vorgemerkt</span>
-                <p>„{vorschau.notiz}“</p>
-              </div>
-            )}
-            <div className="tag-fuss">
-              <span />
-              <button type="button" className="primaer" onClick={() => setSchritt(1)}>
-                Weiter
-              </button>
+                          <span className="klein gedaempft">{restText(f.offen_lerntage)}</span>
+                          <span className="tag-pfeil" aria-hidden="true">→</span>
+                          <span className="klein">diese Woche eingeplant</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {!planBestaetigt && (
+                    <div className="tag-plancheck-aktion">
+                      <button type="button" onClick={() => setPlanBestaetigt(true)}>
+                        Macht Sinn, übernehmen
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="tag-ruhe-banner">
+                  <Haken zieht />
+                  <div>
+                    <strong>Alles im Plan.</strong>
+                    <p className="klein gedaempft">Für heute ist vorgesorgt – du musst nichts im Kopf behalten.</p>
+                  </div>
+                </div>
+              )}
+
+              {vorschau.notiz && (
+                <div className="tag-notiz tag-notiz-karte" data-testid="checkin-notiz">
+                  <span className="klein gedaempft">Gestern vorgemerkt</span>
+                  <p>„{vorschau.notiz}“</p>
+                </div>
+              )}
             </div>
-          </>
+
+            <div className="tag-spalte">
+              <div className="tag-karte">
+                <div className="tag-karte-kopf">
+                  <h2>Diese Woche</h2>
+                  {woche && <span className="klein gedaempft">{woche.verfuegbar_lerntage} Lerntage</span>}
+                </div>
+                {woche && woche.faecher.length > 0 ? (
+                  <WocheBalken woche={woche} faecher={faecher} />
+                ) : (
+                  <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>
+                )}
+              </div>
+
+              {fristen.length > 0 && (
+                <div className="tag-karte tag-notiz">
+                  <h2>Fristen im Blick</h2>
+                  <ul className="tag-fristen-liste">
+                    {fristen.map((f, i) => {
+                      const fach = fachVon(faecher, f.fach);
+                      return (
+                        <li key={f.id ?? `${f.tag}-${i}`}>
+                          <span className="tag-frist-datum">{todoBisText(f.tag)}</span>
+                          <span>
+                            {fach && (
+                              <b className="tag-fach" style={{ color: fach.farbe } as CSSProperties}>
+                                {fach.name}
+                              </b>
+                            )}
+                            {f.titel}
+                            {f.gesamt ? ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig` : ""}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
         )}
+
         {schritt === 1 && (
-          <>
-            <h1>
-              Was gehst du <em className="titelwort">heute</em> an?
-            </h1>
-            <p className="klein gedaempft">
-              {vorschau.vorgewaehlt.length > 0
-                ? "Das hast du gestern geplant. Passt das, oder willst du tauschen?"
-                : "Wähl aus dieser Woche, was du heute angehst."}
-            </p>
+          <div className="tag-fluss">
+            <div className="tag-kopf-kompakt">
+              <h1>
+                Was gehst du <em className="titelwort">heute</em> an?
+              </h1>
+              <p className="klein gedaempft">
+                {vorschau.vorgewaehlt.length > 0
+                  ? "Das hast du gestern geplant. Passt das, oder willst du tauschen?"
+                  : "Wähl aus dieser Woche, was du heute angehst."}
+              </p>
+            </div>
             {vorschau.auswahl.length > 0 ? (
               <Wahl
                 auswahl={vorschau.auswahl}
@@ -156,43 +257,86 @@ export function Checkin({
             ) : (
               <p className="gedaempft">Diese Woche ist nichts offen.</p>
             )}
-            <div className="tag-fuss">
-              <button type="button" onClick={() => setSchritt(0)}>
-                Zurück
-              </button>
-              <button type="button" className="primaer" onClick={() => setSchritt(2)}>
-                Passt so
-              </button>
-            </div>
-          </>
+          </div>
         )}
+
         {schritt === 2 && (
-          <>
-            <h1>
-              Dein <em className="titelwort">Tag</em>
-              <span className="titelpunkt">.</span>
-            </h1>
-            {tag.length > 0 ? (
-              <ol className="tag-liste tag-reihum" data-testid="checkin-tag">
-                {tag.map((p, i) => (
-                  <li key={p.id} style={{ "--i": i } as CSSProperties}>
-                    <span className="tag-nr">{i + 1}</span>
-                    <PunktText punkt={p} faecher={faecher} />
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="gedaempft">Heute nichts gewählt.</p>
-            )}
-            <div className="tag-fuss">
-              <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
-                Zurück
-              </button>
-              <button type="button" className="primaer" disabled={speichert} onClick={() => void los()}>
-                Los
-              </button>
+          <div className="tag-fluss">
+            <div className="tag-spalte">
+              <div className="tag-kopf">
+                <div>
+                  <p className="klein gedaempft">Alles im Plan · Alles andere wartet bis morgen</p>
+                  <h1>
+                    Dein <em className="titelwort">Tag</em>
+                    <span className="titelpunkt">.</span>
+                  </h1>
+                </div>
+                <Skizze name="heft" />
+              </div>
+
+              {erster ? (
+                <div
+                  className="tag-fokus-karte"
+                  style={ersterFach ? ({ "--cortex": ersterFach.farbe } as CSSProperties) : undefined}
+                >
+                  <span className="tag-fokus-marke">Vorschlag für den Start</span>
+                  <div className="tag-fokus-titel">
+                    <PunktText punkt={erster} faecher={faecher} />
+                  </div>
+                  <p className="klein gedaempft">
+                    Du kannst hier starten – oder einfach bei einem anderen Punkt.
+                  </p>
+                </div>
+              ) : (
+                <div className="tag-leer-karte">
+                  <strong>Kein fester Plan für heute.</strong>
+                  <p className="klein gedaempft">
+                    Du kannst einfach frei starten – oder kurz 1–2 Punkte aus dieser Woche wählen, damit der Kopf frei bleibt.
+                  </p>
+                  {vorschau.auswahl.length > 0 && (
+                    <button type="button" onClick={() => setSchritt(1)}>
+                      Punkte für heute wählen
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="tag-start-anker">
+                <button type="button" className="primaer tag-los-knopf" disabled={speichert} onClick={() => void los()}>
+                  Tag starten
+                </button>
+                <span className="klein gedaempft">Du kannst den Plan jederzeit anpassen.</span>
+              </div>
             </div>
-          </>
+
+            {tag.length > 0 && (
+              <div className="tag-spalte">
+                <div className="tag-karte">
+                  <div className="tag-karte-kopf">
+                    <h2>Vorschlag für heute</h2>
+                    <span className="klein gedaempft">
+                      {tag.length} {tag.length === 1 ? "Punkt" : "Punkte"}
+                    </span>
+                  </div>
+                  <ol className="tag-liste tag-reihum" data-testid="checkin-tag">
+                    {tag.map((p, i) => {
+                      const f = fachVon(faecher, p.fach);
+                      return (
+                        <li
+                          key={p.id}
+                          className={i === 0 ? "tag-erster" : undefined}
+                          style={{ "--i": Math.min(i, 8), ...(f ? { "--cortex": f.farbe } : {}) } as CSSProperties}
+                        >
+                          <span className="tag-nr">{i + 1}</span>
+                          <PunktText punkt={p} faecher={faecher} />
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              </div>
+            )}
+          </div>
         )}
         {fehlerZeile}
       </Blatt>

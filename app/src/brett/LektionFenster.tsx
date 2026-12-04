@@ -12,6 +12,7 @@ import {
 } from "./lektion";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
+import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
@@ -330,6 +331,9 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   const [gewaehlt, setGewaehlt] = useState<Set<string>>(new Set());
   const [suche, setSuche] = useState("");
   const [was, setWas] = useState(wo.was ?? "");
+  // #1337: ticked chapters or pages per chosen PDF; none means the whole file.
+  // Held here, not in the picker: it is unmounted on Weiter, in the search and on unticking.
+  const [wahlen, setWahlen] = useState<Record<string, KapitelWahl>>({});
   const [stil, setStil] = useState<LektionStil>({
     sprache: "normal",
     naehe: "genau",
@@ -399,6 +403,9 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     quellen: [...gewaehlt],
     was: was.trim(),
     stil,
+    bereiche: [...gewaehlt].flatMap((datei) =>
+      (wahlen[datei]?.bereiche ?? []).map((b) => ({ datei, ...b })),
+    ),
   };
   const gewaehltNamen = (liste ?? [])
     .filter((q) => gewaehlt.has(q.datei))
@@ -480,6 +487,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
 
   const zusammen = [
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
+    wunsch.bereiche?.length ? `Seiten ${wunsch.bereiche.map(spanne).join(", ")}` : "",
     wunsch.was,
     `${SPRACHE.find(([w]) => w === stil.sprache)![1]}e Sprache`,
     NAEHE.find(([w]) => w === stil.naehe)![1],
@@ -553,11 +561,21 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
             if (an) neu.add(q.datei);
             else neu.delete(q.datei);
             setGewaehlt(neu);
+            // Unticked means the whole choice goes; ticked again it starts empty, as it shows.
+            if (!an)
+              setWahlen(({ [q.datei]: _, ...rest }) => rest);
           }}
         />
         <span title={q.pfad}>{name(q.pfad)}</span>
         <small>{art(q.pfad)}</small>
       </label>
+      {gewaehlt.has(q.datei) && /\.pdf$/i.test(q.pfad) && (
+        <Kapitelwahl
+          datei={q.datei}
+          wahl={wahlen[q.datei]}
+          onWahl={(w) => setWahlen((alt) => ({ ...alt, [q.datei]: w }))}
+        />
+      )}
     </li>
   );
 

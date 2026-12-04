@@ -3,6 +3,7 @@
 .tutor-whiteboard {
   position: absolute;
   inset: 0;
+  container: wb / inline-size;
 }
 .tutor-whiteboard .brett-abspielen,
 .tutor-whiteboard > .brett {
@@ -115,8 +116,40 @@
   padding: 0 var(--s2);
   white-space: nowrap;
 }
-.wb-kopf-feld {
-  min-width: 12ch;
+/* Rename input matches .wb-kopf-name in size/height and auto-grows rightward as you type (4. 12.). */
+.wb-kopf-feld-huelle {
+  display: inline-grid;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 3ch;
+  max-width: 100%;
+}
+.wb-kopf-feld-huelle::after,
+.wb-kopf-feld-huelle > .wb-kopf-feld {
+  grid-area: 1 / 1;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0 var(--s2);
+  margin: 0;
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  box-sizing: border-box;
+  white-space: pre;
+}
+.wb-kopf-feld-huelle::after {
+  content: attr(data-wert) "\200b";
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
+.wb-kopf-feld-huelle > .wb-kopf-feld {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--sheet);
 }
 
 .tutor-whiteboard > .brett-hinweis {
@@ -169,7 +202,7 @@
 }
 
 /* Hans' bar floats over the board, cut off left and right, instead of standing in the flow. */
-.shell:has(.tutor-whiteboard) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten {
   position: fixed;
   left: 0;
   right: 0;
@@ -177,59 +210,59 @@
   padding: 0;
   pointer-events: none;
 }
-.shell:has(.tutor-whiteboard) > .hans-unten > * {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten > * {
   pointer-events: auto;
 }
-.shell:has(.tutor-whiteboard) .hans-leiste {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-leiste {
   width: min(74%, 900px);
   border-bottom: 1px solid var(--rule);
   border-radius: 20px;
 }
-.shell:has(.tutor-whiteboard) .hans-karte {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte {
   bottom: calc(100% + var(--s2));
   width: min(74%, 900px);
   border-bottom: 1px solid var(--rule);
   border-radius: 20px;
 }
 /* Unfolded, talk and bar are one thing (finding F5): the talk sits right on the bar. */
-.shell:has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
   bottom: 100%;
   border-bottom: 0;
   border-radius: 20px 20px 0 0;
 }
-.shell:has(.tutor-whiteboard) .hans-unten:has(> .hans-karte:not(.hans-start)) .hans-leiste {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(> .hans-karte:not(.hans-start)) .hans-leiste {
   border-radius: 0 0 20px 20px;
 }
 /* Never over the top edge (test Z1d, E6: at 800 × 600 card and question reached past it and hid
    the board): the card ends below the head and scrolls, so does a long question. */
-.shell:has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
   max-height: calc(100dvh - var(--leiste-unten, 0px) - 6rem);
 }
-.shell:has(.tutor-whiteboard) .hans-karte .hans-karte-inhalt {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte .hans-karte-inhalt {
   min-height: 0;
 }
-.shell:has(.tutor-whiteboard) .hans-rechts > .chat-frage {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > .chat-frage {
   max-height: 28dvh;
   overflow-y: auto;
   gap: var(--s1);
   padding: var(--s1) var(--s3);
 }
-.shell:has(.tutor-whiteboard) .chat-frage-knopf {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .chat-frage-knopf {
   min-height: var(--knopf-h-klein);
   padding: var(--s1) var(--s2);
 }
 /* Head and block stay free (test Z2, 800 × 600: the window reached from 154 px over the head and
    the whole board): it takes at most 60 % from the bottom edge up to the head (--wb-kopf-unten,
    Uebersicht.tsx); a question or talk in it shrinks and scrolls, field and buttons keep their height. */
-.shell:has(.tutor-whiteboard) .hans-rechts {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts {
   max-height: calc((100dvh - var(--s4) - var(--wb-kopf-unten, 6rem)) * 0.6);
   display: flex;
   flex-direction: column;
 }
-.shell:has(.tutor-whiteboard) .hans-rechts > * {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > * {
   flex: none;
 }
-.shell:has(.tutor-whiteboard) .hans-rechts > :is(.chat-frage, .frage-offen) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > :is(.chat-frage, .frage-offen) {
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -237,7 +270,7 @@
 /* A narrow window: at 74 % the field was 113 px and the gear went into a second row (E6); the bar
    takes the width there is, as beside the PDF. */
 @media (max-width: 960px) {
-  .shell:has(.tutor-whiteboard) :is(.hans-leiste, .hans-karte) {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) :is(.hans-leiste, .hans-karte) {
     width: calc(100% - 2 * var(--s4));
     max-width: 900px;
   }
@@ -245,14 +278,14 @@
 /* The whole sentence, the bar grows with it up to two lines, then it scrolls (findings F4, F5; Z1:
    three lines moved the window up to the tiles): the line clamp cut it off, and its clamped lines
    are the likely source of the old line left painted under the new one in WebKitGTK. */
-.shell:has(.tutor-whiteboard) .hans-status-text {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text {
   white-space: normal;
   /* Up to four lines and the height a fraction adds so a 3-line sentence is never cut off (0.8, F5, point 5). */
   max-height: calc(4 * var(--lh-m) + 1em);
   overflow-y: auto;
 }
 /* More follows (HansLeiste.tsx, `mehrDa`): the last line fades out instead of ending mid-sentence. */
-.shell:has(.tutor-whiteboard) .hans-status-text[data-mehr] {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text[data-mehr] {
   -webkit-mask-image: linear-gradient(to bottom, black 55%, transparent);
   mask-image: linear-gradient(to bottom, black 55%, transparent);
 }
@@ -396,6 +429,27 @@
   left: 0;
   border-right: 1px solid var(--rule);
 }
+/* The handle on the inner edge: he drags the PDF wider or narrower. */
+.wb-pdf-ziehgriff {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pdf-rechts > .wb-pdf > .wb-pdf-ziehgriff {
+  left: -5px;
+}
+.pdf-links > .wb-pdf > .wb-pdf-ziehgriff {
+  right: -5px;
+}
+.wb-pdf-ziehgriff:hover,
+.wb-pdf-ziehgriff:focus-visible {
+  outline: none;
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+}
 .wb-pdf-kopf {
   flex: none;
   display: flex;
@@ -493,14 +547,14 @@
 .tutor-whiteboard.pdf-offen.pdf-rechts > .brett-hinweis {
   right: calc(var(--wb-pdf) + var(--s4));
 }
-.shell:has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten {
   right: var(--wb-pdf);
 }
-.shell:has(.tutor-whiteboard.pdf-offen.pdf-links) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-links) > .hans-unten {
   left: var(--wb-pdf);
 }
 /* Beside the PDF the bar takes the room that is left, or its field shrinks to nothing. */
-.shell:has(.tutor-whiteboard.pdf-offen) :is(.hans-leiste, .hans-karte) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen) :is(.hans-leiste, .hans-karte) {
   width: min(100% - 2 * var(--s4), 900px);
 }
 /* Right-edge drawer slot for the Zettel (0.8, A1: I1): slides in without covering the board. */
@@ -549,19 +603,19 @@
 .tutor-whiteboard.pdf-offen:has(> .wb-rand:not(:empty)) .wb-kopf {
   max-width: calc(100% - var(--wb-pdf) - var(--wb-rand) - 2 * var(--s4));
 }
-.shell:has(.tutor-whiteboard > .wb-rand:not(:empty)) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard > .wb-rand:not(:empty)) > .hans-unten {
   right: var(--wb-rand);
 }
-.shell:has(.tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand:not(:empty)) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand:not(:empty)) > .hans-unten {
   right: calc(var(--wb-pdf) + var(--wb-rand));
 }
-.shell:has(.tutor-whiteboard > .wb-rand:not(:empty)) :is(.hans-leiste, .hans-karte) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard > .wb-rand:not(:empty)) :is(.hans-leiste, .hans-karte) {
   width: min(100% - 2 * var(--s4), 900px);
 }
 /* Narrow beside the PDF the field gets a row of its own above the buttons (test Z2: 114 px at 800 × 600;
    Z1 0.8, point 5: at 1000 px its placeholder was cut). */
 @media (max-width: 1100px) {
-  .shell:has(.tutor-whiteboard.pdf-offen) .hans-feld {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen) .hans-feld {
     order: -1;
     flex-basis: 100%;
   }
@@ -598,30 +652,511 @@
     padding: 0 var(--s2);
     font-size: var(--t-s);
   }
-  .shell:has(.tutor-whiteboard) .hans-status {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status {
     padding: var(--s1) var(--s3) 0;
     gap: var(--s2);
   }
-  .shell:has(.tutor-whiteboard) .hans-eingabe {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-eingabe {
     gap: var(--s1);
     padding: var(--s1) var(--s3) var(--s2);
   }
-  .shell:has(.tutor-whiteboard) .hans-feld {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-feld {
     min-height: var(--knopf-h-klein);
   }
-  .shell:has(.tutor-whiteboard) .hans-eingabe > .tutor-symbol,
-  .shell:has(.tutor-whiteboard) .hans-eingabe > .diktat-knopf {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-eingabe > .tutor-symbol,
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-eingabe > .diktat-knopf {
     width: var(--knopf-h-klein);
     height: var(--knopf-h-klein);
     min-height: var(--knopf-h-klein);
   }
-  .shell:has(.tutor-whiteboard) .hans-rechts > .chat-frage {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > .chat-frage {
     gap: var(--s1);
     padding: var(--s1) var(--s3);
     max-height: 55dvh;
   }
-  .shell:has(.tutor-whiteboard) .chat-frage-knopf {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .chat-frage-knopf {
     min-height: var(--knopf-h-klein);
     padding: var(--s1) var(--s2);
   }
+}
+/* The PDF's bar in the sidebar, plain like a browser's PDF view: one slim grey row of small
+   symbols without boxes; the one in use is tinted. */
+.wb-pdf .pdf-leiste {
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 3px var(--s2);
+  background: var(--faint);
+  position: relative;
+}
+.wb-pdf :is(.pdf-leiste, .wb-pdf-kopf) button {
+  flex: none;
+  min-width: 26px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border-color: transparent;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.wb-pdf :is(.pdf-leiste, .wb-pdf-kopf) button .symbol {
+  width: 16px;
+  height: 16px;
+}
+.wb-pdf :is(.pdf-leiste, .wb-pdf-kopf) button:hover:not(:disabled) {
+  background: var(--rule);
+  color: var(--ink);
+}
+.wb-pdf .pdf-leiste button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.wb-pdf .pdf-fenster .pdf-leiste input {
+  padding-inline: 2px;
+  text-align: center;
+  width: 2.6em;
+  height: 24px;
+  font-size: var(--t-s);
+}
+/* "Speichern" and "Abbrechen" of a note in the PDF: small, they sit on the page. */
+.wb-pdf .pdf-notiz-text button {
+  min-height: 0;
+  padding: 2px var(--s2);
+  font-size: var(--t-s);
+}
+/* The order of a browser's PDF bar: pages left, zoom in the middle, tools right, then the
+   sidebar's own switches. */
+.wb-pdf .pdf-leiste .pdf-zoom {
+  order: 1;
+  margin-inline: auto;
+}
+.wb-pdf .pdf-leiste > button[aria-pressed] {
+  order: 2;
+}
+.wb-pdf .pdf-leiste > .pdf-zoom ~ button {
+  order: 3;
+}
+/* What a symbol is, right when the pointer is on it (the native tooltip comes late or not at all
+   in the app's web view): its name below the bar. */
+.wb-pdf .pdf-leiste button[aria-label]:hover::after {
+  content: attr(aria-label);
+  position: absolute;
+  top: 100%;
+  left: var(--s2);
+  right: var(--s2);
+  z-index: var(--z-leiste);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--s2));
+  margin-top: 2px;
+  padding: 2px var(--s2);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--t-xs);
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+}
+/* The one way in at the head's left (plus): a small grid with new board, exercise, lesson, and
+   below it the boards he has. */
+.wb-kopf-start {
+  position: relative;
+  display: flex;
+}
+.wb-kopf-menue {
+  position: absolute;
+  top: calc(100% + var(--s3));
+  left: 0;
+  z-index: var(--z-leiste);
+  display: grid;
+  grid-template-columns: repeat(3, 6rem);
+  gap: var(--s1);
+  padding: var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+}
+.wb-kopf-menue button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: 3.6rem;
+  padding: var(--s1);
+  border-color: transparent;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  white-space: normal;
+}
+.wb-kopf-menue .wb-kopf-menue-breit {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: flex-start;
+  min-height: 0;
+  padding: var(--s2) var(--s3);
+}
+.wb-kopf-menue button:hover {
+  color: var(--ink);
+}
+.wb-kopf-menue .wb-kopf-menue-breit {
+  border-bottom-color: var(--rule);
+  border-radius: 0;
+}
+/* One small row top left: plus and name, the tools, the view. Too narrow for one row, it wraps
+   instead of lying over itself. */
+.tutor-whiteboard > .wb-kopf,
+.tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
+.tutor-whiteboard.pdf-offen > .wb-kopf {
+  left: var(--s4);
+  right: var(--s4);
+  max-width: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s1);
+}
+.tutor-whiteboard.pdf-offen.pdf-links > .wb-kopf {
+  left: calc(var(--wb-pdf) + var(--s4));
+}
+.tutor-whiteboard.pdf-offen.pdf-rechts > .wb-kopf {
+  right: calc(var(--wb-pdf) + var(--s4));
+}
+/* Plus, files and name left; the tools always in the middle; the view right, "Aufräumen" below it.
+   The sides give way before anything lies over anything. */
+.tutor-whiteboard > .wb-kopf > .wb-kopf-teil:first-child {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+}
+.tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
+  grid-column: 2;
+  grid-row: 1;
+}
+.tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s1);
+  min-height: 0;
+  background: none;
+  border: 0;
+}
+/* The groups inside it are the pills the head's own children are. */
+.wb-kopf-rechts > .wb-kopf-teil {
+  box-sizing: border-box;
+  min-height: calc(var(--knopf-h-klein) + 6px);
+  gap: var(--s1);
+  padding: 2px var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.wb-kopf-rechts .wb-kopf-aufraeumen .brett-wort {
+  display: none;
+}
+/* With the Zettel drawer open the row ends at the drawer, with the same gap as at the window's edge. */
+.tutor-whiteboard:not(.pdf-offen):has(> .wb-rand:not(:empty)) > .wb-kopf {
+  max-width: none;
+  right: calc(var(--wb-rand) + var(--s4));
+}
+.tutor-whiteboard.pdf-offen:has(> .wb-rand:not(:empty)) > .wb-kopf {
+  max-width: none;
+}
+.tutor-whiteboard.pdf-offen.pdf-links:has(> .wb-rand:not(:empty)) > .wb-kopf {
+  right: calc(var(--wb-rand) + var(--s4));
+}
+.tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-rand:not(:empty)) > .wb-kopf {
+  right: calc(var(--wb-pdf) + var(--wb-rand) + var(--s4));
+}
+/* Every symbol in the middle of its key. */
+.tutor-whiteboard > .wb-kopf button:has(> .symbol):not([role="menuitem"]) {
+  display: inline-grid;
+  place-items: center;
+}
+.tutor-whiteboard > .wb-kopf > * {
+  min-height: calc(var(--knopf-h-klein) + 6px);
+}
+.tutor-whiteboard > .wb-kopf > .wb-kopf-teil {
+  gap: var(--s1);
+  padding: 2px var(--s2);
+}
+.tutor-whiteboard > .wb-kopf button {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-s);
+}
+.tutor-whiteboard > .wb-kopf :is(.wb-kopf-symbol, .wb-werkzeuge button) {
+  min-width: var(--knopf-h-klein);
+}
+.wb-kopf > .wb-werkzeuge {
+  position: static;
+  flex-direction: row;
+  gap: 2px;
+  max-height: none;
+  padding: 2px var(--s2);
+  overflow: visible;
+}
+/* The menu at the plus: every field round. */
+.wb-kopf-menue {
+  border-radius: 1.2rem;
+}
+.wb-kopf-menue button,
+.wb-kopf-menue .wb-kopf-menue-breit {
+  border-radius: 999px;
+  border-color: var(--rule);
+}
+.wb-kopf-menue button:not(.wb-kopf-menue-breit) {
+  flex-direction: row;
+  min-height: var(--knopf-h-klein);
+  padding: 2px var(--s2);
+}
+.wb-kopf-menue {
+  grid-template-columns: repeat(3, max-content);
+}
+/* The overview (3. 12.): the search in the middle, "Zuletzt geöffnet", then the Cortices as a calm
+   list; one folds open and names its whiteboards. Angular, with a small radius. */
+.dialog.wb-uebersicht {
+  gap: var(--s3);
+  width: min(560px, calc(100vw - 2 * var(--s6)));
+  border-radius: 6px;
+}
+.wb-uebersicht-kopf {
+  justify-content: center;
+}
+/* The dialog is named by its label; the search takes the head. */
+.wb-uebersicht-kopf h2 {
+  display: none;
+}
+.wb-uebersicht .wb-suche {
+  margin: 0;
+  width: min(100%, 22rem);
+  min-height: var(--knopf-h-klein);
+  padding: 2px var(--s3);
+  border-radius: 999px;
+  font-size: var(--t-s);
+}
+.wb-zuletzt h3 {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wb-zuletzt-liste {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--s2);
+}
+.wb-zuletzt-eintrag {
+  min-height: 0;
+  max-width: none;
+  padding: var(--s2) var(--s3);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: var(--t-s);
+}
+.wb-zuletzt-eintrag .wb-kachel-titel {
+  width: 100%;
+  font-weight: 600;
+}
+.wb-zuletzt-eintrag .wb-kachel-datum {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-uebersicht .wb-reihe {
+  gap: 0;
+  border-top: 1px solid var(--rule);
+}
+.wb-uebersicht .wb-reihe-kopf h3 {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--t-m);
+  font-weight: 400;
+}
+.wb-reihe-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-radius: 4px;
+  text-align: left;
+}
+.wb-reihe-name[aria-expanded="true"] {
+  font-weight: 600;
+}
+.wb-reihe-pfeil {
+  width: 1em;
+  color: var(--muted);
+  transition: transform 0.15s ease-out;
+}
+.wb-reihe-name[aria-expanded="true"] > .wb-reihe-pfeil {
+  transform: rotate(90deg);
+}
+.wb-reihe-zahl {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 400;
+}
+.wb-uebersicht .wb-reihe-kopf > button {
+  flex: none;
+  min-height: 0;
+  padding: 0 var(--s2);
+  border-color: transparent;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+/* The whiteboards of the open Cortex: clean full-width rows with actions right-aligned (4. 12.). */
+.wb-uebersicht .wb-reihe-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: visible;
+  padding: 2px 0 var(--s2) var(--s4);
+}
+.wb-uebersicht .wb-vorschau {
+  display: none;
+}
+.wb-uebersicht .wb-kachel-gruppe {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.wb-uebersicht .wb-kachel-gruppe:hover {
+  background: var(--faint);
+}
+.wb-uebersicht .wb-kachel {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  width: auto;
+  min-height: 28px;
+  padding: 3px var(--s2);
+  border: 0;
+  border-radius: 5px;
+  background: none;
+}
+.wb-uebersicht .wb-kachel[aria-current="true"] {
+  background: var(--accent-soft);
+}
+.wb-uebersicht .wb-kachel-titel {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: 500;
+  font-size: var(--t-s);
+}
+.wb-uebersicht .wb-kachel-datum {
+  flex: none;
+  white-space: nowrap;
+}
+.wb-uebersicht .wb-kachel-gruppe > button.verweis {
+  flex: none;
+  min-height: 0;
+  height: 24px;
+  padding: 0 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.wb-uebersicht .wb-kachel-gruppe > button.verweis:hover {
+  color: var(--bad);
+}
+/* Keep "Einsortieren" accessible in "Ohne Cortex"; gently reveal "Löschen" on hover/focus. */
+.wb-uebersicht .wb-kachel-gruppe:not(:hover):not(:focus-within) > button.verweis {
+  opacity: 0;
+}
+/* Angular with a small radius on the page "Tutor" (3. 12.: the design is too round). */
+.tutor-whiteboard > .wb-kopf > *,
+.tutor-whiteboard .wb-kopf button,
+.wb-kopf-menue,
+.wb-kopf-menue button,
+.wb-kopf-menue .wb-kopf-menue-breit {
+  border-radius: 8px;
+}
+/* The view controls in the head: symbols, as small as the tools. */
+.brett-steuerung .symbol {
+  display: none;
+}
+.wb-kopf-ansicht .brett-steuerung .symbol {
+  display: block;
+}
+.wb-kopf-ansicht .brett-wort {
+  display: none;
+}
+.wb-kopf-ansicht .brett-steuerung button {
+  min-width: var(--knopf-h-klein);
+  padding: 0 4px;
+  color: var(--muted);
+}
+.wb-kopf-ansicht .brett-zoom {
+  min-width: 2.8em;
+  font-size: var(--t-xs);
+}
+/* When the whiteboard gets narrow (small window, PDF sidebar or side tutor open), wrap the tools
+   cleanly onto a centered second row so nothing squishes or collides (4. 12.). */
+@container wb (max-width: 780px) {
+  .tutor-whiteboard > .wb-kopf,
+  .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
+  .tutor-whiteboard.pdf-offen > .wb-kopf {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--s1);
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+@container wb (max-width: 520px) {
+  .wb-kopf-cortex,
+  .wb-kopf-schraeg {
+    display: none;
+  }
+  .wb-kopf-ansicht .brett-zoom {
+    display: none;
+  }
+}
+/* A notice of the board stands centred below the tools, never behind the head (3. 12.). */
+.tutor-whiteboard > .brett-hinweis,
+.tutor-whiteboard:not(.pdf-offen) > .brett-hinweis,
+.tutor-whiteboard.pdf-offen.pdf-rechts > .brett-hinweis,
+.tutor-whiteboard:has(> .wb-rand:not(:empty)) > .brett-hinweis {
+  left: 50%;
+  right: auto;
+  top: calc(var(--s3) + var(--wb-kopf-h, 40px) + var(--s2));
+  transform: translateX(-50%);
+  max-width: min(560px, 80%);
+  z-index: var(--z-leiste);
 }

@@ -395,14 +395,15 @@ export const Karte = memo(
  * box with its parts is one tile: one place, at the corner of its frame (test Z1d, E5: nine flags in one box).
  */
 // Memo: the board renders with every frame of a pan, and finding the sketches runs over all tiles.
-export const KachelPlaetze = memo(function KachelPlaetze({ elemente, kisten, brett }: { elemente: BrettLiegend[]; kisten: Map<string, Kiste>; brett: string }) {
+// `nur`: on the board only the chosen tile shows its place (3. 12.); null = none chosen, none shown.
+export const KachelPlaetze = memo(function KachelPlaetze({ elemente, kisten, brett, nur }: { elemente: BrettLiegend[]; kisten: Map<string, Kiste>; brett: string; nur?: string | null }) {
   if (!gefuellt("kachel")) return null;
   const teil = skizzeVon(elemente);
   const rahmen = new Map(skizzen(elemente, kisten).map(({ id, kiste }) => [id, umSkizze(kiste)]));
   return (
     <>
       {elemente.map((el) => {
-        const k = el.art !== "strich" && !teil.has(el.id) && (rahmen.get(el.id) ?? kisten.get(el.id));
+        const k = el.art !== "strich" && !teil.has(el.id) && (nur === undefined || nur === el.id) && (rahmen.get(el.id) ?? kisten.get(el.id));
         return k ? (
           // The click is the part's, not the start of a pan.
           <div key={el.id} className="brett-kachel-platz" data-fuer={el.id} style={{ left: k.x + k.b, top: k.y }} onPointerDown={(e) => e.stopPropagation()}>

@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use super::arten::Genauigkeit;
 use super::block::{Block, BlockSchritt, Quelle, Stelle, Zeiger, ZeigerArt};
 use super::protokoll::{self, WbPlanSchritt, THEMA_NEU};
-use super::{abgelehnt, whiteboards, BrettKopf};
+use super::{abgelehnt, whiteboards, BrettKopf, MAX_TITEL};
 use crate::buehne::{self, Markierung};
 use crate::gefuehrt::inhalte::{anteil, woerter, MAX_KONTEXT_ZEICHEN, MIN_ANTEIL};
 use crate::gefuehrt::TutorPlanStand;
@@ -98,6 +98,82 @@ pub struct LektionWunsch {
     /// „Was daraus?“ in his words, one line: „Kapitel 2, Gaußsches Gesetz“.
     pub was: String,
     pub stil: Stil,
+    /// The chapters or pages ticked under a PDF (#1337): of that file only these pages go to the
+    /// tutor, the words of `was` no longer pick them.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LektionBereich>>", optional))]
+    pub bereiche: Vec<LektionBereich>,
+}
+
+/// Pages `von` to `bis` of a chosen file, the PDF's own numbers from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionBereich.ts"))]
+pub struct LektionBereich {
+    /// The fixed ID of the file, as in `quellen`.
+    pub datei: String,
+    pub von: u32,
+    pub bis: u32,
+}
+
+/// The bookmarks of a PDF (#1337), for ticking chapters in the lesson window.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionGliederung.ts"))]
+pub struct LektionGliederung {
+    /// Pages of the PDF, for „Seiten von … bis …“.
+    pub seiten: u32,
+    /// Empty if the PDF has no bookmarks.
+    pub kapitel: Vec<LektionKapitel>,
+}
+
+/// One bookmark: from its page to the page before the next one of its level or above.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "LektionKapitel.ts"))]
+pub struct LektionKapitel {
+    pub titel: String,
+    /// 1 for a chapter, 2 for its sections, …
+    pub ebene: u32,
+    pub von: u32,
+    pub bis: u32,
+}
+
+/// The outline of the chosen file `id` (#1337): `None` if it is no PDF here or lopdf cannot open
+/// it. A folder kept from the tutor or an exam kept back shows nothing.
+pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederung>> {
+    let Some((pfad, ort)) = datei_von(vault, id)? else {
+        return Ok(None);
+    };
+    let darf = dateien::tutor_darf(vault)?;
+    if !pfad.to_lowercase().ends_with(".pdf")
+        || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
+    {
+        return Ok(None);
+    }
+    let Some((seiten, marken)) = pdftext::lesezeichen(vault, &pfad)? else {
+        return Ok(None);
+    };
+    let kapitel = marken
+        .iter()
+        .enumerate()
+        .map(|(i, (titel, ebene, von))| {
+            // Ends before the next bookmark of its level or above; a section starting on the
+            // same page as the next chapter still keeps that page.
+            let bis = marken[i + 1..]
+                .iter()
+                .find(|(_, e, _)| e <= ebene)
+                .map_or(seiten, |(_, _, n)| n.saturating_sub(1));
+            LektionKapitel {
+                titel: titel.clone(),
+                ebene: *ebene,
+                von: *von,
+                bis: bis.max(*von),
+            }
+        })
+        .collect();
+    Ok(Some(LektionGliederung { seiten, kapitel }))
 }
 
 /// The plan the tutor prepared: the name of the whiteboard and the big and small dots.
@@ -474,9 +550,17 @@ pub fn vorbereiten(
                 text.push_str(&format!("\n## {pfad}\n{stueck}\n"));
                 break 'quelle format!("{name} gelesen");
             }
+            // #1337: ticked chapters or pages of this file, the PDF's own numbers.
+            let bereiche = bereiche_von(w, id);
             // shortcut: the quelle of a PDF in a Datei-Vault is its path there; a file of the same
             // path in an earlier PDF folder would win. Upgrade if two folders ever share paths.
-            let Some(seiten) = pdftext::aktuell(vault, &pfad)? else {
+            let gelesen_jetzt = match pdftext::aktuell(vault, &pfad)? {
+                Some(s) => Some(s),
+                // Not read by the app yet: the ticked pages are read now, so they still go along.
+                None if !bereiche.is_empty() => pdftext::seiten_jetzt(vault, &pfad, &bereiche)?,
+                None => None,
+            };
+            let Some(seiten) = gelesen_jetzt else {
                 text.push_str(&format!(
                     "\n## {pfad}\nDer Text ist noch nicht gelesen; plane aus dem Thema.\n"
                 ));
@@ -484,7 +568,11 @@ pub fn vorbereiten(
             };
             // LZ1: a range in the wish wins, else the words, else from the start (`seiten`).
             let labels = pdftext::lesen(vault, &pfad)?.map_or_else(Vec::new, |(k, _)| k.labels);
-            let wahl = seiten::waehle(&seiten, &labels, &w.was, budget);
+            let wahl = if bereiche.is_empty() {
+                seiten::waehle(&seiten, &labels, &w.was, budget)
+            } else {
+                seiten::in_bereichen(&seiten, &bereiche, budget)
+            };
             text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
             for s in &wahl.seiten {
                 text.push_str(&format!("[Seite {}]\n{}\n", s.seite, s.text));
@@ -867,13 +955,54 @@ fn ausser_formeln(z: &str) -> Vec<String> {
     teile.iter().map(|t| t.trim().to_string()).collect()
 }
 
+/// The ticked pages of file `id` in the wish, sorted, overlapping or touching ranges joined, so
+/// many ticked sections stay a short `abschnitt` (at most `MAX_TITEL`).
+fn bereiche_von(w: &LektionWunsch, id: &str) -> Vec<(u32, u32)> {
+    let mut b: Vec<(u32, u32)> = w
+        .bereiche
+        .iter()
+        .filter(|b| b.datei == id)
+        .map(|b| (b.von.min(b.bis), b.von.max(b.bis)))
+        .collect();
+    b.sort_unstable();
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (a, e) in b {
+        match out.last_mut() {
+            Some(l) if a <= l.1.saturating_add(1) => l.1 = l.1.max(e),
+            _ => out.push((a, e)),
+        }
+    }
+    out
+}
+
 fn quellen_von(w: &LektionWunsch) -> Vec<Quelle> {
     w.quellen
         .iter()
-        .map(|d| Quelle {
-            datei: Some(d.clone()),
-            abschnitt: Some(w.was.trim().to_string()).filter(|a| !a.is_empty()),
-            ..Quelle::default()
+        .map(|d| {
+            // #1337: ticked pages lead the place in words, so each dot stays within them.
+            let mut b = bereiche_von(w, d);
+            let mut seiten_text = seiten::bereiche_text(&b);
+            // Too many separate ranges for one line: their outer span, a little more than ticked.
+            if seiten_text.chars().count() > MAX_TITEL {
+                b = vec![(b[0].0, b[b.len() - 1].1)];
+                seiten_text = seiten::bereiche_text(&b);
+            }
+            let was = w.was.trim();
+            let abschnitt = if seiten_text.is_empty() {
+                was.to_string()
+            } else if was.is_empty() {
+                seiten_text
+            } else {
+                // The pages must stay whole; „Was daraus?“ gives way (`abschnitt` ≤ MAX_TITEL).
+                let platz = MAX_TITEL.saturating_sub(seiten_text.chars().count() + 2);
+                let was: String = was.chars().take(platz).collect();
+                format!("{seiten_text}; {}", was.trim_end())
+            };
+            Quelle {
+                datei: Some(d.clone()),
+                abschnitt: Some(abschnitt).filter(|a| !a.is_empty()),
+                ..Quelle::default()
+            }
         })
         .collect()
 }
@@ -1578,12 +1707,11 @@ fn stelle(
         .ok()
         .flatten()
         .map_or_else(Vec::new, |(k, _)| k.labels);
-    let gelesen: Vec<u32> = seiten::waehle(
-        &seiten,
-        &labels,
-        q.abschnitt.as_deref().unwrap_or_default(),
-        budget,
-    )
+    let abschnitt = q.abschnitt.as_deref().unwrap_or_default();
+    let gelesen: Vec<u32> = match seiten::bereiche_aus(abschnitt) {
+        Some(b) => seiten::in_bereichen(&seiten, &b, budget),
+        None => seiten::waehle(&seiten, &labels, abschnitt, budget),
+    }
     .seiten
     .iter()
     .map(|x| x.seite)

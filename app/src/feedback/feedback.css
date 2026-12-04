@@ -1,12 +1,12 @@
 /* Feedback: dialog, round corner button, marking layer. Only tokens from design/tokens.css. */
 
-/* Above the mock exam (--z-vollbild), which keeps running while the dialog is open. */
+/* Always above everything in the app (dialogs, pause overlay, tooltips, dev overlays; the user 4. 12.). */
 .feedback {
   position: fixed;
   right: var(--ecke-rechts);
   bottom: var(--s4);
-  z-index: var(--z-schwebend);
-  width: min(440px, calc(100% - var(--ecke-rechts) - var(--s4)));
+  z-index: 200;
+  width: min(420px, calc(100vw - var(--ecke-rechts) - var(--s4)));
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -14,40 +14,201 @@
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
   padding: var(--s3);
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--ink) 20%, transparent);
+  font-family: var(--sans);
+  animation: feedback-ein 110ms ease-out;
 }
-.feedback textarea {
-  width: 100%;
-  resize: vertical;
-  min-height: var(--s16);
-  max-height: 50vh;
+@keyframes feedback-ein {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
-.feedback-art {
-  align-self: flex-start;
-}
-.feedback-zeile {
+.feedback-kopf {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  flex-wrap: wrap;
 }
-.feedback-knoepfe {
-  display: inline-flex;
-  gap: var(--s2);
-  margin-left: auto;
+.feedback-titel {
+  font-size: var(--t-s);
+  font-weight: 700;
+  color: var(--ink);
+}
+.feedback-kopf-zu {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+.feedback-kopf-zu:hover {
+  background: var(--faint);
+  color: var(--ink);
 }
 
-/* The label may take two lines; the buttons beside it keep theirs. */
-.feedback-bild {
-  flex: 1 1 14em;
-  min-width: 0;
+/* Full-width 4-column segmented kind selector. */
+.feedback-art {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  background: var(--faint);
+  border-radius: var(--r-sm);
+}
+.feedback-art button {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 var(--s1);
+  border: 0;
+  border-radius: calc(var(--r-sm) - 2px);
+  background: none;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  text-align: center;
+}
+.feedback-art button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.feedback-art button[aria-pressed="true"] {
+  background: var(--sheet);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+/* Text field with microphone tucked cleanly inside bottom-right. */
+.feedback-feld-box {
+  position: relative;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  transition: border-color 140ms;
+}
+.feedback-feld-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.feedback-feld-box textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  padding: var(--s2) 38px var(--s2) var(--s3);
+  resize: vertical;
+  min-height: 88px;
+  max-height: 45vh;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.feedback-feld-box textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+.feedback-feld-mikro {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+}
+.feedback-feld-mikro .diktat-knopf {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.feedback-feld-mikro .diktat-knopf:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+/* Two equal-width slim action buttons. */
+.feedback-werkzeuge {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+}
+.feedback-werkzeuge button {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: 30px;
+  height: 30px;
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  border-radius: var(--r-sm);
+}
+.feedback-werkzeuge kbd {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+/* Clean aligned options. */
+.feedback-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s1) 0;
+}
+.feedback-bild {
+  display: flex;
   align-items: center;
   gap: var(--s2);
   font-family: var(--sans);
-  font-size: var(--t-s);
-  line-height: var(--lh-s);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
   cursor: pointer;
+}
+.feedback-bild input {
+  accent-color: var(--accent);
+  flex: none;
+}
+.feedback-sperrt {
+  display: flex;
+  align-items: center;
+}
+.feedback-sperrt .schalter {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+/* Straight aligned footer: status left, compact buttons right. */
+.feedback-fuss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--faint);
+}
+.feedback-knoepfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+}
+.feedback-knoepfe button {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 var(--s3);
+  font-size: var(--t-xs);
+  border-radius: var(--r-sm);
 }
 
 /* While a file is dragged over the window: this is where it will land. */
@@ -68,28 +229,26 @@
   display: flex;
 }
 .feedback-anhaenge img {
-  width: 64px;
-  height: 40px;
+  width: 56px;
+  height: 36px;
   object-fit: cover;
   object-position: top left;
   border: 1px solid var(--rule);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   background: var(--faint);
-}
-.feedback-bild-knopf {
-  margin-left: auto;
 }
 .feedback-anhang-weg {
   position: absolute;
   top: -6px;
   right: -6px;
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
-  min-width: 24px;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  min-width: 20px;
   padding: 0;
   border-radius: 50%;
   background: var(--sheet);
+  font-size: 13px;
   line-height: 1;
 }
 
@@ -104,21 +263,28 @@
 .feedback-markierungen li {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1);
 }
 .feedback-markierungen input {
   flex: 1;
   min-width: 0;
+  min-height: 28px;
+  height: 28px;
+  font-size: var(--t-xs);
 }
 .feedback-weg {
-  width: var(--knopf-h);
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
 }
 
 .feedback-status {
+  margin: 0;
+  min-width: 0;
   font-family: var(--sans);
-  font-size: var(--t-xs);
-  line-height: var(--lh-xs);
+  font-size: 11px;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .feedback button:disabled {
@@ -296,7 +462,7 @@
 .markier-ebene {
   position: fixed;
   inset: 0;
-  z-index: var(--z-dialog);
+  z-index: 210;
 }
 .markier-flaeche {
   position: absolute;
@@ -314,6 +480,7 @@
 .markier-hover {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+  transition: left 60ms ease-out, top 60ms ease-out, width 60ms ease-out, height 60ms ease-out;
 }
 .markier-zug {
   border: 2px dashed var(--accent);

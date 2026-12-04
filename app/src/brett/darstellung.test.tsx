@@ -110,29 +110,14 @@ describe("Darstellung auf dem Brett", () => {
     expect(getComputedStyle(unten.querySelector(".brett-schritte")!).minWidth).toBe("0");
   });
 
-  it('puts "Frage dazu" beside the element, not on its last letter (TESTWEG-4), and not half out of its corner (test Z1)', () => {
-    const knopf = box.querySelector<HTMLElement>(".brett-nachfrage")!;
-    // Its left edge is the element's right edge, its top the element's top: nothing moves it up.
-    expect(["", "none"]).toContain(getComputedStyle(knopf).transform);
-  });
-
   it("leaves text and formula inside a box without a frame of their own: they belong to it (test Z1)", () => {
     expect(el("t1").classList).not.toContain("brett-gerahmt");
     expect(el("f1").classList).not.toContain("brett-gerahmt");
   });
 
-  it('hides "Frage dazu" until its element is pointed at (UI-KLEIN V1)', () => {
-    const knopf = box.querySelector<HTMLElement>(".brett-nachfrage")!;
-    expect(getComputedStyle(knopf).opacity).toBe("0");
-    knopf.classList.add("zeigt");
-    expect(getComputedStyle(knopf).opacity).toBe("1");
-  });
-
   it("draws the question card at its place, not faded, with its formulas", () => {
     const frage = el("q1");
-    // The "Frage dazu" buttons once shared the card's class and gave it their look.
     expect(box.querySelectorAll(".brett-frage")).toHaveLength(1);
-    expect(box.querySelectorAll(".brett-nachfrage")).toHaveLength(STAND.elemente.length);
     const stil = getComputedStyle(frage);
     expect(["", "none"]).toContain(stil.transform);
     expect(["", "1"]).toContain(stil.opacity);

@@ -101,10 +101,12 @@ export interface LiveApi {
    * Resolves once the sentence is heard to its end, or cut off. `seitMs`: how long ago his sentence
    * ended, so the shell logs the time to the first sound.
    */
-  sprich(satz: string, seitMs?: number): Promise<void>;
+  sprich(satz: string, seitMs?: number, istQuittung?: boolean): Promise<void>;
   still(): Promise<void>;
   /** Has the shell make these sentences once and keep them, so they play without waiting. */
   vorbereiten?(saetze: string[]): Promise<void>;
+  /** Pre-synthesizes one upcoming sentence while the previous sentence plays (0.8.14, LV1). */
+  vorladen?(satz: string): Promise<void>;
 }
 
 export const tauriLiveApi: LiveApi = {
@@ -119,9 +121,10 @@ export const tauriLiveApi: LiveApi = {
     return invoke("live_start", { regeln, weg: gemerkterHoerenWeg(), kanal });
   },
   stopp: () => invoke("live_stopp"),
-  sprich: (satz, seitMs) => invoke("stimme_sprich", { satz, seitMs }),
+  sprich: (satz, seitMs, istQuittung) => invoke("stimme_sprich", { satz, seitMs, istQuittung }),
   still: () => invoke("stimme_still"),
   vorbereiten: (saetze) => invoke("stimme_vorbereiten", { saetze }),
+  vorladen: (satz) => invoke("stimme_vorladen", { satz }),
 };
 
 /** Why it went off: the reasons of the log in 0.6.5 (button, silence) and a failure. */
@@ -180,8 +183,13 @@ export function neuerLive(
     if (!QUITTUNGEN.includes(satz)) satzende = null;
     return ms;
   };
-  const stimme = stimmeSprecher({ ...api, sprich: (satz) => api.sprich(satz, seit(satz)) }, () =>
-    z.an ? "hoert" : null,
+  const stimme = stimmeSprecher(
+    {
+      ...api,
+      sprich: (satz) =>
+        QUITTUNGEN.includes(satz) ? api.sprich(satz, seit(satz), true) : api.sprich(satz, seit(satz)),
+    },
+    () => (z.an ? "hoert" : null),
   );
   let warte: ReturnType<typeof setTimeout> | null = null;
   let quittung: Promise<void> | null = null;
@@ -230,6 +238,7 @@ export function neuerLive(
     switch (m.art) {
       case "beginnt":
         keineQuittung();
+        quittung = null;
         setze({ teil: null });
         chat.setze({ stimme: "nimmt_auf" });
         if (chat.zustand().spielt && !chat.zustand().angehalten) {
@@ -241,6 +250,13 @@ export function neuerLive(
         setze({ teil: m.text || null });
         break;
       case "gehoert":
+        // Only the ear of the chain reports a finished turn: Gemini Live fell back to it (0.8.15
+        // bug: the answers stood there as text and were read only after the live mode was off).
+        // ElevenLabs is not out for that, so it speaks; a failing voice leaves the text alone.
+        if (!chain) {
+          chain = true;
+          meldeSprecher(sprecher);
+        }
         setze({ teil: null });
         chat.setze({ stimme: "hoert" });
         if (senden(m.text)) {

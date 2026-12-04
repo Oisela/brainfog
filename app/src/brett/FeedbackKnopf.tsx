@@ -1,3 +1,4 @@
+import { SymbolBild } from "../design/SymbolBild";
 import { useState } from "react";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import { sendeAnTutor } from "../tutor/anfrage";
@@ -87,7 +88,7 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
         aria-expanded={!!offen}
         onClick={() => (offen ? zu() : setOffen({ brett: brett() }))}
       >
-        ⚑
+        <SymbolBild name="feedback" groesse={16} />
       </button>
       {offen && (
         <div

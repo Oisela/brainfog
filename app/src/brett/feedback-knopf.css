@@ -82,3 +82,12 @@
 .brett-kachel-platz:has(.feedback-feld) {
   z-index: var(--z-schwebend);
 }
+
+/* Close to the corner, just outside it, and fully there when shown (only at the chosen tile). */
+.brett-kachel-platz:has(.feedback-knopf) {
+  padding: 0 0 0 2px;
+  transform: translateY(-100%);
+}
+.brett-kachel-platz .feedback-knopf-auf {
+  opacity: 1;
+}

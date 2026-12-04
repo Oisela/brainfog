@@ -260,6 +260,72 @@ fn pegel(pcm: &[f32]) -> f32 {
     (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len().max(1) as f32).sqrt()
 }
 
+/// Which microphone sound goes to a model that listens for itself (Gemini Live) while the tutor
+/// speaks. Its own voice comes back through loud speakers and the model takes that echo for
+/// the user talking into it: it stopped after its first word (4. 12.). So the same
+/// settings as the chain decide: with interrupting off nothing goes out while the tutor speaks,
+/// with it on only a level above [`Unterbrechen::schwelle`] for its time opens the gate.
+#[derive(Debug, Clone)]
+pub struct EchoTor {
+    erlaubt: bool,
+    ab: f32,
+    min_ms: u64,
+    glatt: f32,
+    laut_ms: u64,
+    offen: bool,
+    vorlauf: Vec<f32>,
+}
+
+impl EchoTor {
+    pub fn neu(regeln: &Regeln) -> Self {
+        let (ab, min_ms) = regeln.unterbrechen.schwelle();
+        EchoTor {
+            erlaubt: regeln.unterbrechen_erlaubt,
+            ab,
+            min_ms,
+            glatt: 0.0,
+            laut_ms: 0,
+            offen: false,
+            vorlauf: Vec::new(),
+        }
+    }
+
+    /// `pcm` at [`RATE`]; gives what may be sent (empty while the gate holds). Once open, the held
+    /// start of his sentence goes out first, so the model hears the first syllable.
+    pub fn durch(&mut self, pcm: &[f32], tutor_spricht: bool) -> Vec<f32> {
+        if !tutor_spricht {
+            self.glatt = 0.0;
+            self.laut_ms = 0;
+            self.offen = false;
+            self.vorlauf.clear();
+            return pcm.to_vec();
+        }
+        if self.offen {
+            return pcm.to_vec();
+        }
+        if !self.erlaubt || pcm.is_empty() {
+            return Vec::new();
+        }
+        let ms = pcm.len() as u64 * 1000 / RATE as u64;
+        let p = pegel(pcm);
+        self.glatt += (p * p - self.glatt) * (ms as f32 / GLAETTUNG_MS).min(1.0);
+        self.laut_ms = if self.glatt.sqrt() >= self.ab {
+            self.laut_ms + ms
+        } else {
+            0
+        };
+        self.vorlauf.extend_from_slice(pcm);
+        let halte = ((VORLAUF_MS + self.min_ms) * RATE as u64 / 1000) as usize;
+        let weg = self.vorlauf.len().saturating_sub(halte);
+        self.vorlauf.drain(..weg);
+        if self.laut_ms >= self.min_ms {
+            self.offen = true;
+            return std::mem::take(&mut self.vorlauf);
+        }
+        Vec::new()
+    }
+}
+
 /// What one frame of [`RAHMEN`] samples means for the live mode, before any recognizer runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OhrSchritt {
@@ -551,6 +617,52 @@ mod tests {
 
     fn regeln() -> Regeln {
         Regeln::default()
+    }
+
+    /// 40 ms of a constant level at [`RATE`], as Gemini Live gets it per tick.
+    fn stueck(pegel: f32) -> Vec<f32> {
+        vec![pegel; RATE as usize / 25]
+    }
+
+    #[test]
+    fn echo_tor_holds_echo_while_the_tutor_speaks_and_opens_for_a_loud_sentence() {
+        // Interrupting off: not even loud sound goes out while the tutor speaks.
+        let mut aus = EchoTor::neu(&Regeln {
+            unterbrechen_erlaubt: false,
+            ..regeln()
+        });
+        for _ in 0..50 {
+            assert!(aus.durch(&stueck(0.5), true).is_empty());
+        }
+        assert_eq!(aus.durch(&stueck(0.5), false), stueck(0.5));
+
+        // Interrupting on: echo below the level stays in, however long.
+        let mut tor = EchoTor::neu(&regeln());
+        for _ in 0..50 {
+            assert!(tor.durch(&stueck(0.05), true).is_empty());
+        }
+        // A loud sentence opens it after its time, with the held start first.
+        let mut raus = Vec::new();
+        let mut stuecke = 0;
+        while raus.is_empty() {
+            raus = tor.durch(&stueck(0.3), true);
+            stuecke += 1;
+            assert!(stuecke < 50, "gate never opened");
+        }
+        assert!(
+            stuecke * 40 >= MIN_REDE_MS as usize,
+            "opened after {stuecke} pieces"
+        );
+        assert!(
+            raus.len() > stueck(0.3).len(),
+            "held start of the sentence goes out"
+        );
+        assert!(raus.len() <= ((VORLAUF_MS + MIN_REDE_MS) * RATE as u64 / 1000) as usize);
+        assert_eq!(tor.durch(&stueck(0.01), true), stueck(0.01), "stays open");
+
+        // Once the tutor is quiet everything passes and the gate starts closed again.
+        assert_eq!(tor.durch(&stueck(0.01), false), stueck(0.01));
+        assert!(tor.durch(&stueck(0.05), true).is_empty());
     }
 
     /// Runs `ms` of speech or silence through the rules and collects what they say.

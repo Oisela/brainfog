@@ -110,7 +110,7 @@
 }
 
 /* Feynman: the window grows, the talk on the left, the questions with a tick on the right. */
-.shell:has(.tutor-whiteboard) .hans-unten:has(.frage-feynman) :is(.hans-leiste, .hans-karte) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(.frage-feynman) :is(.hans-leiste, .hans-karte) {
   width: min(100% - 2 * var(--s4), 1100px);
 }
 .frage-feynman {
@@ -162,7 +162,7 @@
   color: var(--due);
 }
 /* On the whiteboard the window is rounded; a question at its top follows the corners. */
-.shell:has(.tutor-whiteboard) .hans-rechts > :is(.chat-frage, .frage-offen):first-child {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > :is(.chat-frage, .frage-offen):first-child {
   border-radius: 20px 20px 0 0;
 }
 .chat-frage-text {

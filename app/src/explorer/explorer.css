@@ -209,15 +209,44 @@
 .explorer-plus[aria-expanded="true"] {
   opacity: 1;
 }
+.explorer-ordner {
+  position: relative;
+}
 .explorer-menue {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: var(--z-schwebend);
   display: flex;
-  gap: var(--s1);
-  padding: calc(var(--s1) / 2) 0 calc(var(--s1) / 2) calc(var(--s1) + var(--s4));
+  flex-direction: column;
+  gap: 1px;
+  min-width: 118px;
+  padding: 3px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 14%, transparent);
 }
 .explorer-menue > button {
-  min-height: var(--knopf-h-klein);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 26px;
   padding: 0 var(--s2);
-  font-size: var(--t-s);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink);
+  font-size: var(--t-xs);
+  text-align: left;
+}
+.explorer-menue > button:hover {
+  background: var(--faint);
+}
+.explorer-menue > button svg {
+  color: var(--muted);
+  flex: none;
 }
 .explorer-inhalt {
   min-width: 0;
@@ -235,6 +264,77 @@
   min-height: 0;
   border: 0;
   border-radius: 0;
+}
+/* Same slim browser-like PDF bar as in the Tutor sidebar (4. 12.). */
+.explorer-inhalt .pdf-fenster .pdf-leiste {
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 3px var(--s2);
+  background: var(--faint);
+  position: relative;
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste button {
+  flex: none;
+  min-width: 26px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-color: transparent;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste button .symbol {
+  width: 16px;
+  height: 16px;
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste button:hover:not(:disabled) {
+  background: var(--rule);
+  color: var(--ink);
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste input {
+  padding-inline: 2px;
+  text-align: center;
+  width: 2.6em;
+  height: 24px;
+  font-size: var(--t-s);
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste .pdf-zoom {
+  order: 1;
+  margin-inline: auto;
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste > button[aria-pressed] {
+  order: 2;
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste > .pdf-zoom ~ button {
+  order: 3;
+}
+.explorer-inhalt .pdf-fenster .pdf-leiste button[aria-label]:hover::after {
+  content: attr(aria-label);
+  position: absolute;
+  top: 100%;
+  left: var(--s2);
+  right: var(--s2);
+  z-index: var(--z-leiste);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--s2));
+  margin-top: 2px;
+  padding: 2px var(--s2);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--t-xs);
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
 }
 .explorer-md-zurueck {
   margin-top: var(--s6);
@@ -288,22 +388,23 @@
    instead of over the file. Below 1000 px the column would leave the file too little room, so there
    he stays the bar at the bottom as on every other page. */
 @media (min-width: 1000px) {
-  .shell[data-ansicht="dateien"]:not(.fokus) {
+  .shell:has(> .hans-unten.hans-seite):not(.fokus) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(400px, 32vw, 440px);
+    /* --hans-spalte: the width he dragged it to (HansLeiste.tsx). */
+    grid-template-columns: minmax(0, 1fr) var(--hans-spalte, clamp(400px, 32vw, 440px));
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .shell[data-ansicht="dateien"]:not(.fokus):has(> .hans-unten.hans-spalte-zu) {
+  .shell:has(> .hans-unten.hans-seite):not(.fokus):has(> .hans-unten.hans-spalte-zu) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .shell[data-ansicht="dateien"] > .kopfzeile {
+  .shell:has(> .hans-unten.hans-seite) > .kopfzeile {
     grid-column: 1 / -1;
   }
-  .shell[data-ansicht="dateien"] > .hauptbereich {
+  .shell:has(> .hans-unten.hans-seite) > .hauptbereich {
     grid-column: 1;
     grid-row: 2;
   }
-  .shell[data-ansicht="dateien"] > .hans-unten {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten {
     grid-column: 2;
     grid-row: 2;
     min-height: 0;
@@ -312,7 +413,7 @@
     background: var(--sheet);
     border-left: 1px solid var(--rule);
   }
-  .shell[data-ansicht="dateien"] > .hans-unten > .hans-spalte-knopf {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten > .hans-spalte-knopf {
     position: absolute;
     top: var(--s2);
     left: var(--s2);
@@ -329,35 +430,35 @@
     border: 1px solid var(--rule);
     color: var(--muted);
   }
-  .shell[data-ansicht="dateien"] > .hans-unten > .hans-spalte-knopf:hover,
-  .shell[data-ansicht="dateien"] > .hans-unten > .hans-spalte-knopf:focus-visible {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten > .hans-spalte-knopf:hover,
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten > .hans-spalte-knopf:focus-visible {
     color: var(--ink);
     background: var(--faint);
   }
-  .shell[data-ansicht="dateien"] > .hans-unten.hans-spalte-zu {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten.hans-spalte-zu {
     justify-content: flex-start;
     align-items: center;
     padding: var(--s2) var(--s1);
   }
-  .shell[data-ansicht="dateien"] > .hans-unten.hans-spalte-zu > .hans-spalte-knopf {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf {
     position: static;
   }
-  .shell[data-ansicht="dateien"] > .hans-unten.hans-spalte-zu > :not(.hans-spalte-knopf) {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten.hans-spalte-zu > :not(.hans-spalte-knopf) {
     display: none;
   }
   /* Too narrow for figure, field and buttons in one row: Hans sits above, the field gets the whole
      width so its hint stays readable, the buttons go below it with their full names. */
-  .shell[data-ansicht="dateien"] .hans-leiste {
+  .shell:has(> .hans-unten.hans-seite) .hans-leiste {
     width: 100%;
     flex-wrap: wrap;
     border: 0;
     border-top: 1px solid var(--rule);
     border-radius: 0;
   }
-  .shell[data-ansicht="dateien"] .hans-rechts {
+  .shell:has(> .hans-unten.hans-seite) .hans-rechts {
     flex-basis: 100%;
   }
-  .shell[data-ansicht="dateien"] .hans-eingabe {
+  .shell:has(> .hans-unten.hans-seite) .hans-eingabe {
     flex-wrap: wrap;
     justify-content: flex-end;
     padding-left: var(--s3);
@@ -365,24 +466,24 @@
   }
   /* The frame holds the sheet button and "Senden" too: here the text gets the frame's first row
      to itself, the two buttons go below it inside the frame. */
-  .shell[data-ansicht="dateien"] .hans-feld {
+  .shell:has(> .hans-unten.hans-seite) .hans-feld {
     flex-basis: 100%;
     flex-wrap: wrap;
     padding: var(--s1);
   }
-  .shell[data-ansicht="dateien"] .hans-feld > input:not([hidden]) {
+  .shell:has(> .hans-unten.hans-seite) .hans-feld > input:not([hidden]) {
     flex-basis: 100%;
     order: -1;
   }
-  .shell[data-ansicht="dateien"] .hans-senden {
+  .shell:has(> .hans-unten.hans-seite) .hans-senden {
     margin-left: auto;
   }
   /* The buttons' row sits below the field and the field has a second row, so the commands open
      that much higher. */
-  .shell[data-ansicht="dateien"] .hans-befehle {
+  .shell:has(> .hans-unten.hans-seite) .hans-befehle {
     bottom: calc(2 * var(--knopf-h) + var(--knopf-h-klein) + var(--s4) + 2 * var(--s2));
   }
-  .shell[data-ansicht="dateien"] .hans-karte {
+  .shell:has(> .hans-unten.hans-seite) .hans-karte {
     position: relative;
     bottom: auto;
     flex: 0 1 auto;
@@ -391,10 +492,10 @@
     border: 0;
     border-radius: 0;
   }
-  .shell[data-ansicht="dateien"] .hans-karte-kopf {
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf {
     padding-left: calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
   }
-  .shell[data-ansicht="dateien"] .hans-karte .hans-karte-inhalt {
+  .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt {
     max-height: none;
   }
 }
@@ -412,4 +513,167 @@
     border-right: 0;
     border-bottom: 1px solid var(--rule);
   }
+}
+/* The handle on the left edge of the tutor column: he drags it wider or narrower. */
+.hans-spalte-griff {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  z-index: var(--z-inhalt);
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.hans-spalte-griff:hover,
+.hans-spalte-griff:focus-visible {
+  outline: none;
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+}
+.shell:has(> .hans-unten.hans-seite) > .hans-unten {
+  position: relative;
+}
+/* The tutor column on the left (HansLeiste.tsx): the same as on the right, mirrored. */
+@media (min-width: 1000px) {
+  .shell:not(.fokus):has(> .hans-unten.hans-links) {
+    grid-template-columns: var(--hans-spalte, clamp(400px, 32vw, 440px)) minmax(0, 1fr);
+  }
+  .shell:not(.fokus):has(> .hans-unten.hans-links.hans-spalte-zu) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .shell:has(> .hans-unten.hans-links) > .hauptbereich {
+    grid-column: 2;
+  }
+  .shell:has(> .hans-unten.hans-links) > .hans-unten {
+    grid-column: 1;
+    border-left: 0;
+    border-right: 1px solid var(--rule);
+  }
+  .hans-links > .hans-spalte-griff {
+    left: auto;
+    right: -5px;
+  }
+}
+/* Side tutor: every symbol in one small row above the field, the field below it (3. 12.). */
+@media (min-width: 1000px) {
+  .shell:has(> .hans-unten.hans-seite) .hans-eingabe {
+    justify-content: flex-start;
+    gap: 2px;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-eingabe > .hans-feld {
+    order: 1;
+    margin-top: var(--s1);
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-eingabe > button {
+    width: 30px;
+    height: 30px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-eingabe > button .symbol {
+    width: 18px;
+    height: 18px;
+  }
+}
+/* Search left in the tree's head, compact width, symbols tight beside it (3./4. 12.). */
+.explorer-symbole {
+  gap: 2px;
+  margin-bottom: var(--s1);
+}
+.explorer-suche {
+  flex: 0 1 136px;
+  min-width: 72px;
+  height: 26px;
+  margin-right: auto;
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+.explorer-symbole > .baum-knopf {
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+}
+.explorer-symbole > .baum-knopf:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+.explorer-symbole > .explorer-neu-knopf {
+  width: auto;
+  padding: 0 var(--s1);
+}
+/* "Neu": a real pop-up in the middle, not a small box under the symbols (3. 12.).
+   The shadow dims the rest; a click there closes it (Explorer.tsx, pointerdown outside). */
+.explorer-symbole > .explorer-neu {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  width: min(680px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 6px;
+  box-shadow:
+    0 12px 40px color-mix(in srgb, var(--ink) 22%, transparent),
+    0 0 0 100vmax color-mix(in srgb, var(--ink) 25%, transparent);
+}
+.explorer-neu > .explorer-neu-kopf {
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-m, 1rem);
+}
+.explorer-neu-kopf > span {
+  flex: 1;
+}
+.explorer-neu-zu {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--muted);
+}
+.explorer-neu > .explorer-neu-liste {
+  flex: 1;
+  max-height: none;
+  padding: 0 var(--s4) var(--s3);
+}
+/* Folder as a heading with its line, each file one row: name and where on the left, buttons right. */
+.explorer-neu .explorer-neu-ordner {
+  margin-top: var(--s3);
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 600;
+}
+.explorer-neu .explorer-vorschlag {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--s3);
+  align-items: center;
+  padding: var(--s2) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent);
+}
+.explorer-neu .explorer-vorschlag-wo {
+  grid-column: 1;
+  grid-row: 2;
+}
+.explorer-neu .explorer-vorschlag-knoepfe {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  flex-wrap: nowrap;
+}
+.explorer-neu :is(.explorer-alle, .explorer-vorschlag-knoepfe > button, .explorer-vorschlag-knoepfe > select) {
+  min-height: 26px;
+  border-radius: 4px;
 }

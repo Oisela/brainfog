@@ -353,6 +353,7 @@ fn ohne_befehle(s: &str) -> String {
 /// formulas `$…$` / `$$…$$` / `\[…\]` become „Formel“, and stray LaTeX commands and formula signs
 /// go. What is shown keeps its LaTeX.
 pub fn sprechtext(s: &str) -> String {
+    let s = &aussprache(s);
     let norm = s.replace("\\[", "$").replace("\\]", "$").replace("$$", "$");
     let mut aus = String::new();
     for (i, teil) in norm.split('$').enumerate() {
@@ -368,6 +369,67 @@ pub fn sprechtext(s: &str) -> String {
     }
     let aus: String = aus.chars().filter(|c| !"$\\^_{}".contains(*c)).collect();
     aus.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Said for a list number `1.` … `10.` at the start of a line. „Erstens“ itself the voice says
+/// as „enstens“ (#1334), so the first one goes round it.
+const ORDNUNGSZAHLEN: [&str; 10] = [
+    "Als Erstes",
+    "Zweitens",
+    "Drittens",
+    "Viertens",
+    "Fünftens",
+    "Sechstens",
+    "Siebtens",
+    "Achtens",
+    "Neuntens",
+    "Zehntens",
+];
+
+/// Whole words the voice says wrong, and what it says right instead (#1334).
+const FEHLWOERTER: &[(&str, &str)] = &[("Erstens", "Als Erstes"), ("erstens", "als Erstes")];
+
+/// Fixed pronunciation fixes before the voice (Code vor KI): list numbers at the start of a line
+/// become ordinal words, and words from [`FEHLWOERTER`] are swapped. Only for what is spoken.
+fn aussprache(s: &str) -> String {
+    let zeilen: Vec<String> = s
+        .split('\n')
+        .map(|zeile| {
+            let ohne = zeile.trim_start();
+            let ziffern = ohne.chars().take_while(char::is_ascii_digit).count();
+            let rest = &ohne[ziffern..];
+            match (ohne[..ziffern].parse::<usize>(), rest.strip_prefix('.')) {
+                (Ok(n @ 1..=10), Some(r)) if r.starts_with(char::is_whitespace) => {
+                    format!("{}, {}", ORDNUNGSZAHLEN[n - 1], r.trim_start())
+                }
+                _ => zeile.to_string(),
+            }
+        })
+        .collect();
+    let mut aus = zeilen.join("\n");
+    for (falsch, richtig) in FEHLWOERTER {
+        aus = ersetze_wort(&aus, falsch, richtig);
+    }
+    aus
+}
+
+/// `wort` replaced only where it stands as a whole word, not inside „Erstensfall“.
+fn ersetze_wort(s: &str, wort: &str, neu: &str) -> String {
+    let mut aus = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(wort) {
+        let davor = rest[..i].chars().next_back();
+        let danach = rest[i + wort.len()..].chars().next();
+        aus.push_str(&rest[..i]);
+        if davor.is_some_and(char::is_alphanumeric) || danach.is_some_and(char::is_alphanumeric) {
+            aus.push_str(wort);
+        } else {
+            aus.push_str(neu);
+        }
+        rest = &rest[i + wort.len()..];
+    }
+    aus.push_str(rest);
+    aus
 }
 
 /// Every newly laid root sketch (`pfad` without `an`) must carry at least one `text` label
@@ -1142,6 +1204,24 @@ mod tests {
             assert!(f.unwrap_err().contains("schritte[0].satz"), "{satz}");
         }
         assert!(sprechbar("satz", "Die Fläche ist vier Pi r Quadrat, also 12,5 m².").is_ok());
+    }
+
+    #[test]
+    fn list_numbers_and_known_bad_words_are_said_right() {
+        // #1334: the voice said „enstens“; list numbers reached it raw.
+        assert_eq!(
+            sprechtext("1. Die Kraft wirkt.\n 2. Sie zeigt nach außen."),
+            "Als Erstes, Die Kraft wirkt. Zweitens, Sie zeigt nach außen."
+        );
+        assert_eq!(
+            sprechtext("Erstens das Feld, erstens wichtig."),
+            "Als Erstes das Feld, als Erstes wichtig."
+        );
+        // Only whole words, only at the start of a line, only 1 to 10.
+        assert_eq!(sprechtext("Am 3. Dezember."), "Am 3. Dezember.");
+        assert_eq!(sprechtext("11. Punkt"), "11. Punkt");
+        assert_eq!(sprechtext("3.5 Meter"), "3.5 Meter");
+        assert_eq!(sprechtext("Erstensfall"), "Erstensfall");
     }
 
     #[test]

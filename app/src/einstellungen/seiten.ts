@@ -5,7 +5,7 @@ import { lies, schreib } from "./speicher";
 // remembered per device and shows in the address (`#einstellungen/<seite>`), so a link or a
 // reload lands on it again.
 
-export type SeiteId = "darstellung" | "lernen" | "daten" | "dateien" | "sprache" | "verbindungen" | "tutor" | "mcp" | "ueber";
+export type SeiteId = "darstellung" | "lernen" | "daten" | "dateien" | "sprache" | "schreiben" | "verbindungen" | "tutor" | "mcp" | "ueber";
 
 /** A page of the settings, or (with its own ids) of the workshop place "Bau". */
 export interface Seite<T extends string = SeiteId> {
@@ -22,6 +22,7 @@ export const SEITEN: readonly Seite[] = [
   { id: "daten", titel: "Daten", symbol: "daten", kurz: "Lern-Vault (alt), Backup und Sync." },
   { id: "dateien", titel: "Dateien", symbol: "notizen", kurz: "Deine Vaults, was in jedem Ordner gilt, und Ordner von Claude einordnen lassen." },
   { id: "sprache", titel: "Sprache", symbol: "mikrofon", kurz: "Spracherkennung, Stimme, Live-Modus und was die Stimme kostet." },
+  { id: "schreiben", titel: "Schreiben", symbol: "stift", kurz: "Der Schreib-Coach: Sprungtaste, Hinweis, Stufe beim Öffnen, ß oder ss. Gilt für dieses Gerät." },
   { id: "verbindungen", titel: "Verbindungen", symbol: "verbindung", kurz: "Schlüssel und Abos, je mit Modellen, das Budget und welcher Tutor welche nimmt." },
   { id: "tutor", titel: "Tutor", symbol: "tutor", kurz: "Standard-Modell, Aufwand, Sitzungen und welche Verbindung der Tutor nutzt." },
   { id: "mcp", titel: "MCP", symbol: "bruecke", kurz: "Die Brücke für Claude und andere KIs: eintragen und Schreiben freigeben." },

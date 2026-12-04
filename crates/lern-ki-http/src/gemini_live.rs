@@ -77,6 +77,8 @@ pub struct GeminiLiveKonfig {
     /// Without trailing slash; the test server replaces it.
     pub basis_url: String,
     pub modell: String,
+    /// False: Google does not stop its answer when it hears speech ("Unterbrechen" off).
+    pub unterbrechen: bool,
 }
 
 impl Default for GeminiLiveKonfig {
@@ -84,6 +86,7 @@ impl Default for GeminiLiveKonfig {
         GeminiLiveKonfig {
             basis_url: GEMINI_URL.into(),
             modell: GEMINI_LIVE_MODELL.into(),
+            unterbrechen: true,
         }
     }
 }
@@ -165,6 +168,9 @@ impl GeminiLive {
         });
         if let Some(werkzeuge) = body.get("tools") {
             setup["tools"] = werkzeuge.clone();
+        }
+        if !self.konfig.unterbrechen {
+            setup["realtimeInputConfig"] = json!({"activityHandling": "NO_INTERRUPTION"});
         }
         let url = format!("{}{LIVE_PFAD}", self.konfig.basis_url.trim_end_matches('/'));
         let (mut senke, mut quelle) = ws_verbinde(&url, "x-goog-api-key", &self.api_key).await?;
@@ -568,6 +574,7 @@ mod tests {
             GeminiLiveKonfig {
                 basis_url: format!("http://{adresse}"),
                 modell: "live-test".into(),
+                ..Default::default()
             },
         );
         let (mut sender, mut empfaenger) =
@@ -651,6 +658,7 @@ mod tests {
             GeminiLiveKonfig {
                 basis_url: format!("http://{adresse}"),
                 modell: "live-test".into(),
+                ..Default::default()
             },
         );
         let verlauf = [Austausch {
@@ -702,6 +710,10 @@ mod tests {
             "the key goes in the header, never in the URL"
         );
         assert_eq!(setup["model"], "models/live-test");
+        assert!(
+            setup.get("realtimeInputConfig").is_none(),
+            "Google's default: interrupting on"
+        );
         assert_eq!(
             setup["generationConfig"]["responseModalities"],
             json!(["AUDIO"])
@@ -751,19 +763,20 @@ mod tests {
         let dienst = tokio::spawn(async move {
             let (leitung, _) = hoerer.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
-            json_von(&mut ws).await;
+            let setup = json_von(&mut ws).await["setup"].clone();
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await
                 .unwrap();
             let kosten = json!({"usageMetadata": {"promptTokenCount": 1500}});
             ws.send(Message::text(kosten.to_string())).await.unwrap();
-            ws
+            (ws, setup)
         });
         let live = GeminiLive::neu(
             "g",
             GeminiLiveKonfig {
                 basis_url: format!("http://{adresse}"),
                 modell: "x".into(),
+                unterbrechen: false,
             },
         );
         let (_sender, mut empfaenger) = live.verbinde(&v, &kasten, &wahl, "", &[]).await.unwrap();
@@ -776,7 +789,13 @@ mod tests {
         // What was spoken is booked all the same.
         let s = ki::stimme_stand(&v, ki::ANBIETER_GEMINI_LIVE).unwrap();
         assert!(s.ausgegeben_usd > 0.0);
-        drop(dienst.await.unwrap());
+        let (ws, setup) = dienst.await.unwrap();
+        drop(ws);
+        // "Unterbrechen" off: Google must not stop itself on what it hears (its own echo).
+        assert_eq!(
+            setup["realtimeInputConfig"]["activityHandling"],
+            "NO_INTERRUPTION"
+        );
     }
 
     #[tokio::test]
@@ -793,6 +812,7 @@ mod tests {
             GeminiLiveKonfig {
                 basis_url: "http://127.0.0.1:9".into(),
                 modell: "x".into(),
+                ..Default::default()
             },
         );
         let Err(e) = live.verbinde(&v, &kasten, &wahl, "", &[]).await else {

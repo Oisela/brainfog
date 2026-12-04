@@ -196,15 +196,16 @@ describe("Schreiben", () => {
     expect(document.activeElement).toBe(per("notiz-titel"));
   });
 
-  it("keeps the stage on this device", async () => {
+  it("opens with the stage from the settings; the coach line changes only this text", async () => {
     localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N1"]));
+    localStorage.setItem("lern.schreiben.stufe", "aus");
     await zeige();
     await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
     await zeit(0);
-    expect(knopf("Wörter").getAttribute("aria-pressed")).toBe("true");
+    expect(knopf("Aus").getAttribute("aria-pressed")).toBe("true");
     await act(async () => knopf("Sätze").click());
     expect(knopf("Sätze").getAttribute("aria-pressed")).toBe("true");
-    expect(localStorage.getItem("lern.schreiben.stufe")).toBe("saetze");
+    expect(localStorage.getItem("lern.schreiben.stufe")).toBe("aus");
   });
 
   it("opens a file through its own picker, in Schreiben, and goes back to the start", async () => {

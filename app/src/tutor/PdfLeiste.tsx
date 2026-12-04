@@ -1,8 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PdfFenster, type PdfAusschnitt } from "../ansichten/PdfFenster";
 import { whiteboardsListe } from "../brett/api";
 import { PDF_ABWURF, pdfLeiste, type PdfAbwurf } from "../brett/pdf-leiste";
 import { SymbolBild } from "../design/SymbolBild";
+import { useZiehBreite } from "../layout/ziehbreite";
 import { PdfNotiz, PdfSuche, type PdfSucheApi, type SuchDatei } from "./PdfSuche";
 
 /**
@@ -16,6 +17,26 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   const [fehler, setFehler] = useState<string | null>(null);
   const [waehlen, setWaehlen] = useState(false);
   const md = z.notiz ?? null;
+  const links = z.rand !== "rechts";
+  const linksRef = useRef(links);
+  linksRef.current = links;
+  // He drags the inner edge: the board, the bars and Hans' bar follow through `--wb-pdf`.
+  const { breite, griff } = useZiehBreite({
+    key: "lern.wbPdfBreite",
+    standard: Math.round(Math.min(520, Math.max(260, window.innerWidth * 0.27))),
+    min: 260,
+    max: 1600,
+    schritt: 20,
+    grenze: () => window.innerWidth * 0.7,
+    // Docked on the left the handle is on the right edge: the drag turns around.
+    // shortcut: the arrow keys on the handle stay mirrored then; give useZiehBreite a side if that bothers.
+    proPx: () => (linksRef.current ? -1 : 1),
+  });
+  useEffect(() => {
+    const wurzel = document.documentElement;
+    wurzel.style.setProperty("--wb-pdf", `${breite}px`);
+    return () => void wurzel.style.removeProperty("--wb-pdf");
+  }, [breite]);
   // The cortex of the whiteboard beside it, for what he draws into the PDF (`wb_pdf_gezeichnet`).
   const [brettCortex, setBrettCortex] = useState<string>();
   const wbRef = api?.whiteboards ?? whiteboardsListe;
@@ -43,13 +64,8 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
     if (!z.offen) setWaehlen(false);
   }, [z.offen]);
 
-  if (!z.offen) {
-    return (
-      <button type="button" className="wb-pdf-reiter" aria-label="PDF öffnen" title="PDF daneben öffnen" onClick={pdfLeiste.oeffne}>
-        PDF
-      </button>
-    );
-  }
+  // Closed it is nothing: the folder beside the plus in the head opens it (Uebersicht.tsx).
+  if (!z.offen) return null;
   const pdf = z.pdf;
 
   function waehle(eintrag: SuchDatei) {
@@ -104,6 +120,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
 
   return (
     <aside className="wb-pdf" aria-label={md ? `Notiz ${name}` : pdf ? `PDF ${name}` : "PDF"}>
+      <div className="wb-pdf-ziehgriff" aria-label="Breite anpassen" title="Ziehen, Doppelklick: wie vorher" {...griff} />
       {/* With the PDF on screen its name is the tooltip of "Anderes PDF". */}
       {!zeigePdf && (
         <header className="wb-pdf-kopf">

@@ -323,8 +323,9 @@ describe("Was ist neu under Einstellungen › Über", () => {
     expect(ziel.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => ziel.querySelector<HTMLButtonElement>('[aria-label="Feedback zu: Älteres"]')!.click());
     await warte();
-    const kommentar = ziel.querySelector<HTMLInputElement>('[aria-label="Kommentar zu Markierung 1"]');
-    expect(ziel.querySelector('[role="dialog"]')).not.toBeNull();
+    // The dialog hangs on document.body through a portal (4. 12.).
+    const kommentar = document.querySelector<HTMLInputElement>('[aria-label="Kommentar zu Markierung 1"]');
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
     // The release of the entry, not the running one.
     expect(kommentar!.placeholder).toBe("„Neu in v0.2.0: Älteres“");
     expect(geheZu).not.toHaveBeenCalled();
