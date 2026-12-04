@@ -388,6 +388,8 @@ fn starte_scribe_diktat(
 pub struct SpracheState {
     pub(crate) mikrofon: Box<dyn Mikrofon>,
     laufend: Mutex<Option<LaufendeAufnahme>>,
+    /// The voice feedback (SF1), a stream of its own beside dictation and the live mode.
+    feedback: Mutex<Option<Box<dyn Aufnahme>>>,
     /// Set while the model is being fetched; storing `true` in it cancels that.
     laden: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -398,6 +400,7 @@ impl SpracheState {
         Self {
             mikrofon: Box::new(mikrofon),
             laufend: Mutex::new(None),
+            feedback: Mutex::new(None),
             laden: Mutex::new(None),
         }
     }
@@ -495,6 +498,127 @@ pub fn abbrechen(state: &SpracheState) {
             let _ = tx.send(DiktatBefehl::Abbruch);
         }
     }
+}
+
+// Voice feedback (SF1): the learner talks about the app while using it, tutor and dictation
+// included, so it records on a stream of its own and never takes their slot. Every minute the
+// window takes the audio so far (`sprachfeedback_schnitt`) and it is written down while the
+// recording goes on: 30 minutes never pile up in memory (the buffer holds 10) and no word falls
+// into the gap a stop and restart would leave. Local model only: Scribe would bill every
+// minute of a half-hour talk, and the app adds no AI here (decision of 4. 12.).
+
+/// Checks the model first, like dictation: a recording that cannot be written down must not begin.
+#[cfg(feature = "sprache")]
+pub fn feedback_starten(
+    state: &SpracheState,
+    ordner: &Path,
+    variante: &modell::ModellVariante,
+) -> Result<(), String> {
+    if !variante.vorhanden(ordner) {
+        return Err(OHNE_MODELL.to_string());
+    }
+    let mut feedback = sperre(&state.feedback);
+    if feedback.is_some() {
+        return Err(LAEUFT_SCHON.to_string());
+    }
+    *feedback = Some(state.mikrofon.starte()?);
+    Ok(())
+}
+
+/// The audio since the last cut, at 16 kHz; the recording goes on.
+#[cfg(feature = "sprache")]
+pub fn feedback_nimm(state: &SpracheState) -> Result<Vec<f32>, String> {
+    let mut feedback = sperre(&state.feedback);
+    let a = feedback.as_mut().ok_or(KEINE_AUFNAHME)?.nimm();
+    Ok(audio::auf_16k(&a.mono, a.rate))
+}
+
+/// Ends the recording and returns the audio since the last cut, at 16 kHz.
+#[cfg(feature = "sprache")]
+pub fn feedback_beenden(state: &SpracheState) -> Result<Vec<f32>, String> {
+    let a = sperre(&state.feedback)
+        .take()
+        .ok_or(KEINE_AUFNAHME)?
+        .beende();
+    Ok(audio::auf_16k(&a.mono, a.rate))
+}
+
+/// Silence is no error here: a minute of clicking without a word is normal.
+#[cfg(feature = "sprache")]
+async fn feedback_text(app: &tauri::AppHandle, pcm: Vec<f32>) -> Result<String, String> {
+    if pcm.is_empty() {
+        return Ok(String::new());
+    }
+    let (variante, ordner) = aktives_modell(app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
+        aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {}).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn sprachfeedback_start(
+    app: tauri::AppHandle,
+    state: State<'_, SpracheState>,
+) -> Result<(), String> {
+    let (variante, ordner) = aktives_modell(&app)?;
+    feedback_starten(&state, &ordner, &variante)
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn sprachfeedback_start() -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+/// The words since the last cut, while the recording goes on.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn sprachfeedback_schnitt(
+    app: tauri::AppHandle,
+    state: State<'_, SpracheState>,
+) -> Result<String, String> {
+    let pcm = feedback_nimm(&state)?;
+    feedback_text(&app, pcm).await
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn sprachfeedback_schnitt() -> Result<String, String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+/// Ends the recording and returns the words since the last cut.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn sprachfeedback_stopp(
+    app: tauri::AppHandle,
+    state: State<'_, SpracheState>,
+) -> Result<String, String> {
+    let pcm = feedback_beenden(&state)?;
+    feedback_text(&app, pcm).await
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn sprachfeedback_stopp() -> Result<String, String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn sprachfeedback_abbruch(state: State<'_, SpracheState>) -> Result<(), String> {
+    sperre(&state.feedback).take();
+    Ok(())
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn sprachfeedback_abbruch() -> Result<(), String> {
+    Ok(())
 }
 
 /// The words of a finished recording; no words are an error with a sentence of their own.
@@ -1110,6 +1234,37 @@ mod speech_tests {
         let leer = tempfile::tempdir().unwrap();
         assert_eq!(
             starten(&state, leer.path(), &modell::ModellVariante::Base).unwrap_err(),
+            OHNE_MODELL
+        );
+        assert_eq!(offen.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn voice_feedback_records_beside_a_dictation_and_goes_on_after_a_cut() {
+        let (state, offen) = zustand(None);
+        let modell = modell_da();
+        let variante = modell::ModellVariante::Base;
+        starten(&state, modell.path(), &variante).unwrap();
+        feedback_starten(&state, modell.path(), &variante).unwrap();
+        assert_eq!(offen.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            feedback_starten(&state, modell.path(), &variante).unwrap_err(),
+            LAEUFT_SCHON
+        );
+        assert!(feedback_nimm(&state).unwrap().is_empty());
+        assert_eq!(offen.load(Ordering::SeqCst), 2, "a cut keeps recording");
+        assert_eq!(feedback_beenden(&state).unwrap().len(), 16_000);
+        assert_eq!(offen.load(Ordering::SeqCst), 1, "the dictation runs on");
+        assert_eq!(feedback_nimm(&state).unwrap_err(), KEINE_AUFNAHME);
+        assert_eq!(feedback_beenden(&state).unwrap_err(), KEINE_AUFNAHME);
+    }
+
+    #[test]
+    fn voice_feedback_without_a_model_does_not_begin() {
+        let (state, offen) = zustand(None);
+        let leer = tempfile::tempdir().unwrap();
+        assert_eq!(
+            feedback_starten(&state, leer.path(), &modell::ModellVariante::Base).unwrap_err(),
             OHNE_MODELL
         );
         assert_eq!(offen.load(Ordering::SeqCst), 0);

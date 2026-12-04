@@ -559,3 +559,40 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+/* Voice feedback (SF1): above the round button, on every view, also when the header hides it. */
+.sprach-feedback {
+  position: fixed;
+  right: var(--ecke-rechts);
+  bottom: var(--feedback-symbol-platz);
+  z-index: var(--z-schwebend);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.sprach-feedback-punkt {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--due);
+  animation: sprach-feedback-puls 1.2s ease-in-out infinite;
+}
+@keyframes sprach-feedback-puls {
+  50% {
+    opacity: 0.35;
+  }
+}
+.sprach-feedback-zeit {
+  font-variant-numeric: tabular-nums;
+}
+.sprach-feedback-fehler {
+  color: var(--due);
+}

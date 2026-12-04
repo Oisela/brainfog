@@ -161,6 +161,102 @@ pub struct Feedback {
     pub markierungen: Vec<Markierung>,
     /// The learner's own pictures. A picture that does not pass only costs itself, with a hint.
     pub anhaenge: Vec<Vec<u8>>,
+    /// Voice feedback (SF1): raw transcript plus trace, written as `quelle: sprache` with the
+    /// sections "Transkript" and "Spur". No AI in the app; the lead splits it when fetching.
+    pub sprache: Option<Sprachaufnahme>,
+}
+
+/// Longest voice feedback in seconds: the app stops by itself after 30 minutes.
+pub const SPRACHE_MAX_SEK: u32 = 30 * 60;
+/// Characters of transcript kept. 30 minutes of free speech are about 30 000; the rest is cut
+/// so a stuck recognizer cannot write a file nobody can read.
+pub const TRANSKRIPT_MAX: usize = 100_000;
+/// Lines of trace kept; a click every two seconds for 30 minutes is 900.
+pub const SPUR_MAX: usize = 2000;
+const SPUR_ZEILE_MAX: usize = 300;
+
+/// One piece of a voice feedback: seconds since the start and what was said or happened.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "FeedbackZeitstueck.ts",
+        rename = "FeedbackZeitstueck"
+    )
+)]
+pub struct Zeitstueck {
+    pub sek: u32,
+    pub text: String,
+}
+
+/// A voice feedback as the app hands it over: transcript pieces and the trace (view changes,
+/// clicks, tutor voice, console errors), each with its second since the start.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "FeedbackSprache.ts", rename = "FeedbackSprache")
+)]
+pub struct Sprachaufnahme {
+    pub dauer_sek: u32,
+    pub transkript: Vec<Zeitstueck>,
+    pub spur: Vec<Zeitstueck>,
+}
+
+/// `mm:ss`; 30 minutes are `30:00`.
+fn zeitmarke(sek: u32) -> String {
+    format!("{:02}:{:02}", sek / 60, sek % 60)
+}
+
+fn eine_zeile(text: &str) -> String {
+    bereinige(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The sections "Transkript" and "Spur" (docs/format/feedback.md). A transcript without a
+/// single word is no feedback: the trace alone says nothing about what was wrong.
+fn sprache_abschnitte(s: &Sprachaufnahme) -> Result<String> {
+    let mut rest = TRANSKRIPT_MAX;
+    let mut transkript = Vec::new();
+    for stueck in &s.transkript {
+        let text = eine_zeile(&stueck.text);
+        if text.is_empty() {
+            continue;
+        }
+        if rest == 0 {
+            transkript.push("[…] Rest weggelassen, Transkript zu lang.".to_string());
+            break;
+        }
+        let text = kuerze(&text, rest);
+        rest = rest.saturating_sub(text.chars().count());
+        transkript.push(format!("[{}] {text}", zeitmarke(stueck.sek)));
+    }
+    if transkript.is_empty() {
+        return Err(Error::EmptyFeedback);
+    }
+    let mut out = format!("## Transkript\n\n{}\n", transkript.join("\n\n"));
+    let mut spur: Vec<String> = s
+        .spur
+        .iter()
+        .take(SPUR_MAX)
+        .map(|z| (z.sek, kuerze(&eine_zeile(&z.text), SPUR_ZEILE_MAX)))
+        .filter(|(_, t)| !t.is_empty())
+        .map(|(sek, t)| format!("- [{}] {t}", zeitmarke(sek)))
+        .collect();
+    if s.spur.len() > SPUR_MAX {
+        spur.push(format!(
+            "- {} weitere Einträge weggelassen.",
+            s.spur.len() - SPUR_MAX
+        ));
+    }
+    if !spur.is_empty() {
+        out.push_str(&format!("\n## Spur\n\n{}\n", spur.join("\n")));
+    }
+    Ok(out)
 }
 
 /// Writes the feedback as `eingang/feedback/<id>-<slug>.md` (plus `bilder/<id>.png` and
@@ -186,6 +282,7 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     if text.is_empty() {
         return Err(Error::EmptyFeedback);
     }
+    let sprache = fb.sprache.as_ref().map(sprache_abschnitte).transpose()?;
 
     let titel = titel_aus(&text);
     let mut doc = Document::new(id, "feedback", &titel);
@@ -210,6 +307,9 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     );
     if let Some(art) = fb.art {
         doc.set("art", art.as_str());
+    }
+    if sprache.is_some() {
+        doc.set("quelle", "sprache");
     }
 
     let k = &fb.kontext;
@@ -297,7 +397,10 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     if !markierungen.is_empty() {
         doc.set("markierungen", markierungen_yaml(&markierungen));
     }
-    doc.body = format!("{text}\n");
+    doc.body = match &sprache {
+        Some(abschnitte) => format!("{text}\n\n{abschnitte}"),
+        None => format!("{text}\n"),
+    };
 
     let path = ordner.join(file_name(&id, &titel));
     // Atomic, so a crash or a sync tool never sees half a feedback file.
@@ -1762,5 +1865,113 @@ mod tests {
         let err = feedback_beantworten(&v, FB_ID, FeedbackStatus::Geplant, Some("x")).unwrap_err();
         assert!(err.to_string().contains("symbolic link"), "{err}");
         assert_eq!(lies_text(&fremd), ROH);
+    }
+
+    fn sprach_fb() -> Feedback {
+        let mut f = fb("Sprach-Feedback, 01:30 min.");
+        f.sprache = Some(Sprachaufnahme {
+            dauer_sek: 90,
+            transkript: vec![
+                Zeitstueck {
+                    sek: 0,
+                    text: "Das gefällt mir nicht,\nder Knopf ist zu klein.".into(),
+                },
+                Zeitstueck {
+                    sek: 60,
+                    text: "  ".into(),
+                },
+                Zeitstueck {
+                    sek: 75,
+                    text: "Und hier passiert nichts.".into(),
+                },
+            ],
+            spur: vec![
+                Zeitstueck {
+                    sek: 0,
+                    text: "Start, Ansicht: heute".into(),
+                },
+                Zeitstueck {
+                    sek: 12,
+                    text: "Klick: button.primaer „Weiter“".into(),
+                },
+            ],
+        });
+        f
+    }
+
+    #[test]
+    fn voice_feedback_gets_its_source_and_both_sections() {
+        let (_d, v) = vault();
+        let path = speichere(&v, &sprach_fb()).unwrap();
+        let doc = frontmatter::read(&path).unwrap();
+        assert_eq!(doc.get_str("quelle"), Some("sprache"));
+        assert_eq!(doc.get_str("titel"), Some("Sprach-Feedback, 01:30 min."));
+        assert_eq!(
+            doc.body,
+            "Sprach-Feedback, 01:30 min.\n\n## Transkript\n\n\
+             [00:00] Das gefällt mir nicht, der Knopf ist zu klein.\n\n\
+             [01:15] Und hier passiert nichts.\n\n## Spur\n\n\
+             - [00:00] Start, Ansicht: heute\n\
+             - [00:12] Klick: button.primaer „Weiter“\n"
+        );
+    }
+
+    #[test]
+    fn written_feedback_has_no_source() {
+        let (_d, v) = vault();
+        let path = speichere(&v, &fb("Schrift zu klein")).unwrap();
+        assert_eq!(frontmatter::read(&path).unwrap().get_str("quelle"), None);
+    }
+
+    #[test]
+    fn voice_feedback_without_a_word_is_refused_and_writes_nothing() {
+        let (_d, v) = vault();
+        let mut f = sprach_fb();
+        f.sprache.as_mut().unwrap().transkript = vec![Zeitstueck {
+            sek: 0,
+            text: " \n ".into(),
+        }];
+        assert!(matches!(speichere(&v, &f), Err(Error::EmptyFeedback)));
+        assert!(feedback_liste(&v).unwrap().is_empty());
+    }
+
+    #[test]
+    fn voice_feedback_is_cut_to_its_limits() {
+        let (_d, v) = vault();
+        let mut f = sprach_fb();
+        let s = f.sprache.as_mut().unwrap();
+        s.transkript = (0..3)
+            .map(|i| Zeitstueck {
+                sek: i * 60,
+                text: "a".repeat(TRANSKRIPT_MAX / 2 + 10),
+            })
+            .collect();
+        s.spur = (0..SPUR_MAX as u32 + 5)
+            .map(|i| Zeitstueck {
+                sek: i,
+                text: "b".repeat(SPUR_ZEILE_MAX + 50),
+            })
+            .collect();
+        let path = speichere(&v, &f).unwrap();
+        let body = frontmatter::read(&path).unwrap().body;
+        let a: usize = body
+            .lines()
+            .filter(|l| l.starts_with("[0"))
+            .map(|l| l.chars().filter(|&c| c == 'a').count())
+            .sum();
+        assert_eq!(a, TRANSKRIPT_MAX);
+        assert!(body.contains("Rest weggelassen"));
+        assert_eq!(
+            body.lines().filter(|l| l.starts_with("- [")).count(),
+            SPUR_MAX
+        );
+        assert!(body.contains("- 5 weitere Einträge weggelassen."));
+        let laengste = body
+            .lines()
+            .filter(|l| l.starts_with("- ["))
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap();
+        assert_eq!(laengste, "- [00:00] ".len() + SPUR_ZEILE_MAX + 1);
     }
 }

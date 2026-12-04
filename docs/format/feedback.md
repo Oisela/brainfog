@@ -32,6 +32,7 @@ Die Bilder werden zuerst geschrieben, die Markdown-Datei zuletzt, alle atomar (`
 | `feature` | Kommentar zu einem Feature aus Bau › Features: dessen `id` in `features.json`. Seit 12. 11., siehe [Features](features.md). |
 | `unterpunkt` | Nur mit `feature`: die `id` des Unterpunkts, zu dem der Kommentar gehört. Fehlt er, gilt der Kommentar der ganzen Kachel. Seit 12. 11. |
 | `neuerung` | Feedback zu einer Neuerung aus Bau › Neuerungen („Feedback dazu“): deren `id` in `app/src/neu/neuigkeiten.ts`. Seit 12. 11. |
+| `quelle` | `sprache` für ein Sprach-Feedback, siehe „Sprach-Feedback“. Fehlt bei geschriebenem Feedback. Seit 0.8.18. |
 
 ### Eigene Bilder
 Bis zu 4 je Feedback (`lern_core::feedback::ANHAENGE_MAX`), weitere verwirft der Kern. Sie liegen neben dem Screenshot, kommen also auch nicht ins Vault-Git und bleiben auf dem Gerät; der Kern stellt die `.gitignore` auch dann sicher, wenn es keinen Screenshot gibt. `<n>` ist die Stelle im Dialog, 1 bis 4, und bleibt es, wenn ein Bild davor abgelehnt wurde. Der Screenshot selbst ändert sich dadurch nicht.
@@ -88,6 +89,31 @@ markierungen:
 Unter dem Text des Lernenden, in dieser Reihenfolge:
 1. `## Konsolenfehler` wie bisher (nur wenn es welche gab).
 2. `## Debug`: eine Liste `- Name: Wert` mit Zeit (ISO, UTC, mit Zeitzone des Geräts), Fenster und Pixeldichte, Bildschirm, allen Darstellungs-Einstellungen (`theme`, `dichte`, `schrift`, `lesemodus`, `anim`, `leiste`, `applet`, `denkfeld`, `lesetext`), Fokusmodus, Sprache und Webview (User-Agent). Ansicht, Lektion, Schritt, Stufe, letzte Eingabe und App-Version stehen wie bisher im Frontmatter.
+
+## Sprach-Feedback (seit 0.8.18)
+Der Lernende schaltet im Feedback-Dialog „Sprach-Feedback“ ein, benutzt die App und redet frei, bis er „Stopp“ drückt (höchstens 30 Minuten, dann stoppt die App selbst und speichert). Daraus wird **ein** Feedback mit `quelle: sprache`. Die App enthält dafür **keine KI**: Sie speichert nur Rohtext und Spur. Das Zerlegen in einzelne Punkte macht die Leitung beim Abholen.
+
+Der Body hat dann unter dem Kopfsatz (`Sprach-Feedback, mm:ss min.`) und dem Abschnitt „Debug“ zwei Abschnitte mehr:
+```markdown
+## Transkript
+
+[00:00] Das gefällt mir nicht, der Knopf ist zu klein.
+
+[01:00] Und hier passiert nichts, wenn ich klicke.
+
+## Spur
+
+- [00:00] Start, Ansicht: lernen, Lektion: 01JC…, Schritt: s-bloch
+- [00:12] Klick: div[data-ansicht="lernen"] > button.primaer „Weiter“
+- [00:20] Tutor spricht
+- [00:31] Tutor still
+- [00:40] Fehler: TypeError: x is undefined
+- [01:15] Stopp
+```
+- **Transkript:** ein Abschnitt je Minute, die Zeitmarke `[mm:ss]` ist der Beginn der Minute seit dem Start. Erkannt wird lokal mit dem gewählten Sprachmodell (Einstellungen › Sprache), nur über das Mikrofon, auf einer eigenen Aufnahme neben Diktat und Live-Modus. Jede Minute wird aufgeschrieben, während die Aufnahme weiterläuft, damit nichts in eine Lücke fällt. Höchstens 100 000 Zeichen (`TRANSKRIPT_MAX`), der Rest wird abgeschnitten. Ohne ein einziges erkanntes Wort wird nichts gespeichert.
+- **Spur:** eine Zeile je Ereignis mit Zeitmarke: Start und jeder Wechsel von Ansicht, Lektion oder Schritt; jeder Klick mit Selektor wie bei `markierungen` und, nur bei Knöpfen, Links und Feldern, der sichtbaren Beschriftung (bei Feldern nur `aria-label`, `title` oder Platzhalter, **nie eingetippter Text**); „Tutor spricht“ und „Tutor still“, damit klar ist, wann Ton vom Tutor kam (ohne Kopfhörer kann er im Transkript landen); Konsolenfehler; „Stopp“. Keine Mausbahn, keine Bilder je Ansicht. Höchstens 2000 Zeilen (`SPUR_MAX`) zu je 300 Zeichen.
+- **Bild:** ein Screenshot beim Stopp wie bei jedem Feedback.
+- **Absturz:** Nach jeder Minute liegt der Stand als Entwurf auf dem Gerät (`localStorage`, `lern.sprachFeedbackEntwurf`). Beim nächsten Start mit offenem Vault speichert die App ihn als Feedback mit dem Kopfsatz „… nach einem Absturz gerettet.“ So geht höchstens die laufende Minute verloren.
 
 ## In der App
 - **Feedback öffnen:** Seitenleiste „Feedback“, `Strg+Umschalt+M` oder das runde Symbol unten rechts (auf jeder Ansicht, auch im Fokusmodus und über der Probeprüfung; die Uhr läuft dabei weiter). Rechtsklick oder langes Drücken aufs Symbol startet direkt „Stelle markieren“. Liegt unten rechts etwas (Update-Hinweis, Spieler), rückt das Symbol über `--feedback-symbol-unten` nach oben.
