@@ -121,7 +121,8 @@ async function zeige(api: PlanApi, frei?: Partial<FreiApi>) {
   wurzel = document.createElement("div");
   document.body.appendChild(wurzel);
   root = createRoot(wurzel);
-  await act(async () => root!.render(<PlanSeite faecher={FAECHER} fristen={FRISTEN} api={api} frei={frei as FreiApi} />));
+  const bereit = { "F-T3": { muss: 41, bereit: 10, gesehen: 12, tage_bis: 47 } };
+  await act(async () => root!.render(<PlanSeite faecher={FAECHER} fristen={FRISTEN} bereit={bereit} api={api} frei={frei as FreiApi} />));
 }
 
 async function klick(el: Element | undefined | null) {
@@ -152,27 +153,21 @@ describe("Plan helpers (0.8.20, S3)", () => {
 });
 
 describe("Seite Plan (0.8.20, S3)", () => {
-  it("shows the weeks as a path, this week framed, with ticks, days and deadlines (Testpunkt 11)", async () => {
+  it("shows per subject what the plan aims at: exam, examiner and its share of the plan", async () => {
     const { api } = fakePlanApi([daten()]);
     await zeige(api);
-    const wochen = [...wurzel.querySelectorAll(".plan-woche")];
-    expect(wochen.map((w) => w.querySelector("h3")!.textContent)).toEqual(["Letzte Woche", "Diese Woche", "Erste Jännerwoche"]);
-    const diese = wochen[1];
-    expect(diese.classList.contains("plan-jetzt")).toBe(true);
-    expect(diese.textContent).toContain("14. – 20. 12.");
-    expect(diese.textContent).toContain("läuft");
-    expect(diese.textContent).toContain("1 von 2,5 Tagen");
-    expect(diese.textContent).toContain("halb: Fr 18. · frei: Sa 19., So 20.");
-    expect(diese.textContent).toContain("WSP-Vortrag");
-    expect(diese.querySelector(".fertig")!.textContent).toContain("Kapitel 2");
-    expect(diese.textContent).toContain("Blatt 4 · 4.2");
-    expect(wochen[0].textContent).toContain("geschafft");
+    expect(wurzel.querySelector(".plan-warum h2")!.textContent).toBe("Semesterplan");
+    const faecher = [...wurzel.querySelectorAll<HTMLElement>(".plan-fach")];
+    expect(faecher.map((f) => f.querySelector("b")!.textContent)).toEqual(FAECHER.filter((f) => ["F-T3", "F-OP"].includes(f.id)).map((f) => f.kurz ?? f.titel));
+    const t3 = faecher.find((f) => f.textContent!.includes("3 Posten"))!;
+    expect(t3.textContent).toContain("3 Posten · 3,5 Lerntage");
+    expect(t3.textContent).toContain("10 von 41 Themen allein gekonnt");
   });
 
-  it("marks free days, deadlines and exams in the calendar and jumps to a day's week (Testpunkt 11)", async () => {
+  it("marks free days, deadlines and exams in the calendar (Testpunkt 11)", async () => {
     const { api } = fakePlanApi([daten()]);
     await zeige(api);
-    const tag = (label: string) => wurzel.querySelector<HTMLButtonElement>(`.plan-kalender [aria-label^="${label}"]`)!;
+    const tag = (label: string) => wurzel.querySelector<HTMLElement>(`.plan-kalender [aria-label^="${label}"]`)!;
     expect(wurzel.querySelectorAll(".plan-monat").length).toBe(2);
     expect(tag("19. 12.").className).toContain("frei");
     expect(tag("18. 12.").className).toContain("halb");
@@ -180,28 +175,19 @@ describe("Seite Plan (0.8.20, S3)", () => {
     expect(tag("14. 12.").className).toContain("frist");
     expect(tag("16. 12.").className).toContain("heute");
     expect(tag("23. 12.").getAttribute("aria-label")).toContain("Check");
-
-    const ziel = wurzel.querySelector<HTMLElement>('[data-woche="2027-01-04"]')!;
-    const scroll = vi.fn();
-    ziel.scrollIntoView = scroll;
-    await klick(tag("5. 1."));
-    expect(scroll).toHaveBeenCalled();
   });
 
-  it("shows the overview: what is in, what is not, what it rests on and the rules", async () => {
+  it("shows the reasons: what it rests on, the rules and what was left out", async () => {
     const { api } = fakePlanApi([daten()]);
     await zeige(api);
-    await klick(knopf("Übersicht"));
     const t = wurzel.textContent!;
-    expect(t).toContain("Was im Plan ist");
-    expect(t).toContain("3 Posten · 3,5 Tage");
     expect(t).toContain("Optik Stoff von Test 1");
     expect(t).toContain("pausiert");
     expect(t).toContain("7,5 Lerntage, 4,5 verplant: 3 Tage Puffer.");
     expect(t).toContain("Ein Lerntag sind 5 bis 6 Stunden.");
     expect(t).toContain("23. 12.: T3 Kapitel 1–5 einmal durch");
     expect(t).toContain("Fehlt etwas, geht es auf Kosten von T4.");
-    expect(t).toContain("Streichen in dieser Reihenfolge: T4 Stufe 3, T3 B-Teile");
+    expect(t).toContain("Wenn es eng wird, fällt in dieser Reihenfolge weg: T4 Stufe 3, T3 B-Teile");
   });
 
   it("shows a waiting proposal with before and after; Übernehmen takes it (Testpunkte 1, 12)", async () => {
@@ -267,8 +253,7 @@ describe("Seite Plan (0.8.20, S3)", () => {
     };
     const { api, aufrufe } = fakePlanApi([daten({ rest }), daten({ vorschlaege: [VORSCHLAG] })]);
     await zeige(api);
-    const diese = wurzel.querySelector('[data-woche="2026-12-14"]')!;
-    expect(diese.textContent).toContain("½ Tag offen");
+    expect(wurzel.querySelector(".plan-rest")!.textContent).toContain("½ Tag offen");
     expect(knopf("Nach deiner Streichreihenfolge weglassen")).toBeUndefined();
     expect(wurzel.querySelector(".plan-kalender")!.innerHTML).not.toContain("rot");
     await klick(knopf("In die nächste Woche verschieben"));

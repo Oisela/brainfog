@@ -1,5 +1,6 @@
-/* Home, tab "Heute" (4. 12.): fixed architectural split page — no floating cards.
-   Left pane: Dein Tag with "Diese Woche" directly below a hairline divider.
+/* Home, tab "Geplant" (4. 12.): fixed split page, no floating cards.
+   Left pane: the weeks of the plan from this one on, this week framed; in each week the subjects
+   side by side, always in the same columns, with their single posten.
    Right fixed sidebar: single-month scrollable deadline calendar + Prüfungen below a hairline divider. */
 .home-aufbau {
   flex: 1;
@@ -26,8 +27,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--s5);
-  padding: var(--s5) var(--s6);
+  padding: var(--s5) var(--s2);
   min-width: 0;
+}
+.home-links > p {
+  margin: 0;
+  padding: 0 var(--s6);
 }
 .home-rechts {
   display: flex;
@@ -83,14 +88,155 @@
   font-weight: 600;
 }
 
-/* Integrated "Diese Woche" inside Dein Tag below a clean hairline divider. */
-.home-woche-innen {
-  margin-top: var(--s3);
-  padding-top: var(--s5);
-  border-top: 1px solid var(--rule);
+/* ---- The weeks ---- */
+.home-wochen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  min-width: 0;
+}
+.home-woche {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
+  min-width: 0;
+}
+/* This week is what the page is about: framed by hand, the weeks after it stand free on the paper. */
+.home-woche-jetzt {
+  padding: var(--s5) var(--s6) var(--s6);
+}
+.home-woche:not(.home-woche-jetzt) {
+  padding: 0 var(--s6);
+}
+.home-woche-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+}
+.home-woche-kopf h2 {
+  margin: 0;
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+}
+.home-woche-jetzt .home-woche-kopf h2 {
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+}
+.home-weiter {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+/* What is fixed in the week: deadlines (a rust dot) and exams (an ink square), each with its day. */
+.home-fest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s5);
+}
+.home-fest li::before {
+  content: "";
+  display: inline-block;
+  width: var(--s2);
+  height: var(--s2);
+  margin-right: var(--s2);
+  border-radius: 50%;
+  background: var(--due);
+}
+.home-fest li.pruefung::before {
+  border-radius: 2px;
+  background: var(--ink);
+}
+.home-faecher {
+  display: grid;
+  grid-template-columns: repeat(var(--spalten, 1), minmax(0, 1fr));
+  gap: var(--s4) var(--s5);
+  align-items: start;
+}
+/* Too narrow for a column per subject: as many as fit, and a subject without a share takes no place. */
+@media (max-width: 1180px) {
+  .home-faecher {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  }
+  .home-fach-leer {
+    display: none;
+  }
+}
+.home-fach {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.home-fach > p {
+  margin: 0;
+}
+.home-fach-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+}
+.home-fach-zahl {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.home-posten li {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.home-posten li > input {
+  margin-top: var(--s1);
+}
+.home-posten li > button {
+  flex: 1 1 auto;
+  color: var(--ink);
+}
+/* Picked for today in the morning: only a word in the accent, the week stays the picture. */
+.home-heute-marke {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+.home-rest-zeile {
+  margin: 0;
+}
+.home-ohne-plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.home-woche > p {
+  margin: 0;
+}
+.home-frueher {
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
+}
+.home-frueher > summary {
+  padding: 0 var(--s6);
+  cursor: pointer;
+}
+.home-frueher > .home-woche {
+  margin-top: var(--s5);
+}
+/* Picked for today but not part of the plan (a to-do, a sheet): one slim row above the weeks. */
+.home-ausserdem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s4);
+  padding: 0 var(--s6);
+}
+.home-ausserdem > .home-liste {
+  flex: 1 1 16em;
 }
 
 .home-liste {
@@ -130,8 +276,7 @@
   color: var(--muted);
   text-decoration: line-through;
 }
-.home-wann,
-.home-rest {
+.home-wann {
   margin-left: auto;
   white-space: nowrap;
 }
@@ -152,14 +297,6 @@
   display: grid;
   gap: 2px;
   margin-top: 2px;
-}
-
-.home-weiter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s3);
-  margin: 0;
 }
 
 /* Single-month scrollable calendar (Fristen). */

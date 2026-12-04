@@ -1,24 +1,22 @@
-/* Update notice: muted on purpose, no red, no modal, no counter badge. */
-.update-hinweis {
-  position: fixed;
-  right: var(--ecke-rechts);
-  bottom: var(--s4);
-  color: var(--gedaempft);
-  font-size: var(--t-xs);
-  line-height: var(--lh-xs);
-}
-.update-hinweis:hover {
-  color: var(--text);
+/* Update notice: a chip in the header's status area (4. 12.), no red, no modal, no badge. */
+.kopf-update .update-hinweis {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--t-s);
+  white-space: nowrap;
 }
 
-/* In the settings page under data: inline in the update section, normal size. */
+.kopf-update:empty {
+  display: none;
+}
+
+/* In the settings page under data: inline in the update section. */
 #e-update .update-hinweis {
-  position: static;
   display: inline-block;
   margin-bottom: var(--s4);
-  font-size: var(--t-m);
-  line-height: var(--lh-m);
-  color: var(--ink);
 }
 
 /* Foot of the sidebar: readable when looked for, never in the way. The live mode takes the red

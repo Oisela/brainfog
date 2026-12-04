@@ -4,6 +4,13 @@ import { ARTEN } from "./abgleich";
 /** The words of the kinds the app gives on its own (`lern_core::dateien::APP_ARTEN`). */
 const APP_ARTEN: Record<string, string> = { whiteboard: "Whiteboard", applet: "Applet", lektion: "Lektion" };
 
+/**
+ * The kind a folder right in a Cortex gives, if the app made and fills it (`CORTEX_ORDNER` beside
+ * `APP_ARTEN` in `lern_core::dateien`, compared without case as there).
+ */
+export const appOrdnerArt = (name: string): string | undefined =>
+  ({ whiteboards: "whiteboard", applets: "applet", lektionen: "lektion" })[name.toLowerCase()];
+
 // One quiet mark per kind (0.5, 12), on the 20-grid of `notizen/Zeichen`.
 const FORMEN: Record<string, ReactNode> = {
   skript: (

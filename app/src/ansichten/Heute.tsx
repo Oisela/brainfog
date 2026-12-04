@@ -126,27 +126,20 @@ export function Heute() {
             <h1>{grussText(uhrStunde)}</h1>
           </div>
           {zeigeSchlussKnopf && (
-            <button
-              type="button"
-              className="heute-schluss-knopf"
-              data-testid="schluss-fuer-heute"
-              aria-label="Schluss für heute"
-              title="Schluss für heute"
-              onClick={() => setAbendOffen(true)}
-            >
-              <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
+              <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
                 <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
                 <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
               </svg>
-              <span className="nur-fuer-leser">Schluss für heute</span>
+              Schluss für heute
             </button>
           )}
         </div>
         <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
           {(["heute", "plan"] as const).map((r) => (
             <button key={r} type="button" role="tab" data-testid={`reiter-${r}`} aria-selected={reiter === r} onClick={() => setReiter(r)}>
-              {r === "heute" ? "Heute" : "Plan"}
+              {r === "heute" ? "Geplant" : "Warum so"}
             </button>
           ))}
         </div>
@@ -212,7 +205,7 @@ export function Heute() {
     );
   }
 
-  if (reiter === "plan") return seite(<PlanSeite faecher={daten.faecher} fristen={heute?.fristen ?? []} />);
+  if (reiter === "plan") return seite(<PlanSeite faecher={daten.faecher} fristen={heute?.fristen ?? []} bereit={bereit} />);
   if (!heute) return seite(<p className="gedaempft">Dein Stand wird gelesen …</p>);
 
   return seite(
@@ -222,6 +215,7 @@ export function Heute() {
       bereit={bereit}
       karten={karten}
       vorschlaege={vorschlaege}
+      onPlan={() => setReiter("plan")}
       onGeaendert={async () => setHeute(await heuteLaden())}
     />,
   );

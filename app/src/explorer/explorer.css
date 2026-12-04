@@ -375,11 +375,6 @@
   font-size: var(--t-l);
   font-weight: 600;
 }
-/* Clicking into a line of a plain file shows only the cursor: no ground, no bar (0.5, 7). */
-.explorer-md .cm-editor .cm-quelle {
-  background: none;
-  box-shadow: none;
-}
 /* The collapse toggle belongs only to the side column in "Dateien" (>= 1000 px). */
 .hans-spalte-knopf {
   display: none;
@@ -581,13 +576,25 @@
   gap: 2px;
   margin-bottom: var(--s1);
 }
-.explorer-suche {
+/* Two classes: base.css sets the height of inputs with a selector stronger than one class. */
+.explorer-symbole > .explorer-suche {
   flex: 0 1 136px;
   min-width: 72px;
   height: 26px;
+  min-height: 0;
   margin-right: auto;
   padding: 0 var(--s2);
+  border-color: var(--rule);
+  border-radius: var(--r-xs);
   font-size: var(--t-xs);
+}
+/* A folder the app made and fills (Whiteboards, Applets, Lektionen in a Cortex) carries the mark of
+   its kind in the accent color, so it does not read as one of his own folders (4. 12.). */
+.explorer-app-zeichen {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
 }
 .explorer-symbole > .baum-knopf {
   width: 26px;

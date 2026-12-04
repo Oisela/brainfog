@@ -1,20 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { Text } from "./karten";
-import { abonniereDran, lektionFenster, plan, planDran, vorschlagSchritte } from "./lektion";
-import { LektionFenster } from "./LektionFenster";
+import { abonniereDran, plan, planDran, vorschlagSchritte } from "./lektion";
 import { PunkteFrei } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-
-/**
- * The window "Lektion erstellen" (0.7, A5), mounted in the head slot. It is opened from the menu
- * of the plus (`Uebersicht.tsx`, 3. 12.) or by a file in the Cortex (`lektionFenster`).
- */
-export function LektionKopf(_: Plaetze["kopf"]) {
-  const wo = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.zustand);
-  return wo && !wo.uebung ? <LektionFenster wo={wo} /> : null;
-}
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
 
@@ -53,6 +43,5 @@ export function PlanVorschlag({ ansicht }: Plaetze["inhalt"]) {
   );
 }
 
-fuelle("kopf", LektionKopf);
 fuelle("inhalt", PlanVorschlag);
 fuelle("ueber", FreiPunkte);

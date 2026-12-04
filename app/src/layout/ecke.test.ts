@@ -7,7 +7,6 @@ const feedbackCss = lies("../feedback/feedback.css");
 const spracheCss = lies("../sprache/sprache.css");
 const tutorCss = lies("../tutor/tutor.css");
 const updateBereichCss = lies("../update/UpdateBereich.css");
-const updateCss = lies("../update/update.css");
 const vorschlaegeCss = lies("../notizen/vorschlaege.css");
 const layoutCss = lies("./layout.css");
 const buehneCss = lies("../buehne/buehne.css");
@@ -32,7 +31,6 @@ describe("bottom right corner", () => {
   it.each([
     [".feedback", feedbackCss],
     [".feedback-symbol", feedbackCss],
-    [".update-hinweis", updateCss],
     [".start-hinweis", updateBereichCss],
     [".vorschlaege-panel", vorschlaegeCss],
     [".buehne-hinweis", buehneCss],
@@ -45,9 +43,6 @@ describe("bottom right corner", () => {
   });
 
   it("the suggestions panel of a note ends above the update notice in the same corner (D11)", () => {
-    const hinweis = regel(updateCss, ".update-hinweis");
-    expect(hinweis).toContain("bottom: var(--s4);");
-    expect(hinweis).toContain("line-height: var(--lh-xs);");
     // The notice is one line high; the panel keeps that line and a gap free.
     expect(regel(vorschlaegeCss, ".vorschlaege-panel")).toContain("bottom: calc(var(--s4) + var(--lh-xs) + var(--s2));");
   });

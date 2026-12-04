@@ -136,7 +136,7 @@
 .sternbild-zoom {
   position: absolute;
   left: var(--s2);
-  bottom: var(--s2);
+  bottom: calc(var(--gehirn-unten, 0px) + var(--s2));
   display: flex;
   gap: var(--s1);
 }
@@ -420,7 +420,7 @@
 @media (max-width: 760px) {
   .sternbild-tafel {
     top: auto;
-    bottom: var(--s3);
+    bottom: calc(var(--gehirn-unten, 0px) + var(--s3));
     left: var(--s3);
     width: auto;
     max-height: 56%;

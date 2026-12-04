@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
 import { Balken } from "../design/Tinte";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
-import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt, type WocheStand } from "./api";
-import { fachVon, restText, WocheBalken, wochenText } from "./teile";
+import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt } from "./api";
+import { besondereTage, datum, iso, KURZ, plus, wochenName } from "./Plan";
+import { zahl } from "./PlanTutor";
+import { tauriPlanApi, type FachWoche, type PlanApi, type PlanSeiteDaten, type Woche } from "./planApi";
+import { fachVon, restText, wochenText } from "./teile";
 import "./home.css";
 
-// Home, tab "Heute" (4. 12.): two balanced columns.
-// Left: Dein Tag with "Diese Woche" integrated below it (this week is the plan, today is our slice).
-// Right: scrollable single-month deadline calendar (details appear on clicking a date) + Prüfungen.
+// Home, tab "Geplant" (4. 12.): the weeks count more than the day.
+// Left: this week and the weeks after it, per subject every single posten (sheet 2.1, chapter 3 ...);
+// what he picked for today is only marked in it. Right: the deadline calendar and the exams.
 
 const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
@@ -192,6 +195,166 @@ function FristenKalender({
   );
 }
 
+/** One subject in one week: its days, and every posten to tick or to open. */
+function FachZelle({
+  f,
+  woche,
+  seite,
+  faecher,
+  heuteIds,
+  jetzt,
+  onAbhaken,
+  onOeffne,
+}: {
+  f: FachWoche;
+  woche: string;
+  seite: PlanSeiteDaten;
+  faecher: readonly FachZeile[];
+  heuteIds: ReadonlySet<string>;
+  jetzt: boolean;
+  onAbhaken: (id: string) => void;
+  onOeffne: (id: string) => void;
+}) {
+  const fs = seite.fortschritt?.wochen.find((x) => x.ab === woche)?.faecher.find((x) => x.fach === f.fach);
+  const info = fachVon(faecher, f.fach);
+  const name = info?.name ?? "Fach";
+  const posten = (f.posten ?? []).map((p) => {
+    const ps = fs?.posten.find((x) => x.id === p.id);
+    return { id: p.id, titel: seite.titel[p.id] ?? p.text ?? "Posten", fertig: Boolean(ps?.stand === "allein" || ps?.abgehakt) };
+  });
+  // Open first, done below: what is left to do is what he looks for.
+  posten.sort((a, b) => Number(a.fertig) - Number(b.fertig));
+  const erledigt = posten.filter((x) => x.fertig).length;
+  const soll = fs?.soll_lerntage ?? f.lerntage;
+  return (
+    <div className="home-fach tinte-rand" style={info ? ({ "--strich-farbe": info.farbe } as CSSProperties) : undefined}>
+      <div className="home-fach-kopf">
+        <b className="tag-fach" style={info ? ({ color: info.farbe } as CSSProperties) : undefined}>
+          {name}
+        </b>
+        <span className="klein gedaempft">
+          {zahl(soll)} {soll === 1 ? "Lerntag" : "Lerntage"}
+        </span>
+        {posten.length > 0 && (
+          <span className="home-fach-zahl klein gedaempft">
+            {erledigt} von {posten.length} erledigt
+          </span>
+        )}
+      </div>
+      {jetzt && posten.length > 0 && <Balken anteil={erledigt / posten.length} farbe={info?.farbe} name={`${name} diese Woche`} />}
+      {posten.length > 0 ? (
+        <ul className="home-liste home-posten">
+          {posten.map((p) => (
+            <li key={p.id} className={p.fertig ? "fertig" : undefined}>
+              <input type="checkbox" aria-label={`${p.titel} abhaken`} checked={p.fertig} disabled={p.fertig} onChange={() => onAbhaken(p.id)} />
+              <button type="button" className="verweis" onClick={() => onOeffne(p.id)}>
+                {p.titel}
+              </button>
+              {heuteIds.has(p.id) && !p.fertig && <span className="home-heute-marke klein">heute</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="klein gedaempft">Zeit eingeplant, noch nichts Einzelnes.</p>
+      )}
+    </div>
+  );
+}
+
+/** One week of the plan: what is fixed in it, then the subjects side by side, always in the same columns. */
+function WocheBlock({
+  w,
+  seite,
+  faecher,
+  spalten,
+  fristen,
+  heuteIds,
+  kopf,
+  onAbhaken,
+  onOeffne,
+  onPlan,
+}: {
+  w: Woche;
+  seite: PlanSeiteDaten;
+  faecher: readonly FachZeile[];
+  spalten: readonly string[];
+  fristen: readonly Frist[];
+  heuteIds: ReadonlySet<string>;
+  /** Stands at the right of the head (this week: "Weiter"). */
+  kopf?: ReactNode;
+  onAbhaken: (id: string) => void;
+  onOeffne: (id: string) => void;
+  onPlan: () => void;
+}) {
+  const bis = iso(plus(datum(w.ab), 6));
+  const imWoche = (tag: string) => tag >= w.ab && tag <= bis;
+  const jetzt = imWoche(seite.tag);
+  const lerntage = Object.values(w.tage).reduce((s, a) => s + (a === "ganz" ? 1 : a === "halb" ? 0.5 : 0), 0);
+  const wann = (tag: string) => `${KURZ[datum(tag).getDay()]} ${datum(tag).getDate()}.`;
+  const fest = [
+    ...fristen.filter((f) => imWoche(f.tag)).map((f) => ({ tag: f.tag, text: f.titel, fach: f.fach, ersatz: f.fach_titel, pruefung: f.art === "termin" })),
+    ...(seite.plan?.meilensteine ?? [])
+      .filter((m) => imWoche(m.tag))
+      .map((m) => ({ tag: m.tag, text: `${m.titel}${m.bedingung ? `: ${m.bedingung}` : ""}`, fach: null, ersatz: null, pruefung: false })),
+  ].sort((a, b) => a.tag.localeCompare(b.tag));
+  const besonders = besondereTage(w);
+  const rest = seite.rest?.woche === w.ab ? seite.rest : null;
+  const name = w.titel ?? wochenName(w.ab, seite.tag);
+  return (
+    <section className={`home-woche${jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
+      <header className="home-woche-kopf">
+        <h2>{name}</h2>
+        <span className="klein gedaempft">
+          {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
+          {besonders ? ` · ${besonders}` : ""}
+        </span>
+        {kopf}
+      </header>
+      {fest.length > 0 && (
+        <ul className="home-fest klein">
+          {fest.map((t) => (
+            <li key={`${t.tag}${t.text}`} className={t.pruefung ? "pruefung" : undefined}>
+              <b>{wann(t.tag)}</b> <FachMarke faecher={faecher} id={t.fach} ersatz={t.ersatz} />
+              {t.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {w.faecher.length > 0 ? (
+        <div className="home-faecher" style={{ "--spalten": spalten.length } as CSSProperties}>
+          {spalten.map((id) => {
+            const f = w.faecher.find((x) => x.fach === id);
+            return f ? (
+              <FachZelle key={id} f={f} woche={w.ab} seite={seite} faecher={faecher} heuteIds={heuteIds} jetzt={jetzt} onAbhaken={onAbhaken} onOeffne={onOeffne} />
+            ) : (
+              // Keeps the subject's column, so a subject stands in the same place in every week.
+              <div key={id} className="home-fach-leer" aria-hidden="true" />
+            );
+          })}
+        </div>
+      ) : (
+        <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>
+      )}
+      {rest && (
+        <p className="home-rest-zeile klein">
+          Offen am Ende der Woche:{" "}
+          {rest.faecher.map((f, i) => (
+            <span key={f.fach}>
+              {i > 0 && ", "}
+              <FachMarke faecher={faecher} id={f.fach} />
+              {restText(f.offen_lerntage)}
+            </span>
+          ))}
+          .{" "}
+          <button type="button" className="verweis" onClick={onPlan}>
+            Im Plan klären
+          </button>
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function HomeHeute({
   heute,
   faecher,
@@ -199,7 +362,9 @@ export function HomeHeute({
   karten,
   vorschlaege,
   onGeaendert,
+  onPlan,
   api = tauriTagApi,
+  plan = tauriPlanApi,
 }: {
   heute: Heute;
   faecher: readonly FachZeile[];
@@ -208,19 +373,27 @@ export function HomeHeute({
   vorschlaege: number;
   /** Reads Home anew after a tick or a new deadline: the core decides what is done. */
   onGeaendert: () => Promise<void>;
+  /** Opens the tab behind this one: why the plan is as it is. */
+  onPlan: () => void;
   api?: TagApi;
+  plan?: PlanApi;
 }) {
   const nav = useNavigation();
-  const [woche, setWoche] = useState<WocheStand | null>(null);
+  const [seite, setSeite] = useState<PlanSeiteDaten | null>(null);
+  const [planFehler, setPlanFehler] = useState<string | null>(null);
   const [weiter, setWeiter] = useState<VorschlagPunkt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [fristTag, setFristTag] = useState<string | null>(null);
 
   useEffect(() => {
     let aktuell = true;
-    api.woche().then(
-      (w) => aktuell && setWoche(w),
-      () => {},
+    plan.seite().then(
+      (s) => {
+        if (!aktuell) return;
+        setSeite(s);
+        setPlanFehler(null);
+      },
+      (e) => aktuell && setPlanFehler(String(e)),
     );
     api.ziel(null).then(
       (z) => aktuell && setWeiter(z),
@@ -229,7 +402,7 @@ export function HomeHeute({
     return () => {
       aktuell = false;
     };
-  }, [api, heute]);
+  }, [api, plan, heute]);
 
   async function abhaken(id: string) {
     setFehler(null);
@@ -241,18 +414,52 @@ export function HomeHeute({
     }
   }
 
-  async function oeffnePunkt(p: TagesPunkt) {
+  async function oeffnePunkt(id: string) {
     setFehler(null);
     try {
-      const ziel = await api.ziel(p.id);
+      const ziel = await api.ziel(id);
       if (ziel) oeffneZiel(nav, ziel);
     } catch (e) {
       setFehler(String(e));
     }
   }
 
-  const tag = heute.dein_tag;
-  const geschafft = tag.filter((p) => p.erledigt).length;
+  const wochen = seite?.plan?.wochen ?? [];
+  const endeVon = (w: Woche) => iso(plus(datum(w.ab), 6));
+  const kommend = seite ? wochen.filter((w) => endeVon(w) >= seite.tag) : [];
+  const frueher = seite ? wochen.filter((w) => endeVon(w) < seite.tag) : [];
+  const pausiert = seite?.fortschritt?.pausierte_faecher ?? [];
+  // Every subject of the plan gets one column, in the order of the Cortex overview.
+  const spalten = [...new Set(wochen.flatMap((w) => w.faecher.map((f) => f.fach)))]
+    .filter((id) => !pausiert.includes(id))
+    .sort((a, b) => (fachVon(faecher, a)?.rang ?? 999) - (fachVon(faecher, b)?.rang ?? 999));
+  const imPlan = new Set(wochen.flatMap((w) => w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id))));
+  const heuteIds = new Set(heute.dein_tag.map((p) => p.id));
+  // What he picked for today outside the plan (a to-do, a sheet): the weeks cannot mark it.
+  const ausserdem: TagesPunkt[] = heute.dein_tag.filter((p) => !imPlan.has(p.id));
+  const weiterKnopf = weiter && weiter.ziel.art !== "todo" && (
+    <span className="home-weiter">
+      <span className="klein gedaempft">{weiter.titel}</span>
+      <button type="button" className="primaer" onClick={() => oeffneZiel(nav, weiter)}>
+        Weiter
+      </button>
+    </span>
+  );
+  const wocheBlock = (w: Woche, i: number) => (
+    <WocheBlock
+      key={w.ab}
+      w={w}
+      seite={seite!}
+      faecher={faecher}
+      spalten={spalten}
+      fristen={heute.fristen}
+      heuteIds={heuteIds}
+      kopf={i === 0 ? weiterKnopf : undefined}
+      onAbhaken={(id) => void abhaken(id)}
+      onOeffne={(id) => void oeffnePunkt(id)}
+      onPlan={onPlan}
+    />
+  );
   const fristen = heute.fristen.filter((f) => f.art !== "termin");
   const naechsteFrist = fristen.find((f) => f.tage >= 0) ?? fristen[0] ?? null;
   const gewaehlteFristen = fristTag ? heute.fristen.filter((f) => f.tag === fristTag) : [];
@@ -262,77 +469,66 @@ export function HomeHeute({
   return (
     <div className="home-aufbau">
       <div className="home-gitter">
-        {/* Left: Dein Tag with Diese Woche integrated inside one calm block. */}
-        <div className="home-links">
-          <section className="home-karte" data-testid="home-tag" aria-labelledby="home-tag-h">
-            <div className="home-karte-kopf">
-              <h2 id="home-tag-h">
-                Dein <em className="titelwort">Tag</em>
-              </h2>
-              {tag.length > 0 && (
-                <small className="klein gedaempft">
-                  {geschafft} von {tag.length} geschafft
-                </small>
-              )}
-            </div>
-
-            {tag.length > 0 ? (
-              <>
-                <Balken anteil={geschafft / tag.length} name="Dein Tag geschafft" />
-                <ul className="home-liste">
-                  {tag.map((p) => (
-                    <li key={p.id} className={p.erledigt ? "fertig" : undefined}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${p.titel} abhaken`}
-                        checked={p.erledigt}
-                        disabled={p.erledigt || !p.abhakbar}
-                        onChange={() => void abhaken(p.id)}
-                      />
-                      <button type="button" className="verweis" onClick={() => void oeffnePunkt(p)}>
-                        <FachMarke faecher={faecher} id={p.fach} ersatz={p.fach_titel} />
-                        {p.titel}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (
-              <p className="klein gedaempft">Für heute ist nichts gewählt.</p>
-            )}
-
-            {weiter && weiter.ziel.art !== "todo" && (
-              <p className="home-weiter">
-                <button type="button" className="primaer" onClick={() => oeffneZiel(nav, weiter)}>
-                  Weiter
+        {/* Left: the weeks of the plan from this one on, each subject with its single posten. */}
+        <div className="home-links" data-testid="home-tag">
+          {fehler && (
+            <p className="klein fehler" role="alert">
+              {fehler}
+            </p>
+          )}
+          {ausserdem.length > 0 && (
+            <section className="home-ausserdem" aria-label="Heute außerdem">
+              <span className="klein gedaempft">Heute außerdem</span>
+              <ul className="home-liste">
+                {ausserdem.map((p) => (
+                  <li key={p.id} className={p.erledigt ? "fertig" : undefined}>
+                    <input
+                      type="checkbox"
+                      aria-label={`${p.titel} abhaken`}
+                      checked={p.erledigt}
+                      disabled={p.erledigt || !p.abhakbar}
+                      onChange={() => void abhaken(p.id)}
+                    />
+                    <button type="button" className="verweis" onClick={() => void oeffnePunkt(p.id)}>
+                      <FachMarke faecher={faecher} id={p.fach} ersatz={p.fach_titel} />
+                      {p.titel}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {planFehler ? (
+            <p className="fehler" role="alert">
+              Der Plan konnte nicht gelesen werden: {planFehler}
+            </p>
+          ) : !seite ? (
+            <p className="gedaempft">Der Plan wird gelesen …</p>
+          ) : !seite.plan ? (
+            <section className="home-woche" data-testid="home-woche">
+              <h2>Noch nichts geplant</h2>
+              <p className="gedaempft">Hier stehen deine Wochen, sobald es einen Plan gibt: je Fach die einzelnen Aufgaben und Kapitel.</p>
+              <p className="home-ohne-plan">
+                {/* One main button per view: with something to go on with, that is "Weiter". */}
+                <button type="button" className={weiterKnopf ? undefined : "primaer"} onClick={onPlan}>
+                  Plan schreiben
                 </button>
-                <span className="klein gedaempft">{weiter.titel}</span>
+                {weiterKnopf}
               </p>
-            )}
-            {fehler && (
-              <p className="klein fehler" role="alert">
-                {fehler}
-              </p>
-            )}
-
-            {/* Integrated week progress right below today's slice. */}
-            <div className="home-woche-innen" data-testid="home-woche" aria-labelledby="home-woche-h">
-              <div className="home-karte-kopf">
-                <h3 id="home-woche-h">Diese Woche</h3>
-                {woche && (
-                  <small className="klein gedaempft">
-                    {wochenText(woche.ab)} · {woche.verfuegbar_lerntage.toLocaleString("de-AT", { maximumFractionDigits: 1 })}{" "}
-                    {woche.verfuegbar_lerntage === 1 ? "Lerntag" : "Lerntage"}
-                  </small>
-                )}
-              </div>
-              {woche && woche.faecher.length > 0 ? (
-                <WocheBalken woche={woche} faecher={faecher} rest />
-              ) : (
-                <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>
+            </section>
+          ) : (
+            <div className="home-wochen" data-testid="home-woche">
+              {kommend.length > 0 ? kommend.map(wocheBlock) : <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>}
+              {frueher.length > 0 && (
+                <details className="home-frueher">
+                  <summary className="klein gedaempft">
+                    Frühere Wochen ({frueher.length})
+                  </summary>
+                  {[...frueher].reverse().map((w) => wocheBlock(w, -1))}
+                </details>
               )}
             </div>
-          </section>
+          )}
         </div>
 
         {/* Right: scrollable single-month deadline calendar + Prüfungen. */}
@@ -430,14 +626,12 @@ export function HomeHeute({
                 {pruefungen.map(({ fach: f }) => {
                   const b = bereit[f.id];
                   const name = fachVon(faecher, f.id)!;
-                  const offen = woche?.faecher.find((w) => w.fach === f.id)?.offen_lerntage;
                   return (
                     <li key={f.id}>
                       <button type="button" className="verweis" onClick={() => nav.oeffneFach({ fach: f.id })}>
                         <b style={{ color: name.farbe } as CSSProperties}>{name.name}</b> · {todoBisText(f.termin!)}
                       </button>
                       <span className="klein gedaempft">{inTagen(f.tage_bis!)}</span>
-                      {offen !== undefined && <span className="home-rest klein gedaempft">{restText(offen)}</span>}
                       {b && b.muss > 0 && (
                         <span className="home-bereit">
                           <Balken anteil={b.bereit / b.muss} farbe={name.farbe} name={`${name.name} allein gekonnt`} />

@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLektionImChat } from "../brett/lektion";
+import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
 import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
@@ -232,6 +233,9 @@ export function Shell({ inhalt, start = "heute" }: Props) {
           <HansLeiste ansicht={z.ansicht} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
         </NavigationKontext.Provider>
       )}
+      <NavigationKontext.Provider value={navigation}>
+        <StartFenster />
+      </NavigationKontext.Provider>
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
       {!z.fokus && <UpdateHinweis />}
       <FeedbackOverlay

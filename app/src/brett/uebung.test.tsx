@@ -19,6 +19,7 @@ import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
 import { Steckplatz } from "../design/steckplatz";
 import { nummern, UebungFenster } from "./UebungFenster";
+import { StartFenster } from "./StartFenster";
 import { WhiteboardKopf } from "./Uebersicht";
 import { werkzeug } from "./werkzeug";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -112,12 +113,15 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await waehle("Welche Aufgaben?", 1);
     expect(knopf("Weiter").disabled).toBe(true);
     await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "1 und 3");
-    await waehle("Davor", 1);
-    await waehle("Rechnen", 1);
+    await waehle("Womit anfangen?", 1);
+    await waehle("Wer rechnet?", 1);
     await klick("Weiter");
-    expect(document.body.textContent).toContain("Übungsblatt 5 · Aufgabe 1, 3 · zuerst die Theorie dazu · nur zeigen, was zu rechnen ist");
+    expect(document.body.textContent).toContain("Übungsblatt 5 · Aufgabe 1, 3 · Erst die Theorie · Nur den Weg zeigen");
     await klick("Los");
     expect(aufrufe("tutor_uebung_vorbereiten")[0].wunsch).toEqual({ cortex: "T3", blatt: "D5", aufgaben: [1, 3], theorie_zuerst: true, selbst: false });
+    // What he does shows as a line that runs; nothing has its tick yet.
+    const zeilen = () => [...document.querySelectorAll(".lektion-schritt")].map((z) => [z.textContent, z.hasAttribute("data-fertig")]);
+    expect(zeilen()).toEqual([["Das Blatt wird gelesen …", false]]);
 
     await act(async () =>
       bereit({
@@ -127,13 +131,46 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
         chat: "C1",
       }),
     );
-    expect(document.body.textContent).toContain("✓ „Blatt 5“: 2 Aufgaben, 2 Teilaufgaben");
+    // Done lines keep their tick and stay.
+    expect(zeilen()).toEqual([
+      ["Übungsblatt 5.pdf gelesen", true],
+      ["„Blatt 5“ geplant: 2 Aufgaben, 2 Teilaufgaben", true],
+      ["Bereit.", true],
+    ]);
     await klick("Go");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ chat: "C1", wunsch: { blatt: "D5" }, plan: { titel: "Blatt 5" } });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "NEU", titel: "Blatt 5" });
     // "Weiter" of the exercise is the lesson's command; the core starts the first part.
     expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({ brett: "NEU", nochmal: false });
     expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("closed while he prepares, the window is only put away and works on; the store says where it stands (4. 12.)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_uebung_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    lektionFenster.oeffne({ datei: "D5", uebung: true });
+    await act(async () => root.render(<StartFenster />));
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    expect(document.body.textContent).toContain("Du kannst das Fenster schließen, er arbeitet weiter.");
+    const schleier = () => document.querySelector<HTMLElement>('[data-testid="dialog-schleier"]')!;
+    await act(async () => knopf("×").click());
+    expect(schleier().hidden).toBe(true);
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
+    expect(lektionFenster.lauf()).toEqual({ was: "Übung", art: "laeuft" });
+
+    await act(async () => bereit({ plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 2: Gas" }] }, gelesen: [], antwort: ergebnis("…"), chat: "C1" }));
+    expect(lektionFenster.lauf()).toEqual({ was: "Übung", art: "bereit" });
+    // The header brings it back, with what he prepared.
+    act(() => lektionFenster.setzeKlein(false));
+    expect(schleier().hidden).toBe(false);
+    expect(document.body.textContent).toContain("Bereit.");
+    // „Abbrechen“ throws it away for good.
+    await klick("Abbrechen");
+    expect(lektionFenster.zustand()).toBeNull();
+    expect(lektionFenster.lauf()).toBeNull();
   });
 
   it("one task found is „1 Aufgabe“, also when ready (Z2, 31)", async () => {
@@ -149,9 +186,9 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Weiter");
     await klick("Los");
     await act(async () => kanal.onmessage?.({ text: "1. Aufgabe 2: Gas\n" }));
-    expect(document.body.textContent).toContain("1 Aufgabe gefunden …");
+    expect(document.body.textContent).toContain("1 Aufgabe gefunden, er plant weiter …");
     await act(async () => bereit({ plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 2: Gas" }] }, gelesen: [], antwort: ergebnis("…"), chat: "C1" }));
-    expect(document.body.textContent).toContain("✓ „Blatt 5“: 1 Aufgabe");
+    expect(document.body.textContent).toContain("„Blatt 5“ geplant: 1 Aufgabe");
     expect(document.body.textContent).not.toContain("1 Aufgaben");
   });
 
@@ -160,7 +197,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.whiteboards_liste = () => [{ id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "" }];
     befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [] });
     befehle.dateien_vaults = () => [];
-    await act(async () => root.render(<WhiteboardKopf />));
+    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     // The way in is the menu of the plus in the head (3. 12.), no button of its own any more.
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf")?.textContent).toContain("T3")));
     await act(async () => ziel.querySelector<HTMLButtonElement>('button[aria-label="Neu oder öffnen"]')!.click());
@@ -337,7 +374,7 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
 
   it("„ich will Blatt 5 rechnen“: the line opens the exercise's window with that sheet, once", async () => {
     befehle.tutor_uebung_im_chat = () => ({ datei: "D5", blatt: "Übungsblatt 5.pdf", cortex: "T3" });
-    await act(async () => root.render(<WhiteboardKopf />));
+    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ datei: "D5", cortex: "T3", uebung: true });
@@ -353,7 +390,7 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
   it("a window open: the line waits and opens the exercise's window after it closes", async () => {
     // Another line than above: the module keeps the last one seen.
     befehle.tutor_uebung_im_chat = () => ({ datei: "D1", blatt: "Skriptum.pdf", cortex: "T3" });
-    await act(async () => root.render(<WhiteboardKopf />));
+    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     act(() => lektionFenster.oeffne({ cortex: "T3" }));
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ cortex: "T3" });
@@ -364,7 +401,7 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
 
   it("no line, nothing opens", async () => {
     befehle.tutor_uebung_im_chat = () => null;
-    await act(async () => root.render(<WhiteboardKopf />));
+    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     await zeile();
     expect(lektionFenster.zustand()).toBeNull();
     expect(aufrufe("tutor_uebung_im_chat")).toHaveLength(1);

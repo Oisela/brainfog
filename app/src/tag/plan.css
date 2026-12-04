@@ -1,9 +1,6 @@
-/* Home, tab "Plan" (0.8.20, S3): the weeks as a path (date, drawn circle on a line, the week in
-   words), the small calendar beside it, and "Mit dem Tutor planen". Nothing has a fixed width: a
-   narrow window puts the calendar under the path, never beside it out of view (Testpunkt 26). */
-.home-reiter {
-  margin-bottom: var(--s4);
-}
+/* Home, the tab behind "Geplant" (4. 12.): why the plan is as it is. Per subject what it aims
+   at, then the reasons, beside them his learning days in a small calendar. Nothing has a fixed width:
+   a narrow window puts the calendar below, never beside it out of view (Testpunkt 26). */
 .plan {
   display: grid;
   gap: var(--s4);
@@ -15,9 +12,6 @@
   align-items: center;
   gap: var(--s3);
   margin: 0;
-}
-.plan-unter {
-  margin-bottom: var(--s2);
 }
 .plan-zwei {
   display: grid;
@@ -31,143 +25,70 @@
   }
 }
 
-/* ---- The path ---- */
-.plan-weg {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* ---- Why: the subjects, then the reasons, in as many columns as fit ---- */
+.plan-warum {
   display: grid;
+  gap: var(--s6);
   min-width: 0;
 }
-.plan-woche {
-  display: grid;
-  grid-template-columns: 6.5em var(--s8) minmax(0, 1fr);
-  gap: 0 var(--s3);
-  padding: var(--s3) var(--s3) var(--s4);
-  min-width: 0;
-}
-.plan-wann {
-  padding-top: var(--s1);
-}
-.plan-knoten {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.plan-knoten .kreis {
-  width: var(--s6);
-  height: var(--s6);
-  flex: none;
-}
-/* The line between circles: drawn in the past, dotted in what is still to come. */
-.plan-knoten::after {
-  content: "";
-  flex: 1;
-  margin-top: var(--s1);
-  border-left: 2px solid color-mix(in srgb, var(--ink) 45%, transparent);
-}
-.plan-geplant .plan-knoten::after {
-  border-left-style: dotted;
-}
-.plan-woche:last-child .plan-knoten::after {
-  display: none;
-}
-/* What is planned is lighter; what is done stays strong. */
-.plan-geplant .plan-inhalt {
-  color: color-mix(in srgb, var(--ink) 72%, var(--sheet));
-}
-.plan-inhalt {
-  display: grid;
-  gap: var(--s1);
-  min-width: 0;
-}
-.plan-inhalt > p,
-.plan-inhalt > h3 {
-  margin: 0;
-}
-.plan-chip {
-  font-weight: 600;
-}
-.plan-posten {
-  display: grid;
-  gap: var(--s2);
-  margin-top: var(--s1);
-}
-.plan-fach-block {
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--cortex, var(--rule));
-  border-radius: var(--r-sm);
-  background: var(--paper);
-  display: grid;
-  gap: var(--s1);
-}
-.plan-fach-zeile {
+.plan-warum-kopf {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s2);
-  align-items: baseline;
-  margin: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
 }
-.plan-fach-zahl {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-}
-.plan-fach-liste,
-.plan-fest-liste {
-  list-style: none;
+.plan-warum-kopf h2 {
   margin: 0;
-  padding: 0;
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  min-width: 0;
+}
+.plan-faecher,
+.plan-gruende {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--s5) var(--s6);
+}
+.plan-gruende {
+  padding-top: var(--s5);
+  border-top: 1px solid var(--rule);
+}
+.plan-fach,
+.plan-gruende > section {
+  min-width: 0;
+}
+.plan-fach h3,
+.plan-gruende h3,
+.plan-seite-rechts h2 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  font-weight: 600;
+}
+.plan-fach h3 > span {
+  font-weight: 400;
+}
+.plan-fach-angaben {
+  margin: 0;
   display: grid;
   gap: 2px;
 }
-.plan-posten-zeile {
-  display: flex;
-  align-items: center;
+.plan-fach-angaben > div {
+  display: grid;
+  grid-template-columns: var(--s16) minmax(0, 1fr);
   gap: var(--s2);
-  padding: 3px var(--s1);
-  border-radius: 4px;
-  cursor: pointer;
-  overflow-wrap: anywhere;
 }
-.plan-posten-zeile:hover {
-  background: var(--faint);
-}
-.plan-posten-zeile input[type="checkbox"] {
-  accent-color: var(--cortex, var(--accent));
-  flex: none;
-}
-.plan-fach-liste li.fertig .plan-posten-zeile {
+.plan-fach-angaben dt {
   color: var(--muted);
-  text-decoration: line-through;
-  cursor: default;
 }
-.plan-fach-liste li.fertig .plan-posten-zeile:hover {
-  background: none;
-}
-.plan-posten-zeile .tinte {
-  display: none;
-}
-.plan-fest-liste {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s1);
-}
-.plan-fest {
-  padding: 2px var(--s2);
-  border: 1px solid color-mix(in srgb, var(--due) 45%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--due) 8%, var(--sheet));
-  color: var(--due);
-  font-size: var(--t-xs);
-}
-.plan-tage {
+.plan-fach-angaben dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .plan-rest {
   display: grid;
   gap: var(--s2);
-  margin-top: var(--s2);
 }
 .plan-rest p,
 .plan-rest-knoepfe {
@@ -179,15 +100,6 @@
   align-items: center;
   gap: var(--s2) var(--s3);
 }
-@keyframes plan-blitz {
-  from {
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
-  }
-}
-.plan-woche.blitz {
-  animation: plan-blitz 1.2s ease;
-}
-
 /* ---- Small calendar with real boxes ---- */
 .plan-seite-rechts {
   display: grid;
@@ -212,13 +124,10 @@
   padding: 0;
   min-width: 0;
 }
-.plan-tage-gitter > button {
+.plan-tage-gitter > [aria-label] {
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   background: var(--sheet);
-  color: inherit;
-  font-weight: 400;
-  cursor: pointer;
 }
 .plan-wt {
   color: var(--muted);
@@ -255,16 +164,6 @@
   height: 1em;
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
-}
-
-/* ---- Overview ---- */
-.plan-uebersicht {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr));
-  gap: var(--s4) var(--s8);
-}
-.plan-uebersicht h2 {
-  margin: 0 0 var(--s2);
 }
 
 /* ---- With the tutor ---- */
@@ -373,24 +272,12 @@
 }
 
 /* This week: a quiet tint at the same depth as every other week, so the line runs straight. */
-.plan-woche.plan-jetzt {
-  border-radius: 6px;
-  background: var(--sheet);
-  box-shadow: inset 0 0 0 1px var(--rule);
-}
 /* Tabs without a line across the page: only the chosen one is underlined, close above its content. */
-.home-reiter,
-.plan-unter {
-  border-bottom: 0;
-}
 .home-reiter {
+  border-bottom: 0;
   margin-bottom: var(--s2);
 }
-.plan-unter {
-  margin-bottom: 0;
-}
 /* The underline close below the word, as in the head of the app (3. 12.). */
-.home-reiter > button,
-.plan-unter > button {
+.home-reiter > button {
   padding: 0 0 3px;
 }

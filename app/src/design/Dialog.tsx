@@ -57,6 +57,8 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
   fangTasten?: boolean;
   /** Whether to portal the dialog to document.body. Default: false. */
   portal?: boolean;
+  /** Out of sight but still mounted, so what runs inside goes on. Default: false. */
+  versteckt?: boolean;
   /** Dialog content. */
   children?: ReactNode;
 }
@@ -79,6 +81,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     fallbackFokus,
     fangTasten = false,
     portal = false,
+    versteckt = false,
     className,
     role = "dialog",
     children,
@@ -110,8 +113,11 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     if (!container) return;
     stapel.push(container);
 
+    // React's autoFocus sets no attribute, it focuses on mount: a field that asked for it keeps the focus.
+    const drin = container.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const ziel =
       fokusAufRef.current?.current ??
+      drin ??
       container.querySelector<HTMLElement>("[autofocus]") ??
       focusableElements(container)[0] ??
       container;
@@ -197,6 +203,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       aria-label={label}
       className={schleier ? (className ? `dialog ${className}` : "dialog") : className}
       tabIndex={-1}
+      hidden={!schleier && versteckt}
       {...rest}
     >
       {children}
@@ -207,6 +214,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     <div
       className={schleierKlasse ? `dialog-schleier ${schleierKlasse}` : "dialog-schleier"}
       data-testid="dialog-schleier"
+      hidden={versteckt}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           schliessenRef.current?.();

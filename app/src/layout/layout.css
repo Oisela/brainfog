@@ -11,8 +11,8 @@
 }
 
 /* The narrow header with the five places (UI-G-1, entwuerfe/gesamt): the word mark, to learn on the
-   left, the workshop on the right behind a rule. It stands on the paper itself, with a drawn line
-   below (.tinte-unter). The current place is marked like a tab: word in ink, a bar in the accent. */
+   left, the workshop on the right behind a rule. It has the plain light surface of a sheet, not the
+   dotted paper (4. 12.), with a drawn line below (.tinte-unter). The current place is marked like a tab: word in ink, a bar in the accent. */
 .kopfzeile {
   flex: none;
   display: flex;
@@ -21,6 +21,7 @@
   min-height: calc(var(--knopf-h) + 2px);
   padding: 0 var(--s3) var(--s1);
   font-family: var(--sans);
+  background: var(--sheet);
   /* Above the main area, below full-surface modes like the mock exam (--z-vollbild). */
   position: relative;
   z-index: var(--z-leiste);
@@ -112,6 +113,26 @@
   margin: 0;
   padding: 0;
 }
+/* The preparation of a lesson or exercise (LaufMarke): a quiet chip, green once it is ready. */
+.kopf-lauf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  border-color: var(--rule);
+  background: var(--sheet);
+  font-size: var(--t-s);
+  white-space: nowrap;
+}
+.kopf-lauf[data-art="bereit"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.kopf-lauf[data-art="wartet"] {
+  border-color: var(--due);
+  color: var(--due);
+}
 .kopf-knopf {
   display: inline-flex;
   align-items: center;
@@ -158,6 +179,12 @@
   padding: 0 var(--seite-rand);
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
+  /* Stays where it is: above a view that fills the main area (the cards of "Wiederholen") and while
+     the overview scrolls (4. 12.). */
+  position: sticky;
+  top: 0;
+  z-index: var(--z-leiste);
+  background: var(--sheet);
 }
 .ablage-reihe .ort {
   min-height: var(--knopf-h-klein);
@@ -318,7 +345,7 @@ body:has(.testvault-streifen) .live-marke {
 
 /* Hans' bar (UI-G-2, tutor/frei/HansLeiste) stands at the bottom of the places to learn: what floats
    in the bottom corner sits above it instead of over its field. --leiste-unten is measured. */
-:root:has(.hans-leiste) :is(.feedback, .update-hinweis, .start-hinweis, .gedanke-leiste, .buehne-hinweis, .vorschlaege-panel) {
+:root:has(.hans-leiste) :is(.feedback, .start-hinweis, .gedanke-leiste, .buehne-hinweis, .vorschlaege-panel) {
   bottom: calc(var(--leiste-unten, 0px) + var(--s4));
 }
 /* The switcher for design proposals in the test-vault strip (dev/Variante.tsx, dev server only). */

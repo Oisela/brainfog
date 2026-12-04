@@ -53,24 +53,17 @@
   border-bottom: 0;
 }
 
-/* Moon & stars sleep button pinned cleanly to the far top-right corner. */
+/* "Schluss für heute": the one quiet action of the title row, a small button like any other. */
 .heute-schluss-knopf {
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  min-height: 0;
-  padding: 0;
-  border-radius: 50%;
-  border-color: var(--rule);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  font-size: var(--t-s);
   color: var(--muted);
-  background: transparent;
+  white-space: nowrap;
 }
 .heute-schluss-knopf:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--ink);
 }
 
 .heute-knoepfe {

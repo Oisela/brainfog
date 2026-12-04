@@ -5,11 +5,11 @@
 # UI aus dem Entwicklermodus 3./4. 12., Umstellung auf Tokens: Issue #1315
 farben_hex=38
 farben_rgb=19
-abstaende_px=144
+abstaende_px=143
 schriftgroessen_px=25
 z_index=4
 outline_none=15
 transition_all=0
 # 9: der schwebende Hinweis der Bühne (buehne/buehne.css, D11: Platz in --ecke-rechts, geprüft in layout/ecke.test.ts)
 # 10: der getragene PDF-Ausschnitt (ansichten/probepruefung.css .pdf-getragen, A8) folgt dem Zeiger aus der Seitenleiste aufs Whiteboard, in Fensterkoordinaten
-position_fixed=11
+position_fixed=10

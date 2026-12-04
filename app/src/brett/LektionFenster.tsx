@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { whiteboardOeffnen } from "./api";
 import {
   abspiel,
@@ -16,6 +16,7 @@ import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
+import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
@@ -35,20 +36,34 @@ import "./lektion.css";
 const SEITEN = ["Quellen", "Stil", "Start"] as const;
 
 const SPRACHE: [LektionSprache, string][] = [
-  ["einfach", "einfach"],
-  ["normal", "normal"],
-  ["fachlich", "fachlich"],
+  ["einfach", "Einfach"],
+  ["normal", "Normal"],
+  ["fachlich", "Fachlich"],
 ];
 const NAEHE: [LektionNaehe, string][] = [
-  ["genau", "genau wie dort"],
-  ["darueber", "darüber hinaus"],
-  ["uebersicht", "stark vereinfacht, als Übersicht"],
+  ["genau", "Genau wie dort"],
+  ["darueber", "Darüber hinaus"],
+  ["uebersicht", "Übersicht"],
 ];
 const GENAU: [Genauigkeit, string][] = [
-  ["kurz", "kurz"],
-  ["normal", "normal"],
-  ["streng", "streng"],
+  ["kurz", "Kurz"],
+  ["normal", "Normal"],
+  ["streng", "Streng"],
 ];
+
+/** One line of what he does while preparing: it runs, then it has its tick and stays (4. 12.). */
+export function Schritt({ fertig = false, children }: { fertig?: boolean; children: ReactNode }) {
+  return (
+    <li className={fertig ? "lektion-schritt" : "lektion-schritt laeuft"} data-fertig={fertig || undefined}>
+      <span className="lektion-schritt-zeichen" aria-hidden="true">
+        {fertig ? <Haken zieht /> : <span className="dreht" />}
+      </span>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+const schritteText = (n: number) => (n === 1 ? "1 Schritt" : `${n} Schritte`);
 
 const dateiname = (pfad: string) => pfad.split("/").pop()!;
 export const name = (pfad: string) =>
@@ -85,10 +100,10 @@ function fortschrittText(
     }
     return `${aktion} …`;
   }
-  if (schritteGeplant > 0) return `${schritteGeplant} Schritte geplant …`;
+  if (schritteGeplant > 0) return `${schritteText(schritteGeplant)} geplant, er schreibt weiter …`;
   return gelesenAnzahl === 0
-    ? "Quelle lesen …"
-    : "Er liest die Quellen und plant …";
+    ? "Die Quellen werden gelesen …"
+    : "Die Lektion wird geplant …";
 }
 
 /** The chip value of "Weiß ich nicht mehr", next to the answers' indices. */
@@ -171,8 +186,12 @@ export interface Vorbereiter<W> {
  * Los and Go of a window in `lektionFenster`, the same for lesson and exercise: Los prepares in a
  * chat of its own, Go makes the new board and asks for its first dot; closing without Go goes back.
  */
-export function useVorbereiten<W>(api: Vorbereiter<W>) {
+export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung" = "Lektion") {
   const [lauf, setLauf] = useState<Lauf | null>(null);
+  const klein = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.klein);
+  // Put away and no run any more: it ended in an error or a question, so the header says it waits.
+  const stand = lauf?.art === "bereit" ? "bereit" : lauf ? "laeuft" : klein ? "wartet" : null;
+  useEffect(() => lektionFenster.melde(stand && { was, art: stand }), [stand, was]);
   const [fehler, setFehler] = useState<string | null>(null);
   // LZ1: a question back instead of a plan; the lesson window asks it, the exercise shows the error.
   const [rueckfrage, setRueckfrage] = useState<string | null>(null);
@@ -214,6 +233,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>) {
 
   // Closing unmounts the window; its cleanup above aborts and goes back.
   const zu = () => lektionFenster.schliesse();
+  // The cross, Esc and a click beside the window: while a preparation runs or is ready they only put
+  // the window away, he gets it back from the header; "Abbrechen" is the way to stop it.
+  const ablegen = () => {
+    if (!lauf) return zu();
+    (document.activeElement as HTMLElement | null)?.blur();
+    lektionFenster.setzeKlein(true);
+  };
 
   function abbrechen() {
     abgebrochen.current = true;
@@ -315,7 +341,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>) {
     }
   }
 
-  return { lauf, setLauf, fehler, setFehler, rueckfrage, zu, abbrechen, los, go };
+  return { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go };
 }
 
 /**
@@ -339,7 +365,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     naehe: "genau",
     genauigkeit: "normal",
   });
-  const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, abbrechen, los, go } =
+  const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go } =
     useVorbereiten(lektionApi);
   const [antwort, setAntwort] = useState("");
   const [jetzt, setJetzt] = useState(() => Date.now());
@@ -489,9 +515,9 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
     wunsch.bereiche?.length ? `Seiten ${wunsch.bereiche.map(spanne).join(", ")}` : "",
     wunsch.was,
-    `${SPRACHE.find(([w]) => w === stil.sprache)![1]}e Sprache`,
-    NAEHE.find(([w]) => w === stil.naehe)![1],
-    GENAU.find(([w]) => w === stil.genauigkeit)![1],
+    `${SPRACHE.find(([w]) => w === stil.sprache)![1].toLowerCase()}e Sprache`,
+    NAEHE.find(([w]) => w === stil.naehe)![1].toLowerCase(),
+    GENAU.find(([w]) => w === stil.genauigkeit)![1].toLowerCase(),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -583,7 +609,8 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     <Dialog
       className="lektion-fenster"
       label="Lektion erstellen"
-      onSchliessen={zu}
+      onSchliessen={ablegen}
+      versteckt={klein}
       portal
     >
       <header className="lektion-kopf">
@@ -592,11 +619,12 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
           type="button"
           className="mit-symbol"
           aria-label="Schließen"
-          onClick={zu}
+          onClick={ablegen}
         >
           ×
         </button>
       </header>
+      <p className="lektion-erklaert">Der Tutor erklärt dir ein Thema aus deinen Quellen, Schritt für Schritt.</p>
       <div className="lektion-rumpf">
         <ol className="lektion-schiene" aria-label="Seiten">
           {SEITEN.map((t, i) => (
@@ -694,47 +722,48 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
                 <ProbeLaeufer beiPlan={setAbschnittPlan} />
               )}
               {lauf && (
-                <div className="lektion-fortschritt" role="status">
-                  {abschnitte ? (
-                    // Honest (0.8.9, H5): full only once every section passed its probe.
-                    <span
-                      className={
-                        abschnitte.bereit >= abschnitte.geplant
-                          ? "lektion-balken voll"
-                          : "lektion-balken anteil"
-                      }
-                      role="progressbar"
-                      aria-label="Vorbereiten"
-                      aria-valuemin={0}
-                      aria-valuemax={abschnitte.geplant}
-                      aria-valuenow={abschnitte.bereit}
-                      style={
-                        {
-                          "--anteil": `${(100 * abschnitte.bereit) / abschnitte.geplant}%`,
-                        } as CSSProperties
-                      }
-                    />
-                  ) : (
-                    <span
-                      className={v ? "lektion-balken voll" : "lektion-balken"}
-                      role="progressbar"
-                      aria-label="Vorbereiten"
-                    />
-                  )}
-                  {abschnitte && (
-                    <p className="gedaempft">
-                      {abschnitte.bereit} von {abschnitte.geplant} Abschnitten
-                      bereit
-                    </p>
-                  )}
+                <div className="lektion-fortschritt">
+                  <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
+                    {gelesen.map((g) => (
+                      <Schritt key={g} fertig>
+                        {g}
+                      </Schritt>
+                    ))}
+                    {lauf.art === "liest" && (
+                      <Schritt>{fortschrittText(lauf.aktion, lauf.gelesen.length, zahlGeplant)}</Schritt>
+                    )}
+                    {v && (
+                      <Schritt fertig>
+                        „{v.plan.titel}“: {schritteText(v.plan.schritte.length)} geplant
+                        {teile ? `, ${teile === 1 ? "1 Teil" : `${teile} Teile`}` : ""}
+                      </Schritt>
+                    )}
+                    {abschnitte && (
+                      // Honest (0.8.9, H5): the tick only once every section passed its probe.
+                      <Schritt fertig={abschnitte.bereit >= abschnitte.geplant}>
+                        {abschnitte.bereit} von {abschnitte.geplant} Abschnitten bereit
+                        <span
+                          className={abschnitte.bereit >= abschnitte.geplant ? "lektion-balken voll" : "lektion-balken anteil"}
+                          role="progressbar"
+                          aria-label="Abschnitte"
+                          aria-valuemin={0}
+                          aria-valuemax={abschnitte.geplant}
+                          aria-valuenow={abschnitte.bereit}
+                          style={{ "--anteil": `${(100 * abschnitte.bereit) / abschnitte.geplant}%` } as CSSProperties}
+                        />
+                      </Schritt>
+                    )}
+                    {v && !unfertig && (
+                      <Schritt fertig>
+                        <b className="lektion-bereit">Bereit.</b>
+                      </Schritt>
+                    )}
+                    {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
+                  </ol>
                   {lauf.art === "liest" && (
                     <>
-                      <p className="gedaempft">
-                        {fortschrittText(
-                          lauf.aktion,
-                          lauf.gelesen.length,
-                          zahlGeplant,
-                        )}
+                      <p className="lektion-weiter">
+                        Du kannst das Fenster schließen, er arbeitet weiter. Oben in der Leiste holst du es zurück.
                       </p>
                       <p className="gedaempft lektion-live">
                         {lauf.text.length > 0 && stilleSek < 2
@@ -768,20 +797,6 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
                       )}
                     </>
                   )}
-                  {(v || gelesen.length > 0) && (
-                    <ul className="lektion-gelesen">
-                      {gelesen.map((g) => (
-                        <li key={g}>✓ {g}</li>
-                      ))}
-                      {v && (
-                        <li>
-                          ✓ „{v.plan.titel}“: {v.plan.schritte.length} Schritte
-                          geplant{teile ? `, ${teile} Teile` : ""}
-                        </li>
-                      )}
-                    </ul>
-                  )}
-                  {v && !unfertig && <p className="lektion-bereit">Bereit.</p>}
                   {unfertig &&
                     abschnitte!.abschnitte
                       .filter((a) => !a.bereit)
@@ -892,6 +907,17 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
         </div>
       </div>
       <footer className="lektion-fuss">
+        {/* The cross only puts the window away while he prepares; this stops it. */}
+        {lauf && (
+          <button
+            type="button"
+            className="lektion-abbrechen"
+            disabled={lauf.art === "go"}
+            onClick={lauf.art === "liest" ? abbrechen : zu}
+          >
+            Abbrechen
+          </button>
+        )}
         <button
           type="button"
           disabled={seite === 0 || liest}

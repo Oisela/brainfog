@@ -10,7 +10,7 @@ import { useZiehBreite } from "../layout/ziehbreite";
 import { NameFeld } from "../notizen/NotizBaum";
 import { Zeichen } from "../notizen/Zeichen";
 import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich } from "./abgleich";
-import { ArtZeichen, artWort } from "./ArtZeichen";
+import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { LektionDatei } from "./LektionDatei";
@@ -346,6 +346,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const o = { vault, pfad: k.pfad };
     const id = schluessel(o);
     const istAuf = auf.has(id) || suche.trim() !== "";
+    // The folders the app made and fills in a Cortex are no ordinary folders: they show their kind.
+    const appArt = cortex.includes(ordnerVon(k.pfad)) ? appOrdnerArt(k.name) : undefined;
     const menueZu = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -356,6 +358,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <li key={k.pfad}>
         <div
           className="baum-zeile explorer-ordner"
+          data-app-ordner={appArt}
           data-ablage-vault={vault}
           data-ablage-pfad={k.pfad}
           data-ablage-ziel={ueber === id ? "" : undefined}
@@ -363,14 +366,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <button
             className="baum-ordner"
             aria-expanded={istAuf}
-            title={cortex.includes(k.pfad) ? `${k.name} · Cortex` : k.name}
+            title={cortex.includes(k.pfad) ? `${k.name} · Cortex` : appArt ? `${k.name} · von der App verwaltet` : k.name}
             onClick={() => klappe(o)}
           >
             <span className="baum-pfeil" aria-hidden="true">
               <Zeichen name="pfeil" />
             </span>
+            {appArt && (
+              <span className="explorer-app-zeichen" aria-hidden="true">
+                <ArtZeichen art={appArt} />
+              </span>
+            )}
             <span className="baum-titel">{k.name}</span>
             {cortex.includes(k.pfad) && <span className="gedaempft">Cortex</span>}
+            {appArt && <span className="gedaempft">App</span>}
           </button>
           <button
             className="baum-knopf explorer-plus"
@@ -552,6 +561,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       return <p className="gedaempft explorer-leer">Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.</p>;
     }
     const art = endung(datei.pfad);
+    // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).
+    const kurz = art === "pdf";
     // At the open file of a Cortex (0.7, A5): the window of the lesson on the tutor page, this file ticked.
     const lektion = datei.cortex && (
       <button
@@ -565,7 +576,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         }}
       >
         <SymbolBild name="buch" />
-        Lektion
+        {!kurz && "Lektion"}
       </button>
     );
     // Beside it the exercise (0.7, A7): the window of the exercise, this file the sheet.
@@ -580,21 +591,31 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           geheZu("tutor");
         }}
       >
-        <SymbolBild name="stift" />
-        Übung
+        {/* The bar of a PDF has the pen as a tool already. */}
+        <SymbolBild name={kurz ? "aufgaben" : "stift"} />
+        {!kurz && "Übung"}
       </button>
     );
     // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing (0.7, Z3-A, point 1).
     const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
+    const warum = neuOffen ? `erst unter „Neu (${vorschlaege.length})“ zustimmen` : "erst in einen Cortex legen";
     const kopf = datei.cortex ? (
       <>
         {lektion}
         {uebung}
       </>
+    ) : kurz ? (
+      // Greyed out, the reason is the name the bar shows under the pointer.
+      <>
+        <button type="button" disabled aria-label={`Lektion daraus: ${warum}`} title={`Lektion daraus: ${warum}`}>
+          <SymbolBild name="buch" />
+        </button>
+        <button type="button" disabled aria-label={`Übung daraus: ${warum}`} title={`Übung daraus: ${warum}`}>
+          <SymbolBild name="aufgaben" />
+        </button>
+      </>
     ) : (
-      <span className="gedaempft klein">
-        {neuOffen ? `Für Lektion oder Übung erst unter „Neu (${vorschlaege.length})“ zustimmen.` : "Für Lektion oder Übung erst in einen Cortex legen."}
-      </span>
+      <span className="gedaempft klein">Für Lektion oder Übung {warum}.</span>
     );
     if (art === "pdf") {
       return (
