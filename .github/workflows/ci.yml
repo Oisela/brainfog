@@ -75,10 +75,10 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
-    # Linux: PC (self-hosted runner, user `server`) or GitHub, see RECHNER_* above. Windows unchanged.
+    # Linux: PC (self-hosted runner) or GitHub, see RECHNER_* above. Windows unchanged.
     runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_TEST == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
-    # PC schonen (PS1, the user 3. 12.): only one runner on the user's PC (kubuntu-pc-2 is off); every step
-    # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so his audio stays clean.
+    # Spare the self-hosted machine (PS1): only one runner there; every step
+    # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so the machine stays usable.
     # GitHub's Windows runner keeps its default shell; 4 is its core count anyway.
     env:
       CARGO_BUILD_JOBS: 4
@@ -88,8 +88,8 @@ jobs:
         shell: ${{ matrix.os == 'ubuntu-latest' && 'nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}' || 'pwsh' }}
     steps:
       - uses: actions/checkout@v4
-      # The runners (only kubuntu-pc is on since 3. 12.) share /home/server/.cargo; without rustup-init (dtolnay only runs it when rustup
-      # is missing) nothing else puts its bin on the PATH of the runner kubuntu-pc.
+      # Self-hosted runners share one ~/.cargo; without rustup-init (dtolnay only runs it when rustup
+      # is missing) nothing else puts its bin on the PATH of the runner.
       - name: Cargo in den PATH (eigene Runner)
         if: runner.environment == 'self-hosted'
         working-directory: .
@@ -131,10 +131,10 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
-    # Linux: PC (self-hosted runner, user `server`) or GitHub, see RECHNER_* above. Windows unchanged.
+    # Linux: PC (self-hosted runner) or GitHub, see RECHNER_* above. Windows unchanged.
     runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.RECHNER_APP == 'pc' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","lern"]') || 'ubuntu-latest') || matrix.os }}
-    # PC schonen (PS1, the user 3. 12.): only one runner on the user's PC (kubuntu-pc-2 is off); every step
-    # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so his audio stays clean.
+    # Spare the self-hosted machine (PS1): only one runner there; every step
+    # there at nice 19 and idle I/O with at most 4 cargo jobs and test threads, so the machine stays usable.
     # GitHub's Windows runner keeps its default shell; 4 is its core count anyway.
     env:
       CARGO_BUILD_JOBS: 4
@@ -145,8 +145,8 @@ jobs:
         shell: ${{ matrix.os == 'ubuntu-latest' && 'nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}' || 'pwsh' }}
     steps:
       - uses: actions/checkout@v4
-      # The runners (only kubuntu-pc is on since 3. 12.) share /home/server/.cargo; without rustup-init (dtolnay only runs it when rustup
-      # is missing) nothing else puts its bin on the PATH of the runner kubuntu-pc.
+      # Self-hosted runners share one ~/.cargo; without rustup-init (dtolnay only runs it when rustup
+      # is missing) nothing else puts its bin on the PATH of the runner.
       - name: Cargo in den PATH (eigene Runner)
         if: runner.environment == 'self-hosted'
         working-directory: .
@@ -227,8 +227,8 @@ jobs:
         shell: nice -n 19 ionice -c 3 bash --noprofile --norc -eo pipefail {0}
         timeout-minutes: 25
         env:
-          # Should kubuntu-pc-2 run again, both sit on one PC; the driver also takes PORT+1.
-          UI_BILDER_PORT: ${{ runner.name == 'kubuntu-pc-2' && 4464 || 4454 }}
+          # Two runners on one machine: the second one's driver also takes PORT+1.
+          UI_BILDER_PORT: ${{ endsWith(runner.name, '-2') && 4464 || 4454 }}
         run: |
           command -v tauri-driver >/dev/null || cargo install tauri-driver --locked
           node --test scripts/ui-geometrie.test.mjs scripts/latest-json.test.mjs
