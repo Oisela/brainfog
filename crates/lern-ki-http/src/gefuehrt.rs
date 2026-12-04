@@ -115,7 +115,8 @@ async fn zug<T: Transport>(
     let mit_werkzeug = plan.werkzeuge.is_some();
     let ablage = plan.ablage;
     let mut anfrage = Anfrage {
-        system: lern_core::ki::system_text(&prompt, &plan.kontext),
+        system: lern_core::ki::system_text(&prompt, &plan.kontext)
+            + &lern_core::gedaechtnis::abschnitt(&vault, chrono::Local::now().date_naive()),
         messages,
         tools: plan.werkzeuge,
         tool_choice: mit_werkzeug
