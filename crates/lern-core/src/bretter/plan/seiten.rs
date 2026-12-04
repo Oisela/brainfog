@@ -365,6 +365,53 @@ pub(crate) fn in_bereichen<'a>(
     }
 }
 
+/// „Kapitel 3“, „Kap. 3“, „Chapter 3“ in the wish (LE1): the chapter's number and the wish
+/// without those words, so the word search never picks scattered pages for „Kapitel“ and „3“.
+pub(crate) fn kapitel(was: &str) -> Option<(u32, String)> {
+    let w = woerter_mit_ort(was);
+    let i = (0..w.len().saturating_sub(1))
+        .find(|&i| matches!(w[i].2.as_str(), "kapitel" | "kap" | "chapter" | "chap"))?;
+    let n: u32 = w[i + 1].2.parse().ok().filter(|n| (1..=99).contains(n))?;
+    let rest = format!("{} {}", &was[..w[i].0], &was[w[i + 1].1..]);
+    Some((n, rest.split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+/// Whether a bookmark or a line is the heading of chapter `n`: „Kapitel 3 …“, „Chapter 3“,
+/// „3 Elektrostatik“, „3. Elektrostatik“. A line of a table of contents ends in its page
+/// number and is no heading.
+pub(crate) fn ist_kapitel(zeile: &str, n: u32) -> bool {
+    let z = zeile.trim();
+    let w = woerter_mit_ort(z);
+    let nr = n.to_string();
+    let wort = |i: usize| w.get(i).map(|x| x.2.as_str());
+    let kopf = match wort(0) {
+        Some("kapitel" | "kap" | "chapter" | "chap") => wort(1) == Some(&nr),
+        Some(x) if x == nr => {
+            // `3 Elektrostatik` or `3. Elektrostatik`, never `3.2` (a section) or `3 + 4`.
+            let nach = z[w[0].1..].trim_start_matches('.');
+            nach.starts_with(' ') && nach.trim_start().starts_with(char::is_alphabetic)
+        }
+        _ => false,
+    };
+    kopf && z.chars().count() <= 80 && !(w.len() > 2 && z.ends_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The PDF pages of chapter `n` by its headings in the text: from the first page with its
+/// heading to the page before the next chapter's, else to the end.
+pub(crate) fn kapitel_seiten(seiten: &[SeitenText], n: u32) -> Option<(u32, u32)> {
+    let hat = |s: &SeitenText, k: u32| s.text.lines().any(|z| ist_kapitel(z, k));
+    let von = seiten.iter().find(|s| hat(s, n))?.seite;
+    let bis = seiten
+        .iter()
+        .filter(|s| s.seite > von)
+        .find(|s| hat(s, n + 1))
+        .map_or_else(
+            || seiten.iter().map(|s| s.seite).max().unwrap_or(von),
+            |s| s.seite - 1,
+        );
+    Some((von, bis.max(von)))
+}
+
 /// As before LZ1: the pages with half the words, best first, by number in the end.
 fn nach_woertern<'a>(
     seiten: &'a [SeitenText],
