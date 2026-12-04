@@ -59,6 +59,7 @@ export type AppNachricht =
   | ({ typ: "szene"; nr: number } & SzeneNachricht)
   | { typ: "sperre"; aktiv: boolean }
   | { typ: "ausblenden"; teile: Teil[] }
+  | { typ: "sichtbar"; aktiv: boolean }
   | { typ: "bild"; nr: number }
   | { typ: "befehl"; nr: number; befehl: Befehl }
   | { typ: "probe"; nr: number; zeichen?: ProbeZeichen[] };

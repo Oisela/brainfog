@@ -403,6 +403,7 @@ Beispiel (eine Zeile pro Ereignis):
   - `nr` ist eine laufende Nummer der App pro Applet-Sitzung.
   - `sperre {aktiv}`: Wette-Sperre. Bei `true` sind die Regler gesperrt und die Live-Werte verdeckt, die Zeichnung bleibt sichtbar.
   - `ausblenden {teile}`: Liste aus `regler` und `werte`. Sie ersetzt die vorige, `[]` zeigt alles.
+  - `sichtbar {aktiv}` (seit 0.8.18): ob die Kachel gerade zu sehen ist. Bei `false` hält der Rahmen (`frame.js`, vor jedem Applet-Code) alle `requestAnimationFrame`-Aufrufe zurück und führt sie im ersten Bild nach `true` aus. Das Applet muss nichts tun; ohne die Nachricht zeichnet es wie bisher.
   - `bild {nr}`: bittet um ein Bild der Zeichnung für den Tutor außerhalb der App ([Bühne](format/buehne.md#was-der-tutor-sieht-buehne-8)). Optional: Ein Applet, das nicht antwortet, liefert eben kein Bild. Der Rahmen einer [Tafel](format/tafeln.md) antwortet mit ihrer größten Zeichnung (SVG oder Canvas), eine Tafel nur aus Text gar nicht.
 - **Applet → App:**
   - `bereit {key, version, parameter: [Namen], presets: [Namen], messgroessen: [Namen], anim?}`. Beim Selbsttest vergleicht die App das mit `meta.json`. `anim: true` heißt: Im Applet läuft eine Zeit (Abspielen/Pause, Tempo); sie läuft auch während einer Wette weiter.

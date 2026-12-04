@@ -54,11 +54,13 @@ describe("Bruecke, outgoing", () => {
     bruecke.init({ stufe: "H", farbschema: "hell", sprache: "de" });
     bruecke.sperre(true);
     bruecke.ausblenden(["regler", "werte"]);
-    expect(gesendet.map(([, o]) => o)).toEqual(["*", "*", "*"]);
+    bruecke.sichtbar(false);
+    expect(gesendet.map(([, o]) => o)).toEqual(["*", "*", "*", "*"]);
     expect(gesendet.map(([n]) => n)).toEqual([
       { protokoll: 1, typ: "init", stufe: "H", farbschema: "hell", sprache: "de" },
       { protokoll: 1, typ: "sperre", aktiv: true },
       { protokoll: 1, typ: "ausblenden", teile: ["regler", "werte"] },
+      { protokoll: 1, typ: "sichtbar", aktiv: false },
     ]);
   });
 

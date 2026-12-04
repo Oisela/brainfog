@@ -390,10 +390,12 @@ pub struct GeminiSammler {
 }
 
 impl GeminiSammler {
-    pub fn neu(modell: &str, max_tokens: u32) -> Self {
+    pub fn neu(_modell: &str, max_tokens: u32) -> Self {
         GeminiSammler {
             sse: SseLeser::default(),
-            modell: modell.to_string(),
+            // Empty until the provider names its model: a fallback to the chosen ID would show a
+            // choice as if it were a report (MA1). Prices fall back where they are needed.
+            modell: String::new(),
             z: Zaehler::neu(max_tokens),
             text: String::new(),
             aufrufe: Vec::new(),
@@ -432,6 +434,9 @@ impl GeminiSammler {
             return Err(self.z.fehler(meldung));
         }
         self.z.gestartet = true;
+        if let Some(m) = v["modelVersion"].as_str().filter(|m| !m.is_empty()) {
+            self.modell = m.to_string();
+        }
 
         if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
             for part in parts {
@@ -796,7 +801,8 @@ mod tests {
         let zug = s.ende().unwrap();
         assert_eq!(gestreamt, "Hallo");
         assert_eq!(zug.text, "Hallo");
-        assert_eq!(zug.modell, "gemini-4-argon");
+        // The stream names none: the answer says so, not the chosen ID.
+        assert_eq!(zug.modell, "");
         assert_eq!(zug.stop, Stop::Werkzeug);
         assert_eq!(zug.aufrufe.len(), 2);
         assert_eq!(zug.aufrufe[0].id, "g_call_1");
@@ -989,6 +995,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_reported_model_version_reaches_the_answer_and_none_stays_empty() {
+        let mut s = GeminiSammler::neu("gemini-4-argon", 100);
+        s.stueck(
+            b"data: {\"modelVersion\":\"gemini-4-argon-002\",\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(s.ende().unwrap().modell, "gemini-4-argon-002");
     }
 
     #[test]

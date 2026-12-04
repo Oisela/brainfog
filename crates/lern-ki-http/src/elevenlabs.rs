@@ -57,140 +57,11 @@ pub fn stimme_kosten_usd(text: &str, faktor: f64) -> f64 {
     text.chars().count() as f64 / 1000.0 * STIMME_USD_JE_1000_ZEICHEN * faktor
 }
 
-/// A text as the voice says it. Simple formulas are read in German words; a sentence with a
-/// formula the code cannot say is left out whole, so no lone „Formel“ and no dangling „und gilt“
-/// remains (29. 11.: „Gilt Formel. Das ist kein Deutsch.“). Stray commands, signs and
-/// spaces are cleaned by [`lern_core::bretter::block::sprechtext`].
+/// A text as the voice says it: formulas in German words, a sentence whose formula cannot be
+/// said left out whole (29. 11.: „Gilt Formel. Das ist kein Deutsch.“). One rule for every way
+/// to the voice, so it lives in [`lern_core::bretter::block::sprechtext`].
 pub fn sprechtext(s: &str) -> String {
-    let norm = s.replace("\\[", "$").replace("\\]", "$").replace("$$", "$");
-    // Split while the formulas still stand as `$…$`: said in words, a formula at a sentence
-    // end would look like an abbreviation and glue the next sentence to its fate.
-    let mut saetze = String::new();
-    let (mut satz, mut in_formel) = (String::new(), false);
-    let mut z = norm.chars().peekable();
-    while let Some(c) = z.next() {
-        satz.push(c);
-        in_formel ^= c == '$';
-        let ende = z.peek().is_none()
-            || (!in_formel
-                && ".!?".contains(c)
-                && z.peek().is_some_and(|n| n.is_whitespace())
-                && !(c == '.' && abkuerzung(&satz)));
-        if ende {
-            if let Some(gesagt) = satz_in_worten(&satz) {
-                saetze.push_str(&gesagt);
-            }
-            satz.clear();
-        }
-    }
-    lern_core::bretter::block::sprechtext(&saetze)
-}
-
-/// One sentence with its formulas in words, or `None` if one of them cannot be said.
-fn satz_in_worten(satz: &str) -> Option<String> {
-    let mut text = String::new();
-    for (i, teil) in satz.split('$').enumerate() {
-        // Odd parts stand between two `$`.
-        if i % 2 == 0 {
-            text.push_str(teil);
-        } else {
-            text.push_str(&formel_in_worten(teil)?);
-        }
-    }
-    Some(text)
-}
-
-/// Whether `satz`, ending in `.`, ends in an abbreviation („z. B.“, „bzw.“, „Abb. 3.“) rather
-/// than a sentence: one letter, one of the usual short forms, or a number right after one.
-fn abkuerzung(satz: &str) -> bool {
-    const KURZ: [&str; 16] = [
-        "abb", "bspw", "bzw", "ca", "dr", "evtl", "ggf", "gl", "inkl", "kap", "nr", "s", "sog",
-        "usw", "vgl", "etc",
-    ];
-    let kurz = |w: &str| KURZ.contains(&w.trim_end_matches('.').to_lowercase().as_str());
-    let mut woerter = satz[..satz.len() - 1].rsplit(char::is_whitespace);
-    let wort = woerter.next().unwrap_or_default();
-    (wort.chars().count() == 1 && wort.chars().all(char::is_alphabetic))
-        || kurz(wort)
-        || (!wort.is_empty()
-            && wort.chars().all(|c| c.is_ascii_digit())
-            && woerter.find(|w| !w.is_empty()).is_some_and(kurz))
-}
-
-/// A formula in German words, or `None` if it holds more than letters, numbers, Greek letters,
-/// `= + - * /`, `\cdot`, `\times`, `\frac`, `^`, `_` and `\vec`.
-fn formel_in_worten(f: &str) -> Option<String> {
-    let z: Vec<char> = f.chars().collect();
-    let (mut i, mut worte) = (0, Vec::new());
-    while i < z.len() {
-        zeichen_in_worten(&z, &mut i, &mut worte)?;
-    }
-    Some(worte.join(" "))
-}
-
-/// Says the one sign or `{…}` group at `z[*i]` and moves past it.
-fn zeichen_in_worten(z: &[char], i: &mut usize, worte: &mut Vec<String>) -> Option<()> {
-    let c = *z.get(*i)?;
-    *i += 1;
-    let wort = match c {
-        ' ' => return Some(()),
-        '{' => {
-            while z.get(*i) != Some(&'}') {
-                zeichen_in_worten(z, i, worte)?;
-            }
-            *i += 1;
-            return Some(());
-        }
-        '_' => return zeichen_in_worten(z, i, worte),
-        '^' => {
-            worte.push("hoch".into());
-            return zeichen_in_worten(z, i, worte);
-        }
-        '=' => "gleich".into(),
-        '+' => "plus".into(),
-        '-' => "minus".into(),
-        '*' => "mal".into(),
-        '/' => "durch".into(),
-        '\\' => {
-            let start = *i;
-            while z.get(*i).is_some_and(char::is_ascii_alphabetic) {
-                *i += 1;
-            }
-            let name: String = z[start..*i].iter().collect();
-            match name.as_str() {
-                // `\,` `\;` `\:` `\!` `\ ` only set space.
-                "" if z.get(*i).is_some_and(|c| ",;:! ".contains(*c)) => {
-                    *i += 1;
-                    return Some(());
-                }
-                "vec" => {
-                    worte.push("Vektor".into());
-                    return zeichen_in_worten(z, i, worte);
-                }
-                "frac" => {
-                    zeichen_in_worten(z, i, worte)?;
-                    worte.push("durch".into());
-                    return zeichen_in_worten(z, i, worte);
-                }
-                "cdot" | "times" => "mal".into(),
-                // The Greek names live there; any other command comes back empty.
-                _ => Some(lern_core::bretter::block::sprechtext(&format!("\\{name}")))
-                    .filter(|g| !g.is_empty())?,
-            }
-        }
-        c if c.is_ascii_alphabetic() => c.to_string(),
-        c if c.is_ascii_digit() => {
-            let mut zahl = c.to_string();
-            while let Some(&d) = z.get(*i).filter(|d| d.is_ascii_digit() || **d == '.') {
-                zahl.push(if d == '.' { ',' } else { d });
-                *i += 1;
-            }
-            zahl
-        }
-        _ => return None,
-    };
-    worte.push(wort);
-    Some(())
+    lern_core::bretter::block::sprechtext(s)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1024,29 +895,29 @@ mod tests {
             ),
             // What the code cannot say takes its sentence with it, not a lone „Formel“.
             (
-                "Das Feld zeigt nach außen. Und $\\oint \\vec E \\, dA$ gilt. Fertig!",
+                "Das Feld zeigt nach außen. Und $\\wp \\vec E \\, dA$ gilt. Fertig!",
                 "Das Feld zeigt nach außen. Fertig!",
             ),
-            ("Nur $\\sqrt{2}$ hier.", ""),
+            ("Nur $\\wp$ hier.", ""),
             // An abbreviation is no sentence end, so no dangling „Das gilt z. B.“ is left.
-            ("Das gilt z. B. für $\\sqrt{2}$ hier. Gut.", "Gut."),
-            ("Vgl. Abb. 3 mit $\\sqrt{2}$ und bzw. so. Ja.", "Ja."),
+            ("Das gilt z. B. für $\\wp$ hier. Gut.", "Gut."),
+            ("Vgl. Abb. 3 mit $\\wp$ und bzw. so. Ja.", "Ja."),
             ("Leer $$ $$ bleibt.", "Leer bleibt."),
             // A formula at a sentence end does not glue the next sentence to it.
             (
-                "Es gilt $\\sqrt{2}$. Das Feld zeigt nach außen. Fertig!",
+                "Es gilt $\\wp$. Das Feld zeigt nach außen. Fertig!",
                 "Das Feld zeigt nach außen. Fertig!",
             ),
             (
-                "Hier gilt $E = m c^2$. Und $\\sqrt{2}$ ist irrational. Ende.",
+                "Hier gilt $E = m c^2$. Und $\\wp$ ist irrational. Ende.",
                 "Hier gilt E gleich m c hoch 2. Ende.",
             ),
             (
-                "Das ist Vektor $E$. Und $\\sqrt{2}$ gilt. Ende.",
+                "Das ist Vektor $E$. Und $\\wp$ gilt. Ende.",
                 "Das ist Vektor E. Ende.",
             ),
             // A number ends a sentence unless a short form stands before it.
-            ("Es sind 3. Und $\\sqrt{2}$ gilt. Ende.", "Es sind 3. Ende."),
+            ("Es sind 3. Und $\\wp$ gilt. Ende.", "Es sind 3. Ende."),
         ] {
             assert_eq!(sprechtext(roh), gesagt, "{roh}");
         }
@@ -1067,13 +938,13 @@ mod tests {
             faktor: 1.0,
         };
         let gesprochen = el
-            .sprich("Nur $\\sqrt{2}$ hier.", &stimme, "de", &mut |_| {})
+            .sprich("Nur $\\wp$ hier.", &stimme, "de", &mut |_| {})
             .await
             .unwrap();
         assert_eq!(gesprochen.zeichen, 0);
         // Nothing said, nothing booked: no 0 $ line in `ausgaben/`.
         let (_dir, v) = vault();
-        el.sprich_bezahlt(&v, "Nur $\\sqrt{2}$ hier.", &stimme, "de", &mut |_| {})
+        el.sprich_bezahlt(&v, "Nur $\\wp$ hier.", &stimme, "de", &mut |_| {})
             .await
             .unwrap();
         assert!(lern_core::log::read_all(&v.path("ausgaben"))

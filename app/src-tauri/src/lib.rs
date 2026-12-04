@@ -705,6 +705,8 @@ pub struct FeedbackAnhang {
     pub screenshot_hinweis: Option<String>,
     pub markierungen: Vec<Markierung>,
     pub anhaenge: Vec<String>,
+    /// Voice feedback (SF1): transcript and trace, saved as `quelle: sprache`.
+    pub sprache: Option<feedback::Sprachaufnahme>,
 }
 
 /// Base64 from the UI to bytes; a broken string only costs the picture, with a reason.
@@ -739,6 +741,7 @@ pub fn sende_feedback(
     let vault = guard
         .as_ref()
         .ok_or_else(|| "Kein Vault geöffnet. Das Feedback wurde nicht gespeichert.".to_string())?;
+    let ist_sprache = anhang.sprache.is_some();
     let mut hinweise: Vec<String> = anhang.screenshot_hinweis.into_iter().collect();
     let screenshot = png_aus_base64(anhang.screenshot.as_deref(), "Screenshot", &mut hinweise);
     let screenshot_roh = png_aus_base64(
@@ -783,9 +786,13 @@ pub fn sende_feedback(
                     .unwrap_or_default()
             })
             .collect(),
+        sprache: anhang.sprache,
     };
     match feedback::speichere(vault, &fb) {
         Ok(path) => Ok(path.display().to_string()),
+        Err(lern_core::Error::EmptyFeedback) if ist_sprache => {
+            Err("Im Sprach-Feedback war kein Wort zu verstehen.".to_string())
+        }
         Err(lern_core::Error::EmptyFeedback) => Err("Bitte schreib kurz etwas auf.".to_string()),
         Err(e) => Err(e.to_string()),
     }
@@ -1942,6 +1949,10 @@ pub fn run() {
             sprache::sprache_start,
             sprache::sprache_stopp,
             sprache::sprache_abbruch,
+            sprache::sprachfeedback_start,
+            sprache::sprachfeedback_schnitt,
+            sprache::sprachfeedback_stopp,
+            sprache::sprachfeedback_abbruch,
             sprache::sprache_modell_laden,
             sprache::sprache_modell_abbruch,
             sprache::sprache_modell_loeschen,

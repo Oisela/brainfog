@@ -1,5 +1,5 @@
 import type { TutorApi } from "./api";
-import type { AppletEintrag, PanelStand } from "./typen";
+import type { AppletEintrag, Modellmeldung, PanelStand } from "./typen";
 
 /** What the last answer offered as buttons. Nothing is opened before the learner clicks. */
 export interface Angebot {
@@ -18,6 +18,8 @@ export interface TutorZustand {
   applet: AppletEintrag | null;
   /** One calm line about the last failed turn. */
   zeile: string | null;
+  /** The model that answered the last turn (MA1). */
+  meldung?: Modellmeldung | null;
 }
 
 const LEER: TutorZustand = { stand: null, frage: null, live: null, angebot: null, applet: null, zeile: null };
@@ -66,7 +68,7 @@ export class TutorSteuerung {
   async frage(eingabe: string): Promise<boolean> {
     const frage = eingabe.trim();
     if (!frage || this.laeuft() || !this.z.stand?.bereit) return false;
-    this.setze({ frage, live: "", angebot: null, applet: null, zeile: null });
+    this.setze({ frage, live: "", angebot: null, applet: null, zeile: null, meldung: null });
     try {
       const a = await this.api.frage(frage, (t) => {
         if (this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
@@ -80,7 +82,7 @@ export class TutorSteuerung {
         ...this.z.stand,
         verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }],
       };
-      this.setze({ angebot, frage: null, live: null, stand, zeile: a.warnungen[0] ?? null });
+      this.setze({ angebot, frage: null, live: null, stand, zeile: a.warnungen[0] ?? null, meldung: a.meldung ?? null });
       await this.lade();
       return true;
     } catch (e) {

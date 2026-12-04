@@ -8,6 +8,7 @@ import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, holeAnhaenge, tau
 import { mitDebug, sammleDebug, type DebugInfo } from "./debug";
 import { feedbackTaste, kannSenden } from "./eingabe";
 import { leseFehler, mitKonsolenfehlern, vergissFehler } from "./konsole";
+import { sprachFeedback } from "./sprachFeedback";
 import { entwurfKontext, leseKontext, type FeedbackKontext } from "./kontext";
 import { MarkierEbene } from "./MarkierEbene";
 import { FEEDBACK_UI, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
@@ -474,6 +475,18 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           onClick={() => dateiwahl.current?.click()}
         >
           Bild anhängen <kbd>Strg+V</kbd>
+        </button>
+        <button
+          type="button"
+          data-testid="sprach-feedback-start"
+          disabled={danke || sendet}
+          title="Bis zu 30 Minuten frei reden, während du die App benutzt. Nur dein Mikrofon, Klicks und Ansichten werden mit Zeit notiert."
+          onClick={() => {
+            onSchliesse();
+            void sprachFeedback.starte();
+          }}
+        >
+          Sprach-Feedback
         </button>
       </div>
 

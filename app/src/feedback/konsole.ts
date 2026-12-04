@@ -24,8 +24,17 @@ function kuerze(text: string): string {
   return zeichen.length <= ZEILE_MAX ? zeile : zeichen.slice(0, ZEILE_MAX).join("") + "…";
 }
 
+const fehlerHoerer = new Set<(zeile: string) => void>();
+
 export function merkeFehler(text: string, jetzt: Date = new Date()): void {
   puffer = [...puffer, `${uhrzeit(jetzt)} ${kuerze(text)}`].slice(-KONSOLE_MAX);
+  fehlerHoerer.forEach((h) => h(kuerze(text)));
+}
+
+/** Hears every error as it is recorded, cut like the section (the voice feedback traces them). */
+export function beobachteFehler(h: (zeile: string) => void): () => void {
+  fehlerHoerer.add(h);
+  return () => fehlerHoerer.delete(h);
 }
 
 /** A copy, oldest first. */

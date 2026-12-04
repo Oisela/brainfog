@@ -455,3 +455,17 @@ fn sandbox_words_allow_whitespace_before_parenthesis() {
     assert!(!token_in("prefetch ('/x')", "fetch("));
     assert!(!token_in("const fetcher = 1;", "fetch("));
 }
+
+#[test]
+fn a_timer_loop_is_a_warning() {
+    // AP1: `setInterval` ignores the screen's frames and the pause of a hidden tile.
+    let b = pruefe_applet_code("Kit.start({});\nsetInterval(schritt, 16);\n");
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert_eq!(b[0].schwere, Schwere::Warnung);
+    assert_eq!(b[0].zeile, Some(2));
+    assert!(b[0].text.contains("requestAnimationFrame"), "{b:?}");
+
+    let ok = "// setInterval(alt, 16);\nKit.start({ anim: true });\nmySetInterval(x);\nclearInterval(x);\n";
+    let b = pruefe_applet_code(ok);
+    assert!(b.is_empty(), "{b:?}");
+}

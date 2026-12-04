@@ -27,6 +27,15 @@ export interface AppletEintrag {
   titel: string;
 }
 
+/** Mirrors `lern_core::modellmeldung::Modellmeldung`: the model that answered, as reported. */
+export interface Modellmeldung {
+  /** `null`: the connection named none. */
+  gemeldet: string | null;
+  gewaehlt: string;
+  aufwand: string;
+  weicht_ab: boolean;
+}
+
 export interface PanelAntwort {
   text: string;
   abgelehnt: boolean;
@@ -35,4 +44,5 @@ export interface PanelAntwort {
   applet_angeboten: AppletEintrag | null;
   kosten_usd: number;
   warnungen: string[];
+  meldung?: Modellmeldung;
 }

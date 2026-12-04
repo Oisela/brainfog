@@ -187,7 +187,8 @@ export function BrettFlaeche({
 
   // Where the tutor is: the middle of his block's tiles shown so far (F10), measured in `m`.
   // A sketch includes its frame and all labels laid at it (0.7, Z4-A: top frame slid under head, right label clipped).
-  const zumBlick = (kam: Kamera, m: Map<string, Kiste>) => {
+  // `nurSchritt` („Zum Schritt“): his tile itself in the middle; the block's middle lay between two tiles (ZS1).
+  const zumBlick = (kam: Kamera, m: Map<string, Kiste>, nurSchritt = false) => {
     if (!blick || !m.has(blick.id)) return kam;
     const teil = skizzeVon(elemente);
     const rahmen = new Map(skizzen(elemente, m).map(({ id, kiste }) => [id, umSkizze(kiste)]));
@@ -197,7 +198,7 @@ export function BrettFlaeche({
     // While the cover stands (a question is open), step and cover lie whole in view, smaller if they must (F5, point 1 at 1000 px).
     const v = verdecktKiste();
     if (v) return folgeBlick(kam, kisten(kern, [v]), kisten(kern, [v]), groesse(), 32, true);
-    return folgeBlick(kam, kisten(kern), kisten([...kern, ...(blick.gruppe ?? [])]), groesse(), 32, frageOffen());
+    return folgeBlick(kam, kisten(kern), kisten(nurSchritt ? kern : [...kern, ...(blick.gruppe ?? [])]), groesse(), 32, frageOffen());
   };
 
   // A tap on the slip at the edge (0.8, I1), or on a step in the lesson's bar with its tiles
@@ -265,7 +266,7 @@ export function BrettFlaeche({
   const zumSchritt = (gleitend = true, k = kisten) => {
     if (blick?.id && k.has(blick.id)) {
       folge(true);
-      return setze((kam) => zumBlick(kam, k), gleitend);
+      return setze((kam) => zumBlick(kam, k, true), gleitend);
     }
     const nr = schritt ?? Math.max(0, ...elemente.map((e) => e.schritt ?? 0));
     zeige(

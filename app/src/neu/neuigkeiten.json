@@ -1,4 +1,21 @@
 {
+  "0.8.17": [
+    {
+      "id": "live-schneller",
+      "titel": "Live antwortet schneller",
+      "satz": "Der Live-Modus misst seine Verzögerung und lässt die größten Bremsen weg."
+    },
+    {
+      "id": "oberflaeche-dev",
+      "titel": "Neue Oberfläche, erster Teil",
+      "satz": "Ein Teil der Oberfläche aus deinem Entwicklermodus ist jetzt in der App, mit größerem Seitenfeld im PDF."
+    },
+    {
+      "id": "update-quelle",
+      "titel": "Updates aus dem neuen Repo",
+      "satz": "Updates kommen ab jetzt aus dem neuen Repo; du musst dafür nichts tun."
+    }
+  ],
   "0.8.16": [
     {
       "id": "uebung-tutor-fuellt",

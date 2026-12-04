@@ -191,6 +191,22 @@ fn feste_groessen(code: &str) -> Vec<lektion::Befund> {
     b
 }
 
+/// Warning for `setInterval` (AP1, 60 fps): it is not tied to the screen's frames and keeps running
+/// in a tile out of sight, where the frame holds back only `requestAnimationFrame`. Static, because
+/// lern-core runs without a browser (Android too); `scripts/applets-messen.mjs` measures frames.
+fn leistung(code: &str) -> Vec<lektion::Befund> {
+    code.lines()
+        .enumerate()
+        .filter(|(_, z)| !z.trim_start().starts_with("//") && token_in(z, "setInterval("))
+        .map(|(nr, _)| {
+            lektion::Befund::warnung(
+                nr + 1,
+                "`setInterval` taktet nicht mit dem Bildschirm und läuft in verdeckten Kacheln weiter; für Bewegung `anim: true` im Kit oder `requestAnimationFrame`",
+            )
+        })
+        .collect()
+}
+
 /// Static load check for `applet.js`: top-level `import`/`export` (classic script in
 /// `frame.js`), missing `Kit.start`, old global names (`window.Lernplattform`, `AppletKit`),
 /// and `style=` inside `innerHTML` strings (dropped by the frame CSP).
@@ -328,6 +344,7 @@ pub fn pruefe_applet_code(code: &str) -> Vec<lektion::Befund> {
     }
 
     b.extend(feste_groessen(code));
+    b.extend(leistung(code));
     if !hat_start {
         b.push(Befund::fehler(
             1,

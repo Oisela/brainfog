@@ -1,0 +1,195 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FeedbackSprache } from "../../../typen/FeedbackSprache";
+import { chat } from "../brett/chat";
+import { merkeFehler } from "./konsole";
+import { setzeKontext, setzeKontextZurueck } from "./kontext";
+import { FEEDBACK_UI } from "./markierung";
+import {
+  MAX_MS,
+  SCHNITT_MS,
+  beobachteApp,
+  klickZeile,
+  neuesSprachFeedback,
+  type SprachFeedbackApi,
+} from "./sprachFeedback";
+
+function aufbau(woerter: string[] = ["eins", "zwei", "drei"]) {
+  const liste = [...woerter];
+  const api: SprachFeedbackApi = {
+    start: vi.fn(async () => {}),
+    schnitt: vi.fn(async () => liste.shift() ?? ""),
+    stopp: vi.fn(async () => liste.shift() ?? ""),
+    abbruch: vi.fn(async () => {}),
+  };
+  const gesendet: { aufnahme: FeedbackSprache; gerettet: boolean }[] = [];
+  let gespeichert: string | null = null;
+  let melde: (z: string) => void = () => {};
+  const sf = neuesSprachFeedback({
+    api,
+    jetzt: () => Date.now(),
+    beobachte: (m) => {
+      melde = m;
+      return () => {
+        melde = () => {};
+      };
+    },
+    sende: async (aufnahme, gerettet) => {
+      gesendet.push({ aufnahme, gerettet });
+    },
+    entwurf: {
+      lies: () => gespeichert,
+      schreib: (w) => {
+        gespeichert = w;
+      },
+      loesche: () => {
+        gespeichert = null;
+      },
+    },
+  });
+  return {
+    sf,
+    api,
+    gesendet,
+    entwurf: () => gespeichert,
+    setzeEntwurf: (w: string) => {
+      gespeichert = w;
+    },
+    vergeht: async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms);
+    },
+    melde: (z: string) => melde(z),
+  };
+}
+
+describe("voice feedback", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("cuts every minute, keeps a draft and saves one feedback with timestamps", async () => {
+    const t = aufbau();
+    await t.sf.starte();
+    expect(t.sf.zustand().phase).toBe("laeuft");
+    await t.vergeht(5000);
+    t.melde("Ansicht: lernen");
+    await t.vergeht(SCHNITT_MS - 5000);
+    expect(t.api.schnitt).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(t.entwurf()!).transkript).toEqual([{ sek: 0, text: "eins" }]);
+    await t.vergeht(SCHNITT_MS + 30_000);
+    await t.sf.stoppe();
+    expect(t.gesendet).toHaveLength(1);
+    const a = t.gesendet[0].aufnahme;
+    expect(a.dauer_sek).toBe(150);
+    expect(a.transkript).toEqual([
+      { sek: 0, text: "eins" },
+      { sek: 60, text: "zwei" },
+      { sek: 120, text: "drei" },
+    ]);
+    expect(a.spur).toEqual([
+      { sek: 5, text: "Ansicht: lernen" },
+      { sek: 150, text: "Stopp" },
+    ]);
+    expect(t.entwurf()).toBeNull();
+    expect(t.sf.zustand().meldung?.art).toBe("ok");
+  });
+
+  it("stops by itself after 30 minutes and saves", async () => {
+    const t = aufbau(Array.from({ length: 40 }, (_, i) => `teil ${i}`));
+    await t.sf.starte();
+    await t.vergeht(MAX_MS);
+    await vi.runOnlyPendingTimersAsync();
+    expect(t.api.stopp).toHaveBeenCalledTimes(1);
+    expect(t.gesendet).toHaveLength(1);
+    const a = t.gesendet[0].aufnahme;
+    expect(a.dauer_sek).toBe(30 * 60);
+    expect(a.spur.map((s) => s.text)).toContain("Nach 30 Minuten von selbst gestoppt");
+  });
+
+  it("saves nothing when no word was understood", async () => {
+    const t = aufbau([]);
+    await t.sf.starte();
+    await t.vergeht(10_000);
+    await t.sf.stoppe();
+    expect(t.gesendet).toHaveLength(0);
+    expect(t.sf.zustand().meldung?.art).toBe("fehler");
+  });
+
+  it("a failed start says why and records nothing", async () => {
+    const t = aufbau();
+    vi.mocked(t.api.start).mockRejectedValueOnce("Das Sprachmodell fehlt.");
+    await t.sf.starte();
+    expect(t.sf.zustand()).toMatchObject({ phase: "ruhe", meldung: { art: "fehler", text: "Das Sprachmodell fehlt." } });
+  });
+
+  it("a draft left by a crash is saved once, marked as rescued", async () => {
+    const t = aufbau();
+    t.setzeEntwurf(JSON.stringify({ dauer_sek: 70, transkript: [{ sek: 0, text: "eins" }], spur: [] }));
+    await t.sf.rette();
+    await t.sf.rette();
+    expect(t.gesendet).toEqual([{ aufnahme: { dauer_sek: 70, transkript: [{ sek: 0, text: "eins" }], spur: [] }, gerettet: true }]);
+    expect(t.entwurf()).toBeNull();
+  });
+
+  it("discarding stops the microphone and drops the draft", async () => {
+    const t = aufbau();
+    await t.sf.starte();
+    await t.vergeht(SCHNITT_MS);
+    await t.sf.breche();
+    expect(t.api.abbruch).toHaveBeenCalled();
+    expect(t.entwurf()).toBeNull();
+    expect(t.gesendet).toHaveLength(0);
+  });
+});
+
+describe("trace of the app", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    setzeKontextZurueck();
+  });
+
+  it("a click names the button, never typed text", () => {
+    document.body.innerHTML = `
+      <div data-ansicht="lernen">
+        <button class="primaer"><span>Weiter</span></button>
+        <textarea aria-label="Deine Antwort">geheime Rechnung</textarea>
+        <div contenteditable="true"><p>Meine Notiz</p></div>
+        <p class="antwort">Was ich vorhin schrieb</p>
+        <div ${FEEDBACK_UI}><button>Stopp</button></div>
+      </div>`;
+    const q = (s: string) => document.querySelector(s)!;
+    expect(klickZeile(q("button.primaer span"))).toBe('Klick: div[data-ansicht="lernen"] > button.primaer „Weiter“');
+    const feld = klickZeile(q("textarea"))!;
+    expect(feld).toContain("„Deine Antwort“");
+    expect(feld).not.toContain("geheim");
+    expect(klickZeile(q("[contenteditable] p"))).not.toContain("Meine Notiz");
+    expect(klickZeile(q("p.antwort"))).not.toContain("vorhin");
+    expect(klickZeile(q(`[${FEEDBACK_UI}] button`))).toBeNull();
+  });
+
+  it("collects view changes, clicks, tutor voice and errors until stopped", () => {
+    setzeKontext({ ansicht: "heute" });
+    document.body.innerHTML = `<button aria-label="Lernen">L</button>`;
+    const zeilen: string[] = [];
+    const stopp = beobachteApp((z) => zeilen.push(z));
+    setzeKontext({ ansicht: "lernen", lektion: "L1" });
+    setzeKontext({ letzte_eingabe: "getippt" });
+    (document.querySelector("button") as HTMLButtonElement).click();
+    chat.setze({ stimme: "spricht" });
+    chat.setze({ stimme: null });
+    merkeFehler("TypeError: x is undefined");
+    stopp();
+    setzeKontext({ ansicht: "plan" });
+    expect(zeilen).toEqual([
+      "Start, Ansicht: heute",
+      "Ansicht: lernen, Lektion: L1",
+      'Klick: button[aria-label="Lernen"] „Lernen“',
+      "Tutor spricht",
+      "Tutor still",
+      "Fehler: TypeError: x is undefined",
+    ]);
+  });
+});

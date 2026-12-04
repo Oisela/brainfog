@@ -75,6 +75,11 @@ export class Bruecke {
     this.sende({ typ: "ausblenden", teile: [...teile] });
   }
 
+  /** Whether the tile can be seen; out of sight the frame holds back `requestAnimationFrame` (AP1). */
+  sichtbar(aktiv: boolean): void {
+    this.sende({ typ: "sichtbar", aktiv });
+  }
+
   /** Asks for a picture of the drawing (BUEHNE-8); the applet answers with `bild` and this `nr`. */
   bild(nr: number): void {
     this.sende({ typ: "bild", nr });

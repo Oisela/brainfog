@@ -10,6 +10,7 @@ import {
   type LektionVorbereitet,
   type LektionWo,
 } from "./lektion";
+import { fortschritt, verlaufZeilen } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -87,24 +88,13 @@ export const geplant = (text: string) =>
 /** Seconds without incoming output/activity before showing the hang warning (LZ1). */
 const HAENGT_SEKUNDEN = 60;
 
-/** Formats the live activity line during preparation (LZ1). */
-function fortschrittText(
-  aktion: string | null,
-  gelesenAnzahl: number,
-  schritteGeplant: number,
-): string {
-  if (aktion) {
-    const schritt = /^Schritt (\d+) schreiben$/.exec(aktion);
-    if (schritt && schritteGeplant > 0) {
-      return `Schritt ${schritt[1]} von ${schritteGeplant} schreiben …`;
-    }
-    return `${aktion} …`;
-  }
-  if (schritteGeplant > 0) return `${schritteText(schritteGeplant)} geplant, er schreibt weiter …`;
-  return gelesenAnzahl === 0
-    ? "Die Quellen werden gelesen …"
-    : "Die Lektion wird geplant …";
+/** The running line before the core names an action and before the plan has a step (LZ1). */
+function fortschrittText(gelesenAnzahl: number): string {
+  return gelesenAnzahl === 0 ? "Die Quellen werden gelesen …" : "Die Lektion wird geplant …";
 }
+
+const gelesenZahl = (lauf: Lauf | null) =>
+  lauf?.art === "bereit" ? lauf.v.gelesen.length : lauf?.art === "liest" ? lauf.gelesen.length : 0;
 
 /** The chip value of "Weiß ich nicht mehr", next to the answers' indices. */
 const WEISS_NICHT = "weiss-nicht";
@@ -116,6 +106,11 @@ export type Lauf =
       gelesen: string[];
       aktion: string | null;
       letzteAktivitaet: number;
+      /** When Los was pressed, and the step whose script is being written (LP1). */
+      seit: number;
+      schreibt: number;
+      /** The core's live labels in order, each once in a row: the list that stays (LP1). */
+      aktionen: string[];
     }
   | { art: "bereit"; v: LektionVorbereitet }
   | { art: "go" };
@@ -258,6 +253,9 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       gelesen: [],
       aktion: null,
       letzteAktivitaet: Date.now(),
+      seit: Date.now(),
+      schreibt: 0,
+      aktionen: [],
     });
     try {
       const v = await (runde.current = api.vorbereiten(
@@ -294,7 +292,16 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         (a) =>
           setLauf((l) =>
             l?.art === "liest"
-              ? { ...l, aktion: a, letzteAktivitaet: Date.now() }
+              ? {
+                  ...l,
+                  aktion: a,
+                  letzteAktivitaet: Date.now(),
+                  aktionen: l.aktionen.at(-1) === a ? l.aktionen : [...l.aktionen, a],
+                  schreibt: Math.max(
+                    l.schreibt,
+                    Number(/^Schritt (\d+) schreiben$/.exec(a)?.[1] ?? 0),
+                  ),
+                }
               : l,
           ),
         antwort,
@@ -469,6 +476,39 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
       ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000))
       : 0;
   const haengt = lauf?.art === "liest" && stilleSek >= HAENGT_SEKUNDEN;
+  // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
+  const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
+  // LP1: the honest bars, from the events the run already sent; the counting is in fortschritt.ts.
+  const f = fortschritt({
+    quellen: gewaehlt.size,
+    gelesen: gelesenZahl(lauf),
+    geplant: zahlGeplant,
+    schreibt: lauf?.art === "liest" ? lauf.schreibt : 0,
+    planFertig: !!v,
+    abschnitte,
+    seitMs: lauf?.art === "liest" ? jetzt - lauf.seit : 0,
+  });
+  // A step's script can grow the plan and so lower a share: the bar never goes back within a run.
+  const hoechst = useRef(0);
+  if (!lauf) hoechst.current = 0;
+  else hoechst.current = f.fertig ? 1 : Math.max(hoechst.current, f.gesamt);
+  const prozent = Math.floor(100 * hoechst.current);
+  // What happened stays after the run, too (Nachtrag 4. 12.): Bereit and Go keep the last list.
+  const aktionen = useRef<string[]>([]);
+  if (!lauf) aktionen.current = [];
+  else if (lauf.art === "liest") aktionen.current = lauf.aktionen;
+  const zeilen = verlaufZeilen({
+    gelesen,
+    aktionen: aktionen.current,
+    geplant: zahlGeplant,
+    planFertig: !!v,
+    // The sections have their own line with its bar below (UI 4. 12.).
+    abschnitte: null,
+  });
+  // Never quietly: an error, his question or a hang bring the window back at once.
+  useEffect(() => {
+    if (fehler || rueckfrage !== null || haengt) lektionFenster.setzeKlein(false);
+  }, [fehler, rueckfrage, haengt]);
   // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
   const gehe = (i: number) => {
     setSeite(i);
@@ -521,8 +561,6 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
-  const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
   const teile =
     v?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
   const fragen = v?.plan.fragen ?? [];
@@ -606,7 +644,10 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   );
 
   return (
-    <Dialog
+    <>
+      {/* Outside the window, so putting it away never stops a probe (0.8.9, H5). */}
+      {lauf?.art === "liest" && <ProbeLaeufer beiPlan={setAbschnittPlan} />}
+      <Dialog
       className="lektion-fenster"
       label="Lektion erstellen"
       onSchliessen={ablegen}
@@ -718,19 +759,47 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
           {seite === 2 && (
             <>
               <p>{zusammen}</p>
-              {lauf?.art === "liest" && (
-                <ProbeLaeufer beiPlan={setAbschnittPlan} />
-              )}
               {lauf && (
                 <div className="lektion-fortschritt">
+                  {lauf.art === "liest" && <Nebel />}
+                  {/* LP1: two honest bars, the whole run and the step now; full only when done. */}
+                  <div className="lektion-balken-zeile">
+                    <span className="gedaempft">Gesamt</span>
+                    <span
+                      className={f.fertig ? "lektion-balken voll" : "lektion-balken anteil"}
+                      role="progressbar"
+                      aria-label="Lektion erstellen, gesamt"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={prozent}
+                      style={{ "--anteil": `${prozent}%` } as CSSProperties}
+                    />
+                    <span className="lektion-prozent">{prozent} %</span>
+                  </div>
+                  {!f.fertig && lauf.art !== "go" && (
+                    <div className="lektion-balken-zeile">
+                      <span className="gedaempft">{f.schritt.text}</span>
+                      <span
+                        className={f.schritt.anteil === null ? "lektion-balken" : "lektion-balken anteil"}
+                        role="progressbar"
+                        aria-label={`Jetzt: ${f.schritt.text}`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={f.schritt.anteil === null ? undefined : Math.floor(100 * f.schritt.anteil)}
+                        style={{ "--anteil": `${100 * (f.schritt.anteil ?? 0)}%` } as CSSProperties}
+                      />
+                    </div>
+                  )}
+                  {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
                   <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
-                    {gelesen.map((g) => (
-                      <Schritt key={g} fertig>
-                        {g}
+                    {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
+                    {zeilen.map((z, i) => (
+                      <Schritt key={i} fertig={z.fertig}>
+                        {z.text}
                       </Schritt>
                     ))}
-                    {lauf.art === "liest" && (
-                      <Schritt>{fortschrittText(lauf.aktion, lauf.gelesen.length, zahlGeplant)}</Schritt>
+                    {lauf.art === "liest" && !zeilen.some((z) => !z.fertig) && (
+                      <Schritt>{fortschrittText(lauf.gelesen.length)}</Schritt>
                     )}
                     {v && (
                       <Schritt fertig>
@@ -934,6 +1003,19 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
           {haupt.text}
         </button>
       </footer>
-    </Dialog>
+      </Dialog>
+    </>
+  );
+}
+
+/** LP1: calm fog and a light while he waits, like the start (design/Start.tsx); still with „Weniger Bewegung“. */
+function Nebel() {
+  return (
+    <div className="lektion-nebel" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+      <b />
+    </div>
   );
 }

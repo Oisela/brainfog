@@ -62,6 +62,8 @@ pub struct GefuehrtAntwort {
     pub kosten_usd: f64,
     /// Problems after a paid call; the answer is still valid.
     pub warnungen: Vec<String>,
+    /// The model the connection reported (MA1); `None` when it reported none.
+    pub modell: Option<String>,
 }
 
 pub fn budget_stopp(e: TutorFehler) -> TutorFehler {
@@ -113,7 +115,8 @@ async fn zug<T: Transport>(
     let mit_werkzeug = plan.werkzeuge.is_some();
     let ablage = plan.ablage;
     let mut anfrage = Anfrage {
-        system: lern_core::ki::system_text(&prompt, &plan.kontext),
+        system: lern_core::ki::system_text(&prompt, &plan.kontext)
+            + &lern_core::gedaechtnis::abschnitt(&vault, chrono::Local::now().date_naive()),
         messages,
         tools: plan.werkzeuge,
         tool_choice: mit_werkzeug
@@ -137,6 +140,7 @@ async fn zug<T: Transport>(
     )
     .await
     .map_err(budget_stopp)?;
+    let modell = crate::gemeldet(&erste.modell);
 
     let Some(w) = erste
         .werkzeug
@@ -146,19 +150,21 @@ async fn zug<T: Transport>(
         let abgelehnt = erste.stop == StopGrund::Refusal;
         if plan.plan_pflicht && !abgelehnt {
             let ersatz = sitzung.plan_ersatz()?;
-            return fertig(sitzung, ablage, ersatz, false, kosten, warnungen);
+            return fertig(sitzung, ablage, ersatz, false, kosten, warnungen, modell);
         }
         let antwort = ausgabe.ende();
-        return fertig(sitzung, ablage, antwort, abgelehnt, kosten, warnungen);
+        return fertig(
+            sitzung, ablage, antwort, abgelehnt, kosten, warnungen, modell,
+        );
     };
 
     let wirkung = sitzung.werkzeug(&w.name, &w.eingabe)?;
     if plan.plan_pflicht && wirkung.fehler {
         let ersatz = sitzung.plan_ersatz()?;
-        return fertig(sitzung, ablage, ersatz, false, kosten, warnungen);
+        return fertig(sitzung, ablage, ersatz, false, kosten, warnungen, modell);
     }
     if let Some(fest) = wirkung.fest {
-        return fertig(sitzung, ablage, fest, false, kosten, warnungen);
+        return fertig(sitzung, ablage, fest, false, kosten, warnungen, modell);
     }
     let zweite_runde = match wirkung.runde2 {
         Runde2::Immer => true,
@@ -167,7 +173,7 @@ async fn zug<T: Transport>(
     };
     if !zweite_runde {
         let antwort = ausgabe.ende();
-        return fertig(sitzung, ablage, antwort, false, kosten, warnungen);
+        return fertig(sitzung, ablage, antwort, false, kosten, warnungen, modell);
     }
 
     // Every tool_use needs its result; only the first one is answered.
@@ -239,6 +245,7 @@ async fn zug<T: Transport>(
         stop == StopGrund::Refusal,
         kosten,
         warnungen,
+        modell,
     )
 }
 
@@ -249,6 +256,7 @@ fn fertig(
     abgelehnt: bool,
     kosten_usd: f64,
     mut warnungen: Vec<String>,
+    modell: Option<String>,
 ) -> Result<GefuehrtAntwort, TutorFehler> {
     // The call is paid for; a failing log must not throw the answer away.
     if !abgelehnt {
@@ -261,5 +269,6 @@ fn fertig(
         abgelehnt,
         kosten_usd,
         warnungen,
+        modell,
     })
 }

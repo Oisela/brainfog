@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useLektionImChat } from "../brett/lektion";
+import { lektionFenster, useLektionImChat } from "../brett/lektion";
 import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
 import { bauSeiteAusHash } from "../bau/seiten";
@@ -109,6 +109,16 @@ export function Shell({ inhalt, start = "heute" }: Props) {
 
   // Started in the chat from any view (0.7, A9): open the lesson window on the Tutor page.
   useLektionImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
+  // LP1: the lesson window brought back (from the header or by an error) shows on the Tutor page.
+  useEffect(
+    () =>
+      lektionFenster.abonniere(() => {
+        const wo = lektionFenster.zustand();
+        if (wo && !wo.uebung && !lektionFenster.klein())
+          setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" }));
+      }),
+    [],
+  );
 
   // The tree of notes shows every subject as a folder. The order comes from the core; read again
   // when the view changes, because a priority may have moved it.

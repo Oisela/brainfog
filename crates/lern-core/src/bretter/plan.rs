@@ -568,10 +568,28 @@ pub fn vorbereiten(
             };
             // LZ1: a range in the wish wins, else the words, else from the start (`seiten`).
             let labels = pdftext::lesen(vault, &pfad)?.map_or_else(Vec::new, |(k, _)| k.labels);
-            let wahl = if bereiche.is_empty() {
-                seiten::waehle(&seiten, &labels, &w.was, budget)
-            } else {
+            let wahl = if !bereiche.is_empty() {
                 seiten::in_bereichen(&seiten, &bereiche, budget)
+            } else if let Some((n, rest)) = seiten::kapitel(&w.was) {
+                // LE1: „Kapitel 1“ typed, not ticked: its pages by bookmark or heading, read
+                // together; not found, the rest of the wish, else from the start.
+                match kapitel_von(vault, id, n).or_else(|| seiten::kapitel_seiten(&seiten, n)) {
+                    Some(b) => {
+                        let mut wahl = seiten::in_bereichen(&seiten, &[b], budget);
+                        wahl.meldung = wahl.meldung.replacen(
+                            "gewählte Seiten",
+                            &format!("Kapitel {n}, Seiten"),
+                            1,
+                        );
+                        if wahl.seiten.len() == 1 {
+                            wahl.meldung = wahl.meldung.replacen("Seiten", "Seite", 1);
+                        }
+                        wahl
+                    }
+                    None => seiten::waehle(&seiten, &labels, &rest, budget),
+                }
+            } else {
+                seiten::waehle(&seiten, &labels, &w.was, budget)
             };
             text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
             for s in &wahl.seiten {
@@ -640,7 +658,7 @@ pub fn vorbereiten(
          jede Kachel klein und schlank (nur das Nötige an HTML/JS). Außer dem Plan schreibst du \
          keinen Text: keine Liste, keine Zusammenfassung.\n\
          Was er gewählt hat:{quellen}\n\n{vorlagen}",
-        was = w.was,
+        was = thema_von(vault, w)?,
         stil = stil_text(&w.stil),
         quellen = if text.is_empty() {
             " keine Quelle, frei erklären.".to_string()
@@ -654,6 +672,55 @@ pub fn vorbereiten(
         gelesen,
         plan: Some(plan),
     })
+}
+
+/// The pages of chapter `n` by the PDF's bookmarks, the highest level first.
+fn kapitel_von(vault: &Vault, id: &str, n: u32) -> Option<(u32, u32)> {
+    let g = pdf_gliederung(vault, id).ok().flatten()?;
+    g.kapitel
+        .iter()
+        .filter(|k| seiten::ist_kapitel(&k.titel, n))
+        .min_by_key(|k| k.ebene)
+        .map(|k| (k.von, k.bis))
+}
+
+/// The topic for the order: his „Was daraus?“, or when he left it empty, what the code knows of
+/// the sources (LE1): file name, ticked pages, chapters within them. Else the tutor had to assume
+/// one and wrote that instead of the plan.
+fn thema_von(vault: &Vault, w: &LektionWunsch) -> Result<String> {
+    let was = w.was.trim();
+    if !was.is_empty() {
+        return Ok(was.to_string());
+    }
+    let mut teile = Vec::new();
+    for id in &w.quellen {
+        let Some((pfad, _)) = datei_von(vault, id)? else {
+            continue;
+        };
+        let name = pfad.rsplit('/').next().unwrap_or(&pfad);
+        let name = name.rsplit_once('.').map_or(name, |(n, _)| n);
+        let bereiche = bereiche_von(w, id);
+        let mut t = name.to_string();
+        if !bereiche.is_empty() {
+            t.push_str(&format!(", {}", seiten::bereiche_text(&bereiche)));
+        }
+        // An unreadable outline only costs the chapter names, never the preparation.
+        let kapitel: Vec<String> = pdf_gliederung(vault, id)
+            .ok()
+            .flatten()
+            .map(|g| g.kapitel)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| bereiche.iter().any(|(a, b)| k.von <= *b && k.bis >= *a))
+            .map(|k| k.titel)
+            .take(3)
+            .collect();
+        if !kapitel.is_empty() {
+            t.push_str(&format!(" ({})", kapitel.join(", ")));
+        }
+        teile.push(t);
+    }
+    Ok(teile.join("; "))
 }
 
 /// The file of a fixed ID on this device: its path in its Datei-Vault and where it lies.
@@ -711,6 +778,52 @@ pub fn plan_zum_wunsch(text: &str, w: &LektionWunsch) -> Result<LektionPlan> {
             was.to_string()
         }
     })
+}
+
+/// The plan after preparing (LE1): the outline in his answer, else, when he built sections under
+/// `abschnitte` but wrote no outline as text, one step per built section, named after its tile,
+/// so the finished sections are not thrown away. The second comes with a note for the app's log.
+pub fn plan_der_vorbereitung(
+    vault: &Vault,
+    text: &str,
+    w: &LektionWunsch,
+    abschnitte: Option<&str>,
+) -> Result<(LektionPlan, Option<String>)> {
+    let fehler = match plan_zum_wunsch(text, w) {
+        Ok(p) => return Ok((p, None)),
+        Err(e) => e,
+    };
+    let gebaut = match abschnitte {
+        Some(id) => crate::erklaer::abschnitte(vault, id)?,
+        None => Vec::new(),
+    };
+    let Some(letzter) = gebaut.last().map(|a| a.punkt) else {
+        return Err(fehler);
+    };
+    let zeilen: String = (0..=letzter)
+        .map(|k| {
+            let titel = gebaut
+                .iter()
+                .find(|a| a.punkt == k)
+                .and_then(|a| crate::tafeln::lesen(vault, &a.tafel).ok())
+                .map(|i| {
+                    i.tafel
+                        .titel
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| format!("Abschnitt {}", k + 1));
+            format!("{}. {titel}\n", k + 1)
+        })
+        .collect();
+    let plan = plan_zum_wunsch(&zeilen, w).map_err(|_| fehler)?;
+    let hinweis = format!(
+        "Lektion vorbereiten: kein Plan als Text, Plan aus {} gebauten Abschnitten gebildet.",
+        gebaut.len()
+    );
+    Ok((plan, Some(hinweis)))
 }
 
 /// Starts the error of a preparation that ended in a question instead of a plan (LZ1, 9): the

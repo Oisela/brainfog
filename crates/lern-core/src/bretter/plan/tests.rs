@@ -131,7 +131,7 @@ fn preparing_reads_the_fitting_pages_and_the_outline_becomes_the_plan() {
     assert_eq!(
         vb.gelesen,
         [
-            "Elektrostatik.pdf: Seiten 1, 5, 12, 13 gelesen",
+            "Elektrostatik.pdf: Kapitel 2, Seiten 12–13 gelesen",
             "Notizen.md gelesen"
         ]
     );
@@ -215,7 +215,7 @@ fn preparing_reports_each_source_as_soon_as_it_is_read() {
         gemeldet,
         [
             (
-                "Elektrostatik.pdf: Seiten 1, 5, 12, 13 gelesen".to_string(),
+                "Elektrostatik.pdf: Kapitel 2, Seiten 12–13 gelesen".to_string(),
                 1
             ),
             ("Notizen.md gelesen".to_string(), 2),
@@ -464,7 +464,7 @@ fn an_unread_pdf_plans_from_the_topic_and_a_long_page_does_not_shut_out_the_othe
     )
     .unwrap();
     let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
-    assert_eq!(vb.gelesen, ["Blatt 5.pdf: Seite 2 gelesen"]);
+    assert_eq!(vb.gelesen, ["Blatt 5.pdf: Kapitel 2, Seite 2 gelesen"]);
 }
 
 /// Test point 12: a big topic in free mode. After Enter the tutor's „daraus mache ich drei
@@ -957,7 +957,7 @@ fn the_script_stays_at_the_pages_read_and_never_goes_back() {
         bereiche: Vec::new(),
         cortex: Some("T3".into()),
         quellen: vec![skript],
-        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        was: "Gaußsches Gesetz".into(),
         stil: stil(),
     };
     let gelesen: Vec<String> = vorbereiten(&v, &w, um(), |_| {}).unwrap().gelesen;
@@ -2403,4 +2403,153 @@ fn ticked_sections_side_by_side_join_into_one_range() {
     assert!(a.starts_with("PDF-Seiten 1–119; "), "{a}");
     assert_eq!(seiten::bereiche_aus(a), Some(vec![(1, 119)]));
     assert_eq!(pruefe(&plan, &q, Some(&w.stil)), Ok(()));
+}
+
+/// LE1: his answer had no outline as text (only the assumption and „Alle vier Abschnitte sind
+/// bereit.“), but four sections were built: the plan comes from them, named after their tiles,
+/// instead of throwing the long preparation away. Without sections the error stays.
+#[test]
+fn sections_built_without_a_text_plan_become_the_plan() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: vec![LektionBereich {
+            datei: kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf"),
+            von: 1,
+            bis: 5,
+        }],
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: String::new(),
+        stil: stil(),
+    };
+    let antwort = "Annahme: Das Thema ist leer, also nehme ich das, was die gewählten Seiten 1 \
+                   bis 5 hergeben: Einleitung und Aufbau der Vorlesung Analysis II. Alle vier \
+                   Abschnitte sind bereit.";
+    let plan = Id::new().to_string();
+    assert!(plan_der_vorbereitung(&v, antwort, &w, Some(&plan)).is_err());
+    let seite = r#"<div data-schritt="1" data-teil="a">A</div>"#;
+    for (punkt, titel) in ["Einleitung", "Aufbau", "Ziele", "Literatur"]
+        .iter()
+        .enumerate()
+    {
+        let n = crate::tafeln::neu(
+            &v,
+            titel,
+            crate::tafeln::Quelle::Geruest(seite),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+        let e = json!({"art": "wb_abschnitt", "plan": plan, "punkt": punkt, "tafel": tafel,
+            "drehbuch": [{"satz": "Hier geht es los."}]});
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+    }
+    let (p, hinweis) = plan_der_vorbereitung(&v, antwort, &w, Some(&plan)).unwrap();
+    let titel: Vec<&str> = p.schritte.iter().map(|s| s.titel.as_str()).collect();
+    assert_eq!(titel, ["Einleitung", "Aufbau", "Ziele", "Literatur"]);
+    assert_eq!(p.titel, "Einleitung");
+    assert!(hinweis.unwrap().contains("4 gebauten Abschnitten"));
+    // A plan written as text still wins, without a note.
+    let (p, hinweis) = plan_der_vorbereitung(&v, PLAN, &w, Some(&plan)).unwrap();
+    assert_eq!(p.titel, "Gaußsches Gesetz");
+    assert!(hinweis.is_none());
+}
+
+/// LE1: with „Was daraus?“ empty, the order names the topic from the source (file name and
+/// ticked pages), so the tutor need not assume one.
+#[test]
+fn an_empty_topic_is_filled_from_the_source() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        bereiche: vec![LektionBereich {
+            datei: skript.clone(),
+            von: 1,
+            bis: 5,
+        }],
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: " ".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(
+        vb.auftrag
+            .contains("Thema: Elektrostatik, PDF-Seiten 1–5\n"),
+        "{}",
+        vb.auftrag
+    );
+}
+
+/// LE1 (Nachtrag): „Kapitel 1“ typed instead of ticked reads the chapter's pages together, from
+/// its heading to the next chapter's, never scattered pages with „Kapitel“ or „1“ in them; the
+/// table of contents is no heading.
+#[test]
+fn a_typed_chapter_reads_its_pages_together() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let seite = |seite, text: &str| SeitenText {
+        seite,
+        text: text.into(),
+    };
+    pdftext::ablegen(
+        &v,
+        "T3/Skriptum/Elektrostatik.pdf",
+        &[
+            seite(2, "Inhalt\n1 Grundlagen 4\n2 Wellen 9"),
+            seite(3, "Vorwort: in Kapitel 1 und Abschnitt 1 steht 1 Beispiel"),
+            seite(4, "1 Grundlagen\nWas eine Ladung ist"),
+            seite(5, "Mehr zu Ladungen"),
+            seite(9, "2 Wellen\nDie Wellengleichung, siehe Kapitel 1"),
+        ],
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![skript],
+        was: "Kapitel 1".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(
+        vb.gelesen,
+        ["Elektrostatik.pdf: Kapitel 1, Seiten 4–5 gelesen"]
+    );
+    // Not found: no scattered pages, from the start instead.
+    let w = LektionWunsch {
+        was: "Kapitel 7".into(),
+        ..w
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(vb.gelesen, ["Elektrostatik.pdf: Seiten 2–9 von 9 gelesen"]);
+}
+
+#[test]
+fn chapter_wishes_and_headings_are_told_apart() {
+    assert_eq!(
+        seiten::kapitel("Kap. 3, Potential"),
+        Some((3, ", Potential".into()))
+    );
+    assert_eq!(seiten::kapitel("Chapter 12"), Some((12, String::new())));
+    assert_eq!(seiten::kapitel("Gaußsches Gesetz"), None);
+    for ja in [
+        "Kapitel 1",
+        "1 Grundlagen",
+        "1. Grundlagen",
+        "Chapter 1: Basics",
+    ] {
+        assert!(seiten::ist_kapitel(ja, 1), "{ja}");
+    }
+    for nein in [
+        "1 Grundlagen 4",
+        "1.2 Ladung",
+        "1 + 1 = 2",
+        "Kapitel 2",
+        "In Kapitel 1",
+    ] {
+        assert!(!seiten::ist_kapitel(nein, 1), "{nein}");
+    }
 }

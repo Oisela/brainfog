@@ -48,6 +48,8 @@ pub struct PanelAntwort {
     pub applet_angeboten: Option<AppletEintrag>,
     pub kosten_usd: f64,
     pub warnungen: Vec<String>,
+    /// The model the connection reported (MA1).
+    pub modell: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -185,6 +187,7 @@ impl TutorPanel {
             applet_angeboten: a.applet_angeboten,
             kosten_usd: a.kosten_usd,
             warnungen: a.warnungen,
+            modell: a.modell,
         })
     }
 

@@ -802,6 +802,9 @@
   min-height: 0;
   padding: var(--s2) var(--s3);
 }
+.wb-kopf-menue .wb-kopf-fachwahl {
+  grid-column: 1 / -1;
+}
 .wb-kopf-menue button:hover {
   color: var(--ink);
 }

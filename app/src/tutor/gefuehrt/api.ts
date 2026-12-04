@@ -8,6 +8,7 @@ import type { TutorGehirnbild } from "../../../../typen/TutorGehirnbild";
 import type { TutorModus } from "../../../../typen/TutorModus";
 import type { TutorSitzungZeile } from "../../../../typen/TutorSitzungZeile";
 import type { TutorTreffer } from "../../../../typen/TutorTreffer";
+import type { Modellmeldung } from "../typen";
 import { pdfLesen } from "../../api";
 import { pdfTexte } from "../../ansichten/pdf-laden";
 import type { Budgetstand } from "../typen";
@@ -47,6 +48,8 @@ export interface GefuehrtZug {
   ansicht: SitzungsAnsicht;
   /** What the turn ran on: "Claude-Abo · Opus 5.5". */
   verbindung?: string;
+  /** The model that answered, as reported (MA1). */
+  meldung?: Modellmeldung;
 }
 
 export type Zugart = "weiter" | "neue_aufgabe" | "vorschlaege" | "hinweis" | "loesung" | "seite";
