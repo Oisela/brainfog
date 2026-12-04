@@ -258,6 +258,9 @@ impl StartMarke {
         vorige: Option<&str>,
         erzwingen: bool,
     ) -> Option<String> {
+        // Tauri restarts with the same arguments (`process::restart`, NSIS `/ARGS`), so the
+        // version just gone back to sees the start parameter again; it must not go on back.
+        let erzwingen = erzwingen && !self.rueckfall.as_ref().is_some_and(|r| r.nach == version);
         // A version installed again after it was replaced counts afresh: the version it was
         // replaced with may not know this file and left the old count behind.
         let wieder = self.rueckfall.as_ref().is_some_and(|r| r.von == version);
@@ -439,6 +442,30 @@ mod tests {
                 von: "0.8.16".into(),
                 nach: "0.8.15".into()
             })
+        );
+    }
+
+    #[test]
+    fn forced_way_back_is_not_repeated_after_the_restart() {
+        let mut m = StartMarke::default();
+        assert_eq!(
+            m.beim_start("0.8.17", Some("0.8.16"), true).as_deref(),
+            Some("0.8.16")
+        );
+        // The restart into 0.8.16 passes `--vorige-version` again.
+        assert_eq!(m.beim_start("0.8.16", Some("0.8.15"), true), None);
+        assert_eq!(
+            m.rueckfall,
+            Some(Rueckfall {
+                von: "0.8.17".into(),
+                nach: "0.8.16".into()
+            })
+        );
+        // Once the hint is gone, the parameter works again.
+        m.rueckfall = None;
+        assert_eq!(
+            m.beim_start("0.8.16", Some("0.8.15"), true).as_deref(),
+            Some("0.8.15")
         );
     }
 
