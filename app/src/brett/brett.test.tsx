@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { BLATT_ZEIGEN, entzerre, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { KARTEN } from "./karten";
+import { abspiel } from "./lektion";
 import { sichtbar } from "./stand";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -477,6 +478,38 @@ describe("BrettFlaeche", () => {
       expect(c.x + (1000 + 100) * c.k).toBeCloseTo(400, 0);
       expect(c.y + 60 * c.k).toBeCloseTo(300, 0);
     } finally {
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("\"Zum Schritt\" in a played lesson frames the tafel Hans speaks about, not the middle of two (TA1)", async () => {
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 960,
+      offsetHeight: () => 540,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    const gespielt = vi.spyOn(abspiel, "tafel").mockReturnValue("TAFEL2");
+    try {
+      const t1: BrettLiegend = { art: "tafel", id: "T1", ziel: "TAFEL1", x: 0, y: 0, b: 96, h: 54, wer: "tutor" };
+      const t2: BrettLiegend = { art: "tafel", id: "T2", ziel: "TAFEL2", x: 100, y: 0, b: 96, h: 54, wer: "tutor" };
+      const stand: BrettStand = { id: "LK", titel: "Lektion", elemente: [t1, t2], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => root.render(<BrettFlaeche stand={stand} />));
+      await act(async () => box.querySelector<HTMLElement>(".brett-raum")!.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true })));
+      const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      const kam = { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+      // The middle of the second tile (x 1000 + 480) lies in the middle of the view (800 wide).
+      expect((1000 + 480) * kam.k + kam.x).toBeCloseTo(400, 0);
+    } finally {
+      gespielt.mockRestore();
       for (const [k, d] of alt) {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];

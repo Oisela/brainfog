@@ -201,6 +201,8 @@ export const plan = {
     }
     melde();
   },
+  /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
+  tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
   /** For tests only. */
   leere() {
     staende.clear();
@@ -370,6 +372,8 @@ export const abspiel = {
     // (after a restart, a section not yet or no longer played) only title and sliders would show (LK1).
     if (!gespielt) bruecke.befehl({ ende: true });
   },
+  /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
+  tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
   /** For tests only. */
   leere() {
     abspiele.clear();
