@@ -24,6 +24,23 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.18 (4. Dezember 2026)
+
+Alles, was seit 0.8.17 auf `main` gemergt ist. Das erste Release, das auch unter Windows wieder durchbaut.
+
+- Windows-Bau repariert: `zettel.ts` heißt `zettel.api.ts`, neue Prüfung auf Dateinamen, die sich nur in Groß-/Kleinschreibung unterscheiden (WZ1, brainfog#19).
+- Tutor zeigt das gemeldete Modell (MA1, brainfog#6). War schon im Code von 0.8.17, dort aber nicht genannt.
+- Kurzgedächtnis für jede KI der App: Fächer mit Kürzel und Ausdrücke aus dem Lernprofil (GD1, brainfog#8).
+- Lektion erstellen: echter Fortschritt, Fenster minimierbar (LP1, brainfog#9); fertige Abschnitte bleiben, Thema und Kapitel aus der Quelle (LE1, brainfog#12).
+- „Leeres Whiteboard“ legt immer eins an, Denkstufe der Vorbereitung wählbar (UO1, brainfog#13).
+- Applets: Leistungs-Standard, verdeckte Kacheln halten an, Messskript (AP1, brainfog#11).
+- Sprach-Feedback-Modus mit Rohtext und Spur, ohne KI (SF1, brainfog#15).
+- Stimme liest Formeln in Worten (FS2, brainfog#16).
+- „Zum Schritt“ zoomt auf die Tafel des Tutors, auch in abgespielten Lektionen (ZS1, brainfog#17 und brainfog#18).
+- Live sagt, wann er nach Stille ausgeht, und nennt den Gesprächsweg (LW1, brainfog#20); Gemini Live startet mit dem Lektionsstand (LW3, brainfog#21).
+- Oberfläche aus dem UI-Entwicklermodus, zweiter Teil (brainfog#10).
+- Im Hintergrund: urteil-status über `workflow_run` (UE2, brainfog#14).
+
 ## v0.8.17 (4. Dezember 2026)
 
 Erstes Release aus `Oisela/brainfog`. Die Brücke legt es zusätzlich ins alte Release-Repo, damit installierte Apps es finden; danach holt der Updater zuerst aus brainfog (UM2).
