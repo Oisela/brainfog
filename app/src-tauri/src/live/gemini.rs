@@ -274,23 +274,19 @@ async fn conversation(
 
     let tutor = app.state::<TutorState>();
     let stand = tutor.frei_stand.load(Ordering::SeqCst);
-    let history = fuer_modell(sperre(&tutor.frei).verlauf());
+    let (history, chat_brett) = {
+        let chat = sperre(&tutor.frei);
+        (
+            fuer_modell(chat.verlauf()),
+            chat.brett().map(str::to_string),
+        )
+    };
     let since = Local::now().fixed_offset();
     let skills = skills::waehle(skills::FREI);
     let tools =
         TutorKasten::neu(vault.clone(), &skills, since).map_err(|_| GeminiEnde::Ausweichen)?;
     let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
-    let context = frage_kontext(
-        &vault,
-        &FreiKontext {
-            ansicht: view.ansicht,
-            brett: view
-                .brett
-                .or_else(|| view.links.and_then(|left| left.brett)),
-            ..Default::default()
-        },
-        since,
-    );
+    let context = live_kontext(&vault, view, chat_brett.as_deref(), since);
     let (mut sender, mut receiver) = tokio::time::timeout(
         Duration::from_secs(15),
         client.verbinde(&vault, &tools, &skills, &context, &history),
@@ -348,6 +344,45 @@ async fn conversation(
         },
     )
     .await
+}
+
+/// What Gemini Live starts with, like a typed question of the chain (LW3): the view and the board
+/// on screen, else the board of the open chat (a lesson runs there even when the window has not
+/// reported it), and where the lesson on that board stands. The chat itself is the history.
+fn live_kontext(
+    vault: &lern_core::Vault,
+    view: lern_core::buehne::Zustand,
+    chat_brett: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> String {
+    let brett = view
+        .brett
+        .or_else(|| view.links.and_then(|left| left.brett))
+        .or_else(|| {
+            chat_brett.map(|id| lern_core::buehne::BrettSicht {
+                id: id.to_string(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            })
+        });
+    let id = brett.as_ref().map(|b| b.id.clone());
+    let mut text = frage_kontext(
+        vault,
+        &FreiKontext {
+            ansicht: view.ansicht,
+            brett,
+            ..Default::default()
+        },
+        jetzt,
+    );
+    // Only a board the tutor may read, as `frage_kontext` names it.
+    if let Some(id) = id.filter(|b| lern_core::bretter::fuer_tutor(vault, b).is_ok()) {
+        if let Ok(Some(z)) = lern_core::bretter::plan::stand_zeile(vault, &id) {
+            text.push_str(&z);
+        }
+    }
+    text
 }
 
 /// Runs a Gemini Live session and falls back via `lern_core::ki::ausweichen()` on Gemini failure.
@@ -561,6 +596,41 @@ mod tests {
             // not swallow an event (that made this test flaky).
             Box::pin(async move { self.events.pop_front().unwrap_or(Ok(None)) })
         }
+    }
+
+    /// LW3: started in the middle of a lesson, Gemini Live is told the board and the step, even
+    /// when the window reported no board; the board on screen wins over the chat's.
+    #[test]
+    fn live_context_names_the_lesson_step_of_the_chat_board() {
+        use lern_core::bretter::{plan, whiteboards};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let kopf = whiteboards::anlegen_frei(&v, "Wellen", None, jetzt).unwrap();
+        plan::plan_frei(&v, &kopf.id, "1. Eins\n2. Zwei", jetzt).unwrap();
+        plan::weiter(&v, &kopf.id, jetzt).unwrap();
+
+        let ohne = live_kontext(&v, Default::default(), None, jetzt);
+        assert!(!ohne.contains("Laufende Lektion"), "{ohne}");
+
+        let text = live_kontext(&v, Default::default(), Some(&kopf.id), jetzt);
+        assert!(text.contains("Offenes Brett: Wellen"), "{text}");
+        assert!(text.contains("jetzt Schritt 1 von 2: „Eins“"), "{text}");
+
+        let anderes = whiteboards::anlegen_frei(&v, "Optik", None, jetzt).unwrap();
+        let view = lern_core::buehne::Zustand {
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: anderes.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let text = live_kontext(&v, view, Some(&kopf.id), jetzt);
+        assert!(text.contains("Offenes Brett: Optik"), "{text}");
+        assert!(!text.contains("Laufende Lektion"), "{text}");
     }
 
     #[test]

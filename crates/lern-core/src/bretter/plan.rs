@@ -2315,6 +2315,47 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
     }))
 }
 
+/// Where the plan on `brett` stands, as one line for a tutor that did not walk it (LW3: Gemini
+/// Live starts in the middle of a lesson and must not answer as if none ran). `None` without a
+/// plan, or once it is done.
+pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    let Some(st) = stand(vault, brett)? else {
+        return Ok(None);
+    };
+    if st.fertig {
+        return Ok(None);
+    }
+    let titel = |s: TutorPlanStand| {
+        st.schritte
+            .iter()
+            .filter(|p| p.stand == s)
+            .map(|p| format!("„{}“", p.titel))
+            .collect::<Vec<_>>()
+    };
+    let liste = |l: Vec<String>| match l.is_empty() {
+        true => "nichts".to_string(),
+        false => l.join(", "),
+    };
+    let jetzt = match st
+        .schritte
+        .iter()
+        .position(|p| p.stand == TutorPlanStand::Aktuell)
+    {
+        Some(i) => format!(
+            "jetzt Schritt {} von {}: „{}“",
+            i + 1,
+            st.schritte.len(),
+            st.schritte[i].titel
+        ),
+        None => format!("noch nicht begonnen, {} Schritte", st.schritte.len()),
+    };
+    Ok(Some(format!(
+        "Laufende Lektion auf diesem Brett, {jetzt}. Schon erklärt: {}. Danach: {}.\n",
+        liste(titel(TutorPlanStand::Besucht)),
+        liste(titel(TutorPlanStand::Kommend)),
+    )))
+}
+
 /// The IDs of the tiles laid on `brett` while each step of `plan` ran, by step. By time: the
 /// steps (`wb_schritt`) are in the session log, the tiles (`brett_lege`) in the board's own log,
 /// both blocks and the tiles of a prepared lesson.
