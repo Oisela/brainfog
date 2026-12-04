@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => undefined) }));
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("./sicherung", () => ({ updateSichern: vi.fn(async () => ({})) }));
@@ -12,7 +12,7 @@ vi.mock("./useUpdateCheck", () => ({
   useUpdateCheck: () => ({ version: "0.5.0", url: "https://github.com/Oisela/lernplattform-releases/releases/x" }),
 }));
 
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { linkOeffnen } from "../link/oeffnen";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.mocked(updateSichern).mockResolvedValue({} as never);
   install.mockClear();
   vi.mocked(relaunch).mockClear();
-  vi.mocked(openUrl).mockClear();
+  vi.mocked(linkOeffnen).mockClear();
 });
 
 let aufraeumen: (() => void) | null = null;
@@ -65,7 +65,7 @@ describe("UpdateHinweis", () => {
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
     expect(install).toHaveBeenCalledWith(undefined, { timeout: 900_000 });
     expect(relaunch).toHaveBeenCalledOnce();
-    expect(openUrl).not.toHaveBeenCalled();
+    expect(linkOeffnen).not.toHaveBeenCalled();
     expect(vi.mocked(updateSichern).mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
   });
 
@@ -83,7 +83,7 @@ describe("UpdateHinweis", () => {
   it("opens the download page when the feed offers nothing for this app", async () => {
     vi.mocked(check).mockResolvedValue(null);
     await klick(await zeige());
-    expect(openUrl).toHaveBeenCalledWith("https://github.com/Oisela/lernplattform-releases/releases/x");
+    expect(linkOeffnen).toHaveBeenCalledWith("https://github.com/Oisela/lernplattform-releases/releases/x");
     expect(relaunch).not.toHaveBeenCalled();
   });
 
@@ -95,7 +95,7 @@ describe("UpdateHinweis", () => {
     expect(b.textContent).toContain("Download-Seite öffnen");
     expect(b.title).toContain("Signatur passt nicht");
     await klick(b);
-    expect(openUrl).toHaveBeenCalledOnce();
+    expect(linkOeffnen).toHaveBeenCalledOnce();
     expect(install).toHaveBeenCalledOnce();
   });
 

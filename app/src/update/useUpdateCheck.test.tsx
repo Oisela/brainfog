@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => undefined) }));
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 vi.mock("./releaseCheck", () => ({
   checkReleases: vi.fn(async () => ({
     current: "0.1.0",

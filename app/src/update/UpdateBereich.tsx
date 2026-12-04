@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { linkOeffnen } from "../link/oeffnen";
 import { detectPlatform } from "./release";
 import {
   backupWiederherstellen,
@@ -84,8 +84,8 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
       // Signed like a normal update; on success the app restarts and this never returns.
       await invoke("zurueck_zu", { version: vorige.version });
     } catch (e) {
-      if (url) void openUrl(url).catch(() => undefined);
       setFertig(String(e));
+      if (url) linkOeffnen(url).catch((l: Error) => setFertig(`${String(e)} ${l.message}`));
       setFrage(false);
     } finally {
       setLaeuft(null);

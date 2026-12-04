@@ -1,15 +1,14 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GespeichertKopf, GespeichertRahmen } from "../einstellungen/gespeichert";
 import { neueVerbindung, nutzer, ohne, type Verbindungen, type VerbindungenApi, type VerbindungenStand } from "./verbindungen";
 import { SCHLUESSEL_SEITEN, VerbindungenEinstellung } from "./VerbindungenEinstellung";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { linkOeffnen } from "../link/oeffnen";
 import type { Budgetstand } from "./typen";
 
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => undefined) }));
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined), Channel: class {} }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -374,18 +373,9 @@ describe("Verbindungen", () => {
     const div = await zeige(api);
     await oeffne(div, "api");
     await act(async () => knopf(div, "Schlüssel holen bei Anthropic ↗").click());
-    expect(openUrl).toHaveBeenCalledWith("https://console.anthropic.com/settings/keys");
+    expect(linkOeffnen).toHaveBeenCalledWith("https://console.anthropic.com/settings/keys");
     await oeffne(div, "abo");
     expect(div.querySelector('[data-testid="verbindung-abo"]')!.textContent).not.toContain("Schlüssel holen");
-  });
-
-  it("lets the app open every key page: Tauri refuses a URL not in the capability (#1327)", () => {
-    const rechte = JSON.parse(readFileSync("src-tauri/capabilities/default.json", "utf-8")) as {
-      permissions: (string | { identifier: string; allow?: { url: string }[] })[];
-    };
-    const oeffnen = rechte.permissions.find((p) => typeof p !== "string" && p.identifier === "opener:allow-open-url");
-    const erlaubt = typeof oeffnen === "string" ? [] : (oeffnen?.allow ?? []).map((a) => a.url);
-    for (const url of Object.values(SCHLUESSEL_SEITEN)) expect(erlaubt).toContain(url);
   });
 
   it("names every kind readably, never by its key (test report 0.6, Kleinigkeiten)", async () => {
