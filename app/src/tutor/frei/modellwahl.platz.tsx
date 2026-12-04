@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { fuelle } from "../../design/steckplatz";
-import { nochOffen } from "../../dev/offen";
 import { AUFWAND_TEXT } from "../gefuehrt/aufwand";
 import { freiSteuerung } from "./steuerung";
 
@@ -18,6 +17,8 @@ export interface FreiWahl {
   gewaehlt: FreiModell | null;
   vorbereiten: FreiModell | null;
   aufwand: string;
+  /** The thinking level for preparing, its own since 0.8.18. */
+  vorbereiten_aufwand: string;
   aufwaende: string[];
 }
 
@@ -25,8 +26,8 @@ export const modellwahlApi = {
   lies: () => invoke<FreiWahl>("tutor_frei_wahl"),
   setze: (m: FreiModell, aufwand: string) =>
     invoke<void>("tutor_frei_waehlen", { verbindung: m.verbindung, modell: m.modell, aufwand }),
-  setzeVorbereiten: (m: FreiModell) =>
-    invoke<void>("tutor_vorbereiten_waehlen", { verbindung: m.verbindung, modell: m.modell }),
+  setzeVorbereiten: (m: FreiModell, aufwand: string) =>
+    invoke<void>("tutor_vorbereiten_waehlen", { verbindung: m.verbindung, modell: m.modell, aufwand }),
 };
 
 const schluessel = (m: FreiModell) => `${m.verbindung}\n${m.modell}`;
@@ -62,11 +63,11 @@ export function Modellwahl() {
       setFehler(String(e));
     }
   };
-  const setzeVorbereiten = async (m: FreiModell | undefined) => {
+  const setzeVorbereiten = async (m: FreiModell | undefined, aufwand: string) => {
     if (!m) return;
     try {
-      await modellwahlApi.setzeVorbereiten(m);
-      setWahl({ ...wahl, vorbereiten: m });
+      await modellwahlApi.setzeVorbereiten(m, aufwand);
+      setWahl({ ...wahl, vorbereiten: m, vorbereiten_aufwand: aufwand });
       setFehler(null);
     } catch (e) {
       setFehler(String(e));
@@ -88,7 +89,7 @@ export function Modellwahl() {
     </select>
   );
   const stufen = (wert: string, waehle: ((a: string) => void) | null, name: string) => (
-    <select aria-label={name} value={wert} disabled={!waehle} onChange={(e) => waehle?.(e.target.value)} {...(waehle ? {} : nochOffen)}>
+    <select aria-label={name} value={wert} disabled={!waehle} onChange={(e) => waehle?.(e.target.value)}>
       {wahl.aufwaende.map((a) => (
         <option key={a} value={a}>
           {AUFWAND_TEXT[a] ?? a}
@@ -106,9 +107,12 @@ export function Modellwahl() {
       {modellListe(wahl.gewaehlt, (m) => void setze(m, wahl.aufwand), "Modell fürs Gespräch")}
       {stufen(wahl.aufwand, wahl.gewaehlt ? (a) => void setze(wahl.gewaehlt ?? undefined, a) : null, "Denkstufe fürs Gespräch")}
       <span>Vorbereitung</span>
-      {modellListe(wahl.vorbereiten, (m) => void setzeVorbereiten(m), "Modell für die Vorbereitung")}
-      {/* shortcut: the core keeps one level for both; its own level for preparing is a feature for the Main. */}
-      {stufen(wahl.aufwand, null, "Denkstufe für die Vorbereitung")}
+      {modellListe(wahl.vorbereiten, (m) => void setzeVorbereiten(m, wahl.vorbereiten_aufwand), "Modell für die Vorbereitung")}
+      {stufen(
+        wahl.vorbereiten_aufwand,
+        wahl.vorbereiten ? (a) => void setzeVorbereiten(wahl.vorbereiten ?? undefined, a) : null,
+        "Denkstufe für die Vorbereitung",
+      )}
       {fehler && (
         <p className="klein gedaempft modellwahl-fehler" role="alert">
           {fehler}

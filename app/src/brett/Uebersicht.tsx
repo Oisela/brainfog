@@ -4,7 +4,6 @@ import { Einsortieren } from "./Einsortieren";
 import { huelle, type Kiste } from "./geometrie";
 import { lektionFenster } from "./lektion";
 import { pdfLeiste } from "./pdf-leiste";
-import { nochOffen } from "../dev/offen";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
@@ -110,6 +109,19 @@ export function ordne(liste: Whiteboard[]): CortexReihe[] {
 /** „Zuletzt geöffnet“ at the top of the overview: the last used whiteboards over all Cortices (#1172). */
 export const zuletzt = (liste: Whiteboard[], n = 3) => liste.filter((w) => w.zuletzt).slice(0, n);
 
+/**
+ * The Cortex of the last used whiteboard that has one (#1370): the core lists the last used first,
+ * `zuletzt` is the time of its last event in the log. `null` when no sorted board was ever used.
+ */
+export const letztesFach = (liste: Whiteboard[]) => liste.find((w) => w.cortex && w.zuletzt)?.cortex ?? null;
+
+/** Every Cortex of the device's vaults, sorted; a vault that cannot be read gives none. */
+async function geraetCortexe(): Promise<string[]> {
+  const vaults = await explorerApi.vaults().catch(() => []);
+  const baeume = await Promise.all(vaults.map((v) => explorerApi.baum(v.id).then((b) => b.cortex, () => [] as string[])));
+  return [...new Set(baeume.flat())].sort((a, b) => a.localeCompare(b, "de"));
+}
+
 /** The value of „Ohne Cortex“ in the new-whiteboard choice; "" is the placeholder there. */
 const OHNE = "\u0000ohne";
 
@@ -137,16 +149,9 @@ function UebersichtDialog({
   useEffect(() => {
     let aus = false;
     (async () => {
-      const [liste, vaults] = await Promise.all([
-        whiteboardsListe(),
-        explorerApi.vaults().catch(() => []),
-      ]);
-      const baeume = await Promise.all(
-        vaults.map((v) => explorerApi.baum(v.id).then((b) => b.cortex, () => [] as string[])),
-      );
+      const [liste, alle] = await Promise.all([whiteboardsListe(), geraetCortexe()]);
       if (aus) return;
-      const geraetCortexe = [...new Set(baeume.flat())].sort((a, b) => a.localeCompare(b, "de"));
-      setCortexe(geraetCortexe);
+      setCortexe(alle);
       setListe(liste);
       // shortcut: reads every whiteboard state on open; when many whiteboards accumulate, read only visible ones.
       for (const w of liste) {
@@ -374,6 +379,8 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
   const [offen, setOffen] = useState(false);
   // The one way in: new board, exercise, lesson, or an existing board.
   const [menue, setMenue] = useState(false);
+  // No Cortex open and none used yet: the Cortices to pick from, right in the menu (#1370).
+  const [fachWahl, setFachWahl] = useState<string[] | null>(null);
   const menueRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menue) return;
@@ -475,17 +482,39 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
     tutorBrett.setze({ art: "brett", brett: id, titel: neuerTitel });
   }
 
+  /**
+   * „Leeres Whiteboard“ always makes one at once (#1370): in the Cortex of the open board, else in the
+   * last used one; only when there is neither, the menu stays open with a small choice of Cortex.
+   */
   async function neuKlick() {
-    if (!brett || !aktuellerCortex) {
-      setOffen(true);
-      return;
+    if (anlegt.current) return;
+    let fach = aktuellerCortex;
+    if (!fach) {
+      anlegt.current = true;
+      try {
+        fach = letztesFach(await whiteboardsListe());
+        if (!fach) {
+          setFachWahl(await geraetCortexe());
+          return;
+        }
+      } catch (e) {
+        setFehler(String(e));
+        return;
+      } finally {
+        anlegt.current = false;
+      }
     }
+    await legeAn(fach);
+  }
+
+  async function legeAn(fach: string) {
     if (anlegt.current) return;
     anlegt.current = true;
+    setMenue(false);
     setFehler(null);
     try {
-      const kopf: BrettKopf = await whiteboardAnlegen(aktuellerCortex);
-      aktiviere(kopf.id, kopf.titel, kopf.cortex ?? aktuellerCortex);
+      const kopf: BrettKopf = await whiteboardAnlegen(fach);
+      aktiviere(kopf.id, kopf.titel, kopf.cortex ?? (fach || null));
       await freiSteuerung.frisch();
     } catch (e) {
       setFehler(String(e));
@@ -546,7 +575,10 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
               title="Neues Whiteboard, Übung, Lektion oder ein Whiteboard öffnen"
               aria-haspopup="menu"
               aria-expanded={menue}
-              onClick={() => setMenue(!menue)}
+              onClick={() => {
+                setFachWahl(null);
+                setMenue(!menue);
+              }}
             >
               <SymbolBild name="plus" />
             </button>
@@ -575,10 +607,9 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
                     key={name}
                     type="button"
                     role="menuitem"
-                    // Without an open, sorted board this still leads to the list, not to a quick board.
-                    {...(symbol === "plus" && (!brett || !aktuellerCortex) ? nochOffen : {})}
                     onClick={() => {
-                      setMenue(false);
+                      // The empty board closes the menu itself, unless it asks for a Cortex first.
+                      if (symbol !== "plus") setMenue(false);
                       los();
                     }}
                   >
@@ -586,6 +617,22 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
                     {name}
                   </button>
                 ))}
+                {fachWahl && (
+                  <select
+                    className="wb-kopf-fachwahl"
+                    aria-label="Leeres Whiteboard: Fach wählen"
+                    value=""
+                    onChange={(e) => e.target.value && void legeAn(e.target.value === OHNE ? "" : e.target.value)}
+                  >
+                    <option value="">Fach wählen …</option>
+                    {fachWahl.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                    <option value={OHNE}>Ohne Cortex</option>
+                  </select>
+                )}
               </div>
             )}
           </div>
