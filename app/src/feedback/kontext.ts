@@ -52,13 +52,27 @@ export function ohneLektion(k: FeedbackKontext): FeedbackKontext {
 }
 
 let aktuell: FeedbackKontext = { ...LEER };
+const hoerer = new Set<(k: FeedbackKontext) => void>();
+
+/** Where the learner is changed (view, lesson or step): the voice feedback traces that. */
+function setzeAktuell(neu: FeedbackKontext): void {
+  const wechsel = neu.ansicht !== aktuell.ansicht || neu.lektion !== aktuell.lektion || neu.schritt !== aktuell.schritt;
+  aktuell = neu;
+  if (wechsel) hoerer.forEach((h) => h({ ...neu }));
+}
 
 export function setzeKontext(teil: Partial<FeedbackKontext>): void {
-  aktuell = mische(aktuell, teil);
+  setzeAktuell(mische(aktuell, teil));
 }
 
 export function loescheLektionKontext(): void {
-  aktuell = ohneLektion(aktuell);
+  setzeAktuell(ohneLektion(aktuell));
+}
+
+/** Hears every change of view, lesson or step (not of the last input: that is typed text). */
+export function beobachteOrt(h: (k: FeedbackKontext) => void): () => void {
+  hoerer.add(h);
+  return () => hoerer.delete(h);
 }
 
 /** A copy, so callers cannot change the store by accident. */

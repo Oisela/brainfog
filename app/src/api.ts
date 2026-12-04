@@ -11,6 +11,7 @@ import type { Uebersicht } from "../../typen/Uebersicht";
 import type { Wirkung } from "../../typen/Wirkung";
 import type { FeedbackArt } from "../../typen/FeedbackArt";
 import type { FeedbackMarkierung } from "../../typen/FeedbackMarkierung";
+import type { FeedbackSprache } from "../../typen/FeedbackSprache";
 import type { Art as AnschauenArt } from "../../typen/AnschauenArt";
 import type { Eintrag as AnschauenEintrag } from "../../typen/AnschauenEintrag";
 import type { Thema as AnschauenThema } from "../../typen/AnschauenThema";
@@ -363,6 +364,8 @@ export interface FeedbackAnhang {
   screenshot_hinweis?: string;
   markierungen: FeedbackMarkierung[];
   anhaenge?: string[];
+  /** Voice feedback (SF1): transcript and trace, saved as `quelle: sprache`. */
+  sprache?: FeedbackSprache;
 }
 
 /** Saves a feedback in the vault and resolves with the path of the new file. */
