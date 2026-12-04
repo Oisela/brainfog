@@ -2553,3 +2553,26 @@ fn chapter_wishes_and_headings_are_told_apart() {
         assert!(!seiten::ist_kapitel(nein, 1), "{nein}");
     }
 }
+
+/// LW3: the line Gemini Live starts with names the step a lesson is at, what came before and
+/// what comes after; nothing without a plan and nothing once it is done.
+#[test]
+fn stand_zeile_names_the_current_step_of_a_running_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let kopf = whiteboards::anlegen_frei(&v, "Wellen", None, um()).unwrap();
+    assert_eq!(stand_zeile(&v, &kopf.id).unwrap(), None);
+    plan_frei(&v, &kopf.id, "1. Eins\n2. Zwei\n3. Drei", um()).unwrap();
+    let z = stand_zeile(&v, &kopf.id).unwrap().unwrap();
+    assert!(z.contains("noch nicht begonnen, 3 Schritte"), "{z}");
+    weiter(&v, &kopf.id, um()).unwrap();
+    weiter(&v, &kopf.id, um()).unwrap();
+    let z = stand_zeile(&v, &kopf.id).unwrap().unwrap();
+    assert!(z.contains("jetzt Schritt 2 von 3: „Zwei“"), "{z}");
+    assert!(z.contains("Schon erklärt: „Eins“. Danach: „Drei“."), "{z}");
+    for _ in 0..2 {
+        weiter(&v, &kopf.id, um()).unwrap();
+    }
+    assert_eq!(stand_zeile(&v, &kopf.id).unwrap(), None);
+}
