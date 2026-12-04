@@ -370,6 +370,11 @@ impl Ohr {
         }
     }
 
+    /// Something else is going on (a lesson is prepared): no silence, the time to "aus" starts again.
+    pub fn wach(&mut self) {
+        self.zuhoerer.wach();
+    }
+
     /// Records what the tutor is saying right now so echoed words never interrupt him.
     pub fn setze_tutor_text(&mut self, text: &str) {
         let text = text.trim();
@@ -769,6 +774,37 @@ mod tests {
             ..regeln()
         });
         assert_eq!(lauf(&mut z, false, 60_016), [Takt::Aus]);
+    }
+
+    #[test]
+    fn the_ear_kept_awake_does_not_switch_off_and_counts_anew_after() {
+        let mut ohr = Ohr::neu(
+            Regeln {
+                aus_nach_s: 1,
+                ..regeln()
+            },
+            Box::new(|_: &[f32]| false),
+        );
+        let still = [0.0; RAHMEN];
+        let lauf = |ohr: &mut Ohr, ms: u64, wach: bool| {
+            let mut aus = 0;
+            for _ in 0..ms / RAHMEN_MS {
+                if wach {
+                    ohr.wach();
+                }
+                if ohr.schritt(&still, false) == OhrSchritt::Aus {
+                    aus += 1;
+                }
+            }
+            aus
+        };
+        assert_eq!(
+            lauf(&mut ohr, 3_000, true),
+            0,
+            "kept awake for three times the limit"
+        );
+        assert_eq!(lauf(&mut ohr, 900, false), 0, "the clock starts anew");
+        assert_eq!(lauf(&mut ohr, 200, false), 1);
     }
 
     #[test]

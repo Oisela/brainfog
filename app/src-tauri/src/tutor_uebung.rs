@@ -29,6 +29,7 @@ pub async fn tutor_uebung_vorbereiten(
     mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<LektionVorbereitet, String> {
+    let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
     let v = uebung::vorbereiten(&vault, &wunsch).map_err(|e| e.to_string())?;
     tutor_frei_leeren(state.clone(), tutor.clone()).await?;
