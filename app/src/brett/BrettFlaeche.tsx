@@ -10,7 +10,7 @@ import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
-import { plan } from "./lektion";
+import { abspiel, plan } from "./lektion";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
 import { meldeKisten } from "../buehne/zustand";
@@ -268,6 +268,11 @@ export function BrettFlaeche({
       folge(true);
       return setze((kam) => zumBlick(kam, k, true), gleitend);
     }
+    // A played lesson lays tafel tiles without a step: the tile Hans speaks about now, not the
+    // whole board between two tiles (TA1, Alessio 4. 12.).
+    const gespielt = abspiel.tafel(stand.id);
+    const kachel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt) : undefined;
+    if (kachel && k.has(kachel.id)) return zeige([kachel.id], gleitend, k);
     const nr = schritt ?? Math.max(0, ...elemente.map((e) => e.schritt ?? 0));
     zeige(
       elemente.filter((e) => e.schritt === nr).map((e) => e.id),
