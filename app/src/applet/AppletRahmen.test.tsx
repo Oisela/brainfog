@@ -213,4 +213,33 @@ describe("AppletRahmen mit einer Tafel", () => {
       vi.useRealTimers();
     }
   });
+
+  it("sagt dem bereiten Rahmen, ob die Kachel zu sehen ist (AP1)", async () => {
+    let melde: (e: { isIntersecting: boolean }[]) => void = () => {};
+    const trenne = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: typeof melde) {
+          melde = cb;
+        }
+        observe() {}
+        disconnect = trenne;
+      },
+    );
+    const post = vi.spyOn(rahmenFenster, "postMessage");
+    try {
+      await act(async () => root.render(<AppletRahmen applet={{ ...tafel, meta: { ...tafel.meta, key: "T6" } }} farbschema="hell" />));
+      bereit();
+      act(() => melde([{ isIntersecting: false }]));
+      act(() => melde([{ isIntersecting: true }]));
+      const sichtbar = post.mock.calls.map(([n]) => n as { typ: string; aktiv?: boolean }).filter((n) => n.typ === "sichtbar");
+      expect(sichtbar.map((n) => n.aktiv)).toEqual([false, true]);
+      act(() => root.render(<p />));
+      expect(trenne).toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });

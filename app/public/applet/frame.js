@@ -40,6 +40,37 @@
   window.addEventListener("pagehide", function () {
     gpu?.getExtension("WEBGL_lose_context")?.loseContext();
   });
+  // A tile out of sight draws nothing (AP1): after `sichtbar {aktiv: false}` from the host, frame
+  // callbacks wait and run in the first frame after `aktiv: true`. Installed before any applet
+  // code, so every loop of the applet goes through it, the kit's and its own. Waiting ids are
+  // negative so they never meet the browser's.
+  var raf = window.requestAnimationFrame;
+  var caf = window.cancelAnimationFrame;
+  if (typeof raf === "function" && typeof caf === "function") {
+    var verdeckt = false;
+    var wartend = new Map();
+    var naechste = -1;
+    window.requestAnimationFrame = function (cb) {
+      if (!verdeckt) return raf.call(window, cb);
+      wartend.set(naechste, cb);
+      return naechste--;
+    };
+    window.cancelAnimationFrame = function (id) {
+      if (!wartend.delete(id)) caf.call(window, id);
+    };
+    window.addEventListener("message", function (e) {
+      var d = e.data;
+      if (e.source !== window.parent || !d || d.protokoll !== 1 || d.typ !== "sichtbar") return;
+      if (typeof d.aktiv !== "boolean") return;
+      verdeckt = !d.aktiv;
+      if (verdeckt) return;
+      var alle = wartend;
+      wartend = new Map();
+      alle.forEach(function (cb) {
+        raf.call(window, cb);
+      });
+    });
+  }
   window.__APPLET_META__ = daten.meta;
   // The app's color world, before the styles and the kit read their colors; only known names.
   if (daten.farbwelt === "lichtbank" || daten.farbwelt === "graphit") {

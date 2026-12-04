@@ -36,3 +36,46 @@ it.each([true, false])("limits both kinds of canvas when the frame has a slot: %
   events.dispatchEvent(new Event("pagehide"));
   expect(loseContext).toHaveBeenCalledTimes(webgl ? 1 : 0);
 });
+
+it("holds back frames while the tile is out of sight and runs them when it shows again (AP1)", () => {
+  const events = new EventTarget();
+  let id = 0;
+  const native: (() => void)[] = [];
+  const caf = vi.fn();
+  const parent = {};
+  const window = {
+    __LERN_HAERTUNG__: { nicht_entfernbar: [] },
+    parent,
+    addEventListener: events.addEventListener.bind(events),
+    requestAnimationFrame: (cb: () => void) => (native.push(cb), ++id),
+    cancelAnimationFrame: caf,
+  } as Record<string, unknown>;
+  runInNewContext(readFileSync("public/applet/frame.js", "utf8"), {
+    window,
+    location: { hash: `#${encodeURIComponent(JSON.stringify({}))}` },
+    HTMLCanvasElement: class {},
+    Map,
+  });
+  const raf = window.requestAnimationFrame as (cb: () => void) => number;
+  const cancel = window.cancelAnimationFrame as (id: number) => void;
+  const sende = (data: unknown, source: unknown = parent) =>
+    events.dispatchEvent(Object.assign(new Event("message"), { data, source }));
+
+  expect(raf(() => {})).toBe(1);
+  sende({ protokoll: 1, typ: "sichtbar", aktiv: false }, {});
+  expect(raf(() => {})).toBe(2);
+  sende({ protokoll: 1, typ: "sichtbar", aktiv: false });
+  const a = vi.fn();
+  const weg = raf(() => {});
+  raf(a);
+  expect(weg).toBeLessThan(0);
+  cancel(weg);
+  expect(caf).not.toHaveBeenCalled();
+  expect(native).toHaveLength(2);
+  sende({ protokoll: 1, typ: "sichtbar", aktiv: true });
+  expect(native).toHaveLength(3);
+  native[2]();
+  expect(a).toHaveBeenCalledOnce();
+  cancel(7);
+  expect(caf).toHaveBeenCalledWith(7);
+});

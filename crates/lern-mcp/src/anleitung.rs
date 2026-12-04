@@ -929,6 +929,15 @@ fn applet() -> Value {
             },
             "farben": "Nur `info.farben` verwenden (text, rand, gedaempft, hover …), damit hell und dunkel passen.",
             "layout": "Responsiv bauen: Der Rahmen füllt die Kachel und gibt ihre echte Größe weiter (`info.breite`, `info.hoehe`, auch beim Ziehen der Kachel). Zeichnung und Maße daraus ableiten, bei eigenem DOM mit `ResizeObserver`; keine festen Pixelgrößen (`width = 800`, `height: 600px`), sonst wird das Applet in einer kleinen Kachel abgeschnitten und bleibt in einer großen klein. `applet_pruefen` warnt bei festen Maßen ab 200 px.",
+            "leistung": {
+                "ziel": "60 Bilder pro Sekunde auf dem Laptop: ein Bild darf höchstens 16 ms rechnen. Unter 50 fps ruckelt es sichtbar, unter 30 fps ist das Applet nicht brauchbar.",
+                "takt": "Bewegung nur über `anim: true` (das Kit ruft `zeichne` in jedem Bild mit `info.t` auf) oder `requestAnimationFrame`, nie mit `setInterval` oder `setTimeout`. Ohne laufende Zeit zeichnet das Kit nur bei einer Änderung neu.",
+                "vorab": "Was nicht vom Bild abhängt (Tabellen, Gitter, Spektren, Lösungen der Gleichung), einmal berechnen, wenn sich die Regler ändern, und zwischenspeichern; in `zeichne` nur noch zeichnen.",
+                "viele_objekte": "Ab etwa 1000 Punkten, Linien oder Teilchen `zeichnung: \"canvas\"` statt SVG: Im SVG-Modus baut das Kit die ganze Zeichnung in jedem Bild neu auf. Keine Tausende einzelner DOM- oder SVG-Elemente.",
+                "3d": "3D mit WebGL auf einem eigenen <canvas> (`getContext(\"webgl2\")`, nur ein WebGL-Kontext pro Applet), gleiche Körper instanziert zeichnen (`drawArraysInstanced`). Eine 3D-Bibliothek wie three.js lädt der Rahmen bisher nicht; nachladen ist gesperrt.",
+                "verdeckt": "Ist die Kachel nicht zu sehen, hält die App `requestAnimationFrame` an, auch für eigene Schleifen; das Applet braucht dafür nichts zu tun.",
+                "pruefen": "`applet_pruefen` warnt bei `setInterval`. Die Bildrate misst `node scripts/applets-messen.mjs <vault>` im Code-Repo.",
+            },
             "ohne_kit": "Nur wenn nötig: das Protokoll selbst sprechen (siehe `protokoll`).",
         },
         "protokoll": {
@@ -948,6 +957,8 @@ fn applet() -> Value {
             "Netz, Speicher oder eval benutzt (im Rahmen gesperrt).",
             "Feste Farben statt `info.farben`.",
             "Feste Breite oder Höhe in Pixeln statt `info.breite` und `info.hoehe`.",
+            "Bewegung mit `setInterval` statt `anim: true` oder `requestAnimationFrame`.",
+            "In `zeichne` jedes Bild neu rechnen, was sich nur mit den Reglern ändert.",
         ],
         "geruest": {
             "meta_json": {
@@ -1108,6 +1119,21 @@ mod tests {
             .unwrap_or_else(|| panic!("{v}"));
         assert!(layout.contains("ResizeObserver") && layout.contains("info.breite"));
         assert!(v.to_string().contains("Feste Breite oder Höhe"));
+    }
+
+    #[test]
+    fn the_applet_guide_sets_the_frame_rate_standard() {
+        // AP1: 60 fps, frames only through the kit or requestAnimationFrame.
+        let (_d, w) = beispiel();
+        let v = json(&w.bauanleitung("applet", None).unwrap());
+        let l = &v["applet_js"]["leistung"];
+        assert!(l["ziel"].as_str().unwrap().contains("60"), "{v}");
+        assert!(l["takt"]
+            .as_str()
+            .unwrap()
+            .contains("requestAnimationFrame"));
+        assert!(l["3d"].as_str().unwrap().contains("WebGL"));
+        assert!(v["haeufige_fehler"].to_string().contains("setInterval"));
     }
 
     #[test]
