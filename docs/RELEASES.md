@@ -24,6 +24,14 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.17 (4. Dezember 2026)
+
+Erstes Release aus `Oisela/brainfog`. Die Brücke legt es zusätzlich ins alte Release-Repo, damit installierte Apps es finden; danach holt der Updater zuerst aus brainfog (UM2).
+
+- Live: Verzögerung messen und die größten Bremsen lösen (LV1, #1356).
+- Oberfläche aus dem UI-Entwicklermodus, Stand 4. 12. morgens, Seitenfeld der PDF-Leiste 24 px (#1357). Der neuere Stand aus dem Entwicklermodus kommt mit dem nächsten Release.
+- Im Hintergrund: Release aus brainfog für Linux und Windows mit Brücke (UM2, brainfog#5), Selbsttest von urteil-status (UE1, brainfog#4).
+
 ## v0.8.16 (4. Dezember 2026)
 
 Release vom Hauptzweig mit allem, was seit 0.8.15 gemergt ist. Noch nicht dabei: Verzögerung messen (LV1, #1318) und die neue Oberfläche vom 3./4. 12. (#1314), beide kommen mit dem nächsten Release.
