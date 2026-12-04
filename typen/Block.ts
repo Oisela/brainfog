@@ -22,4 +22,10 @@ art?: ErklaerArt, genauigkeit?: Genauigkeit,
 /**
  * Where the content comes from: the file and the place in it.
  */
-quelle?: Quelle, };
+quelle?: Quelle, 
+/**
+ * He turned the talk away ("nein, zeig mir …") while a block played: this block replaces
+ * the one cut off, which then never plays on. Without it the answer is a question in
+ * between, and the cut block goes on after it (K3, test finding 4).
+ */
+ersetzt?: boolean, };

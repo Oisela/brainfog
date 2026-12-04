@@ -33,4 +33,8 @@ werkzeug_runden?: number, geraet: string, t: string, thema?: string, kacheln: Ar
 /**
  * [`Block::art`]; `art` of a line is the event.
  */
-erklaerart?: ErklaerArt, genauigkeit?: Genauigkeit, quelle?: Quelle, };
+erklaerart?: ErklaerArt, genauigkeit?: Genauigkeit, quelle?: Quelle, 
+/**
+ * [`Block::ersetzt`].
+ */
+ersetzt?: boolean, };

@@ -121,6 +121,7 @@ fn schema_brett_block() -> Value {
             "description": format!("Was die App nacheinander zeigt. `id` und `kacheln` (die neuen und geänderten Elemente) setzt das Programm. Ein richtiger Aufruf: {}", block::BEISPIEL),
             "properties": {
                 "thema": {"type": "string", "description": "worum es geht, eine Zeile; hier, nicht außen (dort nur eine ID)"},
+                "ersetzt": {"type": "boolean", "description": "true nur, wenn er die laufende Erklärung abbricht und etwas anderes will („nein, zeig mir …“): Dieser Block ersetzt sie, die alte spielt danach nicht weiter. Ohne: eine Frage dazwischen, danach geht die alte weiter. Schreib es vor `schritte`"},
                 "art": {"type": "string", "enum": arten, "description": wann},
                 "genauigkeit": {"type": "string", "enum": ["kurz", "normal", "streng"], "description": format!("wie genau: kurz höchstens {} Schritte, `schritte` und `weitere_schritte` zusammen (sonst normal); nur streng sagt mit dem Teil `gilt`, wann es gilt", arten::MAX_KURZ)},
                 "quelle": quelle(),

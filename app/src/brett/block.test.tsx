@@ -159,6 +159,8 @@ describe("Block: was offen ist und was zu sehen ist", () => {
     // An older confirmation does not close the next block.
     const zwei = { ...BLOCK_EREIGNIS, block: "BL2", thema: "Coulomb" };
     expect(letzterBlock([BLOCK_EREIGNIS, { art: "wb_weiter", block: "BL1" }, zwei])).toEqual({ block: { ...BLOCK, id: "BL2", thema: "Coulomb" }, bestaetigt: false });
+    // A redirect's block says so; the app takes it from the line.
+    expect(letzterBlock([{ ...BLOCK_EREIGNIS, ersetzt: true }])!.block.ersetzt).toBe(true);
   });
 
   it("plays a kind of explaining in the order of its parts, strikes orange, rings and arrows the accent, colouring as the tutor says (A3, rule 6)", () => {
@@ -819,6 +821,22 @@ describe("Block abspielen", () => {
     expect(da()).toEqual(["ALT", "R1", "R2"]);
     expect(satz()).toBe("Das setzen wir ein.");
     expect(box.querySelector('[data-id="R1"] [class*="ph-"], [data-id="R1"] .tippt')).toBeNull();
+  });
+
+  it("drops the block cut off when the answer's block replaces it (redirect, not a question in between)", async () => {
+    await zeige();
+    await vor(s(0));
+    await vor(s(1));
+    // "Nein, zeig mir …" while step 3 plays: the tutor answers with a block that replaces this one.
+    await act(async () => chat.setze({ angehalten: true }));
+    const antwort: Block = { id: "BL2", kacheln: [], ersetzt: true, schritte: [{ kachel: "ALT", satz: "Matrizen vergleichen." }] };
+    await zeige(antwort);
+    await act(async () => chat.setze({ angehalten: false }));
+    await vor(lesezeit(antwort.schritte[0].satz, 1));
+    await vor(s(3));
+    // Never back to Gauß: the answer stays, and what the old block had not shown stays hidden.
+    expect(satz()).toBe("Matrizen vergleichen.");
+    expect(da()).toEqual(["ALT", "R1"]);
   });
 
   it("leaves the bar to an answer in words only, until the next step speaks (test finding 2)", async () => {

@@ -130,9 +130,11 @@ export function BrettAbspielen({
   // own while this one stood still. What it had not shown stays hidden, and once the answer's
   // block is through it plays on from the step it stood at.
   // shortcut: one block waits, not a stack; a question into the answer's block drops the first rest.
+  // A redirect ("nein, zeig mir …") is no question in between: the answer's block says `ersetzt`,
+  // and the one cut off never plays on; what it had not shown stays hidden.
   const [vor, setVor] = useState({ block, bestaetigt });
   // `fertig`: its step had written its line when he asked, so the rest goes on with the next (overall view 0.6, finding 7).
-  const [rest, setRest] = useState<{ block: Block; n: number; ruht: boolean; fertig?: boolean } | null>(null);
+  const [rest, setRest] = useState<{ block: Block; n: number; ruht: boolean; fertig?: boolean; verworfen?: boolean } | null>(null);
   // How long the step ran when he asked, in ms.
   const beginn = useRef(0);
   const lief = useRef(0);
@@ -141,10 +143,14 @@ export function BrettAbspielen({
     if (vor.block?.id !== block?.id) {
       const n = gespielt.id === vor.block?.id ? gespielt.n : 1;
       const fertig = lief.current > FORMEL_DAUER / tempo.wert();
-      setRest(vor.block && block && angehalten && !vor.bestaetigt && n < vor.block.schritte.length ? { block: vor.block, n, ruht: false, fertig } : null);
+      setRest(
+        vor.block && block && angehalten && !vor.bestaetigt && n < vor.block.schritte.length
+          ? { block: vor.block, n, ruht: false, fertig, ...(block.ersetzt && { verworfen: true }) }
+          : null,
+      );
     }
   }
-  const dran = rest && eigen.ruht && !bestaetigt ? (rest.fertig ? { block: rest.block, n: rest.n + 1, ruht: false } : rest) : null;
+  const dran = rest && !rest.verworfen && eigen.ruht && !bestaetigt ? (rest.fertig ? { block: rest.block, n: rest.n + 1, ruht: false } : rest) : null;
   // The block that plays right now, and how far.
   const akt = dran ? dran.block : block;
   const spiel = dran ? { id: dran.block.id, n: dran.n, ruht: dran.ruht } : eigen;
@@ -168,7 +174,7 @@ export function BrettAbspielen({
   const dauer = zeitVon(spiel.n).dauer;
   const amEnde = !!akt && spiel.n >= akt.schritte.length;
   // He waits for "Weiter" only once the last step stood its time (overall view 0.6, finding 6) and a rest cut off is played too.
-  const fertig = amEnde && spiel.ruht && (!rest || !!dran);
+  const fertig = amEnde && spiel.ruht && (!rest || !!rest.verworfen || !!dran);
   useEffect(() => {
     beginn.current = Date.now();
   }, [akt?.id, spiel.n]);

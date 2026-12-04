@@ -870,6 +870,7 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
         art: None,
         genauigkeit: None,
         quelle: None,
+        ersetzt: false,
     };
     ergaenze_block(&v, &b.kopf.id, &mut block).unwrap();
     assert_eq!(block.genauigkeit, Some(Genauigkeit::Kurz));
@@ -919,6 +920,7 @@ fn where_no_page_fits_the_core_shows_and_logs_no_page() {
         art: None,
         genauigkeit: None,
         quelle: None,
+        ersetzt: false,
     };
     ergaenze_block(&v, &b.kopf.id, &mut block).unwrap();
     assert_eq!(block.quelle, None);
@@ -1355,6 +1357,7 @@ fn in_a_lesson_a_block_with_a_new_tile_names_its_kind() {
         art,
         genauigkeit: None,
         quelle: None,
+        ersetzt: false,
     };
     let f = ergaenze_block(&v, &brett, &mut block(None)).unwrap_err();
     assert!(f.to_string().contains("`block.art`"), "{f}");
@@ -1546,6 +1549,7 @@ fn ersetze_falsch_overwrites_tile_text_aendere_and_satz() {
         ],
         genauigkeit: None,
         quelle: None,
+        ersetzt: false,
         thema: None,
     };
     let mut ereignisse: Vec<serde_json::Map<String, Value>> = vec![

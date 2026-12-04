@@ -1196,6 +1196,45 @@ fn a_block_with_art_takes_orange_and_accent_in_the_short_view() {
     );
 }
 
+/// A redirect ("nein, zeig mir …"): the block that replaces the one cut off says so in its line,
+/// and only then; the app reads it from there and does not play the old one on.
+#[test]
+fn a_block_that_replaces_the_one_cut_off_says_so_in_its_line() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Matrizen", None, None, None).unwrap().id;
+    let kachel = Id::new().to_string();
+    anhaengen_alle(
+        &v,
+        &b,
+        vec![ev(
+            json!({"art": "brett_lege", "wer": "tutor", "element": text_el(&kachel)}),
+        )],
+        jetzt(),
+    )
+    .unwrap();
+    let block = |ersetzt: bool| block::Block {
+        id: Id::new().to_string(),
+        thema: None,
+        kacheln: vec![kachel.clone()],
+        schritte: vec![block::BlockSchritt {
+            kachel: kachel.clone(),
+            zeile: None,
+            satz: Some("Vergleichen.".into()),
+            zeiger: Vec::new(),
+            teil: None,
+        }],
+        art: None,
+        genauigkeit: None,
+        quelle: None,
+        ersetzt,
+    };
+    let zeile = protokoll::block_ereignis(&block(true), &b);
+    assert_eq!(zeile.get("ersetzt"), Some(&json!(true)));
+    assert!(!protokoll::block_ereignis(&block(false), &b).contains_key("ersetzt"));
+    // The core takes the line as it is and reads the block back with it.
+    protokoll::schreibe(&v, zeile, jetzt()).unwrap();
+}
+
 #[test]
 fn the_tutor_changes_and_removes_only_its_own_and_connects_to_the_learners() {
     let (_d, v) = beispiel();
