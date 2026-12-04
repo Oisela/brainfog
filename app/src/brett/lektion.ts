@@ -201,8 +201,6 @@ export const plan = {
     }
     melde();
   },
-  /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
-  tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
   /** For tests only. */
   leere() {
     staende.clear();
