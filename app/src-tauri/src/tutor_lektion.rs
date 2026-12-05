@@ -132,11 +132,14 @@ pub async fn tutor_lektion_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     wunsch: LektionWunsch,
-    kontext: FreiKontext,
+    mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     rueckfrage: Option<Rueckfrage>,
     vorbereitung: Option<String>,
+    modell: Option<crate::verbindungen::LektionModell>,
 ) -> Result<LektionVorbereitet, String> {
+    // MW1: his pick for this lesson goes with the order down to the run (`tutor_frei::lauf_aus`).
+    kontext.modell = modell;
     let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
     let tutor = lauf_tutor(vorbereitung.as_deref());
