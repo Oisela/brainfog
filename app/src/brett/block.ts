@@ -197,7 +197,7 @@ export const lesezeit = (satz: string | undefined, tempo: number): number => Mat
 
 /**
  * What lies there once `n` steps of the block are played (`n` from 1): a tile of the block
- * (`block.kacheln`, new or changed) shows from its first step, a `rechnung` or `tabelle` stepped by
+ * (`block.kacheln`, new or changed) shows from its first step, a `rechnung`, `tabelle` or `formel` with rows stepped by
  * `zeile` up to the line reached. Lines below the first one the block names lay there before and
  * always show. A tile a step only points at (not in `block.kacheln`) lay before and stays whole.
  */
@@ -214,8 +214,8 @@ export function imBlock(stand: BrettStand, block: Block, n: number): BrettStand 
     elemente: stand.elemente
       .filter((e) => zeilen(e.id) > 0)
       .map((e) =>
-        (e.art === "rechnung" || e.art === "tabelle") && e.zeilen.length > zeilen(e.id)
-          ? ({ ...e, zeilen: e.zeilen.slice(0, zeilen(e.id)) } as BrettLiegend)
+        (e.art === "rechnung" || e.art === "tabelle" || (e.art === "formel" && e.zeilen)) && e.zeilen!.length > zeilen(e.id)
+          ? ({ ...e, zeilen: e.zeilen!.slice(0, zeilen(e.id)) } as BrettLiegend)
           : e,
       ),
   };
