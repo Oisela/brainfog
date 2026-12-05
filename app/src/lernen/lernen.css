@@ -507,7 +507,7 @@
 .spieler .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  padding-block: 2px;
+  padding-block: var(--s-fein);
 }
 
 .spieler-schritte > .brotkrumen {
@@ -756,7 +756,7 @@ button.startwahl-option.primaer:hover {
 .startwahl-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-fein);
   min-width: 0;
 }
 .startwahl-name {

@@ -245,5 +245,5 @@
   border-top: 1px solid var(--rule);
 }
 .wechsler-fuss kbd + kbd {
-  margin-left: 2px;
+  margin-left: var(--s-fein);
 }

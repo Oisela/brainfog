@@ -42,7 +42,7 @@
   line-height: var(--lh-s);
 }
 .heute-kopf h1 {
-  margin: 2px 0 0;
+  margin: var(--s-fein) 0 0;
   font-family: var(--sans);
   font-weight: 700;
   font-size: var(--t-titel);

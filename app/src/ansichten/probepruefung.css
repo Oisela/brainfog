@@ -242,7 +242,7 @@
 .pdf-blatt {
   position: relative;
   margin: var(--s2) auto 0;
-  background: #fff;
+  background: white;
 }
 /* Only pdf.js's layers are clipped: its text layer, a pixel wider, made a bar below (F46). The page
    itself is not, so a note low on it hangs over its edge, field and "Speichern" in view. */
@@ -445,7 +445,7 @@
   font-weight: 700;
 }
 .probe-teil-rest {
-  margin-top: 2px;
+  margin-top: var(--s-fein);
   font-size: var(--t-s);
   line-height: var(--lh-s);
   color: var(--muted);

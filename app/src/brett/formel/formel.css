@@ -211,8 +211,8 @@
   z-index: var(--z-schwebend);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px;
+  gap: var(--s-fein);
+  padding: var(--s1);
   border: 1px solid var(--rule);
   border-radius: 6px;
   background: var(--sheet);
@@ -225,7 +225,7 @@
   right: calc(-3 * var(--brett-luft));
 }
 .brett-herkunft-stelle {
-  padding: 2px 6px 4px;
+  padding: var(--s-fein) 6px var(--s1);
   margin-bottom: 1px;
   border-bottom: 1px solid var(--rule);
   font-size: 10px;

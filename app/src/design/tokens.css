@@ -164,6 +164,8 @@
   --s8: 32px;
   --s12: 48px;
   --s16: 64px;
+  /* The fine gap of dense controls; the density setting leaves it alone. */
+  --s-fein: 2px;
 
   /* One height for every button, input and segmented choice, so a row of controls lines up.
      Small chips (error types, tags) use the small height. */
@@ -183,6 +185,7 @@
   --r4: var(--r-md);
 
   /* Layer scale (D5): content, bars, full-surface modes, floating elements, dialogs, pause, dev badge. */
+  --z-grund: 0;
   --z-inhalt: 1;
   --z-leiste: 2;
   --z-vollbild: 10;
@@ -190,6 +193,7 @@
   --z-dialog: 40;
   --z-pause: 50;
   --z-entwicklung: 100;
+  --z-feedback: 200;
 
   --leiste-breit: 260px;
   --leiste-schmal: 56px;
