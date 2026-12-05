@@ -1162,10 +1162,12 @@ pub async fn stimme_sprich(
     let beginn = std::time::Instant::now();
     let mut gemessen = seit_ms.map(|ms| (ms, satz.clone()));
     let messung = Arc::clone(&state.messung);
+    // Into the app log, so a release build (no console) can send it.
+    let log_vault = crate::aktueller_vault(&app_state).ok();
     let mut erster_ton = move || {
         messung.ton_hoerbar(quittung);
-        if let Some((ms, satz)) = gemessen.take() {
-            eprintln!("{}", erster_ton_zeile(ms, beginn.elapsed(), &satz));
+        if let (Some((ms, satz)), Some(v)) = (gemessen.take(), &log_vault) {
+            lern_core::applog::schreibe(v, "Live", &erster_ton_zeile(ms, beginn.elapsed(), &satz));
         }
     };
     halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
@@ -1313,7 +1315,7 @@ pub async fn stimme_vorladen(_satz: String, _sprache: Option<String>) -> Result<
 #[cfg(feature = "sprache")]
 fn erster_ton_zeile(seit_ms: u64, danach: Duration, satz: &str) -> String {
     let ms = seit_ms.saturating_add(danach.as_millis() as u64);
-    format!("Live: {ms} ms vom Satzende bis zum ersten Ton („{satz}“)")
+    format!("{ms} ms vom Satzende bis zum ersten Ton („{satz}“)")
 }
 
 /// The library voice by name, found once per run: its ID does not change.
@@ -1717,7 +1719,7 @@ mod tests {
         let zeile = erster_ton_zeile(900, Duration::from_millis(350), "Ja, Moment.");
         assert_eq!(
             zeile,
-            "Live: 1250 ms vom Satzende bis zum ersten Ton („Ja, Moment.“)"
+            "1250 ms vom Satzende bis zum ersten Ton („Ja, Moment.“)"
         );
     }
 

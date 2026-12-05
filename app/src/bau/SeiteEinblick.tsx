@@ -3,10 +3,11 @@ import { leseFehler } from "../feedback/konsole";
 import { useAppVersion, versionText } from "../update/appVersion";
 import { backupStatus, einblickStand, syncStatus } from "../einstellungen/befehle";
 import { aktionText } from "../einstellungen/mcp";
+import { KopierKnopf } from "../einstellungen/SeiteMcp";
 import { zeitpunktText } from "../einstellungen/meldungen";
 import { BackupAnzeige, SyncAnzeige, useLaden, Zustand } from "../einstellungen/SeiteDaten";
 
-// "Einblick": what ran and what stands, nothing to press. Everything comes from what the vault
+// "Einblick": what ran and what stands; the only button copies the measured times. Everything comes from what the vault
 // and the app hold anyway; keys and addresses are not part of it.
 
 const OBJEKTE: Record<string, string> = {
@@ -56,6 +57,12 @@ function Zahl({ name, wert }: { name: string; wert: string | number }) {
       <dd>{wert}</dd>
     </>
   );
+}
+
+/** The tutor's table and the end of the app log, as copied: one text to send. */
+export function zeitenText(e: Einblick): string {
+  const teile = [e.app_log.tutor_zeiten ?? "", e.app_log.zeilen.map(bereinige).join("\n")];
+  return teile.filter((t) => t.trim() !== "").join("\n\n");
 }
 
 /** The page from data; also used by the tests. */
@@ -176,6 +183,26 @@ export function EinblickAnzeige({
           </ul>
         )}
         {e.fehler_weitere > 0 && <p className="klein gedaempft">{`Und ${e.fehler_weitere} weitere.`}</p>}
+      </section>
+
+      <section id="e-einblick-zeiten" aria-labelledby="h-einblick-zeiten">
+        <h2 id="h-einblick-zeiten">Zeiten und App-Log</h2>
+        <p className="klein gedaempft">
+          Wie lange Tutor, Abgleich und Stimme gebraucht haben. Kopieren und schicken, oder die ganze Datei anhängen:
+        </p>
+        <p className="mono pfad" data-testid="einblick-applog-datei">
+          {e.app_log.datei}
+        </p>
+        {e.app_log.tutor_zeiten === null && e.app_log.zeilen.length === 0 ? (
+          <p className="gedaempft">Noch nichts gemessen.</p>
+        ) : (
+          <>
+            <KopierKnopf text={zeitenText(e)} ariaLabel="Zeiten und App-Log kopieren" />
+            <pre className="mono klein" data-testid="einblick-zeiten">
+              {zeitenText(e)}
+            </pre>
+          </>
+        )}
       </section>
     </>
   );

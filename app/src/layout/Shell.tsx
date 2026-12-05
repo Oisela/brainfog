@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
+import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
@@ -113,6 +114,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useLektionImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
   // VH1: a preparation that ran or got ready before a reload or a restart comes back in the header.
   useEffect(() => void vorbereitungZurueck(), []);
+  // BG1: a frame on a board that still waits for „Start“ comes back too.
+  useEffect(() => void halten.zurueck(), []);
   // LP1: the lesson window brought back (from the header or by an error) shows on the Tutor page.
   useEffect(
     () =>
