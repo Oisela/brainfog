@@ -9,4 +9,8 @@ export type BrettVerbindung = { id: string, von: string, nach: string, text?: st
  * The side of the target tile the arrow docks at (0.8.20, Etappe 2); missing: the arrow
  * takes the shortest way, as before.
  */
-seite?: Seite, wer: Wer, };
+seite?: Seite, 
+/**
+ * VA2: the side of the start tile (`von`) the arrow leaves from; missing: as before.
+ */
+von_seite?: Seite, wer: Wer, };

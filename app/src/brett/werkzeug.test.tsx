@@ -406,6 +406,18 @@ describe("Werkzeuge auf dem Brett", () => {
     expect(aendern.mock.calls).toEqual([[{ art: "brett_verbinde", wer: "ich", id: expect.any(String), von: TITEL.id, nach: "EIGEN", seite: expect.stringMatching(/^(oben|rechts|unten|links)$/) }]]);
   });
 
+  it("keeps the point of the start tile an arrow is drawn from (VA2)", async () => {
+    await act(async () => root.render(<BrettFlaeche stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
+    await zeiger(stueck(EIGEN.id), "pointerover", 10);
+    const griffe = [...box.querySelectorAll(`[data-verbinde-von="${EIGEN.id}"]`)];
+    expect(griffe.map((g) => g.getAttribute("data-seite"))).toEqual(["oben", "rechts", "unten", "links"]);
+    await zeiger(griffe[1], "pointerdown", 10);
+    await zeiger(stueck(TITEL.id), "pointerup", 10);
+    expect(aendern).toHaveBeenLastCalledWith(
+      expect.objectContaining({ art: "brett_verbinde", von: EIGEN.id, nach: TITEL.id, von_seite: "rechts" }),
+    );
+  });
+
   it("creates a connected note when a handle is released on the empty board", async () => {
     await act(async () => root.render(<BrettFlaeche stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
     await zeiger(stueck(EIGEN.id), "pointerover", 10);

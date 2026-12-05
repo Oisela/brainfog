@@ -219,6 +219,16 @@ describe("Kamera", () => {
     expect(k2.y + 900).toBe(frei.y + frei.h - 32);
   });
 
+  it("lets an arrow leave its start tile at the chosen point and dock at the target's (VA2)", () => {
+    const a = { x: 0, y: 0, b: 20, h: 20 }, b = { x: 200, y: 0, b: 20, h: 20 };
+    const weg = umweg(a, b, [], 10, "oben", "unten");
+    expect(weg[0]).toEqual([10, 20]);
+    expect(weg[1]).toEqual([10, 30]);
+    expect(weg.at(-1)).toEqual([210, 0]);
+    // Without a side it stays as before: edge to edge.
+    expect(umweg(a, b, [])).toEqual([[20, 10], [200, 10]]);
+  });
+
   it("leads an arrow that stays around the tiles in its way (rule 2 of drawing, 0.7)", () => {
     const a = { x: 0, y: 0, b: 20, h: 20 }, b = { x: 200, y: 0, b: 20, h: 20 };
     expect(umweg(a, b, [{ x: 90, y: 100, b: 20, h: 40 }])).toEqual([[20, 10], [200, 10]]);
