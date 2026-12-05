@@ -898,6 +898,8 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
         &v,
         &t.id,
         None,
+        None,
+        None,
         Aenderung::Anhaengen("<p>Schritt 2</p><script>const b = 2</script>"),
         spaeter,
     )
@@ -944,6 +946,8 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
             &v,
             &t.id,
             Some("Gitter II"),
+            None,
+            None,
             Aenderung::Ersetzen {
                 alt,
                 neu: "<p>Schritt 1, besser</p>",
@@ -966,6 +970,8 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
         &v,
         &t.id,
         None,
+        None,
+        None,
         Aenderung::Neu(Quelle::Html("<p>ganz neu</p>")),
         spaeter,
     )
@@ -987,6 +993,8 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
         &v,
         &t.id,
         None,
+        None,
+        None,
         Aenderung::Anhaengen("<script src=\"https://x/y.js\"></script>"),
         jetzt(),
     )
@@ -997,6 +1005,8 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
     let e = fortschreiben(
         &v,
         "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        None,
+        None,
         None,
         Aenderung::Anhaengen("<p>x</p>"),
         jetzt(),
@@ -1015,4 +1025,89 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
         .1
         .iter()
         .any(|(_, b)| b.text.contains("`fassung`")));
+}
+
+#[test]
+fn carrying_on_takes_a_new_topic_and_nodes_or_keeps_the_old_ones() {
+    let (_d, v, thema, knoten) = vault();
+    let t = schreiben(&v, &neu_html(&v, "<p>eins</p>").unwrap()).unwrap();
+    assert!(t.thema.is_none() && t.knoten.is_empty());
+    let weiter = |thema: Option<&str>, knoten: Option<&[String]>| {
+        let f = fortschreiben(
+            &v,
+            &t.id,
+            None,
+            thema,
+            knoten,
+            Aenderung::Anhaengen("<p>x</p>"),
+            jetzt(),
+        )
+        .unwrap();
+        schreiben(&v, &f).unwrap()
+    };
+    let t2 = weiter(Some(thema.as_str()), Some(std::slice::from_ref(&knoten)));
+    assert_eq!(
+        (t2.thema.as_deref(), t2.knoten.clone()),
+        (Some(thema.as_str()), vec![knoten.clone()])
+    );
+    // Not given: kept. An unknown ID is refused, like for a new tafel.
+    let t3 = weiter(None, None);
+    assert_eq!(
+        (t3.thema.as_deref(), t3.knoten.clone()),
+        (Some(thema.as_str()), vec![knoten.clone()])
+    );
+    let e = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        None,
+        Aenderung::Anhaengen("<p>y</p>"),
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("Thema"), "{e}");
+}
+
+#[test]
+fn a_break_while_carrying_on_leaves_the_old_tafel_whole() {
+    let (_d, v, _t, _k) = vault();
+    let t = schreiben(
+        &v,
+        &neu_html(&v, "<p>eins</p><script>const a = 1</script>").unwrap(),
+    )
+    .unwrap();
+    let ordner = v.root().join(&t.ordner);
+    // The break between the two renames: the old folder stands as `.alt-<id>`, the folder is gone.
+    let weg = v.path(ORDNER).join(format!(
+        ".alt-{}",
+        ordner.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::rename(&ordner, &weg).unwrap();
+    assert!(lesen(&v, &t.id).is_err());
+    // The next write puts it back first and then carries on from it.
+    let f = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        None,
+        None,
+        Aenderung::Anhaengen("<p>zwei</p>"),
+        jetzt(),
+    )
+    .unwrap();
+    schreiben(&v, &f).unwrap();
+    let i = gelesen(&v, &t.id);
+    assert_eq!(i.tafel.fassung, 2);
+    assert!(i.html.contains("eins") && i.html.contains("zwei"));
+    assert!(ordner.join("verlauf/1").join(DATEI).is_file());
+    let rest: Vec<_> = std::fs::read_dir(v.path(ORDNER))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        rest.len(),
+        1,
+        "no building or backup folder is left: {rest:?}"
+    );
 }
