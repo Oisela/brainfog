@@ -32,7 +32,8 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   // One coach per open text; it keeps its stage itself, so changing it never rebuilds the editor.
   const [ki, setKi] = useState<KiStand | null>(null);
   const [ueber, setUeber] = useState<UeberStand | null>(null);
-  const [steuerung] = useState(() => coach(stufe, setMarken, setKi, setUeber));
+  const [wort, setWort] = useState<string | null>(null);
+  const [steuerung] = useState(() => coach(stufe, setMarken, setKi, setUeber, setWort));
   const erweiterungen = useMemo(() => [textMelder(setText), steuerung.erweiterung], [steuerung]);
   const zeile = liste?.notizen.find((n) => n.id === id);
   // The title as a file name, as in the design: the file's own name starts with the note's ID.
@@ -97,6 +98,8 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         ki={ki}
         ueber={ueber}
         onUeberdenken={() => void steuerung.ueberdenke(id)}
+        wort={wort}
+        onWortStimmt={() => void steuerung.wortStimmt()}
       />
     </>
   );

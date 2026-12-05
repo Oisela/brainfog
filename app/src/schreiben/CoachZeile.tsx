@@ -13,6 +13,9 @@ interface Props {
   /** „Überdenken“: the button and what is left to answer. */
   ueber?: UeberStand | null;
   onUeberdenken?: () => void;
+  /** The misspelling selected for repair: the line offers „Das Wort stimmt“. */
+  wort?: string | null;
+  onWortStimmt?: () => void;
 }
 
 /**
@@ -20,7 +23,7 @@ interface Props {
  * (feature 1). "Überdenken" and "Auftrag" come with the next pieces (A4, A5), each with its own
  * control here; nothing stands in the line before it works.
  */
-export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, ueber = null, onUeberdenken }: Props) {
+export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, ueber = null, onUeberdenken, wort = null, onWortStimmt }: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
@@ -37,6 +40,11 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, ueber 
       {onUeberdenken && (
         <button type="button" onClick={onUeberdenken} disabled={ueber?.laeuft} data-testid="coach-ueberdenken">
           {ueber?.laeuft ? "Überdenken …" : "Überdenken"}
+        </button>
+      )}
+      {an && wort && onWortStimmt && (
+        <button type="button" onClick={onWortStimmt} data-testid="coach-wort-stimmt">
+          Das Wort „{wort}“ stimmt
         </button>
       )}
       {an && (

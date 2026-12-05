@@ -156,6 +156,8 @@ export interface CoachSteuerung {
   erweiterung: Extension;
   /** „Überdenken“ of the open text `id`: the whole text goes to the AI, only on this call. */
   ueberdenke(id: string): Promise<void>;
+  /** „Das Wort stimmt“ for the misspelling that is selected: it joins the own words. */
+  wortStimmt(): Promise<void>;
   /** Another stage: "Aus" clears the marks; the others check again. */
   setzeStufe(s: Stufe): void;
 }
@@ -172,6 +174,8 @@ export function coach(
   melde: (m: SchreibMarken | null) => void,
   meldeKi: (k: KiStand | null) => void = () => {},
   meldeUeber: (u: UeberStand) => void = () => {},
+  /** The misspelling selected for repair, or `null`: the line offers „Das Wort stimmt“ then. */
+  meldeWort: (wort: string | null) => void = () => {},
 ): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
@@ -187,6 +191,7 @@ export function coach(
     ruhe = 0;
     gruen = 0;
     kiLaeuft = false;
+    letztesWort: string | null = null;
     ueberLaeuft = false;
     /** The round of „Überdenken“ whose answers are counted for the log. */
     lauf: { id: string; zahlen: UeberdachtZahlen } | null = null;
@@ -289,7 +294,18 @@ export function coach(
       }
     }
 
+    /** Tells the line which word may be declared right: only a selected misspelling not yet typed over. */
+    zeigeWort() {
+      const r = this.rep;
+      const w = r && r.art === "wort" && !r.typed ? r.wrong : null;
+      if (w === this.letztesWort) return;
+      this.letztesWort = w;
+      meldeWort(w);
+    }
+
     update(u: ViewUpdate) {
+      // After the update: the repair state is settled then, and the line must not be set from inside it.
+      this.spaeter(() => this.zeigeWort());
       const sel = u.state.selection.main;
       if (this.vorschlagAktiv && !this.eigen && (u.docChanged || u.selectionSet)) {
         this.vorschlagAktiv = false;
@@ -611,6 +627,9 @@ export function coach(
     ],
     async ueberdenke(id) {
       await aktiv?.ueberdenke(id);
+    },
+    async wortStimmt() {
+      await aktiv?.wortStimmt();
     },
     setzeStufe(s) {
       stufe = s;

@@ -220,6 +220,27 @@ describe("coach in the editor", () => {
     expect(kiAufrufe()).toHaveLength(2);
   });
 
+  it("tells the line which misspelling may be declared right, until he types over it or it is done", async () => {
+    const worte: (string | null)[] = [];
+    st = coach("woerter", (m) => (gemeldet = m), () => {}, () => {}, (w) => worte.push(w));
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: "Wir dan gehen.", selection: { anchor: 14 }, extensions: [st.erweiterung] }),
+    });
+    await zeit(MARKEN_MS);
+    expect(worte).toEqual([]);
+    taste("§", "Backquote");
+    await zeit(0);
+    expect(worte).toEqual(["dan"]);
+    // The button does what Ctrl+Enter does.
+    await st.wortStimmt();
+    await zeit(0);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "dan", an: true });
+    expect(worte).toEqual(["dan", null]);
+  });
+
   it("„Das Wort stimmt“ (Ctrl+Enter) at a red mark adds the word to the own words", async () => {
     oeffne("Wir dan gehen.", "woerter");
     await zeit(MARKEN_MS);
