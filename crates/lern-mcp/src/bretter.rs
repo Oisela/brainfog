@@ -572,6 +572,10 @@ impl Werkzeuge {
             platz::liegt(st, &bretter::gezeigt(&self.vault, &st.id, jetzt))
         });
         liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
+        // KW2: the room a lesson keeps for its steps to come is taken too.
+        if let Some(st) = &vorher {
+            liegt.extend(bretter::plan::freigehalten(&self.vault, &st.id).map_err(fehler)?);
+        }
         for a in liste(e, "aendere")? {
             let ist_text = liegt.iter().any(|l| a["id"] == l.id && l.art == "text");
             if let Some(t) = a["felder"]["text"].as_str().filter(|_| ist_text) {
