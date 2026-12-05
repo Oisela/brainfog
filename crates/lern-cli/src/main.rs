@@ -210,6 +210,14 @@ enum Command {
         #[arg(long)]
         log: Option<PathBuf>,
     },
+    /// Wertet die Wartezeit getippter Tutor-Züge aus (Median und p90 je Teil: Modell, Werkzeuge, Kontext).
+    TutorZeiten {
+        /// Anzahl der letzten gemessenen Antworten
+        #[arg(long, default_value_t = 50)]
+        letzte: usize,
+        #[arg(long, default_value = ".")]
+        vault: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -541,6 +549,11 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
             verwaiste_lektionen(&Vault::open(&vault)?, wirklich)
         }
         Command::Live { letzte, log } => live_auswertung(letzte, log),
+        Command::TutorZeiten { letzte, vault } => {
+            let z = lern_core::gefuehrt::zeiten::auswerten(&Vault::open(&vault)?, letzte)?;
+            print!("{}", lern_core::gefuehrt::zeiten::tabelle(&z));
+            Ok(())
+        }
     }?;
     Ok(ExitCode::SUCCESS)
 }
