@@ -224,6 +224,21 @@ pub struct FachPausierenParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct LektionenArchivierenParams {
+    #[schemars(description = "Alle Lektionen dieses Fachs (ID oder Kürzel).")]
+    pub fach: Option<String>,
+    #[schemars(description = "Alle Lektionen dieses Themas (ID).")]
+    pub thema: Option<String>,
+    #[schemars(description = "Einzelne Lektionen (Liste von IDs).")]
+    pub lektionen: Option<Vec<String>>,
+    #[schemars(description = "`true` (Standard): archivieren; `false`: zurückholen.")]
+    pub archiviert: Option<bool>,
+    #[schemars(description = "true: nur zeigen, was sich ändern würde, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct NeuerungenParams {
     #[schemars(
         description = "Version, z. B. `0.8.11` (auch mit `v`). Weglassen für die neueste Version dieser Installation."
@@ -1387,6 +1402,33 @@ impl LernServer {
         let wunsch = nur_trocken(&peer, p.trocken);
         let heute = lern_core::heute::lerntag(chrono::Local::now().fixed_offset());
         self.run(move |w| w.fach_pausieren(&e, heute, &wunsch))
+            .await
+    }
+
+    #[tool(
+        name = "lektionen_archivieren",
+        description = "Archiviert die Lektionen eines Fachs (`fach`), eines Themas (`thema`) oder einzelne (`lektionen`: IDs), oder holt sie zurück (`archiviert: false`). Es wird nichts gelöscht: Eine archivierte Lektion fehlt in Listen, Heute, Plan und `lage`, ihre Datei und ihr Lernstand bleiben, und ein neuer Import holt sie nicht zurück. Schreibt `lektion_archiviert` / `lektion_zurueckgeholt` in `journal/` (`quelle: bruecke`). Die Antwort nennt die geänderten Lektionen; schon archivierte werden übergangen. Zuerst `trocken: true`, dann schreiben. Braucht die Freigabe des Nutzers. Format: docs/format/archiv.md.",
+        annotations(
+            title = "Lektionen archivieren",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn lektionen_archivieren(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<LektionenArchivierenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::json!({
+            "fach": p.fach,
+            "thema": p.thema,
+            "lektionen": p.lektionen,
+            "archiviert": p.archiviert,
+        });
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.lektionen_archivieren(&e, &wunsch))
             .await
     }
 

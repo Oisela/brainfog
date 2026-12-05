@@ -158,6 +158,7 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("buehne_bild", "Bühne für einen Tutor außerhalb der App; der Tutor der App bekommt sie mit BUEHNE-3"),
     ("einstufung_fragen", "zeigt die Antworten mit den Fragen; die Einstufung hat in der App ihre eigene Ansicht"),
     ("einstufung_auswerten", "für eine Einstufung außerhalb der App; die der App schreibt die App selbst"),
+    ("lektionen_archivieren", "Bestand aufräumen über die Brücke; der Tutor lernt mit dem Bestand, er räumt ihn nicht um"),
     ("fach_pausieren", "pausiert ein Fach sofort ohne Klick; in der App pausiert der Nutzer unter Cortex"),
     ("neuerungen", "Neuerungen stehen in der App unter Einstellungen › Über und Bau › Neuerungen; über die Brücke liest Claude sie nach einem Update"),
 ];
