@@ -57,6 +57,43 @@ export function fachPauseSetzen(fach: string, an: boolean): Promise<void> {
   return invoke<void>("fach_pause_setzen", { fach, an });
 }
 
+/** An archived lesson (`lern_core::archiv::ArchivZeile`, hand-mirrored, 0.8.22). */
+export interface ArchivZeile {
+  id: string;
+  titel: string;
+  thema: string | null;
+  thema_titel: string | null;
+}
+
+export interface ArchivTreffer {
+  id: string;
+  titel: string;
+}
+
+/** The archived lessons of a subject. */
+export function lektionenArchivListe(fach: string): Promise<ArchivZeile[]> {
+  return invoke<ArchivZeile[]>("lektionen_archiv_liste", { fach });
+}
+
+/**
+ * Archives (`an`) or restores the lessons of a topic, single lessons, or the whole subject.
+ * `trocken` only returns what would change.
+ */
+export function lektionenArchivieren(
+  fach: string,
+  ziel: { thema?: string; lektionen?: string[] },
+  an: boolean,
+  trocken: boolean,
+): Promise<ArchivTreffer[]> {
+  return invoke<ArchivTreffer[]>("lektionen_archivieren", {
+    fach,
+    thema: ziel.thema ?? null,
+    lektionen: ziel.lektionen ?? null,
+    an,
+    trocken,
+  });
+}
+
 /** Deadlines of all subjects, or of one. */
 export function fristenLaden(fach?: string): Promise<Frist[]> {
   return invoke<Frist[]>("fristen_laden", { fach: fach ?? null });

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
@@ -29,10 +30,46 @@ pub enum Ziel {
 }
 
 /// A lesson an action changes (or, with `trocken`, would change).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Treffer {
     pub id: Id,
     pub titel: String,
+}
+
+/// An archived lesson of a subject, for the archive list in the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArchivZeile {
+    pub id: Id,
+    pub titel: String,
+    pub thema: Option<Id>,
+    pub thema_titel: Option<String>,
+}
+
+/// The archived lessons of `fach`, by title.
+pub fn liste(vault: &Vault, fach: Id) -> Result<Vec<ArchivZeile>> {
+    let archiv = archivierte(vault)?;
+    let themen: BTreeMap<Id, String> = objekte::list(vault, Typ::Thema)?
+        .0
+        .iter()
+        .filter_map(|o| Some((o.id()?, o.titel().to_string())))
+        .collect();
+    let mut out: Vec<ArchivZeile> = objekte::list_mit_archiv(vault, Typ::Lektion)?
+        .0
+        .iter()
+        .filter(|o| o.doc.get_str("fach") == Some(fach.to_string().as_str()))
+        .filter_map(|o| {
+            let id = o.id().filter(|id| archiv.contains(id))?;
+            let thema: Option<Id> = o.doc.get_str("thema").and_then(|t| t.parse().ok());
+            Some(ArchivZeile {
+                id,
+                titel: o.titel().to_string(),
+                thema,
+                thema_titel: thema.and_then(|t| themen.get(&t).cloned()),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.thema_titel, &a.titel).cmp(&(&b.thema_titel, &b.titel)));
+    Ok(out)
 }
 
 /// IDs of the archived lessons.
@@ -252,6 +289,17 @@ mod tests {
         o.doc.body = "Neu importiert".into();
         crate::frontmatter::write(&o.path, &o.doc).unwrap();
         assert!(!sichtbar(&w).contains(&w.l3));
+    }
+
+    #[test]
+    fn the_list_names_archived_lessons_of_one_subject() {
+        let w = welt();
+        assert!(liste(&w.v, w.fach).unwrap().is_empty());
+        aendern(&w.v, &Ziel::Thema(w.thema), true, None, false).unwrap();
+        let z = liste(&w.v, w.fach).unwrap();
+        assert_eq!(z.len(), 2);
+        assert_eq!(z[0].thema_titel.as_deref(), Some("Linsen"));
+        assert!(liste(&w.v, Id::new()).unwrap().is_empty());
     }
 
     /// Mastery of a node runs through its lessons, so archiving must not take them out of the
