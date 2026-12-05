@@ -33,7 +33,15 @@ impl Werkzeuge {
     /// `id` shows a tafel of the vault again; `titel` with `html` or with `vorlage` and `daten`
     /// writes a new one and shows it.
     pub fn zeige_tafel(&self, t: &TafelWunsch, w: &Wunsch) -> ToolResult {
-        let (titel, quelle) = match (t.id, t.titel, t.html, t.vorlage, t.daten) {
+        // Clients that type `daten` as `any` send the object as JSON text (test 10. 11.).
+        let geparst = match t.daten {
+            Some(Value::String(text)) => Some(serde_json::from_str::<Value>(text).map_err(|e| {
+                format!("Fehler: `daten` kam als Text, ist aber kein JSON ({e}). Ein JSON-Objekt passend zum `schema` der Vorlage schicken.")
+            })?),
+            _ => None,
+        };
+        let daten = geparst.as_ref().or(t.daten);
+        let (titel, quelle) = match (t.id, t.titel, t.html, t.vorlage, daten) {
             (Some(id), None, None, None, None) => {
                 return self.zeige(buehne::tafel(&self.vault, id), t.spalte)
             }
@@ -198,7 +206,27 @@ mod tests {
             .unwrap();
         assert_eq!(werte["schema"]["required"], serde_json::json!(["wert"]));
         let id = out["tafel"]["id"].as_str().unwrap();
-        assert_eq!(tafeln::lesen(&w.vault, id).unwrap().daten, Some(gut));
+        assert_eq!(
+            tafeln::lesen(&w.vault, id).unwrap().daten,
+            Some(gut.clone())
+        );
+
+        // The same data as JSON text, as a client typing `daten` as `any` sends it (10. 11.).
+        let als_text = serde_json::Value::String(gut.to_string());
+        let out = json(&w.zeige_tafel(&mit(&als_text), &Wunsch::default()).unwrap());
+        let id = out["tafel"]["id"].as_str().unwrap();
+        assert_eq!(
+            tafeln::lesen(&w.vault, id).unwrap().daten,
+            Some(gut.clone())
+        );
+        let kaputt = serde_json::Value::String("{wert: 9.81".into());
+        let e = w
+            .zeige_tafel(&mit(&kaputt), &Wunsch::default())
+            .unwrap_err();
+        assert!(
+            e.contains("`daten` kam als Text, ist aber kein JSON"),
+            "{e}"
+        );
     }
 
     #[test]

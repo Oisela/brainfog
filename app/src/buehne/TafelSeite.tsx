@@ -1,6 +1,6 @@
 import "./buehne.css";
-import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
-import { TafelFlaeche, tauriTafelApi, type TafelApi } from "./TafelBuehne";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { TafelFlaeche, tauriTafelApi, type TafelApi, type TafelVorlage } from "./TafelBuehne";
 import { tafelReiter } from "./tafelReiter";
 import { meldeSeite } from "./zustand";
 
@@ -28,6 +28,7 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
     return (
       <section className="applet-buehne" aria-label="Tafel">
         <p className="gedaempft">Noch keine Tafel. Zeigt dir der Tutor eine, steht sie hier.</p>
+        <Vorlagen api={api} offen />
       </section>
     );
   }
@@ -50,6 +51,54 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
       <div className="applet-buehne-flaeche">
         <TafelFlaeche key={i} id={t.tafel} api={api} />
       </div>
+      <Vorlagen api={api} />
     </section>
+  );
+}
+
+/**
+ * What a tutor builds quickly (idea of 10. 11.): the templates with their description, each with
+ * „Beispiel zeigen“, which puts the template with its example on this tab.
+ */
+function Vorlagen({ api, offen = false }: { api: TafelApi; offen?: boolean }) {
+  const [liste, setListe] = useState<TafelVorlage[] | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  useEffect(() => {
+    let aktuell = true;
+    api.vorlagen?.().then(
+      (l) => aktuell && setListe(l),
+      (e) => aktuell && setFehler(String(e)),
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [api]);
+  if (!api.vorlagen || (liste?.length === 0 && !fehler)) return null;
+  return (
+    <details className="tafel-vorlagen" open={offen}>
+      <summary>Vorlagen: was der Tutor schnell bauen kann</summary>
+      <ul>
+        {liste?.map((v) => (
+          <li key={v.key}>
+            <strong>{v.schema.title ?? v.key}</strong>
+            {v.schema.description && <span className="klein gedaempft"> {v.schema.description}</span>}{" "}
+            <button
+              className="verweis"
+              onClick={() => {
+                setFehler(null);
+                api.vorlageZeigen?.(v.key).catch((e) => setFehler(String(e)));
+              }}
+            >
+              Beispiel zeigen
+            </button>
+          </li>
+        ))}
+      </ul>
+      {fehler && (
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+    </details>
   );
 }

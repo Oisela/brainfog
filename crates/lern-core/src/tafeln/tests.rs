@@ -872,3 +872,21 @@ fn a_stamp_sized_tile_and_a_determinant_called_matrix_are_sent_back_with_the_way
     assert!(matrix_hinweis("Matrixnorm", r"$\left\| A \right\|$").is_none());
     assert!(matrix_hinweis("Drehmatrix", r"$\lvert v \rvert$").is_none());
 }
+
+#[test]
+fn every_template_shows_its_example_once() {
+    let (_d, v) = beispiel_vault();
+    let keys: Vec<String> = vorlagen(&v).unwrap().into_iter().map(|i| i.key).collect();
+    assert_eq!(keys, ["funktion", "herleitung", "whiteboard", "zeiger"]);
+    for key in &keys {
+        let t = beispiel(&v, key, jetzt()).unwrap_or_else(|e| panic!("{key}: {e}"));
+        assert!(t.titel.starts_with("Beispiel: "), "{}", t.titel);
+        assert_eq!(t.vorlage.as_deref(), Some(key.as_str()));
+        // Asked again, the same tafel comes back: no new one per click.
+        assert_eq!(beispiel(&v, key, jetzt()).unwrap().id, t.id);
+    }
+    assert_eq!(liste(&v, None).unwrap().len(), keys.len());
+    let (_, befunde) = pruefe(&v).unwrap();
+    assert!(befunde.is_empty(), "{befunde:?}");
+    assert!(beispiel(&v, "gibts-nicht", jetzt()).is_err());
+}

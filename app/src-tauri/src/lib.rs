@@ -1798,6 +1798,8 @@ pub fn run() {
             buehne::buehne_bild,
             buehne::buehne_link_oeffnen,
             buehne::tafel_quelle,
+            buehne::tafel_vorlagen,
+            buehne::tafel_vorlage_zeigen,
             buehne::anschauen,
             buehne::anschauen_zeigen,
             buehne::ablage_befehl,
