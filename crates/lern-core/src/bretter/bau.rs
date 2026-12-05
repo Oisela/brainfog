@@ -102,6 +102,19 @@ pub fn offene(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     Ok(aus_log(&protokoll::lesen(vault, Some(brett))?, jetzt).0)
 }
 
+/// His question of the order that builds now (the last start no end followed): the tile it lays
+/// carries these words, not those of a question asked while it waited.
+pub(super) fn frage_des_laufenden(log: &[Map<String, Value>]) -> Option<String> {
+    let id = log.iter().rev().find_map(|e| match art(e) {
+        "wb_bau_ende" | "wb_bau_fehler" => Some(None),
+        "wb_bau_start" => Some(text(e, "bau")),
+        _ => None,
+    })??;
+    log.iter()
+        .find(|e| art(e) == "wb_bau_auftrag" && text(e, "bau").as_deref() == Some(&id))
+        .and_then(|e| text(e, "text"))
+}
+
 /// The order to build next: the oldest that waits, and only while no other one builds. This is the
 /// whole rule „at most one build at a time on a board“.
 pub fn naechster(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<Option<Bau>> {
@@ -309,6 +322,30 @@ pub fn gueltig(vault: &Vault, brett: &str, bau: &Bau) -> Result<std::result::Res
         return Ok(Ok(()));
     }
     Ok(Err("Die Lektion ist schon weitergegangen.".into()))
+}
+
+/// The tile a finished build laid, from the log lines since its `wb_bau_start`: a new tile
+/// beside the main tile (`wb_nebenkachel`), or for a redraw any block the build wrote. `None` when
+/// the call ended without laying anything: that is a failure, not a success.
+pub fn gelegt(log: &[Map<String, Value>], bau: &Bau) -> Option<String> {
+    let ab = log
+        .iter()
+        .rposition(|e| art(e) == "wb_bau_start" && text(e, "bau").as_deref() == Some(&bau.id))?;
+    let seither = &log[ab..];
+    if bau.kachel.is_none() {
+        return seither
+            .iter()
+            .find(|e| art(e) == "wb_nebenkachel")
+            .and_then(|e| text(e, "kachel"));
+    }
+    seither.iter().find(|e| art(e) == "wb_block").map(|e| {
+        e.get("kacheln")
+            .and_then(|k| k.get(0))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| bau.kachel.clone())
+            .unwrap_or_default()
+    })
 }
 
 /// What the second call is told (code, not model: it gets the facts and draws). It lays exactly

@@ -1,4 +1,5 @@
 mod abruf;
+mod bau;
 mod chatgpt_abo;
 mod einordnen;
 mod frei;

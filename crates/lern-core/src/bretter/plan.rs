@@ -2544,13 +2544,15 @@ pub fn nebenkachel(
         }
     };
     let nummer = format!("{}{}", schritt + 1, buchstabe(schon));
-    let text = log
-        .iter()
-        .rev()
-        .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
-        .find(|e| art(e, "wb_unterbrochen"))
-        .and_then(|e| e.get("text").and_then(Value::as_str))
-        .map(str::to_string);
+    // KW6: a build lays the tile for the question it was ordered for, not for a later one.
+    let text = super::bau::frage_des_laufenden(&log).or_else(|| {
+        log.iter()
+            .rev()
+            .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
+            .find(|e| art(e, "wb_unterbrochen"))
+            .and_then(|e| e.get("text").and_then(Value::as_str))
+            .map(str::to_string)
+    });
     let lege = ereignisse
         .iter_mut()
         .find(|e| ist_lege(e))

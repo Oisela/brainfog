@@ -4348,3 +4348,59 @@ fn relations_laid_through_the_bridge_grow_one_calculation_despite_their_marks() 
     assert_eq!(zeilen.len(), 2);
     assert!(zeilen.iter().all(|z| z["marke"].is_string()), "{r:?}");
 }
+
+/// KW6: the order of a tile comes back at once, the tutor lays nothing, and the order stands in
+/// the log with the main tile it lies beside and his question; outside a question in between
+/// the tool says no.
+#[test]
+fn kachel_auftrag_logs_the_order_and_lays_nothing() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let v = w.vault();
+    let jetzt = chrono::Local::now().fixed_offset();
+    let alt = lern_core::bretter::whiteboards::anlegen_frei(v, "Wellen", None, jetzt).unwrap();
+    let brett = alt.id.clone();
+    let mut k = kasten(&w, FREI);
+    let e = rufe(
+        &mut k,
+        "kachel_auftrag",
+        json!({"brett": brett, "was": "Eine Skizze"}),
+    );
+    assert!(e.fehler, "no lesson, no question: {}", e.text);
+    let plan = Id::new().to_string();
+    for e in [
+        json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "lektion",
+            "schritte": [{"titel": "Gruppe"}, {"titel": "Phase"}]}),
+        json!({"art": "wb_schritt", "brett": brett, "plan": plan, "schritt": 0}),
+    ] {
+        lern_core::bretter::protokoll::schreibe(v, e.as_object().unwrap().clone(), jetzt).unwrap();
+    }
+    let e = rufe(
+        &mut k,
+        "brett_block",
+        json!({"brett": brett, "elemente": [{"art": "text", "text": "Gruppe"}],
+            "block": {"art": "was_ist_das", "thema": "Gruppe", "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Die Gruppe."}]}}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let haupt = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
+    let kopf = lern_core::bretter::fuer_tutor(v, &brett).unwrap();
+    lern_core::bretter::protokoll::unterbrochen(v, &kopf, Some("Warum die Gruppe?"), jetzt)
+        .unwrap();
+    let vorher = lern_core::bretter::lesen(v, &brett).unwrap().elemente.len();
+    let e = rufe(
+        &mut k,
+        "kachel_auftrag",
+        json!({"brett": brett, "was": "Die Gruppe als Skizze"}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    assert_eq!(parse(&e.text)["bestellt"], true);
+    assert_eq!(
+        lern_core::bretter::lesen(v, &brett).unwrap().elemente.len(),
+        vorher,
+        "the tutor lays nothing"
+    );
+    let offen = lern_core::bretter::bau::offene(v, &brett, jetzt).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].an.as_deref(), Some(haupt.as_str()));
+    assert_eq!(offen[0].frage.as_deref(), Some("Warum die Gruppe?"));
+}
