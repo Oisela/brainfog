@@ -567,3 +567,11 @@
 .brett-steuerung .symbol {
   display: none;
 }
+
+/* KU1: a tile the tutor redraws at his request is blurred and cannot be used until he is done. */
+.brett-welt [data-ueberarbeitet="laeuft"] {
+  filter: blur(var(--s1));
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+}

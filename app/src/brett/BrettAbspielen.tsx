@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { protokolliere, type BrettEreignis } from "./api";
+import { vonHierWeiter, type Ueberarbeitung } from "./ueberarbeiten";
 import { imBlock, lesezeit } from "./block";
 import { BrettFlaeche } from "./BrettFlaeche";
 import type { Kiste } from "./geometrie";
@@ -74,9 +75,12 @@ export function BrettAbspielen({
   bestaetigt: echtBestaetigt = false,
   aendern,
   teile,
+  ueberarbeitet,
 }: {
   /** For the notes' titles (`BrettFlaeche`). */
   teile?: ReadonlyMap<string, string>;
+  /** Tiles the tutor redraws at his request (KU1): blurred while `laeuft`, "Von hier weiter" once `fertig`. */
+  ueberarbeitet?: ReadonlyMap<string, Ueberarbeitung>;
   stand: BrettStand;
   /** The block shown last; its tiles lie in `stand`. */
   block?: Block | null;
@@ -390,8 +394,22 @@ export function BrettAbspielen({
       return <Zeichen key={`${akt!.id}:${j}`} zeiger={akt!.schritte[j - 1].zeiger!} kisten={k} elemente={stand.elemente} ab={vorlauf} dauer={d - vorlauf + (bleibt(j) ? zeitVon(j + 1).dauer : 0)} />;
     }),
   ];
+  // KU1: a tile in work is drawn blurred and cannot be used (CSS on the mark); the mark follows the log.
+  useEffect(() => {
+    rahmen.current?.querySelectorAll<HTMLElement>("[data-id]").forEach((n) => {
+      const z = ueberarbeitet?.get(n.dataset.id ?? "");
+      if (z === "laeuft") n.setAttribute("data-ueberarbeitet", z);
+      else n.removeAttribute("data-ueberarbeitet");
+    });
+  });
+  const fertigeKacheln = [...(ueberarbeitet ?? [])].filter(([, z]) => z === "fertig").map(([k]) => k);
   const tutorTeil = (
     <>
+      {fertigeKacheln.map((k) => (
+        <button key={k} type="button" className="brett-von-hier" disabled={!hoert} title="Der Tutor macht ab dieser Kachel weiter" onClick={() => !vonHierWeiter(stand.id, k) && setHinweis("Der Tutor ist hier gerade nicht da.")}>
+          Von hier weiter{fertigeKacheln.length > 1 ? ` (${k.slice(-4)})` : ""}
+        </button>
+      ))}
       {(legt || hinweis) && (
         <span className="brett-tutor gedaempft" role="status">
           {legt ? (block ? "Tutor bereitet den nächsten Block vor …" : "Tutor legt den nächsten Schritt …") : hinweis}
@@ -427,7 +445,7 @@ export function BrettAbspielen({
         leiste={<ImTutor>{(imTutor) =>
           block ? (
             // "Weiter" stands in the tutor bar; here only what the round does and a notice.
-            (legt || hinweis) && (
+            (legt || hinweis || fertigeKacheln.length > 0) && (
               <div className="brett-schritte" role="toolbar" aria-label="Block">
                 {tutorTeil}
               </div>

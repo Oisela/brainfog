@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { aufgeraeumt, mindmap, raeumeAuf } from "./abschluss";
 import { tauriBrettApi, useBrett, type BrettApi, type BrettEreignis } from "./api";
 import { abgehakt, letzterBlock, offeneFrage, teileDerKacheln } from "./block";
+import { ueberarbeitungen, type Ueberarbeitung } from "./ueberarbeiten";
 import { BrettAbspielen } from "./BrettAbspielen";
 import { chat } from "./chat";
 import { AbgehaktKontext } from "./karten";
@@ -52,16 +53,16 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
 
   // The log is read only when `sitzungen/` changed, not with each state (audit finding 5):
   // BrettAbspielen holds a block's tiles back until its line comes, and its line before its tiles.
-  const [lage, setLage] = useState<{ id: string; block: Block | null; bestaetigt: boolean; teile?: Map<string, string>; haken?: Map<string, Set<number>> } | null>(null);
+  const [lage, setLage] = useState<{ id: string; block: Block | null; bestaetigt: boolean; teile?: Map<string, string>; haken?: Map<string, Set<number>>; ueber?: Map<string, Ueberarbeitung> } | null>(null);
   useEffect(() => {
     let aus = false;
     // The same block keeps its object, so reading again does not start its step anew.
-    const setze = (l: ReturnType<typeof letzterBlock>, teile?: Map<string, string>, haken?: Map<string, Set<number>>) =>
-      aus || setLage((alt) => ({ id, block: alt?.id === id && alt.block?.id === l?.block.id ? alt.block : (l?.block ?? null), bestaetigt: !!l?.bestaetigt, teile, haken }));
+    const setze = (l: ReturnType<typeof letzterBlock>, teile?: Map<string, string>, haken?: Map<string, Set<number>>, ueber?: Map<string, Ueberarbeitung>) =>
+      aus || setLage((alt) => ({ id, block: alt?.id === id && alt.block?.id === l?.block.id ? alt.block : (l?.block ?? null), bestaetigt: !!l?.bestaetigt, teile, haken, ueber }));
     // The board is worth more than its playing: without the log it shows whole.
     api.verlauf(id).then(
       (v) => {
-        setze(letzterBlock(v), teileDerKacheln(v), abgehakt(v));
+        setze(letzterBlock(v), teileDerKacheln(v), abgehakt(v), ueberarbeitungen(v));
         if (aus) return;
         const f = offeneFrage(v);
         chat.setze({ frage: f ? { ...f, brett: id } : null });
@@ -100,7 +101,7 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
   return gezeigt?.id === id && lage?.id === id ? (
     <AbgehaktKontext.Provider value={lage.haken ?? KEINE}>
       {/* Read only as a map: a tile dragged there would write its place in the map into the log. */}
-      <BrettAbspielen stand={gezeigt} block={lage.block} bestaetigt={lage.bestaetigt} aendern={karte ? undefined : aendern} teile={lage.teile} />
+      <BrettAbspielen stand={gezeigt} block={lage.block} bestaetigt={lage.bestaetigt} aendern={karte ? undefined : aendern} teile={lage.teile} ueberarbeitet={lage.ueber} />
     </AbgehaktKontext.Provider>
   ) : (
     <p className="gedaempft">Brett lädt …</p>

@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { feedbackKnopf } from "./api";
+import { ueberarbeiteKachel } from "./ueberarbeiten";
 import "./feedback-knopf.css";
 
 // The small feedback button (0.7, I1, design `ablaeufe/`, tab "Feedback an der Kachel"): gut or
@@ -56,7 +57,10 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
   };
   const neuZeichnen = () => {
     // Sent like a question in Hans' bar; without an open bar he hears nothing, so say so.
-    const ok = sendeAnTutor({ aktion: "weiter", text: `Zeichne die Kachel ${kachel} bitte gleich neu, nach der neuen Regel: ${neu}` });
+    // KU1: the tile is logged as "in work" (blurred) until his round ends.
+    const bei = offen?.brett ?? brett();
+    const auftrag = `Zeichne die Kachel ${kachel} bitte gleich neu, nach der neuen Regel: ${neu}`;
+    const ok = bei && kachel ? ueberarbeiteKachel(bei, kachel, auftrag) : sendeAnTutor({ aktion: "weiter", text: auftrag });
     setNeu(null);
     if (!ok) setMeldung("Der Tutor ist gerade nicht offen.");
   };

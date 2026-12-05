@@ -477,6 +477,21 @@ describe("Block abspielen", () => {
     expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
   });
 
+  it("blurs a tile in work and offers 'Von hier weiter' once it is done (KU1)", async () => {
+    const mit = (u: Map<string, "laeuft" | "fertig">) => act(async () => root.render(<BrettAbspielen stand={STAND} block={BLOCK} ueberarbeitet={u} />));
+    await mit(new Map([["R1", "laeuft"]]));
+    await vor(s(0) + s(1));
+    expect(box.querySelector('[data-id="R1"]')?.getAttribute("data-ueberarbeitet")).toBe("laeuft");
+    expect(box.querySelector('[data-id="ALT"]')?.hasAttribute("data-ueberarbeitet")).toBe(false);
+    expect(knopf("Von hier weiter")).toBeUndefined();
+    await mit(new Map([["R1", "fertig"]]));
+    expect(box.querySelector('[data-id="R1"]')?.hasAttribute("data-ueberarbeitet")).toBe(false);
+    const k = knopf("Von hier weiter") as HTMLButtonElement;
+    expect(k).toBeTruthy();
+    await act(async () => k.click());
+    expect(gesendet.at(-1)?.text).toContain("R1");
+  });
+
   it("in a lesson Weiter after the block goes to the next dot, not to the free tutor (0.7, A5)", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) =>
       cmd === "tutor_lektion_stand" ? { plan: "P1", ablauf: "lektion", fertig: false, schritte: [{ titel: "Fluss", stand: "aktuell", teile: [] }] } : null,

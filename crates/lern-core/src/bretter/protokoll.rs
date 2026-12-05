@@ -356,6 +356,17 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     ),
     ("wb_unterbrochen", &[BRETT], &[KACHEL, ("block", F::Id)]),
     ("wb_gezeigt", &[BRETT, WER, ("stelle", F::Eigen)], &[]),
+    // KU1: a tile the tutor redraws at his request: blurred while `laeuft`, "Von hier weiter" once
+    // `fertig`, and `weiter` after he went on from it.
+    (
+        "wb_ueberarbeitung",
+        &[
+            BRETT,
+            ("kachel", F::Id),
+            ("zustand", F::Wahl(&["laeuft", "fertig", "weiter"])),
+        ],
+        &[],
+    ),
     ("wb_pdf_geoeffnet", &[], &[]),
     ("wb_pdf_seite", &[SEITE, WER], &[]),
     ("wb_pdf_ausschnitt", &[BRETT, SEITE, KACHEL], &[]),
@@ -1333,6 +1344,11 @@ pub(crate) fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) 
                 .map_err(|f| nein(format!("`stelle`: {f}")))?;
             block::pruefe_stelle(&super::lesen(vault, b)?, "stelle", &stelle).map_err(nein)?;
         }
+        ("wb_ueberarbeitung", Some(b)) => {
+            let stelle: Stelle = serde_json::from_value(json!({"kachel": e["kachel"]}))
+                .map_err(|f| nein(format!("`kachel`: {f}")))?;
+            block::pruefe_stelle(&super::lesen(vault, b)?, "kachel", &stelle).map_err(nein)?;
+        }
         ("wb_frage", Some(b)) => {
             let el = als_frage(&e);
             super::pruefe_element(&el).map_err(nein)?;
@@ -1965,6 +1981,7 @@ mod tests {
             json!({"art": "wb_frage_uebergangen", "brett": brett, "frage": frage, "weiss_nicht": true}),
             json!({"art": "wb_unterbrochen", "brett": brett, "kachel": kachel, "block": block}),
             json!({"art": "wb_gezeigt", "brett": brett, "wer": "ich", "stelle": {"kachel": kachel, "zeile": 1}}),
+            json!({"art": "wb_ueberarbeitung", "brett": brett, "kachel": kachel, "zustand": "laeuft"}),
             json!({"art": "wb_pdf_geoeffnet", "cortex": "09-Theoretische Physik III", "datei": DATEI}),
             mit("wb_pdf_seite", json!({"wer": "tutor"})),
             mit(
@@ -2514,6 +2531,14 @@ mod tests {
             (
                 json!({"art": "wb_gezeigt", "brett": brett, "wer": "ich", "stelle": {"kachel": kachel, "zeile": 2}}),
                 "2 Zeilen",
+            ),
+            (
+                json!({"art": "wb_ueberarbeitung", "brett": brett, "kachel": fremd, "zustand": "laeuft"}),
+                "liegt nicht",
+            ),
+            (
+                json!({"art": "wb_ueberarbeitung", "brett": brett, "kachel": kachel, "zustand": "dabei"}),
+                "zustand",
             ),
             (
                 json!({"art": "wb_frage", "brett": brett, "frage": fremd, "text": "?",
