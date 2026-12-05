@@ -369,6 +369,15 @@ pub struct PlanStand {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub ziel_stand: Option<String>,
+    /// KW3: the ID the sections this lesson plays were built under (newest `wb_abspiel`), so a
+    /// lesson taken up again, days later too, plays them without the model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub abschnitte: Option<String>,
+    /// KW3: from this step on (from 0) the sections no longer play („Rest neu bauen“).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub abspiel_bis: Option<usize>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -1846,7 +1855,12 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         ablauf: lies("ablauf").as_str().unwrap_or_default().to_string(),
         schritte,
         bei,
-        fertig: log.iter().filter(von_ihm).any(|e| art(e, "wb_plan_ende")),
+        // KW3: a `wb_schritt` after the end („Von hier weiter“ in a finished lesson) runs it again.
+        fertig: log
+            .iter()
+            .filter(von_ihm)
+            .rfind(|e| art(e, "wb_plan_ende") || art(e, "wb_schritt"))
+            .is_some_and(|e| art(e, "wb_plan_ende")),
         stil: serde_json::from_value(lies("stil")).ok(),
         quellen: serde_json::from_value(lies("quellen")).unwrap_or_default(),
         // The newest of `wb_plan` and a `wb_selbst` at the solution tile (K6b).
@@ -1864,6 +1878,14 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
 
 pub(super) fn laufend(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
     Ok(lauf(vault, brett)?.filter(|l| !l.fertig))
+}
+
+/// The plan running on the board, or a lesson there that ended (KW3: „Von hier weiter“ takes it
+/// up again, days later too).
+pub fn lektion_oder_laufend(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    Ok(lauf(vault, brett)?
+        .filter(|l| !l.fertig || l.ablauf == "lektion")
+        .map(|l| l.plan))
 }
 
 /// The ID of the plan running on the board, for `plan` at the tutor's questions.
@@ -2417,7 +2439,8 @@ pub fn ergaenze_block(vault: &Vault, brett: &str, b: &mut Block) -> Result<()> {
     };
     // Z2b-K, test point 5 (subscription: 3 of 12 blocks without a kind, `frei` or tiles laid
     // with `brett_lege` first): in a lesson a block showing a tile no block showed names its kind.
-    if l.ablauf == "lektion" && b.art.is_none() {
+    // KW4: not the answer to his question in between, which lies beside the lesson.
+    if l.ablauf == "lektion" && b.art.is_none() && !nur_zeigen(vault, brett)? {
         let log = protokoll::lesen(vault, Some(brett))?;
         let gezeigt = |k: &str| {
             log.iter()
@@ -2454,11 +2477,13 @@ pub fn ergaenze_block(vault: &Vault, brett: &str, b: &mut Block) -> Result<()> {
 }
 
 /// What the tutor reads with a question in between in a lesson (test point 8).
-pub const ZWISCHENFRAGE: &str = "Zwischenfrage mitten in der Lektion: Antworte kurz im Chat. Zeig \
-     nur auf das, was liegt (`brett_block` ohne `elemente`, Schritte mit `kachel` und `zeiger`); \
-     keine neue Kachel, keine Kontrollfrage; außer er bittet, eine Kachel anders zu zeichnen: \
-     dann `brett_block` mit `feedback`. Die Lektion geht danach mit seinem Weiter am selben \
-     Punkt weiter.\n";
+pub const ZWISCHENFRAGE: &str = "Zwischenfrage mitten in der Lektion: Antworte kurz im Chat. \
+     Reicht ein Satz, zeig nur auf das, was liegt (`brett_block` ohne `elemente`, Schritte mit \
+     `kachel` und `zeiger`). Braucht die Antwort mehr, leg genau eine neue Kachel: Das Programm \
+     legt sie neben die Hauptkachel, blau, verbunden und mit Nummer, seine Frage steht darüber. \
+     Keine Kontrollfrage. Ein Satz aus dem Skriptum oder eine Aufgabe, die er erklärt, kommt nie \
+     daneben, sondern in die Lektion. Bittet er, eine Kachel anders zu zeichnen: `brett_block` \
+     mit `feedback`. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
 
 /// A question he types while a lesson runs is one in between (test point 8). Not in an exercise
 /// (the theory he asks for there is a block, test point 35) and not while an open question waits
@@ -2488,6 +2513,125 @@ pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// KW4: the tile of the current dot everything else lies beside: the first tile of its first block.
+fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
+    let seit = log.iter().rposition(|e| {
+        matches!(
+            e.get("art").and_then(Value::as_str),
+            Some("wb_schritt" | "wb_plan")
+        )
+    })?;
+    log[seit..]
+        .iter()
+        .find(|e| e.get("art").and_then(Value::as_str) == Some("wb_block"))?
+        .get("schritte")?
+        .as_array()?
+        .iter()
+        .find_map(|s| s.get("kachel")?.as_str().map(str::to_string))
+}
+
+/// KW4: a tile the tutor lays while [`nur_zeigen`] answers his question beside the lesson instead
+/// of in it. The core, not the tutor, puts it `neben` the main tile, blue, joined to it by a line,
+/// and numbers it: the dot's number and a letter (2a, 2b), counted over the side tiles of that
+/// step. Changes `ereignisse` (one new tile at most) and gives back the `wb_nebenkachel` to write
+/// after them, with his question from the last `wb_unterbrochen`; `None` when this is no side tile.
+pub fn nebenkachel(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: &mut Vec<Map<String, Value>>,
+) -> Result<Option<Map<String, Value>>> {
+    let ist_lege =
+        |e: &Map<String, Value>| e.get("art").and_then(Value::as_str) == Some("brett_lege");
+    let neu = ereignisse.iter().filter(|e| ist_lege(e)).count();
+    if neu == 0 || !nur_zeigen(vault, brett)? {
+        return Ok(None);
+    }
+    if neu > 1 {
+        return Err(abgelehnt(
+            "Zwischenfrage: höchstens eine neue Kachel; sie kommt neben die Hauptkachel.",
+        ));
+    }
+    let (Some(l), log) = (
+        laufend(vault, brett)?,
+        protokoll::lesen(vault, Some(brett))?,
+    ) else {
+        return Ok(None);
+    };
+    let Some((schritt, _)) = l.bei else {
+        return Ok(None);
+    };
+    // The main tile of the way (KW1: its Erklärkachel, else the first of its first block).
+    let weg = stand(vault, brett)?
+        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    let Some(haupt) = weg.or_else(|| hauptkachel(&log)) else {
+        return Ok(None);
+    };
+    let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
+    let schon = log
+        .iter()
+        .filter(|e| {
+            art(e, "wb_nebenkachel")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+                && e.get("schritt").and_then(Value::as_u64) == Some(schritt as u64)
+        })
+        .count();
+    // 26 side tiles at one dot are more than a board shows; past `z` the letters go on in pairs.
+    let buchstabe = |n: usize| {
+        let a = (b'a' + (n % 26) as u8) as char;
+        if n < 26 {
+            a.to_string()
+        } else {
+            format!("{}{a}", (b'a' + (n / 26 - 1) as u8) as char)
+        }
+    };
+    let nummer = format!("{}{}", schritt + 1, buchstabe(schon));
+    let text = log
+        .iter()
+        .rev()
+        .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
+        .find(|e| art(e, "wb_unterbrochen"))
+        .and_then(|e| e.get("text").and_then(Value::as_str))
+        .map(str::to_string);
+    let lege = ereignisse
+        .iter_mut()
+        .find(|e| ist_lege(e))
+        .expect("counted");
+    let Some(Value::Object(el)) = lege.get_mut("element") else {
+        return Ok(None);
+    };
+    for k in ["neben", "unter", "an"] {
+        el.remove(k);
+    }
+    el.insert("neben".into(), haupt.clone().into());
+    el.insert("farbe".into(), "blau".into());
+    let kachel = el
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mut linie = Map::new();
+    linie.insert("art".into(), "brett_verbinde".into());
+    linie.insert("id".into(), Id::new().to_string().into());
+    linie.insert("von".into(), haupt.clone().into());
+    linie.insert("nach".into(), kachel.clone().into());
+    linie.insert("farbe".into(), "blau".into());
+    linie.insert("wer".into(), "tutor".into());
+    ereignisse.push(linie);
+    let mut e = Map::new();
+    e.insert("art".into(), "wb_nebenkachel".into());
+    e.insert("brett".into(), brett.into());
+    e.insert("plan".into(), l.plan.into());
+    e.insert("schritt".into(), schritt.into());
+    e.insert("kachel".into(), kachel.into());
+    e.insert("sorte".into(), "frage".into());
+    e.insert("nummer".into(), nummer.into());
+    e.insert("an".into(), haupt.into());
+    if let Some(t) = text {
+        e.insert("text".into(), t.into());
+    }
+    Ok(Some(e))
 }
 
 /// The tutor answered a question in between without pointing (Z2b-K, test point 8: over the
@@ -2682,8 +2826,13 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         ),
         (Some(_), _) => (erklaere.to_string(), "dann geht es von selbst weiter."),
     };
+    // KW3: the number of the big tile he is at, as he says it („von der Zwei weiter“).
+    let kachel = match l.ablauf.as_str() {
+        "lektion" => format!(" Er ist an Kachel {}.", s + 1),
+        _ => String::new(),
+    };
     let mut auftrag = format!(
-        "Schritt {} von {}: „{}“{teil}. {erklaere}, {schluss_satz}{stil}",
+        "Schritt {} von {}: „{}“{teil}. {erklaere}, {schluss_satz}{stil}{kachel}",
         s + 1,
         l.schritte.len(),
         schritt.titel,
@@ -2861,6 +3010,19 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
     }
     let ziel = l.skizze.as_ref().map(|k| k.ziel.clone());
     let ziel_stand = ziel_stand(vault, brett)?.map(str::to_string);
+    let abspiel = protokoll::lesen(vault, Some(brett))?
+        .into_iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_abspiel")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+        });
+    let abschnitte = abspiel
+        .as_ref()
+        .and_then(|e| e.get("abschnitte")?.as_str().map(str::to_string));
+    let abspiel_bis = abspiel
+        .as_ref()
+        .and_then(|e| e.get("bis")?.as_u64().map(|b| b as usize));
     Ok(Some(PlanStand {
         plan: l.plan,
         ablauf: l.ablauf,
@@ -2869,6 +3031,8 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         selbst: l.selbst,
         ziel,
         ziel_stand,
+        abschnitte,
+        abspiel_bis,
     }))
 }
 
@@ -2898,6 +3062,14 @@ pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
         .iter()
         .position(|p| p.stand == TutorPlanStand::Aktuell)
     {
+        // KW3: in a lesson every step is a big tile with this number; he names them so.
+        Some(i) if st.ablauf == "lektion" => format!(
+            "jetzt Schritt {} von {}: „{}“, an Kachel {}",
+            i + 1,
+            st.schritte.len(),
+            st.schritte[i].titel,
+            i + 1
+        ),
         Some(i) => format!(
             "jetzt Schritt {} von {}: „{}“",
             i + 1,
@@ -2963,6 +3135,7 @@ fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<
     Ok(aus)
 }
 
+pub mod ab;
 mod gliederung;
 pub mod gliederung_modell;
 mod seiten;

@@ -1206,7 +1206,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     assert!(zwischenfrage_moeglich(&v, &brett).unwrap());
     assert!(!nur_zeigen(&v, &brett).unwrap());
     assert!(!punkt_hat_block(&v, &brett).unwrap());
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(
         !nur_zeigen(&v, &brett).unwrap(),
         "the dot is not shown yet: its round goes on"
@@ -1214,7 +1214,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     ein_block(&v, &brett);
     assert!(punkt_hat_block(&v, &brett).unwrap());
     assert!(!nur_zeigen(&v, &brett).unwrap());
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
     // „Was wäre wenn“ waits for his answer, judged first, then the tutor draws the consequence.
     let frage = Id::new().to_string();
@@ -1227,7 +1227,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
     assert!(!nur_zeigen(&v, &brett).unwrap());
     // A plain question in between again, then the next „Weiter“ ends it.
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
     weiter(&v, &brett, um()).unwrap();
     assert!(!nur_zeigen(&v, &brett).unwrap());
@@ -1248,7 +1248,7 @@ fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesso
     let brett = b.kopf.id.clone();
     weiter(&v, &brett, um()).unwrap();
     ein_block(&v, &brett);
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
 
     // „hä?“ opens the question slip: answer tiles may now be laid on the whiteboard.
@@ -1301,7 +1301,7 @@ fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core
         "kacheln": [fluss, ladung], "schritte": [{"kachel": fluss, "satz": "Fluss."},
         {"kachel": ladung, "satz": "Ladung."}]});
     protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
     // Nothing fits: the tile shown last.
     let gezeigt = zeige_zwischenfrage(&v, &brett, "Und dann?", None, um()).unwrap();
@@ -3265,6 +3265,82 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
         .unwrap();
     }
     assert_eq!(relevant(), [true; 3]);
+}
+
+/// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
+/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+#[test]
+fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
+    use ab::{ab_punkt, befehl, WegBefehl};
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    // Through to the end: (0,0), (0,1), (1), (2,0), end.
+    for _ in 0..5 {
+        weiter(&v, &brett, um()).unwrap();
+    }
+    assert!(stand(&v, &brett).unwrap().unwrap().fertig);
+    assert_eq!(laufender_plan(&v, &brett).unwrap(), None);
+
+    // „Von hier weiter“ at tile 1: the lesson runs again, the next Weiter is step 2.
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+        },
+        um(),
+    )
+    .unwrap();
+    let st = stand(&v, &brett).unwrap().unwrap();
+    assert!(!st.fertig);
+    let z: Vec<_> = st
+        .schritte
+        .iter()
+        .map(|s| s.weg.as_ref().unwrap().zustand)
+        .collect();
+    assert_eq!(
+        z,
+        [
+            WegZustand::Aktuell,
+            WegZustand::WarDran,
+            WegZustand::WarDran
+        ]
+    );
+    let a = weiter(&v, &brett, um()).unwrap();
+    assert!(a.starts_with("Schritt 2 von 3"), "{a}");
+    assert!(a.contains("Er ist an Kachel 2."), "{a}");
+
+    // His words: „mach die Drei nochmal“ sets the lesson at the start of three, its order again.
+    let n = befehl(&v, &brett, "Mach die Drei nochmal", um()).unwrap();
+    assert_eq!(
+        n,
+        Some(WegBefehl {
+            nummer: 3,
+            nochmal: true
+        })
+    );
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(
+        a.starts_with("Schritt 3 von 3: „Beispiel Kugel“, Teil 1 von 1"),
+        "{a}"
+    );
+    // Another sentence goes to the tutor; a tile that is not there is refused with the count.
+    assert_eq!(befehl(&v, &brett, "Warum der Sinus?", um()).unwrap(), None);
+    let f = befehl(&v, &brett, "von der Fünf weiter", um()).unwrap_err();
+    assert!(f.to_string().contains("3 Kacheln"), "{f}");
+    assert!(stand_zeile(&v, &brett)
+        .unwrap()
+        .unwrap()
+        .contains("an Kachel 3"));
 }
 
 /// KW5: a plan on several chapters carries the role `kapitel`, reads back with it, and its
