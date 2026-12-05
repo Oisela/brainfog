@@ -948,6 +948,34 @@ mod tests {
         assert_eq!(zeile(&u, linsen).stufe, Some(Stufe::C));
     }
 
+    #[test]
+    fn a_task_worked_through_alone_counts_as_a_provisional_a_in_the_app_overview() {
+        let f = fixture();
+        let (fach, linsen) = ("01M61H2D000000000000000F11", "01M61H2D000000000000000T11");
+        f.fach(fach, "Optik", "");
+        f.thema(fach, linsen, "Linsen", "");
+        let log = |e: serde_json::Value| {
+            log::append(
+                &f.vault.path("sitzungen"),
+                "pc",
+                e.as_object().unwrap().clone(),
+            )
+            .unwrap();
+        };
+        log(
+            json!({"art": "wb_plan", "brett": "B", "plan": "P1", "ablauf": "lektion",
+                   "thema": linsen, "schritte": [{"titel": "A"}], "t": "2026-11-20T10:00:00+01:00"}),
+        );
+        // Alone, but no start (`wb_ansatz`): the ring "bereit" wants both, the stage already
+        // counts the exercise as practised alone, as the plan progress does.
+        log(
+            json!({"art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0, "teil": 0,
+                   "hilfe": 0, "thema": linsen, "t": "2026-11-21T10:10:00+01:00"}),
+        );
+        let u = faecher_mit_tafel(&f.vault, t("2026-11-26T12:00:00+01:00")).unwrap();
+        assert_eq!(u.faecher[0].themen[0].stufe, Some(Stufe::AVorlaeufig));
+    }
+
     fn ids(u: &Uebersicht) -> Vec<&str> {
         u.faecher.iter().map(|f| f.id.as_str()).collect()
     }
