@@ -20,8 +20,9 @@
   flex: 1;
   min-height: 0;
 }
-/* The handle between tree and file takes no room in the row; its grip lies over the file's margin,
-   clear of the tree's scroll bar. */
+/* The handle between tree and file takes no room in the row; its grip straddles the edge of the
+   tree (6 px each side, as the tutor column's), so the border between them is what he grabs. A thin
+   line shows on the edge always (feedback 5. 12.: nobody found it), the accent while it is used. */
 .explorer-ziehgriff {
   position: relative;
   z-index: var(--z-inhalt);
@@ -33,12 +34,14 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  left: -6px;
   width: 12px;
+  background: linear-gradient(var(--rule), var(--rule)) 50% 0 / 1px 100% no-repeat;
 }
 /* Keyboard focus shows the app's own ring (base.css). */
-.explorer-ziehgriff:hover::after {
-  background: linear-gradient(var(--accent), var(--accent)) 0 0 / 2px 100% no-repeat;
+.explorer-ziehgriff:hover::after,
+:root.zieht .explorer-ziehgriff::after {
+  background: linear-gradient(var(--accent), var(--accent)) 50% 0 / 2px 100% no-repeat;
 }
 .explorer-baum {
   min-width: 0;
