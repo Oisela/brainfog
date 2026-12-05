@@ -32,6 +32,16 @@ vi.mock("@tauri-apps/api/core", () => ({
       blatt.notizen = [...(blatt.notizen ?? []), { id: "N-neu", anker: { zeile: args.zeile as string }, text: args.text as string }];
       return structuredClone(blatt);
     }
+    // As the core's `uebung::aufdecken`: the next covered run of one layer opens.
+    if (befehl === "loesungsblatt_aufdecken") {
+      const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+      const i = zeilen.findIndex((z) => z.verdeckt);
+      for (const z of zeilen.slice(i)) {
+        if (!z.verdeckt || z.schicht !== zeilen[i].schicht) break;
+        z.verdeckt = false;
+      }
+      return structuredClone(blatt);
+    }
     if (befehl === "loesungsblatt_notiz_aendern") {
       const n = blatt.notizen!.find((x) => x.id === args.notiz)!;
       blatt.notizen = args.text === null ? blatt.notizen!.filter((x) => x !== n) : blatt.notizen!.map((x) => (x === n ? { ...x, text: args.text as string } : x));
@@ -86,6 +96,22 @@ describe("Kachel loesungsblatt", () => {
     });
   };
   const taste = (t: HTMLElement, key: string) => act(async () => void t.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+  it("LZ1: covered lines are bars without their content; the button opens the next stage until all are open", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < 2 ? "ansatz" : "zwischen" }));
+    await zeige();
+    expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length);
+    expect(box.querySelector(".lb-zeile .katex")).toBeNull();
+    expect(q(".lb-aufdecken").textContent).toContain("Ansatz");
+    await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
+    expect(aufrufe.at(-1)).toEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
+    expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length - 2);
+    expect(q(".lb-aufdecken").textContent).toContain("Zwischenschritt");
+    await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
+    expect(alle(".lb-verdeckt")).toHaveLength(0);
+    expect(box.querySelector(".lb-aufdecken")).toBeNull();
+  });
 
   it("0.8.21, A2b, test point 10: he writes a note with LaTeX at a line; it is the core's, set while he types", async () => {
     await zeige();

@@ -229,6 +229,10 @@ pub struct LektionPlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub thema: Option<String>,
+    /// The whole solution of an exercise, prepared covered (LZ1); laid on the sheet at Go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown", optional))]
+    pub loesung: Option<super::uebung::loesung::Vorlage>,
 }
 
 /// A question at the start (0.7, K7b; Decided 16. 11.: multiple choice only, „Überspringen“
@@ -565,6 +569,7 @@ pub fn vorbereiten(
         }],
         fragen: Vec::new(),
         thema: None,
+        loesung: None,
     };
     pruefe(&probe, &quellen_von(w), Some(&w.stil)).map_err(abgelehnt)?;
     let budget = MAX_KONTEXT_ZEICHEN / w.quellen.len().max(1);
@@ -986,6 +991,7 @@ fn gliederung(text: &str) -> LektionPlan {
         schritte,
         fragen,
         thema,
+        loesung: None,
     }
 }
 

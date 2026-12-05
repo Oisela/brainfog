@@ -90,6 +90,8 @@ pub enum Herkunft {
     Hilfe(u8),
     Zeitdruck,
     TutorHinweis,
+    /// Written whole by the preparation of the exercise (LZ1), hidden until uncovered.
+    Vorbereitet,
 }
 
 impl fmt::Display for Herkunft {
@@ -99,6 +101,7 @@ impl fmt::Display for Herkunft {
             Herkunft::Hilfe(s) => write!(f, "hilfe:{s}"),
             Herkunft::Zeitdruck => f.write_str("zeitdruck"),
             Herkunft::TutorHinweis => f.write_str("tutor_hinweis"),
+            Herkunft::Vorbereitet => f.write_str("vorbereitet"),
         }
     }
 }
@@ -111,10 +114,11 @@ impl TryFrom<String> for Herkunft {
             ("angesagt", _) => Herkunft::Angesagt,
             ("zeitdruck", _) => Herkunft::Zeitdruck,
             ("tutor_hinweis", _) => Herkunft::TutorHinweis,
+            ("vorbereitet", _) => Herkunft::Vorbereitet,
             (_, Some(Ok(n))) if (1..=MAX_HILFE).contains(&n) => Herkunft::Hilfe(n),
             _ => {
                 return Err(format!(
-                    "`herkunft` „{s}“ ist `angesagt`, `hilfe:1` bis `hilfe:{MAX_HILFE}`, `zeitdruck` oder `tutor_hinweis`."
+                    "`herkunft` „{s}“ ist `angesagt`, `hilfe:1` bis `hilfe:{MAX_HILFE}`, `zeitdruck`, `tutor_hinweis` oder `vorbereitet`."
                 ))
             }
         })
@@ -155,6 +159,15 @@ pub enum Inhalt {
     },
 }
 
+/// Layer of a prepared line (LZ1): one click uncovers the next run of lines of the same layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Schicht {
+    Ansatz,
+    Zwischen,
+    Ergebnis,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Skript {
     pub quelle: String,
@@ -179,6 +192,12 @@ pub struct Zeile {
     /// Earlier versions, oldest first; not empty means the mark „geändert“.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vorher: Vec<Fassung>,
+    /// Layer of a prepared line (LZ1); only with `vorbereitet` lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schicht: Option<Schicht>,
+    /// Still covered (LZ1): the app shows a bar. Goes from true to false once, never back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verdeckt: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -222,7 +241,7 @@ fn formel(feld: &str, s: &str, max: usize) -> Pruefung {
 
 impl Inhalt {
     /// The formulas a cut-out may come from; none for a sentence.
-    fn formeln(&self) -> Vec<&str> {
+    pub(crate) fn formeln(&self) -> Vec<&str> {
         match self {
             Inhalt::Satz { .. } => Vec::new(),
             Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => vec![formel],
@@ -362,6 +381,12 @@ impl Loesungsblatt {
             for z in &a.zeilen {
                 neu(z.id)?;
                 z.pruefe().map_err(|e| format!("Zeile {}: {e}", z.id))?;
+                if z.verdeckt && z.schicht.is_none() {
+                    return Err(format!(
+                        "Zeile {}: eine verdeckte Zeile braucht ihre `schicht`.",
+                        z.id
+                    ));
+                }
             }
         }
         for (liste, name) in [(&self.notizen, "notizen"), (&self.hinweise, "hinweise")] {
@@ -456,6 +481,12 @@ pub fn pruefe_aenderung(alt: &Loesungsblatt, neu: &Loesungsblatt) -> Pruefung {
             if x.id != y.id {
                 return Err(format!(
                     "Die Zeile {} ist verschoben oder weg. Ersetzt wird an der Stelle, mit derselben ID.",
+                    x.id
+                ));
+            }
+            if x.schicht != y.schicht || (y.verdeckt && !x.verdeckt) {
+                return Err(format!(
+                    "Zeile {}: `schicht` bleibt, und eine aufgedeckte Zeile wird nie wieder verdeckt.",
                     x.id
                 ));
             }

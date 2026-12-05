@@ -14,4 +14,8 @@ fragen?: Array<EinstiegFrage>,
  * The topic the tutor picked while preparing an exercise (0.8, F2): an ID of the Cortex's
  * topic list or `neu`.
  */
-thema?: string, };
+thema?: string, 
+/**
+ * The whole solution of an exercise, prepared covered (LZ1); laid on the sheet at Go.
+ */
+loesung?: unknown, };

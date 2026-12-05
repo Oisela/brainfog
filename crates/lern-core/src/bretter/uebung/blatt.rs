@@ -68,7 +68,12 @@ const KACHEL: [f64; 2] = [60.0, 85.0];
 /// Lays the tile of the sheet on its board unless one lies there (0.8.21, A2a): placed as the
 /// tutor's tiles are, below what lies, so the app shows the sheet from its first line on. Asked
 /// at every line, so a sheet whose tile is gone (or never came) gets it back.
-fn kachel_legen(vault: &Vault, brett: &str, blatt: Id, jetzt: DateTime<FixedOffset>) -> Result<()> {
+pub(super) fn kachel_legen(
+    vault: &Vault,
+    brett: &str,
+    blatt: Id,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
     let st = crate::bretter::lesen(vault, brett)?;
     let ziel = blatt.to_string();
     if st.elemente.iter().any(|l| {
@@ -126,6 +131,15 @@ pub fn schreiben(
     let ersetzt = matches!(tat, Tat::Ersetzen(_));
     super::pruefe_zeile(vault, brett, fassung.herkunft, ersetzt)?;
     let b = blatt_holen(vault, brett, sprache, jetzt)?;
+    // LZ1: the whole solution already stands; his lines uncover it, nothing is added below.
+    if matches!(tat, Tat::Anhaengen(_)) && super::loesung::vorbereitet(&b) {
+        return Err(abgelehnt(
+            "Die ganze Lösung steht schon verdeckt auf dem Lösungsblatt. Seine Zeile deckt sie \
+             auf (`zeile_angesagt` mit `formel`), „Weiter“ deckt die nächste Stufe auf. Ändern \
+             nur an ihrer Stelle mit `ersetzt` und `herkunft` `tutor_hinweis`; zeigen mit \
+             `loesungsblatt_hinweis` an der Zeile.",
+        ));
+    }
     match tat {
         Tat::Anhaengen(wohin) => kern::anhaengen(vault, b.id, wohin, fassung, jetzt),
         Tat::Ersetzen(zeile) => {

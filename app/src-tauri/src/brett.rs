@@ -225,6 +225,18 @@ pub async fn loesungsblatt_pdf_speichern(
         .map_err(|e| e.to_string())
 }
 
+/// „Nächste Stufe aufdecken“ on a prepared sheet (LZ1): the core uncovers the next stage of the
+/// part the exercise is at and counts it as help; gives the sheet as written.
+#[tauri::command]
+pub async fn loesungsblatt_aufdecken(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
+    let vault = aktueller_vault(&state)?;
+    lern_core::bretter::uebung::aufdecken(&vault, id_von(&id)?, chrono::Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
 /// His note at a line of the sheet (0.8.21, A2b, test point 10): text with LaTeX in `$…$`. The
 /// core keeps notes his and hints the tutor's; it checks the line is on the sheet.
 #[tauri::command]

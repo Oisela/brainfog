@@ -1844,11 +1844,11 @@ fn a_line_needs_his_word_help_or_zeitdruck() {
     pruefe_zeile(&v, brett, Herkunft::TutorHinweis, true).unwrap();
 
     // Given and Wanted, before his start: one said, one written.
-    zeile_angesagt(&v, brett, "Gegeben ist n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "Gegeben ist n = 1 mol", None, um()).unwrap();
     pruefe_zeile(&v, brett, Herkunft::Angesagt, false).unwrap();
     blatt_zeile(&v, brett, "angesagt", formel());
     assert!(pruefe_zeile(&v, brett, Herkunft::Angesagt, false).is_err());
-    assert!(zeile_angesagt(&v, brett, " ", um()).is_err());
+    assert!(zeile_angesagt(&v, brett, " ", None, um()).is_err());
     let said = protokoll::lesen(&v, Some(brett))
         .unwrap()
         .into_iter()
@@ -1877,7 +1877,7 @@ fn a_line_needs_his_word_help_or_zeitdruck() {
 
     // A new part begins: nothing said there yet.
     ansatz_ueberspringen(&v, brett, um()).unwrap();
-    zeile_angesagt(&v, brett, "ΔS = nR ln 2", um()).unwrap();
+    zeile_angesagt(&v, brett, "ΔS = nR ln 2", None, um()).unwrap();
     blatt_zeile(
         &v,
         brett,
@@ -2059,7 +2059,7 @@ fn the_tutor_writes_a_line_only_after_the_gate() {
     assert_eq!(ohne, k2);
     assert!(blatt::zum_brett(&v, brett).unwrap().is_none());
 
-    zeile_angesagt(&v, brett, "n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "n = 1 mol", None, um()).unwrap();
     // The first line lays the sheet out, and for that it needs the language.
     let e = fehler(blatt::schreiben(
         &v,
@@ -2137,7 +2137,7 @@ fn the_first_line_puts_the_sheet_on_the_board_once() {
             .collect::<Vec<_>>()
     };
     assert!(kacheln().is_empty());
-    zeile_angesagt(&v, brett, "n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "n = 1 mol", None, um()).unwrap();
     let wohin = Wohin::Neu {
         art: AbschnittArt::Gegeben,
         aufgabe: Some("1".into()),
@@ -2153,7 +2153,7 @@ fn the_first_line_puts_the_sheet_on_the_board_once() {
         um(),
     )
     .unwrap();
-    zeile_angesagt(&v, brett, "T = 300 K", um()).unwrap();
+    zeile_angesagt(&v, brett, "T = 300 K", None, um()).unwrap();
     blatt::schreiben(
         &v,
         brett,
@@ -2198,7 +2198,7 @@ fn a_sheet_without_its_tile_gets_it_at_the_next_line() {
             .collect::<Vec<_>>()
     };
     assert!(kacheln().is_empty());
-    zeile_angesagt(&v, brett, "n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "n = 1 mol", None, um()).unwrap();
     let wohin = Wohin::Neu {
         art: AbschnittArt::Gegeben,
         aufgabe: Some("1".into()),
@@ -2237,4 +2237,103 @@ fn the_open_exercise_names_its_board_and_part() {
     zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     assert!(blatt::offene(&v).unwrap().is_none());
+}
+
+/// LZ1: the preparation brings the whole solution; at Go it lies covered on the sheet in the
+/// middle, and the exercise only uncovers it: a click (help), „Weiter“, his own matching line,
+/// „Zeitdruck“. Nothing is appended, and the close lays no second solution.
+#[test]
+fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    assert_eq!(plan.schritte.len(), 2);
+    assert!(plan.loesung.is_some());
+    // The order of the preparation asks for it.
+    assert!(vorbereiten(&v, &w).unwrap().auftrag.contains("```loesung"));
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let zeilen = |s: &crate::loesungsblatt::Loesungsblatt| -> Vec<(bool, String)> {
+        s.abschnitte
+            .iter()
+            .flat_map(|a| &a.zeilen)
+            .map(|z| (z.verdeckt, z.id.to_string()))
+            .collect()
+    };
+    assert!(zeilen(&sheet).iter().all(|(zu, _)| *zu));
+    // Its tile lies on the board from Go on.
+    assert!(super::super::lesen(&v, brett)
+        .unwrap()
+        .elemente
+        .iter()
+        .any(|l| l.element["art"] == "loesungsblatt"));
+
+    // Part a): the question for his start; a click shows the start, counted `gezeigt`.
+    assert!(weiter(&v, brett, um())
+        .unwrap()
+        .contains("Wie fängst du an?"));
+    let s = aufdecken(&v, sheet.id, um()).unwrap();
+    let offen: Vec<bool> = zeilen(&s).iter().map(|(zu, _)| !zu).collect();
+    assert_eq!(&offen[..3], &[true, true, false]);
+    assert_eq!(ansaetze(&v, brett)[0]["urteil"], "gezeigt");
+
+    // „Weiter“: the next stage, and the order writes nothing.
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("nächste Stufe offen") && a.contains("keine Kachel"),
+        "{a}"
+    );
+    assert!(a.contains("$b = c$") && a.contains("$c = d$"), "{a}");
+    // No line is appended to a prepared sheet.
+    zeile_angesagt(&v, brett, "x", None, um()).unwrap();
+    let f = fehler(blatt::schreiben(
+        &v,
+        brett,
+        blatt::Tat::Anhaengen(crate::loesungsblatt::kern::Wohin::Unten),
+        fassung("angesagt"),
+        None,
+        um(),
+    ));
+    assert!(f.contains("verdeckt auf dem Lösungsblatt"), "{f}");
+
+    // His own result matches the covered final value: uncovered, the part is solved.
+    assert_eq!(
+        zeile_angesagt(&v, brett, "x", Some("$y = z$"), um()).unwrap(),
+        Angesagt::KeinTreffer
+    );
+    let r = zeile_angesagt(
+        &v,
+        brett,
+        "Maxwell",
+        Some("$(\\frac{\\partial S}{\\partial V})_T = (\\frac{\\partial p}{\\partial T})_V$"),
+        um(),
+    )
+    .unwrap();
+    assert!(matches!(r, Angesagt::Treffer(_)), "{r:?}");
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(a.contains("b) Berechne ΔS"), "{a}");
+    assert!(teilaufgaben(&v, brett).unwrap()[0].fertig);
+
+    // A click at b) after his start counts as help.
+    ansatz_ueberspringen(&v, brett, um()).unwrap();
+    aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(uebungs_log(&v, brett)
+        .iter()
+        .any(|e| e.get("tat") == Some(&json!("hilfe")) && e.get("teil") == Some(&json!(1))));
+
+    // Zeitdruck at task 2 opens it all, and the close lays no second solution.
+    weiter(&v, brett, um()).unwrap();
+    let a = zeitdruck(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("steht jetzt offen") && a.contains("keine Kachel `rechnung`"),
+        "{a}"
+    );
+    assert!(
+        a.contains("leg keine zweite hin") && !a.contains("mit einer `rechnung`"),
+        "{a}"
+    );
+    let s = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert!(zeilen(&s).iter().all(|(zu, _)| !zu));
+    assert!(aufdecken(&v, sheet.id, um()).is_err());
 }

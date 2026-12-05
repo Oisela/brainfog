@@ -88,6 +88,8 @@ export const brettLektion = (id: string) => invoke<BrettLektion>("brett_lektion"
 export const loesungsblattLesen = (id: string) => invoke<Loesungsblatt>("loesungsblatt_lesen", { id });
 /** His note with LaTeX at line `zeile` of the sheet (0.8.21, A2b); gives the sheet as written. */
 export const loesungsblattNotiz = (id: string, zeile: string, text: string) => invoke<Loesungsblatt>("loesungsblatt_notiz", { id, zeile, text });
+/** Uncovers the next stage of a prepared sheet (LZ1); counted as help, gives the sheet as written. */
+export const loesungsblattAufdecken = (id: string) => invoke<Loesungsblatt>("loesungsblatt_aufdecken", { id });
 /** Changes his own note, `null` takes it away (0.8.21, A2b). */
 export const loesungsblattNotizAendern = (id: string, notiz: string, text: string | null) =>
   invoke<Loesungsblatt>("loesungsblatt_notiz_aendern", { id, notiz, text });

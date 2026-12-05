@@ -1849,6 +1849,7 @@ pub fn run() {
             brett::brett_lektion,
             brett::loesungsblatt_lesen,
             brett::loesungsblatt_pdf_speichern,
+            brett::loesungsblatt_aufdecken,
             brett::loesungsblatt_notiz,
             brett::loesungsblatt_notiz_aendern,
             brett::wb_protokoll,
