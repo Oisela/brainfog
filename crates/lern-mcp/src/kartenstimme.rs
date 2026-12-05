@@ -13,6 +13,26 @@ fn fehler(e: impl std::fmt::Display) -> String {
 }
 
 impl Werkzeuge {
+    /// One line of the trail for a write to `reviews/`: the round or card it concerns.
+    fn review_spur(
+        &self,
+        werkzeug: &str,
+        aktion: &str,
+        id: Option<&str>,
+        w: &Wunsch,
+    ) -> ToolResult<()> {
+        let spur = SpurNeu {
+            werkzeug: werkzeug.into(),
+            aktion: aktion.into(),
+            pfad: "reviews".into(),
+            id: id.map(String::from),
+            client: w.client.clone(),
+            ..SpurNeu::default()
+        };
+        bruecke::spur_anhaengen(&self.vault, &spur)
+            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts eingetragen."))
+    }
+
     /// The next card to say, or (`beenden`) the end of the round with its effect. A dry run only
     /// looks: no round is opened.
     pub fn karte_vorlesen(&self, e: &Value, w: &Wunsch) -> ToolResult {
@@ -26,6 +46,25 @@ impl Werkzeuge {
         };
         let _sperre = self.sperre(w)?;
         let jetzt = chrono::Local::now().fixed_offset();
+        // The trail line comes only when a round is really opened or closed, and before it.
+        let oeffnet = aktion == Aktion::Naechste
+            && sitzung.is_none()
+            && stimme::naechste(&self.vault, None, Aktion::Vorschau, jetzt)
+                .map_err(fehler)?
+                .karte
+                .is_some();
+        if oeffnet || aktion == Aktion::Beenden {
+            // Refused (closed round) before the line.
+            if let Some(s) = sitzung.filter(|_| aktion == Aktion::Beenden) {
+                stimme::naechste(&self.vault, Some(s), Aktion::Vorschau, jetzt).map_err(fehler)?;
+            }
+            self.review_spur(
+                "karte_vorlesen",
+                if oeffnet { "start" } else { "ende" },
+                sitzung,
+                w,
+            )?;
+        }
         let r = stimme::naechste(&self.vault, sitzung, aktion, jetzt).map_err(fehler)?;
         let mut antwort = serde_json::to_value(&r).map_err(fehler)?;
         antwort["hinweis"] = match (&r.karte, &r.wirkung) {
@@ -49,32 +88,12 @@ impl Werkzeuge {
         let _sperre = self.sperre(w)?;
         let jetzt = chrono::Local::now().fixed_offset();
         // Checked before the trail (a refused grade leaves no line there) and also for a dry run.
-        let heute = lern_core::karten::wiederholen_heute(&self.vault, jetzt).map_err(fehler)?;
-        if !(1..=4).contains(&note) {
-            return Err("Fehler: `note` ist 1 bis 4.".into());
-        }
-        if !heute
-            .karten
-            .iter()
-            .any(|k| k.id == karte && stimme::sprechbar(k))
-        {
-            return Err(fehler(format!(
-                "{karte} ist keine Karte der heutigen Runde, die sich vorlesen lässt."
-            )));
-        }
+        // Checked before the trail (a refused grade leaves no line there) and also for a dry run.
+        stimme::pruefe_bewerten(&self.vault, sitzung, karte, note, jetzt).map_err(fehler)?;
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
         }
-        let spur = SpurNeu {
-            werkzeug: "karte_bewerten".into(),
-            aktion: "neu".into(),
-            pfad: "reviews".into(),
-            id: Some(karte.to_string()),
-            client: w.client.clone(),
-            ..SpurNeu::default()
-        };
-        bruecke::spur_anhaengen(&self.vault, &spur)
-            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts eingetragen."))?;
+        self.review_spur("karte_bewerten", "neu", Some(karte), w)?;
         stimme::bewerten_stimme(&self.vault, sitzung, karte, note, jetzt).map_err(fehler)?;
         pretty(&json!({
             "gespeichert": true,
@@ -144,6 +163,19 @@ mod tests {
         bewerte(3, &karte).unwrap();
         assert!(bewerte(3, &karte).is_err(), "once per round");
 
+        // The round and the grade left their lines in the trail; a refused grade none.
+        let spur = |n: usize| json(&w.schreibspur(Some(n)).unwrap())["spur"].clone();
+        let zeilen = spur(20);
+        let von = |wz: &str, a: &str| {
+            zeilen
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|z| z["werkzeug"] == wz && z["aktion"] == a)
+                .count()
+        };
+        assert_eq!(von("karte_vorlesen", "start"), 1, "{zeilen}");
+        assert_eq!(von("karte_bewerten", "neu"), 1, "{zeilen}");
         let ende = json(
             &w.karte_vorlesen(
                 &json!({"sitzung": sitzung, "beenden": true}),
@@ -152,6 +184,37 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(ende["wirkung"]["karten"], 1, "{ende}");
+        assert_eq!(
+            json(&w.schreibspur(Some(20)).unwrap())["spur"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|z| z["werkzeug"] == "karte_vorlesen" && z["aktion"] == "ende")
+                .count(),
+            1
+        );
+        // A closed round takes neither a grade, nor a card, nor a second end, and leaves no line.
+        let vorher = json(&w.schreibspur(Some(20)).unwrap())["spur"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert!(bewerte(3, &karte).is_err());
+        assert!(w
+            .karte_vorlesen(&json!({"sitzung": sitzung}), &Wunsch::default())
+            .is_err());
+        assert!(w
+            .karte_vorlesen(
+                &json!({"sitzung": sitzung, "beenden": true}),
+                &Wunsch::default()
+            )
+            .is_err());
+        assert_eq!(
+            json(&w.schreibspur(Some(20)).unwrap())["spur"]
+                .as_array()
+                .unwrap()
+                .len(),
+            vorher
+        );
         assert!(w.karte_bewerten(&json!({}), &Wunsch::default()).is_err());
     }
 }

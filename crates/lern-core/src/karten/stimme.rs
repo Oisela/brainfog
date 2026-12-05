@@ -58,6 +58,24 @@ fn gesagt(vault: &Vault, sitzung: &str) -> Result<BTreeSet<String>> {
         .collect())
 }
 
+/// Whether the round is still open: no `wiederholen_ende` for it yet.
+fn offen(vault: &Vault, sitzung: &str) -> Result<bool> {
+    Ok(!reviews(vault)?.events.iter().any(|e| {
+        e.get("art").and_then(Value::as_str) == Some("wiederholen_ende")
+            && e.get("sitzung").and_then(Value::as_str) == Some(sitzung)
+    }))
+}
+
+fn offen_oder_fehler(vault: &Vault, sitzung: &str) -> Result<()> {
+    if offen(vault, sitzung)? {
+        Ok(())
+    } else {
+        Err(Error::Rejected(format!(
+            "round {sitzung} is already closed"
+        )))
+    }
+}
+
 /// What a call asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aktion {
@@ -90,6 +108,9 @@ pub fn naechste(
             am_bildschirm: 0,
             wirkung: sitzung_beenden(vault, s, jetzt)?,
         });
+    }
+    if let Some(s) = sitzung {
+        offen_oder_fehler(vault, s)?;
     }
     let schon = match sitzung {
         Some(s) => gesagt(vault, s)?,
@@ -131,9 +152,10 @@ pub fn naechste(
     })
 }
 
-/// Grades a card said aloud, 1 to 4 (Again, Hard, Good, Easy). Only a card of today's round that
-/// can be said counts; anything else is refused and nothing is written.
-pub fn bewerten_stimme(
+/// Every check of a grade, writing nothing: the round is open, the card is a speakable one of
+/// today's round, and it was not graded in this round yet. The bridge calls this before its trail
+/// line, so a refused grade leaves no line.
+pub fn pruefe_bewerten(
     vault: &Vault,
     sitzung: &str,
     karte: &str,
@@ -143,17 +165,33 @@ pub fn bewerten_stimme(
     if sitzung.trim().is_empty() {
         return Err(Error::Rejected("a review needs its `sitzung`".into()));
     }
+    if !(1..=4).contains(&note) {
+        return Err(Error::Rejected(format!("note must be 1 to 4, got {note}")));
+    }
+    offen_oder_fehler(vault, sitzung)?;
+    if gesagt(vault, sitzung)?.contains(karte) {
+        return Err(Error::Rejected(format!(
+            "{karte} was already graded in this round"
+        )));
+    }
     let heute = wiederholen_heute(vault, jetzt)?;
     if !heute.karten.iter().any(|k| k.id == karte && sprechbar(k)) {
         return Err(Error::Rejected(format!(
             "{karte} is not a card of today's round that can be said aloud"
         )));
     }
-    if gesagt(vault, sitzung)?.contains(karte) {
-        return Err(Error::Rejected(format!(
-            "{karte} was already graded in this round"
-        )));
-    }
+    Ok(())
+}
+
+/// Grades a card said aloud, 1 to 4 (Again, Hard, Good, Easy), after [`pruefe_bewerten`].
+pub fn bewerten_stimme(
+    vault: &Vault,
+    sitzung: &str,
+    karte: &str,
+    note: u8,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    pruefe_bewerten(vault, sitzung, karte, note, jetzt)?;
     bewerten(vault, sitzung, karte, note, jetzt)?;
     Ok(())
 }
