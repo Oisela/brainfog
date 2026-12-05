@@ -629,9 +629,16 @@ fn theory_first_is_a_short_lesson_between_reading_and_part_a() {
             && eins.contains("löst nichts"),
         "{eins}"
     );
-    assert!(weiter(&v, brett, um()).unwrap().contains("Schritt 2 von 4"));
-    assert!(weiter(&v, brett, um()).unwrap().contains("Schritt 3 von 4"));
+    let zwei = weiter(&v, brett, um()).unwrap();
+    assert!(zwei.contains("Schritt 2 von 4"));
+    let drei = weiter(&v, brett, um()).unwrap();
+    assert!(drei.contains("Schritt 3 von 4"));
     let frage = weiter(&v, brett, um()).unwrap();
+    // The order adds no kind of its own: the app still picks the kind from the title.
+    for o in [&eins, &zwei, &drei, &frage] {
+        let o = o.replace("Isotherme Expansion", "Berechne ΔS");
+        assert!(crate::bretter::arten::aus_auftrag(&o).is_some(), "{o}");
+    }
     assert!(
         frage.contains("Schritt 4 von 4") && frage.contains("`frage_stellen`"),
         "{frage}"

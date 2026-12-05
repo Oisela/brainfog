@@ -926,8 +926,8 @@ fn theorie_lektion_auftrag(
              mit Weiter zu {} geht. Dann halte an.",
             punkt_name(l, s, t)
         ),
-        _ => "Jetzt der nächste Gedanke: die Formel oder der Zusammenhang aus dem Skriptum, den \
-              die Aufgabe braucht, Schritt für Schritt, ohne diese Aufgabe zu rechnen. Dann \
+        _ => "Jetzt der nächste Gedanke: die Gleichung oder Beziehung aus dem Skriptum, den \
+              die Aufgabe braucht, Schritt für Schritt, ohne diese Aufgabe zu lösen. Dann \
               halte an. Weiter zeigt den nächsten Schritt."
             .to_string(),
     };
@@ -939,7 +939,7 @@ fn theorie_lektion_auftrag(
     Ok(format!(
         "Theorie zuerst zu „{aufgabe}“, Schritt {n} von {THEORIE_SCHRITTE}: wie ein Schritt einer \
          Lektion, nur kürzer. Genau ein `brett_block` mit Erklär-Art und Schritten, nicht \
-         `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Formeln stehen als Zeilen \
+         `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Gleichungen stehen als Zeilen \
          einer Kachel, nicht jede für sich. Jeder Schritt zeigt mit `zeiger` genau auf die \
          Zeile oder `marke`, von der sein `satz` spricht, höchstens zwei, nie zwei Kreise \
          übereinander. Aus dem Skriptum in seiner Schreibweise, neben dem Lösungsblatt, nicht darauf. \
