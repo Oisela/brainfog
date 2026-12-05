@@ -136,8 +136,3 @@ button.tutor-symbol.live-knopf[aria-pressed="true"] {
     opacity: 0.3;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .live-punkt {
-    animation: none;
-  }
-}
