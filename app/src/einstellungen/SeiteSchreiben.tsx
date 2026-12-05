@@ -1,16 +1,24 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { schreibenEigeneWoerter, schreibenEigenesWort } from "../schreiben/api";
 import {
   hinweisStufe,
+  jaTaste,
   merkeHinweisStufe,
+  merkeJaTaste,
+  merkeNeinTaste,
   merkeSchweizerSs,
   merkeSprungTaste,
+  merkeWoerterKi,
+  neinTaste,
   schweizerSs,
   sprungTaste,
+  woerterKi,
   tasteErlaubt,
   type Hinweis,
   type Taste,
 } from "../schreiben/reparatur";
 import { merkeStartStufe, startStufe, STUFEN, type Stufe } from "../schreiben/stufe";
+import { Schalter } from "../design/Schalter";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
 
 const HINWEISE: readonly { id: Hinweis; titel: string }[] = [
@@ -33,64 +41,26 @@ export function tasteAus(e: Pick<KeyboardEvent, "code" | "key">): Taste {
 /** Einstellungen › Schreiben (0.8.30, feature 8): all per device, stored at once. */
 export function SeiteSchreiben() {
   const { melde } = useGespeichert();
-  const [taste, setTaste] = useState(sprungTaste);
-  const [wartet, setWartet] = useState(false);
-  const [tasteFehler, setTasteFehler] = useState<string | null>(null);
   const [hinweis, setHinweis] = useState(hinweisStufe);
   const [stufe, setStufe] = useState(startStufe);
   const [ss, setSs] = useState(schweizerSs);
+  const [ki, setKi] = useState(woerterKi);
+  const [eigene, setEigene] = useState<string[]>([]);
 
-  // While waiting, the next key belongs to this row only: no shortcut of the app may fire.
   useEffect(() => {
-    if (!wartet) return;
-    function fang(e: KeyboardEvent) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.code === "Escape") {
-        setWartet(false);
-        return;
-      }
-      if (!tasteErlaubt(e.code, e.key) || e.ctrlKey || e.metaKey || e.altKey) {
-        setTasteFehler("Diese Taste tippt oder bewegt den Cursor. Nimm eine andere.");
-        return;
-      }
-      const neu = tasteAus(e);
-      merkeSprungTaste(neu);
-      setTaste(neu);
-      setWartet(false);
-      setTasteFehler(null);
-      melde("sprungtaste");
-    }
-    window.addEventListener("keydown", fang, true);
-    return () => window.removeEventListener("keydown", fang, true);
-  }, [wartet, melde]);
+    let weg = false;
+    schreibenEigeneWoerter()
+      .then((w) => !weg && setEigene(w))
+      .catch(() => {});
+    return () => {
+      weg = true;
+    };
+  }, []);
 
   return (
     <section id="e-schreiben" aria-labelledby="h-schreiben">
       <h2 id="h-schreiben">Schreib-Coach</h2>
-      <Reihe zeile="sprungtaste" name="Taste zum Springen" hilfe="Springt zur nächsten Marke.">
-        {wartet ? (
-          <span className="gedaempft" role="status" data-testid="sprungtaste-wartet">
-            Drück die neue Taste (Esc bricht ab)
-          </span>
-        ) : (
-          <kbd data-testid="sprungtaste">{taste.label}</kbd>
-        )}
-        <button
-          type="button"
-          onClick={() => {
-            setTasteFehler(null);
-            setWartet((w) => !w);
-          }}
-        >
-          {wartet ? "Abbrechen" : "Ändern"}
-        </button>
-      </Reihe>
-      {tasteFehler && (
-        <p className="klein gedaempft" role="alert">
-          {tasteFehler}
-        </p>
-      )}
+      <TasteReihe zeile="sprungtaste" name="Taste zum Springen" hilfe="Springt zur nächsten Marke." lies={sprungTaste} merke={merkeSprungTaste} />
       <Reihe zeile="hinweis" name="Hinweis beim Sprung" hilfe="Die Lösung kommt immer erst beim zweiten Mal.">
         <Wahl
           name="Hinweis beim Sprung"
@@ -128,7 +98,120 @@ export function SeiteSchreiben() {
           }}
         />
       </Reihe>
+      <Reihe zeile="woerter-ki" name="Unbekannte Wörter an die KI" hilfe="Die KI sagt, ob ein unbekanntes Wort stimmt. Das kostet wenig.">
+        <Schalter
+          an={ki}
+          onWechsel={(an) => {
+            setKi(an);
+            merkeWoerterKi(an);
+            melde("woerter-ki");
+          }}
+        >
+          {ki ? "An" : "Aus"}
+        </Schalter>
+      </Reihe>
+      <TasteReihe zeile="jataste" name="Ja-Taste" hilfe="Am unbekannten Wort: Das Wort stimmt." lies={jaTaste} merke={merkeJaTaste} />
+      <TasteReihe zeile="neintaste" name="Nein-Taste" hilfe="Am unbekannten Wort: Das Wort ist falsch, die Marke bleibt." lies={neinTaste} merke={merkeNeinTaste} />
+      <Reihe zeile="eigene" name="Eigene Wörter" hilfe="Wörter, die für dich stimmen. Sie gelten auf jedem Gerät.">
+        <span className="gedaempft" data-testid="eigene-wort-zahl">
+          {eigene.length === 0 ? "keine" : eigene.length}
+        </span>
+      </Reihe>
+      {eigene.length > 0 && (
+        <ul className="eigene-woerter" data-testid="eigene-woerter">
+          {eigene.map((w) => (
+            <li key={w}>
+              <span>{w}</span>
+              <button
+                type="button"
+                aria-label={`${w} entfernen`}
+                onClick={() => {
+                  setEigene((l) => l.filter((x) => x !== w));
+                  void schreibenEigenesWort(w, false).catch(() =>
+                    setEigene((l) => [...l, w].sort()),
+                  );
+                  melde("eigene");
+                }}
+              >
+                Entfernen
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
+  );
+}
+
+/** A key setting: the next key press is the new key, only here (no shortcut of the app may fire). */
+function TasteReihe({
+  zeile,
+  name,
+  hilfe,
+  lies,
+  merke,
+}: {
+  zeile: string;
+  name: string;
+  hilfe: string;
+  lies: () => Taste;
+  merke: (t: Taste) => void;
+}) {
+  const { melde } = useGespeichert();
+  const [taste, setTaste] = useState(lies);
+  const [wartet, setWartet] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!wartet) return;
+    function fang(e: KeyboardEvent) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === "Escape") {
+        setWartet(false);
+        return;
+      }
+      if (!tasteErlaubt(e.code, e.key) || e.ctrlKey || e.metaKey || e.altKey) {
+        setFehler("Diese Taste tippt oder bewegt den Cursor. Nimm eine andere.");
+        return;
+      }
+      const neu = tasteAus(e);
+      merke(neu);
+      setTaste(neu);
+      setWartet(false);
+      setFehler(null);
+      melde(zeile);
+    }
+    window.addEventListener("keydown", fang, true);
+    return () => window.removeEventListener("keydown", fang, true);
+  }, [wartet, melde, merke, zeile]);
+
+  return (
+    <>
+      <Reihe zeile={zeile} name={name} hilfe={hilfe}>
+        {wartet ? (
+          <span className="gedaempft" role="status" data-testid={`${zeile}-wartet`}>
+            Drück die neue Taste (Esc bricht ab)
+          </span>
+        ) : (
+          <kbd data-testid={zeile}>{taste.label}</kbd>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setFehler(null);
+            setWartet((w) => !w);
+          }}
+        >
+          {wartet ? "Abbrechen" : "Ändern"}
+        </button>
+      </Reihe>
+      {fehler && (
+        <p className="klein gedaempft" role="alert">
+          {fehler}
+        </p>
+      )}
+    </>
   );
 }
 

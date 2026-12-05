@@ -841,3 +841,27 @@ fn wortliste_echt() {
     }
     println!("{:?} for the suggestions", start.elapsed());
 }
+
+#[test]
+fn the_ai_reads_only_finished_sentences_with_right_words_and_never_twice() {
+    let t = "Die Zeit ist dann gemessen. Die Zeit ist dan gemessen. Die Zeit ist dann gemessen. Noch am Schreiben";
+    let mut v = all_ok(t);
+    v.insert("dan".into(), "dann".into());
+    let f = Findings::new();
+    let fragen = |f: &Findings, liste: bool| -> Vec<String> {
+        sentences_to_ask(t, &v, f, None, false, liste)
+            .into_iter()
+            .map(|s| s.text)
+            .collect()
+    };
+    // The wrong word holds its sentence back, the same text is asked once, the unfinished one waits.
+    assert_eq!(fragen(&f, true), ["Die Zeit ist dann gemessen."]);
+    // Without a word list no word is judged, so no word holds anything back.
+    assert_eq!(fragen(&f, false).len(), 2);
+    // Asked once, also when the answer was „fine“ (an empty list): not again.
+    let mut f = Findings::new();
+    f.insert("Die Zeit ist dann gemessen.".into(), vec![]);
+    assert!(fragen(&f, true).is_empty());
+    // A sentence whose words are not judged yet waits.
+    assert!(sentences_to_ask(t, &Verdicts::new(), &Findings::new(), None, true, true).is_empty());
+}

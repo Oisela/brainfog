@@ -4,7 +4,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
-import { coach, GRUEN_MS, MARKEN_MS, type CoachSteuerung } from "./coach";
+import { coach, GRUEN_MS, MARKEN_MS, RUHE_MS, type CoachSteuerung } from "./coach";
 import type { SchreibMarken } from "./api";
 
 // A stand-in for the core: two wrong words, the word at the cursor waits (as `lern_core::schreiben`).
@@ -32,9 +32,13 @@ vi.mock("@tauri-apps/api/core", () => ({
       const vor = ms.filter((m) => m.end <= von);
       return vor.length ? vor[vor.length - 1] : ms.length ? (a.nochmal ? ms[ms.length - 1] : ms[0]) : null;
     }
+    if (befehl === "schreiben_ki") return { gefragt: 0, kosten_usd: 0, fehler: null };
+    if (befehl === "schreiben_eigenes_wort") return null;
     return null;
   }),
 }));
+
+const standardKern = vi.mocked(invoke).getMockImplementation()!;
 
 describe("coach in the editor", () => {
   let view: EditorView;
@@ -45,6 +49,7 @@ describe("coach in the editor", () => {
     vi.useFakeTimers();
     localStorage.clear();
     vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(standardKern);
     gemeldet = null;
   });
   afterEach(() => {
@@ -53,7 +58,7 @@ describe("coach in the editor", () => {
     vi.useRealTimers();
   });
 
-  function oeffne(text: string, stufe: "aus" | "woerter" = "woerter") {
+  function oeffne(text: string, stufe: "aus" | "woerter" | "saetze" = "woerter") {
     st = coach(stufe, (m) => (gemeldet = m));
     const parent = document.createElement("div");
     document.body.appendChild(parent);
@@ -171,5 +176,63 @@ describe("coach in the editor", () => {
     await zeit(0);
     expect(rot()).toEqual([]);
     expect(gemeldet).toBeNull();
+  });
+
+  const kiAufrufe = () => vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_ki");
+
+  it("asks the AI only after a pause, with the stage's sentences, and asks the marks again when it brought something", async () => {
+    let runde = 0;
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = args as Record<string, unknown> | undefined;
+      if (befehl === "schreiben_marken") return { marken: kernMarken(String(a!.text), a!.cursor as number | null), wortliste: true };
+      if (befehl === "schreiben_ki") return { gefragt: runde++ === 0 ? 2 : 0, kosten_usd: 0, fehler: null };
+      return null;
+    });
+    oeffne("Wir dan gehen.", "saetze");
+    await zeit(MARKEN_MS);
+    expect(kiAufrufe()).toHaveLength(0);
+    await zeit(RUHE_MS);
+    expect(kiAufrufe().map((c) => c[1])).toEqual([
+      { text: "Wir dan gehen.", cursor: 14, idle: true, saetze: true, woerter: true },
+      { text: "Wir dan gehen.", cursor: 14, idle: true, saetze: true, woerter: true },
+    ]);
+    const markenAnfragen = vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_marken");
+    expect(markenAnfragen.at(-1)![1]).toMatchObject({ saetze: true });
+  });
+
+  it("does not ask the AI with the words switched off in the stage Wörter, and not again after an error", async () => {
+    localStorage.setItem("lern.schreiben.woerter-ki", "nein");
+    oeffne("Wir dan gehen.", "woerter");
+    await zeit(RUHE_MS + MARKEN_MS);
+    expect(kiAufrufe()).toHaveLength(0);
+    localStorage.removeItem("lern.schreiben.woerter-ki");
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = args as Record<string, unknown> | undefined;
+      if (befehl === "schreiben_marken") return { marken: kernMarken(String(a!.text), a!.cursor as number | null), wortliste: true };
+      if (befehl === "schreiben_ki") return { gefragt: 0, kosten_usd: 0, fehler: "Kein Schlüssel." };
+      return null;
+    });
+    st.setzeStufe("woerter");
+    await zeit(RUHE_MS + MARKEN_MS);
+    expect(kiAufrufe()).toHaveLength(1);
+    st.setzeStufe("woerter");
+    await zeit(RUHE_MS + MARKEN_MS);
+    expect(kiAufrufe()).toHaveLength(2);
+  });
+
+  it("Ja at a misspelled word adds it to the own words and ends the repair; Nein keeps the mark", async () => {
+    oeffne("Wir dan gehen.", "woerter");
+    await zeit(MARKEN_MS);
+    taste("§", "Backquote");
+    await zeit(0);
+    expect(taste("F3", "F3")).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.some((c) => c[0] === "schreiben_eigenes_wort")).toBe(false);
+    expect(tipp()).toBeNull();
+    await zeit(MARKEN_MS);
+    taste("§", "Backquote");
+    await zeit(0);
+    expect(taste("F2", "F2")).toBe(true);
+    await zeit(0);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "dan", an: true });
   });
 });

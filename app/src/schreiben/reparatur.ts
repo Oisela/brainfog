@@ -135,6 +135,9 @@ export const STANDARD_TASTE: Taste = { code: "Backquote", label: "§" };
 const TASTE_KEY = "lern.schreiben.sprungtaste";
 const HINWEIS_KEY = "lern.schreiben.hinweis";
 const SS_KEY = "lern.schreiben.ss";
+const WOERTER_KI_KEY = "lern.schreiben.woerter-ki";
+const JA_KEY = "lern.schreiben.jataste";
+const NEIN_KEY = "lern.schreiben.neintaste";
 
 /**
  * Keys that type or move cannot jump. By the typed char too: on German and Swiss keyboards ü, ö,
@@ -181,6 +184,47 @@ export function schweizerSs(): boolean {
 
 export function merkeSchweizerSs(an: boolean): void {
   schreib(SS_KEY, an ? "ja" : "nein");
+}
+
+/** Whether unknown words may go to the AI (costs a little); on unless switched off. */
+export function woerterKi(): boolean {
+  return lies(WOERTER_KI_KEY) !== "nein";
+}
+
+export function merkeWoerterKi(an: boolean): void {
+  schreib(WOERTER_KI_KEY, an ? "ja" : "nein");
+}
+
+/** F-keys by default: they type nothing and are free in the editor. */
+export const STANDARD_JA: Taste = { code: "F2", label: "F2" };
+export const STANDARD_NEIN: Taste = { code: "F3", label: "F3" };
+
+function lieseTaste(key: string, standard: Taste): Taste {
+  try {
+    const t = JSON.parse(lies(key) ?? "null") as Taste | null;
+    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) return t;
+  } catch {
+    // A broken entry is the default.
+  }
+  return standard;
+}
+
+/** „Das Wort stimmt“ at an unknown word. */
+export function jaTaste(): Taste {
+  return lieseTaste(JA_KEY, STANDARD_JA);
+}
+
+export function merkeJaTaste(t: Taste): void {
+  schreib(JA_KEY, JSON.stringify(t));
+}
+
+/** „Das Wort ist falsch“: the mark stays, the cursor goes back. */
+export function neinTaste(): Taste {
+  return lieseTaste(NEIN_KEY, STANDARD_NEIN);
+}
+
+export function merkeNeinTaste(t: Taste): void {
+  schreib(NEIN_KEY, JSON.stringify(t));
 }
 
 /** Whether a key event is the jump key. Also by the typed char: some keyboards report another code. */

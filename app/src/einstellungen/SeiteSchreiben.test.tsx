@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hinweisStufe, schweizerSs, sprungTaste } from "../schreiben/reparatur";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (befehl: string) => (befehl === "schreiben_eigene_woerter" ? ["Stoppuhr", "Zeitmessung"] : null)),
+}));
+import { hinweisStufe, jaTaste, neinTaste, schweizerSs, sprungTaste, woerterKi } from "../schreiben/reparatur";
 import { startStufe } from "../schreiben/stufe";
 import { GespeichertRahmen } from "./gespeichert";
 import { SeiteSchreiben, tasteAus } from "./SeiteSchreiben";
@@ -93,5 +98,32 @@ describe("Einstellungen › Schreiben", () => {
     expect(tasteAus({ code: "Backquote", key: "§" })).toEqual({ code: "Backquote", label: "§" });
     expect(tasteAus({ code: "F4", key: "F4" })).toEqual({ code: "F4", label: "F4" });
     expect(tasteAus({ code: "Insert", key: "Insert" })).toEqual({ code: "Insert", label: "Insert" });
+  });
+
+  it("has the AI words switched on, F2 and F3 as Ja and Nein", () => {
+    expect(woerterKi()).toBe(true);
+    expect(jaTaste().code).toBe("F2");
+    expect(neinTaste().code).toBe("F3");
+    expect(per("jataste")!.textContent).toBe("F2");
+    expect(per("neintaste")!.textContent).toBe("F3");
+  });
+
+  it("switches the unknown words to the AI off and stores it", async () => {
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    expect(woerterKi()).toBe(false);
+  });
+
+  it("sets the Ja key apart from the jump key", async () => {
+    await act(async () => [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Ändern")[1]!.click());
+    await taste("F6", "F6");
+    expect(jaTaste()).toEqual({ code: "F6", label: "F6" });
+    expect(sprungTaste().code).toBe("Backquote");
+  });
+
+  it("lists the own words and takes one out", async () => {
+    expect(per("eigene-woerter")!.textContent).toContain("Stoppuhr");
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[aria-label="Stoppuhr entfernen"]')!.click());
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "Stoppuhr", an: false });
+    expect(per("eigene-woerter")!.textContent).not.toContain("Stoppuhr");
   });
 });
