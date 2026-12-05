@@ -249,6 +249,18 @@ pub fn lade_aus(ordner: &Path) -> Result<Verbindungen, String> {
         .unwrap_or_else(|| Verbindungen::aus_alt(&Alt::default(), MIT_ABO)))
 }
 
+/// The connection to try when the one in use hit its limit (AW1): the next in the order of the
+/// settings that is not in `nicht`, not skipped, and that this build can run as a brain.
+pub fn ausweichen_aus(
+    ordner: &Path,
+    nicht: &[&str],
+    sperren: &lern_core::limit::Sperren,
+    jetzt: chrono::DateTime<chrono::FixedOffset>,
+) -> Option<Verbindung> {
+    let alle = lade_aus(ordner).ok()?;
+    mit_arten(|a| alle.ausweichen(nicht, sperren, jetzt, a).cloned())
+}
+
 /// The connection a tutor runs on, if this build can run it.
 pub fn fuer_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
     let alle = lade_aus(ordner)?;

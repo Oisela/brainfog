@@ -694,6 +694,73 @@ pub(crate) fn modell_aus(
     }
 }
 
+/// Connections whose limit was hit, skipped until their reset (AW1). Lives as long as the app: a
+/// restart asks again, and the first call finds out.
+fn sperren() -> &'static std::sync::Mutex<lern_core::limit::Sperren> {
+    static S: std::sync::OnceLock<std::sync::Mutex<lern_core::limit::Sperren>> =
+        std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// A connection by ID with the model of the purpose, for the one that goes on after a limit.
+fn ersatz_aus(
+    ordner: &std::path::Path,
+    id: &str,
+    zweck: Zweck,
+) -> Result<(Verbindung, String), String> {
+    let v = verbindungen::lade_aus(ordner)?
+        .verbindungen
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or("Die Verbindung gibt es nicht mehr.")?;
+    let m = match zweck {
+        Zweck::Gespraech => v.modelle.schnell.clone(),
+        Zweck::Vorbereiten => v.modelle.normal.clone(),
+    };
+    Ok((v, m))
+}
+
+/// The configured connection is still skipped from an earlier limit: start on the next one.
+fn vorab_ausweichen(ordner: &std::path::Path, zweck: Zweck) -> Option<(String, String)> {
+    let (v, _) = modell_aus(ordner, zweck).ok()?;
+    let jetzt = Local::now().fixed_offset();
+    let s = sperren().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !s.gesperrt(&v.id, jetzt) {
+        return None;
+    }
+    let n = verbindungen::ausweichen_aus(ordner, &[v.id.as_str()], &s, jetzt)?;
+    Some((n.id, n.name))
+}
+
+/// A turn failed with `fehler`. If that says the provider's pot is empty, skip the connection it
+/// ran on until its reset and name the next one to try; `None` for every other failure, and when
+/// no connection is left. `versucht` collects the connections already tried in this turn.
+fn bei_limit(
+    ordner: &std::path::Path,
+    zweck: Zweck,
+    ersatz: Option<&str>,
+    fehler: &str,
+    versucht: &mut Vec<String>,
+) -> Option<(String, String)> {
+    if !lern_core::limit::ist_limit(fehler) {
+        return None;
+    }
+    let jetzt = Local::now().fixed_offset();
+    let aktuell = match ersatz {
+        Some(id) => id.to_string(),
+        None => modell_aus(ordner, zweck).ok()?.0.id,
+    };
+    let s = {
+        let mut s = sperren().lock().unwrap_or_else(|e| e.into_inner());
+        s.sperre(&aktuell, lern_core::limit::limit_bis(fehler, jetzt));
+        s.clone()
+    };
+    versucht.push(aktuell);
+    let nicht: Vec<&str> = versucht.iter().map(String::as_str).collect();
+    let n = verbindungen::ausweichen_aus(ordner, &nicht, &s, jetzt)?;
+    Some((n.id, n.name))
+}
+
 pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
     match zweck {
         Zweck::Gespraech => verbindungen::frei_aufwand_aus(ordner),
@@ -788,20 +855,45 @@ pub(crate) async fn frage_runde(
         .map(|b| (bloecke_mit_zeiger(&vault, &b), b));
     let gefragt = frage.clone();
     let seit_ms = Local::now().timestamp_millis();
-    let ergebnis = runde_frei(
-        &app,
-        tutor,
-        vault.clone(),
-        frage,
-        getippt,
-        zweck,
-        kontext,
-        bild,
-        kanal,
-        &mut abbruch,
-        vorige_abgebrochen,
-    )
-    .await;
+    let daten = crate::sicherung::daten_ordner(&app)?;
+    let mut ersatz = vorab_ausweichen(&daten, zweck);
+    let mut versucht: Vec<String> = Vec::new();
+    let mut ergebnis = loop {
+        let r = runde_frei(
+            &app,
+            tutor,
+            vault.clone(),
+            frage.clone(),
+            getippt,
+            zweck,
+            kontext.clone(),
+            bild.clone(),
+            kanal.clone(),
+            &mut abbruch,
+            vorige_abgebrochen,
+            ersatz.as_ref().map(|(id, _)| id.as_str()),
+        )
+        .await;
+        let fehler = r.as_ref().err().cloned();
+        let Some(fehler) = fehler else { break r };
+        match bei_limit(
+            &daten,
+            zweck,
+            ersatz.as_ref().map(|(id, _)| id.as_str()),
+            &fehler,
+            &mut versucht,
+        ) {
+            Some(weiter) => ersatz = Some(weiter),
+            None => break r,
+        }
+    };
+    // Said once in the hint line under the answer (AW1): which connection went on.
+    if let (Ok(e), Some((_, name))) = (&mut ergebnis, &ersatz) {
+        e.warnungen.insert(
+            0,
+            format!("Weiter mit {name}: die Verbindung davor ist am Limit."),
+        );
+    }
     if ergebnis.is_ok() {
         *runde = None;
     }
@@ -872,13 +964,17 @@ async fn runde_frei(
     kanal: Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     vorige_abgebrochen: bool,
+    ersatz: Option<&str>,
 ) -> Result<FreiErgebnis, String> {
     // Everything of the turn counts, the key and the context too (0.8, S1).
     let beginn = Instant::now();
     let live_state = app.try_state::<crate::live::LiveState>();
     let auftrag = getippt(&frage, ist_getippt).to_string();
     let daten = crate::sicherung::daten_ordner(app)?;
-    let (v, modell) = modell_aus(&daten, zweck)?;
+    let (v, modell) = match ersatz {
+        Some(id) => ersatz_aus(&daten, id, zweck)?,
+        None => modell_aus(&daten, zweck)?,
+    };
     // One effort per purpose across every connection, the subscription too (0.7, K8; 0.8.22, VB1).
     let aufwand = aufwand_aus(&daten, zweck);
     // The chat of the log, whichever connection wrote it: a chat goes on after a change of it.
@@ -2219,6 +2315,62 @@ mod tests {
             werkzeug_aktion("unbekannt", &serde_json::json!({}), &mut kachel),
             None
         );
+    }
+
+    /// AW1: a limit error skips the connection and names the next one in the settings order;
+    /// other errors and an empty list of choices go on as the plain error.
+    #[test]
+    fn a_limit_error_goes_on_with_the_next_connection() {
+        use lern_core::verbindungen::{Alt, Verbindungen};
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let mut zweite = alle.verbindungen[0].clone();
+        zweite.id = "zweite".into();
+        zweite.name = "Zweite".into();
+        zweite.schluessel = Some("anthropic-api-key-zweite".into());
+        alle.verbindungen.push(zweite);
+        alle.tutoren.frei = Some(alle.verbindungen[0].id.clone());
+        alle.speichere(dir.path()).unwrap();
+        let erste = alle.verbindungen[0].id.clone();
+
+        let mut versucht = Vec::new();
+        // Not a limit: no switch, nothing skipped.
+        assert_eq!(
+            bei_limit(
+                dir.path(),
+                Zweck::Gespraech,
+                None,
+                "HTTP 401 invalid api key",
+                &mut versucht
+            ),
+            None
+        );
+        let weiter = bei_limit(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            "HTTP 429 Too Many Requests",
+            &mut versucht,
+        );
+        assert_eq!(weiter, Some(("zweite".to_string(), "Zweite".to_string())));
+        // The first one stays skipped for the next question.
+        assert_eq!(
+            vorab_ausweichen(dir.path(), Zweck::Gespraech),
+            Some(("zweite".to_string(), "Zweite".to_string()))
+        );
+        // The second is empty too: nothing is left.
+        let keine = bei_limit(
+            dir.path(),
+            Zweck::Gespraech,
+            Some("zweite"),
+            "quota exceeded",
+            &mut versucht,
+        );
+        assert_eq!(keine, None);
+        assert_eq!(versucht, vec![erste, "zweite".to_string()]);
+        let (v, modell) = ersatz_aus(dir.path(), "zweite", Zweck::Vorbereiten).unwrap();
+        assert_eq!(v.id, "zweite");
+        assert_eq!(modell, v.modelle.normal);
     }
 
     #[test]
