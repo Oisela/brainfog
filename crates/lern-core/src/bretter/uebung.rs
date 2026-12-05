@@ -160,7 +160,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
-         Blatt>: Angaben …; Hinweis vom Blatt …; Theorie: <wo im Skriptum>. Keine weiteren \
+         Blatt>: Angaben …; Hinweis vom Blatt …; Theorie: <wo im Skriptum>; Merkmal: <woran \
+         man den Ansatz erkennt>; Falle: <der typische Fehler>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}\n\
          {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
@@ -1556,16 +1557,31 @@ fn stufe_zeigen(
     if let Some(a) = vorab_zeile(vault, brett, l, s, t, Wie::Klick, None, jetzt)? {
         return Ok(format!(
             "Hilfe 4 zu {punkt}: Er findet den Anfang nicht; der erste Schritt ist jetzt offen. \
-             Sag in einem Satz, warum man so anfängt. {a}",
+             Sag in einem Satz, warum man so anfängt.{falle} {a}",
             punkt = punkt_name(l, s, t),
+            falle = falle(l, s),
         ));
     }
     Ok(format!(
         "Hilfe 4 zu {punkt}: Er findet den Anfang nicht. Zeig ihm den ersten Schritt und sag in \
-         einem Satz, warum man so anfängt. {zeile}",
+         einem Satz, warum man so anfängt.{falle} {zeile}",
         punkt = punkt_name(l, s, t),
+        falle = falle(l, s),
         zeile = zeile_auftrag(l, s, t, true, None).replacen("Weiter: Er hat die Zeile. ", "", 1),
     ))
+}
+
+/// The prepared word of task `s` set into `satz` at `{}` (LK6); without it, nothing.
+fn lehre(satz: &str, wort: Option<&str>) -> String {
+    wort.map(|w| satz.replacen("{}", w, 1)).unwrap_or_default()
+}
+
+/// Hilfe 4 names the typical mistake of the task, if the preparation had one (LK6).
+fn falle(l: &Lauf, s: usize) -> String {
+    lehre(
+        " Nenn die typische Falle dabei in einem Satz: „{}“.",
+        l.schritte[s].falle.as_deref(),
+    )
 }
 
 const WO_ANFANGEN: &str = "Frag dann als letzten Satz deiner Antwort: „Weißt du jetzt, wo du \
@@ -1625,10 +1641,15 @@ fn leiter_auftrag(
                  verraten. {ort} {WO_ANFANGEN}"
             )
         }
-        _ => format!(
+        _ => {
+            format!(
             "Hilfe 3 zu {punkt}: Stell ihm eine Leitfrage, die auf den ersten Schritt zeigt, ohne \
-             ihn zu nennen (etwa welches Gesetz Gegebenes und Gesuchtes verbindet). {WO_ANFANGEN}"
-        ),
+             ihn zu nennen (etwa welches Gesetz Gegebenes und Gesuchtes verbindet).{merkmal} \
+             {WO_ANFANGEN}",
+            merkmal = lehre(" Sie zielt auf das Merkmal, woran man den Ansatz erkennt: „{}“, \
+                             ohne es vorzusagen.", l.schritte[s].merkmal.as_deref()),
+        )
+        }
     })
 }
 

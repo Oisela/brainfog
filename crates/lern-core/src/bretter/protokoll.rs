@@ -280,6 +280,27 @@ pub struct WbPlanSchritt {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub teile: Vec<String>,
+    /// Of an exercise task (LK6): how one recognises the approach, named by the leading question.
+    /// In the log it stands in `wb_plan.lehre`, not here (see [`WbLehre`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub merkmal: Option<String>,
+    /// Of an exercise task (LK6): the typical mistake, named at the first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub falle: Option<String>,
+}
+
+/// `merkmal` and `falle` of step `schritt` as `wb_plan.lehre` logs them (LK6). Not on the steps
+/// in the log, whose `deny_unknown_fields` would make older readers drop the whole plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WbLehre {
+    pub schritt: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merkmal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falle: Option<String>,
 }
 
 /// A branch „Aufräumen“ moved (0.7, K5b): `ids` by `verschiebung`, so „Alte Anordnung“ can
@@ -414,6 +435,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             // `deny_unknown_fields` would make older readers drop the whole plan.
             ("sitzen", F::Eigen),
             ("thema", F::Text(MAX_TITEL)),
+            // LK6: per task how one recognises the approach and the typical mistake.
+            ("lehre", F::Eigen),
         ],
     ),
     // LK1: the lesson sketch of a plan; `rollen` has one entry per step of the plan.
@@ -951,6 +974,21 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
                 .ok()
                 .filter(|s| s.iter().all(|&i| i < schritte.len()))
                 .ok_or("`sitzen` ist eine Liste von Nummern der Schritte, ab 0.")?;
+        }
+        if let Some(l) = e.get("lehre") {
+            let lehre: Vec<WbLehre> = serde_json::from_value(l.clone()).map_err(|f| {
+                format!("`lehre` ist eine Liste von `{{schritt, merkmal?, falle?}}`: {f}")
+            })?;
+            for (i, l) in lehre.iter().enumerate() {
+                if l.schritt >= schritte.len() {
+                    return Err(format!("`lehre[{i}].schritt` gibt es im Plan nicht."));
+                }
+                for (feld, t) in [("merkmal", &l.merkmal), ("falle", &l.falle)] {
+                    if let Some(t) = t {
+                        zeile(&format!("lehre[{i}].{feld}"), t, MAX_TITEL)?;
+                    }
+                }
+            }
         }
         if let Some(q) = e.get("quellen") {
             let quellen: Vec<Quelle> = serde_json::from_value(q.clone())
