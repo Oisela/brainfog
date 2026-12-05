@@ -24,6 +24,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.20 (5. Dezember 2026)
+
+Alles, was seit 0.8.19 auf `main` gemergt ist. **Nur Linux:** Der Windows-Bau scheitert weiter am Applet-Selbsttest (Build-Anything 1387). Windows bekommt dieses Update nicht und bleibt auf der Version, die dort installiert ist.
+
+- Lernstand zurücksetzen mit Rückgängig (brainfog#38); der Tutor schlägt das Zurücksetzen vor (brainfog#48).
+- Lektionen archivieren statt löschen (brainfog#35, brainfog#41).
+- Mehrere Vorbereitungen gleichzeitig, je Lauf ein eigener Tutor-Chat, Anzeige oben in der Leiste (VH2, brainfog#37).
+- Gliederung per KI, wenn Lesezeichen und Inhaltsverzeichnis fehlen (QE2, brainfog#36).
+- Brett-Layout entzerrt: Kacheln, Pfeile und Beschriftungen (BL1, BL2, brainfog#39, brainfog#43).
+- PDF zoomen mit Strg und Mausrad oder Pinch (PZ1, brainfog#40).
+- Gemini-Live-Stimme wählbar (brainfog#44); Live-Tafel mit Mindestgröße und Matrix-Prüfung (brainfog#34).
+- Modell und Aufwand je Rolle in den Einstellungen (brainfog#46); gemeldetes Modell im Live-Modus und nach Neustart (MA2, brainfog#42).
+- Rechenwerkzeug `rechnen` für Tutor und Brücke (brainfog#51).
+- Im Hintergrund: KI-Aufrufe des Schreib-Coachs, noch ohne Oberfläche (brainfog#45); Markierungen eines Textes und Stand seiner Abgabe in CLI und Brücke (brainfog#49); der alte Starter-Eintrag unter Linux wird ersetzt, damit nur ein Symbol in der Leiste bleibt (brainfog#47).
+
 ## v0.8.19 (5. Dezember 2026)
 
 Alles, was seit 0.8.18 auf `main` gemergt ist. **Nur Linux:** Der Windows-Bau scheitert weiter am Applet-Selbsttest (Build-Anything #1387, die Entscheidung steht noch aus). Windows bekommt dieses Update nicht und bleibt auf der Version, die dort installiert ist.
