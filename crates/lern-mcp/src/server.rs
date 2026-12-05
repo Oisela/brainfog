@@ -888,6 +888,14 @@ pub struct HandschriftParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
+pub struct ErsetzeParam {
+    pub alt: String,
+    pub neu: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
 pub struct ZeigeTafelParams {
     #[schemars(
         description = "Eine vorhandene Tafel wieder zeigen: ihre ID aus `tafeln` oder `suche`, dann ohne `titel` und `html`."
@@ -907,6 +915,14 @@ pub struct ZeigeTafelParams {
         description = "Die Daten für die Vorlage als JSON, passend zu ihrem `schema`; ein Fehler nennt Stelle und Beispiel."
     )]
     pub daten: Option<serde_json::Value>,
+    #[schemars(
+        description = "Mit `id`: HTML (mit `<style>`, `<script>`), das hinter den Text der vorhandenen Tafel kommt, z. B. der nächste Schritt. Ihre Skripte laufen nach den alten. Nicht bei einer Tafel aus einer Vorlage."
+    )]
+    pub anhaengen: Option<String>,
+    #[schemars(
+        description = "Mit `id`: eine Stelle im Text der Tafel (`alt`, muss genau einmal vorkommen, wörtlich) und was an ihre Stelle kommt (`neu`)."
+    )]
+    pub ersetze: Option<ErsetzeParam>,
     #[schemars(description = "ID des Themas, zu dem die Tafel gehört (optional).")]
     pub thema: Option<String>,
     #[schemars(description = "IDs der Knoten, die sie erklärt (optional, höchstens 20).")]
@@ -2503,7 +2519,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_tafel",
-        description = "Bühne: eine Tafel, eine kleine HTML-Seite, die du jetzt baust. Die App zeigt sie sofort und behält sie im Vault (`tafeln/`). Nimm eine Tafel, wenn eine Erklärung eine Formelreihe, eine Skizze oder einen Regler braucht und es dafür keine Lektion und kein Applet gibt; ein Applet (`applet_schreiben`) lohnt erst für ein Modell, das in Lektionen und Wetten wiederkommt. Neu als freie Seite: `titel` und `html`; neu aus einer Vorlage (geht schneller und ist geprüft, wenn eine passt): `titel`, `vorlage` und `daten`, die Vorlagen mit ihrem Schema nennt `tafeln`. Dazu `thema` und `knoten` (IDs). Wieder zeigen: nur `id` (aus `tafeln` oder `suche`). Hilfen: `$…$`, `$$…$$`, `\\(…\\)` setzt KaTeX von selbst; im Skript `katex.render(tex, el)`, `renderMathInElement(el)` oder `Kit.formel(el, tex)`; Farben der App mit `var(--ink)`, `var(--paper)`, `var(--sheet)`, `var(--muted)`, `var(--accent)`, `var(--rule)`, `<html data-theme>` ist `hell` oder `dunkel`. Grenzen: kein Netz und nichts nachladen (kein `<script src>`, `fetch`, keine `http(s)://`-Adressen, Bilder nur als `data:` oder inline-SVG), keine Inline-Handler (`oninput=` läuft nicht, `addEventListener` schon), höchstens 512 KB; ein Verstoß wird mit Grund abgelehnt, nichts wird gespeichert. Eine Tafel wird nie geändert, eine bessere Fassung ist eine neue. Eine neue braucht die Freigabe des Nutzers (`trocken: true` prüft nur), eine vorhandene zeigen nicht. Wirkt nur, wenn die App auf demselben Rechner offen ist.",
+        description = "Bühne: eine Tafel, eine kleine HTML-Seite, die du jetzt baust. Die App zeigt sie sofort und behält sie im Vault (`tafeln/`). Nimm eine Tafel, wenn eine Erklärung eine Formelreihe, eine Skizze oder einen Regler braucht und es dafür keine Lektion und kein Applet gibt; ein Applet (`applet_schreiben`) lohnt erst für ein Modell, das in Lektionen und Wetten wiederkommt. Neu als freie Seite: `titel` und `html`; neu aus einer Vorlage (geht schneller und ist geprüft, wenn eine passt): `titel`, `vorlage` und `daten`, die Vorlagen mit ihrem Schema nennt `tafeln`. Dazu `thema` und `knoten` (IDs). Wieder zeigen: nur `id` (aus `tafeln` oder `suche`). Fortschreiben statt neu anlegen: `id` mit `html` (die Seite ganz neu), `anhaengen` (HTML hinter den Text, z. B. der nächste Schritt) oder `ersetze` (`alt` genau einmal wörtlich im Text, `neu` an seiner Stelle), bei einer Vorlage mit neuen `daten`; `titel` ist dabei optional. Die Tafel behält ihre ID, die App zeigt die neueste Fassung, die älteren bleiben als Verlauf derselben Tafel. Hilfen: `$…$`, `$$…$$`, `\\(…\\)` setzt KaTeX von selbst; im Skript `katex.render(tex, el)`, `renderMathInElement(el)` oder `Kit.formel(el, tex)`; Farben der App mit `var(--ink)`, `var(--paper)`, `var(--sheet)`, `var(--muted)`, `var(--accent)`, `var(--rule)`, `<html data-theme>` ist `hell` oder `dunkel`. Grenzen: kein Netz und nichts nachladen (kein `<script src>`, `fetch`, keine `http(s)://`-Adressen, Bilder nur als `data:` oder inline-SVG), keine Inline-Handler (`oninput=` läuft nicht, `addEventListener` schon), höchstens 512 KB; ein Verstoß wird mit Grund abgelehnt, nichts wird gespeichert. Baust du an derselben Erklärung weiter, schreib die Tafel fort, statt eine neue anzulegen. Neu anlegen und fortschreiben brauchen die Freigabe des Nutzers (`trocken: true` prüft nur), eine vorhandene zeigen nicht. Wirkt nur, wenn die App auf demselben Rechner offen ist.",
         annotations(
             title = "Tafel zeigen",
             read_only_hint = false,
@@ -2525,6 +2541,8 @@ impl LernServer {
                 html: p.html.as_deref(),
                 vorlage: p.vorlage.as_deref(),
                 daten: p.daten.as_ref(),
+                anhaengen: p.anhaengen.as_deref(),
+                ersetze: p.ersetze.as_ref().map(|e| (e.alt.as_str(), e.neu.as_str())),
                 thema: p.thema.as_deref(),
                 knoten: p.knoten.as_deref().unwrap_or_default(),
                 spalte: p.spalte.map(Into::into),
@@ -2536,7 +2554,7 @@ impl LernServer {
 
     #[tool(
         name = "tafeln",
-        description = "Die Tafeln im Vault (`zeige_tafel`), die neueste zuerst, mit `thema` nur die zu diesem Thema: je `id`, `titel`, `erstellt`, `thema`, `knoten`, `vorlage`, `ordner`. Dazu `vorlagen`: je `key` und `schema` (JSON Schema mit `title` und `description`), für `zeige_tafel` mit `vorlage` und `daten`. Eine Tafel zeigt `zeige_tafel` mit `id` wieder; den Text findet `suche` (`typ: tafel`), `lies` liest ihn.",
+        description = "Die Tafeln im Vault (`zeige_tafel`), die neueste zuerst, mit `thema` nur die zu diesem Thema: je `id`, `titel`, `erstellt`, `fassung`, `thema`, `knoten`, `vorlage`, `ordner`. Dazu `vorlagen`: je `key` und `schema` (JSON Schema mit `title` und `description`), für `zeige_tafel` mit `vorlage` und `daten`. Eine Tafel zeigt `zeige_tafel` mit `id` wieder; den Text findet `suche` (`typ: tafel`), `lies` liest ihn.",
         annotations(
             title = "Tafeln",
             read_only_hint = true,
