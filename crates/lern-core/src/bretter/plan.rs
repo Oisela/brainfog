@@ -2487,6 +2487,76 @@ fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
         .find_map(|s| s.get("kachel")?.as_str().map(str::to_string))
 }
 
+/// KW4: the number of the next side tile at step `schritt` of `plan`: the dot's number and a
+/// letter, counted over the side tiles of that step (2a, 2b); past `z` the letters go on in pairs.
+fn neben_nummer(log: &[Map<String, Value>], plan: &str, schritt: usize) -> String {
+    let schon = log
+        .iter()
+        .filter(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel")
+                && e.get("plan").and_then(Value::as_str) == Some(plan)
+                && e.get("schritt").and_then(Value::as_u64) == Some(schritt as u64)
+        })
+        .count();
+    let a = (b'a' + (schon % 26) as u8) as char;
+    match schon / 26 {
+        0 => format!("{}{a}", schritt + 1),
+        n => format!("{}{}{a}", schritt + 1, (b'a' + (n - 1) as u8) as char),
+    }
+}
+
+/// The events to lay a card and the `wb_nebenkachel` to write after them.
+type Karte = (Vec<Map<String, Value>>, Map<String, Value>);
+
+/// KW4, point 6: a check question of a running lesson lies as a card beside the tile it asks
+/// about (`wb_frage.kachel`), green, joined to it, numbered like the other side tiles. Gives the
+/// `brett_lege` and `brett_verbinde` to place and append, and the `wb_nebenkachel` to write after
+/// them; `None` for another question, outside a lesson, or when its tile does not lie.
+pub fn kontrollkarte(
+    vault: &Vault,
+    brett: &str,
+    frage: &Map<String, Value>,
+) -> Result<Option<Karte>> {
+    let feld = |k: &str| frage.get(k).and_then(Value::as_str);
+    let (Some("kontrollfrage"), Some(kachel), Some(id)) =
+        (feld("form"), feld("kachel"), feld("frage"))
+    else {
+        return Ok(None);
+    };
+    let Some(l) = laufend(vault, brett)?.filter(|l| l.ablauf != "uebung") else {
+        return Ok(None);
+    };
+    let Some((schritt, _)) = l.bei else {
+        return Ok(None);
+    };
+    let stand = super::lesen(vault, brett)?;
+    if !stand
+        .elemente
+        .iter()
+        .any(|e| e.element.get("id") == Some(&json!(kachel)))
+    {
+        return Ok(None);
+    }
+    let karte = Id::new().to_string();
+    let n = frage
+        .get("optionen")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    // Room for the question and one line per answer; the board moves what is in its way.
+    let element = json!({"id": karte, "art": "frage", "frage": id, "farbe": "gruen",
+        "text": frage.get("text"), "optionen": frage.get("optionen"), "richtig": frage.get("richtig"),
+        "b": 36, "h": 10 + 5 * n, "neben": kachel});
+    let lege = json!({"art": "brett_lege", "element": element, "wer": "tutor"});
+    let linie = json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": kachel,
+        "nach": karte, "farbe": "gruen", "wer": "tutor"});
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let neben = json!({"art": "wb_nebenkachel", "brett": brett, "plan": l.plan, "schritt": schritt,
+        "kachel": karte, "sorte": "kontrollfrage", "nummer": neben_nummer(&log, &l.plan, schritt),
+        "an": kachel});
+    let objekt = |v: Value| v.as_object().cloned().unwrap_or_default();
+    Ok(Some((vec![objekt(lege), objekt(linie)], objekt(neben))))
+}
+
 /// KW4: a tile the tutor lays while [`nur_zeigen`] answers his question beside the lesson instead
 /// of in it. The core, not the tutor, puts it `neben` the main tile, blue, joined to it by a line,
 /// and numbers it: the dot's number and a letter (2a, 2b), counted over the side tiles of that
@@ -2518,24 +2588,7 @@ pub fn nebenkachel(
         return Ok(None);
     };
     let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
-    let schon = log
-        .iter()
-        .filter(|e| {
-            art(e, "wb_nebenkachel")
-                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
-                && e.get("schritt").and_then(Value::as_u64) == Some(schritt as u64)
-        })
-        .count();
-    // 26 side tiles at one dot are more than a board shows; past `z` the letters go on in pairs.
-    let buchstabe = |n: usize| {
-        let a = (b'a' + (n % 26) as u8) as char;
-        if n < 26 {
-            a.to_string()
-        } else {
-            format!("{}{a}", (b'a' + (n / 26 - 1) as u8) as char)
-        }
-    };
-    let nummer = format!("{}{}", schritt + 1, buchstabe(schon));
+    let nummer = neben_nummer(&log, &l.plan, schritt);
     let text = log
         .iter()
         .rev()

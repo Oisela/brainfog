@@ -783,13 +783,46 @@ impl Werkzeuge {
             ("plan", &json!(plan)),
         ]);
         let _sperre = self.sperre(w)?;
-        bretter::protokoll::schreibe(&self.vault, ev, chrono::Local::now().fixed_offset())
-            .map_err(fehler)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        bretter::protokoll::schreibe(&self.vault, ev.clone(), jetzt).map_err(fehler)?;
+        // The question stands; a card that cannot be laid leaves it in the tutor window only.
+        let karte = self.kontrollkarte(&kopf.id, &ev, jetzt).unwrap_or(false);
+        let wo = if karte {
+            "Die Frage liegt als Karte neben ihrer Kachel; er antwortet dort."
+        } else {
+            "Die Frage steht im Tutor-Fenster."
+        };
         pretty(&json!({
             "gestellt": true,
             "frage": frage,
-            "hinweis": "Die Frage steht im Tutor-Fenster. Gib jetzt ab; seine Antwort oder sein „weiter“ kommt mit der nächsten Nachricht.",
+            "hinweis": format!("{wo} Gib jetzt ab; seine Antwort oder sein „weiter“ kommt mit der nächsten Nachricht."),
         }))
+    }
+
+    /// KW4, point 6: lays the check question as a card beside its tile, placed against the board
+    /// like every tile, and numbers it. `false` when it is no card (see `plan::kontrollkarte`).
+    fn kontrollkarte(
+        &self,
+        brett: &str,
+        frage: &Event,
+        jetzt: DateTime<FixedOffset>,
+    ) -> ToolResult<bool> {
+        let Some((mut ereignisse, neben)) =
+            bretter::plan::kontrollkarte(&self.vault, brett, frage).map_err(fehler)?
+        else {
+            return Ok(false);
+        };
+        let st = bretter::lesen(&self.vault, brett).map_err(fehler)?;
+        let liegt = platz::liegt(&st, &bretter::gezeigt(&self.vault, brett, jetzt));
+        let neue = ereignisse
+            .iter_mut()
+            .filter(|e| e["art"] == "brett_lege")
+            .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
+            .collect();
+        platz::lege(liegt, neue)?;
+        bretter::anhaengen_alle(&self.vault, brett, ereignisse, jetzt).map_err(fehler)?;
+        bretter::protokoll::schreibe(&self.vault, neben, jetzt).map_err(fehler)?;
+        Ok(true)
     }
 
     /// A note in a PDF (P2): a new one on a page, or with `notiz` the tutor's answer in a note that
