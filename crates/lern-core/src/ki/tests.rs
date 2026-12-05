@@ -393,6 +393,48 @@ fn week_starts_on_monday() {
 }
 
 #[test]
+fn a_period_can_start_on_another_day_and_says_when_it_renews() {
+    let (_dir, v) = vault();
+    setze_budget(&v, 5.0).unwrap();
+    // Without a period there is nothing to start.
+    assert!(setze_zeitraum_start(&v, Some(3)).is_err());
+    setze_zeitraum(&v, Some(Zeitraum::Woche)).unwrap();
+    // Wednesday 11 November counts again in the week that started on Wednesday 4 November.
+    setze_zeitraum_start(&v, Some(3)).unwrap();
+    ein_dollar_am(&v, "2026-11-03T12:00:00+01:00");
+    ein_dollar_am(&v, "2026-11-04T12:00:00+01:00");
+    ein_dollar_am(&v, "2026-11-10T12:00:00+01:00");
+    let s = budgetstand_am(&v, jetzt("2026-11-10T20:00:00+01:00")).unwrap();
+    assert_eq!(
+        (s.zeitraum_start, s.erneuert_am.as_deref()),
+        (3, Some("2026-11-11"))
+    );
+    assert!((s.ausgegeben_usd - 2.0).abs() < 1e-9);
+    // On the start day itself the new period has begun.
+    let s = budgetstand_am(&v, jetzt("2026-11-11T08:00:00+01:00")).unwrap();
+    assert_eq!(s.ausgegeben_usd, 0.0);
+    // Out of range for a week, fine for a month; a new period forgets the old start.
+    assert!(setze_zeitraum_start(&v, Some(8)).is_err());
+    setze_zeitraum(&v, Some(Zeitraum::Monat)).unwrap();
+    assert_eq!(einstellungen(&v).unwrap().zeitraum_start, None);
+    setze_zeitraum_start(&v, Some(15)).unwrap();
+    assert!(setze_zeitraum_start(&v, Some(29)).is_err());
+    // The 20th is after the 15th, the 10th still belongs to the month that began on 15 October.
+    let d = |m, t| chrono::NaiveDate::from_ymd_opt(2026, m, t).unwrap();
+    let jan = chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap();
+    assert_eq!(Zeitraum::Monat.beginn_ab(d(11, 20), 15), d(11, 15));
+    assert_eq!(Zeitraum::Monat.beginn_ab(d(11, 10), 15), d(10, 15));
+    assert_eq!(Zeitraum::Monat.erneuert_am(d(12, 20), 15), jan);
+    // Without `zeitraum_start` everything is as before: Monday and the 1st.
+    assert_eq!(Zeitraum::Woche.beginn_ab(d(12, 6), 1), d(11, 30));
+    assert_eq!(Zeitraum::Monat.beginn_ab(d(12, 6), 1), d(12, 1));
+    setze_zeitraum_start(&v, None).unwrap();
+    assert!(!std::fs::read_to_string(v.root().join("ki.json"))
+        .unwrap()
+        .contains("zeitraum_start"));
+}
+
+#[test]
 fn lines_without_a_time_always_count() {
     let (dir, v) = vault();
     std::fs::create_dir_all(dir.path().join("ausgaben")).unwrap();

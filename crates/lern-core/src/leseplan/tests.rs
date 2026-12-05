@@ -432,3 +432,18 @@ fn notation_is_read_tolerantly_and_checked_strictly() {
     assert!(fehler[0].contains("Notation 2: `symbol` fehlt"));
     assert!(fehler[1].contains("Notation 3: `nicht`"));
 }
+
+/// QP1: where two sources write a symbol differently, the best-ranked source's entry stays.
+#[test]
+fn notation_of_the_best_ranked_source_wins() {
+    let f = fix();
+    let yaml = "- nr: '1'\n  titel: Eins\n  link: haupt.pdf#page=1\n\
+                notation:\n- symbol: B\n  nicht: b\n  quelle: Folien 2\n\
+                - symbol: B\n  nicht: H\n  quelle: Haupt Kapitel 3\n- symbol: E\n  quelle: Folien 2\n";
+    f.plan(yaml);
+    let n = notation(&f.v, &f.fach);
+    assert_eq!(n.len(), 2, "{n:?}");
+    let b = n.iter().find(|x| x.symbol == "B").unwrap();
+    assert_eq!(b.nicht, ["H"]);
+    assert!(n.iter().any(|x| x.symbol == "E"));
+}

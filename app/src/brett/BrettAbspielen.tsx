@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { protokolliere, type BrettEreignis } from "./api";
-import { imBlock, lesezeit } from "./block";
+import { imBlock, lesezeit, mausStelle, zeichenBleiben } from "./block";
 import { BrettFlaeche } from "./BrettFlaeche";
 import type { Kiste } from "./geometrie";
 import { FORMEL_DAUER, FormelSpiel, ZeileAntippen } from "./formel/Rechenzeile";
@@ -13,7 +13,7 @@ import { tempo } from "./tempo";
 import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatz } from "./uebung";
 import { werkzeug } from "./werkzeug";
 import { vorschau } from "./vorschau";
-import { Zeichen } from "./Zeichen";
+import { Maus, Zeichen } from "./Zeichen";
 import { meldeBrett } from "../buehne/zustand";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { beobachteTutorAnfragen, legeVor, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
@@ -380,10 +380,14 @@ export function BrettAbspielen({
     });
   }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, halt, lauft]);
   // A step's circle and arrow stand on through the next step at the same tile ("circle, arrow,
-  // insert, then gone", test point 6).
-  const bleibt = (j: number) => !!akt && akt.schritte[j]?.kachel === akt.schritte[j - 1].kachel;
+  // insert, then gone", test point 6), unless that one circles there too (UZ1).
+  const bleibt = (j: number) => !!akt && zeichenBleiben(akt.schritte, j);
+  // The mouse follows every step, also without signs, and rests at the last one (UZ1, as in a lesson).
+  const mausZiel = akt ? mausStelle(akt.schritte, spiel.n) : null;
+  const mausAb = spiel.ruht ? 0 : zeitVon(spiel.n).zeile;
   const zeichen = !akt || spiel.ruht ? [] : [spiel.n - 1, spiel.n].filter((j) => j >= 1 && akt.schritte[j - 1].zeiger?.length && (j === spiel.n || bleibt(j)));
   const fragen = (k: Map<string, Kiste>) => [
+    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} />] : []),
     // Keyed by the step, so each step's signs fade in anew.
     ...zeichen.map((j) => {
       const { vorlauf, dauer: d } = zeitVon(j);
