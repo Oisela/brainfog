@@ -458,14 +458,20 @@ impl Werkzeuge {
         let gerichtet = self.aufs_offene(e, w, jetzt);
         let e = gerichtet.as_ref().unwrap_or(e);
         let wahl = self.brett_wahl(e, jetzt)?;
-        let mut neben = None;
+        let mut neben = Vec::new();
         if let Some(id) = wahl.id() {
             self.nur_das_offene(id, w, jetzt)?;
             // KW4: a new tile in between lies beside the main tile, placed and numbered by the
             // core; „Mach das anders“ (`feedback`) redraws one in the lesson (test points 42, 51).
             if e["feedback"].is_null() {
-                neben =
-                    bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?;
+                neben.extend(
+                    bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?,
+                );
+                // KW7: the theory of a part of an exercise lies beside its solution sheet.
+                neben.extend(
+                    bretter::uebung::nebenkacheln(&self.vault, id, &mut ereignisse)
+                        .map_err(fehler)?,
+                );
             }
             if let Some(b) = &mut block {
                 bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
@@ -623,7 +629,7 @@ impl Werkzeuge {
             return Err(format!("Fehler (Spur): {e} Es wurde nichts gelegt."));
         }
         bretter::anhaengen_alle(&self.vault, &kopf.id, ereignisse, jetzt).map_err(fehler)?;
-        if let Some(n) = neben {
+        for n in neben {
             bretter::protokoll::schreibe(&self.vault, n, jetzt)
                 .map_err(|f| format!("Fehler: {f} Die Kachel liegt, ohne Nummer."))?;
         }
