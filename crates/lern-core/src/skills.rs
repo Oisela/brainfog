@@ -548,6 +548,7 @@ mod tests {
                         "uebung_starten",
                         "ansatz_bewerten",
                         "kette_bewerten",
+                        "nachuebung_bewerten",
                         "loesungsblatt_schreiben",
                         "zeile_angesagt",
                         "uebung_hilfe",

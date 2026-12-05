@@ -118,6 +118,7 @@ fn pruefung() -> Pruefung {
             titel: None,
             quelle: None,
             link: None,
+            ausschnitt: None,
             kapitel: vec![],
             lektionen: vec![],
             altaufgaben: vec![Altaufgabe {

@@ -554,9 +554,11 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
 }
 
 /** KW3: menu of a big tile. The core moves the lesson, running or ended; then it goes on. */
-export async function abKachel(brett: string, nummer: number, nochmal: boolean, api: BrettApi = tauriBrettApi): Promise<void> {
-  await invoke("wb_ab_punkt", { brett, nummer, nochmal });
-  await nachWegBefehl(brett, { nummer, nochmal }, api);
+export async function abKachel(brett: string, nummer: number, nochmal: boolean, api: BrettApi = tauriBrettApi, abschnitt?: number): Promise<void> {
+  // KW5c: in a chapter „Von hier weiter“ at section 2.1 goes on after that section, not after the chapter.
+  const ziel = abschnitt == null ? {} : { abschnitt };
+  await invoke("wb_ab_punkt", { brett, nummer, nochmal, ...ziel });
+  await nachWegBefehl(brett, { nummer, nochmal, abschnitt: abschnitt ?? null }, api);
 }
 
 /** KW3: his words before they go to the tutor; `true` when the core took them as a command on the way. */

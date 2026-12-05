@@ -11,7 +11,7 @@ use lern_core::dateien;
 use lern_core::log::Event;
 use lern_core::tafeln::{self, Quelle};
 use lern_core::{buehne, pdf, pdf_notizen, Id};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::schreiben::Wunsch;
 use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
@@ -367,6 +367,13 @@ impl Werkzeuge {
             aufruf["runde"] = json!(true);
         }
         let (ereignisse, elemente, verbindungen) = ereignisse(&aufruf)?;
+        // Where it comes from and when the old tile was laid, for the label on the new one.
+        let mut extra = Map::new();
+        extra.insert("von_brett".into(), von.into());
+        extra.insert("von_kachel".into(), id.into());
+        if let Some(am) = bretter::wirkt::angelegt_am(&self.vault, von, id) {
+            extra.insert("am".into(), am.into());
+        }
         self.brett_schreiben_als(
             &aufruf,
             w,
@@ -375,7 +382,7 @@ impl Werkzeuge {
             verbindungen,
             None,
             None,
-            true,
+            Some(extra),
         )
     }
 
@@ -504,12 +511,13 @@ impl Werkzeuge {
             verbindungen,
             block,
             vorschau,
-            false,
+            None,
         )
     }
 
     /// [`Self::brett_schreiben`]; `erinnerung` (KW9, `kachel_hole`): the one new tile is an old one
-    /// fetched back and lies beside the main tile as a side tile of that kind.
+    /// fetched back and lies beside the main tile as a side tile of that kind; its fields (origin,
+    /// day of the old tile, KW9b) go into the `wb_nebenkachel`.
     #[allow(clippy::too_many_arguments)]
     fn brett_schreiben_als(
         &self,
@@ -520,9 +528,9 @@ impl Werkzeuge {
         verbindungen: Vec<String>,
         mut block: Option<Block>,
         vorschau: Option<&mut Option<(bretter::BrettStand, Block)>>,
-        erinnerung: bool,
+        erinnerung: Option<Map<String, Value>>,
     ) -> ToolResult {
-        let werkzeug = if erinnerung {
+        let werkzeug = if erinnerung.is_some() {
             "kachel_hole"
         } else if block.is_some() {
             "brett_block"
@@ -546,11 +554,15 @@ impl Werkzeuge {
             self.nur_das_offene(id, w, jetzt)?;
             // KW4: a new tile in between lies beside the main tile, placed and numbered by the
             // core; „Mach das anders“ (`feedback`) redraws one in the lesson (test points 42, 51).
-            if erinnerung {
+            if let Some(extra) = &erinnerung {
                 neben =
                     bretter::plan::erinnerung(&self.vault, id, &mut ereignisse).map_err(fehler)?;
-                if neben.is_none() && e["runde"].as_bool() != Some(true) {
-                    return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
+                match &mut neben {
+                    Some(n) => n.extend(extra.clone()),
+                    None if e["runde"].as_bool() == Some(true) => {}
+                    None => {
+                        return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
+                    }
                 }
             } else if e["feedback"].is_null() {
                 neben =

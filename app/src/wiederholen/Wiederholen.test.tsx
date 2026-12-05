@@ -38,6 +38,8 @@ const SCHNELL: Karte = {
   thema_titel: "Drude",
   quelle: null,
   luecke: null,
+  thema: "T1",
+  eintippen: false,
 };
 
 const MC: Karte = {
@@ -84,6 +86,11 @@ function api(heute: Heute, wirkung: { karten: number; haelt_tage: number } | nul
       richtig: a.gewaehlt.includes(0),
       note: a.gewaehlt.includes(0) ? 3 : 1,
     })),
+    eintippen: vi.fn(async (_s: string, _k: string, e: string) => ({
+      richtig: e === "ne",
+      note: e === "ne" ? 3 : 1,
+      erwartet: "ne",
+    })),
     beenden: vi.fn(async () => wirkung),
     schlecht: vi.fn(async () => {}),
     markieren: vi.fn(async () => {}),
@@ -98,6 +105,7 @@ function api(heute: Heute, wirkung: { karten: number; haelt_tage: number } | nul
 let root: Root | null = null;
 let wurzel: HTMLElement;
 let geheZu: ReturnType<typeof vi.fn>;
+let lernpfad: ReturnType<typeof vi.fn>;
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -114,7 +122,8 @@ async function zeige(inhalt: React.ReactNode) {
   document.body.appendChild(wurzel);
   root = createRoot(wurzel);
   geheZu = vi.fn();
-  const nav = { geheZu } as unknown as Navigation;
+  lernpfad = vi.fn();
+  const nav = { geheZu, lernpfad } as unknown as Navigation;
   const vault = { vault: { root: "/vault" } as VaultSummary, wechsle: () => {}, fehler: null };
   await act(async () =>
     root!.render(
@@ -138,6 +147,51 @@ const knopf = (name: string) =>
   [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.startsWith(name)) as HTMLButtonElement;
 
 describe("Wiederholen", () => {
+  it("„Verstehe ich nicht“ opens the learning path of the topic only on a click, else the tutor", async () => {
+    const a = api(runde([SCHNELL, { ...SCHNELL, id: "K9", thema: null }]));
+    await zeige(<Wiederholen api={a} />);
+    expect(lernpfad).not.toHaveBeenCalled();
+    await act(async () => knopf("Verstehe ich nicht").click());
+    expect(lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Drude" });
+    expect(a.bewerten).not.toHaveBeenCalled();
+    await taste(" ");
+    await taste("3");
+    await act(async () => knopf("Verstehe ich nicht").click());
+    expect(geheZu).toHaveBeenCalledWith("tutor");
+  });
+
+  it("„Nur MC“ asks the core for the round on the way and starts at the options", async () => {
+    const unterwegs = { ...MC, stichworte_zuerst: false, auftrag: "" };
+    const a = api(runde([unterwegs]));
+    await zeige(<Wiederholen api={a} />);
+    expect(a.heute).toHaveBeenLastCalledWith(false);
+    await act(async () => knopf("Nur MC").click());
+    await act(async () => {});
+    expect(a.heute).toHaveBeenLastCalledWith(true);
+    expect(knopf("Nur MC").getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelector("textarea")).toBeNull();
+    expect(knopf("Prüfen")).toBeTruthy();
+  });
+
+  it("a card to type in is checked by the core and says what was expected", async () => {
+    const a = api(runde([{ ...SCHNELL, eintippen: true }]));
+    await zeige(<Wiederholen api={a} />);
+    expect(text()).toContain("Eintippen");
+    expect(knopf("Antwort zeigen")).toBeUndefined();
+    const feld = wurzel.querySelector('input[aria-label="Deine Antwort"]') as HTMLInputElement;
+    await act(async () => {
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setze.call(feld, "n");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Prüfen").click());
+    expect(a.eintippen).toHaveBeenCalledWith("S", "K1", "n");
+    expect(wurzel.querySelector('[data-testid="getippt"]')?.textContent).toBe("Nicht ganz. Erwartet: ne");
+    expect(text()).toContain("freie Elektronen");
+    await taste(" ");
+    expect(a.bewerten).not.toHaveBeenCalled();
+  });
+
   it("shows the question, turns the card with space and rates it with a key", async () => {
     const a = api(runde([SCHNELL]));
     await zeige(<Wiederholen api={a} />);
@@ -348,7 +402,7 @@ describe("Wiederholen", () => {
     const a = api(runde([SCHNELL, MC]));
     await zeige(<Wiederholen api={a} />);
     await taste(" ");
-    const gruppe = wurzel.querySelector('[role="group"]')!;
+    const gruppe = wurzel.querySelector('[aria-label="Wie gut saß die Antwort?"]')!;
     const knoepfe = [...gruppe.querySelectorAll("button")];
     expect(knoepfe.map((b) => b.textContent)).toEqual(["Wusste ich nicht 1", "Mit Mühe 2", "Sofort gewusst 3"]);
     expect(knoepfe.every((b) => b.title.length > 0)).toBe(true);

@@ -40,6 +40,7 @@ mod dateien;
 mod kette;
 mod lektionen_archiv;
 mod leseplan;
+mod nachuebung;
 mod plan_seite;
 mod tagesgrenze;
 mod todos;
@@ -2231,6 +2232,8 @@ pub fn run() {
             kette::tutor_kette,
             kette::kette_urteil,
             kette::kette_beurteilt,
+            nachuebung::nachuebung_liste,
+            nachuebung::tutor_nachuebung,
             gehirn::gehirn_ansicht,
             gehirn::gehirn_verlauf,
             gehirn::gehirn_chronik,
@@ -2241,6 +2244,7 @@ pub fn run() {
             wiederholen::wiederholen_starten,
             wiederholen::karte_bewerten,
             wiederholen::karte_mc_bewerten,
+            wiederholen::karte_eintippen,
             wiederholen::karten_stimme_naechste,
             wiederholen::karten_stimme_bewerten,
             wiederholen::karten_stimme_wort,

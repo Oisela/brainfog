@@ -589,7 +589,12 @@ fn lade(vault: &Vault) -> Result<Vec<Event>> {
     Ok(log::read_all(&vault.path("sitzungen"))?.events)
 }
 
-fn anhaengen(vault: &Vault, t: DateTime<FixedOffset>, art: &str, felder: Value) -> Result<()> {
+pub(crate) fn anhaengen(
+    vault: &Vault,
+    t: DateTime<FixedOffset>,
+    art: &str,
+    felder: Value,
+) -> Result<()> {
     let device = vault.device()?.ok_or_else(|| {
         Error::InvalidEvent("no device name set (needed for the log file name)".into())
     })?;
@@ -877,6 +882,7 @@ mod tests {
             titel: None,
             quelle: None,
             link: None,
+            ausschnitt: None,
             kapitel: vec![],
             lektionen: vec![],
             altaufgaben: vec![],

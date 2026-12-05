@@ -119,6 +119,25 @@ Format aus 0.8.5, G1, gebaut in K3. Eine Formelkarte kommt auch als Lückentext:
 - **Log:** die `review`-Zeile wie bei der Schnellkarte, dazu `form: "luecke"`. Eine Karte, eine ID, eine Geschichte, ein FSRS-Stand.
 - **Code (K3):** `Karte.luecke` trägt die Gleichung mit der Lücke als `$$…$$`, die Lücke ist `\boxed{\;?\;}`; ohne Lückentext heute `null`. `karten::bewerten` schreibt `form` selbst, die App sagt nichts dazu.
 
+## Eintippen, nur MC, „Verstehe ich nicht“ (0.9, PP6)
+Additiv: bestehende Dateien und Logs bleiben gültig.
+
+**Eintippen** ist die letzte Stufe, nur für markierte Karten.
+- **Feld:** **`eintippen`** im Frontmatter einer Kartendatei oder eines Knotens, die erwartete Antwort als kurzer Text, oder eine Liste gleich guter Antworten. Ohne das Feld gibt es keine Stufe „Eintippen“.
+
+```yaml
+eintippen: [1/n, n^-1]
+```
+
+- **Wann:** nach allen anderen Stufen. Hat die normale Abfrage Note 3 oder besser bekommen, kommt die Karte ab dann mit einem Eingabefeld. Gerechnet aus `reviews/` wie die anderen Stufen (`tiefen_stand`), nie gespeichert. `tiefe: erkennen` mit MC-Fassung bleibt bei Multiple Choice.
+- **Vergleich im Kern** (`karten::eintippen_bewerten`), nicht durch die KI: Groß- und Kleinschreibung, alle Leerzeichen, `$` und ein Punkt am Ende zählen nicht, ein Komma gilt als Dezimalpunkt. Stimmt die Eingabe mit einer der Antworten überein, ist sie richtig.
+- **Note:** richtig 3, falsch 1. Falsch fällt nur eine Stufe zurück, auf die normale Abfrage, nicht an den Anfang.
+- **Log:** die `review`-Zeile mit `form: "eintippen"` und `getippt` (seine Eingabe). Ob sie stimmte, sagt die Note; ein Feld `richtig` gibt es hier nicht, denn das markiert eine MC-Antwort.
+
+**Nur MC** (unterwegs) ist ein eigener Modus der Runde (`karten::wiederholen_unterwegs`): nur die fälligen Karten mit MC-Fassung, alle als Multiple Choice, auch wenn sie schon weiter sind, und ohne Stichworte vor den Optionen. Die Antwort ist eine MC-Zeile wie sonst, zählt also für die Stufe mit. Karten ohne MC-Fassung warten auf die nächste normale Runde.
+
+**„Verstehe ich nicht“** steht auf jeder Karte. Der Knopf schreibt nichts ins Log und bewertet nichts. Er öffnet den Lernpfad des Themas der Karte (`Karte.thema`), ohne Thema den Tutor. Nie automatisch, nur auf seinen Klick.
+
 ## Varianten (0.8.5)
 Format aus 0.8.5, G1, gebaut in K3 (Datei und Prüfung), K4 (Kette) und T1 (Werkzeug des Tutors). Der Tutor schreibt zu einer Aufgabe eine veränderte Variante: gegeben und gesucht getauscht, ein Grenzfall, etwas dazu (Reibung, eine zweite Linse). Sie ist eine Kartendatei, sofort aktiv, mit eigenem FSRS-Stand in `reviews/`. Der Code prüft die Form, nicht die Physik; dafür gibt es „Karte ist schlecht“.
 
@@ -168,8 +187,8 @@ Format aus 0.8.5, G1, gebaut in K3, in der App A2 und I1.
 
 ## Ereignisse in `reviews/`
 Nur anhängen, Logs nach Regel 6. Leser ignorieren unbekannte `art`-Werte und Felder.
-- `{art:"review", karte, note:1-4, quelle:"karte"|"aufgabe"|"kette", hinweise, sicherheit?, sitzung?, gewaehlt?, richtig?, stichworte?, weiss_nicht?, form?}`
-  - `form: "luecke"` (0.8.5): die Karte kam als Lückentext. `quelle: "kette"` (0.8.5): bewertet in der Karten-Kette auf dem Whiteboard.
+- `{art:"review", karte, note:1-4, quelle:"karte"|"aufgabe"|"kette", hinweise, sicherheit?, sitzung?, gewaehlt?, richtig?, stichworte?, weiss_nicht?, form?, getippt?}`
+  - `form: "luecke"` (0.8.5): die Karte kam als Lückentext. `form: "eintippen"` (0.9) mit `getippt`: die Karte kam zum Eintippen. `quelle: "kette"` (0.8.5): bewertet in der Karten-Kette auf dem Whiteboard.
   - `note`: 1 Again, 2 Hard, 3 Good, 4 Easy. Die App bietet 1 bis 3 an.
   - **Schnellkarte:** die Note wählt der Lernende.
   - **MC:** die Note folgt aus der Antwort: richtig → 3, falsch → 1. Richtig nach „Weiß ich nicht“ ist 2, denn Raten darf nicht „gut“ ergeben. `gewaehlt` sind Plätze in der Datei, `stichworte` ist der eigene Satz vor den Optionen.

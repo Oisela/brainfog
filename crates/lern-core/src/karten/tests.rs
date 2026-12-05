@@ -550,6 +550,8 @@ fn faellig(neu: bool, stichworte: bool) -> Faellig {
             thema_titel: None,
             quelle: None,
             luecke: None,
+            thema: None,
+            eintippen: false,
         },
         neu,
         schwach: false,
@@ -1498,4 +1500,122 @@ fn a_said_word_is_a_grade_by_the_rules_of_the_core() {
     assert_eq!(note(""), Wort::Unklar);
     // The same word twice is one grade.
     assert_eq!(note("gut, wirklich gut"), n(3));
+}
+
+/// PP6: the stages of a marked card, multiple choice, cloze, plain, typed in, replayed from
+/// `reviews/` alone: with the log gone the card is back at the start, nothing was stored.
+#[test]
+fn the_stages_up_to_typing_in_come_from_the_log_and_are_never_stored() {
+    let f = fix(None);
+    let id = f.knoten(
+        "Hall",
+        "formel",
+        "eintippen: [b, B_0]\n",
+        "$$a = b$$\n:::mc\n- [x] ja\n- [ ] nein\n:::",
+    );
+    let datei = objekte::find(&f.v, id).unwrap().unwrap().path;
+    let vorher = std::fs::read_to_string(&datei).unwrap();
+    assert!(f.karte(id).stichworte_zuerst);
+    f.antworte(id, &[0]);
+    f.antworte(id, &[0]);
+    assert!(f.karte(id).luecke.is_some());
+    f.review(&id.to_string(), 3, um("2026-11-02", "10:00"));
+    let k = f.karte(id);
+    assert!(
+        k.luecke.is_none() && !k.eintippen,
+        "the plain question comes first"
+    );
+    f.review(&id.to_string(), 3, um("2026-11-05", "10:00"));
+    assert!(f.karte(id).eintippen);
+
+    // Wrong goes back one stage only, to the plain question.
+    let g = eintippen_bewerten(&f.v, "S", &id.to_string(), "c", um("2026-11-10", "10:00")).unwrap();
+    assert_eq!((g.richtig, g.note, g.erwartet.as_str()), (false, 1, "b"));
+    let k = f.karte(id);
+    assert!(!k.eintippen && !k.stichworte_zuerst && k.luecke.is_none());
+    f.review(&id.to_string(), 3, um("2026-11-12", "10:00"));
+    let g = eintippen_bewerten(
+        &f.v,
+        "S",
+        &id.to_string(),
+        " $b_0$ ",
+        um("2026-11-20", "10:00"),
+    );
+    assert!(g.unwrap().richtig);
+    assert!(f.karte(id).eintippen, "the last stage stays");
+    let zeile = &log::read_all(&f.v.path("reviews")).unwrap().events;
+    let letzte = zeile.last().unwrap();
+    assert_eq!(letzte["form"], "eintippen");
+    assert_eq!(letzte["getippt"], "$b_0$");
+    assert!(
+        !letzte.contains_key("richtig"),
+        "richtig marks multiple choice"
+    );
+
+    assert_eq!(std::fs::read_to_string(&datei).unwrap(), vorher);
+    std::fs::remove_dir_all(f.v.path("reviews")).unwrap();
+    assert!(
+        f.karte(id).stichworte_zuerst,
+        "without the log it starts over"
+    );
+}
+
+#[test]
+fn a_card_without_the_mark_is_never_typed_in() {
+    let f = fix(None);
+    let id = f.formel_knoten("a = b", "");
+    f.review(&id, 3, um("2026-10-30", "10:00"));
+    f.review(&id, 3, um("2026-11-05", "10:00"));
+    assert!(!f.karte(id.parse().unwrap()).eintippen);
+    let nein = eintippen_bewerten(&f.v, "S", &id, "b", um("2026-11-10", "10:00"));
+    assert!(nein.is_err());
+}
+
+#[test]
+fn a_typed_answer_is_compared_without_case_spaces_dollars_or_a_full_stop() {
+    let erwartet = vec!["1/n".to_string(), "2,5 eV".to_string()];
+    for gut in ["1/n", " 1 / N ", "$1/n$", "2.5eV.", "2,5 ev"] {
+        assert!(getippt_richtig(&erwartet, gut), "{gut}");
+    }
+    for falsch in ["", " ", "n", "1/n^2", "25 eV"] {
+        assert!(!getippt_richtig(&erwartet, falsch), "{falsch}");
+    }
+}
+
+/// PP6 „nur MC“: only cards with a multiple choice form, each as one, also when it is past it,
+/// and no own keywords first.
+#[test]
+fn the_round_on_the_way_is_only_multiple_choice_without_keywords() {
+    let f = fix(None);
+    let mc = f.mc(&[1]);
+    let frei = f.formel_knoten("a = b", ":::mc\n- [x] ja\n- [ ] nein\n:::");
+    let frei_id: Id = frei.parse().unwrap();
+    f.antworte(frei_id, &[0]);
+    f.antworte(frei_id, &[0]);
+    let ohne = f.formel_knoten("c = d", "");
+    assert!(
+        f.karte(frei_id).optionen.is_empty(),
+        "normally past multiple choice"
+    );
+
+    let runde = wiederholen_unterwegs(&f.v, um("2026-12-31", "10:00")).unwrap();
+    let ids: Vec<&str> = runde.karten.iter().map(|k| k.id.as_str()).collect();
+    assert!(ids.contains(&mc.to_string().as_str()) && ids.contains(&frei.as_str()));
+    assert!(!ids.contains(&ohne.as_str()));
+    for k in &runde.karten {
+        assert!(!k.optionen.is_empty() && !k.stichworte_zuerst && k.auftrag.is_empty());
+    }
+    // The normal round is as before.
+    let normal = wiederholen_heute(&f.v, um("2026-12-31", "10:00")).unwrap();
+    assert!(normal.karten.iter().any(|k| k.id == ohne));
+}
+
+#[test]
+fn a_card_knows_its_topic_for_not_understanding_it() {
+    let f = fix(None);
+    let id = f.formel_knoten("a = b", "");
+    assert_eq!(
+        f.karte(id.parse().unwrap()).thema,
+        Some(f.thema.to_string())
+    );
 }
