@@ -2468,6 +2468,7 @@ pub mod protokoll;
 mod sammeln;
 pub use sammeln::formeln_falten;
 pub mod schau;
+pub mod spalten;
 pub mod sprechen;
 mod stunde;
 pub mod ueberarbeiten;

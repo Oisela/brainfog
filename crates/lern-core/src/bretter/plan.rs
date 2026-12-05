@@ -241,7 +241,16 @@ pub struct LektionPlan {
 }
 
 /// The roles a step of the plan may carry (LK1): the arc of a lesson.
-pub const ROLLEN: [&str; 6] = ["einstieg", "bild", "kern", "beispiel", "selbst", "probe"];
+pub const ROLLEN: [&str; 7] = [
+    "einstieg",
+    "bild",
+    "kern",
+    "beispiel",
+    "selbst",
+    "probe",
+    // KW5: a chapter of a lesson on several chapters; its parts are its sections.
+    super::spalten::KAPITEL,
+];
 
 /// Longest line of the sketch, in characters.
 pub const MAX_SKIZZE_ZEILE: usize = 160;
@@ -774,8 +783,15 @@ pub fn vorbereiten(
          Dazu zwei, drei Fragen am Anfang, Multiple Choice, je eine Zeile zu einem Schritt, \
          ob er ihn schon kann:\n\
          F<Nummer des Schritts>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
-         Höchstens 7 Schritte mit je 1 bis 4 Teilen, jede Zeile kurz; LaTeX in $…$ nur in den \
-         Fragen und Antworten.\n\
+         Wenige große Schritte, drei bis fünf, jeder ein ganzer Abschnitt und eine Kachel (KW5): \
+         Alles, was zum Abschnitt gehört, steht in seiner Kachel, auch das Applet und das \
+         Beispiel; aus dem Skriptum nennst du nur die Stelle, nicht seinen Text. Jede Zeile \
+         kurz; LaTeX in $…$ nur in den Fragen und Antworten.\n\
+         Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
+         `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
+         fünf je Kapitel, jeder eine Kachel. Die Kapitel stehen dann als Spalten nebeneinander \
+         (Kachel 2.1, 2.2 …), und die Fragen am Anfang beziehen sich auf den Schritt, also \
+         das Kapitel.\n\
          {themenliste}\
          Danach baust du zu jedem Schritt des Plans einen Abschnitt, mit `plan` {plan} und \
          seinem `punkt` (Schritt 1 ist `punkt` 0). Die Kachel eines Schritts mit der Rolle \
@@ -2986,6 +3002,9 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             &l.plan,
             l.bei.map(|(s, _)| s),
             fertig,
+            l.skizze
+                .as_ref()
+                .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen)),
             &mut schritte,
         )?;
     }

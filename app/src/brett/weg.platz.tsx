@@ -17,7 +17,7 @@ import "./weg.css";
 // „prüfungsrelevant“ when the core counts the topic as often asked (KW10).
 
 type Punkt = {
-  nummer: number;
+  nummer: string;
   titel: string;
   zustand: string;
   kiste: Kiste;
@@ -62,19 +62,21 @@ export const skriptZeile = (q: Quelle): string | null =>
 
 export function Weg({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);
-  const [fehler, setFehler] = useState<{ nummer: number; text: string } | null>(null);
+  const [fehler, setFehler] = useState<{ nummer: string; text: string } | null>(null);
   if (plan?.ablauf !== "lektion") return null;
   // KW3: every big tile, at any time, also once the lesson ended. The core moves the lesson.
-  const tu = (nummer: number, f: () => Promise<void>) => () => {
+  const tu = (nummer: string, f: () => Promise<void>) => () => {
     setFehler(null);
     f().catch((e) => setFehler({ nummer, text: String(e) }));
   };
+  // The step the core moves: a chapter's section „2.1“ starts at its chapter, step 2.
   const menue = (p: Punkt) => {
+    const n = Number.parseInt(p.nummer, 10);
     const el = stand.elemente.find((e) => e.id === p.hauptkachel);
-    const rest = !!plan.abschnitte && (plan.abspiel_bis == null || p.nummer - 1 < plan.abspiel_bis);
+    const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
-        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, p.nummer, false))}>
+        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, false))}>
           Von hier weiter
         </button>
         <button
@@ -93,7 +95,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
           </button>
         )}
         {rest && (
-          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, p.nummer))}>
+          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, n))}>
             Rest neu bauen
           </button>
         )}
