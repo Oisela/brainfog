@@ -30,12 +30,14 @@ Alles, was seit 0.8.21 auf `main` gemergt ist. **Nur Linux:** Windows bleibt ges
 
 - Übung: Aufgabe ganz aufs Brett, erst lesen, dann fragen (UE6, brainfog#101); „Theorie zuerst“ als kurze Lektion vor Teil a (UE5, brainfog#124); Lösungsblatt als Zentrum, Lösung vorab verdeckt (LZ1, brainfog#119); Sprung zu einem Blatt-Ziel nimmt die Teilaufgabe mit (brainfog#126).
 - Lektion läuft von selbst, ein Knopf Anhalten/Weiter, größere Blöcke (LA1, brainfog#111); Lehrskizze vor dem Plan, Ziel im Lektion-Fenster (LK1, LK7, brainfog#127, brainfog#131).
+- Tutor redet kürzer bei Aktionen, Redemenge einstellbar (RM1, brainfog#103); größere Vorbereitung im Hintergrund, Start wenn fertig (BG1, brainfog#133).
 - Tempo-Regler steuert Stimme und Pause nach dem Satz (TP1, brainfog#112).
 - Schieber der Erklär-Kacheln bedienbar, Werte an den Tutor (AP1, brainfog#115, brainfog#116).
 - Fortschritt: Übungen zählen in die Themen-Stufe (PF2, brainfog#134) und folgen Übung und Tafel sofort (PF1, brainfog#110); Übungen wiederholen auf Heute (brainfog#121).
 - Tutor wartet, solange niemand auf dem Brett ist, Chip „wartet“ und „Antwort fertig“ (SL2, brainfog#114).
 - Brett: Kachel beim Neuzeichnen verschwommen, „Von hier weiter“, Zug ohne Block gibt sie frei (KU1, brainfog#122, brainfog#129); Formeln im selben Zug in einer Kachel (FG1, brainfog#128).
 - Feedback-Dialog geht beim Senden sofort zu (L5, brainfog#58).
+- Im Hintergrund: Zeitmessungen ins App-Log und auf Einblick (brainfog#135).
 - Kleinigkeiten der Nacht: Doku, Strg+Z-Hinweis, `\leq`, Live-Puls (brainfog#125).
 
 ## v0.8.21 (5. Dezember 2026)
