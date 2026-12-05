@@ -187,3 +187,54 @@ describe("Weg der Lektion (KW2)", () => {
     expect(skriptZeile({ datei: "D" })).toBeNull();
   });
 });
+
+describe("Weg der Theorie in der Übung (KW7b)", () => {
+  const UEBUNG: PlanStand = {
+    plan: "P",
+    ablauf: "uebung",
+    fertig: false,
+    selbst: false,
+    schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    theorie: [
+      {
+        titel: "a1",
+        stand: "aktuell",
+        teile: [],
+        weg: {
+          nummer: 1,
+          hauptkachel: "K1",
+          zustand: "aktuell",
+          nebenkacheln: [],
+          platz: [10, 0, 96, 54],
+          quelle: { datei: "D", seite: 41 },
+        },
+      },
+      {
+        titel: "a2",
+        stand: "kommend",
+        teile: [],
+        weg: { nummer: 2, zustand: "kommt", nebenkacheln: [], platz: [10, 58, 96, 54] },
+      },
+    ],
+  };
+
+  it("shows the theory tiles as a way: line, the one to come dashed with its number, the script line", async () => {
+    await zeige(UEBUNG);
+    // The laid tile wears „a1“ from its side-tile head; only the one to come carries a number here.
+    const nummern = [...box.querySelectorAll(".weg-nummer")].map((n) => n.textContent);
+    expect(nummern).toEqual(["a2"]);
+    const platzhalter = box.querySelector(".weg-platzhalter");
+    expect(platzhalter?.textContent).toBe("a2");
+    const linien = box.querySelectorAll(".weg-linien line");
+    expect(linien).toHaveLength(1);
+    expect(linien[0].hasAttribute("data-kommt")).toBe(true);
+    expect(box.querySelector(".weg-skript")?.textContent).toBe("Skriptum S. 41");
+    // The menu of a lesson's tile („Von hier weiter“) is not for the exercise.
+    expect(box.textContent).not.toContain("Von hier weiter");
+  });
+
+  it("draws nothing in an exercise without theory", async () => {
+    await zeige({ ...UEBUNG, theorie: undefined });
+    expect(box.querySelector(".weg-linien")).toBeNull();
+  });
+});

@@ -14,7 +14,9 @@ import "./weg.css";
 // KW2: a lesson of big tiles shows as a way. The core (KW1, `plan::stand`) says per step its
 // number, main tile, state and place; here it is only drawn: number and line from tile to tile,
 // a dashed placeholder for a step to come, a paler tile that was there before, and the mark
-// „prüfungsrelevant“ when the core counts the topic as often asked (KW10).
+// „prüfungsrelevant“ when the core counts the topic as often asked (KW10). KW7b: in an exercise
+// the theory of the part (`plan.theorie`, one or two tiles beside the sheet) shows the same way,
+// without the menu; a laid tile already wears its number (a1) above it (`nebenkachel.platz`).
 
 type Punkt = {
   nummer: number;
@@ -63,7 +65,8 @@ export const skriptZeile = (q: Quelle): string | null =>
 export function Weg({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);
   const [fehler, setFehler] = useState<{ nummer: number; text: string } | null>(null);
-  if (plan?.ablauf !== "lektion") return null;
+  const uebung = plan?.ablauf === "uebung";
+  if (!plan || (plan.ablauf !== "lektion" && !uebung)) return null;
   // KW3: every big tile, at any time, also once the lesson ended. The core moves the lesson.
   const tu = (nummer: number, f: () => Promise<void>) => () => {
     setFehler(null);
@@ -101,7 +104,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
       </div>
     );
   };
-  const punkte = wegPunkte(plan.schritte, kisten);
+  const punkte = wegPunkte(uebung ? (plan.theorie ?? []) : plan.schritte, kisten);
   if (!punkte.length) return null;
   return (
     <>
@@ -139,14 +142,16 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 style={{ left: x, top: y, width: b, height: h }}
               />
             )}
-            <span
-              className="weg-nummer"
-              data-zustand={p.zustand}
-              style={{ left: x, top: y }}
-              aria-label={`Punkt ${p.nummer}`}
-            >
-              {p.nummer}
-            </span>
+            {!(uebung && p.liegt) && (
+              <span
+                className="weg-nummer"
+                data-zustand={p.zustand}
+                style={{ left: x, top: y }}
+                aria-label={`Punkt ${uebung ? p.titel : p.nummer}`}
+              >
+                {uebung ? p.titel : p.nummer}
+              </span>
+            )}
             {p.liegt && p.zustand === "war_dran" && (
               <span className="weg-marke" style={{ left: x + b, top: y }}>
                 war schon dran
@@ -157,7 +162,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 prüfungsrelevant
               </span>
             )}
-            {p.liegt && menue(p)}
+            {p.liegt && !uebung && menue(p)}
             {p.liegt && zeile && (
               <button
                 type="button"
