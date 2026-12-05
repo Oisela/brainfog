@@ -19,7 +19,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::Verdicts;
 use crate::error::{io, Error, Result};
 
-/// ß or ss (Einstellungen › Schreiben). ß is the default (der Nutzer studies in Vienna).
+/// ß or ss (Einstellungen › Schreiben). ß is the default, as in Austrian German.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
