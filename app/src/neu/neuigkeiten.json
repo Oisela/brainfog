@@ -46,11 +46,6 @@
       "satz": "Für jede Rolle stellst du Modell und Aufwand selbst ein, in den Einstellungen unter Verbindungen."
     },
     {
-      "id": "verbindung-wechsel",
-      "titel": "Wechsel bei Limit",
-      "satz": "Ist bei einer Verbindung das Limit erreicht, wechselt die App zur nächsten."
-    },
-    {
       "id": "modell-nach-neustart",
       "titel": "Modell bleibt sichtbar",
       "satz": "Welches Modell geantwortet hat, siehst du auch im Live-Modus und nach einem Neustart."

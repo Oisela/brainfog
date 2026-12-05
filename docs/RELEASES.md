@@ -35,7 +35,7 @@ Alles, was seit 0.8.19 auf `main` gemergt ist. **Nur Linux:** Der Windows-Bau sc
 - Brett-Layout entzerrt: Kacheln, Pfeile und Beschriftungen (BL1, BL2, brainfog#39, brainfog#43).
 - PDF zoomen mit Strg und Mausrad oder Pinch (PZ1, brainfog#40).
 - Gemini-Live-Stimme wählbar (brainfog#44); Live-Tafel mit Mindestgröße und Matrix-Prüfung (brainfog#34).
-- Modell und Aufwand je Rolle in den Einstellungen (brainfog#46); Wechsel zur nächsten Verbindung bei Limit; gemeldetes Modell im Live-Modus und nach Neustart (MA2, brainfog#42).
+- Modell und Aufwand je Rolle in den Einstellungen (brainfog#46); gemeldetes Modell im Live-Modus und nach Neustart (MA2, brainfog#42).
 - Rechenwerkzeug `rechnen` für Tutor und Brücke (brainfog#51).
 - Im Hintergrund: KI-Aufrufe des Schreib-Coachs, noch ohne Oberfläche (brainfog#45); Markierungen eines Textes und Stand seiner Abgabe in CLI und Brücke (brainfog#49); der alte Starter-Eintrag unter Linux wird ersetzt, damit nur ein Symbol in der Leiste bleibt (brainfog#47).
 
