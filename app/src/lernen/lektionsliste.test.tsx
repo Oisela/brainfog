@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FILTER_KEY } from "./Lektionsliste";
 import { appZustand } from "../buehne/zustand";
 import type { FachKern } from "./liste";
 import { Lektionsliste } from "./Lektionsliste";
 import { StartWahl } from "./StartWahl";
 import { stand } from "./testdaten";
 import type { LektionKurz, Stufe } from "./typen";
+
+beforeEach(() => localStorage.clear());
 
 async function zeige(el: ReactElement) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -136,13 +139,38 @@ describe("Lektionsliste", () => {
     await tippe(suche, "miller");
     await tippe(suche, "brillouin");
     expect(v.wurzel.textContent).toContain("Keine Lektion passt zu „brillouin“");
-    await klick(v.knopf("Suche leeren"));
+    await klick(v.knopf("Filter leeren"));
     expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(3);
     await klick(v.knopf("Aufgaben"));
     expect([...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.textContent)).toEqual([
       expect.stringContaining("Altaufgabe zur Kette"),
     ]);
     v.weg();
+  });
+
+  it("hides what is done with \"Nur offen\", shows only old tasks on demand, and remembers the choice", async () => {
+    const fertig = (l: LektionKurz): LektionKurz => ({ ...l, abgeschlossen: true });
+    const liste = [
+      fertig(lektion("L-A", "Fertige Lektion", "T-GITTER")),
+      lektion("L-B", "Offene Lektion", "T-GITTER"),
+      lektion("L-C", "Alte Prüfung", "T-GITTER", "C", "altaufgabe"),
+      lektion("L-D", "Eine Übung", "T-GITTER", "C", "uebung"),
+    ];
+    const v = await zeige(<Lektionsliste {...leer} liste={liste} />);
+    const zeilen = () => [...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.textContent ?? "");
+    expect(zeilen().join()).toContain("Fertige Lektion");
+    await klick(v.knopf("Nur offen"));
+    expect(zeilen().join()).not.toContain("Fertige Lektion");
+    expect(zeilen().join()).toContain("Offene Lektion");
+    await klick(v.knopf("Altaufgaben"));
+    expect(zeilen()).toEqual([expect.stringContaining("Alte Prüfung")]);
+    v.weg();
+    // A new list starts as it was left.
+    const w = await zeige(<Lektionsliste {...leer} liste={liste} />);
+    expect(w.knopf("Nur offen")?.getAttribute("aria-pressed")).toBe("true");
+    expect(w.knopf("Altaufgaben")?.getAttribute("aria-pressed")).toBe("true");
+    expect(JSON.parse(localStorage.getItem(FILTER_KEY)!)).toEqual({ art: "altaufgaben", nurOffen: true });
+    w.weg();
   });
 
   it("puts the running lesson on top with one main button, and marks its row", async () => {
