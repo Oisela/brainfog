@@ -741,6 +741,40 @@ mod tests {
         );
     }
 
+    /// TE5: a staged turn of Gemini Live reaches the line of the chat with the same fields as the
+    /// API and the subscription.
+    #[test]
+    fn a_gemini_live_turn_writes_aufrufe_and_kontext_tokens() {
+        let (_d, v) = vault();
+        let mut c = chat(&v, &[]);
+        let mut z = super::super::LiveZug::default();
+        z.werkzeuge(&["brett_lege".into()], 100, 700, &[false]);
+        z.verbrauch(900, 52_000, 120);
+        z.gesagt(950);
+        c.antwort(
+            &v,
+            "Feld?",
+            "A",
+            "gemini-live",
+            "",
+            Some(&z.messung(1_000, "gemini-live")),
+        )
+        .unwrap();
+        let tutor = ereignisse(&v)
+            .into_iter()
+            .find(|z| z.get("rolle").and_then(|r| r.as_str()) == Some("tutor"))
+            .unwrap();
+        assert_eq!(tutor["werkzeug_runden"], 1);
+        assert_eq!(tutor["erstes_wort_ms"], 950);
+        assert_eq!(tutor["aufrufe"][0]["werkzeug"], "brett_lege");
+        assert_eq!(tutor["runden"][0]["kontext_tokens"], 52_000);
+        let zeile = crate::applog::letzte(&v, 1).pop().unwrap();
+        assert!(
+            zeile.contains("Aufruf 1 0.9 s (52000 Kontext, 120 aus)"),
+            "{zeile}"
+        );
+    }
+
     /// TW2: the first tile over the subscription: played ahead, else the first block not refused.
     #[test]
     fn the_first_tile_is_the_first_step_ahead_or_the_first_block_that_held() {

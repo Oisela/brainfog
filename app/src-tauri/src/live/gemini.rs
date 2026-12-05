@@ -26,7 +26,7 @@ use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
 use crate::tutor_frei::{frage_kontext, fuer_modell, merke, FreiKontext};
 use crate::AppState;
-use lern_core::gefuehrt::Messung;
+use lern_core::gefuehrt::{LiveZug, Messung};
 
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct LiveTurn {
@@ -110,6 +110,11 @@ async fn gemini_key(app: &tauri::AppHandle) -> Result<String, GeminiEnde> {
     Err(GeminiEnde::Ausweichen)
 }
 
+/// Milliseconds since `beginn`, as the log fields count them.
+fn ms_seit(beginn: Instant) -> u32 {
+    u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn gemini_loop<S, R, F, M, T, K>(
     mut mic: Box<dyn Aufnahme>,
@@ -130,7 +135,7 @@ where
     F: FnMut(DateTime<FixedOffset>) -> Result<TutorKasten, String>,
     K: Fn() -> bool,
     M: FnMut(Meldung),
-    T: FnMut(&str, &str, DateTime<FixedOffset>, &TutorKasten) -> Result<(), String>,
+    T: FnMut(&str, &str, DateTime<FixedOffset>, &TutorKasten, Messung) -> Result<(), String>,
 {
     let _stiller = Stiller(Arc::clone(&output));
     let mut tick = tokio::time::interval(Duration::from_millis(40));
@@ -141,6 +146,10 @@ where
     let mut question = String::new();
     let mut answer = String::new();
     let mut first_call = true;
+    // The turn as it is measured (TE5): from the first heard word to its end, the same fields
+    // as for the API and the subscription (`lern_core::gefuehrt::LiveZug`).
+    let mut zug = LiveZug::default();
+    let mut zug_beginn = Instant::now();
     let mut tor = EchoTor::neu(regeln);
     let mut stimme_bis = Instant::now();
 
@@ -148,14 +157,20 @@ where
                          answer: &mut String,
                          first_call: &mut bool,
                          since: &mut DateTime<FixedOffset>,
-                         tools: &mut TutorKasten|
+                         tools: &mut TutorKasten,
+                         zug: &mut LiveZug,
+                         zug_beginn: &mut Instant|
      -> Result<(), GeminiEnde> {
         if !question.is_empty()
             || !answer.is_empty()
             || !tools.karten().is_empty()
             || !tools.vorhaben().is_empty()
         {
-            runde_fertig(question, answer, *since, tools).map_err(|_| GeminiEnde::Ausweichen)?;
+            let dauer = ms_seit(*zug_beginn);
+            let messung = std::mem::take(zug).messung(dauer, GEMINI_LIVE_MODELL);
+            runde_fertig(question, answer, *since, tools, messung)
+                .map_err(|_| GeminiEnde::Ausweichen)?;
+            *zug_beginn = Instant::now();
             question.clear();
             answer.clear();
             *first_call = true;
@@ -216,13 +231,17 @@ where
                         activity = Instant::now();
                         // New user speech while a model answer was already in flight closes that turn.
                         if !answer.is_empty() {
-                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools)?;
+                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
+                        }
+                        if question.is_empty() {
+                            zug_beginn = Instant::now();
                         }
                         question.push_str(&fragment);
                         melde(Meldung::Teil { text: question.clone() });
                     }
                     Live::Gesagt(fragment) => {
                         activity = Instant::now();
+                        zug.gesagt(ms_seit(zug_beginn));
                         answer.push_str(&fragment);
                         melde(Meldung::Teil { text: answer.clone() });
                     }
@@ -232,21 +251,27 @@ where
                             tools = tools.mit_auftrag(&question);
                             first_call = false;
                         }
+                        let von = ms_seit(zug_beginn);
                         tokio::time::timeout(Duration::from_secs(10), sender.antworte(&mut tools, &calls))
                             .await
                             .map_err(|_| GeminiEnde::Ausweichen)?
                             .map_err(|_| GeminiEnde::Ausweichen)?;
+                        let namen: Vec<String> = calls.iter().map(|c| c.name.clone()).collect();
+                        zug.werkzeuge(&namen, von, ms_seit(zug_beginn), &[]);
+                    }
+                    Live::Verbrauch { kontext_tokens, aus_tokens } => {
+                        zug.verbrauch(ms_seit(zug_beginn), kontext_tokens, aus_tokens);
                     }
                     Live::Unterbrochen => {
                         activity = Instant::now();
                         output.still();
                         if !answer.is_empty() {
-                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools)?;
+                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
                             melde(Meldung::Nichts);
                         }
                     }
                     Live::Fertig => {
-                        abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools)?;
+                        abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
                         melde(Meldung::Nichts);
                     }
                     Live::Kosten(_) => {} // Already booked by LiveEmpfaenger.
@@ -332,7 +357,7 @@ async fn conversation(
         |m| {
             let _ = kanal.send(m);
         },
-        |question, answer, seit, tools| {
+        |question, answer, seit, tools, messung| {
             // RM1: the model heard it already (its prompt says so); the next session starts with it.
             let _ = lern_core::redemenge::befolge(&vault, question);
             if !question.is_empty() || !answer.is_empty() {
@@ -345,12 +370,9 @@ async fn conversation(
                     answer,
                     GEMINI_LIVE_MODELL,
                     "",
-                    // MA2: the live session ran on the model the server accepted at setup; nothing
-                    // is timed here, the log only names it.
-                    Some(&Messung {
-                        gemeldet: Some(GEMINI_LIVE_MODELL.into()),
-                        ..Messung::default()
-                    }),
+                    // MA2/TE5: the model the server accepted at setup, and the turn as measured
+                    // (time, tools, what the model read and wrote).
+                    Some(&messung),
                 )?;
             }
             // FW1: a larger formula the voice said stands on the board too; a failure only loses the tile.
@@ -754,6 +776,10 @@ mod tests {
                 Ok(Some(Live::Werkzeuge(calls.clone()))),
                 Ok(Some(Live::Ton(vec![0x00, 0x40, 0x00, 0xc0]))),
                 Ok(Some(Live::Gesagt("Ich habe es angelegt.".into()))),
+                Ok(Some(Live::Verbrauch {
+                    kontext_tokens: 52_000,
+                    aus_tokens: 90,
+                })),
                 Ok(Some(Live::Unterbrochen)),
                 Ok(Some(Live::Fertig)),
                 Ok(None),
@@ -776,6 +802,7 @@ mod tests {
         let ende = Arc::new(AtomicBool::new(false));
         let mut meldungen = Vec::new();
         let mut runden = Vec::new();
+        let mut messungen = Vec::new();
 
         let vault_neu = vault.clone();
         let skills_neu = skills.clone();
@@ -790,8 +817,9 @@ mod tests {
             &Regeln::default(),
             || true,
             |m| meldungen.push(m),
-            |q, a, _, _| {
+            |q, a, _, _, m| {
                 runden.push((q.to_string(), a.to_string()));
+                messungen.push(m);
                 Ok(())
             },
         ));
@@ -814,6 +842,19 @@ mod tests {
             )]
         );
         assert!(meldungen.contains(&Meldung::Nichts));
+        // TE5: the turn is measured like the others: tools, what the model read, first word.
+        assert_eq!(messungen.len(), 1);
+        let m = &messungen[0];
+        assert!(m.zeiten);
+        assert_eq!(m.gemeldet.as_deref(), Some(GEMINI_LIVE_MODELL));
+        assert_eq!(m.werkzeug_runden, 2);
+        assert!(m.aufrufe.iter().all(|a| a.werkzeug == "brett_lege"));
+        assert_eq!(m.runden.len(), 1);
+        assert_eq!(
+            (m.runden[0].kontext_tokens, m.runden[0].aus_tokens),
+            (52_000, 90)
+        );
+        assert!(m.erstes_wort_ms.is_some());
     }
 
     #[test]
