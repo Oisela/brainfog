@@ -29,8 +29,15 @@ pub fn hat_kapitel(rollen: &[String]) -> bool {
 
 /// The tiles of the lesson in play order. `rollen` is the sketch's, one per step or empty.
 pub fn weg(schritte: &[WbPlanSchritt], rollen: &[String]) -> Vec<WegKachel> {
-    if !hat_kapitel(rollen) {
-        return (0..schritte.len())
+    let teile: Vec<usize> = schritte.iter().map(|s| s.teile.len()).collect();
+    weg_aus_zahlen(&teile, hat_kapitel(rollen))
+}
+
+/// [`weg`] from the number of parts of each step, which is all the way needs (`plan::stand`
+/// has the steps as `PlanPunkt`, not as `WbPlanSchritt`).
+pub fn weg_aus_zahlen(teile: &[usize], kapitel: bool) -> Vec<WegKachel> {
+    if !kapitel {
+        return (0..teile.len())
             .map(|s| WegKachel {
                 nummer: (s + 1).to_string(),
                 spalte: 0,
@@ -41,8 +48,8 @@ pub fn weg(schritte: &[WbPlanSchritt], rollen: &[String]) -> Vec<WegKachel> {
             .collect();
     }
     let mut weg = Vec::new();
-    for (s, schritt) in schritte.iter().enumerate() {
-        if schritt.teile.is_empty() {
+    for (s, &n) in teile.iter().enumerate() {
+        if n == 0 {
             // A chapter without sections is one tile in its column.
             weg.push(WegKachel {
                 nummer: (s + 1).to_string(),
@@ -53,7 +60,7 @@ pub fn weg(schritte: &[WbPlanSchritt], rollen: &[String]) -> Vec<WegKachel> {
             });
             continue;
         }
-        for t in 0..schritt.teile.len() {
+        for t in 0..n {
             weg.push(WegKachel {
                 nummer: format!("{}.{}", s + 1, t + 1),
                 spalte: s,

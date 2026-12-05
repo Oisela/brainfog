@@ -2853,6 +2853,9 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             &l.plan,
             l.bei.map(|(s, _)| s),
             fertig,
+            l.skizze
+                .as_ref()
+                .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen)),
             &mut schritte,
         )?;
     }
