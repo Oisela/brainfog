@@ -2591,7 +2591,13 @@ pub fn nebenkachel(
     ) else {
         return Ok(None);
     };
-    let (Some((schritt, _)), Some(haupt)) = (l.bei, hauptkachel(&log)) else {
+    let Some((schritt, _)) = l.bei else {
+        return Ok(None);
+    };
+    // The main tile of the way (KW1: its Erklärkachel, else the first of its first block).
+    let weg = stand(vault, brett)?
+        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    let Some(haupt) = weg.or_else(|| hauptkachel(&log)) else {
         return Ok(None);
     };
     let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
