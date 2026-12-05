@@ -63,6 +63,8 @@ fn the_open_step_shows_what_the_learner_sees_and_nothing_more() {
     assert_eq!(l.lektion.titel.as_deref(), Some("Federpendel (Beispiel)"));
     assert!(l.fach.unwrap().titel.is_some() && l.thema.unwrap().titel.is_some());
     assert_eq!((l.stufe.as_deref(), l.minuten), (Some("H"), 30));
+    // A log without `tiefe` (an older app) is a full hour.
+    assert_eq!(l.tiefe, "voll");
     let s = l.schritt.unwrap();
     assert_eq!((s.id.as_str(), s.nummer, l.schritte), ("s-ansatz", 2, 5));
     assert_eq!(s.knoten.len(), 2);

@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use crate::bretter::uebung::blatt::{self as uebungsblatt, OffeneUebung};
 use crate::heute::{self, Einstieg};
 use crate::log::{self, Event};
+use crate::tiefe::Tiefe;
 use crate::tutorsicht::{self, Lage};
 use crate::{buehne, lektion, objekte, steuerung, Id, Result, Vault};
 
@@ -58,6 +59,9 @@ pub struct Laufend {
     pub thema: Option<Bezug>,
     /// Coach level of the session: `C`, `H` or `A`.
     pub stufe: Option<String>,
+    /// How deep the learner wanted this hour: `voll`, `knapp` or `wichtigstes`. Missing in the log
+    /// of an older app: `voll`.
+    pub tiefe: String,
     pub sitzung: String,
     pub begonnen: String,
     pub minuten: i64,
@@ -109,6 +113,9 @@ impl Laufend {
         }
         if let Some(th) = &self.thema {
             t.push_str(&format!("Thema: {}\n", name(th)));
+        }
+        if let Ok(tiefe) = self.tiefe.parse::<Tiefe>() {
+            t.push_str(&format!("Tiefe: {} ({})\n", self.tiefe, tiefe.satz()));
         }
         match &self.schritt {
             Some(s) => t.push_str(&format!(
@@ -351,6 +358,11 @@ pub fn laufend(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Option<Lau
         fach: feld("fach").map(|f| bezug(vault, f)),
         thema,
         stufe: text(start, "stufe").map(str::to_string),
+        tiefe: text(start, "tiefe")
+            .and_then(|t| t.parse::<Tiefe>().ok())
+            .unwrap_or_default()
+            .as_str()
+            .to_string(),
         sitzung: text(start, "sitzung").unwrap_or_default().to_string(),
         begonnen: text(start, "t").unwrap_or_default().to_string(),
         minuten: (jetzt - begonnen).num_minutes().max(0),

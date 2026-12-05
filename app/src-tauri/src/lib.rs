@@ -22,6 +22,7 @@ use lern_core::lernen::{
 };
 use lern_core::log;
 use lern_core::probepruefung::{self, Auswertung, Fehlertyp};
+use lern_core::tiefe::{Tiefe, TiefeVorschlag};
 use lern_core::uebersicht::{self, Kaputt, Uebersicht, Wirkung};
 use lern_core::{Id, Vault};
 use serde::{Deserialize, Serialize};
@@ -125,6 +126,21 @@ pub fn lektion_starten(
     stufe: Option<&str>,
     t_ms: f64,
 ) -> Result<Stand, String> {
+    lektion_starten_mit(state, lektion, stufe, None, t_ms)
+}
+
+/// [`lektion_starten`] with the depth the learner chose for the hour (`voll` without one).
+pub fn lektion_starten_mit(
+    state: &AppState,
+    lektion: &str,
+    stufe: Option<&str>,
+    tiefe: Option<&str>,
+    t_ms: f64,
+) -> Result<Stand, String> {
+    let tiefe: Tiefe = tiefe
+        .map(|t| t.parse::<Tiefe>())
+        .transpose()?
+        .unwrap_or_default();
     let vault = aktueller_vault(state)?;
     let id: Id = lektion
         .parse()
@@ -134,7 +150,8 @@ pub fn lektion_starten(
         .transpose()?;
     let mut guard = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
     let (sitzung, stand) =
-        Lernsitzung::starte(&vault, id, stufe, lernen::zeit(t_ms)).map_err(fehler)?;
+        Lernsitzung::starte_mit(&vault, id, stufe, tiefe, None, lernen::zeit(t_ms))
+            .map_err(fehler)?;
     if let Some(mut alt) = guard.replace(sitzung) {
         // Already ended is fine; anything else must not block the new lesson.
         let _ = alt.aktion(Aktion::Abbruch, lernen::zeit(t_ms));
@@ -1120,9 +1137,18 @@ async fn lektion_start(
     state: State<'_, AppState>,
     lektion: String,
     stufe: Option<String>,
+    tiefe: Option<String>,
     t: f64,
 ) -> Result<Stand, String> {
-    lektion_starten(&state, &lektion, stufe.as_deref(), t)
+    lektion_starten_mit(&state, &lektion, stufe.as_deref(), tiefe.as_deref(), t)
+}
+
+/// What the plan suggests for the depth of an hour, with the reason; `None` while no exam is near.
+#[tauri::command]
+async fn tiefe_vorschlag(state: State<'_, AppState>) -> Result<Option<TiefeVorschlag>, String> {
+    let vault = aktueller_vault(&state)?;
+    lern_core::tiefe::vorschlag(&vault, chrono::Local::now().date_naive())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1898,6 +1924,7 @@ pub fn run() {
             einblick::einblick_stand,
             lektionen,
             lektion_start,
+            tiefe_vorschlag,
             lektion_aktion,
             lektion_stand,
             lektion_voraussetzungen,

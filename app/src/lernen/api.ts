@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Voraussetzung } from "../../../typen/Voraussetzung";
-import type { Aktion, AppletDaten, LektionKurz, Stand, Stufe } from "./typen";
+import type { Aktion, AppletDaten, LektionKurz, Stand, Stufe, Tiefe, TiefeVorschlag } from "./typen";
 
 /**
  * The lesson commands of the shell (`app/src-tauri/src/lib.rs`). Kept as an interface so the
@@ -9,7 +9,9 @@ import type { Aktion, AppletDaten, LektionKurz, Stand, Stufe } from "./typen";
  */
 export interface LernApi {
   lektionen(): Promise<LektionKurz[]>;
-  start(lektion: string, stufe: Stufe | null, t: number): Promise<Stand>;
+  start(lektion: string, stufe: Stufe | null, t: number, tiefe?: Tiefe): Promise<Stand>;
+  /** What the plan suggests for the depth of the hour; optional so fakes need not know it. */
+  tiefeVorschlag?(): Promise<TiefeVorschlag | null>;
   aktion(aktion: Aktion, t: number): Promise<Stand>;
   /** The running lesson, e.g. after coming back to "Lernen". */
   stand(t: number): Promise<Stand | null>;
@@ -22,7 +24,8 @@ export interface LernApi {
 
 export const tauriLernApi: LernApi = {
   lektionen: () => invoke<LektionKurz[]>("lektionen"),
-  start: (lektion, stufe, t) => invoke<Stand>("lektion_start", { lektion, stufe, t }),
+  start: (lektion, stufe, t, tiefe) => invoke<Stand>("lektion_start", { lektion, stufe, tiefe: tiefe ?? null, t }),
+  tiefeVorschlag: () => invoke<TiefeVorschlag | null>("tiefe_vorschlag"),
   aktion: (aktion, t) => invoke<Stand>("lektion_aktion", { aktion, t }),
   stand: (t) => invoke<Stand | null>("lektion_stand", { t }),
   applet: (key) => invoke<AppletDaten | null>("applet_quelle", { key }),

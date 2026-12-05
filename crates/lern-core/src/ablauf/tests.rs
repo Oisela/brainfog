@@ -154,7 +154,7 @@ fn start_logs_mode_level_and_session() {
     assert_eq!(
         letztes(&s),
         json!({"art": "start", "lektion": LEKTION, "modus": "lern",
-               "sitzung": SITZUNG, "stufe": "H"})
+               "sitzung": SITZUNG, "stufe": "H", "tiefe": "voll"})
     );
     let a = s.ansicht();
     assert_eq!(a.phase, Phase::Einleitung);

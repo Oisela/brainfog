@@ -85,6 +85,35 @@ fn start_writes_the_start_event_into_the_vault() {
 }
 
 #[test]
+fn the_depth_of_the_hour_goes_into_the_start_event_and_wo_bin_ich() {
+    use crate::tiefe::Tiefe;
+    let (_d, vault) = vault();
+    // Without a choice: `voll`, written all the same, so the log says what the hour was.
+    let (_l, _) = starte(&vault, None);
+    assert_eq!(sitzungs_log(&vault)[0]["tiefe"], "voll");
+    let (_d2, vault) = self::vault();
+    Lernsitzung::starte_mit(
+        &vault,
+        LEKTION.parse().unwrap(),
+        None,
+        Tiefe::Knapp,
+        None,
+        s(0),
+    )
+    .unwrap();
+    assert_eq!(sitzungs_log(&vault)[0]["tiefe"], "knapp");
+    let w = crate::wobinich::laufend(&vault, chrono::Local::now().fixed_offset())
+        .unwrap()
+        .unwrap();
+    assert_eq!(w.tiefe, "knapp");
+    assert!(
+        w.als_text().contains("Tiefe: knapp (Nur die Kernideen"),
+        "{}",
+        w.als_text()
+    );
+}
+
+#[test]
 fn the_level_comes_from_the_progress_log() {
     let (_d, vault) = vault();
     fortschritt::melde_stufe(&vault, LEKTION, fortschritt::Stufe::AVorlaeufig, "test").unwrap();
