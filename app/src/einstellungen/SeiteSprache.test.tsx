@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOEREN_WEG_KEY, type SpracheStand } from "../sprache/api";
-import { GESPRAECHSWEG_KEY, LIVE_REGELN_KEY, quittungAn } from "../sprache/live";
+import { GESPRAECHSWEG_KEY, gemerkteRegeln, LIVE_REGELN_KEY, quittungAn } from "../sprache/live";
 import { SeiteSprache, type StimmeApi } from "./SeiteSprache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -208,6 +208,26 @@ describe("SeiteSprache", () => {
     await tippe(minuten, "0");
     expect(ziel.querySelector("#e-sprache-live")!.textContent).toContain("1 bis 60");
     expect(JSON.parse(localStorage.getItem(LIVE_REGELN_KEY)!).aus_nach_s).toBe(60);
+  });
+
+  it("stores the chosen Gemini Live voice, and none means Google's default (voice choice)", async () => {
+    await act(async () => root.render(<SeiteSprache api={modellApi(VOXTRAL_DA)} stimme={stimmeAttrappe()} />));
+    const wahl = ziel.querySelector<HTMLSelectElement>('[data-testid="live-gemini-stimme"]')!;
+    expect(wahl.value).toBe("");
+    const setze = async (wert: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(wahl, wert);
+        wahl.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await setze("Kore");
+    expect(JSON.parse(localStorage.getItem(LIVE_REGELN_KEY)!).gemini_stimme).toBe("Kore");
+    // Kept with the other rules, and read back when the page opens again.
+    expect(gemerkteRegeln()?.gemini_stimme).toBe("Kore");
+    await setze("");
+    expect(JSON.parse(localStorage.getItem(LIVE_REGELN_KEY)!).gemini_stimme).toBeUndefined();
+    // A name that is not in the list is not read back.
+    localStorage.setItem(LIVE_REGELN_KEY, JSON.stringify({ gemini_stimme: "Nobody" }));
+    expect(gemerkteRegeln()).toBeNull();
   });
 
   it("switches the short acknowledgement while thinking, on by default (LF1)", async () => {

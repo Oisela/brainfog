@@ -270,6 +270,7 @@ async fn conversation(
         &key,
         GeminiLiveKonfig {
             unterbrechen: regeln.unterbrechen_erlaubt,
+            stimme: regeln.gemini_stimme.clone(),
             ..Default::default()
         },
     );
