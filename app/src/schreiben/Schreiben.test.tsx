@@ -204,8 +204,8 @@ describe("Schreiben", () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("notiz_seite_anlegen", expect.objectContaining({ titel: "Ohne Titel" }));
     expect(per("coach-zeile")).not.toBeNull();
     expect(JSON.parse(localStorage.getItem(ZULETZT_KEY)!)[0]).toBe("N9");
-    // The fresh page asks for its title first.
-    expect(document.activeElement).toBe(per("notiz-titel"));
+    // No field for the title (ST2): the text is named by its first heading or line.
+    expect(per("notiz-titel")).toBeNull();
   });
 
   it("opens with the stage from the settings; the coach line changes only this text", async () => {

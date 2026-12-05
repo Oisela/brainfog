@@ -42,7 +42,9 @@ function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; dat
   useEffect(() => () => abspiel.kachel(tafel, null), [tafel]);
   return (
     <div className="brett-el brett-karte brett-erklaer" data-id={el.id} data-lebt="1" style={style} role="group" aria-label={`Erklärung ${daten.tafel.titel}`}>
-      <div className="brett-karte-rahmen">
+      {/* An explanation tile is always alive: its sliders must take the pointer (AP1). The card rule
+            `.brett-karte:not(.aktiv) .brett-karte-rahmen` is for tafel cards that wait for a click. */}
+      <div className="brett-karte-rahmen" style={{ pointerEvents: "auto" }}>
         <AppletRahmen
           ref={rahmen}
           applet={quelle}

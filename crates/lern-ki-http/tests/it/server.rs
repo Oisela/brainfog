@@ -386,10 +386,10 @@ async fn tutor_turn_answers_the_tool_once_and_logs_every_call() {
 
     let anfragen = server.await.unwrap();
     let erste = body(&anfragen[0]);
-    assert!(erste["system"][0]["text"]
-        .as_str()
-        .unwrap()
-        .ends_with("Kontext X"));
+    // The context, then how much to talk (RM1).
+    let system = erste["system"][0]["text"].as_str().unwrap();
+    let (vorn, _) = system.split_once("\n\n# Redemenge\n\n").unwrap();
+    assert!(vorn.ends_with("Kontext X"), "{system}");
     assert_eq!(erste["tools"][0]["name"], "hinweis_anfordern");
     let zweite = body(&anfragen[1]);
     assert_eq!(zweite["tool_choice"], json!({"type": "none"}));

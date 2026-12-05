@@ -29,6 +29,24 @@ const LETZTE_AKTIONEN: usize = 5;
 const LETZTE_AUFRUFE: usize = 8;
 /// A vault with a hundred warnings does not need a hundred lines to say so.
 const MAX_FEHLER: usize = 20;
+/// The end of the app log the page shows; the whole file is on the device.
+const APPLOG_ZEILEN: usize = 40;
+/// Measured tutor turns in the table (as `lern tutor-zeiten`).
+const ZEITEN_ZUEGE: usize = 50;
+
+/// Measurements and quiet failures of this device (`applog`), and the tutor's times (TW1), to
+/// copy and send from a release build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "EinblickAppLog.ts"))]
+pub struct EinblickAppLog {
+    /// The file, absolute: to attach it whole.
+    pub datei: String,
+    /// The newest lines, oldest first.
+    pub zeilen: Vec<String>,
+    /// Median and p90 of the last measured tutor turns; `None` before the first.
+    pub tutor_zeiten: Option<String>,
+}
 
 /// How many objects of one type the vault holds; `typ` as in the frontmatter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -139,6 +157,7 @@ pub struct Einblick {
     pub fehler: Vec<EinblickFehler>,
     /// So many more, past the first [`MAX_FEHLER`].
     pub fehler_weitere: u32,
+    pub app_log: EinblickAppLog,
 }
 
 fn zahl(n: usize) -> u32 {
@@ -358,7 +377,19 @@ pub fn einblick(vault: &Vault) -> Result<Einblick> {
         ki,
         fehler,
         fehler_weitere,
+        app_log: app_log(vault),
     })
+}
+
+fn app_log(vault: &Vault) -> EinblickAppLog {
+    let z = crate::gefuehrt::zeiten::auswerten(vault, ZEITEN_ZUEGE).ok();
+    EinblickAppLog {
+        datei: crate::applog::pfad(vault).display().to_string(),
+        zeilen: crate::applog::letzte(vault, APPLOG_ZEILEN),
+        tutor_zeiten: z
+            .filter(|z| z.zuege > 0)
+            .map(|z| crate::gefuehrt::zeiten::tabelle(&z)),
+    }
 }
 
 #[cfg(test)]
@@ -404,6 +435,26 @@ mod tests {
         assert_eq!(e.objekte.len(), Typ::ALL.len());
         assert_eq!(e.logs.len(), LOGS.len());
         assert_eq!(e.sync_zuletzt, None);
+        assert!(e.app_log.zeilen.is_empty());
+        assert_eq!(e.app_log.tutor_zeiten, None);
+        assert!(e.app_log.datei.ends_with("app.log"));
+    }
+
+    #[test]
+    fn the_page_shows_the_end_of_the_app_log_and_the_tutor_times() {
+        let (_d, v) = vault();
+        crate::applog::schreibe(&v, "Abgleich", "drive 40 ms");
+        logge(
+            &v,
+            "sitzungen",
+            json!({"art": "tutor_nachricht", "rolle": "tutor", "text": "A", "dauer_ms": 4_000,
+                   "werkzeug_runden": 0, "erstes_wort_ms": 900, "t": "2026-12-05T10:00:00+01:00"}),
+        );
+        let a = einblick(&v).unwrap().app_log;
+        assert_eq!(a.zeilen.len(), 1);
+        assert!(a.zeilen[0].ends_with("Abgleich: drive 40 ms"));
+        let t = a.tutor_zeiten.unwrap();
+        assert!(t.contains("Tutor-Züge mit Messung: 1"), "{t}");
     }
 
     #[test]

@@ -1,10 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { lektionFenster, plan } from "../brett/lektion";
+import { halten } from "../brett/halten";
 import { tutorBrett } from "../brett/seite";
+import { tutorWartet } from "../brett/wartet";
 import { Haken } from "../design/Tinte";
 import { SymbolBild } from "../design/SymbolBild";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
+import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
@@ -48,6 +51,34 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   );
 }
 
+const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Tutor ist fertig: Start", fehler: "Vorbereitung abgebrochen" };
+
+/**
+ * A bigger preparation on the board (BG1): „läuft“ while the tutor works, he may leave meanwhile;
+ * „fertig“ once it waits for „Start“. A click goes to the frame on the board.
+ */
+function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const h = useSyncExternalStore(halten.abonniere, halten.zustand);
+  if (!h) return null;
+  return (
+    <button
+      type="button"
+      className="kopf-lauf"
+      data-art={h.art === "fertig" ? "bereit" : undefined}
+      data-testid="status-halten"
+      title={h.art === "laeuft" ? "Du kannst weggehen, ich sage Bescheid" : "Zum Rahmen auf dem Whiteboard"}
+      onClick={(e) => {
+        halten.zeige();
+        onWaehle("tutor");
+        loseFokus(e);
+      }}
+    >
+      {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : h.art === "fertig" ? <Haken /> : null}
+      <span role="status">{HALT_TEXT[h.art]}</span>
+    </button>
+  );
+}
+
 /**
  * The lesson or exercise that is open on the board (SL1), with where it stands: „Übung 2 von 5“.
  * It shows on every page, so he can leave it and a click brings him back to it.
@@ -55,12 +86,14 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
+  const w = useSyncExternalStore(tutorWartet.abonniere, tutorWartet.stand);
   if (!s || s.ablauf === "frei" || s.fertig) return null;
   const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
   const i = s.schritte.findIndex((p) => p.stand === "aktuell");
-  const wo = i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
+  // SL2: away from the board the tutor waits; a turn that ended meanwhile says so, a click leads back.
+  const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
   return (
-    <button className="kopf-lauf kopf-offen" title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
+    <button className="kopf-lauf kopf-offen" data-art={w.fertig && !w.wartet ? "bereit" : w.wartet ? "wartet" : undefined} title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
       <span role="status">
         {was} {wo}
       </span>
@@ -92,6 +125,27 @@ function Aufnahme() {
   );
 }
 
+/** Live mode on (LI1): seen from every page, and a click ends it. */
+function Live() {
+  const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
+  if (!an) return null;
+  return (
+    <button
+      type="button"
+      className="kopf-lauf kopf-live"
+      title="Live-Modus beenden"
+      data-testid="status-live"
+      onClick={(e) => {
+        void liveModus.aus();
+        loseFokus(e);
+      }}
+    >
+      <span className="live-punkt" aria-hidden="true" />
+      <span role="status">Live</span>
+    </button>
+  );
+}
+
 /**
  * The status bar in the middle of the main header (SL1), between the places and the version: what
  * runs or waits now, each as a chip you can click. Preparations of lessons and exercises, the
@@ -102,8 +156,10 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
   return (
     <div className="kopf-mitte" role="group" aria-label="Status">
       <Vorbereitungen onWaehle={onWaehle} />
+      <Halten onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />
+      <Live />
       <Aufnahme />
     </div>
   );

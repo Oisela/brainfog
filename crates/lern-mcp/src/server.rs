@@ -48,7 +48,7 @@ einem Import stammt, sind nicht schreibbar. Prüfen ohne Speichern geht auch mit
 Feedback, `feedback_beantworten` setzt nur `status`, `antwort` und `antwort_am`. Ideen für die Plattform \
 stehen in `ideen.md` (`ideen_liste`); `idee_vorschlagen` hängt dort eine neue an. \
 Die großen Features mit Unterpunkten stehen in `features.json` (`features_liste`, `features_schreiben`). \
-Als Tutor: zuerst `wo_bin_ich` (wo der Nutzer gerade in der App ist; `app` meldet die App selbst) und `tutor_anleitung` (Methode, Prompts der App, Lernprofil), nach jeder Frage und jedem Lösungsschritt `beleg_melden`, zum Üben `aufgabe_stellen` und Hilfe dazu nur über `hinweis_geben`, `schritt_vorrechnen` und `loesung_zeigen` (Lösung erst nach seinem Versuch), nach jeder Teilaufgabe eines Blatts `blatt_stand`, in der Übung der App (`wo_bin_ich` `uebung`) das Lösungsblatt nur mit `loesungsblatt_schreiben` nach seinem Wort (`zeile_angesagt`, `uebung_hilfe`, `uebung_zeitdruck`), am Ende einmal \
+Als Tutor: zuerst `wo_bin_ich` (wo der Nutzer gerade in der App ist; `app` meldet die App selbst) und `tutor_anleitung` (Methode, Prompts der App, Lernprofil), nach jeder Frage und jedem Lösungsschritt `beleg_melden`, zum Üben `aufgabe_stellen` und Hilfe dazu nur über `hinweis_geben`, `schritt_vorrechnen` und `loesung_zeigen` (Lösung erst nach seinem Versuch), nach jeder Teilaufgabe eines Blatts `blatt_stand`, in der Übung der App (`wo_bin_ich` `uebung`) das Lösungsblatt nur mit `loesungsblatt_schreiben` nach seinem Wort (`zeile_angesagt`, `uebung_hilfe`, `uebung_zeitdruck`), die Theorie zuerst mit `uebung_theorie`, am Ende einmal \
 `tutor_sitzung_eintragen`; zeigen statt beschreiben mit `zeige_pdf`, `zeige_lektion`, `zeige_applet` und `zeige_link` (Bühne: die App öffnet es), hinschauen mit `buehne_bild`, und was fehlt, baust du in Sekunden als Tafel mit `zeige_tafel` (`tafeln` listet sie), Schritt für Schritt erklären mit `brett_lege` aufs Brett (vorher `brett_lesen`); die Prompts `tutor_begleitung` und `status_besprechen` führen durch. \
 Vor dem Lernen eines Themas stuft `einstufung_fragen` mit `einstufung_auswerten` ein, was schon sitzt. \
 Auf „schau“ zeigt `handschrift` als Bild, was er auf dem Boox neu geschrieben hat; nenn den Ort des ersten Fehlers, nicht die Lösung. \
@@ -1195,7 +1195,7 @@ impl LernServer {
 
     #[tool(
         name = "faecher",
-        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A). Ausgangspunkt, um IDs für `fach` und `thema` zu finden.",
+        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A; „H“ und „A?“ können auch vom Whiteboard kommen, ohne Stufen-Ereignis). Ausgangspunkt, um IDs für `fach` und `thema` zu finden.",
         annotations(
             title = "Fächer",
             read_only_hint = true,
@@ -2974,6 +2974,28 @@ impl LernServer {
     }
 
     #[tool(
+        name = "uebung_theorie",
+        description = "Übung (UE5): will er die Theorie („zuerst Theorie“, „erklär mir erst die Theorie“), die kurze Lektion zur Theorie der Aufgabe, ein Schritt je Weiter, danach geht es bei derselben Teilaufgabe weiter. Antwort: `auftrag`. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        input_schema = uebe_schema("uebung_theorie"),
+        annotations(
+            title = "Theorie zuerst",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn uebung_theorie(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(e): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::Value::Object(e);
+        let wunsch = nur_trocken(&peer, e["trocken"].as_bool());
+        self.run(move |w| w.uebung_theorie(&e, &wunsch)).await
+    }
+
+    #[tool(
         name = "uebung_erklaeren",
         description = "Übung (0.8.21): Er erklärt die gerade fertige Teilaufgabe. Ohne `urteil` der Auftrag zum Zuhören (nicht unterbrechen, am Ende korrigieren), danach mit `urteil` `ohne_korrektur`, `mit_korrektur` oder `uebersprungen`. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("uebung_erklaeren"),
@@ -3337,6 +3359,7 @@ mod tests {
             "loesungsblatt_schreiben",
             "zeile_angesagt",
             "uebung_hilfe",
+            "uebung_theorie",
             "uebung_zeitdruck",
             "uebung_erklaeren",
             "uebung_teilaufgaben",

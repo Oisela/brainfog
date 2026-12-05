@@ -14,6 +14,10 @@ aufgabe: string,
  */
 titel: string, thema: Id, 
 /**
+ * The subject of the sheet for a part of a sheet (`<sheet id>#<nr>`); `None` for a lesson.
+ */
+fach: string | null, 
+/**
  * "muss ich wirklich können": work it through. Otherwise only the start.
  */
 ganz: boolean, 

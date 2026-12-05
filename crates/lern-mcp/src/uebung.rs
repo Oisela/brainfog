@@ -23,18 +23,25 @@ impl Werkzeuge {
             return pretty(&json!({ "blaetter": blaetter, "trocken": true }));
         }
         let _sperre = self.sperre(w)?;
+        let theorie = e["theorie_zuerst"].as_bool().unwrap_or(false);
         let q = uebung::im_chat(
             &self.vault,
             cortex,
             text,
+            theorie,
             chrono::Local::now().fixed_offset(),
         )
         .map_err(fehler)?;
         pretty(&json!({
             "blatt": q.pfad,
             "datei": q.datei,
-            "hinweis": "Die App öffnet das Fenster der Übung mit diesem Blatt. Sag in einem Satz, \
-                        dass er dort Aufgaben und Theorie zuerst wählt und auf Los drückt.",
+            "hinweis": if theorie {
+                "Die App öffnet das Fenster der Übung mit diesem Blatt, „Erst die Theorie“ ist \
+                 gewählt. Sag in einem Satz, dass er dort die Aufgaben wählt und auf Los drückt."
+            } else {
+                "Die App öffnet das Fenster der Übung mit diesem Blatt. Sag in einem Satz, dass \
+                 er dort Aufgaben und Theorie zuerst wählt und auf Los drückt."
+            },
         }))
     }
 

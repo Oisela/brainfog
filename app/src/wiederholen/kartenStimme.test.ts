@@ -82,6 +82,8 @@ describe("a round of cards by voice", () => {
     expect(ohr.gesprochen.join(" ")).not.toContain("Antwort 1");
     ohr.hoert({ art: "gehoert", text: "Ich glaube, das ist so." });
     await tick();
+    // The answer is read as an answer: only a bare call to stop would end the round.
+    expect(api.wort).toHaveBeenCalledWith("Ich glaube, das ist so.", true);
     expect(ohr.gesprochen[1]).toContain("Antwort 1.");
     ohr.hoert({ art: "gehoert", text: "gut" });
     await tick();

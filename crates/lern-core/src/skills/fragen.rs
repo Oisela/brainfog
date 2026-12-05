@@ -35,8 +35,8 @@ fn schema_frage_stellen() -> Value {
             "kachel": {"type": "string", "description": "ID der Kachel, zu der die Frage gehört"},
             "form": {
                 "type": "string",
-                "enum": ["kontrollfrage", "einstieg"],
-                "description": "kontrollfrage: die eine Frage zum Kernpunkt nach einem Block, höchstens eine je Block; braucht `nachsehen`. einstieg: eine der Fragen am Anfang",
+                "enum": ["kontrollfrage", "einstieg", "probe"],
+                "description": "kontrollfrage: die eine Frage zum Kernpunkt nach einem Block, höchstens eine je Block; braucht `nachsehen`. einstieg: eine der Fragen am Anfang. probe: die Probe der Lehrskizze am Schluss",
             },
             "nachsehen": nachsehen,
         },
@@ -61,6 +61,7 @@ fn schema_frage_offen() -> Value {
                 "description": "nur bei eigene_worte, dort Pflicht: was dazugehört, je ein kurzer Punkt (1–300 Zeichen); sie stehen leer da, bis er sie trifft",
             },
             "kachel": {"type": "string", "description": "ID der Kachel, um die es geht (Formel, Beweis, das Umgedrehte)"},
+            "probe": {"type": "boolean", "description": "true bei der Probe der Lehrskizze am Schluss"},
         },
         "required": ["brett", "form", "text"],
     })

@@ -16,4 +16,13 @@ fertig: boolean,
 /**
  * Of an exercise: „ich rechne selbst“ (else „nur zeigen“), newest of `wb_plan` and `wb_selbst`.
  */
-selbst: boolean, };
+selbst: boolean, 
+/**
+ * LK3: the goal of the lesson's sketch, for the app.
+ */
+ziel?: string, 
+/**
+ * LK3: how the probe went (`allein`, `mit_hilfe`, `offen`), computed from the log; none until
+ * the probe was asked.
+ */
+ziel_stand?: string, };

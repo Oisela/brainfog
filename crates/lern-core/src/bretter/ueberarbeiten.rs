@@ -1,0 +1,221 @@
+//! Redrawing a tile (KU1): on „Zeichne die Kachel neu“ the app logs `wb_ueberarbeite`; the tile is
+//! in work until the tutor's next block, which is his answer, and shows blurred. Then it is done and
+//! offers „Von hier weiter“: in a lesson that sets the lesson back to the dot whose block first
+//! showed the tile, and the next „Weiter“ goes on after it. Everything from the session log.
+
+use chrono::{DateTime, FixedOffset};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+use super::{abgelehnt, plan, protokoll};
+use crate::error::Result;
+use crate::log::Event;
+use crate::Vault;
+
+/// The redrawing on one board as the app draws it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Ueberarbeitung.ts"))]
+pub struct Ueberarbeitung {
+    /// Tiles the tutor is redrawing: blurred, not to be used.
+    pub in_arbeit: Vec<String>,
+    /// The tile just redrawn: it offers „Von hier weiter“ until the lesson goes on.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fertig: Option<String>,
+}
+
+fn art(e: &Map<String, Value>) -> &str {
+    e.get("art").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// Whether block line `e` shows or points at `kachel`.
+fn nennt(e: &Event, kachel: &str) -> bool {
+    let liste = |f: &str| {
+        e.get(f)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    liste("kacheln").iter().any(|k| k == kachel)
+        || liste("schritte")
+            .iter()
+            .any(|s| s.get("kachel").and_then(Value::as_str) == Some(kachel))
+}
+
+/// Reads [`Ueberarbeitung`] from the lines of one board, in log order.
+pub fn aus_log(log: &[Event], liegt: &dyn Fn(&str) -> bool) -> Ueberarbeitung {
+    let mut u = Ueberarbeitung::default();
+    for e in log {
+        match art(e) {
+            "wb_ueberarbeite" => {
+                let k = e.get("kachel").and_then(Value::as_str).unwrap_or_default();
+                if !u.in_arbeit.iter().any(|i| i == k) {
+                    u.in_arbeit.push(k.to_string());
+                }
+                u.fertig = None;
+            }
+            // The tutor's next block is his answer: the tile, or the first of the block where he
+            // drew a new one in its place.
+            "wb_block" if !u.in_arbeit.is_empty() => {
+                let alt = std::mem::take(&mut u.in_arbeit).swap_remove(0);
+                let erste = e
+                    .get("kacheln")
+                    .and_then(|k| k.get(0))
+                    .and_then(Value::as_str)
+                    .map(String::from);
+                u.fertig = if liegt(&alt) {
+                    Some(alt)
+                } else {
+                    erste.filter(|k| liegt(k))
+                };
+            }
+            // His turn ended without a block: this tile only is no longer in work; nothing is done.
+            "wb_ueberarbeite_ende" => {
+                let k = e.get("kachel").and_then(Value::as_str).unwrap_or_default();
+                u.in_arbeit.retain(|i| i != k);
+            }
+            "wb_schritt" | "wb_weiter" | "wb_plan_ende" => u.fertig = None,
+            _ => {}
+        }
+    }
+    u
+}
+
+/// [`aus_log`] for board `brett`.
+pub fn stand(vault: &Vault, brett: &str) -> Result<Ueberarbeitung> {
+    let st = super::lesen(vault, brett)?;
+    let log = protokoll::lesen(vault, Some(brett))?;
+    Ok(aus_log(&log, &|id| {
+        st.elemente
+            .iter()
+            .any(|l| l.element.get("id").and_then(Value::as_str) == Some(id))
+    }))
+}
+
+/// „Von hier weiter“ in a lesson: back to the dot whose block first showed `kachel`, by one more
+/// `wb_schritt` of it. The next „Weiter“ (`plan::weiter`) then goes on after that dot.
+pub fn ab_kachel(
+    vault: &Vault,
+    brett: &str,
+    kachel: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let Some(id) = plan::laufender_plan(vault, brett)? else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Lektion."));
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let mut punkt: Option<&Event> = None;
+    let mut gefunden: Option<&Event> = None;
+    for e in &log {
+        let vom_plan = e.get("plan").and_then(Value::as_str) == Some(id.as_str());
+        match art(e) {
+            "wb_schritt" if vom_plan => punkt = Some(e),
+            "wb_block" if nennt(e, kachel) => {
+                gefunden = punkt;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let Some(p) = gefunden else {
+        return Err(abgelehnt(
+            "Diese Kachel kam in keinem Punkt der Lektion vor; weiter geht es mit Weiter.",
+        ));
+    };
+    let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": id, "schritt": p["schritt"]});
+    if let Some(t) = p.get("teil") {
+        e["teil"] = t.clone();
+    }
+    protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(v: Value) -> Event {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_tile_is_in_work_until_the_next_block_then_done_until_the_lesson_goes_on() {
+        let alles = |_: &str| true;
+        let mut log = vec![ev(json!({"art": "wb_ueberarbeite", "kachel": "K"}))];
+        assert_eq!(aus_log(&log, &alles).in_arbeit, vec!["K"]);
+        log.push(ev(
+            json!({"art": "wb_block", "kacheln": ["K"], "schritte": []}),
+        ));
+        let u = aus_log(&log, &alles);
+        assert!(u.in_arbeit.is_empty());
+        assert_eq!(u.fertig.as_deref(), Some("K"));
+        // Drawn anew under another ID: the first tile of his answer offers it.
+        assert_eq!(
+            aus_log(&log, &|id| id != "K").fertig,
+            None,
+            "the answer's own tile is K, which is gone"
+        );
+        log[1] = ev(json!({"art": "wb_block", "kacheln": ["N"], "schritte": []}));
+        assert_eq!(aus_log(&log, &|id| id != "K").fertig.as_deref(), Some("N"));
+        // A turn without a block frees only its own tile; one already redrawn stays done.
+        let mut ohne = vec![
+            ev(json!({"art": "wb_ueberarbeite", "kachel": "K"})),
+            ev(json!({"art": "wb_ueberarbeite", "kachel": "L"})),
+            ev(json!({"art": "wb_ueberarbeite_ende", "kachel": "K"})),
+        ];
+        assert_eq!(aus_log(&ohne, &alles).in_arbeit, vec!["L"]);
+        ohne.push(ev(
+            json!({"art": "wb_block", "kacheln": ["L"], "schritte": []}),
+        ));
+        ohne.push(ev(json!({"art": "wb_ueberarbeite_ende", "kachel": "L"})));
+        assert_eq!(aus_log(&ohne, &alles).fertig.as_deref(), Some("L"));
+        log.push(ev(json!({"art": "wb_schritt", "schritt": 1})));
+        assert_eq!(aus_log(&log, &alles), Ueberarbeitung::default());
+    }
+
+    #[test]
+    fn from_here_goes_back_to_the_dot_that_first_showed_the_tile() {
+        use super::super::arten::Genauigkeit;
+        use super::super::plan::{self, LektionWunsch, Naehe, Sprache, Stil};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-05T10:00:00+01:00").unwrap();
+        let w = LektionWunsch {
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Gauß".into(),
+            stil: Stil {
+                sprache: Sprache::Normal,
+                naehe: Naehe::Genau,
+                genauigkeit: Genauigkeit::Normal,
+            },
+            bereiche: Vec::new(),
+        };
+        let p = plan::plan_aus("Titel: Gauß\n1. Fluss\n2. Gesetz\n3. Kugel").unwrap();
+        let b = plan::beginne(&v, &w, &p, jetzt).unwrap();
+        let brett = b.kopf.id.clone();
+        let roh = |e: Value| {
+            let mut e = ev(e);
+            e.insert("brett".into(), brett.clone().into());
+            e.insert("t".into(), "2026-12-05T10:00:00+01:00".into());
+            crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+        };
+        // No dot showed the tile yet.
+        assert!(ab_kachel(&v, &brett, "K1", jetzt).is_err());
+        plan::weiter(&v, &brett, jetzt).unwrap();
+        roh(
+            json!({"art": "wb_block", "block": "B1", "kacheln": ["K1"], "schritte": [{"kachel": "K1"}]}),
+        );
+        plan::weiter(&v, &brett, jetzt).unwrap();
+        plan::weiter(&v, &brett, jetzt).unwrap();
+        roh(
+            json!({"art": "wb_block", "block": "B3", "kacheln": ["K3"], "schritte": [{"kachel": "K3"}]}),
+        );
+        assert!(ab_kachel(&v, &brett, "K9", jetzt).is_err());
+        ab_kachel(&v, &brett, "K1", jetzt).unwrap();
+        // Back at dot 1: the next „Weiter“ explains step 2 again.
+        let a = plan::weiter(&v, &brett, jetzt).unwrap();
+        assert!(a.contains("Schritt 2 von 3"), "{a}");
+    }
+}

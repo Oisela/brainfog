@@ -200,7 +200,7 @@ export function TutorAnsicht({
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
-              {z.live && <p className="gedaempft klein">{schreibtZeile(z.live)}</p>}
+              {z.live && <p className="gedaempft klein">{schreibtZeile(z.live, "Hans")}</p>}
             </li>
           )}
           {!laeuft && <ModellZeile meldung={z.meldung} />}

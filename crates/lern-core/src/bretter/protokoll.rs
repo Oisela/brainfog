@@ -68,14 +68,18 @@ pub const URTEILE: &[&str] = &["allein", "nachfrage", "korrigiert"];
 pub const MAX_HILFE: u64 = 2;
 /// What he does at a part of an exercise (`wb_uebung`): has the line, asks for help, needs the
 /// theory after all, taps a line he does not follow; 0.8.21 K2: says a line for the solution
-/// sheet, or „Zeitdruck“ for the whole task.
+/// sheet, or „Zeitdruck“ for the whole task; UE6: has read a new task (its first „Weiter“).
+/// UE5: a step of the short lesson „Theorie zuerst“ and its end, after which the part goes on.
 pub const TATEN: &[&str] = &[
     "weiter",
     "hilfe",
     "theorie",
+    "theorie_lektion",
+    "theorie_ende",
     "angetippt",
     "angesagt",
     "zeitdruck",
+    "gelesen",
 ];
 /// Verdict on the learner's own starting approach (`wb_ansatz`, 0.8 G1).
 pub const ANSATZ_URTEILE: &[&str] = &["allein", "nach_hilfe", "gezeigt", "uebersprungen"];
@@ -83,6 +87,8 @@ pub const ANSATZ_URTEILE: &[&str] = &["allein", "nach_hilfe", "gezeigt", "uebers
 pub const ANSATZ_GRUENDE: &[&str] = &["zeitdruck"];
 /// How a line came onto the solution sheet (`wb_blatt_geaendert`, 0.8.21 G2a).
 pub const BLATT_TATEN: &[&str] = &["angehaengt", "ersetzt"];
+/// How covered lines of a prepared solution sheet were uncovered (`wb_blatt_aufgedeckt`, LZ1).
+pub const AUFDECK_WEGE: &[&str] = &["klick", "treffer", "weiter", "ansatz", "zeitdruck"];
 /// His explanation of a part (`wb_erklaeren`, 0.8.21 G2a): corrected at the end or not, or skipped.
 pub const ERKLAER_URTEILE: &[&str] = &["ohne_korrektur", "mit_korrektur", "uebersprungen"];
 /// Highest help stage in the 0.8 help ladder (0 = none, 1..=4).
@@ -274,6 +280,27 @@ pub struct WbPlanSchritt {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub teile: Vec<String>,
+    /// Of an exercise task (LK6): how one recognises the approach, named by the leading question.
+    /// In the log it stands in `wb_plan.lehre`, not here (see [`WbLehre`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub merkmal: Option<String>,
+    /// Of an exercise task (LK6): the typical mistake, named at the first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub falle: Option<String>,
+}
+
+/// `merkmal` and `falle` of step `schritt` as `wb_plan.lehre` logs them (LK6). Not on the steps
+/// in the log, whose `deny_unknown_fields` would make older readers drop the whole plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WbLehre {
+    pub schritt: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merkmal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falle: Option<String>,
 }
 
 /// A branch „Aufräumen“ moved (0.7, K5b): `ids` by `verschiebung`, so „Alte Anordnung“ can
@@ -339,7 +366,7 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[
             KACHEL,
-            ("form", F::Wahl(&["kontrollfrage", "einstieg"])),
+            ("form", F::Wahl(&["kontrollfrage", "einstieg", "probe"])),
             PLAN,
             ("nachsehen", F::Eigen),
         ],
@@ -408,6 +435,21 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             // `deny_unknown_fields` would make older readers drop the whole plan.
             ("sitzen", F::Eigen),
             ("thema", F::Text(MAX_TITEL)),
+            // LK6: per task how one recognises the approach and the typical mistake.
+            ("lehre", F::Eigen),
+        ],
+    ),
+    // LK1: the lesson sketch of a plan; `rollen` has one entry per step of the plan.
+    (
+        "wb_skizze",
+        &[BRETT, PLAN, ("ziel", F::Text(160))],
+        &[
+            ("start", F::Text(160)),
+            ("huerde", F::Text(160)),
+            ("bild", F::Text(160)),
+            ("beispiel", F::Text(160)),
+            ("probe", F::Text(160)),
+            ("rollen", F::Eigen),
         ],
     ),
     (
@@ -439,7 +481,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("form", F::Wahl(FRAGE_FORMEN)),
             TEXT,
         ],
-        &[("punkte", F::Texte), KACHEL, PLAN],
+        // LK3: `probe` marks the sketch's test; its form stays one of the three open ones.
+        &[("punkte", F::Texte), KACHEL, PLAN, ("probe", F::Bool)],
     ),
     (
         "wb_frage_bewertet",
@@ -476,7 +519,12 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("mit_hilfe", F::Texte),
             ("offen", F::Texte),
         ],
-        &[("gedankenbild", F::Text(MAX_TEXT)), PLAN],
+        // LK3: how he did the probe of the sketch, computed by the core (`plan::ziel_stand`).
+        &[
+            ("gedankenbild", F::Text(MAX_TEXT)),
+            PLAN,
+            ("ziel", F::Wahl(&["allein", "mit_hilfe", "offen"])),
+        ],
     ),
     (
         "wb_aufgeraeumt",
@@ -491,13 +539,18 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     ),
     // 0.8.21, T1b: on „schau“ the tutor got this picture of the board (`anhang/wb/…`).
     ("wb_schau", &[BRETT, ("bild", F::Text(MAX_TEXT))], &[]),
+    // KU1: he asked to redraw this tile; it is in work until the tutor's next block.
+    ("wb_ueberarbeite", &[BRETT, KACHEL], &[]),
+    // KU1: the tutor's turn ended without a block (answer in words, cut off, failed): not in work.
+    ("wb_ueberarbeite_ende", &[BRETT, KACHEL], &[]),
     // 0.7, K6b: „selbst / nur zeigen“ changed during the exercise.
     ("wb_selbst", &[BRETT, PLAN, ("selbst", F::Bool)], &[]),
     // Started in the chat, before Go: no board yet; the app opens the window on `datei`.
     (
         "wb_uebung_start",
         &[("datei", F::Id), ("blatt", F::Text(MAX_TITEL))],
-        &[],
+        // UE5: he asked for the theory first in the chat; the window starts with it chosen.
+        &[("theorie_zuerst", F::Bool)],
     ),
     // Z2b-K, Z-E1: a lesson started in the chat, before Go; `dateien` may be empty.
     (
@@ -602,6 +655,17 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("zeile", F::Id),
             ("womit", F::Eigen),
             ("herkunft", F::Eigen),
+        ],
+        &[PLAN],
+    ),
+    // LZ1: covered lines of the prepared solution uncovered; `zeilen` their IDs.
+    (
+        "wb_blatt_aufgedeckt",
+        &[
+            BRETT,
+            ("loesungsblatt", F::Id),
+            ("zeilen", F::Eigen),
+            ("wie", F::Wahl(AUFDECK_WEGE)),
         ],
         &[PLAN],
     ),
@@ -887,6 +951,13 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
             return Err("`herkunft` ist dieselbe wie in `womit`.".into());
         }
     }
+    if art == "wb_blatt_aufgedeckt" {
+        let ids: Vec<crate::Id> = serde_json::from_value(e["zeilen"].clone())
+            .map_err(|f| format!("`zeilen` ist eine Liste von Zeilen-IDs: {f}"))?;
+        if ids.is_empty() {
+            return Err("`zeilen` nennt mindestens eine Zeile.".into());
+        }
+    }
     if art == "wb_plan" {
         let schritte: Vec<WbPlanSchritt> = serde_json::from_value(e["schritte"].clone())
             .map_err(|f| format!("`schritte` ist eine Liste von `{{titel, teile?}}`: {f}"))?;
@@ -909,6 +980,21 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
                 .ok()
                 .filter(|s| s.iter().all(|&i| i < schritte.len()))
                 .ok_or("`sitzen` ist eine Liste von Nummern der Schritte, ab 0.")?;
+        }
+        if let Some(l) = e.get("lehre") {
+            let lehre: Vec<WbLehre> = serde_json::from_value(l.clone()).map_err(|f| {
+                format!("`lehre` ist eine Liste von `{{schritt, merkmal?, falle?}}`: {f}")
+            })?;
+            for (i, l) in lehre.iter().enumerate() {
+                if l.schritt >= schritte.len() {
+                    return Err(format!("`lehre[{i}].schritt` gibt es im Plan nicht."));
+                }
+                for (feld, t) in [("merkmal", &l.merkmal), ("falle", &l.falle)] {
+                    if let Some(t) = t {
+                        zeile(&format!("lehre[{i}].{feld}"), t, MAX_TITEL)?;
+                    }
+                }
+            }
         }
         if let Some(q) = e.get("quellen") {
             let quellen: Vec<Quelle> = serde_json::from_value(q.clone())
@@ -1448,6 +1534,29 @@ pub(crate) fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) 
             crate::erklaer::pruefe_im_vault(vault, &e)?.map_err(nein)?;
         }
         ("wb_befehl", _) => crate::erklaer::befehl::pruefe(vault, &e)?.map_err(nein)?,
+        ("wb_skizze", _) => {
+            let plan = frueher(vault, "wb_plan", "plan", &e)?
+                .ok_or_else(|| nein("Diesen Plan gibt es auf dem Whiteboard nicht.".into()))?;
+            let n = plan
+                .get("schritte")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if let Some(r) = e.get("rollen") {
+                let ok = r.as_array().is_some_and(|l| {
+                    l.len() == n
+                        && l.iter().all(|x| {
+                            x.as_str()
+                                .is_some_and(|x| x.is_empty() || super::plan::ROLLEN.contains(&x))
+                        })
+                });
+                if !ok {
+                    return Err(nein(format!(
+                        "`rollen` hat je Schritt des Plans einen Eintrag ({n}): leer oder eine von {}.",
+                        super::plan::ROLLEN.join(", ")
+                    )));
+                }
+            }
+        }
         // A start in the chain has no plan to check (0.8.5, K4).
         ("wb_ansatz", _) if !e.contains_key("plan") => {}
         (
@@ -1985,6 +2094,8 @@ mod tests {
                 "schritte": [{"titel": "Fluss", "teile": ["Skizze", "Formel"]}, {"titel": "Gauß"}],
                 "quellen": [{"datei": DATEI, "abschnitt": "Kapitel 2, Gaußsches Gesetz"}],
                 "stil": {"sprache": "einfach", "genauigkeit": "normal"}}),
+            json!({"art": "wb_skizze", "brett": brett, "plan": plan, "ziel": "Er berechnet das Feld einer Linienladung",
+                "huerde": "Der Deckel trägt zum Fluss bei", "rollen": ["bild", ""]}),
             json!({"art": "wb_schritt", "brett": brett, "plan": plan, "schritt": 0, "teil": 1}),
             json!({"art": "wb_plan_ende", "brett": brett, "plan": plan}),
             json!({"art": "wb_quelle_gelesen", "datei": DATEI, "cortex": "09-Theoretische Physik III",
@@ -2007,6 +2118,8 @@ mod tests {
             json!({"art": "wb_aufgeraeumt_zurueck", "brett": brett}),
             json!({"art": "wb_handschrift_ungelesen", "brett": brett, "striche": [frage]}),
             json!({"art": "wb_schau", "brett": brett, "bild": "anhang/wb/x.png"}),
+            json!({"art": "wb_ueberarbeite", "brett": brett, "kachel": kachel}),
+            json!({"art": "wb_ueberarbeite_ende", "brett": brett, "kachel": kachel}),
             json!({"art": "wb_selbst", "brett": brett, "plan": plan, "selbst": false}),
             json!({"art": "wb_uebung_start", "datei": DATEI, "blatt": "Blatt 5.pdf",
                 "cortex": "09-Theoretische Physik III"}),
@@ -2029,6 +2142,8 @@ mod tests {
             json!({"art": "wb_blatt_geaendert", "brett": brett, "loesungsblatt": frage,
                 "tat": "ersetzt", "abschnitt": offen, "zeile": kachel, "herkunft": "angesagt",
                 "womit": {"id": kachel, "art": "formel", "formel": "$E = 0$", "herkunft": "angesagt"}}),
+            json!({"art": "wb_blatt_aufgedeckt", "brett": brett, "loesungsblatt": frage,
+                "zeilen": [kachel], "wie": "klick"}),
             json!({"art": "wb_erklaeren", "brett": brett, "plan": plan, "schritt": 0, "teil": 0,
                 "urteil": "mit_korrektur"}),
             json!({"art": "wb_abschnitt", "brett": brett, "plan": plan, "punkt": 0, "tafel": erklaer,
@@ -2471,6 +2586,10 @@ mod tests {
                 "`stil.sprache`",
             ),
             (
+                json!({"art": "wb_skizze", "brett": brett, "plan": fremd, "ziel": "x"}),
+                "Plan gibt es",
+            ),
+            (
                 json!({"art": "wb_abschluss", "brett": brett, "allein": [""], "mit_hilfe": [], "offen": []}),
                 "`allein`",
             ),
@@ -2617,6 +2736,40 @@ mod tests {
         // Invalid input passes through unchanged for `pruefe` to refuse.
         let kaputt = json!([{"text": "nur eine"}]);
         assert_eq!(mische_optionen(&kaputt, &richtig, &id), (kaputt, richtig));
+    }
+
+    /// LK1: the sketch needs its plan, and one role per step, each of the known ones or empty.
+    #[test]
+    fn wb_skizze_needs_its_plan_and_one_known_role_per_step() {
+        let (_d, v, brett, _) = tafel();
+        let plan = Id::new().to_string();
+        schreibe(
+            &v,
+            ev(
+                json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "lektion",
+                "schritte": [{"titel": "Bild"}, {"titel": "Rechnung"}]}),
+            ),
+            jetzt(),
+        )
+        .unwrap();
+        let skizze = |rollen: Value| {
+            ev(
+                json!({"art": "wb_skizze", "brett": brett, "plan": plan, "ziel": "x", "rollen": rollen}),
+            )
+        };
+        schreibe(&v, skizze(json!(["bild", ""])), jetzt()).unwrap();
+        schreibe(
+            &v,
+            ev(json!({"art": "wb_skizze", "brett": brett, "plan": plan, "ziel": "y"})),
+            jetzt(),
+        )
+        .unwrap();
+        for schlecht in [json!(["bild"]), json!(["bild", "tanz"]), json!("bild")] {
+            let f = schreibe(&v, skizze(schlecht), jetzt())
+                .unwrap_err()
+                .to_string();
+            assert!(f.contains("`rollen`"), "{f}");
+        }
     }
 
     #[test]

@@ -6,6 +6,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::log::Event;
+
 /// What a formula carries into its row; anything else (a colour, a place of its own) keeps it a
 /// tile of its own.
 const ZEILE: &[&str] = &["art", "formel", "herkunft", "marke"];
@@ -148,6 +150,117 @@ pub(super) fn formeln_sammeln(aufruf: &mut Map<String, Value>) {
             }
         }
     }
+}
+
+/// What a laid formula may carry to become a row: the program's `id` besides [`ZEILE`].
+fn faltbar(el: &Map<String, Value>) -> bool {
+    el.get("formel").is_some_and(Value::is_string)
+        && el.keys().all(|k| k == "id" || ZEILE.contains(&k.as_str()))
+}
+
+fn gelegte_formel(e: &Event) -> Option<&Map<String, Value>> {
+    (e.get("art").and_then(Value::as_str) == Some("brett_lege")
+        && e.get("wer").and_then(Value::as_str) == Some("tutor"))
+    .then(|| e.get("element")?.as_object())
+    .flatten()
+    .filter(|el| {
+        el.get("art").and_then(Value::as_str) == Some("formel") && !el.contains_key("zeilen")
+    })
+}
+
+/// The same rule for `brett_lege` (FG1 follow-up, Übung and free board), on the events of one
+/// call before they get their places: formulas laid one after another become one `formel` with
+/// `zeilen`, which keeps the ID of the first. Not folded: a run whose first formula the tutor
+/// placed (`neben`, `unter`, `an`: he wants each where he put it), a formula with any other field,
+/// one another event of the call names, one with a sentence of its own, and on a free board a run
+/// of nothing but relations (`=`, ...): WB2 makes those one `rechnung`. `None` if nothing folds.
+pub fn formeln_falten(frei: bool, ereignisse: &[Event]) -> Option<Vec<Event>> {
+    let genannt = |i: usize| {
+        let id = gelegte_formel(&ereignisse[i]).and_then(|el| el.get("id")?.as_str());
+        id.is_some_and(|id| {
+            ereignisse
+                .iter()
+                .enumerate()
+                .any(|(j, e)| j != i && Value::Object(e.clone()).to_string().contains(id))
+        })
+    };
+    let schlicht = |e: &Event| {
+        e.keys()
+            .all(|k| ["art", "element", "wer", "schritt", "satz"].contains(&k.as_str()))
+    };
+    let mut aus: Vec<Event> = Vec::new();
+    let mut geaendert = false;
+    let mut i = 0;
+    while i < ereignisse.len() {
+        let Some(erste) = gelegte_formel(&ereignisse[i]) else {
+            aus.push(ereignisse[i].clone());
+            i += 1;
+            continue;
+        };
+        let mut ende = i + 1;
+        while ende < ereignisse.len() && gelegte_formel(&ereignisse[ende]).is_some() {
+            ende += 1;
+        }
+        if ["neben", "unter", "an"]
+            .iter()
+            .any(|k| erste.contains_key(*k))
+        {
+            aus.extend_from_slice(&ereignisse[i..ende]);
+            i = ende;
+            continue;
+        }
+        while i < ende {
+            let start = &ereignisse[i];
+            let passt = |j: usize| {
+                let e = &ereignisse[j];
+                schlicht(e)
+                    && gelegte_formel(e).is_some_and(faltbar)
+                    && !genannt(j)
+                    && (j == i
+                        || (e.get("satz").is_none_or(Value::is_null)
+                            && e.get("schritt") == start.get("schritt")))
+            };
+            let mut j = i;
+            while j < ende && j - i < super::kacheln::MAX_FORMELZEILEN && passt(j) {
+                j += 1;
+            }
+            let formeln: Vec<&Map<String, Value>> =
+                ereignisse[i..j].iter().filter_map(gelegte_formel).collect();
+            let nur_relationen = formeln.iter().all(|el| {
+                el.get("formel")
+                    .and_then(Value::as_str)
+                    .and_then(super::fortschreiben::teile)
+                    .is_some()
+            });
+            if formeln.len() < 2 || (frei && nur_relationen) {
+                let n = (j - i).max(1);
+                aus.extend_from_slice(&ereignisse[i..i + n]);
+                i += n;
+                continue;
+            }
+            let zeilen: Vec<Value> = formeln
+                .iter()
+                .map(|m| {
+                    let z: Map<String, Value> = ["formel", "herkunft", "marke"]
+                        .iter()
+                        .filter_map(|k| Some((k.to_string(), m.get(*k)?.clone())))
+                        .collect();
+                    Value::Object(z)
+                })
+                .collect();
+            let mut kachel = formeln[0].clone();
+            for k in ["formel", "herkunft", "marke"] {
+                kachel.remove(k);
+            }
+            kachel.insert("zeilen".into(), zeilen.into());
+            let mut e = start.clone();
+            e.insert("element".into(), kachel.into());
+            aus.push(e);
+            geaendert = true;
+            i = j;
+        }
+    }
+    geaendert.then_some(aus)
 }
 
 #[cfg(test)]
@@ -293,6 +406,106 @@ mod tests {
         assert!(super::super::formel::pruefe("k", &ohne)
             .unwrap_err()
             .contains("zeilen[1]"));
+    }
+
+    fn lege(formel: &str, extra: Value) -> Event {
+        let mut el = json!({"art": "formel", "id": crate::Id::new().to_string(),
+            "formel": formel, "herkunft": "hergeleitet"});
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            el[k] = v;
+        }
+        json!({"art": "brett_lege", "element": el, "wer": "tutor"})
+            .as_object()
+            .cloned()
+            .unwrap()
+    }
+
+    fn arten(ev: &[Event]) -> Vec<usize> {
+        ev.iter()
+            .map(|e| e["element"]["zeilen"].as_array().map_or(1, Vec::len))
+            .collect()
+    }
+
+    #[test]
+    fn formulas_of_one_brett_lege_become_rows_of_the_first_tile() {
+        // Test 0.8.20 (Übung Blatt 9): field operator, commutator, uncertainty in three tiles.
+        let ev = vec![
+            lege(
+                "$\\hat E = i(a - a^\\dagger)$",
+                json!({"marke": "auswendig"}),
+            ),
+            lege("$[a, a^\\dagger] = 1$", json!({})),
+            lege("$\\Delta E\\, \\Delta n \\ge 1/2$", json!({})),
+        ];
+        let id = ev[0]["element"]["id"].clone();
+        let neu = formeln_falten(false, &ev).unwrap();
+        assert_eq!(arten(&neu), vec![3]);
+        let el = &neu[0]["element"];
+        assert_eq!(el["id"], id);
+        assert!(el.get("formel").is_none() && el.get("herkunft").is_none());
+        assert_eq!(el["zeilen"][0]["marke"], "auswendig");
+        assert_eq!(
+            el["zeilen"][2]["formel"],
+            "$\\Delta E\\, \\Delta n \\ge 1/2$"
+        );
+        // On a free board the relations are WB2's (one `rechnung`); a statement without one folds.
+        assert_eq!(formeln_falten(true, &ev), None);
+        let mut mit = ev.clone();
+        mit.push(lege("$\\hat n = a^\\dagger a$", json!({})));
+        mit.push(lege("$\\hat n$", json!({})));
+        assert_eq!(arten(&formeln_falten(true, &mit).unwrap()), vec![5]);
+    }
+
+    #[test]
+    fn placed_named_or_spoken_formulas_stay_as_laid() {
+        // The tutor placed the first: the whole run stays.
+        let ev = vec![
+            lege("$a$", json!({"neben": "01X"})),
+            lege("$b$", json!({})),
+            lege("$c$", json!({})),
+        ];
+        assert_eq!(formeln_falten(false, &ev), None);
+        // Placed later: the run before it folds, the placed one stays single.
+        let ev = vec![
+            lege("$a$", json!({})),
+            lege("$b$", json!({})),
+            lege("$c$", json!({"unter": "01X"})),
+        ];
+        assert_eq!(arten(&formeln_falten(false, &ev).unwrap()), vec![2, 1]);
+        // A connection names the second; a sentence of its own; a colour.
+        let b = lege("$b$", json!({}));
+        let verbinde: Event =
+            json!({"art": "brett_verbinde", "von": b["element"]["id"], "nach": "01X"})
+                .as_object()
+                .cloned()
+                .unwrap();
+        assert_eq!(
+            formeln_falten(false, &[lege("$a$", json!({})), b, verbinde]),
+            None
+        );
+        let mut c = lege("$c$", json!({}));
+        c.insert("satz".into(), "Und das.".into());
+        assert_eq!(formeln_falten(false, &[lege("$a$", json!({})), c]), None);
+        assert_eq!(
+            formeln_falten(
+                false,
+                &[lege("$a$", json!({})), lege("$b$", json!({"farbe": "rot"}))]
+            ),
+            None
+        );
+        // From the learner, or a single one: nothing.
+        let mut ich = lege("$b$", json!({}));
+        ich.insert("wer".into(), "ich".into());
+        assert_eq!(formeln_falten(false, &[lege("$a$", json!({})), ich]), None);
+        assert_eq!(formeln_falten(false, &[lege("$a$", json!({}))]), None);
+    }
+
+    #[test]
+    fn more_than_eight_formulas_make_a_second_tile() {
+        let ev: Vec<Event> = (0..11)
+            .map(|i| lege(&format!("$x_{i}$"), json!({})))
+            .collect();
+        assert_eq!(arten(&formeln_falten(false, &ev).unwrap()), vec![8, 3]);
     }
 
     #[test]
