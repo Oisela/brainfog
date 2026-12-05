@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { werkzeug } from "./werkzeug";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -514,7 +515,8 @@ describe("BrettFlaeche", () => {
   it("keeps an own text the core refuses, with the message", async () => {
     const aendern = () => Promise.reject("`text` ist zu lang.");
     await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} aendern={aendern} />));
-    await act(async () => box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    await act(async () => werkzeug.setze("text"));
+    await act(async () => box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const feld = () => box.querySelector<HTMLInputElement>(".brett-eigen");
     feld()!.value = "mein Text";
     await act(async () => feld()!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
