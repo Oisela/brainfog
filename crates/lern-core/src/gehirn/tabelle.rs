@@ -63,6 +63,10 @@ pub struct TutorTabelle {
     pub anfang_text: String,
     /// One-line hint on which `erklaerart` worked (topic first, else overall). A hint, not proof.
     pub was_wirkt: Option<String>,
+    /// KW8: where it caught before on this topic (his questions on side tiles, redrawn tiles),
+    /// from the logs of the whiteboards, at most three, newest first. Set by [`tabelle`], not by
+    /// [`tabelle_aus`], which has no vault.
+    pub hakte: Option<String>,
 }
 
 fn urteil(k: &KnotenStand, verstaendnis: bool) -> TutorUrteil {
@@ -224,6 +228,7 @@ pub fn tabelle_aus(
         anfang_gesamt,
         anfang_text,
         was_wirkt,
+        hakte: None,
     }
 }
 
@@ -242,14 +247,16 @@ pub fn tabelle(
         .filter(|s| s.hakt == Hakt::Verstaendnis)
         .map(|s| s.thema)
         .collect();
-    Ok(tabelle_aus(
+    let mut tab = tabelle_aus(
         &g,
         &stand,
         &verstaendnis,
         jetzt.date_naive(),
         thema,
         thema_titel,
-    ))
+    );
+    tab.hakte = crate::lehrhinweise::hakte_zeile(vault, &thema.to_string());
+    Ok(tab)
 }
 
 #[cfg(test)]
