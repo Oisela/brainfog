@@ -48,8 +48,8 @@ pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINOR
 pub use elevenlabs::{
     gehoert_aus, scribe_kosten_usd, stimme_fuer, stimme_kosten_usd, ElevenLabs, ElevenLabsKonfig,
     Gehoert, Gesprochen, ScribeEmpfaenger, ScribeSender, Stimme, ELEVENLABS_URL,
-    SCRIBE_KEYTERMS_USD_JE_STUNDE, SCRIBE_MODELL, SCRIBE_RATE, SCRIBE_USD_JE_STUNDE,
-    STIMME_DEUTSCH, STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
+    SCRIBE_KEYTERMS_ANTEIL, SCRIBE_MODELL, SCRIBE_RATE, SCRIBE_USD_JE_STUNDE, STIMME_DEUTSCH,
+    STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
 };
 pub use frei::{
     frei_zug, gesagt, gespraech, FreiAntwort, FREI_BLOCK_ZU_LANG, FREI_MAX_ABSCHNITT_RUNDEN,

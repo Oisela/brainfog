@@ -28,8 +28,8 @@ pub const SCRIBE_RATE: u32 = 16_000;
 pub const STIMME_RATE: u32 = 24_000;
 /// Prices as researched on 14. 11. (`docs/versionen/v0.6.5.md`).
 pub const SCRIBE_USD_JE_STUNDE: f64 = 0.22;
-/// Surcharge while key terms are set (price cut of 30. 11. 2026, researched 5. 12.).
-pub const SCRIBE_KEYTERMS_USD_JE_STUNDE: f64 = 0.05;
+/// Surcharge while key terms are set: 20 % of the base price (ElevenLabs docs, read 5. 12.).
+pub const SCRIBE_KEYTERMS_ANTEIL: f64 = 0.2;
 pub const STIMME_USD_JE_1000_ZEICHEN: f64 = 0.04;
 /// Voice library names (14. 11.); their IDs come from [`ElevenLabs::stimme_suchen`].
 pub const STIMME_DEUTSCH: &str = "Helmut Stieglbauer";
@@ -234,14 +234,14 @@ impl ElevenLabs {
         let zuschlag = if keyterms.is_empty() {
             0.0
         } else {
-            SCRIBE_KEYTERMS_USD_JE_STUNDE
+            SCRIBE_KEYTERMS_ANTEIL
         };
         Ok((
             ScribeSender {
                 senke,
                 samples: 0,
                 gebucht: 0,
-                usd_je_stunde: SCRIBE_USD_JE_STUNDE + zuschlag,
+                usd_je_stunde: SCRIBE_USD_JE_STUNDE * (1.0 + zuschlag),
             },
             ScribeEmpfaenger { quelle },
         ))
@@ -687,7 +687,7 @@ mod tests {
         let woerter = ["Gaußsches Gesetz".to_string(), "E=mc²".to_string()];
         let (mut ohr, gehoert) = el.scribe_mit(&woerter).await.unwrap();
         ohr.sende(&[0.0; 16_000], true).await.unwrap();
-        let mit = scribe_kosten_usd(1.0) + SCRIBE_KEYTERMS_USD_JE_STUNDE / 3600.0;
+        let mit = scribe_kosten_usd(1.0) * 1.2;
         assert!((ohr.kosten_usd() - mit).abs() < 1e-15);
         // Hung up, so the service ends.
         drop((ohr, gehoert));
