@@ -61,6 +61,13 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const wahl = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
   const tiefe = useSyncExternalStore(werkzeug.abonniere, () => (brett ? werkzeug.tiefe(brett.brett) : 0));
   const [fehler, setFehler] = useState<string | null>(null);
+  // After emptying: how long he can still take it back (WB1), for a few seconds.
+  const [leerHinweis, setLeerHinweis] = useState(false);
+  useEffect(() => {
+    if (!leerHinweis) return;
+    const t = setTimeout(() => setLeerHinweis(false), 6000);
+    return () => clearTimeout(t);
+  }, [leerHinweis]);
   // Reads the board fresh, so what the tutor laid a moment ago goes too; one "Rückgängig" brings it all back.
   const leereBrett = async (id: string) => {
     const stand = await api.lesen(id);
@@ -74,7 +81,10 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       // What went through stays, so taking it back must stay possible.
       const ids = new Set(weg.map((e) => e.id));
       const zurueck = leeren({ ...stand, elemente: weg, verbindungen: stand.verbindungen.filter((v) => ids.has(v.von) || ids.has(v.nach)) }, neueId);
-      if (zurueck) werkzeug.merke(id, zurueck.gegenteil);
+      if (zurueck) {
+        werkzeug.merke(id, zurueck.gegenteil);
+        setLeerHinweis(true);
+      }
     }
   };
   const [cortex, setCortex] = useState<string | null>(null);
@@ -160,6 +170,11 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       </div>
         }
       />
+      {leerHinweis && !fehler && (
+        <p className="brett-hinweis" role="status">
+          Whiteboard geleert. Rückgängig möglich bis Neustart.
+        </p>
+      )}
       {fehler && (
         <p className="brett-hinweis fehler" role="alert">
           {fehler}
