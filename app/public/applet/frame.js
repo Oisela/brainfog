@@ -7,7 +7,25 @@
   // Fail closed: without a clean run of haertung.js the applet could reach the Tauri IPC, so
   // load nothing; the applet never sends `bereit` and the lesson runs on without it.
   var h = window.__LERN_HAERTUNG__;
-  if (!h || !h.nicht_entfernbar || h.nicht_entfernbar.length) return;
+  if (!h || !h.nicht_entfernbar) return;
+  // Decision #1387 (way B): WebView2 injects these names into every frame and they cannot be
+  // removed there, so on Windows alone the frame still loads when exactly these remain. Mirrors
+  // `windows.erreichbar` in scripts/sandbox-bekannt.json. Only while applets come from the own
+  // vault; before foreign sources the frame needs its own webview again (way A'). Any other
+  // name, and every name on other platforms, still locks. The canary and the command guard
+  // do not depend on this list.
+  var WINDOWS_BEKANNT = [
+    "__TAURI_EVENT_PLUGIN_INTERNALS__",
+    "__TAURI_INTERNALS__",
+    "__TAURI__",
+    "chrome.webview",
+    "ipc",
+    "isTauri",
+  ];
+  var windows = /Windows/.test(String((window.navigator && window.navigator.userAgent) || ""));
+  for (var i = 0; i < h.nicht_entfernbar.length; i++) {
+    if (!windows || WINDOWS_BEKANNT.indexOf(h.nicht_entfernbar[i]) < 0) return;
+  }
   var daten;
   try {
     daten = JSON.parse(decodeURIComponent(location.hash.slice(1)));
