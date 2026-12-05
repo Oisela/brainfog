@@ -567,3 +567,11 @@
 .brett-steuerung .symbol {
   display: none;
 }
+
+/* Shift and a drag on the plane (BR2): every tile it touches is chosen. */
+.brett-auswahl {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}

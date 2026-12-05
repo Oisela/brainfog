@@ -173,6 +173,42 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "gruppe", x: 8, y: 6, b: 124, h: 26 }) });
   });
 
+  // BR2 (feedback 5. 12.): Shift and a drag on the plane chooses every tile it touches; they move and go together.
+  it("chooses tiles with a Shift rectangle, moves them together and removes them together", async () => {
+    const C: BrettLiegend = { art: "text", id: "C", text: "drei", wer: "ich", x: 100, y: 100 };
+    await zeige({ ...STAND, elemente: [A, B, C] });
+    const k = zoom();
+    // From world 50/50 to 1050/150: A (100/100) and B (1000/100) are touched, C (1000/1000) is not.
+    const welt = (x: number, y: number) => [x * k, y * k] as const;
+    const kam = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+    const [ox, oy] = [Number(kam[1]), Number(kam[2])];
+    const bild = (x: number, y: number) => [welt(x, y)[0] + ox, welt(x, y)[1] + oy] as const;
+    await zeiger(raum(), "pointerdown", ...bild(50, 50), true);
+    await zeiger(raum(), "pointermove", ...bild(1050, 150), true);
+    expect(box.querySelector(".brett-auswahl")).not.toBeNull();
+    await zeiger(raum(), "pointerup", ...bild(1050, 150), true);
+    expect(box.querySelector(".brett-auswahl")).toBeNull();
+    expect(box.querySelectorAll(".kachel-rahmen.gewaehlt")).toHaveLength(2);
+    expect(aendern).not.toHaveBeenCalled();
+    // Dragging one of them takes the other along.
+    await zeiger(stueck("A"), "pointerdown", 0);
+    await zeiger(raum(), "pointermove", 100 * k);
+    await zeiger(raum(), "pointerup", 100 * k);
+    await vi.waitFor(() => expect(aendern).toHaveBeenCalledTimes(2));
+    expect(aendern.mock.calls.map((c) => c[0])).toEqual([
+      { art: "brett_aendere", wer: "ich", id: "A", felder: { x: 20, y: 10 } },
+      { art: "brett_aendere", wer: "ich", id: "B", felder: { x: 110, y: 10 } },
+    ]);
+    aendern.mockClear();
+    await zeige({ ...STAND, elemente: [A, B, C] });
+    await klick(box.querySelector('[aria-label="Kachel"] [aria-label="Entfernen"]')!);
+    await vi.waitFor(() => expect(aendern).toHaveBeenCalledTimes(2));
+    expect(aendern.mock.calls.map((c) => c[0])).toEqual([
+      { art: "brett_weg", wer: "ich", id: "A" },
+      { art: "brett_weg", wer: "ich", id: "B" },
+    ]);
+  });
+
   it("moves a group by its title with the tiles in it, and one Rückgängig takes all back (test point 8)", async () => {
     await zeige({ ...STAND, elemente: [G, A, B] });
     const k = zoom();

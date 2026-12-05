@@ -1,0 +1,238 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useSyncExternalStore } from "react";
+import { tauriBrettApi, useVerlauf } from "./api";
+import { kanal, kontext, lektionFenster, plan } from "./lektion";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+/** The commands of `app/src-tauri/src/tutor_uebung.rs` (0.7, K6); "Weiter" is the lesson's, the core tells them apart. */
+export const uebungApi = {
+    // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
+    vorbereiten: (wunsch, kontext, stueck, _g, _a, _r, vorbereitung) => invoke("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null }),
+    go: (wunsch, plan, chat, vorbereitung) => invoke("tutor_uebung_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
+    hilfe: (brett, kontext, stueck) => invoke("tutor_uebung_hilfe", { brett, kontext, kanal: kanal(stueck) }),
+    theorie: (brett, kontext, stueck) => invoke("tutor_uebung_theorie", { brett, kontext, kanal: kanal(stueck) }),
+    /** 0.8.21, A2a: a stage of the help ladder he picks (1 script … 4 first step), the core's `hilfe_waehlen`. */
+    hilfeWaehlen: (brett, stufe, kontext, stueck) => invoke("tutor_uebung_hilfe_waehlen", { brett, stufe, kontext, kanal: kanal(stueck) }),
+    /** 0.8.21, A2a: „Zeitdruck“, the whole solution of the task; the core logs it. */
+    zeitdruck: (brett, kontext, stueck) => invoke("tutor_uebung_zeitdruck", { brett, kontext, kanal: kanal(stueck) }),
+    zeile: (brett, kachel, zeile, kontext, stueck) => invoke("tutor_uebung_zeile", { brett, kachel, zeile, kontext, kanal: kanal(stueck) }),
+    /** 0.8 K2: his start in one sentence; „Weiß nicht“ and „Noch nicht“ are `hilfe`. */
+    ansatz: (brett, satz, kontext, stueck) => invoke("tutor_uebung_ansatz", { brett, satz, kontext, kanal: kanal(stueck) }),
+    ueberspringen: (brett, kontext, stueck) => invoke("tutor_uebung_ueberspringen", { brett, kontext, kanal: kanal(stueck) }),
+    selbst: (brett, selbst) => invoke("tutor_uebung_selbst", { brett, selbst }),
+    /** 0.8.21, A2b: „Ich erkläre sie“, the tutor listens to his explanation of the part just done. */
+    erklaeren: (brett, kontext, stueck) => invoke("tutor_uebung_erklaeren", { brett, kontext, kanal: kanal(stueck) }),
+    /** 0.8.21, A2b: not explaining it, counted without a word. */
+    erklaerenUeberspringen: (brett) => invoke("tutor_uebung_erklaeren_ueberspringen", { brett }),
+    imChat: () => invoke("tutor_uebung_im_chat"),
+};
+// shortcut: only in memory, as the lesson's (A9): the same line twice in a row opens once; upgrade if the core gives the line an ID.
+let imChatGesehen = null;
+/** "ich will Blatt 5 rechnen" (0.7, A8, test point 31): the core's open `wb_uebung_start` line opens the exercise's window once, unless one is open. */
+export async function uebungImChat() {
+    const z = await uebungApi.imChat().catch(() => null);
+    const schluessel = z && JSON.stringify(z);
+    // A window open: the line stays unseen, so the next line of the log opens it after.
+    if (schluessel === imChatGesehen || (z && lektionFenster.gezeigt()))
+        return;
+    imChatGesehen = schluessel;
+    if (z)
+        lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true });
+}
+/** Listens for `uebungImChat` while the head of the page Tutor shows, as `useLektionImChat`. */
+export function useUebungImChat(api = tauriBrettApi) {
+    useEffect(() => {
+        let aus = false;
+        let weg;
+        api.beiVerlauf(() => void uebungImChat()).then((w) => (aus ? w() : (weg = w)), () => { });
+        return () => {
+            aus = true;
+            weg?.();
+        };
+    }, [api]);
+}
+/** What each action asks, as the question in the tutor window; the core writes the real order. */
+export const UEBUNG_HILFE = "Hilfe zur nächsten Zeile.";
+export const UEBUNG_THEORIE = "Ich brauche doch die Theorie.";
+export const uebungZeileFrage = (zeile) => `Zeile ${zeile + 1} verstehe ich nicht.`;
+export const UEBUNG_ZEITDRUCK = "Zeitdruck.";
+export const UEBUNG_ERKLAEREN = "Ich erkläre sie.";
+/** The stages of the help ladder he can pick at once (0.8.21, A2a), in the core's numbers. */
+export const HILFE_STUFEN = ["Stelle im Skriptum", "Theorie zur Aufgabe", "Leitfrage", "Erster Schritt"];
+/** One of the above is in flight: the whiteboard says the tutor lays the next step. */
+export const istUebungFrage = (f) => f === UEBUNG_HILFE || f === UEBUNG_THEORIE || f === UEBUNG_ZEITDRUCK || HILFE_STUFEN.some((t) => f === `${t}.`) || /^Zeile \d+ verstehe ich nicht\.$/.test(f);
+/** A part of the exercise on board `brett` is under way: then "Hilfe", "Theorie" and tapping a line work (K6: not before the first "Weiter"). */
+export function uebungLaeuft(brett) {
+    const s = plan.stand(brett);
+    return !!s && s.ablauf === "uebung" && !s.fertig && s.schritte.some((p) => p.stand === "aktuell");
+}
+/** Text tiles laid by the tutor holding the exercise's data or sheet hint, so they stay in view (0.7, Z3-A); not Hilfe 1, which starts with „Gegeben“ too (0.8, F5). */
+export function uebungAngaben(stand) {
+    const hilfe1 = hilfe1Paare(stand.elemente);
+    return stand.elemente.filter((e) => e.art === "text" && e.wer !== "ich" && /^\s*(angaben?|hinweis|gegeben)\b/i.test(e.text) && !hilfe1.koepfe.has(e.id));
+}
+/**
+ * "Hilfe", "Theorie", a tapped line (`kachel`, `zeile` from 0), his start (`satz`) or skipping it, as a
+ * round of the free tutor; never while one runs. `frage` is what the tutor window shows he asked.
+ */
+export async function uebungFrage(brett, was, frage) {
+    if (freiSteuerung.laeuft())
+        return false;
+    const text = frage ??
+        (was === "hilfe"
+            ? UEBUNG_HILFE
+            : was === "theorie"
+                ? UEBUNG_THEORIE
+                : was === "ueberspringen"
+                    ? "Überspringen."
+                    : was === "zeitdruck"
+                        ? UEBUNG_ZEITDRUCK
+                        : was === "erklaeren"
+                            ? UEBUNG_ERKLAEREN
+                            : "satz" in was
+                                ? `Du: ${was.satz}`
+                                : "stufe" in was
+                                    ? `${HILFE_STUFEN[was.stufe - 1]}.`
+                                    : uebungZeileFrage(was.zeile));
+    const ok = await freiSteuerung.frage(text, kontext(brett), (_f, k, stueck) => was === "hilfe" || was === "theorie" || was === "ueberspringen" || was === "zeitdruck" || was === "erklaeren"
+        ? uebungApi[was](brett, k, stueck)
+        : "satz" in was
+            ? uebungApi.ansatz(brett, was.satz, k, stueck)
+            : "stufe" in was
+                ? uebungApi.hilfeWaehlen(brett, was.stufe, k, stueck)
+                : uebungApi.zeile(brett, was.kachel, was.zeile, k, stueck));
+    await plan.lies(brett);
+    return ok;
+}
+// shortcut: the chat stores the order as his question, so the orders of the exercise are known by
+// marks in their words (pinned by a test in `bretter/uebung/tests.rs`); upgrade when the shell
+// keeps what he asked beside the order (`tutor_frei.rs`).
+const AUFTRAG = /^Bereite eine Übung vor|^Go: Die Übung beginnt|Dann halte an\.|und halte an;|`ansatz_bewerten`|`abschluss_festhalten`|^Karten-Kette/;
+/** The round that prepared the exercise: its answer holds results, so the chat shows none of it (F1, finding 2). */
+export const istVorbereitung = (frage) => frage.startsWith("Bereite eine Übung vor");
+/** The round that judged his start: its first sentence is the verdict (F1, finding 7). */
+export const istAnsatzRunde = (frage) => frage.includes("`ansatz_bewerten`");
+/** What the chat shows as his question: his start as „Du: …“, nothing for an order of the exercise, else his words. */
+export function chatFrage(frage) {
+    const satz = istAnsatzRunde(frage) && frage.match(/<daten art="ansatz">\n([\s\S]*?)\n<\/daten>/)?.[1];
+    return satz ? `Du: ${satz}` : AUFTRAG.test(frage) ? null : frage;
+}
+/** The part of a running exercise as `bretter::uebung` counts it; `null` outside one or before its first part. */
+export function ansatzStand(verlauf, s) {
+    if (s.ablauf !== "uebung" || s.fertig)
+        return null;
+    let ab = verlauf.length;
+    while (ab-- > 0 && !(verlauf[ab].art === "wb_schritt" && verlauf[ab].plan === s.plan))
+        ;
+    if (ab < 0)
+        return null;
+    const seit = verlauf.slice(ab + 1);
+    const tat = (e) => (e.art === "wb_uebung" ? e.tat : undefined);
+    const bis = seit.findIndex((e) => tat(e) === "weiter");
+    const stufe = (bis < 0 ? seit : seit.slice(0, bis)).reduce((n, e) => (tat(e) === "hilfe" ? Math.min(n + 1, 4) : tat(e) === "theorie" ? Math.max(n, 2) : n), 0);
+    const istAnsatz = (e) => e.art === "wb_ansatz" && e.plan === s.plan;
+    const ansatz = seit.find(istAnsatz);
+    return {
+        offen: s.selbst && bis < 0 && !ansatz,
+        stufe,
+        urteil: ansatz?.urteil ?? null,
+        allein: verlauf.filter((e) => istAnsatz(e) && e.urteil === "allein").length,
+    };
+}
+/** The part's „Wie fängst du an?“ on board `brett` (0.8, A2). */
+export function useAnsatz(brett) {
+    const verlauf = useVerlauf(brett);
+    const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+    return s ? ansatzStand(verlauf, s) : null;
+}
+/**
+ * A free place of `b` × `h` right of `neben` (F1, finding 4): below whatever lies there, so the
+ * cover never hides a tile (it lay on Hilfe 1).
+ */
+export function freierPlatz(neben, alle, b, h, abstand) {
+    const k = { x: neben.x + neben.b + abstand, y: neben.y, b, h };
+    const rest = [...alle].sort((p, q) => p.y - q.y);
+    // Top to bottom: each tile in the way pushes the place below it once.
+    for (const a of rest)
+        if (a.x < k.x + k.b && k.x < a.x + a.b && a.y < k.y + k.h && k.y < a.y + a.h)
+            k.y = a.y + a.h + abstand / 2;
+    return k;
+}
+/** Help stage 1 on the board: the tutor's tile with the task in plain words, „Gegeben: … Gesucht: …“. */
+export const istHilfe1 = (e) => e.art === "text" && e.wer !== "ich" && /^\s*gegeben\b/i.test(e.text) && /\bgesucht\b/i.test(e.text);
+/**
+ * Groups Hilfe 1 tiles (0.8, F5, point 2): either one tile with Gegeben + Gesucht, or two separate
+ * tutor text tiles („Gegeben: …“ directly followed by „Gesucht: …“) merged into one tile in the help colour.
+ * Only while an exercise runs: elsewhere „Gegeben/Gesucht“ is a worked example, no help.
+ */
+export function hilfe1Paare(elemente) {
+    const koepfe = new Map();
+    const verschluckt = new Map();
+    let offen = null;
+    for (const e of elemente) {
+        if (e.wer === "ich")
+            continue;
+        if (e.art !== "text")
+            offen = null;
+        else if (istHilfe1(e)) {
+            koepfe.set(e.id, e.text);
+            offen = null;
+        }
+        else if (/^\s*gegeben\b/i.test(e.text)) {
+            offen = e;
+        }
+        else if (offen && /^\s*gesucht\b/i.test(e.text)) {
+            koepfe.set(offen.id, `${offen.text}\n${e.text}`);
+            verschluckt.set(e.id, offen.id);
+            offen = null;
+        }
+        else
+            offen = null;
+    }
+    return { koepfe, verschluckt };
+}
+/**
+ * The part he may explain now (0.8.21, A2b, test point 14), as the core's `zu_erklaeren`: the last
+ * `wb_teilaufgabe` of the exercise, while no `wb_erklaeren` names it; also after its end. Its key, or `null`.
+ */
+export function zuErklaeren(verlauf, s) {
+    if (s?.ablauf !== "uebung")
+        return null;
+    const von = (e, art) => e.art === art && e.plan === s.plan;
+    const fertig = [...verlauf].reverse().find((e) => von(e, "wb_teilaufgabe"));
+    if (!fertig)
+        return null;
+    const gleich = (e) => e.schritt === fertig.schritt && (e.teil ?? null) === (fertig.teil ?? null);
+    return verlauf.some((e) => von(e, "wb_erklaeren") && gleich(e)) ? null : `${s.plan}:${fertig.schritt}:${fertig.teil ?? ""}`;
+}
+// The part whose explanation he began with „Ich erkläre sie“: the offer goes, the tutor logs the verdict.
+let erklaertGerade = null;
+const erklaerLauscher = new Set();
+export const erklaeren = {
+    jetzt: () => erklaertGerade,
+    setze(teil) {
+        erklaertGerade = teil;
+        for (const l of erklaerLauscher)
+            l();
+    },
+    abonniere(l) {
+        erklaerLauscher.add(l);
+        return () => void erklaerLauscher.delete(l);
+    },
+};
+/** The part on board `brett` he is offered to explain, unless he is explaining it already. */
+export function useErklaerAngebot(brett) {
+    const verlauf = useVerlauf(brett);
+    const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+    const gerade = useSyncExternalStore(erklaeren.abonniere, erklaeren.jetzt);
+    const teil = brett ? zuErklaeren(verlauf, s) : null;
+    return teil && teil !== gerade ? teil : null;
+}
+/**
+ * The view is beside the sheet (0.8.21, A2b, test point 11): the tutor laid a block after the
+ * sheet's last line, the camera followed him there. Then „Zurück zum Blatt“ brings it back.
+ */
+export const nebenDemBlatt = (verlauf) => {
+    const zuletzt = (art) => verlauf.map((e) => e.art).lastIndexOf(art);
+    const blatt = zuletzt("wb_blatt_geaendert");
+    return blatt >= 0 && zuletzt("wb_block") > blatt;
+};

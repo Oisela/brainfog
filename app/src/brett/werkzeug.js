@@ -1,0 +1,262 @@
+import { EINHEIT } from "./geometrie";
+let wahl = "schieben";
+let stapel = [];
+// IDs are never used twice (bretter.md): an element laid again has a new one, older entries follow it.
+const ersetzt = new Map();
+const lauscher = new Set();
+const melde = () => {
+    for (const l of lauscher)
+        l();
+};
+const heute = (id) => {
+    let i = id;
+    while (ersetzt.has(i))
+        i = ersetzt.get(i);
+    return i;
+};
+export const werkzeug = {
+    wahl: () => wahl,
+    abonniere(l) {
+        lauscher.add(l);
+        return () => {
+            lauscher.delete(l);
+        };
+    },
+    setze(w) {
+        wahl = w;
+        melde();
+    },
+    /** Remembers how to take back what he just did on board `brett`. */
+    merke(brett, g) {
+        if (!g)
+            return;
+        for (const [alt, neu] of g.ersetzt ?? [])
+            ersetzt.set(alt, neu);
+        // The last hundred are enough; an older one would rarely still apply.
+        stapel = [...stapel, { brett, g }].slice(-100);
+        melde();
+    },
+    /** How many things he can take back on this board. */
+    tiefe: (brett) => stapel.filter((s) => s.brett === brett).length,
+    /** Takes back the last thing he did on this board, through `schreiben`. A refused event rejects. */
+    async zurueck(brett, schreiben) {
+        const i = stapel.map((s) => s.brett).lastIndexOf(brett);
+        if (i < 0)
+            return;
+        const [{ g }] = stapel.splice(i, 1);
+        melde();
+        for (const e of g.zurueck) {
+            const jetzt = { ...e };
+            for (const k of ["id", "von", "nach"])
+                if (k in jetzt)
+                    jetzt[k] = heute(jetzt[k]);
+            await schreiben(jetzt);
+        }
+    },
+    /** For tests only. */
+    leere() {
+        stapel = [];
+        ersetzt.clear();
+        melde();
+    },
+};
+/**
+ * What takes event `e` back, against the state before it. An erased element is laid again under a
+ * new ID, with the connections that went with it; `null` when there is nothing to take back.
+ */
+export function gegenteil(e, stand, neueId) {
+    const weg = (id) => ({ zurueck: [{ art: "brett_weg", wer: "ich", id }] });
+    if (e.art === "brett_lege")
+        return weg(e.element.id);
+    if (e.art === "brett_verbinde")
+        return weg(e.id);
+    // A connection laid again has a new ID too: older entries (its own `brett_weg`) must follow it.
+    const ersetzt = [];
+    const verbinde = ({ id: alt, wer: _wer, ...v }, von = v.von, nach = v.nach) => {
+        const id = neueId();
+        ersetzt.push([alt, id]);
+        return { ...v, art: "brett_verbinde", wer: "ich", id, von, nach };
+    };
+    const el = stand.elemente.find((x) => x.id === e.id);
+    const v = stand.verbindungen.find((x) => x.id === e.id);
+    if (e.art === "brett_aendere" && el) {
+        const felder = Object.fromEntries(Object.keys(e.felder).map((k) => [k, el[k] ?? null]));
+        return { zurueck: [{ art: "brett_aendere", wer: "ich", id: el.id, felder }] };
+    }
+    if (e.art === "brett_aendere" && v) {
+        const vorher = { text: v.text ?? null, richtung: v.richtung ?? null, farbe: v.farbe ?? null, seite: v.seite ?? null };
+        const felder = Object.fromEntries(Object.keys(e.felder).map((k) => [k, vorher[k]]));
+        return { zurueck: [{ art: "brett_aendere", wer: "ich", id: v.id, felder }] };
+    }
+    if (e.art !== "brett_weg")
+        return null;
+    if (el) {
+        const { wer: _wer, schritt: _schritt, ...element } = el;
+        const neu = neueId();
+        const neben = (id) => (id === el.id ? neu : id);
+        return {
+            zurueck: [
+                { art: "brett_lege", wer: "ich", element: { ...element, id: neu } },
+                ...stand.verbindungen.filter((v) => v.von === el.id || v.nach === el.id).map((v) => verbinde(v, neben(v.von), neben(v.nach))),
+            ],
+            ersetzt: [[el.id, neu], ...ersetzt],
+        };
+    }
+    return v ? { zurueck: [verbinde(v)], ersetzt } : null;
+}
+/** A stroke may have 2 000 points (bretter.md). */
+const MAX_PUNKTE = 2000;
+/**
+ * The stroke he drew through these world pixels, as one `strich` with `wer: ich`: points in tenths
+ * of a unit, repeats dropped, thinned until it fits the limit. `null` without a point.
+ */
+export function strich(welt, id) {
+    const zehntel = (n) => Math.round((n / EINHEIT) * 10) / 10;
+    let punkte = [];
+    for (const [x, y] of welt) {
+        const p = [zehntel(x), zehntel(y)];
+        const vor = punkte.at(-1);
+        if (!vor || vor[0] !== p[0] || vor[1] !== p[1])
+            punkte.push(p);
+    }
+    if (!punkte.length)
+        return null;
+    // Every second point goes, the ends stay.
+    while (punkte.length > MAX_PUNKTE)
+        punkte = punkte.filter((_, i) => i % 2 === 0 || i === punkte.length - 1);
+    return { art: "brett_lege", wer: "ich", element: { art: "strich", id, punkte } };
+}
+/** The formula he typed in LaTeX at world pixel (px, py): a `formel` with `wer: ich`; `null` for a blank one. */
+export function eigeneFormel(latex, px, py, id) {
+    const t = latex.trim().replace(/^\$([^]*)\$$/, "$1").trim();
+    if (!t)
+        return null;
+    return { art: "brett_lege", wer: "ich", element: { art: "formel", id, formel: `$${t}$`, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT) } };
+}
+/**
+ * His color for a tile (0.8.9, A1): one of the seven, `null` takes it off. Only his order: nothing
+ * in the app reads it as a state. `null` when the color stays.
+ */
+export function faerbe(el, f) {
+    return (el.farbe ?? null) === f ? null : { art: "brett_aendere", wer: "ich", id: el.id, felder: { farbe: f } };
+}
+/** His text written anew from the bar; `null` for a blank one or the same. */
+export function textNeu(el, text) {
+    const t = text.trim();
+    return !t || t === el.text ? null : { art: "brett_aendere", wer: "ich", id: el.id, felder: { text: t } };
+}
+/** The core counts Unicode characters and removes an optional label with null. */
+export function verbindungsText(v, text) {
+    const neu = [...text.trim()].slice(0, 200).join("") || null;
+    return neu === (v.text ?? null) ? null : { art: "brett_aendere", wer: "ich", id: v.id, felder: { text: neu } };
+}
+/** Curve the direct route and round the corners of the board's existing detours. */
+export function verbindungsPfad([start, ...rest], von, nach) {
+    const end = rest.at(-1);
+    if (rest.length === 1) {
+        const dx = (end[0] - start[0]) / 2, dy = (end[1] - start[1]) / 2;
+        const horizontal = Math.abs(dx) >= Math.abs(dy);
+        const tangent = ([x, y], box, tx, ty) => {
+            if (box) {
+                if (Math.abs(x - box.x) < 0.01)
+                    return [x - Math.abs(tx), y];
+                if (Math.abs(x - box.x - box.b) < 0.01)
+                    return [x + Math.abs(tx), y];
+                if (Math.abs(y - box.y) < 0.01)
+                    return [x, y - Math.abs(ty)];
+                if (Math.abs(y - box.y - box.h) < 0.01)
+                    return [x, y + Math.abs(ty)];
+            }
+            return horizontal ? [x + tx, y] : [x, y + ty];
+        };
+        const a = tangent(start, von, dx, dy);
+        const b = tangent(end, nach, -dx, -dy);
+        const zentrum = {
+            x: (start[0] + 3 * (a[0] + b[0]) + end[0]) / 8,
+            y: (start[1] + 3 * (a[1] + b[1]) + end[1]) / 8,
+        };
+        return { d: `M${start}C${a} ${b} ${end}`, auslauf: a, anlauf: b, zentrum };
+    }
+    const near = (p, q) => {
+        const fraction = Math.min(0.4, 10 / Math.hypot(q[0] - p[0], q[1] - p[1]));
+        return [p[0] + (q[0] - p[0]) * fraction, p[1] + (q[1] - p[1]) * fraction];
+    };
+    const corners = rest.slice(0, -1).map((p, i) => `L${near(p, i === 0 ? start : rest[i - 1])}Q${p} ${near(p, rest[i + 1])}`);
+    const i = Math.floor((rest.length - 3) / 2);
+    const p = rest[i] ?? start, q = rest[i + 1];
+    return {
+        d: `M${start}${corners.join("")}L${end}`,
+        auslauf: rest[0],
+        anlauf: rest[rest.length - 2],
+        zentrum: { x: (p[0] + q[0]) / 2, y: (p[1] + q[1]) / 2 },
+    };
+}
+/** How wide a place from the PDF lies on the board, in units, and the room of its source line below. */
+const AUSSCHNITT_B = 40;
+const QUELLZEILE = 4;
+/**
+ * The place he dragged over from the PDF, laid at world pixel (px, py): an `ausschnitt` with
+ * `wer: ich`, as high as the place needs at this width. `text` is what stands there, for a device
+ * without the PDF.
+ */
+export function ausschnitt(d, px, py, id) {
+    const r = (n) => Math.round(n * 1000) / 1000;
+    const x = Math.min(0.999, Math.max(0, r(d.bereich.x))), y = Math.min(0.999, Math.max(0, r(d.bereich.y)));
+    // Rounding must not push the frame over the edge of the page or collapse it to zero: the core refuses both.
+    const bereich = { x, y, b: Math.max(0.001, Math.min(r(d.bereich.b), r(1 - x))), h: Math.max(0.001, Math.min(r(d.bereich.h), r(1 - y))) };
+    // By characters, not UTF-16 units: half a pair is no text.
+    const text = [...d.text.replace(/\s+/g, " ").trim()].slice(0, 300).join("") || `Seite ${d.seite}`;
+    const h = Math.max(1, Math.round((AUSSCHNITT_B * bereich.h * d.format) / bereich.b)) + QUELLZEILE;
+    return {
+        art: "brett_lege",
+        wer: "ich",
+        element: { art: "ausschnitt", id, quelle: d.quelle, seite: d.seite, bereich, text, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: AUSSCHNITT_B, h },
+    };
+}
+/**
+ * A picture he pasted (0.7, I4), stored at `pfad`, its middle at world pixel (px, py): as wide as a
+ * cut-out at most, a smaller one at its own size, as high as its shape needs.
+ */
+export function bild(pfad, breite, hoehe, px, py, id) {
+    const b = Math.max(1, Math.min(AUSSCHNITT_B, Math.round(breite / EINHEIT)));
+    const h = Math.max(1, Math.round((b * hoehe) / breite));
+    return {
+        art: "brett_lege",
+        wer: "ich",
+        element: { art: "bild", id, pfad, x: Math.round(px / EINHEIT - b / 2), y: Math.round(py / EINHEIT - h / 2), b, h },
+    };
+}
+/** Narrower than this a cut-out is no longer readable on the board, in units. */
+const AUSSCHNITT_MIN = 12;
+/**
+ * His cut-out dragged `dx` world pixels wider at its corner (T2, F38): the picture keeps the
+ * shape of the place, the source line its room. `null` when the width stays.
+ */
+export function ausschnittGroesse(el, dx) {
+    const b = Math.max(AUSSCHNITT_MIN, Math.round(el.b + dx / EINHEIT));
+    if (b === el.b)
+        return null;
+    const h = Math.max(1, Math.round(((el.h - QUELLZEILE) * b) / el.b)) + QUELLZEILE;
+    return { art: "brett_aendere", wer: "ich", id: el.id, felder: { b, h } };
+}
+/**
+ * The place he circled on a tile (`Stelle`, docs/format/whiteboard.md), all boxes as measured on
+ * screen: `aussen` the tile, `kreis` his circle, `teile` what the tile drew (lines by `data-zeile`,
+ * terms by their mark). A term inside the circle wins, then the line under its middle, then the
+ * point as shares of the tile. On a graph or a 3D model a point would be in its axes: only the tile.
+ */
+export function gezeigteStelle(kachel, aussen, kreis, teile) {
+    const mitte = (r) => [r.left + r.width / 2, r.top + r.height / 2];
+    const drin = (r, [x, y]) => x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height;
+    const m = mitte(kreis);
+    const term = teile.find((t) => t.marke && drin(kreis, mitte(t.r)));
+    if (term)
+        return { kachel: kachel.id, ...(term.zeile === undefined ? {} : { zeile: term.zeile }), marke: term.marke };
+    const reihe = teile.find((t) => !t.marke && t.zeile !== undefined && drin(t.r, m));
+    if (reihe)
+        return { kachel: kachel.id, zeile: reihe.zeile };
+    if (kachel.art === "graph" || kachel.art === "dreid" || !(aussen.width > 0 && aussen.height > 0))
+        return { kachel: kachel.id };
+    const anteil = (n) => Math.round(Math.min(1, Math.max(0, n)) * 100) / 100;
+    return { kachel: kachel.id, punkt: [anteil((m[0] - aussen.left) / aussen.width), anteil((m[1] - aussen.top) / aussen.height)] };
+}

@@ -1,0 +1,288 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
+vi.mock("./useUpdateCheck", () => ({ useReleases: () => [] }));
+import { invoke } from "@tauri-apps/api/core";
+import { linkOeffnen } from "../link/oeffnen";
+import StartHinweis from "./StartHinweis";
+import UpdateBereich from "./UpdateBereich";
+import { istAelter, resetStartBericht, vorigeUrl } from "./sicherheit";
+const base = "https://github.com/Oisela/lernplattform-releases/releases";
+const bericht = (extra = {}) => ({
+    version: "0.5.0",
+    schema: 1,
+    neue_version: false,
+    vorige: { version: "0.4.0", bis: "2026-10-30T08:00:00+01:00", schema: 1 },
+    befund: null,
+    schema_sprung: false,
+    ...extra,
+});
+const backup = (name, extra = {}) => ({
+    pfad: `C:\\daten\\backups\\v\\${name}`,
+    art: "taeglich",
+    version: null,
+    datum: "2026-10-29",
+    zeit: "2026-10-29T08:12:00+01:00",
+    groesse: 4096,
+    ...extra,
+});
+let antworten;
+beforeEach(() => {
+    resetStartBericht();
+    antworten = {
+        update_start: bericht(),
+        backups_liste: [
+            backup("vor-update-0.5.0-2026-10-30.bundle", { art: "vor_update", version: "0.5.0", datum: "2026-10-30" }),
+            backup("lern-2026-10-29.bundle"),
+        ],
+        backup_wiederherstellen: { sicherung: "x", tag: "vor-wiederherstellen-1", commit: "abc", hinweis: null },
+        update_sichern: { tag: "vor-update-0.4.0", pfad: "p", ohne_stand: null },
+        update_befund_quittieren: null,
+        zurueck_zu: null,
+    };
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+        const a = antworten[cmd];
+        if (a instanceof Error)
+            throw a;
+        return a;
+    });
+    vi.mocked(linkOeffnen).mockClear();
+});
+let aufraeumen = null;
+afterEach(() => {
+    aufraeumen?.();
+    aufraeumen = null;
+});
+async function warte() {
+    await act(async () => {
+        for (let i = 0; i < 8; i++)
+            await Promise.resolve();
+    });
+}
+async function zeige(el) {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(el));
+    await warte();
+    aufraeumen = () => {
+        act(() => root.unmount());
+        wurzel.remove();
+    };
+    return wurzel;
+}
+function knopf(wurzel, text) {
+    const b = [...wurzel.querySelectorAll("button")].find((x) => x.textContent?.includes(text));
+    if (!b)
+        throw new Error(`kein Knopf „${text}“ in: ${wurzel.textContent}`);
+    return b;
+}
+async function klick(wurzel, text) {
+    await act(async () => knopf(wurzel, text).click());
+    await warte();
+}
+const aufrufe = (cmd) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd);
+describe("vorigeUrl and istAelter", () => {
+    const releases = [
+        { version: "0.4.0", date: null, pageUrl: `${base}/tag/v0.4.0`, assets: { windows: `${base}/download/v0.4.0/s.exe` } },
+    ];
+    it("takes the installer of that release, else its page", () => {
+        expect(vorigeUrl("0.4.0", releases, "windows")).toBe(`${base}/download/v0.4.0/s.exe`);
+        expect(vorigeUrl("0.4.0", releases, "linux")).toBe(`${base}/tag/v0.4.0`);
+        expect(vorigeUrl("0.3.1", releases, "windows")).toBe(`${base}/tag/v0.3.1`);
+    });
+    it("refuses anything that is no version", () => {
+        for (const bad of ["", "latest", "../../x", "0.4.0/../../evil", "0.4.0?x=1"]) {
+            expect(vorigeUrl(bad, releases, "windows"), bad).toBeNull();
+        }
+    });
+    it("offers only older versions", () => {
+        expect(istAelter("0.4.0", "0.5.0")).toBe(true);
+        expect(istAelter("0.6.0", "0.5.0")).toBe(false);
+        expect(istAelter("0.5.0", "0.5.0")).toBe(false);
+        expect(istAelter("kaputt", "0.5.0")).toBe(false);
+    });
+});
+describe("UpdateBereich", () => {
+    it("restores a vault state only after the second click", async () => {
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        expect(w.textContent).toContain("Vor dem Update auf v0.5.0");
+        expect(w.textContent).toContain("Tägliches Backup");
+        await klick(w, "Diesen Stand wiederherstellen");
+        expect(aufrufe("backup_wiederherstellen")).toHaveLength(0);
+        expect(w.textContent).toContain("Vorher wird der jetzige Stand gesichert");
+        await klick(w, "Abbrechen");
+        expect(aufrufe("backup_wiederherstellen")).toHaveLength(0);
+        await klick(w, "Diesen Stand wiederherstellen");
+        await klick(w, "Ja, diesen Stand wiederherstellen");
+        const neuestes = antworten.backups_liste[0];
+        expect(aufrufe("backup_wiederherstellen")).toEqual([["backup_wiederherstellen", { pfad: neuestes.pfad }]]);
+        expect(w.textContent).toContain("Wiederhergestellt.");
+        expect(aufrufe("backups_liste").length).toBeGreaterThanOrEqual(2);
+    });
+    it("shows why a restore failed and keeps the question open", async () => {
+        antworten.backup_wiederherstellen = new Error("Dieses Backup gehört zu einem anderen Vault; nichts geändert.");
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        await klick(w, "Diesen Stand wiederherstellen");
+        await klick(w, "Ja, diesen Stand wiederherstellen");
+        expect(w.textContent).toContain("anderen Vault");
+        expect(knopf(w, "Ja, diesen Stand wiederherstellen")).toBeTruthy();
+    });
+    it("goes back to the previous version: confirm, save the vault, then install it", async () => {
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        expect(w.textContent).toContain("v0.4.0");
+        await klick(w, "Vorige Version wiederherstellen");
+        expect(aufrufe("update_sichern")).toHaveLength(0);
+        expect(aufrufe("zurueck_zu")).toHaveLength(0);
+        expect(w.textContent).toContain("prüft die Signatur");
+        await klick(w, "Ja, zurück zu v0.4.0");
+        const reihe = vi.mocked(invoke).mock.calls.map((c) => c[0]);
+        expect(reihe.indexOf("update_sichern")).toBeGreaterThanOrEqual(0);
+        expect(reihe.indexOf("update_sichern")).toBeLessThan(reihe.indexOf("zurueck_zu"));
+        expect(aufrufe("update_sichern")).toEqual([["update_sichern", { version: "0.4.0" }]]);
+        expect(aufrufe("zurueck_zu")).toEqual([["zurueck_zu", { version: "0.4.0" }]]);
+        expect(linkOeffnen).not.toHaveBeenCalled();
+    });
+    it("opens the download page when installing fails", async () => {
+        antworten.zurueck_zu = new Error("signature mismatch");
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        await klick(w, "Vorige Version wiederherstellen");
+        await klick(w, "Ja, zurück zu v0.4.0");
+        expect(linkOeffnen).toHaveBeenCalledWith(`${base}/tag/v0.4.0`);
+        expect(w.textContent).toContain("signature mismatch");
+        expect(w.textContent).toContain("Download ist im Browser geöffnet");
+    });
+    it("asks again before installing when the snapshot failed", async () => {
+        antworten.update_sichern = new Error("Es ist kein Vault geöffnet.");
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        await klick(w, "Vorige Version wiederherstellen");
+        await klick(w, "Ja, zurück zu v0.4.0");
+        expect(aufrufe("zurueck_zu")).toHaveLength(0);
+        expect(w.textContent).toContain("kein Vault geöffnet");
+        await klick(w, "Trotzdem zurück zu v0.4.0");
+        expect(aufrufe("update_sichern")).toHaveLength(1);
+        expect(aufrufe("zurueck_zu")).toHaveLength(1);
+    });
+    it("asks again before installing when the snapshot lacks the uncommitted changes", async () => {
+        antworten.update_sichern = { tag: "vor-update-0.4.0", pfad: "p", ohne_stand: "x.md gesperrt" };
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        await klick(w, "Vorige Version wiederherstellen");
+        await klick(w, "Ja, zurück zu v0.4.0");
+        expect(aufrufe("zurueck_zu")).toHaveLength(0);
+        expect(w.textContent).toContain("x.md gesperrt");
+        await klick(w, "Trotzdem zurück zu v0.4.0");
+        expect(aufrufe("zurueck_zu")).toHaveLength(1);
+    });
+    it("shows the note of a restore that fell back to the last commit", async () => {
+        antworten.backup_wiederherstellen = {
+            sicherung: "x",
+            tag: "vor-wiederherstellen-1",
+            commit: "abc",
+            hinweis: "Der gesicherte Arbeitsstand war nicht brauchbar.",
+        };
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        await klick(w, "Diesen Stand wiederherstellen");
+        await klick(w, "Ja, diesen Stand wiederherstellen");
+        expect(w.textContent).toContain("Wiederhergestellt.");
+        expect(w.textContent).toContain("Der gesicherte Arbeitsstand war nicht brauchbar.");
+    });
+    it("offers no way back without a known older version", async () => {
+        antworten.update_start = bericht({ vorige: null });
+        antworten.backups_liste = [];
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        expect(() => knopf(w, "Vorige Version wiederherstellen")).toThrow();
+        expect(w.textContent).toContain("Noch keine bekannt");
+        expect(w.textContent).toContain("Noch keine Backups");
+        resetStartBericht();
+        antworten.update_start = bericht({ vorige: { version: "0.6.0", bis: "2026-10-30T08:00:00+01:00", schema: 1 } });
+        aufraeumen?.();
+        const w2 = await zeige(_jsx(UpdateBereich, {}));
+        expect(() => knopf(w2, "Vorige Version wiederherstellen")).toThrow();
+    });
+    it("warns when there is a schema jump that the state before update must be restored", async () => {
+        antworten.update_start = bericht({ schema_sprung: true });
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        expect(w.textContent).toContain("Das Datenformat hat sich geändert");
+        expect(w.textContent).toContain("vor Update“ einspielen, statt einfach zu installieren");
+        await klick(w, "Vorige Version wiederherstellen");
+        expect(w.textContent).toContain("Mit v0.5.0 hat sich das Datenformat geändert");
+        expect(w.textContent).toContain("Die ältere Version kann neuere Daten sonst nicht lesen");
+    });
+    it("clears a previous error when reopening the question", async () => {
+        antworten.update_sichern = new Error("Sicherung fehlgeschlagen");
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        await klick(w, "Vorige Version wiederherstellen");
+        await klick(w, "Ja, zurück zu v0.4.0");
+        expect(w.textContent).toContain("Sicherung unvollständig: Error: Sicherung fehlgeschlagen");
+        await klick(w, "Abbrechen");
+        expect(w.querySelector(".ub-frage")).toBeNull();
+        // Reopen question: error should be cleared
+        await klick(w, "Vorige Version wiederherstellen");
+        expect(w.textContent).not.toContain("Sicherung unvollständig");
+        expect(w.textContent).toContain("Ja, zurück zu v0.4.0");
+    });
+    it("shows only the newest 3 backups initially, and can expand to all", async () => {
+        antworten.backups_liste = [
+            backup("lern-2026-11-04.bundle", { zeit: "2026-11-04T08:00:00+01:00" }),
+            backup("lern-2026-11-03.bundle", { zeit: "2026-11-03T08:00:00+01:00" }),
+            backup("lern-2026-11-02.bundle", { zeit: "2026-11-02T08:00:00+01:00" }),
+            backup("lern-2026-11-01.bundle", { zeit: "2026-11-01T08:00:00+01:00" }),
+        ];
+        const w = await zeige(_jsx(UpdateBereich, {}));
+        expect(w.textContent).toContain("4.11.2026");
+        expect(w.textContent).toContain("3.11.2026");
+        expect(w.textContent).toContain("2.11.2026");
+        expect(w.textContent).not.toContain("1.11.2026");
+        expect(w.textContent).toContain("Alle 4 zeigen");
+        await klick(w, "Alle 4 zeigen");
+        expect(w.textContent).toContain("1.11.2026");
+        expect(w.textContent).toContain("Weniger zeigen");
+    });
+    it("links to data instead of rendering the list when mitStaenden=false", async () => {
+        const onDaten = vi.fn();
+        const w = await zeige(_jsx(UpdateBereich, { mitStaenden: false, onSeiteDaten: onDaten }));
+        expect(w.textContent).toContain("Zu den Vault-Ständen unter Daten …");
+        expect(w.querySelector(".ub-liste")).toBeNull();
+        await klick(w, "Zu den Vault-Ständen unter Daten …");
+        expect(onDaten).toHaveBeenCalledOnce();
+    });
+});
+describe("StartHinweis", () => {
+    it("stays hidden without a finding", async () => {
+        const w = await zeige(_jsx(StartHinweis, {}));
+        expect(w.querySelector("[data-testid=start-hinweis]")).toBeNull();
+    });
+    it("names the new errors, brings both ways back and can be dismissed", async () => {
+        antworten.update_start = bericht({
+            neue_version: true,
+            befund: { version: "0.5.0", vault_fehler: null, neue_fehler: ["lektionen/a.md: kaputt", "lektionen/b.md: auch"] },
+        });
+        const w = await zeige(_jsx(StartHinweis, {}));
+        const hinweis = w.querySelector("[data-testid=start-hinweis]");
+        expect(hinweis?.getAttribute("role")).toBe("alert");
+        expect(w.textContent).toContain("2 neue Fehler");
+        expect(w.textContent).toContain("lektionen/a.md: kaputt");
+        expect(knopf(w, "Vorige Version wiederherstellen")).toBeTruthy();
+        expect(knopf(w, "Diesen Stand wiederherstellen")).toBeTruthy();
+        await klick(w, "Passt so, nicht mehr zeigen");
+        expect(aufrufe("update_befund_quittieren")).toHaveLength(1);
+        expect(w.querySelector("[data-testid=start-hinweis]")).toBeNull();
+    });
+    it("explains a vault that does not open", async () => {
+        antworten.update_start = bericht({
+            befund: { version: "0.5.0", vault_fehler: "vault schema 9 is newer", neue_fehler: [] },
+        });
+        const w = await zeige(_jsx(StartHinweis, {}));
+        expect(w.textContent).toContain("Der Vault lässt sich nicht öffnen");
+        expect(w.textContent).toContain("schema 9");
+        await klick(w, "Später");
+        expect(w.querySelector("[data-testid=start-hinweis]")).toBeNull();
+        expect(aufrufe("update_befund_quittieren")).toHaveLength(0);
+    });
+});

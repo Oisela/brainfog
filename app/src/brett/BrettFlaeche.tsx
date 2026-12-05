@@ -484,6 +484,8 @@ export function BrettFlaeche({
     if (!wahl) setMehr([]);
   }, [wahl]);
   const gewaehlte = wahl ? [wahl, ...mehr.filter((id) => id !== wahl)] : [];
+  // Shift and a drag on the plane (BR2): the rectangle in world pixels, from where it began.
+  const [rechteck, setRechteck] = useState<{ zeiger: number; von: [number, number]; bis: [number, number] } | null>(null);
   // The right-click menu (0.8.9, A6): on screen in the room, `welt` the place under the pointer.
   const [menue, setMenue] = useState<{ links: number; oben: number; welt: [number, number]; inhalt: Inhalt } | null>(null);
   const [ausrichten, setAusrichten] = useState({ raster: false, objekte: false });
@@ -738,6 +740,11 @@ export function BrettFlaeche({
     tipp.current = tippe && reihe && kachel ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, kachel, zeile: Number(reihe.dataset.zeile) } : null;
     if (wz === "radierer") return radiere(e, true);
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
+    if (e.shiftKey && wz === "schieben" && aendern && !ziel && getroffen.matches(".brett-raum, .brett-welt, .brett-raster")) {
+      raum.current?.setPointerCapture?.(e.pointerId);
+      const p = inWelt(e.clientX, e.clientY);
+      return setRechteck({ zeiger: e.pointerId, von: p, bis: p });
+    }
     // Keep a double click on a note or a whiteboard tile targeted at its tile, even while the pointer is captured.
     const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard") ? ziel : raum.current;
     fang?.setPointerCapture?.(e.pointerId);
@@ -755,7 +762,10 @@ export function BrettFlaeche({
       const groesse = !!(e.target as Element).closest(".brett-ausschnitt-groesse");
       // Dragged out over the PDF beside the board, the corner would select its text on the way.
       if (groesse) e.preventDefault();
-      const mit = istGruppe(el) ? mitglieder(el.id, kisten).flatMap((id) => elemente.filter((x) => x.id === id).map(amPlatz)) : [];
+      // A group takes its tiles along; a tile among several chosen ones takes the others (BR2).
+      const mitIds = new Set(istGruppe(el) ? mitglieder(el.id, kisten) : []);
+      if (gewaehlte.length > 1 && gewaehlte.includes(el.id)) for (const id of gewaehlte) if (id !== el.id) mitIds.add(id);
+      const mit = elemente.filter((x) => mitIds.has(x.id) && !teilEinerSkizze(x, elemente)).map(amPlatz);
       zug.current = { el: amPlatz(el), zeiger: e.pointerId, start: [e.clientX, e.clientY], groesse, mit };
       return;
     }
@@ -778,6 +788,7 @@ export function BrettFlaeche({
     schreibe(ev, () => setFertige((f) => f.filter((x) => x.id !== id)));
   };
   const ziehen = (e: PointerEvent) => {
+    if (rechteck?.zeiger === e.pointerId) return setRechteck({ ...rechteck, bis: inWelt(e.clientX, e.clientY) });
     const s = spurJetzt.current;
     if (s && !s.fertig && s.zeiger === e.pointerId) {
       // Let go where the surface never heard it (feedback 1. 12., B5): without this the stroke drew on
@@ -820,6 +831,24 @@ export function BrettFlaeche({
     } else setze((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
   };
   const los = (e: PointerEvent) => {
+    if (rechteck?.zeiger === e.pointerId) {
+      setRechteck(null);
+      if (e.type !== "pointerup") return;
+      // Every tile the rectangle touches is chosen, added to those chosen before.
+      const r = rechteckBox(rechteck.von, inWelt(e.clientX, e.clientY));
+      const neu = elemente
+        .filter((x) => x.art !== "strich" && !teilEinerSkizze(x, elemente))
+        .map((x) => x.id)
+        .filter((id) => {
+          const k = kistenJetzt.get(id);
+          return k && k.x < r.x + r.b && r.x < k.x + k.b && k.y < r.y + r.h && r.y < k.y + k.h;
+        });
+      const alle = [...new Set([...gewaehlte, ...neu])];
+      if (!alle.length) return;
+      setWahl(alle[0]);
+      setMehr(alle.slice(1));
+      return;
+    }
     // A click without a drag chooses the tile under it, or none on the plane.
     const d = druck.current;
     if (d?.zeiger === e.pointerId) {
@@ -928,6 +957,10 @@ export function BrettFlaeche({
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);
+    // Several chosen (BR2): his own go together, one "Rückgängig" brings them back.
+    const ids = gewaehlte.length > 1 && gewaehlte.includes(el.id) ? gewaehlte : [el.id];
+    const weg = ids.filter((id) => elemente.some((x) => x.id === id && x.wer === "ich"));
+    if (weg.length > 1) return schreibeAlle(weg.map((id) => ({ art: "brett_weg", wer: "ich", id }) as BrettEreignis));
     schreibe({ art: "brett_weg", wer: "ich", id: el.id });
   };
   // Use the same live boxes for the frame and the connections during a drag.
@@ -1341,6 +1374,10 @@ export function BrettFlaeche({
               <polyline points={f.punkte.map((p) => p.join(",")).join(" ")} />
             </svg>
           ))}
+          {rechteck && (() => {
+            const r = rechteckBox(rechteck.von, rechteck.bis);
+            return <div className="brett-auswahl" aria-hidden="true" style={{ left: r.x, top: r.y, width: r.b, height: r.h }} />;
+          })()}
           {spur && (
             <svg className={`brett-spur ${spur.art}${spur.fertig && spur.art === "zeigen" ? " verblasst" : ""}`} aria-hidden="true">
               {spur.art === "verbinden"
@@ -1494,4 +1531,9 @@ export function BrettFlaeche({
       </div>
     </div>
   );
+}
+
+/** The box between two corners of a drag, whichever way it went. */
+function rechteckBox(a: [number, number], b: [number, number]) {
+  return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), b: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
 }

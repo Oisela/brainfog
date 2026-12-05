@@ -1,0 +1,65 @@
+// @vitest-environment happy-dom
+// The tafel ways of the release gate (0.7, Z6-T): each test tafel reaches the frame on the stage and as
+// a tile and is read as `bereit`; a frame that never answers is reported, not passed. The real frame
+// in the real webview runs in `scripts/sandbox-selbsttest.sh`.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PROTOKOLL } from "./protokoll";
+import { PROBEN_API, TAFEL_PROBEN, pruefeTafelWege } from "./tafel-proben";
+globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+vi.stubGlobal("IntersectionObserver", undefined);
+// happy-dom loads no iframe page: a stand-in window that answers `init` like tafel-rahmen.js, or not.
+let antwortet = true;
+const inits = [];
+const rahmenFenster = {
+    postMessage(n) {
+        if (n.typ !== "init")
+            return;
+        inits.push(n.typ);
+        if (!antwortet)
+            return;
+        queueMicrotask(() => window.dispatchEvent(new MessageEvent("message", {
+            origin: "null",
+            source: rahmenFenster,
+            data: { protokoll: PROTOKOLL, typ: "bereit", key: "k", version: 1, parameter: [], presets: [], messgroessen: [] },
+        })));
+    },
+};
+const echt = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
+beforeEach(() => {
+    antwortet = true;
+    inits.length = 0;
+    Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => rahmenFenster });
+});
+afterEach(() => {
+    if (echt)
+        Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", echt);
+});
+const ladeAlle = () => {
+    // happy-dom fires no `load` for the frame page: the stand-in gets it from here.
+    const t = setInterval(() => document.querySelectorAll("iframe").forEach((f) => f.dispatchEvent(new Event("load"))), 20);
+    return () => clearInterval(t);
+};
+describe("Tafel-Wege des Release-Gates", () => {
+    it("brings each of the three tafeln to bereit on the stage and as a tile", async () => {
+        const stopp = ladeAlle();
+        const wege = await pruefeTafelWege(2000).finally(stopp);
+        expect(wege).toEqual(["frei", "ohne-skript", "vorlage"].flatMap((n) => [
+            { weg: `buehne/${n}`, zustand: "bereit" },
+            { weg: `kachel/${n}`, zustand: "bereit" },
+        ]));
+        expect(document.querySelector(".applet-rahmen")).toBeNull();
+    });
+    it("reports a frame that never answers instead of passing it", async () => {
+        antwortet = false;
+        const stopp = ladeAlle();
+        const wege = await pruefeTafelWege(150).finally(stopp);
+        expect(wege.map((w) => w.zustand)).toEqual(Array(6).fill("laedt"));
+        expect(inits.length).toBeGreaterThan(0);
+    });
+    it("hands the script of a tafel with one, the data of the template, and nothing to the one without", async () => {
+        expect(TAFEL_PROBEN.frei.skript).toMatch(/frei\.js/);
+        expect(TAFEL_PROBEN["ohne-skript"].skript).toBeNull();
+        expect(TAFEL_PROBEN.vorlage.daten).toMatchObject({ funktionen: [{ ausdruck: "a * sin(k * x)" }] });
+        await expect(PROBEN_API.tafel("01X")).rejects.toContain("Keine Tafel");
+    });
+});

@@ -1,0 +1,106 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
+vi.mock("./sicherung", () => ({ updateSichern: vi.fn(async () => ({})) }));
+vi.mock("./StartHinweis", () => ({ default: () => null }));
+vi.mock("./useUpdateCheck", () => ({
+    useUpdateCheck: () => ({ version: "0.5.0", url: "https://github.com/Oisela/lernplattform-releases/releases/x" }),
+}));
+import { linkOeffnen } from "../link/oeffnen";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check } from "@tauri-apps/plugin-updater";
+import { updateSichern } from "./sicherung";
+import { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
+const install = vi.fn(async () => undefined);
+beforeEach(() => {
+    vi.mocked(check).mockReset();
+    vi.mocked(check).mockResolvedValue({ downloadAndInstall: install });
+    vi.mocked(updateSichern).mockReset();
+    vi.mocked(updateSichern).mockResolvedValue({});
+    install.mockClear();
+    vi.mocked(relaunch).mockClear();
+    vi.mocked(linkOeffnen).mockClear();
+});
+let aufraeumen = null;
+afterEach(() => {
+    aufraeumen?.();
+    aufraeumen = null;
+});
+async function zeige() {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(_jsx(UpdateKnopf, {})));
+    aufraeumen = () => {
+        act(() => root.unmount());
+        wurzel.remove();
+    };
+    return wurzel.querySelector("button");
+}
+async function klick(b) {
+    await act(async () => {
+        b.click();
+        for (let i = 0; i < 8; i++)
+            await Promise.resolve();
+    });
+}
+describe("UpdateHinweis", () => {
+    it("saves the vault, then installs the signed update and restarts", async () => {
+        const b = await zeige();
+        expect(b.textContent).toBe("Update verfügbar: v0.5.0");
+        await klick(b);
+        expect(updateSichern).toHaveBeenCalledWith("0.5.0");
+        expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
+        expect(install).toHaveBeenCalledWith(undefined, { timeout: 900_000 });
+        expect(relaunch).toHaveBeenCalledOnce();
+        expect(linkOeffnen).not.toHaveBeenCalled();
+        expect(vi.mocked(updateSichern).mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
+    });
+    it("installs nothing when the backup fails, and updates on the second click", async () => {
+        vi.mocked(updateSichern).mockRejectedValueOnce("kein Platz");
+        const b = await zeige();
+        await klick(b);
+        expect(install).not.toHaveBeenCalled();
+        expect(b.textContent).toContain("Sicherung unvollständig");
+        await klick(b);
+        expect(updateSichern).toHaveBeenCalledOnce();
+        expect(install).toHaveBeenCalledOnce();
+    });
+    it("opens the download page when the feed offers nothing for this app", async () => {
+        vi.mocked(check).mockResolvedValue(null);
+        await klick(await zeige());
+        expect(linkOeffnen).toHaveBeenCalledWith("https://github.com/Oisela/lernplattform-releases/releases/x");
+        expect(relaunch).not.toHaveBeenCalled();
+    });
+    it("offers the download page after a failed install", async () => {
+        install.mockRejectedValueOnce(new Error("Signatur passt nicht"));
+        const b = await zeige();
+        await klick(b);
+        expect(relaunch).not.toHaveBeenCalled();
+        expect(b.textContent).toContain("Download-Seite öffnen");
+        expect(b.title).toContain("Signatur passt nicht");
+        await klick(b);
+        expect(linkOeffnen).toHaveBeenCalledOnce();
+        expect(install).toHaveBeenCalledOnce();
+    });
+    it("prepends a German explanation to raw updater errors", async () => {
+        install.mockRejectedValueOnce(new Error("request timed out"));
+        const b = await zeige();
+        await klick(b);
+        expect(b.title).toContain("Zeitüberschreitung: request timed out");
+    });
+});
+describe("fehlerUebersetzen", () => {
+    it("translates timeout, signature and connection errors", () => {
+        expect(fehlerUebersetzen(new Error("request timed out"))).toBe("Zeitüberschreitung: request timed out");
+        expect(fehlerUebersetzen(new Error("signature verification failed"))).toBe("Signatur passt nicht: signature verification failed");
+        expect(fehlerUebersetzen(new Error("failed to connect to host"))).toBe("Keine Verbindung: failed to connect to host");
+        expect(fehlerUebersetzen(new Error("Signatur passt nicht"))).toBe("Signatur passt nicht");
+    });
+});
