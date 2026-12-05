@@ -666,6 +666,17 @@
     r.input.value = String(w);
     r.ausgabe.textContent = zahl(w, r.schritt) + (r.einheit ? " " + r.einheit : "");
     r.fn(w);
+    meldeStand();
+  }
+  // The slider values to the app, so the tutor reads what the learner sees before he says anything
+  // about the picture (AP1); the app keeps them only while the frame lives.
+  function meldeStand() {
+    var werte = {};
+    Object.keys(regler).forEach(function (n) {
+      var v = Number(regler[n].input.value);
+      if (isFinite(v)) werte[n] = v;
+    });
+    if (Object.keys(werte).length) sende({ typ: "stand", werte: werte });
   }
   function neuerRegler(name, o, fn) {
     if (!NAME.test(String(name))) throw new Error("Regler „" + name + "“: Namen aus a-z, 0-9 und -, höchstens 40 Zeichen.");
