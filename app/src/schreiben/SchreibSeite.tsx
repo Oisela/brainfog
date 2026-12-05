@@ -11,7 +11,7 @@ import {
   type SchreibZaehlung,
 } from "./api";
 import { AuftragAnlegen, AuftragListe, grenzenText, UebenListe, useUeben } from "./AuftragRand";
-import { coach } from "./coach";
+import { coach, type UeberStand } from "./coach";
 import { CoachZeile, type Rand } from "./CoachZeile";
 import { startStufe, type Stufe } from "./stufe";
 import { textMelder } from "./textMelder";
@@ -40,12 +40,13 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   const [gliederung, setGliederung] = useState(false);
   // One coach per open text; it keeps its stage itself, so changing it never rebuilds the editor.
   const [ki, setKi] = useState<KiStand | null>(null);
+  const [ueber, setUeber] = useState<UeberStand | null>(null);
   const [rand, setRand] = useState<Rand>(null);
   const [auftrag, setAuftrag] = useState<SchreibAuftragStand | null>(null);
   // Counts the repaired words, so the list „Üben“ is read again after each one.
   const [fehlerZahl, setFehlerZahl] = useState(0);
   const [steuerung] = useState(() =>
-    coach(stufe, setMarken, setKi, (falsch, richtig, versuche, loesung) => {
+    coach(stufe, setMarken, setKi, setUeber, (falsch, richtig, versuche, loesung) => {
       // A failed log line only costs this word its place in the list; writing goes on.
       schreibenFehler(id, falsch, richtig, versuche, loesung).then(
         () => setFehlerZahl((n) => n + 1),
@@ -156,6 +157,8 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         zaehlung={zaehlung}
         marken={marken}
         ki={ki}
+        ueber={ueber}
+        onUeberdenken={() => void steuerung.ueberdenke(id)}
         rand={rand}
         onRand={waehleRand}
         verlangt={auftrag && grenzenText(auftrag.auftrag.woerter_min, auftrag.auftrag.woerter_max)}

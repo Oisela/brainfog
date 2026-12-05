@@ -1,5 +1,6 @@
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
+import type { UeberStand } from "./coach";
 import { STUFEN, markenText, woerterText, type Stufe } from "./stufe";
 
 interface Props {
@@ -16,6 +17,9 @@ interface Props {
   verlangt?: string | null;
   /** How many words wait in „Üben“; `null` while the list is not known. */
   uebenAnzahl?: number | null;
+  /** „Überdenken“: the button and what is left to answer. */
+  ueber?: UeberStand | null;
+  onUeberdenken?: () => void;
 }
 
 /** What stands at the margin of the page: the assignment (list or form) or the words to practise. */
@@ -23,10 +27,21 @@ export type Rand = "auftrag" | "anlegen" | "ueben" | null;
 
 /**
  * Everything of the coach in one line below the page, which stays while the page scrolls
- * (feature 1). "Auftrag" and "Üben" open the margin (A5); "Überdenken" comes with A4. Nothing
- * stands in the line before it works.
+ * (feature 1). "Auftrag" and "Üben" open the margin (A5). Nothing stands in the line before it works.
  */
-export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, rand = null, onRand, verlangt = null, uebenAnzahl = null }: Props) {
+export function CoachZeile({
+  stufe,
+  onStufe,
+  zaehlung,
+  marken,
+  ki = null,
+  ueber = null,
+  onUeberdenken,
+  rand = null,
+  onRand,
+  verlangt = null,
+  uebenAnzahl = null,
+}: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
@@ -40,6 +55,11 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, rand =
           </button>
         ))}
       </span>
+      {onUeberdenken && (
+        <button type="button" onClick={onUeberdenken} disabled={ueber?.laeuft} data-testid="coach-ueberdenken">
+          {ueber?.laeuft ? "Überdenken …" : "Überdenken"}
+        </button>
+      )}
       {onRand && (
         <button type="button" aria-pressed={rand === "auftrag" || rand === "anlegen"} onClick={() => onRand("auftrag")}>
           Auftrag
@@ -60,6 +80,11 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, rand =
               <b className="schreib-grammatik">abc</b> Grammatik
             </span>
           )}
+          {!!ueber?.anmerkungen && (
+            <span>
+              <b className="schreib-anmerkung">abc</b> Anmerkung
+            </span>
+          )}
         </span>
       )}
       {an && marken && !marken.wortliste && (
@@ -71,6 +96,18 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, rand =
       {an && ki?.fehler && (
         <span className="klein gedaempft" role="status" data-testid="coach-ki">
           KI: {ki.fehler}
+        </span>
+      )}
+      {ueber?.fehler && (
+        <span className="klein gedaempft" role="status" data-testid="coach-ueber-fehler">
+          Überdenken: {ueber.fehler}
+        </span>
+      )}
+      {!!ueber && !ueber.laeuft && !ueber.fehler && (ueber.anmerkungen > 0 || ueber.vorschlaege > 0) && (
+        <span data-testid="coach-ueber" className="klein">
+          {ueber.anmerkungen > 0 && `${ueber.anmerkungen} ${ueber.anmerkungen === 1 ? "Anmerkung" : "Anmerkungen"}`}
+          {ueber.anmerkungen > 0 && ueber.vorschlaege > 0 && ", "}
+          {ueber.vorschlaege > 0 && `${ueber.vorschlaege} ${ueber.vorschlaege === 1 ? "Satz" : "Sätze"} zum Verschieben`}
         </span>
       )}
       <span className="schreiben-frei" />

@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibZaehlung } from "../../../typen/SchreibZaehlung";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
+import type { SchreibUeberdacht } from "../../../typen/SchreibUeberdacht";
+import type { SchreibAuftrag } from "../../../typen/SchreibAuftrag";
+import type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
+import type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
+import type { SchreibUebWort } from "../../../typen/SchreibUebWort";
 
 export type { SchreibZaehlung };
 
@@ -63,14 +68,44 @@ export function schreibenSprung(marken: SchreibMarke[], von: number, nochmal: bo
   return invoke<SchreibMarke | null>("schreiben_sprung", { marken, von, nochmal });
 }
 
+export type { SchreibUeberdacht };
+
+/** What „Überdenken“ brought back, or why it could not (`fehler`, in one sentence for the line). */
+export interface UeberdenkenStand {
+  ergebnis: SchreibUeberdacht | null;
+  kosten_usd: number;
+  fehler: string | null;
+}
+
+/** „Überdenken“: the whole text goes to the AI, only on his click. `id` is the text. */
+export function schreibenUeberdenken(id: string, text: string): Promise<UeberdenkenStand> {
+  return invoke<UeberdenkenStand>("schreiben_ueberdenken", { id, text });
+}
+
+/** The end of a round of „Überdenken“ for the log: what he did with the remarks and moves. */
+export interface UeberdachtZahlen {
+  anmerkungen: number;
+  vorschlaege: number;
+  angenommen: number;
+  abgelehnt: number;
+  selbstGeloest: number;
+}
+
+export function schreibenUeberdachtLogge(id: string, z: UeberdachtZahlen): Promise<void> {
+  return invoke<void>("schreiben_ueberdacht_logge", {
+    id,
+    anmerkungen: z.anmerkungen,
+    vorschlaege: z.vorschlaege,
+    angenommen: z.angenommen,
+    abgelehnt: z.abgelehnt,
+    selbstGeloest: z.selbstGeloest,
+  });
+}
+
 export type { SchreibAuftrag } from "../../../typen/SchreibAuftrag";
 export type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
 export type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
 export type { SchreibUebWort } from "../../../typen/SchreibUebWort";
-import type { SchreibAuftrag } from "../../../typen/SchreibAuftrag";
-import type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
-import type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
-import type { SchreibUebWort } from "../../../typen/SchreibUebWort";
 
 /** The assignment of a text with the count and where every point stands; `null` without one. */
 export function schreibenAuftrag(text: string): Promise<SchreibAuftragStand | null> {
@@ -122,3 +157,4 @@ export function schreibenFehler(
 ): Promise<void> {
   return invoke<void>("schreiben_fehler", { notiz, falsch, richtig, versuche, loesungGezeigt });
 }
+

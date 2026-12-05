@@ -41,9 +41,12 @@ pub enum Art {
     Gross,
     Grammatik,
     Satz,
+    /// A remark of „Überdenken“ (feature 5). The core never produces it; the app adds the
+    /// remarks to the marks it hands to the jump, so one place decides where the key goes.
+    Anmerkung,
 }
 
-/// The three kinds the page shows, each with its own color and line (feature 4).
+/// The kinds the page shows, each with its own color and line (features 2 to 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
@@ -55,6 +58,7 @@ pub enum Klasse {
     Falsch,
     Zeichen,
     Grammatik,
+    Anmerkung,
 }
 
 impl Art {
@@ -63,6 +67,7 @@ impl Art {
             Art::Wort => Klasse::Falsch,
             Art::Komma | Art::Zeichen => Klasse::Zeichen,
             Art::Gross | Art::Grammatik | Art::Satz => Klasse::Grammatik,
+            Art::Anmerkung => Klasse::Anmerkung,
         }
     }
 }

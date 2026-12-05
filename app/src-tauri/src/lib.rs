@@ -2017,6 +2017,8 @@ pub fn run() {
             schreiben::schreiben_marken,
             schreiben::schreiben_sprung,
             schreiben::schreiben_ki,
+            schreiben::schreiben_ueberdenken,
+            schreiben::schreiben_ueberdacht_logge,
             schreiben::schreiben_eigene_woerter,
             schreiben::schreiben_eigenes_wort,
             schreiben_auftrag::schreiben_auftrag,

@@ -62,7 +62,7 @@ describe("coach in the editor", () => {
 
   function oeffne(text: string, stufe: "aus" | "woerter" | "saetze" = "woerter") {
     fehler = [];
-    st = coach(stufe, (m) => (gemeldet = m), undefined, (f, r, v, l) => fehler.push([f, r, v, l]));
+    st = coach(stufe, (m) => (gemeldet = m), undefined, undefined, (f, r, v, l) => fehler.push([f, r, v, l]));
     const parent = document.createElement("div");
     document.body.appendChild(parent);
     // The browser's spelling on, as the note editor (SeitenEditor) has it.

@@ -12,6 +12,15 @@ export function merkeTun(jetzt = performance.now()): void {
 }
 
 /**
+ * A click or a key inside a PDF or a tafel (`data-ruhig`) is reading or scrolling, not work: with a
+ * PDF on the left and a tafel on the right he clicks there all the time, and every new tafel of
+ * the tutor would wait for his answer. Unsent text still counts, see `offeneFelder`.
+ */
+export function liestNur(ziel: EventTarget | null): boolean {
+  return ziel instanceof Element && ziel.closest("[data-ruhig]") !== null;
+}
+
+/**
  * Fields with text not sent yet: every textarea (all of them take free text: answer, formula,
  * idea, feedback) and inputs marked `data-entwurf` (questions to the tutor). An attempt sent
  * and still in its field carries `data-gesendet`. Notes save themselves and are not counted.
