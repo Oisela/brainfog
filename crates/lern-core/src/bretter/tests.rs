@@ -456,9 +456,10 @@ fn a_board_is_created_listed_and_written_to_through_the_checks() {
         json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x".repeat(MAX_TEXT + 1)}, "wer": "tutor"}),
     );
     assert!(s.contains("1 bis 2000"), "{s}");
-    // Written strictly: no field the `art` does not have, also not in `felder`.
+    // Written strictly: no field the `art` does not have, also not in `felder` (from the tutor it
+    // is left out instead, TW1).
     let s = nein(
-        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "neu": 1}, "wer": "tutor"}),
+        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "neu": 1}, "wer": "ich"}),
     );
     assert!(s.contains("`neu`"), "{s}");
     let s = nein(
@@ -3022,6 +3023,43 @@ fn writing_still_refuses_an_unknown_colour_word_at_a_connection() {
     assert!(aendere("blau").is_ok());
 }
 
+/// TW1: a field its `art` does not have no longer throws a whole block away; it is left out.
+#[test]
+fn a_field_the_art_does_not_have_is_left_out_not_refused() {
+    let (_d, v) = beispiel();
+    let id = Id::new().to_string();
+    anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "wer": "tutor", "element": {
+            "id": id, "art": "formel", "x": 1, "y": 2, "formel": "$E=mc^2$", "groesse": 3,
+        }})),
+        jetzt(),
+    )
+    .unwrap();
+    let (ordner, _) = finde(&v, BEISPIEL).unwrap();
+    let gelegt: Value = log_zeilen(&ordner)
+        .unwrap()
+        .into_iter()
+        .filter_map(|z| serde_json::from_str::<Value>(&z.text).ok())
+        .find(|e| e["element"]["id"] == id.as_str())
+        .unwrap();
+    assert!(gelegt["element"].get("groesse").is_none());
+    assert_eq!(gelegt["element"]["formel"], "$E=mc^2$");
+    // From the learner (the app) it may be a newer version's field: still refused.
+    let f = anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "wer": "ich", "element": {
+            "id": Id::new().to_string(), "art": "formel", "x": 1, "y": 9, "formel": "$a$", "groesse": 3,
+        }})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(f.contains("`groesse` gibt es bei `formel` nicht"), "{f}");
+}
+
 fn formel_ev(formel: &str, extra: Value) -> Event {
     let mut e = json!({"art": "brett_lege", "wer": "tutor", "element": {
         "art": "formel", "id": Id::new().to_string(), "x": 2, "y": 4,
@@ -3192,4 +3230,30 @@ fn the_first_relation_outside_brackets_splits_a_formula() {
     assert_eq!(teile("$= b$"), None);
     assert_eq!(teile("$a =$"), None);
     assert_eq!(teile("$\\leq a$"), None);
+}
+
+#[test]
+fn long_and_ascii_spellings_of_less_and_greater_equal_split_as_the_short_sign() {
+    use super::fortschreiben::teile;
+    let teil = |f: &str| teile(f).map(|t| (t.0, t.1, t.2));
+    for f in ["$a \\leq b$", "$a <= b$"] {
+        assert_eq!(teil(f), Some(("$a$".into(), "\\le", "$b$".into())), "{f}");
+    }
+    for f in ["$a \\geq b$", "$a >= b$"] {
+        assert_eq!(teil(f), Some(("$a$".into(), "\\ge", "$b$".into())), "{f}");
+    }
+    // `\leftarrow` is no `\le`.
+    assert_eq!(teile("$a \\leftarrow b$"), None);
+}
+
+#[test]
+fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
+    // The app creates a field only with the text tool and a click (feedback 5. 12.).
+    let doc = include_str!("../../../../docs/format/bretter.md");
+    for zeile in doc.lines().filter(|z| z.contains("Doppelklick")) {
+        assert!(
+            zeile.contains("legt nichts an"),
+            "double click must not create anything: {zeile}"
+        );
+    }
 }

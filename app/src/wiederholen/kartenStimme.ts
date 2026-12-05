@@ -25,13 +25,13 @@ export type Wort = { art: "note"; note: 1 | 2 | 3 | 4 } | { art: "ende" } | { ar
 /** The core's side of a round by voice; the same rules and the same review as on the screen. */
 export interface KartenStimmeApi {
   /** The rules of the core read the said word (grade, stop or unclear); the model does not. */
-  wort(text: string): Promise<Wort>;
+  wort(text: string, alsAntwort?: boolean): Promise<Wort>;
   naechste(sitzung: string | null, beenden: boolean): Promise<StimmeRunde>;
   bewerten(sitzung: string, karte: string, note: number): Promise<void>;
 }
 
 export const tauriKartenStimmeApi: KartenStimmeApi = {
-  wort: (text) => invoke<Wort>("karten_stimme_wort", { text }),
+  wort: (text, alsAntwort) => invoke<Wort>("karten_stimme_wort", { text, alsAntwort }),
   naechste: (sitzung, beenden) => invoke<StimmeRunde>("karten_stimme_naechste", { sitzung, beenden }),
   bewerten: (sitzung, karte, note) => invoke<void>("karten_stimme_bewerten", { sitzung, karte, note }),
 };
@@ -138,7 +138,7 @@ export function neueKartenStimme(
         setze({ phase: "hoert" });
         const antwort = await hoere();
         if (!gilt() || antwort === null) break;
-        if ((await api.wort(antwort)).art === "ende") break;
+        if ((await api.wort(antwort, true)).art === "ende") break;
         setze({ phase: "note" });
         await ohr.sprich(`Die Karte sagt: ${k.antwort} ${NOTE_FRAGE}`).catch(() => {});
         let note: 1 | 2 | 3 | 4 | null = null;

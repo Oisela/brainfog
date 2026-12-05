@@ -123,7 +123,16 @@ pub async fn karten_stimme_naechste(
 /// What he said after the card's answer: a grade, „stop“ or unclear. Read by the rules of the core
 /// (`karten::stimme::wort_lesen`), so the same sentence always gives the same grade.
 #[tauri::command]
-pub fn karten_stimme_wort(text: String) -> karten::stimme::Wort {
+pub fn karten_stimme_wort(text: String, als_antwort: Option<bool>) -> karten::stimme::Wort {
+    // His answer to the question: only a bare call to stop counts, every other word belongs to
+    // the answer („am Ende null“).
+    if als_antwort == Some(true) {
+        return if karten::stimme::nur_ende_gesagt(&text) {
+            karten::stimme::Wort::Ende
+        } else {
+            karten::stimme::Wort::Unklar
+        };
+    }
     karten::stimme::wort_lesen(&text)
 }
 

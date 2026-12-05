@@ -34,7 +34,7 @@ export function Schreiben() {
   async function neuerText() {
     setFehler(null);
     try {
-      // "Ohne Titel" and empty: the page asks for the title first (Seite, `frisch`).
+      // "Ohne Titel" and empty: the core names the page by its first heading or line when it is saved (ST2).
       setOffen((await notizSeiteAnlegen("Ohne Titel", null, [], [])).id);
     } catch (e) {
       setFehler(String(e));
