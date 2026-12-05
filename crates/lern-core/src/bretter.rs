@@ -62,7 +62,7 @@ const NIE_AENDERBAR: &[&str] = &["id", "art", "wer", "schritt", "satz"];
 fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
     Some(match art {
         "text" => &["x", "y", "text", "groesse", "b"],
-        "formel" => &["x", "y", "formel", "herkunft", "marke"],
+        "formel" => &["x", "y", "formel", "zeilen", "herkunft", "marke"],
         "zeile" => &["x", "y", "rechnung", "formel", "warum", "herkunft", "marke"],
         "kasten" => &["x", "y", "b", "h", "titel"],
         "pfeil" => &["von", "nach", "spitze", "gestrichelt", "text"],
@@ -187,10 +187,17 @@ pub enum Form {
         #[cfg_attr(feature = "ts", ts(optional))]
         b: Option<f64>,
     },
+    /// One formula, or with `zeilen` several explained together in one tile (FG1); exactly one
+    /// of the two.
     Formel {
         x: f64,
         y: f64,
-        formel: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        formel: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        zeilen: Option<Vec<kacheln::BrettFormelzeile>>,
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional))]
         herkunft: Option<block::FormelHerkunft>,
@@ -997,13 +1004,27 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             x,
             y,
             formel,
+            zeilen,
             herkunft,
-            ..
+            marke,
         } => {
             koord("x", *x)?;
             koord("y", *y)?;
-            laenge("formel", formel, 1, MAX_FORMEL)?;
-            eine_formel(formel)?;
+            match (formel, zeilen) {
+                (Some(formel), None) => {
+                    laenge("formel", formel, 1, MAX_FORMEL)?;
+                    eine_formel(formel)?;
+                }
+                (None, Some(zeilen)) => {
+                    if herkunft.is_some() || marke.is_some() {
+                        return Err("Mit `zeilen` stehen `herkunft` und `marke` an jeder Zeile, nicht an der Kachel.".into());
+                    }
+                    kacheln::pruefe_formelzeilen(zeilen)?;
+                }
+                _ => {
+                    return Err("`formel` hat genau eines: `formel` (eine Formel) oder `zeilen` (mehrere, die zusammen erklärt werden).".into())
+                }
+            }
             if let Some(h) = herkunft {
                 block::pruefe_herkunft("herkunft", h)?;
             }
@@ -1968,9 +1989,10 @@ fn pruefe_eines(
             )));
         }
     }
+    let vom_tutor = ereignis.get("wer").and_then(Value::as_str) == Some("tutor");
     match art.as_str() {
         "brett_lege" => {
-            if let Some(Value::Object(el)) = ereignis.get("element") {
+            if let Some(Value::Object(el)) = ereignis.get_mut("element") {
                 if !ist_bekannt(el) {
                     return Err(nein("Diese Version kennt die `art` des Elements nicht."));
                 }
@@ -1979,10 +2001,18 @@ fn pruefe_eines(
                         "`farbe` ist accent, gruen, orange, pink, rot, ink, muted, gelb, blau, himmelblau, tuerkis, hellgruen, mint, sand, pfirsich, rosa, lila oder lavendel.",
                     ));
                 }
-                let art = el["art"].as_str().unwrap_or_default();
-                if let Some(k) = el.keys().find(|k| !bekanntes_feld(art, k)) {
+                // TW1: a field the `art` does not have (`groesse` at a `formel`) changes nothing on
+                // the board, but refusing it threw away the tutor's whole block: measured 39 of
+                // 81 s of a turn went to the block that was then written again. From the tutor it
+                // is left out. Everyone else stays refused: there it may be the field of a newer
+                // version, which this one must not drop.
+                let art = el["art"].as_str().unwrap_or_default().to_string();
+                if vom_tutor {
+                    el.retain(|k, _| bekanntes_feld(&art, k));
+                } else if let Some(k) = el.keys().find(|k| !bekanntes_feld(&art, k)) {
                     return Err(nein(&format!("`{k}` gibt es bei `{art}` nicht.")));
                 }
+                let el = &*el;
                 let (kacheln, striche) = zustand.liegend();
                 if ist_strich(el) && striche >= MAX_STRICHE {
                     return Err(nein(&format!(
@@ -2434,6 +2464,7 @@ pub mod kacheln;
 pub mod plan;
 pub mod platz;
 pub mod protokoll;
+mod sammeln;
 pub mod schau;
 pub mod sprechen;
 mod stunde;

@@ -97,6 +97,18 @@
   color: var(--muted);
   font-size: var(--brett-schrift-mini, var(--t-xs));
 }
+.uebung-verdeckt-knoepfe,
+.lb-uebung {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brett-luft, var(--s2));
+  pointer-events: auto;
+}
+.uebung-verdeckt-knoepfe:empty,
+.lb-uebung:empty {
+  display: none;
+}
 .uebung-verdeckt-feld {
   flex: 1;
   display: flex;

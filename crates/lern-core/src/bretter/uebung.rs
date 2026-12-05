@@ -1585,8 +1585,10 @@ fn herkunft_stelle(
         }
         let art = el.element.get("art").and_then(Value::as_str);
         let herkuenfte: Vec<&Value> = match art {
-            Some("formel") => el.element.get("herkunft").into_iter().collect(),
-            Some("rechnung") => el
+            Some("formel") if el.element.get("zeilen").is_none() => {
+                el.element.get("herkunft").into_iter().collect()
+            }
+            Some("rechnung" | "formel") => el
                 .element
                 .get("zeilen")
                 .and_then(Value::as_array)

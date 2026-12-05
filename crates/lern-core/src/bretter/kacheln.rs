@@ -17,6 +17,8 @@ use crate::{dateien, steuerung, Id, Vault};
 
 /// Lines of a `rechnung` and rows of a `tabelle`.
 pub const MAX_ZEILEN: usize = 50;
+/// Rows of one `formel` (FG1): formulas explained together, not a whole sheet.
+pub const MAX_FORMELZEILEN: usize = 8;
 pub const MAX_SPALTEN: usize = 8;
 pub const MAX_ZELLE: usize = 60;
 pub const MAX_FUNKTIONEN: usize = 5;
@@ -46,6 +48,42 @@ pub const ZEICHEN: &[&str] = &[
     "\\Rightarrow",
     "\\Leftrightarrow",
 ];
+
+/// One row of a `formel` with `zeilen` (FG1): formulas the tutor explains together stand in one
+/// tile, each with its own label, origin and mark; pointers aim at a row by `zeile`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "BrettFormelzeile.ts"))]
+pub struct BrettFormelzeile {
+    pub formel: String,
+    /// A few words beside the formula: what it says.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub text: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub herkunft: Option<FormelHerkunft>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub marke: Option<FormelMarke>,
+}
+
+/// Checks the rows of a `formel` (FG1) like single formulas.
+pub(super) fn pruefe_formelzeilen(zeilen: &[BrettFormelzeile]) -> Result<(), String> {
+    anzahl("zeilen", zeilen.len(), 2, MAX_FORMELZEILEN)?;
+    for (i, z) in zeilen.iter().enumerate() {
+        let feld = format!("zeilen[{i}].formel");
+        laenge(&feld, &z.formel, 1, MAX_FORMEL)?;
+        eine_formel(&z.formel).map_err(|_| format!("`{feld}` ist genau eine Formel in `$…$`."))?;
+        formel_befehle(&feld, &z.formel, false)?;
+        text_opt(&format!("zeilen[{i}].text"), &z.text, MAX_WARUM)?;
+        if let Some(h) = &z.herkunft {
+            block::pruefe_herkunft(&format!("zeilen[{i}].herkunft"), h)?;
+        }
+    }
+    Ok(())
+}
 
 /// One line of a `rechnung`: `links zeichen rechts`, aligned at the sign.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -528,7 +566,7 @@ pub(super) fn namen(
 
 /// Lines of a `rechnung` or rows of a `tabelle`: what a step or a pointer may name with `zeile`.
 pub(super) fn zeilen_von(el: &serde_json::Map<String, serde_json::Value>) -> Option<usize> {
-    matches!(el.get("art")?.as_str()?, "rechnung" | "tabelle")
+    matches!(el.get("art")?.as_str()?, "rechnung" | "tabelle" | "formel")
         .then(|| el.get("zeilen")?.as_array().map(Vec::len))?
 }
 
