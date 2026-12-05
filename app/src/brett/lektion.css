@@ -472,9 +472,26 @@ button.plan-schritt:hover {
 .lektion-seiten input {
   width: 4.5rem;
 }
-/* With chapters open, one scroll for the whole page, not one in another. */
-.lektion-quellen:has(.lektion-kapitelwahl) {
-  max-height: none;
+/* QE1: on „Seiten“ each PDF under its name, its chapters beside a small page preview. */
+.lektion-pdf + .lektion-pdf {
+  margin-top: var(--s4);
+}
+.lektion-pdf .lektion-kapitelwahl {
+  margin-left: 0;
+}
+.lektion-vorschau {
+  margin: var(--s2) 0 0;
+}
+.lektion-vorschau canvas {
+  display: block;
+  border: 1px solid var(--rule);
+}
+.lektion-vorschau figcaption {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-xs);
+  color: var(--muted);
 }
 /* LP1: the whole run and the step now, each a word, a bar and a number. */
 .lektion-balken-zeile {
