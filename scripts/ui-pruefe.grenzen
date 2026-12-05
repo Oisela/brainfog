@@ -8,7 +8,7 @@ farben_rgb=12
 abstaende_px=72
 schriftgroessen_px=18
 z_index=0
-outline_none=15
+outline_none=14
 transition_all=0
 # 9: der schwebende Hinweis der Bühne (buehne/buehne.css, D11: Platz in --ecke-rechts, geprüft in layout/ecke.test.ts)
 # 10: der getragene PDF-Ausschnitt (ansichten/probepruefung.css .pdf-getragen, A8) folgt dem Zeiger aus der Seitenleiste aufs Whiteboard, in Fensterkoordinaten
