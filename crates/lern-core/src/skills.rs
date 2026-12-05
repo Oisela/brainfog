@@ -322,6 +322,22 @@ pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_app_tutor_is_offered_the_cortex_note_and_the_observation() {
+        // A tool reaches the app tutor only if a skill names it in `werkzeuge:`.
+        let namen = |skills: &[&str]| -> Vec<&'static str> {
+            werkzeuge_von(&waehle(skills))
+                .iter()
+                .map(|w| w.name)
+                .collect()
+        };
+        for skill in ["frei", "lernstunde"] {
+            let n = namen(&[skill]);
+            assert!(n.contains(&"cortex_zettel"), "{skill}: {n:?}");
+            assert!(n.contains(&"tutor_beobachtung"), "{skill}: {n:?}");
+        }
+    }
+
     use super::brett::{FARBEN, GROESSEN};
     use super::*;
     use crate::bretter::kacheln::ZEICHEN;
@@ -968,7 +984,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 40);
+        assert_eq!(waehle(&["frei"])[0].version, 41);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1042,13 +1058,16 @@ mod tests {
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`.
-        assert_eq!(skill.version, 20);
+        // KW11 added `cortex_zettel` and `tutor_beobachtung`.
+        assert_eq!(skill.version, 21);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
             [
                 "wo_bin_ich",
                 "tutor_anleitung",
+                "cortex_zettel",
+                "tutor_beobachtung",
                 "zeige_pdf",
                 "zeige_lektion",
                 "zeige_applet",

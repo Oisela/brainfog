@@ -96,6 +96,17 @@ mod tests {
     use crate::testhilfe::{beispiel, json, THEMA};
 
     #[test]
+    fn the_zettel_is_fast_and_never_larger_than_its_limit() {
+        let (_d, w) = beispiel();
+        let t = std::time::Instant::now();
+        let aus = json(&w.cortex_zettel(THEMA, None).unwrap());
+        let dauer = t.elapsed();
+        assert!(aus["zettel"].as_str().unwrap().len() <= lehrhinweise::MAX_ZETTEL);
+        // Generous on purpose (slow CI); a real regression is orders of magnitude.
+        assert!(dauer < std::time::Duration::from_secs(2), "{dauer:?}");
+    }
+
+    #[test]
     fn the_zettel_is_small_and_an_observation_shows_up_in_the_next_one() {
         let (_d, w) = beispiel();
         w.vault().set_device("test").unwrap();
