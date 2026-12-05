@@ -88,6 +88,66 @@ pub fn pruefung_zeile(
     Some(zeile)
 }
 
+/// KW8, the layer „Hakte“ of a topic, from the logs of the whiteboards (nothing is stored): his own
+/// questions that became side tiles (`wb_nebenkachel`, `sorte: frage`, with the number of the tile
+/// and the date) and tiles he had redrawn (`wb_ueberarbeite`, as the point of the lesson it lay
+/// on). The most recent first, at most [`MAX_HAKTE`]; `None` if nothing caught on this topic.
+/// The point is the `schritt` of the last `wb_schritt` of that board, 0 before the first.
+pub fn hakte_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
+    use serde_json::Value;
+    use std::collections::HashMap;
+    let ereignisse = protokoll::lesen(vault, None).ok()?;
+    // Per whiteboard: the topic of its latest plan and the point it is at.
+    let mut stand: HashMap<String, (bool, u64)> = HashMap::new();
+    let mut gefunden: Vec<(String, String)> = Vec::new();
+    let tag = |e: &crate::log::Event| {
+        let t = e.get("t").and_then(Value::as_str)?;
+        let t = DateTime::parse_from_rfc3339(t).ok()?;
+        Some(t.format("%-d. %-m.").to_string())
+    };
+    for e in &ereignisse {
+        let Some(brett) = e.get("brett").and_then(Value::as_str) else {
+            continue;
+        };
+        let art = e.get("art").and_then(Value::as_str).unwrap_or_default();
+        let zeit = tag(e).unwrap_or_default();
+        let eintrag = stand.entry(brett.to_string()).or_default();
+        match art {
+            "wb_plan" => {
+                *eintrag = (e.get("thema").and_then(Value::as_str) == Some(thema_id), 0);
+            }
+            "wb_schritt" => eintrag.1 = e.get("schritt").and_then(Value::as_u64).unwrap_or(0),
+            "wb_nebenkachel"
+                if eintrag.0 && e.get("sorte").and_then(Value::as_str) == Some("frage") =>
+            {
+                let nummer = e.get("nummer").and_then(Value::as_str).unwrap_or("?");
+                let frage = e.get("text").and_then(Value::as_str).unwrap_or_default();
+                let frage: String = frage.chars().take(MAX_FRAGE_ZEICHEN).collect();
+                gefunden.push((zeit, format!("Frage {nummer}: „{}“", frage.trim())));
+            }
+            "wb_ueberarbeite" if eintrag.0 => {
+                gefunden.push((zeit, format!("Punkt {} neu gezeichnet", eintrag.1 + 1)));
+            }
+            _ => {}
+        }
+    }
+    if gefunden.is_empty() {
+        return None;
+    }
+    let text: Vec<String> = gefunden
+        .iter()
+        .rev()
+        .take(MAX_HAKTE)
+        .map(|(zeit, was)| format!("{was} ({zeit})"))
+        .collect();
+    Some(text.join("; "))
+}
+
+/// At most this many entries in the line „Hakte“.
+pub const MAX_HAKTE: usize = 3;
+/// His question is cut to this many characters in that line.
+const MAX_FRAGE_ZEICHEN: usize = 120;
+
 /// The pre-lesson table and "was wirkt" for the one topic of the Cortex `was` names, as text;
 /// `None` if `was` names none or several, or nothing can be read.
 pub fn vorwissen(
@@ -129,6 +189,17 @@ pub fn vorwissen(
     if let Some(p) = &pruefung {
         text.push_str(&format!("Prüfung: {p}\n"));
     }
+    // KW8: where it caught before, so the tutor takes these places slowly this time.
+    if let Some(h) = &tab.hakte {
+        text.push_str(&format!("Hakte: {h}\n"));
+    }
+    // KW9: what solved something before, and the tiles to fetch; the tutor reads no logs for it.
+    if let Some(w) = &tab.wirkt_kacheln {
+        text.push_str(&format!("Wirkt (Kacheln): {w}\n"));
+    }
+    if let Some(h) = &tab.holen {
+        text.push_str(&format!("Kacheln zum Holen: {h}\n"));
+    }
     let oft = if pruefung
         .as_deref()
         .is_some_and(|p| p.ends_with("[prüfungsrelevant]"))
@@ -164,6 +235,7 @@ fn ohne_abschnitte(profil: &str, namen: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::fs;
 
     fn vault() -> (tempfile::TempDir, Vault) {
@@ -313,5 +385,81 @@ mod tests {
         // Without any sitting there is no line.
         fs::remove_dir_all(ordner.join("pruefungen")).unwrap();
         assert_eq!(zeile("Beugung"), None);
+    }
+
+    /// KW8: „Hakte“ is gathered from the logs of the whiteboards of this topic: his questions and the
+    /// redrawn tiles, newest first, three at most; other topics and other kinds stay out.
+    #[test]
+    fn the_line_hakte_lists_his_questions_and_redrawn_tiles_of_the_topic() {
+        let (_d, v) = vault();
+        let schreibe = |e: serde_json::Value| {
+            let serde_json::Value::Object(m) = e else {
+                panic!()
+            };
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        };
+        let plan = |brett: &str, thema: &str, t: &str| json!({"art": "wb_plan", "brett": brett, "thema": thema, "t": t});
+        schreibe(plan("b1", "T1", "2026-12-01T10:00:00+01:00"));
+        schreibe(
+            json!({"art": "wb_schritt", "brett": "b1", "schritt": 1, "t": "2026-12-01T10:01:00+01:00"}),
+        );
+        schreibe(
+            json!({"art": "wb_nebenkachel", "brett": "b1", "sorte": "frage", "nummer": "2a",
+            "text": "Warum ist der Fluss null?", "t": "2026-12-01T10:02:00+01:00"}),
+        );
+        schreibe(
+            json!({"art": "wb_ueberarbeite", "brett": "b1", "kachel": "k", "t": "2026-12-02T10:00:00+01:00"}),
+        );
+        // Another topic and a side tile that is no question stay out.
+        schreibe(plan("b2", "T2", "2026-12-03T10:00:00+01:00"));
+        schreibe(
+            json!({"art": "wb_nebenkachel", "brett": "b2", "sorte": "frage", "nummer": "1a",
+            "text": "anderes Thema", "t": "2026-12-03T10:01:00+01:00"}),
+        );
+        schreibe(
+            json!({"art": "wb_nebenkachel", "brett": "b1", "sorte": "vertiefung", "nummer": "2b",
+            "t": "2026-12-04T10:01:00+01:00"}),
+        );
+        assert_eq!(
+            hakte_zeile(&v, "T1").unwrap(),
+            "Punkt 2 neu gezeichnet (2. 12.); Frage 2a: „Warum ist der Fluss null?“ (1. 12.)"
+        );
+        assert_eq!(hakte_zeile(&v, "T3"), None);
+        // More than three: only the three newest.
+        for i in 0..3 {
+            schreibe(
+                json!({"art": "wb_ueberarbeite", "brett": "b1", "kachel": "k",
+                "t": format!("2026-12-0{}T12:00:00+01:00", 5 + i)}),
+            );
+        }
+        let z = hakte_zeile(&v, "T1").unwrap();
+        assert_eq!(z.matches("Punkt 2").count(), 3, "{z}");
+        assert!(!z.contains("Frage"), "{z}");
+    }
+
+    /// KW8: the line „Hakte“ rides in the pre-lesson hints of a topic that has caught before.
+    #[test]
+    fn the_pre_lesson_hints_carry_the_line_hakte_of_the_topic() {
+        let (_d, v) = vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let cortex = fach_mit_themen(&v, &["Fock-Zustände", "Kohärente Zustände"]);
+        let themen = protokoll::themen_des_cortex(&v, &cortex).unwrap();
+        let fock = themen.iter().find(|t| t.titel == "Fock-Zustände").unwrap();
+        let ohne = vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
+        assert!(!ohne.contains("Hakte:"), "{ohne}");
+        for (art, extra) in [
+            ("wb_plan", json!({"thema": fock.id})),
+            (
+                "wb_nebenkachel",
+                json!({"sorte": "frage", "nummer": "1a", "text": "Warum diskret?"}),
+            ),
+        ] {
+            let mut m = extra.as_object().unwrap().clone();
+            m.insert("art".into(), art.into());
+            m.insert("brett".into(), "b1".into());
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        }
+        let mit = vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
+        assert!(mit.contains("Hakte: Frage 1a: „Warum diskret?“"), "{mit}");
     }
 }

@@ -63,6 +63,15 @@ pub struct TutorTabelle {
     pub anfang_text: String,
     /// One-line hint on which `erklaerart` worked (topic first, else overall). A hint, not proof.
     pub was_wirkt: Option<String>,
+    /// KW8: where it caught before on this topic (his questions on side tiles, redrawn tiles),
+    /// from the logs of the whiteboards, at most three, newest first. Set by [`tabelle`], not by
+    /// [`tabelle_aus`], which has no vault.
+    pub hakte: Option<String>,
+    /// KW9: tiles of earlier lessons on this topic that solved something (a check question about
+    /// them answered right, a good feedback), from the logs of the whiteboards. Set by [`tabelle`].
+    pub wirkt_kacheln: Option<String>,
+    /// KW9: up to three of them as the call of `kachel_hole` that lays one beside the current tile.
+    pub holen: Option<String>,
 }
 
 fn urteil(k: &KnotenStand, verstaendnis: bool) -> TutorUrteil {
@@ -224,6 +233,9 @@ pub fn tabelle_aus(
         anfang_gesamt,
         anfang_text,
         was_wirkt,
+        hakte: None,
+        wirkt_kacheln: None,
+        holen: None,
     }
 }
 
@@ -242,14 +254,20 @@ pub fn tabelle(
         .filter(|s| s.hakt == Hakt::Verstaendnis)
         .map(|s| s.thema)
         .collect();
-    Ok(tabelle_aus(
+    let mut tab = tabelle_aus(
         &g,
         &stand,
         &verstaendnis,
         jetzt.date_naive(),
         thema,
         thema_titel,
-    ))
+    );
+    tab.hakte = crate::lehrhinweise::hakte_zeile(vault, &thema.to_string());
+    if let Some((wirkt, holen)) = crate::bretter::wirkt::zeilen(vault, &thema.to_string()) {
+        tab.wirkt_kacheln = Some(wirkt);
+        tab.holen = Some(holen);
+    }
+    Ok(tab)
 }
 
 #[cfg(test)]

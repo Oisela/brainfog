@@ -3287,6 +3287,32 @@ impl LernServer {
     }
 
     #[tool(
+        name = "kachel_hole",
+        description = "Holt eine alte Kachel zurück, die schon einmal etwas gelöst hat (Zettel vor der Lektion, „Kacheln zum Holen“, je mit `von_brett` und `kachel`): eine Kopie neben die Hauptkachel des Punkts, sandfarben, verbunden und mit Nummer; die alte bleibt. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        input_schema = uebe_schema("kachel_hole"),
+        annotations(
+            title = "Alte Kachel holen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn kachel_hole(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(e): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::Value::Object(e);
+        let wunsch = nur_trocken(&peer, e["trocken"].as_bool());
+        self.run(move |w| {
+            felder_pruefen("kachel_hole", &e)?;
+            w.kachel_hole(&e, &wunsch)
+        })
+        .await
+    }
+
+    #[tool(
         name = "einstufung_fragen",
         description = "Einstufung vor dem Lernen eines Themas, aus der Kernfunktion, die auch die App nutzt: höchstens 2 Fragen je Knoten aus vorhandenen Karten und Aufgaben (nichts neu geschrieben, nie aus zurückgehaltenen Prüfungen). Je Frage `id`, `knoten`, `frage`, bei Multiple Choice `optionen` und `richtig`, `eingabe: true` bei Zahl oder Formel (der Nutzer tippt sein Ergebnis, der Kern prüft es), dazu `antwort`: Zeig dem Nutzer erst die Frage (mit Optionen), die Antwort erst nach seinem Versuch. `ohne_frage` sind Knoten ohne Karte und Aufgabe. Danach `einstufung_auswerten`. Format: docs/format/einstufung.md.",
         annotations(

@@ -1,0 +1,19 @@
+/* KW4: number and his question sit just above a side tile, in its blue. */
+.nebenkachel-kopf {
+  position: absolute;
+  transform: translateY(-100%);
+  display: flex;
+  gap: var(--brett-abstand);
+  align-items: baseline;
+  padding-bottom: calc(var(--brett-abstand) / 4);
+  color: var(--sk-blau);
+  font-size: var(--brett-schrift-klein);
+  pointer-events: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nebenkachel-kopf span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

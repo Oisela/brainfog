@@ -457,6 +457,9 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
 
     await act(async () => knopfIn(pruefungen, "Optik").click());
     expect(geoeffnet).toEqual([{ fach: "F-OP" }]);
+    // PP3: per subject the evaluation of its past exams, in the tab „Prüfung“.
+    await act(async () => pruefungen.querySelector<HTMLButtonElement>('[aria-label="Optik: Prüfungen auswerten"]')!.click());
+    expect(geoeffnet.at(-1)).toEqual({ fach: "F-OP", reiter: "probe" });
   });
 
   it("keeps Eingang and cards for today one level down", async () => {

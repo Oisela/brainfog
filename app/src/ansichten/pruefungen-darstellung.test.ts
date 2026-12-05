@@ -9,6 +9,7 @@ import {
   erlaubtText,
   hilfsmittelText,
   profText,
+  profZeileText,
   heatmapHinweis,
   fehlertypFuerTaste,
   haeufigsteFehler,
@@ -362,5 +363,15 @@ describe("the tutor's proposal", () => {
     expect(tutorVorschlagText({ punkte: 4, max: 6, ungewiss: false })).toBe("4 von 6 Punkten");
     expect(tutorVorschlagText({ punkte: 4.5, max: 6, ungewiss: true })).toContain("Ungewiss");
     expect(tutorVorschlagText({ punkte: null, max: 6, ungewiss: true })).toBe("Ungewiss, keine Punkte vorgeschlagen");
+  });
+});
+
+describe("profZeileText (PP3)", () => {
+  it("names exams, those kept back, points and the families with most points", () => {
+    const heatmap = { familien: [{ familie: "Grenzwerte" }, { familie: "Reihen" }], kapitel: [] };
+    expect(profZeileText({ pruefungen: 3, zurueckgehalten: 1, punkte: 120, heatmap })).toBe(
+      "3 Prüfungen · 1 zurückgehalten · 120 Punkte · meist Grenzwerte, Reihen",
+    );
+    expect(profZeileText({ pruefungen: 1, zurueckgehalten: 0, punkte: 1, heatmap: { familien: [], kapitel: [] } })).toBe("1 Prüfung · 1 Punkt");
   });
 });
