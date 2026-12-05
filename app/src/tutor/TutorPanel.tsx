@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { schreibtZeile } from "./woerter";
 import { AppletRahmen } from "../applet/AppletRahmen";
 import { chat } from "../brett/chat";
 import { parseMeta, type Teil } from "../applet/protokoll";
@@ -198,6 +199,7 @@ export function TutorAnsicht({
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
+              {z.live && <p className="gedaempft klein">{schreibtZeile(z.live)}</p>}
             </li>
           )}
           {!laeuft && <ModellZeile meldung={z.meldung} />}
