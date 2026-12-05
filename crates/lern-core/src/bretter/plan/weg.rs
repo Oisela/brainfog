@@ -100,10 +100,10 @@ pub(super) fn setze(
         setze_kapitel(
             &liegt,
             &erklaer,
-            weitest,
-            fertig,
+            (weitest, fertig),
             relevant,
             &mut quellen,
+            (&log, plan),
             schritte,
         );
         return Ok(());
@@ -142,10 +142,10 @@ pub(super) fn setze(
 fn setze_kapitel(
     liegt: &BTreeMap<String, platz::Liegt>,
     erklaer: &dyn Fn(&str) -> bool,
-    weitest: Option<usize>,
-    fertig: bool,
+    (weitest, fertig): (Option<usize>, bool),
     relevant: bool,
     quellen: &mut BTreeMap<usize, Quelle>,
+    (log, plan): (&[Map<String, Value>], &str),
     schritte: &mut [PlanPunkt],
 ) {
     let zahlen: Vec<usize> = schritte.iter().map(|s| s.teile.len()).collect();
@@ -211,7 +211,11 @@ fn setze_kapitel(
                 },
                 k.schritt,
             ),
-            nebenkacheln: Vec::new(),
+            // KW5c: the side tiles of a section carry its number (2.1a, 2.1b).
+            nebenkacheln: match k.teil {
+                Some(_) => neben_in_abschnitt(log, plan, &k.nummer),
+                None => Vec::new(),
+            },
             platz: platz(i),
             quelle: None,
             pruefungsrelevant: relevant,
@@ -235,6 +239,22 @@ fn setze_kapitel(
             schritt.weg = Some(p);
         }
     }
+}
+
+/// The side tiles of the section `nummer` (`2.1`) of a lesson on chapters: those whose own number
+/// is that of the section and letters, as `2.1a` (KW5c).
+fn neben_in_abschnitt(log: &[Map<String, Value>], plan: &str, nummer: &str) -> Vec<String> {
+    log.iter()
+        .filter(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel")
+                && e.get("plan").and_then(Value::as_str) == Some(plan)
+                && e.get("nummer")
+                    .and_then(Value::as_str)
+                    .and_then(|n| n.strip_prefix(nummer))
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_lowercase()))
+        })
+        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
+        .collect()
 }
 
 /// The side tiles of step `i` of `plan` (KW4), in log order.

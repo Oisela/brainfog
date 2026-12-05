@@ -211,9 +211,9 @@ fn schema_kachel_hole() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "von_brett": {"type": "string", "description": "ID des Whiteboards, auf dem die alte Kachel liegt (steht im Zettel bei „Kacheln zum Holen“)"},
-            "kachel": {"type": "string", "description": "ID der alten Kachel"},
-            "brett": {"type": "string", "description": "Das Whiteboard, auf das sie kommt; ohne: das in der App offene"},
+            "von_brett": {"type": "string", "description": "Whiteboard der alten Kachel"},
+            "kachel": {"type": "string", "description": "alte Kachel"},
+            "brett": {"type": "string", "description": "Ziel; ohne: das offene"},
             "trocken": trocken(),
         },
         "required": ["von_brett", "kachel"],

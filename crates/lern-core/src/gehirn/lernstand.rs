@@ -41,6 +41,7 @@ use crate::error::Result;
 use crate::fortschritt::Stufe;
 use crate::fsrs::{self, AGAIN, GOOD, HARD};
 use crate::log::{self, Event};
+use crate::nachuebung;
 use crate::objekte::{self, Typ};
 use crate::probepruefung::{self, Fehlertyp};
 use crate::zuruecksetzen::{self, Sicht};
@@ -879,6 +880,15 @@ impl<'a> Zuordnung<'a> {
             let Ok(a) = probepruefung::auswerten(events, probe, p) else {
                 continue;
             };
+            let ziele_von = |teil: &Teilaufgabe| {
+                let mut ziele = self.teil(teil);
+                let familie = teil.familie.as_deref().map(str::to_lowercase);
+                let verwandt = familie.and_then(|f| self.familien.get(&(p.fach, f)));
+                for (id, b) in verwandt.into_iter().flatten() {
+                    hebe(&mut ziele, *id, *b);
+                }
+                ziele
+            };
             for e in &a.teilaufgaben {
                 let Some(erreicht) = e.erreicht.filter(|_| e.max > 0.0) else {
                     continue;
@@ -886,12 +896,7 @@ impl<'a> Zuordnung<'a> {
                 let Some(teil) = p.teilaufgaben.iter().find(|t| t.nr == e.nr) else {
                     continue;
                 };
-                let mut ziele = self.teil(teil);
-                let familie = teil.familie.as_deref().map(str::to_lowercase);
-                let verwandt = familie.and_then(|f| self.familien.get(&(p.fach, f)));
-                for (id, b) in verwandt.into_iter().flatten() {
-                    hebe(&mut ziele, *id, *b);
-                }
+                let ziele = ziele_von(teil);
                 if ziele.is_empty() {
                     continue;
                 }
@@ -901,6 +906,37 @@ impl<'a> Zuordnung<'a> {
                     art: BelegArt::Probe,
                     titel: format!("{}, Teilaufgabe {}", p.titel, e.nr),
                     wert: mit_fehlern(erreicht / e.max, e.fehler.map(klasse_probe)),
+                    gewicht: 1.0,
+                    ziele,
+                });
+            }
+            // A follow-up (PP4) on a part is a new attempt at its family, on its own day.
+            for n in events.iter().filter(|n| {
+                text(n, "art") == Some(nachuebung::ART)
+                    && text(n, "probe").is_some_and(|x| x == probe.to_string())
+            }) {
+                let (Some(nr), Some(w)) =
+                    (text(n, "nr"), text(n, "urteil").and_then(nachuebung::wert))
+                else {
+                    continue;
+                };
+                let tag = text(n, "t")
+                    .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                    .map(|t| t.date_naive());
+                let teil = p.teilaufgaben.iter().find(|t| t.nr == nr);
+                let (Some(teil), Some(tag)) = (teil, tag) else {
+                    continue;
+                };
+                let ziele = ziele_von(teil);
+                if ziele.is_empty() {
+                    continue;
+                }
+                out.push(Vorfall {
+                    gruppe: format!("probe:{probe}:{nr}:nach:{}", text(n, "t").unwrap_or("")),
+                    tag,
+                    art: BelegArt::Probe,
+                    titel: format!("{}, Nachübung zu Teilaufgabe {nr}", p.titel),
+                    wert: w,
                     gewicht: 1.0,
                     ziele,
                 });

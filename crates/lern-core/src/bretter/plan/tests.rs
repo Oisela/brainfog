@@ -3059,6 +3059,62 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
 
+/// KW9b: the tile a probe question points to is found for the close (`wb_abschluss.kachel`): from
+/// `nachsehen.kachel` of a probe question, from `kachel` of an open one; none for another form
+/// of question, and none without a sketch.
+#[test]
+fn the_probe_names_the_tile_it_was_about() {
+    let plan_text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n1. Fluss";
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let (_d, _dr, v, _vid) = vault();
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    assert_eq!(probe_kachel(&v, &brett).unwrap(), None);
+    // Raw lines: this is about reading the log, not about what the core lets a tutor write.
+    let roh = |e: Value| {
+        crate::log::append(
+            &v.path(protokoll::ORDNER),
+            "test",
+            e.as_object().cloned().unwrap(),
+        )
+        .unwrap();
+    };
+    roh(
+        json!({"art": "wb_frage", "brett": brett, "frage": "f1", "form": "kontrollfrage",
+        "plan": b.plan, "nachsehen": {"kachel": "K-FALSCH"}}),
+    );
+    assert_eq!(probe_kachel(&v, &brett).unwrap(), None);
+    roh(
+        json!({"art": "wb_frage", "brett": brett, "frage": "f2", "form": "probe",
+        "plan": b.plan, "nachsehen": {"kachel": "K-PROBE"}}),
+    );
+    assert_eq!(
+        probe_kachel(&v, &brett).unwrap().as_deref(),
+        Some("K-PROBE")
+    );
+    roh(
+        json!({"art": "wb_frage_offen", "brett": brett, "frage": "f3", "form": "feynman",
+        "probe": true, "plan": b.plan, "kachel": "K-OFFEN"}),
+    );
+    assert_eq!(
+        probe_kachel(&v, &brett).unwrap().as_deref(),
+        Some("K-OFFEN")
+    );
+    // No sketch, no probe.
+    let (_d2, _dr2, v2, _) = vault();
+    let b2 = beginne(&v2, &w, &plan_aus("Titel: Gauß\n1. Fluss").unwrap(), um()).unwrap();
+    assert_eq!(probe_kachel(&v2, &b2.kopf.id).unwrap(), None);
+}
+
 /// KW1: each step of a lesson is a big tile on the way: its number, its main tile (the
 /// Erklärkachel laid while it ran, else the first tile of its first block), its state from the
 /// log in all four forms, and its place in one column with room kept for the steps to come.
@@ -3108,10 +3164,7 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
 
     // Before the first „Weiter“: three steps to come, each with room in one column.
     assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
-    assert_eq!(
-        (weg(0).nummer, weg(2).nummer),
-        ("1".to_string(), "3".to_string())
-    );
+    assert_eq!((weg(0).nummer.as_str(), weg(2).nummer.as_str()), ("1", "3"));
     assert_eq!(weg(0).hauptkachel, None);
     assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
     assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
@@ -3296,6 +3349,7 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         WegBefehl {
             nummer: 1,
             nochmal: false,
+            abschnitt: None,
         },
         um(),
     )
@@ -3325,7 +3379,8 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         n,
         Some(WegBefehl {
             nummer: 3,
-            nochmal: true
+            nochmal: true,
+            abschnitt: None
         })
     );
     let a = nochmal(&v, &brett).unwrap();
@@ -3478,6 +3533,186 @@ fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
         .unwrap()
         .hauptkachel
         .is_none());
+}
+
+/// KW5c: a lesson on chapters has no `probe` step, so the last section of the last chapter asks
+/// the probe of the sketch (and only that one), else `ziel_stand` stays empty.
+#[test]
+fn the_last_section_of_the_last_chapter_asks_the_probe() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Felder berechnen\nProbe: Feld einer Kugel\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let mut auftraege = Vec::new();
+    for min in 1..=4 {
+        auftraege.push(weiter(&v, &brett, um() + chrono::Duration::minutes(min)).unwrap());
+    }
+    let probe = |a: &str| a.contains("Stell die Probe der Skizze");
+    assert_eq!(
+        auftraege.iter().map(|a| probe(a)).collect::<Vec<_>>(),
+        [false, false, false, true],
+        "{auftraege:#?}"
+    );
+}
+
+/// KW5c: a side tile in a lesson on chapters carries the number of the section, chapter and part
+/// (2.1a, 2.1b); in a lesson without chapters it stays the dot's (2a).
+#[test]
+fn a_side_tile_in_a_chapter_is_numbered_by_chapter_and_section() {
+    let nummern = |text: &str, weiter_bis: usize| -> Vec<String> {
+        let (_d, _dr, v, _vid) = vault();
+        let w = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: Some("T3".into()),
+            quellen: Vec::new(),
+            was: "Kapitel 1 und 2".into(),
+            stil: stil(),
+        };
+        let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+        let brett = b.kopf.id.clone();
+        for min in 1..=weiter_bis {
+            weiter(&v, &brett, um() + chrono::Duration::minutes(min as i64)).unwrap();
+        }
+        let spaet = um() + chrono::Duration::minutes(30);
+        let schreibe = |e: Value| {
+            protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaet).unwrap();
+        };
+        let haupt = Id::new().to_string();
+        let lege = json!({"art": "brett_lege", "wer": "tutor",
+            "element": {"art": "text", "id": haupt, "x": 0, "y": 0, "text": "Haupt"}});
+        crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), spaet).unwrap();
+        schreibe(
+            json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [haupt], "schritte": [{"kachel": haupt, "satz": "Los."}]}),
+        );
+        let mut aus = Vec::new();
+        for i in 0..2 {
+            schreibe(
+                json!({"art": "wb_unterbrochen", "brett": brett, "text": format!("Frage {i}")}),
+            );
+            let neu = Id::new().to_string();
+            let mut ereignisse = vec![json!({"art": "brett_lege", "wer": "tutor",
+                "element": {"art": "text", "id": neu, "x": 0, "y": 0, "text": "Antwort"}})
+            .as_object()
+            .cloned()
+            .unwrap()];
+            let e = nebenkachel(&v, &brett, &mut ereignisse).unwrap().unwrap();
+            aus.push(e["nummer"].as_str().unwrap().to_string());
+            protokoll::schreibe(&v, e, spaet).unwrap();
+        }
+        aus
+    };
+    // Chapters: at the second section of the first chapter (dots 1.1, 1.2).
+    assert_eq!(
+        nummern(
+            "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n2. [kapitel] B\n   - z",
+            2
+        ),
+        ["1.2a", "1.2b"]
+    );
+    // No chapters: the dot's number, as before.
+    assert_eq!(
+        nummern("Ziel: Z\nTitel: T\n1. [einstieg] A\n   - x\n2. [kern] B", 1),
+        ["1a", "1b"]
+    );
+}
+
+/// KW5c: in a lesson on chapters the side tiles stand at their section on the way, and „Von hier
+/// weiter“ at a section goes on after that section, not after the chapter.
+#[test]
+fn side_tiles_stand_at_their_section_and_von_hier_weiter_jumps_to_the_section() {
+    use super::ab::{ab_punkt, WegBefehl};
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n   - w\n2. [kapitel] B\n   - z",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    // At the second section of chapter 1.
+    for min in 1..=2 {
+        weiter(&v, &brett, um() + chrono::Duration::minutes(min)).unwrap();
+    }
+    let spaet = um() + chrono::Duration::minutes(30);
+    let haupt = Id::new().to_string();
+    let lege = json!({"art": "brett_lege", "wer": "tutor",
+        "element": {"art": "text", "id": haupt, "x": 0, "y": 0, "text": "Haupt"}});
+    crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), spaet).unwrap();
+    for e in [
+        json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [haupt], "schritte": [{"kachel": haupt, "satz": "Los."}]}),
+        json!({"art": "wb_unterbrochen", "brett": brett, "text": "Warum?"}),
+    ] {
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaet).unwrap();
+    }
+    let neu = Id::new().to_string();
+    let mut ereignisse = vec![json!({"art": "brett_lege", "wer": "tutor",
+        "element": {"art": "text", "id": neu, "x": 0, "y": 0, "text": "Antwort"}})
+    .as_object()
+    .cloned()
+    .unwrap()];
+    let e = nebenkachel(&v, &brett, &mut ereignisse).unwrap().unwrap();
+    assert_eq!(e["nummer"], "1.2a");
+    protokoll::schreibe(&v, e, spaet).unwrap();
+    let st = stand(&v, &brett).unwrap().unwrap();
+    let neben = |t: usize| {
+        st.schritte[0].teile[t]
+            .weg
+            .as_ref()
+            .unwrap()
+            .nebenkacheln
+            .clone()
+    };
+    assert_eq!(neben(1), [neu]);
+    assert!(neben(0).is_empty() && neben(2).is_empty());
+
+    // „Von hier weiter“ at section 1.1: the next Weiter is section 1.2, still chapter 1.
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+            abschnitt: Some(1),
+        },
+        spaet + chrono::Duration::minutes(1),
+    )
+    .unwrap();
+    let a = weiter(&v, &brett, spaet + chrono::Duration::minutes(2)).unwrap();
+    assert!(a.starts_with("Schritt 1 von 2"), "{a}");
+    assert!(a.contains("Teil 2 von 3"), "{a}");
+    // A section the chapter does not have is refused.
+    let f = ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+            abschnitt: Some(4),
+        },
+        spaet + chrono::Duration::minutes(3),
+    )
+    .unwrap_err();
+    assert!(f.to_string().contains("3 Abschnitte"), "{f}");
 }
 
 // ---- KW6: the tutor talks, a second call builds ----
