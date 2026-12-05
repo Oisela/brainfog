@@ -864,9 +864,11 @@ fn a_stamp_sized_tile_and_a_determinant_called_matrix_are_sent_back_with_the_way
     let det = r"<p>$\begin{vmatrix}1&2\\3&4\end{vmatrix}$</p>";
     let h = matrix_hinweis("Beispielmatrix", det).unwrap();
     assert!(h.contains("pmatrix") && h.contains("Determinante"), "{h}");
-    assert!(matrix_hinweis("Matrix", r"$\left|\begin{array}{cc}1&2\end{array}\right|$").is_some());
     // Meant as a determinant, or really a matrix: no hint.
     assert!(matrix_hinweis("Determinante einer 2×2-Matrix", det).is_none());
     assert!(matrix_hinweis("Beispielmatrix", r"$\begin{pmatrix}1&2\\3&4\end{pmatrix}$").is_none());
     assert!(matrix_hinweis("Fadenpendel", det).is_none());
+    // Norm and absolute value never trigger it.
+    assert!(matrix_hinweis("Matrixnorm", r"$\left\| A \right\|$").is_none());
+    assert!(matrix_hinweis("Drehmatrix", r"$\lvert v \rvert$").is_none());
 }

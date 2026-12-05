@@ -68,20 +68,20 @@ pub fn pruefe_groesse(b: f64, h: f64) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// A tafel that calls itself a matrix but sets determinant bars (`vmatrix`, `\left|`): the
-/// hint for the model, never a silent change. A „Determinante“ in the title is the exception.
+/// A tafel that calls itself a matrix but sets determinant bars (`vmatrix`): a hint for the
+/// model that comes with the finished tile, never a refusal or a silent change (a `vmatrix` is
+/// right in a characteristic polynomial). A „Determinante“ in the title is the exception.
 pub fn matrix_hinweis(titel: &str, html: &str) -> Option<String> {
     let t = titel.to_lowercase();
     if !t.contains("matri") || t.contains("determinante") {
         return None;
     }
-    ["vmatrix", "\\left|", "\\left\\|", "\\lvert"]
-        .iter()
-        .any(|n| html.contains(n))
+    html.contains("vmatrix")
         .then(|| {
             "In einer Matrix stehen runde oder eckige Klammern (`pmatrix` oder `bmatrix`); senkrechte \
-             Striche (`vmatrix`, `\\left|`) bedeuten eine Determinante. Schick die Seite mit \
-             `pmatrix` neu, oder nenn die Kachel „Determinante“, wenn sie gemeint ist."
+             Striche (`vmatrix`) bedeuten eine Determinante. Ist eine Matrix gemeint, bau die Kachel \
+             mit `pmatrix` neu; ist eine Determinante gemeint (z. B. im charakteristischen \
+             Polynom), lass sie."
                 .to_string()
         })
 }
