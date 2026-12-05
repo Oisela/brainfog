@@ -40,7 +40,8 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
   useEffect(() => {
     let aus = false;
     let weg: (() => void) | undefined;
-    api.beiVerlauf(() => setTakt((t) => t + 1)).then(
+    // His own `wb_zug` line (WB1b) grows the log without anything new to play: no re-read for it.
+    api.beiVerlauf(() => werkzeug.eigeneZeile() || setTakt((t) => t + 1)).then(
       (w) => (aus ? w() : (weg = w)),
       () => {},
     );

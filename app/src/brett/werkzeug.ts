@@ -19,6 +19,9 @@ export type Gegenteil = { zurueck: BrettEreignis[]; ersetzt?: [string, string][]
 
 let wahl: Werkzeug = "schieben";
 let stapel: { brett: string; g: Gegenteil; zug: string }[] = [];
+// When his own `wb_zug` / `wb_zug_zurueck` lines were written: the log growing for them is no news.
+let eigene: number[] = [];
+const EIGENE_FRIST_MS = 3000;
 // The boards whose saved moves are read already.
 const geladen = new Set<string>();
 // Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only.
@@ -55,7 +58,13 @@ export const werkzeug = {
     const zug = neueZugId();
     stapel = [...stapel, { brett, g, zug }].slice(-100);
     melde();
+    eigene.push(Date.now());
     still(() => protokolliere({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) }));
+  },
+  /** Whether the log just grew by a line of his own (`wb_zug`): true once per such line, within three seconds. */
+  eigeneZeile(): boolean {
+    eigene = eigene.filter((t) => Date.now() - t < EIGENE_FRIST_MS);
+    return eigene.shift() !== undefined;
   },
   /** How many things he can take back on this board. */
   tiefe: (brett: string) => stapel.filter((s) => s.brett === brett).length,
@@ -65,6 +74,7 @@ export const werkzeug = {
     if (i < 0) return;
     const [{ g, zug }] = stapel.splice(i, 1);
     melde();
+    eigene.push(Date.now());
     still(() => protokolliere({ art: "wb_zug_zurueck", brett, zug }));
     for (const e of g.zurueck) {
       const jetzt = { ...e };
@@ -91,6 +101,7 @@ export const werkzeug = {
   /** For tests only. */
   leere() {
     stapel = [];
+    eigene = [];
     geladen.clear();
     ersetzt.clear();
     melde();
