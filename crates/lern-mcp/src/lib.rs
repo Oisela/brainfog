@@ -15,6 +15,7 @@ mod erfahrungen;
 mod erklaer;
 mod fragen;
 mod handschrift;
+mod kartenstimme;
 mod loesungsblatt;
 mod plan;
 /// Also without `server`: the subscription tutor of the app gets the same lesson-hour text.

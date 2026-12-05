@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Skizze mit Achsen und Beschriftung",
+  "description": "Ein Koordinatenkreuz wie im Skriptum, symmetrisch um den Ursprung, mit benannten Achsen und beschrifteten Punkten und Pfeilen. Die Beschriftungen überlappen nicht.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["achsen"],
+  "properties": {
+    "titel": {
+      "type": "string",
+      "maxLength": 100,
+      "examples": ["Lage des Brewster-Winkels"]
+    },
+    "formel": {
+      "type": "string",
+      "maxLength": 200,
+      "examples": ["$\\tan\\theta_B = n_2 / n_1$"]
+    },
+    "bereich": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 1000,
+      "description": "Halbe Breite und Höhe: beide Achsen laufen von minus bis plus bereich.",
+      "examples": [5]
+    },
+    "achsen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 30, "description": "Klartext, kein $...$.", "examples": ["x"] },
+            "einheit": { "type": "string", "maxLength": 20, "examples": ["m"] }
+          }
+        },
+        "y": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 30, "description": "Klartext, kein $...$.", "examples": ["y"] },
+            "einheit": { "type": "string", "maxLength": 20, "examples": ["m"] }
+          }
+        }
+      }
+    },
+    "punkte": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "x", "y"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 30, "examples": ["P"] },
+          "x": { "type": "number", "minimum": -1000, "maximum": 1000, "examples": [2] },
+          "y": { "type": "number", "minimum": -1000, "maximum": 1000, "examples": [1.5] },
+          "farbe": {
+            "type": "string",
+            "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted", "gelb", "blau", "himmelblau", "tuerkis", "hellgruen", "mint", "sand", "pfirsich", "rosa", "lila", "lavendel"],
+            "examples": ["accent"]
+          }
+        }
+      }
+    },
+    "linien": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["von", "bis"],
+        "properties": {
+          "von": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": -1000, "maximum": 1000 }, "examples": [[0, 0]] },
+          "bis": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": -1000, "maximum": 1000 }, "examples": [[3, 2]] },
+          "name": { "type": "string", "maxLength": 30, "examples": ["einfallender Strahl"] },
+          "pfeil": { "type": "boolean", "description": "Mit Pfeilspitze an `bis` (Standard: ja).", "examples": [true] },
+          "stil": { "type": "string", "enum": ["durchgezogen", "gestrichelt"], "examples": ["durchgezogen"] },
+          "farbe": {
+            "type": "string",
+            "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted", "gelb", "blau", "himmelblau", "tuerkis", "hellgruen", "mint", "sand", "pfirsich", "rosa", "lila", "lavendel"],
+            "examples": ["accent"]
+          }
+        }
+      }
+    }
+  }
+}
