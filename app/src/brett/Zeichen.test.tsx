@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Gestrichen, striche, Zeichen } from "./Zeichen";
+import { Gestrichen, Maus, ovale, striche, Zeichen } from "./Zeichen";
 import { registriereDreid } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -257,18 +257,83 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
     expect([kreis.getAttribute("cx"), kreis.getAttribute("rx")].map(Number)).toEqual([320, 32]);
   });
 
-  it("strikes a term through and the tutor's mouse points at it, coming from where it pointed before", async () => {
-    await zeige([{ art: "kreis", stelle: { kachel: "T", zeile: 0 } }]);
+  it("strikes a term through", async () => {
     await zeige([{ art: "streichen", stelle: { kachel: "R", zeile: 1, marke: "t-e" } }]);
     // Not among the signs that fade out after `dauer`: a struck term stays struck while the voice
     // talks on or the board pauses (test point 5), until `Gestrichen` takes it over.
     expect(host.querySelector("svg.brett-zeichen line.streich")).toBeNull();
     const strich = host.querySelector("svg.brett-gestrichen.brett-streicht line.streich")!;
     expect(["x1", "y1", "x2", "y2"].map((a) => Number(strich.getAttribute(a)))).toEqual([296, 70 + 30 * 0.62, 344, 70 + 30 * 0.38]);
-    const maus = host.querySelector<SVGGElement>("svg.brett-zeichen .brett-maus")!;
+    // The mouse is not among the signs that fade (UZ1).
+    expect(host.querySelector("svg.brett-zeichen .brett-maus")).toBeNull();
+  });
+
+  it("does not let two circles side by side in one step cover each other (UZ1)", async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <div data-id="R" ref={box(0, 0, 650, 200)}>
+            <div data-zeile="1" ref={box(0, 60, 618, 50)}>
+              <span className="t-a" ref={box(300, 70, 40, 30)} />
+              <span className="t-b" ref={box(345, 70, 40, 30)} />
+            </div>
+          </div>
+          <Zeichen
+            zeiger={[
+              { art: "kreis", stelle: { kachel: "R", zeile: 1, marke: "t-a" } },
+              { art: "kreis", stelle: { kachel: "R", zeile: 1, marke: "t-b" } },
+            ]}
+            kisten={kisten}
+            elemente={[]}
+            dauer={1500}
+          />
+        </>,
+      ),
+    );
+    const [a, b] = [...host.querySelectorAll("svg.brett-zeichen ellipse")].map((e) => ["cx", "rx"].map((n) => Number(e.getAttribute(n))));
+    expect(a[0] + a[1]).toBeLessThanOrEqual(b[0] - b[1]);
+  });
+
+  it("the tutor's mouse points at the place of each step, gliding from where it pointed before, and stays where it was when the place is not drawn (UZ1)", async () => {
+    const lege = (stelle: { kachel: string; zeile?: number; marke?: string }) =>
+      act(async () =>
+        root.render(
+          <>
+            <div data-id="R" ref={box(0, 0, 650, 200)}>
+              <div data-zeile="1" ref={box(0, 60, 618, 50)}>
+                <span className="t-e" ref={box(300, 70, 40, 30)} />
+              </div>
+            </div>
+            <Maus stelle={stelle} kisten={kisten} elemente={[]} />
+          </>,
+        ),
+      );
+    await lege({ kachel: "R", zeile: 1, marke: "t-e" });
+    const maus = () => host.querySelector<SVGGElement>("svg.brett-mausbahn .brett-maus")!;
     // The tip at the lower part of the term, as in the design (erklaeren); it glides there.
-    expect(maus.style.transform).toBe("translate(316px, 94px)");
-    expect(maus.style.transition).toContain("transform");
+    expect(maus().style.transform).toBe("translate(316px, 94px)");
+    expect(maus().style.transition).toContain("transform");
+    // A step without signs: the line it talks about.
+    await lege({ kachel: "R", zeile: 1 });
+    expect(maus().style.transform).toBe("translate(60px, 104px)");
+    // A tile not drawn (yet): it stays visible where it was.
+    await lege({ kachel: "X" });
+    expect(maus().style.transform).toBe("translate(60px, 104px)");
+  });
+
+  it("narrows only ellipses that would cover each other, along the axis the terms lie apart on (UZ1)", () => {
+    const [a, b, c] = ovale([
+      { x: 0, y: 0, b: 40, h: 30 },
+      { x: 45, y: 0, b: 40, h: 30 },
+      { x: 0, y: 200, b: 40, h: 30 },
+    ]);
+    expect(a.rx + b.rx).toBeLessThanOrEqual(b.cx - a.cx);
+    expect(a.ry).toBe(23);
+    expect(c).toEqual({ cx: 20, cy: 215, rx: 32, ry: 23 });
+    // One above the other: the heights give way.
+    const [o, u] = ovale([{ x: 0, y: 0, b: 40, h: 30 }, { x: 0, y: 32, b: 40, h: 30 }]);
+    expect(o.ry + u.ry).toBeLessThanOrEqual(u.cy - o.cy);
+    expect(o.rx).toBe(32);
   });
 
   it("keeps struck places of every played step, also from older blocks, but only where the line lies", async () => {

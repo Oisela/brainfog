@@ -2238,3 +2238,56 @@ fn the_open_exercise_names_its_board_and_part() {
     zeitdruck(&v, brett, um()).unwrap();
     assert!(blatt::offene(&v).unwrap().is_none());
 }
+
+/// UE7: „Von vorn“ writes the plan once more under a new ID. The position, help and parts begin
+/// empty, the old run stays in the log, and a lesson is refused.
+#[test]
+fn von_vorn_starts_the_exercise_again_and_keeps_the_old_run_in_the_log() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, false, false));
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    hilfe(&v, brett, um()).unwrap();
+    let vorher = plan::stand(&v, brett).unwrap().unwrap();
+    assert_eq!(vorher.schritte[0].stand, TutorPlanStand::Aktuell);
+    let alte_zeilen = uebungs_log(&v, brett).len();
+
+    let neu = von_vorn(&v, brett, um()).unwrap();
+    assert_ne!(neu, b.plan);
+    let stand = plan::stand(&v, brett).unwrap().unwrap();
+    assert_eq!(stand.plan, neu);
+    assert!(!stand.fertig);
+    assert!(stand
+        .schritte
+        .iter()
+        .all(|s| s.stand == TutorPlanStand::Kommend));
+    assert_eq!(stand.schritte.len(), vorher.schritte.len());
+    // Nothing was taken away: the old lines are still there, under the old plan.
+    assert_eq!(uebungs_log(&v, brett).len(), alte_zeilen);
+    assert_eq!(
+        protokoll::lesen(&v, Some(brett))
+            .unwrap()
+            .iter()
+            .filter(|e| e["art"] == "wb_plan")
+            .count(),
+        2
+    );
+    // The help ladder starts at 0 again, the first Weiter begins the first part.
+    assert!(hilfe(&v, brett, um()).is_err(), "nothing begun yet");
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(a.starts_with("Go: Die Übung beginnt"), "{a}");
+    // An exercise that is done can start again, too.
+    protokoll::schreibe(
+        &v,
+        json!({"art": "wb_plan_ende", "brett": brett, "plan": neu})
+            .as_object()
+            .unwrap()
+            .clone(),
+        um(),
+    )
+    .unwrap();
+    assert!(plan::stand(&v, brett).unwrap().unwrap().fertig);
+    von_vorn(&v, brett, um()).unwrap();
+    assert!(!plan::stand(&v, brett).unwrap().unwrap().fertig);
+    assert!(von_vorn(&v, "gibt-es-nicht", um()).is_err());
+}

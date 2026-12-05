@@ -942,7 +942,7 @@ pub struct ZeigeTafelParams {
     )]
     pub vorlage: Option<String>,
     #[schemars(
-        description = "Die Daten für die Vorlage als JSON, passend zu ihrem `schema`; ein Fehler nennt Stelle und Beispiel."
+        description = "Die Daten für die Vorlage als JSON-Objekt (oder dasselbe als JSON-Text), passend zu ihrem `schema`; ein Fehler nennt Stelle und Beispiel."
     )]
     pub daten: Option<serde_json::Value>,
     #[schemars(

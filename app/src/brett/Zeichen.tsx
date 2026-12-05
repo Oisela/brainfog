@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { BrettEreignis } from "./api";
 import { gefaerbt, letzterBlock, stelleKiste } from "./block";
 import { mitte, spitze, type Kiste } from "./geometrie";
@@ -80,6 +80,39 @@ function useOrte(svg: RefObject<SVGSVGElement | null>, zeiger: Zeiger[], kisten:
   return orte;
 }
 
+/** An ellipse around a term: center and radii, in world pixels. */
+export type Oval = { cx: number; cy: number; rx: number; ry: number };
+
+/**
+ * Ellipses close around the terms (design entwuerfe/v0.6/formeln), narrowed where two would cover
+ * each other (UZ1: two terms side by side in one step overlapped). Along the axis the terms lie
+ * apart on, both shrink by the same share until 2 px stay between them; terms that cover each other
+ * themselves keep their ellipses.
+ */
+export function ovale(kisten: readonly Kiste[]): Oval[] {
+  const o = kisten.map((a) => {
+    const [cx, cy] = mitte(a);
+    return { cx, cy, rx: a.b / 2 + 12, ry: a.h / 2 + 8 };
+  });
+  for (let i = 0; i < o.length; i++)
+    for (let j = i + 1; j < o.length; j++) {
+      const [a, b, ka, kb] = [o[i], o[j], kisten[i], kisten[j]];
+      const dx = Math.abs(a.cx - b.cx) - 2;
+      const dy = Math.abs(a.cy - b.cy) - 2;
+      if (a.rx + b.rx <= dx || a.ry + b.ry <= dy) continue;
+      if (dx >= (ka.b + kb.b) / 2 - 2) {
+        const f = dx / (a.rx + b.rx);
+        a.rx *= f;
+        b.rx *= f;
+      } else if (dy >= (ka.h + kb.h) / 2 - 2) {
+        const f = dy / (a.ry + b.ry);
+        a.ry *= f;
+        b.ry *= f;
+      }
+    }
+  return o;
+}
+
 /** A stroke through a place, slanted as in the design (erklaeren, "kürzen"). */
 const streich = (i: number, a: Kiste, stil: CSSProperties) => (
   <line key={i} className="streich" pathLength={1} style={stil} x1={a.x - 4} y1={a.y + a.h * 0.62} x2={a.x + a.b + 4} y2={a.y + a.h * 0.38} />
@@ -97,12 +130,10 @@ let maus: [number, number] | null = null;
  * guess and the step may last longer (pause, voice), so it stands until `Gestrichen` draws it on
  * once its step is played.
  *
- * The tutor's mouse (0.7, A2) points at the first place as an arrow, gliding from where it pointed
- * before; while he writes a line it is the text cursor of that line (`formel/Rechenzeile.tsx`).
+ * The tutor's mouse is not among them: it stays through all steps (`Maus`).
  */
 export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Zeiger[]; kisten: Map<string, Kiste>; elemente: BrettLiegend[]; dauer: number; ab?: number }) {
   const svg = useRef<SVGSVGElement>(null);
-  const zeigt = useRef<SVGGElement>(null);
   const [da, setDa] = useState(ab <= 0);
   useEffect(() => {
     if (da) return;
@@ -110,20 +141,10 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
     return () => clearTimeout(t);
   }, []);
   const orte = useOrte(svg, zeiger, kisten, elemente, da);
-  const ziel = orte[0]?.[0];
-  useLayoutEffect(() => {
-    const g = zeigt.current;
-    if (!g || !ziel) return;
-    // The tip at the lower part of the place, as in the design (erklaeren, `point`).
-    const nach: [number, number] = [ziel.x + Math.min(ziel.b * 0.4, 60), ziel.y + ziel.h - 6];
-    const von = maus ?? nach;
-    maus = nach;
-    g.style.transition = "none";
-    g.style.transform = `translate(${von[0]}px, ${von[1]}px)`;
-    g.getBoundingClientRect(); // the start has to be laid out before it glides
-    g.style.transition = `transform ${GLEITEN / tempo.wert()}ms ease`;
-    g.style.transform = `translate(${nach[0]}px, ${nach[1]}px)`;
-  }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h]);
+  // The circles around terms of this step, laid out together so none covers another (UZ1).
+  const umTerm = (z: Zeiger) => z.art === "kreis" && (z.stelle.zeile !== undefined || !!z.stelle.marke || !!z.stelle.punkt);
+  const kreise = zeiger.flatMap((z, i) => (umTerm(z) && orte[i]?.[0] ? [i] : []));
+  const oval = new Map(ovale(kreise.map((i) => orte[i][0]!)).map((o, k) => [kreise[k], o]));
 
   // A placeholder while it waits: the signs before it step back already (rule 3), while the line is typed.
   if (!da) return <svg className="brett-zeichen-bald" aria-hidden="true" />;
@@ -140,9 +161,8 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
             // Without a place inside, the whole tile: a frame, not an ellipse far around it.
             const s = z.stelle;
             if (s.zeile === undefined && !s.marke && !s.punkt) return <rect key={i} className="rahmen" pathLength={1} style={stil} x={a.x - 6} y={a.y - 6} width={a.b + 12} height={a.h + 12} rx={8} />;
-            const [cx, cy] = mitte(a);
-            // Close around the term, as in the design (entwuerfe/v0.6/formeln).
-            return <ellipse key={i} pathLength={1} style={stil} cx={cx} cy={cy} rx={a.b / 2 + 12} ry={a.h / 2 + 8} />;
+            const o = oval.get(i)!;
+            return <ellipse key={i} pathLength={1} style={stil} cx={o.cx} cy={o.cy} rx={o.rx} ry={o.ry} />;
           }
           if (!b) return null;
           const [p, c1, c2, q] = bogen(a, b);
@@ -153,12 +173,6 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
             </g>
           );
         })}
-        {ziel && (
-          <g ref={zeigt} className="brett-maus">
-            {/* The arrow of the design (erklaeren, `#ptr`), its tip at the origin. */}
-            <polygon className="gefuellt" points="0,0 0,16 4.5,12.5 7.5,19 10,18 7,11.5 12.5,11.5" />
-          </g>
-        )}
       </svg>
       <svg className="brett-gestrichen brett-streicht" aria-hidden="true">
         {zeiger.map((z, i) => {
@@ -167,6 +181,53 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
         })}
       </svg>
     </>
+  );
+}
+
+/**
+ * The tutor's mouse (0.7, A2; UZ1): an arrow that points at `stelle`, gliding from where it pointed
+ * before, in every step of a block, as in a lesson, not only in steps with signs. It comes `ab` ms
+ * after the place changed: while he writes a line it is the text cursor of that line
+ * (`formel/Rechenzeile.tsx`), so the arrow waits where it was. A place that is not drawn (yet)
+ * keeps it where it pointed last; it never goes away while the block plays.
+ */
+export function Maus({ stelle, kisten, elemente, ab = 0 }: { stelle: Stelle | null; kisten: Map<string, Kiste>; elemente: BrettLiegend[]; ab?: number }) {
+  const svg = useRef<SVGSVGElement>(null);
+  const zeigt = useRef<SVGGElement>(null);
+  const schluessel = JSON.stringify(stelle);
+  const [jetzt, setJetzt] = useState<Stelle | null>(() => (ab > 0 ? null : stelle));
+  useEffect(() => {
+    if (ab <= 0) return setJetzt(stelle);
+    const t = setTimeout(() => setJetzt(stelle), ab);
+    return () => clearTimeout(t);
+  }, [schluessel]);
+  const zeiger = useMemo<Zeiger[]>(() => (jetzt ? [{ art: "kreis", stelle: jetzt }] : []), [JSON.stringify(jetzt)]);
+  const ziel = useOrte(svg, zeiger, kisten, elemente, true)[0]?.[0];
+  const [steht, setSteht] = useState(maus);
+  useLayoutEffect(() => {
+    const g = zeigt.current;
+    if (!g) return;
+    // The tip at the lower part of the place, as in the design (erklaeren, `point`).
+    const nach: [number, number] | null = ziel ? [ziel.x + Math.min(ziel.b * 0.4, 60), ziel.y + ziel.h - 6] : maus;
+    if (!nach) return;
+    const von = maus ?? nach;
+    maus = nach;
+    g.style.transition = "none";
+    g.style.transform = `translate(${von[0]}px, ${von[1]}px)`;
+    g.getBoundingClientRect(); // the start has to be laid out before it glides
+    g.style.transition = `transform ${GLEITEN / tempo.wert()}ms ease`;
+    g.style.transform = `translate(${nach[0]}px, ${nach[1]}px)`;
+    if (!steht) setSteht(nach);
+  }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h, !!steht]);
+  return (
+    <svg ref={svg} className="brett-mausbahn" aria-hidden="true">
+      {(ziel || steht) && (
+        <g ref={zeigt} className="brett-maus">
+          {/* The arrow of the design (erklaeren, `#ptr`), its tip at the origin. */}
+          <polygon points="0,0 0,16 4.5,12.5 7.5,19 10,18 7,11.5 12.5,11.5" />
+        </g>
+      )}
+    </svg>
   );
 }
 
