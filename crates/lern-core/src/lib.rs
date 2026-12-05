@@ -30,6 +30,7 @@ pub mod einstufung;
 pub mod erklaer;
 pub mod error;
 pub mod fachformat;
+pub mod fachwoerter;
 pub mod features;
 pub mod feedback;
 pub mod fehlertypen;
