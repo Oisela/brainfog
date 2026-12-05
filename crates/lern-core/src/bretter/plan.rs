@@ -338,7 +338,14 @@ pub struct PlanPunkt {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub kacheln: Vec<String>,
+    /// KW1: of a step of a lesson, its place on the way of big tiles; none for a part, a free
+    /// plan and an exercise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub weg: Option<WegPunkt>,
 }
+
+pub use weg::{WegPunkt, WegZustand};
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2809,7 +2816,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         Some(std::cmp::Ordering::Less) => TutorPlanStand::Besucht,
         Some(std::cmp::Ordering::Equal) => TutorPlanStand::Aktuell,
     };
-    let schritte = l
+    let mut schritte: Vec<PlanPunkt> = l
         .schritte
         .into_iter()
         .enumerate()
@@ -2827,6 +2834,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
                     },
                     teile: Vec::new(),
                     kacheln: Vec::new(),
+                    weg: None,
                 })
                 .collect();
             PlanPunkt {
@@ -2834,9 +2842,20 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
                 stand,
                 teile,
                 kacheln: je_schritt.get(i).cloned().unwrap_or_default(),
+                weg: None,
             }
         })
         .collect();
+    if l.ablauf == "lektion" {
+        weg::setze(
+            vault,
+            brett,
+            &l.plan,
+            l.bei.map(|(s, _)| s),
+            fertig,
+            &mut schritte,
+        )?;
+    }
     let ziel = l.skizze.as_ref().map(|k| k.ziel.clone());
     let ziel_stand = ziel_stand(vault, brett)?.map(str::to_string);
     Ok(Some(PlanStand {
@@ -2944,6 +2963,7 @@ fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<
 mod gliederung;
 pub mod gliederung_modell;
 mod seiten;
+mod weg;
 
 #[cfg(test)]
 mod tests;
