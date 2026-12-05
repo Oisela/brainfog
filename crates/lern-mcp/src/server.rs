@@ -2925,6 +2925,26 @@ impl LernServer {
     }
 
     #[tool(
+        name = "rechnen",
+        description = "Übung (0.8.21): Zahlen mit Einheiten in einen Ausdruck einsetzen (`ausdruck`, `werte`, `ziel`) oder ein Integral numerisch prüfen (dazu `variable`, `von`, `bis`). Die Zahl und die Einheit kommen aus dem Programm. Keine Umformungen, keine Ableitungen.",
+        input_schema = uebe_schema("rechnen"),
+        annotations(
+            title = "Rechnen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn rechnen(
+        &self,
+        Parameters(e): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::Value::Object(e);
+        self.run(move |w| w.rechnen(&e)).await
+    }
+
+    #[tool(
         name = "loesungsblatt_hinweis",
         description = "Übung (0.8.21): ein Hinweisfeld des Tutors an einer Zeile des Lösungsblatts (`zeile`), mit `ausschnitt` am eingekreisten Teil ihrer Formel (wörtlich). Seine Notizen ändert nur er. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("loesungsblatt_hinweis"),
@@ -3229,6 +3249,7 @@ mod tests {
             "uebung_zeitdruck",
             "uebung_erklaeren",
             "uebung_teilaufgaben",
+            "rechnen",
             "loesungsblatt_hinweis",
         ] {
             let t = tools.iter().find(|t| t.name == name).unwrap();
