@@ -149,7 +149,12 @@ pub fn anleitung(vault: &Vault, modus: Option<&str>) -> Result<Anleitung> {
         profil: profil(vault)?,
         gedaechtnis: crate::gedaechtnis::block(vault, chrono::Local::now().date_naive()),
         erfahrungen: super::erfahrungen::geltende(vault)?,
-        redemenge: crate::redemenge::abschnitt_jetzt(vault).trim().to_string(),
+        // No die here: two reads of the guide must agree (the bridge compares them); the joke
+        // while waiting belongs to the app's own turns.
+        redemenge: crate::redemenge::lies(vault)
+            .abschnitt(false)
+            .trim()
+            .to_string(),
         modi: MODI.iter().map(|(n, _)| *n).collect(),
     })
 }
