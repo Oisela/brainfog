@@ -104,6 +104,20 @@ function auswahlImBlatt(flaeche: HTMLElement | null, sel: Selection | null, form
 const ZOOM_SCHRITT = 25;
 const ZOOM_MIN = 50;
 const ZOOM_MAX = 300;
+/** Wheel units per zoom step: one notch of a mouse wheel is 100, a pinch adds up small ones. */
+const RAD_RASTE = 100;
+
+/**
+ * Ctrl+wheel and pinch (Chromium sends a pinch as Ctrl+wheel) as zoom steps (PZ1): a step is
+ * `ZOOM_SCHRITT` like the buttons. What does not make a step yet stays in `rest`.
+ */
+export function radSchritte(rest: number, deltaY: number, deltaMode = 0): { schritte: number; rest: number } {
+  // Lines and pages instead of pixels: a notch is about three lines.
+  const summe = rest + deltaY * (deltaMode === 1 ? 33 : deltaMode === 2 ? 300 : 1);
+  const schritte = Math.trunc(summe / RAD_RASTE);
+  return { schritte: -schritte, rest: summe - schritte * RAD_RASTE };
+}
+
 /** A page at 100 % is at most this wide: on a wide screen it would show only a strip. */
 const BLATT_MAX = 900;
 
@@ -513,6 +527,23 @@ export function PdfFenster({
       },
     };
   }
+
+  // Ctrl+wheel and pinch zoom the page, the plain wheel scrolls. A listener of its own: React's
+  // wheel handlers are passive and could not keep the window from zooming itself (PZ1).
+  useEffect(() => {
+    const el = flaeche.current;
+    if (!el) return;
+    let rest = 0;
+    const beimRad = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const r = radSchritte(rest, e.deltaY, e.deltaMode);
+      rest = r.rest;
+      if (r.schritte) setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + r.schritte * ZOOM_SCHRITT)));
+    };
+    el.addEventListener("wheel", beimRad, { passive: false });
+    return () => el.removeEventListener("wheel", beimRad);
+  }, []);
 
   useEffect(() => {
     const el = flaeche.current;
