@@ -527,6 +527,7 @@ fn teil(nr: &str) -> Teilaufgabe {
         titel: None,
         quelle: None,
         link: None,
+        ausschnitt: None,
         kapitel: Vec::new(),
         lektionen: Vec::new(),
         altaufgaben: Vec::new(),

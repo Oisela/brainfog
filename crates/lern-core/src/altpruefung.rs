@@ -15,6 +15,7 @@ use serde_yaml::Value;
 
 use crate::angaben::Einschaetzung;
 use crate::atomic::write_atomic;
+use crate::buehne::Bereich;
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, line_ending, Document};
 use crate::Id;
@@ -84,6 +85,10 @@ pub struct Teilaufgabe {
     /// Where the part comes from and where its solution is (`alt.pdf#page=47`).
     pub quelle: Option<String>,
     pub link: Option<String>,
+    /// The task on the page of `link`, in shares of the page (0.9, PP1): the mock exam shows only
+    /// this cut-out. Display only: anything that is no frame on the page counts as not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ausschnitt: Option<Bereich>,
     /// Derived, never in the file: the chapters of `themen` ("Kapitel 2: Kristallstruktur",
     /// the topic's title if it has no chapter), filled by [`lade_fach`] from the subject's
     /// topics. The heatmap falls back to them when a part has no `familie`.
@@ -322,6 +327,10 @@ fn teilaufgabe(value: &Value) -> Result<Teilaufgabe> {
         titel: anzeige_text(map.get("titel")),
         quelle: anzeige_text(map.get("quelle")),
         link: anzeige_text(map.get("link")),
+        ausschnitt: map
+            .get("ausschnitt")
+            .and_then(|v| serde_yaml::from_value::<Bereich>(v.clone()).ok())
+            .filter(Bereich::auf_seite),
         kapitel: Vec::new(),
         lektionen: match map.get("lektionen") {
             Some(Value::Sequence(items)) => items
@@ -1212,6 +1221,7 @@ Text
             titel: None,
             quelle: None,
             link: None,
+            ausschnitt: None,
             kapitel: vec![],
             lektionen: vec![],
             altaufgaben: vec![],
@@ -2040,6 +2050,38 @@ Text mit --- im Körper
         assert_eq!(t.quelle, None);
         assert_eq!(PruefungKurz::from(&p).prof.as_deref(), Some("Pichler"));
         assert_eq!(p.hilfsmittel, None);
+    }
+
+    #[test]
+    fn a_part_keeps_its_cut_out_only_if_it_is_a_frame_on_the_page() {
+        let teil = |a: &str| {
+            Pruefung::from_document(&with(&format!(
+                "art: pruefung\nteilaufgaben:\n  - nr: '1'\n    punkte: 5\n    link: alt.pdf#page=3\n    ausschnitt: {a}"
+            )))
+            .unwrap()
+            .teilaufgaben
+            .remove(0)
+            .ausschnitt
+        };
+        assert_eq!(
+            teil("{x: 0.1, y: 0.2, b: 0.8, h: 0.3}"),
+            Some(Bereich {
+                x: 0.1,
+                y: 0.2,
+                b: 0.8,
+                h: 0.3
+            })
+        );
+        // Off the page, empty, half or no frame at all: not set, and the exam is not broken.
+        for kaputt in [
+            "{x: 0.5, y: 0, b: 0.8, h: 0.3}",
+            "{x: 0, y: 0, b: 0, h: 0.3}",
+            "{x: 0.1}",
+            "ja",
+            "[0.1, 0.2, 0.8, 0.3]",
+        ] {
+            assert_eq!(teil(kaputt), None, "{kaputt}");
+        }
     }
 
     #[test]
