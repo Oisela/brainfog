@@ -11,6 +11,7 @@ import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
+import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { SCHILD } from "./frei/HansLeiste";
 import { BudgetLink, zeitraumText } from "./gefuehrt/BudgetLink";
@@ -253,6 +254,7 @@ export function TutorAnsicht({
         />
         <FeldDiktat feld={eingabeFeld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit || laeuft} />
         <LiveKnopf bereit={bereit} />
+        <KartenStimmeSymbol />
         <VorlesenKnopf />
         <VorlesenPause />
       </form>

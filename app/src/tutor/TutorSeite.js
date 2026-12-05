@@ -1,6 +1,6 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { tauriBrettApi, whiteboardsListe } from "../brett/api";
+import { neueId, tauriBrettApi, whiteboardsListe } from "../brett/api";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
@@ -11,7 +11,7 @@ import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
 import { WhiteboardKopf } from "../brett/Uebersicht";
 import { vorschau } from "../brett/vorschau";
-import { werkzeug } from "../brett/werkzeug";
+import { leeren, werkzeug } from "../brett/werkzeug";
 import { meldeSeite } from "../buehne/zustand";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
@@ -59,6 +59,34 @@ export function TutorSeite({ api = tauriBrettApi }) {
     const wahl = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
     const tiefe = useSyncExternalStore(werkzeug.abonniere, () => (brett ? werkzeug.tiefe(brett.brett) : 0));
     const [fehler, setFehler] = useState(null);
+    // After emptying: how long he can still take it back (WB1), for a few seconds.
+    const [leerHinweis, setLeerHinweis] = useState(false);
+    useEffect(() => {
+        if (!leerHinweis)
+            return;
+        const t = setTimeout(() => setLeerHinweis(false), 6000);
+        return () => clearTimeout(t);
+    }, [leerHinweis]);
+    // Reads the board fresh, so what the tutor laid a moment ago goes too; one "Rückgängig" brings it all back.
+    const leereBrett = async (id) => {
+        const stand = await api.lesen(id);
+        const weg = [];
+        try {
+            for (const el of stand.elemente) {
+                await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: el.id });
+                weg.push(el);
+            }
+        }
+        finally {
+            // What went through stays, so taking it back must stay possible.
+            const ids = new Set(weg.map((e) => e.id));
+            const zurueck = leeren({ ...stand, elemente: weg, verbindungen: stand.verbindungen.filter((v) => ids.has(v.von) || ids.has(v.nach)) }, neueId);
+            if (zurueck) {
+                werkzeug.merke(id, zurueck.gegenteil);
+                setLeerHinweis(true);
+            }
+        }
+    };
     const [cortex, setCortex] = useState(null);
     useEffect(() => {
         setCortex(null);
@@ -100,5 +128,9 @@ export function TutorSeite({ api = tauriBrettApi }) {
                                 setFehler(null);
                                 if (brett)
                                     werkzeug.zurueck(brett.brett, (e) => api.anhaengen(brett.brett, e)).catch((f) => setFehler(String(f)));
-                            }, children: _jsx(SymbolBild, { name: "zurueck" }) })] }) }), fehler && (_jsx("p", { className: "brett-hinweis fehler", role: "alert", children: fehler })), _jsx(PdfLeiste, { brett: brett?.brett ?? null }), _jsx("div", { className: "wb-rand", "data-testid": "wb-rand", children: _jsx(Steckplatz, { platz: "rand", brett: brett?.brett ?? null }) })] }));
+                            }, children: _jsx(SymbolBild, { name: "zurueck" }) }), _jsx("button", { type: "button", className: "mit-symbol", disabled: !brett, "aria-label": "Whiteboard leeren", title: "Whiteboard leeren (danach mit R\u00FCckg\u00E4ngig zur\u00FCckholen)", onClick: () => {
+                                setFehler(null);
+                                if (brett)
+                                    leereBrett(brett.brett).catch((f) => setFehler(String(f)));
+                            }, children: _jsx(SymbolBild, { name: "papierkorb" }) })] }) }), leerHinweis && !fehler && (_jsx("p", { className: "brett-hinweis", role: "status", children: "Whiteboard geleert. R\u00FCckg\u00E4ngig m\u00F6glich bis Neustart." })), fehler && (_jsx("p", { className: "brett-hinweis fehler", role: "alert", children: fehler })), _jsx(PdfLeiste, { brett: brett?.brett ?? null }), _jsx("div", { className: "wb-rand", "data-testid": "wb-rand", children: _jsx(Steckplatz, { platz: "rand", brett: brett?.brett ?? null }) })] }));
 }

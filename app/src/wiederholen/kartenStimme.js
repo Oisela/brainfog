@@ -1,0 +1,167 @@
+import { gemerkteRegeln, liveModus, tauriLiveApi } from "../sprache/live";
+import { invoke } from "@tauri-apps/api/core";
+import { wirkungSatz } from "./ablauf";
+export const tauriKartenStimmeApi = {
+    wort: (text) => invoke("karten_stimme_wort", { text }),
+    naechste: (sitzung, beenden) => invoke("karten_stimme_naechste", { sitzung, beenden }),
+    bewerten: (sitzung, karte, note) => invoke("karten_stimme_bewerten", { sitzung, karte, note }),
+};
+const AUS = { an: false, phase: "aus", frage: null, teil: null, hinweis: null, fehler: null, gemacht: 0 };
+const NOTE_FRAGE = "Wie war es? Nochmal, schwer, gut oder leicht?";
+/** Unread grade words in a row before the round ends instead of asking for ever. */
+const MAX_UNVERSTANDEN = 3;
+/**
+ * Cards by voice in the app (idea „Karten freihändig mit Stimme“): the voice says the question,
+ * he answers aloud, the voice says the card's answer and he grades himself with a word, then the
+ * review is written like a press on the screen. What counts and which card comes next the core
+ * decides (`karten::stimme`); here is only the talk. The tutor's live mode is off meanwhile, so
+ * only one ear is open.
+ */
+export function neueKartenStimme(api = tauriKartenStimmeApi, ohr = tauriLiveApi, tutorLive = liveModus) {
+    let z = AUS;
+    const hoerer = new Set();
+    let lauf = 0;
+    let wartend = null;
+    function setze(neu) {
+        z = { ...z, ...neu };
+        for (const f of hoerer)
+            f();
+    }
+    /** A sentence heard from him is for the one who waits; without one it is noise or the echo. */
+    function melde(m) {
+        if (!z.an)
+            return;
+        switch (m.art) {
+            case "beginnt":
+                // He starts talking while the voice speaks: it stops, so he can answer at once.
+                if (!wartend)
+                    void ohr.still().catch(() => { });
+                break;
+            case "teil":
+                if (wartend)
+                    setze({ teil: m.text || null });
+                break;
+            case "gehoert":
+                setze({ teil: null });
+                if (wartend) {
+                    const w = wartend;
+                    wartend = null;
+                    w(m.text);
+                }
+                break;
+            case "aus":
+                setze({ hinweis: "Karten mit Stimme aus: lange nichts gehört." });
+                freigeben();
+                break;
+            case "fehler":
+                setze({ fehler: m.text });
+                freigeben();
+                break;
+        }
+    }
+    function freigeben() {
+        lauf++;
+        wartend?.(null);
+        wartend = null;
+    }
+    const hoere = () => new Promise((fertig) => (wartend = fertig));
+    async function runde(mein) {
+        const gilt = () => lauf === mein && z.an;
+        let sitzung = null;
+        let gemacht = 0;
+        let grund = null;
+        try {
+            await tutorLive.aus();
+            await ohr.start(gemerkteRegeln(), melde, "kette");
+            while (gilt()) {
+                const r = await api.naechste(sitzung, false);
+                sitzung = r.sitzung ?? sitzung;
+                if (!r.karte) {
+                    grund = gemacht === 0 ? "Keine Karte, die sich sprechen lässt." : null;
+                    break;
+                }
+                const k = r.karte;
+                setze({ phase: "frage", frage: k.frage, teil: null });
+                await ohr.sprich([k.frage, k.auftrag].filter(Boolean).join(" ")).catch(() => { });
+                if (!gilt())
+                    break;
+                setze({ phase: "hoert" });
+                const antwort = await hoere();
+                if (!gilt() || antwort === null)
+                    break;
+                if ((await api.wort(antwort)).art === "ende")
+                    break;
+                setze({ phase: "note" });
+                await ohr.sprich(`Die Karte sagt: ${k.antwort} ${NOTE_FRAGE}`).catch(() => { });
+                let note = null;
+                let ende = false;
+                for (let i = 0; i < MAX_UNVERSTANDEN && gilt(); i++) {
+                    const gesagt = await hoere();
+                    if (!gilt() || gesagt === null)
+                        break;
+                    const w = await api.wort(gesagt);
+                    if (w.art === "note")
+                        note = w.note;
+                    if (w.art === "ende")
+                        ende = true;
+                    if (note !== null || ende)
+                        break;
+                    await ohr.sprich("Das habe ich nicht verstanden. Nochmal, schwer, gut oder leicht?").catch(() => { });
+                }
+                if (!gilt() || note === null || ende)
+                    break;
+                await api.bewerten(sitzung, k.id, note);
+                gemacht++;
+                setze({ gemacht });
+            }
+        }
+        catch (e) {
+            setze({ fehler: String(e) });
+        }
+        // Close the round whatever ended it: the time and the effect belong to what was graded.
+        let satz = grund;
+        if (sitzung) {
+            try {
+                const ende = await api.naechste(sitzung, true);
+                if (ende.wirkung)
+                    satz = wirkungSatz(ende.wirkung);
+            }
+            catch (e) {
+                setze({ fehler: String(e) });
+            }
+        }
+        await ohr.stopp().catch(() => { });
+        await ohr.still().catch(() => { });
+        if (lauf === mein || z.an)
+            setze({ an: false, phase: "aus", frage: null, teil: null, hinweis: satz ?? z.hinweis });
+    }
+    return {
+        zustand: () => z,
+        abonniere: (f) => {
+            hoerer.add(f);
+            return () => hoerer.delete(f);
+        },
+        /** Starts the round, or ends the one that runs; resolves when it is over. */
+        async schalte() {
+            if (z.an) {
+                // Ending by button: the loop sees it at its next step and closes the round.
+                const w = wartend;
+                wartend = null;
+                setze({ an: false });
+                w?.(null);
+                await ohr.still().catch(() => { });
+                return;
+            }
+            lauf++;
+            z = { ...AUS, an: true, phase: "startet" };
+            for (const f of hoerer)
+                f();
+            await runde(lauf);
+        },
+        vergissFehler() {
+            if (z.fehler)
+                setze({ fehler: null });
+        },
+    };
+}
+export const kartenStimme = neueKartenStimme();

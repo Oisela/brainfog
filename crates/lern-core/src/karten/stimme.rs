@@ -195,3 +195,89 @@ pub fn bewerten_stimme(
     bewerten(vault, sitzung, karte, note, jetzt)?;
     Ok(())
 }
+
+/// What he said after hearing the card's answer: a grade, the wish to stop, or nothing the
+/// rules can read. Said words are read by rules (code before AI), so the same sentence always
+/// gives the same grade and a round by voice needs no model for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum Wort {
+    /// 1 again, 2 hard, 3 good, 4 easy: the four buttons of the screen.
+    Note {
+        note: u8,
+    },
+    Ende,
+    Unklar,
+}
+
+/// Words of a call to stop at most.
+const MAX_ENDE_WOERTER: usize = 4;
+const ENDE: [&str; 6] = ["stopp", "stop", "ende", "schluss", "aufhören", "beenden"];
+/// Words that soften a „nicht“: „nicht so gut“ is not a miss, only no clear hit.
+const ABSCHWAECHER: [&str; 6] = ["so", "ganz", "sehr", "wirklich", "besonders", "immer"];
+
+/// Reads one grade word at `i`, with its negation, or `None` for a word that is no grade.
+fn note_am_wort(woerter: &[&str], i: usize) -> Option<u8> {
+    let wort = woerter[i];
+    // „nicht“ or „kein“ before the word, with at most softeners in between.
+    let mut j = i;
+    let mut abgeschwaecht = false;
+    while j > 0 && ABSCHWAECHER.contains(&woerter[j - 1]) {
+        j -= 1;
+        abgeschwaecht = true;
+    }
+    let verneint = j > 0
+        && matches!(
+            woerter[j - 1],
+            "nicht" | "kein" | "keine" | "nie" | "nichts"
+        );
+    let (positiv, note) = match wort {
+        "nochmal" | "falsch" | "wiederholen" => return Some(1),
+        "schwer" | "mühsam" | "mühe" | "knapp" | "unsicher" | "schwierig" => (false, 2),
+        "leicht" | "einfach" | "locker" | "sicher" | "mühelos" => (true, 4),
+        "gut" | "richtig" | "gewusst" | "stimmt" | "sofort" => (true, 3),
+        _ => return None,
+    };
+    Some(match (verneint, positiv) {
+        // „nicht schwer“ is simply good.
+        (true, false) => 3,
+        // „nicht so gut“ and „nicht leicht“ are hard, a bare „nicht gut“ or „nicht gewusst“ a miss.
+        (true, true) if abgeschwaecht || note == 4 => 2,
+        (true, true) => 1,
+        (false, _) => note,
+    })
+}
+
+/// The grade he said, the wish to stop, or `Unklar`. Words that disagree („leicht, aber schwer“)
+/// are unclear too: better asked once more than a wrong review.
+pub fn wort_lesen(text: &str) -> Wort {
+    let klein = text.to_lowercase();
+    let woerter: Vec<&str> = klein
+        .split(|c: char| !(c.is_alphanumeric() || c == 'ß'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    // Only a short call ends the round: „am Ende gilt die Erhaltung“ is part of an answer.
+    if woerter.len() <= MAX_ENDE_WOERTER && woerter.iter().any(|w| ENDE.contains(w)) {
+        return Wort::Ende;
+    }
+    let mut noten: Vec<u8> = (0..woerter.len())
+        .filter_map(|i| note_am_wort(&woerter, i))
+        .collect();
+    // Phrases of more than one word.
+    let satz = woerter.join(" ");
+    if satz.contains("noch mal") {
+        noten.push(1);
+    }
+    if satz.contains("keine ahnung")
+        || satz.contains("weiß nicht")
+        || satz.contains("wusste ich nicht")
+    {
+        noten.push(1);
+    }
+    noten.dedup();
+    match noten.as_slice() {
+        [n] => Wort::Note { note: *n },
+        [n, rest @ ..] if rest.iter().all(|r| r == n) => Wort::Note { note: *n },
+        _ => Wort::Unklar,
+    }
+}

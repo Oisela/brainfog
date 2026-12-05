@@ -8,6 +8,7 @@ import { SpracheFehler, useAufnahme } from "./DiktatKnopf";
 import { neueLeiste } from "./leiste";
 import { GESPRAECHSWEG_TITEL, gemerkterGespraechsweg, liveModus, tauriLiveApi } from "./live";
 import { Meldung } from "./meldung";
+import { MikrofonPegel } from "./MikrofonPegel";
 export const leiste = neueLeiste({ api: tauriLiveApi, live: liveModus, aufnahme: sprachAufnahme, steuerung: freiSteuerung });
 const useLive = () => useSyncExternalStore(liveModus.abonniere, liveModus.zustand, liveModus.zustand);
 /** Left of the field, after dictation: the live mode (design v0.6.5 `leiste/`, only a symbol). */
@@ -17,7 +18,7 @@ export function LiveKnopf({ bereit }) {
     useEffect(() => leiste.zeige(), []);
     const weg = gemerkterGespraechsweg();
     const name = live.an ? "Live-Modus beenden" : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;
-    return (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", className: "tutor-symbol live-knopf", "aria-label": name, title: name, "aria-pressed": live.an, disabled: !live.an && (diktat || (!bereit && weg === "kette")), onMouseDown: (e) => e.preventDefault(), onClick: () => void leiste.schalteLive(), children: _jsx(SymbolBild, { name: "live" }) }), _jsxs(Meldung, { children: [live.teil && (_jsx("span", { className: "klein gedaempft diktat-vorschau", role: "status", "data-testid": "live-vorschau", children: live.teil })), live.hinweis && (_jsx("span", { className: "klein gedaempft", role: "status", "data-testid": "live-hinweis", children: live.hinweis })), live.fehler && _jsx(SpracheFehler, { text: live.fehler, onSchliessen: () => liveModus.vergissFehler() })] })] }));
+    return (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", className: "tutor-symbol live-knopf", "aria-label": name, title: name, "aria-pressed": live.an, disabled: !live.an && (diktat || (!bereit && weg === "kette")), onMouseDown: (e) => e.preventDefault(), onClick: () => void leiste.schalteLive(), children: _jsx(SymbolBild, { name: "live" }) }), _jsxs(Meldung, { children: [live.an && _jsx(MikrofonPegel, {}), live.teil && (_jsx("span", { className: "klein gedaempft diktat-vorschau", role: "status", "data-testid": "live-vorschau", children: live.teil })), live.hinweis && (_jsx("span", { className: "klein gedaempft", role: "status", "data-testid": "live-hinweis", children: live.hinweis })), live.fehler && _jsx(SpracheFehler, { text: live.fehler, onSchliessen: () => liveModus.vergissFehler() })] })] }));
 }
 /** Right of the field, before pause: reading aloud on or off; in the live mode always on. */
 export function VorlesenKnopf() {

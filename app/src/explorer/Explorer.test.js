@@ -455,6 +455,22 @@ describe("Explorer", () => {
         await act(async () => griff.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
         expect(breite()).toBe("340px");
     });
+    it("drags the tree column wider with the pointer and sets it back with a double click", async () => {
+        await render(api());
+        const griff = wurzel.querySelector("[aria-label='Breite des Baums anpassen']");
+        const breite = () => wurzel.querySelector(".explorer").style.getPropertyValue("--baum-breite");
+        const zeiger = (art, x) => griff.dispatchEvent(new MouseEvent(art, { clientX: x, button: 0, bubbles: true }));
+        // The width of the test before is kept on this device: start from the default.
+        await act(async () => griff.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+        await act(async () => {
+            zeiger("pointerdown", 320);
+            zeiger("pointermove", 420);
+            zeiger("pointerup", 420);
+        });
+        expect(breite()).toBe("420px");
+        await act(async () => griff.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+        expect(breite()).toBe("320px");
+    });
     it("keeps open folders and the open file over a change of page", async () => {
         const a = api();
         await render(a);

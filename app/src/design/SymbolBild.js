@@ -46,6 +46,8 @@ const FORMEN = {
     mikrofon: (_jsxs(_Fragment, { children: [_jsx("rect", { x: "7.5", y: "3", width: "5", height: "9", rx: "2.5" }), _jsx("path", { d: "M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" })] })),
     // A sender with waves: the live mode, he is heard all the time (design v0.6.5 `leiste/`).
     live: (_jsxs(_Fragment, { children: [_jsx("circle", { cx: "10", cy: "10", r: "1.3" }), _jsx("path", { d: "M7 13a4.2 4.2 0 0 1 0-6M13 7a4.2 4.2 0 0 1 0 6M4.7 15.3a7.5 7.5 0 0 1 0-10.6M15.3 4.7a7.5 7.5 0 0 1 0 10.6" })] })),
+    // A card with sound waves: a round of cards by voice (Wiederholen, Tutor).
+    kartenstimme: (_jsxs(_Fragment, { children: [_jsx("rect", { x: "2.5", y: "5", width: "9", height: "10", rx: "1.6" }), _jsx("path", { d: "M14 7.8a3 3 0 0 1 0 4.4M16.4 5.8a6 6 0 0 1 0 8.4" })] })),
     // A loudspeaker: reading aloud; with a cross when it is off.
     vorlesen: (_jsxs(_Fragment, { children: [_jsx("path", { d: "M3.5 7.5v5h3l4 3.5v-12l-4 3.5Z" }), _jsx("path", { d: "M13.5 7.5a3.5 3.5 0 0 1 0 5M15.6 5.4a6.5 6.5 0 0 1 0 9.2" })] })),
     vorlesen_aus: (_jsxs(_Fragment, { children: [_jsx("path", { d: "M3.5 7.5v5h3l4 3.5v-12l-4 3.5Z" }), _jsx("path", { d: "m13 8 4 4M17 8l-4 4" })] })),

@@ -1,5 +1,6 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
 import { FEEDBACK_UI } from "./markierung";
 import { MAX_MS, mmss, sprachFeedback } from "./sprachFeedback";
@@ -26,5 +27,5 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }) {
         return null;
     const ui = { [FEEDBACK_UI]: "" };
     const sek = z.seit === null ? 0 : Math.floor((Date.now() - z.seit) / 1000);
-    return (_jsxs("div", { className: "sprach-feedback", role: "status", "data-testid": "sprach-feedback", ...ui, children: [z.phase === "startet" && _jsx("span", { children: "Mikrofon startet \u2026" }), z.phase === "laeuft" && (_jsxs(_Fragment, { children: [_jsx("span", { className: "sprach-feedback-punkt", "aria-hidden": "true" }), _jsxs("span", { children: ["Aufnahme l\u00E4uft ", _jsx("span", { className: "sprach-feedback-zeit", children: mmss(sek) }), _jsxs("span", { className: "gedaempft", children: [" / ", mmss(MAX_MS / 1000)] })] }), _jsx("button", { type: "button", className: "primaer", onClick: () => void sf.stoppe(), children: "Stopp" }), _jsx("button", { type: "button", title: "Aufnahme verwerfen", onClick: () => void sf.breche(), children: "Verwerfen" })] })), z.phase === "speichert" && _jsx("span", { children: "Wird aufgeschrieben und gespeichert \u2026" }), z.phase === "ruhe" && z.meldung && (_jsx("span", { className: z.meldung.art === "fehler" ? "sprach-feedback-fehler" : undefined, children: z.meldung.text }))] }));
+    return (_jsxs("div", { className: "sprach-feedback", role: "status", "data-testid": "sprach-feedback", ...ui, children: [z.phase === "startet" && _jsx("span", { children: "Mikrofon startet \u2026" }), z.phase === "laeuft" && (_jsxs(_Fragment, { children: [_jsx("span", { className: "sprach-feedback-punkt", "aria-hidden": "true" }), _jsxs("span", { children: ["Aufnahme l\u00E4uft ", _jsx("span", { className: "sprach-feedback-zeit", children: mmss(sek) }), _jsxs("span", { className: "gedaempft", children: [" / ", mmss(MAX_MS / 1000)] })] }), _jsx(MikrofonPegel, {}), _jsx("button", { type: "button", className: "primaer", onClick: () => void sf.stoppe(), children: "Stopp" }), _jsx("button", { type: "button", title: "Aufnahme verwerfen", onClick: () => void sf.breche(), children: "Verwerfen" })] })), z.phase === "speichert" && _jsx("span", { children: "Wird aufgeschrieben und gespeichert \u2026" }), z.phase === "ruhe" && z.meldung && (_jsx("span", { className: z.meldung.art === "fehler" ? "sprach-feedback-fehler" : undefined, children: z.meldung.text }))] }));
 }

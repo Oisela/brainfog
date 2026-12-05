@@ -104,6 +104,30 @@ export function gegenteil(e, stand, neueId) {
     }
     return v ? { zurueck: [verbinde(v)], ersetzt } : null;
 }
+/**
+ * Everything that lies on the board taken away (WB1): one `brett_weg` per element (its
+ * connections leave with it, bretter.md), and what takes it all back as one thing. The tiles come
+ * back in the old order under new IDs, then each connection once. `null` for an empty board.
+ */
+export function leeren(stand, neueId) {
+    if (!stand.elemente.length)
+        return null;
+    const neu = new Map(stand.elemente.map((e) => [e.id, neueId()]));
+    const ersetzt = [...neu];
+    const lege = stand.elemente.map((el) => {
+        const { wer: _wer, schritt: _schritt, ...element } = el;
+        return { art: "brett_lege", wer: "ich", element: { ...element, id: neu.get(el.id) } };
+    });
+    const verbinde = stand.verbindungen.map(({ id: alt, wer: _wer, ...v }) => {
+        const id = neueId();
+        ersetzt.push([alt, id]);
+        return { ...v, art: "brett_verbinde", wer: "ich", id, von: neu.get(v.von) ?? v.von, nach: neu.get(v.nach) ?? v.nach };
+    });
+    return {
+        ereignisse: stand.elemente.map((e) => ({ art: "brett_weg", wer: "ich", id: e.id })),
+        gegenteil: { zurueck: [...lege, ...verbinde], ersetzt },
+    };
+}
 /** A stroke may have 2 000 points (bretter.md). */
 const MAX_PUNKTE = 2000;
 /**

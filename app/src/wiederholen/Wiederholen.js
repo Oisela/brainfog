@@ -10,6 +10,7 @@ import { useVault } from "../vault";
 import { nachNote, neueRunde, rundenTaste, waehle, wirkungSatz } from "./ablauf";
 import { kartenListe, tauriWiederholenApi, wiederholenFach } from "./api";
 import { KartenEditor } from "./KartenEditor";
+import { KartenStimmeKnopf, useKartenStimme } from "./KartenStimmeKnopf";
 import "../lernen/lernen.css";
 import "./wiederholen.css";
 const ARTEN = {
@@ -60,6 +61,15 @@ export function Wiederholen({ api = tauriWiederholenApi }) {
     const [grund, setGrund] = useState(null);
     const [vorgemerkt, setVorgemerkt] = useState(null);
     const sitzung = useRef(null);
+    // A round by voice (`kartenStimme`) grades cards on its own; after it the day is read again.
+    const stimme = useKartenStimme();
+    const [neu, setNeu] = useState(0);
+    const warAn = useRef(false);
+    useEffect(() => {
+        if (warAn.current && !stimme.an)
+            setNeu((n) => n + 1);
+        warAn.current = stimme.an;
+    }, [stimme.an]);
     const feld = useRef(null);
     const flaeche = useRef(null);
     // A key held or a second press while the core writes must not rate the next card.
@@ -112,7 +122,7 @@ export function Wiederholen({ api = tauriWiederholenApi }) {
                 void api.beenden(sitzung.current).catch(() => { });
             sitzung.current = null;
         };
-    }, [vault.root, api, fachFilter]);
+    }, [vault.root, api, fachFilter, neu]);
     useEffect(() => {
         if (karte)
             setzeKontext({ schritt: `karte:${karte.id}` });
@@ -314,7 +324,11 @@ export function Wiederholen({ api = tauriWiederholenApi }) {
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
     }, [fertig, geheZu]);
-    const filterLeiste = faecher.length > 0 && (_jsxs("div", { className: "wiederholen-filter", role: "group", "aria-label": "Cortex w\u00E4hlen", children: [_jsx("button", { type: "button", "aria-pressed": fachFilter === null, onClick: () => waehleFach(null), children: "Alle" }), faecher.map((f) => (_jsx("button", { type: "button", "aria-pressed": fachFilter === f.id, onClick: () => waehleFach(f.id), children: f.kurz ?? f.titel }, f.id)))] }));
+    const filterLeiste = faecher.length > 0 && (_jsxs("div", { className: "wiederholen-filter", role: "group", "aria-label": "Cortex w\u00E4hlen", children: [_jsx("button", { type: "button", "aria-pressed": fachFilter === null, onClick: () => waehleFach(null), children: "Alle" }), faecher.map((f) => (_jsx("button", { type: "button", "aria-pressed": fachFilter === f.id, onClick: () => waehleFach(f.id), children: f.kurz ?? f.titel }, f.id))), api === tauriWiederholenApi && _jsx(KartenStimmeKnopf, {})] }));
+    // A round by voice runs on its own cards: the page waits and reads the day again when it is over.
+    if (stimme.an) {
+        return (_jsxs("section", { className: "ansicht", children: [_jsx("h1", { children: "Wiederholen" }), filterLeiste] }));
+    }
     if (lage.art === "laedt") {
         return (_jsxs("section", { className: "ansicht", children: [filterLeiste, _jsx("p", { className: "gedaempft", children: "Die Karten werden gelesen \u2026" })] }));
     }

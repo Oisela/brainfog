@@ -7,6 +7,7 @@ import { SpracheFehler, useAufnahme } from "./DiktatKnopf";
 import { neueLeiste } from "./leiste";
 import { GESPRAECHSWEG_TITEL, gemerkterGespraechsweg, liveModus, tauriLiveApi } from "./live";
 import { Meldung } from "./meldung";
+import { MikrofonPegel } from "./MikrofonPegel";
 
 export const leiste = neueLeiste({ api: tauriLiveApi, live: liveModus, aufnahme: sprachAufnahme, steuerung: freiSteuerung });
 
@@ -34,6 +35,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
         <SymbolBild name="live" />
       </button>
       <Meldung>
+        {live.an && <MikrofonPegel />}
         {live.teil && (
           <span className="klein gedaempft diktat-vorschau" role="status" data-testid="live-vorschau">
             {live.teil}

@@ -10,6 +10,7 @@ import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
+import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { SCHILD } from "./frei/HansLeiste";
 import { BudgetLink, zeitraumText } from "./gefuehrt/BudgetLink";
@@ -94,7 +95,7 @@ export function TutorAnsicht({ z, hinweisMoeglich, feld, onFrage, onHinweis, onA
                     }, children: [_jsx("input", { ref: eingabeFeld, type: "text", value: eingabe, disabled: !bereit || laeuft, "aria-label": "Frage an den Tutor", placeholder: bereit ? "Kurz nachfragen (Alt+T)" : "", "data-entwurf": "", onChange: (e) => setEingabe(e.target.value), onKeyDown: (e) => {
                                 if (e.key === "Escape")
                                     e.currentTarget.blur();
-                            } }), _jsx(FeldDiktat, { feld: eingabeFeld, wert: eingabe, onWert: setEingabe, deaktiviert: !bereit || laeuft }), _jsx(LiveKnopf, { bereit: bereit }), _jsx(VorlesenKnopf, {}), _jsx(VorlesenPause, {})] }) })] }));
+                            } }), _jsx(FeldDiktat, { feld: eingabeFeld, wert: eingabe, onWert: setEingabe, deaktiviert: !bereit || laeuft }), _jsx(LiveKnopf, { bereit: bereit }), _jsx(KartenStimmeSymbol, {}), _jsx(VorlesenKnopf, {}), _jsx(VorlesenPause, {})] }) })] }));
 }
 /** An applet the tutor offered, from the vault's catalog, under the lesson's mask and bet lock. */
 export function TutorApplet({ eintrag, stufe, api = tauriLernApi, sperre = false, ausblenden = [], }) {

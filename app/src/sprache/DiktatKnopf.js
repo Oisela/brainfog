@@ -6,6 +6,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { fehltModell, sprachAufnahme } from "./aufnahme";
 import { fuegeInFeldEin } from "./einfuegen";
 import { Meldung } from "./meldung";
+import { MikrofonPegel } from "./MikrofonPegel";
 import "./sprache.css";
 /** Alt+D like Alt+T for the tutor: Strg+D and friends belong to the system or the fields. */
 export function istDiktatTaste(e) {
@@ -92,7 +93,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, aufnahme = spra
     const name = hoert ? "Diktat beenden (Alt+D)" : "Diktieren (Alt+D)";
     return (_jsxs("span", { className: "diktat", "data-testid": "diktat", children: [_jsx("button", { type: "button", className: "diktat-knopf", "data-phase": hoert ? "hoert" : schreibt ? "schreibt" : "ruhe", "data-testid": "diktat-knopf", "aria-label": name, "aria-pressed": hoert, title: name, disabled: deaktiviert || fremd || schreibt, 
                 // The field keeps the focus: some close on blur, and the cursor marks the place.
-                onMouseDown: (e) => e.preventDefault(), onClick: umschalten, children: _jsx(SymbolBild, { name: "mikrofon", groesse: 16 }) }), _jsxs(Meldung, { children: [hoert && (_jsx("span", { className: "klein gedaempft", role: "status", children: z.teil ? (_jsxs(_Fragment, { children: [_jsx("span", { className: "diktat-vorschau", "data-testid": "diktat-vorschau", children: z.teil }), " ", _jsx("kbd", { children: "Enter" }), " beendet, ", _jsx("kbd", { children: "Esc" }), " verwirft."] })) : (_jsxs(_Fragment, { children: ["Ich h\u00F6re zu ", laufzeit, ". ", _jsx("kbd", { children: "Enter" }), " beendet, ", _jsx("kbd", { children: "Esc" }), " verwirft."] })) })), schreibt && (_jsx("span", { className: "klein gedaempft", role: "status", children: schreibtText(z.stand) })), hinweis && (_jsx("span", { className: "klein gedaempft", role: "status", "data-testid": "sprache-hinweis", children: hinweis })), fehler && _jsx(SpracheFehler, { text: fehler, onSchliessen: () => aufnahme.vergissFehler() })] })] }));
+                onMouseDown: (e) => e.preventDefault(), onClick: umschalten, children: _jsx(SymbolBild, { name: "mikrofon", groesse: 16 }) }), _jsxs(Meldung, { children: [hoert && _jsx(MikrofonPegel, {}), hoert && (_jsx("span", { className: "klein gedaempft", role: "status", children: z.teil ? (_jsxs(_Fragment, { children: [_jsx("span", { className: "diktat-vorschau", "data-testid": "diktat-vorschau", children: z.teil }), " ", _jsx("kbd", { children: "Enter" }), " beendet, ", _jsx("kbd", { children: "Esc" }), " verwirft."] })) : (_jsxs(_Fragment, { children: ["Ich h\u00F6re zu ", laufzeit, ". ", _jsx("kbd", { children: "Enter" }), " beendet, ", _jsx("kbd", { children: "Esc" }), " verwirft."] })) })), schreibt && (_jsx("span", { className: "klein gedaempft", role: "status", children: schreibtText(z.stand) })), hinweis && (_jsx("span", { className: "klein gedaempft", role: "status", "data-testid": "sprache-hinweis", children: hinweis })), fehler && _jsx(SpracheFehler, { text: fehler, onSchliessen: () => aufnahme.vergissFehler() })] })] }));
 }
 /** [`DiktatKnopf`] for a plain field: the words land at its cursor and stay editable. */
 export function FeldDiktat({ feld, wert, onWert, deaktiviert, aufnahme, onFertig }) {
