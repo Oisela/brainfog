@@ -3207,3 +3207,15 @@ fn long_and_ascii_spellings_of_less_and_greater_equal_split_as_the_short_sign() 
     // `\leftarrow` is no `\le`.
     assert_eq!(teile("$a \\leftarrow b$"), None);
 }
+
+#[test]
+fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
+    // The app creates a field only with the text tool and a click (feedback 5. 12.).
+    let doc = include_str!("../../../../docs/format/bretter.md");
+    for zeile in doc.lines().filter(|z| z.contains("Doppelklick")) {
+        assert!(
+            zeile.contains("legt nichts an"),
+            "double click must not create anything: {zeile}"
+        );
+    }
+}
