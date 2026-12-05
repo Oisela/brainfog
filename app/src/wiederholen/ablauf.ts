@@ -17,8 +17,10 @@ export interface Runde {
   phase: Phase;
 }
 
+/** Multiple choice without keywords first (the round on the way) starts at the options. */
 function startPhase(k: Karte | undefined): Phase {
-  return k?.stichworte_zuerst ? "stichworte" : "frage";
+  if (k?.stichworte_zuerst) return "stichworte";
+  return k && k.optionen.length > 0 ? "optionen" : "frage";
 }
 
 export function neueRunde(karten: Karte[]): Runde {

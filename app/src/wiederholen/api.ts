@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Getippt } from "../../../typen/Getippt";
 import type { Karte } from "../../../typen/Karte";
 import type { KarteGespeichert } from "../../../typen/KarteGespeichert";
 import type { KartenEntwurf } from "../../../typen/KartenEntwurf";
@@ -10,6 +11,7 @@ import type { SitzungsWirkung } from "../../../typen/SitzungsWirkung";
 import type { Wiederholen } from "../../../typen/Wiederholen";
 
 export type {
+  Getippt,
   Karte,
   KarteGespeichert,
   KartenEntwurf,
@@ -30,11 +32,14 @@ export interface McAntwort {
 
 /** What the view needs from the core; tests pass their own. */
 export interface WiederholenApi {
-  heute(): Promise<Wiederholen>;
+  /** `nurMc`: the round on the way, only multiple choice without keywords first (PP6). */
+  heute(nurMc?: boolean): Promise<Wiederholen>;
   starten(): Promise<string>;
   /** With a card when it went back to multiple choice: the round goes on with that form. */
   bewerten(sitzung: string, karte: string, note: number): Promise<Karte | null | void>;
   mc(sitzung: string, karte: string, antwort: McAntwort): Promise<McErgebnis>;
+  /** A typed answer; the core compares it with the card (PP6, „Eintippen“). */
+  eintippen(sitzung: string, karte: string, eingabe: string): Promise<Getippt>;
   beenden(sitzung: string): Promise<SitzungsWirkung | null>;
   /** „Karte ist schlecht“: the card never comes again; the core writes the event. */
   schlecht(sitzung: string, karte: string): Promise<void>;
@@ -60,10 +65,11 @@ export const wiederholenFach = {
 };
 
 export const tauriWiederholenApi: WiederholenApi = {
-  heute: () => invoke<Wiederholen>("wiederholen_heute"),
+  heute: (nurMc) => invoke<Wiederholen>("wiederholen_heute", { nurMc: nurMc ?? false }),
   starten: () => invoke<string>("wiederholen_starten"),
   bewerten: (sitzung, karte, note) => invoke<Karte | null>("karte_bewerten", { sitzung, karte, note }),
   mc: (sitzung, karte, antwort) => invoke<McErgebnis>("karte_mc_bewerten", { sitzung, karte, antwort }),
+  eintippen: (sitzung, karte, eingabe) => invoke<Getippt>("karte_eintippen", { sitzung, karte, eingabe }),
   beenden: (sitzung) => invoke<SitzungsWirkung | null>("wiederholen_beenden", { sitzung }),
   schlecht: (sitzung, karte) => invoke<void>("karte_schlecht", { sitzung, karte }),
   markieren: (sitzung, karte, grund) => invoke<void>("karte_markieren", { sitzung, karte, grund }),
