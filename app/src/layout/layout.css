@@ -427,3 +427,12 @@ body:has(.testvault-streifen) .live-marke {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
 }
+
+/* LI1: live mode on, in the accent with the pulsing dot of the live button. */
+.kopf-live {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.kopf-live .live-punkt {
+  position: static;
+}

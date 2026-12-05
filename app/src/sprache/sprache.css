@@ -114,3 +114,26 @@
   height: 0.35rem;
   vertical-align: middle;
 }
+
+/* LI1: live mode on is filled with the accent and carries a pulsing dot (feedback 5. 12.). */
+button.tutor-symbol.live-knopf[aria-pressed="true"] {
+  position: relative;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.live-punkt {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--on-accent);
+  /* Three beats when live goes on, then only the colour stays (REGELN.md: never in a loop). */
+  animation: live-puls 1.2s ease-in-out 3;
+}
+@keyframes live-puls {
+  50% {
+    opacity: 0.3;
+  }
+}

@@ -218,6 +218,59 @@ describe("dialog and round button", () => {
     expect(anhang).toMatchObject({ art: "aussehen", screenshot: "QUJD", markierungen: [] });
   });
 
+  describe("closing at once (L5)", () => {
+    const tippe = (text: string) =>
+      act(async () => {
+        const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, text);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const oeffne = () => act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    const feldText = () => document.querySelector<HTMLTextAreaElement>(".feedback textarea")?.value;
+
+    it("the dialog is gone before saving has ended", async () => {
+      let fertig!: (pfad: string) => void;
+      vi.mocked(feedbackSenden).mockImplementationOnce(() => new Promise<string>((r) => (fertig = r)));
+      await oeffne();
+      await tippe("Langsam");
+      await act(async () => knopf("Senden").click());
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(feedbackSenden).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".feedback")).toBeNull();
+      await act(async () => fertig("eingang/feedback/x.md"));
+      expect(document.querySelector(".feedback")).toBeNull();
+    });
+
+    it("a failed save brings the dialog back with the text and the reason", async () => {
+      vi.mocked(feedbackSenden).mockRejectedValueOnce("Kein Vault geöffnet.");
+      await oeffne();
+      await tippe("Geht verloren?");
+      await act(async () => knopf("Senden").click());
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(document.querySelector(".feedback")).not.toBeNull();
+      expect(feldText()).toBe("Geht verloren?");
+      expect(document.querySelector("[data-testid=feedback-status]")!.textContent).toContain("Kein Vault geöffnet.");
+    });
+
+    it("two quick feedbacks are both saved, in the order they were sent", async () => {
+      let ersterFertig!: (pfad: string) => void;
+      vi.mocked(feedbackSenden).mockImplementationOnce(() => new Promise<string>((r) => (ersterFertig = r)));
+      await oeffne();
+      await tippe("Eins");
+      await act(async () => knopf("Senden").click());
+      await oeffne();
+      await tippe("Zwei");
+      await act(async () => knopf("Senden").click());
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      // The second waits for the first.
+      expect(feedbackSenden).toHaveBeenCalledTimes(1);
+      await act(async () => ersterFertig("a"));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      const texte = vi.mocked(feedbackSenden).mock.calls.map((c) => c[0].split("\n")[0]);
+      expect(texte).toEqual(["Eins", "Zwei"]);
+    });
+  });
+
   it("a request about a novelty sends its id once, and the next feedback goes without it", async () => {
     const ziel = { ziel: "#a", rahmen: { x: 1, y: 2, b: 3, h: 4 }, zitat: "Neu in v0.4.12: Bau" };
     await act(async () => void fordereFeedbackAn({ markierung: ziel, neuerung: "bau-bereich" }));

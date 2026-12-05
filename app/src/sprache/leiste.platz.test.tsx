@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // @vitest-environment happy-dom
 import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
@@ -63,6 +64,7 @@ describe("the voice buttons in the tutor bar", () => {
     expect(gefuellt("links")).toBe(true);
     expect(gefuellt("rechts")).toBe(true);
     zeige();
+    expect(box.querySelector('[data-testid="live-punkt"]')).toBeNull();
     expect([...box.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["", ""]);
     expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("false");
   });
@@ -89,7 +91,16 @@ describe("the voice buttons in the tutor bar", () => {
     await act(async () => knopf(/^Live-Modus/).click());
     expect(invoke).toHaveBeenCalledWith("live_start", expect.anything());
     expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("true");
+    // LI1: on, the button carries its pulsing dot; off, it is gone.
+    expect(knopf(/^Live-Modus/).querySelector('[data-testid="live-punkt"]')).not.toBeNull();
     expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("true");
     expect(knopf(/^Vorlesen/).disabled).toBe(true);
   });
+});
+
+it("pulses the live dot three times only, never in a loop", () => {
+  const css = readFileSync("src/sprache/sprache.css", "utf8");
+  const regel = css.match(/\.live-punkt \{[^}]*\}/)![0];
+  expect(regel).toMatch(/animation: live-puls [\d.]+s ease-in-out 3;/);
+  expect(regel).not.toContain("infinite");
 });

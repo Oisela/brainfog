@@ -169,6 +169,8 @@ export interface AnsatzStand {
   urteil: WbAnsatzUrteil | null;
   /** Starts found alone in this exercise: the dots at „Anfang allein“. */
   allein: number;
+  /** A new task lies and he reads it first (UE6, core `lesen_offen`): his next „Weiter“ means „gelesen“. */
+  lesen: boolean;
 }
 
 /** The part of a running exercise as `bretter::uebung` counts it; `null` outside one or before its first part. */
@@ -183,8 +185,11 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   const stufe = (bis < 0 ? seit : seit.slice(0, bis)).reduce<number>((n, e) => (tat(e) === "hilfe" ? Math.min(n + 1, 4) : tat(e) === "theorie" ? Math.max(n, 2) : n), 0);
   const istAnsatz = (e: BrettEreignis) => e.art === "wb_ansatz" && e.plan === s.plan;
   const ansatz = seit.find(istAnsatz);
+  const neueAufgabe = ((verlauf[ab].teil as number | undefined) ?? 0) === 0;
+  const lesen = neueAufgabe && bis < 0 && !ansatz && !seit.some((e) => tat(e) === "gelesen");
   return {
     offen: s.selbst && bis < 0 && !ansatz,
+    lesen,
     stufe,
     urteil: (ansatz?.urteil as WbAnsatzUrteil | undefined) ?? null,
     allein: verlauf.filter((e) => istAnsatz(e) && e.urteil === "allein").length,

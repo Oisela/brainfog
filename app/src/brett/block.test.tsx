@@ -212,6 +212,14 @@ describe("Block: was offen ist und was zu sehen ist", () => {
     expect(r1(2)).toBe(STAND.elemente[1]);
   });
 
+  it("shows the rows of a formula tile one by one as its steps come (FG1)", () => {
+    const f = (t: string) => ({ formel: `$${t}$`, herkunft: "hergeleitet" as const });
+    const stand: BrettStand = { ...STAND, elemente: [{ art: "formel", id: "F", zeilen: [f("a"), f("b"), f("c")], wer: "tutor", x: 0, y: 0 }] };
+    const block: Block = { id: "BL5", kacheln: ["F"], schritte: [0, 1, 2].map((zeile) => ({ kachel: "F", zeile })) };
+    const zeilen = (n: number) => imBlock(stand, block, n).elemente.map((e) => (e.art === "formel" ? e.zeilen?.length : 0));
+    expect([1, 2, 3].map((n) => zeilen(n)[0])).toEqual([1, 2, 3]);
+  });
+
   it("leaves tiles whole that a block only points at", () => {
     // Nothing new (`kacheln` empty): every step just points, so nothing hides and no line is cut.
     const zeigt: Block = { id: "BL3", kacheln: [], schritte: [{ kachel: "R2" }, { kachel: "R1", zeile: 1 }, { kachel: "ALT" }] };
@@ -252,7 +260,7 @@ describe("Block abspielen", () => {
     tempo.setze(1);
     gespielteBloecke.clear();
     vorschau.setze(null);
-    chat.setze({ satz: null, frage: null, angehalten: false });
+    chat.setze({ satz: null, frage: null, angehalten: false, halt: false });
     gesendet = [];
     hoereTutorAnfragen((a) => gesendet.push(a));
     box = document.createElement("div");
@@ -281,7 +289,7 @@ describe("Block abspielen", () => {
     expect(da()).toEqual(["ALT", "R1"]);
     expect(box.querySelector(".brett-satz")).toBeNull();
     expect(satz()).toBe("Wir starten bei Gauß.");
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
     await vor(s(0) - 1);
     expect(satz()).toBe("Wir starten bei Gauß.");
     await vor(1);
@@ -421,7 +429,7 @@ describe("Block abspielen", () => {
     expect(gesendet).toEqual([]); // still playing
     for (let i = 0; i < 3; i++) await vor(s(i));
     // The last step plays: Weiter only once its sentence stood its time (overall view 0.6, finding 6).
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(!chat.zustand().weiter?.frei).toBe(true); // stopped by the first Enter: "Weiter" waits for the end
     await taste("Enter");
     expect(gesendet).toEqual([]);
     await vor(s(3));
@@ -440,8 +448,8 @@ describe("Block abspielen", () => {
     // The old sentence leaves the status line to the round ("Hans denkt nach …", errors).
     expect(satz()).toBeNull();
     expect(box.querySelector(".brett-tutor")!.textContent).toBe("Tutor bereitet den nächsten Block vor …");
-    expect(knopf("Stopp")).toBeTruthy();
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(knopf("Stopp")).toBeUndefined(); // the one bar button says "Anhalten" now
+    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
     await taste("Enter");
     expect(gesendet.length).toBe(1);
     // The tutor answered without a new block: Weiter asks again, the block is not confirmed twice.
@@ -453,6 +461,41 @@ describe("Block abspielen", () => {
     expect(protokolliert()).toBe(1);
   });
 
+  it("goes on by itself after the last step: it confirms the block and asks the tutor for the next (LA1)", async () => {
+    const { f, zeige } = fenster([BLOCK_EREIGNIS]);
+    await zeige();
+    expect(chat.zustand().weiter).toMatchObject({ titel: "Anhalten", lauf: true });
+    expect(gesendet).toEqual([]);
+    for (let i = 0; i < 4; i++) await vor(s(i));
+    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+    expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
+    await vor(5000);
+    expect(gesendet.length).toBe(1); // once
+  });
+
+  it("stops at a question to him and goes on only when it is answered (LA1)", async () => {
+    chat.setze({ frage: { brett: "B1", frage: "F1", text: "Und?", optionen: [{ text: "a", erklaerung: "" }, { text: "b", erklaerung: "" }] } as never });
+    await zeige();
+    for (let i = 0; i < 4; i++) await vor(s(i));
+    expect(gesendet).toEqual([]);
+  });
+
+  it("Enter and Space stop it; stopped, it waits at the end for the same keys (LA1)", async () => {
+    const { f, zeige } = fenster([BLOCK_EREIGNIS]);
+    await zeige();
+    await vor(s(0));
+    await taste("Enter");
+    expect(chat.zustand().halt).toBe(true);
+    for (let i = 1; i < 4; i++) await vor(s(i));
+    expect(gesendet).toEqual([]); // stopped: the block played through but nothing is asked for
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Der Tutor zeigt den nächsten Block" });
+    expect(chat.zustand().weiter?.lauf).toBeUndefined();
+    await taste(" ");
+    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+    expect(chat.zustand().halt).toBe(false);
+    expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
+  });
+
   it("in a lesson Weiter after the block goes to the next dot, not to the free tutor (0.7, A5)", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) =>
       cmd === "tutor_lektion_stand" ? { plan: "P1", ablauf: "lektion", fertig: false, schritte: [{ titel: "Fluss", stand: "aktuell", teile: [] }] } : null,
@@ -461,6 +504,7 @@ describe("Block abspielen", () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     const { f, zeige } = fenster([BLOCK_EREIGNIS]);
     await zeige();
+    chat.setze({ halt: true }); // by hand here: nothing goes on by itself
     for (let i = 0; i < 4; i++) await vor(s(i));
     await act(async () => chat.zustand().weiter!.los());
     expect(frage.mock.calls.map((c) => c[0])).toEqual([LEKTION_WEITER]);
@@ -529,7 +573,7 @@ describe("Block abspielen", () => {
     for (let i = 0; i < 3; i++) await vor(s(i));
     await zeige({ id: "BL2", kacheln: ["R2"], schritte: [{ kachel: "R2", zeile: 0, satz: "Neu." }, { kachel: "R1", satz: "Zurück." }] });
     expect(satz()).toBe("Neu.");
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
   });
 
   it("stays where he looks while the tutor writes, Zum Tutor goes back to him", async () => {
@@ -621,7 +665,7 @@ describe("Block abspielen", () => {
       await act(async () => chat.setze({ angehalten: true }));
       expect(gesagt[2].ende?.aborted).toBe(true);
       await act(async () => gesagt[2].fertig());
-      expect(!chat.zustand().weiter?.frei).toBe(true);
+      expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
       await act(async () => chat.setze({ angehalten: false }));
       expect(gesagt.length).toBe(4);
       await act(async () => gesagt[3].fertig());
@@ -649,7 +693,7 @@ describe("Block abspielen", () => {
   it("hands 'Weiter' to the tutor bar: `los` confirms the block like Enter, and goes with the board", async () => {
     const { f, zeige } = fenster([BLOCK_EREIGNIS]);
     await zeige();
-    expect(chat.zustand().weiter).toMatchObject({ frei: false, titel: "Der Tutor zeigt noch" });
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Anhalten", lauf: true });
     // No "Weiter" on the board itself any more.
     expect(knopf("Weiter")).toBeUndefined();
     await act(async () => chat.zustand().weiter!.los());
@@ -700,7 +744,7 @@ describe("Block abspielen", () => {
     await vor(s(2) * 5);
     expect(satz()).toBe("Nach E aufgelöst.");
     expect(da()).toEqual(["ALT", "R1"]);
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
     await act(async () => chat.setze({ angehalten: false }));
     await vor(s(2));
     expect(da()).toEqual(["ALT", "R1", "R2"]);
@@ -729,11 +773,11 @@ describe("Block abspielen", () => {
     expect(zeilen()).toBe(2);
     await act(async () => chat.setze({ angehalten: false }));
     expect(satz()).toBe("Epsilon null ist eine Konstante.");
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
     await vor(lesezeit(antwort.schritte[0].satz, 1));
     // By himself back to where he was: the old block's step 2, then its rest with its sentences.
     expect(zeilen()).toBe(2);
-    expect(!chat.zustand().weiter?.frei).toBe(true);
+    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
     await vor(s(1));
     expect(zeilen()).toBe(3);
     expect(satz()).toBe("Nach E aufgelöst.");
@@ -880,6 +924,7 @@ describe("Block abspielen", () => {
 
   it("takes Enter from the empty chat field and from nowhere, not from a field with something to send (test finding 5)", async () => {
     await zeige();
+    chat.setze({ halt: true }); // by hand here: nothing goes on by itself
     for (let i = 0; i < 4; i++) await vor(s(i));
     const leiste = document.createElement("div");
     leiste.className = "hans-unten";

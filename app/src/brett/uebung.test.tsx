@@ -541,6 +541,8 @@ describe("Angaben und Hinweis der Übung bleiben sichtbar (0.7, Z3-A, test point
 describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test points 1, 4–7)", () => {
   const schritt = (teil = 0) => ({ art: "wb_schritt", plan: "P1", schritt: 0, teil });
   const tat = (t: string) => ({ art: "wb_uebung", plan: "P1", schritt: 0, teil: 0, tat: t });
+  // UE6: a new task is read first; the question is open once he said „gelesen“.
+  const gelesen = tat("gelesen");
   const ansatz = (urteil: string, hilfe = 0, teil = 0) => ({ art: "wb_ansatz", plan: "P1", schritt: 0, teil, urteil, hilfe });
   let verlauf: Record<string, unknown>[];
   // The log is read once per board and again on the shell's event; a new state here is a new mount.
@@ -589,7 +591,8 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(ansatzStand([], s)).toBeNull();
     expect(ansatzStand([schritt()], { ...s, ablauf: "frei" })).toBeNull();
     expect(ansatzStand([schritt()], { ...s, ablauf: "lektion" })).toBeNull();
-    expect(ansatzStand([schritt()], s)).toEqual({ offen: true, stufe: 0, urteil: null, allein: 0 });
+    expect(ansatzStand([schritt()], s)).toEqual({ offen: true, lesen: true, stufe: 0, urteil: null, allein: 0 });
+    expect(ansatzStand([schritt(), gelesen], s)).toEqual({ offen: true, lesen: false, stufe: 0, urteil: null, allein: 0 });
     expect(ansatzStand([schritt(), tat("hilfe")], s)?.stufe).toBe(1);
     expect(ansatzStand([schritt(), tat("theorie")], s)?.stufe).toBe(2);
     expect(ansatzStand([schritt(), tat("hilfe"), tat("hilfe"), tat("hilfe"), tat("hilfe"), tat("hilfe")], s)?.stufe).toBe(4);
@@ -597,12 +600,14 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(ansatzStand([schritt()], { ...s, selbst: false })?.offen).toBe(false);
     // Part a alone, then part b: a new question, one dot from before.
     const a = [schritt(), ansatz("allein"), tat("weiter")];
-    expect(ansatzStand(a, s)).toEqual({ offen: false, stufe: 0, urteil: "allein", allein: 1 });
-    expect(ansatzStand([...a, schritt(1)], s)).toEqual({ offen: true, stufe: 0, urteil: null, allein: 1 });
+    expect(ansatzStand(a, s)).toEqual({ offen: false, lesen: false, stufe: 0, urteil: "allein", allein: 1 });
+    // Part b belongs to the task he read: no reading again.
+    expect(ansatzStand([...a, schritt(1)], s)).toEqual({ offen: true, lesen: false, stufe: 0, urteil: null, allein: 1 });
+    expect(ansatzStand([schritt()], { ...s, selbst: false })?.lesen).toBe(true);
   });
 
   it("asks with three buttons in the slot, in the design's order; „Hilfe“ waits until his start is there", async () => {
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     // 0.8.21, A2a: the ladder's button is „Hilfe“, its arrow picks a stage.
     expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);
     expect(knopf("Ansatz sagen").className).toContain("primaer");
@@ -615,19 +620,19 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
 
   it("„Hilfe“ climbs the ladder, asking as he would: „Weiß nicht“, „Noch nicht“, then „Zeig mir den ersten Schritt“", async () => {
     befehle.tutor_uebung_hilfe = () => ergebnis("Gegeben: … Gesucht: …");
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     expect(knopf("Hilfe").title).toContain("Weiß nicht");
     await klick("Hilfe");
     expect(aufrufe("tutor_uebung_hilfe")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
-    await zeige([schritt(), tat("hilfe")]);
+    await zeige([schritt(), gelesen, tat("hilfe")]);
     expect(knopf("Hilfe").title).toContain("Noch nicht");
-    await zeige([schritt(), tat("hilfe"), tat("hilfe"), tat("hilfe")]);
+    await zeige([schritt(), gelesen, tat("hilfe"), tat("hilfe"), tat("hilfe")]);
     expect(knopf("Hilfe").title).toContain("Zeig mir den ersten Schritt");
   });
 
   it("0.8.21, A2a, test point 12: the arrow at „Hilfe“ picks a stage at once, the core's `hilfe_waehlen`", async () => {
     befehle.tutor_uebung_hilfe_waehlen = () => ergebnis("Der erste Schritt: …");
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     expect(document.querySelector('[role="menu"]')).toBeNull();
     await klick("▾");
     const stufen = [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent);
@@ -639,7 +644,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   });
 
   it("the menu of stages closes with Escape and a click beside it, choosing nothing", async () => {
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     await klick("▾");
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -652,7 +657,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
 
   it("0.8.21, A2a, test point 16: „Zeitdruck“ is small, asks nothing back and is the core's `zeitdruck`", async () => {
     befehle.tutor_uebung_zeitdruck = () => ergebnis("Die ganze Lösung: …");
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     const z = knopf("Zeitdruck");
     expect(z.closest('[data-platz="rechts"]')).not.toBeNull();
     expect(z.className).toContain("hans-knopf-leise");
@@ -727,7 +732,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   });
 
   it("„Ansatz sagen“ opens no second field: it puts the cursor into the one field of the tutor window (F1, finding 3)", async () => {
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     expect(document.querySelector('[data-platz="loesung"] input')).toBeNull();
     // The slot sits in the tutor window, whose field is its sibling.
     ziel.className = "hans-leiste";
@@ -740,7 +745,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
 
   it("his start goes to the core and stands in the chat as „Du: …“ (F1, finding 2)", async () => {
     befehle.tutor_uebung_ansatz = () => ergebnis("Stimmt.");
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     let ok = false;
     const fragen: (string | null)[] = [];
     const ab = freiSteuerung.abonniere(() => fragen.push(freiSteuerung.zustand().frage));
@@ -777,27 +782,45 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     const enter = () => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
     await zeigeBrett([schritt(), ansatz("allein"), tat("weiter")]);
     expect(chat.zustand().weiter).not.toBeNull();
-    await zeigeBrett([schritt()]);
+    await zeigeBrett([schritt(), gelesen]);
     expect(chat.zustand().weiter).toBeNull();
     await enter();
     expect(aufrufe("tutor_lektion_weiter")).toHaveLength(0);
   });
 
+  it("UE6: a new task is read first, „Lies die Aufgabe durch, dann Weiter“, and „Weiter“ in the bar says „gelesen“", async () => {
+    await zeige([schritt()]);
+    expect(knoepfe()).toEqual([]);
+    expect(document.querySelector('[data-testid="uebung-lesen"]')?.textContent).toBe("Lies die Aufgabe durch, dann Weiter.");
+    await zeige([schritt()], uebungStand(true, false, false));
+    expect(document.querySelector('[data-testid="uebung-lesen"]')).not.toBeNull();
+    await zeige([schritt(), gelesen]);
+    expect(document.querySelector('[data-testid="uebung-lesen"]')).toBeNull();
+    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);
+
+    const stand = { elemente: [], fremde: [], gemeldet: [], id: "B1", schritte: [], titel: "Blatt 5", verbindungen: [] } as unknown as BrettStand;
+    befehle.wb_verlauf = () => [schritt()];
+    await act(async () => plan.lies("B1"));
+    neu();
+    await act(async () => root.render(<BrettAbspielen stand={stand} aendern={async () => stand} />));
+    expect(chat.zustand().weiter).not.toBeNull();
+  });
+
   it("„Überspringen“ is its own command, without a word about it", async () => {
     befehle.tutor_uebung_ueberspringen = () => ergebnis("Teil a, die erste Zeile.");
-    await zeige([schritt()]);
+    await zeige([schritt(), gelesen]);
     await klick("Überspringen ›");
     expect(aufrufe("tutor_uebung_ueberspringen")[0]).toMatchObject({ brett: "B1" });
     expect(aufrufe("tutor_uebung_hilfe")).toHaveLength(0);
   });
 
   it("„nur zeigen“, a lesson or free learning: no question", async () => {
-    await zeige([schritt()], uebungStand(true, false, false));
+    await zeige([schritt(), gelesen], uebungStand(true, false, false));
     // „nur zeigen“ is still an exercise: no question, but „Hilfe“ (0.8.21, A2a).
     expect(knoepfe()).toEqual(["Hilfe", "Theorie"]);
-    await zeige([schritt()], { ...uebungStand(true), ablauf: "lektion" });
+    await zeige([schritt(), gelesen], { ...uebungStand(true), ablauf: "lektion" });
     expect(knoepfe()).toEqual([]);
-    await zeige([schritt()], { ...uebungStand(true), ablauf: "frei" });
+    await zeige([schritt(), gelesen], { ...uebungStand(true), ablauf: "frei" });
     expect(knoepfe()).toEqual([]);
   });
 

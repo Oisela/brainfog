@@ -277,9 +277,26 @@ export const KARTEN: Karten = {
   formel: ({ el }) => {
     const titel = useContext(RahmenKontext).get(el.id);
     return (
-      <div className={`brett-el brett-formel${titel ? " brett-gerahmt" : ""}${mitHerkunft(el)}`} data-id={el.id} data-titel={titel} style={lage(el)}>
-        <Formel quelle={el.formel} vertrauen="keins" />
-        <Herkunft kachel={el.id} herkunft={el.herkunft} marke={el.marke} />
+      <div className={`brett-el brett-formel${titel ? " brett-gerahmt" : ""}${el.zeilen ? " brett-formelzeilen brett-mit-herkunft" : mitHerkunft(el)}`} data-id={el.id} data-titel={titel} style={lage(el)}>
+        {el.zeilen ? (
+          // FG1: formulas explained together, one row each; `data-zeile` lets pointers find a row.
+          el.zeilen.map((z, i) => (
+            <div key={i} className="brett-formelzeile" data-zeile={i}>
+              <Formel quelle={z.formel} vertrauen="keins" />
+              {z.text && (
+                <span className="brett-warum">
+                  <Text text={z.text} />
+                </span>
+              )}
+              <Herkunft kachel={el.id} zeile={i} herkunft={z.herkunft} marke={z.marke} />
+            </div>
+          ))
+        ) : (
+          <>
+            <Formel quelle={el.formel ?? ""} vertrauen="keins" />
+            <Herkunft kachel={el.id} herkunft={el.herkunft} marke={el.marke} />
+          </>
+        )}
       </div>
     );
   },
