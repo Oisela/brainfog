@@ -106,7 +106,8 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Dasselbe wie für Claude über die Brücke: wo er in der App ist (`app`), die \
                        laufende Lektion mit Schritt, `tutor_sicht` und seinen Eingaben (`laufend`), \
-                       was das Tutor-Fenster zeigt (`app.buehne`) und die Werte eines Applets. \
+                       was das Tutor-Fenster zeigt (`app.buehne`) und die Werte eines Applets oder der Regler einer \
+                       Erklärkachel: Lies sie, bevor du etwas über das Bild behauptest. \
                        `weiter` heißt nicht, dass er gerade lernt. `buehne_wartet: null` bei \
                        `app.t` ab dem `t` deines Befehls heißt: gezeigt oder verworfen, nicht \
                        erneut senden.",

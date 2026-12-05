@@ -47,6 +47,8 @@ Neue Nachricht im Applet-Protokoll v1 (App → Kachel): `{typ: "befehl", nr, bef
 | `{weg: true}` | alle Zeichen der Zeige-Schicht weg, auch Streichen |
 | `{ende: true}` | nur von der App, nie im Drehbuch: Sprung auf den letzten Schritt, ohne Bewegung und ohne Maus. Die App schickt ihn jeder Kachel, zu der gerade kein Satz läuft (nach einem Neustart, ein Abschnitt noch nicht oder nicht mehr dran), damit sie nicht leer auf Schritt 0 steht (LK1, 0.8.14) |
 
+Die Kachel meldet ihre Reglerwerte von selbst als `{typ: "stand", werte: {name: wert}}` (bei jeder Änderung, auch durch einen Befehl). Die App hält sie nur, solange der Rahmen lebt, und `wo_bin_ich` gibt sie als `app.applet.werte` weiter: Der Tutor liest, was der Lernende sieht, bevor er etwas über das Bild behauptet (AP1). Regler einer Kachel im Brett nehmen den Zeiger selbst an; die Karte wartet nicht auf einen Klick wie eine Tafel-Karte (`aktiv`).
+
 Antwort (Kachel → App): `{typ: "getan", nr}` oder `{typ: "befehl_fehler", nr, grund}`. `grund` ist ein deutscher Satz, den der Tutor wörtlich bekommt, mit dem, was es gibt: „Teil „x“ gibt es nicht oder ist noch nicht zu sehen; es gibt: deckel, linie, mantel.“, „Regler „mu“ gibt es nicht; es gibt: lambda.“, „Schritt 9 gibt es nicht; die Kachel hat 6 Schritte.“ Ziel: sichtbar nach höchstens 100 ms.
 
 ### Zeige-Schicht
