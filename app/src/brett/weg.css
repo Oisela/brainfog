@@ -1,0 +1,89 @@
+/* KW2: the way of a lesson of big tiles (weg.platz.tsx), in the layer above the tiles. */
+.weg-linien {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.weg-linien line {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.weg-linien line[data-kommt] {
+  stroke: var(--muted);
+  stroke-dasharray: 6 6;
+}
+.weg-platzhalter {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 2px dashed var(--rule-stark);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+  padding: var(--s2);
+  text-align: center;
+  pointer-events: none;
+}
+/* A tile that was there before he went on from an earlier one: paler, still readable. */
+.weg-blass {
+  position: absolute;
+  background: color-mix(in srgb, var(--paper) 45%, transparent);
+  border-radius: 8px;
+  pointer-events: none;
+}
+.weg-nummer {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--brett-schrift-klein);
+  font-weight: 600;
+  pointer-events: none;
+}
+.weg-nummer[data-zustand="kommt"],
+.weg-nummer[data-zustand="war_dran"] {
+  background: var(--paper);
+  color: var(--muted);
+  border: 1px solid var(--rule-stark);
+}
+.weg-marke {
+  position: absolute;
+  transform: translate(-100%, -130%);
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+  pointer-events: none;
+}
+.weg-skript {
+  position: absolute;
+  pointer-events: auto;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* KW10: the topic came up often in past exams; a small mark beside the number. */
+.weg-pruefung {
+  position: absolute;
+  transform: translateY(-130%);
+  padding: 0 var(--s1);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--brett-schrift-klein);
+  pointer-events: none;
+}
