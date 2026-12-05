@@ -91,6 +91,7 @@ pub mod redemenge;
 pub mod schreiben;
 pub mod skills;
 pub mod slug;
+pub mod startpaket;
 pub mod startpruefung;
 pub mod startsymbol;
 pub mod steuerung;

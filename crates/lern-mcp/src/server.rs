@@ -475,6 +475,17 @@ pub struct AltaufgabePromptParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct StartPaketParams {
+    #[schemars(
+        description = "Optional wie bei `tutor_anleitung`: lehren, ueben, begleiten, quelle oder kleinigkeiten."
+    )]
+    pub modus: Option<String>,
+    #[schemars(description = "Größengrenze in KB, Standard 32, höchstens 64.")]
+    pub max_kb: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct TutorAnleitungParams {
     #[schemars(
         description = "Optional: lehren, ueben, begleiten, quelle oder kleinigkeiten, dann kommen die Prompts dieser Sitzungsart der App dazu. Ohne: Methode, Grundton und Profil."
@@ -2376,6 +2387,26 @@ impl LernServer {
     ) -> Result<CallToolResult, McpError> {
         let wunsch = wunsch(&peer, &p);
         self.run(move |w| w.features_schreiben(&p.text, &wunsch))
+            .await
+    }
+
+    #[tool(
+        name = "start_paket",
+        description = "Der Anfang einer Tutor-Sitzung in einem Aufruf statt vier: `wo_bin_ich`, `heute`, `plan_lesen` und `tutor_anleitung` (Methode, Redemenge, Gedächtnis, Prompts, Profil, Erfahrungen) unter `teile`, je wie im eigenen Werkzeug. Was über die Größengrenze geht, steht in `gekuerzt` mit dem Werkzeug, das es ganz liefert. Danach nicht noch einmal einzeln aufrufen.",
+        annotations(
+            title = "Start-Paket",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn start_paket(
+        &self,
+        Parameters(p): Parameters<StartPaketParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let heute = lern_core::heute::lerntag(chrono::Local::now().fixed_offset());
+        self.run(move |w| w.start_paket(p.modus.as_deref(), p.max_kb, heute))
             .await
     }
 
