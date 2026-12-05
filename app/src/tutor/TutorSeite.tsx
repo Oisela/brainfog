@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
+import { neueId, tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
@@ -10,7 +10,7 @@ import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
 import { WhiteboardKopf } from "../brett/Uebersicht";
 import { vorschau } from "../brett/vorschau";
-import { werkzeug, type Werkzeug } from "../brett/werkzeug";
+import { leeren, werkzeug, type Werkzeug } from "../brett/werkzeug";
 import { meldeSeite } from "../buehne/zustand";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
@@ -61,6 +61,22 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const wahl = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
   const tiefe = useSyncExternalStore(werkzeug.abonniere, () => (brett ? werkzeug.tiefe(brett.brett) : 0));
   const [fehler, setFehler] = useState<string | null>(null);
+  // Reads the board fresh, so what the tutor laid a moment ago goes too; one "Rückgängig" brings it all back.
+  const leereBrett = async (id: string) => {
+    const stand = await api.lesen(id);
+    const weg: typeof stand.elemente = [];
+    try {
+      for (const el of stand.elemente) {
+        await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: el.id });
+        weg.push(el);
+      }
+    } finally {
+      // What went through stays, so taking it back must stay possible.
+      const ids = new Set(weg.map((e) => e.id));
+      const zurueck = leeren({ ...stand, elemente: weg, verbindungen: stand.verbindungen.filter((v) => ids.has(v.von) || ids.has(v.nach)) }, neueId);
+      if (zurueck) werkzeug.merke(id, zurueck.gegenteil);
+    }
+  };
   const [cortex, setCortex] = useState<string | null>(null);
   useEffect(() => {
     setCortex(null);
@@ -127,6 +143,19 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           }}
         >
           <SymbolBild name="zurueck" />
+        </button>
+        <button
+          type="button"
+          className="mit-symbol"
+          disabled={!brett}
+          aria-label="Whiteboard leeren"
+          title="Whiteboard leeren (danach mit Rückgängig zurückholen)"
+          onClick={() => {
+            setFehler(null);
+            if (brett) leereBrett(brett.brett).catch((f) => setFehler(String(f)));
+          }}
+        >
+          <SymbolBild name="papierkorb" />
         </button>
       </div>
         }
