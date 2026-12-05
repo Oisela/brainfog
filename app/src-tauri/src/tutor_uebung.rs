@@ -408,7 +408,7 @@ mod tests {
         let jetzt = Local::now().fixed_offset();
         let b = uebung::beginne(&v, &wunsch, &plan, jetzt).unwrap();
         uebung::weiter(&v, &b.kopf.id, jetzt).unwrap();
-        // Past „Wie fängst du an?“ (0.8 K2), theory is the 0.7 order again.
+        // Past „Wie fängst du an?“ (0.8 K2), theory is the short lesson (UE5): a kind, unforced.
         uebung::ansatz_ueberspringen(&v, &b.kopf.id, jetzt).unwrap();
         let auftrag = uebung::theorie(&v, &b.kopf.id, jetzt).unwrap();
         assert!(

@@ -68,11 +68,14 @@ pub const URTEILE: &[&str] = &["allein", "nachfrage", "korrigiert"];
 pub const MAX_HILFE: u64 = 2;
 /// What he does at a part of an exercise (`wb_uebung`): has the line, asks for help, needs the
 /// theory after all, taps a line he does not follow; 0.8.21 K2: says a line for the solution
-/// sheet, or „Zeitdruck“ for the whole task.
+/// sheet, or „Zeitdruck“ for the whole task. UE5: a step of the short lesson „Theorie zuerst“
+/// and its end, after which the part goes on.
 pub const TATEN: &[&str] = &[
     "weiter",
     "hilfe",
     "theorie",
+    "theorie_lektion",
+    "theorie_ende",
     "angetippt",
     "angesagt",
     "zeitdruck",
@@ -497,7 +500,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_uebung_start",
         &[("datei", F::Id), ("blatt", F::Text(MAX_TITEL))],
-        &[],
+        // UE5: he asked for the theory first in the chat; the window starts with it chosen.
+        &[("theorie_zuerst", F::Bool)],
     ),
     // Z2b-K, Z-E1: a lesson started in the chat, before Go; `dateien` may be empty.
     (

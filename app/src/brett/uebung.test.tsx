@@ -387,6 +387,14 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("„zuerst Theorie“ said in the chat (UE5): the window opens with „Erst die Theorie“ chosen", async () => {
+    befehle.tutor_uebung_im_chat = () => ({ datei: "D5", blatt: "Übungsblatt 5.pdf", cortex: "T3", theorie_zuerst: true });
+    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
+    await zeile();
+    expect(lektionFenster.zustand()).toEqual({ datei: "D5", cortex: "T3", uebung: true, theorie: true });
+    await act(async () => knopf("×").click());
+  });
+
   it("a window open: the line waits and opens the exercise's window after it closes", async () => {
     // Another line than above: the module keeps the last one seen.
     befehle.tutor_uebung_im_chat = () => ({ datei: "D1", blatt: "Skriptum.pdf", cortex: "T3" });
@@ -573,7 +581,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(ansatzStand([], s)).toBeNull();
     expect(ansatzStand([schritt()], { ...s, ablauf: "frei" })).toBeNull();
     expect(ansatzStand([schritt()], { ...s, ablauf: "lektion" })).toBeNull();
-    expect(ansatzStand([schritt()], s)).toEqual({ offen: true, stufe: 0, urteil: null, allein: 0 });
+    expect(ansatzStand([schritt()], s)).toEqual({ offen: true, stufe: 0, urteil: null, allein: 0, theorie: null });
     expect(ansatzStand([schritt(), tat("hilfe")], s)?.stufe).toBe(1);
     expect(ansatzStand([schritt(), tat("theorie")], s)?.stufe).toBe(2);
     expect(ansatzStand([schritt(), tat("hilfe"), tat("hilfe"), tat("hilfe"), tat("hilfe"), tat("hilfe")], s)?.stufe).toBe(4);
@@ -581,8 +589,40 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(ansatzStand([schritt()], { ...s, selbst: false })?.offen).toBe(false);
     // Part a alone, then part b: a new question, one dot from before.
     const a = [schritt(), ansatz("allein"), tat("weiter")];
-    expect(ansatzStand(a, s)).toEqual({ offen: false, stufe: 0, urteil: "allein", allein: 1 });
-    expect(ansatzStand([...a, schritt(1)], s)).toEqual({ offen: true, stufe: 0, urteil: null, allein: 1 });
+    expect(ansatzStand(a, s)).toEqual({ offen: false, stufe: 0, urteil: "allein", allein: 1, theorie: null });
+    expect(ansatzStand([...a, schritt(1)], s)).toEqual({ offen: true, stufe: 0, urteil: null, allein: 1, theorie: null });
+  });
+
+  // UE5: with „Erst die Theorie“ he reads the task, then a short lesson of four steps, then the question.
+  const zuerst = { art: "wb_plan", plan: "P1", ablauf: "uebung", theorie_zuerst: true };
+  it("„Erst die Theorie“: reading, then the lesson's steps, then the question, as the core counts", () => {
+    const s = uebungStand(true);
+    expect(ansatzStand([zuerst, schritt()], s)).toMatchObject({ offen: false, theorie: 0 });
+    expect(ansatzStand([zuerst, schritt(), tat("theorie_lektion"), tat("theorie_lektion")], s)).toMatchObject({ offen: false, theorie: 2 });
+    expect(ansatzStand([zuerst, schritt(), tat("theorie_lektion"), tat("theorie_ende")], s)).toMatchObject({ offen: true, theorie: null });
+    // Part b has no lesson of its own; „Theorie“ there starts one.
+    expect(ansatzStand([zuerst, schritt(1)], s)).toMatchObject({ offen: true, theorie: null });
+    expect(ansatzStand([zuerst, schritt(1), tat("theorie_lektion")], s)).toMatchObject({ offen: false, theorie: 1 });
+    // His start or a line ends it.
+    expect(ansatzStand([zuerst, schritt(), tat("theorie_lektion"), ansatz("allein")], s)?.theorie).toBeNull();
+    expect(ansatzStand([zuerst, schritt(), tat("weiter")], s)?.theorie).toBeNull();
+  });
+
+  it("during the lesson on the theory: no question buttons, no second „Theorie“, the chip counts its steps", async () => {
+    await zeige([zuerst, schritt(), tat("theorie_lektion")]);
+    expect(knoepfe()).toEqual(["Hilfe"]);
+    const theorieKnopf = () => [...document.querySelectorAll('[data-platz="rechts"] button')].some((b) => b.textContent?.trim() === "Theorie");
+    expect(theorieKnopf()).toBe(false);
+    await zeige([zuerst, schritt()]);
+    expect(theorieKnopf()).toBe(true);
+    const marke = async (v: Record<string, unknown>[]) => {
+      befehle.wb_verlauf = () => v;
+      neu();
+      await act(async () => root.render(<Steckplatz platz="marke" brett="B1" stand={uebungStand(true)} />));
+      return document.querySelector<HTMLElement>('[data-testid="ansatz-marke"]')?.textContent ?? null;
+    };
+    expect(await marke([zuerst, schritt()])).toBe("Erst lesen");
+    expect(await marke([zuerst, schritt(), tat("theorie_lektion"), tat("theorie_lektion")])).toBe("Theorie 2/4");
   });
 
   it("asks with three buttons in the slot, in the design's order; „Hilfe“ waits until his start is there", async () => {

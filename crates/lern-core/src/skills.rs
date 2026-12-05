@@ -550,6 +550,7 @@ mod tests {
                         "loesungsblatt_schreiben",
                         "zeile_angesagt",
                         "uebung_hilfe",
+                        "uebung_theorie",
                         "uebung_zeitdruck",
                         "uebung_erklaeren",
                         "loesungsblatt_hinweis",
@@ -945,6 +946,7 @@ mod tests {
             "loesungsblatt_schreiben",
             "loesungsblatt_hinweis",
             "uebung_hilfe",
+            "uebung_theorie",
             "uebung_zeitdruck",
             "uebung_erklaeren",
         ] {
@@ -1031,8 +1033,8 @@ mod tests {
         // guide, P2 `pdf_notiz`, 0.7 K3 the open questions, K5 the close, K7 the start, K6b
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
-        // 0.8.21 T1a the tools of the solution sheet.
-        assert_eq!(skill.version, 17);
+        // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`.
+        assert_eq!(skill.version, 18);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1071,6 +1073,7 @@ mod tests {
                 "loesungsblatt_schreiben",
                 "zeile_angesagt",
                 "uebung_hilfe",
+                "uebung_theorie",
                 "uebung_zeitdruck",
                 "uebung_erklaeren",
                 "uebung_teilaufgaben",

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import { useVerlauf } from "./api";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, THEORIE_SCHRITTE, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste, zeigeBlockQuelle } from "./pdf-leiste";
 import type { Quelle } from "../../../typen/Quelle";
@@ -109,14 +109,15 @@ export function UebungZeitdruck({ ansicht }: Plaetze["rechts"]) {
 }
 
 /**
- * "Theorie" beside the field (test point 35). Not in the design, but without it the core's
- * `uebung::theorie` (theory, then back to the same part, logged) is out of reach: typed text goes to the free tutor.
+ * "Theorie" beside the field (test point 35): switches into the short lesson on the task's theory
+ * (UE5, core `uebung::theorie`), one step per Weiter, then back to the same part. Gone while it runs.
  */
 export function UebungTheorie({ ansicht }: Plaetze["rechts"]) {
   const { brett, laeuft } = useUebung(ansicht);
-  if (!brett) return null;
+  const a = useAnsatz(brett);
+  if (!brett || (a?.theorie ?? 0) > 0) return null;
   return (
-    <button type="button" className="hans-senden" disabled={laeuft} title="Ich brauche doch die Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
+    <button type="button" className="hans-senden" disabled={laeuft} title="Eine kurze Lektion zur Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
       Theorie
     </button>
   );
@@ -238,7 +239,11 @@ export function UebungMarke({ brett, stand }: Plaetze["marke"]) {
   const gefuehrt = a ? a.urteil === "gezeigt" || a.urteil === "uebersprungen" || (!a.urteil && !stand.selbst) : false;
   const [text, f] = !a
     ? ["", ""]
-    : gefuehrt
+    : a.theorie === 0
+      ? ["Erst lesen", "skript"]
+      : a.theorie !== null
+        ? [`Theorie ${a.theorie}/${THEORIE_SCHRITTE}`, "skript"]
+        : gefuehrt
       ? ["geführt", "hilfe"]
       : a.urteil !== "allein" && a.stufe > 0
         ? [`Hilfe ${a.stufe}`, a.stufe === 2 ? "skript" : "hilfe"]
