@@ -92,6 +92,21 @@ describe("BrettProbe mit echten Brettern", () => {
     }
   });
 
+  it("TE4: the series draws 50, 200 and 500 elements and writes its line to the app log", async () => {
+    const { api } = falscheHuelle();
+    const messung = await import("../layout/messung");
+    const senden = vi.spyOn(messung, "schreibeMessung").mockResolvedValue();
+    await act(async () => root.render(<BrettProbe api={api} />));
+    await act(async () => knopf("Brett-Probe öffnen").click());
+    await act(async () => knopf("Messreihe 50/200/500").click());
+    await vi.waitFor(() => expect(senden).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    const [was, text] = senden.mock.calls[0];
+    expect(was).toBe("Brett-Probe");
+    expect(text).toMatch(/^erstes Bild: 50 Elemente \d+ ms, 200 Elemente \d+ ms, 500 Elemente \d+ ms$/);
+    expect(document.querySelector('[data-testid="brett-reihe"]')?.textContent).toBe(text);
+    senden.mockRestore();
+  });
+
   it("shows the core's message when it refuses", async () => {
     const { api } = falscheHuelle();
     api.anhaengen.mockRejectedValueOnce("`brett_lege` abgelehnt: `x` liegt außerhalb.");

@@ -3058,3 +3058,116 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert_eq!((z, st.ziel, st.ziel_stand), (None, None, None));
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
+
+/// KW1: each step of a lesson is a big tile on the way: its number, its main tile (the
+/// Erklärkachel laid while it ran, else the first tile of its first block), its state from the
+/// log in all four forms, and its place in one column with room kept for the steps to come.
+#[test]
+fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let lege = |min: i64, el: Value| {
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+    };
+    let block = |min: i64, kachel: &str| {
+        let e = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [kachel], "schritte": [{"kachel": kachel, "satz": "Los."}]});
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaeter(min)).unwrap();
+    };
+    let weg = |i: usize| {
+        stand(&v, &brett).unwrap().unwrap().schritte[i]
+            .weg
+            .clone()
+            .unwrap()
+    };
+    let zustaende = || -> Vec<WegZustand> {
+        let st = stand(&v, &brett).unwrap().unwrap();
+        st.schritte
+            .iter()
+            .map(|s| s.weg.as_ref().unwrap().zustand)
+            .collect()
+    };
+    use WegZustand::*;
+    let (notiz, erklaer, gesetz, nachtrag) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+
+    // Before the first „Weiter“: three steps to come, each with room in one column.
+    assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
+    assert_eq!((weg(0).nummer, weg(2).nummer), (1, 3));
+    assert_eq!(weg(0).hauptkachel, None);
+    assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
+    assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
+    assert!(weg(0).nebenkacheln.is_empty());
+
+    // Step 1 is a prepared section: a note first, then its Erklärkachel, which is the main tile.
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    lege(
+        2,
+        json!({"art": "text", "id": notiz, "x": 0, "y": 0, "text": "Fluss"}),
+    );
+    let n = crate::tafeln::neu(
+        &v,
+        "Fluss",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+    lege(
+        3,
+        json!({"art": "tafel", "id": erklaer, "ziel": tafel, "x": 10, "y": 5,
+        "b": 96, "h": 54}),
+    );
+    assert_eq!(zustaende(), [Aktuell, Kommt, Kommt]);
+    assert_eq!(weg(0).hauptkachel.as_deref(), Some(erklaer.as_str()));
+    assert_eq!(weg(0).platz, [10.0, 5.0, 96.0, 54.0]);
+    assert_eq!(weg(1).platz, [10.0, 63.0, 96.0, 54.0]);
+
+    // Step 2 has no section: the first tile of its first block is the main tile.
+    weiter(&v, &brett, spaeter(4)).unwrap();
+    weiter(&v, &brett, spaeter(5)).unwrap();
+    let rechnung = |id: &str, y: i32| {
+        json!({"art": "rechnung", "id": id, "x": 10, "y": y,
+            "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]})
+    };
+    lege(6, rechnung(&gesetz, 70));
+    block(6, &gesetz);
+    lege(7, rechnung(&nachtrag, 90));
+    block(7, &nachtrag);
+    assert_eq!(zustaende(), [Fertig, Aktuell, Kommt]);
+    assert_eq!(weg(1).hauptkachel.as_deref(), Some(gesetz.as_str()));
+    assert_eq!(weg(1).platz[1], 70.0);
+    let unter = weg(1).platz[1] + weg(1).platz[3] + 4.0;
+    assert_eq!(weg(2).platz, [10.0, unter, 96.0, 54.0]);
+
+    // On to step 3, then „Von hier weiter“ at step 1: 2 and 3 were there already.
+    weiter(&v, &brett, spaeter(8)).unwrap();
+    assert_eq!(zustaende(), [Fertig, Fertig, Aktuell]);
+    let zurueck = json!({"art": "wb_schritt", "brett": brett, "plan": b.plan, "schritt": 0});
+    protokoll::schreibe(&v, zurueck.as_object().cloned().unwrap(), spaeter(9)).unwrap();
+    assert_eq!(zustaende(), [Aktuell, WarDran, WarDran]);
+    // The main tiles stay what they were; nothing of the way is written.
+    assert_eq!(weg(0).hauptkachel.as_deref(), Some(erklaer.as_str()));
+    assert_eq!(weg(1).hauptkachel.as_deref(), Some(gesetz.as_str()));
+    // The bar keeps its own dots as before.
+    let st = stand(&v, &brett).unwrap().unwrap();
+    assert_eq!(st.schritte[1].stand, TutorPlanStand::Kommend);
+    assert!(st.schritte[0].teile.iter().all(|t| t.weg.is_none()));
+}

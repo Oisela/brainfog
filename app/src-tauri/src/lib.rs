@@ -1937,6 +1937,7 @@ pub fn run() {
             bruecke::mcp_status,
             bruecke::mcp_schreiben_setzen,
             einblick::einblick_stand,
+            einblick::messung_schreiben,
             lektionen,
             lektion_start,
             tiefe_vorschlag,
