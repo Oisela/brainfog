@@ -1,14 +1,13 @@
 import appSymbol from "../../src-tauri/icons/128x128.png";
 import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
-import { lektionFenster } from "../brett/lektion";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild } from "../design/SymbolBild";
-import { Haken } from "../design/Tinte";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import VersionMarke from "../update/VersionMarke";
 import { ABLAGE_ANSICHTEN, ORTE, ortVon, type AnsichtId, type Ort } from "./ansichten";
+import { Statusleiste } from "./Statusleiste";
 import { SyncZeichen } from "./SyncZeichen";
 
 interface Props {
@@ -54,41 +53,6 @@ function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu
       {neu && <span className="ort-punkt" aria-hidden="true" />}
       {ort.kuerzel && <kbd>{ort.kuerzel}</kbd>}
     </button>
-  );
-}
-
-const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
-
-/**
- * Where the preparations of lessons and exercises stand (VH2): one chip in the middle of the
- * header per run, in the look of the update notice. It says "Lektion wird vorbereitet (2/3)", goes
- * green and clear once it is ready, and a click brings its window back on the page Tutor.
- */
-function LaufMarken({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
-  const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
-  if (laeufe.length === 0) return null;
-  return (
-    <div className="kopf-mitte" role="group" aria-label="Vorbereitungen">
-      {laeufe.map((lauf) => (
-        <button
-          key={lauf.key}
-          className="kopf-lauf"
-          data-art={lauf.art}
-          title="Fenster öffnen"
-          onClick={(e) => {
-            onWaehle("tutor");
-            lektionFenster.setzeKlein(false, lauf.key);
-            loseFokus(e);
-          }}
-        >
-          {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" ? <Haken /> : <SymbolBild name="uhr" />}
-          <span role="status">
-            {lauf.was} {LAUF_TEXT[lauf.art]}
-            {lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""}
-          </span>
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -150,7 +114,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
       <nav className="kopf-orte" aria-label="Lernen">
         {orte("lernen")}
       </nav>
-      <LaufMarken onWaehle={onWaehle} />
+      <Statusleiste onWaehle={onWaehle} />
       <div className="kopf-rechts">
         <span className="kopf-update">
           <UpdateKnopf />
