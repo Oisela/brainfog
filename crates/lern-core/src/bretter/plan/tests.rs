@@ -2526,10 +2526,33 @@ fn sections_built_without_a_text_plan_become_the_plan() {
     assert_eq!(titel, ["Einleitung", "Aufbau", "Ziele", "Literatur"]);
     assert_eq!(p.titel, "Einleitung");
     assert!(hinweis.unwrap().contains("4 gebauten Abschnitten"));
-    // A plan written as text still wins, without a note.
+    // A plan written as text still wins; its only note is the missing sketch (LK1, point 4).
     let (p, hinweis) = plan_der_vorbereitung(&v, PLAN, &w, Some(&plan)).unwrap();
     assert_eq!(p.titel, "Gaußsches Gesetz");
-    assert!(hinweis.is_none());
+    assert!(hinweis.unwrap().contains("keine Lehrskizze"));
+}
+
+/// LK1, point 4: no sketch and an unfinished sketch each leave a line for the app log; a whole
+/// one leaves none, and the lesson runs in every case.
+#[test]
+fn a_missing_or_unfinished_sketch_leaves_a_note_for_the_app_log() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let hinweis = |text: &str| plan_der_vorbereitung(&v, text, &w, None).unwrap().1;
+    assert!(hinweis("Titel: Gauß\n1. Fluss")
+        .unwrap()
+        .contains("keine Lehrskizze"));
+    let teil =
+        hinweis("Ziel: Er rechnet das Feld.\nProbe: Eine Ebene\nTitel: Gauß\n1. Fluss").unwrap();
+    assert!(teil.contains("unvollständig") && teil.contains("Start, Hürde, Bild, Beispiel"));
+    assert!(!teil.contains("Probe"), "{teil}");
+    assert_eq!(hinweis(SKIZZE_PLAN), None);
 }
 
 /// LE1: with „Was daraus?“ empty, the order names the topic from the source (file name and

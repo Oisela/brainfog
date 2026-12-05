@@ -967,6 +967,16 @@ export function BrettFlaeche({
 
   // The chosen tile and its bar (0.8.9, A1). A stroke has no box of its own to stand above.
   const kachel = wz === "schieben" ? elemente.find((x) => x.id === wahl && x.art !== "strich") : undefined;
+  // The chosen tiles lie in front of the others (feedback 5. 12.). A mark, not a new order:
+  // moving their nodes would reload an applet's frame. `.brett-ebene` stays above them.
+  const vorn = kachel ? gewaehlte.join(" ") : "";
+  useLayoutEffect(() => {
+    const welt = raum.current;
+    if (!welt || !vorn) return;
+    const els = vorn.split(" ").flatMap((id) => [...welt.querySelectorAll(`.brett-el[data-id="${CSS.escape(id)}"]`)]);
+    for (const el of els) el.setAttribute("data-vorn", "");
+    return () => els.forEach((el) => el.removeAttribute("data-vorn"));
+  }, [vorn, elemente]);
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);

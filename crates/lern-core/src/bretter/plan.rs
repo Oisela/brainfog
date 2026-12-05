@@ -919,7 +919,10 @@ pub fn plan_der_vorbereitung(
     abschnitte: Option<&str>,
 ) -> Result<(LektionPlan, Option<String>)> {
     let fehler = match plan_zum_wunsch(text, w) {
-        Ok(p) => return Ok((p, None)),
+        Ok(p) => {
+            let hinweis = skizzen_hinweis(&p);
+            return Ok((p, hinweis));
+        }
         Err(e) => e,
     };
     let gebaut = match abschnitte {
@@ -953,6 +956,36 @@ pub fn plan_der_vorbereitung(
         gebaut.len()
     );
     Ok((plan, Some(hinweis)))
+}
+
+/// LK1, point 4: a lesson without its sketch, or with lines missing, still runs; the note for
+/// the app log says so, since a release build has no console and the tutor skipped a part of the
+/// order. `None` when the sketch is whole.
+fn skizzen_hinweis(plan: &LektionPlan) -> Option<String> {
+    let Some(k) = &plan.skizze else {
+        return Some(
+            "Lektion vorbereiten: keine Lehrskizze (Ziel fehlt oder sie wurde nicht geschrieben), \
+             die Lektion läuft wie bisher."
+                .into(),
+        );
+    };
+    let fehlt: Vec<&str> = [
+        ("Start", &k.start),
+        ("Hürde", &k.huerde),
+        ("Bild", &k.bild),
+        ("Beispiel", &k.beispiel),
+        ("Probe", &k.probe),
+    ]
+    .into_iter()
+    .filter(|(_, z)| z.is_none())
+    .map(|(n, _)| n)
+    .collect();
+    (!fehlt.is_empty()).then(|| {
+        format!(
+            "Lektion vorbereiten: Lehrskizze unvollständig, es fehlen {}.",
+            fehlt.join(", ")
+        )
+    })
 }
 
 /// Starts the error of a preparation that ended in a question instead of a plan (LZ1, 9): the

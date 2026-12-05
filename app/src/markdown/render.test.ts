@@ -4,6 +4,14 @@ import { FORMEL_CACHE_MAX, formelCache, renderFormel, renderMarkdown } from "./r
 const FEHLER = "katex-error";
 
 describe("Formeln", () => {
+  it("sets <= and >= as ≤ and ≥, like \\le and \\ge (KB3)", () => {
+    for (const [f, z] of [["a <= b", "≤"], ["a >= b", "≥"], ["a \\leq b", "≤"]] as const) {
+      const html = renderFormel(f, false);
+      expect(html, f).toContain(z);
+      expect(html, f).not.toContain("&lt;");
+    }
+  });
+
   it("renders inline math", () => {
     const html = renderMarkdown("Die Masse $m = 1\\,\\mathrm{kg}$ hängt dran.");
     expect(html).toContain('class="katex"');

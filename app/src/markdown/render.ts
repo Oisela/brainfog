@@ -79,9 +79,12 @@ export function formelFehler(quelle: string, anzeige: boolean): string | null {
   }
 }
 
+/** `<=` and `>=` as typed or spoken stand for ≤ and ≥; KaTeX would set two signs (KB3, WB2). */
+export const vergleiche = (quelle: string): string => quelle.replace(/<=/g, "\\le ").replace(/>=/g, "\\ge ");
+
 function renderFormelNeu(quelle: string, anzeige: boolean, vertrauen: Vertrauen): string {
   try {
-    return katex.renderToString(quelle, katexOptionen(anzeige, false, vertrauen));
+    return katex.renderToString(vergleiche(quelle), katexOptionen(anzeige, false, vertrauen));
   } catch {
     // throwOnError:false covers parse errors; this catches the rest (e.g. too many
     // macro expansions) so a bad formula never takes the view down.

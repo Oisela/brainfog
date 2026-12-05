@@ -4,6 +4,12 @@
   position: absolute;
   left: 0;
   top: 0;
+  /* Above a chosen tile too, which lies in front of the others (`data-vorn`). */
+  z-index: var(--z-leiste);
+}
+/* The chosen tile in front of the others (feedback 5. 12., BrettFlaeche.tsx). */
+.brett-el[data-vorn] {
+  z-index: var(--z-inhalt);
 }
 /* The slot at the top right corner of a tile (karten.tsx): inside the corner, its parts in a row. */
 .brett-kachel-platz {
