@@ -16,6 +16,7 @@ const css = readFileSync(`${import.meta.dirname}/loesungsblatt.css`, "utf8");
 
 const aufrufe: { befehl: string; args: Record<string, unknown> }[] = [];
 let blatt: Loesungsblatt;
+let naechsteImTeil = false;
 let verlauf: (() => void) | undefined;
 const gezeigt: unknown[][] = [];
 
@@ -35,6 +36,11 @@ vi.mock("@tauri-apps/api/core", () => ({
       return structuredClone(blatt);
     }
     // As the core's `uebung::aufdecken`: the next covered run of one layer opens.
+    // As the core's `uebung::aufdecken_vorschau`, with the part the exercise is at: here its last line.
+    if (befehl === "loesungsblatt_naechste_stufe") {
+      const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen).filter((z) => z.verdeckt);
+      return naechsteImTeil ? zeilen.slice(-1).map((z) => z.id) : zeilen.slice(0, 1).map((z) => z.id);
+    }
     if (befehl === "loesungsblatt_aufdecken") {
       const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
       const i = zeilen.findIndex((z) => z.verdeckt);
@@ -107,12 +113,24 @@ describe("Kachel loesungsblatt", () => {
     expect(box.querySelector(".lb-zeile .katex")).toBeNull();
     expect(q(".lb-aufdecken").textContent).toContain("Ansatz");
     await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
-    expect(aufrufe.at(-1)).toEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
+    expect(aufrufe).toContainEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
     expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length - 2);
     expect(q(".lb-aufdecken").textContent).toContain("Zwischenschritt");
     await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
     expect(alle(".lb-verdeckt")).toHaveLength(0);
     expect(box.querySelector(".lb-aufdecken")).toBeNull();
+  });
+
+  it("LZ1: the button names the stage of the part the exercise is at, not the first covered line of the sheet", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < zeilen.length - 1 ? "ansatz" : "ergebnis" }));
+    naechsteImTeil = true;
+    try {
+      await zeige();
+      expect(q(".lb-aufdecken").textContent).toContain("Ergebnis");
+    } finally {
+      naechsteImTeil = false;
+    }
   });
 
   it("UK1: the foot of the solution tile carries the buttons of the exercise, for the board it lies on", async () => {

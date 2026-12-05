@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
-import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
+import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
@@ -58,10 +58,13 @@ const UEBERSCHRIFT = {
 };
 const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
 
-/** The next covered line of the sheet, for the button's label (LZ1); `null` when all are open. */
-export function naechsteVerdeckte(blatt: Loesungsblatt): BlattZeile | null {
-  for (const a of blatt.abschnitte) for (const z of a.zeilen) if (z.verdeckt) return z;
-  return null;
+/**
+ * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
+ * of the part the exercise is at), else the first covered line of the sheet; `null` when all are open.
+ */
+export function naechsteVerdeckte(blatt: Loesungsblatt, stufe?: string[] | null): BlattZeile | null {
+  const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+  return zeilen.find((z) => z.verdeckt && z.id === stufe?.[0]) ?? zeilen.find((z) => z.verdeckt) ?? null;
 }
 
 /** Writing his notes (0.8.21, A2b): a new one at a line, or his own changed (`null` takes it away). */
@@ -129,6 +132,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [gespeichert, setGespeichert] = useState<{ art: "laeuft" } | { art: "da"; pfad: string } | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
   const [deckt, setDeckt] = useState(false);
+  const [stufe, setStufe] = useState<string[] | null>(null);
   const brett = useContext(BrettKontext)?.id ?? null;
 
   useEffect(() => {
@@ -156,6 +160,20 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   }, [el.ziel]);
 
   const blatt = lage.art === "da" ? lage.blatt : null;
+
+  // LZ1: which stage the next click opens, asked of the core whenever the sheet changes.
+  const verdeckt = !!blatt && naechsteVerdeckte(blatt) !== null;
+  useEffect(() => {
+    if (!blatt || !verdeckt) return setStufe(null);
+    let weg = false;
+    loesungsblattNaechsteStufe(blatt.id).then(
+      (ids) => !weg && setStufe(ids),
+      () => {},
+    );
+    return () => {
+      weg = true;
+    };
+  }, [blatt, verdeckt]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {
@@ -228,7 +246,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     );
   }
 
-  const naechste = naechsteVerdeckte(blatt);
+  const naechste = naechsteVerdeckte(blatt, stufe);
   return (
     <div
       ref={flaeche}

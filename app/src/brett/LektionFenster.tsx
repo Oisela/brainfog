@@ -15,6 +15,7 @@ import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
+import { tutorWartet } from "./wartet";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
@@ -392,7 +393,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       // 0.8, I3: when the brain filled a prior-knowledge slip, Hans asks first before step 1.
       const z = await zettelApi.stand(b.kopf.id).catch(() => null);
       // The slip's own buttons set Hans' sentence (ZettelKnoepfe).
-      if (!(z?.zettelart === "vorwissen" && z.offen)) await planWeiter(b.kopf.id);
+      // SL2: from another page the tutor does not start to talk; it begins when he is on the page Tutor.
+      if (!(z?.zettelart === "vorwissen" && z.offen)) await tutorWartet.starte(b.kopf.id, () => planWeiter(b.kopf.id));
     } catch (e) {
       if (!offen.current) return;
       setLauf({ art: "bereit", v });

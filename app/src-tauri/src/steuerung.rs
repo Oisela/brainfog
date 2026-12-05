@@ -2,7 +2,7 @@
 //! this only reads the clock and translates errors.
 
 use chrono::{DateTime, FixedOffset, Local};
-use lern_core::steuerung::{self, SteuerLage};
+use lern_core::steuerung::{self, AlteAufgabe, SteuerLage};
 use lern_core::stunde::{self, Stunde};
 use lern_core::Id;
 use tauri::State;
@@ -54,6 +54,17 @@ pub async fn steuerung_probe(
     probe: String,
 ) -> Result<SteuerLage, String> {
     probe_von(&state, Local::now().fixed_offset(), &probe)
+}
+
+/// Old tasks that come again for due topics (0.8.5): the core's list, one per topic.
+#[tauri::command]
+pub async fn uebungen_wiederholen(
+    state: State<'_, AppState>,
+    fach: Option<String>,
+) -> Result<Vec<AlteAufgabe>, String> {
+    let vault = aktueller_vault(&state)?;
+    steuerung::aufgaben_wiederholen(&vault, Local::now().fixed_offset(), fach.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 /// The start card of the tutor (UI-G-3): the start package of the core, unchanged.

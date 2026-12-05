@@ -87,6 +87,13 @@ fn his_formula_matches_a_covered_line_written_a_little_differently() {
         "$(\\frac{\\partial S}{\\partial V})_T=(\\frac{\\partial p}{\\partial T})_V$",
         a[4]
     ));
+    let mut bruch = a[1].clone();
+    bruch.fassung.inhalt = Inhalt::Formel {
+        formel: "$E = \\frac{1}{2m}$".into(),
+        nr: None,
+    };
+    assert!(passt("$E=\\frac{1}{2m}$", &bruch));
+    assert!(!passt("$E = \\frac{12}{m}$", &bruch));
     // A link of a chain.
     assert!(passt("$b = c$", a[2]) && !passt("$b = c$", a[3]));
     assert!(!passt("$x = y$", a[3]) && !passt("", a[3]));

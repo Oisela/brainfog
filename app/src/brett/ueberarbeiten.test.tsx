@@ -1,0 +1,61 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { BrettStand } from "../../../typen/BrettStand";
+import type { Ueberarbeitung } from "../../../typen/Ueberarbeitung";
+import { Ueberarbeiten } from "./ueberarbeiten.platz";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const STAND: BrettStand = { id: "B", titel: "Gauß", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+const KISTEN = new Map([["K", { x: 10, y: 20, b: 300, h: 80 }]]);
+
+let box: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  box = document.createElement("div");
+  document.body.append(box);
+  root = createRoot(box);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  box.remove();
+});
+
+const zeige = async (u: Ueberarbeitung, ablauf = "lektion") => {
+  vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+    if (befehl === "wb_ueberarbeitung") return u;
+    if (befehl === "tutor_lektion_stand") return { plan: "P", ablauf, schritte: [], fertig: false, selbst: true };
+    return null;
+  });
+  await act(async () => root.render(<Ueberarbeiten stand={STAND} kisten={KISTEN} />));
+  await act(async () => {});
+};
+
+describe("Kachel überarbeiten (KU1)", () => {
+  it("veils a tile in work over its whole box", async () => {
+    await zeige({ in_arbeit: ["K"] });
+    const s = box.querySelector<HTMLElement>(".ueberarbeiten-schleier");
+    expect(s?.style.width).toBe("300px");
+    expect(s?.textContent).toContain("neu gezeichnet");
+    expect(box.textContent).not.toContain("Von hier weiter");
+  });
+
+  it("offers „Von hier weiter“ under a redrawn tile in a lesson, and sets the lesson back to it", async () => {
+    await zeige({ in_arbeit: [], fertig: "K" });
+    const knopf = [...box.querySelectorAll("button")].find((b) => b.textContent === "Von hier weiter");
+    expect(knopf).toBeDefined();
+    await act(async () => knopf!.click());
+    expect(invoke).toHaveBeenCalledWith("wb_ab_kachel", { brett: "B", kachel: "K" });
+  });
+
+  it("has no „Von hier weiter“ outside a lesson", async () => {
+    await zeige({ in_arbeit: [], fertig: "K" }, "uebung");
+    expect(box.textContent).not.toContain("Von hier weiter");
+  });
+});

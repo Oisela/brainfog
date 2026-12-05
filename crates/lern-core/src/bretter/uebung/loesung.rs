@@ -219,24 +219,25 @@ pub(super) fn teil_zeilen<'a>(
     eigene
 }
 
-/// LaTeX as compared: without `$`, spaces, `\left`/`\right`, spacing commands, braces and a
-/// closing full stop or comma, so the same formula typed a little differently still matches.
+/// LaTeX as compared: without `$`, spaces, `\left`/`\right` and spacing commands, and without a
+/// closing full stop or comma. Braces stay: they carry the structure (`\frac{1}{2m}` is not
+/// `\frac{12}{m}`).
 fn normal(f: &str) -> String {
     let mut s = f.trim().trim_matches('$').to_string();
     for weg in [
         "\\left",
         "\\right",
+        "\\displaystyle",
+        "\\qquad",
+        "\\quad",
         "\\,",
         "\\;",
         "\\!",
         "\\:",
-        "\\quad",
-        "\\qquad",
-        "\\displaystyle",
     ] {
         s = s.replace(weg, "");
     }
-    s.retain(|c| !c.is_whitespace() && c != '{' && c != '}');
+    s.retain(|c| !c.is_whitespace());
     s.trim_end_matches(['.', ',']).to_string()
 }
 
