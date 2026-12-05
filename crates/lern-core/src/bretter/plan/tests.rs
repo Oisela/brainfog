@@ -2814,6 +2814,64 @@ fn the_order_asks_for_the_sketch_and_the_arc_by_closeness() {
     );
 }
 
+/// LK2: with a sketch the order of each step carries goal, role and hurdle, the example is shown
+/// whole, the lesson stops only where he acts, and the test comes before the summary.
+#[test]
+fn with_a_sketch_each_step_gets_its_role_and_the_end_asks_the_probe() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(SKIZZE_PLAN).unwrap(), um()).unwrap();
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        a1.contains("Sag in einem Satz, was er am Ende kann und womit ihr anfangt."),
+        "{a1}"
+    );
+    assert!(
+        a1.contains("Ziel der Lektion: Er berechnet das Feld"),
+        "{a1}"
+    );
+    assert!(a1.contains("Rolle dieses Schritts: bild"), "{a1}");
+    assert!(a1.contains("Hürde: "), "{a1}");
+    assert!(a1.contains("Bild: Zylinder um die Linie"), "{a1}");
+    assert!(!a1.contains("Weiter drückt er"), "{a1}");
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(!a2.contains("Rolle dieses Schritts"), "{a2}");
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a3.contains("Führ das Beispiel der Skizze ganz vor"), "{a3}");
+    assert!(a3.contains("Beispiel | Variante: Linienladung"), "{a3}");
+    let mut letzte = weiter(&v, &b.kopf.id, um()).unwrap();
+    // Further parts of the last step may come first; the end is the order after the last one.
+    while !letzte.contains("letzte Schritt") {
+        letzte = weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    assert!(
+        letzte.contains("Das Feld einer Ebene allein berechnen"),
+        "{letzte}"
+    );
+    assert!(
+        letzte.find("Probe").unwrap() < letzte.find("`abschluss_festhalten`").unwrap(),
+        "{letzte}"
+    );
+
+    // Without a sketch everything stays as it was.
+    let (_d2, _dr2, v2, vid2) = vault();
+    let w2 = LektionWunsch {
+        quellen: vec![kennung(&v2, vid2, "T3/Skriptum/Elektrostatik.pdf")],
+        ..w
+    };
+    let b2 = beginne(&v2, &w2, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let o = weiter(&v2, &b2.kopf.id, um()).unwrap();
+    assert!(o.contains("Sag in einem Satz, wie es heißt"), "{o}");
+    assert!(o.contains("Weiter drückt er"), "{o}");
+    assert!(!o.contains("Ziel der Lektion"), "{o}");
+}
+
 /// LK4: the order to prepare carries how he learns (the profile without the short memory's parts)
 /// and, without one clear topic, still asks for `lernstand`.
 #[test]
@@ -2842,4 +2900,46 @@ fn preparing_carries_the_learning_profile() {
     );
     assert!(!a.contains("- kurz"), "{a}");
     assert!(a.contains("Hol zuerst von selbst mit `lernstand`"), "{a}");
+}
+
+/// LK2: the roles `selbst` and `probe` hand the step to him: the Variante or the probe as a task,
+/// nothing explained ahead, and the block stops there.
+#[test]
+fn the_roles_selbst_and_probe_hand_the_step_to_him() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Beispiel: Linienladung | Ladung auf einer Ebene\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n\
+        1. [beispiel] Vorgeführt\n\
+        2. [selbst] Er rechnet\n\
+        3. [probe] Zum Schluss";
+    let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a1.contains("Führ das Beispiel der Skizze ganz vor"), "{a1}");
+    assert!(a1.contains("dann geht es von selbst weiter"), "{a1}");
+    assert!(!a1.contains("halte an"), "{a1}");
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a2.contains("Rolle dieses Schritts: selbst"), "{a2}");
+    assert!(
+        a2.contains("Er ist dran: stell die Variante des Beispiels als Aufgabe"),
+        "{a2}"
+    );
+    assert!(a2.contains("erkläre nichts vorweg"), "{a2}");
+    assert!(a2.contains("Variante: Linienladung"), "{a2}");
+    assert!(a2.contains("halte an und warte auf ihn"), "{a2}");
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a3.contains("Rolle dieses Schritts: probe"), "{a3}");
+    assert!(
+        a3.contains("Stell die Probe der Skizze als Aufgabe"),
+        "{a3}"
+    );
+    assert!(a3.contains("halte an und warte auf ihn"), "{a3}");
 }

@@ -1717,6 +1717,33 @@ pub(super) struct Lauf {
     pub(super) theorie_zuerst: bool,
     /// The steps he had right at the start (K7b).
     sitzen: Vec<usize>,
+    /// The lesson sketch of this plan (LK2), from its `wb_skizze`.
+    skizze: Option<Lehrskizze>,
+}
+
+/// The sketch the tutor wrote for `plan`, from the newest `wb_skizze` of it; `None` without one.
+fn skizze_aus_log(log: &[Map<String, Value>], plan: &Value) -> Option<Lehrskizze> {
+    let e = log.iter().rev().find(|e| {
+        e.get("art").and_then(Value::as_str) == Some("wb_skizze") && e.get("plan") == Some(plan)
+    })?;
+    let text = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+    Some(Lehrskizze {
+        ziel: text("ziel")?,
+        start: text("start"),
+        huerde: text("huerde"),
+        bild: text("bild"),
+        beispiel: text("beispiel"),
+        probe: text("probe"),
+        rollen: e
+            .get("rollen")
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .map(|r| r.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
 }
 
 pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
@@ -1765,6 +1792,7 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
             .unwrap_or(true),
         theorie_zuerst: lies("theorie_zuerst").as_bool().unwrap_or(false),
         sitzen: serde_json::from_value(lies("sitzen")).unwrap_or_default(),
+        skizze: skizze_aus_log(&log, &plan),
     }))
 }
 
@@ -1809,7 +1837,19 @@ fn schluss(vault: &Vault, brett: &str, l: &Lauf) -> Result<String> {
     if l.ablauf == "frei" {
         return Ok(ENDE_FREI.into());
     }
-    Ok(format!("{ENDE}{}", haengen_zeile(vault, brett)?))
+    // LK2: the sketch's test comes first, as a question; summed up only after his answer.
+    let probe = l
+        .skizze
+        .as_ref()
+        .and_then(|k| k.probe.as_deref())
+        .map_or(String::new(), |p| {
+            format!(
+                "Stell vorher die Probe der Lehrskizze als eine Frage an ihn (`frage_stellen`, \
+                 `form` „kontrollfrage“ oder `frage_offen`): „{p}“. Zusammengefasst wird erst \
+                 nach seiner Antwort. "
+            )
+        });
+    Ok(format!("{probe}{ENDE}{}", haengen_zeile(vault, brett)?))
 }
 
 /// Text for the `falsch` („Das lief falsch“) tile of a `zusammenfassen` block, computed purely
@@ -2470,12 +2510,59 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         }
         false => "Erkläre genau das mit einem Block (`brett_block`)",
     };
+    // LK2: with a sketch the role of the step says how it goes; it stops only where he is to act
+    // (`selbst`, `probe`), else the block runs on by itself (LA1). Without a sketch as before.
+    let rolle = l
+        .skizze
+        .as_ref()
+        .and_then(|k| k.rollen.get(s))
+        .map(String::as_str)
+        .unwrap_or_default();
+    let (erklaere, schluss_satz) = match (&l.skizze, rolle) {
+        (None, _) => (erklaere.to_string(), "dann halte an: Weiter drückt er."),
+        (Some(_), "beispiel") => (
+            "Führ das Beispiel der Skizze ganz vor (`brett_block`)".to_string(),
+            "dann geht es von selbst weiter.",
+        ),
+        (Some(_), "selbst") => (
+            "Er ist dran: stell die Variante des Beispiels als Aufgabe (`brett_block`), erkläre \
+             nichts vorweg"
+                .to_string(),
+            "dann halte an und warte auf ihn.",
+        ),
+        (Some(_), "probe") => (
+            "Stell die Probe der Skizze als Aufgabe (`brett_block`), erkläre nichts vorweg"
+                .to_string(),
+            "dann halte an und warte auf ihn.",
+        ),
+        (Some(_), _) => (erklaere.to_string(), "dann geht es von selbst weiter."),
+    };
     let mut auftrag = format!(
-        "Schritt {} von {}: „{}“{teil}. {erklaere}, dann halte an: Weiter drückt er.{stil}",
+        "Schritt {} von {}: „{}“{teil}. {erklaere}, {schluss_satz}{stil}",
         s + 1,
         l.schritte.len(),
         schritt.titel,
     );
+    if let Some(k) = &l.skizze {
+        let mut zeilen = vec![format!("Ziel der Lektion: {}", k.ziel)];
+        if !rolle.is_empty() {
+            zeilen.push(format!("Rolle dieses Schritts: {rolle}"));
+        }
+        if let Some(h) = &k.huerde {
+            zeilen.push(format!("Hürde: {h}"));
+        }
+        if rolle == "bild" {
+            if let Some(b) = &k.bild {
+                zeilen.push(format!("Bild: {b}"));
+            }
+        }
+        if matches!(rolle, "beispiel" | "selbst") {
+            if let Some(b) = &k.beispiel {
+                zeilen.push(format!("Beispiel | Variante: {b}"));
+            }
+        }
+        auftrag.push_str(&format!("\n{}.", zeilen.join(". ")));
+    }
     let mut namen = Vec::new();
     for q in &l.quellen {
         let Some(id) = q.datei.as_deref() else {
@@ -2507,9 +2594,13 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
             (false, Some(w)) => format!("dabei: {} ({w})", namen.join(", ")),
             (false, None) => format!("dabei: {}", namen.join(", ")),
         };
+        let satz = match &l.skizze {
+            Some(_) => "Sag in einem Satz, was er am Ende kann und womit ihr anfangt.",
+            None => "Sag in einem Satz, wie es heißt und was dabei ist.",
+        };
         auftrag = format!(
             "Go: Die Lektion beginnt auf dem neuen Whiteboard „{titel}“ (`brett` {brett}), \
-             {dabei}. Sag in einem Satz, wie es heißt und was dabei ist.\n{einstieg}{auftrag}",
+             {dabei}. {satz}\n{einstieg}{auftrag}",
             titel = kopf.titel,
             einstieg = einstieg_zeilen(vault, brett, &l.plan)?,
         );
