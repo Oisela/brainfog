@@ -1383,6 +1383,10 @@ pub trait Ausgabe: Send + Sync {
     fn uebrig(&self) -> usize;
     fn rate(&self) -> u32;
     fn still(&self);
+    /// Paused by him (VP1): the wait for the sentence's end waits with it.
+    fn pausiert(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(feature = "sprache")]
@@ -1401,6 +1405,9 @@ impl Ausgabe for Wiedergabe {
     }
     fn still(&self) {
         Wiedergabe::still(self)
+    }
+    fn pausiert(&self) -> bool {
+        Wiedergabe::pausiert(self)
     }
 }
 
@@ -1484,7 +1491,7 @@ fn warte(
 ) {
     let rate = ausgabe.rate().max(1);
     let laenge = ausgabe.uebrig() as f64 / f64::from(rate);
-    let frist = std::time::Instant::now() + Duration::from_secs_f64(laenge) + NACHLAUF;
+    let mut frist = std::time::Instant::now() + Duration::from_secs_f64(laenge) + NACHLAUF;
     let uebergabe = (f64::from(rate) * UEBERGABE.as_secs_f64()) as usize;
     let eigen = || {
         sperre(slot)
@@ -1494,7 +1501,10 @@ fn warte(
     let mut weiter = Some(weiter);
     while !abbruch.gesetzt() && ausgabe.uebrig() > 0 && std::time::Instant::now() < frist && eigen()
     {
-        if ausgabe.uebrig() <= uebergabe {
+        if ausgabe.pausiert() {
+            // Paused, the sentence keeps its place: neither the deadline nor the next one comes.
+            frist += Duration::from_millis(10);
+        } else if ausgabe.uebrig() <= uebergabe {
             if let Some(w) = weiter.take() {
                 abbruch.auslauf.store(true, Ordering::SeqCst);
                 let _ = w.send(());
@@ -1614,12 +1624,33 @@ pub async fn stimme_still(state: State<'_, LiveState>) -> Result<(), String> {
     state.messung.abbruch("nutzer");
     sperre(&state.vorlauf).clear();
     verstumme(&state.satz);
+    // A paused voice that is stopped must not hold the next one.
+    if let Some(w) = sperre(&state.wach).as_ref() {
+        w.pausiere(false);
+    }
     Ok(())
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
 pub async fn stimme_still() -> Result<(), String> {
+    Err(NICHT_EINGEBAUT.to_string())
+}
+
+/// Pauses the voice where it is, or lets it go on from the same place (VP1). The sentence waiting
+/// on it waits too, so the board and the next sentences hold as well.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn stimme_pause(state: State<'_, LiveState>, an: bool) -> Result<(), String> {
+    if let Some(w) = sperre(&state.wach).as_ref() {
+        w.pausiere(an);
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn stimme_pause(_an: bool) -> Result<(), String> {
     Err(NICHT_EINGEBAUT.to_string())
 }
 
@@ -1984,6 +2015,59 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(beginn.elapsed() >= NACHLAUF, "{:?}", beginn.elapsed());
+    }
+
+    /// Speakers that hold half a second of voice until the test lets it play out.
+    #[derive(Default)]
+    struct Halt {
+        pausiert: AtomicBool,
+        gehoert: AtomicBool,
+    }
+
+    impl Ausgabe for Halt {
+        fn gib(&self, _pcm: &[f32]) {}
+        fn uebrig(&self) -> usize {
+            if self.gehoert.load(Ordering::SeqCst) {
+                0
+            } else {
+                500
+            }
+        }
+        fn rate(&self) -> u32 {
+            1_000
+        }
+        fn still(&self) {}
+        fn pausiert(&self) -> bool {
+            self.pausiert.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn a_paused_sentence_outlasts_its_deadline_and_asks_for_no_next_one() {
+        let slot: Satz = Arc::default();
+        let abbruch = Arc::new(Abbruch::default());
+        *sperre(&slot) = Some(Arc::clone(&abbruch));
+        let halt = Arc::new(Halt::default());
+        halt.pausiert.store(true, Ordering::SeqCst);
+        let (weiter, mut naechster) = tokio::sync::oneshot::channel::<()>();
+        let lauf = {
+            let (slot, abbruch, halt) =
+                (Arc::clone(&slot), Arc::clone(&abbruch), Arc::clone(&halt));
+            std::thread::spawn(move || warte(&slot, &abbruch, halt.as_ref(), weiter))
+        };
+        // Its length plus NACHLAUF is 1.5 s: paused, it is still there after that.
+        std::thread::sleep(Duration::from_millis(1_800));
+        assert!(!lauf.is_finished(), "the pause holds the sentence");
+        assert!(
+            naechster.try_recv().is_err(),
+            "no next sentence while paused"
+        );
+        halt.pausiert.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(naechster.try_recv().is_ok(), "on again, the handover comes");
+        halt.gehoert.store(true, Ordering::SeqCst);
+        lauf.join().unwrap();
+        assert!(sperre(&slot).is_none());
     }
 
     /// Speakers that play one sample per millisecond from the start of the test.

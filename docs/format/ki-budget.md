@@ -18,6 +18,22 @@ Additiv seit 6. 11., keine Versionserhöhung. Ergänzt „KI-Budget (`ki.json`)�
 
 Ein anderer Wert macht `ki.json` unlesbar wie ein falsches `budget_usd`.
 
+## Beginn des Zeitraums
+Additiv seit 5. 12., keine Versionserhöhung („ich muss angeben können, wann das Budget anfängt und wann es erneuert wird“). Der optionale Schlüssel `zeitraum_start` sagt, wo der Zeitraum beginnt:
+
+```json
+{
+  "budget_usd": 5,
+  "zeitraum": "woche",
+  "zeitraum_start": 3
+}
+```
+
+- Bei `"woche"` der Wochentag, 1 (Montag) bis 7 (Sonntag). Bei `"monat"` der Tag im Monat, 1 bis 28 (nie später, damit jeder Monat ihn hat).
+- **Fehlt der Schlüssel** (jede `ki.json` vor dem 5. 12.): Montag und der 1., wie bisher. Die App schreibt ihn nicht, solange der Standard gilt, und löscht ihn beim Wechsel von Woche auf Monat und zurück.
+- Ein Wert außerhalb wird beim Rechnen in den Bereich gezogen, damit eine von Hand geänderte Datei das Budget nicht kaputt macht. Die App selbst lehnt ihn ab.
+- Der Zeitraum läuft vom letzten Beginn bis vor dem nächsten. Das Budget wird „erneuert am“ Beginn des nächsten Zeitraums; den Tag rechnet `lern-core` (`Budgetstand.erneuert_am`).
+
 ## Rechnung
 Gespeichert wird nur die Einstellung, nie ein Verbrauch oder ein Stand je Zeitraum. Ausgegeben im Zeitraum ist dieselbe Summe wie bisher, nur über die Ereignisse in `ausgaben/`, deren Tag in den laufenden Zeitraum fällt. Der Tag eines Ereignisses ist das Datum seines Zeitstempels `t` in dessen eigenem Versatz, wie bei der Lernzeit: Ein Aufruf am 1. um 00:30 in Wien gehört zum neuen Monat, auch wenn in UTC noch der Vortag ist. Der laufende Zeitraum ergibt sich aus dem heutigen Datum des Geräts. Mit dem neuen Zeitraum beginnt die Summe also von selbst bei 0.
 
