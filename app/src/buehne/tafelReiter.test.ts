@@ -30,4 +30,16 @@ describe("tafelReiter", () => {
     tafelReiter.frueher([t("A")]);
     expect(tafelReiter.stand()).toEqual({ tafeln: [t("A"), t("B")], pos: 1, neu: true });
   });
+
+  it("moves a tafel that comes again to the end and counts it, so the frame loads its newest version", () => {
+    tafelReiter.nimm(t("A"));
+    tafelReiter.nimm(t("B"));
+    expect(tafelReiter.fassung("A")).toBe(0);
+    tafelReiter.nimm({ ...t("A"), titel: "A, weiter" });
+    expect(tafelReiter.stand().tafeln.map((x) => x.titel)).toEqual(["Tafel B", "A, weiter"]);
+    expect(tafelReiter.fassung("A")).toBe(1);
+    expect(tafelReiter.fassung("B")).toBe(0);
+    tafelReiter.leere();
+    expect(tafelReiter.fassung("A")).toBe(0);
+  });
 });
