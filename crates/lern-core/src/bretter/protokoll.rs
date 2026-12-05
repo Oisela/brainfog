@@ -504,6 +504,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     ),
     // 0.8.21, T1b: on „schau“ the tutor got this picture of the board (`anhang/wb/…`).
     ("wb_schau", &[BRETT, ("bild", F::Text(MAX_TEXT))], &[]),
+    // KU1: he asked to redraw this tile; it is in work until the tutor's next block.
+    ("wb_ueberarbeite", &[BRETT, KACHEL], &[]),
     // 0.7, K6b: „selbst / nur zeigen“ changed during the exercise.
     ("wb_selbst", &[BRETT, PLAN, ("selbst", F::Bool)], &[]),
     // Started in the chat, before Go: no board yet; the app opens the window on `datei`.
@@ -2045,6 +2047,7 @@ mod tests {
             json!({"art": "wb_aufgeraeumt_zurueck", "brett": brett}),
             json!({"art": "wb_handschrift_ungelesen", "brett": brett, "striche": [frage]}),
             json!({"art": "wb_schau", "brett": brett, "bild": "anhang/wb/x.png"}),
+            json!({"art": "wb_ueberarbeite", "brett": brett, "kachel": kachel}),
             json!({"art": "wb_selbst", "brett": brett, "plan": plan, "selbst": false}),
             json!({"art": "wb_uebung_start", "datei": DATEI, "blatt": "Blatt 5.pdf",
                 "cortex": "09-Theoretische Physik III"}),

@@ -2468,6 +2468,7 @@ mod sammeln;
 pub mod schau;
 pub mod sprechen;
 mod stunde;
+pub mod ueberarbeiten;
 pub mod uebung;
 pub mod vorab;
 pub mod vorbereitung;
