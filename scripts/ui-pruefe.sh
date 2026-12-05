@@ -70,7 +70,7 @@ fi
 ist_fixed_ausnahme() {
   local datei="$1"
   case "$datei" in
-    */feedback/*|*/tutor/*|*/sprache/*|*/pomodoro/pausen.css|*/bild/bild.css)
+    */feedback/*|*/tutor/*|*/sprache/*|*/pomodoro/pausen.css|*/bild/bild.css|*/applet/tafel-rahmen.css)
       return 0
       ;;
     *)

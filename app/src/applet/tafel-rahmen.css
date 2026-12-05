@@ -49,3 +49,18 @@ body {
   font-size: var(--t-s);
   line-height: var(--lh-s);
 }
+
+/* A heavy animation was paused (tafel-rahmen.js): it says so and offers to go on. */
+.tafel-pause {
+  position: fixed;
+  inset: auto var(--s4) var(--s4) auto;
+  z-index: var(--z-schwebend);
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-md);
+}
