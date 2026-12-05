@@ -803,7 +803,7 @@ impl Zustand {
             };
             let farbe = match felder.get("farbe") {
                 None => v.farbe,
-                wert => wahl(wert, FARBE_FEHLER)?,
+                wert => lesbare_farbe(wert),
             };
             let seite = match felder.get("seite") {
                 None => v.seite,
@@ -873,7 +873,7 @@ impl Zustand {
             Some(t) => Some(verbindung_text(t)?),
         };
         let richtung = wahl(e.get("richtung"), RICHTUNG_FEHLER)?;
-        let farbe = wahl(e.get("farbe"), FARBE_FEHLER)?;
+        let farbe = lesbare_farbe(e.get("farbe"));
         let seite = wahl(e.get("seite"), SEITE_FEHLER)?;
         self.vergeben.insert(id.to_string());
         self.verbindung_pos
@@ -924,6 +924,12 @@ fn wahl<T: serde::de::DeserializeOwned>(
             .map(Some)
             .map_err(|_| fehler.into()),
     }
+}
+
+/// The colour of a connection as read: a word this version does not know (from a newer one) draws
+/// like no colour, as at an element; writing refuses it before (`anhaengen`).
+fn lesbare_farbe(wert: Option<&Value>) -> Option<Farbe> {
+    wert.and_then(|w| serde_json::from_value(w.clone()).ok())
 }
 
 fn ist_bekannt(element: &Map<String, Value>) -> bool {
@@ -1980,12 +1986,22 @@ fn pruefe_eines(
                 }
             }
         }
+        "brett_verbinde" => {
+            if !farbe_bekannt(ereignis) {
+                return Err(nein(FARBE_FEHLER));
+            }
+        }
         "brett_aendere" => {
             let id = ereignis
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let felder = ereignis.get("felder").and_then(Value::as_object);
+            if let (true, Some(f)) = (zustand.verbindung_pos.contains_key(id), felder) {
+                if !farbe_bekannt(f) {
+                    return Err(nein(FARBE_FEHLER));
+                }
+            }
             if let (Some(el), Some(f)) = (zustand.element(id), felder) {
                 if !ist_bekannt(&el.element) {
                     return Err(nein("Diese Version kennt die `art` des Elements nicht."));

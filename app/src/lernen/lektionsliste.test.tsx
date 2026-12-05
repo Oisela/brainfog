@@ -222,11 +222,27 @@ describe("StartWahl", () => {
     // No stage colors: the letters are plain, not stage marks.
     expect(v.wurzel.querySelector(".mk")).toBeNull();
     await klick(v.knopf("Mit Hilfe"));
-    expect(onStart).toHaveBeenCalledWith("H");
+    expect(onStart).toHaveBeenCalledWith("H", "voll");
     // `wo_bin_ich` hears of the lesson before it starts.
     expect(appZustand().lektion).toEqual({ id: gitter.id, schritt: null });
     v.weg();
     expect(appZustand().lektion).toBeNull();
+  });
+
+  it("starts on the depth the plan suggests, and his own pick wins", async () => {
+    const onStart = vi.fn();
+    const vorschlag = { tiefe: "knapp", grund: "Die nächste Prüfung (E4) ist in 9 Tagen." } as const;
+    const v = await zeige(<StartWahl {...basis} onStart={onStart} tiefeVorschlag={vorschlag} />);
+    const gedrueckt = () => [...v.wurzel.querySelectorAll(".startwahl-tiefe button")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+    expect(gedrueckt()).toEqual(["Knapp"]);
+    expect(v.wurzel.querySelector("[data-testid=tiefe-satz]")?.textContent).toContain("Prüfung (E4) ist in 9 Tagen");
+    await klick(v.wurzel.querySelector("[data-testid=stufe-C]") as HTMLElement);
+    expect(onStart).toHaveBeenLastCalledWith("C", "knapp");
+    await klick(v.knopf("Nur das Wichtigste"));
+    expect(gedrueckt()).toEqual(["Nur das Wichtigste"]);
+    await klick(v.wurzel.querySelector("[data-testid=stufe-A]") as HTMLElement);
+    expect(onStart).toHaveBeenLastCalledWith("A", "wichtigstes");
+    v.weg();
   });
 
   it("says that starting ends another running lesson, and offers the way back", async () => {

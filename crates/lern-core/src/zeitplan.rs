@@ -144,6 +144,17 @@ pub fn alle_ziele(
     heute: NaiveDate,
     hoechstens: Option<usize>,
 ) -> Result<Vec<NaechstesZiel>> {
+    Ok(alle_ziele_mit_hinweis(vault, heute, hoechstens)?.0)
+}
+
+/// [`alle_ziele`] plus a German note when the session log could not be read. The log only feeds
+/// the plan position (start day), so an unreadable one must not fail the goals: the dates stay
+/// right and the caller says what is missing.
+pub fn alle_ziele_mit_hinweis(
+    vault: &Vault,
+    heute: NaiveDate,
+    hoechstens: Option<usize>,
+) -> Result<(Vec<NaechstesZiel>, Option<String>)> {
     let uebersicht = uebersicht::faecher(vault, heute)?;
     let pausen = crate::pause::pausen(vault)?;
     // Stable sort: among equal dates the order of the overview stays.
@@ -161,15 +172,24 @@ pub fn alle_ziele(
     kandidaten.sort_by_key(|(_, d)| *d);
     kandidaten.truncate(hoechstens.unwrap_or(usize::MAX));
     if kandidaten.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     // Without the lessons the date and the days stay right, only the plan has nothing to say.
     let lektionen = lernen::lektionen(vault).unwrap_or_default();
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?;
-    kandidaten
+    let (sitzungen, hinweis) = match log::read_all(&vault.path("sitzungen")) {
+        Ok(gelesen) => (gelesen, None),
+        Err(e) => (
+            log::LogRead::default(),
+            Some(format!(
+                "Das Sitzungs-Log war nicht lesbar ({e}); Beginn und Plan-Stand fehlen, Datum und Tage stimmen."
+            )),
+        ),
+    };
+    let ziele = kandidaten
         .into_iter()
         .map(|(fach, datum)| ziel_von(vault, fach, datum, heute, &lektionen, &sitzungen.events))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok((ziele, hinweis))
 }
 
 fn ziel_von(
@@ -377,6 +397,23 @@ mod tests {
         fach(&v, "F3", "datum: 2026-10-30\n");
         let z = naechstes_ziel(&v, tag("2026-11-01")).unwrap().unwrap();
         assert_eq!((z.fach.as_str(), z.tage_bis), ("F2", 0));
+    }
+
+    #[test]
+    fn an_unreadable_session_log_keeps_the_goals_and_says_so() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-13\n");
+        let (ziele, hinweis) = alle_ziele_mit_hinweis(&v, tag("2026-11-01"), None).unwrap();
+        assert_eq!((ziele.len(), hinweis), (1, None));
+        // A file where the log folder belongs: reading fails with an error other than "missing".
+        let pfad = v.path("sitzungen");
+        let _ = std::fs::remove_dir_all(&pfad);
+        std::fs::write(&pfad, "x").unwrap();
+        let (ziele, hinweis) = alle_ziele_mit_hinweis(&v, tag("2026-11-01"), None).unwrap();
+        assert_eq!(ziele.len(), 1);
+        assert_eq!(ziele[0].tage_bis, 12);
+        assert!(hinweis.unwrap().contains("Sitzungs-Log"));
+        assert_eq!(alle_ziele(&v, tag("2026-11-01"), None).unwrap().len(), 1);
     }
 
     #[test]

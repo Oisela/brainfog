@@ -22,6 +22,7 @@ use crate::lektion::{
 };
 use crate::log::{self, Event};
 use crate::pruefen;
+use crate::tiefe::Tiefe;
 use crate::{Id, Vault};
 
 mod note;
@@ -510,6 +511,8 @@ pub struct Sitzung<B, S> {
     lektion: Lektion,
     lektion_id: Id,
     stufe: Stufe,
+    /// How deep the learner wanted the hour (0.8.21); only logged, the tutor reads it.
+    tiefe: Tiefe,
     fruehere_starts: usize,
     sitzung: Id,
     bewerter: B,
@@ -567,6 +570,7 @@ impl<B: Bewerter, S: Senke> Sitzung<B, S> {
             lektion,
             lektion_id,
             stufe,
+            tiefe: Tiefe::default(),
             fruehere_starts,
             sitzung,
             bewerter,
@@ -584,6 +588,11 @@ impl<B: Bewerter, S: Senke> Sitzung<B, S> {
             fehler_vorher: Vec::new(),
             messgroessen: BTreeMap::new(),
         })
+    }
+
+    /// The depth of this hour; set before [`Sitzung::start`], which logs it.
+    pub fn tiefe(&mut self, tiefe: Tiefe) {
+        self.tiefe = tiefe;
     }
 
     /// The measured quantities of the lesson's applet. Without them a number
@@ -697,6 +706,7 @@ impl<B: Bewerter, S: Senke> Sitzung<B, S> {
         let mut e = self.ereignis("start", None);
         e.insert("modus".into(), "lern".into());
         e.insert("stufe".into(), self.stufe.as_str().into());
+        e.insert("tiefe".into(), self.tiefe.as_str().into());
         self.schreibe(e)?;
         self.ort = Ort::Einleitung;
         // The mask applies from the first moment the applet is visible.

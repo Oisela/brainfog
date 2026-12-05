@@ -104,6 +104,8 @@ describe("frame page", () => {
     const meta = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] ?? "";
     expect(meta).toContain("default-src 'none'");
     expect(meta).toContain("script-src 'self'");
+    // A tile calling fetch() or opening a socket gets nothing: no connect-src, so default-src 'none' applies.
+    expect(meta).not.toContain("connect-src");
     for (const o of ["tauri://localhost", "http://tauri.localhost"]) {
       expect(meta.match(/script-src [^;]*/)?.[0]).toContain(o);
       expect(meta.match(/style-src [^;]*/)?.[0]).toContain(o);

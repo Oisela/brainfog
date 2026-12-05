@@ -32,6 +32,7 @@ use crate::haenger::{self, Anzeige, Haenger, Halt, Wahl};
 use crate::lektion::{self, Fehlertyp, Stufe};
 use crate::log;
 use crate::objekte::{self, Typ};
+use crate::tiefe::Tiefe;
 use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
@@ -213,6 +214,19 @@ impl Lernsitzung {
         ab: Option<&str>,
         t: Duration,
     ) -> Result<(Self, Stand)> {
+        Self::starte_mit(vault, lektion, stufe, Tiefe::default(), ab, t)
+    }
+
+    /// Like [`Lernsitzung::starte_ab`], with the depth the learner chose for this hour (logged in
+    /// the `start` event, read by `wo_bin_ich`).
+    pub fn starte_mit(
+        vault: &Vault,
+        lektion: Id,
+        stufe: Option<Stufe>,
+        tiefe: Tiefe,
+        ab: Option<&str>,
+        t: Duration,
+    ) -> Result<(Self, Stand)> {
         let objekt = objekte::find(vault, lektion)?
             .filter(|o| o.doc.get_str("typ") == Some(Typ::Lektion.as_str()))
             .ok_or_else(|| AblaufFehler::Unpassend("Diese Lektion gibt es nicht.".into()))?;
@@ -235,6 +249,7 @@ impl Lernsitzung {
         {
             sitzung.messgroessen(meta.messgroessen);
         }
+        sitzung.tiefe(tiefe);
         sitzung.fehler_vorher(fehlertypen::fenster_im_vault(
             vault,
             chrono::Local::now().fixed_offset(),

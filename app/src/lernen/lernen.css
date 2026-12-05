@@ -813,3 +813,12 @@ button.startwahl-option.primaer:hover {
   border-radius: var(--r-md);
   color: var(--muted);
 }
+
+/* The depth of the hour, above the choice of the stage. */
+.startwahl-tiefe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s4);
+}

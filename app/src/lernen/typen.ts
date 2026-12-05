@@ -172,3 +172,12 @@ export interface AppletDaten {
   /** Absolute path of `applet.js` in the vault. */
   code: string;
 }
+
+/** How deep an hour goes (`lern_core::tiefe::Tiefe`): all with derivation, core ideas, or only what an exam asks. */
+export type Tiefe = "voll" | "knapp" | "wichtigstes";
+
+/** What the plan suggests for the depth, with its reason (`lern_core::tiefe::TiefeVorschlag`). */
+export interface TiefeVorschlag {
+  tiefe: Tiefe;
+  grund: string;
+}

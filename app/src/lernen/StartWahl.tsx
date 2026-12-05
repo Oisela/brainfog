@@ -1,11 +1,18 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { meldeStartseite } from "../buehne/zustand";
 import { laufText, STUFEN_SATZ, stufenName } from "./spieler-darstellung";
 import type { Voraussetzung } from "../../../typen/Voraussetzung";
 import { Markdown } from "../markdown/Markdown";
-import type { LektionKurz, Stand, Stufe } from "./typen";
+import type { LektionKurz, Stand, Stufe, Tiefe, TiefeVorschlag } from "./typen";
 
 const STUFEN: readonly Stufe[] = ["C", "H", "A"];
+
+/** How deep the hour goes: name and one sentence (the same words the tutor gets, `Tiefe::satz`). */
+const TIEFEN: readonly { tiefe: Tiefe; name: string; satz: string }[] = [
+  { tiefe: "voll", name: "Voll", satz: "Alles mit Herleitung." },
+  { tiefe: "knapp", name: "Knapp", satz: "Nur die Kernideen." },
+  { tiefe: "wichtigstes", name: "Nur das Wichtigste", satz: "Was eine Prüfung verlangt, ohne Herleitung." },
+];
 
 interface Props {
   lektion: LektionKurz;
@@ -19,7 +26,9 @@ interface Props {
   voraussetzungen?: readonly Voraussetzung[];
   /** Opens a node in "Gehirn". */
   onKnoten?: (id: string) => void;
-  onStart: (stufe: Stufe) => void;
+  /** What the plan suggests for the depth (an exam is near); the choice starts on it. */
+  tiefeVorschlag?: TiefeVorschlag | null;
+  onStart: (stufe: Stufe, tiefe: Tiefe) => void;
   onWeiter: () => void;
   onZurueck: () => void;
 }
@@ -29,13 +38,16 @@ interface Props {
  * level (from the progress log) is the main button. No stage colors: the letter names the mask,
  * the stages themselves are kept by the Lernzentrale for now.
  */
-export function StartWahl({ lektion, ort, laufend, zeile = null, voraussetzungen = [], onKnoten, onStart, onWeiter, onZurueck }: Props) {
+export function StartWahl({ lektion, ort, laufend, zeile = null, voraussetzungen = [], onKnoten, tiefeVorschlag = null, onStart, onWeiter, onZurueck }: Props) {
   const selbst = laufend?.lektion === lektion.id;
   const andere = laufend && !selbst ? laufend : null;
   useEffect(() => {
     meldeStartseite(lektion.id);
     return () => meldeStartseite(null);
   }, [lektion.id]);
+  // The suggestion arrives after the first render; until he picks himself it decides.
+  const [eigene, setEigene] = useState<Tiefe | null>(null);
+  const tiefe: Tiefe = eigene ?? tiefeVorschlag?.tiefe ?? "voll";
   const meta = [ort, lektion.dauer_min !== null ? `etwa ${lektion.dauer_min} min` : null].filter(Boolean).join(", ");
 
   return (
@@ -97,6 +109,20 @@ export function StartWahl({ lektion, ort, laufend, zeile = null, voraussetzungen
         </section>
       )}
       <h2 className="startwahl-frage">{selbst ? "Neu beginnen" : "Wie willst du lernen?"}</h2>
+      <div className="startwahl-tiefe" role="group" aria-label="Tiefe wählen">
+        <span className="etikett">Wie tief?</span>
+        <span className="auswahl">
+          {TIEFEN.map((t) => (
+            <button key={t.tiefe} aria-pressed={t.tiefe === tiefe} title={t.satz} onClick={() => setEigene(t.tiefe)}>
+              {t.name}
+            </button>
+          ))}
+        </span>
+        <span className="klein gedaempft" data-testid="tiefe-satz">
+          {TIEFEN.find((t) => t.tiefe === tiefe)?.satz}
+          {tiefeVorschlag && tiefeVorschlag.tiefe === tiefe && eigene === null && ` ${tiefeVorschlag.grund} Der Plan schlägt das vor.`}
+        </span>
+      </div>
       <div className="startwahl-optionen" role="group" aria-label="Stufe wählen">
         {STUFEN.map((s) => {
           const haupt = !selbst && s === lektion.stufe;
@@ -105,7 +131,7 @@ export function StartWahl({ lektion, ort, laufend, zeile = null, voraussetzungen
               key={s}
               className={haupt ? "startwahl-option primaer" : "startwahl-option"}
               data-testid={`stufe-${s}`}
-              onClick={() => onStart(s)}
+              onClick={() => onStart(s, tiefe)}
               autoFocus={haupt}
             >
               <span className="modus-zeichen" aria-hidden="true">
