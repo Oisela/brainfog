@@ -472,12 +472,17 @@ function spiele(a: Abspiel) {
   sende(ab.tafel, befehleFuer(ab.drehbuch, a.zeile));
 }
 
-/** The section's tile to the right of all that lies (rule 6), unless it lies there already. */
-async function lege(brett: string, tafel: string, api: BrettApi) {
+/**
+ * The section's tile at the room the core keeps for its step on the way (KW1/KW2: one column in plan
+ * order), else to the right of all that lies (rule 6); not when it lies there already.
+ */
+async function lege(brett: string, tafel: string, api: BrettApi, punkt: number) {
   const st = await api.lesen(brett);
   if (st.elemente.some((e) => e.art === "tafel" && e.ziel === tafel)) return;
   const rechts = Math.max(0, ...st.elemente.map((e) => ("x" in e && "b" in e && typeof e.b === "number" ? e.x + e.b + ABSTAND : 0)));
-  await api.anhaengen(brett, { art: "brett_lege", wer: "tutor", element: { art: "tafel", id: neueId(), ziel: tafel, x: rechts, y: 0, ...KACHEL } });
+  const platz = plan.stand(brett)?.schritte?.[punkt]?.weg?.platz;
+  const [x, y] = platz ?? [rechts, 0];
+  await api.anhaengen(brett, { art: "brett_lege", wer: "tutor", element: { art: "tafel", id: neueId(), ziel: tafel, x, y, ...KACHEL } });
 }
 
 export const abspiel = {
@@ -541,7 +546,7 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   await plan.lies(brett);
   if (!neu) return "nochmal";
   a.tafel = neu.tafel;
-  await lege(brett, neu.tafel, api);
+  await lege(brett, neu.tafel, api, s);
   spiele(a);
   return "gespielt";
 }

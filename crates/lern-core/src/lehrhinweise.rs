@@ -31,6 +31,29 @@ pub fn block(vault: &Vault) -> String {
     )
 }
 
+/// How often a topic of the subject `fach` came up in its past sittings (KW10); `None` when the
+/// folder of the subject cannot be read.
+pub fn relevanz(
+    vault: &Vault,
+    fach: Id,
+    thema_id: &str,
+    thema_titel: &str,
+) -> Option<crate::altpruefung::Relevanz> {
+    let (faecher, _) = crate::objekte::list(vault, crate::objekte::Typ::Fach).ok()?;
+    let ordner = faecher
+        .iter()
+        .find(|f| f.id() == Some(fach))?
+        .path
+        .parent()?
+        .to_path_buf();
+    let (pruefungen, _) = crate::altpruefung::lade_fach(&ordner).ok()?;
+    Some(crate::altpruefung::relevanz(
+        &pruefungen,
+        thema_id,
+        thema_titel,
+    ))
+}
+
 /// The line „Prüfung“ for a topic of the subject `fach` (KW10): in how many of its past sittings
 /// it came up and as which kind of part, counted by the core. Sittings kept back count only as a
 /// number. `None` without any sitting or when the folder of the subject cannot be read.
@@ -40,15 +63,7 @@ pub fn pruefung_zeile(
     thema_id: &str,
     thema_titel: &str,
 ) -> Option<String> {
-    let (faecher, _) = crate::objekte::list(vault, crate::objekte::Typ::Fach).ok()?;
-    let ordner = faecher
-        .iter()
-        .find(|f| f.id() == Some(fach))?
-        .path
-        .parent()?
-        .to_path_buf();
-    let (pruefungen, _) = crate::altpruefung::lade_fach(&ordner).ok()?;
-    let r = crate::altpruefung::relevanz(&pruefungen, thema_id, thema_titel);
+    let r = relevanz(vault, fach, thema_id, thema_titel)?;
     if r.von == 0 {
         return None;
     }
