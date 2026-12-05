@@ -2134,6 +2134,29 @@ pub fn ziel_stand(vault: &Vault, brett: &str) -> Result<Option<&'static str>> {
     }))
 }
 
+/// KW9b: the tile the probe of the lesson's sketch was about, for `wb_abschluss`: the one a probe
+/// question points to (`nachsehen.kachel` at `frage_stellen`, `kachel` at `frage_offen`); the last
+/// probe question that names one counts. `None` without a lesson, a sketch or such a question.
+pub fn probe_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf != "frei" && l.skizze.is_some()) else {
+        return Ok(None);
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    Ok(log.iter().rev().find_map(|e| {
+        if e.get("plan") != Some(&json!(l.plan)) {
+            return None;
+        }
+        let kachel = match e.get("art").and_then(Value::as_str) {
+            Some("wb_frage") if e.get("form") == Some(&json!("probe")) => {
+                e.get("nachsehen")?.get("kachel")
+            }
+            Some("wb_frage_offen") if e.get("probe") == Some(&json!(true)) => e.get("kachel"),
+            _ => None,
+        };
+        kachel?.as_str().map(str::to_string)
+    }))
+}
+
 /// What stuck in the lesson or exercise on `brett`, computed from his answers in the log since
 /// its `wb_plan`, never from the tutor's memory (Z2: over the API he saw none of 24 answers).
 /// A question (not those at the start) right at the first try is `allein`, right later

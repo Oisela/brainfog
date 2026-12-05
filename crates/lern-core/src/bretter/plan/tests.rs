@@ -3059,6 +3059,62 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
 
+/// KW9b: the tile a probe question points to is found for the close (`wb_abschluss.kachel`): from
+/// `nachsehen.kachel` of a probe question, from `kachel` of an open one; none for another form
+/// of question, and none without a sketch.
+#[test]
+fn the_probe_names_the_tile_it_was_about() {
+    let plan_text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n1. Fluss";
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let (_d, _dr, v, _vid) = vault();
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    assert_eq!(probe_kachel(&v, &brett).unwrap(), None);
+    // Raw lines: this is about reading the log, not about what the core lets a tutor write.
+    let roh = |e: Value| {
+        crate::log::append(
+            &v.path(protokoll::ORDNER),
+            "test",
+            e.as_object().cloned().unwrap(),
+        )
+        .unwrap();
+    };
+    roh(
+        json!({"art": "wb_frage", "brett": brett, "frage": "f1", "form": "kontrollfrage",
+        "plan": b.plan, "nachsehen": {"kachel": "K-FALSCH"}}),
+    );
+    assert_eq!(probe_kachel(&v, &brett).unwrap(), None);
+    roh(
+        json!({"art": "wb_frage", "brett": brett, "frage": "f2", "form": "probe",
+        "plan": b.plan, "nachsehen": {"kachel": "K-PROBE"}}),
+    );
+    assert_eq!(
+        probe_kachel(&v, &brett).unwrap().as_deref(),
+        Some("K-PROBE")
+    );
+    roh(
+        json!({"art": "wb_frage_offen", "brett": brett, "frage": "f3", "form": "feynman",
+        "probe": true, "plan": b.plan, "kachel": "K-OFFEN"}),
+    );
+    assert_eq!(
+        probe_kachel(&v, &brett).unwrap().as_deref(),
+        Some("K-OFFEN")
+    );
+    // No sketch, no probe.
+    let (_d2, _dr2, v2, _) = vault();
+    let b2 = beginne(&v2, &w, &plan_aus("Titel: Gauß\n1. Fluss").unwrap(), um()).unwrap();
+    assert_eq!(probe_kachel(&v2, &b2.kopf.id).unwrap(), None);
+}
+
 /// KW1: each step of a lesson is a big tile on the way: its number, its main tile (the
 /// Erklärkachel laid while it ran, else the first tile of its first block), its state from the
 /// log in all four forms, and its place in one column with room kept for the steps to come.
