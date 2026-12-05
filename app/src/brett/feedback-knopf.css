@@ -4,9 +4,16 @@
   display: inline-flex;
 }
 .feedback-knopf-auf {
-  padding: 0 var(--s1);
+  /* Small and plain like the symbols of the tile bar (KD1, 5. 12.): a square with a slight corner,
+     not a round pill. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   background: var(--paper);
   color: var(--muted);
   font-size: var(--t-xs);

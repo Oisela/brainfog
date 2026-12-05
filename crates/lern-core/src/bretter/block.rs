@@ -691,6 +691,8 @@ pub fn richte_aufruf(aufruf: &mut Map<String, Value>) -> Result<(), String> {
             *f = als_eine_formel(f);
         }
     }
+    // After the marks: a formula with marks became a `zeile` above and stays single.
+    super::sammeln::formeln_sammeln(aufruf);
     Ok(())
 }
 
@@ -735,11 +737,24 @@ pub fn als_eine_formel(s: &str) -> String {
 /// The formulas of a tile, by field: what [`setzbar`] checks.
 fn formeln(el: &Map<String, Value>) -> Vec<(String, &str)> {
     match el.get("art").and_then(Value::as_str) {
-        Some("formel" | "zeile") => el
+        Some("formel" | "zeile") if el.get("zeilen").is_none() => el
             .get("formel")
             .and_then(Value::as_str)
             .map(|f| ("formel".to_string(), f))
             .into_iter()
+            .collect(),
+        // The rows of a `formel` (FG1).
+        Some("formel") => el
+            .get("zeilen")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(i, z)| {
+                z.get("formel")
+                    .and_then(Value::as_str)
+                    .map(|f| (format!("zeilen[{i}].formel"), f))
+            })
             .collect(),
         Some("rechnung") => el
             .get("zeilen")
@@ -773,7 +788,7 @@ pub fn pruefe_stelle(stand: &BrettStand, feld: &str, s: &Stelle) -> Result<(), S
             }
             None => {
                 return Err(format!(
-                    "`{feld}.zeile` gibt es nur bei `rechnung` und `tabelle`, nicht bei `{art}`. Lass `zeile` weg, dann gilt die ganze Kachel."
+                    "`{feld}.zeile` gibt es nur bei `rechnung`, `tabelle` und `formel` mit `zeilen`, nicht bei `{art}`. Lass `zeile` weg, dann gilt die ganze Kachel."
                 ))
             }
         }
