@@ -161,6 +161,12 @@ pub enum Live {
     Fertig,
     /// What was just booked in `ausgaben/`.
     Kosten(f64),
+    /// What the model read and wrote for this part of the turn (TE5): `promptTokenCount` and
+    /// `responseTokenCount` of the usage the server sent.
+    Verbrauch {
+        kontext_tokens: u64,
+        aus_tokens: u64,
+    },
 }
 
 impl GeminiLive {
@@ -420,6 +426,13 @@ pub fn live_aus(roh: &str) -> Result<Vec<Live>, HttpFehler> {
     }
     if v["usageMetadata"].is_object() {
         aus.push(Live::Kosten(live_kosten_usd(&v["usageMetadata"])));
+        // After the costs: a limit lowered mid-conversation stops there, before anything else.
+        aus.push(Live::Verbrauch {
+            kontext_tokens: v["usageMetadata"]["promptTokenCount"].as_u64().unwrap_or(0),
+            aus_tokens: v["usageMetadata"]["responseTokenCount"]
+                .as_u64()
+                .unwrap_or(0),
+        });
     }
     if inhalt["turnComplete"] == true {
         aus.push(Live::Fertig);
@@ -545,6 +558,10 @@ mod tests {
                 Live::Ton(vec![1, 2]),
                 Live::Gesagt("Der Fluss".into()),
                 Live::Kosten(0.0),
+                Live::Verbrauch {
+                    kontext_tokens: 0,
+                    aus_tokens: 0
+                },
                 Live::Fertig
             ]
         );
@@ -747,6 +764,10 @@ mod tests {
             [
                 Live::Gesagt("Hallo".into()),
                 Live::Kosten(0.0225),
+                Live::Verbrauch {
+                    kontext_tokens: 1500,
+                    aus_tokens: 1500
+                },
                 Live::Fertig
             ]
         );
