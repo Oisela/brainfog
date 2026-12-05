@@ -31,12 +31,14 @@ export interface FachGruppe {
   kapitel: KapitelGruppe[];
 }
 
-/** Learning paths, tasks (`rolle` uebung or altaufgabe) or both. */
-export type Art = "alle" | "pfade" | "aufgaben";
+/** Learning paths, tasks (`rolle` uebung or altaufgabe), old exam tasks only, or all. */
+export type Art = "alle" | "pfade" | "aufgaben" | "altaufgaben";
 
 export interface Filter {
   suche: string;
   art: Art;
+  /** Hides what is done already. */
+  nurOffen?: boolean;
 }
 
 export function istAufgabe(l: LektionKurz): boolean {
@@ -124,8 +126,19 @@ export function passt(e: Eintrag, kapitel: KapitelGruppe, suche: string): boolea
 
 /** The groups with only the matching entries; empty chapters and subjects disappear. */
 export function filtere(gruppen: readonly FachGruppe[], filter: Filter): FachGruppe[] {
-  const artPasst = (l: LektionKurz) =>
-    filter.art === "alle" || (filter.art === "aufgaben" ? istAufgabe(l) : !istAufgabe(l));
+  const artPasst = (l: LektionKurz) => {
+    if (filter.nurOffen && l.abgeschlossen) return false;
+    switch (filter.art) {
+      case "alle":
+        return true;
+      case "aufgaben":
+        return istAufgabe(l);
+      case "altaufgaben":
+        return l.rolle === "altaufgabe";
+      default:
+        return !istAufgabe(l);
+    }
+  };
   return gruppen
     .map((f) => ({
       ...f,

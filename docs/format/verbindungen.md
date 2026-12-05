@@ -62,6 +62,8 @@ Je Verbindung:
 
 **Dieselbe Wahl in den Einstellungen (0.8.22, MR1):** Einstellungen › Verbindungen › „Wer nutzt welche Verbindung“ zeigt unter „Modell und Denkstufe“ dieselben zwei Zeilen wie das Zahnrad (Gespräch, Vorbereitung); beide schreiben über dieselben Befehle dieselben Felder. Der geführte Tutor hat kein eigenes Modell in der Datei: Er wählt es je Sitzung.
 
+**Limit (0.8.22, AW1):** Meldet eine Verbindung ein Limit (Abo leer, Quote, 429; erkannt im Code in `lern_core::limit`), probiert der freie Tutor (Gespräch und Vorbereitung) dieselbe Runde auf der nächsten Verbindung in der Reihenfolge dieser Datei, die ein Gehirn ist, und sagt es in der Hinweiszeile („Weiter mit …“). Die leere Verbindung wird übersprungen, bis ihr Limit endet (die Zeit der Meldung, sonst 30 Minuten); das merkt sich die App nur, solange sie läuft, nichts davon steht in der Datei. Andere Fehler wechseln nie. Geführter Tutor und Live wechseln noch nicht.
+
 Nennt ein Tutor keine oder eine nicht vorhandene Verbindung, sagt er ruhig: „Für diesen Tutor ist keine Verbindung eingestellt …“ und bleibt grau.
 
 ## Spätere Arten

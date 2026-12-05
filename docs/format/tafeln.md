@@ -15,11 +15,16 @@ Beide Arten liegen gleich ab und werden gleich gezeigt; eine Tafel aus einer Vor
 
 - **`tafel.md`:** Frontmatter mit den Metadaten, darunter das Markup der Seite (HTML mit `<style>` und `style=`, ohne `<script>`).
   - Pflicht: `id`, `typ: tafel`, `schema: 1`, `titel` (eine Zeile, 1–200 Zeichen), `erstellt` (ISO mit Zeitzone).
-  - Optional: `thema` (ID eines Themas), `knoten` [IDs von Knoten, höchstens 20], `vorlage` (Key der Vorlage, aus der die Tafel entstand), `geruest` (nur `1`: eine [Erklärkachel](erklaerkachel.md) auf dem Grundgerüst `Erklaer`, 0.8.9).
+  - Optional: `thema` (ID eines Themas), `knoten` [IDs von Knoten, höchstens 20], `vorlage` (Key der Vorlage, aus der die Tafel entstand), `geruest` (nur `1`: eine [Erklärkachel](erklaerkachel.md) auf dem Grundgerüst `Erklaer`, 0.8.9), `fassung` (ganze Zahl ab 1, fehlt = 1: die Nummer der Fassung, die in diesem Ordner liegt) und `geaendert` (ISO mit Zeitzone, wann sie geschrieben wurde; nur bei `fassung` ab 2).
 - **`tafel.js`** (fehlt bei einer Seite ohne Skript): die Skripte der Seite als ein klassisches Skript.
 - **`daten.json`** (nur mit `vorlage`): die Daten, hübsch formatiert mit sortierten Schlüsseln (Grundregel 8).
 
 **Warum so:** Ein Ordner wie bei den Applets, weil eine Seite mit Regler Code braucht und der Rahmen Code nur als eigene Datei laden kann (seine CSP erlaubt keine Inline-Skripte, siehe „Anzeige“). Die Metadaten stehen als Frontmatter in einer `.md`-Datei und nicht in einer `meta.json`, weil eine Tafel ein Objekt nach Grundregel 4 ist (`id`, `typ`, `schema` im Frontmatter): So findet `suche` sie ohne Sonderweg mit `typ: tafel`, und Obsidian zeigt das Markup als Vorschau. Eine Tafel aus einer Vorlage nimmt Markup und Skript der Vorlage beim Schreiben mit: Sie bleibt so, wie sie gezeigt wurde, auch wenn die Vorlage sich später ändert oder verschwindet.
+
+## Fortschreiben (additiv, 0.8.21)
+Baut der Tutor an derselben Erklärung weiter, schreibt er die Tafel fort, statt eine neue anzulegen (`zeige_tafel` mit `id`). Sie behält `id`, Ordner und `erstellt`; `fassung` zählt hoch, `geaendert` bekommt die Zeit. Im Ordner liegt immer die neueste Fassung (`tafel.md`, `tafel.js`, `daten.json`), die App zeigt sie. Die Fassung davor kommt zuerst als Kopie nach `verlauf/<n>/` (dieselben Dateinamen), dann werden die neuen Dateien geschrieben, `tafel.md` zuletzt. Ein Verlaufsordner wird nie überschrieben und nie angezeigt. Eine Tafel hat höchstens 50 Fassungen. Alles Geprüfte gilt wie bei einer neuen Tafel; wird etwas abgelehnt, bleibt die Tafel, wie sie war. Alte Tafeln ohne `fassung` bleiben gültig (Fassung 1).
+
+Drei Wege: die Seite ganz neu (`html`, bei einer Vorlage neue `daten`), `anhaengen` (HTML hinter den Text; Skripte laufen nach den alten) oder `ersetze` (`alt` muss genau einmal wörtlich im Text stehen). Anhängen und Ersetzen gehen nicht bei einer Tafel aus einer Vorlage oder einer Erklärkachel.
 
 ## Vorlagen
 `vorlagen/<key>/` im Vault, in Git wie Applets; `<key>` besteht aus `a-z`, `0-9` und `-`.

@@ -95,6 +95,8 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     await act(async () => reiter().click());
     await act(() => vi.waitFor(() => expect(pdf()!.textContent).toBe("T3/Skriptum.pdf S. 1")));
     expect(ziel.querySelector(".wb-pdf-wahl")).toBeNull();
+    // Reading in the bar is no work: it does not hold back the tutor (`vorrang.ts`).
+    expect(ziel.querySelector(".wb-pdf")!.hasAttribute("data-ruhig")).toBe(true);
   });
 
   it("is nothing until he opens it with the folder in the head, and offers his PDFs when none was shown yet (point 10)", async () => {

@@ -5,7 +5,7 @@
 
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::buehne;
-use lern_core::tafeln::{self, Quelle};
+use lern_core::tafeln::{self, Aenderung, Quelle};
 use serde_json::{json, Value};
 
 use crate::schreiben::Wunsch;
@@ -15,6 +15,8 @@ fn fehler(e: lern_core::Error) -> String {
     format!("Fehler: {e}")
 }
 
+const FALSCH: &str = "Fehler: Entweder nur `id` (eine vorhandene Tafel wieder zeigen), oder `id` mit `html`, `anhaengen`, `ersetze` oder `vorlage` und `daten` (die Tafel fortschreiben, `titel` optional), oder `titel` mit `html` (neue freie Seite), oder `titel` mit `vorlage` und `daten` (neu aus einer Vorlage).";
+
 /// What `zeige_tafel` is asked to do, as the client sent it.
 #[derive(Debug, Default)]
 pub struct TafelWunsch<'a> {
@@ -23,6 +25,10 @@ pub struct TafelWunsch<'a> {
     pub html: Option<&'a str>,
     pub vorlage: Option<&'a str>,
     pub daten: Option<&'a Value>,
+    /// With `id`: HTML to put behind the markup of the tafel.
+    pub anhaengen: Option<&'a str>,
+    /// With `id`: a passage of its markup (`alt`) and what takes its place (`neu`).
+    pub ersetze: Option<(&'a str, &'a str)>,
     pub thema: Option<&'a str>,
     pub knoten: &'a [String],
     /// The side of the tutor window (BUEHNE-10).
@@ -30,25 +36,47 @@ pub struct TafelWunsch<'a> {
 }
 
 impl Werkzeuge {
-    /// `id` shows a tafel of the vault again; `titel` with `html` or with `vorlage` and `daten`
-    /// writes a new one and shows it.
+    /// `id` alone shows a tafel of the vault again; `id` with a new page, new data, `anhaengen`
+    /// or `ersetze` carries it on as its next version; `titel` with `html` or with `vorlage`
+    /// and `daten` writes a new one and shows it.
     pub fn zeige_tafel(&self, t: &TafelWunsch, w: &Wunsch) -> ToolResult {
-        let (titel, quelle) = match (t.id, t.titel, t.html, t.vorlage, t.daten) {
-            (Some(id), None, None, None, None) => {
-                return self.zeige(buehne::tafel(&self.vault, id), t.spalte)
+        let aenderung = match (t.html, t.vorlage, t.daten, t.anhaengen, t.ersetze) {
+            (Some(h), None, None, None, None) => Some(Aenderung::Neu(Quelle::Html(h))),
+            (None, Some(key), Some(daten), None, None) => {
+                Some(Aenderung::Neu(Quelle::Vorlage { key, daten }))
             }
-            (None, Some(titel), Some(html), None, None) => (titel, Quelle::Html(html)),
-            (None, Some(titel), None, Some(key), Some(daten)) => {
-                (titel, Quelle::Vorlage { key, daten })
-            }
-            _ => {
-                return Err("Fehler: Entweder nur `id` (eine vorhandene Tafel wieder zeigen), oder `titel` mit `html` (freie Seite), oder `titel` mit `vorlage` und `daten` (aus einer Vorlage).".into())
-            }
+            (None, None, None, Some(f), None) => Some(Aenderung::Anhaengen(f)),
+            (None, None, None, None, Some((alt, neu))) => Some(Aenderung::Ersetzen { alt, neu }),
+            (None, None, None, None, None) => None,
+            _ => return Err(FALSCH.into()),
+        };
+        let (id, titel, quelle) = match (t.id, t.titel, aenderung) {
+            (Some(id), None, None) => return self.zeige(buehne::tafel(&self.vault, id), t.spalte),
+            (Some(id), titel, Some(a)) => (Some(id), titel, a),
+            (None, Some(titel), Some(Aenderung::Neu(q))) => (None, Some(titel), Aenderung::Neu(q)),
+            _ => return Err(FALSCH.into()),
         };
         self.schreiben_frei(w)?;
         let jetzt = chrono::Local::now().fixed_offset();
-        let neu =
-            tafeln::neu(&self.vault, titel, quelle, t.thema, t.knoten, jetzt).map_err(fehler)?;
+        let (neu, aktion) = match (id, quelle) {
+            (Some(id), a) => (
+                tafeln::fortschreiben(&self.vault, id, titel, a, jetzt).map_err(fehler)?,
+                "fortschreiben",
+            ),
+            (None, Aenderung::Neu(q)) => (
+                tafeln::neu(
+                    &self.vault,
+                    titel.unwrap_or_default(),
+                    q,
+                    t.thema,
+                    t.knoten,
+                    jetzt,
+                )
+                .map_err(fehler)?,
+                "neu",
+            ),
+            (None, _) => return Err(FALSCH.into()),
+        };
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true, "tafel": neu.tafel }));
         }
@@ -57,7 +85,7 @@ impl Werkzeuge {
         // writing was tried, a tafel without its line would be a write nobody can trace.
         let spur = SpurNeu {
             werkzeug: "zeige_tafel".into(),
-            aktion: "neu".into(),
+            aktion: aktion.into(),
             pfad: format!("{}/", neu.tafel.ordner),
             id: Some(neu.tafel.id.clone()),
             stand: Some(bruecke::stand(&neu.bytes())),
@@ -157,6 +185,104 @@ mod tests {
     }
 
     #[test]
+    fn a_tafel_is_carried_on_with_the_same_id_and_shown_again() {
+        let (_d, w) = beispiel();
+        let id = json(
+            &w.zeige_tafel(&neu("<p>eins</p>"), &Wunsch::default())
+                .unwrap(),
+        )["tafel"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let weiter =
+            |t: TafelWunsch| w.zeige_tafel(&TafelWunsch { id: Some(&id), ..t }, &Wunsch::default());
+
+        let out = json(
+            &weiter(TafelWunsch {
+                anhaengen: Some("<p>zwei</p>"),
+                ..TafelWunsch::default()
+            })
+            .unwrap(),
+        );
+        assert_eq!(
+            (
+                out["tafel"]["id"].as_str(),
+                out["tafel"]["fassung"].as_u64()
+            ),
+            (Some(id.as_str()), Some(2))
+        );
+        assert_eq!(
+            out["gesendet"]["tafel"],
+            id.as_str(),
+            "the app is sent to the same tafel"
+        );
+        let out = json(
+            &weiter(TafelWunsch {
+                ersetze: Some(("<p>eins</p>", "<p>1</p>")),
+                titel: Some("Neu benannt"),
+                ..TafelWunsch::default()
+            })
+            .unwrap(),
+        );
+        assert_eq!(
+            (
+                out["tafel"]["fassung"].as_u64(),
+                out["tafel"]["titel"].as_str()
+            ),
+            (Some(3), Some("Neu benannt"))
+        );
+        let html = tafeln::lesen(&w.vault, &id).unwrap().html;
+        assert!(
+            html.contains("<p>1</p>") && html.contains("<p>zwei</p>"),
+            "{html}"
+        );
+
+        // One tafel, the newest version in the list; the trail says what was done.
+        let liste = json(&w.tafeln(None).unwrap());
+        assert_eq!(liste["tafeln"].as_array().unwrap().len(), 1);
+        assert_eq!(liste["tafeln"][0]["fassung"], 3);
+        let spur = json(&w.schreibspur(None).unwrap());
+        assert!(spur["spur"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["aktion"] == "fortschreiben"));
+
+        // A dry run writes nothing; a refused page leaves the tafel as it was.
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+        let probe = json(
+            &w.zeige_tafel(
+                &TafelWunsch {
+                    id: Some(&id),
+                    html: Some("<p>x</p>"),
+                    ..TafelWunsch::default()
+                },
+                &trocken,
+            )
+            .unwrap(),
+        );
+        assert_eq!(probe["tafel"]["fassung"], 4);
+        let e = weiter(TafelWunsch {
+            html: Some("<script>fetch('/x')</script>"),
+            ..TafelWunsch::default()
+        })
+        .unwrap_err();
+        assert!(e.contains("`fetch`"), "{e}");
+        assert_eq!(tafeln::lesen(&w.vault, &id).unwrap().tafel.fassung, 3);
+        // Two ways at once are no request.
+        let e = weiter(TafelWunsch {
+            html: Some("<p>x</p>"),
+            anhaengen: Some("<p>y</p>"),
+            ..TafelWunsch::default()
+        })
+        .unwrap_err();
+        assert!(e.contains("Entweder nur `id`"), "{e}");
+    }
+
+    #[test]
     fn a_template_takes_data_checked_by_its_schema() {
         let (d, w) = beispiel();
         // A small synthetic template; the real ones come with VORLAGEN-3.
@@ -226,6 +352,7 @@ mod tests {
         for falsch in [
             TafelWunsch {
                 id: Some("x"),
+                anhaengen: Some("<p>y</p>"),
                 ..neu("<p>x</p>")
             },
             TafelWunsch {
