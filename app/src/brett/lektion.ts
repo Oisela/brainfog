@@ -12,6 +12,7 @@ import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import { gezeigtesBrett } from "../buehne/zustand";
 import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import { stueckOderVorschau, type Vorschau } from "./vorschau";
 import type { LektionAngebot } from "../../../typen/LektionAngebot";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
@@ -70,6 +71,7 @@ export const lektionApi = {
     aktion?: (text: string) => void,
     antwort?: Antwort,
     vorbereitung?: string,
+    modell?: LektionModell | null,
   ) =>
     invoke<LektionVorbereitet>("tutor_lektion_vorbereiten", {
       wunsch,
@@ -77,6 +79,8 @@ export const lektionApi = {
       kanal: kanal(stueck, gelesen, aktion),
       rueckfrage: antwort ?? null,
       vorbereitung: vorbereitung ?? null,
+      // MW1: his pick for this one lesson; without it the core takes the preparation default.
+      modell: modell ?? null,
     }),
   go: (wunsch: LektionWunsch, plan: LektionPlan, chat: string | null, vorbereitung?: string) =>
     invoke<LektionBegonnen>("tutor_lektion_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
