@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import { Dialog } from "../design/Dialog";
 import { neueId, tauriBrettApi, useBrett, type BrettApi, type BrettEreignis } from "./api";
-import { BEISPIEL, grossesBrett } from "./beispiel";
+import { schreibeMessung } from "../layout/messung";
+import { BEISPIEL, brettMit, grossesBrett, PROBE_STUFEN } from "./beispiel";
+import { messreihe } from "./probeReihe";
 import { BrettFlaeche } from "./BrettFlaeche";
 
 // Probe of the board surface with test data (B2) and the real boards of the vault (B3), only in a
@@ -114,14 +116,38 @@ function EchtesBrett({ api, id, onSchliessen }: { api: BrettApi; id: string; onS
 
 function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
   const [gross, setGross] = useState(false);
-  const stand = useMemo(() => (gross ? grossesBrett() : BEISPIEL), [gross]);
+  // The series (TE4): the stage being drawn, `null` outside it.
+  const [stufe, setStufe] = useState<number | null>(null);
+  const stand = useMemo(() => (stufe !== null ? brettMit(stufe) : gross ? grossesBrett() : BEISPIEL), [gross, stufe]);
+  const fertig = useRef<((ms: number) => void) | null>(null);
+  const [reihe, setReihe] = useState<string | null>(null);
 
   // Time from the switch to the first painted frame, for the load measurement in the PR.
   const start = useRef(performance.now());
   const [ms, setMs] = useState<number | null>(null);
   useLayoutEffect(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => setMs(Math.round(performance.now() - start.current))));
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const dauer = performance.now() - start.current;
+        setMs(Math.round(dauer));
+        fertig.current?.(dauer);
+        fertig.current = null;
+      }),
+    );
   }, [stand]);
+  const messen = async () => {
+    setReihe("misst …");
+    const text = await messreihe(PROBE_STUFEN, (n) => {
+      start.current = performance.now();
+      return new Promise<number>((ok) => {
+        fertig.current = ok;
+        setStufe(n);
+      });
+    });
+    setStufe(null);
+    setReihe(text);
+    void schreibeMessung("Brett-Probe", text);
+  };
   const wechsle = (g: boolean) => {
     start.current = performance.now();
     setMs(null);
@@ -142,6 +168,14 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
             300 Elemente
           </button>
         </span>
+        <button type="button" onClick={() => void messen()} disabled={reihe === "misst …"}>
+          Messreihe 50/200/500
+        </button>
+        {reihe && (
+          <span className="gedaempft" data-testid="brett-reihe">
+            {reihe}
+          </span>
+        )}
         <span className="gedaempft" data-testid="brett-erstes-bild">
           {ms === null ? "zeichnet …" : `erstes Bild nach ${ms} ms`}
         </span>

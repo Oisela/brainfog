@@ -17,6 +17,29 @@ pub async fn einblick_stand(state: State<'_, AppState>) -> Result<Einblick, Stri
     stand_von(&state)
 }
 
+/// What the page may write into the app log by itself: times of the start, of a change of view
+/// and of the board probe (TE4). Nothing else, so the page cannot fill the log with other lines.
+const MESSUNG_WAS: [&str; 3] = ["Start", "Ansicht", "Brett-Probe"];
+
+pub fn messung_von(state: &AppState, was: &str, text: &str) -> Result<(), String> {
+    if !MESSUNG_WAS.contains(&was) {
+        return Err(format!("Unbekannte Messung: {was}"));
+    }
+    let vault = aktueller_vault(state)?;
+    lern_core::applog::schreibe(&vault, was, text);
+    Ok(())
+}
+
+/// One measured time from the page into `.lern/app.log` (TE4), local to the device.
+#[tauri::command]
+pub fn messung_schreiben(
+    state: State<'_, AppState>,
+    was: String,
+    text: String,
+) -> Result<(), String> {
+    messung_von(&state, &was, &text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,5 +56,20 @@ mod tests {
         let e = stand_von(&state).unwrap();
         assert!(!e.vault.is_empty());
         assert!(e.fehler.is_empty());
+    }
+
+    #[test]
+    fn a_measurement_goes_to_the_app_log_and_only_a_known_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let state = AppState::default();
+        // Without a vault the page keeps the line and tries again.
+        assert!(messung_von(&state, "Start", "erste Ansicht 900 ms").is_err());
+        open_vault(&state, dir.path()).unwrap();
+        messung_von(&state, "Start", "erste Ansicht 900 ms").unwrap();
+        assert!(messung_von(&state, "Etwas anderes", "x").is_err());
+        let l = lern_core::applog::letzte(&v, 5);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert!(l[0].ends_with(" Start: erste Ansicht 900 ms"), "{l:?}");
     }
 }
