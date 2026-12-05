@@ -187,6 +187,8 @@ export function FachAnsicht({
   const [blaetter, setBlaetter] = useState<Blatt[]>([]);
   const [blattStand, setBlattStand] = useState(0);
   const [blattOffen, setBlattOffen] = useState<string | null>(start.blatt ?? null);
+  // The part a jump named; any later choice of a sheet by hand drops it.
+  const [teilZiel, setTeilZiel] = useState<string | null>(start.nr ?? null);
   const [blattNeu, setBlattNeu] = useState(false);
   const [plan, setPlan] = useState<Leseplan | null>(null);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
@@ -390,6 +392,7 @@ export function FachAnsicht({
   useEffect(() => {
     if (start.reiter) setFachReiter(start.reiter);
     if (start.blatt) setBlattOffen(start.blatt);
+    setTeilZiel(start.nr ?? null);
   }, [start]);
 
   const applets = new Map<string, string>();
@@ -663,12 +666,14 @@ export function FachAnsicht({
             start={start.thema}
             onLernpfad={onLernpfad}
             onAufgabe={(pruefung) => {
-              // shortcut: opens the sheet, not its part `nr`; the sheet view has no jump to a part yet.
+              // shortcut: opens the sheet, not its part `nr`.
               setBlattOffen(pruefung);
+              setTeilZiel(null);
               setFachReiter("aufgaben");
             }}
             onBlatt={(pruefung) => {
               setBlattOffen(pruefung);
+              setTeilZiel(null);
               setFachReiter("aufgaben");
             }}
             onLesen={() => setFachReiter("lesen")}
@@ -719,7 +724,11 @@ export function FachAnsicht({
               blaetter={blaetter}
               kapitel={blattKapitel(kapitel, blaetter, alt?.pruefungen ?? [])}
               offen={blattOffen}
-              onOffen={setBlattOffen}
+              onOffen={(id) => {
+                setBlattOffen(id);
+                setTeilZiel(null);
+              }}
+              teil={teilZiel}
               onLektion={(lektion, titel) => onLernpfad({ thema: lektionen.find((l) => l.id === lektion)?.thema ?? "", titel, lektion })}
               onGeaendert={() => setBlattStand((n) => n + 1)}
             />

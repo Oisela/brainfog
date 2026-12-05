@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Ueberarbeitung } from "../../../typen/Ueberarbeitung";
 import { Ueberarbeiten } from "./ueberarbeiten.platz";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
@@ -57,5 +58,18 @@ describe("Kachel überarbeiten (KU1)", () => {
   it("has no „Von hier weiter“ outside a lesson", async () => {
     await zeige({ in_arbeit: [], fertig: "K" }, "uebung");
     expect(box.textContent).not.toContain("Von hier weiter");
+  });
+
+  it("frees a tile in work when the tutor's turn ends without a block, only that tile", async () => {
+    let laeuft = true;
+    const hoerer = new Set<() => void>();
+    vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => laeuft);
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => (hoerer.add(l), () => hoerer.delete(l)));
+    await zeige({ in_arbeit: ["K"] });
+    expect(invoke).not.toHaveBeenCalledWith("wb_protokoll", expect.anything());
+    laeuft = false;
+    await act(async () => hoerer.forEach((l) => l()));
+    expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett: "B", kachel: "K" } });
+    vi.restoreAllMocks();
   });
 });

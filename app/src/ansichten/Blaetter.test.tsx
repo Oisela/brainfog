@@ -92,6 +92,25 @@ const liste = (geaendert = () => {}, offen: string | null = "B1") => (
 );
 
 describe("Blätter", () => {
+  it("brings the part a jump named into view, marked and focused, in the open sheet only (0.8.5)", async () => {
+    const scroll = vi.fn();
+    (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView = scroll;
+    const { wurzel, ende } = await zeige(
+      <Blaetter blaetter={[blatt()]} offen="B1" teil="1b" onOffen={() => {}} onLektion={() => {}} onGeaendert={() => {}} />,
+    );
+    const zeilen = [...wurzel.querySelectorAll<HTMLElement>('[data-testid="blatt-teil"]')];
+    expect(zeilen.map((z) => z.dataset.markiert ?? null)).toEqual([null, "1"]);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(zeilen[1]);
+    await ende();
+    // A sheet that is not open takes no part along.
+    const zu = await zeige(
+      <Blaetter blaetter={[blatt()]} offen={null} teil="1b" onOffen={() => {}} onLektion={() => {}} onGeaendert={() => {}} />,
+    );
+    expect(zu.wurzel.querySelector('[data-testid="blatt-teil"]')).toBeNull();
+    await zu.ende();
+  });
+
   it("shows the deadline, status and one dot per task on each sheet card", async () => {
     const { wurzel, ende } = await zeige(liste(undefined, null));
     const zeile = wurzel.querySelector('[data-testid="blatt-zeile"]')!;

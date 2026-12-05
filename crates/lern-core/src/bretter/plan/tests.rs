@@ -2652,6 +2652,157 @@ fn stand_zeile_names_the_current_step_of_a_running_plan() {
     assert_eq!(stand_zeile(&v, &kopf.id).unwrap(), None);
 }
 
+const SKIZZE_PLAN: &str = "Ziel: Er berechnet das Feld einer Linienladung mit dem Satz von Gauß.\n\
+    **Start:** Fluss einer Punktladung\n\
+    - Hürde: Er denkt, der Deckel des Zylinders trägt zum Fluss bei.\n\
+    Huerde: wird von Hürde überschrieben? nein, zweite Zeile\n\
+    Bild: Zylinder um die Linie, Feldlinien nur durch den Mantel\n\
+    Beispiel: Linienladung | Ladung auf einer Ebene\n\
+    Probe: Das Feld einer Ebene allein berechnen\n\
+    Titel: Gaußsches Gesetz\n\
+    1. [bild] Zylinder um die Linie\n   - Mantel und Deckel\n\
+    2. Das Gesetz\n\
+    3. [Beispiel] Linienladung\n\
+    4. [tanz] Noch ein Schritt\n\
+    Beispiel: spätere Zeile bleibt Text";
+
+/// LK1: the six lines before the plan are read, each cut to 160 characters; a role stands in
+/// square brackets before the title and never stays in it; a bracket that is no role does.
+#[test]
+fn the_lesson_sketch_and_the_roles_are_read_from_the_plan() {
+    let plan = plan_aus(SKIZZE_PLAN).unwrap();
+    let k = plan.skizze.clone().unwrap();
+    assert_eq!(
+        k.ziel,
+        "Er berechnet das Feld einer Linienladung mit dem Satz von Gauß."
+    );
+    assert_eq!(k.start.as_deref(), Some("Fluss einer Punktladung"));
+    // The later line wins, the same key; "Huerde" without the umlaut is read too.
+    assert_eq!(
+        k.huerde.as_deref(),
+        Some("wird von Hürde überschrieben? nein, zweite Zeile")
+    );
+    assert_eq!(
+        k.bild.as_deref(),
+        Some("Zylinder um die Linie, Feldlinien nur durch den Mantel")
+    );
+    assert_eq!(
+        k.beispiel.as_deref(),
+        Some("Linienladung | Ladung auf einer Ebene")
+    );
+    assert_eq!(
+        k.probe.as_deref(),
+        Some("Das Feld einer Ebene allein berechnen")
+    );
+    assert_eq!(k.rollen, ["bild", "", "beispiel", ""]);
+    let titel: Vec<&str> = plan.schritte.iter().map(|s| s.titel.as_str()).collect();
+    assert_eq!(
+        titel,
+        [
+            "Zylinder um die Linie",
+            "Das Gesetz",
+            "Linienladung",
+            "[tanz] Noch ein Schritt"
+        ]
+    );
+    // After the first step a line like this is prose, not a sketch line.
+    assert_eq!(plan.schritte.len(), 4);
+
+    let lang = format!("Ziel: {}\nTitel: T\n1. a", "x".repeat(400));
+    assert_eq!(
+        plan_aus(&lang)
+            .unwrap()
+            .skizze
+            .unwrap()
+            .ziel
+            .chars()
+            .count(),
+        MAX_SKIZZE_ZEILE
+    );
+}
+
+/// LK1: no sketch, or one without a goal, is no error: the plan reads as before.
+#[test]
+fn a_plan_without_a_sketch_reads_as_before() {
+    let plan = plan_aus(PLAN).unwrap();
+    assert!(plan.skizze.is_none());
+    assert_eq!(plan.schritte.len(), 3);
+    let nur_start = plan_aus("Start: etwas\nTitel: T\n1. a\n2. b").unwrap();
+    assert!(nur_start.skizze.is_none());
+    // Roles alone make no sketch, and the titles stay clean.
+    let rollen = plan_aus("Titel: T\n1. [bild] a\n2. b").unwrap();
+    assert!(rollen.skizze.is_none());
+    assert_eq!(rollen.schritte[0].titel, "a");
+    // An older plan as JSON has no `skizze`, and one without it is written without it.
+    let alt: LektionPlan =
+        serde_json::from_value(json!({"titel": "T", "schritte": [{"titel": "a"}]})).unwrap();
+    assert!(alt.skizze.is_none());
+    assert!(serde_json::to_value(&alt).unwrap().get("skizze").is_none());
+}
+
+/// LK1: Go writes the sketch as `wb_skizze` on the new board, with the roles of the steps.
+#[test]
+fn go_logs_the_sketch_of_the_plan() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(SKIZZE_PLAN).unwrap(), um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    let e = log.iter().find(|e| e["art"] == "wb_skizze").unwrap();
+    assert_eq!(e["plan"], b.plan.as_str());
+    assert_eq!(
+        e["ziel"],
+        "Er berechnet das Feld einer Linienladung mit dem Satz von Gauß."
+    );
+    assert_eq!(e["rollen"], json!(["bild", "", "beispiel", ""]));
+    assert_eq!(e["probe"], "Das Feld einer Ebene allein berechnen");
+    // Without a sketch nothing is written.
+    let (_d2, _dr2, v2, vid2) = vault();
+    let w2 = LektionWunsch {
+        quellen: vec![kennung(&v2, vid2, "T3/Skriptum/Elektrostatik.pdf")],
+        ..w
+    };
+    let b2 = beginne(&v2, &w2, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    assert!(protokoll::lesen(&v2, Some(&b2.kopf.id))
+        .unwrap()
+        .iter()
+        .all(|e| e["art"] != "wb_skizze"));
+}
+
+/// LK1: the order asks for the six lines before the plan; `genau` keeps the big steps in the
+/// order of the script, the other two may move them.
+#[test]
+fn the_order_asks_for_the_sketch_and_the_arc_by_closeness() {
+    let (_d, _dr, v, vid) = vault();
+    let mut w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let genau = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    for kopf in ["Ziel:", "Start:", "Hürde:", "Bild:", "Beispiel:", "Probe:"] {
+        assert!(genau.contains(kopf), "{kopf}");
+    }
+    assert!(genau.find("Ziel:").unwrap() < genau.find("Titel:").unwrap());
+    assert!(genau.contains("1. [<Rolle>] <Schritt>"));
+    assert!(genau.contains("bleiben in der Reihenfolge des Skriptums"));
+    assert!(!genau.contains("Plane die Schritte, wie sie im Skriptum stehen"));
+    assert!(genau.contains("die Hürde ist eine der falschen Antworten"));
+    w.stil.naehe = Naehe::Darueber;
+    let frei = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        frei.contains("auch die großen Schritte umstellen")
+            && !frei.contains("bleiben in der Reihenfolge")
+    );
+}
+
 /// LK4: the order to prepare carries how he learns (the profile without the short memory's parts)
 /// and, without one clear topic, still asks for `lernstand`.
 #[test]
