@@ -1,7 +1,11 @@
 import type { Kiste } from "./geometrie";
 import { EINHEIT } from "./geometrie";
 import { fuelle, type Plaetze } from "../design/steckplatz";
-import { usePlanStand } from "./lektion";
+import { abKachel, restNeu, usePlanStand } from "./lektion";
+import { bezug, kennung } from "./stand";
+import { ueberarbeite } from "./api";
+import { legeVor, sendeAnTutor } from "../tutor/anfrage";
+import { useState } from "react";
 import { zeigeBlockQuelle } from "./pdf-leiste";
 import type { PlanPunkt } from "../../../typen/PlanPunkt";
 import type { Quelle } from "../../../typen/Quelle";
@@ -20,6 +24,7 @@ type Punkt = {
   liegt: boolean;
   quelle?: Quelle;
   relevant: boolean;
+  hauptkachel?: string;
 };
 
 /** The steps of the way with the box each takes: the measured one of its main tile, else the room the core keeps. */
@@ -41,6 +46,7 @@ export function wegPunkte(
         liegt: !!gemessen,
         quelle: w.quelle,
         relevant: !!w.pruefungsrelevant,
+        hauptkachel: w.hauptkachel,
       },
     ];
   });
@@ -56,7 +62,45 @@ export const skriptZeile = (q: Quelle): string | null =>
 
 export function Weg({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);
+  const [fehler, setFehler] = useState<{ nummer: number; text: string } | null>(null);
   if (plan?.ablauf !== "lektion") return null;
+  // KW3: every big tile, at any time, also once the lesson ended. The core moves the lesson.
+  const tu = (nummer: number, f: () => Promise<void>) => () => {
+    setFehler(null);
+    f().catch((e) => setFehler({ nummer, text: String(e) }));
+  };
+  const menue = (p: Punkt) => {
+    const el = stand.elemente.find((e) => e.id === p.hauptkachel);
+    const rest = !!plan.abschnitte && (plan.abspiel_bis == null || p.nummer - 1 < plan.abspiel_bis);
+    return (
+      <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
+        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, p.nummer, false))}>
+          Von hier weiter
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            // KU1 for any tile: it blurs while the tutor redraws it.
+            if (sendeAnTutor({ aktion: "weiter", text: `Zeichne Kachel ${p.nummer} bitte neu, anders erklärt.` }) && p.hauptkachel) void ueberarbeite(stand.id, p.hauptkachel);
+            else setFehler({ nummer: p.nummer, text: "Der Tutor ist gerade nicht offen." });
+          }}
+        >
+          Überarbeiten
+        </button>
+        {el && (
+          <button type="button" onClick={() => legeVor(bezug(el), kennung(el))}>
+            Frage dazu
+          </button>
+        )}
+        {rest && (
+          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, p.nummer))}>
+            Rest neu bauen
+          </button>
+        )}
+        {fehler?.nummer === p.nummer && <span className="gedaempft klein">{fehler.text}</span>}
+      </div>
+    );
+  };
   const punkte = wegPunkte(plan.schritte, kisten);
   if (!punkte.length) return null;
   return (
@@ -113,6 +157,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 prüfungsrelevant
               </span>
             )}
+            {p.liegt && menue(p)}
             {p.liegt && zeile && (
               <button
                 type="button"
