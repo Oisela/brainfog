@@ -40,6 +40,9 @@ Wird nie gespeichert, sondern beim Anzeigen berechnet (`Massstab::einschaetzen`)
 
 `PruefungKurz` trägt die Einschätzung nur in der App, die MCP-Listen bleiben unverändert. Eine KI-Probeprüfung hat keine Einschätzung. Was daraus je Thema folgt, steht unter [Was kommen könnte](ki-probe.md).
 
+## Je Prüfer (PP3)
+Wird nie gespeichert, sondern beim Anzeigen berechnet (`altpruefung::je_prof`), aus den echten Prüfungen eines Fachs (keine KI-Probe). Je Name in `prof` (Groß- und Kleinschreibung zählt nicht, angezeigt wie in der ältesten Prüfung; nennt eine Prüfung zwei Namen, zählt sie für beide): `pruefungen`, `punkte`, `zuletzt` und `heatmap` (Familien und Kapitel wie oben, nur aus den Prüfungen, die nicht zurückgehalten sind). Eine zurückgehaltene Prüfung (`unberuehrt`) zählt nur mit ihren Punkten (`max`, sonst die Summe der Teilaufgaben) und in `zurueckgehalten`, nie mit Familien oder Kapiteln. `aktuell` heißt: das Fach nennt diesen Namen in `prof`; diese Zeilen stehen vorn. `naechster` ist der `prof` des Fachs, sonst `null`; `ohne_prof` zählt die Prüfungen ohne Namen. In der App steht das unter „Wer prüft was“ im Reiter Prüfung, auf Heute führt je Fach mit Prüfung „Auswerten“ dorthin; über die Brücke liefert `pruefungen` mit `fach` es als `je_prof`.
+
 ## PDF einer Altprüfung
 PDFs liegen nie im Vault-Git (Regel 9). Die Prüfung nennt nur `link`, etwa `alt.pdf#page=47`, an der Prüfung oder an einer Teilaufgabe.
 - **Verweis:** Nur ein einfacher Dateiname auf `.pdf` zählt, ohne `/`, `\` und `:`. Der Link stammt aus einer Datei, die synchronisiert und von einer KI geschrieben sein kann, darf also keinen Pfad nennen. Eine Web-Adresse ist kein lokales PDF. `#page=<n>` ist die Seite ab 1, weitere Angaben mit `&` werden ignoriert.

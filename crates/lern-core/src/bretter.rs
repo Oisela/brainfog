@@ -2468,6 +2468,7 @@ pub mod protokoll;
 mod sammeln;
 pub use sammeln::formeln_falten;
 pub mod schau;
+pub mod spalten;
 pub mod sprechen;
 mod stunde;
 pub mod ueberarbeiten;
@@ -2476,6 +2477,7 @@ pub mod vorab;
 pub mod vorbereitung;
 pub mod vorlagen;
 pub mod whiteboards;
+pub mod wirkt;
 pub mod zettel;
 pub use stunde::{der_stunde, fuer_tutor, gezeigt, kurz, neues_freies, neues_zum_thema, Wahl};
 

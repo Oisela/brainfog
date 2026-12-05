@@ -21,4 +21,19 @@ anfang_text: string,
 /**
  * One-line hint on which `erklaerart` worked (topic first, else overall). A hint, not proof.
  */
-was_wirkt: string | null, };
+was_wirkt: string | null, 
+/**
+ * KW8: where it caught before on this topic (his questions on side tiles, redrawn tiles),
+ * from the logs of the whiteboards, at most three, newest first. Set by [`tabelle`], not by
+ * [`tabelle_aus`], which has no vault.
+ */
+hakte: string | null, 
+/**
+ * KW9: tiles of earlier lessons on this topic that solved something (a check question about
+ * them answered right, a good feedback), from the logs of the whiteboards. Set by [`tabelle`].
+ */
+wirkt_kacheln: string | null, 
+/**
+ * KW9: up to three of them as the call of `kachel_hole` that lays one beside the current tile.
+ */
+holen: string | null, };

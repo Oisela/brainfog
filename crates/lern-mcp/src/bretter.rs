@@ -11,7 +11,7 @@ use lern_core::dateien;
 use lern_core::log::Event;
 use lern_core::tafeln::{self, Quelle};
 use lern_core::{buehne, pdf, pdf_notizen, Id};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::schreiben::Wunsch;
 use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
@@ -337,6 +337,51 @@ impl Werkzeuge {
         self.brett_schreiben(e, w, ereignisse, elemente, verbindungen, None, None)
     }
 
+    /// KW9: an old tile that solved something (named on the slip, „Kacheln zum Holen“) is laid
+    /// beside the main tile of the current dot as a side tile `erinnerung`, sand-coloured and
+    /// joined to it. A copy: the old board stays as it is. The tutor reads no logs for it.
+    pub fn kachel_hole(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let von = e["von_brett"]
+            .as_str()
+            .ok_or("Fehler: `von_brett` fehlt.")?;
+        let id = e["kachel"].as_str().ok_or("Fehler: `kachel` fehlt.")?;
+        let stand = bretter::lesen(&self.vault, von).map_err(fehler)?;
+        let alt = stand
+            .elemente
+            .iter()
+            .find(|l| l.element.get("id").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| {
+                format!("Fehler: Auf dem Whiteboard `{von}` liegt keine Kachel `{id}`.")
+            })?;
+        let mut el = alt.element.clone();
+        // Place and ties belong to the old board; the core places the copy and gives it an ID.
+        for k in ["id", "x", "y", "neben", "unter", "an", "graph"] {
+            el.remove(k);
+        }
+        let mut aufruf = json!({ "elemente": [Value::Object(el)] });
+        if let Some(b) = e["brett"].as_str() {
+            aufruf["brett"] = json!(b);
+        }
+        let (ereignisse, elemente, verbindungen) = ereignisse(&aufruf)?;
+        // Where it comes from and when the old tile was laid, for the label on the new one.
+        let mut extra = Map::new();
+        extra.insert("von_brett".into(), von.into());
+        extra.insert("von_kachel".into(), id.into());
+        if let Some(am) = bretter::wirkt::angelegt_am(&self.vault, von, id) {
+            extra.insert("am".into(), am.into());
+        }
+        self.brett_schreiben_als(
+            &aufruf,
+            w,
+            ereignisse,
+            elemente,
+            verbindungen,
+            None,
+            None,
+            Some(extra),
+        )
+    }
+
     fn kachel_ziel(&self, art: &str, ziel: &str) -> ToolResult<(&'static str, String)> {
         if art == "brett" {
             return bretter::fuer_tutor(&self.vault, ziel)
@@ -435,13 +480,42 @@ impl Werkzeuge {
         &self,
         e: &Value,
         w: &Wunsch,
+        ereignisse: Vec<Event>,
+        elemente: Vec<String>,
+        verbindungen: Vec<String>,
+        block: Option<Block>,
+        vorschau: Option<&mut Option<(bretter::BrettStand, Block)>>,
+    ) -> ToolResult {
+        self.brett_schreiben_als(
+            e,
+            w,
+            ereignisse,
+            elemente,
+            verbindungen,
+            block,
+            vorschau,
+            None,
+        )
+    }
+
+    /// [`Self::brett_schreiben`]; `erinnerung` (KW9, `kachel_hole`): the one new tile is an old one
+    /// fetched back and lies beside the main tile as a side tile of that kind; its fields (origin,
+    /// day of the old tile, KW9b) go into the `wb_nebenkachel`.
+    #[allow(clippy::too_many_arguments)]
+    fn brett_schreiben_als(
+        &self,
+        e: &Value,
+        w: &Wunsch,
         mut ereignisse: Vec<Event>,
         elemente: Vec<String>,
         verbindungen: Vec<String>,
         mut block: Option<Block>,
         vorschau: Option<&mut Option<(bretter::BrettStand, Block)>>,
+        erinnerung: Option<Map<String, Value>>,
     ) -> ToolResult {
-        let werkzeug = if block.is_some() {
+        let werkzeug = if erinnerung.is_some() {
+            "kachel_hole"
+        } else if block.is_some() {
             "brett_block"
         } else {
             "brett_lege"
@@ -463,7 +537,16 @@ impl Werkzeuge {
             self.nur_das_offene(id, w, jetzt)?;
             // KW4: a new tile in between lies beside the main tile, placed and numbered by the
             // core; „Mach das anders“ (`feedback`) redraws one in the lesson (test points 42, 51).
-            if e["feedback"].is_null() {
+            if let Some(extra) = &erinnerung {
+                neben =
+                    bretter::plan::erinnerung(&self.vault, id, &mut ereignisse).map_err(fehler)?;
+                match &mut neben {
+                    Some(n) => n.extend(extra.clone()),
+                    None => {
+                        return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
+                    }
+                }
+            } else if e["feedback"].is_null() {
                 neben =
                     bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?;
             }

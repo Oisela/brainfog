@@ -47,7 +47,7 @@ const PLAN: PlanStand = {
       stand: "aktuell",
       teile: [],
       weg: {
-        nummer: 1,
+        nummer: "1",
         hauptkachel: "K1",
         zustand: "aktuell",
         nebenkacheln: [],
@@ -60,7 +60,7 @@ const PLAN: PlanStand = {
       stand: "kommend",
       teile: [],
       weg: {
-        nummer: 2,
+        nummer: "2",
         hauptkachel: "K2",
         zustand: "war_dran",
         nebenkacheln: [],
@@ -72,7 +72,7 @@ const PLAN: PlanStand = {
       stand: "kommend",
       teile: [],
       weg: {
-        nummer: 3,
+        nummer: "3",
         zustand: "kommt",
         nebenkacheln: [],
         platz: [10, 116, 96, 54],
