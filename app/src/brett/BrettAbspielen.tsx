@@ -224,7 +224,8 @@ export function BrettAbspielen({
   }, [block, bestaetigt, gesagt, ueberholt]);
   // A question sent while this plays is one in between, whether a round runs or not (steuerung.ts).
   // A preview's IDs are in no log; while it plays the round runs, which makes a question one in between anyway.
-  const spieltKachel = akt && !bestaetigt && !fertig && !spieltVor ? bs?.kachel : undefined;
+  // A block that rests (its last step is played and waits for „Weiter“) no longer writes (SH1).
+  const spieltKachel = akt && !bestaetigt && !fertig && !spieltVor && !spiel.ruht ? bs?.kachel : undefined;
   useEffect(() => {
     chat.setze({ spielt: akt && spieltKachel ? { brett: ganz.id, block: akt.id, kachel: spieltKachel } : null });
   }, [ganz.id, akt?.id, spieltKachel]);

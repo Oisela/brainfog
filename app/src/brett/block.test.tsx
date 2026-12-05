@@ -731,6 +731,20 @@ describe("Block abspielen", () => {
     expect(chat.zustand().spielt).toBeNull();
   });
 
+  it("does not stay on „spielt“ when the block rests and waits for Weiter (SH1)", async () => {
+    await zeige();
+    await vor(s(0));
+    expect(chat.zustand().spielt).not.toBeNull();
+    // Through all steps: the block rests at its last one and waits for the learner.
+    await vor(s(1));
+    await vor(s(2));
+    await vor(s(3));
+    expect(chat.zustand().spielt).toBeNull();
+    // Waiting a long time changes nothing: the sign „schreibt“ comes from `spielt`.
+    await vor(60_000);
+    expect(chat.zustand().spielt).toBeNull();
+  });
+
   it("holds tiles laid in a round back until their block comes, instead of flashing them up (overall view 0.6, finding 5)", async () => {
     vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
     const alt: Block = { id: "BL0", kacheln: ["R1"], schritte: [{ kachel: "R1", zeile: 0 }] };
