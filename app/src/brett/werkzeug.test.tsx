@@ -388,6 +388,23 @@ describe("Werkzeuge auf dem Brett", () => {
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_weg", wer: "ich", id: "V2" });
   });
 
+  it("shows the four docking points of the target and docks where it is let go (0.8.20)", async () => {
+    await nimm("verbinden");
+    const t = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([^)]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform);
+    const [tx, ty, k] = t ? [Number(t[1]), Number(t[2]), Number(t[3])] : [0, 0, zoom()];
+    const bildschirm = (w: [number, number]): [number, number] => [w[0] * k + tx, w[1] * k + ty];
+    await zeiger(stueck(TITEL.id), "pointerdown", 10);
+    // Over the middle of the target tile: its four points show.
+    const mitteWelt: [number, number] = [EIGEN.x * 10 + 20, EIGEN.y * 10 + 10];
+    await zeiger(raum(), "pointermove", ...bildschirm(mitteWelt), stueck("EIGEN"));
+    expect([...box.querySelectorAll("[data-andockpunkt]")].map((c) => c.getAttribute("data-andockpunkt"))).toEqual(["oben", "rechts", "unten", "links"]);
+    // Happy DOM measures no tile, so the four points lie together; which one is let go on is told by `naechsteSeite` (geometrie test).
+    const kreis = box.querySelector("[data-andockpunkt=\"oben\"]")!;
+    const oben: [number, number] = [Number(kreis.getAttribute("cx")), Number(kreis.getAttribute("cy"))];
+    await zeiger(stueck("EIGEN"), "pointerup", ...bildschirm(oben));
+    expect(aendern.mock.calls).toEqual([[{ art: "brett_verbinde", wer: "ich", id: expect.any(String), von: TITEL.id, nach: "EIGEN", seite: expect.stringMatching(/^(oben|rechts|unten|links)$/) }]]);
+  });
+
   it("creates a connected note when a handle is released on the empty board", async () => {
     await act(async () => root.render(<BrettFlaeche stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
     await zeiger(stueck(EIGEN.id), "pointerover", 10);
@@ -427,13 +444,28 @@ describe("Werkzeuge auf dem Brett", () => {
     }
   });
 
+  it("docks an arrow at a chosen side and gives the side back through undo (0.8.20)", async () => {
+    const gruppe = () => box.querySelector('[data-verbindung="V2"]')!;
+    await act(async () => void gruppe().dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const menue = box.querySelector<HTMLSelectElement>('select[aria-label="Andockpunkt"]')!;
+    expect([...menue.options].map((o) => o.value)).toEqual(["", "oben", "rechts", "unten", "links"]);
+    menue.value = "oben";
+    await act(async () => void menue.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_aendere", wer: "ich", id: "V2", felder: { seite: "oben" } });
+    await act(async () => werkzeug.zurueck(STAND.id, aendern));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_aendere", wer: "ich", id: "V2", felder: { seite: null } });
+    menue.value = "";
+    await act(async () => void menue.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_aendere", wer: "ich", id: "V2", felder: { seite: null } });
+  });
+
   it("colors a connection and zooms to its tiles from the bar, like a tile", async () => {
     const gruppe = () => box.querySelector<SVGGElement>('[data-verbindung="V2"]')!;
     const klick = (ziel: Element) => act(async () => void ziel.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await klick(gruppe());
     const leiste = box.querySelector('[role="toolbar"][aria-label="Verbindung"]')!;
     expect([...leiste.querySelectorAll("[aria-label]")].map((k) => k.getAttribute("aria-label")))
-      .toEqual(["Entfernen", "Farbe", "Auf die Kachel zoomen", "Beschriftung bearbeiten", "Richtung"]);
+      .toEqual(["Entfernen", "Farbe", "Auf die Kachel zoomen", "Beschriftung bearbeiten", "Richtung", "Andockpunkt"]);
     await klick(leiste.querySelector('[aria-label="Farbe"]')!);
     await klick(box.querySelector('[aria-label="Farbe der Verbindung"] [aria-label="Grün"]')!);
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_aendere", wer: "ich", id: "V2", felder: { farbe: "gruen" } });
