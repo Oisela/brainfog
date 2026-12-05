@@ -22,6 +22,7 @@ use lern_core::buehne::{self, Bereich, Markierung, Spalte};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
 use lern_core::eingang;
 use lern_core::gefuehrt::{Beleg, Eintrag, Helfen, HilfeArt, Stellen};
+use lern_core::schreiben;
 use lern_core::skills::{self, Klasse, Skill, Werkzeug};
 use lern_core::steuerung::{self, KlickKarte};
 use lern_core::tutorsicht::{self, Lage};
@@ -56,6 +57,13 @@ const AUFGABE_ID: &str = "die ID aus `aufgabe.id` der Antwort von `aufgabe_stell
 
 /// `aufgabe` names the task by its ID, a text. `aufgabe_stellen` answers with the whole task as
 /// `aufgabe`, so the object comes in easily; it is refused, never dropped.
+fn id_arg(e: &Value) -> ToolResult<String> {
+    e["id"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "Fehler: `id` fehlt.".to_string())
+}
+
 fn aufgabe_id(e: &Value) -> ToolResult<Option<String>> {
     match &e["aufgabe"] {
         Value::Null => Ok(None),
@@ -149,8 +157,6 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("applet_pruefen", "Applets sind Code und kommen nur über die Brücke"),
     ("feedback_liste", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
     ("feedback_beantworten", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
-    ("schreib_marken", "für Claude außerhalb der App; der Tutor bekommt Text und Auftrag mit der Anbindung der KI-Aufrufe (K4/A3), sein Werkzeug liegt in `lern-core/src/skills`"),
-    ("schreib_auftrag", "für Claude außerhalb der App; der Tutor bekommt Text und Auftrag mit der Anbindung der KI-Aufrufe (K4/A3), sein Werkzeug liegt in `lern-core/src/skills`"),
     ("ideen_liste", "Ideen für die Plattform, nicht fürs Lernen"),
     ("idee_vorschlagen", "Ideen für die Plattform, nicht fürs Lernen"),
     ("features_liste", "Features der Plattform, nicht fürs Lernen"),
@@ -974,6 +980,15 @@ impl TutorKasten {
             "was_ist_dran" => self.was_ist_dran(e),
             "bauanleitung" => self.bauanleitung(e),
             "notiz_vorschlaege" => self.notiz_vorschlaege(e),
+            "schreib_marken" => schreiben::ansicht::marken(
+                self.w.vault(),
+                &id_arg(e)?,
+                e["ss"].as_bool() == Some(true),
+            )
+            .and_then(|v| pretty(&v)),
+            "schreib_auftrag" => {
+                schreiben::ansicht::auftrag(self.w.vault(), &id_arg(e)?).and_then(|v| pretty(&v))
+            }
             "karte_zeigen" => self.karte_zeigen(e),
             "notiz_vorschlagen" => self.notiz_vorschlagen(e),
             "notiz_kommentieren" => self.notiz_kommentieren(e),

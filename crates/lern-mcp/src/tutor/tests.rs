@@ -294,6 +294,27 @@ fn a_note_of_the_learner_can_be_read_but_not_written() {
     assert_eq!(stand(d.path()), vorher);
 }
 
+#[test]
+fn the_tutor_reads_marks_and_assignment_of_a_text_and_changes_nothing() {
+    let (d, w) = beispiel();
+    let id = Id::new().to_string();
+    schreibe(
+        d.path(),
+        &format!("notizen/{id}-hu4.md"),
+        &format!("---\nid: {id}\ntyp: notiz\nschema: 1\ntitel: Hausübung 4\n---\nDie Zeit haben wir dan gemesen.\n"),
+    );
+    let vorher = stand(d.path());
+    let mut k = kasten(&w, FREI);
+    let m = rufe(&mut k, "schreib_marken", json!({"id": id}));
+    assert!(!m.fehler, "{}", m.text);
+    assert_eq!(parse(&m.text)["id"], id.as_str());
+    let a = rufe(&mut k, "schreib_auftrag", json!({"id": id}));
+    assert!(!a.fehler, "{}", a.text);
+    assert!(parse(&a.text)["auftrag"].is_null());
+    assert!(rufe(&mut k, "schreib_auftrag", json!({})).fehler);
+    assert_eq!(stand(d.path()), vorher);
+}
+
 /// A task that passes every rule; a test of the bridge keeps it that way.
 const VORLAGE: &str = include_str!("../../../../docs/beispiel/vault/.vorlagen/aufgabe.md");
 const ENTWURF: &str = "---\ntyp: lektion\nschema: 1\ntitel: Neue Übung\nfach: 01M61H2CE45YKR6N0PCTWSMM3C\nthema: 01M61H2CKRFX9D24ABQ3HJ2CND\nrolle: uebung\nki: ungeprueft\n---\nText.\n";

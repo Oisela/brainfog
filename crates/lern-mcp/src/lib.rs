@@ -9,7 +9,6 @@ mod archiv;
 mod bauen;
 mod begleitung;
 mod bretter;
-pub mod coach;
 mod dateien;
 mod einstieg;
 mod erfahrungen;

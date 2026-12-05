@@ -1,17 +1,16 @@
-//! What the writing coach shows of a text, for clients without the app (0.8.30, T1): the marks of
-//! a text and the state of its assignment. `lern schreiben …` and the tools `schreib_marken` and
-//! `schreib_auftrag` both come here, so they say the same as the page does.
+//! What the writing coach shows of a text, for clients without the app (0.8.30, T1/T2): the marks
+//! of a text and the state of its assignment. `lern schreiben …`, the tools `schreib_marken` and
+//! `schreib_auftrag` of the bridge and of the tutor all come here, so they say the same as the
+//! page does.
 //!
 //! No AI is asked and nothing is written: the marks are those of the stage „Wörter“ (word list,
 //! own words, fixed rules); the findings of the sentence check live in the app only.
-// shortcut: the glue sits here because T1 may only touch `lern-cli` and `lern-mcp` (K4 and A3
-// build in `lern-core` in parallel); it belongs in `lern_core::schreiben` once they are in.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use lern_core::schreiben::{self, auftrag, ereignisse, Findings, Schreibung, Verdicts, Wortliste};
-use lern_core::{notizen, Id, Vault};
+use super::{self as schreiben, auftrag, ereignisse, Findings, Schreibung, Verdicts, Wortliste};
+use crate::{notizen, Id, Vault};
 use serde_json::{json, Value};
 
 /// Where the search file of `scripts/wortliste/laden.sh` may be, as the app looks for it (without

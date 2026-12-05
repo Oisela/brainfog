@@ -2173,7 +2173,7 @@ impl LernServer {
         Parameters(p): Parameters<SchreibMarkenParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| {
-            crate::coach::marken(&w.vault, &p.id, p.ss.unwrap_or(false))
+            lern_core::schreiben::ansicht::marken(&w.vault, &p.id, p.ss.unwrap_or(false))
                 .and_then(|v| crate::werkzeuge::pretty(&v))
         })
         .await
@@ -2195,7 +2195,8 @@ impl LernServer {
         Parameters(p): Parameters<SchreibAuftragParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| {
-            crate::coach::auftrag(&w.vault, &p.id).and_then(|v| crate::werkzeuge::pretty(&v))
+            lern_core::schreiben::ansicht::auftrag(&w.vault, &p.id)
+                .and_then(|v| crate::werkzeuge::pretty(&v))
         })
         .await
     }
