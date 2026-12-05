@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appZustand } from "../buehne/zustand";
 import { allesSpeichern } from "./notiz-offen";
 import type { Gliederung, PdfGezeichnet, PdfLink } from "./pdf-laden";
-import { PdfFenster, type PdfAusschnitt } from "./PdfFenster";
+import { PdfFenster, radSchritte, type PdfAusschnitt } from "./PdfFenster";
 import type { TextStueck } from "./pdf-markierung";
 
 const dokument = vi.hoisted(() => ({
@@ -99,6 +99,33 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
     flaeche.scrollTo = scrollTo;
     await act(async () => (wurzel.querySelector("[aria-label='Nächste Seite']") as HTMLElement).click());
     expect(scrollTo).toHaveBeenCalledWith({ top: (blatt(2) as HTMLElement).offsetTop });
+  });
+
+  it("PZ1: Ctrl+wheel and pinch zoom in steps of 25, the plain wheel does not", async () => {
+    expect(radSchritte(0, 100)).toEqual({ schritte: -1, rest: 0 });
+    expect(radSchritte(0, -100)).toEqual({ schritte: 1, rest: 0 });
+    // A pinch adds up small deltas, and the rest stays for the next event.
+    expect(radSchritte(0, -40)).toEqual({ schritte: 0, rest: -40 });
+    expect(radSchritte(-80, -40)).toEqual({ schritte: 1, rest: -20 });
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="lang.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />));
+    const rad = (ctrlKey: boolean, deltaY: number) => {
+      const e = new WheelEvent("wheel", { ctrlKey, deltaY, cancelable: true, bubbles: true });
+      // happy-dom's WheelEvent drops ctrlKey from its init.
+      Object.defineProperty(e, "ctrlKey", { value: ctrlKey });
+      act(() => void flaeche().dispatchEvent(e));
+      return e;
+    };
+    expect(rad(false, -100).defaultPrevented).toBe(false);
+    expect(wurzel.textContent).toContain("100 %");
+    expect(rad(true, -100).defaultPrevented).toBe(true);
+    expect(wurzel.textContent).toContain("125 %");
+    rad(true, 200);
+    expect(wurzel.textContent).toContain("75 %");
+    for (let i = 0; i < 20; i++) rad(true, 100);
+    expect(wurzel.textContent).toContain("50 %");
   });
 
   it("keeps a page readable on a wide panel instead of stretching it across", async () => {
