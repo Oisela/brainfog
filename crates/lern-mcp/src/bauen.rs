@@ -758,6 +758,22 @@ impl Werkzeuge {
                     }
                 }
             }
+            if let Some(a) = map.get("ausschnitt").filter(|v| !v.is_null()) {
+                let auf_seite = serde_yaml::from_value::<lern_core::buehne::Bereich>(a.clone())
+                    .is_ok_and(|b| b.auf_seite());
+                let mit_seite = map
+                    .get("link")
+                    .and_then(Yaml::as_str)
+                    .is_some_and(|l| l.contains("#page="));
+                if !auf_seite || !mit_seite {
+                    m.push(Meldung::warnung(
+                        datei,
+                        zeile,
+                        format!("Teilaufgabe `{nr}`: `ausschnitt` braucht {{x, y, b, h}} in Anteilen der Seite (0 bis 1) und einen `link` mit `#page=`; so zeigt die Probeprüfung die ganze Seite"),
+                        regel,
+                    ));
+                }
+            }
             match map.get("themen") {
                 None | Some(Yaml::Null) => {}
                 Some(Yaml::Sequence(themen)) => {

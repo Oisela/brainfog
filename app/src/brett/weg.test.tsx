@@ -47,7 +47,7 @@ const PLAN: PlanStand = {
       stand: "aktuell",
       teile: [],
       weg: {
-        nummer: 1,
+        nummer: "1",
         hauptkachel: "K1",
         zustand: "aktuell",
         nebenkacheln: [],
@@ -60,7 +60,7 @@ const PLAN: PlanStand = {
       stand: "kommend",
       teile: [],
       weg: {
-        nummer: 2,
+        nummer: "2",
         hauptkachel: "K2",
         zustand: "war_dran",
         nebenkacheln: [],
@@ -72,7 +72,7 @@ const PLAN: PlanStand = {
       stand: "kommend",
       teile: [],
       weg: {
-        nummer: 3,
+        nummer: "3",
         zustand: "kommt",
         nebenkacheln: [],
         platz: [10, 116, 96, 54],
@@ -150,7 +150,13 @@ describe("Weg der Lektion (KW2)", () => {
     act(() => root.unmount());
     root = createRoot(box);
     plan.leere();
-    const relevant = { ...PLAN, schritte: PLAN.schritte.map((s) => ({ ...s, weg: { ...s.weg!, pruefungsrelevant: true } })) };
+    const relevant = {
+      ...PLAN,
+      schritte: PLAN.schritte.map((s) => ({
+        ...s,
+        weg: { ...s.weg!, pruefungsrelevant: true },
+      })),
+    };
     await zeige(relevant);
     // Only on the two tiles that lie, not on the placeholder.
     expect(box.querySelectorAll(".weg-pruefung")).toHaveLength(2);
@@ -174,6 +180,83 @@ describe("Weg der Lektion (KW2)", () => {
     const [eins, zwei] = [...box.querySelectorAll(".weg-menue")].map((m) => [...m.querySelectorAll("button")].map((b) => b.textContent));
     expect(eins).toEqual(["Von hier weiter", "Überarbeiten", "Frage dazu", "Rest neu bauen"]);
     expect(zwei).toEqual(["Von hier weiter", "Überarbeiten"]);
+  });
+
+  it("shows a lesson on chapters as columns of sections numbered 2.1, with no line between columns (KW5b)", async () => {
+    const abschnitt = (
+      nummer: string,
+      titel: string,
+      x: number,
+      y: number,
+      kachel?: string,
+    ) => ({
+      titel,
+      stand: "kommend" as const,
+      teile: [],
+      weg: {
+        nummer,
+        ...(kachel ? { hauptkachel: kachel } : {}),
+        zustand: "kommt" as const,
+        nebenkacheln: [],
+        platz: [x, y, 96, 54] as [number, number, number, number],
+      },
+    });
+    const kapitel = (
+      nr: string,
+      titel: string,
+      teile: ReturnType<typeof abschnitt>[],
+    ) => ({
+      titel,
+      stand: "kommend" as const,
+      teile,
+      weg: { ...teile[0].weg, nummer: nr },
+    });
+    const stand: PlanStand = {
+      ...PLAN,
+      schritte: [
+        kapitel("1", "Elektrostatik", [
+          abschnitt("1.1", "Ladung", 10, 0, "K1"),
+          abschnitt("1.2", "Feld", 10, 58, "K2"),
+        ]),
+        kapitel("2", "Magnetostatik", [abschnitt("2.1", "Strom", 110, 0)]),
+      ],
+    };
+    await zeige(stand);
+    const nummern = [...box.querySelectorAll(".weg-nummer")].map(
+      (n) => n.textContent,
+    );
+    expect(nummern).toEqual(["1.1", "1.2", "2.1"]);
+    // One line inside the first column, none to the next column.
+    expect(box.querySelectorAll(".weg-linien line")).toHaveLength(1);
+    // The section to come stands in its own column to the right, titled by its section.
+    const h = box.querySelectorAll<HTMLElement>(".weg-platzhalter");
+    expect(h).toHaveLength(1);
+    expect(h[0].textContent).toBe("Strom");
+    expect(h[0].style.left).toBe("1100px");
+  });
+
+  it("KW5c: „Von hier weiter“ at section 2.1 names chapter 2 and section 1 for the core", async () => {
+    const abschnitt = (nummer: string, titel: string, y: number, kachel: string) => ({
+      titel,
+      stand: "kommend" as const,
+      teile: [],
+      weg: { nummer, hauptkachel: kachel, zustand: "kommt" as const, nebenkacheln: [], platz: [110, y, 96, 54] as [number, number, number, number] },
+    });
+    const teile = [abschnitt("2.1", "Strom", 0, "K1"), abschnitt("2.2", "Feld", 58, "K2")];
+    const stand: PlanStand = { ...PLAN, schritte: [{ titel: "Magnetostatik", stand: "kommend", teile, weg: { ...teile[0].weg, nummer: "2" } }] };
+    const mitKacheln = {
+      ...STAND,
+      elemente: [
+        { art: "tafel", id: "K1", ziel: "T", x: 110, y: 0, b: 96, h: 54, wer: "tutor" },
+        { art: "tafel", id: "K2", ziel: "T", x: 110, y: 58, b: 96, h: 54, wer: "tutor" },
+      ],
+    } as BrettStand;
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => (befehl === "tutor_lektion_stand" ? stand : null));
+    await act(async () => root.render(<Weg stand={mitKacheln} kisten={new Map([["K1", { x: 110, y: 0, b: 96, h: 54 }], ["K2", { x: 110, y: 58, b: 96, h: 54 }]])} />));
+    await act(async () => {});
+    const menues = box.querySelectorAll(".weg-menue");
+    await act(async () => menues[0].querySelector("button")!.click());
+    expect(invoke).toHaveBeenCalledWith("wb_ab_punkt", { brett: "B", nummer: 2, nochmal: false, abschnitt: 1 });
   });
 
   it("shows nothing outside a lesson", async () => {
@@ -201,7 +284,7 @@ describe("Weg der Theorie in der Übung (KW7b)", () => {
         stand: "aktuell",
         teile: [],
         weg: {
-          nummer: 1,
+          nummer: "a1",
           hauptkachel: "K1",
           zustand: "aktuell",
           nebenkacheln: [],
@@ -213,7 +296,7 @@ describe("Weg der Theorie in der Übung (KW7b)", () => {
         titel: "a2",
         stand: "kommend",
         teile: [],
-        weg: { nummer: 2, zustand: "kommt", nebenkacheln: [], platz: [10, 58, 96, 54] },
+        weg: { nummer: "a2", zustand: "kommt", nebenkacheln: [], platz: [10, 58, 96, 54] },
       },
     ],
   };

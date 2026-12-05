@@ -52,6 +52,8 @@ function beispielKette(stand: KartenKettenStand = { formel: "offen", ansatz: "of
           thema_titel: "Abbildung durch Linsen",
           quelle: "Skriptum S. 41",
           luecke: null,
+          thema: null,
+          eintippen: false,
         },
       },
       {

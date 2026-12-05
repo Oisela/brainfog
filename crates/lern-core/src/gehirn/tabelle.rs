@@ -67,6 +67,11 @@ pub struct TutorTabelle {
     /// from the logs of the whiteboards, at most three, newest first. Set by [`tabelle`], not by
     /// [`tabelle_aus`], which has no vault.
     pub hakte: Option<String>,
+    /// KW9: tiles of earlier lessons on this topic that solved something (a check question about
+    /// them answered right, a good feedback), from the logs of the whiteboards. Set by [`tabelle`].
+    pub wirkt_kacheln: Option<String>,
+    /// KW9: up to three of them as the call of `kachel_hole` that lays one beside the current tile.
+    pub holen: Option<String>,
 }
 
 fn urteil(k: &KnotenStand, verstaendnis: bool) -> TutorUrteil {
@@ -229,6 +234,8 @@ pub fn tabelle_aus(
         anfang_text,
         was_wirkt,
         hakte: None,
+        wirkt_kacheln: None,
+        holen: None,
     }
 }
 
@@ -256,6 +263,10 @@ pub fn tabelle(
         thema_titel,
     );
     tab.hakte = crate::lehrhinweise::hakte_zeile(vault, &thema.to_string());
+    if let Some((wirkt, holen)) = crate::bretter::wirkt::zeilen(vault, &thema.to_string()) {
+        tab.wirkt_kacheln = Some(wirkt);
+        tab.holen = Some(holen);
+    }
     Ok(tab)
 }
 

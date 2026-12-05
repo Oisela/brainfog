@@ -1197,7 +1197,6 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
             plan::WegZustand::Fertig
         };
         punkte.push(theorie_punkt(
-            i,
             nummer,
             Some(kachel.clone()),
             zustand,
@@ -1216,7 +1215,6 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
         };
         let platz = [vorige[0], y, THEORIE_KACHEL[0], THEORIE_KACHEL[1]];
         punkte.push(theorie_punkt(
-            i,
             &nummer,
             None,
             plan::WegZustand::Kommt,
@@ -1235,7 +1233,6 @@ const THEORIE_KACHEL: [f64; 2] = [96.0, 54.0];
 const WEG_ABSTAND: f64 = 4.0;
 
 fn theorie_punkt(
-    i: usize,
     nummer: &str,
     hauptkachel: Option<String>,
     zustand: plan::WegZustand,
@@ -1252,7 +1249,7 @@ fn theorie_punkt(
         teile: Vec::new(),
         kacheln: hauptkachel.iter().cloned().collect(),
         weg: Some(plan::WegPunkt {
-            nummer: i + 1,
+            nummer: nummer.to_string(),
             hauptkachel,
             zustand,
             nebenkacheln: Vec::new(),

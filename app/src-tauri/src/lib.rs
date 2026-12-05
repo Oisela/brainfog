@@ -40,6 +40,7 @@ mod dateien;
 mod kette;
 mod lektionen_archiv;
 mod leseplan;
+mod nachuebung;
 mod plan_seite;
 mod tagesgrenze;
 mod todos;
@@ -429,6 +430,8 @@ pub struct Altpruefungen {
     pub notenschluessel: Option<Vec<f64>>,
     /// Examiner, aids and further dates of the subject, if it states any.
     pub angaben: Option<FachAngaben>,
+    /// PP3: the exams by examiner, and who sets the next one.
+    pub je_prof: altpruefung::JeProf,
 }
 
 /// Past exams of one subject with heatmap and the "keep one untouched" suggestion.
@@ -453,6 +456,12 @@ pub fn altpruefungen_am(
                 .map_err(core_err)?,
             angaben: angaben::lies(&fach),
             heatmap: altpruefung::heatmap(&pruefungen),
+            je_prof: altpruefung::je_prof(
+                &pruefungen,
+                angaben::Massstab::aus_fach(&fach, heute)
+                    .aktueller_prof
+                    .as_deref(),
+            ),
             vorschlag: altpruefung::unberuehrt_vorschlag(&pruefungen),
             notenschluessel: altpruefung::notenschluessel(&dir),
             kaputt: kaputt
@@ -2223,6 +2232,8 @@ pub fn run() {
             kette::tutor_kette,
             kette::kette_urteil,
             kette::kette_beurteilt,
+            nachuebung::nachuebung_liste,
+            nachuebung::tutor_nachuebung,
             gehirn::gehirn_ansicht,
             gehirn::gehirn_verlauf,
             gehirn::gehirn_chronik,
@@ -2233,6 +2244,7 @@ pub fn run() {
             wiederholen::wiederholen_starten,
             wiederholen::karte_bewerten,
             wiederholen::karte_mc_bewerten,
+            wiederholen::karte_eintippen,
             wiederholen::karten_stimme_naechste,
             wiederholen::karten_stimme_bewerten,
             wiederholen::karten_stimme_wort,

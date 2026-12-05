@@ -207,6 +207,19 @@ fn schema_kachel_vorlagen() -> Value {
     })
 }
 
+fn schema_kachel_hole() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "von_brett": {"type": "string", "description": "Whiteboard der alten Kachel"},
+            "kachel": {"type": "string", "description": "alte Kachel"},
+            "brett": {"type": "string", "description": "Ziel; ohne: das offene"},
+            "trocken": trocken(),
+        },
+        "required": ["von_brett", "kachel"],
+    })
+}
+
 fn schema_kachel_bauen() -> Value {
     let lege = schema_brett_lege();
     let zahl = || json!({"type": "number"});
@@ -332,6 +345,18 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        mitgelieferten Vorlagen (je `key` und `element` zum Anpassen). Passt etwas, \
                        nimm es; das geht schnell.",
         schema: schema_kachel_vorlagen,
+    },
+    Werkzeug {
+        name: "kachel_hole",
+        klasse: Klasse::Stunde,
+        beschreibung: "Holt eine alte Kachel zurück, die schon einmal etwas gelöst hat: Der Zettel \
+                       vor der Lektion nennt bis zu drei unter „Kacheln zum Holen“, je mit \
+                       `von_brett` und `kachel`. Das Programm legt eine Kopie neben die Hauptkachel \
+                       des Punkts, sandfarben, verbunden und mit Nummer; die alte bleibt, wie sie \
+                       ist. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts. Zeig \
+                       danach auf sie und sag in einem Satz, woran sie ihn erinnern soll. Lies dafür \
+                       keine Logs.",
+        schema: schema_kachel_hole,
     },
     Werkzeug {
         name: "kachel_bauen",

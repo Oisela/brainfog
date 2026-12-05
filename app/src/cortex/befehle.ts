@@ -13,6 +13,8 @@ export type { Behaltensraten, Bereit, ThemaWichtigkeit, Wichtigkeit };
 export type CortexThema = ThemaWichtigkeit & {
   /** The start of a task was found alone at least once. */
   anfang: boolean;
+  /** Where it caught before: his questions on side tiles and redrawn tiles, newest first (KW8b). */
+  hakte: string | null;
 };
 
 /** Mirrors `CortexThemen` in src-tauri/src/cortex.rs. */

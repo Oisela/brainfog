@@ -196,6 +196,37 @@ describe("the PDF of the exam", () => {
     await ende();
   });
 
+  it("shows each part only as the cut-out of its task, the whole PDF one click away (PP1)", async () => {
+    stand.pdf = { datei: "alt.pdf", seite: 3, vorhanden: true, ordner: null };
+    const bereich = { x: 0.1, y: 0.2, b: 0.8, h: 0.3 };
+    const teil = { ...pruefung.teilaufgaben![0], altaufgaben: [], link: "alt.pdf#page=3", ausschnitt: bereich };
+    const { wurzel, ende } = await zeige(probe(null, { ...pruefung, teilaufgaben: [teil] }));
+    await act(async () => knopf(wurzel, "Uhr starten").click());
+    await act(async () => {});
+    expect(wurzel.querySelector(".pdf-fenster")).toBeNull();
+    expect(wurzel.querySelector('canvas[aria-label="Aufgabe 1 aus dem PDF"]')).not.toBeNull();
+    expect(dokument.zeichne).toHaveBeenCalledWith(3, expect.anything(), expect.any(Number), bereich);
+    expect(dokument.schliesse).toHaveBeenCalled();
+
+    await act(async () => knopf(wurzel, "Ganzes PDF").click());
+    await act(async () => {});
+    expect(wurzel.querySelector(".pdf-fenster")).not.toBeNull();
+    await act(async () => knopf(wurzel, "Nur die Aufgaben").click());
+    expect(wurzel.querySelector(".pdf-fenster")).toBeNull();
+    await ende();
+  });
+
+  it("without a cut-out the PDF stays as it was", async () => {
+    stand.pdf = { datei: "alt.pdf", seite: 3, vorhanden: true, ordner: null };
+    const teil = { ...pruefung.teilaufgaben![0], altaufgaben: [], link: "alt.pdf#page=3" };
+    const { wurzel, ende } = await zeige(probe(null, { ...pruefung, teilaufgaben: [teil] }));
+    await act(async () => knopf(wurzel, "Uhr starten").click());
+    await act(async () => {});
+    expect(wurzel.querySelector(".pdf-fenster")).not.toBeNull();
+    expect(wurzel.textContent).not.toContain("Ganzes PDF");
+    await ende();
+  });
+
   it("leafs through the pages within the document and follows jumps", async () => {
     const { wurzel, ende } = await zeige(
       <PdfFenster datei="alt.pdf" seite={48} sprung={{ seite: 3, nr: 1 }} onFehler={() => {}} />,
