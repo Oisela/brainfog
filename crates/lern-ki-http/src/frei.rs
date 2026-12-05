@@ -5,12 +5,14 @@
 use lern_core::dialog::{
     datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, Werkzeugkasten, Zug,
 };
+use lern_core::gefuehrt::{Rundenzeit, Werkzeugdauer};
 use lern_core::ki;
 use lern_core::korrektur::Foto;
 use lern_core::redemenge;
 use lern_core::skills::{self, Klasse, Skill};
 use lern_core::Vault;
 use serde::Serialize;
+use std::time::Instant;
 
 use crate::anbieter::{bezahlt, Anbieter};
 use crate::gefuehrt::budget_stopp;
@@ -103,6 +105,8 @@ pub struct FreiAntwort {
     pub werkzeug_runden: u32,
     /// The model the connection reported for the last round (MA1); `None` when it reported none.
     pub modell: Option<String>,
+    /// Each call of the model, in ms from the start of [`frei_zug`] (TW1).
+    pub runden: Vec<Rundenzeit>,
 }
 
 /// Every call needs an answer. A round may bring several calls (`Wahl::Parallel`, Gemini always);
@@ -111,10 +115,25 @@ pub(crate) fn ergebnisse<K: Werkzeugkasten>(
     kasten: &mut K,
     aufrufe: &[WerkzeugAufruf],
 ) -> Vec<Teil> {
-    aufrufe
+    ergebnisse_gemessen(kasten, aufrufe).0
+}
+
+/// [`ergebnisse`] with how long each tool ran (TW1).
+fn ergebnisse_gemessen<K: Werkzeugkasten>(
+    kasten: &mut K,
+    aufrufe: &[WerkzeugAufruf],
+) -> (Vec<Teil>, Vec<Werkzeugdauer>) {
+    let mut dauern = Vec::new();
+    let teile = aufrufe
         .iter()
         .map(|a| {
+            let start = Instant::now();
             let e = kasten.ausfuehren(a);
+            dauern.push(Werkzeugdauer {
+                werkzeug: a.name.clone(),
+                dauer_ms: ms(start, Instant::now()),
+                abgelehnt: e.fehler,
+            });
             // What a tool brings out of the vault is data, whatever it says.
             let text = if e.fehler {
                 e.text
@@ -127,7 +146,12 @@ pub(crate) fn ergebnisse<K: Werkzeugkasten>(
                 fehler: e.fehler,
             }
         })
-        .collect()
+        .collect();
+    (teile, dauern)
+}
+
+fn ms(von: Instant, bis: Instant) -> u32 {
+    u32::try_from((bis - von).as_millis()).unwrap_or(u32::MAX)
 }
 
 /// A model answer as the message that goes back with the next call; `roh` keeps its raw blocks.
@@ -205,6 +229,8 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut abschnitte = FREI_MAX_ABSCHNITT_RUNDEN;
     let mut kuerzer_versucht = false;
     let mut ansage = redemenge::ansage_zuschnitt(redemenge::lies(vault), frage);
+    let beginn = Instant::now();
+    let mut runden = Vec::new();
     while runde < FREI_MAX_RUNDEN {
         bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
             Wahl::Keine
@@ -226,6 +252,7 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             gesamt.push_str(&d);
             text(&d);
         };
+        let start = Instant::now();
         let antwort = bezahlt(
             anbieter,
             vault,
@@ -246,6 +273,16 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             }
         };
         kosten_usd += k;
+        let v = zug.verbrauch;
+        runden.push(Rundenzeit {
+            start_ms: ms(beginn, start),
+            ende_ms: ms(beginn, Instant::now()),
+            kontext_tokens: v.tokens_ein
+                + v.tokens_cache_lesen.unwrap_or(0)
+                + v.tokens_cache_schreiben.unwrap_or(0),
+            aus_tokens: v.tokens_aus,
+            werkzeuge: Vec::new(),
+        });
         // A round that names no model does not wipe out what an earlier one reported.
         modell = crate::gemeldet(&zug.modell).or(modell);
         if zug.stop == Stop::Ablehnung {
@@ -278,7 +315,10 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         if zug.stop != Stop::Werkzeug || zug.aufrufe.is_empty() {
             break;
         }
-        let mut teile = ergebnisse(kasten, &zug.aufrufe);
+        let (mut teile, dauern) = ergebnisse_gemessen(kasten, &zug.aufrufe);
+        if let Some(r) = runden.last_mut() {
+            r.werkzeuge = dauern;
+        }
         werkzeug_runden += 1;
         let gelungen =
             |i: usize| matches!(teile.get(i), Some(Teil::Ergebnis { fehler: false, .. }));
@@ -335,5 +375,6 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         warnungen,
         werkzeug_runden,
         modell,
+        runden,
     })
 }

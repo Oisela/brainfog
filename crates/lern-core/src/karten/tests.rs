@@ -1459,3 +1459,43 @@ fn by_voice_a_card_of_the_screen_or_an_unknown_one_is_refused_and_nothing_is_wri
     assert!(naechste(&f.v, None, Aktion::Beenden, jetzt).is_err());
     assert!(stand(&f.v).unwrap().is_empty());
 }
+
+#[test]
+fn a_said_word_is_a_grade_by_the_rules_of_the_core() {
+    use super::stimme::{wort_lesen, Wort};
+    let note = |t: &str| wort_lesen(t);
+    let n = |note: u8| Wort::Note { note };
+    // The four buttons of the screen.
+    assert_eq!(note("Nochmal bitte"), n(1));
+    assert_eq!(note("Das war schwer."), n(2));
+    assert_eq!(note("gut"), n(3));
+    assert_eq!(note("Das war leicht!"), n(4));
+    assert_eq!(note("Stopp, das reicht"), Wort::Ende);
+    // As an answer only a bare call ends the round, not a sentence with „Ende“ in it.
+    assert!(stimme::nur_ende_gesagt("Stopp, das reicht"));
+    assert!(stimme::nur_ende_gesagt("Ende"));
+    assert!(!stimme::nur_ende_gesagt("am Ende null"));
+    assert!(!stimme::nur_ende_gesagt("Ende der Linse ist konvex"));
+    assert!(!stimme::nur_ende_gesagt("die Antwort ist gleich"));
+    assert_eq!(note("keine Ahnung"), n(1));
+    assert_eq!(note("Das habe ich nicht gewusst"), n(1));
+    // A negation turns the word round, a softener makes it a hard one, not a miss.
+    assert_eq!(note("nicht gut"), n(1));
+    assert_eq!(note("nicht so gut"), n(2));
+    assert_eq!(note("nicht ganz richtig"), n(2));
+    assert_eq!(note("nicht leicht"), n(2));
+    assert_eq!(note("nicht schwer"), n(3));
+    assert_eq!(note("ich war unsicher"), n(2));
+    assert_eq!(note("ziemlich einfach"), n(4));
+    // A long answer with „Ende“ in it is no call to stop.
+    assert_eq!(
+        note("Am Ende gilt die Erhaltung des Impulses, wenn keine äußere Kraft wirkt"),
+        Wort::Unklar
+    );
+    // Words that disagree, or none at all, are not guessed.
+    assert_eq!(note("leicht, aber auch schwer"), Wort::Unklar);
+    assert_eq!(note("hmm, mal sehen"), Wort::Unklar);
+    assert_eq!(note(""), Wort::Unklar);
+    // The same word twice is one grade.
+    assert_eq!(note("gut, wirklich gut"), n(3));
+}

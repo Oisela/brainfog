@@ -885,6 +885,7 @@ pub async fn frage(
     // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.
     let mut messung = gemessen(beginn, a.erstes_wort, a.werkzeug_runden);
     messung.aufrufe = aufrufzeiten(beginn, &a.aufrufe);
+    messung.erste_kachel_ms = lern_core::gefuehrt::erste_kachel(&messung.aufrufe);
     messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
     let gesichert = merke_mit_aufruf(
         tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,

@@ -774,6 +774,18 @@ pub async fn tutor_redemenge_setzen(
     lern_core::redemenge::setze(&aktueller_vault(&state)?, redemenge).map_err(|e| e.to_string())
 }
 
+/// Where the budget period starts (weekday 1 to 7, day of the month 1 to 28); `None` is the
+/// default, Monday or the 1st.
+#[tauri::command]
+pub async fn tutor_zeitraum_start_setzen(
+    state: State<'_, AppState>,
+    start: Option<u32>,
+) -> Result<Budgetstand, String> {
+    let vault = aktueller_vault(&state)?;
+    ki::setze_zeitraum_start(&vault, start).map_err(|e| e.to_string())?;
+    ki::budgetstand(&vault).map_err(|e| e.to_string())
+}
+
 /// The limit of one connection on top of the total; `None` removes it.
 #[tauri::command]
 pub async fn tutor_budget_verbindung_setzen(

@@ -567,3 +567,10 @@ button.plan-schritt:hover {
     transform: translateX(3rem) scale(1.15);
   }
 }
+
+/* LK7: the goal of the sketch above the dots; wraps on a narrow window. */
+.lektion-ziel {
+  margin: var(--s2) 0 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}

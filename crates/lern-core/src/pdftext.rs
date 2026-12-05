@@ -18,6 +18,8 @@ use crate::quelltext::SeitenText;
 use crate::vault::LOCAL_DIR;
 use crate::{pdf, steuerung, Vault};
 
+pub mod aufgabe;
+
 pub(crate) const ORDNER: &str = "pdf-text";
 /// Larger files are left out: the app holds the whole file in memory while it reads it.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;

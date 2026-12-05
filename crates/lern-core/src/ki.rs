@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use chrono::{DateTime, Datelike, Days, FixedOffset, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Days, FixedOffset, Local, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -538,11 +538,40 @@ pub enum Zeitraum {
 }
 
 impl Zeitraum {
-    /// First day of the period that contains `tag`.
+    /// First day of the period that contains `tag`, with the default start (Monday, the 1st).
     pub fn beginn(self, tag: NaiveDate) -> NaiveDate {
+        self.beginn_ab(tag, 1)
+    }
+
+    /// First day of the period that contains `tag` when it starts on `start`: a week on weekday
+    /// 1 (Monday) to 7 (Sunday), a month on day 1 to 28 (never later, so every month has it).
+    /// Values outside are pulled in, so a hand-edited `ki.json` cannot break the budget.
+    pub fn beginn_ab(self, tag: NaiveDate, start: u32) -> NaiveDate {
         match self {
-            Zeitraum::Woche => tag - Days::new(u64::from(tag.weekday().num_days_from_monday())),
-            Zeitraum::Monat => tag.with_day(1).expect("every month has a first"),
+            Zeitraum::Woche => {
+                let start = start.clamp(1, 7);
+                let zurueck = (tag.weekday().number_from_monday() + 7 - start) % 7;
+                tag - Days::new(u64::from(zurueck))
+            }
+            Zeitraum::Monat => {
+                let start = start.clamp(1, 28);
+                let erster = tag.with_day(1).expect("every month has a first");
+                let monat = if tag.day() >= start {
+                    erster
+                } else {
+                    erster - Months::new(1)
+                };
+                monat.with_day(start).expect("start is at most 28")
+            }
+        }
+    }
+
+    /// The day the budget starts over after the period that contains `tag`.
+    pub fn erneuert_am(self, tag: NaiveDate, start: u32) -> NaiveDate {
+        let beginn = self.beginn_ab(tag, start);
+        match self {
+            Zeitraum::Woche => beginn + Days::new(7),
+            Zeitraum::Monat => beginn + Months::new(1),
         }
     }
 }
@@ -555,6 +584,10 @@ pub struct Einstellungen {
     /// history, exactly as before, so an existing limit does not suddenly refill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zeitraum: Option<Zeitraum>,
+    /// Where the period starts: weekday 1 (Monday) to 7 (Sunday) for a week, day 1 to 28 for a
+    /// month. Missing (every `ki.json` before 5. 12.): Monday and the 1st, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeitraum_start: Option<u32>,
     /// A limit of its own per connection `id`, in the same period, on top of `budget_usd`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub budget_je_verbindung: BTreeMap<String, f64>,
@@ -575,6 +608,7 @@ impl Default for Einstellungen {
         Einstellungen {
             budget_usd: STANDARD_BUDGET_USD,
             zeitraum: None,
+            zeitraum_start: None,
             budget_je_verbindung: BTreeMap::new(),
             grenze_stimme: BTreeMap::new(),
             redemenge: None,
@@ -636,7 +670,35 @@ pub fn setze_budget_verbindung(vault: &Vault, id: &str, budget_usd: Option<f64>)
 
 pub fn setze_zeitraum(vault: &Vault, zeitraum: Option<Zeitraum>) -> Result<()> {
     let mut e = einstellungen(vault)?;
+    if e.zeitraum != zeitraum {
+        // A weekday means nothing for a month, so a new period starts at its default.
+        e.zeitraum_start = None;
+    }
     e.zeitraum = zeitraum;
+    schreibe_einstellungen(vault, &e)
+}
+
+/// Sets where the current period starts; `None` is the default (Monday, the 1st). Needs a
+/// period, and a value that fits it.
+pub fn setze_zeitraum_start(vault: &Vault, start: Option<u32>) -> Result<()> {
+    let mut e = einstellungen(vault)?;
+    if let Some(s) = start {
+        let hoechst = match e.zeitraum {
+            Some(Zeitraum::Woche) => 7,
+            Some(Zeitraum::Monat) => 28,
+            None => {
+                return Err(KiFehler::Einstellungen(
+                    "Der Beginn gehört zu einer Woche oder einem Monat.".into(),
+                ))
+            }
+        };
+        if !(1..=hoechst).contains(&s) {
+            return Err(KiFehler::Einstellungen(format!(
+                "Der Beginn liegt zwischen 1 und {hoechst}."
+            )));
+        }
+    }
+    e.zeitraum_start = start;
     schreibe_einstellungen(vault, &e)
 }
 
@@ -655,6 +717,10 @@ pub struct Budgetstand {
     pub ausgegeben_usd: f64,
     pub rest_usd: f64,
     pub zeitraum: Option<Zeitraum>,
+    /// Where the period starts (weekday 1 to 7, or day of the month 1 to 28); 1 by default.
+    pub zeitraum_start: u32,
+    /// The day the budget starts over (`YYYY-MM-DD`); none without a period.
+    pub erneuert_am: Option<String>,
     /// Limits of their own, per connection `id`.
     pub budget_je_verbindung: BTreeMap<String, f64>,
     /// Spent in the current period per connection `id`; only connections that spent anything.
@@ -669,13 +735,18 @@ pub fn budgetstand(vault: &Vault) -> Result<Budgetstand> {
 /// [`budgetstand`] for the period that contains `jetzt`.
 pub fn budgetstand_am(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Budgetstand> {
     let e = einstellungen(vault)?;
-    let ab = e.zeitraum.map(|z| z.beginn(jetzt.date_naive()));
+    let start = e.zeitraum_start.unwrap_or(1);
+    let heute = jetzt.date_naive();
+    let ab = e.zeitraum.map(|z| z.beginn_ab(heute, start));
+    let erneuert_am = e.zeitraum.map(|z| z.erneuert_am(heute, start).to_string());
     let (ausgegeben_usd, ausgegeben_je_verbindung) = ausgegeben_ab(vault, ab)?;
     Ok(Budgetstand {
         budget_usd: e.budget_usd,
         ausgegeben_usd,
         rest_usd: (e.budget_usd - ausgegeben_usd).max(0.0),
         zeitraum: e.zeitraum,
+        zeitraum_start: start,
+        erneuert_am,
         budget_je_verbindung: e.budget_je_verbindung,
         ausgegeben_je_verbindung,
     })

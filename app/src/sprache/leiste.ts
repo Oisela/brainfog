@@ -1,3 +1,4 @@
+import { ansichtStand } from "../layout/ansichtStand";
 import { chat, meldeSprecher, spricht, type Sprecher } from "../brett/chat";
 import { lies, schreib } from "../einstellungen/speicher";
 import { trenneWerkzeuge } from "../tutor/TutorAntwort";
@@ -11,6 +12,8 @@ export interface LeisteZustand {
   vorlesen: boolean;
   /** One sentence when the voice failed. */
   fehler: string | null;
+  /** The voice holds where it is until he goes on (VP1). */
+  pausiert: boolean;
 }
 
 interface Teile {
@@ -64,7 +67,7 @@ const KURZ = 12;
  * answer without a block has no step, so it is read here once the round is over.
  */
 export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
-  let z: LeisteZustand = { vorlesen: lies(VORLESEN_KEY) === "an", fehler: null };
+  let z: LeisteZustand = { vorlesen: lies(VORLESEN_KEY) === "an", fehler: null, pausiert: false };
   const hoerer = new Set<() => void>();
   const stimme = stimmeSprecher(api, () => null);
   // Each sentence asks the voice anew (test 29. 11.: the keychain failed on every one), so a failure
@@ -118,6 +121,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     vorgeladen: Set<string>;
     /** Queued sentences that have not started yet, in order. */
     offen: string[];
+    /** The turn began on the page Tutor: it is held back while he is on another page (SL2). */
+    amBrett: boolean;
   };
   let runde: Runde | null = null;
   let lesen: AbortController | null = null;
@@ -128,6 +133,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     // Only the press of "Anhalten" or learner speaking into the tutor: drop remaining sentences.
     if ((c.angehalten && !angehalten) || c.stimme === "nimmt_auf") lesen?.abort();
     angehalten = c.angehalten;
+    // A pause ends with the voice: a stopped or cut off sentence leaves nothing to go on with.
+    if (z.pausiert && c.stimme !== "spricht") setze({ pausiert: false });
   });
   /** Sentences one after another; a new block of the board or "Anhalten" drops what is left. */
   function sage(r: Runde, liste: string[]) {
@@ -158,6 +165,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     }
   }
   const vorlesen = () => z.vorlesen || live.zustand().an;
+  /** Every turn of the board waits, not only the first: nothing is said while he is away. */
+  const abseits = (r: Runde) => r.amBrett && !ansichtStand.beiTutor();
   let steuerung = start;
   const beobachte = () => {
     const s = steuerung.zustand();
@@ -175,12 +184,13 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
         kette: null,
         vorgeladen: new Set(),
         offen: [],
+        amBrett: ansichtStand.beiTutor(),
       };
     }
     const r = runde;
     if (!r) return;
     if (s.frage !== null) {
-      if (!s.live || r.neu || !vorlesen()) return;
+      if (!s.live || r.neu || !vorlesen() || abseits(r)) return;
       const neu = saetze(sprechbar(s.live, true)).fertig.slice(r.gesagt);
       r.gesagt += neu.length;
       sage(r, neu);
@@ -188,7 +198,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     }
     runde = null;
     const text = verlauf.length > r.laenge ? sprechbar(verlauf.at(-1)!.antwort) : "";
-    if (!text || r.neu || !vorlesen()) return;
+    if (!text || r.neu || !vorlesen() || abseits(r)) return;
     const { fertig, rest } = saetze(text);
     sage(r, [...fertig.slice(r.gesagt), ...(rest ? [rest] : [])]);
   };
@@ -217,6 +227,12 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
         lesen?.abort();
         void api.still().catch(() => {});
       }
+    },
+    /** Holds the voice read aloud where it is, or goes on from the same word (VP1). */
+    pausiere(): void {
+      const an = !z.pausiert;
+      setze({ pausiert: an });
+      void api.pause?.(an).catch(() => {});
     },
     /** Stops an answer read aloud (Dateien, 0.8.13): without a board there is nothing to go on with. */
     schweige(): void {

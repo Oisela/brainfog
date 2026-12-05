@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { schreibtZeile } from "./woerter";
 import { AppletRahmen } from "../applet/AppletRahmen";
 import { chat } from "../brett/chat";
 import { parseMeta, type Teil } from "../applet/protokoll";
@@ -10,7 +11,8 @@ import type { SchrittAnsicht, Stufe } from "../lernen/typen";
 import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
-import { LiveKnopf, VorlesenKnopf } from "../sprache/LeisteKnoepfe";
+import { LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
+import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { SCHILD } from "./frei/HansLeiste";
 import { BudgetLink, zeitraumText } from "./gefuehrt/BudgetLink";
@@ -198,6 +200,7 @@ export function TutorAnsicht({
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
+              {z.live && <p className="gedaempft klein">{schreibtZeile(z.live, "Hans")}</p>}
             </li>
           )}
           {!laeuft && <ModellZeile meldung={z.meldung} />}
@@ -253,7 +256,9 @@ export function TutorAnsicht({
         />
         <FeldDiktat feld={eingabeFeld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit || laeuft} />
         <LiveKnopf bereit={bereit} />
+        <KartenStimmeSymbol />
         <VorlesenKnopf />
+        <VorlesenPause />
       </form>
       </MeldungsPlatz>
     </section>

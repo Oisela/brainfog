@@ -103,6 +103,56 @@ pub async fn karte_bewerten(
     bewerten_von(&state, &sitzung, &karte, note, jetzt())
 }
 
+/// The next card to say in a round by voice, or (`beenden`) the end of the round with its effect.
+/// The rules (what can be said, which comes next, one grade per card) are `karten::stimme`.
+#[tauri::command]
+pub async fn karten_stimme_naechste(
+    state: State<'_, AppState>,
+    sitzung: Option<String>,
+    beenden: bool,
+) -> Result<karten::stimme::StimmeRunde, String> {
+    let vault = aktueller_vault(&state)?;
+    let aktion = if beenden {
+        karten::stimme::Aktion::Beenden
+    } else {
+        karten::stimme::Aktion::Naechste
+    };
+    karten::stimme::naechste(&vault, sitzung.as_deref(), aktion, jetzt()).map_err(|e| e.to_string())
+}
+
+/// What he said after the card's answer: a grade, „stop“ or unclear. Read by the rules of the core
+/// (`karten::stimme::wort_lesen`), so the same sentence always gives the same grade.
+#[tauri::command]
+pub fn karten_stimme_wort(text: String, als_antwort: Option<bool>) -> karten::stimme::Wort {
+    // His answer to the question: only a bare call to stop counts, every other word belongs to
+    // the answer („am Ende null“).
+    if als_antwort == Some(true) {
+        return if karten::stimme::nur_ende_gesagt(&text) {
+            karten::stimme::Wort::Ende
+        } else {
+            karten::stimme::Wort::Unklar
+        };
+    }
+    karten::stimme::wort_lesen(&text)
+}
+
+/// The grade he said (1 to 4): refused unless it is a speakable card of this round, then written
+/// as the review of a press on the screen.
+#[tauri::command]
+pub async fn karten_stimme_bewerten(
+    state: State<'_, AppState>,
+    sitzung: String,
+    karte: String,
+    note: u8,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = jetzt();
+    karten::stimme::pruefe_bewerten(&vault, &sitzung, &karte, note, jetzt)
+        .map_err(|e| e.to_string())?;
+    karten::stimme::bewerten_stimme(&vault, &sitzung, &karte, note, jetzt)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn karte_mc_bewerten(
     state: State<'_, AppState>,

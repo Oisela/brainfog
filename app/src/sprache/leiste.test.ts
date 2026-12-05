@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat, meldeSprecher, spricht } from "../brett/chat";
+import { ansichtStand } from "../layout/ansichtStand";
 import type { FreiZustand } from "../tutor/frei/steuerung";
 import { neueAufnahme } from "./aufnahme";
 import { neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
@@ -24,6 +25,7 @@ function stimme() {
       return new Promise<void>((ja) => (a.fertig = ja));
     }),
     vorladen: vi.fn(async (_satz: string) => {}),
+    pause: vi.fn(async (_an: boolean) => {}),
   };
   return a satisfies LiveApi;
 }
@@ -117,6 +119,30 @@ describe("reading aloud", () => {
     expect(api.still).toHaveBeenCalled();
   });
 
+  it("SL2: every turn that began on Tutor stays silent while he is on another page, a free question there is read", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    // Two turns of the board, one after the other: he leaves in the first, neither is said.
+    ansichtStand.setze("tutor");
+    steuerung.fragt("Weiter.");
+    ansichtStand.setze("heute");
+    steuerung.antwortet("Erster Zug.");
+    ansichtStand.setze("tutor");
+    steuerung.fragt("Weiter.");
+    ansichtStand.setze("heute");
+    steuerung.antwortet("Zweiter Zug.");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual([]);
+    // A free question asked in the bar of that page is his own and is read.
+    steuerung.fragt("Was ist ein Fluss?");
+    steuerung.antwortet("Das ist ein Fluss.");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Das ist ein Fluss."]);
+    api.fertig();
+    await Promise.resolve();
+    ansichtStand.setze("tutor");
+  });
+
   it("reads an answer without a block, but not one that put a block on the whiteboard", async () => {
     const { api, leiste, steuerung } = baue();
     leiste.schalteVorlesen();
@@ -161,6 +187,29 @@ describe("reading aloud", () => {
     expect(api.still).toHaveBeenCalled();
     await Promise.resolve();
     expect(chat.zustand().stimme).toBeNull();
+  });
+
+  // VP1 (feedback Dateien): pause holds the sentence on its word; "Weiter" goes on from there.
+  it("pauses an answer read aloud and goes on with the same sentence", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    steuerung.fragt("Was steht auf Seite 2?");
+    steuerung.antwortet("Das Gaußsche Gesetz.");
+    await Promise.resolve();
+    leiste.pausiere();
+    expect(api.pause).toHaveBeenLastCalledWith(true);
+    expect(leiste.zustand().pausiert).toBe(true);
+    expect(api.still).not.toHaveBeenCalled();
+    expect(chat.zustand().stimme).toBe("spricht");
+    leiste.pausiere();
+    expect(api.pause).toHaveBeenLastCalledWith(false);
+    expect(api.sprich).toHaveBeenCalledTimes(1);
+    // Paused again and then stopped: nothing stays paused for the next answer.
+    leiste.pausiere();
+    leiste.schweige();
+    await Promise.resolve();
+    expect(chat.zustand().stimme).toBeNull();
+    expect(leiste.zustand().pausiert).toBe(false);
   });
 
   it("reads nothing when the question failed, nor while reading aloud is off", async () => {

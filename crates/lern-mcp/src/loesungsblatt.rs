@@ -164,6 +164,15 @@ impl Werkzeuge {
         auftrag_antwort(auftrag)
     }
 
+    /// „Zuerst Theorie“ (UE5): the short lesson on the theory of the task.
+    pub fn uebung_theorie(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let auftrag = self.uebung_schreiben("uebung_theorie", "sitzungen", &brett, w, || {
+            uebung::theorie(&self.vault, &brett, jetzt())
+        })?;
+        auftrag_antwort(auftrag)
+    }
+
     /// „Zeitdruck“, on his word only: the whole task now, counted.
     pub fn uebung_zeitdruck(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let brett = self.uebung_brett(e)?;

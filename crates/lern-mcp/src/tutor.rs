@@ -18,7 +18,7 @@ use chrono::{DateTime, FixedOffset};
 use lern_core::blatt::{self, BlattEingabe};
 use lern_core::bretter::arten::{self, ErklaerArt, Genauigkeit};
 use lern_core::bruecke::{self, SpurNeu};
-use lern_core::buehne::{self, Bereich, Markierung, Spalte};
+use lern_core::buehne::{self, Befehl, Bereich, Markierung, Spalte};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
 use lern_core::eingang;
 use lern_core::gefuehrt::{Beleg, Eintrag, Helfen, HilfeArt, Stellen};
@@ -166,8 +166,8 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("buehne_bild", "Bühne für einen Tutor außerhalb der App; der Tutor der App bekommt sie mit BUEHNE-3"),
     ("einstufung_fragen", "zeigt die Antworten mit den Fragen; die Einstufung hat in der App ihre eigene Ansicht"),
     ("einstufung_auswerten", "für eine Einstufung außerhalb der App; die der App schreibt die App selbst"),
-    ("karte_vorlesen", "Karten freihändig für unterwegs über Claude mit Sprache; in der App wiederholt der Nutzer Karten am Bildschirm (Heute › Wiederholen)"),
-    ("karte_bewerten", "bewertet eine vorgelesene Karte für den Tutor außerhalb der App; die App bewertet auf dem Bildschirm selbst"),
+    ("karte_vorlesen", "Karten freihändig für unterwegs über Claude mit Sprache; in der App führt der Knopf „Karten mit Stimme“ die Runde selbst (Kern `karten::stimme`, Bewertung per Wort), der Tutor braucht dafür kein Werkzeug"),
+    ("karte_bewerten", "bewertet eine vorgelesene Karte für den Tutor außerhalb der App; die App bewertet auf dem Bildschirm oder mit dem Wort des Nutzers selbst"),
     ("lektionen_archivieren", "Bestand aufräumen über die Brücke; der Tutor lernt mit dem Bestand, er räumt ihn nicht um"),
     ("fach_pausieren", "pausiert ein Fach sofort ohne Klick; in der App pausiert der Nutzer unter Cortex"),
     ("neuerungen", "Neuerungen stehen in der App unter Einstellungen › Über und Bau › Neuerungen; über die Brücke liest Claude sie nach einem Update"),
@@ -420,7 +420,14 @@ impl TutorKasten {
             .map_or(10, |n| n as usize)
             .clamp(1, MAX_TREFFER);
         // Filtered after the search, so ask for more than is shown.
-        let roh = self.w.suche(text, Some(anzahl * 3))?;
+        // The subject whose script ranks first (QP1); without one all plans count in their order.
+        let fach = match e["fach"].as_str() {
+            Some(f) => Some(self.w.fach(f)?.id.to_string()),
+            None => None,
+        };
+        let roh = self
+            .w
+            .suche_im_fach(text, Some(anzahl * 3), fach.as_deref())?;
         let roh: Value = serde_json::from_str(&roh).map_err(|e| format!("Fehler: {e}"))?;
         let lage = self.lage()?;
         let mut treffer = Vec::new();
@@ -450,7 +457,40 @@ impl TutorKasten {
                 break;
             }
         }
-        pretty(&json!({ "treffer": treffer }))
+        // QP1: the best-ranked PDF place is handed over finished and opened on the right at once,
+        // by code, not by a request to the model. Only a place with a page counts.
+        let mut antwort = json!({ "treffer": treffer });
+        let stelle = treffer
+            .iter()
+            .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
+            .map(|t| {
+                (
+                    t["quelle"].as_str().unwrap_or_default().to_string(),
+                    t["seite"].as_u64(),
+                )
+            });
+        if let Some((quelle, seite)) = stelle {
+            let seite = seite.and_then(|n| u32::try_from(n).ok());
+            let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None);
+            // The same place already stands on the right: opening it again would only jump the
+            // page back under him.
+            let schon = match (&ziel, buehne::zustand_frisch(self.w.vault(), self.jetzt)) {
+                (Ok((Befehl::Pdf { datei, seite, .. }, _)), Some(z)) => matches!(
+                    &z.buehne,
+                    Some(Befehl::Pdf { datei: d, seite: s, .. }) if d == datei && s == seite
+                ),
+                _ => false,
+            };
+            let offen = schon || self.w.zeige_pdf(ziel, None).is_ok();
+            antwort["fundstelle"] = json!({
+                "quelle": quelle,
+                "seite": seite,
+                "rechts_geoeffnet": offen,
+                "schon_offen": schon,
+                "hinweis": "Die beste Stelle (Skript vor Folien vor dem Rest) ist schon rechts offen. Sag in einem Satz, wo sie steht; öffne sie nicht noch einmal.",
+            });
+        }
+        pretty(&antwort)
     }
 
     fn lernstand(&self, e: &Value) -> ToolResult {
@@ -883,6 +923,7 @@ impl TutorKasten {
             "loesungsblatt_schreiben" => w.loesungsblatt_schreiben(e, &wunsch),
             "zeile_angesagt" => w.zeile_angesagt(e, &wunsch),
             "uebung_hilfe" => w.uebung_hilfe(e, &wunsch),
+            "uebung_theorie" => w.uebung_theorie(e, &wunsch),
             "uebung_zeitdruck" => w.uebung_zeitdruck(e, &wunsch),
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
@@ -1032,6 +1073,7 @@ impl TutorKasten {
             | "loesungsblatt_schreiben"
             | "zeile_angesagt"
             | "uebung_hilfe"
+            | "uebung_theorie"
             | "uebung_zeitdruck"
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"

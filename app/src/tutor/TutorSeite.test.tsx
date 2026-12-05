@@ -150,6 +150,22 @@ describe("Seite Tutor (0.6, A1)", () => {
     expect(werkzeug.tiefe("B1")).toBe(0);
   });
 
+  it("says for a moment that emptying can be taken back (WB1)", async () => {
+    const { invoke: i } = await import("@tauri-apps/api/core");
+    const vorher = vi.mocked(i).getMockImplementation()!;
+    vi.mocked(i).mockImplementation(async (befehl: string, a?: unknown) => {
+      if (befehl === "brett_anhaengen") return null;
+      if (befehl !== "brett_lesen") return vorher(befehl, a as never);
+      return { id: "B1", titel: "Gauß", elemente: [{ art: "text", id: "a", text: "Fluss", schritt: 1, wer: "tutor", x: 0, y: 0 }], fremde: [], verbindungen: [], gemeldet: [], schritte: [{ nr: 1 }] };
+    });
+    await act(async () => tutorBrett.setze(BRETT));
+    await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
+    await act(async () => ziel.querySelector<HTMLButtonElement>('[aria-label="Whiteboard leeren"]')!.click());
+    expect(ziel.querySelector('[role="status"].brett-hinweis')?.textContent).toContain("Rückgängig mit Strg+Z, solange die App offen ist");
+    expect(werkzeug.tiefe("B1")).toBe(1);
+    vi.mocked(i).mockImplementation(vorher);
+  });
+
   it("shows the board the tutor sent, live, and reports it while it is on screen", async () => {
     await act(async () => tutorBrett.setze(BRETT));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")?.textContent).toContain("Fluss")));

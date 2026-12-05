@@ -10,6 +10,7 @@ fn schema_suche() -> Value {
         "properties": {
             "text": {"type": "string"},
             "anzahl": {"type": "integer", "minimum": 1, "maximum": 20},
+            "fach": {"type": "string", "description": "ID oder Kürzel des Fachs, dessen Skriptum zuerst gilt (Quellen-Rang)"},
         },
         "required": ["text"],
     })

@@ -49,7 +49,7 @@ describe("status line", () => {
     expect(statusZeile({ ...LEER, stand: STAND })).toBe("Bereit.");
     expect(statusZeile({ ...LEER, stand: { ...STAND, verbindung: "Claude-Abo · Opus" } })).toBe("Bereit, über Claude-Abo · Opus.");
     expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "" })).toBe("Hans denkt nach …");
-    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Hans schreibt die Antwort …");
+    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Hans schreibt … 1 Wort");
     expect(statusZeile({ ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt-4.pdf" } })).toBe("blatt-4.pdf wird gelesen …");
     expect(statusZeile({ ...LEER, stand: STAND, zeile: "Keine Verbindung." })).toBe("Keine Verbindung.");
     expect(statusZeile({ ...LEER, stand: { ...STAND, bereit: false, grund: "Keine Verbindung eingerichtet." } })).toBe(
@@ -698,7 +698,7 @@ describe("Hans' bar", () => {
       cmd === "tutor_lektion_stand"
         ? { plan: "P1", ablauf: "uebung", fertig: false, selbst: true, schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }] }
         : cmd === "wb_verlauf"
-          ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }]
+          ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }, { art: "wb_uebung", plan: "P1", schritt: 0, tat: "gelesen" }]
           : null,
     );
     const gesagt = vi.spyOn(uebungApi, "ansatz").mockResolvedValue({ text: "Stimmt.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
@@ -752,6 +752,10 @@ describe("Hans' bar", () => {
       expect([knopf().textContent, knopf().disabled, knopf().title]).toEqual(["Weiter ↵", true, "Der Tutor zeigt noch"]);
       await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
       expect([knopf().textContent, knopf().disabled]).toEqual(["Weiter ↵", false]);
+      // A lesson that goes on by itself: the same button says "Anhalten" (LA1) and stays usable.
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Anhalten", los, lauf: true } }));
+      expect([knopf().textContent, knopf().disabled]).toEqual(["Anhalten ↵", false]);
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
       expect(feld().parentElement).toBe(knopf().parentElement);
       await sende();
       expect(los).toHaveBeenCalledTimes(1);
@@ -789,18 +793,35 @@ describe("Hans' bar", () => {
   });
 
   // L11 (feedback 2. 12.): in Dateien an answer read aloud had no board sentence, so pause stayed off.
-  it("stops an answer read aloud in Dateien, and nothing stays paused", async () => {
-    const schweige = vi.spyOn(leiste, "schweige").mockImplementation(() => {});
+  // VP1: it pauses the voice on its word instead of stopping it.
+  it("pauses an answer read aloud in Dateien, and the board stays as it is", async () => {
+    const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => {});
     await zeige(null, "dateien");
     const pause = () => box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
     expect(pause().disabled).toBe(true);
     await act(async () => chat.setze({ stimme: "spricht" }));
     expect(pause().disabled).toBe(false);
     await act(async () => pause().click());
-    expect(schweige).toHaveBeenCalledTimes(1);
+    expect(pausiere).toHaveBeenCalledTimes(1);
     expect(chat.zustand().angehalten).toBe(false);
     expect(freiSteuerung.gestoppt).toBeNull();
     await act(async () => chat.setze({ stimme: null }));
+  });
+
+  // VP1 (test 5. 12.): an answer read aloud while the board is held showed "Weiter"; two presses to stop it.
+  it("shows pause while an answer is read aloud over a held board, and one press pauses the voice", async () => {
+    const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => {});
+    await zeige(null, "tutor");
+    await act(async () => chat.setze({ angehalten: true, stimme: "spricht" }));
+    const knopf = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => knopf.click());
+    expect(pausiere).toHaveBeenCalledTimes(1);
+    expect(chat.zustand().angehalten).toBe(true);
+    // The voice done, the button shows the held board again.
+    await act(async () => chat.setze({ stimme: null }));
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).not.toBeNull();
+    await act(async () => chat.setze({ angehalten: false }));
   });
 
   it("takes parts of other pieces into its slots, in their order, and shows the gear elsewhere only when filled", async () => {

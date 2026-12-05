@@ -414,3 +414,25 @@ body:has(.testvault-streifen) .live-marke {
   height: 3px;
   --strich-farbe: color-mix(in srgb, var(--ink) 40%, transparent);
 }
+/* SL1: the status bar holds the chips of the open exercise and the running recording. */
+.kopf-marken {
+  display: contents;
+}
+.kopf-aufnahme {
+  border-color: var(--due);
+  background: var(--sheet);
+  color: var(--due);
+}
+.kopf-aufnahme-stopp {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+
+/* LI1: live mode on, in the accent with the pulsing dot of the live button. */
+.kopf-live {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.kopf-live .live-punkt {
+  position: static;
+}

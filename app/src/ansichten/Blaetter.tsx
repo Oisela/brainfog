@@ -150,12 +150,15 @@ function TeilZeile({
   onLektion,
   onGeaendert,
   uebung,
+  markiert,
 }: {
   blatt: Blatt;
   teil: BlattTeil;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   uebung?: boolean;
+  /** A jump from outside ("Übungen wiederholen") named this part: bring it into view. */
+  markiert?: boolean;
 }) {
   const [hilfe, setHilfe] = useState(uebung ?? false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -176,8 +179,19 @@ function TeilZeile({
   useEffect(() => {
     if (uebung) zeile.current?.focus();
   }, [uebung]);
+  useEffect(() => {
+    if (!markiert) return;
+    zeile.current?.scrollIntoView?.({ block: "center" });
+    zeile.current?.focus({ preventScroll: true });
+  }, [markiert]);
   return (
-    <li className="teil-zeile" data-testid="blatt-teil" ref={zeile} tabIndex={uebung ? -1 : undefined}>
+    <li
+      className={markiert ? "teil-zeile teil-markiert" : "teil-zeile"}
+      data-testid="blatt-teil"
+      data-markiert={markiert ? "1" : undefined}
+      ref={zeile}
+      tabIndex={uebung || markiert ? -1 : undefined}
+    >
       <span className="nr">{teil.nr}</span>
       <span className="teil-text">
         {teil.lektionen[0] ? (
@@ -298,11 +312,13 @@ function BlattOffen({
   onLektion,
   onGeaendert,
   uebung,
+  teil,
 }: {
   blatt: Blatt;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   uebung: { nr: string } | null;
+  teil?: string | null;
 }) {
   const aendere = (teil: { titel?: string; abgabe?: string; abgabe_ab?: string }) =>
     blattSchreiben({ id: blatt.id, fach: blatt.fach, ...teil }).then(onGeaendert);
@@ -354,6 +370,7 @@ function BlattOffen({
               onLektion={onLektion}
               onGeaendert={onGeaendert}
               uebung={t.nr === uebung?.nr}
+              markiert={t.nr === teil}
             />
           ))}
         </ul>
@@ -464,6 +481,7 @@ export function Blaetter({
   onOffen,
   onLektion,
   onGeaendert,
+  teil,
 }: {
   blaetter: readonly Blatt[];
   kapitel?: readonly { titel: string; blaetter: readonly Blatt[] }[];
@@ -471,6 +489,8 @@ export function Blaetter({
   onOffen: (blatt: string | null) => void;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
+  /** The part (`nr`) of the open sheet a jump named. */
+  teil?: string | null;
 }) {
   return (
     <section className="blaetter" aria-labelledby="blaetter-titel" data-testid="blaetter">
@@ -495,6 +515,7 @@ export function Blaetter({
                 onUmschalten={() => onOffen(offen === b.id ? null : b.id)}
                 onLektion={onLektion}
                 onGeaendert={onGeaendert}
+                teil={offen === b.id ? teil : null}
               />
             ))}
           </ul>
@@ -511,6 +532,7 @@ function BlattKachel({
   onUmschalten,
   onLektion,
   onGeaendert,
+  teil,
 }: {
   blatt: Blatt;
   offen: boolean;
@@ -518,6 +540,7 @@ function BlattKachel({
   onUmschalten: () => void;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
+  teil?: string | null;
 }) {
   const { geheZu } = useNavigation();
   const [pdf, setPdf] = useState<{
@@ -651,7 +674,7 @@ function BlattKachel({
         {fehler && <p className="fehler klein" role="alert">{fehler}</p>}
       </article>
       {offen && (
-        <BlattOffen blatt={blatt} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} />
+        <BlattOffen blatt={blatt} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} />
       )}
       {pdf && (
         <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>
