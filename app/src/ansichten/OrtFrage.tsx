@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { aussenEinstellung, wetterOrtSetzen } from "../einstellungen/befehle";
 import { fehlerText } from "../einstellungen/meldungen";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -6,17 +6,18 @@ import { useVault } from "../vault";
 
 /** Set once a place was seen or the question answered: it is asked one time on this device. */
 export const ORT_FRAGE_KEY = "lern.ortFrage";
-const VORSCHLAG = "Wien";
 
 /**
- * Without a place there is no weather. This asks once, and only a click sends anything out; "Nicht
- * jetzt" stays on this device. Any other place goes through the field in the settings.
+ * Without a place there is no weather. This asks once for a place the person types: the code knows
+ * no default place, so nothing goes out until they save one. "Nicht jetzt" stays on this device.
+ * Changing the place later goes through the field in the settings.
  */
 export function OrtFrage({ onOrt }: { onOrt: () => void }) {
   const { vault } = useVault();
   const [offen, setOffen] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
   const [meldung, setMeldung] = useState<string | null>(null);
+  const [eingabe, setEingabe] = useState("");
 
   useEffect(() => {
     if (lies(ORT_FRAGE_KEY)) return;
@@ -34,11 +35,14 @@ export function OrtFrage({ onOrt }: { onOrt: () => void }) {
     };
   }, [vault.root]);
 
-  async function annehmen() {
+  async function annehmen(e: FormEvent) {
+    e.preventDefault();
+    const ort = eingabe.trim();
+    if (!ort) return;
     setLaeuft(true);
     setMeldung(null);
     try {
-      await wetterOrtSetzen(VORSCHLAG);
+      await wetterOrtSetzen(ort);
       schreib(ORT_FRAGE_KEY, "erledigt");
       setOffen(false);
       onOrt();
@@ -57,17 +61,35 @@ export function OrtFrage({ onOrt }: { onOrt: () => void }) {
 
   if (!offen) return null;
   return (
-    <div className="karte ort-frage" role="group" aria-label="Ort für das Wetter" data-testid="ort-frage">
-      <p>Soll Heute das Wetter für {VORSCHLAG} zeigen? Die Daten kommen von Open-Meteo.</p>
+    <form
+      className="karte ort-frage"
+      aria-label="Ort für das Wetter"
+      data-testid="ort-frage"
+      onSubmit={(e) => void annehmen(e)}
+    >
+      <p>
+        <label htmlFor="ort-frage-eingabe">Für welchen Ort soll Heute das Wetter zeigen?</label> Die Daten kommen von
+        Open-Meteo.
+      </p>
       <div className="heute-knoepfe">
-        <button className="primaer" disabled={laeuft} onClick={() => void annehmen()}>
-          Ja, {VORSCHLAG}
+        <input
+          id="ort-frage-eingabe"
+          autoComplete="off"
+          placeholder="Ort"
+          value={eingabe}
+          onChange={(e) => {
+            setEingabe(e.target.value);
+            setMeldung(null);
+          }}
+        />
+        <button type="submit" className="primaer" disabled={laeuft || !eingabe.trim()}>
+          Speichern
         </button>
-        <button className="verweis" onClick={ablehnen}>
+        <button type="button" className="verweis" onClick={ablehnen}>
           Nicht jetzt
         </button>
       </div>
       {meldung && <p className="klein gedaempft">{meldung}</p>}
-    </div>
+    </form>
   );
 }

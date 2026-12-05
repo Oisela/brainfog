@@ -576,11 +576,11 @@ mod tests {
         (dir, v)
     }
 
-    fn wien() -> Ort {
+    fn berlin() -> Ort {
         Ort {
-            name: "Wien, Österreich".into(),
-            breite: 48.20849,
-            laenge: 16.37208,
+            name: "Berlin, Deutschland".into(),
+            breite: 52.52437,
+            laenge: 13.41053,
         }
     }
 
@@ -637,10 +637,10 @@ mod tests {
         std::fs::write(dir.path().join(".lern").join(DATEI_EINSTELLUNG), "{kaputt").unwrap();
         assert_eq!(faellig(&v, jetzt()), Faellig::default());
         assert!(Vault::open(dir.path()).is_ok());
-        ort_setzen(&v, Some(wien())).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
         assert_eq!(
             einstellung(&v).wetter_ort.as_deref(),
-            Some("Wien, Österreich")
+            Some("Berlin, Deutschland")
         );
     }
 
@@ -658,7 +658,7 @@ mod tests {
         if std::fs::read(&datei).is_ok() {
             return; // root reads anything; nothing to check here
         }
-        assert!(ort_setzen(&v, Some(wien())).is_err());
+        assert!(ort_setzen(&v, Some(berlin())).is_err());
         assert!(kalender_setzen(&v, None).is_err());
         std::fs::set_permissions(&datei, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(std::fs::read(&datei).unwrap(), vorher);
@@ -715,10 +715,10 @@ mod tests {
     #[test]
     fn weather_is_due_when_set_and_stays_fresh_for_half_an_hour() {
         let (_d, v) = vault();
-        ort_setzen(&v, Some(wien())).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
         let (ort, url) = faellig(&v, jetzt()).wetter.unwrap();
         assert!(url.starts_with("https://api.open-meteo.com/v1/forecast?"));
-        assert!(url.contains("latitude=48.21&longitude=16.37"), "{url}");
+        assert!(url.contains("latitude=52.52&longitude=13.41"), "{url}");
         wetter_merken(&v, &ort, jetzt(), Some(WETTER)).unwrap();
         assert_eq!(
             stand(&v, jetzt()).wetter,
@@ -741,11 +741,11 @@ mod tests {
     #[test]
     fn a_failed_call_keeps_the_last_answer_and_waits_before_the_next_try() {
         let (_d, v) = vault();
-        ort_setzen(&v, Some(wien())).unwrap();
-        wetter_merken(&v, &wien(), jetzt(), Some(WETTER)).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
+        wetter_merken(&v, &berlin(), jetzt(), Some(WETTER)).unwrap();
         let morgen = um("2026-11-03T08:00:00+01:00");
         for kaputt in [None, Some("<html>"), Some("{}")] {
-            wetter_merken(&v, &wien(), morgen, kaputt).unwrap();
+            wetter_merken(&v, &berlin(), morgen, kaputt).unwrap();
             let w = stand(&v, morgen).wetter.unwrap();
             assert_eq!((w.grad, w.stand_tage), (12, 1), "yesterday's state");
         }
@@ -813,11 +813,11 @@ mod tests {
         kalender_merken(&v, &geheim(), jetzt(), Some(ICS.as_bytes())).unwrap();
         assert!(!kopie.exists(), "the answer came after switching off");
 
-        ort_setzen(&v, Some(wien())).unwrap();
-        wetter_merken(&v, &wien(), jetzt(), Some(WETTER)).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
+        wetter_merken(&v, &berlin(), jetzt(), Some(WETTER)).unwrap();
         ort_setzen(&v, None).unwrap();
         assert_eq!(stand(&v, jetzt()).wetter, None);
-        wetter_merken(&v, &wien(), jetzt(), Some(WETTER)).unwrap();
+        wetter_merken(&v, &berlin(), jetzt(), Some(WETTER)).unwrap();
         assert_eq!(stand(&v, jetzt()).wetter, None);
         assert_eq!(faellig(&v, jetzt()), Faellig::default());
     }
@@ -828,7 +828,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".lern")).unwrap();
         let datei = dir.path().join(".lern").join(DATEI_EINSTELLUNG);
         std::fs::write(&datei, r#"{"zukunft": 1}"#).unwrap();
-        ort_setzen(&v, Some(wien())).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
         let neu: Value = serde_json::from_str(&std::fs::read_to_string(&datei).unwrap()).unwrap();
         assert_eq!(neu["zukunft"], 1);
     }
@@ -839,8 +839,8 @@ mod tests {
             ort_url(" Sankt Pölten "),
             "https://geocoding-api.open-meteo.com/v1/search?name=Sankt%20P%C3%B6lten&count=1&language=de&format=json"
         );
-        let antwort = r#"{"results":[{"name":"Wien","latitude":48.20849,"longitude":16.37208,"country":"Österreich"}]}"#;
-        assert_eq!(ort_aus_antwort(antwort), Some(wien()));
+        let antwort = r#"{"results":[{"name":"Berlin","latitude":52.52437,"longitude":13.41053,"country":"Deutschland"}]}"#;
+        assert_eq!(ort_aus_antwort(antwort), Some(berlin()));
         let ohne_land = r#"{"results":[{"name":"X","latitude":1.0,"longitude":2}]}"#;
         assert_eq!(ort_aus_antwort(ohne_land).unwrap().name, "X");
         for leer in [
@@ -901,8 +901,8 @@ mod tests {
     #[test]
     fn three_coming_hours_follow_the_clock_not_the_time_of_the_call() {
         let (_d, v) = vault();
-        ort_setzen(&v, Some(wien())).unwrap();
-        wetter_merken(&v, &wien(), jetzt(), Some(&mit_stunden(3600))).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
+        wetter_merken(&v, &berlin(), jetzt(), Some(&mit_stunden(3600))).unwrap();
         let stunden = |s: &str| {
             let w = stand(&v, um(s)).wetter.unwrap();
             assert_eq!(w.art, WetterArt::Regen);
@@ -927,8 +927,8 @@ mod tests {
     #[test]
     fn hours_of_a_place_elsewhere_are_shown_on_the_learners_clock() {
         let (_d, v) = vault();
-        ort_setzen(&v, Some(wien())).unwrap();
-        wetter_merken(&v, &wien(), jetzt(), Some(&mit_stunden(-18000))).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
+        wetter_merken(&v, &berlin(), jetzt(), Some(&mit_stunden(-18000))).unwrap();
         let w = stand(&v, jetzt()).wetter.unwrap();
         // 09:00 at UTC-5 is 15:00 at UTC+1.
         assert_eq!(w.stunden[0], WetterStunde { uhr: 15, grad: 0 });
@@ -937,7 +937,7 @@ mod tests {
     #[test]
     fn an_old_state_file_without_hours_still_reads() {
         let (dir, v) = vault();
-        ort_setzen(&v, Some(wien())).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
         let alt = r#"{"wetter": {"abgerufen": "2026-11-02T08:00:00+01:00", "grad": 4,
             "code": 45, "tief": 2, "hoch": 5}}"#;
         std::fs::write(dir.path().join(".lern").join(DATEI_ZWISCHENSTAND), alt).unwrap();
@@ -949,10 +949,10 @@ mod tests {
     #[test]
     fn broken_hours_cost_only_the_hours() {
         let (_d, v) = vault();
-        ort_setzen(&v, Some(wien())).unwrap();
+        ort_setzen(&v, Some(berlin())).unwrap();
         let antwort = r#"{"current":{"temperature_2m":1,"weather_code":71},
             "hourly":{"time":["kaputt"],"temperature_2m":[1]},"utc_offset_seconds":3600}"#;
-        wetter_merken(&v, &wien(), jetzt(), Some(antwort)).unwrap();
+        wetter_merken(&v, &berlin(), jetzt(), Some(antwort)).unwrap();
         let w = stand(&v, jetzt()).wetter.unwrap();
         assert_eq!(w.art, WetterArt::Schnee);
         assert!(w.stunden.is_empty());

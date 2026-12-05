@@ -49,7 +49,7 @@ export function WetterEinstellung() {
     <>
       <form className="einstellung" onSubmit={(e) => void speichere(e)} data-testid="wetter">
         <div className="einstellung-text">
-          <Hilfe name="Wetter" text="Dein Ort, zum Beispiel Wien. Leer lassen für kein Wetter. Die Daten kommen von Open-Meteo, ohne Konto.">
+          <Hilfe name="Wetter" text="Dein Ort, zum Beispiel eine Stadt. Leer lassen für kein Wetter. Die Daten kommen von Open-Meteo, ohne Konto.">
             <label className="einstellung-name" htmlFor="wetter-ort">
               Wetter
             </label>

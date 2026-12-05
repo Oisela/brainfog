@@ -154,11 +154,11 @@ mod tests {
         (dir, v)
     }
 
-    fn wien() -> Ort {
+    fn berlin() -> Ort {
         Ort {
-            name: "Wien".into(),
-            breite: 48.2,
-            laenge: 16.4,
+            name: "Berlin".into(),
+            breite: 52.5,
+            laenge: 13.4,
         }
     }
 
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn what_is_set_is_fetched_once_and_then_stays_fresh() {
         let (_d, v) = vault();
-        aussen::ort_setzen(&v, Some(wien())).unwrap();
+        aussen::ort_setzen(&v, Some(berlin())).unwrap();
         let quelle = aussen::kalender_quelle("webcal://k.example/geheim.ics").unwrap();
         aussen::kalender_setzen(&v, Some(quelle)).unwrap();
         let jetzt = um("2026-11-02T09:00:00+01:00");
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn a_failing_network_is_no_error_and_keeps_the_last_state() {
         let (_d, v) = vault();
-        aussen::ort_setzen(&v, Some(wien())).unwrap();
+        aussen::ort_setzen(&v, Some(berlin())).unwrap();
         block(aktualisieren(
             &v,
             um("2026-11-02T09:00:00+01:00"),
@@ -246,9 +246,9 @@ mod tests {
     #[ignore]
     fn open_meteo_answers_what_the_core_reads() {
         let (_d, v) = vault();
-        let antwort = block(hole(&aussen::ort_url("Wien"), MAX_ANTWORT_BYTES)).unwrap();
+        let antwort = block(hole(&aussen::ort_url("Berlin"), MAX_ANTWORT_BYTES)).unwrap();
         let ort = aussen::ort_aus_antwort(&String::from_utf8_lossy(&antwort)).unwrap();
-        assert!(ort.name.starts_with("Wien"), "{}", ort.name);
+        assert!(ort.name.starts_with("Berlin"), "{}", ort.name);
         aussen::ort_setzen(&v, Some(ort)).unwrap();
         let jetzt = Local::now().fixed_offset();
         block(aktualisieren(&v, jetzt, |url| async move {
