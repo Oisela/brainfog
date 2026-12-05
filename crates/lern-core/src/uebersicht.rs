@@ -20,6 +20,7 @@ use crate::fortschritt::{self, Stand, Stufe, Verteilung};
 use crate::frontmatter::{self, text, Document};
 use crate::log;
 use crate::vault::Vault;
+use crate::zuruecksetzen::{self, Sicht};
 use crate::Id;
 
 /// Calendar days between "A?" and the stress test for objects marked `herleitung: true`.
@@ -456,7 +457,11 @@ fn mindestabstand(herleitungen: &BTreeSet<String>) -> impl Fn(&str) -> u32 + '_ 
 }
 
 fn events(vault: &Vault) -> Result<Vec<log::Event>> {
-    Ok(log::read_all(&vault.path("fortschritt"))?.events)
+    Ok(
+        zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)?
+            .events
+            .clone(),
+    )
 }
 
 /// Stage of every object in the vault, with the minimum distance of derivations applied.

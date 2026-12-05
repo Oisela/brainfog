@@ -46,6 +46,7 @@ use crate::log::Event;
 use crate::probepruefung::{self, Fehlertyp as ProbeFehlertyp};
 use crate::uebersicht;
 use crate::uebungsstand;
+use crate::zuruecksetzen::Sicht;
 use crate::{stufen, Id, Vault};
 
 mod jetzt;
@@ -1354,7 +1355,7 @@ pub fn zurueckgehaltene_lektionen(vault: &Vault) -> Result<BTreeSet<Id>> {
     if zurueckgehalten(&pruefungsdateien(vault)?, &BTreeSet::new()).is_empty() {
         return Ok(BTreeSet::new());
     }
-    let gelesen = Gelesen::laden(vault)?;
+    let gelesen = Gelesen::laden_mit(vault, Sicht::Alles)?;
     Ok(zurueckgehalten(&gelesen.pruefungen, &abgegeben(&gelesen)))
 }
 
@@ -1363,7 +1364,7 @@ pub fn zurueckgehaltene_pruefungen(vault: &Vault) -> Result<BTreeSet<Id>> {
     if !pruefungsdateien(vault)?.iter().any(|p| p.unberuehrt) {
         return Ok(BTreeSet::new());
     }
-    let gelesen = Gelesen::laden(vault)?;
+    let gelesen = Gelesen::laden_mit(vault, Sicht::Alles)?;
     let abgegeben = abgegeben(&gelesen);
     Ok(gelesen
         .pruefungen

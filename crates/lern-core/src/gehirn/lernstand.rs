@@ -43,6 +43,7 @@ use crate::fsrs::{self, AGAIN, GOOD, HARD};
 use crate::log::{self, Event};
 use crate::objekte::{self, Typ};
 use crate::probepruefung::{self, Fehlertyp};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
 /// After this many days a piece of evidence counts half. An exam is usually weeks away, and
@@ -405,10 +406,15 @@ pub(crate) struct Gelesen {
 }
 
 impl Gelesen {
+    /// The logs without what a reset of the learning state forgets.
     pub fn laden(vault: &Vault) -> Result<Gelesen> {
-        let reviews = log::read_shared(&vault.path("reviews"))?;
-        let sitzungen = log::read_shared(&vault.path("sitzungen"))?;
-        let fortschritt = log::read_shared(&vault.path("fortschritt"))?;
+        Self::laden_mit(vault, Sicht::Lernstand)
+    }
+
+    pub fn laden_mit(vault: &Vault, sicht: Sicht) -> Result<Gelesen> {
+        let reviews = zuruecksetzen::lesen(vault, "reviews", sicht)?;
+        let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", sicht)?;
+        let fortschritt = zuruecksetzen::lesen(vault, "fortschritt", sicht)?;
         let mut pruefungen = Vec::new();
         for f in objekte::list(vault, Typ::Fach)?.0 {
             // Exams are an extra signal: not every subject has one, and an unreadable folder
@@ -2393,7 +2399,7 @@ pub fn pruefpunkt_aus(sitzungen: &[Event]) -> Pruefpunkt {
 /// [`pruefpunkt_aus`] for a vault: reads only `sitzungen/`.
 pub fn pruefpunkt(vault: &Vault) -> Result<Pruefpunkt> {
     Ok(pruefpunkt_aus(
-        &log::read_shared(&vault.path("sitzungen"))?.events,
+        &zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?.events,
     ))
 }
 

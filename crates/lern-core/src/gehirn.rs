@@ -15,8 +15,9 @@ use serde_yaml::Value as Yaml;
 
 use crate::error::Result;
 use crate::fortschritt::{self, Stufe};
-use crate::log::{self, Event};
+use crate::log::Event;
 use crate::objekte::{self, Objekt, Typ};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
 mod ansicht;
@@ -648,8 +649,8 @@ impl Gehirn {
 
     /// Reads the logs of the vault and computes [`Gehirn::beherrschung`].
     pub fn beherrschung_laden(&self, vault: &Vault) -> Result<BTreeMap<Id, Beherrschung>> {
-        let sitzungen = log::read_shared(&vault.path("sitzungen"))?;
-        let fortschritt = log::read_shared(&vault.path("fortschritt"))?;
+        let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
+        let fortschritt = zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)?;
         Ok(self.beherrschung(&sitzungen.events, &fortschritt.events))
     }
 }

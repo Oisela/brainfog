@@ -18,6 +18,7 @@ use crate::log::{self, Event};
 use crate::objekte::{self, Typ};
 use crate::steuerung;
 use crate::todo::{self, Todo};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{lektion, Id, Vault};
 
 mod tag;
@@ -563,11 +564,15 @@ pub fn checkout(
 pub fn woche_geschafft(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<NaiveDate>> {
     let heute_tag = lerntag(jetzt);
     let montag = heute_tag - Duration::days(i64::from(heute_tag.weekday().num_days_from_monday()));
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
-    let reviews = log::read_all(&vault.path("reviews"))?.events;
-    let fortschritt = log::read_all(&vault.path("fortschritt"))?.events;
+    let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Verlauf)?;
+    let reviews = zuruecksetzen::lesen(vault, "reviews", Sicht::Verlauf)?;
+    let fortschritt = zuruecksetzen::lesen(vault, "fortschritt", Sicht::Verlauf)?;
     let mut tage = BTreeSet::new();
-    for t in crate::gehirn::lernstand::allein_zeiten(&sitzungen, &reviews, &fortschritt) {
+    for t in crate::gehirn::lernstand::allein_zeiten(
+        &sitzungen.events,
+        &reviews.events,
+        &fortschritt.events,
+    ) {
         if t <= jetzt {
             let d = lerntag(t);
             if d >= montag && d <= heute_tag {

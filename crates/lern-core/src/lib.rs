@@ -103,6 +103,7 @@ pub mod verwaist;
 pub mod watch;
 pub mod wobinich;
 pub mod zeitplan;
+pub mod zuruecksetzen;
 
 pub use error::{Error, Result};
 pub use id::Id;
