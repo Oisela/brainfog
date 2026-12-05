@@ -221,7 +221,8 @@ async fn lektion_vorbereiten(
     let (plan, hinweis) = plan::plan_der_vorbereitung(&vault, text, &wunsch, v.plan.as_deref())
         .map_err(|e| e.to_string())?;
     if let Some(h) = hinweis {
-        eprintln!("{h}");
+        // In the app log: a release build has no console to show it.
+        lern_core::applog::schreibe(&vault, "Lektion vorbereiten", &h);
     }
     Ok(LektionVorbereitet {
         plan,
