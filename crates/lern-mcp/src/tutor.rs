@@ -908,6 +908,7 @@ impl TutorKasten {
         match name {
             "brett_lege" => w.brett_lege(e, &wunsch),
             "brett_block" => w.brett_block(e, &wunsch),
+            "kachel_hole" => w.kachel_hole(e, &wunsch),
             "kachel_bauen" => w.kachel_bauen(e, &wunsch),
             "whiteboard_umbenennen" => w.whiteboard_umbenennen(e, &wunsch),
             "frage_stellen" => w.frage_stellen(e, &wunsch),
@@ -929,6 +930,7 @@ impl TutorKasten {
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
             "kette_bewerten" => w.kette_bewerten(e, &wunsch),
+            "nachuebung_bewerten" => w.nachuebung_bewerten(e, &wunsch),
             "lektion_starten" => w.lektion_starten(e, &wunsch),
             "pdf_notiz" => w.pdf_notiz(e, &wunsch),
             "zettel_eintrag" | "zettel_aendern" | "zettel_abhaken" | "zettel_zeigen" => {
@@ -1048,6 +1050,7 @@ impl TutorKasten {
             "rechnen" => self.w.rechnen(e),
             "brett_lege"
             | "brett_block"
+            | "kachel_hole"
             | "kachel_bauen"
             | "whiteboard_umbenennen"
             | "frage_stellen"
@@ -1079,6 +1082,7 @@ impl TutorKasten {
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"
             | "kette_bewerten"
+            | "nachuebung_bewerten"
             | "lektion_starten"
             | "tutor_sitzung_eintragen"
             | "zettel_eintrag"

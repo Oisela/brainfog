@@ -1,37 +1,39 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { vaultInfo, vaultOpen, type VaultSummary } from "./api";
-import { Einstellungen } from "./ansichten/Einstellungen";
-import { Ablage } from "./ablage/Ablage";
-import { Bau } from "./bau/Bau";
-import { TafelSeite } from "./buehne/TafelSeite";
-import { Faecher } from "./ansichten/Faecher";
 import { Heute } from "./ansichten/Heute";
 import { VaultWahl } from "./ansichten/VaultWahl";
 import { ErsterStart } from "./ansichten/ErsterStart";
 import { CLAUDE_OFFEN_KEY, claudeBereit, dateienApi, liesAlleEin, type EinleseStand } from "./ansichten/ersterStartLogik";
 import { tauriVerbindungenApi, VERBINDUNGEN_GEAENDERT } from "./tutor/verbindungen";
-import { Eingang } from "./eingang/Eingang";
 import { DATEIEN_GEAENDERT } from "./explorer/api";
-import { Explorer } from "./explorer/Explorer";
 import { abgleichen } from "./explorer/abgleich";
 import { explorerApi } from "./explorer/api";
 import { Start } from "./design/Start";
 import { wenigerBewegung } from "./einstellungen/darstellung";
 import { lies, loesche, schreib } from "./einstellungen/speicher";
-import { Gehirn } from "./gehirn/Gehirn";
-import { Lernen } from "./lernen/Lernen";
 import type { AnsichtId } from "./layout/ansichten";
 import { Shell } from "./layout/Shell";
 import { TestvaultRahmen } from "./layout/TestvaultRahmen";
-import { Notizen } from "./notizen/Notizen";
-import { Schreiben } from "./schreiben/Schreiben";
 import { TABS_KEY } from "./notizen/tabs";
 import { ZULETZT_KEY } from "./brett/pdf-leiste";
-import { MitTutor } from "./tutor/gefuehrt/MitTutor";
 import { VaultContext } from "./vault";
-import { Wiederholen } from "./wiederholen/Wiederholen";
 import { fehlerText, starteVault } from "./vaultStart";
+
+// Every view but Home loads on first use: the main bundle holds the shell and Home only (TE7).
+const Einstellungen = lazy(() => import("./ansichten/Einstellungen").then((m) => ({ default: m.Einstellungen })));
+const Ablage = lazy(() => import("./ablage/Ablage").then((m) => ({ default: m.Ablage })));
+const Bau = lazy(() => import("./bau/Bau").then((m) => ({ default: m.Bau })));
+const TafelSeite = lazy(() => import("./buehne/TafelSeite").then((m) => ({ default: m.TafelSeite })));
+const Faecher = lazy(() => import("./ansichten/Faecher").then((m) => ({ default: m.Faecher })));
+const Eingang = lazy(() => import("./eingang/Eingang").then((m) => ({ default: m.Eingang })));
+const Explorer = lazy(() => import("./explorer/Explorer").then((m) => ({ default: m.Explorer })));
+const Gehirn = lazy(() => import("./gehirn/Gehirn").then((m) => ({ default: m.Gehirn })));
+const Lernen = lazy(() => import("./lernen/Lernen").then((m) => ({ default: m.Lernen })));
+const Notizen = lazy(() => import("./notizen/Notizen").then((m) => ({ default: m.Notizen })));
+const Schreiben = lazy(() => import("./schreiben/Schreiben").then((m) => ({ default: m.Schreiben })));
+const MitTutor = lazy(() => import("./tutor/gefuehrt/MitTutor").then((m) => ({ default: m.MitTutor })));
+const Wiederholen = lazy(() => import("./wiederholen/Wiederholen").then((m) => ({ default: m.Wiederholen })));
 
 const LAST_VAULT_KEY = "lern.letzterVault";
 
@@ -42,6 +44,15 @@ const Spielwiese = /* @__PURE__ */ lazy(() =>
 );
 
 function ansichtInhalt(id: AnsichtId) {
+  // A small quiet line in the style of the app while the view's chunk loads from disk.
+  return (
+    <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
+      {ansicht(id)}
+    </Suspense>
+  );
+}
+
+function ansicht(id: AnsichtId) {
   switch (id) {
     case "dateien":
       return <Explorer />;

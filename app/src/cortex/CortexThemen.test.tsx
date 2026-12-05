@@ -18,8 +18,8 @@ vi.mock("./befehle", async (original) => ({
   cortexThemen: vi.fn(
     async (): Promise<Daten> => ({
       themen: [
-        { thema: "linsen", titel: "Linsen", wichtigkeit: vault.stufen.linsen as Wichtigkeit, gewaehlt: null, pruefungen: 3, anfang: true },
-        { thema: "prismen", titel: "Prismen", wichtigkeit: vault.stufen.prismen as Wichtigkeit, gewaehlt: "nutzer", pruefungen: 0, anfang: false },
+        { thema: "linsen", titel: "Linsen", wichtigkeit: vault.stufen.linsen as Wichtigkeit, gewaehlt: null, pruefungen: 3, anfang: true, hakte: "Frage 2a: „Warum der Sinus?“ (3. 12.); Punkt 2 neu gezeichnet (2. 12.)" },
+        { thema: "prismen", titel: "Prismen", wichtigkeit: vault.stufen.prismen as Wichtigkeit, gewaehlt: "nutzer", pruefungen: 0, anfang: false, hakte: null },
       ],
       bereit: { muss: 1, bereit: 0, gesehen: 1, tage_bis: 12 },
       raten: { ...vault.raten },
@@ -89,6 +89,16 @@ describe("Cortex: Themen", () => {
     const wieder = await zeige(<CortexThemen fach={fach} onGeaendert={() => {}} />);
     expect(wieder.wurzel.querySelector('tr[data-thema="prismen"]')!.textContent).toContain("nicht ganz vergessen");
     await wieder.weg();
+  });
+
+  it("shows where it caught under the topic and nothing under one that never did (KW8b)", async () => {
+    const { wurzel, weg } = await zeige(<CortexThemen fach={fach} onGeaendert={() => {}} />);
+    const hakte = wurzel.querySelector('[data-testid="hakte-linsen"]')!;
+    expect(hakte.textContent).toBe("Hakte: Frage 2a: „Warum der Sinus?“ (3. 12.); Punkt 2 neu gezeichnet (2. 12.)");
+    // Under the title, in the same cell: the link or the title comes first.
+    expect(hakte.parentElement!.textContent!.startsWith("Linsen")).toBe(true);
+    expect(wurzel.querySelector('[data-testid="hakte-prismen"]')).toBeNull();
+    await weg();
   });
 
   it("switches the formula sheet at the subject and keeps its words (Testpunkt 5)", async () => {

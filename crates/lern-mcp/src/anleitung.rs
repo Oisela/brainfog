@@ -569,6 +569,7 @@ fn karte() -> Value {
                 "art": "mc | formel | fallen", "fach": "ID des Fachs",
             },
             "empfohlen": { "thema": "ID des Themas; ohne wird die Karte nie fällig", "quelle": "Text" },
+            "optional": { "eintippen": "Die kurze Antwort zum Eintippen (Text oder Liste gleich guter Antworten), nur wenn sie eindeutig ist, z. B. eine Zahl oder ein Fachwort. Die Karte bekommt dann als letzte Stufe ein Eingabefeld; der Kern vergleicht." },
             "nicht_setzen": { "herkunft": "setzt nur ein Import", "bearbeitet": "setzt nur die App" },
         },
         "arten": {
@@ -802,6 +803,7 @@ fn pruefung() -> Value {
             "typ": "Text (optional)",
             "quelle": "Text (optional)",
             "link": "Text (optional), z. B. Seite der Lösung",
+            "ausschnitt": "{x, y, b, h} (optional): wo die Aufgabe auf der Seite von `link` steht, in Anteilen der Seite ab links oben (0 bis 1). Die Probeprüfung zeigt dann nur diesen Ausschnitt. Braucht `link` mit `#page=`.",
         },
         "text": "Unter dem Frontmatter: die Aufgabenstellungen je Teilaufgabe als Markdown (Formeln in $…$), dazu „Erlaubt: …“ für Hilfsmittel. Lösungen gehören in Altaufgaben (`bauanleitung` art aufgabe), nicht hierher.",
         "ids": {

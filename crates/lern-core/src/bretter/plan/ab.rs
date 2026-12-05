@@ -18,6 +18,10 @@ pub struct WegBefehl {
     pub nummer: usize,
     /// „nochmal“: this tile again; else „von hier weiter“: on after it.
     pub nochmal: bool,
+    /// In a lesson on chapters the section of the chapter `nummer` (from 1, „2.1“ is chapter 2,
+    /// section 1): the lesson goes on after that section, not from the start of the chapter.
+    #[serde(default)]
+    pub abschnitt: Option<usize>,
 }
 
 /// Moves the lesson on `brett` to tile `nummer` (from 1), running or ended. `nochmal`: at its
@@ -41,10 +45,22 @@ pub fn ab_punkt(
     };
     let mut e =
         json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": b.nummer - 1});
-    let teil = match b.nochmal {
-        true => s.teile.first().map(|_| 0),
-        false => s.teile.len().checked_sub(1),
-    };
+    let teil =
+        match (b.abschnitt, b.nochmal) {
+            // KW5c: the section itself; the next „Weiter“ is the one after it, „nochmal“ gives its
+            // own order again.
+            (Some(a), _) => Some(a.checked_sub(1).filter(|t| *t < s.teile.len()).ok_or_else(
+                || {
+                    abgelehnt(format!(
+                        "Die Kachel {} hat {} Abschnitte, einen {a} gibt es nicht.",
+                        b.nummer,
+                        s.teile.len()
+                    ))
+                },
+            )?),
+            (None, true) => s.teile.first().map(|_| 0),
+            (None, false) => s.teile.len().checked_sub(1),
+        };
     if let Some(t) = teil {
         e["teil"] = t.into();
     }
@@ -161,10 +177,12 @@ pub fn erkenne(text: &str) -> Option<WegBefehl> {
         (true, false) => Some(WegBefehl {
             nummer,
             nochmal: true,
+            abschnitt: None,
         }),
         (false, true) => Some(WegBefehl {
             nummer,
             nochmal: false,
+            abschnitt: None,
         }),
         _ => None,
     }
@@ -194,7 +212,13 @@ mod tests {
 
     #[test]
     fn his_words_become_a_command_on_the_way_only_when_short_and_clear() {
-        let b = |nummer, nochmal| Some(WegBefehl { nummer, nochmal });
+        let b = |nummer, nochmal| {
+            Some(WegBefehl {
+                nummer,
+                nochmal,
+                abschnitt: None,
+            })
+        };
         assert_eq!(erkenne("von der Zwei weiter"), b(2, false));
         assert_eq!(erkenne("Ab Kachel 3 weiter, bitte."), b(3, false));
         assert_eq!(erkenne("Mach die Drei nochmal"), b(3, true));

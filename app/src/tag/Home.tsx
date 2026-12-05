@@ -633,6 +633,16 @@ export function HomeHeute({
                         <b style={{ color: name.farbe } as CSSProperties}>{name.name}</b> · {todoBisText(f.termin!)}
                       </button>
                       <span className="klein gedaempft">{inTagen(f.tage_bis!)}</span>
+                      {/* PP3: where the points of past exams lay, by examiner. */}
+                      <button
+                        type="button"
+                        className="verweis klein"
+                        aria-label={`${name.name}: Prüfungen auswerten`}
+                        title="Wer prüft und wo die Punkte der Prüfungen liegen"
+                        onClick={() => nav.oeffneFach({ fach: f.id, reiter: "probe" })}
+                      >
+                        Auswerten
+                      </button>
                       {b && b.muss > 0 && (
                         <span className="home-bereit">
                           <Balken anteil={b.bereit / b.muss} farbe={name.farbe} name={`${name.name} allein gekonnt`} />
