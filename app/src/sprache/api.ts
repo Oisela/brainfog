@@ -148,3 +148,5 @@ export const geraeteTestton = () => invoke<void>("geraete_testton");
 export const pegelStart = () => invoke<void>("geraete_pegel_start");
 export const pegelLesen = () => invoke<number>("geraete_pegel");
 export const pegelStopp = () => invoke<void>("geraete_pegel_stopp");
+/** The peak of the microphone that records now, since the last call (0 to 1); 0 when nothing arrives. */
+export const mikrofonPegel = () => invoke<number>("mikrofon_pegel");
