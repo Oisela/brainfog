@@ -64,3 +64,11 @@ export function grossesBrett(zellen = 100): BrettStand {
   const schritte = [...new Set(elemente.map((e) => e.schritt!))].map((nr) => ({ nr }));
   return { id: `gross-${zellen}`, titel: `${elemente.length} Elemente`, elemente, fremde: [], verbindungen, schritte, gemeldet: [] };
 }
+
+/** The stages of the series of the board probe (TE4): how many elements the board has. */
+export const PROBE_STUFEN = [50, 200, 500] as const;
+
+/** A probe board of about `n` elements: `grossesBrett` makes three of them per cell. */
+export function brettMit(n: number): BrettStand {
+  return grossesBrett(Math.ceil(n / 3));
+}
