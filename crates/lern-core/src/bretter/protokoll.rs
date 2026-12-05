@@ -411,6 +411,19 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("thema", F::Text(MAX_TITEL)),
         ],
     ),
+    // LK1: the lesson sketch of a plan; `rollen` has one entry per step of the plan.
+    (
+        "wb_skizze",
+        &[BRETT, PLAN, ("ziel", F::Text(160))],
+        &[
+            ("start", F::Text(160)),
+            ("huerde", F::Text(160)),
+            ("bild", F::Text(160)),
+            ("beispiel", F::Text(160)),
+            ("probe", F::Text(160)),
+            ("rollen", F::Eigen),
+        ],
+    ),
     (
         "wb_schritt",
         &[BRETT, PLAN, ("schritt", F::Index)],
@@ -1451,6 +1464,29 @@ pub(crate) fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) 
             crate::erklaer::pruefe_im_vault(vault, &e)?.map_err(nein)?;
         }
         ("wb_befehl", _) => crate::erklaer::befehl::pruefe(vault, &e)?.map_err(nein)?,
+        ("wb_skizze", _) => {
+            let plan = frueher(vault, "wb_plan", "plan", &e)?
+                .ok_or_else(|| nein("Diesen Plan gibt es auf dem Whiteboard nicht.".into()))?;
+            let n = plan
+                .get("schritte")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if let Some(r) = e.get("rollen") {
+                let ok = r.as_array().is_some_and(|l| {
+                    l.len() == n
+                        && l.iter().all(|x| {
+                            x.as_str()
+                                .is_some_and(|x| x.is_empty() || super::plan::ROLLEN.contains(&x))
+                        })
+                });
+                if !ok {
+                    return Err(nein(format!(
+                        "`rollen` hat je Schritt des Plans einen Eintrag ({n}): leer oder eine von {}.",
+                        super::plan::ROLLEN.join(", ")
+                    )));
+                }
+            }
+        }
         // A start in the chain has no plan to check (0.8.5, K4).
         ("wb_ansatz", _) if !e.contains_key("plan") => {}
         (
@@ -1988,6 +2024,8 @@ mod tests {
                 "schritte": [{"titel": "Fluss", "teile": ["Skizze", "Formel"]}, {"titel": "Gauß"}],
                 "quellen": [{"datei": DATEI, "abschnitt": "Kapitel 2, Gaußsches Gesetz"}],
                 "stil": {"sprache": "einfach", "genauigkeit": "normal"}}),
+            json!({"art": "wb_skizze", "brett": brett, "plan": plan, "ziel": "Er berechnet das Feld einer Linienladung",
+                "huerde": "Der Deckel trägt zum Fluss bei", "rollen": ["bild", ""]}),
             json!({"art": "wb_schritt", "brett": brett, "plan": plan, "schritt": 0, "teil": 1}),
             json!({"art": "wb_plan_ende", "brett": brett, "plan": plan}),
             json!({"art": "wb_quelle_gelesen", "datei": DATEI, "cortex": "09-Theoretische Physik III",
@@ -2475,6 +2513,10 @@ mod tests {
                 "`stil.sprache`",
             ),
             (
+                json!({"art": "wb_skizze", "brett": brett, "plan": fremd, "ziel": "x"}),
+                "Plan gibt es",
+            ),
+            (
                 json!({"art": "wb_abschluss", "brett": brett, "allein": [""], "mit_hilfe": [], "offen": []}),
                 "`allein`",
             ),
@@ -2621,6 +2663,40 @@ mod tests {
         // Invalid input passes through unchanged for `pruefe` to refuse.
         let kaputt = json!([{"text": "nur eine"}]);
         assert_eq!(mische_optionen(&kaputt, &richtig, &id), (kaputt, richtig));
+    }
+
+    /// LK1: the sketch needs its plan, and one role per step, each of the known ones or empty.
+    #[test]
+    fn wb_skizze_needs_its_plan_and_one_known_role_per_step() {
+        let (_d, v, brett, _) = tafel();
+        let plan = Id::new().to_string();
+        schreibe(
+            &v,
+            ev(
+                json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "lektion",
+                "schritte": [{"titel": "Bild"}, {"titel": "Rechnung"}]}),
+            ),
+            jetzt(),
+        )
+        .unwrap();
+        let skizze = |rollen: Value| {
+            ev(
+                json!({"art": "wb_skizze", "brett": brett, "plan": plan, "ziel": "x", "rollen": rollen}),
+            )
+        };
+        schreibe(&v, skizze(json!(["bild", ""])), jetzt()).unwrap();
+        schreibe(
+            &v,
+            ev(json!({"art": "wb_skizze", "brett": brett, "plan": plan, "ziel": "y"})),
+            jetzt(),
+        )
+        .unwrap();
+        for schlecht in [json!(["bild"]), json!(["bild", "tanz"]), json!("bild")] {
+            let f = schreibe(&v, skizze(schlecht), jetzt())
+                .unwrap_err()
+                .to_string();
+            assert!(f.contains("`rollen`"), "{f}");
+        }
     }
 
     #[test]
