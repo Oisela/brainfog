@@ -11,6 +11,8 @@ use super::protokoll::ORDNER;
 use crate::error::Error;
 use crate::{log, Id, Result, Vault};
 
+pub mod halt;
+
 const START: &str = "vb_start";
 const SCHRITT: &str = "vb_schritt";
 const ENDE: &str = "vb_ende";
@@ -18,6 +20,17 @@ const WEG: &str = "vb_weg";
 
 /// A run older than this is not brought back after a start: yesterday's plan is not today's.
 const HOECHSTENS_ALT_STUNDEN: i64 = 12;
+
+/// BG1: a tutor's round on a whiteboard that still shows nothing after this long is a bigger
+/// preparation. The app then reserves a frame on the board and the tutor never starts to talk by
+/// itself: the answer waits for his „Start“, so he can leave meanwhile. The app mirrors the value
+/// (`app/src/brett/halten.ts`, a test there reads this line).
+pub const LANG_AB_MS: u64 = 10_000;
+
+/// Whether a round that ran `dauer_ms` without showing anything counts as a bigger preparation.
+pub fn lang(dauer_ms: u64) -> bool {
+    dauer_ms >= LANG_AB_MS
+}
 
 /// What is being prepared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -533,5 +546,13 @@ mod tests {
             (st.art, st.fehler.as_deref()),
             (Art::Fehler, Some("kein Netz"))
         );
+    }
+
+    #[test]
+    fn a_round_of_ten_seconds_is_a_bigger_preparation() {
+        assert!(!lang(0));
+        assert!(!lang(9_999));
+        assert!(lang(10_000));
+        assert!(lang(60_000));
     }
 }
