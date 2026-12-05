@@ -3058,3 +3058,57 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert_eq!((z, st.ziel, st.ziel_stand), (None, None, None));
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
+
+/// KW5: a plan on several chapters carries the role `kapitel`, reads back with it, and its
+/// sections stand as columns; a plan without chapters is one column.
+#[test]
+fn a_plan_with_chapters_keeps_its_role_and_gets_columns() {
+    use super::super::spalten::{hat_kapitel, weg};
+    let mit = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n   - Gauß\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let rollen = mit.skizze.as_ref().unwrap().rollen.clone();
+    assert_eq!(rollen, ["kapitel", "kapitel"]);
+    assert!(hat_kapitel(&rollen));
+    let w = weg(&mit.schritte, &rollen);
+    assert_eq!(w.len(), 5);
+    assert_eq!(
+        (w[3].nummer.as_str(), w[3].spalte, w[3].zeile),
+        ("2.1", 1, 0)
+    );
+    // The role passes the check of the log event.
+    pruefe(&mit, &[], None).unwrap();
+
+    let ohne = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n1. [einstieg] a\n   - x\n2. [kern] b\n3. [probe] c",
+    )
+    .unwrap();
+    let rollen = ohne.skizze.as_ref().unwrap().rollen.clone();
+    assert!(!hat_kapitel(&rollen));
+    assert!(weg(&ohne.schritte, &rollen).iter().all(|k| k.spalte == 0));
+}
+
+/// KW5: the order asks for few large sections and says what to do with several chapters.
+#[test]
+fn the_order_asks_for_large_sections_and_chapters_as_columns() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("drei bis fünf, jeder ein ganzer Abschnitt"),
+        "{a}"
+    );
+    assert!(a.contains("auch das Applet und das Beispiel"));
+    assert!(a.contains("nennst du nur die Stelle"));
+    assert!(a.contains("jedes Kapitel ein Schritt mit der Rolle `kapitel`"));
+    assert!(!a.contains("Höchstens 7 Schritte"));
+}
