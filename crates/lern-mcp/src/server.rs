@@ -1585,7 +1585,7 @@ impl LernServer {
 
     #[tool(
         name = "pruefungen",
-        description = "Altprüfungen und Übungsblätter je Fach mit Teilaufgaben, Punkten und Pfad, dazu Heatmap der Familien und Vorschlag für die zurückgehaltene Probeprüfung. `ohne_wortlaut` je Prüfung nennt die Teilaufgaben, deren Wortlaut weder im Text der Datei noch in einer Lektion steht: dann nicht raten. Fehlt das Feld, steht der Text in der Datei (`pruefung_lesen`). Teilaufgaben einer `unberuehrt` markierten Prüfung bleiben verdeckt. Zum Finden einer ID die Liste mit `art` (z. B. `uebung`) und `titel` (Teil des Titels) eingrenzen; Heatmap und Vorschlag bleiben die des ganzen Fachs.",
+        description = "Ohne `fach` nur eine Kurzliste (je Prüfung id, art, titel, datum, Zahl der Teilaufgaben, `unberuehrt`, pfad); mit `fach` Altprüfungen und Übungsblätter des Fachs mit Teilaufgaben, Punkten und Pfad, dazu Heatmap der Familien und Vorschlag für die zurückgehaltene Probeprüfung. `ohne_wortlaut` je Prüfung nennt die Teilaufgaben, deren Wortlaut weder im Text der Datei noch in einer Lektion steht: dann nicht raten. Fehlt das Feld, steht der Text in der Datei (`pruefung_lesen`). Teilaufgaben einer `unberuehrt` markierten Prüfung bleiben verdeckt. Zum Finden einer ID die Liste mit `art` (z. B. `uebung`) und `titel` (Teil des Titels) eingrenzen; Heatmap und Vorschlag bleiben die des ganzen Fachs.",
         annotations(
             title = "Prüfungen",
             read_only_hint = true,

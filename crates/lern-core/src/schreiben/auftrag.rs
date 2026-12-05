@@ -146,6 +146,14 @@ pub fn lesen(vault: &Vault, text: Id) -> Result<Option<Auftrag>> {
     Ok(finde(vault, text)?.map(|(_, a)| a))
 }
 
+/// The texts that have an assignment, for „Aus einem anderen Text übernehmen“.
+pub fn texte(vault: &Vault) -> Result<Vec<Id>> {
+    let mut ids: Vec<Id> = alle(vault)?.into_iter().map(|(_, a)| a.zu).collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
 fn pruefe(inhalt: &AuftragInhalt) -> Result<()> {
     let nein = |m: String| Err(Error::Rejected(m));
     if let (Some(a), Some(b)) = (inhalt.woerter_min, inhalt.woerter_max) {
@@ -446,6 +454,38 @@ mod tests {
             woerter_max: Some(5),
             faellig: Some("2027-01-25".into()),
         }
+    }
+
+    #[test]
+    fn the_assignment_file_is_no_note_in_the_list_and_no_link_target() {
+        let (_d, v) = vault();
+        let t = text(&v, "Hausübung 4");
+        let a = schreiben(&v, t, &inhalt(), None).unwrap();
+        let liste = notizen::liste(&v).unwrap();
+        let ids: Vec<Id> = liste.notizen.iter().map(|n| n.id).collect();
+        assert_eq!(ids, [t]);
+        assert!(liste.kaputt.is_empty());
+        let ziele = notizen::verweis_ziele(&v).unwrap();
+        assert!(ziele.iter().all(|z| z.id != a.id));
+        assert!(ziele.iter().any(|z| z.id == t));
+        // It stays readable as a file for Claude and for its own text.
+        assert_eq!(lesen(&v, t).unwrap(), Some(a));
+    }
+
+    #[test]
+    fn lists_each_text_with_an_assignment_once() {
+        let (_d, v) = vault();
+        let a = text(&v, "Hausübung 4");
+        let b = text(&v, "Ohne Auftrag");
+        let c = text(&v, "Hausübung 5");
+        assert!(texte(&v).unwrap().is_empty());
+        schreiben(&v, a, &inhalt(), None).unwrap();
+        schreiben(&v, c, &inhalt(), None).unwrap();
+        // A second file for the same text (a copy from the sync) does not list it twice.
+        uebernehmen(&v, a, c).unwrap();
+        let t = texte(&v).unwrap();
+        assert_eq!(t.len(), 2);
+        assert!(t.contains(&a) && t.contains(&c) && !t.contains(&b));
     }
 
     #[test]
