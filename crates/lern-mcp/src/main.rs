@@ -1,8 +1,9 @@
-//! `lern-mcp --vault <pfad> [--http <adresse>] [--rolle tutor]`: MCP server, a thin shell around
+//! `lern-mcp --vault <pfad> [--http <adresse>] [--satz lernen] [--rolle tutor]`: MCP server, a thin shell around
 //! `lern-core`. Without `--http` it speaks over stdio, and stdout carries only JSON-RPC; everything
 //! else goes to stderr. With `--http` it serves Streamable HTTP at `/mcp`. `--rolle tutor` offers
 //! only the tools the profile `tutor` allows the tutor of the app (stdio only); `--art` and
 //! `--genauigkeit` with it the kind and how exact the question asks for, for the first new block.
+//! `--satz lernen` offers only the tools of learning, showing and the board (TE2).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -40,6 +41,9 @@ struct Cli {
     /// Nur lesen, auch wenn in der App Schreiben freigegeben ist (für Bau-Sitzungen)
     #[arg(long, env = "LERN_MCP_NUR_LESEN", value_parser = clap::builder::FalseyValueParser::new())]
     nur_lesen: bool,
+    /// Werkzeugsatz: `alle` (Standard) oder `lernen` (nur Lernen, Zeigen, Brett; kleine Liste für den Tutor)
+    #[arg(long, env = "LERN_MCP_SATZ", default_value = "alle", value_parser = ["alle", "lernen"])]
+    satz: String,
     /// Profil des Tutors, z. B. `tutor`: nur dessen Werkzeuge, mit der Sicht des Tutors (nur stdio)
     #[arg(long, value_parser = rolle, conflicts_with = "http")]
     rolle: Option<&'static Profil>,
@@ -67,7 +71,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let werkzeuge = Werkzeuge::new(vault).mit_nur_lesen(cli.nur_lesen);
+    let werkzeuge = Werkzeuge::new(vault)
+        .mit_nur_lesen(cli.nur_lesen)
+        .mit_nur_lernen(cli.satz == "lernen");
     let ergebnis = match cli.http {
         None => stdio(
             werkzeuge,

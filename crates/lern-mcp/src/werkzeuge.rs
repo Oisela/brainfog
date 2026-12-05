@@ -45,6 +45,8 @@ pub struct Werkzeuge {
     index: Arc<Mutex<Option<Index>>>,
     /// Started with `--nur-lesen`: no release in the app can open this server.
     pub(crate) nur_lesen: bool,
+    /// Started with `--satz lernen` (TE2): the bridge offers only [`crate::server::LERNEN`].
+    pub(crate) nur_lernen: bool,
     /// Used by the tutor after a click of the learner, see `tutor`. That click is the release of
     /// this one write; everything behind it is the same. No server can set this.
     pub(crate) klick: bool,
@@ -61,6 +63,7 @@ impl Werkzeuge {
             index: Arc::new(Mutex::new(None)),
 
             nur_lesen: false,
+            nur_lernen: false,
             klick: false,
             angelegt: Vec::new(),
             seit_ms: None,
@@ -73,6 +76,13 @@ impl Werkzeuge {
 
     pub fn mit_nur_lesen(mut self, nur_lesen: bool) -> Self {
         self.nur_lesen = nur_lesen;
+        self
+    }
+
+    /// Only the tools of learning, showing and the board (TE2), so a tutor's chat does not
+    /// carry the whole list before its first word.
+    pub fn mit_nur_lernen(mut self, nur_lernen: bool) -> Self {
+        self.nur_lernen = nur_lernen;
         self
     }
 
