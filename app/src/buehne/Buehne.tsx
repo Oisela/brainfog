@@ -19,7 +19,7 @@ import { sitzungswahl } from "../tutor/sitzungswahl";
 import { useTutorFensterZeigen } from "../tutor/frei/belegt";
 import { verlaufZeilen } from "./verlauf";
 import { nimmLokal } from "./lokal";
-import { istBeschaeftigt, merkeTun, verliertText } from "./vorrang";
+import { istBeschaeftigt, liestNur, merkeTun, verliertText } from "./vorrang";
 import { appZustand, meldeBuehne, meldeGeteilt, meldeWartet } from "./zustand";
 import "../lernen/lernen.css";
 import "./buehne.css";
@@ -322,7 +322,11 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       }
     }
     // On "Tutor" a PDF opens in the sidebar beside the board, not a window over the view.
-    const sofort = selbst || tafelHier || (g.art === "pdf" && pdfLeiste.da() && seite !== "links");
+    // A tafel that replaces the tafel he is looking at is the tutor going on with the same exercise:
+    // it needs no question, however much he clicked in the PDF beside it (0.8.12, Splitscreen).
+    const gezeigtHier = seite === "links" ? linksSichtbarRef.current : stelleRef.current ? verlaufRef.current[stelleRef.current.pos] : null;
+    const tafelErsetzt = g.art === "tafel" && gezeigtHier?.art === "tafel";
+    const sofort = selbst || tafelHier || tafelErsetzt || (g.art === "pdf" && pdfLeiste.da() && seite !== "links");
     // Only the newest of a side waits; the others are in the history.
     if ((!sofort && istBeschaeftigt()) || verliert(g)) {
       const w = { ...wartetRef.current, [seite]: { pos, seit: new Date().toISOString() }, hinweis: undefined };
@@ -376,7 +380,9 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
 
   // A click or a key anywhere in the app: he is at work, the next command waits.
   useEffect(() => {
-    const tun = () => merkeTun();
+    const tun = (e: Event) => {
+      if (!liestNur(e.target)) merkeTun();
+    };
     window.addEventListener("pointerdown", tun, true);
     window.addEventListener("keydown", tun, true);
     return () => {
@@ -699,7 +705,8 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
             </div>
           </header>
           <div className="tutor-fenster-rumpf">
-            <div className="applet-buehne-flaeche">
+            {/* Clicks and keys in a PDF or a tafel are reading, not work: they do not hold back the tutor (`vorrang.ts`). */}
+            <div className="applet-buehne-flaeche" data-ruhig={g.art === "pdf" || g.art === "tafel" ? "" : undefined}>
               {fehler[seite] && <p className="fehler">{fehler[seite]}</p>}
               <Anzeige key={g.nr} g={g} frisch={s.frisch} api={api} seite={seite} onFehler={(f) => setFehler((alt) => ({ ...alt, [seite]: f }))} onSchliessen={zu} />
             </div>
