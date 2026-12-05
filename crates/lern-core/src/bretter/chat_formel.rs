@@ -121,11 +121,43 @@ pub fn auflegen(
 ) -> Result<usize> {
     let st = super::lesen(vault, brett)?;
     let fehlt = fehlende(&st, text);
-    if fehlt.is_empty() {
+    lege(vault, brett, &st, &fehlt, jetzt)
+}
+
+/// [`auflegen`] for what the tutor's voice said in Live (FW1, Folgestück): the transcript has no
+/// LaTeX, so the core reads the formulas from the words ([`gesprochene_formeln`]). One counts as
+/// standing when a formula on the board has all its letters and numbers: the voice says a formula
+/// shown in its own words, and a second tile of it would only be in the way.
+pub fn auflegen_gesprochen(
+    vault: &Vault,
+    brett: &str,
+    worte: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<usize> {
+    let st = super::lesen(vault, brett)?;
+    let da: Vec<Vec<String>> = auf_dem_brett(&st).iter().map(|f| bausteine(f)).collect();
+    let fehlt: Vec<String> = gesprochene_formeln(worte)
+        .into_iter()
+        .filter(|f| {
+            let b = bausteine(&vergleichbar(f));
+            !da.iter().any(|d| enthaelt(d, &b))
+        })
+        .collect();
+    lege(vault, brett, &st, &fehlt, jetzt)
+}
+
+fn lege(
+    vault: &Vault,
+    brett: &str,
+    st: &BrettStand,
+    formeln: &[String],
+    jetzt: DateTime<FixedOffset>,
+) -> Result<usize> {
+    if formeln.is_empty() {
         return Ok(0);
     }
-    let liegt = platz::liegt(&st, &super::gezeigt(vault, brett, jetzt));
-    let mut els: Vec<Value> = fehlt
+    let liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
+    let mut els: Vec<Value> = formeln
         .iter()
         .map(|f| json!({"art": "formel", "id": Id::new().to_string(), "formel": format!("${f}$"), "x": 0, "y": 0}))
         .collect();
@@ -144,7 +176,258 @@ pub fn auflegen(
         )
         .collect();
     super::anhaengen_alle(vault, brett, ereignisse, jetzt)?;
-    Ok(fehlt.len())
+    Ok(formeln.len())
+}
+
+/// The letters, Greek commands and numbers of a formula as compared, sorted.
+fn bausteine(f: &str) -> Vec<String> {
+    let z: Vec<char> = f.chars().collect();
+    let mut aus = Vec::new();
+    let mut i = 0;
+    while i < z.len() {
+        if z[i] == '\\' {
+            let n = z[i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphabetic())
+                .count();
+            let name: String = z[i + 1..i + 1 + n].iter().collect();
+            let griechisch = name.trim_start_matches("var");
+            if super::block::griechisch(griechisch).is_some() || name == "hbar" {
+                aus.push(griechisch.to_string());
+            }
+            i += 1 + n.max(1);
+        } else if z[i].is_ascii_alphanumeric() {
+            aus.push(z[i].to_string());
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    aus.sort();
+    aus
+}
+
+/// Whether sorted `gross` has every piece of sorted `klein`, as often.
+fn enthaelt(gross: &[String], klein: &[String]) -> bool {
+    let mut g = gross.iter().peekable();
+    klein.iter().all(|k| loop {
+        match g.next() {
+            Some(x) if x == k => break true,
+            Some(x) if x < k => continue,
+            _ => break false,
+        }
+    })
+}
+
+/// A word of a spoken formula.
+#[derive(Debug, Clone, PartialEq)]
+enum Wort {
+    /// A letter, Greek letter or number, as LaTeX.
+    Zeichen(String),
+    /// `=`, `+`, `-`, `\cdot`.
+    Rechen(&'static str),
+    /// „durch“: a fraction of what stands before and after it on its side.
+    Durch,
+    /// „hoch“: the next sign is the exponent.
+    Hoch,
+    /// „Quadrat“, „Kubik“: `^2`, `^3` on the sign before.
+    Potenz(&'static str),
+    /// „Wurzel aus“, „Integral“, „Summe“: before the next sign.
+    Vor(&'static str),
+    /// „null“ after a sign: its index 0; „quer“ after h: ħ; „Vektor“ before a sign.
+    Index,
+    Quer,
+    Vektor,
+}
+
+fn zahl(w: &str) -> Option<&'static str> {
+    Some(match w {
+        "eins" | "ein" => "1",
+        "zwei" => "2",
+        "drei" => "3",
+        "vier" => "4",
+        "fünf" => "5",
+        "sechs" => "6",
+        "sieben" => "7",
+        "acht" => "8",
+        "neun" => "9",
+        "zehn" => "10",
+        "halbe" | "halb" => "\\tfrac12",
+        _ => return None,
+    })
+}
+
+/// The German name of a Greek letter as LaTeX; capitalised by the transcript or not.
+fn griechisch_latex(w: &str) -> Option<String> {
+    let name = match w {
+        "epsilon" => "varepsilon",
+        "my" | "mü" => "mu",
+        "ny" | "nü" => "nu",
+        "phi" | "fi" => "varphi",
+        "alpha" | "beta" | "gamma" | "delta" | "eta" | "theta" | "kappa" | "lambda" | "xi"
+        | "pi" | "rho" | "sigma" | "tau" | "chi" | "psi" | "omega" | "nabla" => w,
+        _ => return None,
+    };
+    Some(format!("\\{name}"))
+}
+
+fn wort(w: &str, roh: &str) -> Option<Wort> {
+    Some(match w {
+        "gleich" => Wort::Rechen("="),
+        "plus" => Wort::Rechen("+"),
+        "minus" => Wort::Rechen("-"),
+        "mal" => Wort::Rechen("\\cdot"),
+        "durch" => Wort::Durch,
+        "hoch" => Wort::Hoch,
+        "quadrat" => Wort::Potenz("2"),
+        "kubik" => Wort::Potenz("3"),
+        "wurzel" => Wort::Vor("\\sqrt"),
+        "integral" => Wort::Vor("\\int"),
+        "summe" => Wort::Vor("\\sum"),
+        "null" => Wort::Index,
+        "quer" => Wort::Quer,
+        "vektor" => Wort::Vektor,
+        "unendlich" => Wort::Zeichen("\\infty".into()),
+        _ if roh.chars().count() == 1 && roh.chars().all(|c| c.is_ascii_alphabetic()) => {
+            Wort::Zeichen(roh.to_string())
+        }
+        _ if roh.chars().all(|c| c.is_ascii_digit()) => Wort::Zeichen(roh.to_string()),
+        _ => match (zahl(w), griechisch_latex(w)) {
+            (Some(z), _) => Wort::Zeichen(z.to_string()),
+            (_, Some(g)) => Wort::Zeichen(g),
+            _ => return None,
+        },
+    })
+}
+
+/// One run of formula words as LaTeX: signs joined, `null` as index, `durch` as a fraction of its
+/// side of `=`.
+fn als_latex(woerter: &[Wort]) -> String {
+    // Signs with what binds to them, then operators between.
+    let mut teile: Vec<String> = Vec::new();
+    let mut vor: Option<&str> = None;
+    let mut vektor = false;
+    let mut hoch = false;
+    for w in woerter {
+        match w {
+            Wort::Zeichen(z) => {
+                let mut z = if vektor {
+                    format!("\\vec{{{z}}}")
+                } else {
+                    z.clone()
+                };
+                vektor = false;
+                if let Some(v) = vor.take() {
+                    z = if v == "\\sqrt" {
+                        format!("\\sqrt{{{z}}}")
+                    } else {
+                        format!("{v} {z}")
+                    };
+                }
+                if hoch {
+                    hoch = false;
+                    if let Some(l) = teile.last_mut() {
+                        l.push_str(&format!("^{{{z}}}"));
+                        continue;
+                    }
+                }
+                teile.push(z);
+            }
+            Wort::Index => {
+                if let Some(l) = teile.last_mut() {
+                    l.push_str("_0");
+                }
+            }
+            Wort::Quer => {
+                if let Some(l) = teile.last_mut().filter(|l| l.as_str() == "h") {
+                    *l = "\\hbar".into();
+                }
+            }
+            Wort::Potenz(p) => {
+                if let Some(l) = teile.last_mut() {
+                    l.push_str(&format!("^{p}"));
+                }
+            }
+            Wort::Hoch => hoch = true,
+            Wort::Vektor => vektor = true,
+            Wort::Vor(v) => vor = Some(v),
+            Wort::Rechen(r) => teile.push(r.to_string()),
+            Wort::Durch => teile.push("/".into()),
+        }
+    }
+    teile
+        .split(|t| t == "=")
+        .map(|seite| {
+            let seite = seite.join(" ");
+            match seite.split_once(" / ") {
+                Some((z, n)) => format!("\\frac{{{z}}}{{{}}}", n.replace(" / ", " ")),
+                None => seite,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" = ")
+}
+
+/// The large formulas the tutor's voice said in `worte` (a transcript, no LaTeX), as LaTeX, each
+/// once: a run of formula words („E gleich Q durch vier Pi Epsilon null r Quadrat“) that is large
+/// by [`ist_gross`]. Small things („durch x Quadrat“) stay said only.
+pub fn gesprochene_formeln(worte: &str) -> Vec<String> {
+    let mut aus: Vec<String> = Vec::new();
+    let mut lauf: Vec<Wort> = Vec::new();
+    let mut fertig = |lauf: &mut Vec<Wort>| {
+        // An operator at either end belongs to the sentence, not the formula („durch x Quadrat“).
+        while matches!(
+            lauf.first(),
+            Some(Wort::Rechen(_) | Wort::Durch | Wort::Hoch)
+        ) {
+            lauf.remove(0);
+        }
+        while matches!(
+            lauf.last(),
+            Some(Wort::Rechen(_) | Wort::Durch | Wort::Hoch | Wort::Vor(_) | Wort::Vektor)
+        ) {
+            lauf.pop();
+        }
+        let zeichen = lauf
+            .iter()
+            .filter(|w| matches!(w, Wort::Zeichen(_)))
+            .count();
+        if zeichen >= 2 {
+            let f = als_latex(lauf);
+            if ist_gross(&f) && !aus.contains(&f) {
+                aus.push(f);
+            }
+        }
+        lauf.clear();
+    };
+    let roh: Vec<&str> = worte.split_whitespace().collect();
+    let mut i = 0;
+    while i < roh.len() {
+        let r = roh[i];
+        let ende = r.ends_with(['.', ',', '?', '!', ';', ':']);
+        let r = r.trim_matches(|c: char| !c.is_alphanumeric());
+        let w = r.to_lowercase();
+        // „ist gleich“, „geteilt durch“, „Wurzel aus“: the first word only leads in.
+        let naechstes = roh.get(i + 1).map(|n| {
+            n.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        });
+        let leitet = matches!(
+            (w.as_str(), naechstes.as_deref()),
+            ("ist", Some("gleich")) | ("geteilt", Some("durch"))
+        ) || (w == "aus" && matches!(lauf.last(), Some(Wort::Vor(_))));
+        match (leitet, wort(&w, r)) {
+            (true, _) => {}
+            (false, Some(x)) => lauf.push(x),
+            (false, None) => fertig(&mut lauf),
+        }
+        if ende {
+            fertig(&mut lauf);
+        }
+        i += 1;
+    }
+    fertig(&mut lauf);
+    aus
 }
 
 #[cfg(test)]
@@ -196,6 +479,58 @@ mod tests {
         // Said again, it stands already: nothing new, also with other spaces.
         assert_eq!(
             auflegen(&v, &id, "Also $E=\\frac{Q}{4\\pi r^2}$.", jetzt).unwrap(),
+            0
+        );
+        assert_eq!(super::super::lesen(&v, &id).unwrap().elemente.len(), 1);
+    }
+
+    #[test]
+    fn reads_a_spoken_formula_and_leaves_small_things_said() {
+        assert_eq!(
+            gesprochene_formeln(
+                "Also ist E gleich Q durch vier Pi Epsilon null r Quadrat, das ist Gauß."
+            ),
+            vec!["E = \\frac{Q}{4 \\pi \\varepsilon_0 r^2}".to_string()]
+        );
+        assert!(gesprochene_formeln("Teil das durch x Quadrat und fertig.").is_empty());
+        assert!(gesprochene_formeln("Hier gilt E gleich m c Quadrat.").is_empty());
+        assert!(
+            gesprochene_formeln("Wir gehen durch die Kugel, gleich danach mal schauen.").is_empty()
+        );
+        assert_eq!(
+            gesprochene_formeln("Die Energie ist E gleich h quer mal Omega plus E null."),
+            vec!["E = \\hbar \\cdot \\omega + E_0".to_string()]
+        );
+        assert_eq!(
+            gesprochene_formeln("Nimm die Wurzel aus zwei mal a."),
+            vec!["\\sqrt{2} \\cdot a".to_string()]
+        );
+    }
+
+    #[test]
+    fn lays_a_spoken_formula_only_when_no_formula_on_the_board_has_its_signs() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id = super::super::anlegen(&v, "Frei", None, None, None)
+            .unwrap()
+            .id;
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-05T15:00:00+01:00").unwrap();
+        let gesagt = "Dann ist E gleich Q durch vier Pi Epsilon null r Quadrat.";
+        assert_eq!(auflegen_gesprochen(&v, &id, gesagt, jetzt).unwrap(), 1);
+        let st = super::super::lesen(&v, &id).unwrap();
+        assert!(serde_json::to_string(&st.elemente[0].element)
+            .unwrap()
+            .contains("varepsilon_0"));
+        // Said again in other words of the same signs: it stands.
+        assert_eq!(
+            auflegen_gesprochen(
+                &v,
+                &id,
+                "Also E gleich Q geteilt durch vier Pi Epsilon null r Quadrat.",
+                jetzt
+            )
+            .unwrap(),
             0
         );
         assert_eq!(super::super::lesen(&v, &id).unwrap().elemente.len(), 1);

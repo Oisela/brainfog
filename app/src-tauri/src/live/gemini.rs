@@ -291,6 +291,13 @@ async fn conversation(
     let tools =
         TutorKasten::neu(vault.clone(), &skills, since).map_err(|_| GeminiEnde::Ausweichen)?;
     let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
+    // The board the voice talks about, as `live_kontext` picks it: there its formulas go (FW1).
+    let live_brett = view
+        .brett
+        .as_ref()
+        .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
+        .map(|b| b.id.clone())
+        .or_else(|| chat_brett.clone());
     let context = live_kontext(&vault, view, chat_brett.as_deref(), since);
     let (mut sender, mut receiver) = tokio::time::timeout(
         Duration::from_secs(15),
@@ -343,6 +350,19 @@ async fn conversation(
                         ..Messung::default()
                     }),
                 )?;
+            }
+            // FW1: a larger formula the voice said stands on the board too; a failure only loses the tile.
+            if let Some(b) = live_brett.as_deref().filter(|_| !answer.is_empty()) {
+                if let Ok(n) = lern_core::bretter::chat_formel::auflegen_gesprochen(
+                    &vault,
+                    b,
+                    answer,
+                    Local::now().fixed_offset(),
+                ) {
+                    if n > 0 {
+                        let _ = tauri::Emitter::emit(app, crate::brett::VERLAUF_EREIGNIS, ());
+                    }
+                }
             }
             sperre(&tutor.wartend)
                 .extend(tools.vorhaben().iter().map(|v| (v.id.clone(), v.clone())));
