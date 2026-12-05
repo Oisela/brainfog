@@ -2165,7 +2165,9 @@ mod tests {
             .count();
         assert_eq!(unterbrochen, 2, "the one cut off, then one for both typed");
         let text = frage_kontext(&v, &k, jetzt);
-        assert!(text.contains("neben die Hauptkachel") && !text.contains("höchstens zwei Schritte"));
+        assert!(
+            text.contains("neben die Hauptkachel") && !text.contains("höchstens zwei Schritte")
+        );
     }
 
     #[test]
