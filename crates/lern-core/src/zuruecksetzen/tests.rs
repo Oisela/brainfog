@@ -383,3 +383,40 @@ fn a_day_in_the_future_forgets_only_up_to_now() {
     review(&t.v, KNOTEN_O, "2026-12-06T10:00:00+01:00");
     assert_eq!(karten::stand(&t.v).unwrap()[KNOTEN_O].wiederholungen, 1);
 }
+
+// Test list 8 and 9 in the core: a proposal forgets nothing; „Lassen“ removes it, taking it
+// over resets and closes it.
+#[test]
+fn a_proposal_changes_nothing_until_taken_over() {
+    let t = testvault();
+    let a = optik_vor_1_12(false);
+    assert!(vorschlagen(&t.v, &a, "  ", Some("tutor"), jetzt()).is_err());
+    assert!(vorschlagen(&t.v, &a, &"x".repeat(MAX_GRUND + 1), None, jetzt()).is_err());
+    let v = vorschlagen(
+        &t.v,
+        &a,
+        "Alte Karten passen nicht mehr.",
+        Some("tutor"),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(karten::stand(&t.v).unwrap().len(), 4);
+    assert!(liste(&t.v).unwrap().is_empty());
+    let offen = vorschlaege(&t.v).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].vorschlag, v);
+    assert_eq!(offen[0].fach_titel.as_deref(), Some("Optik"));
+    assert_eq!(offen[0].vor.as_deref(), Some("2026-12-01"));
+    assert_eq!(offen[0].quelle.as_deref(), Some("tutor"));
+
+    vorschlag_lassen(&t.v, v).unwrap();
+    assert!(vorschlaege(&t.v).unwrap().is_empty());
+    assert!(liste(&t.v).unwrap().is_empty());
+    assert!(vorschlag_lassen(&t.v, v).is_err());
+
+    let w = vorschlagen(&t.v, &a, "Neues Skript.", None, jetzt()).unwrap();
+    let r = vorschlag_uebernehmen(&t.v, w, &a, jetzt()).unwrap();
+    assert!(vorschlaege(&t.v).unwrap().is_empty());
+    assert_eq!(liste(&t.v).unwrap()[0].id, r);
+    assert!(vorschlag_uebernehmen(&t.v, w, &a, jetzt()).is_err());
+}

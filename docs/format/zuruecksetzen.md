@@ -41,5 +41,14 @@ Ereignisse einer Sitzung tragen oft nur `sitzung` (z. B. der Schritt einer Lekti
 ## Vorschau
 Bevor etwas passiert, rechnet der Kern die Zahlen für das Fenster (`zuruecksetzen::vorschau`): wie viele Karten in den Papierkorb wandern, wie viele Wiederholungen (`review`) und wie viele Belege (übrige Ereignisse aus `fortschritt/` und `sitzungen/`) zusätzlich nicht mehr zählen. Schon Vergessenes zählt nicht noch einmal.
 
+## Vorschlag vom Tutor
+Tutor und Brücke setzen nie selbst zurück. Sie schlagen nur vor (Werkzeug `zuruecksetzen_vorschlagen`), der Lernende entscheidet in Einstellungen › Lernen; dasselbe Muster wie beim [Plan](plan.md#vorschlag).
+
+- `{art:"zuruecksetzen_vorschlag", vorschlag, fach?, vor?, verlauf, grund, quelle?}`: `vorschlag` ist eine eigene ULID, `vor` ein Tag (`JJJJ-MM-TT`, fehlt er: alles bis heute), `grund` ein Satz (höchstens 500 Zeichen), `quelle` `tutor` oder `bruecke`. Ein unbekanntes Fach oder ein leerer Grund wird abgelehnt.
+- `{art:"zuruecksetzen_vorschlag_uebernommen", vorschlag, id}`: nach „Ansehen …“ und „Zurücksetzen“ im Fenster; `id` ist das `zurueckgesetzt`, das daraus wurde. Erst das Zurücksetzen, dann diese Zeile.
+- `{art:"zuruecksetzen_vorschlag_gelassen", vorschlag}`: „Lassen“, sonst ändert sich nichts.
+- **Offen** ist ein Vorschlag ohne eine dieser beiden Zeilen (immer gerechnet). Ein Entscheid zu einem nicht offenen Vorschlag wird abgelehnt.
+- **Im Kern:** `zuruecksetzen::vorschlagen`, `vorschlag_pruefen`, `vorschlaege`, `vorschlag_uebernehmen`, `vorschlag_lassen`.
+
 ## Grenzen
-Kein echtes Löschen und kein Leeren des Papierkorbs. Einzelne Themen oder Karten lassen sich nicht zurücksetzen. Der Tutor kann ein Zurücksetzen nur vorschlagen (eigenes Stück), nie selbst auslösen.
+Kein echtes Löschen und kein Leeren des Papierkorbs. Einzelne Themen oder Karten lassen sich nicht zurücksetzen. Der Tutor kann ein Zurücksetzen nur vorschlagen, nie selbst auslösen.

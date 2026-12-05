@@ -19,6 +19,11 @@ use crate::{atomic, bretter, dateien, frontmatter, heute, notiz};
 
 pub const ART: &str = "zurueckgesetzt";
 pub const ART_AUFGEHOBEN: &str = "zuruecksetzen_aufgehoben";
+pub const ART_VORSCHLAG: &str = "zuruecksetzen_vorschlag";
+pub const ART_UEBERNOMMEN: &str = "zuruecksetzen_vorschlag_uebernommen";
+pub const ART_GELASSEN: &str = "zuruecksetzen_vorschlag_gelassen";
+/// Longest reason of a proposal, in characters.
+pub const MAX_GRUND: usize = 500;
 const JOURNAL: &str = "journal";
 const PAPIERKORB: &str = "papierkorb/karten";
 /// The folders whose events say something about the learning state.
@@ -576,6 +581,165 @@ pub fn liste(vault: &Vault) -> Result<Vec<Zurueckgesetzt>> {
         .collect();
     out.reverse();
     Ok(out)
+}
+
+/// A proposal of the tutor that still waits for the learner (0.8.22, T1).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "ZuruecksetzenVorschlag.ts",
+        rename = "ZuruecksetzenVorschlag"
+    )
+)]
+pub struct Vorschlag {
+    pub vorschlag: Id,
+    /// When it was made (ISO).
+    pub t: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fach: Option<Id>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fach_titel: Option<String>,
+    /// Forget before 00:00 of this day (`YYYY-MM-DD`); none is everything up to now.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vor: Option<String>,
+    pub verlauf: bool,
+    pub grund: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quelle: Option<String>,
+}
+
+fn grund_pruefen(grund: &str) -> Result<String> {
+    let g = grund.trim();
+    if g.is_empty() {
+        return Err(Error::Rejected("Der Vorschlag braucht einen Grund.".into()));
+    }
+    if g.chars().count() > MAX_GRUND {
+        return Err(Error::Rejected(format!(
+            "Der Grund hat höchstens {MAX_GRUND} Zeichen."
+        )));
+    }
+    Ok(g.to_string())
+}
+
+/// Checks a proposal without writing: the subject exists, the day is a day, the reason fits.
+pub fn vorschlag_pruefen(vault: &Vault, a: &Auswahl, grund: &str) -> Result<String> {
+    pruefe_fach(vault, a.fach)?;
+    grund_pruefen(grund)
+}
+
+/// The tutor or the bridge proposes a reset. It forgets nothing: only the learner's click on
+/// „Zurücksetzen“ in the window does. Returns the ID of the proposal.
+pub fn vorschlagen(
+    vault: &Vault,
+    a: &Auswahl,
+    grund: &str,
+    quelle: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Id> {
+    let grund = vorschlag_pruefen(vault, a, grund)?;
+    let id = Id::new();
+    let mut e = Event::new();
+    e.insert("art".into(), ART_VORSCHLAG.into());
+    e.insert("vorschlag".into(), id.to_string().into());
+    e.insert(
+        "t".into(),
+        jetzt.to_rfc3339_opts(SecondsFormat::Secs, false).into(),
+    );
+    if let Some(f) = a.fach {
+        e.insert("fach".into(), f.to_string().into());
+    }
+    if let Some(v) = a.vor {
+        e.insert("vor".into(), v.to_string().into());
+    }
+    e.insert("verlauf".into(), a.verlauf.into());
+    e.insert("grund".into(), grund.into());
+    if let Some(q) = quelle {
+        e.insert("quelle".into(), q.into());
+    }
+    log::append(&vault.path(JOURNAL), &heute::ensure_device(vault)?, e)?;
+    Ok(id)
+}
+
+/// Proposals without a decision, oldest first.
+pub fn vorschlaege(vault: &Vault) -> Result<Vec<Vorschlag>> {
+    let journal = log::read_shared(&vault.path(JOURNAL))?;
+    let entschieden: BTreeSet<&str> = journal
+        .events
+        .iter()
+        .filter(|e| matches!(text(e, "art"), Some(ART_UEBERNOMMEN | ART_GELASSEN)))
+        .filter_map(|e| text(e, "vorschlag"))
+        .collect();
+    let titel: BTreeMap<Id, String> = objekte::list(vault, objekte::Typ::Fach)?
+        .0
+        .iter()
+        .filter_map(|o| Some((o.id()?, o.titel().to_string())))
+        .collect();
+    Ok(journal
+        .events
+        .iter()
+        .filter(|e| text(e, "art") == Some(ART_VORSCHLAG))
+        .filter(|e| text(e, "vorschlag").is_some_and(|v| !entschieden.contains(v)))
+        .filter_map(|e| {
+            let fach = text(e, "fach").and_then(|f| f.parse().ok());
+            Some(Vorschlag {
+                vorschlag: text(e, "vorschlag")?.parse().ok()?,
+                t: text(e, "t").unwrap_or_default().to_string(),
+                fach,
+                fach_titel: fach.and_then(|f| titel.get(&f).cloned()),
+                vor: text(e, "vor")
+                    .filter(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok())
+                    .map(str::to_string),
+                verlauf: e.get("verlauf").and_then(Value::as_bool).unwrap_or(false),
+                grund: text(e, "grund").unwrap_or_default().to_string(),
+                quelle: text(e, "quelle").map(str::to_string),
+            })
+        })
+        .collect())
+}
+
+fn entscheiden(vault: &Vault, vorschlag: Id, art: &str, reset: Option<Id>) -> Result<()> {
+    if !vorschlaege(vault)?.iter().any(|v| v.vorschlag == vorschlag) {
+        return Err(Error::Rejected(
+            "Diesen offenen Vorschlag gibt es nicht.".into(),
+        ));
+    }
+    let mut e = Event::new();
+    e.insert("art".into(), art.into());
+    e.insert("vorschlag".into(), vorschlag.to_string().into());
+    if let Some(r) = reset {
+        e.insert("id".into(), r.to_string().into());
+    }
+    log::append(&vault.path(JOURNAL), &heute::ensure_device(vault)?, e)?;
+    Ok(())
+}
+
+/// The learner resets as the proposal said (after seeing the numbers) and the proposal is done.
+pub fn vorschlag_uebernehmen(
+    vault: &Vault,
+    vorschlag: Id,
+    a: &Auswahl,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Id> {
+    if !vorschlaege(vault)?.iter().any(|v| v.vorschlag == vorschlag) {
+        return Err(Error::Rejected(
+            "Diesen offenen Vorschlag gibt es nicht.".into(),
+        ));
+    }
+    let id = zuruecksetzen(vault, a, jetzt)?;
+    entscheiden(vault, vorschlag, ART_UEBERNOMMEN, Some(id))?;
+    Ok(id)
+}
+
+/// „Lassen“: the proposal goes away and nothing else changes.
+pub fn vorschlag_lassen(vault: &Vault, vorschlag: Id) -> Result<()> {
+    entscheiden(vault, vorschlag, ART_GELASSEN, None)
 }
 
 #[cfg(test)]
