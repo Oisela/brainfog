@@ -44,7 +44,17 @@ export interface LiveRegeln {
   unterbrechen: Unterbrechen;
   /** Plan B: when false, the microphone is ignored while the tutor speaks. */
   unterbrechen_erlaubt: boolean;
+  /** Voice of Gemini Live, one of `GEMINI_STIMMEN`; left out: Google's default voice. */
+  gemini_stimme?: string;
 }
+
+// Copy of `GEMINI_STIMMEN` in crates/lern-ki-http/src/gemini_live.rs; change both together. The shell ignores a name that is not in its list.
+export const GEMINI_STIMMEN = [
+  "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe",
+  "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi",
+  "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird",
+  "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
+] as const;
 
 // Copy of `Regeln::default` in crates/lern-sprache/src/live.rs; change both together.
 export const STANDARD_REGELN: LiveRegeln = {
@@ -74,6 +84,9 @@ export function gemerkteRegeln(): Partial<LiveRegeln> | null {
     }
     if (typeof obj.unterbrechen_erlaubt === "boolean") {
       r.unterbrechen_erlaubt = obj.unterbrechen_erlaubt;
+    }
+    if (typeof obj.gemini_stimme === "string" && (GEMINI_STIMMEN as readonly string[]).includes(obj.gemini_stimme)) {
+      r.gemini_stimme = obj.gemini_stimme;
     }
     return Object.keys(r).length > 0 ? r : null;
   } catch {
