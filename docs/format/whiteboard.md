@@ -23,7 +23,7 @@ type Block = {
 };
 type BlockSchritt = {
   kachel: string;        // diese Kachel erscheint …
-  zeile?: number;        // … oder, mit `zeile`, diese Zeile einer `rechnung` oder `tabelle` (ab 0)
+  zeile?: number;        // … oder, mit `zeile`, diese Zeile einer `rechnung`, `tabelle` oder `formel` mit `zeilen` (ab 0)
   satz?: string;         // was der Tutor zu diesem Schritt sagt
   zeiger?: Zeiger[];     // höchstens 5
   teil?: string;         // 0.7: welcher Teil der `art` dieser Schritt ist; nur mit `art`, dort Pflicht
@@ -80,7 +80,7 @@ Der Tutor nennt die Art und liefert den Inhalt; die Reihenfolge steht im Code (`
 ```ts
 type Stelle = {
   kachel: string;        // liegt auf dem Brett
-  zeile?: number;        // Zeile einer `rechnung` oder `tabelle`, ab 0
+  zeile?: number;        // Zeile einer `rechnung`, `tabelle` oder `formel` mit `zeilen`, ab 0
   marke?: string;        // Term `t-<name>` einer `rechnung` oder `zeile`
   punkt?: number[];      // siehe unten
 };

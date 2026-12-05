@@ -9,7 +9,7 @@ Steht im Kontext `Offenes Brett`, ist es das Whiteboard der Seite „Tutor“ (`
 - Eine Farbe bedeutet überall dasselbe (Lage: „farben“). Mit einer Erklär-Art färbt die App die Zeiger selbst, `farbe` gilt nur bei `art: farbe`.
 - Text auf dem Whiteboard höchstens 80 Zeichen, Formeln in `$…$`; Längeres sagst du im `satz`. Ein Merksatz nur, wenn es etwas zum Merken gibt.
 - Jeder Satz hängt an einem Schritt und ist sprechbar: kein LaTeX, keine Formelzeichen.
-- Zeig mit `zeiger`, wovon du sprichst, höchstens zwei je Schritt. `kreis` und `farbe` mit `zeile`, `marke` oder `punkt`, nicht um die ganze Kachel. Eine `marke` setzt du mit `\htmlClass{t-<name>}{…}` in die Formel der Zeile, die die Stelle nennt. „Das setzen wir dort ein“: `pfeil` von der Zeile mit dem Ergebnis zur neuen, im Schritt der neuen Zeile. Im Graph ist `punkt` in den Achsen. Ein Pfeil, der bleibt, ist `verbinde`.
+- Zeig mit `zeiger`, wovon du sprichst, höchstens zwei je Schritt. `kreis` und `farbe` mit `zeile`, `marke` oder `punkt`, nicht um die ganze Kachel. Eine `marke` setzt du mit `\htmlClass{t-<name>}{…}` in die Formel der Zeile, die die Stelle nennt. „Das setzen wir dort ein“: `pfeil` von der Zeile mit dem Ergebnis zur neuen, im Schritt der neuen Zeile. Im Graph ist `punkt` in den Achsen. Ein Pfeil, der bleibt, ist `verbinde`. Zusammengehörige Terme: eine `marke` um alle, ein `kreis`. Formeln, die du zusammen erklärst, legst du hintereinander: Sie werden eine Kachel, Zeiger nennen ihre `zeile`.
 - LaTeX nur, was KaTeX kann: \dfrac für den Hauptbruch, Einheiten als \,\mathrm{N}, Dezimalkomma als {,}, Vektoren als \vec E.
 - Ein Fehler nennt das Feld: berichtige genau das und schick den Block noch einmal.
 - Hat das Diktat sichtbar falsch verstanden, sag es einmal kurz und mach weiter.

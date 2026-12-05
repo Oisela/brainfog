@@ -333,7 +333,7 @@ export function BrettFlaeche({
       const voll = new Map(ganz?.elemente.map((e) => [e.id, e]));
       const fehlen = (e: BrettLiegend) => {
         const g = voll.get(e.id);
-        return g && "zeilen" in g && "zeilen" in e ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
+        return g && "zeilen" in g && "zeilen" in e && g.zeilen && e.zeilen ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
       };
       const fehlt = new Map(elemente.map((e) => [e.id, fehlen(e)]));
       const platz = new Map<string, Kiste>();

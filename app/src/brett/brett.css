@@ -134,6 +134,17 @@
   align-items: baseline;
   gap: var(--brett-abstand);
 }
+/* FG1: formulas explained together stand under each other in one tile. */
+.brett-formelzeilen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-abstand);
+}
+.brett-formelzeile {
+  display: flex;
+  align-items: baseline;
+  gap: var(--brett-abstand);
+}
 .brett-warum {
   font-size: var(--brett-schrift-klein);
   color: var(--muted);
