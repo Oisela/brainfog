@@ -47,8 +47,8 @@ use crate::sprache::HoerenWeg;
 use crate::sprache::NICHT_EINGEBAUT;
 #[cfg(feature = "sprache")]
 use crate::sprache::{
-    haenge_text_an, scribe_hinweis, verbinde_text, vorbereite_scribe, wecker, Aufnahme,
-    ScribeFuture, ScribeLeser, ScribeSchreiber, SpracheState, SCRIBE_COMMIT_FRIST,
+    fachwoerter, haenge_text_an, scribe_hinweis, verbinde_text, vorbereite_scribe, wecker,
+    Aufnahme, ScribeFuture, ScribeLeser, ScribeSchreiber, SpracheState, SCRIBE_COMMIT_FRIST,
 };
 #[cfg(feature = "sprache")]
 use crate::AppState;
@@ -951,7 +951,7 @@ pub async fn live_start(
     if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
         let ende = beginne(&state)?;
         let bereit = match vorbereite_scribe(&app, &app_state).await {
-            Ok((client, vault)) => match client.scribe().await {
+            Ok((client, vault)) => match client.scribe_mit(&fachwoerter(&vault)).await {
                 Ok((s, e)) => Ok((
                     client,
                     vault,
@@ -981,11 +981,14 @@ pub async fn live_start(
                     lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
                 };
                 tauri::async_runtime::spawn(async move {
+                    // A new session after a cut-off hears the words of the lesson open then.
+                    let woerter_vault = vault.clone();
                     let oeffne =
                         move || -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> {
                             let c = client.clone();
+                            let woerter = fachwoerter(&woerter_vault);
                             Box::pin(async move {
-                                c.scribe().await.map(|(s, e)| {
+                                c.scribe_mit(&woerter).await.map(|(s, e)| {
                                     (
                                         Box::new(s) as Box<dyn ScribeSchreiber>,
                                         Box::new(e) as Box<dyn ScribeLeser>,

@@ -194,6 +194,15 @@ pub(crate) async fn vorbereite_scribe(
     Ok((client, vault))
 }
 
+/// The subject words of the lesson open now, as a hint to Scribe (0.8.14, ST1). A vault that
+/// cannot be read hears without them.
+#[cfg(feature = "sprache")]
+pub(crate) fn fachwoerter(vault: &Vault) -> Vec<String> {
+    use lern_core::fachwoerter as f;
+    let fach = f::aktives_fach(vault, chrono::Local::now().fixed_offset());
+    f::fachwoerter(vault, fach.as_deref()).unwrap_or_default()
+}
+
 #[cfg(feature = "sprache")]
 #[derive(Debug)]
 enum DiktatBefehl {
@@ -881,7 +890,7 @@ pub async fn sprache_start(
         }
         let bereit = match vorbereite_scribe(&app, &app_state).await {
             Ok((client, vault)) => client
-                .scribe()
+                .scribe_mit(&fachwoerter(&vault))
                 .await
                 .map(|(s, e)| (s, e, vault))
                 .map_err(|e| e.to_string()),
