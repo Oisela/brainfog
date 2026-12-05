@@ -4173,3 +4173,87 @@ fn a_vmatrix_tile_called_matrix_is_built_with_a_hint() {
         .unwrap()
         .contains("pmatrix"));
 }
+
+#[test]
+fn formulas_of_one_brett_lege_stand_as_rows_of_one_tile() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    bruecke::schreiben_setzen(w.vault(), false).unwrap();
+    let mut k = kasten(&w, FREI);
+    let f = |formel: &str| json!({"art": "formel", "formel": formel, "herkunft": "hergeleitet"});
+    // On a lesson's board (Übung, test 0.8.20): three statements explained together.
+    let e = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"lektion": LEKTION, "elemente": [
+            f("$\\hat E = i(a - a^\\dagger)$"), f("$[a, a^\\dagger] = 1$"), f("$\\Delta E \\ge 1/2$"),
+        ]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let a = parse(&e.text);
+    assert_eq!(a["zusammengefasst"].as_array().unwrap().len(), 2, "{a}");
+    let st = lern_core::bretter::lesen(w.vault(), a["brett"].as_str().unwrap()).unwrap();
+    assert_eq!(st.elemente.len(), 1);
+    let el = &st.elemente[0].element;
+    assert_eq!(el["id"], a["elemente"][0]);
+    assert_eq!(el["zeilen"].as_array().unwrap().len(), 3);
+    assert_eq!(el["zeilen"][1]["formel"], "$[a, a^\\dagger] = 1$");
+
+    // On a free board, statements without a relation fold too; the first placed keeps them single.
+    let e = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"brett": "01M75B3740M9S346Q3D25VT4F5", "elemente": [f("$\\hat n$"), f("$a^\\dagger a$")]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let a = parse(&e.text);
+    let brett = a["brett"].as_str().unwrap().to_string();
+    let st = lern_core::bretter::lesen(w.vault(), &brett).unwrap();
+    assert!(st.fach.is_none() && st.thema.is_none() && st.lektion.is_none());
+    let erste = a["elemente"][0].clone();
+    let el = &st
+        .elemente
+        .iter()
+        .find(|l| l.element["id"] == erste)
+        .unwrap()
+        .element;
+    assert_eq!(el["zeilen"].as_array().unwrap().len(), 2);
+    let vorher = st.elemente.len();
+    let e = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"brett": brett, "elemente": [
+            {"art": "formel", "formel": "$a$", "herkunft": "hergeleitet", "neben": erste},
+            f("$b$"),
+        ]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    assert!(parse(&e.text).get("zusammengefasst").is_none());
+    let st = lern_core::bretter::lesen(w.vault(), &brett).unwrap();
+    assert_eq!(st.elemente.len(), vorher + 2);
+}
+
+#[test]
+fn relations_laid_through_the_bridge_grow_one_calculation_despite_their_marks() {
+    // The bridge marks every formula with an origin (K3); WB2 used to keep marked ones single,
+    // so over the bridge nothing ever folded.
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    bruecke::schreiben_setzen(w.vault(), false).unwrap();
+    let mut k = kasten(&w, FREI);
+    let f = |formel: &str| json!({"art": "formel", "formel": formel, "herkunft": "hergeleitet"});
+    let e = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"brett": "01M75B3740M9S346Q3D25VT4F5", "elemente": [f("$F = m a$"), f("$a = F / m$")]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let a = parse(&e.text);
+    assert_eq!(a["zusammengefasst"].as_array().unwrap().len(), 2, "{a}");
+    let st = lern_core::bretter::lesen(w.vault(), "01M75B3740M9S346Q3D25VT4F5").unwrap();
+    let r = &st.elemente.last().unwrap().element;
+    assert_eq!(r["art"], "rechnung");
+    let zeilen = r["zeilen"].as_array().unwrap();
+    assert_eq!(zeilen.len(), 2);
+    assert!(zeilen.iter().all(|z| z["marke"].is_string()), "{r:?}");
+}

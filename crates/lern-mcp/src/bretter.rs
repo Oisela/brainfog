@@ -498,6 +498,13 @@ impl Werkzeuge {
                 platz::pruefe_merksatz(t).map_err(|f| format!("Fehler: `aendere`: {f}"))?;
             }
         }
+        // FG1: formulas laid together in one `brett_lege` stand as rows of one tile, sized as one
+        // by the placing below (a block folded its own in `richte_aufruf`).
+        if block.is_none() {
+            if let Some(neu) = bretter::formeln_falten(wahl.frei(), &ereignisse) {
+                ereignisse = neu;
+            }
+        }
         let neue = ereignisse
             .iter_mut()
             .filter(|ev| ev.get("art").and_then(Value::as_str) == Some("brett_lege"))
@@ -673,8 +680,8 @@ impl Werkzeuge {
             "elemente": elemente,
             "verbindungen": verbindungen,
         });
-        // On a free board the core folds plain formulas into one `rechnung`; those ids no longer
-        // lie, and the tutor must not point at them (WB2).
+        // Formulas folded into one tile (WB2 `rechnung`, FG1 `formel` with `zeilen`): those ids no
+        // longer lie, and the tutor must not point at them.
         if let (Some(ids), Ok(st)) = (
             a["elemente"].as_array(),
             bretter::lesen(&self.vault, &kopf.id),
@@ -685,7 +692,7 @@ impl Werkzeuge {
                 .collect();
             if !weg.is_empty() {
                 a["zusammengefasst"] = json!(weg);
-                a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
+                a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen einer Kachel (`rechnung` oder `formel` mit `zeilen`). `brett_lesen` zeigt sie; zeig auf eine Zeile mit `zeile`.".into();
             }
         }
         if let Some(b) = block {

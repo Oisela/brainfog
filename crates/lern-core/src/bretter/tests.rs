@@ -2388,7 +2388,8 @@ fn formula_tiles_and_calculation_lines_support_herkunft_and_marke() {
         .unwrap();
     }
 
-    // New lines with `herkunft` (Quelle or "hergeleitet") and `marke`.
+    // New lines with `herkunft` (Quelle or "hergeleitet") and `marke`; laid by the learner, as
+    // from the tutor the marked formula would grow the calculation before it (WB2).
     for el in [
         json!({"art": "formel", "id": f_id, "x": 10, "y": 0, "formel": "$\\tan\\theta_B = n_2/n_1$",
             "herkunft": {"datei": datei, "seite": 42, "abschnitt": "2.3 Brewster"},
@@ -2405,7 +2406,7 @@ fn formula_tiles_and_calculation_lines_support_herkunft_and_marke() {
         anhaengen(
             &v,
             &k.id,
-            ev(json!({"art": "brett_lege", "wer": "tutor", "element": el})),
+            ev(json!({"art": "brett_lege", "wer": "ich", "element": el})),
             jetzt(),
         )
         .unwrap();
