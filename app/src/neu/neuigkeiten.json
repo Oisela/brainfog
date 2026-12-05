@@ -1,4 +1,11 @@
 {
+  "0.8.24": [
+    {
+      "id": "windows-applets",
+      "titel": "Applets und Tafeln unter Windows",
+      "satz": "Unter Windows laden Applets und Tafeln wieder, und Windows bekommt wieder Updates."
+    }
+  ],
   "0.8.23": [
     {
       "id": "tutor-plant-still",
