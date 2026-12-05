@@ -234,6 +234,10 @@ pub struct LektionPlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub skizze: Option<Lehrskizze>,
+    /// The whole solution of an exercise, prepared covered (LZ1); laid on the sheet at Go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown", optional))]
+    pub loesung: Option<super::uebung::loesung::Vorlage>,
 }
 
 /// The roles a step of the plan may carry (LK1): the arc of a lesson.
@@ -611,6 +615,7 @@ pub fn vorbereiten(
         fragen: Vec::new(),
         thema: None,
         skizze: None,
+        loesung: None,
     };
     pruefe(&probe, &quellen_von(w), Some(&w.stil)).map_err(abgelehnt)?;
     let budget = MAX_KONTEXT_ZEICHEN / w.quellen.len().max(1);
@@ -1087,6 +1092,7 @@ fn gliederung(text: &str) -> LektionPlan {
         fragen,
         thema,
         skizze,
+        loesung: None,
     }
 }
 

@@ -227,6 +227,7 @@ fn schema_zeile_angesagt() -> Value {
         "properties": {
             "brett": brett_der_uebung(),
             "satz": {"type": "string", "description": "seine Zeile, wörtlich"},
+            "formel": {"type": "string", "description": "seine Zeile als genau eine Formel `$…$`, so wie er sie gesagt hat; das Programm vergleicht sie mit der verdeckten Lösung"},
             "trocken": trocken(),
         },
         "required": ["satz"],
@@ -418,8 +419,10 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "zeile_angesagt",
         klasse: Klasse::Stunde,
         beschreibung: "Er sagt eine Zeile der Lösung (auch Gegeben und Gesucht): `satz` \
-                       wörtlich. Danach genau diese eine Zeile mit `loesungsblatt_schreiben`, \
-                       `herkunft` `angesagt`.",
+                       wörtlich, mit `formel` als `$…$`. Steht die Lösung verdeckt auf dem \
+                       Blatt, vergleicht das Programm und deckt bei einem Treffer auf; sonst \
+                       danach genau diese eine Zeile mit `loesungsblatt_schreiben`, `herkunft` \
+                       `angesagt`. Die Antwort sagt, was gilt.",
         schema: schema_zeile_angesagt,
     },
     Werkzeug {

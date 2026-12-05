@@ -5,6 +5,7 @@
 //! log as `wb_blatt_geaendert` (append-only); [`stand`] reads file and log together.
 
 use chrono::{DateTime, FixedOffset};
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::*;
@@ -46,6 +47,24 @@ impl Sprache {
 
 fn nein(g: impl Into<String>) -> Error {
     Error::Rejected(format!("Lösungsblatt abgelehnt: {}", g.into()))
+}
+
+/// A new sheet on the board `brett` with the whole prepared solution, every line covered (LZ1).
+pub fn anlegen_vorbereitet(
+    vault: &Vault,
+    titel: &str,
+    brett: Id,
+    sprache: Sprache,
+    datei: Option<Id>,
+    plan: Option<Id>,
+    abschnitte: Vec<Abschnitt>,
+) -> Result<Loesungsblatt> {
+    let mut b = Loesungsblatt::neu(titel, brett, sprache);
+    b.datei = datei;
+    b.plan = plan;
+    b.abschnitte = abschnitte;
+    let _sperre = crate::bretter::sperre(vault, b.id)?;
+    schreiben(vault, b, None)
 }
 
 /// A new, empty sheet on the board `brett`.
@@ -116,6 +135,8 @@ pub fn anhaengen(
         id: Id::new(),
         fassung,
         vorher: Vec::new(),
+        schicht: None,
+        verdeckt: false,
     };
     let (b, abschnitt) = aendern(vault, blatt, |b| {
         if let Wohin::Neu {
@@ -171,6 +192,71 @@ pub fn ersetzen(
     })?;
     protokollieren(vault, &b, "ersetzt", abschnitt, &neu, jetzt)?;
     Ok(b)
+}
+
+/// Log event of lines uncovered (LZ1).
+pub const AUFGEDECKT: &str = "wb_blatt_aufgedeckt";
+
+/// How lines were uncovered: a click (counts as help), his own line matched one (`treffer`),
+/// „Weiter“ (he says he has it), his start, or „Zeitdruck“.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wie {
+    Klick,
+    Treffer,
+    Weiter,
+    Ansatz,
+    Zeitdruck,
+}
+
+/// Uncovers the covered lines among `zeilen` and logs them as one `wb_blatt_aufgedeckt`. Gives the
+/// sheet and the IDs uncovered now (lines already open are left out; none is no error).
+pub fn aufdecken(
+    vault: &Vault,
+    blatt: Id,
+    zeilen: &[Id],
+    wie: Wie,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Loesungsblatt, Vec<Id>)> {
+    let (b, offen) = aendern(vault, blatt, |b| {
+        let mut offen = Vec::new();
+        for z in b.abschnitte.iter_mut().flat_map(|a| &mut a.zeilen) {
+            if z.verdeckt && zeilen.contains(&z.id) {
+                z.verdeckt = false;
+                offen.push(z.id);
+            }
+        }
+        Ok(offen)
+    })?;
+    if !offen.is_empty() {
+        let mut e = json!({
+            "art": AUFGEDECKT,
+            "brett": b.brett.to_string(),
+            "loesungsblatt": b.id.to_string(),
+            "zeilen": offen.iter().map(Id::to_string).collect::<Vec<_>>(),
+            "wie": wie,
+        });
+        if let Some(p) = b.plan {
+            e["plan"] = json!(p.to_string());
+        }
+        let Value::Object(e) = e else { unreachable!() };
+        protokoll::schreibe(vault, e, jetzt)?;
+    }
+    Ok((b, offen))
+}
+
+/// The next stage to uncover among `kandidaten` (lines in sheet order): from the first covered
+/// line on, every following covered line of the same layer. Empty when all are open.
+pub fn naechste_stufe(kandidaten: &[&Zeile]) -> Vec<Id> {
+    let Some(i) = kandidaten.iter().position(|z| z.verdeckt) else {
+        return Vec::new();
+    };
+    let schicht = kandidaten[i].schicht;
+    kandidaten[i..]
+        .iter()
+        .take_while(|z| z.verdeckt && z.schicht == schicht)
+        .map(|z| z.id)
+        .collect()
 }
 
 fn liste(b: &mut Loesungsblatt, wer: Wer) -> &mut Vec<Notiz> {
@@ -258,6 +344,18 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
     // Per line, in log order: its section and every version the log has.
     let mut zeilen: Vec<(Id, Option<String>, Vec<Fassung>)> = Vec::new();
     for e in protokoll::lesen(vault, Some(&b.brett.to_string()))? {
+        // An uncovering a lost version of the file forgot stays uncovered (LZ1).
+        if e.get("art").and_then(Value::as_str) == Some(AUFGEDECKT)
+            && e.get("loesungsblatt").and_then(Value::as_str) == Some(blatt.as_str())
+        {
+            let ids: Vec<String> = serde_json::from_value(e["zeilen"].clone()).unwrap_or_default();
+            for z in b.abschnitte.iter_mut().flat_map(|a| &mut a.zeilen) {
+                if ids.contains(&z.id.to_string()) {
+                    z.verdeckt = false;
+                }
+            }
+            continue;
+        }
         if e.get("art").and_then(Value::as_str) != Some("wb_blatt_geaendert")
             || e.get("loesungsblatt").and_then(Value::as_str) != Some(blatt.as_str())
         {
@@ -317,6 +415,8 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
                     id,
                     fassung: erste,
                     vorher: Vec::new(),
+                    schicht: None,
+                    verdeckt: false,
                 };
                 for neu in f {
                     if neu != z.fassung && !z.vorher.contains(&neu) {

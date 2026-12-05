@@ -87,6 +87,8 @@ pub const ANSATZ_URTEILE: &[&str] = &["allein", "nach_hilfe", "gezeigt", "uebers
 pub const ANSATZ_GRUENDE: &[&str] = &["zeitdruck"];
 /// How a line came onto the solution sheet (`wb_blatt_geaendert`, 0.8.21 G2a).
 pub const BLATT_TATEN: &[&str] = &["angehaengt", "ersetzt"];
+/// How covered lines of a prepared solution sheet were uncovered (`wb_blatt_aufgedeckt`, LZ1).
+pub const AUFDECK_WEGE: &[&str] = &["klick", "treffer", "weiter", "ansatz", "zeitdruck"];
 /// His explanation of a part (`wb_erklaeren`, 0.8.21 G2a): corrected at the end or not, or skipped.
 pub const ERKLAER_URTEILE: &[&str] = &["ohne_korrektur", "mit_korrektur", "uebersprungen"];
 /// Highest help stage in the 0.8 help ladder (0 = none, 1..=4).
@@ -627,6 +629,17 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[PLAN],
     ),
+    // LZ1: covered lines of the prepared solution uncovered; `zeilen` their IDs.
+    (
+        "wb_blatt_aufgedeckt",
+        &[
+            BRETT,
+            ("loesungsblatt", F::Id),
+            ("zeilen", F::Eigen),
+            ("wie", F::Wahl(AUFDECK_WEGE)),
+        ],
+        &[PLAN],
+    ),
     // 0.8.21, G2a: he explained a part of an exercise (Feynman), or skipped it.
     (
         "wb_erklaeren",
@@ -907,6 +920,13 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
             .map_err(|f| format!("`herkunft`: {f}"))?;
         if herkunft != zeile.fassung.herkunft {
             return Err("`herkunft` ist dieselbe wie in `womit`.".into());
+        }
+    }
+    if art == "wb_blatt_aufgedeckt" {
+        let ids: Vec<crate::Id> = serde_json::from_value(e["zeilen"].clone())
+            .map_err(|f| format!("`zeilen` ist eine Liste von Zeilen-IDs: {f}"))?;
+        if ids.is_empty() {
+            return Err("`zeilen` nennt mindestens eine Zeile.".into());
         }
     }
     if art == "wb_plan" {
@@ -2078,6 +2098,8 @@ mod tests {
             json!({"art": "wb_blatt_geaendert", "brett": brett, "loesungsblatt": frage,
                 "tat": "ersetzt", "abschnitt": offen, "zeile": kachel, "herkunft": "angesagt",
                 "womit": {"id": kachel, "art": "formel", "formel": "$E = 0$", "herkunft": "angesagt"}}),
+            json!({"art": "wb_blatt_aufgedeckt", "brett": brett, "loesungsblatt": frage,
+                "zeilen": [kachel], "wie": "klick"}),
             json!({"art": "wb_erklaeren", "brett": brett, "plan": plan, "schritt": 0, "teil": 0,
                 "urteil": "mit_korrektur"}),
             json!({"art": "wb_abschnitt", "brett": brett, "plan": plan, "punkt": 0, "tafel": erklaer,
