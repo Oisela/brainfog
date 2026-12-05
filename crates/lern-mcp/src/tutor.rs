@@ -942,6 +942,12 @@ impl TutorKasten {
             "plan_vorschlagen" => w.plan_vorschlagen(e, &wunsch),
             "aufsparen_vorschlagen" => w.aufsparen_vorschlagen(e, &wunsch),
             "zuruecksetzen_vorschlagen" => w.zuruecksetzen_vorschlagen(e, &wunsch),
+            "tutor_beobachtung" => w.tutor_beobachtung(
+                s("thema").ok_or("Fehler: `thema` fehlt.")?,
+                s("text").ok_or("Fehler: `text` fehlt.")?,
+                s("kachel"),
+                &wunsch,
+            ),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1013,6 +1019,9 @@ impl TutorKasten {
             "suche" => self.suche(e),
             "lies" => self.lies(e),
             "lernstand" => self.lernstand(e),
+            "cortex_zettel" => self
+                .w
+                .cortex_zettel(s("thema").ok_or("Fehler: `thema` fehlt.")?, s("fach")),
             "dateien_ordner" => self.w.dateien_ordner(s("ordner")),
             "datei_finden" => self
                 .w
@@ -1062,6 +1071,7 @@ impl TutorKasten {
             | "drehbuch_schreiben"
             | "erklaer_befehl"
             | "pdf_notiz"
+            | "tutor_beobachtung"
             | "anleitung_aendern"
             | "anleitung_zurueck"
             | "beleg_melden"

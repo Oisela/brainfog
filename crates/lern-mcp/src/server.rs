@@ -506,6 +506,25 @@ pub struct TutorAnleitungParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct CortexZettelParams {
+    pub thema: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct TutorBeobachtungParams {
+    #[schemars(description = "ID oder Titel des Themas.")]
+    pub thema: String,
+    #[schemars(description = "Ein Satz, höchstens 300 Zeichen.")]
+    pub text: String,
+    #[schemars(description = "ID der Kachel.")]
+    pub kachel: Option<String>,
+    #[schemars(description = "true: nur prüfen.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct AnleitungAendernParams {
     #[schemars(
         description = "Die Regel zum Wie in einem Satz, höchstens 500 Zeichen: Werkzeuge, Reihenfolge, Ton, z. B. „Bei Optik zuerst ein Applet zeigen, dann die Formel.“ Nie gegen eine Lernregel des Kerns."
@@ -1101,6 +1120,7 @@ pub const LERNEN: &[&str] = &[
     "heute",
     "tutor_anleitung",
     "lernstand",
+    "cortex_zettel",
     "suche",
     "lies",
     "datei_lesen",
@@ -2538,6 +2558,45 @@ impl LernServer {
         Parameters(p): Parameters<TutorAnleitungParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.tutor_anleitung(p.modus.as_deref()))
+            .await
+    }
+
+    #[tool(
+        name = "cortex_zettel",
+        description = "Zettel zum Thema: Kann, Hakte, Prüfung, Plan, Beobachtung.",
+        annotations(
+            title = "Zettel",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_zettel(
+        &self,
+        Parameters(p): Parameters<CortexZettelParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.cortex_zettel(&p.thema, None)).await
+    }
+
+    #[tool(
+        name = "tutor_beobachtung",
+        description = "Ein Satz, was dir an einem Thema auffiel, zurück an den Cortex. Nur Beobachtung, nie Stufe, Karte oder Datei. Braucht die Freigabe; `trocken: true` prüft nur.",
+        annotations(
+            title = "Beobachtung zurückgeben",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn tutor_beobachtung(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<TutorBeobachtungParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.tutor_beobachtung(&p.thema, &p.text, p.kachel.as_deref(), &wunsch))
             .await
     }
 

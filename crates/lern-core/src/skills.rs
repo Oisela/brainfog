@@ -536,6 +536,7 @@ mod tests {
                         "abschluss_vorschlagen",
                         "erklaer_befehl",
                         "pdf_notiz",
+                        "tutor_beobachtung",
                         "anleitung_aendern",
                         "anleitung_zurueck",
                         "beleg_melden",
