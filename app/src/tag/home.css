@@ -453,3 +453,20 @@ button.home-kal-tag:hover {
   flex-basis: 100%;
   margin: 0;
 }
+
+.home-uebungen {
+  padding: var(--s3) var(--s6);
+  border-top: 1px solid var(--rule);
+}
+.home-uebungen h2 {
+  margin: 0 0 var(--s2);
+  font-weight: 600;
+}
+.home-uebungen ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}

@@ -69,6 +69,11 @@ pub fn aus_log(log: &[Event], liegt: &dyn Fn(&str) -> bool) -> Ueberarbeitung {
                     erste.filter(|k| liegt(k))
                 };
             }
+            // His turn ended without a block: this tile only is no longer in work; nothing is done.
+            "wb_ueberarbeite_ende" => {
+                let k = e.get("kachel").and_then(Value::as_str).unwrap_or_default();
+                u.in_arbeit.retain(|i| i != k);
+            }
             "wb_schritt" | "wb_weiter" | "wb_plan_ende" => u.fertig = None,
             _ => {}
         }
@@ -152,6 +157,18 @@ mod tests {
         );
         log[1] = ev(json!({"art": "wb_block", "kacheln": ["N"], "schritte": []}));
         assert_eq!(aus_log(&log, &|id| id != "K").fertig.as_deref(), Some("N"));
+        // A turn without a block frees only its own tile; one already redrawn stays done.
+        let mut ohne = vec![
+            ev(json!({"art": "wb_ueberarbeite", "kachel": "K"})),
+            ev(json!({"art": "wb_ueberarbeite", "kachel": "L"})),
+            ev(json!({"art": "wb_ueberarbeite_ende", "kachel": "K"})),
+        ];
+        assert_eq!(aus_log(&ohne, &alles).in_arbeit, vec!["L"]);
+        ohne.push(ev(
+            json!({"art": "wb_block", "kacheln": ["L"], "schritte": []}),
+        ));
+        ohne.push(ev(json!({"art": "wb_ueberarbeite_ende", "kachel": "L"})));
+        assert_eq!(aus_log(&ohne, &alles).fertig.as_deref(), Some("L"));
         log.push(ev(json!({"art": "wb_schritt", "schritt": 1})));
         assert_eq!(aus_log(&log, &alles), Ueberarbeitung::default());
     }

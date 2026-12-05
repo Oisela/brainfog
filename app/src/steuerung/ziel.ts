@@ -45,7 +45,7 @@ export function useZielOeffnen(vorher?: () => void) {
       }
       vorher?.();
       if (z.art === "karten") geheZu("wiederholen");
-      else if (z.art === "blatt") oeffneFach({ fach: z.fach, reiter: "aufgaben", blatt: z.blatt });
+      else if (z.art === "blatt") oeffneFach({ fach: z.fach, reiter: "aufgaben", blatt: z.blatt, ...(z.nr ? { nr: z.nr } : {}) });
       else if (z.art === "probe") oeffneFach({ fach: z.fach, reiter: "probe" });
       else if (z.art === "thema") lernpfad({ thema: z.thema, titel: z.titel, stufe: stufe ?? undefined });
       else lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.lektion, stufe: stufe ?? undefined });
