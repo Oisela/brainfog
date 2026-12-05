@@ -37,7 +37,7 @@ Alles, was seit 0.8.21 auf `main` gemergt ist. **Nur Linux:** Windows bleibt ges
 - Tutor wartet, solange niemand auf dem Brett ist, Chip „wartet“ und „Antwort fertig“ (SL2, brainfog#114).
 - Brett: Kachel beim Neuzeichnen verschwommen, „Von hier weiter“, Zug ohne Block gibt sie frei (KU1, brainfog#122, brainfog#129); Formeln im selben Zug in einer Kachel (FG1, brainfog#128).
 - Feedback-Dialog geht beim Senden sofort zu (L5, brainfog#58).
-- Im Hintergrund: Zeitmessungen ins App-Log und auf Einblick (brainfog#135).
+- Im Hintergrund: Zeitmessungen ins App-Log und auf Einblick (brainfog#135); die Übungsvorbereitung nennt je Aufgabe Merkmal und Falle (LK6, brainfog#136).
 - Kleinigkeiten der Nacht: Doku, Strg+Z-Hinweis, `\leq`, Live-Puls (brainfog#125).
 
 ## v0.8.21 (5. Dezember 2026)

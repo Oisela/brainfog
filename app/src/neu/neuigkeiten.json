@@ -66,7 +66,7 @@
       "satz": "Bei Aktionen redet der Tutor kürzer, und wie viel er sagt, stellst du selbst ein."
     },
     {
-      "id": "vorbereitung-hintergrund",
+      "id": "start-wenn-fertig",
       "titel": "Vorbereitung im Hintergrund",
       "satz": "Eine größere Vorbereitung läuft im Hintergrund, und du startest, sobald sie fertig ist."
     }
