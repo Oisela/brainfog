@@ -1,0 +1,168 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VaultContext } from "../vault";
+import { SeiteDaten, SyncAbschnitt } from "./SeiteDaten";
+vi.mock("../update/useUpdateCheck", () => ({
+    useUpdateCheck: () => ({ version: "0.5.0", url: "https://github.com/Oisela/lernplattform-releases/releases/x" }),
+    useReleases: () => [],
+}));
+const MIT_REMOTE = {
+    git: true,
+    remote: true,
+    status: { branch: "main", changed: [], ahead: 0, behind: 0 },
+    konflikte: [],
+};
+let sync = MIT_REMOTE;
+let auto = true;
+let setzenFehler = null;
+const befehle = [];
+vi.mock("@tauri-apps/api/core", () => ({
+    invoke: vi.fn(async (befehl, args) => {
+        befehle.push(befehl);
+        if (befehl === "sync_status")
+            return sync;
+        if (befehl === "auto_sync_an")
+            return auto;
+        if (befehl === "auto_sync_setzen") {
+            if (setzenFehler)
+                throw setzenFehler;
+            auto = args?.an === true;
+            return auto;
+        }
+        if (befehl === "backup_status")
+            return { ordner: "C:/b", letztes: null, anzahl: 0, warnung: false, uncommitted: null };
+        if (befehl === "backups_liste")
+            return [];
+        if (befehl === "start_bericht")
+            return null;
+        if (befehl === "backup_jetzt")
+            return { eintrag: { groesse: 100 }, uncommitted: 0, aufgeraeumt: 0 };
+        if (befehl === "sync_jetzt")
+            return { committet: false, geholt: { art: "up_to_date" }, hochgeladen: false };
+        throw `unbekannter Befehl ${befehl}`;
+    }),
+}));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+describe("SyncAbschnitt: Automatisch synchronisieren", () => {
+    let ziel;
+    let root;
+    beforeEach(() => {
+        sync = MIT_REMOTE;
+        auto = true;
+        setzenFehler = null;
+        befehle.length = 0;
+        ziel = document.createElement("div");
+        document.body.appendChild(ziel);
+        root = createRoot(ziel);
+    });
+    afterEach(() => {
+        act(() => root.unmount());
+        ziel.remove();
+    });
+    const zeige = async () => {
+        await act(async () => root.render(_jsx(SyncAbschnitt, {})));
+    };
+    const schalter = () => ziel.querySelector('[role="switch"]');
+    it("is on by default and switches off through the shell", async () => {
+        await zeige();
+        expect(ziel.textContent).toContain("Automatisch synchronisieren");
+        expect(schalter()?.getAttribute("aria-checked")).toBe("true");
+        await act(async () => schalter().click());
+        expect(befehle).toContain("auto_sync_setzen");
+        expect(auto).toBe(false);
+        expect(schalter()?.getAttribute("aria-checked")).toBe("false");
+    });
+    it("shows a refused switch and keeps the stored state", async () => {
+        setzenFehler = "Kein Schreibzugriff auf .lern/";
+        await zeige();
+        await act(async () => schalter().click());
+        expect(ziel.textContent).toContain("Kein Schreibzugriff");
+        expect(schalter()?.getAttribute("aria-checked")).toBe("true");
+    });
+    it("is not offered without git or a remote", async () => {
+        sync = { ...MIT_REMOTE, remote: false };
+        await zeige();
+        expect(schalter()).toBeNull();
+        expect(befehle).not.toContain("auto_sync_an");
+        act(() => root.unmount());
+        root = createRoot(ziel);
+        sync = { git: false, remote: false, status: null, konflikte: [] };
+        await zeige();
+        expect(schalter()).toBeNull();
+    });
+});
+describe("SeiteDaten: Update und Backups", () => {
+    let ziel;
+    let root;
+    beforeEach(() => {
+        befehle.length = 0;
+        ziel = document.createElement("div");
+        document.body.appendChild(ziel);
+        root = createRoot(ziel);
+    });
+    afterEach(() => {
+        act(() => root.unmount());
+        ziel.remove();
+    });
+    it("renders update section with data-testid='update-bereich' and update button", async () => {
+        await act(async () => root.render(_jsx(VaultContext.Provider, { value: {
+                vault: { root: "C:/vault", id: "v1", schema: 1, device: "g", devices: ["g"], stats: {} },
+                wechsle: vi.fn(),
+                fehler: null,
+                setVault: vi.fn(),
+            }, children: _jsx(SeiteDaten, {}) })));
+        expect(ziel.querySelector('[data-testid="update-bereich"]')).not.toBeNull();
+        const updateKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent?.includes("Update verfügbar: v0.5.0"));
+        expect(updateKnopf).toBeDefined();
+        // Not the same word as the Datei-Vaults of Settings › Dateien (14. 11.).
+        expect(ziel.querySelector("#h-vault")?.textContent).toBe("Lern-Vault (alt)");
+    });
+    it("reloads the backups list when 'Jetzt sichern' runs", async () => {
+        await act(async () => root.render(_jsx(VaultContext.Provider, { value: {
+                vault: { root: "C:/vault", id: "v1", schema: 1, device: "g", devices: ["g"], stats: {} },
+                wechsle: vi.fn(),
+                fehler: null,
+                setVault: vi.fn(),
+            }, children: _jsx(SeiteDaten, {}) })));
+        const anzahlVorher = befehle.filter((b) => b === "backups_liste").length;
+        expect(anzahlVorher).toBeGreaterThanOrEqual(1);
+        const sichernKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent?.includes("Jetzt sichern"));
+        expect(sichernKnopf).toBeDefined();
+        await act(async () => {
+            sichernKnopf.click();
+            for (let i = 0; i < 8; i++)
+                await Promise.resolve();
+        });
+        const anzahlNachher = befehle.filter((b) => b === "backups_liste").length;
+        expect(anzahlNachher).toBeGreaterThan(anzahlVorher);
+    });
+    it("does not fire lern-backup event when 'Jetzt abgleichen' runs", async () => {
+        let backupEreignis = false;
+        const handler = () => {
+            backupEreignis = true;
+        };
+        window.addEventListener("lern-backup", handler);
+        try {
+            await act(async () => root.render(_jsx(VaultContext.Provider, { value: {
+                    vault: { root: "C:/vault", id: "v1", schema: 1, device: "g", devices: ["g"], stats: {} },
+                    wechsle: vi.fn(),
+                    fehler: null,
+                    setVault: vi.fn(),
+                }, children: _jsx(SeiteDaten, {}) })));
+            const syncKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent?.includes("Jetzt abgleichen"));
+            expect(syncKnopf).toBeDefined();
+            await act(async () => {
+                syncKnopf.click();
+                for (let i = 0; i < 8; i++)
+                    await Promise.resolve();
+            });
+            expect(backupEreignis).toBe(false);
+        }
+        finally {
+            window.removeEventListener("lern-backup", handler);
+        }
+    });
+});

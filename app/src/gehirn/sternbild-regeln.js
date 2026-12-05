@@ -1,0 +1,135 @@
+import { kantenSchluessel } from "./wolke-kraefte";
+// The rules of the constellation. All of it is code on data the core sent: no model, nothing
+// stored but the day of the last visit, and no drawing or React here.
+/** The panel stays short: what fades is a nudge, not a list to work through. */
+const VERBLASST_ANZAHL = 5;
+/**
+ * "Used to sit", from the strength of today: two clean days are still above this after the four
+ * weeks that make something fade (the core calls it `verblasst`), one clean day no longer is.
+ */
+const GUT_AB = 0.5;
+/** The local calendar day, the way `seit` and `zuletzt` count. */
+export function heuteTag(jetzt = new Date()) {
+    const m = String(jetzt.getMonth() + 1).padStart(2, "0");
+    const t = String(jetzt.getDate()).padStart(2, "0");
+    return `${jetzt.getFullYear()}-${m}-${t}`;
+}
+/** Whole days between two ISO days, whatever the clocks did in between. */
+export function tageSeit(tag, heute) {
+    return Math.round((Date.parse(`${heute}T00:00:00Z`) - Date.parse(`${tag}T00:00:00Z`)) / 86_400_000);
+}
+export function zuletztWort(zuletzt, heute) {
+    if (!zuletzt)
+        return "noch nicht geübt";
+    const tage = tageSeit(zuletzt, heute);
+    if (tage <= 0)
+        return "zuletzt heute";
+    return tage === 1 ? "zuletzt gestern" : `zuletzt vor ${tage} Tagen`;
+}
+/** What used to sit and has not been seen for weeks. What was held best and left longest comes first. */
+export function verblasst(knoten, heute) {
+    const liste = [];
+    for (const k of knoten) {
+        const { frische, staerke, zuletzt } = k.stand;
+        if (frische === "verblasst" && zuletzt && staerke >= GUT_AB)
+            liste.push({ knoten: k, tage: tageSeit(zuletzt, heute) });
+    }
+    const wert = (v) => v.knoten.stand.staerke * v.tage;
+    return liste.sort((a, b) => wert(b) - wert(a) || (a.knoten.id < b.knoten.id ? -1 : 1)).slice(0, VERBLASST_ANZAHL);
+}
+export const KEINE_AENDERUNGEN = { knoten: new Set(), kanten: new Set() };
+/** What came since the last visit. The first visit knows nothing to compare with, so nothing lights up. */
+export function aenderungenSeit(knoten, kanten, besuch) {
+    if (!besuch)
+        return KEINE_AENDERUNGEN;
+    const gezeigt = new Set(besuch.gezeigt);
+    const neu = (seit, schluessel) => seit !== null && (seit > besuch.tag || (seit === besuch.tag && !gezeigt.has(schluessel)));
+    return {
+        knoten: new Set(knoten.filter((k) => neu(k.stand.seit, k.id)).map((k) => k.id)),
+        kanten: new Set(kanten.map(kantenSchluessel).filter((s, i) => neu(kanten[i].seit, s))),
+    };
+}
+export function besuchVon(knoten, kanten, heute) {
+    const gezeigt = [
+        ...knoten.filter((k) => (k.stand.seit ?? "") >= heute).map((k) => k.id),
+        ...kanten.filter((k) => (k.seit ?? "") >= heute).map(kantenSchluessel),
+    ];
+    return { tag: heute, gezeigt };
+}
+/** The sentence beside the lit-up points; `null` when nothing changed. */
+export function aenderungenSatz(a) {
+    const punkte = a.knoten.size === 1 ? "1 neuer Punkt" : `${a.knoten.size} neue Punkte`;
+    const linien = a.kanten.size === 1 ? "1 neue Verbindung" : `${a.kanten.size} neue Verbindungen`;
+    const teile = [a.knoten.size > 0 ? punkte : null, a.kanten.size > 0 ? linien : null].filter(Boolean);
+    return teile.length > 0 ? `Seit deinem letzten Besuch: ${teile.join(", ")}` : null;
+}
+function namen(ids, alle) {
+    const titel = ids.flatMap((id) => alle.get(id)?.titel ?? []);
+    return titel.length > 2 ? `${titel.slice(0, 2).join(", ")} und ${titel.length - 2} weiteren` : titel.join(" und ");
+}
+/**
+ * Why two nodes are connected, seen from `id`. No file gives a line a reason of its own: what the
+ * brain knows is the premise set in `folgt_aus`, `verwechselbar_mit` and the days both were used.
+ */
+export function grundVon(k, id, alle) {
+    let grund = "leicht zu verwechseln";
+    if (k.art === "folgt") {
+        const menge = alle.get(k.nach)?.folgt_aus.find((m) => m.includes(k.von)) ?? [];
+        const mit = namen(menge.filter((p) => p !== k.von && p !== id), alle);
+        grund = k.nach === id ? "folgt daraus" : "folgt hieraus";
+        if (mit)
+            grund += `, zusammen mit ${mit}`;
+    }
+    if (k.gemeinsam === 0)
+        return grund;
+    return `${grund} · ${k.gemeinsam === 1 ? "an einem Tag" : `an ${k.gemeinsam} Tagen`} zusammen geübt`;
+}
+/** The lines of a node, strongest first. */
+export function verbindungenVon(id, kanten, alle) {
+    const liste = [];
+    for (const kante of kanten) {
+        if (kante.von !== id && kante.nach !== id)
+            continue;
+        const andere = alle.get(kante.von === id ? kante.nach : kante.von);
+        if (andere)
+            liste.push({ andere, kante, grund: grundVon(kante, id, alle) });
+    }
+    return liste.sort((a, b) => b.kante.staerke - a.kante.staerke);
+}
+/**
+ * Where a node can lead, the most useful first, and only what is really there. The core leaves out
+ * what is held back: a card waiting for stage A is in no round, and a lesson of an exam kept back
+ * is no target. A task opens through its own start, so the attempt still comes first.
+ */
+export function sprungZiele(k, tutorDa) {
+    const ziele = [];
+    if (k.wiederholen)
+        ziele.push({ art: "wiederholen" });
+    if (k.aufgabe)
+        ziele.push({ art: "aufgabe", aufgabe: k.aufgabe });
+    for (const v of k.verweise) {
+        if ((v.art === "schritt" || v.art === "lektion") && v.lektion !== k.aufgabe?.lektion) {
+            ziele.push({ art: "lektion", verweis: v });
+            break;
+        }
+    }
+    if (tutorDa)
+        ziele.push({ art: "tutor" });
+    return ziele;
+}
+export function sprungText(s) {
+    switch (s.art) {
+        case "wiederholen":
+            return "Karten wiederholen";
+        case "aufgabe":
+            return "Aufgabe dazu rechnen";
+        case "lektion":
+            return s.verweis.art === "schritt" ? "Zum Schritt in der Lektion" : "Zur Lektion";
+        case "tutor":
+            return "Zum Tutor";
+    }
+}
+/** Proposals in the inbox on the topic of a node: they are real, but not in the brain yet. */
+export function vorschlaegeZu(k, vorschlaege) {
+    return k.thema ? vorschlaege.filter((v) => v.themen.some((t) => t.id === k.thema)) : [];
+}

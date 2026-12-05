@@ -1,0 +1,62 @@
+import { tauriBrettApi, whiteboardsListe } from "../brett/api";
+import { explorerApi } from "../explorer/api";
+export function blattKapitel(kapitel, blaetter, pruefungen) {
+    // Use the core's chapter labels from the exam list. The sheet can keep its task topics hidden.
+    const nummern = new Map(pruefungen.filter((p) => p.art === "uebung").map((p) => [
+        p.id,
+        new Set(p.teilaufgaben?.flatMap((t) => (t.kapitel ?? []).flatMap((name) => {
+            const nr = /^Kapitel (\d+)(?::|$)/.exec(name)?.[1];
+            return nr ? [Number(nr)] : [];
+        }))),
+    ]));
+    const gruppen = kapitel.filter((k) => k.nr !== null).map((k) => ({
+        nr: k.nr,
+        titel: k.titel === `Kapitel ${k.nr}` ? k.titel : `Kapitel ${k.nr} · ${k.titel}`,
+        blaetter: [],
+    }));
+    const ohne = { titel: "Ohne Kapitel", blaetter: [] };
+    const uebergreifend = { titel: "Kapitelübergreifend", blaetter: [] };
+    for (const b of blaetter) {
+        const bezuege = nummern.get(b.id);
+        const treffer = gruppen.filter((g) => bezuege?.has(g.nr));
+        const gruppe = treffer.length > 1 ? uebergreifend : treffer[0] ?? ohne;
+        gruppe.blaetter.push(b);
+    }
+    return [...gruppen, uebergreifend, ohne].filter((g) => g.blaetter.length > 0);
+}
+export async function blattDatei(link) {
+    const pfad = link.split("#", 1)[0].trim();
+    const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+    const treffer = (await Promise.all(vaults.map(async ({ id }) => {
+        const baum = await explorerApi.baum(id);
+        return baum.dateien
+            .filter((d) => d.da && (pfad.includes("/") ? d.pfad === pfad : d.pfad.split("/").at(-1) === pfad))
+            .map((datei) => ({ vault: id, datei }));
+    }))).flat();
+    if (treffer.length > 1)
+        throw new Error("Mehrere Dateien passen zum Blatt. Hinterlege den eindeutigen Pfad.");
+    return treffer[0] ?? null;
+}
+export async function blattWhiteboard(datei, signal) {
+    for (const brett of await whiteboardsListe()) {
+        if (signal.aborted)
+            return null;
+        const verlauf = await tauriBrettApi.verlauf(brett.id);
+        if (verlauf.some((e) => e.art === "wb_plan" && e.ablauf === "uebung" &&
+            Array.isArray(e.quellen) && e.quellen.some((q) => q?.datei === datei)))
+            return brett;
+    }
+    return null;
+}
+export function planAbAufgabe(plan, aufgabe, buchstabe) {
+    const schritt = plan.schritte.find((s) => Number(s.titel.match(/\d+/)?.[0]) === aufgabe);
+    if (!schritt)
+        throw new Error(`Im Übungsplan fehlt Aufgabe ${aufgabe}.`);
+    if (!buchstabe)
+        return { ...plan, schritte: [schritt] };
+    const teile = schritt.teile ?? [];
+    const erster = teile.findIndex((t) => t.trim().match(/^\(?([a-z])[.)]\s/i)?.[1].toLowerCase() === buchstabe);
+    if (erster < 0)
+        throw new Error(`Im Übungsplan fehlt Teilaufgabe ${aufgabe}${buchstabe}.`);
+    return { ...plan, schritte: [{ ...schritt, teile: teile.slice(erster) }] };
+}

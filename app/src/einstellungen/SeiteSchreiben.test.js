@@ -1,0 +1,105 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+vi.mock("@tauri-apps/api/core", () => ({
+    invoke: vi.fn(async (befehl) => (befehl === "schreiben_eigene_woerter" ? ["Stoppuhr", "Zeitmessung"] : null)),
+}));
+import { hinweisStufe, jaTaste, neinTaste, schweizerSs, sprungTaste, woerterKi } from "../schreiben/reparatur";
+import { startStufe } from "../schreiben/stufe";
+import { GespeichertRahmen } from "./gespeichert";
+import { SeiteSchreiben, tasteAus } from "./SeiteSchreiben";
+let root;
+let wurzel;
+beforeAll(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+});
+beforeEach(async () => {
+    localStorage.clear();
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(_jsx(GespeichertRahmen, { children: _jsx(SeiteSchreiben, {}) })));
+});
+afterEach(async () => {
+    await act(async () => root.unmount());
+    wurzel.remove();
+});
+const knopf = (text, gruppe) => [...wurzel.querySelectorAll(gruppe ? `[aria-label="${gruppe}"] button` : "button")].find((b) => b.textContent === text);
+const per = (id) => wurzel.querySelector(`[data-testid="${id}"]`);
+const taste = (code, key, mehr = {}) => act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, ...mehr }));
+});
+describe("Einstellungen › Schreiben", () => {
+    it("shows the defaults: §, grob, Wörter, ß", () => {
+        expect(per("sprungtaste").textContent).toBe("§");
+        expect(knopf("grob", "Hinweis beim Sprung").getAttribute("aria-pressed")).toBe("true");
+        expect(knopf("Wörter", "Coach beim Öffnen").getAttribute("aria-pressed")).toBe("true");
+        expect(knopf("ß", "ß oder ss").getAttribute("aria-pressed")).toBe("true");
+    });
+    it("stores each choice at once, for the coach to read", async () => {
+        await act(async () => knopf("Frage", "Hinweis beim Sprung").click());
+        await act(async () => knopf("Aus", "Coach beim Öffnen").click());
+        await act(async () => knopf("ss", "ß oder ss").click());
+        expect(hinweisStufe()).toBe("frage");
+        expect(startStufe()).toBe("aus");
+        expect(schweizerSs()).toBe(true);
+        expect(knopf("Frage", "Hinweis beim Sprung").getAttribute("aria-pressed")).toBe("true");
+        expect(wurzel.textContent).toContain("Gespeichert");
+    });
+    it("takes the next key as jump key and keeps it from the rest of the app", async () => {
+        let durch = 0;
+        const zaehle = () => durch++;
+        window.addEventListener("keydown", zaehle);
+        await act(async () => knopf("Ändern").click());
+        expect(per("sprungtaste-wartet")).not.toBeNull();
+        await taste("F2", "F2");
+        window.removeEventListener("keydown", zaehle);
+        expect(durch).toBe(0);
+        expect(sprungTaste()).toEqual({ code: "F2", label: "F2" });
+        expect(per("sprungtaste").textContent).toBe("F2");
+    });
+    it("refuses a key that types or moves, and Esc keeps the old one", async () => {
+        await act(async () => knopf("Ändern").click());
+        await taste("KeyA", "a");
+        expect(wurzel.querySelector('[role="alert"]').textContent).toContain("Nimm eine andere");
+        expect(per("sprungtaste-wartet")).not.toBeNull();
+        for (const [code, key] of [["BracketLeft", "ü"], ["Semicolon", "ö"], ["Quote", "ä"], ["Minus", "ß"], ["Period", "."], ["Comma", ","]]) {
+            await taste(code, key);
+            expect(sprungTaste().code).toBe("Backquote");
+        }
+        await taste("Escape", "Escape");
+        expect(per("sprungtaste").textContent).toBe("§");
+        expect(sprungTaste().code).toBe("Backquote");
+    });
+    it("names a key by what it types, else by its code", () => {
+        expect(tasteAus({ code: "Backquote", key: "§" })).toEqual({ code: "Backquote", label: "§" });
+        expect(tasteAus({ code: "F4", key: "F4" })).toEqual({ code: "F4", label: "F4" });
+        expect(tasteAus({ code: "Insert", key: "Insert" })).toEqual({ code: "Insert", label: "Insert" });
+    });
+    it("has the AI words switched on, Space and Esc as Ja and Nein", () => {
+        expect(woerterKi()).toBe(true);
+        expect(jaTaste().code).toBe("Space");
+        expect(neinTaste().code).toBe("Escape");
+        expect(per("jataste").textContent).toBe("Leertaste");
+        expect(per("neintaste").textContent).toBe("Esc");
+    });
+    it("switches the unknown words to the AI off and stores it", async () => {
+        await act(async () => wurzel.querySelector('[role="switch"]').click());
+        expect(woerterKi()).toBe(false);
+    });
+    it("sets the Ja key apart from the jump key", async () => {
+        await act(async () => [...wurzel.querySelectorAll("button")].filter((b) => b.textContent === "Ändern")[1].click());
+        await taste("F6", "F6");
+        expect(jaTaste()).toEqual({ code: "F6", label: "F6" });
+        expect(sprungTaste().code).toBe("Backquote");
+    });
+    it("lists the own words and takes one out", async () => {
+        expect(per("eigene-woerter").textContent).toContain("Stoppuhr");
+        await act(async () => wurzel.querySelector('[aria-label="Stoppuhr entfernen"]').click());
+        expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "Stoppuhr", an: false });
+        expect(per("eigene-woerter").textContent).not.toContain("Stoppuhr");
+    });
+});

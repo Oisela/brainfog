@@ -1,0 +1,686 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appZustand } from "../buehne/zustand";
+import { allesSpeichern } from "./notiz-offen";
+import { PdfFenster, radSchritte } from "./PdfFenster";
+const dokument = vi.hoisted(() => ({
+    zeichne: vi.fn(async (_seite, canvas, breite) => {
+        canvas.width = breite;
+        canvas.height = breite * 1.5;
+    }),
+    stuecke: vi.fn(async () => []),
+    werkzeug: vi.fn(),
+    speichere: vi.fn(async () => null),
+    legeAuf: vi.fn(async (_daten) => new Uint8Array()),
+    seiteEntfernen: vi.fn(),
+    gliederung: vi.fn(async () => []),
+    links: vi.fn(async (_seite) => []),
+    schliesse: vi.fn(),
+    seiten: 24,
+}));
+vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument) }));
+const protokolliere = vi.hoisted(() => vi.fn(async (_e) => { }));
+vi.mock("../brett/api", () => ({ protokolliere }));
+// Read by its quelle (no `lesen`): the bytes and the notes come from the core.
+vi.mock("../api", async (echt) => ({
+    ...(await echt()),
+    pdfLesen: async () => new ArrayBuffer(1),
+    pdfSchreiben: async () => { },
+    // WebCrypto answers from another thread, later than `act` waits; the real hash is tested in api.test.ts.
+    pdfVersion: async (daten) => `v${new Uint8Array(daten instanceof ArrayBuffer ? daten : daten.buffer).join(",")}`,
+    pdfNotizen: async () => [{ notiz: "N1", seite: 2, x: 0.5, y: 0.5, text: "Wichtig", wer: "tutor" }],
+}));
+// happy-dom lays nothing out: the panel is 600 px wide, and the test says which pages come near.
+let nahe;
+class Beobachter {
+    constructor(rueckruf) {
+        nahe = rueckruf;
+    }
+    observe() { }
+    disconnect() { }
+}
+let root;
+let wurzel;
+beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", Beobachter);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    dokument.zeichne.mockClear();
+    dokument.werkzeug.mockClear();
+    dokument.speichere.mockReset();
+    dokument.speichere.mockResolvedValue(null);
+    dokument.legeAuf.mockClear();
+    dokument.seiteEntfernen.mockClear();
+    dokument.links.mockReset();
+    dokument.links.mockResolvedValue([]);
+    dokument.schliesse.mockClear();
+    protokolliere.mockClear();
+});
+afterEach(() => {
+    act(() => root.unmount());
+    wurzel.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+// The stand of `new ArrayBuffer(1)`, what most tests read (`pdfVersion` stand-in above).
+const STAND_NULL = "v0";
+const blatt = (n) => wurzel.querySelector(`[data-seite="${n}"]`);
+describe("PdfFenster: every page below the other (0.6, T2)", () => {
+    it("stands all pages one below the other and draws those that come near", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "lang.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(24);
+        await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+        expect(dokument.zeichne.mock.calls.map((c) => c[0])).toEqual([1, 2]);
+        // The others keep the first page's shape until they are drawn.
+        expect(blatt(24).style.height).toBe("900px");
+        await act(async () => nahe([{ target: blatt(1), isIntersecting: false }, { target: blatt(24), isIntersecting: true }]));
+        expect(dokument.zeichne).toHaveBeenLastCalledWith(24, blatt(24).querySelector("canvas"), 600);
+        // A page out of sight gives its memory back.
+        expect(blatt(1).querySelector("canvas").width).toBe(0);
+        const flaeche = wurzel.querySelector(".pdf-flaeche");
+        const scrollTo = vi.fn();
+        flaeche.scrollTo = scrollTo;
+        await act(async () => wurzel.querySelector("[aria-label='Nächste Seite']").click());
+        expect(scrollTo).toHaveBeenCalledWith({ top: blatt(2).offsetTop });
+    });
+    it("PZ1: Ctrl+wheel and pinch zoom in steps of 25, the plain wheel does not", async () => {
+        expect(radSchritte(0, 100)).toEqual({ schritte: -1, rest: 0 });
+        expect(radSchritte(0, -100)).toEqual({ schritte: 1, rest: 0 });
+        // A pinch adds up small deltas, and the rest stays for the next event.
+        expect(radSchritte(0, -40)).toEqual({ schritte: 0, rest: -40 });
+        expect(radSchritte(-80, -40)).toEqual({ schritte: 1, rest: -20 });
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "lang.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        const rad = (ctrlKey, deltaY) => {
+            const e = new WheelEvent("wheel", { ctrlKey, deltaY, cancelable: true, bubbles: true });
+            // happy-dom's WheelEvent drops ctrlKey from its init.
+            Object.defineProperty(e, "ctrlKey", { value: ctrlKey });
+            act(() => void flaeche().dispatchEvent(e));
+            return e;
+        };
+        expect(rad(false, -100).defaultPrevented).toBe(false);
+        expect(wurzel.textContent).toContain("100 %");
+        expect(rad(true, -100).defaultPrevented).toBe(true);
+        expect(wurzel.textContent).toContain("125 %");
+        rad(true, 200);
+        expect(wurzel.textContent).toContain("75 %");
+        for (let i = 0; i < 20; i++)
+            rad(true, 100);
+        expect(wurzel.textContent).toContain("50 %");
+    });
+    it("keeps a page readable on a wide panel instead of stretching it across", async () => {
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "lang.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+        expect(dokument.zeichne).toHaveBeenLastCalledWith(1, blatt(1).querySelector("canvas"), 900);
+        expect(blatt(1).style.width).toBe("900px");
+    });
+    // happy-dom lays nothing out: page n stands at (n - 1) × 1000 px, the panel shows 600 px of it.
+    function gelegt(hoch = 1000) {
+        const ab = (el) => (Number(el.dataset.seite ?? 1) - 1) * hoch;
+        vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function () {
+            return ab(this);
+        });
+        vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(hoch);
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(24 * hoch);
+    }
+    const flaeche = () => wurzel.querySelector(".pdf-flaeche");
+    const nummer = () => wurzel.querySelector("input[aria-label='Seite']").value;
+    const scrolle = (top) => act(async () => {
+        flaeche().scrollTop = top;
+        flaeche().dispatchEvent(new Event("scroll"));
+    });
+    it("shows the page being read as he scrolls, and the last one at the very bottom (F35)", async () => {
+        gelegt();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "lang.pdf", seite: 3, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        // It comes up at its page.
+        expect(flaeche().scrollTop).toBe(2000);
+        expect(nummer()).toBe("3");
+        // The page across the middle of the panel is the one being read.
+        await scrolle(4300);
+        expect(nummer()).toBe("5");
+        await scrolle(4800);
+        expect(nummer()).toBe("6");
+        await scrolle(23400);
+        expect(nummer()).toBe("24");
+    });
+    it("never jumps by itself: the same jump again leaves him where he scrolled, a new one takes him (F36, F44)", async () => {
+        gelegt();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        const fenster = (sprung) => _jsx(PdfFenster, { datei: "lang.pdf", seite: 3, sprung: sprung, lesen: async () => new ArrayBuffer(1), onFehler: () => { } });
+        await act(async () => root.render(fenster({ seite: 3, nr: 1 })));
+        const scrollTo = vi.fn();
+        flaeche().scrollTo = scrollTo;
+        await scrolle(9000);
+        expect(nummer()).toBe("10");
+        // The sidebar renders anew when a tile is laid beside it: the same jump as a new object.
+        await act(async () => root.render(fenster({ seite: 3, nr: 1 })));
+        expect(nummer()).toBe("10");
+        expect(scrollTo).not.toHaveBeenCalled();
+        // A zoom keeps him on his page as well.
+        await act(async () => wurzel.querySelector("[aria-label='Größer']").click());
+        expect(flaeche().scrollTop).toBe(9000);
+        expect(nummer()).toBe("10");
+        await act(async () => root.render(fenster({ seite: 3, nr: 2 })));
+        expect(scrollTo).toHaveBeenLastCalledWith({ top: 2000 });
+        expect(nummer()).toBe("3");
+    });
+    it("reads the page most of which is in view: a small page he went to stays his, also at the end (Prüfer, Muss 1)", async () => {
+        // Pages 250 px high, 600 px of view: two and a half pages at once.
+        gelegt(250);
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "folien.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        // Scrolling as far as the panel can, like a browser.
+        flaeche().scrollTo = ((z) => {
+            flaeche().scrollTop = Math.min(z.top, 24 * 250 - 600);
+            flaeche().dispatchEvent(new Event("scroll"));
+        });
+        const tippe = (n) => act(async () => {
+            const feld = wurzel.querySelector("input[aria-label='Seite']");
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(feld, n);
+            feld.dispatchEvent(new Event("input", { bubbles: true }));
+            feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        await tippe("10");
+        expect(nummer()).toBe("10");
+        expect(appZustand().pdf).toEqual({ datei: "folien.pdf", seite: 10 });
+        // At the end the last pages are all in view: the one he went to is read.
+        await tippe("23");
+        expect(nummer()).toBe("23");
+        await tippe("24");
+        expect(nummer()).toBe("24");
+        // Scrolled by hand, the page with most in view: 2300 to 2900 shows 200 of page 10, 250 of page 11.
+        await scrolle(2300);
+        expect(nummer()).toBe("11");
+    });
+    it("draws notes and the frame on every page in view, not only the one being read (Prüfer, Soll 2)", async () => {
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 });
+        const abgabe = vi.fn();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        // Read by its quelle: the tutor's note lies on page 2.
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "Skript.pdf", seite: 1, onFehler: () => { }, onAusschnitt: abgabe })));
+        await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+        expect(nummer()).toBe("1");
+        expect(blatt(2).querySelector(".pdf-notiz-marke").textContent).toBe("Notiz vom Tutor");
+        // A frame on page 2 while page 1 is the one being read.
+        await act(async () => wurzel.querySelector("[aria-label^='Ausschnitt:']").click());
+        const schnitt = blatt(2).querySelector(".pdf-schnitt");
+        const zeiger = (art, x, y) => act(async () => void schnitt.dispatchEvent(new MouseEvent(art, { bubbles: true, button: 0, clientX: x, clientY: y })));
+        await zeiger("pointerdown", 60, 90);
+        await zeiger("pointerup", 300, 450);
+        expect(blatt(1).querySelector(".pdf-auswahl")).toBeNull();
+        await act(async () => blatt(2).querySelector(".pdf-auswahl").click());
+        expect(abgabe).toHaveBeenCalledWith(expect.objectContaining({ seite: 2, bereich: { x: 0.1, y: 0.1, b: 0.4, h: 0.4 } }), null);
+    });
+    it("keeps a note begun on a page while he scrolls away from it (Prüfer, Runde 2, Kann 2)", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "Skript.pdf", seite: 1, onFehler: () => { } })));
+        await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+        await act(async () => wurzel.querySelector("[aria-label^='Notiz']").click());
+        await act(async () => blatt(1).querySelector(".pdf-notiz-flaeche").click());
+        const feld = blatt(1).querySelector("textarea");
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(feld, "Warum?");
+            feld.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        // Page 1 goes out of view and page 7 comes, while he reads on: the note waits.
+        gelegt();
+        await act(async () => nahe([{ target: blatt(1), isIntersecting: false }, { target: blatt(7), isIntersecting: true }]));
+        await act(async () => {
+            wurzel.querySelector(".pdf-flaeche").scrollTop = 6000;
+            wurzel.querySelector(".pdf-flaeche").dispatchEvent(new Event("scroll"));
+        });
+        expect(nummer()).toBe("7");
+        expect(blatt(1).querySelector("textarea").value).toBe("Warum?");
+        // Cancelled, the page goes as any other out of view.
+        await act(async () => blatt(1).querySelector("form button[type='button']").click());
+        expect(blatt(1).querySelector(".pdf-auflage")).toBeNull();
+    });
+    it("draws the pages of a new file anew, also without a new mount (Prüfer, Kann 3)", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        const fenster = (datei) => _jsx(PdfFenster, { datei: datei, seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } });
+        await act(async () => root.render(fenster("a.pdf")));
+        await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+        expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+        await act(async () => root.render(fenster("b.pdf")));
+        await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+        expect(dokument.zeichne).toHaveBeenCalledTimes(2);
+    });
+    it("lists the PDF's outline, folds it open and jumps to an entry (F45)", async () => {
+        gelegt();
+        dokument.gliederung.mockResolvedValueOnce([
+            { titel: "1 Einleitung", seite: 3, unter: [{ titel: "1.1 Motivation", seite: 5, unter: [] }] },
+            { titel: "2 Störungstheorie", seite: 8, unter: [] },
+        ]);
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "lang.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        const scrollTo = vi.fn();
+        flaeche().scrollTo = scrollTo;
+        await act(async () => wurzel.querySelector("[aria-label='Inhaltsverzeichnis']").click());
+        const eintrag = (t) => [...wurzel.querySelectorAll(".pdf-inhalt button")].find((b) => b.textContent === t);
+        expect(eintrag("1.1 Motivation").closest("details").querySelector("summary").textContent).toBe("1 Einleitung");
+        await act(async () => eintrag("2 Störungstheorie").click());
+        expect(scrollTo).toHaveBeenLastCalledWith({ top: 7000 });
+        expect(nummer()).toBe("8");
+    });
+    it("offers no outline where the PDF has none", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "lang.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        expect(wurzel.querySelector("[aria-label='Inhaltsverzeichnis']")).toBeNull();
+    });
+});
+describe("PdfFenster Ausschnitt (0.6, A8)", () => {
+    const zeiger = (el, art, x, y) => act(async () => void el.dispatchEvent(new MouseEvent(art, { bubbles: true, button: 0, clientX: x, clientY: y })));
+    async function oeffne(onAusschnitt) {
+        // happy-dom lays nothing out: the page is 600 x 900 px at the top left.
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 });
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 7, schreiben: async () => { }, lesen: async () => new ArrayBuffer(1), onFehler: () => { }, onAusschnitt: onAusschnitt })));
+        // Page 7 drawn: the cut-out takes its shape.
+        await act(async () => nahe([{ target: blatt(7), isIntersecting: true }]));
+    }
+    const knopf = () => wurzel.querySelector("[aria-label^='Ausschnitt:']") ?? undefined;
+    it("offers it only to whoever takes the place", async () => {
+        await oeffne();
+        expect(knopf()).toBeUndefined();
+    });
+    it("frames a place and hands it over with its text, by drag or by click", async () => {
+        const abgabe = vi.fn();
+        await oeffne(abgabe);
+        await act(async () => wurzel.querySelector("[aria-label='Stift']").click());
+        await act(async () => knopf().click());
+        // The pen of the PDF lets go: both would take the pointer on the page.
+        expect(dokument.werkzeug).toHaveBeenLastCalledWith("aus");
+        expect(knopf().getAttribute("aria-pressed")).toBe("true");
+        const schnitt = () => wurzel.querySelector(".pdf-schnitt");
+        // A slip of the hand frames nothing.
+        await zeiger(schnitt(), "pointerdown", 60, 90);
+        await zeiger(schnitt(), "pointerup", 63, 93);
+        expect(wurzel.querySelector(".pdf-auswahl")).toBeNull();
+        await zeiger(schnitt(), "pointerdown", 360, 450);
+        await zeiger(schnitt(), "pointermove", 200, 300);
+        await zeiger(schnitt(), "pointerup", 60, 180);
+        const rahmen = () => wurzel.querySelector(".pdf-auswahl");
+        expect(rahmen().style.left).toBe("10%");
+        expect(rahmen().style.height).toBe("30%");
+        dokument.stuecke.mockResolvedValueOnce([
+            { str: "drin", x: 0.2, y: 0.3, b: 0.1, h: 0.02 },
+            { str: "draussen", x: 0.7, y: 0.3, b: 0.1, h: 0.02 },
+        ]);
+        // Dragged out: where he let go goes along.
+        await zeiger(rahmen(), "pointerdown", 100, 200);
+        await zeiger(rahmen(), "pointermove", 900, 400);
+        expect(wurzel.querySelector(".pdf-getragen")).not.toBeNull();
+        // The click a browser sends after the drag is the drag's own.
+        await act(async () => {
+            rahmen().dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900, clientY: 400 }));
+            rahmen().click();
+        });
+        expect(abgabe).toHaveBeenCalledTimes(1);
+        expect(abgabe).toHaveBeenCalledWith({ seite: 7, bereich: { x: 0.1, y: 0.2, b: 0.5, h: 0.3 }, text: "drin", format: 1.5 }, { x: 900, y: 400 });
+        // Handed over, the frame and the tool are gone.
+        expect(wurzel.querySelector(".pdf-auswahl")).toBeNull();
+        expect(knopf().getAttribute("aria-pressed")).toBe("false");
+        // A click alone (or Enter on the frame) hands it over without a place.
+        await act(async () => knopf().click());
+        await zeiger(schnitt(), "pointerdown", 0, 0);
+        await zeiger(schnitt(), "pointerup", 300, 450);
+        await act(async () => rahmen().click());
+        expect(abgabe).toHaveBeenLastCalledWith({ seite: 7, bereich: { x: 0, y: 0, b: 0.5, h: 0.5 }, text: "", format: 1.5 }, null);
+    });
+});
+describe("PdfFenster Textabsatz ziehen (0.7, I5)", () => {
+    const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+    function markiere(seite, text, boxen) {
+        const b = blatt(seite);
+        let layer = b.querySelector(".textLayer");
+        if (!layer) {
+            layer = document.createElement("div");
+            layer.className = "textLayer";
+            b.append(layer);
+        }
+        const span = document.createElement("span");
+        span.textContent = text;
+        layer.replaceChildren(span);
+        const range = document.createRange();
+        range.selectNodeContents(span);
+        range.getClientRects = () => boxen;
+        range.getBoundingClientRect = () => boxen[0] ?? rect(0, 0, 0, 0);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return span;
+    }
+    async function oeffne(onAusschnitt) {
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect(0, 0, 600, 900));
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 7, schreiben: async () => { }, lesen: async () => new ArrayBuffer(1), onFehler: () => { }, onAusschnitt: onAusschnitt })));
+        await act(async () => nahe([{ target: blatt(7), isIntersecting: true }]));
+    }
+    const zeiger = (el, art, x, y) => act(async () => void el.dispatchEvent(new MouseEvent(art, { bubbles: true, button: 0, clientX: x, clientY: y })));
+    it("shows a handle for a selected text paragraph and hands it over by drag or click", async () => {
+        const abgabe = vi.fn();
+        await oeffne(abgabe);
+        await act(async () => {
+            markiere(7, "Gaußsches Gesetz:\nFluss durch geschlossene Fläche", [rect(60, 180, 300, 20), rect(60, 210, 240, 25)]);
+        });
+        const griff = () => wurzel.querySelector(".pdf-text-griff");
+        expect(griff()).not.toBeNull();
+        expect(griff().style.left).toBe("10%");
+        expect(griff().style.top).toBe("20%");
+        // Dragged onto the board: drop coordinates go along.
+        await zeiger(griff(), "pointerdown", 80, 190);
+        await zeiger(griff(), "pointermove", 920, 410);
+        expect(wurzel.querySelector(".pdf-getragen")).not.toBeNull();
+        await act(async () => {
+            griff().dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 920, clientY: 410 }));
+            griff().click();
+        });
+        expect(abgabe).toHaveBeenCalledTimes(1);
+        const [stelle, punkt] = abgabe.mock.calls[0];
+        expect(stelle.seite).toBe(7);
+        expect(stelle.text).toBe("Gaußsches Gesetz: Fluss durch geschlossene Fläche");
+        expect(stelle.format).toBe(1.5);
+        expect(stelle.bereich.x).toBeCloseTo(0.1);
+        expect(stelle.bereich.y).toBeCloseTo(0.2);
+        expect(stelle.bereich.b).toBeCloseTo(0.5);
+        expect(stelle.bereich.h).toBeCloseTo(55 / 900);
+        expect(punkt).toEqual({ x: 920, y: 410 });
+        expect(griff()).toBeNull();
+        // A click alone lays it without a point (middle of the board).
+        await act(async () => {
+            markiere(7, "Divergenz", [rect(120, 270, 180, 90)]);
+        });
+        await act(async () => griff().click());
+        expect(abgabe).toHaveBeenCalledTimes(2);
+        expect(abgabe).toHaveBeenLastCalledWith({ seite: 7, bereich: { x: 0.2, y: 0.3, b: 0.3, h: expect.closeTo(0.1) }, text: "Divergenz", format: 1.5 }, null);
+    });
+    it("offers no text-drag handle without onAusschnitt or while another PDF tool is active", async () => {
+        await oeffne();
+        await act(async () => {
+            markiere(7, "Nur lesen", [rect(60, 90, 240, 45)]);
+        });
+        expect(wurzel.querySelector(".pdf-text-griff")).toBeNull();
+        act(() => root.unmount());
+        wurzel.remove();
+        await oeffne(vi.fn());
+        await act(async () => wurzel.querySelector("[aria-label='Stift']").click());
+        await act(async () => {
+            markiere(7, "Mit Stift", [rect(60, 90, 240, 45)]);
+        });
+        expect(wurzel.querySelector(".pdf-text-griff")).toBeNull();
+    });
+});
+describe("PdfFenster annotations", () => {
+    it("exposes Textmarker and Stift switches and toggles the active tool", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: async () => { }, onFehler: () => { } })));
+        const marker = wurzel.querySelector("[aria-label='Textmarker']");
+        const stift = wurzel.querySelector("[aria-label='Stift']");
+        expect(marker.getAttribute("aria-pressed")).toBe("false");
+        expect(stift.getAttribute("aria-pressed")).toBe("false");
+        await act(async () => marker.click());
+        expect(marker.getAttribute("aria-pressed")).toBe("true");
+        expect(stift.getAttribute("aria-pressed")).toBe("false");
+        expect(dokument.werkzeug).toHaveBeenLastCalledWith("marker");
+        await act(async () => stift.click());
+        expect(marker.getAttribute("aria-pressed")).toBe("false");
+        expect(stift.getAttribute("aria-pressed")).toBe("true");
+        expect(dokument.werkzeug).toHaveBeenLastCalledWith("stift");
+        await act(async () => stift.click());
+        expect(marker.getAttribute("aria-pressed")).toBe("false");
+        expect(stift.getAttribute("aria-pressed")).toBe("false");
+        expect(dokument.werkzeug).toHaveBeenLastCalledWith("aus");
+        // Esc puts it down (F30), not from a field and not when someone else took the key.
+        const esc = (ziel, init = {}) => act(async () => ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init })));
+        await act(async () => marker.click());
+        const feld = document.createElement("input");
+        document.body.append(feld);
+        await esc(feld);
+        expect(marker.getAttribute("aria-pressed")).toBe("true");
+        const schon = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+        schon.preventDefault();
+        await act(async () => wurzel.dispatchEvent(schon));
+        expect(marker.getAttribute("aria-pressed")).toBe("true");
+        await esc(wurzel);
+        expect(marker.getAttribute("aria-pressed")).toBe("false");
+        expect(dokument.werkzeug).toHaveBeenLastCalledWith("aus");
+        feld.remove();
+    });
+    it("saves annotations on file switch or unmount only when modified", async () => {
+        const schreiben = vi.fn(async () => { });
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: schreiben, onFehler: () => { } })));
+        // Switch without changes -> no write.
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "b.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: schreiben, onFehler: () => { } })));
+        expect(schreiben).not.toHaveBeenCalled();
+        // Modified -> switching writes a.pdf? No, currently open is b.pdf: switching to c.pdf writes b.pdf,
+        // and unmounting c.pdf writes c.pdf.
+        const bytes = new Uint8Array([37, 80, 68, 70]);
+        dokument.speichere.mockResolvedValue({ daten: bytes, gezeichnet: [] });
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "c.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: schreiben, onFehler: () => { } })));
+        expect(schreiben).toHaveBeenCalledWith("b.pdf", bytes, STAND_NULL);
+        await act(async () => root.unmount());
+        expect(schreiben).toHaveBeenLastCalledWith("c.pdf", bytes, STAND_NULL);
+        expect(schreiben).toHaveBeenCalledTimes(2);
+    });
+    it("logs each drawn page and tool once the file is written, the marker as textmarker", async () => {
+        const reihenfolge = [];
+        const schreiben = vi.fn(async () => {
+            reihenfolge.push("schreiben");
+        });
+        protokolliere.mockImplementation(async () => {
+            reihenfolge.push("log");
+        });
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "T3/a.pdf", seite: 1, kennung: "01J0000000000000000000000A", cortex: "T3", brett: "B1", lesen: async () => new ArrayBuffer(1), schreiben: schreiben, onFehler: () => { } })));
+        dokument.speichere.mockResolvedValue({
+            daten: new Uint8Array([1]),
+            gezeichnet: [
+                { seite: 2, werkzeug: "marker" },
+                { seite: 3, werkzeug: "stift" },
+            ],
+        });
+        await act(async () => root.unmount());
+        const wo = { datei: "01J0000000000000000000000A", cortex: "T3", brett: "B1" };
+        expect(protokolliere.mock.calls.map((c) => c[0])).toEqual([
+            { art: "wb_pdf_gezeichnet", seite: 2, werkzeug: "textmarker", ...wo },
+            { art: "wb_pdf_gezeichnet", seite: 3, werkzeug: "stift", ...wo },
+        ]);
+        expect(reihenfolge).toEqual(["schreiben", "log", "log"]);
+    });
+    it("names the PDF that was drawn in, not the one switched to", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        const fenster = (datei, kennung) => (_jsx(PdfFenster, { datei: datei, seite: 1, kennung: kennung, lesen: async () => new ArrayBuffer(1), schreiben: async () => { }, onFehler: () => { } }));
+        await act(async () => root.render(fenster("Skript.pdf", "K-SKRIPT")));
+        dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [{ seite: 42, werkzeug: "marker" }] });
+        await act(async () => root.render(fenster("Blatt.pdf", "K-BLATT")));
+        expect(protokolliere).toHaveBeenCalledWith({ art: "wb_pdf_gezeichnet", seite: 42, werkzeug: "textmarker", datei: "K-SKRIPT" });
+    });
+    it("lays his strokes on the newer file when it changed since he opened it, and opens that (0.7, C2)", async () => {
+        const lesen = vi.fn(async () => new ArrayBuffer(1));
+        const schreiben = vi.fn(async (_d, _daten, stand) => {
+            if (stand === STAND_NULL)
+                throw "a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.";
+        });
+        const fehler = vi.fn();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 1, lesen: lesen, schreiben: schreiben, onFehler: fehler })));
+        // Meanwhile the tutor's window saved its strokes: the file is another one.
+        const fremd = new Uint8Array([9]).buffer;
+        lesen.mockResolvedValueOnce(fremd);
+        const beides = new Uint8Array([9, 1]);
+        dokument.legeAuf.mockResolvedValueOnce(beides);
+        const gescheitert = vi.fn();
+        dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [{ seite: 1, werkzeug: "stift" }], gescheitert });
+        await act(async () => allesSpeichern());
+        expect(gescheitert).not.toHaveBeenCalled();
+        expect(dokument.legeAuf).toHaveBeenCalledWith(fremd);
+        expect(schreiben).toHaveBeenLastCalledWith("a.pdf", beides, "v9");
+        expect(fehler).not.toHaveBeenCalled();
+        expect(protokolliere).toHaveBeenCalledTimes(1);
+        // The view opens what is on disk now, so the next save starts from there.
+        expect(lesen).toHaveBeenCalledTimes(3);
+    });
+    it("gives the strokes back once when writing onto the newer file fails too, and logs nothing (0.7, B2 with C2)", async () => {
+        const schreiben = vi
+            .fn(async (_d, _daten, _stand) => { })
+            .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.")
+            .mockRejectedValueOnce("Datei gesperrt");
+        const fehler = vi.fn();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: schreiben, onFehler: fehler })));
+        dokument.legeAuf.mockResolvedValueOnce(new Uint8Array([9, 1]));
+        const gescheitert = vi.fn();
+        dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [{ seite: 1, werkzeug: "stift" }], gescheitert });
+        await act(async () => allesSpeichern());
+        expect(schreiben).toHaveBeenCalledTimes(2);
+        expect(gescheitert).toHaveBeenCalledOnce();
+        expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
+        expect(protokolliere).not.toHaveBeenCalled();
+    });
+    it("names a PDF without fixed ID as quelle and logs nothing when nothing changed", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "Optik/Skript.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: async () => { }, onFehler: () => { } })));
+        dokument.speichere.mockResolvedValueOnce(null);
+        await act(async () => allesSpeichern());
+        expect(protokolliere).not.toHaveBeenCalled();
+        // Closing the app saves the open PDF through the same path as the open notes.
+        dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [{ seite: 1, werkzeug: "stift" }] });
+        await act(async () => allesSpeichern());
+        expect(protokolliere).toHaveBeenCalledWith({ art: "wb_pdf_gezeichnet", seite: 1, werkzeug: "stift", quelle: "Optik/Skript.pdf" });
+    });
+    it("tells the document when the file could not be written, and logs nothing (0.7, B2)", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        const fehler = vi.fn();
+        const schreiben = vi.fn(async () => Promise.reject("Datei gesperrt"));
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "a.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: schreiben, onFehler: fehler })));
+        const gescheitert = vi.fn();
+        dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [{ seite: 1, werkzeug: "stift" }], gescheitert });
+        await act(async () => allesSpeichern());
+        expect(gescheitert).toHaveBeenCalledOnce();
+        expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
+        expect(protokolliere).not.toHaveBeenCalled();
+    });
+    it("offers notes for a PDF read by its quelle, one tool at a time, and shows those of the page", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        const knopf = (name) => wurzel.querySelector(`[aria-label^='${name}']`);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "Skript.pdf", seite: 1, onFehler: () => { } })));
+        expect(wurzel.querySelector(".pdf-notiz-marke")).toBeNull();
+        await act(async () => knopf("Notiz").click());
+        expect(wurzel.querySelector(".pdf-notiz-flaeche")).not.toBeNull();
+        // The pen takes the pointer: no place for a note is picked meanwhile.
+        await act(async () => knopf("Stift").click());
+        expect(knopf("Notiz").getAttribute("aria-pressed")).toBe("false");
+        expect(wurzel.querySelector(".pdf-notiz-flaeche")).toBeNull();
+        await act(async () => knopf("Notiz").click());
+        expect(dokument.werkzeug).toHaveBeenLastCalledWith("aus");
+        // The tutor's note on page 2 shows there.
+        await act(async () => wurzel.querySelector("[aria-label='Nächste Seite']").click());
+        expect(wurzel.querySelector(".pdf-notiz-marke").textContent).toBe("Notiz vom Tutor");
+        // A file read another way (the Explorer) has no notes yet.
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "fremd.pdf", seite: 2, lesen: async () => new ArrayBuffer(1), schreiben: async () => { }, onFehler: () => { } })));
+        expect(knopf("Notiz")).toBeNull();
+        expect(wurzel.querySelector(".pdf-notiz-marke")).toBeNull();
+    });
+    it("hides annotation switches when custom lesen comes without schreiben", async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "fremd.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), onFehler: () => { } })));
+        expect(wurzel.querySelector("[aria-label='Textmarker']")).toBeNull();
+        expect(wurzel.querySelector("[aria-label='Stift']")).toBeNull();
+        dokument.speichere.mockResolvedValue({ daten: new Uint8Array([1, 2]), gezeichnet: [] });
+        await act(async () => root.unmount());
+        expect(dokument.speichere).not.toHaveBeenCalled();
+    });
+    it("jumps inside the viewer when an internal PDF link is clicked (0.8.9, A3, point 17) and skips wo_bin_ich when melden is false", async () => {
+        dokument.links.mockImplementation(async (s) => (s === 1 ? [{ seite: 7, bereich: { x: 0.1, y: 0.2, b: 0.4, h: 0.03 } }] : []));
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "kachel.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), melden: false, onFehler: () => { } })));
+        expect(appZustand().pdf).toBeNull();
+        const flaeche = wurzel.querySelector(".pdf-flaeche");
+        const scrollTo = vi.fn();
+        flaeche.scrollTo = scrollTo;
+        const link = wurzel.querySelector(".pdf-link");
+        expect(link).not.toBeNull();
+        expect(link.getAttribute("aria-label")).toBe("Zu Seite 7");
+        await act(async () => link.click());
+        expect(wurzel.querySelector("input[aria-label='Seite']").value).toBe("7");
+        expect(scrollTo).toHaveBeenCalledWith({ top: blatt(7).offsetTop });
+    });
+    it("registers selection highlight and note actions on the PDF window, also with custom note handlers", async () => {
+        const { auswahlAktionenFuer } = await import("../feedback/auswahl-aktionen");
+        const markiereAuswahl = vi.fn();
+        dokument.markiereAuswahl = markiereAuswahl;
+        const notizenLesen = vi.fn(async () => []);
+        const notizSetzen = vi.fn(async () => [
+            { notiz: "N1", seite: 1, x: 0.5, y: 0.5, text: "Test", wer: "ich" },
+            null,
+        ]);
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => root.render(_jsx(PdfFenster, { datei: "Skript.pdf", seite: 1, lesen: async () => new ArrayBuffer(1), schreiben: async () => { }, notizenLesen: notizenLesen, notizSetzen: notizSetzen, onFehler: () => { } })));
+        const blattEl = blatt(1);
+        const aktionen = auswahlAktionenFuer(blattEl);
+        expect(aktionen?.farben?.length).toBeGreaterThan(0);
+        await act(async () => aktionen?.markiere?.("#FFFF98"));
+        expect(markiereAuswahl).toHaveBeenCalledWith("#FFFF98");
+        await act(async () => aktionen?.notiz?.({ x: 10, y: 20, b: 30, h: 10 }, blattEl));
+        expect(wurzel.querySelector('textarea[aria-label="Notiz"]')).not.toBeNull();
+    });
+});

@@ -1,0 +1,700 @@
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { pdfLesen, pdfSchreiben, pdfVersion } from "../api";
+import { protokolliere } from "../brett/api";
+import { meldePdf } from "../buehne/zustand";
+import { SymbolBild } from "../design/SymbolBild";
+import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
+import { istTextfeld } from "../layout/tastatur";
+import { notizOeffnen } from "./notiz-offen";
+import { ladePdf } from "./pdf-laden";
+/** Highlight colors configured in pdf.js's AnnotationEditorUIManager (`pdf-laden.ts`). */
+const PDF_MARKER_FARBEN = [
+    { name: "Gelb", hex: "#FFFF98" },
+    { name: "Grün", hex: "#53FFBC" },
+    { name: "Blau", hex: "#80EBFF" },
+    { name: "Rosa", hex: "#FFCBE6" },
+    { name: "Rot", hex: "#FF4F5F" },
+];
+import { finde } from "./pdf-markierung";
+import { PdfNotizen, useNotizen } from "./PdfNotizen";
+const lage = (r) => ({
+    left: `${r.x * 100}%`,
+    top: `${r.y * 100}%`,
+    width: `${r.b * 100}%`,
+    height: `${r.h * 100}%`,
+});
+/**
+ * The frame around the lines a text was found on (0.7, A5: "die Stelle ist eingerahmt"), a little
+ * wider than they are, within the page; `null` without lines.
+ */
+export function umrahme(treffer, rand = 0.01) {
+    if (!treffer.length)
+        return null;
+    const x = Math.max(0, Math.min(...treffer.map((r) => r.x)) - rand);
+    const y = Math.max(0, Math.min(...treffer.map((r) => r.y)) - rand);
+    const x1 = Math.min(1, Math.max(...treffer.map((r) => r.x + r.b)) + rand);
+    const y1 = Math.min(1, Math.max(...treffer.map((r) => r.y + r.h)) + rand);
+    return { x, y, b: x1 - x, h: y1 - y };
+}
+/** A frame smaller than this share of the page was a slip of the hand. */
+const AUSSCHNITT_MIN = 0.02;
+/** Moved less than this many pixels, the pointer clicked and did not drag. */
+const ZIEH_MIN = 4;
+/**
+ * A non-empty text selection inside a page's text layer of `flaeche`, turned into a `PdfAusschnitt`
+ * in shares of that page (0.7, I5). Returns `null` when nothing is selected or it lies outside.
+ */
+function auswahlImBlatt(flaeche, sel, form) {
+    if (!flaeche || !sel || sel.isCollapsed || sel.rangeCount === 0)
+        return null;
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (!text)
+        return null;
+    const range = sel.getRangeAt(0);
+    const elVon = (n) => (n instanceof Element ? n : n.parentElement);
+    const start = elVon(range.startContainer);
+    const blatt = elVon(range.commonAncestorContainer)?.closest(".pdf-blatt") ?? start?.closest(".pdf-blatt");
+    if (!blatt || !flaeche.contains(blatt) || !start?.closest(".textLayer"))
+        return null;
+    const seite = Number(blatt.dataset.seite);
+    if (!Number.isInteger(seite) || seite <= 0)
+        return null;
+    const br = blatt.getBoundingClientRect();
+    if (!(br.width > 0 && br.height > 0))
+        return null;
+    const liste = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    const boxen = liste.length ? liste : [range.getBoundingClientRect()].filter((r) => r.width > 0 && r.height > 0);
+    if (!boxen.length)
+        return null;
+    const in01 = (n) => Math.min(1, Math.max(0, n));
+    const x1 = in01((Math.min(...boxen.map((r) => r.left)) - br.left) / br.width);
+    const y1 = in01((Math.min(...boxen.map((r) => r.top)) - br.top) / br.height);
+    const x2 = in01((Math.max(...boxen.map((r) => r.right)) - br.left) / br.width);
+    const y2 = in01((Math.max(...boxen.map((r) => r.bottom)) - br.top) / br.height);
+    if (!(x2 > x1 && y2 > y1))
+        return null;
+    return { seite, bereich: { x: x1, y: y1, b: x2 - x1, h: y2 - y1 }, text, format: form(seite) };
+}
+const ZOOM_SCHRITT = 25;
+const ZOOM_MIN = 50;
+const ZOOM_MAX = 300;
+/** Wheel units per zoom step: one notch of a mouse wheel is 100, a pinch adds up small ones. */
+const RAD_RASTE = 100;
+/**
+ * Ctrl+wheel and pinch (Chromium sends a pinch as Ctrl+wheel) as zoom steps (PZ1): a step is
+ * `ZOOM_SCHRITT` like the buttons. What does not make a step yet stays in `rest`.
+ */
+export function radSchritte(rest, deltaY, deltaMode = 0) {
+    // Lines and pages instead of pixels: a notch is about three lines.
+    const summe = rest + deltaY * (deltaMode === 1 ? 33 : deltaMode === 2 ? 300 : 1);
+    const schritte = Math.trunc(summe / RAD_RASTE);
+    return { schritte: -schritte, rest: summe - schritte * RAD_RASTE };
+}
+/** A page at 100 % is at most this wide: on a wide screen it would show only a strip. */
+const BLATT_MAX = 900;
+function innerhalb(seite, seiten) {
+    return Math.min(Math.max(1, seite), Math.max(1, seiten));
+}
+/** One switch of the bar: a symbol, its name as tooltip and for the screen reader. */
+function Schalter({ name, symbol, an, onClick }) {
+    return (_jsx("button", { type: "button", "aria-label": name, title: name, "aria-pressed": an, onClick: onClick, children: _jsx(SymbolBild, { name: symbol }) }));
+}
+/** The outline, a level at a time; an entry with children folds open (F45). */
+function Inhalt({ eintraege, gehe }) {
+    return (_jsx("ul", { children: eintraege.map((e, i) => {
+            const titel = e.seite === null ? (_jsx("span", { className: "gedaempft", children: e.titel })) : (_jsx("button", { type: "button", className: "verweis", onClick: () => gehe(e.seite), children: e.titel }));
+            return (_jsx("li", { children: e.unter.length ? (_jsxs("details", { children: [_jsx("summary", { children: titel }), _jsx(Inhalt, { eintraege: e.unter, gehe: gehe })] })) : (titel) }, i));
+        }) }));
+}
+/**
+ * A PDF, every page below the other as in a PDF viewer (0.6, T2), as wide as the panel; only the
+ * pages near the view are drawn. Comes up at `seite` and never moves by itself: only a new jump
+ * (`sprung.nr`) or his own scrolling, paging and zoom do. An error goes to `onFehler`: an exam
+ * then runs on its task text, the clock does not depend on this.
+ */
+export function PdfFenster({ datei, seite: start, sprung, onFehler, imFenster = false, lesen, schreiben, notizenLesen, notizSetzen, kennung, cortex, brett, onAusschnitt, kopf, melden = true, }) {
+    const effektivLesen = lesen ?? pdfLesen;
+    const effektivSchreiben = schreiben ?? (lesen ? undefined : pdfSchreiben);
+    const kannSchreiben = effektivSchreiben !== undefined;
+    const [dokument, setDokument] = useState(null);
+    // Counts up to open the file again, after a write while it stays open.
+    const [ladung, setLadung] = useState(0);
+    const [gliederung, setGliederung] = useState([]);
+    const [inhaltOffen, setInhaltOffen] = useState(false);
+    const [seite, setSeite] = useState(start);
+    // For the scroll handler: which page he went to last, before the render that shows it.
+    const seiteRef = useRef(seite);
+    seiteRef.current = seite;
+    const [eingabe, setEingabe] = useState(String(start));
+    const [zoom, setZoom] = useState(100);
+    const [werkzeug, setWerkzeug] = useState("aus");
+    const [breite, setBreite] = useState(0);
+    const w = (Math.min(breite, BLATT_MAX) * zoom) / 100;
+    const [marke, setMarke] = useState(null);
+    // The page last drawn: a mark scrolls into view only once its page has its size.
+    const [gezeichnet, setGezeichnet] = useState(0);
+    const gescrollt = useRef(0);
+    const flaeche = useRef(null);
+    const fensterRef = useRef(null);
+    const fehlerMelden = useRef(onFehler);
+    fehlerMelden.current = onFehler;
+    const schreibenRef = useRef(effektivSchreiben);
+    schreibenRef.current = effektivSchreiben;
+    const lesenRef = useRef(effektivLesen);
+    lesenRef.current = effektivLesen;
+    // Read when the file is written, not when it was opened: the whiteboard beside it can come later.
+    const brettRef = useRef({});
+    brettRef.current = { ...(cortex ? { cortex } : {}), ...(brett ? { brett } : {}) };
+    const werkzeugRef = useRef(werkzeug);
+    werkzeugRef.current = werkzeug;
+    // The pages near the view, the shape (height per width) of those drawn, and the width each canvas was drawn at.
+    const [nahe, setNahe] = useState(new Set());
+    const [formate, setFormate] = useState({});
+    const [seitenLinks, setSeitenLinks] = useState({});
+    const linksGeladen = useRef(new Set());
+    const gemalt = useRef(new Map());
+    // Where he reads: the page at the top of the view and how far down it. When a zoom or a page
+    // drawn in its real shape moves the pages, the view stays there (WebKit has no scroll anchoring).
+    const anker = useRef({ seite: start, anteil: 0 });
+    // shortcut: a page not drawn yet takes the shape of the first one drawn; a PDF of mixed formats moves a little as it draws.
+    const form = (n) => formate[n] ?? Object.values(formate)[0] ?? Math.SQRT2;
+    /** Saves his annotations; `stand` is the version they were made from, then the one written. True when it wrote. */
+    async function speichereDokument(d, ziel, wo, stand) {
+        const schreiber = schreibenRef.current;
+        if (!schreiber)
+            return false;
+        const gespeichert = await d.speichere?.();
+        if (!gespeichert)
+            return false;
+        let daten = gespeichert.daten;
+        let neuerStand;
+        // Only a final failure gives the strokes back; a retry that lands must not log them twice.
+        try {
+            neuerStand = await pdfVersion(daten);
+            try {
+                await schreiber(ziel, daten, await stand.wert);
+            }
+            catch (e) {
+                // Someone else saved the file since it was read (0.7, C2): his strokes go onto that version.
+                if (!String(e).includes("inzwischen geändert") || !d.legeAuf)
+                    throw e;
+                const frisch = await lesenRef.current(ziel);
+                // pdf.js takes the buffer over, so the version is named before.
+                const frischerStand = await pdfVersion(frisch);
+                daten = await d.legeAuf(frisch);
+                neuerStand = await pdfVersion(daten);
+                await schreiber(ziel, daten, frischerStand);
+            }
+        }
+        catch (e) {
+            // Not on disk: the strokes stay to be saved, the next save tries again.
+            gespeichert.gescheitert();
+            throw e;
+        }
+        stand.wert = Promise.resolve(neuerStand);
+        for (const { seite, werkzeug } of gespeichert.gezeichnet) {
+            await protokolliere({
+                art: "wb_pdf_gezeichnet",
+                seite,
+                werkzeug: werkzeug === "marker" ? "textmarker" : werkzeug,
+                ...wo,
+                ...brettRef.current,
+            });
+        }
+        return true;
+    }
+    useEffect(() => {
+        let aktuell = true;
+        let offen = null;
+        // One save after the other: closing the window and closing the view can ask at once.
+        let speichern = Promise.resolve();
+        // Taken when the file opens: on a switch of `datei` the save runs after the new render and must still name the old PDF.
+        const wo = kennung ? { datei: kennung } : { quelle: datei };
+        const stand = { wert: Promise.resolve("") };
+        // Written while it stays open: it opens again from the file, else the strokes it saved would
+        // be laid onto a newer version a second time.
+        const sichern = (d) => (speichern = speichern
+            .then(async () => {
+            if ((await speichereDokument(d, datei, wo, stand)) && aktuell)
+                setLadung((n) => n + 1);
+        })
+            .catch((e) => fehlerMelden.current(String(e))));
+        let zu = null;
+        // Without a new mount (Sitzung) a new file must not keep the pictures and shapes of the old one.
+        gemalt.current.clear();
+        linksGeladen.current.clear();
+        setSeitenLinks({});
+        setFormate({});
+        setNahe(new Set());
+        effektivLesen(datei)
+            .then((daten) => {
+            // Hashed beside the opening, which need not wait; WebCrypto copies the bytes before pdf.js takes them.
+            stand.wert = pdfVersion(daten);
+            return ladePdf(daten);
+        })
+            .then((d) => {
+            if (!aktuell) {
+                d.schliesse();
+                return;
+            }
+            offen = d;
+            // Registered like an open note, so closing the app waits for the write (`onCloseRequested`).
+            if (schreibenRef.current)
+                zu = notizOeffnen(`pdf:${datei}`, { sofort: () => sichern(d) });
+            d.werkzeug?.(schreibenRef.current ? werkzeugRef.current : "aus");
+            setDokument(d);
+            setSeite((s) => innerhalb(s, d.seiten));
+            // Without an outline the PDF just has no list; that is no error.
+            d.gliederung?.().then((g) => aktuell && setGliederung(g), () => { });
+        })
+            .catch((e) => aktuell && fehlerMelden.current(String(e)));
+        return () => {
+            aktuell = false;
+            const zuSchliessen = offen;
+            if (!zuSchliessen)
+                return;
+            // `zu` saves at once through `sofort`, which sets `speichern`.
+            zu?.();
+            void speichern.finally(() => zuSchliessen.schliesse());
+        };
+    }, [datei, ladung]);
+    // Esc puts the pen or marker down, like the whiteboard's tools (F30), unless a field takes the key.
+    useEffect(() => {
+        const taste = (e) => {
+            if (e.key !== "Escape" || e.defaultPrevented || istTextfeld(e.target))
+                return;
+            setWerkzeug("aus");
+            dokument?.werkzeug?.("aus");
+        };
+        window.addEventListener("keydown", taste);
+        return () => window.removeEventListener("keydown", taste);
+    }, [dokument]);
+    function waehleWerkzeug(ziel) {
+        const neu = werkzeug === ziel ? "aus" : ziel;
+        setWerkzeug(neu);
+        dokument?.werkzeug?.(neu);
+        if (neu !== "aus") {
+            setSchneiden(false);
+            setNotieren(false);
+        }
+    }
+    // Notes (P2) go through the core by the PDF's `quelle`, or through custom Datei-Vault handlers.
+    const mitNotizen = !lesen || Boolean(notizenLesen && notizSetzen);
+    const [notieren, setNotieren] = useState(false);
+    // The page of a note begun: it stays while he scrolls away, so what he typed is not lost.
+    const [entwurfSeite, setEntwurfSeite] = useState(null);
+    const [notizStart, setNotizStart] = useState(null);
+    const notizNr = useRef(0);
+    const [notizen, neueNotiz] = useNotizen(mitNotizen ? datei : null, sprung?.nr, notizenLesen);
+    const mitBrett = Boolean(onAusschnitt);
+    // Register highlight (color) and note actions for the floating text-selection toolbar.
+    useEffect(() => {
+        const el = fensterRef.current;
+        if (!el || !kannSchreiben)
+            return;
+        return registriereAuswahlAktionen(el, {
+            farben: PDF_MARKER_FARBEN,
+            markiere: (farbe) => {
+                if (!farbe)
+                    return;
+                void dokument?.markiereAuswahl?.(farbe);
+            },
+            notiz: mitNotizen
+                ? (rahmen, ziel) => {
+                    const blattEl = ziel?.closest(".pdf-blatt") ?? blatt(seiteRef.current);
+                    const s = Number(blattEl?.dataset.seite) || seiteRef.current;
+                    const br = blattEl?.getBoundingClientRect();
+                    const in01 = (v) => Math.min(1, Math.max(0, v));
+                    const x = br && br.width > 0 ? in01((rahmen.x + rahmen.b - br.left) / br.width) : 0.5;
+                    const y = br && br.height > 0 ? in01((rahmen.y - br.top) / br.height) : 0.5;
+                    if (werkzeugRef.current !== "aus") {
+                        setWerkzeug("aus");
+                        dokument?.werkzeug?.("aus");
+                    }
+                    setSchneiden(false);
+                    setNotieren(false);
+                    setEntwurfSeite(s);
+                    setNotizStart({ seite: s, x, y, nr: ++notizNr.current });
+                }
+                : undefined,
+            // Without a drag the text lands in the middle of the board.
+            whiteboard: mitBrett ? () => gibTextAbRef.current(null) : undefined,
+        });
+    }, [dokument, kannSchreiben, mitNotizen, mitBrett]);
+    // "Ausschnitt" (A8): the frame he draws on the page, in shares of it, and the frame in his hand.
+    const [schneiden, setSchneiden] = useState(false);
+    const [auswahl, setAuswahl] = useState(null);
+    const [getragen, setGetragen] = useState(null);
+    const anfang = useRef(null);
+    const griff = useRef(null);
+    // A frame goes over once: the click that follows a drag may come while its text is still read.
+    const abgegeben = useRef(false);
+    const gewaehlt = schneiden ? auswahl : null;
+    // In shares of the page the plane lies on, which is the page under the pointer.
+    const anteil = (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const in01 = (n) => Math.min(1, Math.max(0, n));
+        return [in01((e.clientX - r.left) / (r.width || 1)), in01((e.clientY - r.top) / (r.height || 1))];
+    };
+    function rahme(e) {
+        const a = anfang.current;
+        if (!a)
+            return;
+        const [x, y] = anteil(e);
+        const [ax, ay] = a.punkt;
+        setAuswahl({ seite: a.seite, bereich: { x: Math.min(ax, x), y: Math.min(ay, y), b: Math.abs(x - ax), h: Math.abs(y - ay) } });
+    }
+    async function gibAb(punkt) {
+        if (abgegeben.current || !gewaehlt || !dokument || !onAusschnitt)
+            return;
+        abgegeben.current = true;
+        const { seite: auf, bereich } = gewaehlt;
+        const { x, y, b, h } = bereich;
+        // A scan or a failed read has no text; the place still goes over.
+        const stuecke = await dokument.stuecke(auf).catch(() => []);
+        const drin = stuecke.filter((s) => s.x + s.b / 2 >= x && s.x + s.b / 2 <= x + b && s.y + s.h / 2 >= y && s.y + s.h / 2 <= y + h);
+        onAusschnitt({ seite: auf, bereich, text: drin.map((s) => s.str).join(" "), format: form(auf) }, punkt);
+        setAuswahl(null);
+        setSchneiden(false);
+    }
+    // Dragging a selected text paragraph from the PDF's text layer onto the whiteboard (0.7, I5).
+    const [textAuswahl, setTextAuswahl] = useState(null);
+    // Ctrl held: the selected text can be dragged onto the whiteboard.
+    useEffect(() => {
+        const setze = (e) => void document.documentElement.classList.toggle("strg-gedrueckt", e.ctrlKey);
+        const los = () => document.documentElement.classList.remove("strg-gedrueckt");
+        window.addEventListener("keydown", setze);
+        window.addEventListener("keyup", setze);
+        window.addEventListener("blur", los);
+        return () => {
+            window.removeEventListener("keydown", setze);
+            window.removeEventListener("keyup", setze);
+            window.removeEventListener("blur", los);
+        };
+    }, []);
+    const formRef = useRef(form);
+    formRef.current = form;
+    const textZiehbar = Boolean(onAusschnitt) && !schneiden && !notieren && werkzeug === "aus";
+    useEffect(() => {
+        if (!textZiehbar) {
+            setTextAuswahl(null);
+            return;
+        }
+        const pruefe = () => setTextAuswahl(auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current));
+        pruefe();
+        document.addEventListener("selectionchange", pruefe);
+        return () => document.removeEventListener("selectionchange", pruefe);
+    }, [textZiehbar, datei]);
+    function gibTextAb(punkt) {
+        if (!textAuswahl || !onAusschnitt)
+            return;
+        const stelle = textAuswahl;
+        setTextAuswahl(null);
+        document.getSelection()?.removeAllRanges();
+        onAusschnitt(stelle, punkt);
+    }
+    const gibTextAbRef = useRef(gibTextAb);
+    gibTextAbRef.current = gibTextAb;
+    function ziehGriff(abgeben) {
+        return {
+            onPointerDown: (e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                griff.current = { x: e.clientX, y: e.clientY, gezogen: false };
+            },
+            onPointerMove: (e) => {
+                const g = griff.current;
+                if (!g || (!g.gezogen && Math.hypot(e.clientX - g.x, e.clientY - g.y) < ZIEH_MIN))
+                    return;
+                g.gezogen = true;
+                setGetragen({ x: e.clientX, y: e.clientY });
+            },
+            onPointerUp: (e) => {
+                setGetragen(null);
+                if (griff.current?.gezogen)
+                    abgeben({ x: e.clientX, y: e.clientY });
+            },
+            onPointerCancel: () => {
+                griff.current = null;
+                setGetragen(null);
+            },
+            // The click after a drag is the drag's own; a click alone (or Enter) lays it without a place.
+            onClick: () => {
+                const gezogen = griff.current?.gezogen;
+                griff.current = null;
+                if (!gezogen)
+                    abgeben(null);
+            },
+        };
+    }
+    // Ctrl+wheel and pinch zoom the page, the plain wheel scrolls. A listener of its own: React's
+    // wheel handlers are passive and could not keep the window from zooming itself (PZ1).
+    useEffect(() => {
+        const el = flaeche.current;
+        if (!el)
+            return;
+        let rest = 0;
+        const beimRad = (e) => {
+            if (!e.ctrlKey)
+                return;
+            e.preventDefault();
+            const r = radSchritte(rest, e.deltaY, e.deltaMode);
+            rest = r.rest;
+            if (r.schritte)
+                setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + r.schritte * ZOOM_SCHRITT)));
+        };
+        el.addEventListener("wheel", beimRad, { passive: false });
+        return () => el.removeEventListener("wheel", beimRad);
+    }, []);
+    useEffect(() => {
+        const el = flaeche.current;
+        if (!el)
+            return;
+        const messen = () => setBreite(el.clientWidth);
+        messen();
+        if (typeof ResizeObserver === "undefined")
+            return;
+        const beobachter = new ResizeObserver(messen);
+        beobachter.observe(el);
+        return () => beobachter.disconnect();
+    }, []);
+    const blatt = (n) => flaeche.current?.querySelector(`.pdf-blatt[data-seite="${n}"]`) ?? null;
+    const gehe = (s) => {
+        if (!dokument)
+            return;
+        const ziel = innerhalb(s, dokument.seiten);
+        anker.current = { seite: ziel, anteil: 0 };
+        seiteRef.current = ziel;
+        setSeite(ziel);
+        const b = blatt(ziel);
+        if (b)
+            flaeche.current?.scrollTo?.({ top: b.offsetTop });
+    };
+    // Keyed on `nr`: the caller renders the jump anew with every render of its own, and an equal
+    // jump must not pull him back to its page (F36, F44).
+    useEffect(() => {
+        if (sprung && dokument)
+            gehe(sprung.seite);
+    }, [sprung?.nr, dokument]);
+    // Keyed on `nr` as well: the search runs once per command.
+    useEffect(() => {
+        // The mark of the last command goes at once, not only when the new search is done.
+        setMarke(null);
+        const m = sprung?.markiere;
+        if (!m || !sprung || !dokument)
+            return;
+        const auf = innerhalb(sprung.seite, dokument.seiten);
+        let aktuell = true;
+        (m.text ? dokument.stuecke(auf).then((s) => finde(s, m.text)) : Promise.resolve(null))
+            .then((treffer) => {
+            if (aktuell)
+                setMarke({ nr: sprung.nr, seite: auf, markierung: { ...m, gefunden: !m.text || treffer !== null }, treffer: treffer ?? [] });
+        })
+            .catch((e) => aktuell && fehlerMelden.current(String(e)));
+        return () => {
+            aktuell = false;
+        };
+    }, [sprung?.nr, dokument]);
+    const sichtbar = marke && marke.seite === seite ? marke : null;
+    useEffect(() => setEingabe(String(seite)), [seite]);
+    // Where the learner reads, for a tutor outside the app (`wo_bin_ich`), with the mark while it is on screen.
+    useEffect(() => {
+        if (!melden)
+            return;
+        meldePdf(sichtbar ? { datei, seite, markierung: sichtbar.markierung } : { datei, seite }, imFenster);
+        return () => meldePdf(null, imFenster);
+    }, [datei, seite, sichtbar, imFenster, melden]);
+    // Internal link annotations for pages in or near view (0.8.9, A3, point 17).
+    useEffect(() => {
+        if (!dokument?.links)
+            return;
+        let aktuell = true;
+        for (const n of new Set([seite, ...nahe])) {
+            if (n < 1 || n > dokument.seiten || linksGeladen.current.has(n))
+                continue;
+            linksGeladen.current.add(n);
+            dokument.links(n).then((ls) => aktuell && ls.length > 0 && setSeitenLinks((alt) => ({ ...alt, [n]: ls })), () => { });
+        }
+        return () => {
+            aktuell = false;
+        };
+    }, [dokument, seite, nahe]);
+    useLayoutEffect(() => {
+        const el = flaeche.current;
+        // Back to where he read, after the pages changed size.
+        const a = blatt(anker.current.seite);
+        if (el && a)
+            el.scrollTop = a.offsetTop + anker.current.anteil * a.offsetHeight;
+    }, [w, formate, dokument]);
+    useEffect(() => {
+        const el = flaeche.current;
+        const ziel = sichtbar && blatt(sichtbar.seite)?.querySelector(".pdf-marke");
+        if (!sichtbar || !el || !ziel || gezeichnet !== sichtbar.seite || gescrollt.current === sichtbar.nr)
+            return;
+        gescrollt.current = sichtbar.nr;
+        const r = ziel.getBoundingClientRect();
+        const f = el.getBoundingClientRect();
+        el.scrollTo?.({
+            top: el.scrollTop + r.top - f.top - (el.clientHeight - r.height) / 2,
+            left: el.scrollLeft + r.left - f.left - (el.clientWidth - r.width) / 2,
+        });
+    }, [sichtbar, gezeichnet]);
+    useEffect(() => {
+        const el = flaeche.current;
+        if (!el || !dokument || typeof IntersectionObserver === "undefined")
+            return;
+        const beobachter = new IntersectionObserver((eintraege) => setNahe((alt) => {
+            const n = new Set(alt);
+            for (const e of eintraege) {
+                const s = Number(e.target.dataset.seite);
+                if (e.isIntersecting)
+                    n.add(s);
+                else
+                    n.delete(s);
+            }
+            return n;
+        }), 
+        // A screen ahead and behind, so a page is drawn before it scrolls in.
+        { root: el, rootMargin: "100% 0px" });
+        el.querySelectorAll(".pdf-blatt").forEach((b) => beobachter.observe(b));
+        return () => beobachter.disconnect();
+    }, [dokument]);
+    useEffect(() => {
+        const el = flaeche.current;
+        if (!dokument || !el || w <= 0)
+            return;
+        const fertig = gemalt.current;
+        // A drawn page holds megabytes: out of sight it gives them back and keeps its box.
+        for (const s of [...fertig.keys()].filter((s) => !nahe.has(s))) {
+            dokument.seiteEntfernen?.(s);
+            const c = el.querySelector(`[data-seite="${s}"] canvas`);
+            if (c)
+                c.width = c.height = 0;
+            fertig.delete(s);
+        }
+        let aktuell = true;
+        // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
+        (async () => {
+            for (const s of [...nahe].sort((a, b) => a - b)) {
+                const c = el.querySelector(`[data-seite="${s}"] canvas`);
+                if (!c || fertig.get(s) === w)
+                    continue;
+                await dokument.zeichne(s, c, w);
+                if (!aktuell)
+                    return;
+                fertig.set(s, w);
+                setGezeichnet(s);
+                const f = c.height / c.width;
+                // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
+                if (f > 0)
+                    setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
+            }
+        })().catch((e) => aktuell && fehlerMelden.current(String(e)));
+        return () => {
+            aktuell = false;
+        };
+    }, [dokument, nahe, w]);
+    /**
+     * The page being read is the one most of which is in view, as in pdf.js's viewer; of pages in view
+     * alike (small ones, the end of the file) the one he went to stays, else the upper one.
+     */
+    function folgeScroll() {
+        const el = flaeche.current;
+        if (!el)
+            return;
+        const oben = el.scrollTop;
+        const unten = oben + el.clientHeight;
+        const zuSehen = (b) => Math.min(unten, b.offsetTop + b.offsetHeight) - Math.max(oben, b.offsetTop);
+        // Starting from the page he went to: another takes over only with more of it in view.
+        const jetzt = blatt(seiteRef.current);
+        let s = seiteRef.current;
+        let meist = jetzt ? zuSehen(jetzt) : -1;
+        let anker1;
+        el.querySelectorAll(".pdf-blatt").forEach((b) => {
+            const sicht = zuSehen(b);
+            if (sicht > meist) {
+                meist = sicht;
+                s = Number(b.dataset.seite);
+            }
+            if (b.offsetTop <= oben)
+                anker1 = b;
+        });
+        if (anker1)
+            anker.current = { seite: Number(anker1.dataset.seite), anteil: (oben - anker1.offsetTop) / (anker1.offsetHeight || 1) };
+        setSeite(s);
+    }
+    const seiten = dokument?.seiten ?? 0;
+    function onTaste(e) {
+        if (e.target.closest("input, textarea"))
+            return;
+        if (e.key === "PageDown")
+            gehe(seite + 1);
+        else if (e.key === "PageUp")
+            gehe(seite - 1);
+        else
+            return;
+        e.preventDefault();
+    }
+    function uebernimm() {
+        const n = Number(eingabe);
+        if (Number.isInteger(n) && n > 0)
+            gehe(n);
+        else
+            setEingabe(String(seite));
+    }
+    const rahmen = marke && (marke.markierung.bereich ?? umrahme(marke.treffer));
+    return (_jsxs("section", { className: "pdf-fenster", ref: fensterRef, "aria-label": `PDF ${datei}`, onKeyDown: onTaste, children: [_jsxs("div", { className: "pdf-leiste", children: [_jsx("button", { "aria-label": "Vorherige Seite", title: "Vorherige Seite", disabled: seite <= 1, onClick: () => gehe(seite - 1), children: "\u2039" }), _jsx("input", { inputMode: "numeric", value: eingabe, "aria-label": "Seite", onChange: (e) => setEingabe(e.target.value), onBlur: uebernimm, onKeyDown: (e) => {
+                            if (e.key === "Enter")
+                                uebernimm();
+                        } }), _jsxs("span", { className: "gedaempft", children: ["/ ", seiten || "…"] }), _jsx("button", { "aria-label": "N\u00E4chste Seite", title: "N\u00E4chste Seite", disabled: seite >= seiten, onClick: () => gehe(seite + 1), children: "\u203A" }), gliederung.length > 0 && _jsx(Schalter, { name: "Inhaltsverzeichnis", symbol: "inhalt", an: inhaltOffen, onClick: () => setInhaltOffen(!inhaltOffen) }), (kannSchreiben || onAusschnitt) && (_jsx(Schalter, { name: "Ausw\u00E4hlen: klicken, Text markieren, scrollen", symbol: "zeiger", an: werkzeug === "aus" && !schneiden && !notieren, onClick: () => {
+                            // Puts every tool down: the pointer is his again.
+                            if (werkzeug !== "aus")
+                                waehleWerkzeug(werkzeug);
+                            setSchneiden(false);
+                            setNotieren(false);
+                        } })), kannSchreiben && (_jsxs(_Fragment, { children: [_jsx(Schalter, { name: "Textmarker", symbol: "textmarker", an: werkzeug === "marker", onClick: () => waehleWerkzeug("marker") }), _jsx(Schalter, { name: "Stift", symbol: "stift", an: werkzeug === "stift", onClick: () => waehleWerkzeug("stift") })] })), onAusschnitt && (_jsx(Schalter, { name: "Ausschnitt: eine Stelle einrahmen und aufs Whiteboard ziehen", symbol: "ausschnitt", an: schneiden, onClick: () => {
+                            // The pen of the PDF and the frame both take the pointer on the page: one at a time.
+                            if (!schneiden && werkzeug !== "aus")
+                                waehleWerkzeug(werkzeug);
+                            setAuswahl(null);
+                            setSchneiden(!schneiden);
+                            setNotieren(false);
+                        } })), mitNotizen && kannSchreiben && (_jsx(Schalter, { name: "Notiz: an eine Stelle setzen, mit @Tutor fragst du den Tutor", symbol: "notizen", an: notieren, onClick: () => {
+                            // One thing at a time takes the pointer on the page.
+                            if (!notieren && werkzeug !== "aus")
+                                waehleWerkzeug(werkzeug);
+                            setSchneiden(false);
+                            setNotieren(!notieren);
+                        } })), _jsxs("span", { className: "pdf-zoom", children: [_jsx("button", { "aria-label": "Kleiner", title: "Kleiner", disabled: zoom <= ZOOM_MIN, onClick: () => setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_SCHRITT)), children: "\u2212" }), _jsxs("span", { children: [zoom, " %"] }), _jsx("button", { "aria-label": "Gr\u00F6\u00DFer", title: "Gr\u00F6\u00DFer", disabled: zoom >= ZOOM_MAX, onClick: () => setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_SCHRITT)), children: "+" })] }), kopf] }), inhaltOffen && (_jsx("nav", { className: "pdf-inhalt", "aria-label": "Inhaltsverzeichnis", children: _jsx(Inhalt, { eintraege: gliederung, gehe: gehe }) })), _jsxs("div", { className: "pdf-flaeche", ref: flaeche, tabIndex: 0, "aria-label": "Seiten des PDF", onScroll: folgeScroll, children: [!dokument && _jsx("p", { className: "gedaempft klein", children: "Das PDF wird geladen \u2026" }), Array.from({ length: seiten }, (_, i) => {
+                        const n = i + 1;
+                        // What lies on a page (marks, notes, the frame) is drawn on every page in view, over its canvas.
+                        const auf = dokument && (n === seite || nahe.has(n) || ((notieren || notizStart?.seite === n) && n === entwurfSeite));
+                        return (_jsxs("div", { className: "pdf-blatt", "data-seite": n, style: { width: w, height: w * form(n) }, children: [_jsx("canvas", {}), auf && (_jsxs("div", { className: "pdf-auflage", children: [marke?.seite === n && marke.treffer.map((r, j) => _jsx("div", { className: "pdf-marke", style: lage(r), "aria-hidden": true }, j)), marke?.seite === n && rahmen && _jsx("div", { className: "pdf-marke pdf-rahmen", style: lage(rahmen), "aria-hidden": true }), (seitenLinks[n] ?? []).map((l, j) => (_jsx("button", { type: "button", className: "pdf-link", style: lage(l.bereich), "aria-label": `Zu Seite ${l.seite}`, onClick: () => gehe(l.seite) }, `l-${j}`))), mitNotizen && (_jsx(PdfNotizen, { datei: datei, seite: n, notizen: notizen, onNeu: neueNotiz, setzen: notieren, start: notizStart?.seite === n ? notizStart : null, notizSetzen: notizSetzen, wo: { ...(kennung ? { datei: kennung } : { quelle: datei }), ...brettRef.current }, onEntwurf: () => setEntwurfSeite(n), onGesetzt: () => {
+                                                setNotieren(false);
+                                                setNotizStart(null);
+                                            }, onFehler: (m) => fehlerMelden.current(m) })), schneiden && (_jsx("div", { className: "pdf-schnitt", onPointerDown: (e) => {
+                                                if (e.button !== 0)
+                                                    return;
+                                                e.currentTarget.setPointerCapture?.(e.pointerId);
+                                                anfang.current = { seite: n, punkt: anteil(e) };
+                                                abgegeben.current = false;
+                                                setAuswahl(null);
+                                            }, onPointerMove: rahme, onPointerUp: (e) => {
+                                                rahme(e);
+                                                anfang.current = null;
+                                                setAuswahl((a) => (a && a.bereich.b >= AUSSCHNITT_MIN && a.bereich.h >= AUSSCHNITT_MIN ? a : null));
+                                            }, onPointerCancel: () => {
+                                                anfang.current = null;
+                                                setAuswahl(null);
+                                            } })), gewaehlt?.seite === n && (_jsx("button", { type: "button", className: "pdf-auswahl", style: lage(gewaehlt.bereich), "aria-label": "Ausschnitt aufs Whiteboard legen", ...ziehGriff((p) => void gibAb(p)), children: "aufs Whiteboard ziehen" })), textAuswahl?.seite === n && (_jsx("button", { type: "button", className: "pdf-text-griff", 
+                                            // Lies over the selected text, unseen: with Ctrl held the text itself is grabbed (3. 12.).
+                                            style: {
+                                                left: `${textAuswahl.bereich.x * 100}%`,
+                                                top: `${textAuswahl.bereich.y * 100}%`,
+                                                width: `${textAuswahl.bereich.b * 100}%`,
+                                                height: `${textAuswahl.bereich.h * 100}%`,
+                                            }, "aria-label": "Textabsatz aufs Whiteboard ziehen (Strg gedr\u00FCckt halten)", 
+                                            // Keep the text selection intact while grabbing or clicking the handle.
+                                            onMouseDown: (e) => e.preventDefault(), ...ziehGriff(gibTextAb), children: "aufs Whiteboard ziehen" }))] }))] }, i));
+                    })] }), getragen && _jsx("div", { className: "pdf-getragen", style: { left: getragen.x, top: getragen.y }, "aria-hidden": true })] }));
+}

@@ -46,6 +46,7 @@ describe("the voice buttons in the tutor bar", () => {
     expect(gefuellt("links")).toBe(true);
     expect(gefuellt("rechts")).toBe(true);
     zeige();
+    expect(box.querySelector('[data-testid="live-punkt"]')).toBeNull();
     expect([...box.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["", ""]);
     expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("false");
   });
@@ -72,6 +73,8 @@ describe("the voice buttons in the tutor bar", () => {
     await act(async () => knopf(/^Live-Modus/).click());
     expect(invoke).toHaveBeenCalledWith("live_start", expect.anything());
     expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("true");
+    // LI1: on, the button carries its pulsing dot; off, it is gone.
+    expect(knopf(/^Live-Modus/).querySelector('[data-testid="live-punkt"]')).not.toBeNull();
     expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("true");
     expect(knopf(/^Vorlesen/).disabled).toBe(true);
   });

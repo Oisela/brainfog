@@ -1,0 +1,284 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chat, meldeSprecher, spricht } from "../brett/chat";
+import { AUS_NACH_STILLE, LIVE_REGELN_KEY, QUITTUNG_KEY, QUITTUNGEN, QUITTUNG_NACH_MS, gemerkteRegeln, gemerkterGespraechsweg, merkeGespraechsweg, merkeRegeln, neuerLive, } from "./live";
+/** The shell without microphone and speakers: `hoert` plays what the ear would report. */
+function attrappe() {
+    const a = {
+        hoert: (_m) => { },
+        gesprochen: [],
+        fertig: () => { },
+        start: vi.fn(async (_r, melde) => {
+            a.hoert = melde;
+        }),
+        stopp: vi.fn(async () => { }),
+        still: vi.fn(async () => {
+            a.fertig();
+        }),
+        sprich: vi.fn((satz, _seitMs) => new Promise((ja) => {
+            a.gesprochen.push(satz);
+            a.fertig = ja;
+        })),
+    };
+    return a;
+}
+const RUHE = { satz: null, frage: null, angehalten: false, spielt: null, weiter: null, stimme: null };
+beforeEach(() => {
+    localStorage.clear();
+    chat.setze(RUHE);
+});
+afterEach(() => {
+    meldeSprecher(null);
+    chat.setze(RUHE);
+});
+describe("the live mode", () => {
+    it("keeps the chain as default and speaks the answers after Gemini fell back", async () => {
+        expect(gemerkterGespraechsweg()).toBe("kette");
+        const chainApi = attrappe();
+        const chainLive = neuerLive(chainApi, () => true);
+        await chainLive.ein();
+        expect(chainApi.start).toHaveBeenCalledWith(null, expect.any(Function), "kette");
+        await chainLive.aus();
+        merkeGespraechsweg("gemini_live");
+        expect(gemerkterGespraechsweg()).toBe("gemini_live");
+        const api = attrappe();
+        const send = vi.fn(() => true);
+        const live = neuerLive(api, send);
+        await live.ein();
+        expect(api.start).toHaveBeenCalledWith(null, expect.any(Function), "gemini_live");
+        api.hoert({ art: "teil", text: "Wie viel?" });
+        expect(send).not.toHaveBeenCalled();
+        const ansage = "Weiter mit der Spracherkennung auf diesem Gerät.";
+        api.hoert({ art: "hinweis", text: ansage });
+        expect(live.zustand().hinweis).toBe(ansage);
+        api.hoert({ art: "gehoert", text: "Zweite Frage" });
+        expect(send).toHaveBeenCalledExactlyOnceWith("Zweite Frage");
+        // The answer of the fallback is spoken while live is on, not only after it was switched off.
+        void spricht("Die Antwort.");
+        await Promise.resolve();
+        expect(api.gesprochen).toEqual(["Die Antwort."]);
+        await live.aus();
+    });
+    it("speaks the steps of the whiteboard and the step waits until the sentence is said", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        expect(chat.zustand().stimme).toBe("hoert");
+        let gesagt = false;
+        const schritt = spricht("Das Feld zeigt nach außen.").then(() => (gesagt = true));
+        await Promise.resolve();
+        expect(api.gesprochen).toEqual(["Das Feld zeigt nach außen."]);
+        expect(chat.zustand().stimme).toBe("spricht");
+        expect(gesagt).toBe(false);
+        api.fertig();
+        await schritt;
+        expect(chat.zustand().stimme).toBe("hoert");
+    });
+    it("stops the voice when the step is cut off", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        const ende = new AbortController();
+        void spricht("Ein langer Satz.", ende.signal);
+        await Promise.resolve();
+        ende.abort();
+        expect(api.still).toHaveBeenCalled();
+    });
+    it("halts the whiteboard when he talks in and sends what he said", async () => {
+        const api = attrappe();
+        const gesendet = [];
+        const live = neuerLive(api, (t) => (gesendet.push(t), true));
+        await live.ein({ geduld: "geduldig", woerter: ["weil"], aus_nach_s: 60 });
+        expect(api.start.mock.calls[0][0]).toEqual({ geduld: "geduldig", woerter: ["weil"], aus_nach_s: 60 });
+        chat.setze({ spielt: { brett: "b", block: "k", kachel: "1" } });
+        api.hoert({ art: "beginnt" });
+        expect(chat.zustand().angehalten).toBe(true);
+        expect(chat.zustand().stimme).toBe("nimmt_auf");
+        api.hoert({ art: "gehoert", text: "Warum zeigt es nach außen?" });
+        expect(gesendet).toEqual(["Warum zeigt es nach außen?"]);
+        expect(chat.zustand().stimme).toBe("hoert");
+        // The question in between takes over from here and lets the board go on after the answer.
+        expect(chat.zustand().angehalten).toBe(true);
+    });
+    it("lets the whiteboard go on when it was only noise", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        chat.setze({ spielt: { brett: "b", block: "k", kachel: "1" } });
+        api.hoert({ art: "beginnt" });
+        api.hoert({ art: "nichts" });
+        expect(chat.zustand().angehalten).toBe(false);
+    });
+    it("never lets go of a pause it did not make", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        chat.setze({ angehalten: true });
+        api.hoert({ art: "beginnt" });
+        api.hoert({ art: "nichts" });
+        expect(chat.zustand().angehalten).toBe(true);
+    });
+    it("starts the set way again after the silence switched it off (LW1)", async () => {
+        merkeGespraechsweg("gemini_live");
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        api.hoert({ art: "aus" });
+        expect(live.zustand().hinweis).toBe(AUS_NACH_STILLE);
+        await live.ein();
+        expect(api.start).toHaveBeenLastCalledWith(null, expect.any(Function), "gemini_live");
+        expect(live.zustand().hinweis).toBe(null);
+    });
+    it("goes off after the silence and says why", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        api.hoert({ art: "aus" });
+        expect(live.zustand()).toEqual({ an: false, grund: "stille", teil: null, hinweis: AUS_NACH_STILLE, fehler: null });
+        expect(chat.zustand().stimme).toBe(null);
+        // Without the voice a step waits for its reading time again.
+        const ende = new AbortController();
+        ende.abort();
+        void spricht("Noch ein Satz.", ende.signal);
+        expect(api.sprich).not.toHaveBeenCalled();
+    });
+    it("goes off by the button and tells the shell", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        await live.aus();
+        expect(api.stopp).toHaveBeenCalled();
+        expect(live.zustand()).toEqual({ an: false, grund: "knopf", teil: null, hinweis: null, fehler: null });
+        api.hoert({ art: "gehoert", text: "zu spät" });
+        expect(live.zustand().an).toBe(false);
+    });
+    it("says why it could not start and stays off", async () => {
+        const api = attrappe();
+        api.start.mockRejectedValueOnce("Das Sprachmodell fehlt.");
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        expect(live.zustand()).toEqual({
+            an: false,
+            grund: "fehler",
+            teil: null,
+            hinweis: null,
+            fehler: "Das Sprachmodell fehlt.",
+        });
+        expect(chat.zustand().stimme).toBe(null);
+    });
+    it("streams live partial text while speaking and shows a fallback notice", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        api.hoert({ art: "beginnt" });
+        api.hoert({ art: "teil", text: "Was ist ein" });
+        expect(live.zustand().teil).toBe("Was ist ein");
+        api.hoert({ art: "gehoert", text: "Was ist ein Feld?" });
+        expect(live.zustand().teil).toBeNull();
+        api.hoert({ art: "hinweis", text: "ElevenLabs Scribe nicht verfügbar (kein Schlüssel) – höre lokal." });
+        expect(live.zustand().hinweis).toContain("höre lokal");
+        expect(live.zustand().an).toBe(true);
+    });
+    it("says so when no tutor listens", async () => {
+        const api = attrappe();
+        const live = neuerLive(api, () => false);
+        await live.ein();
+        api.hoert({ art: "beginnt" });
+        api.hoert({ art: "gehoert", text: "Hallo?" });
+        expect(live.zustand().fehler).toBe("Der Tutor ist hier gerade nicht da.");
+        expect(live.zustand().an).toBe(true);
+    });
+    it("remembers live rules as JSON and returns null when missing or broken", () => {
+        expect(gemerkteRegeln()).toBeNull();
+        localStorage.setItem(LIVE_REGELN_KEY, "{kaputt");
+        expect(gemerkteRegeln()).toBeNull();
+        localStorage.setItem(LIVE_REGELN_KEY, "[]");
+        expect(gemerkteRegeln()).toBeNull();
+        merkeRegeln({
+            geduld: "geduldig",
+            woerter: ["weil"],
+            aus_nach_s: 60,
+            unterbrechen: "leicht",
+            unterbrechen_erlaubt: false,
+        });
+        expect(gemerkteRegeln()).toEqual({
+            geduld: "geduldig",
+            woerter: ["weil"],
+            aus_nach_s: 60,
+            unterbrechen: "leicht",
+            unterbrechen_erlaubt: false,
+        });
+        localStorage.setItem(LIVE_REGELN_KEY, JSON.stringify({ unterbrechen: "laut", unterbrechen_erlaubt: "ja" }));
+        expect(gemerkteRegeln()).toBeNull();
+    });
+});
+describe("the acknowledgement while the tutor thinks (LF1)", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+    async function bereit() {
+        vi.useFakeTimers();
+        // The same object: `start` hands its ear to it.
+        const api = Object.assign(attrappe(), { vorbereiten: vi.fn(async (_s) => { }) });
+        const live = neuerLive(api, () => true);
+        await live.ein();
+        return { api, live };
+    }
+    it("comes only after the threshold, prepared at the start, and never twice the same in a row", async () => {
+        vi.spyOn(Math, "random").mockReturnValue(0);
+        const { api } = await bereit();
+        expect(api.vorbereiten).toHaveBeenCalledWith(QUITTUNGEN);
+        api.hoert({ art: "gehoert", text: "Was ist der Fluss?" });
+        vi.advanceTimersByTime(QUITTUNG_NACH_MS - 1);
+        expect(api.gesprochen).toEqual([]);
+        vi.advanceTimersByTime(1);
+        expect(api.gesprochen).toEqual([QUITTUNGEN[0]]);
+        // The time since his sentence ended goes along, for the log.
+        expect(api.sprich.mock.calls[0][1]).toBeGreaterThanOrEqual(QUITTUNG_NACH_MS);
+        api.fertig();
+        await vi.runAllTimersAsync();
+        api.hoert({ art: "gehoert", text: "Und warum?" });
+        vi.advanceTimersByTime(QUITTUNG_NACH_MS);
+        expect(api.gesprochen).toEqual([QUITTUNGEN[0], QUITTUNGEN[1]]);
+    });
+    it("is left out when the answer comes first, and the answer's first sound is measured", async () => {
+        const { api } = await bereit();
+        api.hoert({ art: "gehoert", text: "Was ist der Fluss?" });
+        vi.advanceTimersByTime(500);
+        void spricht("Der Fluss geht durch die Fläche.");
+        vi.advanceTimersByTime(2000);
+        expect(api.gesprochen).toEqual(["Der Fluss geht durch die Fläche."]);
+        expect(api.sprich.mock.calls[0][1]).toBe(500);
+        api.fertig();
+        await vi.runAllTimersAsync();
+        void spricht("Der zweite Satz.");
+        await vi.runAllTimersAsync();
+        expect(api.sprich.mock.calls[1][1]).toBeUndefined();
+    });
+    it("is dropped when he talks on, and lets an answer play right behind it", async () => {
+        const { api } = await bereit();
+        api.hoert({ art: "gehoert", text: "Also" });
+        vi.advanceTimersByTime(500);
+        api.hoert({ art: "beginnt" });
+        vi.advanceTimersByTime(2000);
+        expect(api.gesprochen).toEqual([]);
+        api.hoert({ art: "gehoert", text: "Also, was ist der Fluss?" });
+        vi.advanceTimersByTime(QUITTUNG_NACH_MS);
+        expect(api.gesprochen).toHaveLength(1);
+        void spricht("Der Fluss geht durch die Fläche.");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(api.gesprochen).toHaveLength(1);
+        api.fertig();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(api.gesprochen.at(-1)).toBe("Der Fluss geht durch die Fläche.");
+    });
+    it("stays silent when switched off", async () => {
+        localStorage.setItem(QUITTUNG_KEY, "aus");
+        const { api } = await bereit();
+        expect(api.vorbereiten).not.toHaveBeenCalled();
+        api.hoert({ art: "gehoert", text: "Was ist der Fluss?" });
+        vi.advanceTimersByTime(5000);
+        expect(api.gesprochen).toEqual([]);
+    });
+});
