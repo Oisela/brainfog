@@ -379,6 +379,41 @@ pub async fn wb_ab_kachel(
     .map_err(|e| e.to_string())
 }
 
+/// KW3: „Von hier weiter“ or „nochmal“ from the menu of big tile `nummer` (from 1), also in a
+/// lesson that ended.
+#[tauri::command]
+pub async fn wb_ab_punkt(
+    state: State<'_, AppState>,
+    brett: String,
+    nummer: usize,
+    nochmal: bool,
+) -> Result<(), String> {
+    bretter::plan::ab::ab_punkt(
+        &aktueller_vault(&state)?,
+        &brett,
+        bretter::plan::ab::WegBefehl { nummer, nochmal },
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// KW3: his words on a board with a lesson. A command on the way („von der Zwei weiter“) moves the
+/// lesson and comes back; anything else is `None` and goes to the tutor.
+#[tauri::command]
+pub async fn wb_weg_befehl(
+    state: State<'_, AppState>,
+    brett: String,
+    text: String,
+) -> Result<Option<bretter::plan::ab::WegBefehl>, String> {
+    bretter::plan::ab::befehl(
+        &aktueller_vault(&state)?,
+        &brett,
+        &text,
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// The `wb_…` events of one whiteboard in log order (0.6, A2): the app plays the block shown last.
 #[tauri::command]
 pub async fn wb_verlauf(state: State<'_, AppState>, id: String) -> Result<Vec<Event>, String> {

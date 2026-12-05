@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { flushSync } from "react-dom";
 import { chat, type ChatStand } from "../../brett/chat";
 import { Text } from "../../brett/karten";
-import { planDran } from "../../brett/lektion";
+import { planDran, wegBefehl } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { abonniereStift, hatNeueStriche, merkeStricheGesendet, stiftVorbereiten } from "../../brett/stift-bild";
 import { WEITER_BLOCK } from "../../brett/stand";
@@ -475,6 +475,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       if (!(await uebungFrage(ansatzBrett, { satz: t.trim() }))) setEingabe((jetzt) => jetzt || t);
       return;
     }
+    // KW3: „von der Zwei weiter“, „mach die Drei nochmal“ on a lesson board: the core takes it.
+    const brett = ref.current.kontext(null).brett?.id;
+    if (brett && t.trim() && !freiSteuerung.laeuft() && (await wegBefehl(brett, t))) return;
     // Only while his question still begins with what was put in.
     const v = vorlage.current;
     await sendeFrei(t.trim() ? t : STIFT_FRAGE, v && t.startsWith(v.text.trimEnd()) ? v.kennung : undefined);

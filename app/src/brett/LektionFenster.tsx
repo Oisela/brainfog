@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { neueId } from "./api";
 import {
-  abspiel,
+  ladeAbspiel,
   lektionApi,
+  merkeAbspiel,
   lektionFenster,
   plan,
   planWeiter,
@@ -382,13 +383,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       lektionFenster.schliesse(schluessel);
       // 0.8.9, H5: a preparation that built sections plays them; „Weiter“ then needs no model.
       // Only ready sections play; a step whose section is not ready falls to the model (`nochmal`).
-      if (v.abschnitte) {
-        const [alle, stand] = await Promise.all([
-          lektionApi.abschnitte(v.abschnitte),
-          lektionApi.vorbereitung(v.abschnitte, v.plan.schritte.length),
-        ]);
-        const bereit = alle.filter((a) => stand.abschnitte.some((s) => s.punkt === a.punkt && s.bereit));
-        if (bereit.length) abspiel.beginne(b.kopf.id, bereit);
+      if (v.abschnitte && (await ladeAbspiel(b.kopf.id, v.abschnitte, v.plan.schritte.length))) {
+        await merkeAbspiel(b.kopf.id, b.plan, v.abschnitte);
       }
       await plan.lies(b.kopf.id);
       // 0.8, I3: when the brain filled a prior-knowledge slip, Hans asks first before step 1.

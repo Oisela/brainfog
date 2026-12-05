@@ -19,6 +19,7 @@ import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
 import type { LektionPlan } from "../../../typen/LektionPlan";
 import type { LektionWunsch } from "../../../typen/LektionWunsch";
 import type { PlanStand } from "../../../typen/PlanStand";
+import type { WegBefehl } from "../../../typen/WegBefehl";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
 import type { Antwort } from "./LektionFenster";
 
@@ -515,6 +516,70 @@ export const abspiel = {
     kacheln.clear();
   },
 };
+
+/**
+ * The ready sections of the preparation `abschnitte` play on `brett` (0.8.9, H5), those before step
+ * `bis` only („Rest neu bauen“, KW3). Whether any play.
+ */
+export async function ladeAbspiel(brett: string, abschnitte: string, geplant: number, bis?: number | null): Promise<boolean> {
+  const [alle, stand] = await Promise.all([lektionApi.abschnitte(abschnitte), lektionApi.vorbereitung(abschnitte, geplant)]);
+  const bereit = alle.filter((a) => (bis == null || a.punkt < bis) && stand.abschnitte.some((s) => s.punkt === a.punkt && s.bereit));
+  if (bereit.length) abspiel.beginne(brett, bereit);
+  return bereit.length > 0;
+}
+
+/** KW3: the log keeps which sections the lesson `plan` plays, so it plays them taken up again, days later too. */
+export const merkeAbspiel = (brett: string, plan: string, abschnitte: string, bis?: number) =>
+  invoke("wb_protokoll", { ereignis: { art: "wb_abspiel", brett, plan, abschnitte, ...(bis == null ? {} : { bis }) } }).catch(() => {});
+
+/**
+ * KW3: after the core moved the lesson to tile `b.nummer` (menu or his words): sections play again
+ * without the model, a lesson whose playing was lost (restart, days later) gets it back. „Von hier
+ * weiter“ goes on after the tile; „nochmal“ plays its section from the start, else asks the model
+ * for the order of that dot again.
+ */
+export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi = tauriBrettApi): Promise<void> {
+  await plan.lies(brett);
+  const st = plan.stand(brett);
+  if (st?.abschnitte && !abspiele.has(brett)) await ladeAbspiel(brett, st.abschnitte, st.schritte.length, st.abspiel_bis);
+  const k = b.nummer - 1;
+  const a = abspiele.get(brett);
+  const ab = a?.abschnitte.find((x) => x.punkt === k);
+  if (a) {
+    sende(a.tafel, [{ maus: false }]);
+    Object.assign(a, { punkt: k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
+  }
+  if (b.nochmal && !ab) wieder.add(brett);
+  await planWeiter(brett, api);
+}
+
+/** KW3: menu of a big tile. The core moves the lesson, running or ended; then it goes on. */
+export async function abKachel(brett: string, nummer: number, nochmal: boolean, api: BrettApi = tauriBrettApi): Promise<void> {
+  await invoke("wb_ab_punkt", { brett, nummer, nochmal });
+  await nachWegBefehl(brett, { nummer, nochmal }, api);
+}
+
+/** KW3: his words before they go to the tutor; `true` when the core took them as a command on the way. */
+export async function wegBefehl(brett: string, text: string): Promise<boolean> {
+  const b = await invoke<WegBefehl | null>("wb_weg_befehl", { brett, text }).catch(() => null);
+  if (!b) return false;
+  await nachWegBefehl(brett, b);
+  return true;
+}
+
+/**
+ * KW3, „Rest neu bauen“ at tile `nummer`: its section and the later ones no longer play; the
+ * model explains them anew, starting with this tile.
+ */
+export async function restNeu(brett: string, nummer: number): Promise<void> {
+  const st = plan.stand(brett);
+  if (!st?.abschnitte) return;
+  const bis = nummer - 1;
+  await merkeAbspiel(brett, st.plan, st.abschnitte, bis);
+  const a = abspiele.get(brett);
+  if (a) a.abschnitte = a.abschnitte.filter((x) => x.punkt < bis);
+  await abKachel(brett, nummer, true);
+}
 
 /**
  * „Weiter“ in a played lesson: the next sentence of the section, else the next step with its
