@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import type { UeberStand } from "./coach";
@@ -23,6 +24,8 @@ interface Props {
   /** The misspelling selected for repair: the line offers „Das Wort stimmt“. */
   wort?: string | null;
   onWortStimmt?: () => void;
+  /** The microphone (DK1): next to the text it dictates into, so the hand stays near the page. */
+  diktat?: ReactNode;
 }
 
 /** What stands at the margin of the page: the assignment (list or form) or the words to practise. */
@@ -46,6 +49,7 @@ export function CoachZeile({
   uebenAnzahl = null,
   wort = null,
   onWortStimmt,
+  diktat,
 }: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
@@ -120,6 +124,7 @@ export function CoachZeile({
           {ueber.vorschlaege > 0 && `${ueber.vorschlaege} ${ueber.vorschlaege === 1 ? "Satz" : "Sätze"} zum Verschieben`}
         </span>
       )}
+      {diktat}
       <span className="schreiben-frei" />
       <span data-testid="coach-woerter">
         {woerterText(zaehlung)}
