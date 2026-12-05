@@ -30,6 +30,7 @@ mod vorlagen;
 mod vorschlaege;
 mod werkzeuge;
 mod zettel;
+mod zwischen;
 
 #[cfg(feature = "server")]
 mod http;
