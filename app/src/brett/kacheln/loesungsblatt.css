@@ -260,3 +260,26 @@
   color: var(--x3);
   min-width: 12em;
 }
+
+/* LZ1: a covered line of the prepared solution is a bar as long as a short formula; the
+   button below opens the next stage. */
+.lb-zeile.lb-verdeckt {
+  height: 1.4em;
+  margin: var(--s2) 15%;
+  background: var(--rule);
+  border-radius: var(--r-xs);
+}
+.lb-zeile.lb-verdeckt[data-schicht="ergebnis"] {
+  margin-inline: 30%;
+}
+.lb-aufdecken {
+  display: block;
+  margin: var(--s4) auto 0;
+  font: 500 var(--t-xs) var(--sans);
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+  padding: var(--s1) var(--s3);
+  cursor: pointer;
+}

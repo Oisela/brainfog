@@ -19,6 +19,14 @@ pub enum Wahl {
 }
 
 impl Wahl {
+    /// A free board: no subject, topic or lesson (where WB2 folds calculations).
+    pub fn frei(&self) -> bool {
+        match self {
+            Wahl::Da(k) => k.fach.is_none() && k.thema.is_none() && k.lektion.is_none(),
+            Wahl::Neu { thema, lektion, .. } => thema.is_none() && lektion.is_none(),
+        }
+    }
+
     pub fn id(&self) -> Option<&str> {
         match self {
             Wahl::Da(k) => Some(&k.id),

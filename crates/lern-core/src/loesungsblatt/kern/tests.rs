@@ -340,3 +340,72 @@ fn diverging_replacements_from_two_devices_never_go_back_to_an_older_version() {
         vec![a, fb]
     );
 }
+
+/// LZ1: a prepared sheet is uncovered line by line, logged, and a lost file version still has
+/// the lines open that the log uncovered.
+#[test]
+fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
+    let (_d, v) = vault();
+    let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap();
+    let zeile = |f: &str, schicht| Zeile {
+        id: Id::new(),
+        fassung: formel(f, Herkunft::Vorbereitet),
+        vorher: Vec::new(),
+        schicht: Some(schicht),
+        verdeckt: true,
+    };
+    let zeilen = vec![
+        zeile("$a$", Schicht::Ansatz),
+        zeile("$b$", Schicht::Zwischen),
+        zeile("$c$", Schicht::Zwischen),
+    ];
+    let ids: Vec<Id> = zeilen.iter().map(|z| z.id).collect();
+    let b = anlegen_vorbereitet(
+        &v,
+        "Blatt 8",
+        brett.id.parse().unwrap(),
+        Sprache::De,
+        None,
+        None,
+        vec![Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: Some("1".into()),
+            teil: None,
+            titel: Some("Weg".into()),
+            zeilen,
+        }],
+    )
+    .unwrap();
+    fn alle(b: &Loesungsblatt) -> Vec<&Zeile> {
+        b.abschnitte[0].zeilen.iter().collect()
+    }
+    assert_eq!(naechste_stufe(&alle(&b)), ids[..1]);
+    let gesichert = std::fs::read(datei_von(&v.path(ORDNER), b.id).unwrap().unwrap()).unwrap();
+
+    let (b2, offen) = aufdecken(&v, b.id, &ids[..1], Wie::Klick, jetzt()).unwrap();
+    assert_eq!(offen, ids[..1]);
+    assert_eq!(naechste_stufe(&alle(&b2)), ids[1..]);
+    // Already open: nothing more, no line in the log.
+    let (_, nichts) = aufdecken(&v, b.id, &ids[..1], Wie::Klick, jetzt()).unwrap();
+    assert!(nichts.is_empty());
+    let log: Vec<_> = protokoll::lesen(&v, Some(&brett.id))
+        .unwrap()
+        .into_iter()
+        .filter(|e| e["art"] == AUFGEDECKT)
+        .collect();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (&log[0]["wie"], &log[0]["zeilen"][0]),
+        (&json!("klick"), &json!(ids[0].to_string()))
+    );
+
+    // The file goes back to all covered (another device), the log keeps the first line open.
+    std::fs::write(
+        datei_von(&v.path(ORDNER), b.id).unwrap().unwrap(),
+        gesichert,
+    )
+    .unwrap();
+    assert!(lesen(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+    assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+}

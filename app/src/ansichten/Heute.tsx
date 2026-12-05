@@ -17,6 +17,7 @@ import { BisMorgen, Checkout } from "../tag/Checkout";
 import { Checkin } from "../tag/Checkin";
 import { HomeHeute } from "../tag/Home";
 import { PlanSeite } from "../tag/Plan";
+import { useNachVerlauf } from "./nachVerlauf";
 import "./heute.css";
 
 const TAGE = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
@@ -114,6 +115,15 @@ export function Heute() {
       aktuell = false;
     };
   }, [vault.root]);
+
+  // The ring, the due cards and the plan follow what is learned beside Home, not only the next
+  // visit (PF1). Reads again without touching the evening state of the effect above.
+  useNachVerlauf(() => {
+    faecherUebersicht().then(setDaten, () => {});
+    heuteLaden().then(setHeute, () => {});
+    faecherBereit().then(setBereit, () => {});
+    tauriWiederholenApi.heute().then((r) => setKarten(r.karten.length), () => {});
+  });
 
   const zeigeSchlussKnopf = Boolean(daten) && !fehler && !inRuhe && !abendOffen;
 

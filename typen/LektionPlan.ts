@@ -20,4 +20,8 @@ thema?: string,
  * The tutor's lesson sketch (LK1): what he wants to teach and how, six lines before the plan.
  * Optional: a plan without it runs as before.
  */
-skizze?: Lehrskizze, };
+skizze?: Lehrskizze, 
+/**
+ * The whole solution of an exercise, prepared covered (LZ1); laid on the sheet at Go.
+ */
+loesung?: unknown, };

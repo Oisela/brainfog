@@ -317,6 +317,15 @@ pub fn faecher_uebersicht_am(state: &AppState, heute: NaiveDate) -> Result<Ueber
     with_vault(state, |v| uebersicht::faecher(v, heute))
 }
 
+/// [`faecher_uebersicht_am`] for the app: what was learned at the whiteboard shows as a stage
+/// too (PF1). The plain function stays for the callers that mean the stage events only.
+pub fn faecher_uebersicht_jetzt(
+    state: &AppState,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Uebersicht, String> {
+    with_vault(state, |v| uebersicht::faecher_mit_tafel(v, jetzt))
+}
+
 /// The "bereit" ring of every subject with an exam date (0.8.5 K2, 0.8.7 A2).
 pub fn faecher_bereit_am(
     state: &AppState,
@@ -1201,7 +1210,7 @@ async fn anhang_bild(
 // async for the same reason as above: the overview walks every object in the vault.
 #[tauri::command]
 async fn faecher_uebersicht(state: State<'_, AppState>) -> Result<Uebersicht, String> {
-    faecher_uebersicht_am(&state, Local::now().date_naive())
+    faecher_uebersicht_jetzt(&state, Local::now().fixed_offset())
 }
 
 #[tauri::command]
@@ -1851,6 +1860,8 @@ pub fn run() {
             brett::brett_lektion,
             brett::loesungsblatt_lesen,
             brett::loesungsblatt_pdf_speichern,
+            brett::loesungsblatt_aufdecken,
+            brett::loesungsblatt_naechste_stufe,
             brett::loesungsblatt_notiz,
             brett::loesungsblatt_notiz_aendern,
             brett::wb_protokoll,

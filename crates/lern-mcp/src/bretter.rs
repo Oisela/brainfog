@@ -498,6 +498,13 @@ impl Werkzeuge {
                 platz::pruefe_merksatz(t).map_err(|f| format!("Fehler: `aendere`: {f}"))?;
             }
         }
+        // FG1: formulas laid together in one `brett_lege` stand as rows of one tile, sized as one
+        // by the placing below (a block folded its own in `richte_aufruf`).
+        if block.is_none() {
+            if let Some(neu) = bretter::formeln_falten(wahl.frei(), &ereignisse) {
+                ereignisse = neu;
+            }
+        }
         let neue = ereignisse
             .iter_mut()
             .filter(|ev| ev.get("art").and_then(Value::as_str) == Some("brett_lege"))
@@ -673,18 +680,34 @@ impl Werkzeuge {
             "elemente": elemente,
             "verbindungen": verbindungen,
         });
-        // On a free board the core folds plain formulas into one `rechnung`; those ids no longer
-        // lie, and the tutor must not point at them (WB2).
+        // Formulas folded into one tile (WB2 `rechnung`, FG1 `formel` with `zeilen`): those ids no
+        // longer lie, and the tutor must not point at them.
         if let (Some(ids), Ok(st)) = (
             a["elemente"].as_array(),
             bretter::lesen(&self.vault, &kopf.id),
         ) {
             if let Some((weg, rechnung)) = zusammengefasst(ids, &st) {
+                // FG1: the rows went into the first formula of the run, which still lies.
+                let formel = ids
+                    .iter()
+                    .find(|&i| {
+                        st.elemente.iter().any(|l| {
+                            l.element["id"] == *i
+                                && l.element["art"] == "formel"
+                                && l.element.get("zeilen").is_some()
+                        })
+                    })
+                    .cloned();
                 a["zusammengefasst"] = json!(weg);
-                if let Some(r) = rechnung {
-                    a["rechnung"] = r;
+                if let Some(k) = formel {
+                    a["kachel"] = k;
+                    a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen der Formel-Kachel `kachel`. Zeig auf eine Zeile mit `zeile` (ab 0).".into();
+                } else {
+                    if let Some(r) = rechnung {
+                        a["rechnung"] = r;
+                    }
+                    a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
                 }
-                a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
             }
         }
         if let Some(b) = block {
