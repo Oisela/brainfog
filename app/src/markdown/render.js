@@ -1,0 +1,218 @@
+import katex from "katex";
+import { Marked } from "marked";
+import { dateiname, istAnhangPfad } from "../bild/bild";
+import { MAKROS } from "../latex-makros";
+import { LruCache } from "./cache";
+import { linkZiel } from "./link-ziel";
+/** Vault text is data, not code: HTML is never passed through, only escaped. */
+function esc(s) {
+    return s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+/**
+ * Renders one formula. KaTeX's `trust` is the one place where it could emit more than
+ * plain math, so it only lets `\htmlClass{neu}` through (the new-term highlight). Board text from
+ * the model gets `keins` (nothing trusted), a board line `marken` (only its term marks `t-…`).
+ * `\href`, `\url`, `\htmlStyle`, `\htmlId`, `\htmlData` and `\includegraphics` stay off.
+ */
+export function renderFormel(quelle, anzeige, vertrauen = "neu") {
+    // Switching views re-renders the same lesson; KaTeX is the slow part, so remember it.
+    const schluessel = vertrauen + (anzeige ? "D" : "I") + quelle;
+    const bekannt = formelCache.get(schluessel);
+    if (bekannt !== undefined)
+        return bekannt;
+    const html = renderFormelNeu(quelle, anzeige, vertrauen);
+    formelCache.set(schluessel, html);
+    return html;
+}
+export const FORMEL_CACHE_MAX = 2000;
+export const formelCache = new LruCache(FORMEL_CACHE_MAX);
+// Term marks of a board line (`\htmlClass{t-<name>}`, docs/format/bretter.md), and nothing else.
+const MARKE = /^t-[a-z0-9-]+$/;
+const TRAUT = {
+    neu: (k) => k === "neu",
+    keins: () => false,
+    marken: (k) => MARKE.test(k),
+    // A line of a calculation while it changes: the formula engine marks what goes and what comes.
+    umformung: (k) => MARKE.test(k) || k === "f-weg" || k === "f-neu",
+};
+function katexOptionen(anzeige, werfen, vertrauen = "neu") {
+    return {
+        displayMode: anzeige,
+        throwOnError: werfen,
+        // Errors (and refused commands) show their source in the muted theme color,
+        // not KaTeX's default red.
+        errorColor: "var(--gedaempft)",
+        strict: "ignore",
+        trust: (ctx) => ctx.command === "\\htmlClass" && TRAUT[vertrauen](ctx.class),
+        macros: { ...MAKROS },
+        output: "htmlAndMathml",
+    };
+}
+/**
+ * What KaTeX says is wrong with a formula, `null` if nothing. The rendered formula only shows
+ * its source in muted color; the editor names the error while the formula is being typed.
+ */
+export function formelFehler(quelle, anzeige) {
+    try {
+        katex.renderToString(quelle, katexOptionen(anzeige, true));
+        return null;
+    }
+    catch (e) {
+        return e instanceof Error ? e.message : String(e);
+    }
+}
+function renderFormelNeu(quelle, anzeige, vertrauen) {
+    try {
+        return katex.renderToString(quelle, katexOptionen(anzeige, false, vertrauen));
+    }
+    catch {
+        // throwOnError:false covers parse errors; this catches the rest (e.g. too many
+        // macro expansions) so a bad formula never takes the view down.
+        return `<span class="katex-error">${esc(quelle)}</span>`;
+    }
+}
+// `$` is a dollar sign unless a formula can start here: no space after the opening
+// and before the closing `$`, and no digit right after it ("kostet $5 und $6").
+const INLINE_MUSTER = String.raw `\$(?![\s$])((?:\\[\s\S]|[^\\$])+?)(?<!\s)\$(?!\d)`;
+const INLINE = new RegExp(`^${INLINE_MUSTER}`);
+const INLINE_ANZEIGE = /^\$\$((?:\\[\s\S]|[^\\$]|\$(?!\$))+?)\$\$/;
+const LATEX_KLEIN = /^\\\((.+?)\\\)/s;
+const LATEX_BLOCK = /^\\\[(.+?)\\\]/s;
+const TEIL_MUSTER = new RegExp(String.raw `\$\$((?:\\[\s\S]|[^\\$]|\$(?!\$))+?)\$\$|${INLINE_MUSTER}`, "g");
+const TEIL_MUSTER_LATEX = new RegExp(String.raw `\$\$((?:\\[\s\S]|[^\\$]|\$(?!\$))+?)\$\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]|${INLINE_MUSTER}`, "g");
+const BLOCK = /^ {0,3}\$\$[ \t]*\n?((?:[^$]|\$(?!\$))+?)\n?[ \t]*\$\$[ \t]*(?:\n|$)/;
+/** A title or bar line cut into plain text and formulas (`$…$`, `$$…$$`; `\(...\)` and `\[...\]` only with `latexKlammern`). */
+export function formelTeile(text, latexKlammern = false) {
+    const teile = [];
+    let stelle = 0;
+    for (const m of text.matchAll(latexKlammern ? TEIL_MUSTER_LATEX : TEIL_MUSTER)) {
+        if (m.index > stelle)
+            teile.push({ formel: false, wert: text.slice(stelle, m.index) });
+        teile.push({ formel: true, wert: (m[1] ?? m[2] ?? m[3] ?? m[4]).trim() });
+        stelle = m.index + m[0].length;
+    }
+    if (stelle < text.length)
+        teile.push({ formel: false, wert: text.slice(stelle) });
+    return teile;
+}
+function matheInline(latexKlammern) {
+    return {
+        name: "mathe",
+        level: "inline",
+        start: (src) => {
+            if (!latexKlammern)
+                return src.indexOf("$");
+            const m = /\$|\\\(|\\\[/.exec(src);
+            return m ? m.index : -1;
+        },
+        tokenizer(src) {
+            const anzeige = INLINE_ANZEIGE.exec(src) ?? (latexKlammern ? LATEX_BLOCK.exec(src) : null);
+            if (anzeige) {
+                return { type: "mathe", raw: anzeige[0], text: anzeige[1].trim(), anzeige: true };
+            }
+            const m = INLINE.exec(src) ?? (latexKlammern ? LATEX_KLEIN.exec(src) : null);
+            if (m)
+                return { type: "mathe", raw: m[0], text: m[1].trim(), anzeige: false };
+            return undefined;
+        },
+        renderer(token) {
+            const t = token;
+            return renderFormel(t.text, t.anzeige);
+        },
+    };
+}
+const matheBlock = {
+    name: "matheBlock",
+    level: "block",
+    // Only lines that open or are a whole `$$…$$` formula may interrupt a paragraph.
+    start: (src) => src.match(/^ {0,3}\$\$(?:[^\n]*\$\$)?[ \t]*(?:\n|$)/m)?.index,
+    tokenizer(src) {
+        const m = BLOCK.exec(src);
+        if (!m)
+            return undefined;
+        return { type: "matheBlock", raw: m[0], text: m[1].trim(), anzeige: true };
+    },
+    renderer(token) {
+        return renderFormel(token.text, true) + "\n";
+    },
+};
+// `==Begriff==` marks a new term (the same class as `\neu{…}` in formulas).
+const neuerBegriff = {
+    name: "neu",
+    level: "inline",
+    start: (src) => src.indexOf("=="),
+    tokenizer(src) {
+        const m = /^==(?![\s=])((?:[^=\n]|=(?!=))+?)(?<!\s)==(?!=)/.exec(src);
+        if (!m)
+            return undefined;
+        // `this` is the marked lexer; the content may hold emphasis, formulas, links.
+        return {
+            type: "neu",
+            raw: m[0],
+            text: m[1],
+            tokens: this.lexer.inlineTokens(m[1]),
+        };
+    },
+    renderer(token) {
+        return `<mark class="neu">${this.parser.parseInline(token.tokens ?? [])}</mark>`;
+    },
+};
+function verweis(titelVon) {
+    return {
+        name: "verweis",
+        level: "inline",
+        start: (src) => src.indexOf("[["),
+        tokenizer(src) {
+            const m = /^\[\[([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]/.exec(src);
+            if (!m)
+                return undefined;
+            // A link that names no object keeps its text: the click says that it leads nowhere.
+            const id = linkZiel(m[1]) ?? m[1].trim();
+            const titel = m[2]?.trim() || titelVon?.(id) || id;
+            return { type: "verweis", raw: m[0], id, text: titel };
+        },
+        renderer(token) {
+            const t = token;
+            // href="#" only keeps the element focusable; the click handler cancels it.
+            return `<a class="verweis" href="#" data-id="${esc(t.id)}">${esc(t.text)}</a>`;
+        },
+    };
+}
+export function erstelleMarked(optionen = {}) {
+    return new Marked({
+        gfm: true,
+        extensions: [matheBlock, matheInline(optionen.latexKlammern), neuerBegriff, verweis(optionen.titelVon)],
+        renderer: {
+            html: ({ text: roh }) => esc(roh),
+            link({ href, title, tokens }) {
+                const inhalt = this.parser.parseInline(tokens);
+                // Only web links become links, and none of them may navigate the webview.
+                if (!/^https?:\/\//i.test(href))
+                    return inhalt;
+                const t = title ? ` title="${esc(title)}"` : "";
+                // The url lives in data-extern, not href: the context menu's "Open Link" would
+                // otherwise navigate the webview away. The click handler reads data-extern.
+                return `<a class="extern" href="#" data-extern="${esc(href)}"${t} rel="noopener noreferrer">${inhalt}</a>`;
+            },
+            // Images under `anhang/` become a placeholder the Markdown component fills with the
+            // loaded image (never an <img> with a vault or web URL); anything else keeps its alt text.
+            image: ({ href, text: alt }) => istAnhangPfad(href)
+                ? `<span class="anhang-bild" data-anhang="${esc(href)}" data-alt="${esc(alt)}">${esc(alt || dateiname(href))}</span>`
+                : `<span class="gedaempft">${esc(alt)}</span>`,
+        },
+    });
+}
+export function renderMarkdown(text, optionen = {}) {
+    const md = erstelleMarked(optionen);
+    try {
+        return md.parse(text, { async: false });
+    }
+    catch {
+        return `<pre class="fehler">${esc(text)}</pre>`;
+    }
+}

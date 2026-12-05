@@ -1,0 +1,48 @@
+export const FAECHER = [
+    { id: "F-T3", titel: "Theoretische Physik 3", kurz: "T3", datum: null, tage_bis: null, themen: [] },
+    { id: "F-OP", titel: "Optik", kurz: "Optik", datum: null, tage_bis: null, themen: [] },
+];
+export function punkt(id, titel, fach = "F-T3") {
+    return { id, art: "posten", titel, fach, fach_titel: null, plan: "P", bis: null, erledigt: false, abhakbar: true };
+}
+export const WOCHE = {
+    ab: "2026-12-07",
+    verfuegbar_lerntage: 3,
+    faecher: [{ fach: "F-T3", soll_lerntage: 2.5, ist_lerntage: 1, offen_lerntage: 1.5, anteil: 0.4 }],
+};
+/** A fake core that records what the page writes. */
+export function fakeApi(checkin = {}, checkout = {}) {
+    const geschrieben = { checkin: [], checkout: [] };
+    const api = {
+        checkinVorschau: async () => ({
+            lerntag: "2026-12-11",
+            erledigt: false,
+            notiz: null,
+            vorgewaehlt: [],
+            auswahl: [],
+            fristen: [],
+            ...checkin,
+        }),
+        checkinAbschliessen: async (punkte) => {
+            geschrieben.checkin.push(punkte);
+            return [];
+        },
+        checkoutVorschau: async () => ({
+            lerntag: "2026-12-11",
+            geschafft: [],
+            dazugekommen: { anfaenge_allein: 0, durchgerechnet_allein: 0, karten: 0, themen_neu: 0, lektionen_fertig: 0 },
+            morgen_tag: "2026-12-12",
+            morgen_auswahl: [],
+            morgen_vorschlag: [],
+            ...checkout,
+        }),
+        checkoutAbschliessen: async (notiz, morgen) => {
+            geschrieben.checkout.push([notiz, morgen]);
+            return {};
+        },
+        woche: async () => WOCHE,
+        punktAbhaken: async () => { },
+        ziel: async () => null,
+    };
+    return { api, geschrieben };
+}

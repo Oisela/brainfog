@@ -1,0 +1,218 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import * as api from "../api";
+import { BildKontext } from "../bild/BildDialog";
+import { Probepruefung } from "./Probepruefung";
+const auswertung = {
+    probe: "PR1",
+    pruefung: "P1",
+    max: 20,
+    erwartet: 12,
+    erreicht: 12,
+    differenz: 0,
+    minuten: 0.3,
+    pause_min: 0,
+    ueberzogen_min: 0,
+    minuten_pro_punkt: 0.03,
+    soll_minuten_pro_punkt: 4.5,
+    teilaufgaben: [
+        { nr: "7", max: 10, erreicht: 6, erwartet: null, familie: null, fehler: null, notiz: null },
+        { nr: "8", max: 10, erreicht: 6, erwartet: null, familie: null, fehler: null, notiz: null },
+    ],
+    offen: [],
+    vollstaendig: true,
+    pro_familie: [],
+    fehler: {},
+    ignoriert: [],
+    note: { note: 4, bis_besser: 1 },
+};
+vi.mock("../api", async (original) => ({
+    ...(await original()),
+    probeStarten: vi.fn(async () => "PR1"),
+    probeUhr: vi.fn(async () => ({
+        gerechnet_s: 10,
+        pausiert_s: 0,
+        limit_s: 5400,
+        rest_s: 5390,
+        ueberzogen_s: 0,
+        laeuft: true,
+        abgegeben: false,
+    })),
+    probePausieren: vi.fn(async () => undefined),
+    probeAbgeben: vi.fn(async () => undefined),
+    probeAuswertung: vi.fn(async () => auswertung),
+    // Like the core: the solutions only after the hand-in.
+    probeAufgaben: vi.fn(async () => (pruefung.teilaufgaben ?? []).map((t) => ({
+        ...t,
+        altaufgaben: (t.altaufgaben ?? []).map((a) => ({ ...a, loesung: abgegeben ? a.loesung : null })),
+    }))),
+}));
+let abgegeben = false;
+vi.mocked(api.probeAbgeben).mockImplementation(async () => {
+    abgegeben = true;
+});
+const pruefung = {
+    id: "P1",
+    titel: "Altprüfung 2023",
+    datum: null,
+    art: "pruefung",
+    dauer_min: null,
+    max: 20,
+    unberuehrt: false,
+    link: "alt.pdf#page=47",
+    teilaufgaben: [
+        {
+            nr: "7",
+            punkte: 10,
+            typ: null,
+            familie: null,
+            hauptknoten: null,
+            themen: [],
+            titel: "Einatomige lineare Kette",
+            lektionen: ["L7"],
+            altaufgaben: [
+                { lektion: "L7", titel: "Kette: Aufgabe 7", aufgabe: "Leite die Dispersion her.", loesung: "Geheime Lösung" },
+            ],
+        },
+        {
+            nr: "8",
+            punkte: 10,
+            typ: null,
+            familie: null,
+            hauptknoten: null,
+            themen: [],
+            titel: "Madelung",
+            altaufgaben: [
+                { lektion: "L8a", titel: "Gitter $a_0$: Altprüfung 2023, Aufgabe 8(a)", aufgabe: "Teil a.", loesung: "Lösung a" },
+                { lektion: "L8b", titel: "Freie Notiz", aufgabe: "Teil b.", loesung: "Lösung b" },
+            ],
+        },
+    ],
+};
+async function zeige(p = pruefung, lader = async () => new ArrayBuffer(0)) {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(_jsx(BildKontext.Provider, { value: lader, children: _jsx(Probepruefung, { ziel: { art: "neu", pruefung: p }, onEnde: () => { } }) })));
+    return wurzel;
+}
+const knopf = (w, text) => [...w.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+describe("Probepruefung", () => {
+    it("shows the tasks while the clock runs, the solutions only in the correction", async () => {
+        const w = await zeige();
+        expect(w.textContent).toContain("Die Uhr startet mit „Uhr starten“.");
+        expect(w.querySelector("input")?.value).toBe("90");
+        await act(async () => knopf(w, "Uhr starten").click());
+        expect(w.textContent).toContain("Einatomige lineare Kette");
+        expect(w.textContent).toContain("Leite die Dispersion her.");
+        // Several linked tasks: sub-part number first, exam suffix dropped, formula set.
+        const kopf = [...w.querySelectorAll("summary")].map((s) => (s.textContent ?? "").trim());
+        expect(kopf.some((k) => k.startsWith("8(a)") && k.includes("Gitter"))).toBe(true);
+        expect(kopf).toContain("Freie Notiz");
+        expect(w.textContent).not.toContain("Altprüfung 2023, Aufgabe");
+        expect(w.querySelector("summary .katex")).not.toBeNull();
+        expect(w.textContent).not.toContain("Geheime Lösung");
+        await act(async () => knopf(w, "Abgeben").click());
+        expect(w.textContent).toContain("Lösung ansehen");
+        expect(w.textContent).toContain("Geheime Lösung");
+        expect(w.textContent).toContain("Note 4 · 1 Punkt bis zur 3");
+        expect(w.textContent).not.toContain("Min. pro Punkt");
+    });
+    it("structures the exam: parts as sheets, topic above detail, sub-parts under their part", async () => {
+        abgegeben = false;
+        const [erste, zweite] = pruefung.teilaufgaben;
+        const w = await zeige({
+            ...pruefung,
+            teilaufgaben: [{ ...erste, titel: "Kette: Dispersion, $\\omega_{max}$" }, zweite],
+        });
+        await act(async () => knopf(w, "Uhr starten").click());
+        const blaetter = [...w.querySelectorAll("ol.probe-aufgaben > li.probe-teil")];
+        expect(blaetter.map((b) => b.querySelector(".probe-nr")?.textContent)).toEqual(["7", "8"]);
+        expect(blaetter[0].querySelector(".probe-kopftext")?.firstElementChild?.textContent).toContain("Kette");
+        expect(blaetter[0].querySelector(".probe-teil-rest .katex")).not.toBeNull();
+        expect(blaetter[0].querySelector(".probe-punkte")?.textContent).toBe("10 Punkte");
+        expect(blaetter[1].querySelectorAll(".probe-unterpunkte > details.probe-text")).toHaveLength(2);
+        // Clock and actions sit in the head, so they stay in sight while the tasks scroll.
+        const kopf = w.querySelector(".probe-kopf");
+        expect(kopf.querySelector(".rest")?.textContent).toContain("noch");
+        expect(kopf.textContent).toContain("Abgeben");
+        expect(kopf.querySelector(".probe-zeit i")?.style.transform).toMatch(/^scaleX\(0\.99/);
+    });
+    it("fetches the hidden parts of an untouched exam through the started mock exam", async () => {
+        abgegeben = false;
+        vi.mocked(api.probeAufgaben).mockClear();
+        const w = await zeige({ ...pruefung, unberuehrt: true, teilaufgaben: null });
+        expect(api.probeAufgaben).not.toHaveBeenCalled();
+        expect(w.textContent).not.toContain("Leite die Dispersion her.");
+        await act(async () => knopf(w, "Uhr starten").click());
+        expect(api.probeAufgaben).toHaveBeenCalledWith("PR1");
+        expect(w.textContent).toContain("Einatomige lineare Kette");
+        expect(w.textContent).toContain("Leite die Dispersion her.");
+        expect(w.textContent).not.toContain("Aufgabenblatt");
+        expect(w.textContent).not.toContain("Geheime Lösung");
+        await act(async () => knopf(w, "Abgeben").click());
+        expect(w.textContent).toContain("Einatomige lineare Kette");
+        expect(w.textContent).toContain("Lösung ansehen");
+        expect(w.textContent).toContain("Geheime Lösung");
+    });
+    it("shows the images of a task above its text, the enlarged one keeps Space to itself", async () => {
+        abgegeben = false;
+        vi.mocked(api.probePausieren).mockClear();
+        const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>';
+        const lader = vi.fn(async () => new TextEncoder().encode(SVG).buffer);
+        const [erste, zweite] = pruefung.teilaufgaben;
+        const w = await zeige({
+            ...pruefung,
+            teilaufgaben: [
+                {
+                    ...erste,
+                    altaufgaben: [
+                        { ...erste.altaufgaben[0], bilder: [{ pfad: "anhang/e4/detektor.svg", text: "Beugungsbild" }] },
+                    ],
+                },
+                zweite,
+            ],
+        }, lader);
+        expect(lader).not.toHaveBeenCalled();
+        await act(async () => knopf(w, "Uhr starten").click());
+        expect(lader).toHaveBeenCalledWith("anhang/e4/detektor.svg");
+        const aufgabe = w.querySelector("details.probe-text");
+        const bild = aufgabe.querySelector("figure.abbildung img");
+        expect(bild.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+        expect(aufgabe.querySelector("figcaption")?.textContent).toContain("Beugungsbild");
+        expect(aufgabe.innerHTML.indexOf("<figure")).toBeLessThan(aufgabe.innerHTML.indexOf("Leite die Dispersion"));
+        expect(w.textContent).not.toContain("Geheime Lösung");
+        await act(async () => aufgabe.querySelector(".abbildung-knopf").click());
+        const zu = document.querySelector(".bild-dialog-zu");
+        await act(async () => {
+            zu.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+        });
+        expect(api.probePausieren).not.toHaveBeenCalled();
+        await act(async () => zu.click());
+        expect(document.querySelector(".bild-dialog")).toBeNull();
+    });
+    it("disables Pause and Abgeben buttons while an action is running", async () => {
+        let aufloesen = () => { };
+        vi.mocked(api.probePausieren).mockImplementationOnce(() => new Promise((resolve) => { aufloesen = resolve; }));
+        const w = await zeige(pruefung);
+        await act(async () => knopf(w, "Uhr starten").click());
+        const pauseKnopf = knopf(w, "Pause");
+        const abgebenKnopf = knopf(w, "Abgeben");
+        expect(pauseKnopf.disabled).toBe(false);
+        expect(abgebenKnopf.disabled).toBe(false);
+        await act(async () => {
+            pauseKnopf.click();
+        });
+        expect(pauseKnopf.disabled).toBe(true);
+        expect(abgebenKnopf.disabled).toBe(true);
+        await act(async () => {
+            aufloesen();
+        });
+        expect(pauseKnopf.disabled).toBe(false);
+        expect(abgebenKnopf.disabled).toBe(false);
+    });
+});

@@ -804,6 +804,22 @@ describe("Hans' bar", () => {
     await act(async () => chat.setze({ stimme: null }));
   });
 
+  // VP1 (test 5. 12.): an answer read aloud while the board is held showed "Weiter"; two presses to stop it.
+  it("shows pause while an answer is read aloud over a held board, and one press pauses the voice", async () => {
+    const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => {});
+    await zeige(null, "tutor");
+    await act(async () => chat.setze({ angehalten: true, stimme: "spricht" }));
+    const knopf = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => knopf.click());
+    expect(pausiere).toHaveBeenCalledTimes(1);
+    expect(chat.zustand().angehalten).toBe(true);
+    // The voice done, the button shows the held board again.
+    await act(async () => chat.setze({ stimme: null }));
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).not.toBeNull();
+    await act(async () => chat.setze({ angehalten: false }));
+  });
+
   it("takes parts of other pieces into its slots, in their order, and shows the gear elsewhere only when filled", async () => {
     await zeige();
     expect(box.querySelector('button[aria-label="Einstellungen des Tutors"]')).toBeNull();

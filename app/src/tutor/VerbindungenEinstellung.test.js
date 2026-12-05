@@ -1,0 +1,388 @@
+import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GespeichertKopf, GespeichertRahmen } from "../einstellungen/gespeichert";
+import { neueVerbindung, nutzer, ohne } from "./verbindungen";
+import { SCHLUESSEL_SEITEN, VerbindungenEinstellung } from "./VerbindungenEinstellung";
+import { linkOeffnen } from "../link/oeffnen";
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined), Channel: class {
+    } }));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const MODELLE = [
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5", hinweis: "Stark" },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", hinweis: "Mittel" },
+];
+const API_ART = { art: "anthropic-api", name: "API-Schlüssel", modelle: MODELLE };
+const ABO_ART = { art: "claude-abo", name: "Claude-Abo", modelle: MODELLE };
+const SCHEIN_KEY = "sk-ant-test-nicht-echt";
+const BUDGET = {
+    budget_usd: 10,
+    ausgegeben_usd: 3,
+    rest_usd: 7,
+    zeitraum: "monat",
+    budget_je_verbindung: {},
+    ausgegeben_je_verbindung: { api: 1.25, weg: 1 },
+};
+const DATEN = {
+    schema: "verbindungen/1",
+    spaeter: { bleibt: true },
+    tutoren: { frei: "api", dritter: "api" },
+    verbindungen: [
+        {
+            id: "api",
+            name: "API-Schlüssel",
+            art: "anthropic-api",
+            modelle: { normal: "claude-opus-5-5", schnell: "claude-sonnet-5-5" },
+            schluessel: "anthropic-api-key",
+        },
+        {
+            id: "abo",
+            name: "Claude-Abo",
+            art: "claude-abo",
+            modelle: { normal: "claude-opus-5-5", schnell: "claude-sonnet-5-5", sprache: "x" },
+        },
+    ],
+};
+function fake(arten = [API_ART, ABO_ART], kaputt = null) {
+    const gespeichert = [];
+    let lesen = 0;
+    const api = {
+        lesen: async () => {
+            lesen++;
+            return { daten: DATEN, arten, schluessel_da: { api: true }, kaputt: lesen === 1 ? kaputt : null, abo_angemeldet: false };
+        },
+        speichern: vi.fn(async (d) => {
+            gespeichert.push(d);
+        }),
+        keySetzen: vi.fn(async () => { }),
+        keyEntfernen: vi.fn(async () => { }),
+        neuAnlegen: vi.fn(async () => "verbindungen.kaputt-2026-11-11.json"),
+        testen: vi.fn(async (id) => {
+            if (id === "abo")
+                throw "Claude Code ist nicht angemeldet.";
+            return "Der Schlüssel funktioniert.";
+        }),
+        budget: async () => BUDGET,
+        grenzeSetzen: vi.fn(async (id, usd) => ({
+            ...BUDGET,
+            budget_je_verbindung: usd === null ? {} : { [id]: usd },
+        })),
+    };
+    return { api, gespeichert };
+}
+async function zeige(api) {
+    const div = document.createElement("div");
+    document.body.append(div);
+    await act(async () => createRoot(div).render(_jsxs(GespeichertRahmen, { children: [_jsx(GespeichertKopf, {}), _jsx(VerbindungenEinstellung, { api: api })] })));
+    return div;
+}
+function knopf(div, text) {
+    return [...div.querySelectorAll("button")].find((b) => b.textContent === text);
+}
+async function waehle(sel, wert) {
+    await act(async () => {
+        sel.value = wert;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+}
+async function tippe(feld, text) {
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(feld, text);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+}
+async function oeffne(div, id) {
+    await act(async () => div.querySelector(`[data-testid="verbindung-${id}"] .vzeile`).click());
+}
+const kopf = (div) => div.querySelector('[data-testid="gespeichert-kopf"]').textContent;
+describe("Verbindungen", () => {
+    beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 11, 21, 40) }));
+    afterEach(() => {
+        vi.useRealTimers();
+        document.body.innerHTML = "";
+    });
+    it("shows each connection as one row with its kind, both models, who uses it and its state", async () => {
+        const div = await zeige(fake().api);
+        const zeile = div.querySelector('[data-testid="verbindung-api"] .vzeile');
+        expect(zeile.textContent).toBe("API-SchlüsselAnthropic-APIOpus 5.5 · schnell Sonnet 5.5Freier und geführter Tutor1.25 $ diesen MonatStandardbereit");
+        expect(div.querySelector('[data-testid="verbindung-abo"] .vzeile').textContent).toContain("Kein Tutorkein Budget nötig");
+        expect(zeile.getAttribute("aria-expanded")).toBe("false");
+        expect(kopf(div)).toBe("Änderungen werden sofort gespeichert");
+    });
+    it("stores a model at once and says so at the row and in the head", async () => {
+        const { api, gespeichert } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        await waehle(div.querySelector("#v-api-schnell"), "claude-opus-5-5");
+        expect(gespeichert[0].verbindungen[0].modelle.schnell).toBe("claude-opus-5-5");
+        expect(div.querySelector('[data-testid="verbindung-api"]').textContent).toContain("Gespeichert 21:40");
+        expect(kopf(div)).toBe("Gespeichert 21:40");
+    });
+    it("renames on Enter and keeps what a later version wrote, everywhere", async () => {
+        const { api, gespeichert } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "abo");
+        const feld = div.querySelector("#v-abo-name");
+        await tippe(feld, "Abo zuhause");
+        await act(async () => feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        const d = gespeichert[0];
+        expect(d.verbindungen[1].name).toBe("Abo zuhause");
+        expect(d.verbindungen[1].modelle.sprache).toBe("x");
+        expect(d.tutoren.dritter).toBe("api");
+        expect(d.spaeter).toEqual({ bleibt: true });
+    });
+    it("assigns a connection to a tutor at once", async () => {
+        const { api, gespeichert } = fake();
+        const div = await zeige(api);
+        await waehle(div.querySelector('[aria-label="Verbindung des geführten Tutors"]'), "abo");
+        expect(gespeichert[0].tutoren).toEqual({ frei: "api", gefuehrt: "abo", dritter: "api" });
+        expect(div.querySelector('[data-testid="zuordnung"]').textContent).toContain("Gespeichert 21:40");
+        expect(div.querySelector('[data-testid="standard-verbindung"]').textContent).toBe("API-Schlüssel");
+    });
+    it("creates a connection through a small form; the subscription only where the app can run it", async () => {
+        const nurApi = await zeige(fake([API_ART]).api);
+        await act(async () => knopf(nurApi, "Verbindung anlegen").click());
+        expect(knopf(nurApi, "Claude-Abo")).toBeUndefined();
+        const { api, gespeichert } = fake();
+        const div = await zeige(api);
+        await act(async () => knopf(div, "Verbindung anlegen").click());
+        await waehle(div.querySelector("#vneu-normal"), "claude-sonnet-5-5");
+        await act(async () => knopf(div, "Anlegen").click());
+        const neu = gespeichert[0].verbindungen[2];
+        expect(neu).toMatchObject({ id: "v3", art: "anthropic-api", schluessel: "anthropic-api-key-v3", modelle: { normal: "claude-sonnet-5-5" } });
+        // The new row is open, so the key can follow right away.
+        expect(div.querySelector("#v-v3-key")).not.toBeNull();
+        expect(knopf(div, "Anlegen")).toBeUndefined();
+    });
+    it("deletes only after asking, and never the standard API connection", async () => {
+        const { api, gespeichert } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        expect(knopf(div, "Löschen …")).toBeUndefined();
+        expect(div.textContent).toContain("Standard-API-Verbindung");
+        await oeffne(div, "abo");
+        await act(async () => knopf(div, "Löschen …").click());
+        expect(gespeichert).toHaveLength(0);
+        await act(async () => knopf(div, "Behalten").click());
+        await act(async () => knopf(div, "Löschen …").click());
+        await act(async () => knopf(div, "Löschen").click());
+        expect(gespeichert[0].verbindungen.map((v) => v.id)).toEqual(["api"]);
+    });
+    it("sets and clears the limit of one connection; the subscription has none", async () => {
+        const { api } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        const feld = div.querySelector("#v-api-grenze");
+        expect(feld.value).toBe("");
+        await tippe(feld, "viel");
+        await act(async () => feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+        expect(api.grenzeSetzen).not.toHaveBeenCalled();
+        expect(div.textContent).toContain("Bitte einen Betrag in Dollar eintragen");
+        await tippe(feld, "2,50");
+        await act(async () => feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        expect(api.grenzeSetzen).toHaveBeenCalledWith("api", 2.5);
+        expect(div.querySelector('[data-testid="verbindung-api"] .vzeile').textContent).toContain("1.25 $ von 2.50 $ diesen Monat");
+        expect(kopf(div)).toBe("Gespeichert 21:40");
+        await tippe(feld, "");
+        await act(async () => feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        expect(api.grenzeSetzen).toHaveBeenLastCalledWith("api", null);
+        await oeffne(div, "abo");
+        expect(div.querySelector("#v-abo-grenze")).toBeNull();
+    });
+    it("hands a key to the keychain and never shows it", async () => {
+        const { api } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        const feld = div.querySelector("#v-api-key");
+        expect(feld.type).toBe("password");
+        await tippe(feld, SCHEIN_KEY);
+        await act(async () => knopf(div, "Ersetzen").click());
+        expect(api.keySetzen).toHaveBeenCalledWith("api", SCHEIN_KEY);
+        expect(feld.value).toBe("");
+        expect(div.innerHTML).not.toContain(SCHEIN_KEY);
+        expect(kopf(div)).toBe("Gespeichert 21:40");
+    });
+    // 0.8 (B1, #488): removing a key must leave the field focused and ready for a new key right away.
+    it("after removing a key, focuses the key field and accepts a new key (test 19, #488)", async () => {
+        const { api } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        const feld = div.querySelector("#v-api-key");
+        const entfernen = knopf(div, "Entfernen");
+        entfernen.focus();
+        await act(async () => entfernen.click());
+        expect(api.keyEntfernen).toHaveBeenCalledWith("api");
+        expect(div.querySelector('[data-testid="verbindung-api"] .status').textContent).toBe("Schlüssel fehlt");
+        expect(document.activeElement).toBe(feld);
+        expect(feld.disabled).toBe(false);
+        expect(feld.readOnly).toBe(false);
+        const neu = "sk-ant-test-neu-nach-entfernen";
+        await tippe(feld, neu);
+        await act(async () => knopf(div, "Hinterlegen").click());
+        expect(api.keySetzen).toHaveBeenCalledWith("api", neu);
+        expect(feld.value).toBe("");
+        expect(div.querySelector('[data-testid="verbindung-api"] .status').textContent).toBe("bereit");
+    });
+    it("ignores a second click while a keychain call is still waiting", async () => {
+        const { api } = fake();
+        let fertig;
+        api.keySetzen = vi.fn(() => new Promise((r) => (fertig = r)));
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        await tippe(div.querySelector("#v-api-key"), SCHEIN_KEY);
+        await act(async () => knopf(div, "Ersetzen").click());
+        expect(knopf(div, "Ersetzen").disabled).toBe(true);
+        expect(knopf(div, "Entfernen").disabled).toBe(true);
+        await act(async () => knopf(div, "Ersetzen").click());
+        expect(api.keySetzen).toHaveBeenCalledTimes(1);
+        await act(async () => fertig());
+        expect(knopf(div, "Entfernen").disabled).toBe(false);
+    });
+    // 0.6.1 (#488): a failed keychain call cleared the field and put its message under the list, out of sight.
+    it("a keychain error stays at the key field and keeps what was typed", async () => {
+        const { api } = fake();
+        const nein = "Der Schlüsselbund des Systems antwortet nicht.";
+        api.keySetzen = vi.fn(async () => Promise.reject(nein));
+        api.keyEntfernen = vi.fn(async () => Promise.reject(nein));
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        const feld = div.querySelector("#v-api-key");
+        await tippe(feld, SCHEIN_KEY);
+        await act(async () => knopf(div, "Ersetzen").click());
+        expect(feld.value).toBe(SCHEIN_KEY);
+        const zeile = () => div.querySelector('[data-testid="verbindung-api"]');
+        expect(zeile().querySelector('[role="alert"]')?.textContent).toBe(nein);
+        expect(div.querySelector('[data-testid="verbindungen"] > [role="status"]')).toBeNull();
+        await act(async () => knopf(div, "Entfernen").click());
+        expect(zeile().querySelector('[role="alert"]')?.textContent).toBe(nein);
+    });
+    it("a broken file: one calm sentence and one way back, which loses nothing", async () => {
+        const { api } = fake([API_ART], "JSON error: expected value at line 1 column 3");
+        const div = await zeige(api);
+        expect(div.querySelector('[data-testid="verbindungen"]')).toBeNull();
+        expect(div.textContent).toContain("Die Datei mit deinen Verbindungen lässt sich nicht lesen.");
+        expect(knopf(div, "Verbindung anlegen")).toBeUndefined();
+        await act(async () => knopf(div, "Verbindungen neu anlegen").click());
+        expect(api.neuAnlegen).toHaveBeenCalledOnce();
+        expect(div.querySelector('[data-testid="verbindungen"]')).not.toBeNull();
+        expect(div.textContent).toContain("Neu angelegt. Die alte Datei liegt daneben als verbindungen.kaputt-2026-11-11.json.");
+    });
+    it("a kind this build cannot run says so in its row and in its details", async () => {
+        const div = await zeige(fake([API_ART]).api);
+        expect(div.querySelector('[data-testid="verbindung-abo"] .vzeile').textContent).toContain("nicht in diesem Build");
+        await oeffne(div, "abo");
+        expect(div.querySelector('[data-testid="verbindung-abo"]').textContent).toContain("Diese Fassung der App kann diese Art nicht nutzen");
+    });
+    it("names the tutors of a connection; the guided one follows the free one unless set", () => {
+        expect(nutzer(DATEN, "api")).toBe("Freier und geführter Tutor");
+        expect(nutzer({ ...DATEN, tutoren: { frei: "api", gefuehrt: "abo" } }, "abo")).toBe("Geführter Tutor");
+        expect(nutzer({ ...DATEN, tutoren: { frei: "api", gefuehrt: "abo" } }, "api")).toBe("Freier Tutor");
+        expect(nutzer(DATEN, "abo")).toBe("Kein Tutor");
+    });
+    it("a new API connection gets its own keychain entry, or the shared one when none is left", () => {
+        const v = neueVerbindung(API_ART, DATEN.verbindungen);
+        expect(v.id).toBe("v3");
+        expect(v.schluessel).toBe("anthropic-api-key-v3");
+        expect(neueVerbindung(API_ART, [DATEN.verbindungen[1]]).schluessel).toBe("anthropic-api-key");
+        const zwei = { ...DATEN, verbindungen: [...DATEN.verbindungen, v], tutoren: { frei: "api", gefuehrt: "v3", vorbereiten: "v3" } };
+        expect(ohne(zwei, "v3").tutoren).toEqual({ frei: "api", gefuehrt: undefined, vorbereiten: undefined });
+        expect(ohne(zwei, "api").tutoren.frei).toBe("abo");
+        const gpt = neueVerbindung({ art: "openai-api", name: "ChatGPT (API-Schlüssel)", modelle: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol", hinweis: "" }] }, DATEN.verbindungen);
+        expect(gpt.name).toBe("ChatGPT 3");
+        expect(gpt.schluessel).toBe("openai-api-key-v3");
+        const gemini = neueVerbindung({ art: "google-api", name: "Gemini (API-Schlüssel)", modelle: [{ id: "gemini-4-argon", name: "Gemini 4 Argon (normal)", hinweis: "" }] }, DATEN.verbindungen);
+        expect(gemini.name).toBe("Gemini 3");
+        expect(gemini.schluessel).toBe("google-api-key-v3");
+        const abo = neueVerbindung({ art: "openai-abo", name: "ChatGPT-Abo", modelle: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol", hinweis: "" }] }, DATEN.verbindungen);
+        expect(abo.name).toBe("ChatGPT-Abo 3");
+        expect(abo.schluessel).toBeUndefined();
+        const eleven = neueVerbindung({ art: "elevenlabs", name: "ElevenLabs (Stimme)", modelle: [] }, DATEN.verbindungen);
+        expect(eleven.name).toBe("ElevenLabs 3");
+        expect(eleven.schluessel).toBe("elevenlabs-api-key-v3");
+        expect(eleven.modelle).toEqual({ normal: "", schnell: "" });
+    });
+    it("omits model fields, row model display, tutor options, and Anthropic placeholder for a kind without models like ElevenLabs (0.7, Z5-A)", async () => {
+        const ELEVEN_ART = { art: "elevenlabs", name: "ElevenLabs", modelle: [] };
+        const { api } = fake([API_ART, ELEVEN_ART]);
+        const div = await zeige(api);
+        await act(async () => knopf(div, "Verbindung anlegen").click());
+        await act(async () => knopf(div, "ElevenLabs").click());
+        expect(div.querySelector("#vneu-normal")).toBeNull();
+        expect(div.querySelector("#vneu-schnell")).toBeNull();
+        await act(async () => knopf(div, "Anlegen").click());
+        const zeile = div.querySelector('[data-testid="verbindung-v3"]');
+        expect(zeile).not.toBeNull();
+        expect(zeile.querySelector(".vzeile").textContent).not.toContain("schnell");
+        expect(zeile.querySelector("#v-v3-normal")).toBeNull();
+        expect(zeile.querySelector("#v-v3-schnell")).toBeNull();
+        const keyFeld = zeile.querySelector("#v-v3-key");
+        expect(keyFeld.placeholder).not.toContain("sk-ant-");
+        // Voice-only connection is not offered as a tutor brain.
+        const freiSelect = div.querySelector('select[aria-label="Verbindung des freien Tutors"]');
+        expect([...freiSelect.options].some((o) => o.value === "v3")).toBe(false);
+    });
+    it("links every kind that needs a key to the page that hands one out (#1327)", async () => {
+        expect(Object.keys(SCHLUESSEL_SEITEN).sort()).toEqual(["anthropic-api", "elevenlabs", "google-api", "openai-api"]);
+        const { api } = fake();
+        const div = await zeige(api);
+        await oeffne(div, "api");
+        await act(async () => knopf(div, "Schlüssel holen bei Anthropic ↗").click());
+        expect(linkOeffnen).toHaveBeenCalledWith("https://console.anthropic.com/settings/keys");
+        await oeffne(div, "abo");
+        expect(div.querySelector('[data-testid="verbindung-abo"]').textContent).not.toContain("Schlüssel holen");
+    });
+    it("names every kind readably, never by its key (test report 0.6, Kleinigkeiten)", async () => {
+        const art = (a) => ({ art: a, name: a, modelle: MODELLE });
+        const div = await zeige(fake([API_ART, art("openai-api"), art("openai-abo"), art("google-api"), ABO_ART]).api);
+        await act(async () => knopf(div, "Verbindung anlegen").click());
+        const arten = [...div.querySelectorAll('[aria-label="Art"] button')].map((b) => b.textContent);
+        expect(arten).toEqual(["Anthropic-API", "ChatGPT-API", "ChatGPT-Abo", "Gemini-API", "Claude-Abo"]);
+    });
+});
+describe("Verbindung testen", () => {
+    it("says per connection whether it works, and the subscription shows its sign-in", async () => {
+        const { api } = fake();
+        const div = await zeige(api);
+        const marke = (id) => div.querySelector(`[data-testid="verbindung-${id}"] .status`).textContent;
+        expect(marke("api")).toBe("bereit");
+        expect(marke("abo")).toBe("nicht angemeldet");
+        await oeffne(div, "api");
+        await act(async () => knopf(div, "Verbindung testen").click());
+        expect(api.testen).toHaveBeenCalledWith("api");
+        expect(div.querySelector('[data-testid="verbindung-api"] [role="status"]').textContent).toBe("Geht: Der Schlüssel funktioniert.");
+        await oeffne(div, "abo");
+        await act(async () => knopf(div, "Verbindung testen").click());
+        const abo = div.querySelector('[data-testid="verbindung-abo"] [role="status"]');
+        expect(abo.textContent).toBe("Geht nicht: Claude Code ist nicht angemeldet.");
+        expect(abo.className).toContain("fehler");
+    });
+});
+describe("Modell und Denkstufe (0.8.22, MR1)", () => {
+    it("shows the model and effort choice under 'Wer nutzt welche Verbindung' and reads again after a change", async () => {
+        const { invoke } = await import("@tauri-apps/api/core");
+        vi.mocked(invoke).mockImplementation(async (befehl) => befehl === "tutor_frei_wahl"
+            ? {
+                modelle: [{ verbindung: "api", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · API-Schlüssel" }],
+                gewaehlt: { verbindung: "api", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · API-Schlüssel" },
+                vorbereiten: null,
+                aufwand: "medium",
+                vorbereiten_aufwand: "medium",
+                aufwaende: ["low", "medium", "high"],
+            }
+            : undefined);
+        const { api } = fake();
+        const lesen = vi.spyOn(api, "lesen");
+        const div = await zeige(api);
+        const zuordnung = div.querySelector("[data-testid=zuordnung]");
+        const modell = zuordnung.querySelector("select[aria-label='Modell fürs Gespräch']");
+        expect(modell).not.toBeNull();
+        expect(zuordnung.querySelector("select[aria-label='Denkstufe für die Vorbereitung']")).not.toBeNull();
+        const vorher = lesen.mock.calls.length;
+        await waehle(zuordnung.querySelector("select[aria-label='Denkstufe fürs Gespräch']"), "high");
+        expect(vi.mocked(invoke)).toHaveBeenCalledWith("tutor_frei_waehlen", { verbindung: "api", modell: "claude-opus-5-5", aufwand: "high" });
+        expect(lesen.mock.calls.length).toBeGreaterThan(vorher);
+    });
+});

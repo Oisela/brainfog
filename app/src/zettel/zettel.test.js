@@ -1,0 +1,282 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { KACHEL_ZEIGEN } from "../brett/geometrie";
+import { plan } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
+import { hoereTutorAnfragen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
+import { ZettelAntworten, ZettelKnoepfe, ZettelMarke, ZettelRand } from "./Zettel";
+vi.mock("@tauri-apps/api/event", () => ({
+    listen: vi.fn(async () => () => { }),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const ruf = vi.mocked(invoke);
+let stand;
+let root;
+let wo;
+const eintrag = (n, text, mehr = {}) => ({
+    eintrag: `E${n}`,
+    text,
+    stand: null,
+    nummer: null,
+    kachel: null,
+    abgehakt: false,
+    ...mehr,
+});
+async function zeige(el) {
+    await act(async () => root.render(el));
+    await act(async () => { });
+}
+beforeEach(() => {
+    ruf.mockReset();
+    ruf.mockImplementation(async (cmd) => cmd === "zettel_stand" ? stand : undefined);
+    wo = document.createElement("div");
+    document.body.append(wo);
+    root = createRoot(wo);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    wo.remove();
+});
+describe("Zettel am Rand (0.8, I1)", () => {
+    it("shows prior knowledge as circles with a word, a tap on the circle changes it", async () => {
+        stand = {
+            zettelart: "vorwissen",
+            offen: true,
+            eintraege: [
+                eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
+                eintrag(2, "Brennweite", { stand: "unsicher" }),
+                eintrag(3, "Linsengleichung", { stand: "neu" }),
+            ],
+        };
+        await zeige(_jsx(ZettelRand, { brett: "B" }));
+        const z = wo.querySelector("[data-testid=zettel]");
+        expect(z.textContent).toContain("Zettel · Vorwissen");
+        expect(z.textContent).toContain("1 / 3");
+        expect(z.querySelectorAll(".zettel-kreis.sitzt, .zettel-kreis.unsicher, .zettel-kreis.neu")).toHaveLength(3);
+        expect(z.textContent).toContain("lange her oder mit Hilfe");
+        await act(async () => z.querySelectorAll(".zettel-zeichen")[1].click());
+        expect(ruf).toHaveBeenCalledWith("zettel_tippen", {
+            brett: "B",
+            eintrag: "E2",
+        });
+    });
+    it("numbers questions, a question with an answer tile jumps to it", async () => {
+        stand = {
+            zettelart: "frage",
+            offen: true,
+            eintraege: [
+                eintrag(1, "Warum das Minus?", { nummer: 1, kachel: "K1" }),
+                eintrag(2, "Was, wenn g < f?", { nummer: 2 }),
+            ],
+        };
+        const sprung = vi.fn();
+        document.addEventListener(KACHEL_ZEIGEN, (e) => sprung(e.detail));
+        await zeige(_jsx(ZettelRand, { brett: "B" }));
+        const z = wo.querySelector("[data-testid=zettel]");
+        expect(z.textContent).toContain("Deine Fragen");
+        expect(z.textContent).toContain("nächste Frage");
+        await act(async () => z.querySelector(".zettel-text").click());
+        expect(sprung).toHaveBeenCalledWith("K1");
+    });
+    it("is not there while it is in, and the bar counts until all are ticked", async () => {
+        stand = {
+            zettelart: "frage",
+            offen: false,
+            eintraege: [
+                eintrag(1, "A", { nummer: 1, abgehakt: true }),
+                eintrag(2, "B", { nummer: 2, abgehakt: true }),
+            ],
+        };
+        await zeige(_jsx(ZettelRand, { brett: "B" }));
+        expect(wo.innerHTML).toBe("");
+        await zeige(_jsx(ZettelMarke, { brett: "B", stand: {} }));
+        expect(wo.textContent).toBe("Fragen 2 von 2 ✓");
+        stand = null;
+        await zeige(_jsx(ZettelMarke, { brett: "C", stand: {} }));
+        expect(wo.innerHTML).toBe("");
+    });
+    it("shows what the tutor does with each prior-knowledge state and his sentence when ticked off (0.8, I3)", async () => {
+        stand = {
+            zettelart: "vorwissen",
+            offen: true,
+            eintraege: [
+                eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
+                eintrag(2, "Brennweite", {
+                    stand: "unsicher",
+                    abgehakt: true,
+                    hinweis: "von dir: „wo parallele Strahlen sich treffen“",
+                }),
+                eintrag(3, "Linsengleichung", {
+                    stand: "neu",
+                    hinweis: "noch kein Beleg",
+                }),
+            ],
+        };
+        await zeige(_jsx(ZettelRand, { brett: "B" }));
+        const z = wo.querySelector("[data-testid=zettel]");
+        expect(z.textContent).toContain("sitzt · überspringe ich");
+        expect(z.textContent).toContain("von dir: „wo parallele Strahlen sich treffen“");
+        // The reason from the brain's table, then what the tutor does.
+        expect(z.textContent).toContain("noch kein Beleg · erkläre ich von Grund auf");
+        // Ticked-off `unsicher` entry renders as a full green circle (`sitzt`).
+        expect(z.querySelectorAll(".zettel-kreis.sitzt")).toHaveLength(2);
+    });
+    it("shows prior-knowledge buttons only at the start of a lesson, never in free mode or once started (0.8, I3)", async () => {
+        const planStand = (ablauf, schrittStand = "kommend") => ({
+            plan: "P1",
+            ablauf,
+            fertig: false,
+            selbst: true,
+            schritte: [{ titel: "Linsen", stand: schrittStand, teile: [] }],
+        });
+        stand = {
+            zettelart: "vorwissen",
+            offen: true,
+            eintraege: [eintrag(1, "Brennweite", { stand: "unsicher" })],
+        };
+        tutorBrett.setze({ art: "brett", brett: "B1", titel: "Linsen" });
+        ruf.mockImplementation(async (cmd) => {
+            if (cmd === "zettel_stand")
+                return stand;
+            if (cmd === "tutor_lektion_stand")
+                return planStand("frei");
+            return undefined;
+        });
+        plan.leere();
+        await zeige(_jsx(ZettelKnoepfe, { ansicht: "tutor" }));
+        // In „Frei“: no buttons at all (test point 10).
+        expect(wo.querySelectorAll("button")).toHaveLength(0);
+        // Once a step is `aktuell`: no prior-knowledge buttons anymore.
+        ruf.mockImplementation(async (cmd) => {
+            if (cmd === "zettel_stand")
+                return stand;
+            if (cmd === "tutor_lektion_stand")
+                return planStand("lektion", "aktuell");
+            return undefined;
+        });
+        plan.leere();
+        await act(async () => {
+            await plan.lies("B1");
+        });
+        await zeige(_jsx(ZettelKnoepfe, { ansicht: "tutor" }));
+        expect(wo.querySelectorAll("button")).toHaveLength(0);
+        // At the start of a lesson (all steps `kommend`): „Sagen“, „Stimmt so“, „Überspringen ›“.
+        ruf.mockImplementation(async (cmd) => {
+            if (cmd === "zettel_stand")
+                return stand;
+            if (cmd === "tutor_lektion_stand")
+                return planStand("lektion", "kommend");
+            return undefined;
+        });
+        plan.leere();
+        await act(async () => {
+            await plan.lies("B1");
+        });
+        await zeige(_jsx(ZettelKnoepfe, { ansicht: "tutor" }));
+        const texte = [...wo.querySelectorAll("button")].map((b) => b.textContent);
+        expect(texte).toEqual(["Sagen", "Stimmt so", "Überspringen ›"]);
+        // „Sagen“ starts dictation like „Frage sagen“.
+        const mik = document.createElement("button");
+        mik.dataset.testid = "diktat-knopf";
+        const diktat = vi.fn();
+        mik.addEventListener("click", diktat);
+        document.body.append(mik);
+        await act(async () => wo.querySelector("button").click());
+        expect(diktat).toHaveBeenCalledOnce();
+        mik.remove();
+        await act(async () => wo.querySelector(".hans-knopf-leise").click());
+        expect(ruf).toHaveBeenCalledWith("zettel_vorwissen_ueberspringen", {
+            brett: "B1",
+        });
+        tutorBrett.setze(null);
+        plan.leere();
+    });
+});
+describe("Fragen-Zettel bei Verwirrung (0.8, I2)", () => {
+    afterEach(() => {
+        tutorBrett.setze(null);
+        setzeTutorAnfragenZurueck();
+    });
+    it("highlights the question currently being discussed and adapts the hint", async () => {
+        stand = {
+            zettelart: "frage",
+            offen: true,
+            eintraege: [
+                eintrag(1, "Warum steht da ein Minus?", { nummer: 1, kachel: "K1" }),
+                eintrag(2, "Was, wenn g < f?", { nummer: 2 }),
+            ],
+        };
+        await zeige(_jsx(ZettelRand, { brett: "B" }));
+        const z = wo.querySelector("[data-testid=zettel]");
+        const aktuell = z.querySelector("li.zettel-aktuell");
+        expect(aktuell.textContent).toContain("Warum steht da ein Minus?");
+        expect(aktuell.textContent).toContain("wird gerade besprochen");
+        expect(z.querySelector(".zettel-hinweis")?.textContent).toContain("Antippen springt zur Antwort");
+    });
+    it("shows collecting buttons before an answer tile and tick-off buttons while discussing", async () => {
+        tutorBrett.setze({ art: "brett", brett: "B", titel: "Optik" });
+        const gesendet = [];
+        hoereTutorAnfragen((a) => gesendet.push(a.text));
+        // Collecting phase: no entry has an answer tile yet.
+        stand = {
+            zettelart: "frage",
+            offen: true,
+            eintraege: [eintrag(1, "Warum ein Minus?", { nummer: 1 })],
+        };
+        await zeige(_jsx(ZettelKnoepfe, { ansicht: "tutor" }));
+        const knoepfe = [...wo.querySelectorAll("button")].map((b) => b.textContent?.trim());
+        expect(knoepfe).toContain("Frage sagen");
+        expect(knoepfe).toContain("Das waren alle");
+        expect(knoepfe.some((k) => k?.includes("Doch klar"))).toBe(true);
+        await act(async () => {
+            wo.querySelectorAll("button")
+                .forEach((b) => b.textContent?.includes("Das waren alle") && b.click());
+        });
+        expect(gesendet[0]).toContain("Das waren alle");
+        await act(async () => {
+            wo.querySelectorAll("button")
+                .forEach((b) => b.textContent?.includes("Doch klar") && b.click());
+        });
+        expect(ruf).toHaveBeenCalledWith("zettel_schliessen", { brett: "B" });
+        // Discussing phase: question 1 has an answer tile `K1`.
+        stand = {
+            zettelart: "frage",
+            offen: true,
+            eintraege: [
+                eintrag(1, "Warum ein Minus?", { nummer: 1, kachel: "K1" }),
+                eintrag(2, "Was, wenn g < f?", { nummer: 2 }),
+            ],
+        };
+        await zeige(_jsx(ZettelKnoepfe, { ansicht: "tutor" }, "besprechen"));
+        const k2 = [...wo.querySelectorAll("button")].map((b) => b.textContent?.trim());
+        expect(k2).toEqual(["Klar, abhaken", "Noch nicht"]);
+        await act(async () => wo.querySelector("button").click());
+        expect(ruf).toHaveBeenCalledWith("zettel_tippen", {
+            brett: "B",
+            eintrag: "E1",
+        });
+        expect(gesendet.at(-1)).toContain("Frage 1");
+    });
+    it("keeps numbered violet badges on answer tiles even after the slip closes", async () => {
+        // What the core folds from the history (`zettel::antworten`); the app only draws.
+        const antworten = [
+            { kachel: "K1", nummer: 1, text: "Warum ein Minus?" },
+            { kachel: "K2", nummer: 2, text: "Was, wenn g < f?" },
+        ];
+        ruf.mockImplementation(async (cmd) => cmd === "zettel_antworten" ? antworten : stand);
+        const kisten = new Map([
+            ["K1", { x: 10, y: 20, b: 200, h: 80 }],
+            ["K2", { x: 10, y: 120, b: 200, h: 80 }],
+        ]);
+        await zeige(_jsx(ZettelAntworten, { stand: { id: "B" }, kisten: kisten }));
+        const marken = wo.querySelectorAll(".zettel-antwort");
+        expect(marken).toHaveLength(2);
+        expect(marken[0].textContent).toContain("1");
+        expect(marken[1].textContent).toContain("2");
+    });
+});

@@ -1,0 +1,75 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LektionDatei } from "./LektionDatei";
+let root;
+let wurzel;
+afterEach(() => {
+    act(() => root.unmount());
+    wurzel.remove();
+});
+const LEKTION = {
+    kennung: "l-1",
+    pfad: "09-TP3/Lektionen/Gaußsches Gesetz.md",
+    art: "lektion",
+    cortex: "09-TP3",
+    herkunft: null,
+    da: true,
+};
+const BILD = {
+    kennung: "img-1",
+    pfad: "anhang/gauss-kugel.svg",
+    art: "sonstiges",
+    cortex: null,
+    herkunft: null,
+    da: true,
+};
+function lektionApi(lektion, lesen = vi.fn(async () => new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>").buffer)) {
+    return { lektion, lesen };
+}
+async function warte() {
+    await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+    });
+}
+describe("LektionDatei", () => {
+    it("shows title, prepared lesson Markdown, and loads vault images", async () => {
+        const api = lektionApi(vi.fn(async () => ({
+            id: "01M7FC1Z788ZHBFX87S7E5DDQB",
+            titel: "Gaußsches Gesetz",
+            text: "## Kugel\n\n![](anhang/gauss-kugel.svg)\n\n- bleibt gleich\n\nKernaussage hier.",
+        })));
+        const onFehltKopf = vi.fn();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => {
+            root.render(_jsx(LektionDatei, { api: api, vault: "v1", datei: LEKTION, dateien: [LEKTION, BILD], onFehltKopf: onFehltKopf }));
+        });
+        await warte();
+        expect(onFehltKopf).not.toHaveBeenCalled();
+        expect(wurzel.querySelector("h2")?.textContent).toBe("Gaußsches Gesetz");
+        expect(wurzel.textContent).toContain("bleibt gleich");
+        expect(wurzel.textContent).toContain("Kernaussage hier.");
+        expect(api.lesen).toHaveBeenCalledWith("v1", "img-1");
+        expect(wurzel.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+    });
+    it("refuses held-back exam lessons without falling back to the raw editor", async () => {
+        const api = lektionApi(vi.fn(async () => {
+            throw new Error("Die Lektion gehört zu einer zurückgehaltenen Prüfung und wird nicht gezeigt.");
+        }));
+        const onFehltKopf = vi.fn();
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () => {
+            root.render(_jsx(LektionDatei, { api: api, vault: "v1", datei: LEKTION, onFehltKopf: onFehltKopf }));
+        });
+        await warte();
+        expect(onFehltKopf).not.toHaveBeenCalled();
+        expect(wurzel.querySelector("[role='alert']")?.textContent).toContain("zurückgehaltenen Prüfung");
+    });
+});

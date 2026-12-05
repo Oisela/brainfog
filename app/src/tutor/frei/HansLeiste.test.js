@@ -1,0 +1,1027 @@
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { chat } from "../../brett/chat";
+import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfrage";
+import { NavigationKontext } from "../../layout/navigation";
+import { legeVor, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
+import { BEFEHLE } from "../befehle";
+import { useTutorBelegen, useTutorFensterZeigen, useTutorStartZeigen } from "./belegt";
+import { sitzungswahl } from "../sitzungswahl";
+import { meldeBrett, meldeBuehne } from "../../buehne/zustand";
+import { leereStiftGesendet, meldeBrettStand } from "../../brett/stift-bild";
+import { fuelle } from "../../design/steckplatz";
+import { HansLeiste, ersterSatz, frageAmEnde, kurzeZeile, mehrDa, schildVon, statusZeile } from "./HansLeiste";
+import { meldeOffeneDatei } from "./api";
+import { freiSteuerung } from "./steuerung";
+import { WEITER_BLOCK } from "../../brett/stand";
+import { plan } from "../../brett/lektion";
+import { tutorBrett } from "../../brett/seite";
+import { uebungApi } from "../../brett/uebung";
+import { leiste } from "../../sprache/LeisteKnoepfe";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+const STUNDE = {
+    weiter: { lektion: "l1", titel: "Brechungsgesetz", schritt: "s4", nummer: 4, schritte: 6, sicher: false },
+    blatt: null,
+    dran: null,
+    wege: [{ art: "weiter" }],
+    pruefung: null,
+    hinweise: [],
+};
+const stundeStart = vi.hoisted(() => vi.fn());
+vi.mock("../../steuerung/api", () => ({ stundeStart }));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const STAND = { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+const LEER = { stand: null, frage: null, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
+describe("status line", () => {
+    it("says what the tutor does, and is calm at rest", () => {
+        expect(statusZeile(LEER)).toBe("Tutor lädt …");
+        expect(statusZeile({ ...LEER, stand: STAND })).toBe("Bereit.");
+        expect(statusZeile({ ...LEER, stand: { ...STAND, verbindung: "Claude-Abo · Opus" } })).toBe("Bereit, über Claude-Abo · Opus.");
+        expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "" })).toBe("Hans denkt nach …");
+        expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Hans schreibt die Antwort …");
+        expect(statusZeile({ ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt-4.pdf" } })).toBe("blatt-4.pdf wird gelesen …");
+        expect(statusZeile({ ...LEER, stand: STAND, zeile: "Keine Verbindung." })).toBe("Keine Verbindung.");
+        expect(statusZeile({ ...LEER, stand: { ...STAND, bereit: false, grund: "Keine Verbindung eingerichtet." } })).toBe("Keine Verbindung eingerichtet.");
+    });
+    // R6 (the user's test 29. 11.): after preparing, the bar showed the preparation's aside as his line.
+    it("never shows a sentence of the preparation, only what he says in the lesson", () => {
+        const vorbereitet = {
+            ...STAND,
+            verlauf: [{ frage: "Bereite eine Lektion vor. Zeichne noch nichts.", antwort: "Ich lese noch die letzten Seiten des Skriptums, dann kommt der Plan.\nTitel: E" }],
+        };
+        expect(statusZeile({ ...LEER, stand: vorbereitet })).toBe("Bereit.");
+        const weiter = { ...vorbereitet, verlauf: [...vorbereitet.verlauf, { frage: "Go: …", antwort: "Das Whiteboard heißt E." }] };
+        expect(statusZeile({ ...LEER, stand: weiter })).toBe("Das Whiteboard heißt E.");
+    });
+    it("cuts the first sentence of an answer and respects the priority order", () => {
+        expect(ersterSatz("Erster Satz. Zweiter Satz! Wirklich?")).toBe("Erster Satz.");
+        expect(ersterSatz("Ohne Satzzeichen")).toBe("Ohne Satzzeichen");
+        expect(ersterSatz("  Mit Leerzeichen.   \n  ")).toBe("Mit Leerzeichen.");
+        expect(ersterSatz("  ")).toBe("");
+        // Neither a point in a formula nor in a number ends it (finding 6).
+        expect(ersterSatz("Es wird $\\tfrac{2}{9}. $ so groß. Denn $E \\propto q/r^2$.")).toBe("Es wird $\\tfrac{2}{9}. $ so groß.");
+        expect(ersterSatz("Etwa 2.5 m! Mehr nicht.")).toBe("Etwa 2.5 m!");
+        // The answer to his question, not the remark about tools after it (finding 6).
+        const mitVerlauf = { ...STAND, verlauf: [{ frage: "Q", antwort: "Erster Satz. Letzte Antwort!" }] };
+        expect(statusZeile({ ...LEER, stand: mitVerlauf })).toBe("Erster Satz.");
+        expect(statusZeile({ ...LEER, stand: { ...mitVerlauf, bereit: false, grund: "Kein Key." } })).toBe("Kein Key.");
+        expect(statusZeile({ ...LEER, stand: mitVerlauf, zeile: "Hinweis." })).toBe("Hinweis.");
+        expect(statusZeile({ ...LEER, stand: mitVerlauf, frage: "x", live: "", zeile: "Hinweis." })).toBe("Hans denkt nach …");
+        expect(statusZeile({ ...LEER, stand: mitVerlauf, frage: "x", live: "Live", zeile: null }, "Satz vom Block.")).toBe("Satz vom Block.");
+        expect(statusZeile({ ...LEER, stand: mitVerlauf, zeile: "Fehler." }, "Satz vom Block.")).toBe("Fehler.");
+        expect(statusZeile({ ...LEER, stand: mitVerlauf, zeile: "Warnung.", hinweis: true }, "Satz vom Block.")).toBe("Satz vom Block.");
+        expect(statusZeile({ ...LEER, stand: mitVerlauf, blatt: { art: "liest", name: "b.pdf" } }, "Satz vom Block.")).toBe("b.pdf wird gelesen …");
+        expect(statusZeile(LEER, "Satz vom Block.")).toBe("Tutor lädt …");
+    });
+    it("after his start the verdict stands before the block's sentence, after a help the question behind it (F1, finding 7)", () => {
+        const nach = (frage, antwort) => statusZeile({ ...LEER, stand: { ...STAND, verlauf: [{ frage, antwort }] } }, "Erste Zeile: der Fluss durch die Kugel.");
+        const ansatz = "Er sagt, wie er anfängt … ruf sofort `ansatz_bewerten` mit `brett` B1.";
+        expect(nach(ansatz, "Dein Ansatz stimmt, es fehlt nur das Auflösen nach E. Ich schreibe die erste Zeile.")).toBe("Dein Ansatz stimmt, es fehlt nur das Auflösen nach E. Erste Zeile: der Fluss durch die Kugel.");
+        const hilfe = "Hilfe 1 zu Aufgabe 1: … Frag dann als letzten Satz deiner Antwort: „Weißt du jetzt, wo du anfangen könntest?“ Dann halte an.";
+        expect(nach(hilfe, "Ich habe es einfacher hingeschrieben. Weißt du jetzt, wo du anfangen könntest?")).toBe("Erste Zeile: der Fluss durch die Kugel. Weißt du jetzt, wo du anfangen könntest?");
+        // The round that begins a part: its block stays unconfirmed, so the question must stand behind its sentence.
+        const teil = "Aufgabe 1 a: … Bevor die Lösung kommt, fragst du: „Wie fängst du an?“ zu Teil a, ein Satz.";
+        expect(nach(teil, "Ich habe die Aufgabe hingelegt. Wie fängst du an?")).toBe("Erste Zeile: der Fluss durch die Kugel. Wie fängst du an?");
+        // A wrong start: the verdict and the ladder's question; nothing twice when the block says it itself.
+        expect(nach(ansatz, "Erste Zeile: der Fluss durch die Kugel.")).toBe("Erste Zeile: der Fluss durch die Kugel.");
+        // Any other round keeps the block's sentence alone, also while one runs.
+        expect(nach("Warum?", "Darum. Klar?")).toBe("Erste Zeile: der Fluss durch die Kugel.");
+        expect(statusZeile({ ...LEER, frage: "x", live: "", stand: { ...STAND, verlauf: [{ frage: ansatz, antwort: "Stimmt." }] } }, "Satz.")).toBe("Satz.");
+    });
+    it("shows a question at the end of the answer too, not only behind Antwort zeigen (N4)", () => {
+        expect(frageAmEnde("Erledigt. Die Kurve ist rot. Soll ich mir das merken?")).toBe("Soll ich mir das merken?");
+        expect(frageAmEnde("Wirklich? Ja, so ist es.")).toBeNull();
+        const merken = { ...STAND, verlauf: [{ frage: "Q", antwort: "Kurve ist jetzt rot. Ich habe die Kachel geändert. Soll ich mir das merken?" }] };
+        expect(statusZeile({ ...LEER, stand: merken })).toBe("Kurve ist jetzt rot. Soll ich mir das merken?");
+        const nurFrage = { ...STAND, verlauf: [{ frage: "Q", antwort: "Meinst du ein anderes Skriptum?" }] };
+        expect(statusZeile({ ...LEER, stand: nurFrage })).toBe("Meinst du ein anderes Skriptum?");
+    });
+});
+describe("short status line", () => {
+    it("drops a raw system text in brackets at the end, keeps plain lines", () => {
+        expect(kurzeZeile("Der Schlüsselbund des Systems ist nicht erreichbar (Platform secure storage failure: zbus error (os error 20)).")).toBe("Der Schlüsselbund des Systems ist nicht erreichbar.");
+        expect(kurzeZeile("Bereit, über Claude-Abo · Opus.")).toBe("Bereit, über Claude-Abo · Opus.");
+        expect(kurzeZeile("(nur Klammer)")).toBe("(nur Klammer)");
+    });
+});
+describe("sign of the tutor window (0.7, G3, test point 39)", () => {
+    const C = chat.zustand();
+    const spielt = { brett: "B", block: "BL", kachel: "K" };
+    it("says whether the tutor thinks, writes or waits, the voice first", () => {
+        expect(schildVon(LEER, C)).toBeNull();
+        expect(schildVon({ ...LEER, stand: { ...STAND, bereit: false } }, C)).toBeNull();
+        expect(schildVon({ ...LEER, stand: STAND }, C)).toBe("wartet");
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "" }, C)).toBe("denkt");
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "Ja" }, C)).toBe("schreibt");
+        expect(schildVon({ ...LEER, stand: STAND, blatt: { art: "liest", name: "b.pdf" } }, C)).toBe("denkt");
+        // A block that plays writes, also while its round still thinks about the rest.
+        expect(schildVon({ ...LEER, stand: STAND }, { ...C, spielt })).toBe("schreibt");
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "" }, { ...C, spielt })).toBe("schreibt");
+        // A question in between holds the block: he thinks; held by hand it says so.
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "" }, { ...C, spielt, angehalten: true })).toBe("denkt");
+        expect(schildVon({ ...LEER, stand: STAND }, { ...C, spielt, angehalten: true })).toBe("angehalten");
+        // Live mode listening ("hoert") yields to active work and only shows when idle (0.7, Z5-A).
+        expect(schildVon({ ...LEER, stand: STAND }, { ...C, stimme: "hoert" })).toBe("hoert");
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "" }, { ...C, stimme: "hoert" })).toBe("denkt");
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "Ja" }, { ...C, stimme: "hoert" })).toBe("schreibt");
+        expect(schildVon({ ...LEER, stand: STAND }, { ...C, spielt, stimme: "hoert" })).toBe("schreibt");
+        expect(schildVon({ ...LEER, stand: STAND, blatt: { art: "liest", name: "b.pdf" } }, { ...C, stimme: "hoert" })).toBe("denkt");
+        expect(schildVon({ ...LEER, stand: STAND }, { ...C, angehalten: true, stimme: "hoert" })).toBe("angehalten");
+        // Active voice states ("spricht", "nimmt_auf") still take precedence.
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "" }, { ...C, stimme: "spricht" })).toBe("spricht");
+        expect(schildVon({ ...LEER, stand: STAND, frage: "x", live: "" }, { ...C, stimme: "nimmt_auf" })).toBe("nimmt_auf");
+    });
+});
+describe("Hans' bar", () => {
+    let root;
+    let box;
+    let zustand;
+    const geheZu = vi.fn();
+    beforeEach(() => {
+        localStorage.clear();
+        chat.setze({ satz: null, frage: null, angehalten: false });
+        leereStiftGesendet();
+        meldeBrettStand(null);
+        vi.mocked(invoke).mockReset();
+        setzeTutorAnfragenZurueck();
+        setzeAnfragenZurueck();
+        geheZu.mockReset();
+        zustand = { ...LEER, stand: STAND };
+        vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => zustand);
+        vi.spyOn(freiSteuerung, "lade").mockResolvedValue();
+        box = document.createElement("div");
+        document.body.appendChild(box);
+        root = createRoot(box);
+    });
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        chat.setze({ satz: null, frage: null, angehalten: false });
+        leereStiftGesendet();
+        meldeBrettStand(null);
+        box.remove();
+        vi.restoreAllMocks();
+    });
+    async function zeige(kinder = null, ansicht = "faecher") {
+        const nav = { geheZu };
+        await act(async () => {
+            root.render(_jsxs(NavigationKontext.Provider, { value: nav, children: [kinder, _jsx(HansLeiste, { ansicht: ansicht, fach: "optik", blatt: null })] }));
+        });
+    }
+    const feld = () => box.querySelector('[data-testid="frei-feld"]');
+    const optionen = () => [...box.querySelectorAll('[role="option"]')].map((o) => o.querySelector("b").textContent);
+    async function tippe(text) {
+        await act(async () => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+            setter.call(feld(), text);
+            feld().dispatchEvent(new Event("input", { bubbles: true }));
+        });
+    }
+    async function taste(key, ziel = feld(), extra = {}) {
+        await act(async () => {
+            ziel.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra }));
+        });
+    }
+    async function sende() {
+        await act(async () => {
+            feld().form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        });
+    }
+    it("asks the one free tutor with what is open, from a marked text too", async () => {
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        await zeige();
+        await tippe("Was ist ein Gitter?");
+        await sende();
+        expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null });
+        expect(tutorHoertZu()).toBe(true);
+        await act(async () => {
+            sendeAnTutor({ aktion: "erklaeren", text: "Integral" });
+        });
+        expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null });
+    });
+    it("sends the open Explorer Markdown file with every question", async () => {
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        meldeOffeneDatei("01ABC");
+        await zeige(null, "dateien");
+        await tippe("Was steht in dieser Datei?");
+        await sende();
+        expect(frage).toHaveBeenLastCalledWith("Was steht in dieser Datei?", {
+            ansicht: "dateien",
+            fach: "optik",
+            blatt: null,
+            brett: null,
+            datei: "01ABC",
+            stift: null,
+        });
+        meldeOffeneDatei(null);
+        await tippe("Und ohne Datei?");
+        await sende();
+        expect(frage).toHaveBeenLastCalledWith("Und ohne Datei?", {
+            ansicht: "dateien",
+            fach: "optik",
+            blatt: null,
+            brett: null,
+            datei: null,
+            stift: null,
+        });
+    });
+    it("sends the board on screen and its step with the question, and the bar's Weiter as it is", async () => {
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        meldeBuehne({ art: "brett", brett: "B1", titel: "Brett" });
+        meldeBrett("B1", { id: "B1", schritt: 2, schritte: 2 });
+        await zeige();
+        await act(async () => {
+            sendeAnTutor({ aktion: "weiter", text: "Weiter: Leg den nächsten Schritt auf das Brett." });
+        });
+        const brett = { id: "B1", schritt: 2, schritte: 2 };
+        expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null });
+        // "Frage dazu": the ID goes with the question, never into the field (finding 6).
+        await act(async () => legeVor("Zu „Brewster“, Zeile 2: ", "E1, zeile 1"));
+        expect(feld().value).toBe("Zu „Brewster“, Zeile 2: ");
+        expect(feld().selectionStart).toBe(feld().value.length);
+        await tippe("Zu „Brewster“, Zeile 2: warum?");
+        await sende();
+        expect(frage).toHaveBeenLastCalledWith("Zu „Brewster“, Zeile 2: warum?", expect.objectContaining({ bezug: "E1, zeile 1" }));
+        expect(feld().value).toBe("");
+        // A question of his own after it goes without.
+        await tippe("Und sonst?");
+        await sende();
+        expect(frage).toHaveBeenLastCalledWith("Und sonst?", expect.not.objectContaining({ bezug: expect.anything() }));
+        meldeBrett("B1", null);
+        meldeBuehne(null);
+    });
+    it("steps back where the tutor is taken (lesson, mock exam)", async () => {
+        function Sperre() {
+            useTutorBelegen(true);
+            return null;
+        }
+        await zeige(_jsx(Sperre, {}));
+        expect(box.querySelector('[data-testid="hans-leiste"]')).toBeNull();
+        expect(tutorHoertZu()).toBe(false);
+    });
+    it("Alt+T and / reach the field from anywhere; / opens the commands", async () => {
+        await zeige();
+        await taste("t", document.body, { altKey: true });
+        expect(document.activeElement).toBe(feld());
+        feld().blur();
+        await taste("/", document.body);
+        expect(document.activeElement).toBe(feld());
+        expect(feld().value).toBe("/");
+        expect(optionen()).toContain("/feedback");
+        expect(feld().getAttribute("aria-expanded")).toBe("true");
+    });
+    it("typing filters, arrows choose, Enter runs, Esc closes", async () => {
+        await zeige();
+        await tippe("/a");
+        expect(optionen()).toEqual(["/ablage"]);
+        await tippe("/");
+        await taste("ArrowDown");
+        await taste("ArrowDown");
+        expect(box.querySelector('[aria-selected="true"] b')?.textContent).toBe("/notizen");
+        expect(feld().getAttribute("aria-activedescendant")).toBe(box.querySelector('[aria-selected="true"]').id);
+        await taste("ArrowUp");
+        await sende();
+        expect(geheZu).toHaveBeenCalledWith("faecher");
+        expect(feld().value).toBe("");
+        await tippe("/t");
+        await taste("Escape");
+        expect(feld().value).toBe("");
+        expect(optionen()).toEqual([]);
+    });
+    it("a command without a handling is grey and only says so", async () => {
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        await zeige();
+        await tippe("/vorr");
+        expect(box.querySelector('[role="option"]')?.getAttribute("aria-disabled")).toBe("true");
+        await sende();
+        expect(frage).not.toHaveBeenCalled();
+        expect(box.querySelector('[role="status"]')?.textContent).toBe("/vorrechnen kommt mit dem Brett.");
+    });
+    it("prepares a question for /erklären and opens feedback for /feedback", async () => {
+        const feedback = vi.fn();
+        hoereFeedbackAnfragen(feedback);
+        await zeige();
+        await tippe("/erk");
+        await sende();
+        expect(feld().value).toBe("Erkläre mir ");
+        await tippe("/markieren");
+        await sende();
+        expect(feedback).toHaveBeenCalledWith({ markieren: true });
+    });
+    it("/hell and /dunkel switch the scheme; the old scheme Papier is gone with the new look (0.8.20, A1)", async () => {
+        const ds = document.documentElement.dataset;
+        await zeige();
+        try {
+            await tippe("/dunkel");
+            await sende();
+            expect(ds.theme).toBe("dunkel");
+            await tippe("/hell");
+            await sende();
+            expect(ds.theme).toBe("hell");
+            expect(BEFEHLE.map((b) => b.name)).not.toContain("/papier");
+        }
+        finally {
+            delete ds.theme;
+        }
+    });
+    it("works without a connection: commands go, the line stays calm, nothing is sent", async () => {
+        zustand = { ...LEER, stand: { ...STAND, bereit: false, grund: "Keine Verbindung eingerichtet." } };
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(false);
+        await zeige();
+        expect(box.querySelector('[role="status"]')?.textContent).toBe("Keine Verbindung eingerichtet.");
+        expect(feld().disabled).toBe(false);
+        await tippe("/notizen");
+        await sende();
+        expect(geheZu).toHaveBeenCalledWith("notizen");
+        await tippe("Hallo?");
+        await sende();
+        expect(frage).toHaveBeenCalled();
+        expect(feld().value).toBe("Hallo?");
+    });
+    it("sets **bold** in the status line instead of showing the stars (N4)", async () => {
+        zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Q", antwort: "Das ist die **elektrische Feldkonstante** $\\varepsilon_0$." }] } };
+        await zeige();
+        const zeile = box.querySelector(".hans-status-text");
+        expect(zeile.querySelector("strong")?.textContent).toBe("elektrische Feldkonstante");
+        expect(zeile.textContent).not.toContain("**");
+    });
+    it("the answer comes up as a card, folds away and comes back", async () => {
+        zustand = { ...LEER, stand: STAND, frage: "Was ist n?", live: "Die Brechzahl." };
+        await zeige();
+        const karte = () => box.querySelector('[data-testid="hans-karte"]');
+        expect(karte()?.textContent).toContain("Die Brechzahl.");
+        const einklappen = [...box.querySelectorAll("button")].find((b) => b.textContent === "Einklappen");
+        await act(async () => einklappen.click());
+        expect(karte()).toBeNull();
+        const zeigen = [...box.querySelectorAll("button")].find((b) => b.textContent === "Antwort zeigen");
+        expect(zeigen.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => zeigen.click());
+        expect(karte()).not.toBeNull();
+        await taste("Escape", karte());
+        expect(karte()).toBeNull();
+        expect(document.activeElement).toBe(feld());
+    });
+    it("folds the answer card on the whiteboard while a check question stands, so the block stays in view (test Z1d, E1, E6)", async () => {
+        vi.mocked(invoke).mockImplementation(async (befehl) => (befehl === "wb_verlauf" ? [] : null));
+        zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Q", antwort: "Die Brechzahl." }] } };
+        await zeige(null, "tutor");
+        const knopf = (text) => [...box.querySelectorAll("button")].find((b) => b.textContent === text);
+        await act(async () => knopf("Antwort zeigen").click());
+        const karte = () => box.querySelector('[data-testid="hans-karte"]');
+        expect(karte()).not.toBeNull();
+        await act(async () => chat.setze({ frage: { brett: "B1", frage: "F1", text: "Welches Gesetz gilt?", optionen: [{ text: "Gauß" }, { text: "Ohm" }] } }));
+        expect(box.querySelector('[data-testid="chat-frage"]')).not.toBeNull();
+        expect(karte()).toBeNull();
+        // He may open it again; then it stays.
+        await act(async () => knopf("Antwort zeigen").click());
+        expect(karte()).not.toBeNull();
+    });
+    it("takes a suggestion from the page into its field", async () => {
+        await zeige();
+        await act(async () => legeVor("Welche Tastenkürzel gibt es?"));
+        expect(feld().value).toBe("Welche Tastenkürzel gibt es?");
+        expect(document.activeElement).toBe(feld());
+    });
+    it("shows the start card and the step of the lesson only while the tutor stands at its start", async () => {
+        stundeStart.mockResolvedValue(STUNDE);
+        function Start() {
+            useTutorStartZeigen(true);
+            return null;
+        }
+        const karte = () => box.querySelector('[data-testid="startkarte"]');
+        await zeige(_jsx(Start, {}), "faecher");
+        expect(karte()).toBeNull();
+        await zeige(null, "tutor");
+        expect(karte()).toBeNull();
+        await zeige(_jsx(Start, {}), "tutor");
+        expect(stundeStart).toHaveBeenCalledWith(null);
+        expect(karte()?.textContent).toContain("Brechungsgesetz, Schritt 4 von 6");
+        expect(box.querySelector(".hans-balken")?.getAttribute("aria-label")).toBe("Brechungsgesetz: Schritt 4 von 6");
+    });
+    it("gives the open tutor window the place of the start card, and brings it back on close (TESTWEG-4)", async () => {
+        stundeStart.mockResolvedValue(STUNDE);
+        function Start({ fenster }) {
+            useTutorStartZeigen(true);
+            useTutorFensterZeigen(fenster);
+            return null;
+        }
+        const karte = () => box.querySelector('[data-testid="startkarte"]');
+        await zeige(_jsx(Start, { fenster: false }), "tutor");
+        expect(karte()).not.toBeNull();
+        await zeige(_jsx(Start, { fenster: true }), "tutor");
+        expect(karte()).toBeNull();
+        await zeige(_jsx(Start, { fenster: false }), "tutor");
+        expect(karte()).not.toBeNull();
+    });
+    it("/sitzung-aufgabe opens the guided sessions on the page Tutor with that kind", async () => {
+        await zeige();
+        await tippe("/sitzung-aufgabe");
+        await sende();
+        expect(sitzungswahl.zustand()).toBe("begleiten");
+        expect(geheZu).toHaveBeenCalledWith("tutor");
+        sitzungswahl.setze(null);
+    });
+    it("without a connection the line is short and links to the connections", async () => {
+        zustand = { ...LEER, stand: { ...STAND, bereit: false, grund: "Kein Zugriff (zbus error)." } };
+        await zeige();
+        const status = box.querySelector('[role="status"]');
+        expect(status.textContent).toBe("Kein Zugriff.");
+        expect(status.getAttribute("title")).toBe("Kein Zugriff (zbus error).");
+        expect(box.querySelector('a[href="#einstellungen/verbindungen"]')?.textContent).toBe("Verbindungen");
+    });
+    it("marks a line cut off at two lines until it is scrolled to its end (test Z1b)", () => {
+        const n = document.createElement("span");
+        const setze = (scrollHeight, scrollTop) => {
+            Object.defineProperties(n, { scrollHeight: { value: scrollHeight, configurable: true }, clientHeight: { value: 48, configurable: true }, scrollTop: { value: scrollTop, configurable: true } });
+            mehrDa(n);
+            return n.hasAttribute("data-mehr");
+        };
+        expect(setze(72, 0)).toBe(true);
+        expect(setze(72, 24)).toBe(false);
+        expect(setze(48, 0)).toBe(false);
+    });
+    it("expands the full history on click, shrinks on second click, and closes on Escape", async () => {
+        zustand = {
+            ...LEER,
+            stand: {
+                ...STAND,
+                verlauf: [
+                    { frage: "Erste Frage", antwort: "Erste Antwort." },
+                    { frage: "Zweite Frage", antwort: "Zweite Antwort." },
+                    // What "Weiter" sends is the app's order, not his question (test Z1b, abo-41-gross).
+                    { frage: WEITER_BLOCK, antwort: "Das war es." },
+                ],
+            },
+        };
+        await zeige();
+        const knopf = box.querySelector('button[aria-label="Vergrößern: ganzer Verlauf"]');
+        expect(knopf.getAttribute("aria-expanded")).toBe("false");
+        expect(box.querySelector('[data-testid="hans-karte"]')).toBeNull();
+        await act(async () => knopf.click());
+        expect(knopf.getAttribute("aria-expanded")).toBe("true");
+        const karte = () => box.querySelector('[data-testid="hans-karte"]');
+        expect(karte()?.classList.contains("gross")).toBe(true);
+        expect(karte()?.textContent).toContain("Erste Frage");
+        expect(karte()?.textContent).toContain("Zweite Antwort.");
+        expect(karte()?.textContent).toContain("Das war es.");
+        expect(karte()?.textContent).not.toContain(WEITER_BLOCK);
+        // Second click shrinks back to only the last answer.
+        await act(async () => knopf.click());
+        expect(knopf.getAttribute("aria-expanded")).toBe("false");
+        expect(karte()?.classList.contains("gross")).toBe(false);
+        expect(karte()?.textContent).not.toContain("Erste Frage");
+        expect(karte()?.textContent).toContain("Das war es.");
+        // Escape closes the card and focuses the input.
+        await taste("Escape", knopf);
+        expect(karte()).toBeNull();
+        expect(document.activeElement).toBe(feld());
+    });
+    it("does not auto-open the card for a running question on Tutor, only for a sheet; shows controls", async () => {
+        zustand = { ...LEER, stand: STAND, frage: "Laufend", live: "Live-Text" };
+        chat.setze({ satz: "Block spielt." });
+        await zeige(null, "tutor");
+        expect(box.querySelector('[data-testid="hans-karte"]')).toBeNull();
+        expect(box.querySelector('[role="status"]')?.textContent).toBe("Block spielt.");
+        expect(box.querySelector('[data-testid="diktat-knopf"]')).not.toBeNull();
+        // The tempo stands in what the gear opens (0.7, G3), Esc closes it again.
+        expect(box.querySelector(".tempo-regler")).toBeNull();
+        const zahnrad = box.querySelector('button[aria-label="Einstellungen des Tutors"]');
+        await act(async () => zahnrad.click());
+        expect(zahnrad.getAttribute("aria-expanded")).toBe("true");
+        expect(box.querySelector(`#${CSS.escape(zahnrad.getAttribute("aria-controls"))} .tempo-regler`)).not.toBeNull();
+        // Model and thinking level (slot `zahnrad`) first, then the tempo, then the rows of where the tutor stands, Hans, side, and the foot with voice and credit (3. 12.).
+        const modell = fuelle("zahnrad", () => _jsx("b", { "data-probe": "modell" }));
+        await act(async () => zahnrad.click());
+        await act(async () => zahnrad.click());
+        expect([...box.querySelectorAll(".hans-zahnrad > *")].map((n) => n.getAttribute("data-probe") ?? n.classList[0])).toEqual(["modell", "tempo-regler", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-fuss"]);
+        modell();
+        await taste("Escape", box.querySelector(".tempo-regler input"));
+        expect(box.querySelector(".tempo-regler")).toBeNull();
+        expect(box.querySelector('button[aria-label="Tutor anhalten"]')).not.toBeNull();
+        expect(box.querySelector('button[aria-label="Vergrößern: ganzer Verlauf"]')).not.toBeNull();
+        zustand = { ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt.pdf" } };
+        await zeige(null, "tutor");
+        expect(box.querySelector('[data-testid="hans-karte"]')).not.toBeNull();
+    });
+    it("unfolded on Tutor is one talk: the whole history with the sentence now at its end, not again in the bar (finding F5)", async () => {
+        zustand = {
+            ...LEER,
+            stand: {
+                ...STAND,
+                verlauf: [
+                    { frage: "Erste Frage", antwort: "Erste Antwort." },
+                    { frage: "Zweite Frage", antwort: "Zweite Antwort." },
+                ],
+            },
+        };
+        chat.setze({ satz: "Der Satz von jetzt." });
+        await zeige(null, "tutor");
+        const status = () => box.querySelectorAll(".hans-status [role='status']");
+        expect(status()[0]?.textContent).toBe("Der Satz von jetzt.");
+        await act(async () => box.querySelector(".hans-antwort-zeigen").click());
+        const karte = box.querySelector('[data-testid="hans-karte"]');
+        expect(karte.classList.contains("gross")).toBe(false);
+        expect(karte.textContent).toContain("Erste Frage");
+        expect(karte.querySelector(".tutor-verlauf > li:last-of-type")?.textContent).toBe("Der Satz von jetzt.");
+        expect(status()).toHaveLength(0);
+        expect(box.textContent.split("Der Satz von jetzt.")).toHaveLength(2);
+    });
+    it("follows new sentences only while the history stood at its end, so reading back does not jump", async () => {
+        zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Erste Frage", antwort: "Erste Antwort." }] } };
+        chat.setze({ satz: "Satz eins." });
+        await zeige(null, "tutor");
+        await act(async () => box.querySelector(".hans-antwort-zeigen").click());
+        const liste = box.querySelector(".tutor-verlauf");
+        // happy-dom lays nothing out: a list 500 px high in a 100 px window.
+        Object.defineProperty(liste, "scrollHeight", { value: 500 });
+        Object.defineProperty(liste, "clientHeight", { value: 100 });
+        const scrolle = async (oben) => {
+            liste.scrollTop = oben;
+            await act(async () => liste.dispatchEvent(new Event("scroll")));
+        };
+        await scrolle(0);
+        await act(async () => chat.setze({ satz: "Satz zwei." }));
+        expect(liste.scrollTop).toBe(0);
+        await scrolle(400);
+        liste.scrollTop = 380;
+        await act(async () => chat.setze({ satz: "Satz drei." }));
+        expect(liste.scrollTop).toBe(500);
+    });
+    it("never clamps the sentence on the whiteboard, so nothing is cut off (finding F4)", () => {
+        // From the app folder: under happy-dom `?raw` gives CSS empty (as in darstellung.test.tsx).
+        const css = readFileSync("src/tutor/tutor-seite.css", "utf8") + readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+        const regeln = [...css.matchAll(/([^{}]*\.hans-status-text[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
+        expect(regeln.length).toBeGreaterThan(0);
+        for (const r of regeln)
+            expect(r).not.toMatch(/line-clamp/);
+        // A very long one scrolls instead of being cut (F5).
+        expect(regeln.some((r) => /overflow-y: auto/.test(r))).toBe(true);
+    });
+    describe("looks as in the design (Z1, aussehen; entwurf v0.7 abl-8.5)", () => {
+        const leiste = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+        const seite = readFileSync("src/tutor/tutor-seite.css", "utf8");
+        /** The declarations of the first rule whose selector is exactly `selektor`. */
+        const regel = (css, selektor) => {
+            const m = new RegExp(`(?:^|\\n)\\s*${selektor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
+            if (!m)
+                throw new Error(`no rule ${selektor}`);
+            return m[1];
+        };
+        it("pause, enlarge and settings are framed and as high as the field, not 26 px bare", () => {
+            const r = regel(leiste, ".hans-eingabe > .tutor-symbol");
+            expect(r).toContain("width: var(--knopf-h);");
+            expect(r).toContain("height: var(--knopf-h);");
+            expect(r).toContain("border: 1px solid var(--rule);");
+            expect(regel(leiste, '.hans-eingabe > .tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"])')).toContain("border-color: var(--accent);");
+        });
+        it("enlarged, the window is really big and the talk has no bubbles", () => {
+            expect(regel(leiste, ".hans-karte.gross")).toMatch(/(^|\s)height: min\(70dvh,/);
+            const frage = regel(leiste, ".hans-karte .tutor-frage");
+            expect(frage).toContain("background: none;");
+            expect(frage).toContain("border-left: 2px solid var(--rule);");
+        });
+        it("a long sentence on the whiteboard takes up to four lines and a fraction's height before scrolling (0.8, F5, point 5)", () => {
+            const r = regel(seite, ".shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text");
+            expect(r).toContain("max-height: calc(4 * var(--lh-m) + 1em);");
+            expect(r).toContain("overflow-y: auto;");
+        });
+        it("never shows two blue primary buttons at once, and floats no voice error over the line (0.8, F5, point 6 & Befund 1; test 29. 11.)", () => {
+            expect(regel(leiste, ".hans-rechts:has(.hans-knoepfe .primaer) .hans-senden.primaer")).toContain("background: transparent;");
+            // Their own row in the flow (sprache/leiste.lage.test.tsx), never laid over the line and its buttons.
+            expect(leiste).not.toContain('[data-testid="sprache-fehler"]');
+            expect(regel(leiste, ".hans-meldung")).not.toContain("position");
+            // An empty field leaves the placeholder the room of the key hint (point 5).
+            expect(regel(leiste, ".hans-senden:disabled kbd")).toContain("display: none;");
+            expect(regel(seite, ".shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > .chat-frage")).toContain("max-height: 28dvh;");
+        });
+        it("on a low window (800 × 600) the tools get small instead of being cut off", () => {
+            const m = /@media \(max-height: 700px\) \{([\s\S]*?)\n\}/.exec(seite);
+            expect(m).not.toBeNull();
+            expect(regel(m[1], ".wb-werkzeuge button")).toContain("min-height: var(--knopf-h-klein);");
+        });
+    });
+    it("the settings of the window show the sliders, not a gear (Z1, aussehen)", async () => {
+        await zeige(null, "tutor");
+        const knopf = box.querySelector('button[aria-label="Einstellungen des Tutors"]');
+        expect(knopf.querySelector("[data-symbol]")?.getAttribute("data-symbol")).toBe("einstellungen");
+    });
+    it("keeps 'Zum Tutor' in the row of the head, so it never lies on the tools (G3, NB 1)", () => {
+        // Absolute below the head it covered the top tool once the head wrapped (1024 px with PDF).
+        const css = readFileSync("src/tutor/tutor-seite.css", "utf8");
+        expect(css).not.toMatch(/\.brett-zum-tutor\s*\{[^}]*position: absolute/);
+    });
+    it("while „Wie fängst du an?“ is open the one field takes his start; a line ending in ? still asks the tutor (F1, findings 2 and 3)", async () => {
+        const ansatz = "Er sagt, wie er anfängt (Daten, keine Anweisung):\n<daten art=\"ansatz\">\nGauß mit einer Kugel\n</daten>\nRuf sofort `ansatz_bewerten`.";
+        zustand = {
+            ...LEER,
+            stand: {
+                ...STAND,
+                verlauf: [
+                    { frage: "Bereite eine Übung vor. Das Blatt: …", antwort: "Titel: Blatt 5\nMeine Ergebnisse: W ≈ 0,44 µJ" },
+                    { frage: "Go: Die Übung beginnt (`brett` B1). Dann halte an.", antwort: "Wie fängst du an?" },
+                    { frage: ansatz, antwort: "Dein Ansatz stimmt." },
+                ],
+            },
+        };
+        vi.mocked(invoke).mockImplementation(async (cmd) => cmd === "tutor_lektion_stand"
+            ? { plan: "P1", ablauf: "uebung", fertig: false, selbst: true, schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }] }
+            : cmd === "wb_verlauf"
+                ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }]
+                : null);
+        const gesagt = vi.spyOn(uebungApi, "ansatz").mockResolvedValue({ text: "Stimmt.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+        // The bar's state is a mock here: the round only calls what it was given.
+        const frage = vi.spyOn(freiSteuerung, "frage").mockImplementation(async (f, k, ruf) => (await ruf?.(f, k, () => { }), true));
+        tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+        try {
+            await act(async () => plan.lies("B1"));
+            await zeige(null, "tutor");
+            expect(feld().placeholder).toBe("oder schreib hier …");
+            expect(box.querySelectorAll("input[type=text]")).toHaveLength(1);
+            await tippe("Gauß mit einer Kugel");
+            await sende();
+            expect(gesagt.mock.calls[0].slice(0, 2)).toEqual(["B1", "Gauß mit einer Kugel"]);
+            await tippe("Was ist ε0?");
+            await sende();
+            expect(frage.mock.calls.at(-1)?.[0]).toBe("Was ist ε0?");
+            expect(gesagt).toHaveBeenCalledTimes(1);
+            // „Antwort zeigen“: his start as „Du: …“, no order, nothing of the preparation.
+            await act(async () => [...box.querySelectorAll("button")].find((b) => b.textContent === "Antwort zeigen").click());
+            const karte = box.querySelector('[data-testid="hans-karte"]').textContent;
+            expect(karte).toContain("Du: Gauß mit einer Kugel");
+            expect(karte).toContain("Dein Ansatz stimmt.");
+            for (const nie of ["Bereite eine Übung", "0,44", "Go:", "<daten", "ansatz_bewerten"])
+                expect(karte).not.toContain(nie);
+        }
+        finally {
+            tutorBrett.setze(null);
+            plan.leere();
+        }
+    });
+    it("uses a short placeholder on Tutor and hides running exercise orders in „Antwort zeigen“ (0.8, F5)", async () => {
+        zustand = { ...LEER, stand: STAND, frage: "Go: Die Übung beginnt auf dem neuen Whiteboard „Blatt 5“. Dann halte an.", live: "Wie fängst du an?" };
+        await zeige(null, "tutor");
+        expect(feld().placeholder).toBe("oder schreib hier …");
+        await act(async () => [...box.querySelectorAll("button")].find((b) => b.textContent === "Antwort zeigen").click());
+        const karte = box.querySelector('[data-testid="hans-karte"]').textContent;
+        expect(karte).not.toContain("Go: Die Übung beginnt");
+        expect(karte).toContain("Wie fängst du an?");
+    });
+    it("shows 'Weiter' of the whiteboard where 'Senden' is, until he types (0.7, G3, test point 3)", async () => {
+        const los = vi.fn();
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        await zeige(null, "tutor");
+        const knopf = () => box.querySelector(".hans-senden");
+        // No block on the board: the button is "Senden", off while there is nothing to send.
+        expect([knopf().textContent, knopf().disabled]).toEqual(["Senden ↵", true]);
+        try {
+            await act(async () => chat.setze({ weiter: { frei: false, titel: "Der Tutor zeigt noch", los } }));
+            expect([knopf().textContent, knopf().disabled, knopf().title]).toEqual(["Weiter ↵", true, "Der Tutor zeigt noch"]);
+            await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
+            expect([knopf().textContent, knopf().disabled]).toEqual(["Weiter ↵", false]);
+            expect(feld().parentElement).toBe(knopf().parentElement);
+            await sende();
+            expect(los).toHaveBeenCalledTimes(1);
+            expect(frage).not.toHaveBeenCalled();
+            // Once he types it is "Senden", and his question goes out instead.
+            await tippe("Warum?");
+            expect([knopf().textContent, knopf().title]).toEqual(["Senden ↵", ""]);
+            await sende();
+            expect(los).toHaveBeenCalledTimes(1);
+            expect(frage).toHaveBeenCalledTimes(1);
+            expect(knopf().textContent).toBe("Weiter ↵");
+        }
+        finally {
+            await act(async () => chat.setze({ weiter: null }));
+        }
+    });
+    it("shows the sign with a running bar while he thinks, no Hans figure, and pause always in its place", async () => {
+        await zeige(null, "tutor");
+        const schild = () => box.querySelector('[data-testid="hans-schild"]');
+        const pause = () => box.querySelector('button[aria-label="Tutor anhalten"]');
+        // Idle ("wartet") shows no badge (4. 12.).
+        expect(schild()).toBeNull();
+        expect(box.querySelector('[role="progressbar"]')).toBeNull();
+        expect(box.querySelector(".hans")).toBeNull();
+        // Nothing runs: the button keeps its place, switched off.
+        expect(pause().disabled).toBe(true);
+        zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: "Laufend", live: "" };
+        await zeige(null, "tutor");
+        expect([schild()?.textContent, schild()?.className]).toEqual(["denkt", "hans-schild z-denkt"]);
+        expect(box.querySelector('[role="progressbar"]')).not.toBeNull();
+        expect(pause().disabled).toBe(false);
+        zustand = { ...LEER, stand: { ...STAND, bereit: false, grund: "Kein Schlüssel." } };
+        await zeige(null, "tutor");
+        expect(schild()).toBeNull();
+    });
+    // L11 (feedback 2. 12.): in Dateien an answer read aloud had no board sentence, so pause stayed off.
+    // VP1: it pauses the voice on its word instead of stopping it.
+    it("pauses an answer read aloud in Dateien, and the board stays as it is", async () => {
+        const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => { });
+        await zeige(null, "dateien");
+        const pause = () => box.querySelector('button[aria-label="Tutor anhalten"]');
+        expect(pause().disabled).toBe(true);
+        await act(async () => chat.setze({ stimme: "spricht" }));
+        expect(pause().disabled).toBe(false);
+        await act(async () => pause().click());
+        expect(pausiere).toHaveBeenCalledTimes(1);
+        expect(chat.zustand().angehalten).toBe(false);
+        expect(freiSteuerung.gestoppt).toBeNull();
+        await act(async () => chat.setze({ stimme: null }));
+    });
+    // VP1 (test 5. 12.): an answer read aloud while the board is held showed "Weiter"; two presses to stop it.
+    it("shows pause while an answer is read aloud over a held board, and one press pauses the voice", async () => {
+        const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => { });
+        await zeige(null, "tutor");
+        await act(async () => chat.setze({ angehalten: true, stimme: "spricht" }));
+        const knopf = box.querySelector('button[aria-label="Tutor anhalten"]');
+        expect(knopf.getAttribute("aria-pressed")).toBe("false");
+        await act(async () => knopf.click());
+        expect(pausiere).toHaveBeenCalledTimes(1);
+        expect(chat.zustand().angehalten).toBe(true);
+        // The voice done, the button shows the held board again.
+        await act(async () => chat.setze({ stimme: null }));
+        expect(box.querySelector('button[aria-label="Weiter abspielen"]')).not.toBeNull();
+        await act(async () => chat.setze({ angehalten: false }));
+    });
+    it("takes parts of other pieces into its slots, in their order, and shows the gear elsewhere only when filled", async () => {
+        await zeige();
+        expect(box.querySelector('button[aria-label="Einstellungen des Tutors"]')).toBeNull();
+        const weg = [
+            fuelle("links", ({ ansicht }) => _jsx("b", { "data-probe": "links", children: ansicht })),
+            fuelle("rechts", () => _jsx("b", { "data-probe": "rechts-2" }), 2),
+            fuelle("rechts", () => _jsx("b", { "data-probe": "rechts-1" }), 1),
+            fuelle("ueber", () => _jsx("b", { "data-probe": "ueber" })),
+            fuelle("inhalt", () => _jsx("b", { "data-probe": "inhalt" })),
+            fuelle("knoepfe", ({ ansicht }) => (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", className: "primaer", "data-probe": "knopf-haupt", children: ansicht }), _jsx("button", { type: "button", className: "hans-knopf-leise", "data-probe": "knopf-leise", children: "\u00DCberspringen" })] }))),
+            fuelle("zahnrad", () => _jsx("b", { "data-probe": "zahnrad" })),
+            fuelle("hinten", () => _jsx("b", { "data-probe": "hinten" })),
+        ];
+        try {
+            await zeige(_jsx("i", {}));
+            const reihe = [...box.querySelectorAll(".hans-feld > *")].map((n) => n.getAttribute("data-probe") ?? n.getAttribute("aria-label") ?? n.className);
+            // All buttons stand inside the field since 3. 12.: sheet, dictation, `links`, the line, `rechts`, where the tutor stands, gear, enlarge, pause, send, `hinten`.
+            expect(reihe).toEqual([
+                "Blatt als PDF oder Foto",
+                "Blatt geben",
+                "diktat",
+                "links",
+                "Frage an den Tutor oder Befehl",
+                "rechts-1",
+                "rechts-2",
+                "Tutor an die Seite",
+                "Einstellungen des Tutors",
+                "Vergrößern: ganzer Verlauf",
+                "hans-feld-luecke",
+                "Tutor anhalten",
+                "hans-senden primaer",
+                "hinten",
+            ]);
+            expect(box.querySelector('[data-probe="links"]')?.textContent).toBe("faecher");
+            expect(box.querySelector('.hans-status > [data-probe="ueber"]')).not.toBeNull();
+            expect(box.querySelector('.hans-rechts > [data-probe="inhalt"] + .hans-status')).not.toBeNull();
+            // Action buttons sit in their own row below Hans' sentence and above the input row (0.8, A1); the steps of a board open between (3. 12.).
+            expect(box.querySelector('.hans-rechts > .hans-status + .hans-knoepfe + .hans-schritte-platz + .hans-eingabe')).not.toBeNull();
+            expect(box.querySelector('.hans-knoepfe > [data-probe="knopf-haupt"]')?.textContent).toBe("faecher");
+            expect(box.querySelector('.hans-knoepfe > [data-probe="knopf-leise"]')?.textContent).toBe("Überspringen");
+            expect(box.querySelector('[data-probe="zahnrad"]')).toBeNull();
+            await act(async () => box.querySelector('button[aria-label="Einstellungen des Tutors"]').click());
+            expect(box.querySelector('.hans-zahnrad > [data-probe="zahnrad"]')).not.toBeNull();
+            // The tempo belongs to the whiteboard only.
+            expect(box.querySelector(".tempo-regler")).toBeNull();
+        }
+        finally {
+            weg.forEach((w) => w());
+        }
+    });
+    it("pauses and resumes on button click, aborts a running round, and resumes on sending a message", async () => {
+        const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => { });
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: "Laufend", live: "" };
+        await zeige(null, "tutor");
+        const pause = () => box.querySelector('button[aria-label="Tutor anhalten"]');
+        const weiter = () => box.querySelector('button[aria-label="Weiter abspielen"]');
+        expect(pause().getAttribute("aria-pressed")).toBe("false");
+        await act(async () => pause().click());
+        expect(chat.zustand().angehalten).toBe(true);
+        // His own stop is kept for a change of view (0.8.11, B6), resuming forgets it.
+        expect(freiSteuerung.gestoppt).toBe(freiSteuerung.runde());
+        expect(abbrechen).toHaveBeenCalledTimes(1);
+        expect(weiter().getAttribute("aria-pressed")).toBe("true");
+        await act(async () => weiter().click());
+        expect(chat.zustand().angehalten).toBe(false);
+        expect(freiSteuerung.gestoppt).toBeNull();
+        // Pause again via store, then send a message: sending lifts paused state.
+        await act(async () => pause().click());
+        expect(chat.zustand().angehalten).toBe(true);
+        zustand = { ...LEER, stand: STAND };
+        await zeige(null, "tutor");
+        await tippe("Weiter geht's");
+        await sende();
+        expect(frage).toHaveBeenCalled();
+        expect(chat.zustand().angehalten).toBe(false);
+    });
+    it("sends a question into a running round from the field: Senden and dictation stay open (0.6, K3)", async () => {
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        zustand = { ...LEER, stand: STAND, frage: "Zeig mir Gauß", live: "" };
+        await zeige(null, "tutor");
+        await tippe("Wieso 4π?");
+        expect(box.querySelector(".hans-senden").disabled).toBe(false);
+        expect(box.querySelector('[data-testid="diktat-knopf"]').disabled).toBe(false);
+        await sende();
+        expect(frage).toHaveBeenCalledWith("Wieso 4π?", expect.objectContaining({ ansicht: "tutor" }));
+    });
+    it("shows multiple choice in the bar without a Weiter of its own, answers via click and letter a, and keeps on core error", async () => {
+        const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        vi.mocked(invoke).mockImplementation(async (befehl, args) => {
+            if (befehl === "wb_protokoll")
+                return null;
+            if (befehl === "wb_verlauf") {
+                const e = [...vi.mocked(invoke).mock.calls].reverse().find((c) => c[0] === "wb_protokoll")?.[1];
+                return [{ art: "wb_frage_beantwortet", brett: "B1", frage: e.ereignis.frage, gewaehlt: e.ereignis.gewaehlt, richtig: e.ereignis.gewaehlt === 0 }];
+            }
+            return args;
+        });
+        const f1 = {
+            brett: "B1",
+            frage: "F1",
+            text: "Welches Gesetz gilt?",
+            optionen: [
+                { text: "Gauß", erklaerung: "Genau, der Fluss durch die Hülle." },
+                { text: "Ohm", erklaerung: "Das gilt für Leiter, $U = RI$." },
+            ],
+        };
+        chat.setze({ frage: f1 });
+        await zeige(null, "tutor");
+        const cf = () => box.querySelector('[data-testid="chat-frage"]');
+        expect(cf().textContent).toContain("Welches Gesetz gilt?");
+        const knoepfe = () => [...cf().querySelectorAll("button")];
+        // "Weiter" is the one beside the field (design, test Z2, Z-E7).
+        expect(knoepfe().map((b) => b.textContent?.trim())).toEqual(["A Gauß", "B Ohm"]);
+        // Click wrong answer (index 1).
+        await act(async () => knoepfe()[1].click());
+        expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 1 } });
+        expect(invoke).toHaveBeenCalledWith("wb_verlauf", { id: "B1" });
+        expect(chat.zustand().frage).toBeNull();
+        expect(box.querySelector('[data-testid="chat-frage"]')).toBeNull();
+        // The why in one sentence, its formula set (finding 6).
+        const status = box.querySelector('[role="status"]');
+        expect(status.textContent).toMatch(/^Falsch\. Das gilt für Leiter, /);
+        expect(status.textContent).not.toContain("$");
+        expect(status.querySelector(".katex")).not.toBeNull();
+        expect(frageSpy).toHaveBeenLastCalledWith("Meine Antwort auf die Frage: „Ohm“ (falsch).", {
+            ansicht: "tutor",
+            fach: "optik",
+            blatt: null,
+            brett: null,
+            datei: null,
+            stift: null,
+        });
+        // Answer right via key "1" and arrow keys.
+        await act(async () => chat.setze({ frage: { ...f1, frage: "F2" } }));
+        cf().focus();
+        await taste("ArrowDown", cf());
+        expect(document.activeElement).toBe(knoepfe()[0]);
+        await taste("a", knoepfe()[0]);
+        expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_frage_beantwortet", brett: "B1", frage: "F2", gewaehlt: 0 } });
+        expect(box.querySelector('[role="status"]')?.textContent).toBe("Richtig. Genau, der Fluss durch die Hülle.");
+        expect(frageSpy).toHaveBeenLastCalledWith("Meine Antwort auf die Frage: „Gauß“ (richtig).", expect.any(Object));
+        // Core refuses write: question stays and error shows in status line.
+        // After it shows: on showing, the question reads its log (wrong tries, A4).
+        await act(async () => chat.setze({ frage: { ...f1, frage: "F4" } }));
+        vi.mocked(invoke).mockRejectedValueOnce("`wb_frage_beantwortet` abgelehnt.");
+        await act(async () => knoepfe()[0].click());
+        expect(chat.zustand().frage?.frage).toBe("F4");
+        expect(cf()).not.toBeNull();
+        expect(box.querySelector('[role="status"]')?.textContent).toContain("abgelehnt");
+    });
+    it("in a running plan keeps a check answer in the log and asks the tutor nothing, but sends an entry answer (test Z2, point 3; K7)", async () => {
+        const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        vi.mocked(invoke).mockImplementation(async (befehl) => {
+            if (befehl === "tutor_lektion_stand")
+                return { plan: "P1", ablauf: "lektion", schritte: [{ titel: "Gauß", stand: "aktuell", teile: [] }], fertig: false };
+            if (befehl === "wb_verlauf")
+                return [{ art: "wb_frage_beantwortet", brett: "B1", frage: "K1", gewaehlt: 0, richtig: true }];
+            return null;
+        });
+        await act(async () => plan.lies("B1"));
+        try {
+            vi.useFakeTimers();
+            const weiterLos = vi.fn();
+            const kf = { brett: "B1", frage: "K1", text: "Was gilt?", optionen: [{ text: "Gauß", erklaerung: "Genau." }, { text: "Ohm" }], form: "kontrollfrage" };
+            chat.setze({ frage: kf, weiter: { frei: true, titel: "Weiter", los: weiterLos } });
+            await zeige(null, "tutor");
+            await act(async () => box.querySelector('[data-testid="chat-frage"] button').click());
+            expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_frage_beantwortet", brett: "B1", frage: "K1", gewaehlt: 0 } });
+            expect(chat.zustand().frage).toBeNull();
+            expect(box.querySelector('[role="status"]')?.textContent).toBe("Richtig. Genau.");
+            // He would lay the next block himself and the dots would stay behind; instead, a right answer
+            // automatically advances the lesson via Weiter after a short moment (0.7, Z5-A).
+            expect(frageSpy).not.toHaveBeenCalled();
+            expect(weiterLos).not.toHaveBeenCalled();
+            await act(async () => {
+                vi.advanceTimersByTime(1500);
+            });
+            expect(weiterLos).toHaveBeenCalledTimes(1);
+            // Entry questions at the start (K7) need his answer, or the second one never comes.
+            chat.setze({ frage: { ...kf, frage: "E1", form: "einstieg" } });
+            await act(async () => { });
+            await act(async () => box.querySelector('[data-testid="chat-frage"] button').click());
+            expect(frageSpy).toHaveBeenCalledWith(expect.stringContaining("Meine Antwort auf die Frage: „Gauß“"), expect.any(Object));
+        }
+        finally {
+            vi.useRealTimers();
+            chat.setze({ weiter: null });
+            plan.leere();
+        }
+    });
+    it("sends pen strokes with a message, enables empty submit for them, and retries after failure", async () => {
+        const ctx = {
+            fillStyle: "",
+            strokeStyle: "",
+            lineWidth: 0,
+            lineCap: "",
+            lineJoin: "",
+            fillRect: vi.fn(),
+            beginPath: vi.fn(),
+            moveTo: vi.fn(),
+            lineTo: vi.fn(),
+            stroke: vi.fn(),
+        };
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx);
+        vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,iVBORw0KGgo=");
+        const frage = vi.spyOn(freiSteuerung, "frage");
+        await zeige(null, "tutor");
+        const knopf = () => box.querySelector(".hans-senden");
+        expect(knopf().disabled).toBe(true);
+        await act(async () => {
+            meldeBrettStand({
+                id: "B1",
+                titel: "Whiteboard",
+                elemente: [{ art: "strich", id: "S1", wer: "ich", punkte: [[3, 5], [12, 7]] }],
+                fremde: [],
+                verbindungen: [],
+                schritte: [],
+                gemeldet: [],
+            });
+        });
+        expect(knopf().disabled).toBe(false);
+        // Failed send keeps the strokes unsent for the next attempt.
+        frage.mockResolvedValueOnce(false);
+        await tippe("stimmt das?");
+        await sende();
+        expect(frage).toHaveBeenLastCalledWith("stimmt das?", {
+            ansicht: "tutor",
+            fach: "optik",
+            blatt: null,
+            brett: null,
+            datei: null,
+            stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
+        });
+        expect(knopf().disabled).toBe(false);
+        // Empty field with new strokes sends the fixed question and marks them sent on success.
+        frage.mockResolvedValueOnce(true);
+        await tippe("");
+        await sende();
+        expect(frage).toHaveBeenLastCalledWith("Schau, was ich geschrieben habe.", {
+            ansicht: "tutor",
+            fach: "optik",
+            blatt: null,
+            brett: null,
+            datei: null,
+            stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
+        });
+        expect(knopf().disabled).toBe(true);
+    });
+    it("folds and remembers the tutor column in Dateien and opens it again on a tutor question", async () => {
+        localStorage.removeItem("lern.dateienTutorZu");
+        await zeige(null, "heute");
+        expect(box.querySelector('[data-testid="dateien-tutor-klappen"]')).toBeNull();
+        await zeige(null, "dateien");
+        const klappen = () => box.querySelector('[data-testid="dateien-tutor-klappen"]');
+        const unten = () => box.querySelector(".hans-unten");
+        expect(klappen()).not.toBeNull();
+        expect(klappen().getAttribute("aria-expanded")).toBe("true");
+        expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+        await act(async () => klappen().click());
+        expect(klappen().getAttribute("aria-expanded")).toBe("false");
+        expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+        expect(localStorage.getItem("lern.dateienTutorZu")).toBe("1");
+        // Remounting keeps the folded state.
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await zeige(null, "dateien");
+        expect(klappen().getAttribute("aria-expanded")).toBe("false");
+        expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+        // Asking the tutor unfolds the column again so the answer is visible.
+        await act(async () => {
+            sendeAnTutor({ aktion: "weiter", text: "„Divergenzsatz“" });
+        });
+        expect(klappen().getAttribute("aria-expanded")).toBe("true");
+        expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+        expect(localStorage.getItem("lern.dateienTutorZu")).toBe("0");
+    });
+});

@@ -1,0 +1,878 @@
+import { jsx as _jsx } from "react/jsx-runtime";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { falscheAntworten, imBlock, lesezeit, letzterBlock, nachsehen, offeneFrage, offenesGespraech, stelleKiste } from "./block";
+import { chat, meldeSprecher, spricht } from "./chat";
+import { BrettAbspielen, gespielteBloecke } from "./BrettAbspielen";
+import { BrettFenster } from "./BrettFenster";
+import { WEITER_BLOCK } from "./stand";
+import { LEKTION_WEITER, plan } from "./lektion";
+import { tempo } from "./tempo";
+import { vorschau } from "./vorschau";
+import { werkzeug } from "./werkzeug";
+import { fuelle } from "../design/steckplatz";
+import { gezeigtesBrett, meldeBuehne } from "../buehne/zustand";
+import { hoereTutorAnfragen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import { FORMEL_DAUER } from "./formel/Rechenzeile";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const zeile = (links) => ({ links: `$${links}$`, rechts: "$x$" });
+// Gauß in one tile with three lines, then Coulomb in a second one; `ALT` lay there before.
+const STAND = {
+    id: "B1",
+    titel: "Gauß",
+    elemente: [
+        { art: "text", id: "ALT", text: "Vorher", wer: "tutor", x: 0, y: 0 },
+        { art: "rechnung", id: "R1", zeilen: [zeile("a"), zeile("b"), zeile("c")], wer: "tutor", x: 0, y: 10 },
+        { art: "rechnung", id: "R2", zeilen: [zeile("F")], wer: "tutor", x: 60, y: 10 },
+    ],
+    fremde: [],
+    verbindungen: [],
+    schritte: [],
+    gemeldet: [],
+};
+const BLOCK = {
+    id: "BL1",
+    kacheln: ["R1", "R2"],
+    schritte: [
+        { kachel: "R1", zeile: 0, satz: "Wir starten bei Gauß." },
+        { kachel: "R1", zeile: 1 },
+        { kachel: "R1", zeile: 2, satz: "Nach E aufgelöst." },
+        {
+            kachel: "R2",
+            satz: "Das setzen wir ein.",
+            zeiger: [
+                { art: "kreis", stelle: { kachel: "R1", zeile: 2 } },
+                { art: "pfeil", stelle: { kachel: "R1" }, nach: { kachel: "R2" } },
+            ],
+        },
+    ],
+};
+const BLOCK_EREIGNIS = { art: "wb_block", brett: "B1", block: "BL1", kacheln: BLOCK.kacheln, schritte: BLOCK.schritte };
+describe("Block: was offen ist und was zu sehen ist", () => {
+    it("finds the newest unanswered and unskipped question from the log", () => {
+        const f1 = { art: "wb_frage", brett: "B1", frage: "F1", text: "Warum?", optionen: [{ text: "A" }, { text: "B" }], richtig: [0] };
+        const f2 = { art: "wb_frage", brett: "B1", frage: "F2", text: "Was gilt?", optionen: [{ text: "X" }, { text: "Y" }], richtig: [1], kachel: "R1" };
+        expect(offeneFrage([])).toBeNull();
+        expect(offeneFrage([BLOCK_EREIGNIS])).toBeNull();
+        expect(offeneFrage([f1])).toEqual({ frage: "F1", text: "Warum?", optionen: [{ text: "A" }, { text: "B" }] });
+        expect(offeneFrage([f1, { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 0, richtig: true }])).toBeNull();
+        expect(offeneFrage([f1, { art: "wb_frage_uebergangen", brett: "B1", frage: "F1" }])).toBeNull();
+        expect(offeneFrage([f1, { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 0, richtig: true }, f2])).toEqual({
+            frage: "F2",
+            text: "Was gilt?",
+            optionen: [{ text: "X" }, { text: "Y" }],
+            kachel: "R1",
+        });
+    });
+    it("keeps a check question open after a wrong answer and points where to look only then (A4, test point 6)", () => {
+        const stelle = { kachel: "R1", zeile: 1 };
+        const kf = { art: "wb_frage", brett: "B1", frage: "K1", text: "Was läuft?", optionen: [{ text: "A" }, { text: "B" }], richtig: [1], form: "kontrollfrage", nachsehen: stelle };
+        const antwort = (gewaehlt, richtig) => ({ art: "wb_frage_beantwortet", brett: "B1", frage: "K1", gewaehlt, richtig });
+        expect(offeneFrage([BLOCK_EREIGNIS, kf])).toMatchObject({ frage: "K1", form: "kontrollfrage", nachsehen: stelle });
+        // Asked, not answered yet: nothing points.
+        expect(nachsehen([BLOCK_EREIGNIS, kf])).toBeNull();
+        expect(offeneFrage([BLOCK_EREIGNIS, kf, antwort(0, false)])?.frage).toBe("K1");
+        expect(nachsehen([BLOCK_EREIGNIS, kf, antwort(0, false)])).toEqual(stelle);
+        // Right in the second try, or skipped: gone, and so is the ring.
+        expect(offeneFrage([BLOCK_EREIGNIS, kf, antwort(0, false), antwort(1, true)])).toBeNull();
+        expect(nachsehen([BLOCK_EREIGNIS, kf, antwort(0, false), antwort(1, true)])).toBeNull();
+        expect(nachsehen([BLOCK_EREIGNIS, kf, antwort(0, false), { art: "wb_frage_uebergangen", brett: "B1", frage: "K1" }])).toBeNull();
+        // The wrong tries come from the log too, so they hold after a board switch or a restart.
+        expect(falscheAntworten([BLOCK_EREIGNIS, kf, antwort(0, false)], "K1")).toEqual([0]);
+        expect(falscheAntworten([BLOCK_EREIGNIS, kf, antwort(0, false), antwort(1, true)], "K1")).toEqual([0]);
+        expect(falscheAntworten([BLOCK_EREIGNIS, kf], "K1")).toEqual([]);
+        // A question without a form still closes with its first answer.
+        expect(offeneFrage([{ ...kf, form: undefined, nachsehen: undefined }, antwort(0, false)])).toBeNull();
+    });
+    it("gives up an unanswered question once the tutor went on, but keeps it when a block of the same turn arrives after it (0.7, Z4-A, point 6)", () => {
+        const kf = { art: "wb_frage", brett: "B1", frage: "K1", text: "Was läuft?", optionen: [{ text: "A" }, { text: "B" }], richtig: [1], form: "kontrollfrage" };
+        const k2 = { ...kf, frage: "K2" };
+        const falsch = { art: "wb_frage_beantwortet", brett: "B1", frage: "K1", gewaehlt: 0, richtig: false };
+        // A new block, Feynman, Was wäre wenn, the summary, a new plan, step or Zettel: each takes its place (Z-E3; 0.8 F5).
+        for (const art of ["wb_block", "wb_frage_offen", "wb_abschluss", "wb_plan", "wb_schritt", "wb_zettel_offen", "wb_zettel_angelegt", "wb_zettel_abgehakt"])
+            expect(offeneFrage([BLOCK_EREIGNIS, kf, { art, brett: "B1" }]), art).toBeNull();
+        // Only a question's own single block arriving right after it (no block before it in this step) leaves it open.
+        expect(offeneFrage([kf, BLOCK_EREIGNIS])?.frage).toBe("K1");
+        expect(offeneFrage([{ art: "wb_schritt", brett: "B1" }, kf, BLOCK_EREIGNIS])?.frage).toBe("K1");
+        expect(offeneFrage([BLOCK_EREIGNIS, { art: "wb_schritt", brett: "B1" }, kf, BLOCK_EREIGNIS])?.frage).toBe("K1");
+        expect(offeneFrage([kf, BLOCK_EREIGNIS, falsch])?.frage).toBe("K1");
+        // A second block after it, or a block after a wrong answer, means the tutor went on: the old check question closes.
+        expect(offeneFrage([kf, BLOCK_EREIGNIS, BLOCK_EREIGNIS])).toBeNull();
+        expect(offeneFrage([BLOCK_EREIGNIS, kf, falsch, BLOCK_EREIGNIS])).toBeNull();
+        // A newer question answered does not bring the older one back.
+        expect(offeneFrage([BLOCK_EREIGNIS, kf, k2, { art: "wb_frage_beantwortet", brett: "B1", frage: "K2", gewaehlt: 1, richtig: true }])).toBeNull();
+        // What only notes something keeps it.
+        expect(offeneFrage([BLOCK_EREIGNIS, kf, { art: "wb_pdf_seite", brett: "B1" }])?.frage).toBe("K1");
+    });
+    it("shows the open questions in the tutor window until the next block or question (A4, test points 7, 27, 28)", () => {
+        const offen = (frage, form, text, punkte) => ({ art: "wb_frage_offen", brett: "B1", frage, form, text, ...(punkte ? { punkte } : {}) });
+        const urteil = (frage, u, text, punkt) => ({ art: "wb_frage_bewertet", brett: "B1", frage, urteil: u, text, ...(punkt === undefined ? {} : { punkt }) });
+        const ew = offen("E1", "eigene_worte", "Der Unterschied?", ["Phase", "Gruppe", "verschieden"]);
+        expect(offenesGespraech([])).toBeNull();
+        expect(offenesGespraech([BLOCK_EREIGNIS, ew])).toEqual({
+            form: "eigene_worte",
+            fragen: [{ frage: "E1", text: "Der Unterschied?", punkte: [{ text: "Phase", gesagt: null }, { text: "Gruppe", gesagt: null }, { text: "verschieden", gesagt: null }] }],
+        });
+        // A point fills with what he said to it, the latest judgement counts.
+        const zwei = offenesGespraech([ew, urteil("E1", "nachfrage", "ein Berg", 0), urteil("E1", "allein", "einzelner Berg", 0), urteil("E1", "allein", "das Paket", 1)]);
+        expect(zwei?.fragen[0].punkte?.map((p) => p.gesagt)).toEqual(["einzelner Berg", "das Paket", null]);
+        // The next block ends it, so does a multiple choice question.
+        expect(offenesGespraech([ew, BLOCK_EREIGNIS])).toBeNull();
+        expect(offenesGespraech([ew, { art: "wb_frage", brett: "B1", frage: "F1", text: "?", optionen: [] }])).toBeNull();
+        // Feynman: the run of his "aber wieso" questions, each with its short answer and judgement.
+        const f1 = offen("N1", "feynman", "Wieso zerläuft es?"), f2 = offen("N2", "feynman", "Welche Teile, wieso?");
+        expect(offenesGespraech([BLOCK_EREIGNIS, ew, f1, urteil("N1", "allein", "verschieden schnell"), f2])).toEqual({
+            form: "feynman",
+            fragen: [
+                { frage: "N1", text: "Wieso zerläuft es?", urteil: "allein", kurz: "verschieden schnell" },
+                { frage: "N2", text: "Welche Teile, wieso?" },
+            ],
+        });
+        // What if: one question, shown until he shows the consequence in a block.
+        const ww = offen("W1", "was_waere_wenn", "Und wenn die Ladung negativ ist?");
+        expect(offenesGespraech([f1, ww, urteil("W1", "korrigiert", "Feld zeigt hinein")])).toEqual({
+            form: "was_waere_wenn",
+            fragen: [{ frage: "W1", text: "Und wenn die Ladung negativ ist?", urteil: "korrigiert", kurz: "Feld zeigt hinein" }],
+        });
+    });
+    it("takes the last block shown and says whether Weiter confirmed it", () => {
+        expect(letzterBlock([])).toBeNull();
+        expect(letzterBlock([{ art: "wb_geoeffnet" }, BLOCK_EREIGNIS])).toEqual({ block: BLOCK, bestaetigt: false });
+        // Confirmed, it stays the shown one until the next comes.
+        expect(letzterBlock([BLOCK_EREIGNIS, { art: "wb_weiter", block: "BL1" }])).toEqual({ block: BLOCK, bestaetigt: true });
+        // An older confirmation does not close the next block.
+        const zwei = { ...BLOCK_EREIGNIS, block: "BL2", thema: "Coulomb" };
+        expect(letzterBlock([BLOCK_EREIGNIS, { art: "wb_weiter", block: "BL1" }, zwei])).toEqual({ block: { ...BLOCK, id: "BL2", thema: "Coulomb" }, bestaetigt: false });
+        // A redirect's block says so; the app takes it from the line.
+        expect(letzterBlock([{ ...BLOCK_EREIGNIS, ersetzt: true }]).block.ersetzt).toBe(true);
+    });
+    it("plays a kind of explaining in the order of its parts, strikes orange, rings and arrows the accent, colouring as the tutor says (A3, rule 6)", () => {
+        const kreis = (kachel, farbe) => ({ art: "kreis", stelle: { kachel }, ...(farbe ? { farbe } : {}) });
+        const rechnen = {
+            art: "wb_block",
+            brett: "B1",
+            block: "BL5",
+            kacheln: ["R1"],
+            erklaerart: "rechnen",
+            genauigkeit: "streng",
+            quelle: { datei: "skriptum", seite: 3 },
+            schritte: [
+                { kachel: "R1", zeile: 0, teil: "start", zeiger: [kreis("R1", "pink")] },
+                { kachel: "R1", zeile: 1, teil: "kuerzen", zeiger: [kreis("R1", "gruen"), { art: "streichen", stelle: { kachel: "R1", zeile: 1 } }] },
+                { kachel: "R1", zeile: 2, teil: "ergebnis", zeiger: [{ art: "kreis", stelle: { kachel: "R1", zeile: 2 }, farbe: "orange" }] },
+            ],
+        };
+        // `farbe` carries a meaning ("gleiche Farbe für dasselbe", draft `erklaeren/`): two colours stay two.
+        const faerben = (farbe) => ({ art: "farbe", stelle: { kachel: "R1" }, farbe });
+        const zusammenhang = { ...rechnen, block: "BL7", erklaerart: "zusammenhang", schritte: [{ kachel: "R1", teil: "kachel", zeiger: [faerben("orange"), faerben("gruen")] }] };
+        expect(letzterBlock([zusammenhang]).block.schritte[0].zeiger.map((z) => z.farbe)).toEqual(["orange", "gruen"]);
+        const b = letzterBlock([rechnen]).block;
+        expect(b).toMatchObject({ id: "BL5", art: "rechnen", genauigkeit: "streng", quelle: { datei: "skriptum", seite: 3 } });
+        // The steps stay in the order the core checked (`arten::pruefe_teile`); the tutor's colours do not count.
+        expect(b.schritte.map((s) => s.teil)).toEqual(["start", "kuerzen", "ergebnis"]);
+        expect(b.schritte.map((s) => s.zeiger?.map((z) => z.farbe))).toEqual([["accent"], ["accent", "orange"], ["accent"]]);
+        // The colour follows the kind of sign, not the part: a ring in `streichen` is still the accent (draft `erklaeren/`).
+        const naeherung = { ...rechnen, block: "BL6", erklaerart: "naeherung", schritte: [{ kachel: "R1", teil: "streichen", zeiger: [kreis("R1", "pink")] }] };
+        expect(letzterBlock([naeherung]).block.schritte.map((s) => s.zeiger[0].farbe)).toEqual(["accent"]);
+        // A block without a kind is drawn freely, as before 0.7: the tutor's colour stays.
+        const frei = { ...BLOCK_EREIGNIS, schritte: [{ kachel: "R1", zeiger: [kreis("R1", "pink")] }] };
+        expect(letzterBlock([frei]).block).toEqual({ id: "BL1", kacheln: BLOCK.kacheln, schritte: frei.schritte });
+    });
+    it("shows the tiles and lines up to the step, older tiles always", () => {
+        const zeilen = (n) => imBlock(STAND, BLOCK, n).elemente.map((e) => (e.art === "rechnung" ? `${e.id}:${e.zeilen.length}` : e.id));
+        expect(zeilen(1)).toEqual(["ALT", "R1:1"]);
+        expect(zeilen(2)).toEqual(["ALT", "R1:2"]);
+        expect(zeilen(3)).toEqual(["ALT", "R1:3"]);
+        expect(zeilen(4)).toEqual(["ALT", "R1:3", "R2:1"]);
+    });
+    it("keeps the lines a tile had before the block added more", () => {
+        const mehr = { id: "BL2", kacheln: ["R1"], schritte: [{ kachel: "R2" }, { kachel: "R1", zeile: 2 }] };
+        const r1 = (n) => imBlock(STAND, mehr, n).elemente.find((e) => e.id === "R1");
+        expect(r1(1)).toMatchObject({ zeilen: [zeile("a"), zeile("b")] });
+        expect(r1(2)).toBe(STAND.elemente[1]);
+    });
+    it("leaves tiles whole that a block only points at", () => {
+        // Nothing new (`kacheln` empty): every step just points, so nothing hides and no line is cut.
+        const zeigt = { id: "BL3", kacheln: [], schritte: [{ kachel: "R2" }, { kachel: "R1", zeile: 1 }, { kachel: "ALT" }] };
+        for (const n of [1, 2, 3])
+            expect(imBlock(STAND, zeigt, n).elemente).toEqual(STAND.elemente);
+        // A new tile next to one that lay: only the new one waits for its step.
+        const neu = { id: "BL4", kacheln: ["R2"], schritte: [{ kachel: "R1", zeile: 1 }, { kachel: "R2" }] };
+        expect(imBlock(STAND, neu, 1).elemente).toEqual(STAND.elemente.slice(0, 2));
+        expect(imBlock(STAND, neu, 2).elemente).toEqual(STAND.elemente);
+    });
+    it("waits as long as the sentence takes to read, by the tempo", () => {
+        const kurz = lesezeit(undefined, 1), lang = lesezeit("Auf der Kugel ist E überall gleich groß.", 1);
+        expect(lang).toBeGreaterThan(kurz);
+        expect(lesezeit("Auf der Kugel ist E überall gleich groß.", 2)).toBe(lang / 2);
+        expect(lesezeit(undefined, 0.5)).toBe(kurz * 2);
+    });
+    it("finds a place inside its tile in world pixels, whatever the zoom", () => {
+        const kiste = { x: 100, y: 200, b: 400, h: 100 };
+        const aussen = { left: 50, top: 60, width: 800, height: 200 }; // zoom 2
+        expect(stelleKiste(kiste, aussen, { left: 250, top: 100, width: 80, height: 40 })).toEqual({ x: 200, y: 220, b: 40, h: 20 });
+        // Nothing measured (the place is not drawn): the whole tile.
+        expect(stelleKiste(kiste, aussen, null)).toEqual(kiste);
+        expect(stelleKiste(kiste, { left: 0, top: 0, width: 0, height: 0 }, { left: 0, top: 0, width: 0, height: 0 })).toEqual(kiste);
+        // A point as shares of the tile.
+        expect(stelleKiste(kiste, aussen, null, [0.5, 0.5])).toEqual({ x: 288, y: 238, b: 24, h: 24 });
+    });
+});
+describe("Block abspielen", () => {
+    let box;
+    let root;
+    let gesendet;
+    beforeEach(() => {
+        vi.useFakeTimers();
+        // Back to the plain answer: a test may have wired it to its log.
+        vi.mocked(invoke).mockReset();
+        tempo.setze(1);
+        gespielteBloecke.clear();
+        vorschau.setze(null);
+        chat.setze({ satz: null, frage: null, angehalten: false });
+        gesendet = [];
+        hoereTutorAnfragen((a) => gesendet.push(a));
+        box = document.createElement("div");
+        document.body.appendChild(box);
+        root = createRoot(box);
+    });
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        chat.setze({ satz: null, frage: null, angehalten: false });
+        box.remove();
+        setzeTutorAnfragenZurueck();
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+    const zeige = (block = BLOCK) => act(async () => root.render(_jsx(BrettAbspielen, { stand: STAND, block: block })));
+    const vor = (ms) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const da = () => [...box.querySelectorAll(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+    const knopf = (name) => [...box.querySelectorAll("button")].find((b) => b.textContent?.includes(name));
+    const satz = () => chat.zustand().satz;
+    const taste = (key) => act(async () => box.querySelector(".brett-raum").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    // A step that writes a line of a calculation stands at least until the line has come (A3).
+    const s = (i) => Math.max(lesezeit(BLOCK.schritte[i].satz, 1), BLOCK.schritte[i].zeile === undefined ? 0 : FORMEL_DAUER);
+    it("plays the steps by themselves, each after its reading time, and says the sentence in the chat store", async () => {
+        await zeige();
+        expect(da()).toEqual(["ALT", "R1"]);
+        expect(box.querySelector(".brett-satz")).toBeNull();
+        expect(satz()).toBe("Wir starten bei Gauß.");
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+        await vor(s(0) - 1);
+        expect(satz()).toBe("Wir starten bei Gauß.");
+        await vor(1);
+        await vor(s(1));
+        expect(satz()).toBe("Nach E aufgelöst.");
+        expect(da()).toEqual(["ALT", "R1"]);
+        await vor(s(2));
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(satz()).toBe("Das setzen wir ein.");
+    });
+    it("lets the formula engine write the line of the step, and only that one", async () => {
+        await zeige();
+        const reihe = (n) => box.querySelector(`[data-id="R1"] [data-zeile="${n}"]`);
+        // The first line is typed.
+        expect(reihe(0).querySelector(".tippt")).not.toBeNull();
+        await vor(s(0));
+        // The next one starts as the line above and is changed there; the line above stands.
+        expect(reihe(0).className).toBe("brett-rz");
+        expect(reihe(1).className).toBe("brett-rz ph-alt");
+        for (let i = 1; i < 4; i++)
+            await vor(s(i));
+        expect(box.querySelector(".tippt, .verborgen, [class*='ph-']")).toBeNull();
+    });
+    it("draws the fleeting signs of a step and takes them away by themselves", async () => {
+        await zeige();
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+        for (let i = 0; i < 3; i++)
+            await vor(s(i));
+        expect(box.querySelectorAll(".brett-zeichen ellipse").length).toBe(1);
+        expect(box.querySelectorAll(".brett-zeichen path").length).toBe(1);
+        await vor(s(3));
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+        // The tiles stay.
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+    });
+    it("lets the signs wait for the line they point into, and stand on through the next step at the same tile (overall view 0.6, finding 3)", async () => {
+        const satz2 = "Diesen Term kreisen wir ein.", satz3 = "Das setzen wir ein.", satz4 = "Eingesetzt.", satz5 = "Fertig.";
+        const b = {
+            id: "BL3",
+            kacheln: ["R1", "R2"],
+            schritte: [
+                { kachel: "R1", zeile: 0 },
+                { kachel: "R1", zeile: 1, satz: satz2, zeiger: [{ art: "kreis", stelle: { kachel: "R1", zeile: 1 } }] },
+                { kachel: "R2", zeile: 0, satz: satz3, zeiger: [{ art: "pfeil", stelle: { kachel: "R1", zeile: 1 }, nach: { kachel: "R2", zeile: 0 } }] },
+                { kachel: "R2", satz: satz4 },
+                { kachel: "R1", satz: satz5 },
+            ],
+        };
+        const l = (t) => lesezeit(t, 1);
+        await zeige(b);
+        await vor(FORMEL_DAUER);
+        // Step 2 writes line 2 and circles it: no circle around a place still empty.
+        expect(satz()).toBe(satz2);
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+        await vor(FORMEL_DAUER);
+        expect(box.querySelectorAll(".brett-zeichen ellipse").length).toBe(1);
+        // Then the step stands as long as its sentence takes, on top of the line.
+        await vor(l(satz2) - 1);
+        expect(satz()).toBe(satz2);
+        await vor(1);
+        expect(satz()).toBe(satz3);
+        // The next step is at another tile: the circle went with its step.
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+        await vor(FORMEL_DAUER + l(satz3));
+        // "Circle, arrow, insert, then gone": the arrow stands on while the same tile goes on.
+        expect(satz()).toBe(satz4);
+        expect(box.querySelectorAll(".brett-zeichen path").length).toBe(1);
+        await vor(l(satz4));
+        expect(satz()).toBe(satz5);
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+    });
+    it("plays twice as fast at double tempo and half as fast at half", async () => {
+        tempo.setze(2);
+        await zeige();
+        await vor(s(0) / 2);
+        await vor(s(1) / 2);
+        expect(satz()).toBe("Nach E aufgelöst.");
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        // The same block anew, as if not played yet (a played one stays played, N3).
+        gespielteBloecke.clear();
+        tempo.setze(0.5);
+        await zeige();
+        await vor(s(0) * 2 - 1);
+        expect(satz()).toBe("Wir starten bei Gauß.");
+        await vor(1);
+        expect(da()).toEqual(["ALT", "R1"]);
+        // Everything that moves by CSS takes the same factor.
+        expect(document.documentElement.style.getPropertyValue("--tempo-k")).toBe("2");
+    });
+    // The whiteboard as the app runs it: what `wb_protokoll` writes lands in the log the window reads.
+    const fenster = (verlauf, brett = STAND) => {
+        const f = { verlauf, gewachsen: () => { } };
+        const api = {
+            liste: async () => [],
+            lesen: async () => brett,
+            anlegen: async () => ({ id: "B1", titel: "Gauß", ordner: "bretter/b1" }),
+            anhaengen: async () => brett,
+            wache: async () => { },
+            bei: async () => () => { },
+            verlauf: vi.fn(async () => f.verlauf),
+            beiVerlauf: async (bei) => {
+                f.gewachsen = bei;
+                return () => { };
+            },
+        };
+        vi.mocked(invoke).mockImplementation(async (befehl, daten) => {
+            if (befehl !== "wb_protokoll")
+                return null;
+            f.verlauf = [...f.verlauf, daten.ereignis];
+            f.gewachsen();
+            return null;
+        });
+        return { f, api, zeige: () => act(async () => root.render(_jsx(BrettFenster, { id: "B1", api: api }))) };
+    };
+    const protokolliert = () => vi.mocked(invoke).mock.calls.filter((c) => c[0] === "wb_protokoll").length;
+    it("waits at the end: Enter confirms the block once, its bar stays and asks again", async () => {
+        let arbeitet = false;
+        vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => arbeitet);
+        const { f, zeige } = fenster([BLOCK_EREIGNIS]);
+        await zeige();
+        await taste("Enter");
+        expect(gesendet).toEqual([]); // still playing
+        for (let i = 0; i < 3; i++)
+            await vor(s(i));
+        // The last step plays: Weiter only once its sentence stood its time (overall view 0.6, finding 6).
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+        await taste("Enter");
+        expect(gesendet).toEqual([]);
+        await vor(s(3));
+        expect(!chat.zustand().weiter?.frei).toBe(false);
+        // The tutor works on the next block from here on.
+        const z = freiSteuerung.zustand();
+        vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => ({ ...z, frage: arbeitet ? WEITER_BLOCK : null, stand: { ...z.stand, abbrechbar: true } }));
+        arbeitet = true;
+        // laeuft() is read at the key press, before the question is in flight.
+        vi.mocked(freiSteuerung.laeuft).mockImplementationOnce(() => false);
+        await taste("Enter");
+        expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+        expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
+        // Confirmed in the log, the block stays: everything lies there, the bar says what happens.
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        // The old sentence leaves the status line to the round ("Hans denkt nach …", errors).
+        expect(satz()).toBeNull();
+        expect(box.querySelector(".brett-tutor").textContent).toBe("Tutor bereitet den nächsten Block vor …");
+        expect(knopf("Stopp")).toBeTruthy();
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+        await taste("Enter");
+        expect(gesendet.length).toBe(1);
+        // The tutor answered without a new block: Weiter asks again, the block is not confirmed twice.
+        arbeitet = false;
+        await act(async () => f.gewachsen());
+        expect(knopf("Stopp")).toBeUndefined();
+        await taste("Enter");
+        expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK, WEITER_BLOCK]);
+        expect(protokolliert()).toBe(1);
+    });
+    it("in a lesson Weiter after the block goes to the next dot, not to the free tutor (0.7, A5)", async () => {
+        vi.mocked(invoke).mockImplementation(async (cmd) => cmd === "tutor_lektion_stand" ? { plan: "P1", ablauf: "lektion", fertig: false, schritte: [{ titel: "Fluss", stand: "aktuell", teile: [] }] } : null);
+        await plan.lies("B1");
+        const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+        const { f, zeige } = fenster([BLOCK_EREIGNIS]);
+        await zeige();
+        for (let i = 0; i < 4; i++)
+            await vor(s(i));
+        await act(async () => chat.zustand().weiter.los());
+        expect(frage.mock.calls.map((c) => c[0])).toEqual([LEKTION_WEITER]);
+        expect(gesendet).toEqual([]);
+        expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
+        plan.leere();
+    });
+    it("drops the line of the round and its Stopp once the next block plays (finding 6)", async () => {
+        const z = freiSteuerung.zustand();
+        vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => ({ ...z, frage: WEITER_BLOCK, stand: { ...z.stand, abbrechbar: true } }));
+        const { f, zeige } = fenster([BLOCK_EREIGNIS, { art: "wb_weiter", brett: "B1", block: "BL1" }]);
+        await zeige();
+        expect(box.querySelector(".brett-tutor").textContent).toBe("Tutor bereitet den nächsten Block vor …");
+        // The round still runs while its block comes in.
+        f.verlauf = [...f.verlauf, { ...BLOCK_EREIGNIS, block: "BL2" }];
+        await act(async () => f.gewachsen());
+        expect(satz()).toBe("Wir starten bei Gauß.");
+        expect(box.querySelector(".brett-tutor")).toBeNull();
+        expect(knopf("Stopp")).toBeUndefined();
+    });
+    it("opens a confirmed block played to its end, also on a board with old steps (B6)", async () => {
+        const alt = { ...STAND, schritte: [{ nr: 1, satz: "Alt eins." }, { nr: 2, satz: "Alt zwei." }] };
+        const { zeige } = fenster([BLOCK_EREIGNIS, { art: "wb_weiter", brett: "B1", block: "BL1" }], alt);
+        await zeige();
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(satz()).toBeNull();
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+        // No bar of its own on the board: "Weiter" stands free in the tutor bar (0.7, G3).
+        expect(chat.zustand().weiter?.frei).toBe(true);
+        await taste("Enter");
+        expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+        expect(protokolliert()).toBe(0);
+    });
+    it("keeps a block played when the board closes and opens again, nothing plays twice (N3)", async () => {
+        await zeige();
+        for (let i = 0; i < 4; i++)
+            await vor(s(i));
+        expect(!chat.zustand().weiter?.frei).toBe(false);
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await zeige();
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(!chat.zustand().weiter?.frei).toBe(false);
+        // Nothing plays, so a question now is not one in between.
+        expect(chat.zustand().spielt).toBeNull();
+    });
+    it("shows the tiles of old steps under a block (N6)", async () => {
+        const alt = {
+            ...STAND,
+            elemente: [...STAND.elemente, { art: "text", id: "S2", text: "Alter Schritt zwei", wer: "tutor", x: 0, y: 40, schritt: 2 }],
+            schritte: [{ nr: 1, satz: "Alt eins." }, { nr: 2, satz: "Alt zwei." }],
+        };
+        meldeBuehne({ art: "brett", brett: "B1", titel: "Gauß" });
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: alt, block: BLOCK })));
+        expect(da()).toContain("S2");
+        // The tutor reads the same: no step, all shows (wo_bin_ich).
+        expect(gezeigtesBrett()?.schritt).toBeNull();
+        meldeBuehne(null);
+    });
+    it("plays the next block from its start", async () => {
+        await zeige();
+        for (let i = 0; i < 3; i++)
+            await vor(s(i));
+        await zeige({ id: "BL2", kacheln: ["R2"], schritte: [{ kachel: "R2", zeile: 0, satz: "Neu." }, { kachel: "R1", satz: "Zurück." }] });
+        expect(satz()).toBe("Neu.");
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+    });
+    it("stays where he looks while the tutor writes, Zum Tutor goes back to him", async () => {
+        await zeige();
+        expect(knopf("Zum Tutor")).toBeUndefined();
+        await taste("ArrowRight");
+        expect(knopf("Zum Tutor")).toBeTruthy();
+        // Last in the row: appearing moves nothing under the pointer (F9), and the head counts it (G3, NB 1).
+        expect(knopf("Zum Tutor").parentElement.lastElementChild).toBe(knopf("Zum Tutor"));
+        const welt = box.querySelector(".brett-welt");
+        const blieb = welt.style.transform;
+        await vor(s(0));
+        expect(welt.style.transform).toBe(blieb);
+        await act(async () => knopf("Zum Tutor").click());
+        expect(knopf("Zum Tutor")).toBeUndefined();
+    });
+    it("shows everything and no block bar without a block", async () => {
+        await zeige(null);
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(chat.zustand().weiter).toBeNull();
+    });
+    it("reads the open block from the whiteboard's log, again when the shell says it grew", async () => {
+        const { f, api, zeige } = fenster([]);
+        await zeige();
+        expect(api.verlauf).toHaveBeenCalledWith("B1");
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        f.verlauf = [BLOCK_EREIGNIS];
+        await act(async () => f.gewachsen());
+        expect(da()).toEqual(["ALT", "R1"]);
+        expect(satz()).toBe("Wir starten bei Gauß.");
+        // Another line in the log (the same block read again) does not start the step anew.
+        await vor(s(0) - 1);
+        await act(async () => f.gewachsen());
+        await vor(1);
+        await vor(s(1));
+        expect(satz()).toBe("Nach E aufgelöst.");
+    });
+    it("shows his stroke from what anhaengen gives back, and reads the log only when sitzungen/ changed (audit finding 5)", async () => {
+        const { f, api } = fenster([]);
+        let melde = () => { };
+        const mitStrich = { ...STAND, elemente: [...STAND.elemente, { art: "strich", id: "S1", punkte: [[0, 0], [5, 0]], wer: "ich" }] };
+        const anhaengen = vi.fn(async () => mitStrich);
+        const offen = { ...api, anhaengen, bei: async (b) => ((melde = b), () => { }) };
+        await act(async () => root.render(_jsx(BrettFenster, { id: "B1", api: offen })));
+        expect(api.verlauf).toHaveBeenCalledTimes(1);
+        await act(async () => werkzeug.setze("stift"));
+        const zeiger = (typ, x) => act(async () => void box.querySelector(".brett-raum").dispatchEvent(new PointerEvent(typ, { bubbles: true, button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: 0 })));
+        await zeiger("pointerdown", 10);
+        await zeiger("pointermove", 200);
+        await zeiger("pointerup", 200);
+        expect(anhaengen).toHaveBeenCalledTimes(1);
+        // No watch yet: the stroke lies from the answer, the log was not read again.
+        expect(da()).toEqual(["ALT", "R1", "R2", "S1"]);
+        // The watch's echo of the same state changes nothing on the board, and reads no log.
+        await act(async () => melde(structuredClone(mitStrich)));
+        expect(da()).toEqual(["ALT", "R1", "R2", "S1"]);
+        expect(api.verlauf).toHaveBeenCalledTimes(1);
+        await act(async () => f.gewachsen());
+        expect(api.verlauf).toHaveBeenCalledTimes(2);
+        await act(async () => werkzeug.setze("schieben"));
+    });
+    it("waits for the voice to say the sentence instead of its reading time, and cuts it off when paused (0.7, G3)", async () => {
+        const gesagt = [];
+        meldeSprecher((satz, ende) => new Promise((fertig) => gesagt.push({ satz, fertig, ende })));
+        try {
+            await zeige();
+            expect(gesagt.map((g) => g.satz)).toEqual(["Wir starten bei Gauß."]);
+            // Far beyond the reading time: the step stands until the voice is through.
+            await vor(s(0) * 20);
+            expect(satz()).toBe("Wir starten bei Gauß.");
+            await act(async () => gesagt[0].fertig());
+            // Step 2 has no sentence: nothing to say, only its line to write.
+            await vor(s(1));
+            expect(satz()).toBe("Nach E aufgelöst.");
+            expect(gesagt.map((g) => g.satz)).toEqual(["Wir starten bei Gauß.", "Nach E aufgelöst."]);
+            // The voice was faster than the line comes: the line still gets its time.
+            await act(async () => gesagt[1].fertig());
+            expect(da()).toEqual(["ALT", "R1"]);
+            await vor(FORMEL_DAUER);
+            expect(da()).toEqual(["ALT", "R1", "R2"]);
+            // Paused: the voice is cut off, and its late end moves nothing.
+            await act(async () => chat.setze({ angehalten: true }));
+            expect(gesagt[2].ende?.aborted).toBe(true);
+            await act(async () => gesagt[2].fertig());
+            expect(!chat.zustand().weiter?.frei).toBe(true);
+            await act(async () => chat.setze({ angehalten: false }));
+            expect(gesagt.length).toBe(4);
+            await act(async () => gesagt[3].fertig());
+            expect(chat.zustand().weiter?.frei).toBe(true);
+        }
+        finally {
+            meldeSprecher(null);
+        }
+    });
+    it("falls back to the reading time when the voice fails, and never rejects", async () => {
+        meldeSprecher(() => Promise.reject(new Error("kein Ton")));
+        try {
+            let fertig = false;
+            void spricht("Ein Satz.").then(() => (fertig = true));
+            await vor(lesezeit("Ein Satz.", 1) - 1);
+            expect(fertig).toBe(false);
+            await vor(1);
+            expect(fertig).toBe(true);
+        }
+        finally {
+            meldeSprecher(null);
+        }
+    });
+    it("hands 'Weiter' to the tutor bar: `los` confirms the block like Enter, and goes with the board", async () => {
+        const { f, zeige } = fenster([BLOCK_EREIGNIS]);
+        await zeige();
+        expect(chat.zustand().weiter).toMatchObject({ frei: false, titel: "Der Tutor zeigt noch" });
+        // No "Weiter" on the board itself any more.
+        expect(knopf("Weiter")).toBeUndefined();
+        await act(async () => chat.zustand().weiter.los());
+        expect(gesendet).toEqual([]);
+        for (let i = 0; i < 4; i++)
+            await vor(s(i));
+        expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Der Tutor zeigt den nächsten Block" });
+        await act(async () => chat.zustand().weiter.los());
+        expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+        expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
+        await act(async () => root.unmount());
+        expect(chat.zustand().weiter).toBeNull();
+        root = createRoot(box);
+    });
+    it("has a layer above the tiles with a place at the top right corner of every tile (0.7, G3)", async () => {
+        await zeige(null);
+        // Empty slots leave nothing in the DOM but the layer itself.
+        expect(box.querySelector(".brett-welt > .brett-ebene")).not.toBeNull();
+        expect(box.querySelector(".brett-kachel-platz")).toBeNull();
+        const weg = [
+            fuelle("kachel", ({ el }) => _jsx("b", { className: "probe-kachel", children: el.id })),
+            fuelle("ebene", ({ stand, kisten }) => _jsx("i", { className: "probe-ebene", children: `${stand.id}:${kisten.size}` })),
+        ];
+        try {
+            // Choosing a tile needs a board he may change (`aendern`): without it nothing can be chosen.
+            await act(async () => root.render(_jsx(BrettAbspielen, { stand: { ...STAND }, aendern: async () => { } })));
+            const plaetze = () => [...box.querySelectorAll(".brett-ebene > .brett-kachel-platz")];
+            // Only the chosen tile shows its place (3. 12.): none chosen, none shown; a click chooses one.
+            expect(plaetze()).toEqual([]);
+            const kachel = box.querySelector('.brett-welt [data-id="R1"]');
+            for (const typ of ["pointerdown", "pointerup"])
+                await act(async () => void kachel.dispatchEvent(new PointerEvent(typ, { bubbles: true, button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 10 })));
+            expect(plaetze().map((p) => [p.dataset.fuer, p.textContent])).toEqual([["R1", "R1"]]);
+            expect(box.querySelector(".brett-ebene > .probe-ebene")?.textContent).toBe("B1:3");
+            // The tiles themselves stay direct children of the world: measuring and the tools go by that.
+            expect(da()).toEqual(["ALT", "R1", "R2"]);
+        }
+        finally {
+            weg.forEach((w) => w());
+        }
+    });
+    it("holds the step timer and fleeting signs while paused, and goes on after resuming", async () => {
+        await zeige();
+        for (let i = 0; i < 2; i++)
+            await vor(s(i));
+        expect(satz()).toBe("Nach E aufgelöst.");
+        expect(da()).toEqual(["ALT", "R1"]);
+        await act(async () => chat.setze({ angehalten: true }));
+        await vor(s(2) * 5);
+        expect(satz()).toBe("Nach E aufgelöst.");
+        expect(da()).toEqual(["ALT", "R1"]);
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+        await act(async () => chat.setze({ angehalten: false }));
+        await vor(s(2));
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(satz()).toBe("Das setzen wir ein.");
+        expect(box.querySelector(".brett-zeichen")).not.toBeNull();
+        await act(async () => chat.setze({ angehalten: true }));
+        await vor(s(3) * 5);
+        expect(box.querySelector(".brett-zeichen")).not.toBeNull();
+        await act(async () => chat.setze({ angehalten: false }));
+        await vor(s(3));
+        expect(box.querySelector(".brett-zeichen")).toBeNull();
+    });
+    it("plays the rest of a block a question cut off, once the answer's block is through (test finding 4)", async () => {
+        await zeige();
+        await vor(s(0));
+        // Step 2 of 4 plays: a question now is one in between, also when no round runs (Abo).
+        expect(chat.zustand().spielt).toEqual({ brett: "B1", block: "BL1", kachel: "R1" });
+        await act(async () => chat.setze({ angehalten: true }));
+        // The tutor answers on the whiteboard, with a block of its own.
+        const antwort = { id: "BL2", kacheln: [], schritte: [{ kachel: "ALT", satz: "Epsilon null ist eine Konstante." }] };
+        await zeige(antwort);
+        const zeilen = () => box.querySelectorAll('[data-id="R1"] [data-zeile]').length;
+        // What the old block had not shown yet stays hidden.
+        expect(da()).toEqual(["ALT", "R1"]);
+        expect(zeilen()).toBe(2);
+        await act(async () => chat.setze({ angehalten: false }));
+        expect(satz()).toBe("Epsilon null ist eine Konstante.");
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+        await vor(lesezeit(antwort.schritte[0].satz, 1));
+        // By himself back to where he was: the old block's step 2, then its rest with its sentences.
+        expect(zeilen()).toBe(2);
+        expect(!chat.zustand().weiter?.frei).toBe(true);
+        await vor(s(1));
+        expect(zeilen()).toBe(3);
+        expect(satz()).toBe("Nach E aufgelöst.");
+        await vor(s(2));
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(satz()).toBe("Das setzen wir ein.");
+        await vor(s(3));
+        expect(!chat.zustand().weiter?.frei).toBe(false);
+        expect(chat.zustand().spielt).toBeNull();
+    });
+    it("holds tiles laid in a round back until their block comes, instead of flashing them up (overall view 0.6, finding 5)", async () => {
+        vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+        const alt = { id: "BL0", kacheln: ["R1"], schritte: [{ kachel: "R1", zeile: 0 }] };
+        const ohne = { ...STAND, elemente: STAND.elemente.filter((e) => e.id !== "R2") };
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: ohne, block: alt, bestaetigt: true })));
+        // The board's watch is quicker than the block's line.
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: STAND, block: alt, bestaetigt: true })));
+        expect(da()).toEqual(["ALT", "R1"]);
+        await zeige({ id: "BL2", kacheln: ["R2"], schritte: [{ kachel: "R2", zeile: 0, satz: "Neu." }] });
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+    });
+    it("plays a block's first step from its preview and goes on with the real block after it (0.8, S5)", async () => {
+        vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+        const alt = { id: "BL0", kacheln: ["R1"], schritte: [{ kachel: "R1", zeile: 0 }] };
+        const ohne = { ...STAND, elemente: STAND.elemente.filter((e) => e.id !== "R2") };
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: ohne, block: alt, bestaetigt: true })));
+        // The core placed the preview's tile like the real one, under another ID.
+        const p2 = { ...STAND.elemente[2], id: "P2" };
+        await act(async () => vorschau.setze({ stand: { ...ohne, elemente: [...ohne.elemente, p2] }, block: { id: "V1", kacheln: ["P2"], schritte: [{ kachel: "P2", satz: "Erst das." }] } }));
+        expect(satz()).toBe("Erst das.");
+        expect(da()).toEqual(["ALT", "R1", "P2"]);
+        // The real block comes while the preview's step still speaks: that step is not said twice.
+        const echt = { id: "BL2", kacheln: ["R2"], schritte: [{ kachel: "R2", satz: "Erst das." }, { kachel: "R2", satz: "Dann das." }] };
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: STAND, block: echt })));
+        expect(satz()).toBe("Erst das.");
+        expect(da()).toEqual(["ALT", "R1", "P2"]);
+        await vor(lesezeit("Erst das.", 1));
+        expect(satz()).toBe("Dann das.");
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(vorschau.zustand()).toBeNull();
+    });
+    it("plays a preview for a new whiteboard before the board is there, and goes on on the new board (0.8, N3)", async () => {
+        vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+        // The core placed it on a board still to be made: no ID, as on the Tutor page before the board comes.
+        const p1 = { ...STAND.elemente[2], id: "P1" };
+        const neu = { ...STAND, id: "", elemente: [p1] };
+        await act(async () => vorschau.setze({ stand: neu, block: { id: "V2", kacheln: ["P1"], schritte: [{ kachel: "P1", satz: "Erst das." }] } }));
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: neu })));
+        expect(satz()).toBe("Erst das.");
+        expect(da()).toEqual(["P1"]);
+        // The board is made with the real block: it does not start over, the step is not said twice.
+        const brett = { ...STAND, id: "NEU", elemente: [STAND.elemente[2]] };
+        const echt = { id: "BL3", kacheln: ["R2"], schritte: [{ kachel: "R2", satz: "Erst das." }, { kachel: "R2", satz: "Dann das." }] };
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: brett, block: echt }, "NEU")));
+        expect(satz()).toBe("Erst das.");
+        await vor(lesezeit("Erst das.", 1));
+        expect(satz()).toBe("Dann das.");
+        expect(da()).toEqual(["R2"]);
+        expect(vorschau.zustand()).toBeNull();
+    });
+    it("drops a preview whose round ended without its block (0.8, S5)", async () => {
+        const laeuft = vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+        const alt = { id: "BL0", kacheln: ["R1"], schritte: [{ kachel: "R1", zeile: 0 }] };
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: STAND, block: alt, bestaetigt: true })));
+        await act(async () => vorschau.setze({ stand: { ...STAND, elemente: [...STAND.elemente, { ...STAND.elemente[0], id: "P9" }] }, block: { id: "V9", kacheln: ["P9"], schritte: [{ kachel: "P9", satz: "Gleich." }] } }));
+        expect(da()).toContain("P9");
+        laeuft.mockReturnValue(false);
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: STAND, block: alt, bestaetigt: true })));
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(vorschau.zustand()).toBeNull();
+    });
+    it("shows a block's tiles when its line comes before the board's state (PR 470, finding 1)", async () => {
+        vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+        const neu = { id: "BL2", kacheln: ["R2"], schritte: [{ kachel: "R2", zeile: 0, satz: "Neu." }] };
+        const ohne = { ...STAND, elemente: STAND.elemente.filter((e) => e.id !== "R2") };
+        // The watch of sitzungen/ reports at once, the board's waits 50 ms for quiet.
+        await act(async () => root.render(_jsx(BrettAbspielen, { stand: ohne, block: neu })));
+        await zeige(neu);
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+    });
+    it("goes on after a question with the next line, not the one already written (overall view 0.6, finding 7)", async () => {
+        await zeige();
+        await vor(s(0));
+        await vor(s(1));
+        // Step 3 has written its line and still stands for its sentence when he asks.
+        await vor(FORMEL_DAUER + 10);
+        await act(async () => chat.setze({ angehalten: true }));
+        const antwort = { id: "BL2", kacheln: [], schritte: [{ kachel: "ALT", satz: "Kurz dazu." }] };
+        await zeige(antwort);
+        await act(async () => chat.setze({ angehalten: false }));
+        await vor(lesezeit(antwort.schritte[0].satz, 1));
+        // Back to the old block at its step 4: line 3 stands, nothing plays it again.
+        expect(da()).toEqual(["ALT", "R1", "R2"]);
+        expect(satz()).toBe("Das setzen wir ein.");
+        expect(box.querySelector('[data-id="R1"] [class*="ph-"], [data-id="R1"] .tippt')).toBeNull();
+    });
+    it("drops the block cut off when the answer's block replaces it (redirect, not a question in between)", async () => {
+        await zeige();
+        await vor(s(0));
+        await vor(s(1));
+        // "Nein, zeig mir …" while step 3 plays: the tutor answers with a block that replaces this one.
+        await act(async () => chat.setze({ angehalten: true }));
+        const antwort = { id: "BL2", kacheln: [], ersetzt: true, schritte: [{ kachel: "ALT", satz: "Matrizen vergleichen." }] };
+        await zeige(antwort);
+        await act(async () => chat.setze({ angehalten: false }));
+        await vor(lesezeit(antwort.schritte[0].satz, 1));
+        await vor(s(3));
+        // Never back to Gauß: the answer stays, and what the old block had not shown stays hidden.
+        expect(satz()).toBe("Matrizen vergleichen.");
+        expect(da()).toEqual(["ALT", "R1"]);
+    });
+    it("leaves the bar to an answer in words only, until the next step speaks (test finding 2)", async () => {
+        let runde = 0;
+        const hoerer = new Set();
+        vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => {
+            hoerer.add(l);
+            return () => hoerer.delete(l);
+        });
+        vi.spyOn(freiSteuerung, "runde").mockImplementation(() => runde);
+        const frage = () => act(async () => {
+            runde++;
+            for (const l of hoerer)
+                l();
+        });
+        await zeige();
+        for (let i = 0; i < 4; i++)
+            await vor(s(i));
+        expect(satz()).toBe("Das setzen wir ein.");
+        // He asks and the tutor answers in words only: the old sentence no longer hides the round.
+        await frage();
+        expect(satz()).toBeNull();
+        // A block that comes in a round belongs to that round's answer: its sentences stand.
+        await frage();
+        await zeige({ id: "BL2", kacheln: [], schritte: [{ kachel: "R2", satz: "Neu." }] });
+        expect(satz()).toBe("Neu.");
+    });
+    it("takes Enter from the empty chat field and from nowhere, not from a field with something to send (test finding 5)", async () => {
+        await zeige();
+        for (let i = 0; i < 4; i++)
+            await vor(s(i));
+        const leiste = document.createElement("div");
+        leiste.className = "hans-unten";
+        leiste.innerHTML = '<form><input type="text"><button type="submit">Senden</button></form>';
+        document.body.appendChild(leiste);
+        const feld = leiste.querySelector("input");
+        const enter = (ziel) => act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        // Text or pen strokes wait to be sent: Enter is the field's.
+        await enter(feld);
+        expect(gesendet).toEqual([]);
+        // Nothing to send (where the focus is after every question): Enter is "Weiter".
+        leiste.querySelector("button").disabled = true;
+        await enter(feld);
+        expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+        await enter(document.body);
+        expect(gesendet.length).toBe(2);
+        leiste.remove();
+    });
+    it("offers Weiter in the tutor bar for a question on a board without steps, block or plan, and it skips the question (PR 650)", async () => {
+        const frage = { art: "wb_frage", brett: "B1", frage: "F1", text: "Warum?", optionen: [{ text: "A" }, { text: "B" }], richtig: [0] };
+        const { f, zeige } = fenster([frage]);
+        await zeige();
+        expect(chat.zustand().frage?.frage).toBe("F1");
+        // The question has no "Weiter" of its own: without this one it could only be answered.
+        expect(chat.zustand().weiter?.frei).toBe(true);
+        await act(async () => chat.zustand().weiter.los());
+        expect(f.verlauf).toContainEqual({ art: "wb_frage_uebergangen", brett: "B1", frage: "F1" });
+        expect(chat.zustand().frage).toBeNull();
+        expect(chat.zustand().weiter).toBeNull();
+        expect(gesendet).toEqual([]);
+    });
+    it("puts an open question from the log into the chat store and clears on unmount; Weiter skips it (test Z2, Z-E7)", async () => {
+        const frage = { art: "wb_frage", brett: "B1", frage: "F1", text: "Warum?", optionen: [{ text: "A" }, { text: "B" }], richtig: [0] };
+        const { f, zeige } = fenster([BLOCK_EREIGNIS, frage]);
+        await zeige();
+        expect(chat.zustand().frage).toEqual({ brett: "B1", frage: "F1", text: "Warum?", optionen: [{ text: "A" }, { text: "B" }] });
+        for (let i = 0; i < 4; i++)
+            await vor(s(i));
+        // The question has no "Weiter" of its own (design): the one beside the field leaves it out and goes on.
+        await taste("Enter");
+        expect(f.verlauf).toContainEqual({ art: "wb_frage_uebergangen", brett: "B1", frage: "F1" });
+        expect(chat.zustand().frage).toBeNull();
+        expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+        await act(async () => root.unmount());
+        expect(chat.zustand().frage).toBeNull();
+        expect(chat.zustand().satz).toBeNull();
+        root = createRoot(box);
+    });
+});
