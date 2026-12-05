@@ -46,6 +46,11 @@ describe("Feedback an der Kachel (0.7, I1)", () => {
     expect(gefuellt("rechts")).toBe(false);
   });
 
+  it("draws the symbol small at a tile, like the other tile symbols (KD1)", () => {
+    act(() => root.render(<FeedbackKnopf brett={() => "B"} kachel="K" />));
+    expect(document.body.querySelector(".feedback-knopf-auf svg")?.getAttribute("width")).toBe("12");
+  });
+
   it("gut or nicht gut, then Darstellung or Erklärung, a sentence if he likes; the core keeps it at the kind", async () => {
     act(() => root.render(<FeedbackKnopf brett={() => "B"} kachel="K" />));
     expect(host.querySelector('[role="dialog"]')).toBeNull();
