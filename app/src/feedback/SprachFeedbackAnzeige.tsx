@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
 import { FEEDBACK_UI } from "./markierung";
 import { MAX_MS, mmss, sprachFeedback } from "./sprachFeedback";
@@ -37,6 +38,7 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
             Aufnahme läuft <span className="sprach-feedback-zeit">{mmss(sek)}</span>
             <span className="gedaempft"> / {mmss(MAX_MS / 1000)}</span>
           </span>
+          <MikrofonPegel />
           <button type="button" className="primaer" onClick={() => void sf.stoppe()}>
             Stopp
           </button>

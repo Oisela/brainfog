@@ -106,3 +106,11 @@
   background: var(--accent);
   transition: width 80ms linear;
 }
+/* The same bar beside a running recording (dictation, live mode, voice feedback). */
+.pegel-klein {
+  display: inline-block;
+  flex: none;
+  width: 4rem;
+  height: 0.35rem;
+  vertical-align: middle;
+}

@@ -204,6 +204,14 @@ pub fn geraete_pegel_stopp() {
     echt::pegel_stopp();
 }
 
+/// The level of the microphone that records now (dictation, live mode, voice feedback): the peak
+/// since the last call. The view polls it to show a meter and to notice a microphone without sound.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub fn mikrofon_pegel() -> f32 {
+    crate::mikrofon::spitze_lesen()
+}
+
 #[cfg(not(feature = "sprache"))]
 mod ohne {
     use super::Geraete;
@@ -229,6 +237,10 @@ mod ohne {
     }
     #[tauri::command]
     pub fn geraete_pegel_stopp() {}
+    #[tauri::command]
+    pub fn mikrofon_pegel() -> f32 {
+        0.0
+    }
 }
 #[cfg(not(feature = "sprache"))]
 pub use ohne::*;

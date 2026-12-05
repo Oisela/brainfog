@@ -49,7 +49,7 @@ describe("status line", () => {
     expect(statusZeile({ ...LEER, stand: STAND })).toBe("Bereit.");
     expect(statusZeile({ ...LEER, stand: { ...STAND, verbindung: "Claude-Abo · Opus" } })).toBe("Bereit, über Claude-Abo · Opus.");
     expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "" })).toBe("Hans denkt nach …");
-    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Hans schreibt die Antwort …");
+    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Hans schreibt … 1 Wort");
     expect(statusZeile({ ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt-4.pdf" } })).toBe("blatt-4.pdf wird gelesen …");
     expect(statusZeile({ ...LEER, stand: STAND, zeile: "Keine Verbindung." })).toBe("Keine Verbindung.");
     expect(statusZeile({ ...LEER, stand: { ...STAND, bereit: false, grund: "Keine Verbindung eingerichtet." } })).toBe(
