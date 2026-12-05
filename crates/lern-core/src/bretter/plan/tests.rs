@@ -1322,7 +1322,7 @@ fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core
     let z = &letzter["schritte"][0]["zeiger"][0];
     assert_eq!(
         (&z["art"], &z["stelle"]["kachel"]),
-        (&json!("kreis"), &json!(fluss))
+        (&json!("farbe"), &json!(fluss))
     );
     assert!(nur_zeigen(&v, &brett).unwrap(), "still only pointing");
 }
