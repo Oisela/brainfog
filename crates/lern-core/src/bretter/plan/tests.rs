@@ -2802,3 +2802,61 @@ fn the_order_asks_for_the_sketch_and_the_arc_by_closeness() {
             && !frei.contains("bleiben in der Reihenfolge")
     );
 }
+
+/// LK2: with a sketch the order of each step carries goal, role and hurdle, the example is shown
+/// whole, the lesson stops only where he acts, and the test comes before the summary.
+#[test]
+fn with_a_sketch_each_step_gets_its_role_and_the_end_asks_the_probe() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(SKIZZE_PLAN).unwrap(), um()).unwrap();
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        a1.contains("Sag in einem Satz, was er am Ende kann und womit ihr anfangt."),
+        "{a1}"
+    );
+    assert!(
+        a1.contains("Ziel der Lektion: Er berechnet das Feld"),
+        "{a1}"
+    );
+    assert!(a1.contains("Rolle dieses Schritts: bild"), "{a1}");
+    assert!(a1.contains("Hürde: "), "{a1}");
+    assert!(a1.contains("Bild: Zylinder um die Linie"), "{a1}");
+    assert!(!a1.contains("Weiter drückt er"), "{a1}");
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(!a2.contains("Rolle dieses Schritts"), "{a2}");
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a3.contains("Führ das Beispiel der Skizze ganz vor"), "{a3}");
+    assert!(a3.contains("Beispiel | Variante: Linienladung"), "{a3}");
+    let mut letzte = weiter(&v, &b.kopf.id, um()).unwrap();
+    // Further parts of the last step may come first; the end is the order after the last one.
+    while !letzte.contains("letzte Schritt") {
+        letzte = weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    assert!(
+        letzte.contains("Das Feld einer Ebene allein berechnen"),
+        "{letzte}"
+    );
+    assert!(
+        letzte.find("Probe").unwrap() < letzte.find("`abschluss_festhalten`").unwrap(),
+        "{letzte}"
+    );
+
+    // Without a sketch everything stays as it was.
+    let (_d2, _dr2, v2, vid2) = vault();
+    let w2 = LektionWunsch {
+        quellen: vec![kennung(&v2, vid2, "T3/Skriptum/Elektrostatik.pdf")],
+        ..w
+    };
+    let b2 = beginne(&v2, &w2, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let o = weiter(&v2, &b2.kopf.id, um()).unwrap();
+    assert!(o.contains("Sag in einem Satz, wie es heißt"), "{o}");
+    assert!(o.contains("Weiter drückt er"), "{o}");
+    assert!(!o.contains("Ziel der Lektion"), "{o}");
+}
