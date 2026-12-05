@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useRef, useSyncExternalStore } from "react";
 import { Formeltext } from "../../markdown/Formeltext";
 import { ModellZeile } from "../ModellZeile";
 import { TutorAntwort } from "../TutorAntwort";
@@ -103,10 +103,14 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
       {stand && hatWas && (
         <ol className="tutor-verlauf" ref={gespraech}>
           {stand.verlauf.map((a, i) => (
-            <li key={i}>
-              <p className="tutor-frage">{a.frage}</p>
-              <TutorAntwort text={a.antwort} />
-            </li>
+            <Fragment key={i}>
+              <li>
+                <p className="tutor-frage">{a.frage}</p>
+                <TutorAntwort text={a.antwort} />
+              </li>
+              {/* MA2: every answer names its model, also after a restart; the newest one from this run if the log has none yet. */}
+              <ModellZeile meldung={stand.meldungen?.[i] ?? (i === stand.verlauf.length - 1 ? z.meldung : null)} />
+            </Fragment>
           ))}
           {laeuft && (
             <li aria-live="polite" aria-busy="true">
@@ -114,7 +118,6 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
             </li>
           )}
-          {!laeuft && <ModellZeile meldung={z.meldung} />}
           <Angebote steuerung={steuerung} />
         </ol>
       )}
