@@ -99,6 +99,26 @@
       "id": "vorige-version-taste",
       "titel": "Vorige Version beim Start",
       "satz": "Hältst du beim Start die Umschalttaste, geht die App auf die vorige Version zurück."
+    },
+    {
+      "id": "live-sichtbar",
+      "titel": "Live-Modus sichtbar",
+      "satz": "Ist Live an, ist der Knopf farbig mit pulsierendem Punkt, und oben steht „Live“; ein Klick dort beendet ihn."
+    },
+    {
+      "id": "statuszeile-tutor",
+      "titel": "Was der Tutor gerade tut",
+      "satz": "Die Statuszeile sagt, was der Tutor gerade tut."
+    },
+    {
+      "id": "formeln-eine-kachel",
+      "titel": "Formeln zusammen",
+      "satz": "Formeln, die der Tutor zusammen erklärt, stehen in einer Kachel."
+    },
+    {
+      "id": "schreiben-titel",
+      "titel": "Schreiben ohne Titelfeld",
+      "satz": "Beim Schreiben gibt es kein eigenes Titelfeld mehr."
     }
   ],
   "0.8.20": [
