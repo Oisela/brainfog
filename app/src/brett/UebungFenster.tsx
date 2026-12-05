@@ -47,7 +47,8 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
   const [kettenThemen, setKettenThemen] = useState<KettenThema[] | null>(null);
   const [kettenThema, setKettenThema] = useState<string | null>(null);
   const [startetKette, setStartetKette] = useState(false);
-  const [seite, setSeite] = useState(0);
+  // A run brought back by the header (VH1) opens on its last page.
+  const [seite, setSeite] = useState(wo.wieder ? 2 : 0);
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [blatt, setBlatt] = useState<string | null>(null);
@@ -56,7 +57,11 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
   const [diese, setDiese] = useState("");
   const [theorie, setTheorie] = useState(false);
   const [selbst, setSelbst] = useState(true);
-  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go } = useVorbereiten(uebungApi, "Übung");
+  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
+    uebungApi,
+    "Übung",
+    wo.wieder,
+  );
   useEffect(() => {
     let aus = false;
     (async () => {
@@ -113,14 +118,19 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const gehe = (i: number) => {
     setSeite(i);
-    if (i < 2) setLauf(null);
+    if (i < 2) {
+      setLauf(null);
+      setGemerkt(undefined);
+    }
   };
+  // A run brought back keeps his wish of then (VH1).
+  const wunschLos = gemerkt ?? wunsch;
   const haupt =
     seite < 2
       ? { text: "Weiter", aus: seite === 0 ? !wunsch : fehlt, tu: () => gehe(seite + 1) }
       : lauf?.art === "bereit"
-        ? { text: "Go", aus: false, tu: () => void go(wunsch!, lauf.v) }
-        : { text: "Los", aus: liest || fehlt, tu: () => void los(wunsch!) };
+        ? { text: "Go", aus: false, tu: () => void go(wunschLos!, lauf.v) }
+        : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
 
   const zusammen = [
     blattName ? name(blattName.pfad) : "",
@@ -263,12 +273,26 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
               <p>{zusammen}</p>
               {lauf && (
                 <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
-                  {(fertig?.gelesen ?? (lauf.art === "liest" ? lauf.gelesen : [])).map((g) => (
-                    <Schritt key={g} fertig>
-                      {g}
-                    </Schritt>
-                  ))}
-                  {lauf.art === "liest" && (
+                  {/* VH1: the core's fixed steps; the guessed lines only where the core has none. */}
+                  {zeilen.length > 0 &&
+                    zeilen
+                      .filter((z) => z.stand !== "offen")
+                      .map((z) =>
+                        z.stand === "fertig" ? (
+                          <Schritt key={z.schritt} fertig>
+                            {z.text}
+                          </Schritt>
+                        ) : (
+                          <Schritt key={z.schritt}>{gefunden && z.schritt === "planen" ? `${z.text}: ${anzahl(gefunden)} gefunden …` : `${z.text} …`}</Schritt>
+                        ),
+                      )}
+                  {!zeilen.length &&
+                    (fertig?.gelesen ?? (lauf.art === "liest" ? lauf.gelesen : [])).map((g) => (
+                      <Schritt key={g} fertig>
+                        {g}
+                      </Schritt>
+                    ))}
+                  {lauf.art === "liest" && !zeilen.length && (
                     <Schritt>
                       {lauf.aktion
                         ? `${lauf.aktion} …`

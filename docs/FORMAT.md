@@ -126,6 +126,7 @@ Jede Zeile hat `t` (ISO-Zeitstempel mit Zeitzone), `geraet` und `art`.
 - `sitzungen/` (Lektionen): siehe „Sitzungs-Ereignisse“
 - `sitzungen/` (geführter Tutor, freie Chats und Sitzungen außerhalb der App): Ereignisse mit dem Präfix `tutor_`, siehe [`docs/format/tutor.md`](format/tutor.md)
 - `sitzungen/` (Lehrmotor-Agent): Ereignisse mit dem Präfix `agent_`, siehe [`docs/format/agent.md`](format/agent.md)
+- `sitzungen/` (Vorbereitung von Lektion und Übung, VH1): Ereignisse mit dem Präfix `vb_`, siehe [Whiteboard](format/whiteboard.md#vorbereitung-im-hintergrund-vh1). Additiv.
 - `sitzungen/` (Whiteboard, seit 0.6): Ereignisse mit dem Präfix `wb_`, ohne `sitzung`, mit `brett`, `cortex` und `datei`, wo es sie gibt: Whiteboard angelegt, Block gezeigt, Frage, Zeigen, PDF daneben, Vorlagen, Feedback. Geschrieben nur über `lern_core::bretter::protokoll`, siehe [Whiteboard](format/whiteboard.md). Additiv, keine Versionserhöhung.
 - `sitzungen/` (Probeprüfung): eine Probeprüfung hat eine eigene ID (`probe`), alle Ereignisse tragen sie. Die Uhr und die Auswertung werden daraus berechnet, nichts davon wird gespeichert.
   - `{art:"probe_start", probe, pruefung, limit_min}`: `limit_min` ist standardmäßig `dauer` der Prüfung; ohne beides gibt es keinen Start. Nur der erste gültige Start zählt.

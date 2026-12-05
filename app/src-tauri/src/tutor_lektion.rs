@@ -9,6 +9,7 @@ use lern_core::bretter::plan::{
     self, Begonnen, LektionAngebot, LektionGliederung, LektionImChat, LektionPlan, LektionWunsch,
     PlanStand,
 };
+use lern_core::bretter::vorbereitung::{self, Was};
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
 use lern_core::Vault;
@@ -67,18 +68,44 @@ pub struct Rueckfrage {
 /// „Los“: the core reads the sources, the tutor plans in the window (his answer streams to
 /// `kanal`, that is the progress), the core reads the plan out of it. Then „Bereit“. It runs in a
 /// new, empty chat (Main, Nachbesserung 1), which Go carries over to the lesson.
+/// VH1: with `vorbereitung` (the window's new ID) the run is logged, so its list comes from the
+/// core and it outlives the window and a reload (`lern_core::bretter::vorbereitung`).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn tutor_lektion_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     wunsch: LektionWunsch,
-    mut kontext: FreiKontext,
+    kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     rueckfrage: Option<Rueckfrage>,
+    vorbereitung: Option<String>,
 ) -> Result<LektionVorbereitet, String> {
     let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Lektion, &wunsch)?;
+    let r = lektion_vorbereiten(
+        app, state, tutor, &vault, wunsch, kontext, kanal, rueckfrage, &lauf,
+    )
+    .await;
+    lauf.ende(&vault, &r);
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn lektion_vorbereiten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    vault: &Vault,
+    wunsch: LektionWunsch,
+    mut kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+    rueckfrage: Option<Rueckfrage>,
+    lauf: &Lauf,
+) -> Result<LektionVorbereitet, String> {
+    let vault = vault.clone();
     let _ = kanal.send(TutorStueck {
         text: String::new(),
         gelesen: None,
@@ -86,6 +113,7 @@ pub async fn tutor_lektion_vorbereiten(
         aktion: Some("Quelle lesen".into()),
     });
     let v = plan::vorbereiten(&vault, &wunsch, Local::now().fixed_offset(), |z| {
+        lauf.gelesen(&vault, z);
         // A closed window only loses the live line; the answer still carries all of them.
         let _ = kanal.send(TutorStueck {
             text: String::new(),
@@ -101,6 +129,7 @@ pub async fn tutor_lektion_vorbereiten(
         None => v.auftrag,
     };
     tutor_frei_leeren(state.clone(), tutor.clone()).await?;
+    lauf.planen(&vault, v.plan.as_deref());
     // Planning draws nothing: no board in sight for this turn.
     kontext.brett = None;
     // H5: the app probes each tile the tutor builds (`wb_probe_bitte`) and fills the bar. With no
@@ -143,6 +172,95 @@ pub async fn tutor_lektion_vorbereiten(
         chat: vorbereitungs_chat(&tutor),
         abschnitte: v.plan,
     })
+}
+
+/// This app run, so a run begun before a restart counts as interrupted, not as running (VH1).
+fn prozess() -> &'static str {
+    static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    P.get_or_init(|| lern_core::Id::new().to_string())
+}
+
+/// The log of one preparation (VH1). Without an ID (an older window) nothing is logged. A line
+/// that cannot be written only costs the list and the way back; the preparation goes on.
+pub(crate) struct Lauf(Option<String>);
+
+impl Lauf {
+    pub(crate) fn beginnt(
+        vault: &Vault,
+        id: Option<String>,
+        was: Was,
+        wunsch: &impl Serialize,
+    ) -> Result<Self, String> {
+        let Some(id) = id else {
+            return Ok(Lauf(None));
+        };
+        let wunsch = serde_json::to_value(wunsch).map_err(|e| e.to_string())?;
+        vorbereitung::beginne(
+            vault,
+            &id,
+            was,
+            wunsch,
+            prozess(),
+            Local::now().fixed_offset(),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Lauf(Some(id)))
+    }
+
+    pub(crate) fn gelesen(&self, vault: &Vault, quelle: &str) {
+        if let Some(id) = &self.0 {
+            let _ = vorbereitung::gelesen(vault, id, quelle, Local::now().fixed_offset());
+        }
+    }
+
+    pub(crate) fn planen(&self, vault: &Vault, abschnitte: Option<&str>) {
+        if let Some(id) = &self.0 {
+            let _ = vorbereitung::planen(vault, id, abschnitte, Local::now().fixed_offset());
+        }
+    }
+
+    pub(crate) fn ende(&self, vault: &Vault, r: &Result<LektionVorbereitet, String>) {
+        let Some(id) = &self.0 else { return };
+        let ergebnis = match r {
+            Ok(v) => serde_json::to_value(v).map_err(|e| e.to_string()),
+            Err(e) => Err(e.clone()),
+        };
+        let _ = vorbereitung::ende(vault, id, ergebnis, Local::now().fixed_offset());
+    }
+}
+
+/// Go took the run or he put it away: the header does not bring it back.
+pub(crate) fn lauf_weg(vault: &Vault, id: Option<&str>) {
+    if let Some(id) = id {
+        let _ = vorbereitung::weg(vault, id, Local::now().fixed_offset());
+    }
+}
+
+/// Where run `id` stands: the window's list while it runs, its result once ready (VH1).
+#[tauri::command]
+pub fn tutor_vorbereitung_stand(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<vorbereitung::Vorbereitung>, String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::stand(&vault, &id, prozess()).map_err(|e| e.to_string())
+}
+
+/// The runs the header brings back after a start or a reload, newest first (VH1).
+#[tauri::command]
+pub fn tutor_vorbereitungen(
+    state: State<'_, AppState>,
+) -> Result<Vec<vorbereitung::Vorbereitung>, String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::offene(&vault, prozess(), Local::now().fixed_offset()).map_err(|e| e.to_string())
+}
+
+/// He put run `id` away („Abbrechen“, or the window closed without Go).
+#[tauri::command]
+pub fn tutor_vorbereitung_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    lauf_weg(&vault, Some(&id));
+    Ok(())
 }
 
 /// Preparations in flight. The live mode reads it: a preparation takes minutes in which nobody
@@ -207,6 +325,7 @@ pub async fn tutor_lektion_go(
     wunsch: LektionWunsch,
     plan: LektionPlan,
     chat: Option<String>,
+    vorbereitung: Option<String>,
 ) -> Result<Begonnen, String> {
     let vault = aktueller_vault(&state)?;
     let seit = Local::now().fixed_offset();
@@ -214,6 +333,7 @@ pub async fn tutor_lektion_go(
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
         whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
     }
+    lauf_weg(&vault, vorbereitung.as_deref());
     Ok(b)
 }
 
