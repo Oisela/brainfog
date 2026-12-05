@@ -37,6 +37,17 @@ const FARB_TOKEN: Record<Farbe, string> = {
   rot: "--bad",
   ink: "--ink",
   muted: "--muted",
+  gelb: "--sk-gelb",
+  blau: "--sk-blau",
+  himmelblau: "--sk-himmelblau",
+  tuerkis: "--sk-tuerkis",
+  hellgruen: "--sk-hellgruen",
+  mint: "--sk-mint",
+  sand: "--sk-sand",
+  pfirsich: "--sk-pfirsich",
+  rosa: "--sk-rosa",
+  lila: "--sk-lila",
+  lavendel: "--sk-lavendel",
 };
 
 const FARB_FALLBACK: Record<Farbe, string> = {
@@ -47,6 +58,17 @@ const FARB_FALLBACK: Record<Farbe, string> = {
   rot: "#b02f25",
   ink: "#1d2024",
   muted: "#5d636b",
+  gelb: "#766117",
+  blau: "#44668f",
+  himmelblau: "#366a86",
+  tuerkis: "#2d6d64",
+  hellgruen: "#436e2d",
+  mint: "#366e55",
+  sand: "#766245",
+  pfirsich: "#905438",
+  rosa: "#934d66",
+  lila: "#765787",
+  lavendel: "#625e96",
 };
 
 function cssToken(el: Element, token: string, fallback: string): string {

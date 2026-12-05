@@ -30,7 +30,7 @@ Jede Zeile hat wie alle Logs `t`, `geraet` und `art` (Grundregel 8: JSON kompakt
 | `brett_lege` | `element`, `wer`, optional `schritt`, `satz` | legt ein Element (Form unten). `schritt` ist eine ganze Zahl ab 1, `satz` der Untertitel des Schritts (1–300 Zeichen, Formeln in `$…$`) |
 | `brett_aendere` | `id`, `felder`, `wer` | ändert Felder eines liegenden Elements oder einer Verbindung. `felder` ersetzt die genannten Felder, `null` entfernt ein optionales (siehe „Was `felder` darf“) |
 | `brett_weg` | `id`, `wer` | nimmt ein Element oder eine Verbindung weg. Mit einem Element verschwinden seine Verbindungen aus dem Stand, ohne eigene Zeile |
-| `brett_verbinde` | `id`, `von`, `nach`, `wer`, optional `text`, `richtung`, `farbe` | verbindet zwei liegende Elemente. `text` ist eine Beschriftung (eine Zeile, 1–200 Zeichen). `richtung` bestimmt die Pfeilspitzen, `farbe` ist eine der sieben Farben der Elemente (ohne: die Linie in der Grundfarbe). Ein unbekanntes Wort in `richtung` oder `farbe` macht die Zeile ungültig |
+| `brett_verbinde` | `id`, `von`, `nach`, `wer`, optional `text`, `richtung`, `farbe` | verbindet zwei liegende Elemente. `text` ist eine Beschriftung (eine Zeile, 1–200 Zeichen). `richtung` bestimmt die Pfeilspitzen, `farbe` ist eine der Farben der Elemente (sieben kräftige und elf sanfte, siehe unten) (ohne: die Linie in der Grundfarbe). Ein unbekanntes Wort in `richtung` oder `farbe` macht die Zeile ungültig |
 | `brett_antwort` | `id`, `gewaehlt`, `wer`, `richtig` | des Nutzers Antwort auf eine liegende `frage` (BRETT-K1, siehe unten) |
 
 - **`schritt` und `satz`:** `schritt` ist eine ganze Zahl ab 1. Ist `schritt` etwas anderes (0, negativ, Kommazahl, Text) oder steht `satz` ohne `schritt` da, ist die ganze Zeile ungültig: beim Lesen übersprungen und gemeldet, beim Schreiben abgelehnt.
@@ -46,7 +46,7 @@ Jede Zeile hat wie alle Logs `t`, `geraet` und `art` (Grundregel 8: JSON kompakt
 - An einem Element einer unbekannten `art` übernimmt der Kern Änderungen beim Lesen ungeprüft (bis auf die verbotenen Felder oben), beim Schreiben lehnt er sie ab.
 
 ## Elemente
-Gemeinsam: `id`, `art`, optional `farbe` (`accent`, `gruen`, `orange`, `pink`, `rot`, `ink`, `muted`, wie in den Vorlagen). Die Lage ist in **Brett-Einheiten**: Die App zeichnet eine Einheit bei 100 % Zoom als 10 CSS-Pixel. `x` und `y` sind die linke obere Ecke, `y` wächst nach unten, beide dürfen negativ sein. **Grenzen:** jede Koordinate (`x`, `y` und beide Zahlen von `pfeil.von` und `pfeil.nach`) von −10 000 bis 10 000, `b` und `h` (auch `text.b`) von 1 bis 2 000. Die App schreibt ganze Zahlen, gelesen werden auch andere.
+Gemeinsam: `id`, `art`, optional `farbe`: die sieben kräftigen `accent`, `gruen`, `orange`, `pink`, `rot`, `ink`, `muted` (wie in den Vorlagen) und seit 0.8.20 additiv die elf sanften `gelb`, `blau`, `himmelblau`, `tuerkis`, `hellgruen`, `mint`, `sand`, `pfirsich`, `rosa`, `lila`, `lavendel`: ausgewaschene Töne, die die App je Hell und Dunkel so wählt, dass Schrift darin lesbar bleibt (Kontrast mindestens 4,5 zu 1). Alte Bretter mit den sieben bleiben unverändert lesbar; ein älterer Stand der App liest ein neues Wort wie eine unbekannte Farbe (ohne Farbe). Die Lage ist in **Brett-Einheiten**: Die App zeichnet eine Einheit bei 100 % Zoom als 10 CSS-Pixel. `x` und `y` sind die linke obere Ecke, `y` wächst nach unten, beide dürfen negativ sein. **Grenzen:** jede Koordinate (`x`, `y` und beide Zahlen von `pfeil.von` und `pfeil.nach`) von −10 000 bis 10 000, `b` und `h` (auch `text.b`) von 1 bis 2 000. Die App schreibt ganze Zahlen, gelesen werden auch andere.
 
 **Lesen tolerant, schreiben streng:** Beim Lesen werden unbekannte Felder eines Elements übergangen, und eine unbekannte `farbe` zeichnet wie ohne Farbe; ungültig ist ein Element nur bei fehlenden oder falschen Pflichtfeldern und verletzten Grenzen, Mustern oder Längen. Beim Schreiben lehnt der Kern unbekannte Felder und Farben ab.
 
@@ -140,7 +140,8 @@ Gebaut im Kern mit 0.8.9 G1 (`bretter::kacheln`, `bretter::platz::kreis`), die A
 **Typ für App und Kern** (B1 erzeugt ihn mit `ts-rs`, dieser Text ist die Vorgabe):
 
 ```ts
-type Farbe = "accent" | "gruen" | "orange" | "pink" | "rot" | "ink" | "muted";
+type Farbe = "accent" | "gruen" | "orange" | "pink" | "rot" | "ink" | "muted"
+  | "gelb" | "blau" | "himmelblau" | "tuerkis" | "hellgruen" | "mint" | "sand" | "pfirsich" | "rosa" | "lila" | "lavendel";
 type Basis = { id: string; farbe?: Farbe };
 type Rahmen = { x: number; y: number; b: number; h: number };
 type BrettElement = Basis & (
