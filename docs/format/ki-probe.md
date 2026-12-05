@@ -132,3 +132,14 @@ Bei offenen Fragen ist die Selbstkorrektur befangen, gefragt ist, was der Profes
 - `{art:"probe_tutor_vorschlag", probe, nr, vorschlag, punkte?, max, ungewiss, begrenzt, begruendung, fehler?, modell}`: `vorschlag` ist eine ULID, je `nr` gilt der jüngste.
 - `probe_korrektur` bekommt additiv `tutor` (die `vorschlag`-ID) und `tutor_punkte` (was vorgeschlagen war). So steht im Log, dass die Punkte vom Tutor kamen und was daraus wurde. Lernstand und Steuerung lesen das Ereignis wie jede andere Korrektur.
 - `ausgaben/`: `zweck: "korrektur"`.
+
+## Was er wählt (0.9, PP2)
+Beim Erzeugen wählt er neben der Dauer (`kiprobe::Optionen`, alles optional, ohne Angabe wie bisher):
+- **Schwierigkeit:** `leichter`, `wie_echt` oder `schwerer`. Sie steht als Zeile im Plan des Auftrags; das Modell hält sich an Länge und Schritte der Rechnung.
+- **Themen:** einzelne oder alle (leer = alle) aus dem Plan. Die Punkte der abgewählten Themen gehen an die gewählten, die Summe bleibt die Höchstpunktzahl. Ein Thema, das nicht im Plan steht, wird abgewiesen, bevor etwas bezahlt ist.
+- **Skriptum als zweite Quelle:** Die Abschnitte des Leseplans, zu deren Themen keine Teilaufgabe einer Prüfung gehört (`abdeckung`; Übungsblätter und zurückgehaltene Prüfungen zählen nicht als gefragt), stehen im Auftrag unter „Skriptum: Kapitel, die in keiner Altprüfung gefragt wurden“, mit Nummer, Titel, Quelle und Seiten. Ohne Leseplan entfällt der Abschnitt.
+
+Eine zurückgehaltene Prüfung (`unberuehrt`) fließt bei keiner dieser Wahlen in den Auftrag ein; ein Test spielt alle Schwierigkeiten und Themenwahlen durch.
+
+## Prüfungsbereich in der App
+Reihenfolge: Probeprüfungen (die echten Altprüfungen), KI-Probeprüfungen, einzelne Aufgaben (Mini-Tests), dann „Was kommen könnte“ und „Wo die Punkte liegen“ als kompakte Tabellen. Die Prüfungstermine (Einstellungen) stehen ebenso als Tabelle mit Fach, Termin und Stand („in 12 Tagen“, „heute“, „vorbei“).

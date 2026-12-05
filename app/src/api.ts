@@ -568,8 +568,17 @@ export interface KiProbeStand {
   plan: ProbePlan | null;
 }
 
-export function kiProbeStand(fachId: string, dauerMin?: number): Promise<KiProbeStand> {
-  return invoke<KiProbeStand>("ki_probe_stand", { fachId, dauerMin: dauerMin ?? null });
+/** PP2: what the learner chose beside the duration; mirrors `kiprobe::Optionen`. */
+export interface KiProbeOptionen {
+  schwierigkeit: "leichter" | "wie_echt" | "schwerer";
+  /** IDs of topics of the plan; empty means all. */
+  themen: string[];
+  /** The script of the subject as a second source. */
+  skriptum: boolean;
+}
+
+export function kiProbeStand(fachId: string, dauerMin?: number, optionen?: KiProbeOptionen): Promise<KiProbeStand> {
+  return invoke<KiProbeStand>("ki_probe_stand", { fachId, dauerMin: dauerMin ?? null, optionen: optionen ?? null });
 }
 
 export interface ProbeErzeugt {
@@ -579,8 +588,8 @@ export interface ProbeErzeugt {
   warnungen: string[];
 }
 
-export function kiProbeErzeugen(fachId: string, dauerMin?: number): Promise<ProbeErzeugt> {
-  return invoke<ProbeErzeugt>("ki_probe_erzeugen", { fachId, dauerMin: dauerMin ?? null });
+export function kiProbeErzeugen(fachId: string, dauerMin?: number, optionen?: KiProbeOptionen): Promise<ProbeErzeugt> {
+  return invoke<ProbeErzeugt>("ki_probe_erzeugen", { fachId, dauerMin: dauerMin ?? null, optionen: optionen ?? null });
 }
 
 export function kiProbeBestaetigen(pruefungId: string): Promise<"nutzer" | "rechnung"> {

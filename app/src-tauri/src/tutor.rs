@@ -939,6 +939,7 @@ pub async fn ki_probe_stand(
     tutor: State<'_, TutorState>,
     fach_id: String,
     dauer_min: Option<u32>,
+    optionen: Option<kiprobe::Optionen>,
 ) -> Result<KiProbeStand, String> {
     let vault = aktueller_vault(&state)?;
     let key_da = standard_key_may_exist();
@@ -946,7 +947,8 @@ pub async fn ki_probe_stand(
         .panel
         .stand(Some(&vault), key_da, None, LEHR_MODELL, PROBE_MAX_TOKENS);
     let heute = chrono::Local::now().date_naive();
-    let auftrag = match kiprobe::auftrag(&vault, &fach_id, heute, dauer_min) {
+    let optionen = optionen.unwrap_or_default();
+    let auftrag = match kiprobe::auftrag_mit(&vault, &fach_id, heute, dauer_min, &optionen) {
         Ok(a) => a,
         Err(e) => {
             return Ok(KiProbeStand {
@@ -983,12 +985,19 @@ pub async fn ki_probe_erzeugen(
     tutor: State<'_, TutorState>,
     fach_id: String,
     dauer_min: Option<u32>,
+    optionen: Option<kiprobe::Optionen>,
 ) -> Result<ProbeErzeugt, String> {
     let vault = aktueller_vault(&state)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let heute = chrono::Local::now().date_naive();
-    let auftrag =
-        kiprobe::auftrag(&vault, &fach_id, heute, dauer_min).map_err(|e| e.to_string())?;
+    let auftrag = kiprobe::auftrag_mit(
+        &vault,
+        &fach_id,
+        heute,
+        dauer_min,
+        &optionen.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
     let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
     let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
     let konfig = Konfig {

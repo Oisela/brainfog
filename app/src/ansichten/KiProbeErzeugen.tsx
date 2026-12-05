@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { kiProbeErzeugen, kiProbeStand, type KiProbeStand } from "../api";
+import { kiProbeErzeugen, kiProbeStand, type KiProbeOptionen, type KiProbeStand } from "../api";
 import { kostenText, parseLimit, punkteText } from "./pruefungen-darstellung";
+
+const STANDARD: KiProbeOptionen = { schwierigkeit: "wie_echt", themen: [], skriptum: false };
 
 /**
  * The button that spends money, so it asks first: the mix and the cost are on the table before
@@ -19,20 +21,27 @@ export function KiProbeErzeugen({
   const [stand, setStand] = useState<KiProbeStand | null>(null);
   const [offen, setOffen] = useState(false);
   const [dauer, setDauer] = useState("");
+  const [optionen, setOptionen] = useState<KiProbeOptionen>(STANDARD);
+  // The topics offered are those of the plan with nothing chosen; once chosen the plan shrinks.
+  const [alleThemen, setAlleThemen] = useState<{ thema: string; titel: string }[]>([]);
   const [laeuft, setLaeuft] = useState(false);
   const [meldung, setMeldung] = useState<string | null>(null);
   const [fertig, setFertig] = useState<string | null>(null);
 
   useEffect(() => {
     let lebt = true;
-    kiProbeStand(fachId, parseLimit(dauer) ?? undefined).then(
-      (s) => lebt && setStand(s),
+    kiProbeStand(fachId, parseLimit(dauer) ?? undefined, optionen).then(
+      (s) => {
+        if (!lebt) return;
+        setStand(s);
+        if (optionen.themen.length === 0 && s.plan) setAlleThemen(s.plan.themen.map((t) => ({ thema: t.thema, titel: t.titel })));
+      },
       () => lebt && setStand(null),
     );
     return () => {
       lebt = false;
     };
-  }, [fachId, version, dauer, fertig]);
+  }, [fachId, version, dauer, fertig, optionen]);
 
   if (!stand?.key_da || !stand.plan) return null;
 
@@ -41,7 +50,7 @@ export function KiProbeErzeugen({
     setMeldung(null);
     setFertig(null);
     try {
-      const e = await kiProbeErzeugen(fachId, parseLimit(dauer) ?? undefined);
+      const e = await kiProbeErzeugen(fachId, parseLimit(dauer) ?? undefined, optionen);
       setOffen(false);
       setFertig(`${e.titel} ist da. Sie bleibt ungeprüft, bis du sie bestätigst.`);
       onFertig();
@@ -76,6 +85,45 @@ export function KiProbeErzeugen({
               </li>
             ))}
           </ul>
+          <label className="limit">
+            <span>Schwierigkeit</span>
+            <select
+              value={optionen.schwierigkeit}
+              onChange={(e) => setOptionen({ ...optionen, schwierigkeit: e.target.value as KiProbeOptionen["schwierigkeit"] })}
+            >
+              <option value="leichter">leichter</option>
+              <option value="wie_echt">wie echt</option>
+              <option value="schwerer">schwerer</option>
+            </select>
+          </label>
+          {alleThemen.length > 1 && (
+            <fieldset className="ki-themen">
+              <legend className="klein">Themen (keines gewählt: alle)</legend>
+              {alleThemen.map((t) => (
+                <label key={t.thema} className="klein">
+                  <input
+                    type="checkbox"
+                    checked={optionen.themen.includes(t.thema)}
+                    onChange={(e) =>
+                      setOptionen({
+                        ...optionen,
+                        themen: e.target.checked ? [...optionen.themen, t.thema] : optionen.themen.filter((x) => x !== t.thema),
+                      })
+                    }
+                  />{" "}
+                  {t.titel}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <label className="klein">
+            <input
+              type="checkbox"
+              checked={optionen.skriptum}
+              onChange={(e) => setOptionen({ ...optionen, skriptum: e.target.checked })}
+            />{" "}
+            Skriptum als zweite Quelle (Kapitel, die in keiner Altprüfung gefragt wurden)
+          </label>
           <label className="limit">
             <span>Dauer in Minuten</span>
             <input

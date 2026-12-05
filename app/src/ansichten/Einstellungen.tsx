@@ -111,6 +111,18 @@ function SpielerSkizze({ d }: { d: Darstellung }) {
   );
 }
 
+/** „in 12 Tagen“, „heute“ or „vorbei“ for the day of an exam. */
+export function terminStand(iso: string, heute: Date = new Date()): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return "offen";
+  const tag = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const jetzt = Date.UTC(heute.getFullYear(), heute.getMonth(), heute.getDate());
+  const tage = Math.round((tag - jetzt) / 86_400_000);
+  if (tage < 0) return "vorbei";
+  if (tage === 0) return "heute";
+  return tage === 1 ? "morgen" : `in ${tage} Tagen`;
+}
+
 function Pruefungstermine() {
   const [faecher, setFaecher] = useState<FachZeile[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -124,16 +136,26 @@ function Pruefungstermine() {
   if (!faecher) return <p className="gedaempft klein">Termine werden gelesen …</p>;
   if (faecher.length === 0) return <p className="gedaempft klein">Noch keine Fächer im Vault.</p>;
   return (
-    <ul className="termine">
-      {faecher.map((f) => (
-        <li key={f.id}>
-          <span>{f.titel}</span>
-          <span className={f.datum ? "termin" : "termin gedaempft"}>
-            {f.datum ? datumText(f.datum) : "kein Termin"}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <table className="termin-tabelle ausblick-tabelle">
+      <thead>
+        <tr>
+          <th scope="col">Fach</th>
+          <th scope="col">Termin</th>
+          <th scope="col">Stand</th>
+        </tr>
+      </thead>
+      <tbody>
+        {faecher.map((f) => (
+          <tr key={f.id}>
+            <td>{f.titel}</td>
+            <td className={f.datum ? "termin" : "termin gedaempft"}>{f.datum ? datumText(f.datum) : "kein Termin"}</td>
+            <td>
+              <SymbolBild name="uhr" groesse={14} /> {f.datum ? terminStand(f.datum) : "offen"}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
