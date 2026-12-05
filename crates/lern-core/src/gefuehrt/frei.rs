@@ -286,9 +286,10 @@ impl TutorSitzung {
                 if let Some(ms) = m.erstes_wort_ms {
                     felder["erstes_wort_ms"] = ms.into();
                 }
-                if !m.aufrufe.is_empty() {
-                    felder["aufrufe"] = json!(m.aufrufe);
-                }
+                // Always there (TE4), so a line without data reads as "this connection reported
+                // none" and not as an old line: empty `aufrufe`, `kontext_tokens` null.
+                felder["aufrufe"] = json!(m.aufrufe);
+                felder["kontext_tokens"] = json!(m.runden.iter().map(|r| r.kontext_tokens).max());
                 if !m.runden.is_empty() {
                     felder["runden"] = json!(m.runden);
                 }
@@ -727,7 +728,8 @@ mod tests {
                 {"start_ms": 19_000, "ende_ms": 20_000, "kontext_tokens": 68_000, "aus_tokens": 120},
             ])
         );
-        assert!(tutor.get("aufrufe").is_none());
+        assert_eq!(tutor["aufrufe"], json!([]));
+        assert_eq!(tutor["kontext_tokens"], 68_000);
         assert_eq!(tutor["erste_kachel_ms"], 18_500);
         // The same in the app log, to be sent from a release build.
         let zeile = crate::applog::letzte(&v, 1).pop().unwrap();
@@ -739,6 +741,28 @@ mod tests {
             ),
             "{zeile}"
         );
+    }
+
+    /// TE4: a connection that sees no rounds (Gemini, as the Abo) still leaves `aufrufe` and
+    /// `kontext_tokens` in the line, empty and null, so "reported nothing" is told from an old line.
+    #[test]
+    fn a_turn_without_rounds_still_has_the_fields() {
+        let (_d, v) = vault();
+        let mut c = chat(&v, &[]);
+        let m = Messung {
+            zeiten: true,
+            dauer_ms: 4_000,
+            ..Messung::default()
+        };
+        c.antwort(&v, "Feld?", "A", MODELL, AUFWAND, Some(&m))
+            .unwrap();
+        let tutor = ereignisse(&v)
+            .into_iter()
+            .find(|z| z.get("rolle").and_then(|r| r.as_str()) == Some("tutor"))
+            .unwrap();
+        assert_eq!(tutor["aufrufe"], json!([]));
+        assert!(tutor.get("kontext_tokens").is_some_and(|k| k.is_null()));
+        assert!(tutor.get("runden").is_none());
     }
 
     /// TW2: the first tile over the subscription: played ahead, else the first block not refused.
@@ -866,7 +890,7 @@ mod tests {
         assert_eq!(tutor[2]["dauer_ms"], 16_000);
         assert_eq!(tutor[2]["werkzeug_runden"], 2);
         assert!(tutor[2].get("erstes_wort_ms").is_none());
-        assert!(tutor[2].get("aufrufe").is_none());
+        assert_eq!(tutor[2]["aufrufe"], json!([]));
         // The core reads it back (G1).
         let s = TutorSitzung::lies(&v, c.id().unwrap()).unwrap();
         let n = s.nachrichten.last().unwrap();
