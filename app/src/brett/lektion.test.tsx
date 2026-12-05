@@ -584,7 +584,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     ]);
   });
 
-  it("closed after Los without Go, the board before is opened again once the preparation has let go (K4, S2)", async () => {
+  it("closed after Los without Go, the board and chat he has open stay as they are (VH2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
@@ -625,7 +625,10 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       haelt = false;
       endet("abgebrochen");
     });
-    await vi.waitFor(() => expect(geoeffnet).toEqual(["ALT"]));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(geoeffnet).toEqual([]);
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+    expect(aufrufe("tutor_frei_leeren")).toEqual([]);
   });
 
   it("a question back instead of a plan is asked in the window, and his answer prepares again (LZ1, 9)", async () => {
@@ -786,7 +789,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
-  it("unmounted mid-Los (view switched), it aborts and opens the board before like closing does", async () => {
+  it("unmounted mid-Los (view switched), it ends its own run and touches neither board nor chat (VH2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
@@ -820,10 +823,13 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       haelt = false;
       endet("abgebrochen");
     });
-    await vi.waitFor(() => expect(geoeffnet).toEqual(["ALT"]));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(geoeffnet).toEqual([]);
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+    expect(aufrufe("tutor_frei_leeren")).toEqual([]);
   });
 
-  it("closed after Los without Go and without a board before, the chat of the preparation is left", async () => {
+  it("closed after Los without Go and without a board before, the chat he has open is not emptied (VH2)", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
     befehle.tutor_lektion_vorbereiten = () => ({
@@ -843,9 +849,10 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Los");
     // Ready: „Abbrechen“ throws the preparation away and closes.
     await klick("Abbrechen");
-    await vi.waitFor(() =>
-      expect(aufrufe("tutor_frei_leeren")).toHaveLength(1),
-    );
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    // The run had its own chat: the one he works in (after the Go of another run) stays as it is.
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(aufrufe("tutor_frei_leeren")).toEqual([]);
     expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
   });
 

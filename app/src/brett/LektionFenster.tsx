@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { neueId, whiteboardOeffnen } from "./api";
+import { neueId } from "./api";
 import {
   abspiel,
   lektionApi,
@@ -223,8 +223,6 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   );
   // LZ1: a question back instead of a plan; the lesson window asks it, the exercise shows the error.
   const [rueckfrage, setRueckfrage] = useState<string | null>(null);
-  // The board open before "Los": preparing runs in a chat of its own, so closing without Go goes back to it (K4, S2).
-  const vorher = useRef(tutorBrett.zustand());
   const begonnen = useRef(false);
   const gelaufen = useRef(false);
   // The round of Los or Go still running: until it ends the shell holds the panel and refuses another board.
@@ -263,19 +261,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       if (!gelaufen.current) return;
       // Otherwise the window would open again later on the page Tutor, empty, with the preparation lost.
       lektionFenster.schliesse(schluessel);
-      // Los ran without Go: the chat of the preparation must not take the next question of the board before.
-      // A Go still running decides itself: once it took the chat over, the new board is the one open.
-      void runde.current
-        .catch(() => {})
-        .then(() => {
-          if (begonnen.current) return;
-          const b = vorher.current;
-          // Without a board before, a new chat: the next free question must not land behind the planning order.
-          return b
-            ? whiteboardOeffnen(b.brett).then(() => freiSteuerung.frisch())
-            : freiSteuerung.leeren();
-        })
-        .catch(() => {});
+      // VH2: the run has a chat of its own and `weg` ended it; the chat and the board he has open are not touched.
     };
   }, []);
 
