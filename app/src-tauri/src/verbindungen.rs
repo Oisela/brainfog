@@ -915,7 +915,10 @@ mod tests {
 
         let (v, m, a) =
             vorbereiten_einmal_aus(dir.path(), &wahl("claude-sonnet-5-5", "low")).unwrap();
-        assert_eq!((v.id.as_str(), m.as_str(), a.as_str()), ("api", "claude-sonnet-5-5", "low"));
+        assert_eq!(
+            (v.id.as_str(), m.as_str(), a.as_str()),
+            ("api", "claude-sonnet-5-5", "low")
+        );
         // The default of "Lektion vorbereiten" is untouched.
         let w = frei_wahl_aus(dir.path()).unwrap();
         assert_eq!(w.vorbereiten.unwrap().modell, "claude-opus-5-5");

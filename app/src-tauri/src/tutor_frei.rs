@@ -2272,7 +2272,10 @@ mod tests {
             aufwand: "low".into(),
         };
         let (v, m, a) = lauf_aus(dir.path(), Zweck::Vorbereiten, Some(&wahl)).unwrap();
-        assert_eq!((v.id.as_str(), m.as_str(), a.as_str()), ("api", "claude-haiku-5-5", "low"));
+        assert_eq!(
+            (v.id.as_str(), m.as_str(), a.as_str()),
+            ("api", "claude-haiku-5-5", "low")
+        );
 
         // Without a pick, and for the conversation, the stored choice holds.
         let (_, m, a) = lauf_aus(dir.path(), Zweck::Vorbereiten, None).unwrap();
