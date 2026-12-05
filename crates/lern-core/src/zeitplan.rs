@@ -134,9 +134,31 @@ fn erste_sitzung(sitzungen: &[log::Event], lektionen: &BTreeSet<&str>) -> Option
 /// The subject with the next date that has not passed; among equal dates the first of the
 /// overview. Subjects without a date are no goal, and without one there simply is none.
 pub fn naechstes_ziel(vault: &Vault, heute: NaiveDate) -> Result<Option<NaechstesZiel>> {
+    Ok(alle_ziele(vault, heute, Some(1))?.into_iter().next())
+}
+
+/// Every exam still to come, the nearest first: one per subject that is not paused (its next date
+/// that has not passed), as `naechstes_ziel` builds it. `hoechstens` cuts the list short.
+pub fn alle_ziele(
+    vault: &Vault,
+    heute: NaiveDate,
+    hoechstens: Option<usize>,
+) -> Result<Vec<NaechstesZiel>> {
+    Ok(alle_ziele_mit_hinweis(vault, heute, hoechstens)?.0)
+}
+
+/// [`alle_ziele`] plus a German note when the session log could not be read. The log only feeds
+/// the plan position (start day), so an unreadable one must not fail the goals: the dates stay
+/// right and the caller says what is missing.
+pub fn alle_ziele_mit_hinweis(
+    vault: &Vault,
+    heute: NaiveDate,
+    hoechstens: Option<usize>,
+) -> Result<(Vec<NaechstesZiel>, Option<String>)> {
     let uebersicht = uebersicht::faecher(vault, heute)?;
     let pausen = crate::pause::pausen(vault)?;
-    let Some((fach, datum)) = uebersicht
+    // Stable sort: among equal dates the order of the overview stays.
+    let mut kandidaten: Vec<_> = uebersicht
         .faecher
         .iter()
         .filter(|f| {
@@ -146,13 +168,39 @@ pub fn naechstes_ziel(vault: &Vault, heute: NaiveDate) -> Result<Option<Naechste
         })
         .filter_map(|f| Some((f, f.termin?)))
         .filter(|(_, d)| *d >= heute)
-        .min_by_key(|(_, d)| *d)
-    else {
-        return Ok(None);
-    };
-    let themen: BTreeSet<&str> = fach.themen.iter().map(|t| t.id.as_str()).collect();
+        .collect();
+    kandidaten.sort_by_key(|(_, d)| *d);
+    kandidaten.truncate(hoechstens.unwrap_or(usize::MAX));
+    if kandidaten.is_empty() {
+        return Ok((Vec::new(), None));
+    }
     // Without the lessons the date and the days stay right, only the plan has nothing to say.
     let lektionen = lernen::lektionen(vault).unwrap_or_default();
+    let (sitzungen, hinweis) = match log::read_all(&vault.path("sitzungen")) {
+        Ok(gelesen) => (gelesen, None),
+        Err(e) => (
+            log::LogRead::default(),
+            Some(format!(
+                "Das Sitzungs-Log war nicht lesbar ({e}); Beginn und Plan-Stand fehlen, Datum und Tage stimmen."
+            )),
+        ),
+    };
+    let ziele = kandidaten
+        .into_iter()
+        .map(|(fach, datum)| ziel_von(vault, fach, datum, heute, &lektionen, &sitzungen.events))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((ziele, hinweis))
+}
+
+fn ziel_von(
+    vault: &Vault,
+    fach: &uebersicht::FachZeile,
+    datum: NaiveDate,
+    heute: NaiveDate,
+    lektionen: &[lernen::LektionKurz],
+    sitzungen: &[log::Event],
+) -> Result<NaechstesZiel> {
+    let themen: BTreeSet<&str> = fach.themen.iter().map(|t| t.id.as_str()).collect();
     // The same count as the bar on "Heute": lessons of a topic that are no single tasks.
     let pfade: Vec<&lernen::LektionKurz> = lektionen
         .iter()
@@ -173,11 +221,11 @@ pub fn naechstes_ziel(vault: &Vault, heute: NaiveDate) -> Result<Option<Naechste
                 })
                 .map(|l| l.id.as_str())
                 .collect();
-            erste_sitzung(&log::read_all(&vault.path("sitzungen"))?.events, &eigene)
+            erste_sitzung(sitzungen, &eigene)
         }
     };
     let gesamt = start.map(|s| (datum - s).num_days()).filter(|n| *n > 0);
-    Ok(Some(NaechstesZiel {
+    Ok(NaechstesZiel {
         fach: fach.id.clone(),
         titel: fach.titel.clone(),
         kurz: fach.kurz.clone(),
@@ -188,7 +236,7 @@ pub fn naechstes_ziel(vault: &Vault, heute: NaiveDate) -> Result<Option<Naechste
             .zip(gesamt)
             .map(|(s, g)| ((heute - s).num_days() as f64 / g as f64).clamp(0.0, 1.0)),
         lage: start.and_then(|s| planlage(s, datum, heute, abgeschlossen, pfade.len())),
-    }))
+    })
 }
 
 /// Goal and credit for the info field. Credit without a key and without any spending would be a
@@ -349,6 +397,46 @@ mod tests {
         fach(&v, "F3", "datum: 2026-10-30\n");
         let z = naechstes_ziel(&v, tag("2026-11-01")).unwrap().unwrap();
         assert_eq!((z.fach.as_str(), z.tage_bis), ("F2", 0));
+    }
+
+    #[test]
+    fn an_unreadable_session_log_keeps_the_goals_and_says_so() {
+        let (_d, v) = vault();
+        fach(&v, "F1", "datum: 2026-11-13\n");
+        let (ziele, hinweis) = alle_ziele_mit_hinweis(&v, tag("2026-11-01"), None).unwrap();
+        assert_eq!((ziele.len(), hinweis), (1, None));
+        // A file where the log folder belongs: reading fails with an error other than "missing".
+        let pfad = v.path("sitzungen");
+        let _ = std::fs::remove_dir_all(&pfad);
+        std::fs::write(&pfad, "x").unwrap();
+        let (ziele, hinweis) = alle_ziele_mit_hinweis(&v, tag("2026-11-01"), None).unwrap();
+        assert_eq!(ziele.len(), 1);
+        assert_eq!(ziele[0].tage_bis, 12);
+        assert!(hinweis.unwrap().contains("Sitzungs-Log"));
+        assert_eq!(alle_ziele(&v, tag("2026-11-01"), None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn every_exam_to_come_is_listed_nearest_first() {
+        let (_d, v) = vault();
+        assert!(alle_ziele(&v, tag("2026-11-01"), None).unwrap().is_empty());
+        fach(&v, "F1", "datum: 2027-01-27\n");
+        fach(&v, "F2", "datum: 2027-01-29\n");
+        // Two dates: the one that is past gives way to the next, so the subject stands once.
+        fach(&v, "F3", "datum: 2026-10-01\ntermine: [2027-01-28]\n");
+        fach(&v, "F4", "");
+        let alle = alle_ziele(&v, tag("2026-11-01"), None).unwrap();
+        let namen: Vec<_> = alle.iter().map(|z| (z.fach.as_str(), z.tage_bis)).collect();
+        assert_eq!(namen, [("F1", 87), ("F3", 88), ("F2", 89)]);
+        // The first of the list is the goal, and a cut-off keeps the nearest.
+        assert_eq!(
+            naechstes_ziel(&v, tag("2026-11-01")).unwrap().as_ref(),
+            alle.first()
+        );
+        assert_eq!(
+            alle_ziele(&v, tag("2026-11-01"), Some(2)).unwrap(),
+            alle[..2]
+        );
     }
 
     #[test]

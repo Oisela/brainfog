@@ -35,6 +35,7 @@ use crate::{frage, lernzeit, pause, slug, steuerung, stufen, uebersicht, Id, Vau
 
 pub mod bearbeiten;
 pub mod liste;
+pub mod stimme;
 pub mod verbessern;
 mod vorderseite;
 

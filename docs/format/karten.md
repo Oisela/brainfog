@@ -202,6 +202,13 @@ Eine Runde zählt als Lernzeit: `lernzeit_heute` liest `reviews/` zusätzlich zu
 
 **Mini-Tests** fragen dieselben MC-Karten außerhalb der Runde, mit derselben Sperre, siehe [Mini-Tests](ki-probe.md).
 
+## Karten per Stimme (freihändig)
+Für unterwegs ohne Bildschirm liest der Tutor fällige Karten vor, der Nutzer antwortet laut, der Tutor bewertet. Das Format ändert sich nicht: Die Bewertung ist das normale `review` in `reviews/` (`karten::bewerten`), die Runde dieselbe wie in der App (`wiederholen_heute`: Tageslimit, Reihenfolge, Lernzeit). Der Kern entscheidet, nicht der Tutor (`karten::stimme`):
+- **Sprechbar** ist eine Karte ohne Formel (`$`, `\`, `^` in Frage, Auftrag und Antwort), ohne Auswahl (MC) und ohne Lücke. Die anderen bleiben in der Runde und warten auf den Bildschirm; `am_bildschirm` zählt sie.
+- **Eine Karte je Runde einmal**, auch nach „nochmal“. Bewertet werden nur sprechbare Karten der heutigen Runde, jede einmal je `sitzung`; sonst wird nichts geschrieben.
+- Die Runde öffnet erst, wenn eine Karte zu sagen ist (`wiederholen_start`), und endet mit `wiederholen_ende`; der Satz zur Wirkung heißt wie in der App „hält jetzt …“.
+- Die Antwort der Karte bekommt nur der Tutor zum Beurteilen; er sagt sie nach dem eigenen Versuch des Nutzers. Über die Brücke: `karte_vorlesen`, `karte_bewerten` ([MCP](../MCP.md)).
+
 ## Karten ändern
 Additiv seit 31. 10. Code: `karten::bearbeiten`. In einer Runde öffnet `E` oder „Bearbeiten“ die Karte auf dem Tisch, aus der Karten-Liste (siehe unten) jede Karte, mit dem Editor der Notizen und einer Vorschau je Feld, sobald es eine Formel enthält. `Strg+S` speichert, `Esc` geht zurück (mit getipptem Text erst beim zweiten Mal). Danach steht „Rückgängig“ da, solange die Karte auf dem Tisch liegt.
 

@@ -13,7 +13,7 @@ import { Spieler, type AppletLage, type Empfehlung } from "./Spieler";
 import { StartWahl } from "./StartWahl";
 import { Steuerung } from "./steuerung";
 import type { Voraussetzung } from "../../../typen/Voraussetzung";
-import type { LektionKurz, Stufe } from "./typen";
+import type { LektionKurz, Stufe, Tiefe, TiefeVorschlag } from "./typen";
 import "./lernen.css";
 
 /** "E4, Thema 1.2 in Kristallstruktur": where a lesson sits, for the choice before the start. */
@@ -69,6 +69,8 @@ export function Lernen({ api = tauriLernApi }: Props) {
   const [faecher, setFaecher] = useState<FachZeile[] | null>(null);
   const [lage, setLage] = useState<SteuerLage | null>(null);
   const [voraus, setVoraus] = useState<Voraussetzung[]>([]);
+  // What the plan suggests for the depth, asked when a start choice opens.
+  const [tiefeVorschlag, setTiefeVorschlag] = useState<TiefeVorschlag | null>(null);
 
   useEffect(() => {
     void steuerung.fortsetzen().then(() => setFortgesetzt(true));
@@ -100,6 +102,19 @@ export function Lernen({ api = tauriLernApi }: Props) {
     let aktuell = true;
     api.voraussetzungen(wahl.id).then(
       (v) => aktuell && setVoraus(v),
+      () => {},
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [api, wahl]);
+
+  useEffect(() => {
+    setTiefeVorschlag(null);
+    if (!wahl || !api.tiefeVorschlag) return;
+    let aktuell = true;
+    api.tiefeVorschlag().then(
+      (v) => aktuell && setTiefeVorschlag(v),
       () => {},
     );
     return () => {
@@ -176,8 +191,8 @@ export function Lernen({ api = tauriLernApi }: Props) {
   }, [beendet, liste, lektionId, lage]);
 
   // On a refusal the picker stays and shows the core's reason as the one quiet line.
-  async function starte(id: string, stufe: Stufe) {
-    if (await steuerung.starte(id, stufe)) {
+  async function starte(id: string, stufe: Stufe, tiefe?: Tiefe) {
+    if (await steuerung.starte(id, stufe, tiefe)) {
       setWahl(null);
       setWaehlen(false);
     }
@@ -206,7 +221,8 @@ export function Lernen({ api = tauriLernApi }: Props) {
         zeile={z.zeile}
         voraussetzungen={voraus}
         onKnoten={oeffneKnoten}
-        onStart={(stufe) => void starte(wahl.id, stufe)}
+        tiefeVorschlag={tiefeVorschlag}
+        onStart={(stufe, tiefe) => void starte(wahl.id, stufe, tiefe)}
         onWeiter={weiter}
         onZurueck={() => setWahl(null)}
       />

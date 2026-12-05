@@ -22,7 +22,7 @@ Beide Arten liegen gleich ab und werden gleich gezeigt; eine Tafel aus einer Vor
 **Warum so:** Ein Ordner wie bei den Applets, weil eine Seite mit Regler Code braucht und der Rahmen Code nur als eigene Datei laden kann (seine CSP erlaubt keine Inline-Skripte, siehe „Anzeige“). Die Metadaten stehen als Frontmatter in einer `.md`-Datei und nicht in einer `meta.json`, weil eine Tafel ein Objekt nach Grundregel 4 ist (`id`, `typ`, `schema` im Frontmatter): So findet `suche` sie ohne Sonderweg mit `typ: tafel`, und Obsidian zeigt das Markup als Vorschau. Eine Tafel aus einer Vorlage nimmt Markup und Skript der Vorlage beim Schreiben mit: Sie bleibt so, wie sie gezeigt wurde, auch wenn die Vorlage sich später ändert oder verschwindet.
 
 ## Fortschreiben (additiv, 0.8.21)
-Baut der Tutor an derselben Erklärung weiter, schreibt er die Tafel fort, statt eine neue anzulegen (`zeige_tafel` mit `id`). Sie behält `id`, Ordner und `erstellt`; `fassung` zählt hoch, `geaendert` bekommt die Zeit. Im Ordner liegt immer die neueste Fassung (`tafel.md`, `tafel.js`, `daten.json`), die App zeigt sie. Die Fassung davor kommt zuerst als Kopie nach `verlauf/<n>/` (dieselben Dateinamen), dann werden die neuen Dateien geschrieben, `tafel.md` zuletzt. Ein Verlaufsordner wird nie überschrieben und nie angezeigt. Eine Tafel hat höchstens 50 Fassungen. Alles Geprüfte gilt wie bei einer neuen Tafel; wird etwas abgelehnt, bleibt die Tafel, wie sie war. Alte Tafeln ohne `fassung` bleiben gültig (Fassung 1).
+Baut der Tutor an derselben Erklärung weiter, schreibt er die Tafel fort, statt eine neue anzulegen (`zeige_tafel` mit `id`). Sie behält `id`, Ordner und `erstellt`; `fassung` zählt hoch, `geaendert` bekommt die Zeit. Im Ordner liegt immer die neueste Fassung (`tafel.md`, `tafel.js`, `daten.json`), die App zeigt sie. Geschrieben wird als Ganzes: Der Ordner wird neben dem alten neu aufgebaut (alte Dateien, Verlauf mit der Fassung davor als Kopie in `verlauf/<n>/`, neue Dateien) und tauscht dann den Platz, ein Abbruch lässt also die alte oder die neue Tafel, nie eine Mischung. Bleibt nach einem Abbruch zwischen den zwei Umbenennungen ein Ordner `.alt-<Ordnername>` stehen, stellt ihn der nächste Schreibvorgang wieder her. `thema` und `knoten` ersetzen beim Fortschreiben die der Tafel, wenn sie genannt werden, sonst bleiben sie. Ein Verlaufsordner wird nie überschrieben und nie angezeigt. Eine Tafel hat höchstens 50 Fassungen. Alles Geprüfte gilt wie bei einer neuen Tafel; wird etwas abgelehnt, bleibt die Tafel, wie sie war. Alte Tafeln ohne `fassung` bleiben gültig (Fassung 1).
 
 Drei Wege: die Seite ganz neu (`html`, bei einer Vorlage neue `daten`), `anhaengen` (HTML hinter den Text; Skripte laufen nach den alten) oder `ersetze` (`alt` muss genau einmal wörtlich im Text stehen). Anhängen und Ersetzen gehen nicht bei einer Tafel aus einer Vorlage oder einer Erklärkachel.
 
@@ -143,6 +143,28 @@ Beispiel `daten.json`:
       "winkel_grad": 90
     }
   ]
+}
+```
+
+### Vorlage `skizze`: Koordinatenkreuz mit benannten Achsen und Beschriftung (0.8, S4)
+Eine Skizze wie im Skriptum: Das Achsenkreuz liegt in der Mitte, beide Achsen laufen symmetrisch von $-b$ bis $+b$, mit Pfeilspitzen, Teilstrichen und Zahlen. Punkte und Linien tragen ihre Beschriftung, die Beschriftungen überlappen weder einander noch Achsen, Teilstriche oder Linien (das Programm sucht je Text den ersten freien Platz).
+
+**Felder in `daten.json`:**
+- `achsen` (Pflicht): `x` und `y`, je mit `name` (Pflicht, Klartext, max. 30 Zeichen) und `einheit` (optional, max. 20 Zeichen). Beschriftet als „Name / Einheit“ am Ende der Achse.
+- `bereich` (optional, Zahl, 0,1..1000, Standard 5): halbe Breite und Höhe.
+- `punkte` (optional, höchstens 12): `{name, x, y, farbe?}`.
+- `linien` (optional, höchstens 12): `{von: [x, y], bis: [x, y], name?, pfeil?, stil?, farbe?}`; `pfeil` Standard ja, `stil` `durchgezogen` oder `gestrichelt`.
+- `titel`, `formel` (optional wie bei den anderen Vorlagen).
+
+```json
+{
+  "achsen": {"x": {"name": "x", "einheit": "m"}, "y": {"name": "y"}},
+  "bereich": 4,
+  "linien": [
+    {"bis": [0, 0], "name": "einfallender Strahl", "von": [-3, 3]},
+    {"bis": [3, 3], "name": "reflektierter Strahl", "von": [0, 0]}
+  ],
+  "titel": "Brewster-Winkel"
 }
 ```
 
@@ -290,6 +312,7 @@ Die Bühne zeigt eine Tafel im Rahmen der Applets (`AppletRahmen`): iframe mit `
 - **Formeln:** `$…$`, `$$…$$`, `\(…\)` und `\[…\]` im Markup setzt der Rahmen. Für Text, den das Skript später schreibt: `katex.render(tex, element)`, `renderMathInElement(element)` oder `Kit.formel(element, tex, block)`.
 - **Aussehen:** die Design-Tokens der App (`var(--paper)`, `var(--sheet)`, `var(--ink)`, `var(--muted)`, `var(--accent)`, `var(--rule)` …). `<html data-theme>` ist `hell` oder `dunkel` wie in der App. Die Seite scrollt selbst; nur als Kachel auf dem Brett (kann nicht scrollen) zeichnet der Rahmen eine zu große Seite kleiner, bis sie ganz zu sehen ist, in Breite und Höhe, nicht unter halber Größe (AR1). Dasselbe gilt für ein Applet mit eigenem `applet.js`, dessen Inhalt über die Kachel hinausragt; passt es, bleibt es unverändert. Ein eigenes `<canvas>` liegt im Dunkeln auf hellem Grund (ohne Filter, damit Farben und Helligkeit bleiben), darum dort mit dunkler Tinte malen, nicht mit `var(--ink)`. Das Canvas von `Kit.start` behält den Grund des Kits und malt mit `info.farben`.
 - **Kit (optional):** `Kit.formel` und `Kit.text` stehen bereit. `Kit.start` bleibt für Applets mit ihrer `meta.json`.
+- **Bildrate und Pause** (Idee „Tafel-Animationen dürfen die App nicht ausbremsen“): Der Rahmen ersetzt `requestAnimationFrame` und `cancelAnimationFrame` der Seite. Die Rückrufe laufen höchstens alle 33 ms (rund 30 Bilder je Sekunde), auch auf schnellen Bildschirmen. Braucht ein Bild länger als 800 ms, oder drei Bilder nacheinander je länger als 120 ms, hält die Tafel an und zeigt unten rechts „Tafel pausiert: Ein Bild braucht zu lange.“ mit dem Knopf „Weiter“; nur diese Tafel steht still, die App läuft weiter. Nicht überwacht: `setInterval`, `setTimeout` und Rechnen außerhalb eines Bildes, und eine Endlosschleife in einem einzigen Rückruf, die kein Skript im selben Fenster unterbrechen kann.
 - **Protokoll:** Der Rahmen antwortet auf `init` mit `bereit` (Key ist die ID, ohne Parameter, Presets und Messgrößen). Beim ersten `bereit` gibt die App dem Rahmen den Fokus, damit die Tasten der Tafel gleich wirken. Esc (ohne Umschalt- und Steuertasten, und nur, wenn die Seite es nicht selbst mit `preventDefault` nimmt) und Alt+T gibt der Rahmen als `taste {taste: "Escape"|"Alt+T"}` an die App zurück; die App löst sie aus, als wären sie in ihr gedrückt (Fenster schließen, Tutor-Leiste). Sonst spricht die Tafel nicht mit der App.
 
 ## Bühne und `wo_bin_ich`
