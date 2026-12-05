@@ -1557,6 +1557,34 @@ fn schrift_fuer_rahmen(pfad: &str, kopf: &mut tauri::http::HeaderMap) {
     }
 }
 
+/// DT1: keeps the launcher entry of the AppImage in line with the window class, so a pinned old
+/// "Lernplattform" icon and the running Brainfog window are one icon in the taskbar. The window
+/// class is what GTK takes from the program name, the name of the running binary. Best effort:
+/// a failure is no reason not to start.
+#[cfg(target_os = "linux")]
+fn startsymbol_pflegen() {
+    let (Some(abbild), Ok(exe)) = (std::env::var_os("APPIMAGE"), std::env::current_exe()) else {
+        return;
+    };
+    let Some(klasse) = exe.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let basis = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+        });
+    let Some(basis) = basis else { return };
+    if let Err(e) = lern_core::startsymbol::aktualisiere(
+        &basis.join("applications"),
+        Path::new(&abbild),
+        klasse,
+    ) {
+        eprintln!("Starter-Eintrag: {e}");
+    }
+}
+
 /// 0.6.1 (#488): in the AppImage under KDE Wayland the key field took no key at all (typing,
 /// Ctrl+V, Backspace); with `GDK_BACKEND=x11` (XWayland) it works. Only the AppImage, only with
 /// XWayland, and never against a backend someone set.
@@ -1737,6 +1765,8 @@ pub fn run() {
                 .build()?;
             #[cfg(target_os = "linux")]
             recover_web_process(&_window)?;
+            #[cfg(target_os = "linux")]
+            startsymbol_pflegen();
             // A test build opens the vault it is started with (scripts/testbuild-starten.sh), so it
             // never falls back to the vault the installed app remembered. Opened like a webview
             // reload finds it, with the stage watch but without backup and sync: a test vault has
@@ -1824,6 +1854,8 @@ pub fn run() {
             zuruecksetzen::zuruecksetzen_ausfuehren,
             zuruecksetzen::zuruecksetzen_aufheben,
             zuruecksetzen::zuruecksetzen_liste,
+            zuruecksetzen::zuruecksetzen_vorschlaege,
+            zuruecksetzen::zuruecksetzen_vorschlag_lassen,
             tagesgrenze::tagesgrenze_lesen,
             tagesgrenze::tagesgrenze_setzen,
             tagesgrenze::lernzeit_heute,

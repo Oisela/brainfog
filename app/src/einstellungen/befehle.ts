@@ -23,6 +23,7 @@ import type { SyncErgebnis } from "../../../typen/SyncErgebnis";
 import type { SyncStand } from "../../../typen/SyncStand";
 import type { Zurueckgesetzt } from "../../../typen/Zurueckgesetzt";
 import type { ZuruecksetzenVorschau } from "../../../typen/ZuruecksetzenVorschau";
+import type { ZuruecksetzenVorschlag } from "../../../typen/ZuruecksetzenVorschlag";
 
 export type {
   AussenEinstellung,
@@ -46,6 +47,7 @@ export type {
   SyncStand,
   Zurueckgesetzt,
   ZuruecksetzenVorschau,
+  ZuruecksetzenVorschlag,
 };
 
 /** What the MCP bridge may do on this device, and what it wrote last. */
@@ -183,9 +185,18 @@ export function zuruecksetzenVorschau(a: ZuruecksetzenAuswahl): Promise<Zuruecks
   return invoke<ZuruecksetzenVorschau>("zuruecksetzen_vorschau", a);
 }
 
-/** Resets and returns the ID of the reset. */
-export function zuruecksetzenAusfuehren(a: ZuruecksetzenAuswahl): Promise<string> {
-  return invoke<string>("zuruecksetzen_ausfuehren", a);
+/** Resets and returns the ID of the reset; with `vorschlag` it takes over that proposal. */
+export function zuruecksetzenAusfuehren(a: ZuruecksetzenAuswahl, vorschlag: string | null = null): Promise<string> {
+  return invoke<string>("zuruecksetzen_ausfuehren", { ...a, vorschlag });
+}
+
+/** Open proposals of the tutor, oldest first. */
+export function zuruecksetzenVorschlaege(): Promise<ZuruecksetzenVorschlag[]> {
+  return invoke<ZuruecksetzenVorschlag[]>("zuruecksetzen_vorschlaege");
+}
+
+export function zuruecksetzenVorschlagLassen(vorschlag: string): Promise<void> {
+  return invoke<void>("zuruecksetzen_vorschlag_lassen", { vorschlag });
 }
 
 export function zuruecksetzenAufheben(id: string): Promise<void> {

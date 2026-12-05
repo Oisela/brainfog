@@ -3886,6 +3886,7 @@ fn the_subscription_profile_exposes_todo_and_plan_tools() {
         "plan_lesen",
         "plan_vorschlagen",
         "aufsparen_vorschlagen",
+        "zuruecksetzen_vorschlagen",
     ] {
         assert!(
             namen.contains(&erwartet),
@@ -3954,6 +3955,42 @@ fn the_tutor_proposes_saving_exams_without_changing_them_until_confirmed() {
     lern_core::fachformat::aufsparen_uebernehmen(w.vault(), offen[0].vorschlag).unwrap();
     let mut k2 = kasten(&w, FREI);
     assert!(rufe(&mut k2, "lies", json!({"id": OFFEN})).fehler);
+}
+
+/// 0.8.22 T1, test points 8 and 9: the tutor of the app only proposes a reset; no tool of his
+/// resets, and the proposal changes nothing until the learner decides.
+#[test]
+fn the_tutor_proposes_a_reset_and_cannot_reset_himself() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let mut k = kasten(&w, FREI);
+    let e = rufe(
+        &mut k,
+        "zuruecksetzen_vorschlagen",
+        json!({"fach": FACH, "vor": "2026-12-01", "grund": "Die alten Karten passen nicht mehr."}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let offen = lern_core::zuruecksetzen::vorschlaege(w.vault()).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].quelle.as_deref(), Some("tutor"));
+    assert!(lern_core::zuruecksetzen::liste(w.vault())
+        .unwrap()
+        .is_empty());
+    for name in [
+        "zuruecksetzen",
+        "zuruecksetzen_ausfuehren",
+        "lernstand_zuruecksetzen",
+    ] {
+        assert!(rufe(&mut k, name, json!({})).fehler, "{name}");
+    }
+    assert!(lern_core::zuruecksetzen::liste(w.vault())
+        .unwrap()
+        .is_empty());
+    let namen: Vec<&str> = skills::werkzeuge().map(|w| w.name).collect();
+    assert!(namen
+        .iter()
+        .filter(|n| n.contains("zuruecksetzen"))
+        .all(|n| *n == "zuruecksetzen_vorschlagen"));
 }
 
 /// 0.8.21 T1a, test points 7, 16, 25 and 26: the tools of the solution sheet are the same for

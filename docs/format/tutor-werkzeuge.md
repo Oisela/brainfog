@@ -46,7 +46,7 @@ Was dran ist, rechnet das Programm. …
 | `lernstunde` | freie Frage | `wo_bin_ich`, `tutor_anleitung`, `zeige_pdf`, `zeige_lektion`, `zeige_applet`, `zeige_link`, `zeige_tafel`, `tafeln`, `brett_lesen`, `brett_lege`, `brett_block`, `kachel_vorlagen`, `kachel_bauen`, `whiteboard_umbenennen`, `frage_stellen`, `frage_offen`, `frage_bewerten`, `einstieg_festhalten`, `abschluss_festhalten`, `pdf_notiz`, `anleitung_aendern`, `anleitung_zurueck`, `beleg_melden`, `tutor_beleg_zurueck`, `aufgabe_stellen`, `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`, `blatt_stand`, `uebung_starten`, `ansatz_bewerten`, `loesungsblatt_schreiben`, `zeile_angesagt`, `uebung_hilfe`, `uebung_zeitdruck`, `uebung_erklaeren`, `uebung_teilaufgaben`, `rechnen`, `loesungsblatt_hinweis`, `lektion_starten`, `tutor_sitzung_eintragen` |
 | `kacheln` | freie Frage | `datei_finden`, `datei_lesen`, `brett_finden`, `brett_lesen`, `brett_lege` |
 | `karten` | freie Frage | `wichtigkeiten`, `wichtigkeit_setzen`, `karte_anlegen`, `variante_anlegen`, `kette_bewerten` |
-| `plan` | freie Frage | `todo_anlegen`, `plan_lesen`, `plan_vorschlagen`, `aufsparen_vorschlagen` |
+| `plan` | freie Frage | `todo_anlegen`, `plan_lesen`, `plan_vorschlagen`, `aufsparen_vorschlagen`, `zuruecksetzen_vorschlagen` |
 | `erklaerung` | freie Frage | `erklaer_vorlagen`, `erklaer_bauen`, `drehbuch_schreiben`, `erklaer_befehl` |
 | `blatt-einlesen` | ein Blatt kommt | `blatt_vorschlagen` |
 
@@ -114,6 +114,7 @@ Seit 0.7 (G1) steht jedes Werkzeug mit seinem Schema in der Datei seiner Gruppe 
 | `plan_lesen` | lesen | der geschriebene [Plan](plan.md), der an `tag` gilt (Standard heute, sonst der nächste kommende), mit `auslastung`, `fortschritt` aus den Logs und den offenen `vorschlaege`; `plan: null` heißt: noch keiner (0.8.20, T1; `plan::gilt_am`, auch über die Brücke) |
 | `plan_vorschlagen` | stunde | legt einen Plan an oder ändert ihn nur als Vorschlag (`plan` ganz nachher, `grund`, `bedacht`, `nachteile`, `hinweis`; neue Plan- und Posten-IDs vergibt der Server) und gibt den `vergleich` zurück; `plaene/` ändert sich erst mit „Übernehmen“ in der App (0.8.20, T1; `plan::vorschlagen`, auch über die Brücke mit `quelle: bruecke`). Ersetzt `wochenplan`, `plan_tag_aendern` und `plan_tag_umlegen` aus 0.8.7 |
 | `aufsparen_vorschlagen` | stunde | schlägt vor, eine oder mehrere offene Altprüfungen eines Fachs für echte Probeprüfungen aufzusparen (`fach`, `pruefungen`, `grund?`); ändert keine Prüfungsdatei, erst nach Bestätigung in der App setzt der Kern `unberuehrt: true` (0.8.20, T2; `fachformat::aufsparen_vorschlagen`, auch über die Brücke mit `quelle: bruecke`) |
+| `zuruecksetzen_vorschlagen` | stunde | schlägt vor, den Lernstand zurückzusetzen (`grund`, `fach?`, `vor?`, `verlauf?`); ändert nichts, der Lernende entscheidet in Einstellungen › Lernen, siehe [Lernstand zurücksetzen](zuruecksetzen.md) |
 | `notiz_vorschlagen` | anmerken | wie die Brücke: Vorschläge neben einer Notiz, die Notiz bleibt unverändert |
 | `notiz_kommentieren` | anmerken | wie die Brücke: Kommentar oder Antwort (`zu`) neben einer Notiz |
 | `eingang_vorschlag` | vorschlagen | Eintrag für `eingang/`, wartet auf den Klick |

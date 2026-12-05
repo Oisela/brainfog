@@ -563,6 +563,7 @@ mod tests {
                         "todo_anlegen",
                         "plan_vorschlagen",
                         "aufsparen_vorschlagen",
+                        "zuruecksetzen_vorschlagen",
                         "erklaer_bauen",
                         "drehbuch_schreiben"
                     ]
@@ -793,6 +794,7 @@ mod tests {
             "plan_lesen",
             "plan_vorschlagen",
             "aufsparen_vorschlagen",
+            "zuruecksetzen_vorschlagen",
         ] {
             assert!(plan.werkzeuge.iter().any(|n| n == w), "{w} fehlt");
         }

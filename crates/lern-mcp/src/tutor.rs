@@ -149,6 +149,8 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("applet_pruefen", "Applets sind Code und kommen nur über die Brücke"),
     ("feedback_liste", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
     ("feedback_beantworten", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
+    ("schreib_marken", "für Claude außerhalb der App; der Tutor bekommt Text und Auftrag mit der Anbindung der KI-Aufrufe (K4/A3), sein Werkzeug liegt in `lern-core/src/skills`"),
+    ("schreib_auftrag", "für Claude außerhalb der App; der Tutor bekommt Text und Auftrag mit der Anbindung der KI-Aufrufe (K4/A3), sein Werkzeug liegt in `lern-core/src/skills`"),
     ("ideen_liste", "Ideen für die Plattform, nicht fürs Lernen"),
     ("idee_vorschlagen", "Ideen für die Plattform, nicht fürs Lernen"),
     ("features_liste", "Features der Plattform, nicht fürs Lernen"),
@@ -888,6 +890,7 @@ impl TutorKasten {
             "todo_anlegen" => w.todo_anlegen(e, &wunsch),
             "plan_vorschlagen" => w.plan_vorschlagen(e, &wunsch),
             "aufsparen_vorschlagen" => w.aufsparen_vorschlagen(e, &wunsch),
+            "zuruecksetzen_vorschlagen" => w.zuruecksetzen_vorschlagen(e, &wunsch),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1027,7 +1030,8 @@ impl TutorKasten {
             | "variante_anlegen"
             | "todo_anlegen"
             | "plan_vorschlagen"
-            | "aufsparen_vorschlagen" => self.stunde(name, e),
+            | "aufsparen_vorschlagen"
+            | "zuruecksetzen_vorschlagen" => self.stunde(name, e),
             _ => Err(ZU.to_string()),
         }
     }

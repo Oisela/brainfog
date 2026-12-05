@@ -14,6 +14,8 @@ path = "src/main.rs"
 chrono.workspace = true
 clap.workspace = true
 lern-core.workspace = true
+# Only the glue of the writing coach (`coach`), so `lern` and the tools say the same; no server.
+lern-mcp = { path = "../lern-mcp", default-features = false }
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -55,7 +55,7 @@ Auf „schau“ zeigt `handschrift` als Bild, was er auf dem Boox neu geschriebe
 Ein Übungsblatt, das es nur als PDF gibt, legt `blatt_aus_pdf` im Fach an (Nummern liest das Programm). \
 Seine eigenen Dateien (Skripte, Blätter, Notizen in seinen Ordnern, z. B. in Google Drive): `dateien_ordner` zeigt, was in einem Ordner liegt („Was liegt in T3?“), `datei_finden` sucht nach Namen, `datei_lesen` liest eine (PDFs und jede Textdatei, auch `.tex`, `.txt`, `.py`, `.csv`); Ordner, die er dem Tutor nicht freigibt, fehlen dort ganz. \
 Verschieben oder umbenennen kannst du seine Dateien nicht; fragt er danach, sag das und wie er es selbst macht: im Explorer der App bei der Datei auf „Verschieben“ tippen und den Zielordner wählen (geht in Ordnern mit „Verschieben erlaubt“ unter Einstellungen › Dateien). \
-Planen: `plan_lesen` zeigt den Plan mit Auslastung und Fortschritt; anlegen und ändern nur mit `plan_vorschlagen` (der Nutzer übernimmt in der App); Fristen legt `todo_anlegen` an; ein Fach pausiert oder setzt `fach_pausieren` fort; Altprüfungen zum Aufsparen schlägt `aufsparen_vorschlagen` vor (der Nutzer bestätigt in der App). Neuerungen einer Version liest `neuerungen`. \
+Planen: `plan_lesen` zeigt den Plan mit Auslastung und Fortschritt; anlegen und ändern nur mit `plan_vorschlagen` (der Nutzer übernimmt in der App); Fristen legt `todo_anlegen` an; ein Fach pausiert oder setzt `fach_pausieren` fort; Altprüfungen zum Aufsparen schlägt `aufsparen_vorschlagen` vor (der Nutzer bestätigt in der App); ein Zurücksetzen des Lernstands schlägt `zuruecksetzen_vorschlagen` vor (der Nutzer entscheidet in der App). Neuerungen einer Version liest `neuerungen`. \
 Ob eine Lektion fertig ist, sagt nur `bearbeitung` in `lektionen` (`begonnen` heißt angefangen, nicht fertig). \
 Sagt er beim Begleiten „besser“, hält `anleitung_aendern` fest, was du anders gemacht hast (nur das Wie, neben dem festen Kern); \
 „schlechter“ nimmt mit `anleitung_zurueck` die letzte Änderung zurück. \
@@ -655,6 +655,22 @@ pub struct LernstandParams {
     pub knoten: Option<String>,
     #[schemars(description = "So viele schwächste Knoten (1 bis 100, Standard 10).")]
     pub anzahl: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SchreibMarkenParams {
+    #[schemars(description = "ID des Textes (einer Notiz).")]
+    pub id: String,
+    #[schemars(description = "true: Schweizer Schreibung, `ss` statt `ß` (Standard: false).")]
+    pub ss: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SchreibAuftragParams {
+    #[schemars(description = "ID des Textes (einer Notiz).")]
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1456,6 +1472,29 @@ impl LernServer {
     }
 
     #[tool(
+        name = "zuruecksetzen_vorschlagen",
+        description = "Schlägt vor, den Lernstand zurückzusetzen (`journal/`, `quelle: bruecke`): ein Fach (`fach`) oder alle, alles bis heute oder alles vor dem Tag `vor`, mit `verlauf` auch Verlauf und Lernzeit; `grund` in einem Satz. Ändert nichts: Der Nutzer sieht den Vorschlag mit den Zahlen in der App unter Einstellungen › Lernen und entscheidet dort. Ein Werkzeug, das selbst zurücksetzt, gibt es nicht. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur. Format: docs/format/zuruecksetzen.md.",
+        input_schema = uebe_schema("zuruecksetzen_vorschlagen"),
+        annotations(
+            title = "Zurücksetzen vorschlagen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn zuruecksetzen_vorschlagen(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(e): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::Value::Object(e);
+        let wunsch = nur_trocken(&peer, e["trocken"].as_bool());
+        self.run(move |w| w.zuruecksetzen_vorschlagen(&e, &wunsch))
+            .await
+    }
+
+    #[tool(
         name = "neuerungen",
         description = "Liest, was sich mit einer Version der Lernplattform geändert hat (ohne `version`: die neueste dieser Installation): `eintraege` sind dieselben Punkte wie unter „Was ist neu“ in der App (je mit `abgehakt` aus dem Vault), `notizen` der vollständige Abschnitt aus RELEASES.md (samt Korrekturen und Hintergrund), `versionen` alle bekannten Versionen. Nur lesen.",
         annotations(
@@ -2116,6 +2155,49 @@ impl LernServer {
         let wunsch = nur_trocken(&peer, p.trocken);
         self.run(move |w| w.feedback_beantworten(&p.id, &p.status, p.antwort.as_deref(), &wunsch))
             .await
+    }
+
+    #[tool(
+        name = "schreib_marken",
+        description = "Die Marken eines Textes, wie sie der Schreib-Coach zeigt (Stufe „Wörter“, ohne KI): je Marke `start` und `end` (UTF-16-Einheiten, wie im Editor), `word`, `art` (wort, komma, zeichen, gross, grammatik, satz), `frage` (bei Satzzeichen und Grammatik) und `right` (die Lösung, bei Rechtschreibung das nächste Wort), dazu die Wörter (`woerter`: gesamt und ohne Literaturverzeichnis) und `wortliste` (false: keine Wortliste gefunden, dann markieren nur die festen Regeln, `hinweis` sagt es). Eigene Wörter des Nutzers zählen als richtig. Liest nur; ändert nichts und fragt keine KI.",
+        annotations(
+            title = "Marken eines Textes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn schreib_marken(
+        &self,
+        Parameters(p): Parameters<SchreibMarkenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            crate::coach::marken(&w.vault, &p.id, p.ss.unwrap_or(false))
+                .and_then(|v| crate::werkzeuge::pretty(&v))
+        })
+        .await
+    }
+
+    #[tool(
+        name = "schreib_auftrag",
+        description = "Der Auftrag eines Textes und wo er steht: `auftrag` (Aufgabe, Punkte, Wörter von bis, fällig), `woerter` (Zählung, ohne Literaturverzeichnis), `woerter_erfuellt` (vom Programm gezählt, nie von der KI) und je Punkt `stand` (erfüllt, fehlt noch, unklar oder leer: noch nie geprüft), `frage` und `veraltet` (der Text hat sich seit der Prüfung geändert). Hat der Text keinen Auftrag, ist `auftrag` null. Liest nur.",
+        annotations(
+            title = "Auftrag eines Textes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn schreib_auftrag(
+        &self,
+        Parameters(p): Parameters<SchreibAuftragParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            crate::coach::auftrag(&w.vault, &p.id).and_then(|v| crate::werkzeuge::pretty(&v))
+        })
+        .await
     }
 
     #[tool(
