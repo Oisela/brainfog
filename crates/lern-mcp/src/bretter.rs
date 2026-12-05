@@ -679,12 +679,11 @@ impl Werkzeuge {
             a["elemente"].as_array(),
             bretter::lesen(&self.vault, &kopf.id),
         ) {
-            let weg: Vec<&Value> = ids
-                .iter()
-                .filter(|i| !st.elemente.iter().any(|l| l.element["id"] == **i))
-                .collect();
-            if !weg.is_empty() {
+            if let Some((weg, rechnung)) = zusammengefasst(ids, &st) {
                 a["zusammengefasst"] = json!(weg);
+                if let Some(r) = rechnung {
+                    a["rechnung"] = r;
+                }
                 a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
             }
         }
@@ -1076,6 +1075,26 @@ impl Werkzeuge {
     }
 }
 
+/// The ids of `ids` that no longer lie on the board (folded into a `rechnung`, WB2) and the id
+/// of the newest `rechnung`, so the tutor can address the tile without reading the board first.
+fn zusammengefasst(ids: &[Value], st: &bretter::BrettStand) -> Option<(Vec<Value>, Option<Value>)> {
+    let weg: Vec<Value> = ids
+        .iter()
+        .filter(|i| !st.elemente.iter().any(|l| l.element["id"] == **i))
+        .cloned()
+        .collect();
+    if weg.is_empty() {
+        return None;
+    }
+    let rechnung = st
+        .elemente
+        .iter()
+        .rev()
+        .find(|l| l.element["art"] == "rechnung")
+        .map(|l| l.element["id"].clone());
+    Some((weg, rechnung))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1196,6 +1215,86 @@ mod tests {
             name: name.into(),
             eingabe,
         })
+    }
+
+    #[test]
+    fn folded_formulas_report_the_id_of_the_rechnung_they_became() {
+        use crate::testhilfe::beispiel;
+        let (_dir, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        let board = whiteboards::anlegen_frei(
+            w.vault(),
+            "Rechnen",
+            None,
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap();
+        let (rid, weg) = (Id::new().to_string(), Id::new().to_string());
+        let ev = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "rechnung",
+            "id": rid, "x": 2, "y": 2, "zeilen": [{"links": "$F$", "rechts": "$m a$"}]}});
+        bretter::anhaengen(
+            w.vault(),
+            &board.id,
+            ev.as_object().unwrap().clone(),
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap();
+        let st = bretter::lesen(w.vault(), &board.id).unwrap();
+        let (gone, r) = zusammengefasst(&[json!(weg), json!(rid)], &st).unwrap();
+        assert_eq!(gone, [json!(weg)]);
+        assert_eq!(r, Some(json!(rid)));
+        assert!(zusammengefasst(&[json!(rid)], &st).is_none());
+    }
+
+    #[test]
+    fn a_search_does_not_open_the_pdf_place_that_is_already_on_the_right() {
+        use crate::testhilfe::{beispiel, json as parse, schreibe};
+        use lern_core::dateien::Schalter;
+
+        let (_dir, w) = beispiel();
+        let drive = tempfile::tempdir().unwrap();
+        schreibe(drive.path(), "Optik/Blatt 3.pdf", "%PDF-1.4");
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let vid = dateien::einrichten(vault, drive.path()).unwrap().id;
+        dateien::schalter_setzen(vault, vid, "Optik", Schalter::Lesen, true).unwrap();
+        dateien::einlesen(vault, vid).unwrap();
+        lern_core::pdftext::ablegen(
+            vault,
+            "Optik/Blatt 3.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Aufgabe zur Linse".into(),
+            }],
+        )
+        .unwrap();
+        let zeigen = |befehl: Option<buehne::Befehl>| {
+            buehne::zustand_schreiben(
+                vault,
+                &buehne::Zustand {
+                    ansicht: "tutor".into(),
+                    buehne: befehl,
+                    ..Default::default()
+                },
+                chrono::Local::now().fixed_offset(),
+            )
+            .unwrap();
+        };
+        zeigen(None);
+        let mut k = tutor(&w);
+        let erst = rufe(&mut k, "suche", json!({"text": "Linse"}));
+        assert!(!erst.fehler, "{}", erst.text);
+        let erst = parse(&erst.text);
+        let stelle = &erst["fundstelle"];
+        assert_eq!(stelle["schon_offen"], false, "{erst}");
+        // The place now stands on the right: the second search leaves it alone.
+        zeigen(Some(buehne::Befehl::Pdf {
+            datei: "Optik/Blatt 3.pdf".into(),
+            seite: 1,
+            markiere: None,
+        }));
+        let nochmal = parse(&rufe(&mut k, "suche", json!({"text": "Linse"})).text);
+        assert_eq!(nochmal["fundstelle"]["schon_offen"], true, "{nochmal}");
     }
 
     #[test]

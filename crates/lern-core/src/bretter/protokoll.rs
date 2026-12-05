@@ -68,8 +68,8 @@ pub const URTEILE: &[&str] = &["allein", "nachfrage", "korrigiert"];
 pub const MAX_HILFE: u64 = 2;
 /// What he does at a part of an exercise (`wb_uebung`): has the line, asks for help, needs the
 /// theory after all, taps a line he does not follow; 0.8.21 K2: says a line for the solution
-/// sheet, or „Zeitdruck“ for the whole task. UE5: a step of the short lesson „Theorie zuerst“
-/// and its end, after which the part goes on.
+/// sheet, or „Zeitdruck“ for the whole task; UE6: has read a new task (its first „Weiter“).
+/// UE5: a step of the short lesson „Theorie zuerst“ and its end, after which the part goes on.
 pub const TATEN: &[&str] = &[
     "weiter",
     "hilfe",
@@ -79,6 +79,7 @@ pub const TATEN: &[&str] = &[
     "angetippt",
     "angesagt",
     "zeitdruck",
+    "gelesen",
 ];
 /// Verdict on the learner's own starting approach (`wb_ansatz`, 0.8 G1).
 pub const ANSATZ_URTEILE: &[&str] = &["allein", "nach_hilfe", "gezeigt", "uebersprungen"];
@@ -494,6 +495,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     ),
     // 0.8.21, T1b: on „schau“ the tutor got this picture of the board (`anhang/wb/…`).
     ("wb_schau", &[BRETT, ("bild", F::Text(MAX_TEXT))], &[]),
+    // KU1: he asked to redraw this tile; it is in work until the tutor's next block.
+    ("wb_ueberarbeite", &[BRETT, KACHEL], &[]),
     // 0.7, K6b: „selbst / nur zeigen“ changed during the exercise.
     ("wb_selbst", &[BRETT, PLAN, ("selbst", F::Bool)], &[]),
     // Started in the chat, before Go: no board yet; the app opens the window on `datei`.
@@ -2011,6 +2014,7 @@ mod tests {
             json!({"art": "wb_aufgeraeumt_zurueck", "brett": brett}),
             json!({"art": "wb_handschrift_ungelesen", "brett": brett, "striche": [frage]}),
             json!({"art": "wb_schau", "brett": brett, "bild": "anhang/wb/x.png"}),
+            json!({"art": "wb_ueberarbeite", "brett": brett, "kachel": kachel}),
             json!({"art": "wb_selbst", "brett": brett, "plan": plan, "selbst": false}),
             json!({"art": "wb_uebung_start", "datei": DATEI, "blatt": "Blatt 5.pdf",
                 "cortex": "09-Theoretische Physik III"}),

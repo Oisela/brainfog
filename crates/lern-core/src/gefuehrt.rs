@@ -41,7 +41,8 @@ pub use beleg::{
 };
 pub use eintrag::{eintragen, eintragen_als, pruefe as eintrag_pruefen, EinPunkt, Eintrag};
 pub use frei::{
-    chat_loeschen, Aufrufzeit, ChatAustausch, FreiChat, Messung, Rundenzeit, Werkzeugdauer,
+    chat_loeschen, erste_kachel, Aufrufzeit, ChatAustausch, FreiChat, Messung, Rundenzeit,
+    Werkzeugdauer,
 };
 pub use gehirnbild::{
     gehirnbild, TutorGehirnbild, TutorHaken, TutorKnotenZeile, TutorMaterial, TutorThemaZeile,

@@ -169,16 +169,18 @@ export interface AnsatzStand {
   urteil: WbAnsatzUrteil | null;
   /** Starts found alone in this exercise: the dots at „Anfang allein“. */
   allein: number;
-  /** The short lesson „Theorie zuerst“ (UE5, core `theorie_stand`): 0 waits for his Weiter after reading, n at step n, `null` none. */
+  /** A new task lies and he reads it first (UE6, core `lesen_offen`): his next „Weiter“ means „gelesen“. */
+  lesen: boolean;
+  /** The short lesson „Theorie zuerst“ (UE5, core `theorie_stand`): at step n, `null` none. */
   theorie: number | null;
 }
 
 /** Steps of that lesson, as the core's `THEORIE_SCHRITTE`. */
 export const THEORIE_SCHRITTE = 4;
 
-/** The core's `theorie_stand` over the log since the part began; `neueAufgabe` with „Erst die Theorie“ chosen lets it wait. */
-export function theorieStand(seit: BrettEreignis[], plan: string, wartet: boolean): number | null {
-  let stand: number | null = wartet ? 0 : null;
+/** The core's `theorie_stand` over the log since the part began. */
+export function theorieStand(seit: BrettEreignis[], plan: string): number | null {
+  let stand: number | null = null;
   for (const e of seit) {
     if (e.art === "wb_ansatz") stand = null;
     const tat = e.art === "wb_uebung" && e.plan === plan ? e.tat : undefined;
@@ -200,10 +202,12 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   const stufe = (bis < 0 ? seit : seit.slice(0, bis)).reduce<number>((n, e) => (tat(e) === "hilfe" ? Math.min(n + 1, 4) : tat(e) === "theorie" ? Math.max(n, 2) : n), 0);
   const istAnsatz = (e: BrettEreignis) => e.art === "wb_ansatz" && e.plan === s.plan;
   const ansatz = seit.find(istAnsatz);
-  const zuerst = verlauf.find((e) => e.art === "wb_plan" && e.plan === s.plan)?.theorie_zuerst === true;
-  const theorie = theorieStand(seit, s.plan, zuerst && ((verlauf[ab].teil as number | undefined) ?? 0) === 0);
+  const neueAufgabe = ((verlauf[ab].teil as number | undefined) ?? 0) === 0;
+  const lesen = neueAufgabe && bis < 0 && !ansatz && !seit.some((e) => tat(e) === "gelesen");
+  const theorie = theorieStand(seit, s.plan);
   return {
     offen: s.selbst && bis < 0 && !ansatz && theorie === null,
+    lesen,
     theorie,
     stufe,
     urteil: (ansatz?.urteil as WbAnsatzUrteil | undefined) ?? null,

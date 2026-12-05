@@ -348,14 +348,19 @@ impl Werkzeuge {
 
     /// "Heute" of the app: where to continue, the last session and the check-out. The core
     /// leaves out parts that point at a lesson kept back for the mock exam. Beside it, like
-    /// `naechstes_ziel` beside `lage`: the parts of sheets to work out again.
+    /// `naechstes_ziel` beside `lage`: the parts of sheets to work out again and the old tasks
+    /// that come back for due topics.
     pub fn heute(&self) -> ToolResult {
         let jetzt = chrono::Local::now().fixed_offset();
         let h = lern_core::heute::heute(&self.vault, jetzt).map_err(fehler("Heute"))?;
         let nochmal = lern_core::blatt::nochmal_rechnen(&self.vault, jetzt.date_naive())
             .map_err(fehler("Blätter"))?;
+        // 0.8.5 "Übungen wiederholen": one old task per due topic, no chapter names.
+        let wieder = lern_core::steuerung::aufgaben_wiederholen(&self.vault, jetzt, None)
+            .map_err(fehler("Übungen"))?;
         let mut out = serde_json::to_value(&h).map_err(|e| format!("Fehler (JSON): {e}"))?;
         out["nochmal_rechnen"] = json!(nochmal);
+        out["uebungen_wiederholen"] = json!(wieder);
         pretty(&out)
     }
 
@@ -1335,6 +1340,7 @@ mod tests {
     fn heute_says_where_to_go_on_like_the_app() {
         let (_d, w) = beispiel();
         assert_eq!(json(&w.heute().unwrap())["weiter"], Value::Null);
+        assert!(json(&w.heute().unwrap())["uebungen_wiederholen"].is_array());
         let dir = w.vault.path("sitzungen");
         let logge = |e: Value| log::append(&dir, "pc", e.as_object().unwrap().clone()).unwrap();
         logge(
