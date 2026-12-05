@@ -107,13 +107,13 @@ describe("Leiste über der gewählten Kachel", () => {
     expect(leiste()).toBeNull();
   });
 
-  it("opens the seven colors under the bar, no color first and marked, and colors at once (points 3, 4)", async () => {
+  it("opens the colors under the bar, no color first and marked, and colors at once (points 3, 4)", async () => {
     await tippe(stueck("GRAPH"));
     await klick(knopf("Farbe")!);
     expect(knopf("Farbe")!.getAttribute("aria-expanded")).toBe("true");
     const punkte = [...box.querySelectorAll<HTMLButtonElement>(".kachel-farben button")];
-    expect(punkte.map((b) => b.getAttribute("aria-label"))).toEqual(["Keine Farbe", "Akzent", "Grün", "Orange", "Pink", "Rot", "Tinte", "Grau"]);
-    expect(punkte.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", ...Array(7).fill("false")]);
+    expect(punkte.map((b) => b.getAttribute("aria-label"))).toEqual(["Keine Farbe", "Akzent", "Grün", "Orange", "Pink", "Rot", "Tinte", "Grau", "Gelb", "Blau", "Himmelblau", "Türkis", "Hellgrün", "Mint", "Sand", "Pfirsich", "Rosa", "Lila", "Lavendel"]);
+    expect(punkte.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", ...Array(18).fill("false")]);
     await klick(knopf("Grün")!);
     expect(aendern.mock.calls.map((c) => c[0])).toEqual([{ art: "brett_aendere", wer: "ich", id: "GRAPH", felder: { farbe: "gruen" } }]);
     expect(box.querySelector(".kachel-farben")).toBeNull();

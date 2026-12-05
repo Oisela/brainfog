@@ -446,7 +446,7 @@ mod tests {
         for g in werte(&element["groesse"]) {
             serde_json::from_value::<Groesse>(g).unwrap();
         }
-        assert_eq!((FARBEN.len(), GROESSEN.len()), (7, 3));
+        assert_eq!((FARBEN.len(), GROESSEN.len()), (18, 3));
         let text = schema["properties"]["elemente"]["description"]
             .as_str()
             .unwrap();

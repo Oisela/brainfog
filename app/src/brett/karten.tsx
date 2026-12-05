@@ -44,6 +44,17 @@ const FARBEN: Record<Farbe, string> = {
   rot: "var(--bad)",
   ink: "var(--ink)",
   muted: "var(--muted)",
+  gelb: "var(--sk-gelb)",
+  blau: "var(--sk-blau)",
+  himmelblau: "var(--sk-himmelblau)",
+  tuerkis: "var(--sk-tuerkis)",
+  hellgruen: "var(--sk-hellgruen)",
+  mint: "var(--sk-mint)",
+  sand: "var(--sk-sand)",
+  pfirsich: "var(--sk-pfirsich)",
+  rosa: "var(--sk-rosa)",
+  lila: "var(--sk-lila)",
+  lavendel: "var(--sk-lavendel)",
 };
 // An unknown color word draws as no color.
 export const farbe = (f: unknown) => (typeof f === "string" && Object.hasOwn(FARBEN, f) ? FARBEN[f as Farbe] : undefined);

@@ -7,7 +7,26 @@ use crate::bretter::kacheln::{FEST, ZEICHEN};
 use crate::bretter::{arten, block, MAX_KASTEN_TITEL, MAX_SATZ};
 
 /// The colours and sizes the core takes (`bretter::Farbe`, `bretter::Groesse`), for the schemas.
-pub(super) const FARBEN: &[&str] = &["accent", "gruen", "orange", "pink", "rot", "ink", "muted"];
+pub(super) const FARBEN: &[&str] = &[
+    "accent",
+    "gruen",
+    "orange",
+    "pink",
+    "rot",
+    "ink",
+    "muted",
+    "gelb",
+    "blau",
+    "himmelblau",
+    "tuerkis",
+    "hellgruen",
+    "mint",
+    "sand",
+    "pfirsich",
+    "rosa",
+    "lila",
+    "lavendel",
+];
 pub(super) const GROESSEN: &[&str] = &["klein", "normal", "gross"];
 
 fn schema_brett_lege() -> Value {

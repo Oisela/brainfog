@@ -368,7 +368,7 @@ describe("BrettFlaeche", () => {
   });
 
   it("draws an unknown color like none", async () => {
-    await zeige({ ...BEISPIEL, elemente: [{ art: "text", id: "t", text: "a", farbe: "lila", wer: "ich", x: 0, y: 0 } as unknown as BrettLiegend] });
+    await zeige({ ...BEISPIEL, elemente: [{ art: "text", id: "t", text: "a", farbe: "neongelb", wer: "ich", x: 0, y: 0 } as unknown as BrettLiegend] });
     expect(box.querySelector<HTMLElement>('[data-id="t"]')!.style.color).toBe("");
   });
 

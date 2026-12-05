@@ -325,3 +325,33 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
     expect(ueberfluessig, "Ausnahme(n) können aus BEKANNTE_VERSTOESSE entfernt werden!").toEqual([]);
   });
 });
+
+describe("sanfte Kachelfarben (--sk-*, 0.8.20)", () => {
+  const css = fs.readFileSync(path.resolve(__dirname, "tokens.css"), "utf8");
+  const welten = ladeFarbwelten(css);
+  const namen = Object.keys(welten.hell).filter((k) => k.startsWith("--sk-"));
+
+  it("es gibt elf, in Hell und Dunkel je eigen gesetzt", () => {
+    expect(namen).toHaveLength(11);
+    const dunkel = parseTokenBlock(css, /:root\[data-theme="dunkel"\]\s*\{([^}]+)\}/);
+    expect(namen.filter((k) => !(k in dunkel))).toEqual([]);
+  });
+
+  for (const welt of ["hell", "dunkel"]) {
+    it(`Schrift in jeder sanften Farbe hält 4,5 : 1 auf Papier, Blatt und Fläche (${welt})`, () => {
+      for (const fl of ["--paper", "--sheet", "--faint"]) {
+        for (const n of namen) {
+          const v = kontrastVerhaeltnis(hexZuRgb(welten[welt][n]), hexZuRgb(welten[welt][fl]));
+          expect(v, `${welt} ${n} auf ${fl}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
+  }
+
+  it("die Farben unterscheiden sich (keine zwei gleich im selben Schema)", () => {
+    for (const welt of ["hell", "dunkel"]) {
+      const werte = namen.map((n) => welten[welt][n].toLowerCase());
+      expect(new Set(werte).size).toBe(werte.length);
+    }
+  });
+});
