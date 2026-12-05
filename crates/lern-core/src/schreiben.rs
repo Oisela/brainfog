@@ -8,6 +8,7 @@
 //! - The behaviour follows the `logic` block of `docs/entwurf/v0.8.30/schreib-coach/index.html`;
 //!   its tests are ported to `schreiben/tests.rs`.
 
+pub mod aufrufe;
 pub mod auftrag;
 pub mod ereignisse;
 mod text;
