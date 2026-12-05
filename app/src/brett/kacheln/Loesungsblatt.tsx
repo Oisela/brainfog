@@ -4,6 +4,7 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { loesungsblattLesen, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
+import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
 import { pdfLeiste } from "../pdf-leiste";
@@ -240,6 +241,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       />
       {/* UK1: the exercise's buttons (Hilfe, Theorie) sit on the solution itself. */}
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
+        <OrtMarke art="fuss" brett={brett} />
         <Steckplatz platz="loesung" brett={brett} verdeckt={false} />
       </div>
       {gespeichert?.art === "da" && <p className="lb-gespeichert">Gespeichert: {gespeichert.pfad}</p>}

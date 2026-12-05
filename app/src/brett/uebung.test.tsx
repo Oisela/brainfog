@@ -24,6 +24,7 @@ import { WhiteboardKopf } from "./Uebersicht";
 import { werkzeug } from "./werkzeug";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettElement } from "../../../typen/BrettElement";
+import { OrtMarke } from "./loesungsort";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -226,6 +227,8 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
         </span>
         {/* UK1: on the solution, as its cover (his start open) or its foot. */}
         <span data-platz="loesung">
+          <OrtMarke art="verdeckt" brett="B1" />
+          <OrtMarke art="fuss" brett="B1" />
           <Steckplatz platz="loesung" brett="B1" verdeckt />
           <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
         </span>
@@ -555,6 +558,8 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
         </span>
         {/* UK1: on the solution, as its cover (his start open) or its foot. */}
         <span data-platz="loesung">
+          <OrtMarke art="verdeckt" brett="B1" />
+          <OrtMarke art="fuss" brett="B1" />
           <Steckplatz platz="loesung" brett="B1" verdeckt />
           <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
         </span>
@@ -671,6 +676,54 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     const namen = ruf.mock.calls.map((c) => c[0]);
     expect(namen.indexOf("tutor_uebung_von_vorn")).toBeLessThan(namen.indexOf("brett_anhaengen"));
     expect(namen.lastIndexOf("tutor_frei_stand")).toBeGreaterThan(namen.indexOf("brett_anhaengen"));
+  });
+
+  it("UK1: without a place on the board the buttons stay in the tutor window; with one they go there", async () => {
+    // The Fenster helper mounts the places; here none: no tile, no cover.
+    befehle.tutor_lektion_stand = () => uebungStand(true);
+    befehle.wb_verlauf = () => [schritt(), ansatz("allein"), tat("weiter")];
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+    await act(async () => freiSteuerung.lade());
+    await act(async () => plan.lies("B1"));
+    neu();
+    await act(async () =>
+      root.render(
+        <>
+          <span data-platz="knoepfe">
+            <Steckplatz platz="knoepfe" ansicht="tutor" />
+          </span>
+          <span data-platz="rechts">
+            <Steckplatz platz="rechts" ansicht="tutor" />
+          </span>
+          <span data-platz="loesung">
+            <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+          </span>
+        </>,
+      ),
+    );
+    // No foot: „Hilfe“ and „Theorie“ are where they were, and not twice.
+    expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("Hilfe");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toContain("Theorie");
+    // The tile is there now: they move onto it.
+    await act(async () =>
+      root.render(
+        <>
+          <OrtMarke art="fuss" brett="B1" />
+          <span data-platz="knoepfe">
+            <Steckplatz platz="knoepfe" ansicht="tutor" />
+          </span>
+          <span data-platz="rechts">
+            <Steckplatz platz="rechts" ansicht="tutor" />
+          </span>
+          <span data-platz="loesung">
+            <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+          </span>
+        </>,
+      ),
+    );
+    expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).not.toContain("Theorie");
+    expect(document.querySelector('[data-platz="loesung"]')?.textContent).toBe("HilfeTheorie");
   });
 
   it("„Ansatz sagen“ opens no second field: it puts the cursor into the one field of the tutor window (F1, finding 3)", async () => {
@@ -844,7 +897,9 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
             <Steckplatz platz="knoepfe" ansicht="tutor" />
           </span>
           <span data-platz="loesung">
-            <Steckplatz platz="loesung" brett="B1" verdeckt />
+            <OrtMarke art="verdeckt" brett="B1" />
+          <OrtMarke art="fuss" brett="B1" />
+          <Steckplatz platz="loesung" brett="B1" verdeckt />
             <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
           </span>
         </>,

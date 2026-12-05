@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { tauriBrettApi, useVerlauf } from "./api";
 import { leereBrett } from "./leeren";
+import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
 import { ansatzStand, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
@@ -114,6 +115,27 @@ export function UebungZeitdruck({ ansicht }: Plaetze["rechts"]) {
       Zeitdruck
     </button>
   );
+}
+
+/**
+ * Without a place on the board (no solution tile yet, no room for the cover) the buttons stay where
+ * they were, in the tutor window (UK1): so after his start „Hilfe“ and „Theorie“ are never nowhere.
+ */
+export function UebungAnsatzFeld({ ansicht }: Plaetze["knoepfe"]) {
+  const { brett } = useUebung(ansicht);
+  const da = useOrtDa("verdeckt", brett);
+  return da ? null : <UebungAnsatz brett={brett} verdeckt />;
+}
+export function UebungHilfeFeld({ ansicht }: Plaetze["knoepfe"]) {
+  const { brett } = useUebung(ansicht);
+  const da = useOrtDa("fuss", brett);
+  return da ? null : <UebungHilfe brett={brett} verdeckt={false} />;
+}
+export function UebungTheorieFeld({ ansicht }: Plaetze["rechts"]) {
+  const { brett } = useUebung(ansicht);
+  const offen = !!useAnsatz(brett)?.offen;
+  const da = useOrtDa(offen ? "verdeckt" : "fuss", brett);
+  return da ? null : <UebungTheorie brett={brett} verdeckt={offen} />;
 }
 
 /**
@@ -339,6 +361,7 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
       </div>
       <div className="uebung-verdeckt-feld">Verdeckt, bis du deinen Ansatz gesagt hast</div>
       <div className="uebung-verdeckt-knoepfe" onPointerDown={(e) => e.stopPropagation()}>
+        <OrtMarke art="verdeckt" brett={stand.id} />
         <Steckplatz platz="loesung" brett={stand.id} verdeckt />
       </div>
     </div>
@@ -347,6 +370,9 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
 
 fuelle("kopf", UebungKopf, 1);
 fuelle("loesung", UebungAnsatz);
+fuelle("knoepfe", UebungAnsatzFeld);
+fuelle("knoepfe", UebungHilfeFeld, 1);
+fuelle("rechts", UebungTheorieFeld, -1);
 fuelle("knoepfe", UebungKetteKnoepfe);
 fuelle("marke", UebungMarke);
 fuelle("ebene", UebungAnsatzEbene);
