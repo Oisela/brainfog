@@ -149,6 +149,8 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("applet_pruefen", "Applets sind Code und kommen nur über die Brücke"),
     ("feedback_liste", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
     ("feedback_beantworten", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
+    ("schreib_marken", "für Claude außerhalb der App; der Tutor bekommt Text und Auftrag mit der Anbindung der KI-Aufrufe (K4/A3), sein Werkzeug liegt in `lern-core/src/skills`"),
+    ("schreib_auftrag", "für Claude außerhalb der App; der Tutor bekommt Text und Auftrag mit der Anbindung der KI-Aufrufe (K4/A3), sein Werkzeug liegt in `lern-core/src/skills`"),
     ("ideen_liste", "Ideen für die Plattform, nicht fürs Lernen"),
     ("idee_vorschlagen", "Ideen für die Plattform, nicht fürs Lernen"),
     ("features_liste", "Features der Plattform, nicht fürs Lernen"),

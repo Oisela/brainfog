@@ -659,6 +659,22 @@ pub struct LernstandParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct SchreibMarkenParams {
+    #[schemars(description = "ID des Textes (einer Notiz).")]
+    pub id: String,
+    #[schemars(description = "true: Schweizer Schreibung, `ss` statt `ß` (Standard: false).")]
+    pub ss: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SchreibAuftragParams {
+    #[schemars(description = "ID des Textes (einer Notiz).")]
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct IdeenParams {
     #[schemars(
         description = "Nur Ideen mit diesem Status: vorschlag, offen, geplant, in-arbeit, erledigt oder verworfen."
@@ -2139,6 +2155,49 @@ impl LernServer {
         let wunsch = nur_trocken(&peer, p.trocken);
         self.run(move |w| w.feedback_beantworten(&p.id, &p.status, p.antwort.as_deref(), &wunsch))
             .await
+    }
+
+    #[tool(
+        name = "schreib_marken",
+        description = "Die Marken eines Textes, wie sie der Schreib-Coach zeigt (Stufe „Wörter“, ohne KI): je Marke `start` und `end` (UTF-16-Einheiten, wie im Editor), `word`, `art` (wort, komma, zeichen, gross, grammatik, satz), `frage` (bei Satzzeichen und Grammatik) und `right` (die Lösung, bei Rechtschreibung das nächste Wort), dazu die Wörter (`woerter`: gesamt und ohne Literaturverzeichnis) und `wortliste` (false: keine Wortliste gefunden, dann markieren nur die festen Regeln, `hinweis` sagt es). Eigene Wörter des Nutzers zählen als richtig. Liest nur; ändert nichts und fragt keine KI.",
+        annotations(
+            title = "Marken eines Textes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn schreib_marken(
+        &self,
+        Parameters(p): Parameters<SchreibMarkenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            crate::coach::marken(&w.vault, &p.id, p.ss.unwrap_or(false))
+                .and_then(|v| crate::werkzeuge::pretty(&v))
+        })
+        .await
+    }
+
+    #[tool(
+        name = "schreib_auftrag",
+        description = "Der Auftrag eines Textes und wo er steht: `auftrag` (Aufgabe, Punkte, Wörter von bis, fällig), `woerter` (Zählung, ohne Literaturverzeichnis), `woerter_erfuellt` (vom Programm gezählt, nie von der KI) und je Punkt `stand` (erfüllt, fehlt noch, unklar oder leer: noch nie geprüft), `frage` und `veraltet` (der Text hat sich seit der Prüfung geändert). Hat der Text keinen Auftrag, ist `auftrag` null. Liest nur.",
+        annotations(
+            title = "Auftrag eines Textes",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn schreib_auftrag(
+        &self,
+        Parameters(p): Parameters<SchreibAuftragParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            crate::coach::auftrag(&w.vault, &p.id).and_then(|v| crate::werkzeuge::pretty(&v))
+        })
+        .await
     }
 
     #[tool(
