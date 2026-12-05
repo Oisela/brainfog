@@ -414,8 +414,8 @@ kbd {
 /* ---- Segmented choice (settings, tabs of a page): a quiet trough, the chosen part a green field. ---- */
 .auswahl {
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--s-fein);
+  padding: var(--s-fein);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--faint);
@@ -425,7 +425,7 @@ kbd {
   border-radius: calc(var(--r-sm) - 2px);
   /* Trough and frame carry 6 px, so the group stands as tall as a button beside it. */
   min-height: calc(var(--knopf-h) - 6px);
-  padding: 2px var(--s3);
+  padding: var(--s-fein) var(--s3);
   font-size: var(--t-s);
   font-weight: 500;
   color: var(--muted);

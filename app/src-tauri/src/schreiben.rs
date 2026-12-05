@@ -5,9 +5,21 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use lern_core::schreiben::{self, Count, Findings, Mark, Schreibung, Verdicts, Wortliste};
+use lern_core::schreiben::aufrufe::{SatzPruefung, Ueberdacht, Ueberdenken, Woerter, MAX_WOERTER};
+use lern_core::schreiben::{
+    self, Count, Ereignis, Findings, Mark, Schreibung, Verdicts, Wortliste,
+};
+use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_ki_http::{
+    schreiben_satz, schreiben_ueberdenken as schreiben_ueberdenken_ki, schreiben_woerter, Client,
+    Konfig, Transport, TutorFehler, OHNE_KEY, SCHREIBEN_SATZ_MAX_TOKENS,
+    SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+
+use crate::tutor::TutorState;
+use crate::{aktueller_vault, verbindungen, AppState};
 
 /// The word count of the coach line, also without the references section.
 // Not async: counting a text of a few thousand words takes far less than a frame.
@@ -22,6 +34,22 @@ pub fn schreiben_zaehlen(text: String) -> Count {
 pub struct SchreibState {
     liste: Mutex<(Option<Arc<Wortliste>>, Option<String>)>,
     urteile: Mutex<(Option<Schreibung>, Verdicts)>,
+    /// What the AI said about words (stage „Sätze“, switch „Unbekannte Wörter an die KI“): it
+    /// wins over the list, whatever the spelling setting. `gefragt` holds every word it was asked
+    /// about, also those it brought nothing usable for: a word is paid for once.
+    ki_urteile: Mutex<Verdicts>,
+    ki_gefragt: Mutex<HashSet<String>>,
+    /// The findings of the sentence check by sentence text; an entry, also an empty one, means
+    /// the sentence was asked, so an unchanged sentence is never asked twice.
+    saetze: Mutex<Findings>,
+}
+
+/// What else decides a word or a sentence besides the list: the own words, what the AI said.
+#[derive(Default)]
+pub struct Zusatz<'a> {
+    pub eigene: Option<&'a HashSet<String>>,
+    pub ki: Option<&'a Verdicts>,
+    pub findings: Option<&'a Findings>,
 }
 
 /// Where the search file of `scripts/wortliste/laden.sh` may be: next to the app (bundled), in
@@ -92,17 +120,32 @@ pub fn marken_von(
     cursor: Option<u32>,
     idle: bool,
     s: Schreibung,
+    zusatz: &Zusatz<'_>,
 ) -> Marken {
     if urteile.0 != Some(s) {
         *urteile = (Some(s), Verdicts::new());
     }
     if let Some(l) = liste {
         let offen = schreiben::pending_words(text, &urteile.1, cursor);
-        // Own words come with K3 (log); until then none.
-        urteile.1.extend(l.urteile(&offen, &HashSet::new(), s));
+        let leer = HashSet::new();
+        urteile
+            .1
+            .extend(l.urteile(&offen, zusatz.eigene.unwrap_or(&leer), s));
     }
-    // Sentence findings come with the stage "Sätze" (A3).
-    let marken = schreiben::marks(text, &urteile.1, &Findings::new(), cursor, idle);
+    // What the AI freed or corrected wins, for the words that are judged at all.
+    for (w, r) in zusatz.ki.into_iter().flatten() {
+        if let Some(v) = urteile.1.get_mut(w) {
+            *v = r.clone();
+        }
+    }
+    let leer = Findings::new();
+    let marken = schreiben::marks(
+        text,
+        &urteile.1,
+        zusatz.findings.unwrap_or(&leer),
+        cursor,
+        idle,
+    );
     Marken {
         marken,
         wortliste: liste.is_some(),
@@ -123,25 +166,454 @@ fn liste_von(app: &AppHandle, state: &SchreibState) -> (Option<Arc<Wortliste>>, 
 /// The marks of the text (stage „Wörter“: word list and fixed rules). `ss`: Swiss spelling.
 // async: loading the list the first time reads a few MB.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn schreiben_marken(
     app: AppHandle,
     state: State<'_, SchreibState>,
+    app_state: State<'_, AppState>,
     text: String,
     cursor: Option<u32>,
     idle: bool,
     ss: bool,
+    saetze: bool,
 ) -> Result<Marken, String> {
     let (liste, fehler) = liste_von(&app, &state);
-    let s = if ss {
+    let s = schreibung(ss);
+    let eigene = eigene_von(&app_state);
+    let ki = state
+        .ki_urteile
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    // Findings only in the stage „Sätze“: below it the AI's sentences leave no mark.
+    let findings = if saetze {
+        state
+            .saetze
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    } else {
+        Findings::new()
+    };
+    let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
+    let zusatz = Zusatz {
+        eigene: Some(&eigene),
+        ki: Some(&ki),
+        findings: Some(&findings),
+    };
+    Ok(Marken {
+        fehler,
+        ..marken_von(liste.as_deref(), &mut u, &text, cursor, idle, s, &zusatz)
+    })
+}
+
+fn schreibung(ss: bool) -> Schreibung {
+    if ss {
         Schreibung::Ss
     } else {
         Schreibung::Eszett
+    }
+}
+
+/// The own words from the log; without a vault none (the page cannot be open then).
+fn eigene_von(app_state: &AppState) -> HashSet<String> {
+    aktueller_vault(app_state)
+        .ok()
+        .and_then(|v| schreiben::eigene_woerter(&v).ok())
+        .unwrap_or_default()
+}
+
+/// What one round of AI work did, for the coach line.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct KiStand {
+    /// Words and sentences asked in this round; 0 means there is nothing left to ask.
+    pub gefragt: u32,
+    pub kosten_usd: f64,
+    /// Why the AI could not be asked (no connection, budget, busy), in words for the line.
+    pub fehler: Option<String>,
+}
+
+/// Sentences per round: the line stays responsive, the page asks again while there is more.
+const SAETZE_JE_RUNDE: usize = 3;
+
+/// A call that was paid but brought nothing usable counts as asked; any other failure stops the
+/// round and is shown.
+fn bezahlt(e: &TutorFehler, stand: &mut KiStand) -> bool {
+    match e {
+        TutorFehler::ProbeUngueltig { kosten_usd, .. } => {
+            stand.kosten_usd += kosten_usd;
+            stand.gefragt += 1;
+            true
+        }
+        _ => {
+            stand.fehler = Some(e.to_string());
+            false
+        }
+    }
+}
+
+/// One round: the unknown words (switch „Unbekannte Wörter an die KI“), then up to
+/// [`SAETZE_JE_RUNDE`] finished sentences (stage „Sätze“). The marks are read from the same state
+/// afterwards, so a finding is on the page after the next check.
+#[allow(clippy::too_many_arguments)]
+async fn arbeit<T: Transport>(
+    t: &T,
+    vault: &lern_core::Vault,
+    st: &SchreibState,
+    text: &str,
+    cursor: Option<u32>,
+    idle: bool,
+    saetze: bool,
+    woerter: bool,
+    liste: bool,
+) -> KiStand {
+    let mut stand = KiStand::default();
+    if woerter {
+        let fragen: Vec<String> = {
+            let u = st.urteile.lock().unwrap_or_else(|e| e.into_inner());
+            let g = st.ki_gefragt.lock().unwrap_or_else(|e| e.into_inner());
+            let mut f: Vec<String> =
+                u.1.iter()
+                    .filter(|(w, r)| w != r && !g.contains(*w))
+                    .map(|(w, _)| w.clone())
+                    .collect();
+            f.sort();
+            f.truncate(MAX_WOERTER);
+            f
+        };
+        if !fragen.is_empty() {
+            match Woerter::neu(vault, &fragen) {
+                Ok(a) => match schreiben_woerter(t, vault, &a).await {
+                    Ok(r) => {
+                        stand.kosten_usd += r.kosten_usd;
+                        stand.gefragt += fragen.len() as u32;
+                        let mut u = st.urteile.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut k = st.ki_urteile.lock().unwrap_or_else(|e| e.into_inner());
+                        for (w, richtig) in r.ergebnis {
+                            u.1.insert(w.clone(), richtig.clone());
+                            k.insert(w, richtig);
+                        }
+                        st.ki_gefragt
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .extend(fragen);
+                    }
+                    Err(e) => {
+                        if bezahlt(&e, &mut stand) {
+                            st.ki_gefragt
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .extend(fragen);
+                        } else {
+                            return stand;
+                        }
+                    }
+                },
+                Err(e) => {
+                    stand.fehler = Some(e.to_string());
+                    return stand;
+                }
+            }
+        }
+    }
+    if saetze {
+        let zu = {
+            let u = st.urteile.lock().unwrap_or_else(|e| e.into_inner());
+            let f = st.saetze.lock().unwrap_or_else(|e| e.into_inner());
+            schreiben::sentences_to_ask(text, &u.1, &f, cursor, idle, liste)
+        };
+        for s in zu.into_iter().take(SAETZE_JE_RUNDE) {
+            let ergebnis = match SatzPruefung::neu(vault, &s.text, &s.prev) {
+                Ok(a) => schreiben_satz(t, vault, &a).await,
+                // Too long or empty: nothing to ask, and not worth asking again.
+                Err(_) => {
+                    st.saetze
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(s.text, Vec::new());
+                    continue;
+                }
+            };
+            match ergebnis {
+                Ok(r) => {
+                    stand.kosten_usd += r.kosten_usd;
+                    stand.gefragt += 1;
+                    st.saetze
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(s.text, r.ergebnis);
+                }
+                Err(e) => {
+                    if bezahlt(&e, &mut stand) {
+                        st.saetze
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(s.text, Vec::new());
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    stand
+}
+
+/// The way to the AI for one call: the subscription's engine or the key, with the model and
+/// effort of the call. Chosen the same for the quick rounds and for „Überdenken“.
+enum Weg {
+    #[cfg(feature = "abo-motor")]
+    Abo(crate::abo_motor::AboTransport),
+    Api(Client),
+}
+
+/// Takes the tutor's slot and picks the connection of the guided tutor. `gruendlich`: the normal
+/// model instead of the fast one (the one call over the whole text may be slower and better).
+/// The text of an `Err` is for the coach line.
+#[cfg_attr(not(feature = "abo-motor"), allow(unused_variables))]
+async fn weg_waehlen(
+    app: &AppHandle,
+    tutor: &TutorState,
+    gruendlich: bool,
+    max_tokens: u32,
+) -> Result<Weg, String> {
+    let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
+    let modell = if gruendlich {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
     };
-    let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(Marken {
-        fehler,
-        ..marken_von(liste.as_deref(), &mut u, &text, cursor, idle, s)
+    let aufwand = if gruendlich { "medium" } else { "low" };
+    #[cfg(feature = "abo-motor")]
+    if v.art == ART_ABO {
+        let daten = crate::sicherung::daten_ordner(app)?;
+        return Ok(Weg::Abo(crate::abo_motor::AboTransport::neu(
+            &modell,
+            aufwand,
+            &daten,
+            std::sync::Arc::clone(&tutor.abo),
+        )));
+    }
+    if v.art == ART_ABO {
+        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
+    }
+    let key = verbindungen::key(&v, false)
+        .await?
+        .ok_or_else(|| OHNE_KEY.to_string())?;
+    let konfig = Konfig {
+        modell,
+        max_tokens,
+        aufwand: aufwand.into(),
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig).map_err(|e| e.to_string())?;
+    drop(key);
+    Ok(Weg::Api(client.mit_verbindung(Some(v.id.clone()))))
+}
+
+/// The AI work of the coach, one round, on the connection of the guided tutor with its fast
+/// model (subscription or API). It shares the tutor's slot: while the tutor talks, this waits and
+/// says so. Never an `Err`: a missing connection or budget is a line in the coach, not a failure.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn schreiben_ki(
+    app: AppHandle,
+    state: State<'_, SchreibState>,
+    app_state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    text: String,
+    cursor: Option<u32>,
+    idle: bool,
+    saetze: bool,
+    woerter: bool,
+) -> Result<KiStand, String> {
+    let fehler = |m: String| KiStand {
+        fehler: Some(m),
+        ..KiStand::default()
+    };
+    let Ok(vault) = aktueller_vault(&app_state) else {
+        return Ok(fehler("Es ist kein Vault offen.".into()));
+    };
+    let Ok(_belegt) = tutor.panel.belege() else {
+        return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
+    };
+    let liste = liste_von(&app, &state).0.is_some();
+    let weg = match weg_waehlen(&app, &tutor, false, SCHREIBEN_SATZ_MAX_TOKENS).await {
+        Ok(w) => w,
+        Err(e) => return Ok(fehler(e)),
+    };
+    Ok(match &weg {
+        #[cfg(feature = "abo-motor")]
+        Weg::Abo(t) => {
+            arbeit(
+                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+            )
+            .await
+        }
+        Weg::Api(t) => {
+            arbeit(
+                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+            )
+            .await
+        }
     })
+}
+
+/// What „Überdenken“ brought back, or why it could not: the remarks and moves go to the page, the
+/// verdicts on the points of the assignment are in the log already.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct UeberdenkenStand {
+    pub ergebnis: Option<Ueberdacht>,
+    pub kosten_usd: f64,
+    pub fehler: Option<String>,
+}
+
+/// „Überdenken“: the whole text, only on his click, with the assignment of the text if it has one
+/// (`id` is the text). One paid call; the points' verdicts are written as `auftrag_geprueft` for
+/// the saved version of the text, so a text that changed since counts as outdated.
+#[tauri::command]
+pub async fn schreiben_ueberdenken(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    id: String,
+    text: String,
+) -> Result<UeberdenkenStand, String> {
+    let fehler = |m: String| UeberdenkenStand {
+        fehler: Some(m),
+        ..UeberdenkenStand::default()
+    };
+    let Ok(vault) = aktueller_vault(&app_state) else {
+        return Ok(fehler("Es ist kein Vault offen.".into()));
+    };
+    let notiz: lern_core::Id = id
+        .parse()
+        .map_err(|_| "Das ist keine Text-ID.".to_string())?;
+    let Ok(_belegt) = tutor.panel.belege() else {
+        return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
+    };
+    let weg = match weg_waehlen(&app, &tutor, true, SCHREIBEN_UEBERDENKEN_MAX_TOKENS).await {
+        Ok(w) => w,
+        Err(e) => return Ok(fehler(e)),
+    };
+    Ok(match &weg {
+        #[cfg(feature = "abo-motor")]
+        Weg::Abo(t) => ueberdenken_lauf(t, &vault, notiz, &text).await,
+        Weg::Api(t) => ueberdenken_lauf(t, &vault, notiz, &text).await,
+    })
+}
+
+/// The call itself and its log line, apart from the connection.
+async fn ueberdenken_lauf<T: Transport>(
+    t: &T,
+    vault: &lern_core::Vault,
+    notiz: lern_core::Id,
+    text: &str,
+) -> UeberdenkenStand {
+    let fehler = |m: String| UeberdenkenStand {
+        fehler: Some(m),
+        ..UeberdenkenStand::default()
+    };
+    let auftrag = match schreiben::auftrag::lesen(vault, notiz) {
+        Ok(a) => a,
+        Err(e) => return fehler(e.to_string()),
+    };
+    let frage = match Ueberdenken::neu(vault, text, auftrag.as_ref().map(|a| &a.inhalt)) {
+        Ok(f) => f,
+        Err(e) => return fehler(e.to_string()),
+    };
+    match schreiben_ueberdenken_ki(t, vault, &frage).await {
+        Ok(r) => {
+            // The verdicts belong to the version of the text that is saved; a failed log line must
+            // not take the remarks away from him.
+            if let Some(a) = auftrag.filter(|_| !r.ergebnis.punkte.is_empty()) {
+                let stand = lern_core::notizen::lesen(vault, notiz)
+                    .ok()
+                    .map(|s| s.stand);
+                let _ = schreiben::eintragen(
+                    vault,
+                    &Ereignis::AuftragGeprueft {
+                        notiz,
+                        auftrag: a.id,
+                        punkte: r.ergebnis.punkte.clone(),
+                        stand,
+                    },
+                );
+            }
+            UeberdenkenStand {
+                ergebnis: Some(r.ergebnis),
+                kosten_usd: r.kosten_usd,
+                fehler: None,
+            }
+        }
+        Err(TutorFehler::ProbeUngueltig { kosten_usd, .. }) => UeberdenkenStand {
+            kosten_usd,
+            fehler: Some(
+                "Die Antwort der KI war nicht zu gebrauchen. Versuch es noch einmal.".into(),
+            ),
+            ..UeberdenkenStand::default()
+        },
+        Err(e) => fehler(e.to_string()),
+    }
+}
+
+/// How the durchgang ended, as the log wants it: counts of what he did with the remarks and moves.
+/// Written when the text is closed or thought over again (`docs/format/schreiben.md`).
+#[tauri::command]
+pub fn schreiben_ueberdacht_logge(
+    app_state: State<'_, AppState>,
+    id: String,
+    anmerkungen: u32,
+    vorschlaege: u32,
+    angenommen: u32,
+    abgelehnt: u32,
+    selbst_geloest: u32,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&app_state)?;
+    let notiz = id
+        .parse()
+        .map_err(|_| "Das ist keine Text-ID.".to_string())?;
+    schreiben::eintragen(
+        &vault,
+        &Ereignis::Ueberdacht {
+            notiz,
+            anmerkungen,
+            vorschlaege,
+            angenommen,
+            abgelehnt,
+            selbst_geloest,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The own words of this vault (the log), sorted, for Einstellungen › Schreiben.
+#[tauri::command]
+pub fn schreiben_eigene_woerter(app_state: State<'_, AppState>) -> Vec<String> {
+    let mut w: Vec<String> = eigene_von(&app_state).into_iter().collect();
+    w.sort();
+    w
+}
+
+/// „Das Wort stimmt“ (`an`) or taking it out again. The word is judged anew at the next check.
+#[tauri::command]
+pub fn schreiben_eigenes_wort(
+    state: State<'_, SchreibState>,
+    app_state: State<'_, AppState>,
+    wort: String,
+    an: bool,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&app_state)?;
+    let e = if an {
+        Ereignis::EigenesWort { wort: wort.clone() }
+    } else {
+        Ereignis::EigenesWortWeg { wort: wort.clone() }
+    };
+    schreiben::eintragen(&vault, &e).map_err(|e| e.to_string())?;
+    let n = schreiben::normal(&wort);
+    let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
+    u.1.retain(|w, _| schreiben::normal(w) != n);
+    Ok(())
 }
 
 /// The jump key: the mark to select, from the marks as the page shows them (`cursor` hides the
@@ -174,7 +646,15 @@ mod tests {
         let l = liste();
         let mut u = Default::default();
         let t = "Die Zeit haben wir dan mit der Stopuhr gemessen.";
-        let m = marken_von(Some(&l), &mut u, t, None, true, Schreibung::Eszett);
+        let m = marken_von(
+            Some(&l),
+            &mut u,
+            t,
+            None,
+            true,
+            Schreibung::Eszett,
+            &Zusatz::default(),
+        );
         assert!(m.wortliste);
         let w: Vec<_> = m
             .marken
@@ -190,7 +670,15 @@ mod tests {
         let l = liste();
         let mut u = Default::default();
         let t = "Die Zeit haben wir dan";
-        let m = marken_von(Some(&l), &mut u, t, Some(22), false, Schreibung::Eszett);
+        let m = marken_von(
+            Some(&l),
+            &mut u,
+            t,
+            Some(22),
+            false,
+            Schreibung::Eszett,
+            &Zusatz::default(),
+        );
         assert!(m.marken.is_empty());
         assert!(!u.1.contains_key("dan"));
     }
@@ -205,6 +693,7 @@ mod tests {
             None,
             true,
             Schreibung::Eszett,
+            &Zusatz::default(),
         );
         assert!(!m.wortliste);
         assert!(!m.marken.is_empty());
@@ -215,9 +704,25 @@ mod tests {
     fn another_spelling_judges_again() {
         let l = liste();
         let mut u = Default::default();
-        marken_von(Some(&l), &mut u, "dan", None, true, Schreibung::Eszett);
+        marken_von(
+            Some(&l),
+            &mut u,
+            "dan",
+            None,
+            true,
+            Schreibung::Eszett,
+            &Zusatz::default(),
+        );
         assert_eq!(u.0, Some(Schreibung::Eszett));
-        marken_von(Some(&l), &mut u, "Zeit", None, true, Schreibung::Ss);
+        marken_von(
+            Some(&l),
+            &mut u,
+            "Zeit",
+            None,
+            true,
+            Schreibung::Ss,
+            &Zusatz::default(),
+        );
         assert_eq!(u.0, Some(Schreibung::Ss));
         assert!(!u.1.contains_key("dan"));
     }
@@ -227,7 +732,16 @@ mod tests {
         let l = liste();
         let mut u = Default::default();
         let t = "Die Zeit haben wir dan mit der Stopuhr gemessen.";
-        let m = marken_von(Some(&l), &mut u, t, None, true, Schreibung::Eszett).marken;
+        let m = marken_von(
+            Some(&l),
+            &mut u,
+            t,
+            None,
+            true,
+            Schreibung::Eszett,
+            &Zusatz::default(),
+        )
+        .marken;
         let end = t.len() as u32;
         assert_eq!(
             schreiben_sprung(m.clone(), end, false).unwrap().word,
@@ -279,5 +793,160 @@ mod tests {
         assert!(f.unwrap().contains("a.fst"));
         let (l, f) = lade_erste(&[fehlt]);
         assert!(l.is_none() && f.is_none());
+    }
+
+    /// A scripted model: the one tool answer of the call, no network.
+    struct Fake(Mutex<Vec<(&'static str, serde_json::Value)>>);
+
+    impl Transport for Fake {
+        fn modell(&self) -> &str {
+            "claude-sonnet-5"
+        }
+
+        fn max_tokens(&self) -> u32 {
+            1000
+        }
+
+        fn sende(
+            &self,
+            _a: &lern_ki_http::Anfrage,
+            _t: &mut (dyn FnMut(&str) + Send),
+        ) -> impl std::future::Future<Output = Result<lern_ki_http::Antwort, lern_ki_http::HttpFehler>>
+               + Send {
+            let (name, eingabe) = self.0.lock().unwrap().remove(0);
+            async move {
+                Ok(lern_ki_http::Antwort {
+                    modell: "claude-sonnet-5".into(),
+                    text: String::new(),
+                    inhalt: vec![],
+                    werkzeug: Some(lern_ki_http::Werkzeugaufruf {
+                        id: "t".into(),
+                        name: name.into(),
+                        eingabe,
+                    }),
+                    stop: lern_ki_http::StopGrund::ToolUse,
+                    verbrauch: lern_core::ki::Verbrauch {
+                        tokens_ein: 100,
+                        tokens_aus: 50,
+                        ..Default::default()
+                    },
+                })
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_words_and_a_sentence_are_asked_once_and_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let st = SchreibState::default();
+        let t = "Die Schrödingergleichung gilt. Ich glaube das ist gut.";
+        // The list does not know the first word: it is judged wrong, its sentence waits for the AI.
+        {
+            let mut u = st.urteile.lock().unwrap();
+            u.0 = Some(Schreibung::Eszett);
+            for w in schreiben::words(t) {
+                let r = if w.word == "Schrödingergleichung" {
+                    "Schrödingen"
+                } else {
+                    &w.word
+                };
+                u.1.insert(w.word.clone(), r.to_string());
+            }
+        }
+        let f = Fake(Mutex::new(vec![
+            (
+                "woerter",
+                serde_json::json!({"woerter": [{"wort": "Schrödingergleichung", "richtig": "Schrödingergleichung"}]}),
+            ),
+            ("satz", serde_json::json!({"befunde": []})),
+            (
+                "satz",
+                serde_json::json!({"befunde": [{"stelle": "glaube das", "art": "komma", "frage": "Fehlt etwas?", "richtig": "glaube, das"}]}),
+            ),
+        ]));
+        let stand =
+            tauri::async_runtime::block_on(arbeit(&f, &v, &st, t, None, true, true, true, true));
+        assert_eq!(stand.fehler, None);
+        // One word and both sentences: the first only after the AI freed its word.
+        assert_eq!(stand.gefragt, 3);
+        assert!(stand.kosten_usd > 0.0);
+        assert_eq!(
+            st.ki_urteile.lock().unwrap()["Schrödingergleichung"],
+            "Schrödingergleichung"
+        );
+        let f2 = st.saetze.lock().unwrap();
+        assert_eq!(f2["Ich glaube das ist gut."][0].right, "glaube, das");
+        assert!(f2["Die Schrödingergleichung gilt."].is_empty());
+        drop(f2);
+        // Nothing is left to ask; the scripted model has no answer for another call.
+        let nochmal =
+            tauri::async_runtime::block_on(arbeit(&f, &v, &st, t, None, true, true, true, true));
+        assert_eq!(nochmal.gefragt, 0);
+        // The coach's words are in `ausgaben/` under their own purposes.
+        let mut log = String::new();
+        for e in std::fs::read_dir(v.path("ausgaben")).unwrap() {
+            log.push_str(&std::fs::read_to_string(e.unwrap().path()).unwrap());
+        }
+        assert!(log.contains("schreiben_woerter") && log.contains("schreiben_satz"));
+    }
+
+    #[test]
+    fn ueberdenken_returns_remarks_and_logs_the_verdicts_of_the_assignment() {
+        use lern_core::schreiben::auftrag::{self, AuftragInhalt};
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let notiz = lern_core::notizen::anlegen(&v, "Hausübung", None, &[], &[])
+            .unwrap()
+            .id;
+        let text = "Der Effekt ist zu klein. Die Messung lief zwei Stunden.";
+        let stand = lern_core::notizen::lesen(&v, notiz).unwrap().stand;
+        lern_core::notizen::speichern(&v, notiz, text, &stand).unwrap();
+        let inhalt = AuftragInhalt {
+            aufgabe: "Beschreibe die Messung.".into(),
+            punkte: vec!["Dauer nennen".into()],
+            woerter_min: None,
+            woerter_max: None,
+            faellig: None,
+        };
+        let a = auftrag::schreiben(&v, notiz, &inhalt, None).unwrap();
+        let f = Fake(Mutex::new(vec![(
+            "ueberdenken",
+            serde_json::json!({
+                "anmerkungen": [{"stelle": "Der Effekt ist zu klein.", "was": "Nicht präzise.", "warum": "Keine Zahl.", "tun": "Nenne die Größe."}],
+                "verschiebungen": [],
+                "punkte": [{"punkt": "Dauer nennen", "stand": "erfuellt"}],
+            }),
+        )]));
+        let r = tauri::async_runtime::block_on(ueberdenken_lauf(&f, &v, notiz, text));
+        assert_eq!(r.fehler, None);
+        let e = r.ergebnis.unwrap();
+        assert_eq!(e.anmerkungen.len(), 1);
+        assert_eq!((e.anmerkungen[0].at, e.anmerkungen[0].len), (0, 24));
+        assert!(r.kosten_usd > 0.0);
+        // The verdict is in the log, for the saved version of the text.
+        let st = auftrag::stand(&v, notiz).unwrap().unwrap();
+        assert_eq!(st.auftrag.id, a.id);
+        assert_eq!(
+            st.punkte[0].stand,
+            Some(lern_core::schreiben::PunktStand::Erfuellt)
+        );
+        assert!(!st.punkte[0].veraltet);
+    }
+
+    #[test]
+    fn ueberdenken_of_an_empty_text_says_so_and_asks_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let notiz = lern_core::notizen::anlegen(&v, "Leer", None, &[], &[])
+            .unwrap()
+            .id;
+        let f = Fake(Mutex::new(vec![]));
+        let r = tauri::async_runtime::block_on(ueberdenken_lauf(&f, &v, notiz, "  "));
+        assert!(r.ergebnis.is_none());
+        assert!(r.fehler.is_some());
     }
 }

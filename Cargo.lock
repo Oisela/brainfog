@@ -1585,6 +1585,7 @@ dependencies = [
  "chrono",
  "clap",
  "lern-core",
+ "lern-mcp",
  "serde_json",
  "tempfile",
 ]

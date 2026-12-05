@@ -17,6 +17,7 @@ export const KLASSE: Record<SchreibArt, SchreibKlasse> = {
   gross: "grammatik",
   grammatik: "grammatik",
   satz: "grammatik",
+  anmerkung: "anmerkung",
 };
 
 /**
@@ -35,6 +36,8 @@ export interface Reparatur {
   misses: number;
   /** Typed since the jump: the key then confirms instead of jumping on. */
   typed: boolean;
+  /** The spot is a sentence the coach would move: Ja and Nein answer it, nothing is rewritten. */
+  vorschlag?: boolean;
 }
 
 export function neueReparatur(m: SchreibMarke, home: number, textLen: number): Reparatur {
@@ -81,11 +84,13 @@ const GENAU: Record<SchreibArt, string> = {
   gross: "Groß oder klein",
   grammatik: "Grammatik",
   satz: "Kein ganzer Satz",
+  anmerkung: "Anmerkung",
 };
 const GROB: Record<SchreibKlasse, string> = {
   falsch: "Rechtschreibung",
   zeichen: "Satzzeichen",
   grammatik: "Grammatik",
+  anmerkung: "Anmerkung",
 };
 
 /**
@@ -93,6 +98,9 @@ const GROB: Record<SchreibKlasse, string> = {
  * grammar: a hint at once (as set), the solution after a miss. No solution known: nothing.
  */
 export function hinweisFuer(r: Reparatur, stufe: Hinweis = "grob"): { text: string; frage: boolean } | null {
+  // A remark of „Überdenken“ says everything at once, whatever „Hinweis beim Sprung“ is set to,
+  // and stays that way: the coach's advice is no solution to type off (a rewrite is a later piece).
+  if (r.art === "anmerkung") return r.frage ? { text: r.frage, frage: true } : null;
   if (r.misses > 0) return r.right ? { text: r.right, frage: false } : null;
   if (r.art === "wort" || stufe === "aus") return null;
   const text = stufe === "frage" ? r.frage : stufe === "genau" ? GENAU[r.art] : GROB[KLASSE[r.art]];
@@ -118,6 +126,11 @@ export function reparaturErgebnis(r: Reparatur, typed: string, ok?: boolean): Er
 
 /** Done when no mark of the same kind is left at the spot. */
 export function bestaetigungOk(r: Reparatur, marken: readonly SchreibMarke[], text: string): boolean {
+  // A remark has no check to pass: it is solved when he wrote the spot anew.
+  if (r.art === "anmerkung") {
+    const neu = reparaturText(r, text);
+    return neu.trim() !== "" && neu !== r.wrong;
+  }
   const a = r.start;
   const b = stelleEnde(r, text.length);
   return !marken.some((m) => KLASSE[m.art] === KLASSE[r.art] && m.start < b && a < m.end);
@@ -135,6 +148,9 @@ export const STANDARD_TASTE: Taste = { code: "Backquote", label: "§" };
 const TASTE_KEY = "lern.schreiben.sprungtaste";
 const HINWEIS_KEY = "lern.schreiben.hinweis";
 const SS_KEY = "lern.schreiben.ss";
+const WOERTER_KI_KEY = "lern.schreiben.woerter-ki";
+const JA_KEY = "lern.schreiben.jataste";
+const NEIN_KEY = "lern.schreiben.neintaste";
 
 /**
  * Keys that type or move cannot jump. By the typed char too: on German and Swiss keyboards ü, ö,
@@ -181,6 +197,47 @@ export function schweizerSs(): boolean {
 
 export function merkeSchweizerSs(an: boolean): void {
   schreib(SS_KEY, an ? "ja" : "nein");
+}
+
+/** Whether unknown words may go to the AI (costs a little); on unless switched off. */
+export function woerterKi(): boolean {
+  return lies(WOERTER_KI_KEY) !== "nein";
+}
+
+export function merkeWoerterKi(an: boolean): void {
+  schreib(WOERTER_KI_KEY, an ? "ja" : "nein");
+}
+
+/** Yes and no when moving a sentence (A4); nothing in the editor reads them before that. */
+export const STANDARD_JA: Taste = { code: "Space", label: "Leertaste" };
+export const STANDARD_NEIN: Taste = { code: "Escape", label: "Esc" };
+
+function lieseTaste(key: string, standard: Taste): Taste {
+  try {
+    const t = JSON.parse(lies(key) ?? "null") as Taste | null;
+    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) return t;
+  } catch {
+    // A broken entry is the default.
+  }
+  return standard;
+}
+
+/** „Ja“ when moving a sentence. */
+export function jaTaste(): Taste {
+  return lieseTaste(JA_KEY, STANDARD_JA);
+}
+
+export function merkeJaTaste(t: Taste): void {
+  schreib(JA_KEY, JSON.stringify(t));
+}
+
+/** „Nein“ when moving a sentence: everything stays. */
+export function neinTaste(): Taste {
+  return lieseTaste(NEIN_KEY, STANDARD_NEIN);
+}
+
+export function merkeNeinTaste(t: Taste): void {
+  schreib(NEIN_KEY, JSON.stringify(t));
 }
 
 /** Whether a key event is the jump key. Also by the typed char: some keyboards report another code. */

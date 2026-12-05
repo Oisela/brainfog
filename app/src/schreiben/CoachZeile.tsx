@@ -1,5 +1,6 @@
-import type { SchreibMarken, SchreibZaehlung } from "./api";
+import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
+import type { UeberStand } from "./coach";
 import { STUFEN, markenText, woerterText, type Stufe } from "./stufe";
 
 interface Props {
@@ -7,6 +8,11 @@ interface Props {
   onStufe: (s: Stufe) => void;
   zaehlung: SchreibZaehlung | null;
   marken: SchreibMarken | null;
+  /** The last round of AI work; `null` before the first. */
+  ki?: KiStand | null;
+  /** „Überdenken“: the button and what is left to answer. */
+  ueber?: UeberStand | null;
+  onUeberdenken?: () => void;
 }
 
 /**
@@ -14,7 +20,7 @@ interface Props {
  * (feature 1). "Überdenken" and "Auftrag" come with the next pieces (A4, A5), each with its own
  * control here; nothing stands in the line before it works.
  */
-export function CoachZeile({ stufe, onStufe, zaehlung, marken }: Props) {
+export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, ueber = null, onUeberdenken }: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
@@ -28,6 +34,11 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken }: Props) {
           </button>
         ))}
       </span>
+      {onUeberdenken && (
+        <button type="button" onClick={onUeberdenken} disabled={ueber?.laeuft} data-testid="coach-ueberdenken">
+          {ueber?.laeuft ? "Überdenken …" : "Überdenken"}
+        </button>
+      )}
       {an && (
         <span className="coach-legende" data-testid="coach-legende">
           <span>
@@ -43,12 +54,34 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken }: Props) {
               <b className="schreib-grammatik">abc</b> Grammatik
             </span>
           )}
+          {!!ueber?.anmerkungen && (
+            <span>
+              <b className="schreib-anmerkung">abc</b> Anmerkung
+            </span>
+          )}
         </span>
       )}
       {an && marken && !marken.wortliste && (
         <span className="klein gedaempft" data-testid="coach-ohne-liste">
           Ohne Wortliste nur Satzzeichen und Satzanfang. Liste bauen: <code>scripts/wortliste/laden.sh</code>
           {marken.fehler && ` (${marken.fehler})`}
+        </span>
+      )}
+      {an && ki?.fehler && (
+        <span className="klein gedaempft" role="status" data-testid="coach-ki">
+          KI: {ki.fehler}
+        </span>
+      )}
+      {ueber?.fehler && (
+        <span className="klein gedaempft" role="status" data-testid="coach-ueber-fehler">
+          Überdenken: {ueber.fehler}
+        </span>
+      )}
+      {!!ueber && !ueber.laeuft && !ueber.fehler && (ueber.anmerkungen > 0 || ueber.vorschlaege > 0) && (
+        <span data-testid="coach-ueber" className="klein">
+          {ueber.anmerkungen > 0 && `${ueber.anmerkungen} ${ueber.anmerkungen === 1 ? "Anmerkung" : "Anmerkungen"}`}
+          {ueber.anmerkungen > 0 && ueber.vorschlaege > 0 && ", "}
+          {ueber.vorschlaege > 0 && `${ueber.vorschlaege} ${ueber.vorschlaege === 1 ? "Satz" : "Sätze"} zum Verschieben`}
         </span>
       )}
       <span className="schreiben-frei" />

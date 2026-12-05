@@ -90,6 +90,32 @@ fn schema_aufsparen_vorschlagen() -> Value {
     })
 }
 
+fn schema_zuruecksetzen_vorschlagen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "fach": {
+                "type": "string",
+                "description": "ID oder Kürzel des Fachs (aus `faecher`); weglassen heißt alle Fächer",
+            },
+            "vor": {
+                "type": "string",
+                "description": "Alles vor diesem Tag vergessen (JJJJ-MM-TT); weglassen heißt alles bis heute",
+            },
+            "verlauf": {
+                "type": "boolean",
+                "description": "Auch Verlauf und Lernzeit vergessen (Standard false)",
+            },
+            "grund": {
+                "type": "string",
+                "description": "Warum, in einem Satz (höchstens 500 Zeichen)",
+            },
+            "trocken": trocken(),
+        },
+        "required": ["grund"],
+    })
+}
+
 pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "todo_anlegen",
@@ -125,5 +151,15 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        Probeprüfungen aufzusparen: ändert noch keine Datei; erst nach Bestätigung \
                        des Lernenden in der App werden sie als `unberuehrt` gesperrt.",
         schema: schema_aufsparen_vorschlagen,
+    },
+    Werkzeug {
+        name: "zuruecksetzen_vorschlagen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Schlägt vor, den Lernstand zurückzusetzen (ein Fach oder alle, alles bis \
+                       heute oder vor einem Tag): Karten, Wiederholungen und Gehirn beginnen neu, \
+                       Material, Plan und Fristen bleiben. Ändert nichts; der Lernende sieht die \
+                       Zahlen in Einstellungen › Lernen und entscheidet dort. Selbst \
+                       zurücksetzen kannst du nie.",
+        schema: schema_zuruecksetzen_vorschlagen,
     },
 ];

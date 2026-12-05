@@ -62,7 +62,7 @@
 .gefuehrt-liste {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-fein);
 }
 .gefuehrt-eintrag {
   display: flex;
@@ -82,7 +82,7 @@ button.gefuehrt-zeile {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--s-fein);
   width: 100%;
   height: auto;
   border: 0;
@@ -179,7 +179,7 @@ button.gefuehrt-zeile:hover {
 }
 button.gefuehrt-seite {
   min-height: 0;
-  padding: 2px var(--s2);
+  padding: var(--s-fein) var(--s2);
   border-radius: var(--r-md);
   font-size: var(--t-xs);
 }

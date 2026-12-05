@@ -22,6 +22,7 @@ use lern_core::buehne::{self, Bereich, Markierung, Spalte};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
 use lern_core::eingang;
 use lern_core::gefuehrt::{Beleg, Eintrag, Helfen, HilfeArt, Stellen};
+use lern_core::schreiben;
 use lern_core::skills::{self, Klasse, Skill, Werkzeug};
 use lern_core::steuerung::{self, KlickKarte};
 use lern_core::tutorsicht::{self, Lage};
@@ -56,6 +57,13 @@ const AUFGABE_ID: &str = "die ID aus `aufgabe.id` der Antwort von `aufgabe_stell
 
 /// `aufgabe` names the task by its ID, a text. `aufgabe_stellen` answers with the whole task as
 /// `aufgabe`, so the object comes in easily; it is refused, never dropped.
+fn id_arg(e: &Value) -> ToolResult<String> {
+    e["id"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "Fehler: `id` fehlt.".to_string())
+}
+
 fn aufgabe_id(e: &Value) -> ToolResult<Option<String>> {
     match &e["aufgabe"] {
         Value::Null => Ok(None),
@@ -888,6 +896,7 @@ impl TutorKasten {
             "todo_anlegen" => w.todo_anlegen(e, &wunsch),
             "plan_vorschlagen" => w.plan_vorschlagen(e, &wunsch),
             "aufsparen_vorschlagen" => w.aufsparen_vorschlagen(e, &wunsch),
+            "zuruecksetzen_vorschlagen" => w.zuruecksetzen_vorschlagen(e, &wunsch),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -971,6 +980,15 @@ impl TutorKasten {
             "was_ist_dran" => self.was_ist_dran(e),
             "bauanleitung" => self.bauanleitung(e),
             "notiz_vorschlaege" => self.notiz_vorschlaege(e),
+            "schreib_marken" => schreiben::ansicht::marken(
+                self.w.vault(),
+                &id_arg(e)?,
+                e["ss"].as_bool() == Some(true),
+            )
+            .and_then(|v| pretty(&v)),
+            "schreib_auftrag" => {
+                schreiben::ansicht::auftrag(self.w.vault(), &id_arg(e)?).and_then(|v| pretty(&v))
+            }
             "karte_zeigen" => self.karte_zeigen(e),
             "notiz_vorschlagen" => self.notiz_vorschlagen(e),
             "notiz_kommentieren" => self.notiz_kommentieren(e),
@@ -983,6 +1001,7 @@ impl TutorKasten {
             "kachel_vorlagen" => self.w.kachel_vorlagen(e),
             "erklaer_vorlagen" => self.w.erklaer_vorlagen(e),
             "uebung_teilaufgaben" => self.w.uebung_teilaufgaben(e),
+            "rechnen" => self.w.rechnen(e),
             "brett_lege"
             | "brett_block"
             | "kachel_bauen"
@@ -1026,7 +1045,8 @@ impl TutorKasten {
             | "variante_anlegen"
             | "todo_anlegen"
             | "plan_vorschlagen"
-            | "aufsparen_vorschlagen" => self.stunde(name, e),
+            | "aufsparen_vorschlagen"
+            | "zuruecksetzen_vorschlagen" => self.stunde(name, e),
             _ => Err(ZU.to_string()),
         }
     }

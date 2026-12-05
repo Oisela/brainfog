@@ -8,6 +8,7 @@ const tokensCss = lies("./tokens.css");
 const layoutCss = lies("../layout/layout.css");
 
 const ERWARTETE_SKALA: Record<string, string> = {
+  "--z-grund": "0",
   "--z-inhalt": "1",
   "--z-leiste": "2",
   "--z-vollbild": "10",
@@ -15,6 +16,7 @@ const ERWARTETE_SKALA: Record<string, string> = {
   "--z-dialog": "40",
   "--z-pause": "50",
   "--z-entwicklung": "100",
+  "--z-feedback": "200",
 };
 
 const ERLAUBTE_Z_TOKENS = Object.keys(ERWARTETE_SKALA);

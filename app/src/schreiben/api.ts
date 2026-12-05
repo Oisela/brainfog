@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibZaehlung } from "../../../typen/SchreibZaehlung";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
+import type { SchreibUeberdacht } from "../../../typen/SchreibUeberdacht";
 
 export type { SchreibZaehlung };
 
@@ -20,11 +21,79 @@ export interface SchreibMarken {
 }
 
 /** `cursor`: the word being written is not judged or marked; `null` checks everything (confirming). */
-export function schreibenMarken(text: string, cursor: number | null, idle: boolean, ss: boolean): Promise<SchreibMarken> {
-  return invoke<SchreibMarken>("schreiben_marken", { text, cursor, idle, ss });
+export function schreibenMarken(
+  text: string,
+  cursor: number | null,
+  idle: boolean,
+  ss: boolean,
+  saetze = false,
+): Promise<SchreibMarken> {
+  return invoke<SchreibMarken>("schreiben_marken", { text, cursor, idle, ss, saetze });
+}
+
+/** What one round of AI work did; `gefragt` 0 means nothing is left to ask. Never rejects for a missing connection: `fehler` says why. */
+export interface KiStand {
+  gefragt: number;
+  kosten_usd: number;
+  fehler: string | null;
+}
+
+/** One round: the unknown words (`woerter`) and the finished sentences (`saetze`) go to the AI, the answers are kept in the app until the next marks. */
+export function schreibenKi(
+  text: string,
+  cursor: number | null,
+  idle: boolean,
+  saetze: boolean,
+  woerter: boolean,
+): Promise<KiStand> {
+  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter });
+}
+
+/** The own words of this vault, sorted. */
+export function schreibenEigeneWoerter(): Promise<string[]> {
+  return invoke<string[]>("schreiben_eigene_woerter");
+}
+
+/** „Das Wort stimmt“ (`an`) or taking it out of the own words again. */
+export function schreibenEigenesWort(wort: string, an: boolean): Promise<void> {
+  return invoke<void>("schreiben_eigenes_wort", { wort, an });
 }
 
 /** The mark the jump key selects, seen from `von`; `nochmal`: the key again without typing. */
 export function schreibenSprung(marken: SchreibMarke[], von: number, nochmal: boolean): Promise<SchreibMarke | null> {
   return invoke<SchreibMarke | null>("schreiben_sprung", { marken, von, nochmal });
+}
+
+export type { SchreibUeberdacht };
+
+/** What „Überdenken“ brought back, or why it could not (`fehler`, in one sentence for the line). */
+export interface UeberdenkenStand {
+  ergebnis: SchreibUeberdacht | null;
+  kosten_usd: number;
+  fehler: string | null;
+}
+
+/** „Überdenken“: the whole text goes to the AI, only on his click. `id` is the text. */
+export function schreibenUeberdenken(id: string, text: string): Promise<UeberdenkenStand> {
+  return invoke<UeberdenkenStand>("schreiben_ueberdenken", { id, text });
+}
+
+/** The end of a round of „Überdenken“ for the log: what he did with the remarks and moves. */
+export interface UeberdachtZahlen {
+  anmerkungen: number;
+  vorschlaege: number;
+  angenommen: number;
+  abgelehnt: number;
+  selbstGeloest: number;
+}
+
+export function schreibenUeberdachtLogge(id: string, z: UeberdachtZahlen): Promise<void> {
+  return invoke<void>("schreiben_ueberdacht_logge", {
+    id,
+    anmerkungen: z.anmerkungen,
+    vorschlaege: z.vorschlaege,
+    angenommen: z.angenommen,
+    abgelehnt: z.abgelehnt,
+    selbstGeloest: z.selbstGeloest,
+  });
 }

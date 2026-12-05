@@ -434,7 +434,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  z-index: 1;
+  z-index: var(--z-inhalt);
   width: 10px;
   cursor: col-resize;
   touch-action: none;
@@ -683,7 +683,7 @@
    symbols without boxes; the one in use is tinted. */
 .wb-pdf .pdf-leiste {
   flex-wrap: nowrap;
-  gap: 2px;
+  gap: var(--s-fein);
   padding: 3px var(--s2);
   background: var(--faint);
   position: relative;
@@ -693,7 +693,7 @@
   min-width: 26px;
   min-height: 26px;
   height: 26px;
-  padding: 0 4px;
+  padding: 0 var(--s1);
   border-color: transparent;
   border-radius: 4px;
   background: none;
@@ -714,7 +714,7 @@
   color: var(--ink);
 }
 .wb-pdf .pdf-fenster .pdf-leiste input {
-  padding-inline: 2px;
+  padding-inline: var(--s-fein);
   text-align: center;
   width: 2.6em;
   height: 24px;
@@ -723,7 +723,7 @@
 /* "Speichern" and "Abbrechen" of a note in the PDF: small, they sit on the page. */
 .wb-pdf .pdf-notiz-text button {
   min-height: 0;
-  padding: 2px var(--s2);
+  padding: var(--s-fein) var(--s2);
   font-size: var(--t-s);
 }
 /* The order of a browser's PDF bar: pages left, zoom in the middle, tools right, then the
@@ -749,8 +749,8 @@
   z-index: var(--z-leiste);
   width: fit-content;
   max-width: calc(100% - 2 * var(--s2));
-  margin-top: 2px;
-  padding: 2px var(--s2);
+  margin-top: var(--s-fein);
+  padding: var(--s-fein) var(--s2);
   border-radius: 4px;
   background: var(--ink);
   color: var(--paper);
@@ -779,7 +779,7 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+  box-shadow: 0 6px 24px color-mix(in srgb, black 12%, transparent);
 }
 .wb-kopf-menue button {
   display: flex;
@@ -859,7 +859,7 @@
   box-sizing: border-box;
   min-height: calc(var(--knopf-h-klein) + 6px);
   gap: var(--s1);
-  padding: 2px var(--s2);
+  padding: var(--s-fein) var(--s2);
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: 8px;
@@ -891,7 +891,7 @@
 }
 .tutor-whiteboard > .wb-kopf > .wb-kopf-teil {
   gap: var(--s1);
-  padding: 2px var(--s2);
+  padding: var(--s-fein) var(--s2);
 }
 .tutor-whiteboard > .wb-kopf button {
   min-height: var(--knopf-h-klein);
@@ -903,9 +903,9 @@
 .wb-kopf > .wb-werkzeuge {
   position: static;
   flex-direction: row;
-  gap: 2px;
+  gap: var(--s-fein);
   max-height: none;
-  padding: 2px var(--s2);
+  padding: var(--s-fein) var(--s2);
   overflow: visible;
 }
 /* The menu at the plus: every field round. */
@@ -920,7 +920,7 @@
 .wb-kopf-menue button:not(.wb-kopf-menue-breit) {
   flex-direction: row;
   min-height: var(--knopf-h-klein);
-  padding: 2px var(--s2);
+  padding: var(--s-fein) var(--s2);
 }
 .wb-kopf-menue {
   grid-template-columns: repeat(3, max-content);
@@ -943,7 +943,7 @@
   margin: 0;
   width: min(100%, 22rem);
   min-height: var(--knopf-h-klein);
-  padding: 2px var(--s3);
+  padding: var(--s-fein) var(--s3);
   border-radius: 999px;
   font-size: var(--t-s);
 }
@@ -967,7 +967,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--s-fein);
   font-size: var(--t-s);
 }
 .wb-zuletzt-eintrag .wb-kachel-titel {
@@ -1031,9 +1031,9 @@
 .wb-uebersicht .wb-reihe-liste {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-fein);
   overflow: visible;
-  padding: 2px 0 var(--s2) var(--s4);
+  padding: var(--s-fein) 0 var(--s2) var(--s4);
 }
 .wb-uebersicht .wb-vorschau {
   display: none;
@@ -1045,7 +1045,7 @@
   gap: var(--s2);
   width: 100%;
   min-width: 0;
-  padding: 2px 4px;
+  padding: var(--s-fein) var(--s1);
   border-radius: 6px;
 }
 .wb-uebersicht .wb-kachel-gruppe:hover {
@@ -1114,7 +1114,7 @@
 }
 .wb-kopf-ansicht .brett-steuerung button {
   min-width: var(--knopf-h-klein);
-  padding: 0 4px;
+  padding: 0 var(--s1);
   color: var(--muted);
 }
 .wb-kopf-ansicht .brett-zoom {

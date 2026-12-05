@@ -4,7 +4,7 @@ import { lies, schreib } from "../einstellungen/speicher";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { FreiErgebnis } from "../tutor/frei/api";
 import { sendeAnTutor } from "../tutor/anfrage";
-import { gemerkterHoerenWeg } from "./api";
+import { gemerkterHoerenWeg, gemerkteFachwoerter } from "./api";
 
 export type Gespraechsweg = "kette" | "gemini_live";
 export const GESPRAECHSWEG_KEY = "lern.gespraechsweg";
@@ -133,7 +133,7 @@ export const tauriLiveApi: LiveApi = {
       turn.onmessage = ({ karten, vorhaben }) => freiSteuerung.liveAntwort(karten, vorhaben);
       return invoke("gemini_live_start", { regeln, kanal, turn });
     }
-    return invoke("live_start", { regeln, weg: gemerkterHoerenWeg(), kanal });
+    return invoke("live_start", { regeln, weg: gemerkterHoerenWeg(), fachwoerter: gemerkteFachwoerter(), kanal });
   },
   stopp: () => invoke("live_stopp"),
   sprich: (satz, seitMs, istQuittung) => invoke("stimme_sprich", { satz, seitMs, istQuittung }),

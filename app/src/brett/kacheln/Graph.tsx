@@ -20,6 +20,17 @@ const FARBEN: Record<Farbe, string> = {
   rot: "var(--bad)",
   ink: "var(--ink)",
   muted: "var(--muted)",
+  gelb: "var(--sk-gelb)",
+  blau: "var(--sk-blau)",
+  himmelblau: "var(--sk-himmelblau)",
+  tuerkis: "var(--sk-tuerkis)",
+  hellgruen: "var(--sk-hellgruen)",
+  mint: "var(--sk-mint)",
+  sand: "var(--sk-sand)",
+  pfirsich: "var(--sk-pfirsich)",
+  rosa: "var(--sk-rosa)",
+  lila: "var(--sk-lila)",
+  lavendel: "var(--sk-lavendel)",
 };
 const STANDARDFARBEN = ["var(--accent)", "var(--x2)", "var(--x3)", "var(--x4)", "var(--x5)"];
 const funktionsFarbe = (f: BrettFunktion, i: number) =>

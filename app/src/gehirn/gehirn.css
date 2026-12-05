@@ -31,7 +31,7 @@
 .gehirn-reiter {
   margin: 0;
   padding: 3px;
-  gap: 2px;
+  gap: var(--s-fein);
   border: 1px solid var(--rule);
   border-radius: 10px;
   background: color-mix(in srgb, var(--sheet) 92%, transparent);
@@ -139,7 +139,7 @@
 .gehirn-filter-thema {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s1);
 }
 .gehirn-filter-thema select {
   width: 100%;
@@ -165,7 +165,7 @@
 }
 .gehirn-nacht .gehirn-reiter button[aria-selected="true"] {
   background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  color: white;
 }
 .gehirn-nacht .gehirn-filter-knopf.aktiv,
 .gehirn-nacht .gehirn-ohne-thema[aria-pressed="true"] {
@@ -543,7 +543,7 @@
 }
 .gd-oder {
   display: block;
-  margin-bottom: 2px;
+  margin-bottom: var(--s-fein);
 }
 .gd-genannt {
   display: inline-flex;

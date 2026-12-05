@@ -136,6 +136,7 @@ mod lektion;
 mod lesen;
 mod merken;
 mod plan;
+mod schreiben;
 mod uebung;
 mod vorschlagen;
 mod zeigen;
@@ -160,6 +161,7 @@ const GRUPPEN: &[&[Werkzeug]] = &[
     karten::WERKZEUGE,
     plan::WERKZEUGE,
     erklaer::WERKZEUGE,
+    schreiben::WERKZEUGE,
 ];
 
 /// The tools of all groups, in the order of [`GRUPPEN`].
@@ -446,7 +448,7 @@ mod tests {
         for g in werte(&element["groesse"]) {
             serde_json::from_value::<Groesse>(g).unwrap();
         }
-        assert_eq!((FARBEN.len(), GROESSEN.len()), (7, 3));
+        assert_eq!((FARBEN.len(), GROESSEN.len()), (18, 3));
         let text = schema["properties"]["elemente"]["description"]
             .as_str()
             .unwrap();
@@ -563,6 +565,7 @@ mod tests {
                         "todo_anlegen",
                         "plan_vorschlagen",
                         "aufsparen_vorschlagen",
+                        "zuruecksetzen_vorschlagen",
                         "erklaer_bauen",
                         "drehbuch_schreiben"
                     ]
@@ -793,6 +796,7 @@ mod tests {
             "plan_lesen",
             "plan_vorschlagen",
             "aufsparen_vorschlagen",
+            "zuruecksetzen_vorschlagen",
         ] {
             assert!(plan.werkzeuge.iter().any(|n| n == w), "{w} fehlt");
         }
@@ -954,7 +958,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 37);
+        assert_eq!(waehle(&["frei"])[0].version, 38);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1070,6 +1074,7 @@ mod tests {
                 "uebung_zeitdruck",
                 "uebung_erklaeren",
                 "uebung_teilaufgaben",
+                "rechnen",
                 "loesungsblatt_hinweis",
                 "lektion_starten",
                 "tutor_sitzung_eintragen"

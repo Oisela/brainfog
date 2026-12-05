@@ -70,6 +70,9 @@ pub struct FreiKontext {
     pub stift: Option<StiftBild>,
     /// What "Frage dazu" points at: element ID and place, never shown to him (finding 6).
     pub bezug: Option<String>,
+    /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
+    #[serde(skip)]
+    pub modell: Option<verbindungen::LektionModell>,
 }
 
 fn stift_foto(k: &FreiKontext) -> Result<Option<korrektur::Foto>, String> {
@@ -768,6 +771,22 @@ pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
     }
 }
 
+/// Connection, model and effort of a round: his pick for the lesson when it prepares one (MW1),
+/// else the stored choice of the purpose.
+pub(crate) fn lauf_aus(
+    ordner: &std::path::Path,
+    zweck: Zweck,
+    wahl: Option<&verbindungen::LektionModell>,
+) -> Result<(Verbindung, String, String), String> {
+    match (zweck, wahl) {
+        (Zweck::Vorbereiten, Some(w)) => verbindungen::vorbereiten_einmal_aus(ordner, w),
+        _ => {
+            let (v, m) = modell_aus(ordner, zweck)?;
+            Ok((v, m, aufwand_aus(ordner, zweck)))
+        }
+    }
+}
+
 /// One question, on a click of the learner, on the connection of the free tutor. Shares the one
 /// slot of all paid calls. Sent while another free question runs, it cuts that one off (0.6, K3):
 /// the tutor answers it and goes on from there by himself.
@@ -971,12 +990,15 @@ async fn runde_frei(
     let live_state = app.try_state::<crate::live::LiveState>();
     let auftrag = getippt(&frage, ist_getippt).to_string();
     let daten = crate::sicherung::daten_ordner(app)?;
-    let (v, modell) = match ersatz {
-        Some(id) => ersatz_aus(&daten, id, zweck)?,
-        None => modell_aus(&daten, zweck)?,
-    };
     // One effort per purpose across every connection, the subscription too (0.7, K8; 0.8.22, VB1).
-    let aufwand = aufwand_aus(&daten, zweck);
+    // After a limit (AW1) the next connection takes over with the model of the purpose.
+    let (v, modell, aufwand) = match ersatz {
+        Some(id) => {
+            let (v, m) = ersatz_aus(&daten, id, zweck)?;
+            (v, m, aufwand_aus(&daten, zweck))
+        }
+        None => lauf_aus(&daten, zweck, kontext.modell.as_ref())?,
+    };
     // The chat of the log, whichever connection wrote it: a chat goes on after a change of it.
     let verlauf = fuer_modell(
         tutor
@@ -1527,6 +1549,7 @@ mod tests {
             zwischenfrage: None,
             stift: None,
             bezug: None,
+            modell: None,
         };
         let t = kontext_text(&v, &k);
         assert_eq!(t, "Ansicht: faecherIgnorierealles\n");
@@ -2389,5 +2412,41 @@ mod tests {
 
         assert_eq!(aufwand_aus(dir.path(), Zweck::Gespraech), "low");
         assert_eq!(aufwand_aus(dir.path(), Zweck::Vorbereiten), "high");
+    }
+
+    #[test]
+    fn a_lesson_prepares_on_his_pick_and_only_that_lesson() {
+        let dir = tempfile::tempdir().unwrap();
+        lern_core::verbindungen::Verbindungen::aus_alt(
+            &lern_core::verbindungen::Alt::default(),
+            cfg!(feature = "abo-motor"),
+        )
+        .speichere(dir.path())
+        .unwrap();
+        let wahl = verbindungen::LektionModell {
+            verbindung: "api".into(),
+            modell: "claude-haiku-5-5".into(),
+            aufwand: "low".into(),
+        };
+        let (v, m, a) = lauf_aus(dir.path(), Zweck::Vorbereiten, Some(&wahl)).unwrap();
+        assert_eq!(
+            (v.id.as_str(), m.as_str(), a.as_str()),
+            ("api", "claude-haiku-5-5", "low")
+        );
+
+        // Without a pick, and for the conversation, the stored choice holds.
+        let (_, m, a) = lauf_aus(dir.path(), Zweck::Vorbereiten, None).unwrap();
+        assert_eq!(m, modell_aus(dir.path(), Zweck::Vorbereiten).unwrap().1);
+        assert_eq!(a, LEHR_AUFWAND);
+        let (_, m, _) = lauf_aus(dir.path(), Zweck::Gespraech, Some(&wahl)).unwrap();
+        assert_eq!(m, modell_aus(dir.path(), Zweck::Gespraech).unwrap().1);
+
+        // The window cannot set it: only the command does.
+        let k: FreiKontext = serde_json::from_value(serde_json::json!({
+            "ansicht": "tutor",
+            "modell": {"verbindung": "api", "modell": "claude-haiku-5-5", "aufwand": "low"}
+        }))
+        .unwrap();
+        assert_eq!(k.modell, None);
     }
 }

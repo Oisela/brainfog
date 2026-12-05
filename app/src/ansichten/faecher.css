@@ -519,7 +519,7 @@ button.griff:active:not(:disabled) {
   display: flex;
   gap: var(--s3);
   align-items: baseline;
-  padding: 2px 0;
+  padding: var(--s-fein) 0;
 }
 .thema-hinweis {
   margin-top: var(--s3);
