@@ -3108,10 +3108,7 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
 
     // Before the first „Weiter“: three steps to come, each with room in one column.
     assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
-    assert_eq!(
-        (weg(0).nummer, weg(2).nummer),
-        ("1".to_string(), "3".to_string())
-    );
+    assert_eq!((weg(0).nummer.as_str(), weg(2).nummer.as_str()), ("1", "3"));
     assert_eq!(weg(0).hauptkachel, None);
     assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
     assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
@@ -3478,4 +3475,98 @@ fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
         .unwrap()
         .hauptkachel
         .is_none());
+}
+
+/// KW5c: a lesson on chapters has no `probe` step, so the last section of the last chapter asks
+/// the probe of the sketch (and only that one), else `ziel_stand` stays empty.
+#[test]
+fn the_last_section_of_the_last_chapter_asks_the_probe() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Felder berechnen\nProbe: Feld einer Kugel\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let mut auftraege = Vec::new();
+    for min in 1..=4 {
+        auftraege.push(weiter(&v, &brett, um() + chrono::Duration::minutes(min)).unwrap());
+    }
+    let probe = |a: &str| a.contains("Stell die Probe der Skizze");
+    assert_eq!(
+        auftraege.iter().map(|a| probe(a)).collect::<Vec<_>>(),
+        [false, false, false, true],
+        "{auftraege:#?}"
+    );
+}
+
+/// KW5c: a side tile in a lesson on chapters carries the number of the section, chapter and part
+/// (2.1a, 2.1b); in a lesson without chapters it stays the dot's (2a).
+#[test]
+fn a_side_tile_in_a_chapter_is_numbered_by_chapter_and_section() {
+    let nummern = |text: &str, weiter_bis: usize| -> Vec<String> {
+        let (_d, _dr, v, _vid) = vault();
+        let w = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: Some("T3".into()),
+            quellen: Vec::new(),
+            was: "Kapitel 1 und 2".into(),
+            stil: stil(),
+        };
+        let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+        let brett = b.kopf.id.clone();
+        for min in 1..=weiter_bis {
+            weiter(&v, &brett, um() + chrono::Duration::minutes(min as i64)).unwrap();
+        }
+        let spaet = um() + chrono::Duration::minutes(30);
+        let schreibe = |e: Value| {
+            protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaet).unwrap();
+        };
+        let haupt = Id::new().to_string();
+        let lege = json!({"art": "brett_lege", "wer": "tutor",
+            "element": {"art": "text", "id": haupt, "x": 0, "y": 0, "text": "Haupt"}});
+        crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), spaet).unwrap();
+        schreibe(
+            json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [haupt], "schritte": [{"kachel": haupt, "satz": "Los."}]}),
+        );
+        let mut aus = Vec::new();
+        for i in 0..2 {
+            schreibe(
+                json!({"art": "wb_unterbrochen", "brett": brett, "text": format!("Frage {i}")}),
+            );
+            let neu = Id::new().to_string();
+            let mut ereignisse = vec![json!({"art": "brett_lege", "wer": "tutor",
+                "element": {"art": "text", "id": neu, "x": 0, "y": 0, "text": "Antwort"}})
+            .as_object()
+            .cloned()
+            .unwrap()];
+            let e = nebenkachel(&v, &brett, &mut ereignisse).unwrap().unwrap();
+            aus.push(e["nummer"].as_str().unwrap().to_string());
+            protokoll::schreibe(&v, e, spaet).unwrap();
+        }
+        aus
+    };
+    // Chapters: at the second section of the first chapter (dots 1.1, 1.2).
+    assert_eq!(
+        nummern(
+            "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n2. [kapitel] B\n   - z",
+            2
+        ),
+        ["1.2a", "1.2b"]
+    );
+    // No chapters: the dot's number, as before.
+    assert_eq!(
+        nummern("Ziel: Z\nTitel: T\n1. [einstieg] A\n   - x\n2. [kern] B", 1),
+        ["1a", "1b"]
+    );
 }

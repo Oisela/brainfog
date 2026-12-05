@@ -17,7 +17,10 @@ import "./weg.css";
 // „prüfungsrelevant“ when the core counts the topic as often asked (KW10).
 
 type Punkt = {
+  /** „2“, or in a chapter „2.1“ (KW5b). */
   nummer: string;
+  /** The step (chapter) it belongs to: the line only runs inside one. */
+  kapitel: number;
   titel: string;
   zustand: string;
   kiste: Kiste;
@@ -32,23 +35,32 @@ export function wegPunkte(
   schritte: PlanPunkt[],
   kisten: Map<string, Kiste>,
 ): Punkt[] {
-  return schritte.flatMap((s) => {
-    const w = s.weg;
-    if (!w) return [];
-    const gemessen = w.hauptkachel ? kisten.get(w.hauptkachel) : undefined;
-    const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
-    return [
-      {
-        nummer: w.nummer,
-        titel: s.titel,
-        zustand: w.zustand,
-        kiste: gemessen ?? { x, y, b, h },
-        liegt: !!gemessen,
-        quelle: w.quelle,
-        relevant: !!w.pruefungsrelevant,
-        hauptkachel: w.hauptkachel,
-      },
-    ];
+  return schritte.flatMap((s, kapitel) => {
+    // A chapter (KW5b): its sections are the tiles, one column; else the step is the tile.
+    const abschnitte = s.teile.filter((t) => t.weg);
+    const liste = abschnitte.length ? abschnitte : [s];
+    return liste.flatMap((p, i) => {
+      const w = p.weg;
+      if (!w) return [];
+      const gemessen = w.hauptkachel ? kisten.get(w.hauptkachel) : undefined;
+      const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
+      // What the core says of the whole chapter belongs to its first section.
+      const kopf = i === 0 ? s.weg : undefined;
+      return [
+        {
+          nummer: w.nummer,
+          // Without chapters all tiles are one column.
+          kapitel: abschnitte.length ? kapitel : -1,
+          titel: p.titel,
+          zustand: w.zustand,
+          kiste: gemessen ?? { x, y, b, h },
+          liegt: !!gemessen,
+          quelle: w.quelle ?? kopf?.quelle,
+          relevant: !!(w.pruefungsrelevant || kopf?.pruefungsrelevant),
+          hauptkachel: w.hauptkachel,
+        },
+      ];
+    });
   });
 }
 
@@ -109,6 +121,8 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     <>
       <svg className="weg-linien" aria-hidden="true">
         {punkte.slice(1).map((p, i) => {
+          // The columns of chapters stand side by side: no line from one to the next.
+          if (punkte[i].kapitel !== p.kapitel) return null;
           const a = punkte[i].kiste;
           return (
             <line
