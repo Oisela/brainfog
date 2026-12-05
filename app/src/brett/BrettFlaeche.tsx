@@ -1116,7 +1116,7 @@ export function BrettFlaeche({
     return verbindungen.flatMap((v) => {
       const a = kistenJetzt.get(v.von), b = kistenJetzt.get(v.nach);
       if (!a || !b) return [];
-      const weg = umweg(a, b, boxen.filter((k) => k !== a && k !== b));
+      const weg = umweg(a, b, boxen.filter((k) => k !== a && k !== b), EINHEIT, v.seite);
       const i = Math.floor((weg.length - 2) / 2);
       const [p, q] = [weg[i], weg[i + 1]];
       const kurve = v.wer === "ich" ? verbindungsPfad(weg, a, b) : null;
@@ -1403,6 +1403,14 @@ export function BrettFlaeche({
               <option value="ohne">Ohne Pfeil</option>
               <option value="ziel">Ein Pfeil</option>
               <option value="beide">Zwei Pfeile</option>
+            </select>
+            <select aria-label="Andockpunkt" value={verbindung.seite ?? ""} disabled={verbindung.wer !== "ich"}
+              onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}>
+              <option value="">Automatisch</option>
+              <option value="oben">Oben</option>
+              <option value="rechts">Rechts</option>
+              <option value="unten">Unten</option>
+              <option value="links">Links</option>
             </select>
           </KachelLeiste>
         )}

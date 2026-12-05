@@ -2764,6 +2764,31 @@ fn a_connection_into_empty_space_lays_the_note_and_edge_together() {
     assert!(aendere(json!({"farbe": "lila"})).is_err());
     aendere(json!({"farbe": null})).unwrap();
     assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].farbe, None);
+    assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].seite, None);
+    for (wort, seite) in [
+        ("oben", Seite::Oben),
+        ("rechts", Seite::Rechts),
+        ("unten", Seite::Unten),
+        ("links", Seite::Links),
+    ] {
+        aendere(json!({"seite": wort})).unwrap();
+        let st = lesen(&v, &wb.id).unwrap();
+        assert_eq!(st.verbindungen[0].seite, Some(seite));
+        assert_eq!(st.verbindungen[0].text.as_deref(), Some("gehört dazu"));
+        assert_eq!(
+            kurz(&st, &BTreeMap::new())["verbindungen"][0]["seite"],
+            wort
+        );
+    }
+    assert!(aendere(json!({"seite": "mitte"})).is_err());
+    // another field keeps the side; null gives it back to the automatic way
+    aendere(json!({"farbe": "gruen"})).unwrap();
+    assert_eq!(
+        lesen(&v, &wb.id).unwrap().verbindungen[0].seite,
+        Some(Seite::Links)
+    );
+    aendere(json!({"farbe": null, "seite": null})).unwrap();
+    assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].seite, None);
     assert!(aendere(json!({"richtung": "falsch", "text": null})).is_err());
     assert_eq!(
         lesen(&v, &wb.id).unwrap().verbindungen[0].text.as_deref(),

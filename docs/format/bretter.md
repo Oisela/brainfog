@@ -30,7 +30,7 @@ Jede Zeile hat wie alle Logs `t`, `geraet` und `art` (Grundregel 8: JSON kompakt
 | `brett_lege` | `element`, `wer`, optional `schritt`, `satz` | legt ein Element (Form unten). `schritt` ist eine ganze Zahl ab 1, `satz` der Untertitel des Schritts (1–300 Zeichen, Formeln in `$…$`) |
 | `brett_aendere` | `id`, `felder`, `wer` | ändert Felder eines liegenden Elements oder einer Verbindung. `felder` ersetzt die genannten Felder, `null` entfernt ein optionales (siehe „Was `felder` darf“) |
 | `brett_weg` | `id`, `wer` | nimmt ein Element oder eine Verbindung weg. Mit einem Element verschwinden seine Verbindungen aus dem Stand, ohne eigene Zeile |
-| `brett_verbinde` | `id`, `von`, `nach`, `wer`, optional `text`, `richtung`, `farbe` | verbindet zwei liegende Elemente. `text` ist eine Beschriftung (eine Zeile, 1–200 Zeichen). `richtung` bestimmt die Pfeilspitzen, `farbe` ist eine der sieben Farben der Elemente (ohne: die Linie in der Grundfarbe). Ein unbekanntes Wort in `richtung` oder `farbe` macht die Zeile ungültig |
+| `brett_verbinde` | `id`, `von`, `nach`, `wer`, optional `text`, `richtung`, `farbe`, `seite` | verbindet zwei liegende Elemente. `text` ist eine Beschriftung (eine Zeile, 1–200 Zeichen). `richtung` bestimmt die Pfeilspitzen, `farbe` ist eine der sieben Farben der Elemente (ohne: die Linie in der Grundfarbe). `seite` (`oben`, `rechts`, `unten`, `links`) ist der Punkt der Zielkachel (`nach`), an dem der Pfeil einrastet; ohne `seite` sucht die Fläche den kürzesten Weg. Ein unbekanntes Wort in `richtung`, `farbe` oder `seite` macht die Zeile ungültig |
 | `brett_antwort` | `id`, `gewaehlt`, `wer`, `richtig` | des Nutzers Antwort auf eine liegende `frage` (BRETT-K1, siehe unten) |
 
 - **`schritt` und `satz`:** `schritt` ist eine ganze Zahl ab 1. Ist `schritt` etwas anderes (0, negativ, Kommazahl, Text) oder steht `satz` ohne `schritt` da, ist die ganze Zeile ungültig: beim Lesen übersprungen und gemeldet, beim Schreiben abgelehnt.
@@ -41,7 +41,7 @@ Jede Zeile hat wie alle Logs `t`, `geraet` und `art` (Grundregel 8: JSON kompakt
 - **Andere `art`-Werte** im Log eines Bretts (von einer neueren Version) werden übergangen, ohne Meldung. Das ist Absicht und anders als bei einer unbekannten Element-`art`, die gemeldet wird: Ein unbekanntes Ereignis ändert nichts, was diese Version zeigen könnte, ein unbekanntes Element liegt dagegen auf der Fläche.
 
 ### Was `felder` darf
-- Nur Felder der Element-Art aus der Tabelle unten (außer `id` und `art`), bei einer Verbindung `text`, `richtung` und `farbe`. `id`, `art`, `wer`, `schritt` und `satz` sind nie änderbar. Steht etwas anderes in `felder`, wird die Zeile beim Lesen übersprungen und gemeldet und beim Schreiben abgelehnt.
+- Nur Felder der Element-Art aus der Tabelle unten (außer `id` und `art`), bei einer Verbindung `text`, `richtung`, `farbe` und `seite` (`null` gibt die Seite wieder frei). `id`, `art`, `wer`, `schritt` und `satz` sind nie änderbar. Steht etwas anderes in `felder`, wird die Zeile beim Lesen übersprungen und gemeldet und beim Schreiben abgelehnt.
 - `null` entfernt ein optionales Feld; `null` für ein Pflichtfeld macht die Zeile ungültig. Ergibt die Änderung ein Element, das die Regeln nicht besteht, gilt dasselbe, und das Element bleibt, wie es war.
 - An einem Element einer unbekannten `art` übernimmt der Kern Änderungen beim Lesen ungeprüft (bis auf die verbotenen Felder oben), beim Schreiben lehnt er sie ab.
 
