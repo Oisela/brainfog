@@ -983,7 +983,6 @@ impl TutorKasten {
             "kachel_vorlagen" => self.w.kachel_vorlagen(e),
             "erklaer_vorlagen" => self.w.erklaer_vorlagen(e),
             "uebung_teilaufgaben" => self.w.uebung_teilaufgaben(e),
-            "rechnen" => self.w.rechnen(e),
             "brett_lege"
             | "brett_block"
             | "kachel_bauen"
