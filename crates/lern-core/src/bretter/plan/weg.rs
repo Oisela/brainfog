@@ -109,13 +109,25 @@ pub(super) fn setze(
             nummer: i + 1,
             hauptkachel: haupt[i].clone(),
             zustand: zustand(i, bei, weitest, fertig),
-            nebenkacheln: Vec::new(),
+            nebenkacheln: neben(&log, plan, i),
             platz: plaetze[i],
             quelle: quellen.remove(&i),
             pruefungsrelevant: relevant,
         });
     }
     Ok(())
+}
+
+/// The side tiles of step `i` of `plan` (KW4), in log order.
+fn neben(log: &[Map<String, Value>], plan: &str, i: usize) -> Vec<String> {
+    log.iter()
+        .filter(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel")
+                && e.get("plan").and_then(Value::as_str) == Some(plan)
+                && e.get("schritt").and_then(Value::as_u64) == Some(i as u64)
+        })
+        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Whether the topic of the lesson (`thema` of its `wb_plan`, in the subject of the board's

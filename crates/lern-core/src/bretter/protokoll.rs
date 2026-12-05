@@ -97,6 +97,11 @@ pub const MAX_ANSATZ_HILFE: u64 = 4;
 pub const ZETTEL_ARTEN: &[&str] = &["vorwissen", "frage"];
 /// Prior-knowledge circle states on the side slip (0.8 G1).
 pub const VORWISSEN_STAENDE: &[&str] = &["sitzt", "unsicher", "neu"];
+/// What lies beside a lesson's main tile (KW4): his question, more depth, an old tile recalled,
+/// a check question.
+pub const NEBEN_SORTEN: &[&str] = &["frage", "vertiefung", "erinnerung", "kontrollfrage"];
+/// Characters of his question kept word for word with `wb_unterbrochen` and `wb_nebenkachel`.
+pub const MAX_FRAGE: usize = 500;
 /// Fixed topic marker when a topic is not yet in the Cortex topic list (0.8 G1).
 pub const THEMA_NEU: &str = "neu";
 const MAX_QUELLEN: usize = 20;
@@ -381,7 +386,23 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         &[BRETT, ("frage", F::Id)],
         &[("weiss_nicht", F::Bool)],
     ),
-    ("wb_unterbrochen", &[BRETT], &[KACHEL, ("block", F::Id)]),
+    (
+        "wb_unterbrochen",
+        &[BRETT],
+        &[KACHEL, ("block", F::Id), ("text", F::Text(MAX_FRAGE))],
+    ),
+    (
+        "wb_nebenkachel",
+        &[
+            BRETT,
+            PLAN,
+            ("schritt", F::Index),
+            KACHEL,
+            ("sorte", F::Wahl(NEBEN_SORTEN)),
+            ("nummer", F::Text(12)),
+        ],
+        &[("text", F::Text(MAX_FRAGE)), ("an", F::Id)],
+    ),
     ("wb_gezeigt", &[BRETT, WER, ("stelle", F::Eigen)], &[]),
     ("wb_pdf_geoeffnet", &[], &[]),
     ("wb_pdf_seite", &[SEITE, WER], &[]),
@@ -1858,10 +1879,12 @@ pub fn lesen(vault: &Vault, brett: Option<&str>) -> Result<Vec<Event>> {
 }
 
 /// A question into a running round (0.6, K3): appends `wb_unterbrochen` with the block shown last
-/// and the tile of its last step, which is where the tutor was, and gives that tile back.
+/// and the tile of its last step, which is where the tutor was, and gives that tile back. KW4: with
+/// his question word for word (cut to [`MAX_FRAGE`]), for the side tile it may become.
 pub fn unterbrochen(
     vault: &Vault,
     kopf: &super::BrettKopf,
+    frage: Option<&str>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Option<String>> {
     let verlauf = lesen(vault, Some(&kopf.id))?;
@@ -1883,6 +1906,12 @@ pub fn unterbrochen(
     }
     if let Some(k) = &kachel {
         e.insert("kachel".into(), k.as_str().into());
+    }
+    if let Some(f) = frage.map(str::trim).filter(|f| !f.is_empty()) {
+        e.insert(
+            "text".into(),
+            f.chars().take(MAX_FRAGE).collect::<String>().into(),
+        );
     }
     schreibe(vault, e, jetzt)?;
     Ok(kachel)
@@ -1954,7 +1983,7 @@ mod tests {
         let (_d, v, brett, kachel) = tafel();
         let mut kopf = super::super::finde(&v, &brett).unwrap().1;
         // Before any block only the board is known.
-        assert_eq!(unterbrochen(&v, &kopf, jetzt()).unwrap(), None);
+        assert_eq!(unterbrochen(&v, &kopf, None, jetzt()).unwrap(), None);
         let block = Id::new().to_string();
         schreibe(
             &v,
@@ -1967,7 +1996,7 @@ mod tests {
         .unwrap();
         kopf.cortex = Some("Optik".into());
         assert_eq!(
-            unterbrochen(&v, &kopf, jetzt()).unwrap().as_deref(),
+            unterbrochen(&v, &kopf, None, jetzt()).unwrap().as_deref(),
             Some(kachel.as_str())
         );
         let alle = lesen(&v, Some(&brett)).unwrap();
@@ -2072,7 +2101,10 @@ mod tests {
                 "richtig": [1], "form": "kontrollfrage", "nachsehen": {"kachel": kachel, "zeile": 1}}),
             json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": frage, "gewaehlt": 1}),
             json!({"art": "wb_frage_uebergangen", "brett": brett, "frage": frage, "weiss_nicht": true}),
-            json!({"art": "wb_unterbrochen", "brett": brett, "kachel": kachel, "block": block}),
+            json!({"art": "wb_unterbrochen", "brett": brett, "kachel": kachel, "block": block,
+                "text": "Warum?"}),
+            json!({"art": "wb_nebenkachel", "brett": brett, "plan": plan, "schritt": 1,
+                "kachel": kachel, "sorte": "frage", "nummer": "2a", "text": "Warum?", "an": kachel}),
             json!({"art": "wb_gezeigt", "brett": brett, "wer": "ich", "stelle": {"kachel": kachel, "zeile": 1}}),
             json!({"art": "wb_pdf_geoeffnet", "cortex": "09-Theoretische Physik III", "datei": DATEI}),
             mit("wb_pdf_seite", json!({"wer": "tutor"})),

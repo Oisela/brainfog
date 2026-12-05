@@ -315,6 +315,7 @@ fn dazwischen(
     vault: &Vault,
     k: &mut FreiKontext,
     bitte: &str,
+    frage: &str,
     lektion: bool,
     jetzt: DateTime<FixedOffset>,
 ) {
@@ -338,7 +339,7 @@ fn dazwischen(
         .as_ref()
         .and_then(|b| bretter::fuer_tutor(vault, &b.id).ok())
         .and_then(|kopf| {
-            bretter::protokoll::unterbrochen(vault, &kopf, jetzt)
+            bretter::protokoll::unterbrochen(vault, &kopf, Some(frage), jetzt)
                 .ok()
                 .flatten()
         });
@@ -364,7 +365,12 @@ fn dazwischen(
 /// A question he typed while a lesson runs and no round did (test point 8): the board plays no
 /// more or has stopped, so the app wrote no `wb_unterbrochen`. Written here, then the core lets
 /// the tutor only point (`bretter::plan::nur_zeigen`).
-fn mitten_in_der_lektion(vault: &Vault, k: &mut FreiKontext, jetzt: DateTime<FixedOffset>) {
+fn mitten_in_der_lektion(
+    vault: &Vault,
+    k: &mut FreiKontext,
+    frage: &str,
+    jetzt: DateTime<FixedOffset>,
+) {
     let Some(kopf) = k
         .brett
         .as_ref()
@@ -377,7 +383,7 @@ fn mitten_in_der_lektion(vault: &Vault, k: &mut FreiKontext, jetzt: DateTime<Fix
     if bretter::plan::punkt_hat_block(vault, &kopf.id).unwrap_or(false)
         && !bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false)
     {
-        let _ = bretter::protokoll::unterbrochen(vault, &kopf, jetzt);
+        let _ = bretter::protokoll::unterbrochen(vault, &kopf, Some(frage), jetzt);
     }
     if bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false) {
         k.zwischenfrage = Some(bretter::plan::ZWISCHENFRAGE.into());
@@ -931,11 +937,12 @@ pub(crate) async fn frage_runde(
             &vault,
             &mut kontext,
             &bitte,
+            &frage,
             lektion,
             Local::now().fixed_offset(),
         );
     } else if lektion {
-        mitten_in_der_lektion(&vault, &mut kontext, Local::now().fixed_offset());
+        mitten_in_der_lektion(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
     *runde = Some(frage.clone());
     // Cut off while it waited for its turn: the question after it takes this one along.
@@ -2083,7 +2090,7 @@ mod tests {
             ..FreiKontext::default()
         };
         let t = TutorState::default();
-        dazwischen(&t, &v, &mut k, "Zeig mir Gauß", false, jetzt);
+        dazwischen(&t, &v, &mut k, "Zeig mir Gauß", "Warum?", false, jetzt);
         let text = frage_kontext(&v, &k, jetzt);
         assert!(text.contains("Zwischenfrage:") && text.contains("„Zeig mir Gauß“"));
         assert!(text.contains("höchstens zwei Schritte"));
@@ -2092,7 +2099,7 @@ mod tests {
         assert_eq!(log[0]["art"], "wb_unterbrochen");
         // Without a whiteboard there is nothing to log, the line still goes along.
         let mut ohne = FreiKontext::default();
-        dazwischen(&t, &v, &mut ohne, "Weiter", false, jetzt);
+        dazwischen(&t, &v, &mut ohne, "Weiter", "Warum?", false, jetzt);
         assert!(frage_kontext(&v, &ohne, jetzt).contains("Zwischenfrage:"));
         // Both questions cut off stay in the chat, also in the log, without an answer.
         let chat = t.frei.lock().unwrap();
@@ -2134,11 +2141,11 @@ mod tests {
         assert!(in_der_lektion(&v, &k, true));
         // PR #651, Prüfer 1, 3: cut off before the dot has its block, the tutor still draws it.
         let t = TutorState::default();
-        dazwischen(&t, &v, &mut k, "Warum?", true, jetzt);
+        dazwischen(&t, &v, &mut k, "Warum?", "Warum?", true, jetzt);
         assert!(frage_kontext(&v, &k, jetzt).contains("höchstens zwei Schritte"));
         k.zwischenfrage = None;
         // Prüfer 2: typed on a dot without a block it is no question in between, nothing written.
-        mitten_in_der_lektion(&v, &mut k, jetzt);
+        mitten_in_der_lektion(&v, &mut k, "Warum?", jetzt);
         assert!(k.zwischenfrage.is_none());
         let kachel = Id::new().to_string();
         let lege = serde_json::json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "rechnung",
@@ -2148,7 +2155,7 @@ mod tests {
             "kacheln": [kachel], "schritte": [{"kachel": kachel, "satz": "Los."}]});
         bretter::protokoll::schreibe(&v, block.as_object().unwrap().clone(), jetzt).unwrap();
         for _ in 0..2 {
-            mitten_in_der_lektion(&v, &mut k, jetzt);
+            mitten_in_der_lektion(&v, &mut k, "Warum?", jetzt);
         }
         assert!(bretter::plan::nur_zeigen(&v, &brett).unwrap());
         let unterbrochen = bretter::protokoll::lesen(&v, Some(&brett))
@@ -2158,7 +2165,9 @@ mod tests {
             .count();
         assert_eq!(unterbrochen, 2, "the one cut off, then one for both typed");
         let text = frage_kontext(&v, &k, jetzt);
-        assert!(text.contains("keine neue Kachel") && !text.contains("höchstens zwei Schritte"));
+        assert!(
+            text.contains("neben die Hauptkachel") && !text.contains("höchstens zwei Schritte")
+        );
     }
 
     #[test]

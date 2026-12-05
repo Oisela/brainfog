@@ -1206,7 +1206,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     assert!(zwischenfrage_moeglich(&v, &brett).unwrap());
     assert!(!nur_zeigen(&v, &brett).unwrap());
     assert!(!punkt_hat_block(&v, &brett).unwrap());
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(
         !nur_zeigen(&v, &brett).unwrap(),
         "the dot is not shown yet: its round goes on"
@@ -1214,7 +1214,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     ein_block(&v, &brett);
     assert!(punkt_hat_block(&v, &brett).unwrap());
     assert!(!nur_zeigen(&v, &brett).unwrap());
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
     // „Was wäre wenn“ waits for his answer, judged first, then the tutor draws the consequence.
     let frage = Id::new().to_string();
@@ -1227,7 +1227,7 @@ fn a_question_in_between_in_a_lesson_only_points_until_the_next_weiter() {
     protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
     assert!(!nur_zeigen(&v, &brett).unwrap());
     // A plain question in between again, then the next „Weiter“ ends it.
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
     weiter(&v, &brett, um()).unwrap();
     assert!(!nur_zeigen(&v, &brett).unwrap());
@@ -1248,7 +1248,7 @@ fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesso
     let brett = b.kopf.id.clone();
     weiter(&v, &brett, um()).unwrap();
     ein_block(&v, &brett);
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
 
     // „hä?“ opens the question slip: answer tiles may now be laid on the whiteboard.
@@ -1301,7 +1301,7 @@ fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core
         "kacheln": [fluss, ladung], "schritte": [{"kachel": fluss, "satz": "Fluss."},
         {"kachel": ladung, "satz": "Ladung."}]});
     protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
-    protokoll::unterbrochen(&v, &b.kopf, um()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
     // Nothing fits: the tile shown last.
     let gezeigt = zeige_zwischenfrage(&v, &brett, "Und dann?", None, um()).unwrap();
