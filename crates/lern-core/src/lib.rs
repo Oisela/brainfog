@@ -54,6 +54,7 @@ pub mod ki;
 pub mod kiprobe;
 pub mod korrektur;
 pub mod learnharness;
+pub mod lehrhinweise;
 pub mod lektion;
 pub mod lernen;
 pub mod lernzeit;
