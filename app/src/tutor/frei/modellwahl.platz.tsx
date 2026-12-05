@@ -35,9 +35,10 @@ const schluessel = (m: FreiModell) => `${m.verbindung}\n${m.modell}`;
 /**
  * The gear of the tutor window (0.7, K8; split in 0.8, S2): conversation (fast) and preparation
  * (strong) models, and the effort, across every brain connection (subscription and API). Read anew
- * each time the gear opens, so a change under Einstellungen › Verbindungen shows.
+ * each time the gear opens, so a change under Einstellungen › Verbindungen shows. Settings
+ * › Verbindungen shows the same choice (0.8.22, MR1) and passes `onGeaendert` to read again.
  */
-export function Modellwahl() {
+export function Modellwahl({ onGeaendert }: { onGeaendert?: () => void } = {}) {
   const [wahl, setWahl] = useState<FreiWahl | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   useEffect(() => {
@@ -59,6 +60,7 @@ export function Modellwahl() {
       setFehler(null);
       // The line of the bar names the connection and model it runs on.
       void freiSteuerung.lade();
+      onGeaendert?.();
     } catch (e) {
       setFehler(String(e));
     }
@@ -69,6 +71,7 @@ export function Modellwahl() {
       await modellwahlApi.setzeVorbereiten(m, aufwand);
       setWahl({ ...wahl, vorbereiten: m, vorbereiten_aufwand: aufwand });
       setFehler(null);
+      onGeaendert?.();
     } catch (e) {
       setFehler(String(e));
     }
@@ -123,4 +126,4 @@ export function Modellwahl() {
 }
 
 // Before the tempo's neighbours: model and effort come first in the gear (design `ablaeufe/`, Frei).
-fuelle("zahnrad", Modellwahl, -1);
+fuelle("zahnrad", () => <Modellwahl />, -1);

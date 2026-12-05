@@ -6,6 +6,7 @@ import { Zeile } from "../einstellungen/Zeile";
 import { budgetAusEingabe } from "./BudgetEinstellung";
 import { zeitraumText } from "./gefuehrt/BudgetLink";
 import type { Budgetstand } from "./typen";
+import { Modellwahl } from "./frei/modellwahl.platz";
 import { freiSteuerung } from "./frei/steuerung";
 import { VerbindungTesten } from "./VerbindungTesten";
 import {
@@ -213,7 +214,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
 
       <section aria-labelledby="h-zuordnung" data-testid="zuordnung">
         <h2 id="h-zuordnung">Wer nutzt welche Verbindung</h2>
-        <Zeile name="Freier Tutor" hilfe="Das Gespräch neben dem Stoff. Nimmt das Modell „normal“.">
+        <Zeile name="Freier Tutor" hilfe="Das Gespräch neben dem Stoff.">
           <span className="zeile-knoepfe">
             <GespeichertMarke zeile="z-frei" />
             <select aria-label="Verbindung des freien Tutors" value={daten.tutoren.frei ?? ""} onChange={(e) => tutor("frei", e.target.value)}>
@@ -230,6 +231,21 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
               {optionen}
             </select>
           </span>
+        </Zeile>
+        <Zeile
+          name="Modell und Denkstufe"
+          hilfe="Für das Gespräch und für die Vorbereitung von Lektionen und Übungen, auf jeder Verbindung. Stärker ist gründlicher und langsamer. Den geführten Tutor wählst du je Sitzung."
+        >
+          {/* Read again when a connection changed above; the choice itself saves at once. */}
+          <Modellwahl
+            key={`${daten.tutoren.frei}|${daten.tutoren.vorbereiten}|${daten.verbindungen.length}`}
+            onGeaendert={() => {
+              api.lesen().then((s) => setStand(s), () => {});
+              melde("z-modell");
+              window.dispatchEvent(new Event(VERBINDUNGEN_GEAENDERT));
+            }}
+          />
+          <GespeichertMarke zeile="z-modell" />
         </Zeile>
         <Zeile name="Korrektur, Probeprüfung, Blatt, Lektion" hilfe={STANDARD_HILFE}>
           <span className={standard ? undefined : "gedaempft"} data-testid="standard-verbindung">

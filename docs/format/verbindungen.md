@@ -60,6 +60,8 @@ Je Verbindung:
 
 **Zahnrad im Tutor-Fenster (0.7, K8; getrennt in 0.8, S2):** je eine Auswahl für **Gespräch** (schnell) und **Vorbereiten** (stark) aus allen Modellen aller Verbindungen, deren Art ein Gehirn ist und die diese Fassung ausführen kann (also nie `elevenlabs`), dazu die Denkstufe. Gespräch setzt `tutoren.frei` auf die Verbindung, `modelle.schnell` dieser Verbindung auf das Modell und `frei_aufwand` (`tutor_frei_waehlen`, `waehle_frei`); fehlten `tutoren.gefuehrt` oder `tutoren.vorbereiten`, behalten sie die bisherige Verbindung von `frei`. Vorbereiten setzt `tutoren.vorbereiten` und `modelle.normal` (`tutor_vorbereiten_waehlen`, `waehle_vorbereiten`).
 
+**Dieselbe Wahl in den Einstellungen (0.8.22, MR1):** Einstellungen › Verbindungen › „Wer nutzt welche Verbindung“ zeigt unter „Modell und Denkstufe“ dieselben zwei Zeilen wie das Zahnrad (Gespräch, Vorbereitung); beide schreiben über dieselben Befehle dieselben Felder. Der geführte Tutor hat kein eigenes Modell in der Datei: Er wählt es je Sitzung.
+
 Nennt ein Tutor keine oder eine nicht vorhandene Verbindung, sagt er ruhig: „Für diesen Tutor ist keine Verbindung eingestellt …“ und bleibt grau.
 
 ## Spätere Arten
