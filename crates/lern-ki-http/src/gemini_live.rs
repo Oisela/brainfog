@@ -189,7 +189,8 @@ impl GeminiLive {
         // The same translation as the Gemini brain: one list of tools, one schema.
         let body = bitte_aus(
             &Bitte {
-                system: skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault)),
+                system: skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault))
+                    + &lern_core::redemenge::abschnitt_jetzt(vault),
                 nachrichten,
                 werkzeuge: kasten.werkzeuge(),
                 wahl: Wahl::Auto,

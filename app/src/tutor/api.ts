@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { BudgetZeitraum } from "../../../typen/BudgetZeitraum";
+import type { Redemenge } from "../../../typen/Redemenge";
 import type { Budgetstand, PanelAntwort, PanelStand } from "./typen";
 
 /**
@@ -22,6 +23,15 @@ export function tutorBudget(): Promise<Budgetstand> {
 
 export function tutorBudgetSetzen(budgetUsd: number, zeitraum: BudgetZeitraum | null): Promise<Budgetstand> {
   return invoke<Budgetstand>("tutor_budget_setzen", { budgetUsd, zeitraum });
+}
+
+/** How much the tutor talks (RM1), for all devices (`ki.json`). */
+export function tutorRedemenge(): Promise<Redemenge> {
+  return invoke<Redemenge>("tutor_redemenge");
+}
+
+export function tutorRedemengeSetzen(redemenge: Redemenge): Promise<void> {
+  return invoke<void>("tutor_redemenge_setzen", { redemenge });
 }
 
 /** The limit of one connection on top of the total; `null` removes it. */

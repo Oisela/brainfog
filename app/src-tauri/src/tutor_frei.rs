@@ -825,6 +825,11 @@ pub(crate) async fn frage_runde(
     zweck: Zweck,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
+    // RM1: „rede weniger“ holds from this very answer on; a ki.json that cannot be written costs
+    // the setting, not the answer.
+    if getippt {
+        let _ = lern_core::redemenge::befolge(&vault, &frage);
+    }
     let bild = match stift_foto(&kontext)? {
         Some(b) => Some(b),
         None if getippt => schau_foto(&vault, &kontext, &frage, Local::now().fixed_offset()),

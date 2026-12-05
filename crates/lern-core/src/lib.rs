@@ -84,6 +84,7 @@ pub mod probepruefung;
 pub mod profil;
 pub mod pruefen;
 pub mod quelltext;
+pub mod redemenge;
 pub mod schreiben;
 pub mod skills;
 pub mod slug;
