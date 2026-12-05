@@ -3296,6 +3296,7 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         WegBefehl {
             nummer: 1,
             nochmal: false,
+            teil: None,
         },
         um(),
     )
@@ -3325,7 +3326,8 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         n,
         Some(WegBefehl {
             nummer: 3,
-            nochmal: true
+            nochmal: true,
+            teil: None
         })
     );
     let a = nochmal(&v, &brett).unwrap();
@@ -3347,11 +3349,62 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         n,
         Some(WegBefehl {
             nummer: 2,
-            nochmal: true
+            nochmal: true,
+            teil: None
         })
     );
     let a = nochmal(&v, &brett).unwrap();
     assert!(a.starts_with("Schritt 2 von 3"), "{a}");
+}
+
+/// KW3b: in a lesson of chapters „von der Zwei weiter“ starts at chapter two, „von 2.2 weiter“ and
+/// the menu at section 2.2 of it; a section that is not there is refused with the count.
+#[test]
+fn from_a_chapter_or_a_section_of_it_by_words_or_menu() {
+    use ab::{ab_punkt, befehl, WegBefehl};
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Felder".into(),
+        stil: stil(),
+    };
+    let p = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n   - Gauß\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld\n   - Induktion",
+    )
+    .unwrap();
+    let brett = beginne(&v, &w, &p, um()).unwrap().kopf.id.clone();
+    // The chapter: its first section.
+    assert!(befehl(&v, &brett, "von der Zwei weiter", um())
+        .unwrap()
+        .is_some());
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.starts_with("Schritt 2 von 2"), "{a}");
+    assert!(a.contains("Teil 1 von 3"), "{a}");
+    // The section: words and menu both start at 2.2.
+    let n = befehl(&v, &brett, "von 2.2 weiter", um()).unwrap().unwrap();
+    assert_eq!((n.nummer, n.teil), (2, Some(1)));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.starts_with("Schritt 2 von 2"), "{a}");
+    assert!(a.contains("Teil 2 von 3"), "{a}");
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 2,
+            nochmal: true,
+            teil: Some(2),
+        },
+        um(),
+    )
+    .unwrap();
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 3 von 3"), "{a}");
+    let f = befehl(&v, &brett, "von 2.4 weiter", um()).unwrap_err();
+    assert!(f.to_string().contains("3 Abschnitte"), "{f}");
 }
 
 /// KW5: a plan on several chapters carries the role `kapitel`, reads back with it, and its

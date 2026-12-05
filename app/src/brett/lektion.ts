@@ -554,9 +554,9 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
 }
 
 /** KW3: menu of a big tile. The core moves the lesson, running or ended; then it goes on. */
-export async function abKachel(brett: string, nummer: number, nochmal: boolean, api: BrettApi = tauriBrettApi): Promise<void> {
-  await invoke("wb_ab_punkt", { brett, nummer, nochmal });
-  await nachWegBefehl(brett, { nummer, nochmal }, api);
+export async function abKachel(brett: string, nummer: number, nochmal: boolean, api: BrettApi = tauriBrettApi, teil?: number): Promise<void> {
+  await invoke("wb_ab_punkt", { brett, nummer, nochmal, ...(teil == null ? {} : { teil }) });
+  await nachWegBefehl(brett, { nummer, nochmal, ...(teil == null ? {} : { teil }) }, api);
 }
 
 /** KW3: his words before they go to the tutor; `true` when the core took them as a command on the way. */

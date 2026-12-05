@@ -7,4 +7,8 @@ export type WegBefehl = { nummer: number,
 /**
  * „nochmal“: this tile again; else „von hier weiter“: on after it.
  */
-nochmal: boolean, };
+nochmal: boolean, 
+/**
+ * KW3b: the section of a chapter (`2.2` is chapter 2, `teil` 1, from 0). Only with `nochmal`.
+ */
+teil?: number, };

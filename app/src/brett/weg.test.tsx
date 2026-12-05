@@ -166,6 +166,14 @@ describe("Weg der Lektion (KW2)", () => {
     expect(invoke).toHaveBeenCalledWith("wb_ab_punkt", { brett: "B", nummer: 2, nochmal: true });
   });
 
+  it("KW3b: the menu of a chapter's section „2.2“ starts the lesson at chapter 2, section 2", async () => {
+    const kapitel = { ...PLAN, schritte: PLAN.schritte.map((s, i) => (i === 1 ? { ...s, weg: { ...s.weg!, nummer: "2.2" } } : s)) };
+    await zeige(kapitel);
+    const menues = box.querySelectorAll(".weg-menue");
+    await act(async () => menues[1].querySelector("button")!.click());
+    expect(invoke).toHaveBeenCalledWith("wb_ab_punkt", { brett: "B", nummer: 2, nochmal: true, teil: 1 });
+  });
+
   it("KW3: „Frage dazu“ with a tile on the board, „Rest neu bauen“ only where sections still play", async () => {
     const mitKachel = { ...STAND, elemente: [{ art: "tafel", id: "K1", ziel: "T", x: 10, y: 0, b: 96, h: 54, wer: "tutor" }] } as BrettStand;
     vi.mocked(invoke).mockImplementation(async (befehl: string) => (befehl === "tutor_lektion_stand" ? { ...PLAN, abschnitte: "A", abspiel_bis: 1 } : null));

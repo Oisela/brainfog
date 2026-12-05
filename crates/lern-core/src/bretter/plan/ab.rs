@@ -18,6 +18,10 @@ pub struct WegBefehl {
     pub nummer: usize,
     /// „nochmal“: this tile again; else „von hier weiter“: on after it.
     pub nochmal: bool,
+    /// KW3b: the section of a chapter (`2.2` is chapter 2, `teil` 1, from 0). Only with `nochmal`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub teil: Option<usize>,
 }
 
 /// Moves the lesson on `brett` to tile `nummer` (from 1), running or ended. `nochmal`: at its
@@ -41,8 +45,16 @@ pub fn ab_punkt(
     };
     let mut e =
         json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": b.nummer - 1});
+    if b.teil.is_some_and(|t| t >= s.teile.len()) {
+        return Err(abgelehnt(format!(
+            "Die Kachel {} hat {} Abschnitte, einen {} gibt es nicht.",
+            b.nummer,
+            s.teile.len(),
+            b.teil.map_or(0, |t| t + 1)
+        )));
+    }
     let teil = match b.nochmal {
-        true => s.teile.first().map(|_| 0),
+        true => b.teil.or_else(|| s.teile.first().map(|_| 0)),
         false => s.teile.len().checked_sub(1),
     };
     if let Some(t) = teil {
@@ -125,19 +137,27 @@ const FUELLWOERTER: &[&str] = &[
 /// His words as a command on the way: „von der Zwei weiter“, „ab Kachel 3 weiter“, „mach die
 /// Drei nochmal“, „Schritt 2 noch mal“. `None` for anything else.
 pub fn erkenne(text: &str) -> Option<WegBefehl> {
+    // A dot stays inside a number („2.1“, chapter 2 section 1) and goes at the end of a sentence.
     let woerter: Vec<String> = dateien::gefaltet(text)
-        .split(|c: char| !c.is_alphanumeric())
+        .split(|c: char| !c.is_alphanumeric() && c != '.')
+        .map(|w| w.trim_matches('.').to_string())
         .filter(|w| !w.is_empty())
-        .map(str::to_string)
         .collect();
     if woerter.is_empty() || woerter.len() > MAX_WOERTER {
         return None;
     }
-    let zahl = |w: &str| {
-        w.parse::<usize>()
+    // The number of a tile and, in a chapter, of its section: „2“, „zwei“, „2.1“.
+    let zahl = |w: &str| -> Option<(usize, Option<usize>)> {
+        let (kopf, teil) = match w.split_once('.') {
+            Some((k, t)) => (k, Some(t.parse::<usize>().ok().filter(|n| *n > 0)?)),
+            None => (w, None),
+        };
+        let n = kopf
+            .parse::<usize>()
             .ok()
             .filter(|n| *n > 0)
-            .or_else(|| ZAHLEN.iter().find(|(z, _)| *z == w).map(|(_, n)| *n))
+            .or_else(|| ZAHLEN.iter().find(|(z, _)| *z == kopf).map(|(_, n)| *n))?;
+        Some((n, teil))
     };
     if woerter
         .iter()
@@ -146,7 +166,7 @@ pub fn erkenne(text: &str) -> Option<WegBefehl> {
         return None;
     }
     let mut zahlen = woerter.iter().filter_map(|w| zahl(w));
-    let nummer = zahlen.next()?;
+    let (nummer, teil) = zahlen.next()?;
     if zahlen.next().is_some() {
         return None;
     }
@@ -161,12 +181,14 @@ pub fn erkenne(text: &str) -> Option<WegBefehl> {
         (true, false) => Some(WegBefehl {
             nummer,
             nochmal: true,
+            teil: teil.map(|t| t - 1),
         }),
         // „Von der Zwei weiter“ starts AT tile two, as the menu „Von hier weiter“ does (KW3b):
         // he names the tile he wants to be at, not the one he is done with.
         (false, true) => Some(WegBefehl {
             nummer,
             nochmal: true,
+            teil: teil.map(|t| t - 1),
         }),
         _ => None,
     }
@@ -196,12 +218,30 @@ mod tests {
 
     #[test]
     fn his_words_become_a_command_on_the_way_only_when_short_and_clear() {
-        let b = |nummer, nochmal| Some(WegBefehl { nummer, nochmal });
+        let b = |nummer, nochmal| {
+            Some(WegBefehl {
+                nummer,
+                nochmal,
+                teil: None,
+            })
+        };
         assert_eq!(erkenne("von der Zwei weiter"), b(2, true));
         assert_eq!(erkenne("Ab Kachel 3 weiter, bitte."), b(3, true));
         assert_eq!(erkenne("Mach die Drei nochmal"), b(3, true));
         assert_eq!(erkenne("Schritt 2 noch mal"), b(2, true));
         assert_eq!(erkenne("die erste noch einmal"), b(1, true));
+        // KW3b: a section of a chapter, „2.2“ is chapter 2, section 2 (from 0: 1).
+        let t = |nummer, teil| {
+            Some(WegBefehl {
+                nummer,
+                nochmal: true,
+                teil: Some(teil),
+            })
+        };
+        assert_eq!(erkenne("von 2.2 weiter"), t(2, 1));
+        assert_eq!(erkenne("Ab Kachel 2.1 weiter."), t(2, 0));
+        assert_eq!(erkenne("von 2.0 weiter"), None);
+        assert_eq!(erkenne("von 2.1 und 3 weiter"), None);
         assert_eq!(erkenne("weiter"), None);
         assert_eq!(erkenne("mach weiter"), None);
         assert_eq!(erkenne("2 und 3 nochmal"), None);

@@ -71,12 +71,15 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
   };
   // The step the core moves: a chapter's section „2.1“ starts at its chapter, step 2.
   const menue = (p: Punkt) => {
-    const n = Number.parseInt(p.nummer, 10);
+    // „2.2“: chapter 2, section 2 (from 0: 1); the core starts the lesson at that section.
+    const [kopf, abschnitt] = p.nummer.split(".");
+    const n = Number.parseInt(kopf, 10);
+    const teil = abschnitt == null ? undefined : Number.parseInt(abschnitt, 10) - 1;
     const el = stand.elemente.find((e) => e.id === p.hauptkachel);
     const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
-        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true))}>
+        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true, undefined, teil))}>
           Von hier weiter
         </button>
         <button
