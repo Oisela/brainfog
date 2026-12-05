@@ -724,6 +724,75 @@ fn kapitel_der_themen(fach_dir: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
+/// How often a topic came up in the sittings of a subject (KW10), counted by the core, no model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relevanz {
+    /// Sittings (real exams and remembered ones) that have a part on the topic.
+    pub vorkommen: usize,
+    /// Sittings counted at all.
+    pub von: usize,
+    /// Sittings kept back (`unberuehrt`) for the mock exam: only this number, never what is in
+    /// them, and they are in neither of the two counts above.
+    pub zurueckgehalten: usize,
+    /// The kind of part it came as most often (`typ`, else `familie`); ties by name.
+    pub art: Option<String>,
+}
+
+impl Relevanz {
+    /// Often enough to say so: at least two sittings and at least half of them.
+    pub fn pruefungsrelevant(&self) -> bool {
+        self.vorkommen >= 2 && self.vorkommen * 2 >= self.von
+    }
+}
+
+/// [`Relevanz`] of one topic (`thema`: its ID or its title in the `themen` of a part). Generated
+/// exams and exercise sheets say nothing about real exams and are not counted; of a sitting kept
+/// back only its existence is.
+pub fn relevanz(pruefungen: &[Pruefung], thema_id: &str, thema_titel: &str) -> Relevanz {
+    let nennt = |t: &Teilaufgabe| {
+        t.themen.iter().any(|x| {
+            let x = x.trim();
+            x == thema_id || x.eq_ignore_ascii_case(thema_titel.trim())
+        })
+    };
+    let mut r = Relevanz {
+        vorkommen: 0,
+        von: 0,
+        zurueckgehalten: 0,
+        art: None,
+    };
+    let mut arten: BTreeMap<String, usize> = BTreeMap::new();
+    for p in pruefungen.iter().filter(|p| p.art.ist_antritt()) {
+        if p.unberuehrt {
+            r.zurueckgehalten += 1;
+            continue;
+        }
+        r.von += 1;
+        let teile: Vec<&Teilaufgabe> = p.teilaufgaben.iter().filter(|t| nennt(t)).collect();
+        if teile.is_empty() {
+            continue;
+        }
+        r.vorkommen += 1;
+        for t in teile {
+            let art = [&t.typ, &t.familie]
+                .into_iter()
+                .flatten()
+                .map(|a| a.trim())
+                .find(|a| !a.is_empty());
+            if let Some(a) = art {
+                *arten.entry(a.to_lowercase()).or_default() += 1;
+            }
+        }
+    }
+    // The first most frequent in name order, so the answer does not depend on the file order.
+    r.art = arten
+        .into_iter()
+        .rev()
+        .max_by_key(|(_, n)| *n)
+        .map(|(a, _)| a);
+    r
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Familie {
     pub familie: String,
@@ -1262,6 +1331,21 @@ Text
         let titles: Vec<_> = ok.iter().map(|p| p.titel.as_str()).collect();
         assert_eq!(titles, ["m-frueh", "z-spaet", "ohne"]);
         assert!(broken.is_empty());
+    }
+
+    #[test]
+    fn a_topic_is_exam_relevant_from_two_sittings_and_half_of_them() {
+        let r = |vorkommen, von| Relevanz {
+            vorkommen,
+            von,
+            zurueckgehalten: 0,
+            art: None,
+        };
+        assert!(r(2, 4).pruefungsrelevant());
+        assert!(r(3, 5).pruefungsrelevant());
+        assert!(!r(1, 1).pruefungsrelevant(), "one sitting says little");
+        assert!(!r(2, 5).pruefungsrelevant());
+        assert!(!r(0, 0).pruefungsrelevant());
     }
 
     #[test]
