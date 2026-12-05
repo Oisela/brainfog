@@ -3263,3 +3263,79 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
     }
     assert_eq!(relevant(), [true; 3]);
 }
+
+/// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
+/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+#[test]
+fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
+    use ab::{ab_punkt, befehl, WegBefehl};
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    // Through to the end: (0,0), (0,1), (1), (2,0), end.
+    for _ in 0..5 {
+        weiter(&v, &brett, um()).unwrap();
+    }
+    assert!(stand(&v, &brett).unwrap().unwrap().fertig);
+    assert_eq!(laufender_plan(&v, &brett).unwrap(), None);
+
+    // „Von hier weiter“ at tile 1: the lesson runs again, the next Weiter is step 2.
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+        },
+        um(),
+    )
+    .unwrap();
+    let st = stand(&v, &brett).unwrap().unwrap();
+    assert!(!st.fertig);
+    let z: Vec<_> = st
+        .schritte
+        .iter()
+        .map(|s| s.weg.as_ref().unwrap().zustand)
+        .collect();
+    assert_eq!(
+        z,
+        [
+            WegZustand::Aktuell,
+            WegZustand::WarDran,
+            WegZustand::WarDran
+        ]
+    );
+    let a = weiter(&v, &brett, um()).unwrap();
+    assert!(a.starts_with("Schritt 2 von 3"), "{a}");
+    assert!(a.contains("Er ist an Kachel 2."), "{a}");
+
+    // His words: „mach die Drei nochmal“ sets the lesson at the start of three, its order again.
+    let n = befehl(&v, &brett, "Mach die Drei nochmal", um()).unwrap();
+    assert_eq!(
+        n,
+        Some(WegBefehl {
+            nummer: 3,
+            nochmal: true
+        })
+    );
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(
+        a.starts_with("Schritt 3 von 3: „Beispiel Kugel“, Teil 1 von 1"),
+        "{a}"
+    );
+    // Another sentence goes to the tutor; a tile that is not there is refused with the count.
+    assert_eq!(befehl(&v, &brett, "Warum der Sinus?", um()).unwrap(), None);
+    let f = befehl(&v, &brett, "von der Fünf weiter", um()).unwrap_err();
+    assert!(f.to_string().contains("3 Kacheln"), "{f}");
+    assert!(stand_zeile(&v, &brett)
+        .unwrap()
+        .unwrap()
+        .contains("an Kachel 3"));
+}
