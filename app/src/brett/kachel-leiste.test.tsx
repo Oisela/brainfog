@@ -145,6 +145,17 @@ describe("Leiste über der gewählten Kachel", () => {
     expect(box.querySelector('.kachel-datei[data-fuer="BILD"]')?.textContent).toBe("Strahlengang.png");
   });
 
+  it("lays the chosen tile in front of the others and lets it back on letting go (feedback 5. 12.)", async () => {
+    await tippe(stueck("GRAPH"));
+    expect(stueck("GRAPH").hasAttribute("data-vorn")).toBe(true);
+    expect(stueck("BILD").hasAttribute("data-vorn")).toBe(false);
+    await tippe(stueck("BILD"));
+    expect(stueck("GRAPH").hasAttribute("data-vorn")).toBe(false);
+    expect(stueck("BILD").hasAttribute("data-vorn")).toBe(true);
+    await taste("Escape");
+    expect(box.querySelector("[data-vorn]")).toBeNull();
+  });
+
   it("lets go of the tile on a click on the plane and with Esc (point 7)", async () => {
     await tippe(stueck("GRAPH"));
     await klick(knopf("Farbe")!);
