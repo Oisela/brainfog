@@ -5,6 +5,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { fehltModell, sprachAufnahme, type Aufnahme, type AufnahmeZustand } from "./aufnahme";
 import { fuegeInFeldEin } from "./einfuegen";
 import { Meldung } from "./meldung";
+import { MikrofonPegel } from "./MikrofonPegel";
 import "./sprache.css";
 
 /** Alt+D like Alt+T for the tutor: Strg+D and friends belong to the system or the fields. */
@@ -136,6 +137,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, aufnahme = spra
         <SymbolBild name="mikrofon" groesse={16} />
       </button>
       <Meldung>
+        {hoert && <MikrofonPegel />}
         {hoert && (
           <span className="klein gedaempft" role="status">
             {z.teil ? (

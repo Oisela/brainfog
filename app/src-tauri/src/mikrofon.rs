@@ -4,6 +4,7 @@
 //! the GTK settings, needs GStreamer plugins on the machine, and would have to carry the samples
 //! through the IPC afterwards.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -34,11 +35,26 @@ fn satz(e: cpal::Error) -> String {
     mikrofon_satz(e.kind(), &e.to_string())
 }
 
+/// The highest level (0 to 1, as the meter shows it, `lern_sprache::geraete::pegel`) that the open
+/// microphone delivered since it was last read, as the bits of an `f32`. A level is never negative,
+/// so the bits order like the numbers and `fetch_max` keeps the peak. Taken from the stream that
+/// records anyway: a second device opened for a meter could disturb dictation and the live mode.
+static SPITZE: AtomicU32 = AtomicU32::new(0);
+
+/// The peak since the last call, 0 while nothing arrives (no recording, or a microphone that is silent).
+pub fn spitze_lesen() -> f32 {
+    f32::from_bits(SPITZE.swap(0, Ordering::Relaxed))
+}
+
 /// Mixes one callback's samples to mono onto `puffer`. A full buffer takes nothing more: speech
 /// beyond the limit is lost rather than memory running out.
 pub fn sammle(puffer: &Mutex<Vec<f32>>, proben: &[f32], kanaele: usize, rate: u32) {
     let platz = MAX_SEKUNDEN as usize * rate as usize;
     let mono = lern_sprache::audio::mono(proben, kanaele);
+    SPITZE.fetch_max(
+        lern_sprache::geraete::pegel(&mono).to_bits(),
+        Ordering::Relaxed,
+    );
     let mut puffer = puffer.lock().unwrap_or_else(|e| e.into_inner());
     let frei = platz.saturating_sub(puffer.len());
     puffer.extend_from_slice(&mono[..mono.len().min(frei)]);
@@ -176,6 +192,14 @@ mod tests {
             KEIN_MIKROFON
         );
         assert!(mikrofon_satz(ErrorKind::Other, "seltsam").contains("seltsam"));
+    }
+
+    #[test]
+    fn the_peak_of_what_arrives_waits_until_it_is_read() {
+        let puffer = Mutex::new(Vec::new());
+        sammle(&puffer, &[0.25, -0.1], 1, 16_000);
+        // Other tests write to the same peak, so at least what this one delivered (sqrt of 0.25).
+        assert!(spitze_lesen() >= 0.5);
     }
 
     #[test]

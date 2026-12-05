@@ -5,6 +5,30 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schritte"],
+  "examples": [
+    {
+      "titel": "Wellengleichung aus ebenem Wellenansatz",
+      "ziel": "Zeigen, dass der Kosinusansatz die Wellengleichung löst",
+      "schritte": [
+        {
+          "formel": "$E(z, t) = E_0 \\cos(k z - \\omega t)$",
+          "erklaerung": "Ansatz: ebene Welle in Ausbreitungsrichtung $z$.",
+          "nummer": "(1)"
+        },
+        {
+          "formel": "$\\partial_z^2 E = -k^2 E, \\quad \\partial_t^2 E = -\\omega^2 E$",
+          "erklaerung": "Zweimal ableiten.",
+          "hinweis": "Kettenregel anwenden.",
+          "nummer": "(2)"
+        },
+        {
+          "formel": "$\\partial_z^2 E - \\frac{1}{c^2}\\partial_t^2 E = \\left(-k^2 + \\frac{\\omega^2}{c^2}\\right) E = 0$",
+          "erklaerung": "Gilt genau für $\\omega = c k$.",
+          "nummer": "(3)"
+        }
+      ]
+    }
+  ],
   "properties": {
     "titel": {
       "type": "string",

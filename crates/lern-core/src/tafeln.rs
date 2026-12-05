@@ -438,6 +438,21 @@ fn vorlage_laden(vault: &Vault, key: &str) -> Result<Vorlage> {
     }
 }
 
+/// A template with its example, so he sees what a tutor can build quickly (idea of 10. 11.).
+/// The tafel „Beispiel: <title>“ is made once from the schema's first `examples` entry (or data
+/// built from the schema) and found again after that.
+pub fn beispiel(vault: &Vault, key: &str, jetzt: DateTime<FixedOffset>) -> Result<Tafel> {
+    let v = vorlage_laden(vault, key)?;
+    let titel = format!("Beispiel: {}", v.schema["title"].as_str().unwrap_or(key));
+    let gleich = |t: &Tafel| t.vorlage.as_deref() == Some(key) && t.titel == titel;
+    if let Some(t) = liste(vault, None)?.into_iter().find(gleich) {
+        return Ok(t);
+    }
+    let daten = schema::beispiel(&v.schema);
+    let quelle = Quelle::Vorlage { key, daten: &daten };
+    schreiben(vault, &neu(vault, &titel, quelle, None, &[], jetzt)?)
+}
+
 /// The templates that pass their check, by key.
 pub fn vorlagen(vault: &Vault) -> Result<Vec<VorlageInfo>> {
     Ok(unterordner(&vault.path(VORLAGEN))?
