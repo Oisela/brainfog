@@ -6,7 +6,7 @@ import { leeren, werkzeug } from "./werkzeug";
  * tutor laid a moment ago goes too; one "Rückgängig" brings all of it back. Also used by the
  * exercise's "Von vorn" (UE7).
  */
-export async function leereBrett(api: BrettApi, id: string): Promise<void> {
+export async function leereBrett(api: BrettApi, id: string, beiMerke?: () => void): Promise<void> {
   const stand = await api.lesen(id);
   const weg: typeof stand.elemente = [];
   try {
@@ -18,6 +18,9 @@ export async function leereBrett(api: BrettApi, id: string): Promise<void> {
     // What went through stays, so taking it back must stay possible.
     const ids = new Set(weg.map((e) => e.id));
     const zurueck = leeren({ ...stand, elemente: weg, verbindungen: stand.verbindungen.filter((v) => ids.has(v.von) || ids.has(v.nach)) }, neueId);
-    if (zurueck) werkzeug.merke(id, zurueck.gegenteil);
+    if (zurueck) {
+      werkzeug.merke(id, zurueck.gegenteil);
+      beiMerke?.();
+    }
   }
 }

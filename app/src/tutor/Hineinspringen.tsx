@@ -51,7 +51,7 @@ export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Bl
 }
 
 /** Opens a board on the page Tutor as it was left: its overview shows the part he is at. */
-async function oeffneBrett(id: string) {
+export async function oeffneBrett(id: string) {
   const s = await whiteboardOeffnen(id);
   tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
   await freiSteuerung.frisch();
