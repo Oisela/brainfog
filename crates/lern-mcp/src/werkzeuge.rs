@@ -14,7 +14,8 @@ use lern_core::bruecke::{self, SpurNeu};
 use lern_core::index::Index;
 use lern_core::sync::{GitSync, Sync as _};
 use lern_core::{
-    altpruefung, eingang, frontmatter, lesen, pdf, pdftext, quelltext, steuerung, Id, Vault,
+    altpruefung, eingang, frontmatter, lesen, pdf, pdftext, quellenrang, quelltext, steuerung, Id,
+    Vault,
 };
 use serde_json::{json, Value};
 
@@ -169,7 +170,7 @@ impl Werkzeuge {
             .map_err(fehler("PDF-Ordner"))?
             .into_iter()
             .collect();
-        Ok(hits
+        let mut treffer: Vec<Value> = hits
             .into_iter()
             .filter_map(|h| {
                 let kopf = pdftext::kopf(&self.vault, &h.pfad)?;
@@ -186,7 +187,14 @@ impl Werkzeuge {
                     "ausschnitt": h.ausschnitt,
                 }))
             })
-            .collect())
+            .collect();
+        // QP1: the script of the reading plan before slides before the rest, whatever the search ranks.
+        let rang =
+            quellenrang::namen(&self.vault, chrono::Local::now().date_naive()).unwrap_or_default();
+        quellenrang::sortiere(&rang, &mut treffer, |t| {
+            t["quelle"].as_str().unwrap_or_default()
+        });
+        Ok(treffer)
     }
 
     /// Pages of a PDF's text, from `seite` on: at most [`PDF_SEITEN`] pages and
@@ -435,6 +443,47 @@ mod tests {
 
     fn parse(text: &str) -> Value {
         serde_json::from_str(text).unwrap()
+    }
+
+    /// QP1: the file of the reading plan comes before slides, though both hold the word.
+    #[test]
+    fn the_script_of_the_reading_plan_is_found_before_slides() {
+        use lern_core::objekte::{self, Typ};
+        let (_d, w) = setup();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        for n in ["Folien.pdf", "Hauptskript.pdf"] {
+            fs::write(drive.path().join("Optik").join(n), "pdf").unwrap();
+        }
+        pdf::ordner_hinzufuegen(&w.vault, drive.path()).unwrap();
+        for n in ["Optik/Folien.pdf", "Optik/Hauptskript.pdf"] {
+            let s = [quelltext::SeitenText {
+                seite: 3,
+                text: "Brewster-Winkel".into(),
+            }];
+            pdftext::ablegen(&w.vault, n, &s).unwrap();
+        }
+        let fach = objekte::create(&w.vault, Typ::Fach, "Optik", None).unwrap();
+        fs::write(
+            fach.path.parent().unwrap().join("leseplan.md"),
+            format!(
+                "---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: leseplan\nschema: 1\ntitel: Skript\nfach: {}\nabschnitte:\n- nr: '1'\n  titel: Eins\n  link: Hauptskript.pdf#page=1\n---\n",
+                fach.id().unwrap()
+            ),
+        )
+        .unwrap();
+        let t = parse(&w.suche("Brewster-Winkel", None).unwrap());
+        let quellen: Vec<_> = t["treffer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["quelle"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            quellen,
+            ["Optik/Hauptskript.pdf", "Optik/Folien.pdf"],
+            "{t}"
+        );
     }
 
     #[test]
