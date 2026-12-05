@@ -562,6 +562,54 @@ pub(crate) fn themen_des_fachs(vault: &Vault, fach_id: &str) -> Result<Option<Ve
     ))
 }
 
+/// [`faecher`] for the app: a topic whose stage events say nothing yet, but which was learned at
+/// the whiteboard (lessons, questions, exercises), shows that as a stage and not as untouched
+/// (feedback 5. 12., PF1: chapters 1 to 3 were done at the board and did not show). Computed from
+/// the logs on every call, never stored. Never above "A?": the confirmed A stays with the
+/// stage events, which need days between the proofs.
+pub fn faecher_mit_tafel(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Uebersicht> {
+    let mut u = faecher(vault, jetzt.date_naive())?;
+    let stand = crate::gehirn::lernstand::lernstand(vault, jetzt)?;
+    for t in u.faecher.iter_mut().flat_map(|f| f.themen.iter_mut()) {
+        let ohne_ereignis = t.stufe.is_none() && t.verteilung.gesamt() == t.verteilung.offen;
+        let Some(s) = t.id.parse::<Id>().ok().and_then(|id| stand.thema(id)) else {
+            continue;
+        };
+        if ohne_ereignis {
+            if let Some(stufe) = tafel_stufe(&stand, s) {
+                t.stufe = Some(stufe);
+                match stufe {
+                    Stufe::AVorlaeufig => t.verteilung.a_vorlaeufig += 1,
+                    _ => t.verteilung.h += 1,
+                }
+            }
+        }
+    }
+    Ok(u)
+}
+
+/// What the whiteboard evidence of a topic says: nothing without any, "A?" when it stands alone
+/// (start and worked-through task alone, or every statement sits), else "H" (seen, with help).
+fn tafel_stufe(
+    stand: &crate::gehirn::lernstand::Lernstand,
+    t: &crate::gehirn::lernstand::ThemaStand,
+) -> Option<Stufe> {
+    let belegt = t
+        .schwaechste
+        .iter()
+        .any(|k| stand.knoten(*k).is_some_and(|k| k.belege > 0));
+    if !belegt && t.anfang.gesamt + t.durchgerechnet.gesamt == 0 {
+        return None;
+    }
+    let allein = t.anfang.allein > 0 && t.durchgerechnet.allein > 0;
+    let sitzt = t.knoten > 0 && t.sitzt == t.knoten;
+    Some(if allein || sitzt {
+        Stufe::AVorlaeufig
+    } else {
+        Stufe::H
+    })
+}
+
 pub fn faecher(vault: &Vault, heute: NaiveDate) -> Result<Uebersicht> {
     let katalog = laden(vault)?;
     let stand = fortschritt::stand(&events(vault)?, mindestabstand(&katalog.herleitungen));
@@ -807,6 +855,79 @@ mod tests {
         fn uebersicht(&self, heute: &str) -> Uebersicht {
             faecher(&self.vault, day(heute)).unwrap()
         }
+    }
+
+    #[test]
+    fn a_topic_learned_at_the_whiteboard_shows_a_stage_in_the_app_overview() {
+        let f = fixture();
+        let (fach, linsen, spiegel) = (
+            "01M61H2D000000000000000F11",
+            "01M61H2D000000000000000T11",
+            "01M61H2D000000000000000T12",
+        );
+        f.fach(fach, "Optik", "");
+        f.thema(fach, linsen, "Linsen", "");
+        f.thema(fach, spiegel, "Spiegel", "");
+        let log = |e: serde_json::Value| {
+            log::append(
+                &f.vault.path("sitzungen"),
+                "pc",
+                e.as_object().unwrap().clone(),
+            )
+            .unwrap();
+        };
+        log(
+            json!({"art": "wb_plan", "brett": "B", "plan": "P1", "ablauf": "lektion",
+                   "thema": linsen, "schritte": [{"titel": "A"}], "t": "2026-11-20T10:00:00+01:00"}),
+        );
+        // With help only: seen, not alone.
+        log(
+            json!({"art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0, "teil": 0,
+                   "hilfe": 2, "thema": linsen, "t": "2026-11-20T10:10:00+01:00"}),
+        );
+        let jetzt = t("2026-11-26T12:00:00+01:00");
+        // The plain overview knows only the stage events and shows nothing yet.
+        assert!(f.uebersicht("2026-11-26").faecher[0]
+            .themen
+            .iter()
+            .all(|z| z.stufe.is_none()));
+
+        let u = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+        let zeile = |u: &Uebersicht, id: &str| {
+            u.faecher[0]
+                .themen
+                .iter()
+                .find(|z| z.id == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(zeile(&u, linsen).stufe, Some(Stufe::H));
+        assert_eq!(zeile(&u, linsen).verteilung.h, 1);
+        // Untouched stays untouched, and nothing was stored: the plain call still shows none.
+        assert_eq!(zeile(&u, spiegel).stufe, None);
+        assert!(f.uebersicht("2026-11-26").faecher[0]
+            .themen
+            .iter()
+            .all(|z| z.stufe.is_none()));
+
+        // Start and worked-through task alone: "A?", never "A".
+        log(
+            json!({"art": "wb_ansatz", "brett": "B", "plan": "P1", "schritt": 0, "teil": 0,
+                   "urteil": "allein", "hilfe": 0, "thema": linsen, "t": "2026-11-21T10:05:00+01:00"}),
+        );
+        log(
+            json!({"art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0, "teil": 0,
+                   "hilfe": 0, "thema": linsen, "t": "2026-11-21T10:10:00+01:00"}),
+        );
+        let u = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+        assert_eq!(zeile(&u, linsen).stufe, Some(Stufe::AVorlaeufig));
+
+        // A stage event wins: the legacy record is not overwritten by the derivation.
+        let knoten = "01M61H2D000000000000000K11";
+        f.knoten(knoten, "aufgabe", &[linsen], "");
+        f.stufe("2026-11-22T10:00:00+01:00", knoten, "C");
+        let u = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+        assert_eq!(zeile(&u, linsen).stufe, Some(Stufe::C));
     }
 
     fn ids(u: &Uebersicht) -> Vec<&str> {
