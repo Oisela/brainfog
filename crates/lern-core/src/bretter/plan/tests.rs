@@ -2890,3 +2890,45 @@ fn preparing_carries_the_learning_profile() {
     assert!(!a.contains("- kurz"), "{a}");
     assert!(a.contains("Hol zuerst von selbst mit `lernstand`"), "{a}");
 }
+
+/// LK2: the roles `selbst` and `probe` hand the step to him: the Variante or the probe as a task,
+/// nothing explained ahead, and the block stops there.
+#[test]
+fn the_roles_selbst_and_probe_hand_the_step_to_him() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Beispiel: Linienladung | Ladung auf einer Ebene\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n\
+        1. [beispiel] Vorgeführt\n\
+        2. [selbst] Er rechnet\n\
+        3. [probe] Zum Schluss";
+    let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a1.contains("Führ das Beispiel der Skizze ganz vor"), "{a1}");
+    assert!(a1.contains("dann geht es von selbst weiter"), "{a1}");
+    assert!(!a1.contains("halte an"), "{a1}");
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a2.contains("Rolle dieses Schritts: selbst"), "{a2}");
+    assert!(
+        a2.contains("Er ist dran: stell die Variante des Beispiels als Aufgabe"),
+        "{a2}"
+    );
+    assert!(a2.contains("erkläre nichts vorweg"), "{a2}");
+    assert!(a2.contains("Variante: Linienladung"), "{a2}");
+    assert!(a2.contains("halte an und warte auf ihn"), "{a2}");
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a3.contains("Rolle dieses Schritts: probe"), "{a3}");
+    assert!(
+        a3.contains("Stell die Probe der Skizze als Aufgabe"),
+        "{a3}"
+    );
+    assert!(a3.contains("halte an und warte auf ihn"), "{a3}");
+}
