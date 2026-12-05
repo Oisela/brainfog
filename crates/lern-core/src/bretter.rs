@@ -1952,9 +1952,10 @@ fn pruefe_eines(
             )));
         }
     }
+    let vom_tutor = ereignis.get("wer").and_then(Value::as_str) == Some("tutor");
     match art.as_str() {
         "brett_lege" => {
-            if let Some(Value::Object(el)) = ereignis.get("element") {
+            if let Some(Value::Object(el)) = ereignis.get_mut("element") {
                 if !ist_bekannt(el) {
                     return Err(nein("Diese Version kennt die `art` des Elements nicht."));
                 }
@@ -1963,10 +1964,18 @@ fn pruefe_eines(
                         "`farbe` ist accent, gruen, orange, pink, rot, ink, muted, gelb, blau, himmelblau, tuerkis, hellgruen, mint, sand, pfirsich, rosa, lila oder lavendel.",
                     ));
                 }
-                let art = el["art"].as_str().unwrap_or_default();
-                if let Some(k) = el.keys().find(|k| !bekanntes_feld(art, k)) {
+                // TW1: a field the `art` does not have (`groesse` at a `formel`) changes nothing on
+                // the board, but refusing it threw away the tutor's whole block: measured 39 of
+                // 81 s of a turn went to the block that was then written again. From the tutor it
+                // is left out. Everyone else stays refused: there it may be the field of a newer
+                // version, which this one must not drop.
+                let art = el["art"].as_str().unwrap_or_default().to_string();
+                if vom_tutor {
+                    el.retain(|k, _| bekanntes_feld(&art, k));
+                } else if let Some(k) = el.keys().find(|k| !bekanntes_feld(&art, k)) {
                     return Err(nein(&format!("`{k}` gibt es bei `{art}` nicht.")));
                 }
+                let el = &*el;
                 let (kacheln, striche) = zustand.liegend();
                 if ist_strich(el) && striche >= MAX_STRICHE {
                     return Err(nein(&format!(

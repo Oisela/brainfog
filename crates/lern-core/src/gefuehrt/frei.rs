@@ -61,6 +61,32 @@ pub struct Messung {
     pub werkzeug_runden: u32,
     /// Its tool calls in order (0.8, N3); empty where the connection does not see them as they come.
     pub aufrufe: Vec<Aufrufzeit>,
+    /// Each call of the model in the turn (TW1); empty where the connection does not see its rounds.
+    pub runden: Vec<Rundenzeit>,
+}
+
+/// One call of the model within a turn (TW1), in ms from the start of the turn like `dauer_ms`:
+/// shows whether the wait goes to the model (and how much it read and wrote) or to the tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Rundenzeit {
+    pub start_ms: u32,
+    pub ende_ms: u32,
+    /// Input tokens of the call, cached ones included: the size of the context.
+    pub kontext_tokens: u64,
+    /// Output tokens, the reasoning included.
+    pub aus_tokens: u64,
+    /// The tools this call asked for, run after it, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub werkzeuge: Vec<Werkzeugdauer>,
+}
+
+/// One tool run after a call of the model (TW1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Werkzeugdauer {
+    pub werkzeug: String,
+    pub dauer_ms: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abgelehnt: bool,
 }
 
 /// One tool call of a turn (0.8, N3), in ms from the start of the turn like `dauer_ms`: shows
@@ -218,6 +244,9 @@ impl TutorSitzung {
                 }
                 if !m.aufrufe.is_empty() {
                     felder["aufrufe"] = json!(m.aufrufe);
+                }
+                if !m.runden.is_empty() {
+                    felder["runden"] = json!(m.runden);
                 }
             }
         }
@@ -577,6 +606,7 @@ mod tests {
                     abgelehnt: false,
                 },
             ],
+            runden: Vec::new(),
         };
         c.antwort(&v, "Feld?", "A", MODELL, AUFWAND, Some(&m))
             .unwrap();
@@ -591,6 +621,55 @@ mod tests {
                 {"werkzeug": "brett_block", "start_ms": 5_000, "vorab_ms": [5_600, 5_600, 6_200]},
             ])
         );
+    }
+
+    /// TW1: the log says per call of the model how long it took, how much it read and wrote, and
+    /// how long each tool after it ran.
+    #[test]
+    fn the_answer_lists_its_rounds_with_context_and_tool_times() {
+        let (_d, v) = vault();
+        let mut c = chat(&v, &[]);
+        let m = Messung {
+            zeiten: true,
+            dauer_ms: 20_000,
+            werkzeug_runden: 1,
+            runden: vec![
+                Rundenzeit {
+                    start_ms: 100,
+                    ende_ms: 12_000,
+                    kontext_tokens: 66_000,
+                    aus_tokens: 990,
+                    werkzeuge: vec![Werkzeugdauer {
+                        werkzeug: "suche".into(),
+                        dauer_ms: 7_000,
+                        abgelehnt: false,
+                    }],
+                },
+                Rundenzeit {
+                    start_ms: 19_000,
+                    ende_ms: 20_000,
+                    kontext_tokens: 68_000,
+                    aus_tokens: 120,
+                    werkzeuge: Vec::new(),
+                },
+            ],
+            ..Messung::default()
+        };
+        c.antwort(&v, "Feld?", "A", MODELL, AUFWAND, Some(&m))
+            .unwrap();
+        let tutor = ereignisse(&v)
+            .into_iter()
+            .find(|z| z.get("rolle").and_then(|r| r.as_str()) == Some("tutor"))
+            .unwrap();
+        assert_eq!(
+            tutor["runden"],
+            json!([
+                {"start_ms": 100, "ende_ms": 12_000, "kontext_tokens": 66_000, "aus_tokens": 990,
+                 "werkzeuge": [{"werkzeug": "suche", "dauer_ms": 7_000}]},
+                {"start_ms": 19_000, "ende_ms": 20_000, "kontext_tokens": 68_000, "aus_tokens": 120},
+            ])
+        );
+        assert!(tutor.get("aufrufe").is_none());
     }
 
     /// MA2: the model the connection reported stays in the log, so every answer shows it again
@@ -662,6 +741,7 @@ mod tests {
             erstes_wort_ms: Some(4_200),
             werkzeug_runden: 2,
             aufrufe: Vec::new(),
+            runden: Vec::new(),
         };
         // Its write fails: written later, it has no measurement of the call that saved it.
         let ordner = d.path().join("sitzungen");
