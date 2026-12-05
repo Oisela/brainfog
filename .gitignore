@@ -16,3 +16,6 @@ import/
 __pycache__/
 # Evidence file of scripts/sandbox-selbsttest.sh (scripts/bau/pruefe-alles.sh writes it to the repo root)
 /sandbox-nachweis.json
+
+# tsc output (a `tsc -b` without --noEmit writes it)
+*.tsbuildinfo

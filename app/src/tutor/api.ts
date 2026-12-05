@@ -24,6 +24,11 @@ export function tutorBudgetSetzen(budgetUsd: number, zeitraum: BudgetZeitraum | 
   return invoke<Budgetstand>("tutor_budget_setzen", { budgetUsd, zeitraum });
 }
 
+/** Where the period starts: weekday 1 to 7 (Monday first) or day of the month 1 to 28; `null` is the default. */
+export function tutorZeitraumStartSetzen(start: number | null): Promise<Budgetstand> {
+  return invoke<Budgetstand>("tutor_zeitraum_start_setzen", { start });
+}
+
 /** The limit of one connection on top of the total; `null` removes it. */
 export function tutorBudgetVerbindungSetzen(id: string, budgetUsd: number | null): Promise<Budgetstand> {
   return invoke<Budgetstand>("tutor_budget_verbindung_setzen", { id, budgetUsd });

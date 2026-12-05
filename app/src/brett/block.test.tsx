@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettApi } from "./api";
-import { falscheAntworten, imBlock, lesezeit, letzterBlock, nachsehen, offeneFrage, offenesGespraech, stelleKiste } from "./block";
+import { falscheAntworten, imBlock, lesezeit, letzterBlock, mausStelle, nachsehen, offeneFrage, offenesGespraech, stelleKiste, zeichenBleiben } from "./block";
 import { chat, meldeSprecher, spricht } from "./chat";
 import { BrettAbspielen, gespielteBloecke } from "./BrettAbspielen";
 import { BrettFenster } from "./BrettFenster";
@@ -212,6 +212,14 @@ describe("Block: was offen ist und was zu sehen ist", () => {
     expect(r1(2)).toBe(STAND.elemente[1]);
   });
 
+  it("shows the rows of a formula tile one by one as its steps come (FG1)", () => {
+    const f = (t: string) => ({ formel: `$${t}$`, herkunft: "hergeleitet" as const });
+    const stand: BrettStand = { ...STAND, elemente: [{ art: "formel", id: "F", zeilen: [f("a"), f("b"), f("c")], wer: "tutor", x: 0, y: 0 }] };
+    const block: Block = { id: "BL5", kacheln: ["F"], schritte: [0, 1, 2].map((zeile) => ({ kachel: "F", zeile })) };
+    const zeilen = (n: number) => imBlock(stand, block, n).elemente.map((e) => (e.art === "formel" ? e.zeilen?.length : 0));
+    expect([1, 2, 3].map((n) => zeilen(n)[0])).toEqual([1, 2, 3]);
+  });
+
   it("leaves tiles whole that a block only points at", () => {
     // Nothing new (`kacheln` empty): every step just points, so nothing hides and no line is cut.
     const zeigt: Block = { id: "BL3", kacheln: [], schritte: [{ kachel: "R2" }, { kachel: "R1", zeile: 1 }, { kachel: "ALT" }] };
@@ -316,6 +324,17 @@ describe("Block abspielen", () => {
     expect(box.querySelector(".brett-zeichen")).toBeNull();
     // The tiles stay.
     expect(da()).toEqual(["ALT", "R1", "R2"]);
+  });
+
+  it("keeps the tutor's mouse in every step, with signs or without, and at the end of the block (UZ1)", async () => {
+    await zeige();
+    const maus = () => box.querySelector(".brett-mausbahn .brett-maus");
+    expect(maus()).not.toBeNull();
+    for (let i = 0; i < 4; i++) {
+      await vor(s(i));
+      expect(maus()).not.toBeNull();
+    }
+    expect(box.querySelector(".brett-zeichen")).toBeNull();
   });
 
   it("lets the signs wait for the line they point into, and stand on through the next step at the same tile (overall view 0.6, finding 3)", async () => {
@@ -914,5 +933,29 @@ describe("Block abspielen", () => {
     expect(chat.zustand().frage).toBeNull();
     expect(chat.zustand().satz).toBeNull();
     root = createRoot(box);
+  });
+});
+
+describe("Zeichen und Maus über die Schritte (UZ1)", () => {
+  const kreis = (marke: string) => ({ art: "kreis" as const, stelle: { kachel: "R", zeile: 0, marke } });
+  const schritte = [
+    { kachel: "R", zeile: 0, zeiger: [kreis("t-a")] },
+    { kachel: "R", zeiger: [{ art: "pfeil" as const, stelle: { kachel: "R" }, nach: { kachel: "S" } }] },
+    { kachel: "R", zeiger: [kreis("t-b")] },
+    { kachel: "S", zeile: 2, satz: "Ohne Zeichen." },
+  ];
+
+  it("lets a step's signs stand on at the same tile, but a new circle there makes the old go first", () => {
+    expect(zeichenBleiben(schritte, 1)).toBe(true);
+    expect(zeichenBleiben(schritte, 2)).toBe(false);
+    expect(zeichenBleiben(schritte, 3)).toBe(false);
+    expect(zeichenBleiben(schritte, 4)).toBe(false);
+  });
+
+  it("points the mouse at the first sign, without one at the line or tile the step talks about", () => {
+    expect(mausStelle(schritte, 1)).toEqual(kreis("t-a").stelle);
+    expect(mausStelle(schritte, 4)).toEqual({ kachel: "S", zeile: 2 });
+    expect(mausStelle([{ kachel: "S" }], 1)).toEqual({ kachel: "S" });
+    expect(mausStelle(schritte, 9)).toBeNull();
   });
 });

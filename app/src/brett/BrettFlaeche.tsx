@@ -333,7 +333,7 @@ export function BrettFlaeche({
       const voll = new Map(ganz?.elemente.map((e) => [e.id, e]));
       const fehlen = (e: BrettLiegend) => {
         const g = voll.get(e.id);
-        return g && "zeilen" in g && "zeilen" in e ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
+        return g && "zeilen" in g && "zeilen" in e && g.zeilen && e.zeilen ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
       };
       const fehlt = new Map(elemente.map((e) => [e.id, fehlen(e)]));
       const platz = new Map<string, Kiste>();
@@ -484,6 +484,10 @@ export function BrettFlaeche({
     if (!wahl) setMehr([]);
   }, [wahl]);
   const gewaehlte = wahl ? [wahl, ...mehr.filter((id) => id !== wahl)] : [];
+  // The rectangle he pulls on the empty plane with Shift (BR2), in world pixels; what it touches is chosen.
+  const [auswahl, setAuswahl] = useState<{ zeiger: number; a: [number, number]; b: [number, number] } | null>(null);
+  const auswahlRef = useRef(auswahl);
+  auswahlRef.current = auswahl;
   // The right-click menu (0.8.9, A6): on screen in the room, `welt` the place under the pointer.
   const [menue, setMenue] = useState<{ links: number; oben: number; welt: [number, number]; inhalt: Inhalt } | null>(null);
   const [ausrichten, setAusrichten] = useState({ raster: false, objekte: false });
@@ -749,13 +753,23 @@ export function BrettFlaeche({
       const p = inWelt(e.clientX, e.clientY);
       return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id });
     }
+    // Shift and a drag on the empty plane pulls a rectangle instead of moving the plane (BR2).
+    if (wz === "schieben" && aendern && e.shiftKey && !ziel && zeiger.current.size === 0) {
+      e.preventDefault();
+      const p = inWelt(e.clientX, e.clientY);
+      auswahlRef.current = { zeiger: e.pointerId, a: p, b: p };
+      return setAuswahl(auswahlRef.current);
+    }
     const el = wz === "schieben" && ziel && aendern && !zug.current && zeiger.current.size === 0 ? elemente.find((x) => x.id === ziel.dataset.id) : undefined;
     if (el && SCHIEBBAR.has(el.art) && !teilEinerSkizze(el, elemente) && (!AM_TITEL.has(el.art) || (e.target as Element).closest(".brett-kasten-titel, .brett-dreid-titel, .brett-gruppe-titel"))) {
       // From where it is shown: once he moved it, the log has the place he saw.
       const groesse = !!(e.target as Element).closest(".brett-ausschnitt-groesse");
       // Dragged out over the PDF beside the board, the corner would select its text on the way.
       if (groesse) e.preventDefault();
-      const mit = istGruppe(el) ? mitglieder(el.id, kisten).flatMap((id) => elemente.filter((x) => x.id === id).map(amPlatz)) : [];
+      const imGruppe = istGruppe(el) ? mitglieder(el.id, kisten) : [];
+      // Several chosen (Shift and click or a rectangle): the dragged one takes the others along (BR2).
+      const andere = gewaehlte.includes(el.id) ? gewaehlte.filter((i) => i !== el.id && !imGruppe.includes(i)) : [];
+      const mit = [...imGruppe, ...andere].flatMap((id) => elemente.filter((x) => x.id === id && SCHIEBBAR.has(x.art)).map(amPlatz));
       zug.current = { el: amPlatz(el), zeiger: e.pointerId, start: [e.clientX, e.clientY], groesse, mit };
       return;
     }
@@ -800,6 +814,11 @@ export function BrettFlaeche({
       if (e.buttons & 1) radiere(e);
       return;
     }
+    const au = auswahlRef.current;
+    if (au?.zeiger === e.pointerId) {
+      auswahlRef.current = { ...au, b: inWelt(e.clientX, e.clientY) };
+      return setAuswahl(auswahlRef.current);
+    }
     const z = zug.current;
     if (z?.zeiger === e.pointerId) {
       const [dx, dy] = zugWeg(z, e);
@@ -820,6 +839,22 @@ export function BrettFlaeche({
     } else setze((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
   };
   const los = (e: PointerEvent) => {
+    const au = auswahlRef.current;
+    if (au?.zeiger === e.pointerId) {
+      auswahlRef.current = null;
+      setAuswahl(null);
+      if (e.type !== "pointerup") return;
+      const [x0, x1] = [Math.min(au.a[0], au.b[0]), Math.max(au.a[0], au.b[0])];
+      const [y0, y1] = [Math.min(au.a[1], au.b[1]), Math.max(au.a[1], au.b[1])];
+      // Every tile the rectangle touches, strokes left out (they have no tile bar); none clears the choice.
+      const ids = elemente.filter((el) => {
+        const k = kisten.get(el.id);
+        return el.art !== "strich" && k && k.x <= x1 && k.x + k.b >= x0 && k.y <= y1 && k.y + k.h >= y0;
+      }).map((el) => el.id);
+      setWahl(ids[0] ?? null);
+      setMehr(ids.slice(1));
+      return;
+    }
     // A click without a drag chooses the tile under it, or none on the plane.
     const d = druck.current;
     if (d?.zeiger === e.pointerId) {
@@ -897,6 +932,13 @@ export function BrettFlaeche({
     if ((kachel || verbindung) && (e.key === "Escape" || e.key === "Delete")) {
       e.preventDefault();
       if (e.key === "Escape") return setWahl(null);
+      // Several chosen: all of his go in one step, one "Rückgängig" takes them back (BR2).
+      if (kachel && gewaehlte.length > 1) {
+        const eigene = elemente.filter((x) => gewaehlte.includes(x.id) && x.wer === "ich");
+        if (eigene.length < gewaehlte.length) setHinweis(NUR_EIGENES);
+        setWahl(null);
+        return schreibeAlle(eigene.map((x) => ({ art: "brett_weg", wer: "ich", id: x.id })));
+      }
       return kachel ? entferne(kachel) : loescheVerbindung();
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && aendern) {
@@ -974,11 +1016,8 @@ export function BrettFlaeche({
     const titel = ziel.closest(".brett-gruppe-titel")?.closest<HTMLElement>("[data-id]")?.dataset.id;
     const gruppe = titel ? elemente.find((x) => x.id === titel) : undefined;
     if (gruppe && istGruppe(gruppe)) return benenne(gruppe as unknown as GruppeEl);
-    if (ziel.closest("[data-id], [data-ziehe], button, input")) return;
-    const [x, y] = inWelt(e.clientX, e.clientY);
-    // On a whiteboard with a Cortex a double click lays a new card like "Karte hinzufügen" (point 29).
-    if (stand.cortex) return karteHier(x, y);
-    setEntwurf({ x, y });
+    // An empty spot does nothing on a double click (feedback 5. 12., KD1): a note comes from the
+    // tool or the menu, never from a slip of the finger.
   };
   const benenne = (g: GruppeEl) => setEntwurf({ x: g.x * EINHEIT, y: g.y * EINHEIT, text: g.titel ?? GRUPPE, id: g.id, gruppe: true });
   // A new card at world pixel (x, y), at once to write in (point 29); its file lies beside the whiteboard.
@@ -1304,6 +1343,13 @@ export function BrettFlaeche({
               </span>
             );
           })}
+          {auswahl && (
+            <div
+              className="brett-auswahl"
+              data-testid="brett-auswahl"
+              style={{ left: Math.min(auswahl.a[0], auswahl.b[0]), top: Math.min(auswahl.a[1], auswahl.b[1]), width: Math.abs(auswahl.a[0] - auswahl.b[0]), height: Math.abs(auswahl.a[1] - auswahl.b[1]) }}
+            />
+          )}
           <div className="brett-ebene">
             {dazu?.(kisten)}
             {/* The button at a tile asks whether it has a frame (I1). */}

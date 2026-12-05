@@ -118,6 +118,8 @@ export interface LiveApi {
    */
   sprich(satz: string, seitMs?: number, istQuittung?: boolean): Promise<void>;
   still(): Promise<void>;
+  /** Holds the voice where it is, or lets it go on from there (VP1). */
+  pause?(an: boolean): Promise<void>;
   /** Has the shell make these sentences once and keep them, so they play without waiting. */
   vorbereiten?(saetze: string[]): Promise<void>;
   /** Pre-synthesizes one upcoming sentence while the previous sentence plays (0.8.14, LV1). */
@@ -138,6 +140,7 @@ export const tauriLiveApi: LiveApi = {
   stopp: () => invoke("live_stopp"),
   sprich: (satz, seitMs, istQuittung) => invoke("stimme_sprich", { satz, seitMs, istQuittung }),
   still: () => invoke("stimme_still"),
+  pause: (an) => invoke("stimme_pause", { an }),
   vorbereiten: (saetze) => invoke("stimme_vorbereiten", { saetze }),
   vorladen: (satz) => invoke("stimme_vorladen", { satz }),
 };

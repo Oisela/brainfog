@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrettStand } from "../../../../typen/BrettStand";
+import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
+import { BrettKontext } from "../karten";
 import { LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
@@ -111,6 +113,25 @@ describe("Kachel loesungsblatt", () => {
     await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
     expect(alle(".lb-verdeckt")).toHaveLength(0);
     expect(box.querySelector(".lb-aufdecken")).toBeNull();
+  });
+
+  it("UK1: the foot of the solution tile carries the buttons of the exercise, for the board it lies on", async () => {
+    const weg = fuelle("loesung", ({ brett, verdeckt }) => <button type="button" data-brett={brett}>{verdeckt ? "Decke" : "Hilfe"}</button>);
+    try {
+      const stand = { id: "B7", elemente: [], verbindungen: [] } as unknown as BrettStand;
+      await act(async () =>
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={el} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        ),
+      );
+      const knopf = q(".brett-loesungsblatt .lb-uebung button");
+      expect(knopf.textContent).toBe("Hilfe");
+      expect(knopf.dataset.brett).toBe("B7");
+    } finally {
+      weg();
+    }
   });
 
   it("0.8.21, A2b, test point 10: he writes a note with LaTeX at a line; it is the core's, set while he types", async () => {

@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
-import { Text } from "../karten";
+import { OrtMarke } from "../loesungsort";
+import { BrettKontext, Text } from "../karten";
+import { Steckplatz } from "../../design/steckplatz";
 import { pdfLeiste } from "../pdf-leiste";
 import "./loesungsblatt.css";
 
@@ -127,6 +129,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [gespeichert, setGespeichert] = useState<{ art: "laeuft" } | { art: "da"; pfad: string } | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
   const [deckt, setDeckt] = useState(false);
+  const brett = useContext(BrettKontext)?.id ?? null;
 
   useEffect(() => {
     let nr = 0;
@@ -253,28 +256,33 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => setLage({ art: "da", blatt: b })),
         }}
       />
-      {naechste && (
-        // LZ1: the whole solution lies covered; one click opens the next stage and counts as help.
-        <button
-          type="button"
-          className="lb-aufdecken"
-          disabled={deckt}
-          title="Deckt die nächste Stufe der Lösung auf. Zählt als Hilfe."
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            setDeckt(true);
-            setPdfFehler(null);
-            loesungsblattAufdecken(blatt.id)
-              .then(
-                (b) => setLage({ art: "da", blatt: b }),
-                (e) => setPdfFehler(String(e)),
-              )
-              .finally(() => setDeckt(false));
-          }}
-        >
-          {deckt ? "…" : `Nächste Stufe aufdecken (${SCHICHT[naechste.schicht ?? "zwischen"]})`}
-        </button>
-      )}
+      {/* UK1: the exercise's buttons (Hilfe, Theorie) sit on the solution itself. */}
+      <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
+        <OrtMarke art="fuss" brett={brett} />
+        <Steckplatz platz="loesung" brett={brett} verdeckt={false} />
+        {naechste && (
+          // LZ1: the whole solution lies covered; one click opens the next stage and counts as help.
+          <button
+            type="button"
+            className="lb-aufdecken"
+            disabled={deckt}
+            title="Deckt die nächste Stufe der Lösung auf. Zählt als Hilfe."
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setDeckt(true);
+              setPdfFehler(null);
+              loesungsblattAufdecken(blatt.id)
+                .then(
+                  (b) => setLage({ art: "da", blatt: b }),
+                  (e) => setPdfFehler(String(e)),
+                )
+                .finally(() => setDeckt(false));
+            }}
+          >
+            {deckt ? "…" : `Nächste Stufe aufdecken (${SCHICHT[naechste.schicht ?? "zwischen"]})`}
+          </button>
+        )}
+      </div>
       {gespeichert?.art === "da" && <p className="lb-gespeichert">Gespeichert: {gespeichert.pfad}</p>}
       {pdfFehler && <p className="fehler">{pdfFehler}</p>}
       {pdf && (
