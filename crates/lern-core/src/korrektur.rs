@@ -468,6 +468,7 @@ mod tests {
                 titel: None,
                 quelle: None,
                 link: None,
+                ausschnitt: None,
                 kapitel: vec![],
                 lektionen: vec![],
                 altaufgaben: vec![Altaufgabe {

@@ -136,6 +136,21 @@ fn schema_kette_bewerten() -> Value {
     })
 }
 
+fn schema_nachuebung_bewerten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "probe": {"type": "string", "description": "Probeprüfung aus dem Auftrag"},
+            "nr": {"type": "string", "description": "Teilaufgabe aus dem Auftrag"},
+            "urteil": {"type": "string", "enum": ["allein", "nachfrage", "korrigiert"]},
+            "brett": {"type": "string", "description": "nur beim Ansatz: ID des Whiteboards aus dem Auftrag"},
+            "satz": {"type": "string", "description": "nur beim Ansatz: sein Satz, wörtlich"},
+            "trocken": trocken(),
+        },
+        "required": ["probe", "nr", "urteil"],
+    })
+}
+
 fn schema_lektion_starten() -> Value {
     json!({
         "type": "object",
@@ -394,6 +409,15 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        Antwort auf einen Schritt, `allein`, `nachfrage` oder `korrigiert`. Das \
                        Programm zählt es; die App stellt den nächsten Schritt.",
         schema: schema_kette_bewerten,
+    },
+    Werkzeug {
+        name: "nachuebung_bewerten",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nur bei einer Nachübung zu einem Fehler der Probeprüfung, wenn der Auftrag \
+                       es sagt: dein Urteil über seine Antwort auf deine kurze Variante, \
+                       `allein`, `nachfrage` oder `korrigiert`. Das Programm bucht es in die \
+                       Karten-Kette und in den Lernstand der Aufgabenfamilie.",
+        schema: schema_nachuebung_bewerten,
     },
     Werkzeug {
         name: "lektion_starten",

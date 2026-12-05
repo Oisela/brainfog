@@ -217,6 +217,7 @@ impl SatzPruefung {
                             "art": {"type": "string", "enum": ["komma", "zeichen", "gross", "grammatik", "satz"]},
                             "frage": {"type": "string"},
                             "richtig": {"type": "string"},
+                            "hinter": {"type": "string", "description": "nur wenn genau ein Wort an einen anderen Platz im Satz gehört: das Wort, hinter das es gehört"},
                         },
                     }}}),
                     &["befunde"],
@@ -255,6 +256,9 @@ impl SatzPruefung {
             {
                 continue;
             }
+            let nach = (art == Art::Grammatik)
+                .then(|| wort_nach(&self.satz, at, len, &e["hinter"]))
+                .flatten();
             out.push(Finding {
                 at,
                 len,
@@ -262,6 +266,7 @@ impl SatzPruefung {
                 art,
                 frage,
                 right: richtig,
+                nach,
             });
             if out.len() == MAX_BEFUNDE {
                 break;
@@ -269,6 +274,25 @@ impl SatzPruefung {
         }
         Ok(out)
     }
+}
+
+/// Where a single word moves to (SW1): behind `hinter`, another word of the same sentence that
+/// stands there once. `None` if the spot is no single word, or the place is in the word itself or
+/// right behind the word before it (that changes nothing); the finding then stays a plain
+/// grammar mark.
+fn wort_nach(satz: &str, at: u32, len: u32, hinter: &Value) -> Option<u32> {
+    let hinter = zeile(hinter, MAX_WORT)?;
+    let u: Vec<u16> = satz.encode_utf16().collect();
+    let wort = String::from_utf16(u.get(at as usize..(at + len) as usize)?).ok()?;
+    if wort.contains(char::is_whitespace) || hinter.contains(char::is_whitespace) {
+        return None;
+    }
+    let (h_at, h_len) = finde(satz, &hinter)?;
+    let nach = h_at + h_len;
+    // The blank before the word belongs to it: behind its predecessor is where it stands.
+    let davor = String::from_utf16(&u[..at as usize]).ok()?;
+    let lueck = (davor.encode_utf16().count() - davor.trim_end().encode_utf16().count()) as u32;
+    (nach < at - lueck || nach > at + len).then_some(nach)
 }
 
 // --- the whole text -----------------------------------------------------------------------
@@ -543,6 +567,8 @@ impl PunkteVorschlag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schreiben::Findings;
+    use std::collections::HashMap;
 
     fn vault() -> (tempfile::TempDir, Vault) {
         let d = tempfile::tempdir().unwrap();
@@ -616,6 +642,40 @@ mod tests {
         // A fine sentence is an empty list, no list is an error.
         assert!(p.annehmen(&json!({"befunde": []})).unwrap().is_empty());
         assert!(p.annehmen(&json!({"x": 1})).is_err());
+    }
+
+    #[test]
+    fn a_word_in_the_wrong_place_gets_its_new_place_from_the_core() {
+        let (_d, v) = vault();
+        let t = "Ich habe gestern das Buch gelesen.";
+        let p = SatzPruefung::neu(&v, t, "").unwrap();
+        let g = |stelle: &str, hinter: &str, art: &str| {
+            p.annehmen(&json!({"befunde": [
+                {"stelle": stelle, "art": art, "frage": "Wann?", "richtig": "r", "hinter": hinter},
+            ]}))
+            .unwrap()
+            .remove(0)
+            .nach
+        };
+        // Behind „Buch“: the end of „Buch“ in UTF-16.
+        assert_eq!(g("gestern", "Buch", "grammatik"), Some(25));
+        // Forward works too; behind its own predecessor, in itself, two words, unknown, or not
+        // grammar: no move, the finding stays a plain mark.
+        assert_eq!(g("gelesen", "habe", "grammatik"), Some(8));
+        assert_eq!(g("gestern", "habe", "grammatik"), None);
+        assert_eq!(g("gestern", "gestern", "grammatik"), None);
+        assert_eq!(g("das Buch", "gelesen", "grammatik"), None);
+        assert_eq!(g("gestern", "Auto", "grammatik"), None);
+        assert_eq!(g("gestern", "Buch", "komma"), None);
+        // The core places the mark and its place in the text.
+        let f: Findings = [(t.to_string(), p.annehmen(&json!({"befunde": [
+            {"stelle": "gestern", "art": "grammatik", "frage": "Wann?", "richtig": "r", "hinter": "Buch"},
+        ]})).unwrap())]
+        .into();
+        let text = format!("Davor. {t}");
+        let alle = crate::schreiben::marks(&text, &HashMap::new(), &f, None, true);
+        let m = alle.iter().find(|m| m.nach.is_some()).unwrap();
+        assert_eq!((m.start, m.end, m.nach), (16, 23, Some(32)));
     }
 
     #[test]
@@ -704,7 +764,7 @@ mod tests {
     fn a_prompt_file_in_the_vault_overrides_the_bundled_one() {
         let (_d, v) = vault();
         let standard = SatzPruefung::neu(&v, "Ein Satz.", "").unwrap();
-        assert_eq!(standard.rufen.prompt.version, 1);
+        assert_eq!(standard.rufen.prompt.version, 2);
         assert!(standard.rufen.prompt.datei.is_none());
     }
 }
