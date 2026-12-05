@@ -1041,7 +1041,9 @@ pub(crate) async fn frage_runde(
             Ok(_) => {
                 let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
             }
-            Err(f) => e.warnungen.push(format!("Die Formel ließ sich nicht aufs Brett legen: {f}")),
+            Err(f) => e
+                .warnungen
+                .push(format!("Die Formel ließ sich nicht aufs Brett legen: {f}")),
         }
     }
     let lektion = bretter::plan::lektion_im_chat(&vault).ok().flatten();
