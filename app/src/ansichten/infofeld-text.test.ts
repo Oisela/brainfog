@@ -26,10 +26,10 @@ describe("words of the info field", () => {
   });
 
   it("shows the credit in the form of the budget", () => {
-    expect(guthabenText({ budget_usd: 10, ausgegeben_usd: 2.584, rest_usd: 7.416, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("7,42 $ von 10 $");
-    expect(guthabenText({ budget_usd: 2.5, ausgegeben_usd: 0, rest_usd: 2.5, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("2,50 $ von 2,50 $");
-    expect(guthabenText({ budget_usd: 5, ausgegeben_usd: 1, rest_usd: 4, zeitraum: "woche", budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("4,00 $ von 5 $ diese Woche");
-    expect(guthabenText({ budget_usd: 5, ausgegeben_usd: 1, rest_usd: 4, zeitraum: "monat", budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("4,00 $ von 5 $ diesen Monat");
+    expect(guthabenText({ budget_usd: 10, ausgegeben_usd: 2.584, rest_usd: 7.416, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("7,42 $ von 10 $");
+    expect(guthabenText({ budget_usd: 2.5, ausgegeben_usd: 0, rest_usd: 2.5, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("2,50 $ von 2,50 $");
+    expect(guthabenText({ budget_usd: 5, ausgegeben_usd: 1, rest_usd: 4, zeitraum: "woche", zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("4,00 $ von 5 $ diese Woche");
+    expect(guthabenText({ budget_usd: 5, ausgegeben_usd: 1, rest_usd: 4, zeitraum: "monat", zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} })).toBe("4,00 $ von 5 $ diesen Monat");
   });
 
   it("gives the weather in one line, also without a range", () => {
