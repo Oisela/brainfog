@@ -161,6 +161,10 @@ describe("dialog and round button", () => {
   const knopf = (name: string) =>
     Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim().startsWith(name) || b.getAttribute("aria-label") === name)!;
 
+  /** Sending goes on after the click (picture, then the call): wait for the n-th call, not for a fixed time. */
+  const bisAufruf = (n: number) =>
+    vi.waitFor(() => expect(vi.mocked(feedbackSenden)).toHaveBeenCalledTimes(n), { timeout: 5000 });
+
   it("renders the round button, opens the dialog with the field ready and no capture yet", async () => {
     const symbol = document.querySelector(".feedback-symbol")!;
     expect(symbol).not.toBeNull();
@@ -189,6 +193,7 @@ describe("dialog and round button", () => {
     szene = "TkVV";
     await act(async () => symbol().click());
     await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
     expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.screenshot).toBe("TkVV");
     // And the next feedback gets its own scene too.
     await act(async () => new Promise((r) => setTimeout(r, 1600)));
@@ -196,6 +201,7 @@ describe("dialog and round button", () => {
     await act(async () => symbol().click());
     await tippe("Zweites");
     await act(async () => knopf("Senden").click());
+    await bisAufruf(2);
     expect(vi.mocked(feedbackSenden).mock.calls[1][3]?.screenshot).toBe("RFJJVFQ=");
   });
 
@@ -209,8 +215,8 @@ describe("dialog and round button", () => {
       feld.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
     expect(aufnahme).toHaveBeenCalledTimes(1);
-    expect(feedbackSenden).toHaveBeenCalledTimes(1);
     const [text, sperrt, kontext, anhang] = vi.mocked(feedbackSenden).mock.calls[0];
     expect(text.startsWith("Knöpfe ungleich hoch\n\n## Debug\n\n- Zeit: ")).toBe(true);
     expect(sperrt).toBe(false);
@@ -234,8 +240,7 @@ describe("dialog and round button", () => {
       await oeffne();
       await tippe("Langsam");
       await act(async () => knopf("Senden").click());
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
-      expect(feedbackSenden).toHaveBeenCalledTimes(1);
+      await bisAufruf(1);
       expect(document.querySelector(".feedback")).toBeNull();
       await act(async () => fertig("eingang/feedback/x.md"));
       expect(document.querySelector(".feedback")).toBeNull();
@@ -246,8 +251,8 @@ describe("dialog and round button", () => {
       await oeffne();
       await tippe("Geht verloren?");
       await act(async () => knopf("Senden").click());
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
-      expect(document.querySelector(".feedback")).not.toBeNull();
+      await bisAufruf(1);
+      await vi.waitFor(() => expect(document.querySelector(".feedback")).not.toBeNull(), { timeout: 5000 });
       expect(feldText()).toBe("Geht verloren?");
       expect(document.querySelector("[data-testid=feedback-status]")!.textContent).toContain("Kein Vault geöffnet.");
     });
@@ -261,11 +266,12 @@ describe("dialog and round button", () => {
       await oeffne();
       await tippe("Zwei");
       await act(async () => knopf("Senden").click());
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      await bisAufruf(1);
       // The second waits for the first.
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
       expect(feedbackSenden).toHaveBeenCalledTimes(1);
       await act(async () => ersterFertig("a"));
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      await bisAufruf(2);
       const texte = vi.mocked(feedbackSenden).mock.calls.map((c) => c[0].split("\n")[0]);
       expect(texte).toEqual(["Eins", "Zwei"]);
     });
@@ -283,12 +289,14 @@ describe("dialog and round button", () => {
       });
     await tippe("Klappt");
     await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
     expect(vi.mocked(feedbackSenden).mock.calls[0][2].neuerung).toBe("bau-bereich");
     // The thank-you closes the dialog after a moment; a new one from the round button has no reference.
-    await act(async () => new Promise((r) => setTimeout(r, 1600)));
+    await vi.waitFor(() => expect(document.querySelector(".feedback-symbol")).not.toBeNull(), { timeout: 5000 });
     await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
     await tippe("Anderes");
     await act(async () => knopf("Senden").click());
+    await bisAufruf(2);
     expect(vi.mocked(feedbackSenden).mock.calls[1][2].neuerung).toBeNull();
   });
 
@@ -358,6 +366,7 @@ describe("dialog and round button", () => {
       feld.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
     expect(aufnahme).toHaveBeenCalledTimes(1);
     expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.markierungen).toHaveLength(1);
   });

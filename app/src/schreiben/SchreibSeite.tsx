@@ -66,6 +66,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   );
   // The editor's handle: the microphone in the coach line dictates into it.
   const griff = useRef<EditorGriff | null>(null);
+  const [lesen, setLesen] = useState(false);
   const ueben = useUeben(rand === "ueben", fehlerZahl);
   const erweiterungen = useMemo(() => [textMelder(setText), steuerung.erweiterung], [steuerung]);
   const zeile = liste?.notizen.find((n) => n.id === id);
@@ -143,6 +144,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         erweiterungen={erweiterungen}
         griff={griff}
         ohneDiktat
+        onLesen={setLesen}
         kopf={kopf}
         gliederung={gliederung}
         onGliederung={() => setGliederung((g) => !g)}
@@ -175,7 +177,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         onUeberdenken={() => void steuerung.ueberdenke(id)}
         wort={wort}
         onWortStimmt={() => void steuerung.wortStimmt()}
-        diktat={<DiktatKnopf ziel={() => griff.current?.wurzel() ?? null} onText={(t) => griff.current?.einfuegen(t)} />}
+        diktat={<DiktatKnopf ziel={() => griff.current?.wurzel() ?? null} deaktiviert={lesen} onText={(t) => griff.current?.einfuegen(t)} />}
         rand={rand}
         onRand={waehleRand}
         verlangt={auftrag && grenzenText(auftrag.auftrag.woerter_min, auftrag.auftrag.woerter_max)}

@@ -96,6 +96,8 @@ interface Props {
   griff?: RefObject<EditorGriff | null>;
   /** No microphone in the tab row: the parent shows one. */
   ohneDiktat?: boolean;
+  /** The page switched to or from reading: a microphone outside must not dictate into a hidden editor. */
+  onLesen?: (lesen: boolean) => void;
 }
 
 /** One note as a whole page: title, properties, and the text in one sheet, saved while writing. */
@@ -114,6 +116,7 @@ export function Seite({
   onSuche,
   griff: fremderGriff,
   ohneDiktat = false,
+  onLesen,
 }: Props) {
   const { lernpfad, oeffneFach, oeffneKnoten } = useNavigation();
   const [seite, setSeite] = useState<NotizSeite | null>(null);
@@ -133,6 +136,7 @@ export function Seite({
   // Renaming by hand (ST2): no field over the text, but the menu still has „Umbenennen …“.
   const [neuerTitel, setNeuerTitel] = useState<string | null>(null);
   const [lesen, setLesen] = useState(false);
+  useEffect(() => onLesen?.(lesen), [lesen, onLesen]);
   // Suggestions: one link between editor and list per note, its extension before the given ones.
   const vorschlaege = useMemo(() => vorschlagSteuerung(), [id]);
   const alleErweiterungen = useMemo(
