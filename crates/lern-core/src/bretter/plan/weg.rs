@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::super::block::Quelle;
 use super::super::platz::{self, Kiste};
 use super::super::protokoll;
 use super::PlanPunkt;
@@ -43,6 +44,11 @@ pub struct WegPunkt {
     /// `[x, y, b, h]` in board units: where the main tile lies, else the room kept for it below
     /// the one before.
     pub platz: [f64; 4],
+    /// KW2: the place in the script of the step, as its first `wb_schritt` with one has it, for
+    /// the small line „Skriptum S. 41“ on the tile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub quelle: Option<Quelle>,
 }
 
 /// The size a section's tile is laid at, in board units: the size its probe ran at (960 × 540
@@ -66,7 +72,7 @@ pub(super) fn setze(
         .into_iter()
         .map(|l| (l.id.clone(), l))
         .collect();
-    let (weitest, erste) = aus_log(&log, plan);
+    let (weitest, erste, mut quellen) = aus_log(&log, plan);
     let ziel = |id: &str| {
         st.elemente
             .iter()
@@ -99,6 +105,7 @@ pub(super) fn setze(
             zustand: zustand(i, bei, weitest, fertig),
             nebenkacheln: Vec::new(),
             platz: plaetze[i],
+            quelle: quellen.remove(&i),
         });
     }
     Ok(())
@@ -116,18 +123,29 @@ fn zustand(i: usize, bei: Option<usize>, weitest: Option<usize>, fertig: bool) -
     }
 }
 
-/// From the log of the board: the farthest step of `plan` ever begun, and per step the first tile
-/// of its first block that named one.
-fn aus_log(log: &[Map<String, Value>], plan: &str) -> (Option<usize>, BTreeMap<usize, String>) {
+type AusLog = (
+    Option<usize>,
+    BTreeMap<usize, String>,
+    BTreeMap<usize, Quelle>,
+);
+
+/// From the log of the board: the farthest step of `plan` ever begun, per step the first tile of
+/// its first block that named one, and per step its first place in the script.
+fn aus_log(log: &[Map<String, Value>], plan: &str) -> AusLog {
     let mut weitest: Option<usize> = None;
     let mut bei: Option<usize> = None;
     let mut erste = BTreeMap::new();
+    let mut quellen = BTreeMap::new();
     for e in log {
         match e.get("art").and_then(Value::as_str).unwrap_or_default() {
             "wb_schritt" if e.get("plan").and_then(Value::as_str) == Some(plan) => {
                 let s = e.get("schritt").and_then(Value::as_u64).map(|s| s as usize);
                 weitest = weitest.max(s);
                 bei = s;
+                let q = e.get("quelle").cloned();
+                if let (Some(s), Some(q)) = (s, q.and_then(|q| serde_json::from_value(q).ok())) {
+                    quellen.entry(s).or_insert(q);
+                }
             }
             // A new plan on the board ends this one's steps.
             "wb_plan" => bei = None,
@@ -143,7 +161,7 @@ fn aus_log(log: &[Map<String, Value>], plan: &str) -> (Option<usize>, BTreeMap<u
             _ => {}
         }
     }
-    (weitest, erste)
+    (weitest, erste, quellen)
 }
 
 /// The column of main tiles: one that lies keeps its box; a step without one gets the room below

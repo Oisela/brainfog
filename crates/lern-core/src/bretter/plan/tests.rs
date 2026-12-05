@@ -3160,9 +3160,15 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
     // On to step 3, then „Von hier weiter“ at step 1: 2 and 3 were there already.
     weiter(&v, &brett, spaeter(8)).unwrap();
     assert_eq!(zustaende(), [Fertig, Fertig, Aktuell]);
-    let zurueck = json!({"art": "wb_schritt", "brett": brett, "plan": b.plan, "schritt": 0});
+    let skript = Id::new().to_string();
+    let zurueck = json!({"art": "wb_schritt", "brett": brett, "plan": b.plan, "schritt": 0,
+        "quelle": {"datei": skript, "seite": 41}});
     protokoll::schreibe(&v, zurueck.as_object().cloned().unwrap(), spaeter(9)).unwrap();
     assert_eq!(zustaende(), [Aktuell, WarDran, WarDran]);
+    // KW2: the place in the script of a step goes with it, for the line on its tile.
+    let q = weg(0).quelle.unwrap();
+    assert_eq!((q.datei, q.seite), (Some(skript), Some(41)));
+    assert!(weg(1).quelle.is_none());
     // The main tiles stay what they were; nothing of the way is written.
     assert_eq!(weg(0).hauptkachel.as_deref(), Some(erklaer.as_str()));
     assert_eq!(weg(1).hauptkachel.as_deref(), Some(gesetz.as_str()));
