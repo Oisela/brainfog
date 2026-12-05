@@ -53,7 +53,14 @@ pub async fn lektionen_archivieren(
     an: bool,
     trocken: bool,
 ) -> Result<Vec<Treffer>, String> {
-    aendern_von(&state, &fach, thema.as_deref(), lektionen.as_deref(), an, trocken)
+    aendern_von(
+        &state,
+        &fach,
+        thema.as_deref(),
+        lektionen.as_deref(),
+        an,
+        trocken,
+    )
 }
 
 #[cfg(test)]
@@ -69,8 +76,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("pc").unwrap();
-        let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap().id().unwrap();
-        let l = objekte::create(&v, Typ::Lektion, "Linsen", Some(fach)).unwrap().id().unwrap();
+        let fach = objekte::create(&v, Typ::Fach, "Optik", None)
+            .unwrap()
+            .id()
+            .unwrap();
+        let l = objekte::create(&v, Typ::Lektion, "Linsen", Some(fach))
+            .unwrap()
+            .id()
+            .unwrap();
         open_vault(&state, dir.path()).unwrap();
         let fach = fach.to_string();
 
