@@ -730,12 +730,45 @@ impl Werkzeuge {
             Some(f) => vec![self.fach(f)?],
             None => self.alle_faecher()?,
         };
+        // Without a subject the answer was some 430 000 characters for a full vault; the client
+        // cut it off. So: one line per exam, parts only with `fach` or `pruefung_lesen`.
+        let kurz = fach.is_none();
         let mut out = Vec::new();
         let mut luecken = false;
         for f in faecher {
             let (geladen, kaputt) =
                 altpruefung::lade_fach_mit_pfaden(&f.ordner).map_err(fehler("Prüfungen"))?;
             let nur: Vec<_> = geladen.iter().map(|(p, _)| p.clone()).collect();
+            if kurz {
+                let zeilen: Vec<Value> = geladen
+                    .iter()
+                    .filter(|(p, _)| art.is_none_or(|a| p.art == a))
+                    .filter(|(p, _)| {
+                        titel
+                            .as_ref()
+                            .is_none_or(|t| p.titel.to_lowercase().contains(t))
+                    })
+                    .map(|(p, pfad)| {
+                        let k = PruefungKurz::from(p);
+                        json!({
+                            "id": k.id,
+                            "art": k.art,
+                            "titel": k.titel,
+                            "datum": k.datum,
+                            "teilaufgaben": k.teilaufgaben.as_ref().map(Vec::len),
+                            "unberuehrt": k.unberuehrt,
+                            "pfad": relativ(&self.vault, pfad),
+                        })
+                    })
+                    .collect();
+                out.push(json!({
+                    "fach": f.id,
+                    "fach_titel": f.titel,
+                    "pruefungen": zeilen,
+                    "kaputt": kaputt.len(),
+                }));
+                continue;
+            }
             let pruefungen: Vec<Value> = geladen
                 .iter()
                 .filter(|(p, _)| art.is_none_or(|a| p.art == a))
@@ -768,9 +801,14 @@ impl Werkzeuge {
                     .collect::<Vec<_>>(),
             }));
         }
+        let hinweis = if kurz {
+            Some(KURZLISTE)
+        } else {
+            luecken.then_some(OHNE_WORTLAUT)
+        };
         pretty(&json!({
             "faecher": out,
-            "hinweis": luecken.then_some(OHNE_WORTLAUT),
+            "hinweis": hinweis,
         }))
     }
 
@@ -872,6 +910,9 @@ impl Werkzeuge {
 
 /// Says that parts come without their task text, instead of handing out silence (#954).
 const OHNE_WORTLAUT: &str = "Bei den Teilaufgaben in `ohne_wortlaut` fehlt der Wortlaut: Der Text der Datei ist leer (bis auf „Erlaubt: …“), und keine Lektion in `lektionen` gibt einen Text (keine verknüpft, nicht gefunden oder nicht lesbar, oder leer). Nicht raten, sondern Blatt oder PDF erfragen (`quelle`, `link`).";
+
+/// Says that the list is a short one and where the rest is.
+const KURZLISTE: &str = "Kurzliste ohne `fach`: eine Zeile je Prüfung. Teilaufgaben, Heatmap und Vorschlag für die zurückgehaltene Probeprüfung kommen mit `fach` (ID aus `faecher`), eine einzelne Prüfung mit `pruefung_lesen`.";
 
 /// Numbers of the parts without a task text anywhere: no lesson gives one and the exam's own
 /// text is empty too (else the wording stands there). Empty for an exam kept back, whose parts
@@ -1597,6 +1638,39 @@ mod tests {
         assert!(ids(Some("uebung"), Some("sose")).is_empty());
         let e = w.pruefungen(Some(FACH), Some("blatt"), None).unwrap_err();
         assert!(e.contains("uebung"), "{e}");
+    }
+
+    /// Without `fach` one line per exam: no parts, heatmap or suggestion, and no text of an exam
+    /// kept back.
+    #[test]
+    fn pruefungen_without_a_subject_is_a_short_list() {
+        let (d, w) = beispiel();
+        pruefungen_anlegen(d.path());
+        let out = json(&w.pruefungen(None, None, None).unwrap());
+        assert!(out["hinweis"].as_str().unwrap().contains("`fach`"));
+        let f = out["faecher"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["fach"] == "TM")
+            .or_else(|| out["faecher"].as_array().unwrap().first())
+            .unwrap();
+        assert!(f.get("heatmap").is_none() && f.get("unberuehrt_vorschlag").is_none());
+        let liste = f["pruefungen"].as_array().unwrap();
+        let offen = liste.iter().find(|p| p["id"] == PRUEFUNG).unwrap();
+        assert!(offen["teilaufgaben"].as_u64().unwrap() >= 1);
+        assert!(offen.get("max").is_none());
+        let verdeckt = liste.iter().find(|p| p["id"] == VERDECKT).unwrap();
+        assert!(verdeckt["teilaufgaben"].is_null());
+        assert_eq!(verdeckt["unberuehrt"], true);
+        let roh = out.to_string();
+        assert!(
+            !roh.contains("Geheim") && !roh.contains("geheim-wise"),
+            "{roh}"
+        );
+        // With a subject the full answer is still there.
+        let voll = json(&w.pruefungen(Some("TM"), None, None).unwrap());
+        assert!(voll["faecher"][0]["heatmap"].is_object());
     }
 
     #[test]
