@@ -505,6 +505,26 @@ export interface Heatmap {
   ohne_familie_teilaufgaben: number;
 }
 
+/** PP3: mirrors `ProfZeile` in lern-core `altpruefung.rs`. */
+export interface ProfZeile {
+  prof: string;
+  /** The subject names them as its examiner now. */
+  aktuell: boolean;
+  pruefungen: number;
+  /** Kept back for the mock exam: counted with points only. */
+  zurueckgehalten: number;
+  punkte: number;
+  heatmap: Heatmap;
+  zuletzt: string | null;
+}
+
+/** PP3: mirrors `JeProf` in lern-core `altpruefung.rs`. */
+export interface JeProf {
+  profs: ProfZeile[];
+  naechster: string | null;
+  ohne_prof: number;
+}
+
 export interface Vorschlag {
   pruefung: string;
   antritte: number;
@@ -517,6 +537,8 @@ export interface Altpruefungen {
   kaputt: Kaputt[];
   /** Examiner, aids and further dates of the subject, if it states any. */
   angaben?: FachAngaben | null;
+  /** PP3: the exams by examiner; missing in an older shell. */
+  je_prof?: JeProf;
 }
 
 export function altpruefungen(fachId: string): Promise<Altpruefungen> {
