@@ -81,5 +81,10 @@ Wie jeder bezahlte Aufruf in `ausgaben/` (`art: "ki"`, siehe `docs/FORMAT.md`), 
 - `schreiben_ueberdenken`: „Überdenken“, der ganze Text mit Auftrag.
 - `schreiben_punkte`: „Punkte vorschlagen“ aus dem Aufgabentext.
 
+Gebaut in `lern_core::schreiben::aufrufe` (was das Modell sieht, Prüfung der Antwort) und `lern-ki-http` (`schreiben.rs`, Aufruf und Kosten). Die Anweisungen liegen als Dateien in `crates/lern-core/src/ki/` (`schreiben-woerter.md`, `-satz.md`, `-ueberdenken.md`, `-punkte.md`); eine Datei `prompts/tutor/<name>.md` im Vault ersetzt sie. Je Aufruf ein Werkzeug mit fester Antwortform, `tool_choice: auto`.
+- **Code vor KI:** Das Modell nennt nur Textstellen und Worte. Die Stelle (UTF-16 im Satz oder im Text), das Zählen, die Menge und die Form prüft der Kern. Was sich nicht im Text finden lässt (Stelle, Satz, Punkt des Auftrags), wird verworfen, nicht die Antwort. Ein Urteil über einen Punkt kommt nur für Punkte, die der Auftrag hat; ein erfüllter Punkt hat nie eine Frage. Die Wortzahl zählt der Kern, nie die KI.
+- **Grenzen je Aufruf:** höchstens 60 Wörter, 6 Funde je Satz, 20 Anmerkungen, 5 Verschiebungen (zwei verschiedene ganze Sätze, die die Reihenfolge wirklich ändern), 10 Punkte, ein Text bis 60 000 Zeichen.
+- Passt die Antwort nicht, ist der Aufruf trotzdem bezahlt und die Meldung nennt die Kosten. Es gibt keinen zweiten Versuch von allein; ob ein Satz noch einmal gefragt wird, entscheidet die App (ein unveränderter Satz nie).
+
 ## Einstellungen
 Sprungtaste, Hinweis beim Sprung, Stufe beim Öffnen, „Unbekannte Wörter an die KI“ und ß oder ss gelten je Gerät und liegen im Speicher der App, nicht im Vault. Nur die eigenen Wörter liegen im Vault (oben), damit sie auf jedem Gerät gelten.

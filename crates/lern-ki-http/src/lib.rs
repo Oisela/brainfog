@@ -30,6 +30,7 @@ mod korrektur;
 mod openai;
 mod panel;
 mod probe;
+mod schreiben;
 mod sse;
 
 pub use abruf::{hole, lade_datei, AbrufFehler};
@@ -81,6 +82,11 @@ pub use panel::{
 };
 pub use probe::{
     probe_anfrage, probe_erzeugen, probe_hoechstkosten, ProbeErzeugt, PROBE_MAX_TOKENS,
+};
+pub use schreiben::{
+    schreiben_punkte, schreiben_satz, schreiben_ueberdenken, schreiben_woerter, Geantwortet,
+    SCHREIBEN_PUNKTE_MAX_TOKENS, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
+    SCHREIBEN_WOERTER_MAX_TOKENS,
 };
 pub use sse::Sammler;
 
