@@ -28,19 +28,23 @@ export interface Anm {
   fassung: string;
 }
 
-/** A sentence that should move from `von`–`bis` to behind `nach`, with the reason. */
+/** A sentence (or, with `wort`, one word) that should move from `von`–`bis` to behind `nach`, with the reason. */
 export interface Vor {
   von: number;
   bis: number;
   nach: number;
   satz: string;
   grund: string;
+  /** A word of the stage „Sätze“ (SW1): it comes and goes with the marks, not with „Überdenken“. */
+  wort?: boolean;
 }
 
 export const setzeAnmerkungen = StateEffect.define<readonly Anm[]>();
 export const entferneAnmerkung = StateEffect.define<number>();
 export const setzeVorschlaege = StateEffect.define<readonly Vor[]>();
 export const entferneVorschlag = StateEffect.define<number>();
+/** Replaces the word moves only; the sentence moves of „Überdenken“ stay. */
+export const setzeWortVorschlaege = StateEffect.define<readonly Vor[]>();
 export const setzeGrund = StateEffect.define<{ pos: number; text: string } | null>();
 
 /** The remarks, moving with the text; one whose spot is gone is dropped. */
@@ -98,6 +102,11 @@ export const vorschlagFeld = StateField.define<readonly Vor[]>({
     for (const e of tr.effects) {
       if (e.is(setzeVorschlaege)) l = e.value.filter((v) => v.bis <= tr.state.doc.length && v.nach <= tr.state.doc.length);
       if (e.is(entferneVorschlag)) l = l.filter((v) => v.von !== e.value);
+      if (e.is(setzeWortVorschlaege)) {
+        const satz = l.filter((v) => !v.wort);
+        const neu = e.value.filter((w) => w.bis <= tr.state.doc.length && w.nach <= tr.state.doc.length && !satz.some((v) => v.von === w.von));
+        l = [...satz, ...neu];
+      }
     }
     return l;
   },
@@ -154,7 +163,7 @@ export const linie = ViewPlugin.fromClass(
       this.messen();
     }
     update(u: { docChanged: boolean; viewportChanged: boolean; geometryChanged: boolean; transactions: readonly { effects: readonly StateEffect<unknown>[] }[] }) {
-      const neu = u.transactions.some((t) => t.effects.some((e) => e.is(setzeVorschlaege) || e.is(entferneVorschlag)));
+      const neu = u.transactions.some((t) => t.effects.some((e) => e.is(setzeVorschlaege) || e.is(entferneVorschlag) || e.is(setzeWortVorschlaege)));
       if (u.docChanged || u.viewportChanged || u.geometryChanged || neu) this.messen();
     }
     messen() {
@@ -191,6 +200,19 @@ export const linie = ViewPlugin.fromClass(
     }
   },
 );
+
+/**
+ * The marks the core gave a new place (a word in the wrong place, SW1) become moves: dots, line,
+ * Ja and Nein like a sentence. `nein`: the ones he already said no to (word and reason).
+ */
+export function wortVorschlaege(marken: readonly SchreibMarke[], text: string, nein: ReadonlySet<string>): Vor[] {
+  return marken
+    .filter((m) => m.nach != null)
+    .map((m) => ({ von: m.start, bis: m.end, nach: m.nach!, satz: text.slice(m.start, m.end), grund: m.frage, wort: true }))
+    .filter((v) => !nein.has(wortSchluessel(v)));
+}
+
+export const wortSchluessel = (v: Vor) => `${v.satz}|${v.grund}`;
 
 /** The remark a moved sentence gets when its first word leaned on the sentence that stood before it. */
 export function anschlussAnmerkung(a: { at: number; len: number; wort: string }): Anm {
