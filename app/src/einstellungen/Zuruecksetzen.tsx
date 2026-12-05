@@ -6,9 +6,12 @@ import {
   zuruecksetzenAusfuehren,
   zuruecksetzenListe,
   zuruecksetzenVorschau,
+  zuruecksetzenVorschlaege,
+  zuruecksetzenVorschlagLassen,
   type Zurueckgesetzt,
   type ZuruecksetzenAuswahl,
   type ZuruecksetzenVorschau,
+  type ZuruecksetzenVorschlag,
 } from "./befehle";
 import { fehlerText } from "./meldungen";
 import "./zuruecksetzen.css";
@@ -58,12 +61,20 @@ export function LernstandZuruecksetzen() {
   const [datum, setDatum] = useState("");
   const [verlauf, setVerlauf] = useState(false);
   const [liste, setListe] = useState<Zurueckgesetzt[] | null>(null);
-  const [fenster, setFenster] = useState<ZuruecksetzenVorschau | null>(null);
+  const [vorschlaege, setVorschlaege] = useState<ZuruecksetzenVorschlag[]>([]);
+  // The window shows the choice it was opened with: the form, or a proposal of the tutor.
+  const [fenster, setFenster] = useState<{
+    zahlen: ZuruecksetzenVorschau;
+    auswahl: ZuruecksetzenAuswahl;
+    titel: string | null;
+    vorschlag: string | null;
+  } | null>(null);
   const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
 
   function neuLaden() {
     zuruecksetzenListe().then(setListe, (e) => setMeldung({ text: fehlerText(e), fehler: true }));
+    zuruecksetzenVorschlaege().then(setVorschlaege, () => setVorschlaege([]));
   }
 
   useEffect(() => {
@@ -81,15 +92,37 @@ export function LernstandZuruecksetzen() {
   };
   const fachTitel = faecher.find((f) => f.id === fach)?.titel ?? null;
 
-  async function ansehen() {
-    if (mitDatum && !datum) {
+  async function ansehen(a = auswahl, titel = fachTitel, vorschlag: string | null = null) {
+    if (mitDatum && !datum && !vorschlag) {
       setMeldung({ text: "Bitte ein Datum wählen.", fehler: true });
       return;
     }
     setMeldung(null);
     setLaeuft(true);
     try {
-      setFenster(await zuruecksetzenVorschau(auswahl));
+      setFenster({ zahlen: await zuruecksetzenVorschau(a), auswahl: a, titel, vorschlag });
+    } catch (e) {
+      setMeldung({ text: fehlerText(e), fehler: true });
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  /** „Ansehen …“: the form takes the proposal, and the window opens with its numbers. */
+  function vorschlagAnsehen(v: ZuruecksetzenVorschlag) {
+    setFach(v.fach ?? "");
+    setMitDatum(!!v.vor);
+    setDatum(v.vor ?? "");
+    setVerlauf(v.verlauf);
+    const titel = v.fach ? (v.fach_titel ?? "ein gelöschtes Fach") : null;
+    void ansehen({ fach: v.fach ?? null, vor: v.vor ?? null, verlauf: v.verlauf }, titel, v.vorschlag);
+  }
+
+  async function lassen(id: string) {
+    setLaeuft(true);
+    try {
+      await zuruecksetzenVorschlagLassen(id);
+      neuLaden();
     } catch (e) {
       setMeldung({ text: fehlerText(e), fehler: true });
     } finally {
@@ -98,9 +131,10 @@ export function LernstandZuruecksetzen() {
   }
 
   async function bestaetigen() {
+    if (!fenster) return;
     setLaeuft(true);
     try {
-      await zuruecksetzenAusfuehren(auswahl);
+      await zuruecksetzenAusfuehren(fenster.auswahl, fenster.vorschlag);
       setFenster(null);
       setMeldung({ text: "Zurückgesetzt. Rückgängig geht jederzeit hier unten.", fehler: false });
       neuLaden();
@@ -126,6 +160,25 @@ export function LernstandZuruecksetzen() {
 
   return (
     <div className="zuruecksetzen">
+      {vorschlaege.map((v) => (
+        <div className="einstellung zuruecksetzen-vorschlag" key={v.vorschlag}>
+          <div className="einstellung-text">
+            <span className="einstellung-name">Vom Tutor</span>
+            <span>
+              Vorschlag: {bereichText(v.fach ? (v.fach_titel ?? "ein gelöschtes Fach") : null, v.vor ?? null)}
+            </span>
+            <span className="einstellung-beschreibung">„{v.grund}“</span>
+          </div>
+          <div className="einstellung-wert">
+            <button type="button" disabled={laeuft} onClick={() => vorschlagAnsehen(v)}>
+              Ansehen …
+            </button>
+            <button type="button" disabled={laeuft} onClick={() => void lassen(v.vorschlag)}>
+              Lassen
+            </button>
+          </div>
+        </div>
+      ))}
       <div className="einstellung">
         <div className="einstellung-text">
           <label className="einstellung-name" htmlFor="zs-bereich">
@@ -207,9 +260,9 @@ export function LernstandZuruecksetzen() {
       {fenster && (
         <Dialog aria-labelledby="zs-fenster-titel" onSchliessen={() => setFenster(null)} portal>
           <h2 id="zs-fenster-titel">Lernstand zurücksetzen?</h2>
-          <p>{bereichText(fachTitel, auswahl.vor)}:</p>
+          <p>{bereichText(fenster.titel, fenster.auswahl.vor)}:</p>
           <ul>
-            {vorschauZeilen(fenster, verlauf).map((z) => (
+            {vorschauZeilen(fenster.zahlen, fenster.auswahl.verlauf).map((z) => (
               <li key={z}>{z}</li>
             ))}
           </ul>

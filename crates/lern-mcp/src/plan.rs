@@ -5,7 +5,7 @@
 use chrono::NaiveDate;
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::lektion::Schwere;
-use lern_core::{fachformat, pause, plan, todo, Id};
+use lern_core::{fachformat, pause, plan, todo, zuruecksetzen, Id};
 use serde_json::{json, Value};
 
 use crate::schreiben::Wunsch;
@@ -351,6 +351,63 @@ impl Werkzeuge {
             "hinweis": "Der Vorschlag wartet in der App unter Fach › Prüfung auf Bestätigung; bis dahin bleiben die Prüfungen zum Üben.",
         }))
     }
+
+    /// Proposes a reset of the learning state (`zuruecksetzen::vorschlagen`). Forgets nothing:
+    /// only the learner's click in Settings › Lernen does, and no tool can reset by itself.
+    pub fn zuruecksetzen_vorschlagen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let fach =
+            match e["fach"].as_str().filter(|f| !f.trim().is_empty()) {
+                Some(f) => {
+                    let fach = self.fach(f)?;
+                    Some(fach.id.parse::<Id>().map_err(|_| {
+                        format!("Fehler: `fach` hat keine gültige ID: `{}`.", fach.id)
+                    })?)
+                }
+                None => None,
+            };
+        let vor = match e["vor"].as_str().filter(|v| !v.trim().is_empty()) {
+            Some(v) => Some(
+                NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d")
+                    .map_err(|_| format!("Fehler: `vor` ist kein Tag (JJJJ-MM-TT): `{v}`."))?,
+            ),
+            None => None,
+        };
+        let auswahl = zuruecksetzen::Auswahl {
+            fach,
+            vor,
+            verlauf: e["verlauf"].as_bool().unwrap_or(false),
+        };
+        let grund = e["grund"].as_str().unwrap_or_default();
+        self.schreiben_frei(w)?;
+        zuruecksetzen::vorschlag_pruefen(&self.vault, &auswahl, grund).map_err(fehler)?;
+        if w.trocken {
+            return pretty(&json!({"gespeichert": false, "trocken": true}));
+        }
+        let _sperre = self.sperre(w)?;
+        let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
+            "tutor"
+        } else {
+            "bruecke"
+        };
+        let spur = SpurNeu {
+            werkzeug: "zuruecksetzen_vorschlagen".into(),
+            aktion: "neu".into(),
+            pfad: "journal".into(),
+            client: w.client.clone(),
+            ..SpurNeu::default()
+        };
+        bruecke::spur_anhaengen(&self.vault, &spur)
+            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts eingetragen."))?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let vorschlag =
+            zuruecksetzen::vorschlagen(&self.vault, &auswahl, grund, Some(quelle), jetzt)
+                .map_err(fehler)?;
+        pretty(&json!({
+            "gespeichert": true,
+            "vorschlag": vorschlag,
+            "hinweis": "Der Vorschlag wartet in der App unter Einstellungen › Lernen; dort sieht der Lernende die Zahlen und entscheidet. Bis dahin ändert sich nichts.",
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -525,5 +582,45 @@ mod tests {
         assert!(gelesen["inhalt"].is_null());
         // Proposing an already saved exam is refused.
         assert!(w.aufsparen_vorschlagen(&e, &bruecke()).is_err());
+    }
+
+    /// Test points 8 and 9 over the bridge: only a proposal, only with the switch, never a reset.
+    #[test]
+    fn the_bridge_only_proposes_a_reset() {
+        let (_d, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        let e = json!({"fach": "tm", "vor": "2026-12-01", "grund": "Die alten Karten passen nicht mehr."});
+        lern_core::bruecke::schreiben_setzen(w.vault(), false).unwrap();
+        assert!(w.zuruecksetzen_vorschlagen(&e, &bruecke()).is_err());
+        let trocken = Wunsch {
+            trocken: true,
+            ..bruecke()
+        };
+        assert_eq!(
+            parse(&w.zuruecksetzen_vorschlagen(&e, &trocken).unwrap())["trocken"],
+            true
+        );
+        assert!(zuruecksetzen::vorschlaege(w.vault()).unwrap().is_empty());
+
+        lern_core::bruecke::schreiben_setzen(w.vault(), true).unwrap();
+        for falsch in [
+            json!({"grund": ""}),
+            json!({"fach": "gibt es nicht", "grund": "x"}),
+            json!({"vor": "1. 12.", "grund": "x"}),
+        ] {
+            assert!(
+                w.zuruecksetzen_vorschlagen(&falsch, &bruecke()).is_err(),
+                "{falsch}"
+            );
+        }
+        let a = parse(&w.zuruecksetzen_vorschlagen(&e, &bruecke()).unwrap());
+        assert_eq!(a["gespeichert"], true);
+        let offen = zuruecksetzen::vorschlaege(w.vault()).unwrap();
+        assert_eq!(offen.len(), 1);
+        assert_eq!(offen[0].quelle.as_deref(), Some("bruecke"));
+        assert_eq!(offen[0].fach.map(|f| f.to_string()).as_deref(), Some(FACH));
+        assert_eq!(offen[0].vor.as_deref(), Some("2026-12-01"));
+        // Nothing was reset.
+        assert!(zuruecksetzen::liste(w.vault()).unwrap().is_empty());
     }
 }

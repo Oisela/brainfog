@@ -888,6 +888,7 @@ impl TutorKasten {
             "todo_anlegen" => w.todo_anlegen(e, &wunsch),
             "plan_vorschlagen" => w.plan_vorschlagen(e, &wunsch),
             "aufsparen_vorschlagen" => w.aufsparen_vorschlagen(e, &wunsch),
+            "zuruecksetzen_vorschlagen" => w.zuruecksetzen_vorschlagen(e, &wunsch),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1026,7 +1027,8 @@ impl TutorKasten {
             | "variante_anlegen"
             | "todo_anlegen"
             | "plan_vorschlagen"
-            | "aufsparen_vorschlagen" => self.stunde(name, e),
+            | "aufsparen_vorschlagen"
+            | "zuruecksetzen_vorschlagen" => self.stunde(name, e),
             _ => Err(ZU.to_string()),
         }
     }

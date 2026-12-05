@@ -1854,6 +1854,8 @@ pub fn run() {
             zuruecksetzen::zuruecksetzen_ausfuehren,
             zuruecksetzen::zuruecksetzen_aufheben,
             zuruecksetzen::zuruecksetzen_liste,
+            zuruecksetzen::zuruecksetzen_vorschlaege,
+            zuruecksetzen::zuruecksetzen_vorschlag_lassen,
             tagesgrenze::tagesgrenze_lesen,
             tagesgrenze::tagesgrenze_setzen,
             tagesgrenze::lernzeit_heute,
