@@ -849,3 +849,26 @@ fn the_app_test_tafeln_are_what_the_core_writes() {
         }
     }
 }
+
+#[test]
+fn a_stamp_sized_tile_and_a_determinant_called_matrix_are_sent_back_with_the_way_out() {
+    assert!(pruefe_groesse(40.0, 30.0).is_ok());
+    assert!(pruefe_groesse(28.0, 20.0).is_ok());
+    let e = pruefe_groesse(12.0, 8.0).unwrap_err();
+    assert!(
+        e.contains("mindestens 28 mal 20") && e.contains("12 × 8"),
+        "{e}"
+    );
+    assert!(pruefe_groesse(40.0, 10.0).is_err());
+
+    let det = r"<p>$\begin{vmatrix}1&2\\3&4\end{vmatrix}$</p>";
+    let h = matrix_hinweis("Beispielmatrix", det).unwrap();
+    assert!(h.contains("pmatrix") && h.contains("Determinante"), "{h}");
+    // Meant as a determinant, or really a matrix: no hint.
+    assert!(matrix_hinweis("Determinante einer 2×2-Matrix", det).is_none());
+    assert!(matrix_hinweis("Beispielmatrix", r"$\begin{pmatrix}1&2\\3&4\end{pmatrix}$").is_none());
+    assert!(matrix_hinweis("Fadenpendel", det).is_none());
+    // Norm and absolute value never trigger it.
+    assert!(matrix_hinweis("Matrixnorm", r"$\left\| A \right\|$").is_none());
+    assert!(matrix_hinweis("Drehmatrix", r"$\lvert v \rvert$").is_none());
+}

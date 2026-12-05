@@ -50,6 +50,42 @@ const FREMDE_SEITEN: &[&str] = &["<iframe", "<frame", "<object", "<embed"];
 /// Namespaces of inline SVG and MathML are no addresses to load from.
 const NAMENSRAUM: &str = "http://www.w3.org/";
 
+/// Smallest size (board units, 1 unit = 10 px) of a tile the tutor builds anew with
+/// `kachel_bauen`: below it a matrix or a sketch is a stamp nobody can read (feedback 4. 12.,
+/// 0.8.15: Gemini Live laid a tiny „Beispielmatrix“ card).
+pub const MIN_KACHEL_B: f64 = 28.0;
+pub const MIN_KACHEL_H: f64 = 20.0;
+
+/// The size of a new tile, checked before anything is written; the message names the way out.
+pub fn pruefe_groesse(b: f64, h: f64) -> std::result::Result<(), String> {
+    if b < MIN_KACHEL_B || h < MIN_KACHEL_H {
+        return Err(format!(
+            "Eine gebaute Kachel ist mindestens {MIN_KACHEL_B} mal {MIN_KACHEL_H} Einheiten groß \
+             (hier {b} × {h}; zu sehen sind rund 100 × 50), damit man darin etwas lesen kann. \
+             Nimm `b` und `h` größer, z. B. 40 × 30."
+        ));
+    }
+    Ok(())
+}
+
+/// A tafel that calls itself a matrix but sets determinant bars (`vmatrix`): a hint for the
+/// model that comes with the finished tile, never a refusal or a silent change (a `vmatrix` is
+/// right in a characteristic polynomial). A „Determinante“ in the title is the exception.
+pub fn matrix_hinweis(titel: &str, html: &str) -> Option<String> {
+    let t = titel.to_lowercase();
+    if !t.contains("matri") || t.contains("determinante") {
+        return None;
+    }
+    html.contains("vmatrix")
+        .then(|| {
+            "In einer Matrix stehen runde oder eckige Klammern (`pmatrix` oder `bmatrix`); senkrechte \
+             Striche (`vmatrix`) bedeuten eine Determinante. Ist eine Matrix gemeint, bau die Kachel \
+             mit `pmatrix` neu; ist eine Determinante gemeint (z. B. im charakteristischen \
+             Polynom), lass sie."
+                .to_string()
+        })
+}
+
 /// One tafel as lists and the stage name it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Tafel {

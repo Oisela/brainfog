@@ -865,6 +865,13 @@ impl Werkzeuge {
                 "Fehler: `{k}` fehlt, eine Zahl in Brett-Einheiten."
             ));
         }
+        // Code before AI: a stamp-sized tile is sent back with the way out, a determinant called
+        // matrix gets a hint with the finished tile, as the same call gives the same board on every way (chain and Live).
+        tafeln::pruefe_groesse(
+            e["b"].as_f64().unwrap_or_default(),
+            e["h"].as_f64().unwrap_or_default(),
+        )
+        .map_err(|f| format!("Fehler: {f}"))?;
         // Before the tafel as well: a sentence the block refuses would leave it without its tile.
         if let Some(s) = e["satz"].as_str() {
             block::sprechbar("satz", s).map_err(|f| format!("Fehler: {f}"))?;
@@ -945,6 +952,9 @@ impl Werkzeuge {
         bretter::protokoll::schreibe(&self.vault, ev, nun)
             .map_err(|f| format!("Fehler: {f} Die Kachel liegt."))?;
         aus["ziel"] = json!(tafel.id);
+        if let Some(h) = tafeln::matrix_hinweis(titel, html) {
+            aus["hinweis"] = json!(h);
+        }
         match abgelegt {
             Some(Ok(a)) => aus["abgelegt"] = json!(a.pfad),
             Some(Err(f)) => aus["nicht_abgelegt"] = json!(f.to_string()),

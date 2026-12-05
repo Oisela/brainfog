@@ -1272,6 +1272,16 @@ fn the_tutor_builds_what_has_no_template_and_finds_it_again() {
     ohne_ort.as_object_mut().unwrap().remove("h");
     let e = rufe(&mut k, "kachel_bauen", ohne_ort);
     assert!(e.fehler && e.text.contains("`h` fehlt"), "{}", e.text);
+    // Feedback 4. 12. (#1332): a stamp-sized tile comes back with the way out and nothing is built.
+    let mut klein = bau.clone();
+    klein["b"] = 10.into();
+    klein["h"] = 8.into();
+    let e = rufe(&mut k, "kachel_bauen", klein);
+    assert!(
+        e.fehler && e.text.contains("mindestens 28 mal 20"),
+        "{}",
+        e.text
+    );
     // A sentence that cannot be spoken is refused before the tafel is built (0.7, G1).
     let mut latex = bau.clone();
     latex["satz"] = "Hier schwingt $\\varphi$.".into();
@@ -4058,4 +4068,24 @@ fn the_tools_of_the_solution_sheet_are_the_same_in_the_app_and_on_the_bridge() {
     // Help only on his word; a stage he names.
     let a = rufe(&mut app, "uebung_hilfe", json!({"stufe": 9}));
     assert!(a.fehler && a.text.contains("Stufen 1 bis 4"), "{}", a.text);
+}
+
+/// Feedback 4. 12. (#1332): a `vmatrix` under the title „Matrix“ is built, since it can be a
+/// characteristic polynomial, and the answer carries the hint for the model.
+#[test]
+fn a_vmatrix_tile_called_matrix_is_built_with_a_hint() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let mut k = kasten(&w, FREI);
+    let e = rufe(
+        &mut k,
+        "kachel_bauen",
+        json!({"titel": "Beispielmatrix", "x": 0, "y": 0, "b": 40, "h": 30,
+            "html": r"<p>$\begin{vmatrix}1&2\\3&4\end{vmatrix}$</p>"}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    assert!(parse(&e.text)["hinweis"]
+        .as_str()
+        .unwrap()
+        .contains("pmatrix"));
 }
