@@ -68,6 +68,30 @@ pub fn start_in(
 /// shell crashes before it could count two failed starts (`brainfog --vorige-version`).
 pub const VORIGE_VERSION_FLAG: &str = "--vorige-version";
 
+/// Whether this start asks for the previous version: the flag, or Shift held while the app
+/// opens. The key is the way out for someone who cannot type a start parameter (a desktop icon).
+pub fn vorige_gewuenscht(args: &[std::ffi::OsString], shift_gehalten: bool) -> bool {
+    shift_gehalten || args.iter().any(|a| a == VORIGE_VERSION_FLAG)
+}
+
+/// Whether Shift is down right now. Only Windows can be asked without a window or an extra
+/// dependency; elsewhere the flag is the way (`false`).
+#[cfg(windows)]
+fn shift_gehalten() -> bool {
+    extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+    const VK_SHIFT: i32 = 0x10;
+    // SAFETY: plain user32 call with a constant key code; it reads state and has no side effects.
+    // The high bit (negative `i16`) means "down now".
+    unsafe { GetAsyncKeyState(VK_SHIFT) < 0 }
+}
+
+#[cfg(not(windows))]
+fn shift_gehalten() -> bool {
+    false
+}
+
 fn marke_datei(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(daten_ordner(app)?.join("start-marke.json"))
 }
@@ -129,10 +153,11 @@ pub fn sicherer_start(app: &tauri::AppHandle) {
         return;
     }
     let version = app.package_info().version.to_string();
-    let erzwingen = std::env::args_os().any(|a| a == VORIGE_VERSION_FLAG);
+    let args: Vec<_> = std::env::args_os().collect();
+    let erzwingen = vorige_gewuenscht(&args, shift_gehalten());
     let Some(ziel) = start_zaehlen(&marke, &stand, &version, erzwingen) else {
         if erzwingen {
-            eprintln!("{VORIGE_VERSION_FLAG}: keine ältere vorige Version bekannt.");
+            eprintln!("Vorige Version gewünscht ({VORIGE_VERSION_FLAG} oder Umschalttaste): keine ältere bekannt.");
         }
         return;
     };
@@ -482,6 +507,15 @@ pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_previous_version_is_asked_for_by_flag_or_shift() {
+        let flag = vec!["brainfog".into(), super::VORIGE_VERSION_FLAG.into()];
+        let nichts = vec!["brainfog".into()];
+        assert!(super::vorige_gewuenscht(&flag, false));
+        assert!(super::vorige_gewuenscht(&nichts, true));
+        assert!(!super::vorige_gewuenscht(&nichts, false));
+    }
+
     use super::*;
     use crate::open_vault;
     use std::fs;
