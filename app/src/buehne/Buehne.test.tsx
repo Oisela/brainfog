@@ -11,7 +11,7 @@ import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
 import type { BuehnenBefehl, BuehnenGesendet } from "./api";
 import { zeigeImTutor } from "./lokal";
-import { merkeTun } from "./vorrang";
+import { istBeschaeftigt, merkeTun } from "./vorrang";
 import { appZustand } from "./zustand";
 import { tafelReiter } from "./tafelReiter";
 import { useTutorFensterOffen } from "../tutor/frei/belegt";
@@ -732,6 +732,34 @@ describe("Bühne", () => {
     await zeigen();
     expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Beugung am Gitter");
     expect(appZustand()).toMatchObject({ ansicht: "tutor", buehne: tafel, buehne_wartet: null });
+  });
+
+  it("shows a tafel that replaces the tafel he looks at without asking, newest first", async () => {
+    const eins = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Aufgabe, Stand 1" } as const;
+    const zwei = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1B", titel: "Aufgabe, Stand 2" } as const;
+    await befehl(eins);
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Aufgabe, Stand 1");
+    await klick();
+    await befehl(zwei, true);
+    expect(hinweis()).toBeNull();
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("Aufgabe, Stand 2");
+    expect(appZustand().buehne_wartet).toBeNull();
+  });
+
+  it("a click or a key inside a shown tafel or PDF does not make him busy", async () => {
+    const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
+    await befehl(tafel);
+    const flaeche = ziel.querySelector(".applet-buehne-flaeche")!;
+    expect(flaeche.hasAttribute("data-ruhig")).toBe(true);
+    merkeTun(Number.NEGATIVE_INFINITY);
+    await act(async () => {
+      flaeche.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      flaeche.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(istBeschaeftigt()).toBe(false);
+    // A click elsewhere still does.
+    await klick();
+    expect(istBeschaeftigt()).toBe(true);
   });
 
   describe("the tab Tafel (0.8.11, B3)", () => {
