@@ -468,7 +468,23 @@ pub struct Verbindung {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub farbe: Option<Farbe>,
+    /// The side of the target tile the arrow docks at (0.8.20, Etappe 2); missing: the arrow
+    /// takes the shortest way, as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seite: Option<Seite>,
     pub wer: Wer,
+}
+
+/// A side of a tile: one of the four points an arrow docks at.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "Seite.ts"))]
+pub enum Seite {
+    Oben,
+    Rechts,
+    Unten,
+    Links,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -769,10 +785,10 @@ impl Zustand {
         if let Some(&pos) = self.verbindung_pos.get(id) {
             if let Some(k) = felder
                 .keys()
-                .find(|k| !["text", "richtung", "farbe"].contains(&k.as_str()))
+                .find(|k| !["text", "richtung", "farbe", "seite"].contains(&k.as_str()))
             {
                 return Err(format!(
-                    "Bei einer Verbindung sind nur `text`, `richtung` und `farbe` änderbar, nicht `{k}`."
+                    "Bei einer Verbindung sind nur `text`, `richtung`, `farbe` und `seite` änderbar, nicht `{k}`."
                 ));
             }
             let v = self.verbindungen[pos].as_mut().expect("lying connection");
@@ -789,9 +805,14 @@ impl Zustand {
                 None => v.farbe,
                 wert => wahl(wert, FARBE_FEHLER)?,
             };
+            let seite = match felder.get("seite") {
+                None => v.seite,
+                wert => wahl(wert, SEITE_FEHLER)?,
+            };
             v.text = text;
             v.richtung = richtung;
             v.farbe = farbe;
+            v.seite = seite;
             return Ok(());
         }
         Err(format!(
@@ -853,6 +874,7 @@ impl Zustand {
         };
         let richtung = wahl(e.get("richtung"), RICHTUNG_FEHLER)?;
         let farbe = wahl(e.get("farbe"), FARBE_FEHLER)?;
+        let seite = wahl(e.get("seite"), SEITE_FEHLER)?;
         self.vergeben.insert(id.to_string());
         self.verbindung_pos
             .insert(id.to_string(), self.verbindungen.len());
@@ -863,6 +885,7 @@ impl Zustand {
             text,
             richtung,
             farbe,
+            seite,
             wer,
         }));
         Ok(())
@@ -887,6 +910,7 @@ fn verbindung_text(t: &Value) -> std::result::Result<String, String> {
 }
 
 const RICHTUNG_FEHLER: &str = "`richtung` ist `ohne`, `ziel` oder `beide`.";
+const SEITE_FEHLER: &str = "`seite` ist `oben`, `rechts`, `unten` oder `links`.";
 const FARBE_FEHLER: &str = "`farbe` ist accent, gruen, orange, pink, rot, ink, muted, gelb, blau, himmelblau, tuerkis, hellgruen, mint, sand, pfirsich, rosa, lila oder lavendel.";
 
 /// An optional word of a connection: missing or `null` is none, an unknown word refuses the line.

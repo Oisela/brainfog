@@ -180,6 +180,7 @@ fn ereignisse(e: &Value) -> ToolResult<(Vec<Event>, Vec<String>, Vec<String>)> {
             ("von", &ende("von")?),
             ("nach", &ende("nach")?),
             ("text", &v["text"]),
+            ("seite", &v["seite"]),
             ("wer", &tutor),
         ]));
         verbunden.push(id);
@@ -1073,7 +1074,7 @@ mod tests {
                 {"art": "text", "text": "a"},
                 {"art": "text", "text": "b", "unter": 1}
             ],
-            "verbinde": [{"von": 1, "nach": "2", "text": "daraus"}],
+            "verbinde": [{"von": 1, "nach": "2", "text": "daraus", "seite": "oben"}],
             "weg": ["01M75B3838V37E3S3E28JT97KB"]
         });
         let (ev, neu, verb) = ereignisse(&e).unwrap();
@@ -1093,6 +1094,7 @@ mod tests {
             .unwrap_err()
             .contains("Den Platz bestimmt"));
         assert_eq!(ev[3]["nach"], neu[1].as_str());
+        assert_eq!(ev[3]["seite"], "oben");
         assert_eq!(verb.len(), 1);
 
         // An ID the model sends along is never taken.
