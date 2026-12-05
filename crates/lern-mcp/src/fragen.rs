@@ -31,6 +31,7 @@ impl Werkzeuge {
             ("text", &e["text"]),
             ("punkte", &e["punkte"]),
             ("kachel", &e["kachel"]),
+            ("probe", &e["probe"]),
             ("plan", &json!(plan)),
         ]);
         let _sperre = self.sperre(w)?;

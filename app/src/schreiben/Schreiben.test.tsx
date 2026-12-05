@@ -8,6 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { NotizSeite, NotizZeile } from "../api";
 import { notizBestand } from "../notizen/bestand";
 import type { EditorGriff } from "../notizen/SeitenEditor";
+import { mitAbstand } from "../sprache/einfuegen";
+import { sprachAufnahme } from "../sprache/aufnahme";
 import { ZAEHLEN_MS } from "./SchreibSeite";
 import { Schreiben } from "./Schreiben";
 import { ZULETZT_KEY } from "./zuletzt";
@@ -101,7 +103,19 @@ vi.mock("../notizen/SeitenEditor", () => ({
       editor.view = view;
       return () => view.destroy();
     }, []);
-    useImperativeHandle(props.griff, () => null as unknown as EditorGriff);
+    // Only what the page uses of the handle: the dictation inserts at the cursor like the real editor.
+    useImperativeHandle(props.griff, () =>
+      ({
+        wurzel: () => wurzel.current,
+        einfuegen: (t: string) => {
+          const v = editor.view!;
+          const { from, to } = v.state.selection.main;
+          const d = v.state.doc.toString();
+          const stueck = mitAbstand(d.slice(0, from), t, d.slice(to));
+          v.dispatch({ changes: { from, to, insert: stueck }, selection: { anchor: from + stueck.length } });
+        },
+      }) as unknown as EditorGriff,
+    );
     return <div data-testid="notiz-editor" ref={wurzel} />;
   },
 }));
@@ -194,6 +208,40 @@ describe("Schreiben", () => {
     await zeit(0);
     expect(per("coach-marken")).toBeNull();
     expect(per("coach-legende")).toBeNull();
+  });
+
+  it("DK1: the microphone stands in the coach line, and dictated words land at the cursor and are counted like typed ones", async () => {
+    localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N1"]));
+    await zeige();
+    await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
+    await zeit(ZAEHLEN_MS);
+    expect(per("coach-woerter")!.textContent).toBe("5 Wörter");
+    // The shell's recording is replaced by one that answers at once with the spoken words.
+    const spion = vi.spyOn(sprachAufnahme, "umschalte").mockImplementation(async (_b, onText) => onText("und dann dan"));
+    const mikro = per<HTMLButtonElement>("diktat-knopf")!;
+    // In the coach line below the page, once: a second one in the head would answer Alt+D too.
+    expect(mikro.closest('[data-testid="coach-zeile"]')).not.toBeNull();
+    expect(document.querySelectorAll('[data-testid="diktat-knopf"]')).toHaveLength(1);
+    editor.view!.dispatch({ selection: { anchor: editor.view!.state.doc.length } });
+    await act(async () => mikro.click());
+    expect(editor.view!.state.doc.toString()).toBe("Die Zeit haben wir gemessen. und dann dan");
+    await zeit(ZAEHLEN_MS);
+    // The coach counts and marks it: the text went through the editor, like typing.
+    expect(per("coach-woerter")!.textContent).toBe("8 Wörter");
+    spion.mockRestore();
+  });
+
+  it("DK1: in the reading view the microphone in the coach line is locked, and free again in the editor", async () => {
+    localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N1"]));
+    await zeige();
+    await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
+    await zeit(ZAEHLEN_MS);
+    const mikro = () => per<HTMLButtonElement>("diktat-knopf")!;
+    expect(mikro().disabled).toBe(false);
+    await act(async () => per<HTMLButtonElement>("notiz-lesen")!.click());
+    expect(mikro().disabled).toBe(true);
+    await act(async () => per<HTMLButtonElement>("notiz-lesen")?.click());
+    expect(mikro().disabled).toBe(false);
   });
 
   it("makes a new text and puts it first in the list", async () => {

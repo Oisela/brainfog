@@ -1,4 +1,103 @@
 {
+  "0.8.23": [
+    {
+      "id": "tutor-plant-still",
+      "titel": "Tutor plant still",
+      "satz": "Der Tutor plant seine Erklärung still und sagt dir dazu nur einen Satz."
+    },
+    {
+      "id": "ziel-aus-probe",
+      "titel": "Ziel der Lektion erreicht?",
+      "satz": "Ob du das Ziel einer Lektion erreicht hast, rechnet die App aus deiner Antwort auf die Probe am Schluss."
+    },
+    {
+      "id": "minimieren-nach-los",
+      "titel": "Minimieren während der Vorbereitung",
+      "satz": "Während eine Lektion oder Übung vorbereitet wird, wird „Los“ zu „Minimieren“, und du arbeitest weiter."
+    },
+    {
+      "id": "formeln-aufs-brett",
+      "titel": "Formeln aufs Brett",
+      "satz": "Größere Formeln aus der Antwort des Tutors kommen von selbst aufs Brett, und er markiert eine Zeile orange statt alles einzukreisen."
+    },
+    {
+      "id": "mikro-coach-zeile",
+      "titel": "Mikro in der Coach-Zeile",
+      "satz": "Beim Schreiben sitzt das Mikro in der Coach-Zeile."
+    }
+  ],
+  "0.8.22": [
+    {
+      "id": "aufgabe-aufs-brett",
+      "titel": "Aufgabe ganz aufs Brett",
+      "satz": "Die ganze Aufgabe steht zuerst auf dem Brett: erst liest du, dann fragst du."
+    },
+    {
+      "id": "theorie-zuerst",
+      "titel": "Theorie zuerst",
+      "satz": "„Theorie zuerst“ ist eine kurze Lektion vor Teil a."
+    },
+    {
+      "id": "loesungsblatt-verdeckt",
+      "titel": "Lösungsblatt verdeckt",
+      "satz": "Das Lösungsblatt ist die Mitte der Übung; die ganze Lösung liegt vorab verdeckt darauf."
+    },
+    {
+      "id": "lektion-laeuft-durch",
+      "titel": "Lektion läuft durch",
+      "satz": "Die Lektion läuft von selbst weiter, ein Knopf hält sie an und lässt sie weiterlaufen."
+    },
+    {
+      "id": "tempo-stimme",
+      "titel": "Tempo auf der Stimme",
+      "satz": "Der Tempo-Regler steuert auch die Stimme und die Pause nach jedem Satz."
+    },
+    {
+      "id": "schieber-bedienbar",
+      "titel": "Schieber bedienbar",
+      "satz": "Die Schieber in den Erklär-Kacheln lassen sich bedienen, und der Tutor sieht ihre Werte."
+    },
+    {
+      "id": "pruefungsfortschritt-uebungen",
+      "titel": "Fortschritt mit Übungen",
+      "satz": "Übungen zählen in den Fortschritt eines Themas, und er folgt Übung und Tafel sofort."
+    },
+    {
+      "id": "tutor-wartet",
+      "titel": "Tutor wartet auf dich",
+      "satz": "Der Tutor wartet, solange du nicht auf dem Brett bist; oben steht „wartet“ oder „Antwort fertig“."
+    },
+    {
+      "id": "uebungen-heute",
+      "titel": "Übungen auf Heute",
+      "satz": "Auf Heute wiederholst du auch Übungen."
+    },
+    {
+      "id": "kachel-neu",
+      "titel": "Von hier weiter",
+      "satz": "Eine Kachel, die neu gezeichnet wird, ist kurz verschwommen; danach geht es mit „Von hier weiter“ weiter."
+    },
+    {
+      "id": "formeln-zusammen",
+      "titel": "Formeln zusammen",
+      "satz": "Formeln, die zusammen gelegt werden, stehen in einer Kachel."
+    },
+    {
+      "id": "lehrskizze-ziel",
+      "titel": "Ziel der Lektion",
+      "satz": "Das Lektion-Fenster zeigt, worauf die Lektion hinaus will."
+    },
+    {
+      "id": "tutor-kuerzer",
+      "titel": "Tutor redet kürzer",
+      "satz": "Bei Aktionen redet der Tutor kürzer, und wie viel er sagt, stellst du selbst ein."
+    },
+    {
+      "id": "start-wenn-fertig",
+      "titel": "Vorbereitung im Hintergrund",
+      "satz": "Eine größere Vorbereitung läuft im Hintergrund, und du startest, sobald sie fertig ist."
+    }
+  ],
   "0.8.21": [
     {
       "id": "vorlesen-pause",

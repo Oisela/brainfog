@@ -155,9 +155,10 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
-    expect(document.body.textContent).toContain("Du kannst das Fenster schließen, er arbeitet weiter.");
+    expect(document.body.textContent).toContain("Läuft weiter, ich sage Bescheid.");
     const schleier = () => document.querySelector<HTMLElement>('[data-testid="dialog-schleier"]')!;
-    await act(async () => knopf("×").click());
+    // MN1: Los became „Minimieren“; it puts the window away like the cross.
+    await klick("Minimieren");
     expect(schleier().hidden).toBe(true);
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
     expect(lektionFenster.lauf()).toEqual({ was: "Übung", art: "laeuft" });
