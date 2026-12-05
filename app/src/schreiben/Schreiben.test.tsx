@@ -231,6 +231,19 @@ describe("Schreiben", () => {
     spion.mockRestore();
   });
 
+  it("DK1: in the reading view the microphone in the coach line is locked, and free again in the editor", async () => {
+    localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N1"]));
+    await zeige();
+    await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
+    await zeit(ZAEHLEN_MS);
+    const mikro = () => per<HTMLButtonElement>("diktat-knopf")!;
+    expect(mikro().disabled).toBe(false);
+    await act(async () => per<HTMLButtonElement>("notiz-lesen")!.click());
+    expect(mikro().disabled).toBe(true);
+    await act(async () => per<HTMLButtonElement>("notiz-lesen")?.click());
+    expect(mikro().disabled).toBe(false);
+  });
+
   it("makes a new text and puts it first in the list", async () => {
     backend.neu = seite("N9", "");
     await zeige();
