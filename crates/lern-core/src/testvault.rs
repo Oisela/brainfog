@@ -598,6 +598,32 @@ pub fn pdf(name: &str, seiten: usize) -> Vec<u8> {
             }
         })
         .collect();
+    let inhalte: Vec<String> = (0..seiten)
+        .map(|i| format!("BT /F1 18 Tf 72 760 Td ({name} - Seite {}) Tj ET", i + 1))
+        .collect();
+    pdf_mit_inhalten(&inhalte)
+}
+
+/// A small A4 PDF (595 × 842 points) with one page per list of lines: each line is shown in
+/// Helvetica at `(x, y)` from the bottom left with font size `groesse` (UE6: a sheet with tasks).
+/// Only ASCII without parentheses or backslashes.
+pub fn pdf_mit_zeilen(seiten: &[Vec<(f64, f64, f64, &str)>]) -> Vec<u8> {
+    let inhalte: Vec<String> = seiten
+        .iter()
+        .map(|zeilen| {
+            zeilen
+                .iter()
+                .map(|(x, y, g, t)| format!("BT /F1 {g} Tf {x} {y} Td ({t}) Tj ET"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect();
+    pdf_mit_inhalten(&inhalte)
+}
+
+/// A PDF with one page per content stream, Helvetica as `/F1`.
+fn pdf_mit_inhalten(inhalte: &[String]) -> Vec<u8> {
+    let seiten = inhalte.len();
     let seite = |i: usize| 4 + 2 * i;
     let mut objekte = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -610,8 +636,7 @@ pub fn pdf(name: &str, seiten: usize) -> Vec<u8> {
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
     ];
-    for i in 0..seiten {
-        let inhalt = format!("BT /F1 18 Tf 72 760 Td ({name} - Seite {}) Tj ET", i + 1);
+    for (i, inhalt) in inhalte.iter().enumerate() {
         objekte.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
              /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
