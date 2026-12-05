@@ -184,6 +184,8 @@ export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
 export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach: string | null; blatt: string | null }) {
   const z = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const c = useSyncExternalStore(chat.abonniere, chat.zustand, chat.zustand);
+  const pausiert = () => leiste.zustand().pausiert;
+  const stimmePausiert = useSyncExternalStore(leiste.abonniere, pausiert, pausiert);
   const neueStriche = useSyncExternalStore(abonniereStift, hatNeueStriche, hatNeueStriche);
   useFreiStand(freiSteuerung);
   const belegt = useTutorBelegt();
@@ -870,14 +872,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <button
                 type="button"
                 className="tutor-symbol"
-                aria-label={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
-                title={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
-                aria-pressed={c.angehalten}
+                aria-label={c.angehalten || stimmePausiert ? "Weiter abspielen" : "Tutor anhalten"}
+                title={c.angehalten || stimmePausiert ? "Weiter abspielen" : "Tutor anhalten"}
+                aria-pressed={c.angehalten || stimmePausiert}
                 // Always there, so nothing beside it moves when the tutor starts.
                 disabled={!kannAnhalten}
                 onClick={() => {
-                  // Only the voice to hold: it stops, and nothing stays paused that the next answer would meet.
-                  if (!c.angehalten && !c.satz && !laeuft) return leiste.schweige();
+                  // Only the voice to hold (VP1): it pauses on its word and goes on from there; the
+                  // next answer meets nothing paused, because the pause ends with the voice.
+                  if (!c.angehalten && !c.satz && !laeuft) return leiste.pausiere();
                   freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
                   if (c.angehalten) chat.setze({ angehalten: false });
                   else {
@@ -886,7 +889,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   }
                 }}
               >
-                <SymbolBild name={c.angehalten ? "weiter" : "pause"} />
+                <SymbolBild name={c.angehalten || stimmePausiert ? "weiter" : "pause"} />
               </button>
               <button
                 type="submit"
