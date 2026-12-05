@@ -1,4 +1,41 @@
 {
+  "0.8.19": [
+    {
+      "id": "seiten-waehlen",
+      "titel": "Seiten je PDF selbst wählen",
+      "satz": "Beim Lektion erstellen wird die Quelle einmal gegliedert, und du wählst für jedes PDF die Seiten selbst."
+    },
+    {
+      "id": "vorbereitung-hintergrund",
+      "titel": "Vorbereitung läuft im Hintergrund",
+      "satz": "Übung und Lektion werden im Hintergrund weiter vorbereitet, auch wenn du das Fenster weglegst."
+    },
+    {
+      "id": "live-bleibt-an",
+      "titel": "Live bleibt bei der Vorbereitung an",
+      "satz": "Solange eine Lektion oder Übung vorbereitet wird, geht Live nicht mehr wegen Stille aus."
+    },
+    {
+      "id": "live-umlenken",
+      "titel": "Umlenken im Live-Modus",
+      "satz": "Sagst du „nein, zeig mir etwas anderes“, springt der Tutor danach nicht mehr zur alten Erklärung zurück."
+    },
+    {
+      "id": "links-oeffnen",
+      "titel": "Links öffnen wieder",
+      "satz": "Links in der App öffnen über einen Weg, und bei einem Fehler siehst du eine Meldung."
+    },
+    {
+      "id": "sicherer-start",
+      "titel": "Sicherer Start nur einmal",
+      "satz": "Der sichere Start geht nach dem Neustart nicht noch einmal auf die vorige Version zurück."
+    },
+    {
+      "id": "wetter-ort",
+      "titel": "Wetter ohne festen Ort",
+      "satz": "Das Wetter fragt dich nach deinem Ort und nimmt keinen festen Standardort mehr an."
+    }
+  ],
   "0.8.18": [
     {
       "id": "windows-bau",

@@ -24,6 +24,18 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.19 (5. Dezember 2026)
+
+Alles, was seit 0.8.18 auf `main` gemergt ist. **Nur Linux:** Der Windows-Bau scheitert weiter am Applet-Selbsttest (Build-Anything #1387, die Entscheidung steht noch aus). Windows bekommt dieses Update nicht und bleibt auf der Version, die dort installiert ist.
+
+- Lektion erstellen: Quelle einmal gliedern, Seiten je PDF selbst wählen (QE1, brainfog#30).
+- Vorbereitung von Übung und Lektion läuft im Hintergrund weiter, feste Schritte aus dem Kern (VH1, brainfog#31).
+- Live bleibt während einer Vorbereitung an (LW2, brainfog#24); die Umlenkung verwirft die unterbrochene Erklärung (brainfog#26).
+- Links öffnen über einen Weg und zeigen Fehler (brainfog#23).
+- Sicherer Start geht nach dem Neustart nicht noch einmal zurück (brainfog#25).
+- Wetter ohne festen Standardort, der Ort kommt aus einem Eingabefeld (brainfog#28).
+- Im Hintergrund: CSS-Wächter zählt Kommentare nicht mehr mit (brainfog#27); Machbarkeitsprobe für ein eigenes Webview im Sandbox-Selbsttest (WS2, brainfog#29).
+
 ## v0.8.18 (4. Dezember 2026)
 
 Alles, was seit 0.8.17 auf `main` gemergt ist. Das erste Release, das auch unter Windows wieder durchbaut.
