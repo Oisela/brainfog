@@ -1,4 +1,71 @@
 {
+  "0.8.20": [
+    {
+      "id": "lernstand-zuruecksetzen",
+      "titel": "Lernstand zurücksetzen",
+      "satz": "Du kannst den Lernstand eines Themas zurücksetzen und das Zurücksetzen auch wieder rückgängig machen."
+    },
+    {
+      "id": "tutor-zuruecksetzen",
+      "titel": "Tutor schlägt Zurücksetzen vor",
+      "satz": "Der Tutor schlägt vor, einen Lernstand zurückzusetzen, wenn er nicht mehr stimmt, und du entscheidest."
+    },
+    {
+      "id": "lektionen-archivieren",
+      "titel": "Lektionen archivieren",
+      "satz": "Lektionen kannst du archivieren statt löschen und später zurückholen."
+    },
+    {
+      "id": "vorbereitungen-parallel",
+      "titel": "Mehrere Vorbereitungen gleichzeitig",
+      "satz": "Du kannst mehrere Übungen und Lektionen gleichzeitig vorbereiten lassen, oben in der Leiste siehst du, wie weit jede ist."
+    },
+    {
+      "id": "gliederung-ohne-verzeichnis",
+      "titel": "Gliederung ohne Inhaltsverzeichnis",
+      "satz": "Hat ein PDF kein Inhaltsverzeichnis und keine Lesezeichen, gliedert die KI es trotzdem."
+    },
+    {
+      "id": "brett-layout",
+      "titel": "Brett aufgeräumter",
+      "satz": "Kacheln, Pfeile und Beschriftungen auf dem Brett liegen weiter auseinander und verdecken sich nicht mehr."
+    },
+    {
+      "id": "pdf-zoom",
+      "titel": "PDF zoomen",
+      "satz": "Im PDF zoomst du mit Strg und Mausrad, auf dem Touchscreen mit zwei Fingern."
+    },
+    {
+      "id": "gemini-stimme",
+      "titel": "Gemini-Stimme wählen",
+      "satz": "Die Stimme von Gemini Live wählst du in den Einstellungen unter Sprache."
+    },
+    {
+      "id": "modell-je-rolle",
+      "titel": "Modell und Aufwand je Rolle",
+      "satz": "Für jede Rolle stellst du Modell und Aufwand selbst ein, in den Einstellungen unter Verbindungen."
+    },
+    {
+      "id": "verbindung-wechsel",
+      "titel": "Wechsel bei Limit",
+      "satz": "Ist bei einer Verbindung das Limit erreicht, wechselt die App zur nächsten."
+    },
+    {
+      "id": "modell-nach-neustart",
+      "titel": "Modell bleibt sichtbar",
+      "satz": "Welches Modell geantwortet hat, siehst du auch im Live-Modus und nach einem Neustart."
+    },
+    {
+      "id": "rechenwerkzeug",
+      "titel": "Rechenwerkzeug",
+      "satz": "Bei „prüf das Integral“ oder „setz die Zahlen ein“ rechnet das Programm, mit Einheit, und die KI sagt nur das Ergebnis."
+    },
+    {
+      "id": "tafel-live",
+      "titel": "Tafel im Live-Modus",
+      "satz": "Gemini zeichnet im Live-Modus die Tafel wieder in brauchbarer Größe."
+    }
+  ],
   "0.8.19": [
     {
       "id": "seiten-waehlen",
