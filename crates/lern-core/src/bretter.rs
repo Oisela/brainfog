@@ -1417,7 +1417,7 @@ fn echte_datei(pfad: &Path) -> bool {
 }
 
 /// The board folders, without hidden ones (a board being built) and symlinks.
-fn ordner_liste(vault: &Vault) -> Result<Vec<PathBuf>> {
+pub(crate) fn ordner_liste(vault: &Vault) -> Result<Vec<PathBuf>> {
     let wurzel = vault.path(ORDNER);
     if !wurzel.is_dir() {
         return Ok(Vec::new());

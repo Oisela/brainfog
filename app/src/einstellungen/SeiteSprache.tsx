@@ -20,6 +20,7 @@ import {
   gemerkterGespraechsweg,
   merkeGespraechsweg,
   merkeQuittung,
+  GEMINI_STIMMEN,
   merkeRegeln,
   quittungAn,
   STANDARD_REGELN,
@@ -155,6 +156,8 @@ export function SeiteSprache({
   const [unterbrechen, setUnterbrechen] = useState<Unterbrechen>(
     anfang?.unterbrechen ?? STANDARD_REGELN.unterbrechen,
   );
+  // "" is Google's default voice.
+  const [geminiStimme, setGeminiStimme] = useState<string>(anfang?.gemini_stimme ?? "");
   const [unterbrechenErlaubt, setUnterbrechenErlaubt] = useState<boolean>(
     anfang?.unterbrechen_erlaubt ?? STANDARD_REGELN.unterbrechen_erlaubt,
   );
@@ -253,6 +256,7 @@ export function SeiteSprache({
     pruefeMinuten: boolean,
     neuUnterbrechen: Unterbrechen = unterbrechen,
     neuErlaubt: boolean = unterbrechenErlaubt,
+    neuStimme: string = geminiStimme,
   ) {
     const min = parseMinuten(minutenText);
     if (pruefeMinuten && min === null) {
@@ -270,6 +274,7 @@ export function SeiteSprache({
       aus_nach_s: sek,
       unterbrechen: neuUnterbrechen,
       unterbrechen_erlaubt: neuErlaubt,
+      ...(neuStimme ? { gemini_stimme: neuStimme } : {}),
     });
     melde("live-regeln");
   }
@@ -511,6 +516,34 @@ export function SeiteSprache({
                 </button>
               ))}
             </span>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <label className="einstellung-name" htmlFor="live-gemini-stimme">
+              Stimme (Gemini Live)
+            </label>
+            <span className="einstellung-beschreibung">
+              Gilt beim nächsten Live-Gespräch mit Gemini. Die Kette hat je Sprache nur eine Stimme (oben).
+            </span>
+          </div>
+          <div className="einstellung-wert">
+            <select
+              id="live-gemini-stimme"
+              value={geminiStimme}
+              onChange={(e) => {
+                setGeminiStimme(e.target.value);
+                speichereLive(geduld, woerterEingabe, minutenEingabe, false, unterbrechen, unterbrechenErlaubt, e.target.value);
+              }}
+              data-testid="live-gemini-stimme"
+            >
+              <option value="">Standard von Google</option>
+              {GEMINI_STIMMEN.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
         <div className="einstellung">

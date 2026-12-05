@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::atomic::{read_json_object, read_json_object_to_change, write_json};
 use crate::error::{Error, Result};
 use crate::log;
+use crate::zuruecksetzen::{self, Sicht};
 use crate::Vault;
 
 /// Key in `lernzeit.json`.
@@ -302,8 +303,8 @@ pub fn lernpause_merken(
 /// Learning time of the calendar day of `jetzt` and the limit of its weekday.
 pub fn lernzeit_heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<LernzeitHeute> {
     // Rounds of cards log to `reviews/` with their own `sitzung`, and they are learning time.
-    let sitzungen = log::read_shared(&vault.path("sitzungen"))?;
-    let reviews = log::read_shared(&vault.path("reviews"))?;
+    let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Verlauf)?;
+    let reviews = zuruecksetzen::lesen(vault, "reviews", Sicht::Verlauf)?;
     let events = sitzungen.events.iter().chain(&reviews.events);
     let minuten = u32::try_from(lernzeit_am(events, jetzt).num_minutes()).unwrap_or(u32::MAX);
     let grenze_min = tagesgrenze_am(vault, jetzt.date_naive());

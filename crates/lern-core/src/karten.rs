@@ -30,6 +30,7 @@ use crate::gehirn::Gehirn;
 use crate::lektion::Befund;
 use crate::log::{self, Event};
 use crate::objekte::{self, Objekt, Typ};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{frage, lernzeit, pause, slug, steuerung, stufen, uebersicht, Id, Vault};
 
 pub mod bearbeiten;
@@ -1194,7 +1195,7 @@ pub fn stand_berechnen(events: &[Event]) -> BTreeMap<String, KartenStand> {
 }
 
 pub(crate) fn reviews(vault: &Vault) -> Result<std::sync::Arc<log::LogRead>> {
-    log::read_shared(&vault.path(LOG_DIR))
+    zuruecksetzen::lesen(vault, LOG_DIR, Sicht::Lernstand)
 }
 
 /// The state of every reviewed card, computed from `reviews/`.

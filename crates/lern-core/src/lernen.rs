@@ -32,6 +32,7 @@ use crate::haenger::{self, Anzeige, Haenger, Halt, Wahl};
 use crate::lektion::{self, Fehlertyp, Stufe};
 use crate::log;
 use crate::objekte::{self, Typ};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
 /// What the learner did. Serialized with `art`, e.g. `{"art": "versuch", "text": "…"}`.
@@ -545,7 +546,7 @@ fn kleiner_moeglich(s: &SchrittAnsicht) -> bool {
 
 /// Level to play from `fortschritt/`: `A?` plays as A, no event yet as C.
 pub fn stufe_aus_fortschritt(vault: &Vault, lektion: Id) -> Result<Stufe> {
-    let gelesen = log::read_all(&vault.path("fortschritt"))?;
+    let gelesen = zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)?;
     let stand = fortschritt::stand(&gelesen.events, fortschritt::standard_abstand);
     Ok(match stand.get(&lektion.to_string()).map(|s| s.stufe) {
         None | Some(fortschritt::Stufe::C) => Stufe::C,
@@ -656,7 +657,7 @@ fn zuletzt_bearbeitet(
 /// `lern pruefe` reports them.
 pub fn lektionen(vault: &Vault) -> Result<Vec<LektionKurz>> {
     let (liste, _warnungen) = objekte::list(vault, Typ::Lektion)?;
-    let gelesen = log::read_all(&vault.path("fortschritt"))?;
+    let gelesen = zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)?;
     let stand = fortschritt::stand(&gelesen.events, fortschritt::standard_abstand);
     let sitzungen = log::read_all(&vault.path("sitzungen"))?;
     let zuletzt = zuletzt_bearbeitet(&sitzungen.events, &gelesen.events, &stand);

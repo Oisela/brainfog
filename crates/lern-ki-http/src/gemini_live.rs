@@ -72,6 +72,40 @@ pub fn live_kosten_usd(nutzung: &Value) -> f64 {
     ) + nutzung["thoughtsTokenCount"].as_u64().unwrap_or(0) as f64 * LIVE_USD_AUS_TEXT / 1_000_000.0
 }
 
+/// The prebuilt voices of Gemini Live (`voiceName`); the settings offer these and nothing else.
+pub const GEMINI_STIMMEN: &[&str] = &[
+    "Zephyr",
+    "Puck",
+    "Charon",
+    "Kore",
+    "Fenrir",
+    "Leda",
+    "Orus",
+    "Aoede",
+    "Callirrhoe",
+    "Autonoe",
+    "Enceladus",
+    "Iapetus",
+    "Umbriel",
+    "Algieba",
+    "Despina",
+    "Erinome",
+    "Algenib",
+    "Rasalgethi",
+    "Laomedeia",
+    "Achernar",
+    "Alnilam",
+    "Schedar",
+    "Gacrux",
+    "Pulcherrima",
+    "Achird",
+    "Zubenelgenubi",
+    "Vindemiatrix",
+    "Sadachbia",
+    "Sadaltager",
+    "Sulafat",
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeminiLiveKonfig {
     /// Without trailing slash; the test server replaces it.
@@ -79,6 +113,8 @@ pub struct GeminiLiveKonfig {
     pub modell: String,
     /// False: Google does not stop its answer when it hears speech ("Unterbrechen" off).
     pub unterbrechen: bool,
+    /// One of [`GEMINI_STIMMEN`]; `None` (or a name not in the list) leaves Google's default voice.
+    pub stimme: Option<String>,
 }
 
 impl Default for GeminiLiveKonfig {
@@ -87,6 +123,7 @@ impl Default for GeminiLiveKonfig {
             basis_url: GEMINI_URL.into(),
             modell: GEMINI_LIVE_MODELL.into(),
             unterbrechen: true,
+            stimme: None,
         }
     }
 }
@@ -168,6 +205,15 @@ impl GeminiLive {
         });
         if let Some(werkzeuge) = body.get("tools") {
             setup["tools"] = werkzeuge.clone();
+        }
+        if let Some(stimme) = self
+            .konfig
+            .stimme
+            .as_deref()
+            .filter(|s| GEMINI_STIMMEN.contains(s))
+        {
+            setup["generationConfig"]["speechConfig"] =
+                json!({"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": stimme}}});
         }
         if !self.konfig.unterbrechen {
             setup["realtimeInputConfig"] = json!({"activityHandling": "NO_INTERRUPTION"});
@@ -791,6 +837,7 @@ mod tests {
                 basis_url: format!("http://{adresse}"),
                 modell: "x".into(),
                 unterbrechen: false,
+                ..Default::default()
             },
         );
         let (_sender, mut empfaenger) = live.verbinde(&v, &kasten, &wahl, "", &[]).await.unwrap();
@@ -810,6 +857,57 @@ mod tests {
             setup["realtimeInputConfig"]["activityHandling"],
             "NO_INTERRUPTION"
         );
+    }
+
+    /// The `setup` Gemini Live gets when the settings chose `stimme`.
+    async fn setup_mit_stimme(stimme: Option<&str>) -> Value {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let setup = json_von(&mut ws).await["setup"].clone();
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            setup
+        });
+        let live = GeminiLive::neu(
+            "g",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "x".into(),
+                stimme: stimme.map(String::from),
+                ..Default::default()
+            },
+        );
+        live.verbinde(&v, &kasten, &wahl, "", &[]).await.unwrap();
+        dienst.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_chosen_voice_goes_to_gemini_and_a_stranger_does_not() {
+        let setup = setup_mit_stimme(Some("Kore")).await;
+        assert_eq!(
+            setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]
+                ["voiceName"],
+            "Kore"
+        );
+        // The audio stays on: the voice is added to what was there.
+        assert_eq!(
+            setup["generationConfig"]["responseModalities"],
+            json!(["AUDIO"])
+        );
+        // No choice, or a name Google does not know: its default voice.
+        for stimme in [None, Some("Nobody")] {
+            let setup = setup_mit_stimme(stimme).await;
+            assert!(setup["generationConfig"].get("speechConfig").is_none());
+        }
     }
 
     #[tokio::test]

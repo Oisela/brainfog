@@ -62,7 +62,7 @@ pub use gefuehrt::{
 pub use gemini::{Gemini, GeminiKonfig, GeminiSammler, GEMINI_MODELL, GEMINI_MODELLE, GEMINI_URL};
 pub use gemini_live::{
     live_aus, live_kosten_usd, GeminiLive, GeminiLiveKonfig, Live, LiveEmpfaenger, LiveSender,
-    GEMINI_LIVE_MODELL, LIVE_AUS_RATE, LIVE_EIN_RATE, LIVE_PFAD, LIVE_USD_AUS_TEXT,
+    GEMINI_LIVE_MODELL, GEMINI_STIMMEN, LIVE_AUS_RATE, LIVE_EIN_RATE, LIVE_PFAD, LIVE_USD_AUS_TEXT,
     LIVE_USD_AUS_TON, LIVE_USD_EIN_TEXT, LIVE_USD_EIN_TON,
 };
 pub use gliederung::{gliederung_erkennen, Erkannt, GLIEDERUNG_MAX_TOKENS};

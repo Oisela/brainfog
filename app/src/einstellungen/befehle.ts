@@ -21,6 +21,8 @@ import type { LernzeitHeute } from "../../../typen/LernzeitHeute";
 import type { PomodoroLaengen } from "../../../typen/PomodoroLaengen";
 import type { SyncErgebnis } from "../../../typen/SyncErgebnis";
 import type { SyncStand } from "../../../typen/SyncStand";
+import type { Zurueckgesetzt } from "../../../typen/Zurueckgesetzt";
+import type { ZuruecksetzenVorschau } from "../../../typen/ZuruecksetzenVorschau";
 
 export type {
   AussenEinstellung,
@@ -42,6 +44,8 @@ export type {
   PomodoroLaengen,
   SyncErgebnis,
   SyncStand,
+  Zurueckgesetzt,
+  ZuruecksetzenVorschau,
 };
 
 /** What the MCP bridge may do on this device, and what it wrote last. */
@@ -170,4 +174,25 @@ export function ideenListe(): Promise<Ideen> {
 /** Sets or updates an idea in ideen.md atomically. */
 export function ideeSetzen(aenderung: IdeeSetzen): Promise<IdeeGesetzt> {
   return invoke<IdeeGesetzt>("idee_setzen", { aenderung });
+}
+
+/** The reset form: `fach` null is all subjects, `vor` null everything up to now (`YYYY-MM-DD`). */
+export type ZuruecksetzenAuswahl = { fach: string | null; vor: string | null; verlauf: boolean };
+
+export function zuruecksetzenVorschau(a: ZuruecksetzenAuswahl): Promise<ZuruecksetzenVorschau> {
+  return invoke<ZuruecksetzenVorschau>("zuruecksetzen_vorschau", a);
+}
+
+/** Resets and returns the ID of the reset. */
+export function zuruecksetzenAusfuehren(a: ZuruecksetzenAuswahl): Promise<string> {
+  return invoke<string>("zuruecksetzen_ausfuehren", a);
+}
+
+export function zuruecksetzenAufheben(id: string): Promise<void> {
+  return invoke<void>("zuruecksetzen_aufheben", { id });
+}
+
+/** „Bisher zurückgesetzt“, newest first. */
+export function zuruecksetzenListe(): Promise<Zurueckgesetzt[]> {
+  return invoke<Zurueckgesetzt[]>("zuruecksetzen_liste");
 }

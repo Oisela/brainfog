@@ -20,6 +20,7 @@ use crate::log::Event;
 use crate::notizen;
 use crate::objekte::{self, Typ};
 use crate::probepruefung;
+use crate::zuruecksetzen::Sicht;
 use crate::{Id, Vault};
 
 use super::lernstand::Gelesen;
@@ -392,7 +393,7 @@ pub fn chronik(
     anzahl: usize,
 ) -> Result<Vec<ChronikEintrag>> {
     let g = Gehirn::laden(vault)?;
-    let gelesen = Gelesen::laden(vault)?;
+    let gelesen = Gelesen::laden_mit(vault, Sicht::Verlauf)?;
     let spur = bruecke::spur_lesen(vault, usize::MAX)?;
 
     let mut roh = Vec::new();

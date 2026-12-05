@@ -1,0 +1,74 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import { zuruecksetzenAufheben, zuruecksetzenAusfuehren, zuruecksetzenVorschau } from "./befehle";
+import { bereichText, LernstandZuruecksetzen, vorschauZeilen } from "./Zuruecksetzen";
+
+vi.mock("../api", () => ({
+  faecherUebersicht: vi.fn(async () => ({ faecher: [{ id: "F1", titel: "Optik" }] })),
+}));
+
+const eintrag = {
+  id: "R1",
+  t: "2026-12-02T10:00:00+01:00",
+  fach: "F1",
+  fach_titel: "Optik",
+  bis: "2026-12-01T00:00:00+01:00",
+  verlauf: false,
+  karten: 2,
+  aufgehoben: false,
+};
+
+vi.mock("./befehle", async (original) => ({
+  ...(await original<typeof import("./befehle")>()),
+  zuruecksetzenListe: vi.fn(async () => [eintrag]),
+  zuruecksetzenVorschau: vi.fn(async () => ({ karten: 140, wiederholungen: 12, belege: 3 })),
+  zuruecksetzenAusfuehren: vi.fn(async () => "R2"),
+  zuruecksetzenAufheben: vi.fn(async () => undefined),
+}));
+
+function knopf(text: string): HTMLButtonElement {
+  return Array.from(document.querySelectorAll("button")).find((b) => b.textContent === text)!;
+}
+
+describe("Lernstand zurücksetzen", () => {
+  it("names range and day", () => {
+    expect(bereichText(null, null)).toBe("Alle Fächer, alles bis heute");
+    expect(bereichText("Optik", "2026-12-01")).toBe("Optik, alles vor dem 1. 12. 2026");
+    expect(vorschauZeilen({ karten: 1, wiederholungen: 12, belege: 0 }, true)).toEqual([
+      "1 Karte wandert in den Papierkorb",
+      "12 Wiederholungen zählen nicht mehr (die Wiederholung beginnt neu)",
+      "Stufen und Belege im Gehirn zählen nicht mehr",
+      "Verlauf und Lernzeit davor werden ausgeblendet",
+    ]);
+  });
+
+  it("shows the numbers first, cancels without change, resets and undoes", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(<LernstandZuruecksetzen />));
+    expect(wurzel.textContent).toContain("Bleibt immer: Material, Lektionen, Tafeln, Themen, Plan und Fristen.");
+    expect(wurzel.textContent).toContain("2. 12. 2026 · Optik, alles vor dem 1. 12. 2026");
+
+    await act(async () => knopf("Zurücksetzen …").click());
+    expect(zuruecksetzenVorschau).toHaveBeenCalledWith({ fach: null, vor: null, verlauf: false });
+    expect(document.body.textContent).toContain("140 Karten wandern in den Papierkorb");
+    expect(document.body.textContent).toContain("12 Wiederholungen zählen nicht mehr");
+
+    await act(async () => knopf("Abbrechen").click());
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(zuruecksetzenAusfuehren).not.toHaveBeenCalled();
+
+    await act(async () => knopf("Zurücksetzen …").click());
+    await act(async () => knopf("Zurücksetzen").click());
+    expect(zuruecksetzenAusfuehren).toHaveBeenCalledWith({ fach: null, vor: null, verlauf: false });
+
+    await act(async () => knopf("Rückgängig").click());
+    expect(zuruecksetzenAufheben).toHaveBeenCalledWith("R1");
+    await act(async () => root.unmount());
+    wurzel.remove();
+  });
+});

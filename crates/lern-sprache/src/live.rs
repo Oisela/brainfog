@@ -95,6 +95,8 @@ pub struct Regeln {
     pub unterbrechen: Unterbrechen,
     /// Plan B: when false, the microphone is ignored while the tutor speaks.
     pub unterbrechen_erlaubt: bool,
+    /// The voice of Gemini Live (`voiceName`, one of `lern_ki_http::GEMINI_STIMMEN`); `None`: Google's default.
+    pub gemini_stimme: Option<String>,
 }
 
 impl Default for Regeln {
@@ -105,6 +107,7 @@ impl Default for Regeln {
             aus_nach_s: 5 * 60,
             unterbrechen: Unterbrechen::Normal,
             unterbrechen_erlaubt: true,
+            gemini_stimme: None,
         }
     }
 }
@@ -622,6 +625,16 @@ mod tests {
 
     fn regeln() -> Regeln {
         Regeln::default()
+    }
+
+    #[test]
+    fn the_chosen_gemini_voice_comes_with_the_stored_rules() {
+        let r: Regeln = serde_json::from_str(r#"{"gemini_stimme":"Kore"}"#).unwrap();
+        assert_eq!(r.gemini_stimme.as_deref(), Some("Kore"));
+        // Nothing stored: Google's own voice.
+        assert_eq!(Regeln::default().gemini_stimme, None);
+        let r: Regeln = serde_json::from_str("{}").unwrap();
+        assert_eq!(r.gemini_stimme, None);
     }
 
     /// 40 ms of a constant level at [`RATE`], as Gemini Live gets it per tick.
