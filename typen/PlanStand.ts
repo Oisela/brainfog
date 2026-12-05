@@ -25,4 +25,13 @@ ziel?: string,
  * LK3: how the probe went (`allein`, `mit_hilfe`, `offen`), computed from the log; none until
  * the probe was asked.
  */
-ziel_stand?: string, };
+ziel_stand?: string, 
+/**
+ * KW3: the ID the sections this lesson plays were built under (newest `wb_abspiel`), so a
+ * lesson taken up again, days later too, plays them without the model.
+ */
+abschnitte?: string, 
+/**
+ * KW3: from this step on (from 0) the sections no longer play („Rest neu bauen“).
+ */
+abspiel_bis?: number, };

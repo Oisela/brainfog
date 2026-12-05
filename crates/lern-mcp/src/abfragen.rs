@@ -648,7 +648,8 @@ impl Werkzeuge {
                 "gesamt_knoten": tab.gesamt_knoten,
                 "anfang_allein": tab.anfang_text,
                 "was_wirkt": tab.was_wirkt,
-                "hinweis": "Vorwissen-Tabelle (höchstens 8 Zeilen): `kann_er` überspringen, `nachfragen` kurz prüfen, `weiss_er_nicht` erklären. `was_wirkt` ist ein Hinweis aus bisherigen Fragen und Daumen, kein Beweis.",
+                "hakte": tab.hakte,
+                "hinweis": "Vorwissen-Tabelle (höchstens 8 Zeilen): `kann_er` überspringen, `nachfragen` kurz prüfen, `weiss_er_nicht` erklären. `was_wirkt` ist ein Hinweis aus bisherigen Fragen und Daumen, kein Beweis. `hakte`: wo es bei diesem Thema schon einmal hakte (seine Fragen an Kacheln, neu gezeichnete Kacheln), nimm diese Stellen langsam.",
             }));
         }
         let anzahl = anzahl

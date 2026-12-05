@@ -797,6 +797,7 @@ mod tests {
             anfang_gesamt: 0,
             anfang_text: "Anfang allein 0 von 0".into(),
             was_wirkt: None,
+            hakte: None,
         };
         // Without a title there is nothing to show (with one, see `plan::tests`, N1).
         let ohne_titel = TutorTabelle {
@@ -934,6 +935,7 @@ mod tests {
             anfang_gesamt: 1,
             anfang_text: "Anfang allein 1 von 1".into(),
             was_wirkt: None,
+            hakte: None,
         };
         let ids = vorwissen_aus_tabelle(&v, &b, &tab, jetzt()).unwrap();
         let s = stand(&v, &b).unwrap().unwrap();
