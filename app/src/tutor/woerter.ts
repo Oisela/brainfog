@@ -32,9 +32,11 @@ const TAETIGKEIT: Record<string, string> = {
 
 /** What the last tool call in a streamed answer says the tutor does now, `null` without one. */
 export function taetigkeit(live: string | null | undefined): string | null {
-  const treffer = [...(live ?? "").matchAll(/^\*Werkzeug(?: schreibt)?: `([A-Za-z0-9_]+)`\*$/gm)];
-  const name = treffer.at(-1)?.[1];
-  return name ? (TAETIGKEIT[name] ?? null) : null;
+  const text = live ?? "";
+  const letzte = [...text.matchAll(/^\*Werkzeug(?: schreibt)?: `([A-Za-z0-9_]+)`\*$/gm)].at(-1);
+  // Text after the last call means the tool is done and the tutor writes the answer.
+  if (!letzte || text.slice((letzte.index ?? 0) + letzte[0].length).trim()) return null;
+  return TAETIGKEIT[letzte[1]] ?? null;
 }
 
 /**

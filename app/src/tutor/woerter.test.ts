@@ -35,6 +35,8 @@ describe("taetigkeit", () => {
     expect(taetigkeit("Ich schaue.")).toBeNull();
     expect(taetigkeit(`Ich schaue.\n\n${aufruf("suche")}`)).toBe("sucht im Skriptum");
     expect(taetigkeit(`${aufruf("suche")}\n\nGefunden.\n\n${aufruf("zeige_pdf")}`)).toBe("öffnet das Skriptum");
+    // Text after the last call: the tool is done, he writes the answer.
+    expect(taetigkeit(`${aufruf("suche")}\n\nDer Brewster-Winkel ist …`)).toBeNull();
     expect(taetigkeit(aufruf("wo_bin_ich"))).toBeNull();
     expect(taetigkeit("*Werkzeug schreibt: `loesung_zeigen`*")).toBe("schreibt die Lösung");
   });
@@ -42,5 +44,6 @@ describe("taetigkeit", () => {
     expect(schreibtZeile(aufruf("suche"), "Hans")).toBe("Hans sucht im Skriptum …");
     expect(schreibtZeile(`Ich suche kurz.\n${aufruf("suche")}`, "Hans")).toBe("Hans sucht im Skriptum … 3 Wörter");
     expect(schreibtZeile(aufruf("wo_bin_ich"))).toBeNull();
+    expect(schreibtZeile(`${aufruf("suche")}\n\nDer Brewster-Winkel ist der Winkel.`, "Hans")).toBe("Hans schreibt … 5 Wörter");
   });
 });
