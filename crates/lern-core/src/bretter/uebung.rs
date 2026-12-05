@@ -288,6 +288,7 @@ pub fn im_chat(
     vault: &Vault,
     cortex: Option<&str>,
     text: &str,
+    theorie_zuerst: bool,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<LektionQuelle> {
     let mut funde = blatt_aus_text(vault, cortex, text)?;
@@ -307,6 +308,9 @@ pub fn im_chat(
     if let Some(c) = plan::angebot(vault, Some(&q.datei), cortex)?.cortex {
         e["cortex"] = c.into();
     }
+    if theorie_zuerst {
+        e["theorie_zuerst"] = true.into();
+    }
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
     Ok(q)
 }
@@ -321,6 +325,8 @@ pub struct UebungImChat {
     /// Its file name.
     pub blatt: String,
     pub cortex: Option<String>,
+    /// He asked for the theory first (UE5): the window starts with „Erst die Theorie“.
+    pub theorie_zuerst: bool,
 }
 
 /// The exercise the app is to open from the chat: the last `wb_uebung_start` with no exercise
@@ -335,6 +341,7 @@ pub fn uebung_im_chat(vault: &Vault) -> Result<Option<UebungImChat>> {
                     datei: lies("datei").unwrap_or_default(),
                     blatt: lies("blatt").unwrap_or_default(),
                     cortex: lies("cortex"),
+                    theorie_zuerst: e.get("theorie_zuerst").and_then(Value::as_bool) == Some(true),
                 }));
             }
             _ => {}
@@ -720,13 +727,33 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
         if lesen_offen(&l, t, &seit) {
+            // UE5: with theory first, read means the short lesson begins (order before log).
+            let theorie = match l.theorie_zuerst {
+                true => Some(theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?),
+                false => None,
+            };
             schreibe_tat(vault, brett, &l, "gelesen", None, None, jetzt)?;
-            if l.theorie_zuerst {
-                return theorie_nach_lesen(vault, brett, &l, s, t);
+            if let Some(a) = theorie {
+                schreibe_tat(vault, brett, &l, "theorie_lektion", None, None, jetzt)?;
+                return Ok(a);
             }
             // Read: the part goes on as before, „Wie fängst du an?“ or the first line.
         }
         if !geloest(vault, brett, &l, &seit) {
+            // UE5: the short lesson „Theorie zuerst“ comes before the part, one step per Weiter.
+            match theorie_stand(&seit) {
+                TheorieStand::Keine => {}
+                TheorieStand::Bei(n) if n < THEORIE_SCHRITTE => {
+                    let a = theorie_lektion_auftrag(vault, brett, &l, s, t, n + 1)?;
+                    schreibe_tat(vault, brett, &l, "theorie_lektion", None, None, jetzt)?;
+                    return Ok(a);
+                }
+                TheorieStand::Bei(_) => {
+                    schreibe_tat(vault, brett, &l, "theorie_ende", None, None, jetzt)?;
+                    let (l, seit) = laufende(vault, brett)?;
+                    return nach_theorie_auftrag(vault, brett, &l, &seit, s, t);
+                }
+            }
             let erste = !seit.iter().any(|e| tat(e) == Some("weiter"));
             // 0.8 K2: the first line would give the start away, so he is asked for his first.
             if ansatz_offen(&l, &seit) {
@@ -776,7 +803,7 @@ fn schreibe_teilaufgabe(
 ) -> Result<()> {
     let e = json!({"art": "wb_teilaufgabe", "brett": brett, "plan": l.plan,
         "schritt": s, "hilfe": stufen(seit).1,
-        "theorie": seit.iter().any(|e| tat(e) == Some("theorie")),
+        "theorie": seit.iter().any(|e| matches!(tat(e), Some("theorie" | "theorie_lektion"))),
         "angetippt": seit.iter().any(|e| tat(e) == Some("angetippt"))});
     schreibe_mit_teil(vault, brett, l, e, t, jetzt)
 }
@@ -820,16 +847,136 @@ fn hilfe_auftrag(l: &Lauf, s: usize, t: Option<usize>, stufe: u64) -> String {
     )
 }
 
-/// „Ich brauche doch die Theorie“: theory from the script, then back to the same part.
+/// „Theorie“ (the button, or his word in the chat, UE5): switches into the short lesson on the
+/// theory of the task, one step per Weiter, then back to the same part. Pressed again during it,
+/// the order of the step he is at, logging nothing.
 pub fn theorie(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
     let (l, seit) = laufende(vault, brett)?;
     let (s, t) = begonnen(&l)?;
-    schreibe_tat(vault, brett, &l, "theorie", None, None, jetzt)?;
-    // Before his start, theory is the ladder's place in the script (0.8 K2).
-    if ansatz_offen(&l, &seit) {
-        return leiter_auftrag(vault, brett, &l, s, t, 2);
+    if let TheorieStand::Bei(n) = theorie_stand(&seit) {
+        return theorie_lektion_auftrag(vault, brett, &l, s, t, n);
     }
-    Ok(theorie_auftrag(&l, s, t))
+    theorie_beginnen(vault, brett, &l, jetzt)
+}
+
+/// Steps of the short lesson „Theorie zuerst“ (UE5, „3–5 Schritte“): what it is about with the
+/// script on the right, two steps of the idea, the question whether it sits.
+pub(crate) const THEORIE_SCHRITTE: usize = 4;
+
+/// Where the part stands with the short lesson on the theory (UE5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TheorieStand {
+    /// None now: before, after or without it.
+    Keine,
+    /// At step n (from 1) of the lesson.
+    Bei(usize),
+}
+
+/// From the log since the part began: each `theorie_lektion` is a step (the first comes with
+/// „gelesen“ when he chose „Erst die Theorie“, or with „Theorie“); `theorie_ende`, a line
+/// (`weiter`), „Zeitdruck“ or his start end it.
+fn theorie_stand(seit: &[Event]) -> TheorieStand {
+    let mut stand = TheorieStand::Keine;
+    for e in seit {
+        if e.get("art").and_then(Value::as_str) == Some("wb_ansatz") {
+            stand = TheorieStand::Keine;
+        }
+        match tat(e) {
+            Some("theorie_lektion") => {
+                stand = TheorieStand::Bei(match stand {
+                    TheorieStand::Bei(n) => n + 1,
+                    _ => 1,
+                })
+            }
+            Some("theorie_ende" | "weiter" | "zeitdruck") => stand = TheorieStand::Keine,
+            _ => {}
+        }
+    }
+    stand
+}
+
+/// The first step of the lesson: the order first, then the log (a failed order logs nothing).
+fn theorie_beginnen(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<String> {
+    let (s, t) = begonnen(l)?;
+    let a = theorie_lektion_auftrag(vault, brett, l, s, t, 1)?;
+    schreibe_tat(vault, brett, l, "theorie_lektion", None, None, jetzt)?;
+    Ok(a)
+}
+
+/// Step `n` of the short lesson on the theory of the whole task: like a lesson, small, from the
+/// script, and it solves nothing of this task. Step 1 opens the script's place on the right
+/// (found by the code, as Hilfe 1), the last asks whether it sits.
+fn theorie_lektion_auftrag(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+    n: usize,
+) -> Result<String> {
+    let aufgabe = &l.schritte[s].titel;
+    let was = match n {
+        1 => format!(
+            "Jetzt: worum es geht, der Begriff oder das Werkzeug, das die Aufgabe braucht, in \
+             zwei, drei Sätzen. {}",
+            skript_ort(vault, brett, l, s, t)?
+        ),
+        n if n >= THEORIE_SCHRITTE => format!(
+            "Jetzt die Verständnisfrage: eine kurze Frage mit `frage_stellen` im selben Zug \
+             wie ein kleiner Block, ob die Idee sitzt. Sag zum Schluss in einem Satz, dass es \
+             mit Weiter zu {} geht. Dann halte an.",
+            punkt_name(l, s, t)
+        ),
+        _ => "Jetzt der nächste Gedanke: die Gleichung oder Beziehung aus dem Skriptum, den \
+              die Aufgabe braucht, Schritt für Schritt, ohne diese Aufgabe zu lösen. Dann \
+              halte an. Weiter zeigt den nächsten Schritt."
+            .to_string(),
+    };
+    let weiter = if n == 1 {
+        " Dann halte an. Weiter zeigt den nächsten Schritt."
+    } else {
+        ""
+    };
+    Ok(format!(
+        "Theorie zuerst zu „{aufgabe}“, Schritt {n} von {THEORIE_SCHRITTE}: wie ein Schritt einer \
+         Lektion, nur kürzer. Genau ein `brett_block` mit Erklär-Art und Schritten, nicht \
+         `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Gleichungen stehen als Zeilen \
+         einer Kachel, nicht jede für sich. Jeder Schritt zeigt mit `zeiger` genau auf die \
+         Zeile oder `marke`, von der sein `satz` spricht, höchstens zwei, nie zwei Kreise \
+         übereinander. Aus dem Skriptum in seiner Schreibweise, neben dem Lösungsblatt, nicht darauf. \
+         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
+         {was}{weiter}"
+    ))
+}
+
+/// After the lesson the part goes on where it was: „Wie fängst du an?“ while that is open, else
+/// the next line with Weiter.
+fn nach_theorie_auftrag(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    seit: &[Event],
+    s: usize,
+    t: Option<usize>,
+) -> Result<String> {
+    let punkt = punkt_name(l, s, t);
+    let weiter = if ansatz_offen(l, seit) {
+        frage_auftrag(vault, brett, l, s, t)?
+    } else {
+        format!(
+            "Sag in einem Satz, dass er Weiter drückt, wenn er die nächste Zeile hat. Dann halte \
+             an. {}",
+            modus(l)
+        )
+    };
+    Ok(format!(
+        "Die kurze Lektion zur Theorie ist fertig, jetzt geht es mit {punkt} weiter. {weiter}"
+    ))
 }
 
 fn theorie_auftrag(l: &Lauf, s: usize, t: Option<usize>) -> String {
@@ -939,12 +1086,17 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
     // Only „Weiß nicht“ and the theory climb the ladder; a tapped line keeps its own order.
     let offen = ansatz_offen(&l, &seit);
     Ok(match tat(letzte) {
-        Some("gelesen") if l.theorie_zuerst => theorie_nach_lesen(vault, brett, &l, s, t)?,
+        Some("gelesen") if l.theorie_zuerst => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
         Some("gelesen") => frage_auftrag(vault, brett, &l, s, t)?,
         Some("hilfe") if offen => leiter_auftrag(vault, brett, &l, s, t, leiter(&seit))?,
         Some("theorie") if offen => leiter_auftrag(vault, brett, &l, s, t, 2)?,
         Some("hilfe") => hilfe_auftrag(&l, s, t, stufen(&seit).0),
         Some("theorie") => theorie_auftrag(&l, s, t),
+        Some("theorie_lektion") => match theorie_stand(&seit) {
+            TheorieStand::Bei(n) => theorie_lektion_auftrag(vault, brett, &l, s, t, n)?,
+            _ => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
+        },
+        Some("theorie_ende") => nach_theorie_auftrag(vault, brett, &l, &seit, s, t)?,
         Some("angetippt") => angetippt_auftrag(
             letzte
                 .get("kachel")
@@ -1258,43 +1410,7 @@ fn leiter_auftrag(
             aufgabe = l.schritte[s].titel,
         ),
         1 => {
-            let ort = match skriptum_zeigen(vault, brett, l, s, t)? {
-                Some(SkriptGezeigt {
-                    pfad,
-                    seite,
-                    zeile,
-                    gerahmt: Some(gerahmt),
-                }) => {
-                    let stelle = match (gerahmt, zeile.as_deref()) {
-                        (true, Some(z)) => format!(", die Stelle „{z}“ markiert"),
-                        (true, None) => ", die Stelle markiert".to_string(),
-                        (false, _) => String::new(),
-                    };
-                    format!(
-                        "Rechts steht {} schon auf Seite {seite}{stelle}; dafür kein `zeige_pdf`.",
-                        name_von(&pfad),
-                    )
-                }
-                Some(SkriptGezeigt {
-                    pfad,
-                    seite,
-                    zeile,
-                    gerahmt: None,
-                }) => match zeile {
-                    Some(z) => format!(
-                        "Öffne rechts `{pfad}` auf Seite {seite} mit `zeige_pdf` und \
-                         `markiere: {{\"text\": {text}}}`.",
-                        text = json!(z),
-                    ),
-                    None => format!(
-                        "Öffne rechts `{pfad}` auf Seite {seite} mit `zeige_pdf`, die Stelle \
-                         markiert."
-                    ),
-                },
-                None => "Such sie mit `suche` und öffne sie rechts mit `zeige_pdf` mit `markiere` \
-                         (`text` wörtlich von der Seite)."
-                    .to_string(),
-            };
+            let ort = skript_ort(vault, brett, l, s, t)?;
             format!(
                 "Hilfe 1 zu {punkt}: Zeig ihm die Stelle im Skriptum, an der die Theorie dazu \
                  steht, und sag in einem Satz, worauf er dort schauen soll, ohne den Anfang zu \
@@ -1305,6 +1421,48 @@ fn leiter_auftrag(
             "Hilfe 3 zu {punkt}: Stell ihm eine Leitfrage, die auf den ersten Schritt zeigt, ohne \
              ihn zu nennen (etwa welches Gesetz Gegebenes und Gesuchtes verbindet). {WO_ANFANGEN}"
         ),
+    })
+}
+
+/// The script's place for task `s` / part `t`, shown on the right by the code where it finds it
+/// (Hilfe 1 and the theory first, UE5); else the tutor's way to it.
+fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> Result<String> {
+    Ok(match skriptum_zeigen(vault, brett, l, s, t)? {
+        Some(SkriptGezeigt {
+            pfad,
+            seite,
+            zeile,
+            gerahmt: Some(gerahmt),
+        }) => {
+            let stelle = match (gerahmt, zeile.as_deref()) {
+                (true, Some(z)) => format!(", die Stelle „{z}“ markiert"),
+                (true, None) => ", die Stelle markiert".to_string(),
+                (false, _) => String::new(),
+            };
+            format!(
+                "Rechts steht {} schon auf Seite {seite}{stelle}; dafür kein `zeige_pdf`.",
+                name_von(&pfad),
+            )
+        }
+        Some(SkriptGezeigt {
+            pfad,
+            seite,
+            zeile,
+            gerahmt: None,
+        }) => match zeile {
+            Some(z) => format!(
+                "Öffne rechts `{pfad}` auf Seite {seite} mit `zeige_pdf` und \
+                     `markiere: {{\"text\": {text}}}`.",
+                text = json!(z),
+            ),
+            None => format!(
+                "Öffne rechts `{pfad}` auf Seite {seite} mit `zeige_pdf`, die Stelle \
+                     markiert."
+            ),
+        },
+        None => "Such sie mit `suche` und öffne sie rechts mit `zeige_pdf` mit `markiere` \
+                     (`text` wörtlich von der Seite)."
+            .to_string(),
     })
 }
 
@@ -1991,28 +2149,6 @@ fn lesen_offen(l: &Lauf, t: Option<usize>, seit: &[Event]) -> bool {
             .iter()
             .any(|e| matches!(tat(e), Some("gelesen" | "weiter")))
         && !hat_ansatz(l, seit)
-}
-
-/// The order after „gelesen“ with theory first: the theory, then the part goes on as always.
-fn theorie_nach_lesen(
-    vault: &Vault,
-    brett: &str,
-    l: &Lauf,
-    s: usize,
-    t: Option<usize>,
-) -> Result<String> {
-    let weiter = if l.selbst {
-        frage_auftrag(vault, brett, l, s, t)?
-    } else {
-        "Die Lösung schreibst du noch nicht: Sag, dass er Weiter drückt, wenn er die erste \
-         Zeile sehen will. Dann halte an."
-            .to_string()
-    };
-    Ok(format!(
-        "Er hat die Aufgabe gelesen. Erkläre jetzt die Theorie dazu mit einem Block aus dem \
-         Skriptum (die Stelle mit `suche`, rechts mit `zeige_pdf`). {weiter} {}",
-        modus(l)
-    ))
 }
 
 /// The order when a part begins: a new task is laid down first and stays (its cut from the

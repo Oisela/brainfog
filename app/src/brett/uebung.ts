@@ -56,7 +56,7 @@ export async function uebungImChat(): Promise<void> {
   // A window open: the line stays unseen, so the next line of the log opens it after.
   if (schluessel === imChatGesehen || (z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
-  if (z) lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true });
+  if (z) lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst });
 }
 
 /** Listens for `uebungImChat` while the head of the page Tutor shows, as `useLektionImChat`. */
@@ -171,6 +171,23 @@ export interface AnsatzStand {
   allein: number;
   /** A new task lies and he reads it first (UE6, core `lesen_offen`): his next „Weiter“ means „gelesen“. */
   lesen: boolean;
+  /** The short lesson „Theorie zuerst“ (UE5, core `theorie_stand`): at step n, `null` none. */
+  theorie: number | null;
+}
+
+/** Steps of that lesson, as the core's `THEORIE_SCHRITTE`. */
+export const THEORIE_SCHRITTE = 4;
+
+/** The core's `theorie_stand` over the log since the part began. */
+export function theorieStand(seit: BrettEreignis[], plan: string): number | null {
+  let stand: number | null = null;
+  for (const e of seit) {
+    if (e.art === "wb_ansatz") stand = null;
+    const tat = e.art === "wb_uebung" && e.plan === plan ? e.tat : undefined;
+    if (tat === "theorie_lektion") stand = (stand ?? 0) + 1;
+    else if (tat === "theorie_ende" || tat === "weiter" || tat === "zeitdruck") stand = null;
+  }
+  return stand;
 }
 
 /** The part of a running exercise as `bretter::uebung` counts it; `null` outside one or before its first part. */
@@ -187,9 +204,11 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   const ansatz = seit.find(istAnsatz);
   const neueAufgabe = ((verlauf[ab].teil as number | undefined) ?? 0) === 0;
   const lesen = neueAufgabe && bis < 0 && !ansatz && !seit.some((e) => tat(e) === "gelesen");
+  const theorie = theorieStand(seit, s.plan);
   return {
-    offen: s.selbst && bis < 0 && !ansatz,
+    offen: s.selbst && bis < 0 && !ansatz && theorie === null,
     lesen,
+    theorie,
     stufe,
     urteil: (ansatz?.urteil as WbAnsatzUrteil | undefined) ?? null,
     allein: verlauf.filter((e) => istAnsatz(e) && e.urteil === "allein").length,
