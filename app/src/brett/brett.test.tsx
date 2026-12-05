@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { BLATT_ZEIGEN, entzerre, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { ABSTAND_MIN, BLATT_ZEIGEN, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
 import { sichtbar } from "./stand";
@@ -40,24 +40,27 @@ describe("Kamera", () => {
       { id: "text", art: "text", wer: "tutor", kiste: k(340) },
       // Would land on the pushed text: it goes below that one too.
       { id: "graph", art: "graph", wer: "tutor", kiste: k(480) },
-      { id: "daneben", art: "graph", wer: "tutor", kiste: k(0, 100, 220) },
+      { id: "daneben", art: "graph", wer: "tutor", kiste: k(0, 100, 240) },
       { id: "pfeil", art: "pfeil", wer: "tutor", kiste: k(50) },
       { id: "meins", art: "text", wer: "ich", kiste: k(50) },
     ]);
-    // 460 high, two units of air, whole units.
-    expect([...schub]).toEqual([["text", [0, 140]], ["graph", [0, 120]]]);
-    // Boxes that only touch stay.
-    expect(entzerre([{ id: "a", art: "text", kiste: k(0) }, { id: "b", art: "text", kiste: k(100) }]).size).toBe(0);
+    // 460 high, 32 px of air (BL1), whole units.
+    expect([...schub]).toEqual([["text", [0, 160]], ["graph", [0, 160]]]);
+    // Tiles with at least the room between them stay; closer ones move apart (BL1).
+    expect(entzerre([{ id: "a", art: "text", kiste: k(0) }, { id: "b", art: "text", kiste: k(132) }]).size).toBe(0);
+    expect(entzerre([{ id: "a", art: "text", kiste: k(0) }, { id: "b", art: "text", kiste: k(100) }]).get("b")).toEqual([0, 40]);
+    // Lines of one calculation stand close by design.
+    expect(entzerre([{ id: "a", art: "zeile", kiste: k(0) }, { id: "b", art: "zeile", kiste: k(100) }]).size).toBe(0);
   });
 
   it("pushes a tile laid beside one that came out wider to its right, so a row stays a row (test Z1)", () => {
     // Four formulas in a square, each wider and taller than the core guessed: no staircase.
     const f = (id: string, x: number, y: number) => ({ id, art: "formel", wer: "tutor", kiste: { x, y, b: 260, h: 90 } });
     const schub = entzerre([f("a", 0, 0), f("b", 200, 0), f("c", 0, 60), f("d", 200, 60)]);
-    expect(schub.get("b")).toEqual([80, 0]);
-    expect(schub.get("c")).toEqual([0, 50]);
+    expect(schub.get("b")).toEqual([100, 0]);
+    expect(schub.get("c")).toEqual([0, 70]);
     // d: right of c's column and below b, in one row with c.
-    expect(schub.get("d")).toEqual([80, 50]);
+    expect(schub.get("d")).toEqual([100, 70]);
   });
 
   it("pushes a sketch with all at it off the tile it was laid beside, frame and all (test Z1b, api-25)", () => {
@@ -69,12 +72,12 @@ describe("Kamera", () => {
       { id: "r", art: "pfeil", wer: "tutor", an: "skizze", kiste: { x: 560, y: 170, b: 80, h: 80 } },
       { id: "betrag", art: "text", wer: "tutor", an: "skizze", kiste: { x: 600, y: 200, b: 60, h: 24 } },
       // Laid below the sketch: it gives way to the pushed frame too.
-      { id: "merksatz", art: "text", wer: "tutor", kiste: { x: 20, y: 330, b: 600, h: 80 } },
+      { id: "merksatz", art: "text", wer: "tutor", kiste: { x: 20, y: 360, b: 600, h: 80 } },
     ]);
     const [dx, dy] = schub.get("skizze")!;
     expect(dy).toBe(0);
     // Its frame (14 px left of the drawing) right of the calculation, with two units of air.
-    expect(440 + dx - SKIZZE_RAND.links).toBeGreaterThanOrEqual(20 + 480 + 20);
+    expect(440 + dx - SKIZZE_RAND.links).toBeGreaterThanOrEqual(20 + 480 + 32);
     // What lies at it goes with it.
     expect(schub.get("r")).toEqual([dx, dy]);
     expect(schub.get("betrag")).toEqual([dx, dy]);
@@ -88,6 +91,53 @@ describe("Kamera", () => {
     expect(unten.get("merksatz")![1]).toBeGreaterThanOrEqual(250 + SKIZZE_RAND.unten - 255);
     // His own drawing stays where he put it.
     expect(entzerre([{ id: "a", art: "text", kiste: { x: 0, y: 0, b: 100, h: 100 } }, { id: "s", art: "pfad", wer: "ich", kiste: { x: 0, y: 0, b: 50, h: 50 } }]).size).toBe(0);
+  });
+
+  it("keeps a detour of an arrow off every tile and a label off tiles, flags and labels before it (BL1, board Hilbertraum)", () => {
+    const kachel = (x: number, y: number, b = 160, h = 60) => ({ x, y, b, h });
+    // Norm top right, vollständig far right, Skalarprodukt below the line between them, a tile on the way round.
+    const norm = kachel(300, 0), voll = kachel(600, 0), skalar = kachel(300, 100), unten = kachel(300, 200), links = kachel(0, 90);
+    const alle = [norm, voll, skalar, unten, links];
+    const schneidet = (p: [number, number], q: [number, number], k: typeof norm) => {
+      for (let t = 0; t <= 1; t += 0.01) {
+        const [x, y] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        if (x > k.x && x < k.x + k.b && y > k.y && y < k.y + k.h) return true;
+      }
+      return false;
+    };
+    // A tile directly between: the way goes around it and crosses no other tile.
+    const dazwischen = kachel(480, -10, 40, 80);
+    const weg = umweg(norm, voll, [dazwischen, skalar, unten, links]);
+    expect(weg.length).toBeGreaterThan(2);
+    for (let i = 0; i < weg.length - 1; i++) for (const k of [dazwischen, skalar, unten, links]) expect(schneidet(weg[i], weg[i + 1], k)).toBe(false);
+    // The way around the first blocker would run through `hinten`; it takes that one in or goes the other side.
+    const hinten = kachel(480, -90, 40, 60);
+    const weg2 = umweg(norm, voll, [dazwischen, hinten]);
+    for (let i = 0; i < weg2.length - 1; i++) for (const k of [dazwischen, hinten]) expect(schneidet(weg2[i], weg2[i + 1], k)).toBe(false);
+    // Label: not on a tile, not on a flag, not on a label set before.
+    const hindernisse = [...alle, ...alle.map(flagge)];
+    const groesse: [number, number] = [90, 26];
+    const [p, q]: [number, number][] = [[460, 30], [600, 30]];
+    const e1 = beschriftung(p, q, groesse, hindernisse);
+    const box = (e: [number, number]) => ({ x: e[0], y: e[1], b: groesse[0], h: groesse[1] });
+    const auf = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => a.x < b.x + b.b && b.x < a.x + a.b && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const h of hindernisse) expect(auf(box(e1), h)).toBe(false);
+    const e2 = beschriftung(p, q, groesse, [...hindernisse, box(e1)]);
+    expect(auf(box(e2), box(e1))).toBe(false);
+    for (const h of hindernisse) expect(auf(box(e2), h)).toBe(false);
+  });
+
+  it("lays the tiles of a board with 32 px between them, none on another (BL1)", () => {
+    const f = (id: string, x: number, y: number) => ({ id, art: "formel", wer: "tutor", kiste: { x, y, b: 200, h: 60 } });
+    // Laid by the core with 20 px between them.
+    const teile = [f("a", 0, 0), f("b", 220, 0), f("c", 0, 80), f("d", 220, 80)];
+    const schub = entzerre(teile);
+    const dort = teile.map((t) => ({ ...t.kiste, x: t.kiste.x + (schub.get(t.id)?.[0] ?? 0), y: t.kiste.y + (schub.get(t.id)?.[1] ?? 0) }));
+    for (const [i, u] of dort.entries())
+      for (const v of dort.slice(i + 1)) {
+        const dx = Math.max(v.x - (u.x + u.b), u.x - (v.x + v.b)), dy = Math.max(v.y - (u.y + u.h), u.y - (v.y + v.h));
+        expect(Math.max(dx, dy)).toBeGreaterThanOrEqual(ABSTAND_MIN);
+      }
   });
 
   it("frames a box centered, at most 130 %", () => {

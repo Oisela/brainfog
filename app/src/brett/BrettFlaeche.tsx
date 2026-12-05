@@ -4,7 +4,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
@@ -1111,6 +1111,8 @@ export function BrettFlaeche({
   const strecken = useMemo(() => {
     const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
     const boxen = kacheln.map((e) => kistenJetzt.get(e.id)!);
+    // A label keeps off the tiles, their feedback flags and the labels placed before it (BL1).
+    const hindernisse = [...boxen, ...boxen.map(flagge)];
     return verbindungen.flatMap((v) => {
       const a = kistenJetzt.get(v.von), b = kistenJetzt.get(v.nach);
       if (!a || !b) return [];
@@ -1120,7 +1122,9 @@ export function BrettFlaeche({
       const kurve = v.wer === "ich" ? verbindungsPfad(weg, a, b) : null;
       const zentrum = kurve?.zentrum ?? { x: (p[0] + q[0]) / 2, y: (p[1] + q[1]) / 2 };
       const zeichen = (v.text ?? "").replace(/\\[a-zA-Z]+|[$\\{}^_]/g, "").length;
-      const ecke = v.wer === "tutor" ? beschriftung(p, q, [zeichen * 9 + 8, 26], boxen) : [zentrum.x, zentrum.y];
+      const groesse: [number, number] = [zeichen * 9 + 8, 26];
+      const ecke = v.wer === "tutor" ? beschriftung(p, q, groesse, hindernisse) : [zentrum.x, zentrum.y];
+      if (v.wer === "tutor" && zeichen) hindernisse.push({ x: ecke[0], y: ecke[1], b: groesse[0], h: groesse[1] });
       return [{ v, weg, kurve, ecke, zentrum }];
     });
   }, [verbindungen, kistenJetzt, elemente]);
