@@ -881,6 +881,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     </div>
                   )}
                   {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
+                  {v?.plan.skizze?.ziel && (
+                    <p className="lektion-ziel">
+                      Am Ende kannst du: <b>{v.plan.skizze.ziel}</b>
+                    </p>
+                  )}
                   <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
                     {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
                     {zeilen.map((z, i) => (

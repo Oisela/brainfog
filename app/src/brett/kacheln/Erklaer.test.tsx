@@ -282,6 +282,18 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
   });
 
+  it("lets the pointer reach the sliders of an explanation tile (AP1)", async () => {
+    abspiel.beginne("B", abschnitte);
+    await act(async () => planWeiter("B"));
+    await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
+    await warte();
+    // `.brett-karte:not(.aktiv) .brett-karte-rahmen` switches pointer events off for cards that wait
+    // for a click; an explanation tile never gets `aktiv`, so its frame sets them on itself.
+    const rahmen = ziel.querySelector<HTMLElement>(".brett-erklaer .brett-karte-rahmen");
+    expect(rahmen).not.toBeNull();
+    expect(rahmen!.style.pointerEvents).toBe("auto");
+  });
+
   it("a step without a section is the model's, asked for that dot without moving on", async () => {
     naechster = [0, 1];
     abspiel.beginne("B", [abschnitte[0]]);

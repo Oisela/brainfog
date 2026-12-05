@@ -194,3 +194,9 @@
   border-color: var(--farbe-allein);
   color: var(--sheet);
 }
+
+/* The part a jump from outside named (e.g. "Übungen wiederholen"). */
+.teil-markiert {
+  background: var(--accent-soft, var(--paper));
+  box-shadow: inset 3px 0 0 var(--accent);
+}

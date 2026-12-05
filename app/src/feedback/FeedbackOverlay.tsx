@@ -15,9 +15,6 @@ import { FEEDBACK_UI, entferne, fuegeHinzu, setzeText, type Markierung } from ".
 import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildschirm } from "./screenshot";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 
-/** How long "Danke, gespeichert." stays before the overlay closes by itself. */
-const DANKE_MS = 650;
-
 export const ARTEN: { wert: FeedbackArt; name: string }[] = [
   { wert: "fehler", name: "Fehler" },
   { wert: "wunsch", name: "Wunsch" },
@@ -122,8 +119,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [mitBild, setMitBild] = useState(true);
   const [markierungen, setMarkierungen] = useState<Markierung[]>([]);
   const [markieren, setMarkieren] = useState(false);
-  const [sendet, setSendet] = useState(false);
-  const [danke, setDanke] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [anhaenge, setAnhaenge] = useState<Anhang[]>([]);
   const [bildFehler, setBildFehler] = useState<string | null>(null);
@@ -132,14 +127,16 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const dateiwahl = useRef<HTMLInputElement>(null);
   // Pictures are prepared one batch after the other, so the free places are always counted right.
   const bildKette = useRef<Promise<void>>(Promise.resolve());
-  const timer = useRef<number | undefined>(undefined);
+  const bilderLaufen = useRef(0);
+  const wartet = useRef(false);
+  const sendeKette = useRef<Promise<void>>(Promise.resolve());
   // Context of the place where the draft was started, not where it is sent.
   const kontext = useRef<FeedbackKontext | null>(null);
   // The novelty the draft is about, if it was opened from "Feedback dazu".
   const neuerung = useRef<string | null>(null);
   const debug = useRef<DebugInfo | null>(null);
   const zustand = useRef({ text, markierungen, offen, anhaenge, nimmtBilder: true });
-  zustand.current = { text, markierungen, offen, anhaenge, nimmtBilder: !markieren && !sendet && !danke };
+  zustand.current = { text, markierungen, offen, anhaenge, nimmtBilder: !markieren };
   const oeffne = useRef(onOeffne);
   oeffne.current = onOeffne;
   const nimm = useRef(aufnahme ?? nimmBildschirm);
@@ -174,11 +171,16 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   function haengeAn(quellen: readonly Quelle[]) {
     if (quellen.length === 0) return;
     setBildFehler(null);
+    bilderLaufen.current += 1;
     bildKette.current = bildKette.current.then(async () => {
-      const frei = ANHAENGE_MAX - zustand.current.anhaenge.length;
-      const { bilder, fehler: grund } = await holeAnhaenge(quellen, frei);
-      if (bilder.length > 0) setzeAnhaenge([...zustand.current.anhaenge, ...bilder]);
-      setBildFehler(grund);
+      try {
+        const frei = ANHAENGE_MAX - zustand.current.anhaenge.length;
+        const { bilder, fehler: grund } = await holeAnhaenge(quellen, frei);
+        if (bilder.length > 0) setzeAnhaenge([...zustand.current.anhaenge, ...bilder]);
+        setBildFehler(grund);
+      } finally {
+        bilderLaufen.current -= 1;
+      }
     });
   }
 
@@ -239,7 +241,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
   useEffect(
     () => () => {
-      window.clearTimeout(timer.current);
       setzeFeedbackOffen(false);
     },
     [],
@@ -273,54 +274,83 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   }
 
   const fehlerZahl = leseFehler().length;
-  const senden = !danke && kannFeedbackSenden(text, markierungen, sendet);
+  const senden = kannFeedbackSenden(text, markierungen, false);
 
+  /**
+   * The dialog closes at once; picture and saving run in the background (0.8.12 L5). Everything
+   * the send needs is taken from the dialog first. The picture is started before the dialog is
+   * gone from the screen, so it still shows the moment of sending (the dialog is left out of it
+   * either way). Sends are saved one after the other, in the order they were pressed. If saving
+   * fails, the draft comes back with the reason and the dialog opens again; nothing is lost.
+   */
   async function sende() {
-    if (danke || !kannFeedbackSenden(text, markierungen, sendet)) return;
-    setSendet(true);
-    setFehler(null);
-    try {
-      const fehlerListe = leseFehler();
-      // The dialog carries FEEDBACK_UI and is left out of the picture.
-      const jetzt = mitBild ? await nimmAuf() : null;
-      const info = debug.current ?? sammleDebug();
-      const anhang = await baueAnhang(art, mitBild, jetzt, markierungen);
-      // Likewise a picture pasted a moment ago.
+    if (!kannFeedbackSenden(text, markierungen, false)) return;
+    // Only if a picture is still being prepared: it belongs to this feedback, not to the next.
+    if (bilderLaufen.current > 0) {
+      if (wartet.current) return;
+      wartet.current = true;
       await bildKette.current;
-      const eigene = zustand.current.anhaenge;
-      if (eigene.length > 0) anhang.anhaenge = eigene.map((a) => ohnePrefix(a.dataUrl));
-      await feedbackSenden(
-        feedbackText(text, markierungen, fehlerListe, info),
-        sperrt,
-        {
-          ...(kontext.current ?? leseKontext()),
-          fenster: info.fenster,
-          darstellung: info.darstellung || null,
-          neuerung: neuerung.current,
-        },
-        anhang,
-      );
-      vergissFehler(fehlerListe);
-      kontext.current = null;
-      neuerung.current = null;
-      debug.current = null;
-      setDanke(true);
-      timer.current = window.setTimeout(() => {
-        setText("");
-        setArt(null);
-        setSperrt(false);
-        setMarkierungen([]);
-        setzeAnhaenge([]);
-        setBildFehler(null);
-        setDanke(false);
-        onSchliesse();
-      }, DANKE_MS);
-    } catch (e) {
-      // The text stays, nothing is lost: the learner can try again or copy it.
-      setFehler(String(e));
-    } finally {
-      setSendet(false);
+      wartet.current = false;
     }
+    const entwurf = { text, art, sperrt, markierungen, anhaenge: zustand.current.anhaenge };
+    const fehlerListe = leseFehler();
+    const info = debug.current ?? sammleDebug();
+    const ort = {
+      ...(kontext.current ?? leseKontext()),
+      fenster: info.fenster,
+      darstellung: info.darstellung || null,
+      neuerung: neuerung.current,
+    };
+    const vorOrt = { kontext: kontext.current, neuerung: neuerung.current, debug: debug.current };
+    const bildWunsch = mitBild;
+    kontext.current = null;
+    neuerung.current = null;
+    debug.current = null;
+    setFehler(null);
+    setText("");
+    setArt(null);
+    setSperrt(false);
+    setMarkierungen([]);
+    setzeAnhaenge([]);
+    setBildFehler(null);
+    onSchliesse();
+    const bildP = new Promise<void>((r) => window.setTimeout(r, 0)).then(() => (bildWunsch ? nimmAuf() : null));
+    sendeKette.current = sendeKette.current.then(async () => {
+      try {
+        const jetzt = await bildP;
+        const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen);
+        if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
+        await feedbackSenden(
+          feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info),
+          entwurf.sperrt,
+          ort,
+          anhang,
+        );
+        vergissFehler(fehlerListe);
+      } catch (e) {
+        bringZurueck(entwurf, vorOrt, String(e));
+      }
+    });
+  }
+
+  /** Saving failed: the draft is back in the dialog (before a newer one, if there is one). */
+  function bringZurueck(
+    entwurf: { text: string; art: FeedbackArt | null; sperrt: boolean; markierungen: Markierung[]; anhaenge: Anhang[] },
+    vor: { kontext: FeedbackKontext | null; neuerung: string | null; debug: DebugInfo | null },
+    grund: string,
+  ) {
+    const neuerLeer = leer();
+    const jetzt = zustand.current;
+    setText(neuerLeer ? entwurf.text : `${entwurf.text}\n\n${jetzt.text}`);
+    if (neuerLeer) setArt(entwurf.art);
+    setSperrt((s) => s || entwurf.sperrt);
+    if (jetzt.markierungen.length === 0) setMarkierungen(entwurf.markierungen);
+    setzeAnhaenge([...entwurf.anhaenge, ...jetzt.anhaenge].slice(0, ANHAENGE_MAX));
+    kontext.current ??= vor.kontext;
+    neuerung.current ??= vor.neuerung;
+    debug.current ??= vor.debug;
+    setFehler(grund);
+    oeffne.current?.();
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -328,7 +358,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     if (!aktion || aktion === "schliessen") return;
     e.preventDefault();
     if (aktion === "senden") void sende();
-    else if (!danke && aktion === "markieren") starteMarkieren();
+    else if (aktion === "markieren") starteMarkieren();
   }
 
   function entferneAnhang(a: Anhang) {
@@ -347,7 +377,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       className="feedback"
       label="Feedback"
       onSchliessen={onSchliesse}
-      schliessenBeiEsc={!danke}
+      schliessenBeiEsc
       fokusAuf={feld}
       fallbackFokus={fallbackFokus}
       data-zieht={zieht ? "" : undefined}
@@ -359,7 +389,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         <button
           type="button"
           className="feedback-kopf-zu"
-          disabled={danke}
           aria-label="Feedback schließen"
           title="Schließen (Esc)"
           onClick={onSchliesse}
@@ -374,7 +403,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
             key={a.wert}
             type="button"
             aria-pressed={art === a.wert}
-            disabled={danke}
             // A second click takes the choice back: no kind is a valid answer too.
             onClick={() => setArt((jetzt) => (jetzt === a.wert ? null : a.wert))}
           >
@@ -390,11 +418,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           rows={4}
           placeholder="Was ist dir aufgefallen? Ein Satz genügt."
           aria-label="Feedback"
-          disabled={danke}
           onChange={(e) => setText(e.target.value)}
         />
         <div className="feedback-feld-mikro">
-          <FeldDiktat feld={feld} wert={text} onWert={setText} deaktiviert={danke} />
+          <FeldDiktat feld={feld} wert={text} onWert={setText} />
         </div>
       </div>
 
@@ -407,7 +434,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
               </span>
               <input
                 value={m.text}
-                disabled={danke}
                 placeholder={m.zitat ? `„${m.zitat}“` : (m.beschriftung ?? "Markierter Bereich")}
                 aria-label={`Kommentar zu Markierung ${m.nr}`}
                 onChange={(e) => setMarkierungen((l) => setzeText(l, m.nr, e.target.value))}
@@ -415,7 +441,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
               <button
                 type="button"
                 className="feedback-weg"
-                disabled={danke}
                 aria-label={`Markierung ${m.nr} löschen`}
                 title="Löschen"
                 onClick={() => setMarkierungen((l) => entferne(l, m.nr))}
@@ -435,7 +460,6 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
               <button
                 type="button"
                 className="feedback-anhang-weg"
-                disabled={danke}
                 aria-label={`${a.name} entfernen`}
                 title="Entfernen"
                 onClick={() => entferneAnhang(a)}
@@ -464,13 +488,13 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       />
 
       <div className="feedback-werkzeuge">
-        <button type="button" disabled={danke} onClick={starteMarkieren}>
+        <button type="button" onClick={starteMarkieren}>
           Stelle markieren <kbd>Alt+M</kbd>
         </button>
         <button
           type="button"
           className="feedback-bild-knopf"
-          disabled={danke || sendet || voll}
+          disabled={voll}
           title={voll ? `Höchstens ${ANHAENGE_MAX} Bilder` : "PNG, JPG oder WebP, auch per Strg+V oder Ziehen ins Fenster"}
           onClick={() => dateiwahl.current?.click()}
         >
@@ -479,7 +503,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         <button
           type="button"
           data-testid="sprach-feedback-start"
-          disabled={danke || sendet}
+          
           title="Bis zu 30 Minuten frei reden, während du die App benutzt. Nur dein Mikrofon, Klicks und Ansichten werden mit Zeit notiert."
           onClick={() => {
             onSchliesse();
@@ -492,11 +516,11 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
       <div className="feedback-optionen">
         <label className="feedback-bild">
-          <input type="checkbox" checked={mitBild} disabled={danke} onChange={(e) => setMitBild(e.target.checked)} />
+          <input type="checkbox" checked={mitBild} onChange={(e) => setMitBild(e.target.checked)} />
           <span>{bildText(markierungen.length > 0)}</span>
         </label>
         <div className="feedback-sperrt">
-          <Schalter an={sperrt} disabled={danke} onWechsel={setSperrt}>
+          <Schalter an={sperrt} onWechsel={setSperrt}>
             Sperrt das Lernen
           </Schalter>
         </div>
@@ -504,11 +528,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
       <div className="feedback-fuss">
         <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">
-          {danke
-            ? "Danke, gespeichert."
-            : sendet
-              ? "Wird gespeichert …"
-              : fehler
+          {fehler
               ? `Nicht gespeichert: ${fehler}`
               : zieht
                 ? "Loslassen hängt das Bild an."
@@ -519,7 +539,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
                 : "Esc schließt, Entwurf bleibt."}
         </p>
         <span className="feedback-knoepfe">
-          <button type="button" className="feedback-schliessen" disabled={danke} onClick={onSchliesse}>
+          <button type="button" className="feedback-schliessen" onClick={onSchliesse}>
             Schließen
           </button>
           <button type="button" className="primaer" disabled={!senden} onClick={() => void sende()}>
