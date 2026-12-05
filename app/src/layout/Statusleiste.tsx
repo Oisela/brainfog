@@ -1,10 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { lektionFenster, plan } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
+import { tutorWartet } from "../brett/wartet";
 import { Haken } from "../design/Tinte";
 import { SymbolBild } from "../design/SymbolBild";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
+import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
@@ -55,12 +57,14 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
+  const w = useSyncExternalStore(tutorWartet.abonniere, tutorWartet.stand);
   if (!s || s.ablauf === "frei" || s.fertig) return null;
   const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
   const i = s.schritte.findIndex((p) => p.stand === "aktuell");
-  const wo = i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
+  // SL2: away from the board the tutor waits; a turn that ended meanwhile says so, a click leads back.
+  const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
   return (
-    <button className="kopf-lauf kopf-offen" title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
+    <button className="kopf-lauf kopf-offen" data-art={w.fertig && !w.wartet ? "bereit" : w.wartet ? "wartet" : undefined} title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
       <span role="status">
         {was} {wo}
       </span>
@@ -92,6 +96,27 @@ function Aufnahme() {
   );
 }
 
+/** Live mode on (LI1): seen from every page, and a click ends it. */
+function Live() {
+  const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
+  if (!an) return null;
+  return (
+    <button
+      type="button"
+      className="kopf-lauf kopf-live"
+      title="Live-Modus beenden"
+      data-testid="status-live"
+      onClick={(e) => {
+        void liveModus.aus();
+        loseFokus(e);
+      }}
+    >
+      <span className="live-punkt" aria-hidden="true" />
+      <span role="status">Live</span>
+    </button>
+  );
+}
+
 /**
  * The status bar in the middle of the main header (SL1), between the places and the version: what
  * runs or waits now, each as a chip you can click. Preparations of lessons and exercises, the
@@ -104,6 +129,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
       <Vorbereitungen onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />
+      <Live />
       <Aufnahme />
     </div>
   );

@@ -329,6 +329,31 @@ pub async fn wb_feedback_knopf(
     .map_err(|e| e.to_string())
 }
 
+/// Tiles being redrawn and the one just redrawn (KU1); the rule is the core's.
+#[tauri::command]
+pub async fn wb_ueberarbeitung(
+    state: State<'_, AppState>,
+    brett: String,
+) -> Result<bretter::ueberarbeiten::Ueberarbeitung, String> {
+    bretter::ueberarbeiten::stand(&aktueller_vault(&state)?, &brett).map_err(|e| e.to_string())
+}
+
+/// „Von hier weiter“ at a redrawn tile (KU1): the lesson goes back to the dot that showed it.
+#[tauri::command]
+pub async fn wb_ab_kachel(
+    state: State<'_, AppState>,
+    brett: String,
+    kachel: String,
+) -> Result<(), String> {
+    bretter::ueberarbeiten::ab_kachel(
+        &aktueller_vault(&state)?,
+        &brett,
+        &kachel,
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// The `wb_…` events of one whiteboard in log order (0.6, A2): the app plays the block shown last.
 #[tauri::command]
 pub async fn wb_verlauf(state: State<'_, AppState>, id: String) -> Result<Vec<Event>, String> {

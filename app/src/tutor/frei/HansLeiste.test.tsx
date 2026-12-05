@@ -698,7 +698,7 @@ describe("Hans' bar", () => {
       cmd === "tutor_lektion_stand"
         ? { plan: "P1", ablauf: "uebung", fertig: false, selbst: true, schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }] }
         : cmd === "wb_verlauf"
-          ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }]
+          ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }, { art: "wb_uebung", plan: "P1", schritt: 0, tat: "gelesen" }]
           : null,
     );
     const gesagt = vi.spyOn(uebungApi, "ansatz").mockResolvedValue({ text: "Stimmt.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
@@ -752,6 +752,10 @@ describe("Hans' bar", () => {
       expect([knopf().textContent, knopf().disabled, knopf().title]).toEqual(["Weiter ↵", true, "Der Tutor zeigt noch"]);
       await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
       expect([knopf().textContent, knopf().disabled]).toEqual(["Weiter ↵", false]);
+      // A lesson that goes on by itself: the same button says "Anhalten" (LA1) and stays usable.
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Anhalten", los, lauf: true } }));
+      expect([knopf().textContent, knopf().disabled]).toEqual(["Anhalten ↵", false]);
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
       expect(feld().parentElement).toBe(knopf().parentElement);
       await sende();
       expect(los).toHaveBeenCalledTimes(1);

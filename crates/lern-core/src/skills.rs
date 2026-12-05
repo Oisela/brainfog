@@ -550,6 +550,7 @@ mod tests {
                         "loesungsblatt_schreiben",
                         "zeile_angesagt",
                         "uebung_hilfe",
+                        "uebung_theorie",
                         "uebung_zeitdruck",
                         "uebung_erklaeren",
                         "loesungsblatt_hinweis",
@@ -681,7 +682,7 @@ mod tests {
             "`Offenes Brett`",
             "`brett_lesen`",
             "`brett_block`",
-            "wartet dann auf sein „weiter“",
+            "geht nach dem Block von selbst weiter",
             "„Daraus mache ich <n> Schritte:“",
             "nur dieser Schritt, dann hältst du an",
             "Kachel `rechnung`",
@@ -743,7 +744,8 @@ mod tests {
         // 0.8.9 N2: the templates below, no round of `kachel_vorlagen` (measured 7104).
         // 0.8.9 R2: every picture an HTML tile, check question only on a core point (7100).
         // FG1: circles rare, related terms in one, formulas explained together in one tile (7290).
-        assert!(t.chars().count() <= 7300, "{}", t.chars().count());
+        // LA1: big blocks that go on by themselves (+123 on top of FG1, both wanted: 7413).
+        assert!(t.chars().count() <= 7420, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
@@ -829,6 +831,9 @@ mod tests {
         // as „Er denkt zuerst“ of the hour told them; a new topic stayed on the open whiteboard.
         assert!(t.contains("und „Er denkt zuerst“:") && LERNSTUNDE.contains("Er denkt zuerst:"));
         assert!(t.contains("kommt gleich der Block, auch wenn der Vault nichts dazu hat"));
+        // LA1: big blocks that go on by themselves; only a real question stops them.
+        assert!(t.contains("sechs bis zwölf Schritte: lieber zu groß als zu klein"));
+        assert!(t.contains("geht nach dem Block von selbst weiter"));
         assert!(t.contains("mit `neues_whiteboard` auf ein neues Whiteboard, nie auf ein anderes"));
         let block = werkzeuge_von(&waehle(FREI))
             .into_iter()
@@ -946,6 +951,7 @@ mod tests {
             "loesungsblatt_schreiben",
             "loesungsblatt_hinweis",
             "uebung_hilfe",
+            "uebung_theorie",
             "uebung_zeitdruck",
             "uebung_erklaeren",
         ] {
@@ -959,7 +965,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 38);
+        assert_eq!(waehle(&["frei"])[0].version, 39);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1032,8 +1038,8 @@ mod tests {
         // guide, P2 `pdf_notiz`, 0.7 K3 the open questions, K5 the close, K7 the start, K6b
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
-        // 0.8.21 T1a the tools of the solution sheet.
-        assert_eq!(skill.version, 17);
+        // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`.
+        assert_eq!(skill.version, 18);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1072,6 +1078,7 @@ mod tests {
                 "loesungsblatt_schreiben",
                 "zeile_angesagt",
                 "uebung_hilfe",
+                "uebung_theorie",
                 "uebung_zeitdruck",
                 "uebung_erklaeren",
                 "uebung_teilaufgaben",
