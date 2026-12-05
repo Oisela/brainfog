@@ -1,4 +1,31 @@
 {
+  "0.8.23": [
+    {
+      "id": "tutor-plant-still",
+      "titel": "Tutor plant still",
+      "satz": "Der Tutor plant seine Erklärung still und sagt dir dazu nur einen Satz."
+    },
+    {
+      "id": "ziel-aus-probe",
+      "titel": "Ziel der Lektion erreicht?",
+      "satz": "Ob du das Ziel einer Lektion erreicht hast, rechnet die App aus deiner Antwort auf die Probe am Schluss."
+    },
+    {
+      "id": "minimieren-nach-los",
+      "titel": "Minimieren während der Vorbereitung",
+      "satz": "Während eine Lektion oder Übung vorbereitet wird, wird „Los“ zu „Minimieren“, und du arbeitest weiter."
+    },
+    {
+      "id": "formeln-aufs-brett",
+      "titel": "Formeln aufs Brett",
+      "satz": "Größere Formeln aus der Antwort des Tutors kommen von selbst aufs Brett, und er markiert eine Zeile orange statt alles einzukreisen."
+    },
+    {
+      "id": "mikro-coach-zeile",
+      "titel": "Mikro in der Coach-Zeile",
+      "satz": "Beim Schreiben sitzt das Mikro in der Coach-Zeile."
+    }
+  ],
   "0.8.22": [
     {
       "id": "aufgabe-aufs-brett",
