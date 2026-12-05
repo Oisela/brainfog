@@ -5,4 +5,8 @@ import type { SchreibArt } from "./SchreibArt";
  * A mark in the text: the spot, what it is, and the solution (shown only after a miss).
  * `frage` is empty for spelling.
  */
-export type SchreibMarke = { start: number, end: number, word: string, art: SchreibArt, frage: string, right: string, };
+export type SchreibMarke = { start: number, end: number, word: string, art: SchreibArt, frage: string, right: string, 
+/**
+ * A word that should move: UTF-16 in the text, the end of the word it goes behind.
+ */
+nach?: number, };
