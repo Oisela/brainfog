@@ -11,7 +11,7 @@ import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
-import { fuelle, type Plaetze } from "../design/steckplatz";
+import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import "./uebung.css";
 
@@ -22,6 +22,13 @@ export function UebungKopf(_: Plaetze["kopf"]) {
 }
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
+
+/** The same for a board the tile or the cover itself names (UK1): no page check, the tile lies on the board. */
+function useUebungAn(brett: string | null) {
+  const da = useSyncExternalStore(plan.abonniere, () => uebungLaeuft(brett));
+  const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
+  return { brett: da ? brett : null, laeuft };
+}
 
 /** The board in sight while a part of its exercise runs (0.7, A7), and whether a round is under way. */
 function useUebung(ansicht: Plaetze["feld"]["ansicht"]) {
@@ -91,10 +98,10 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
 }
 
 /** „Hilfe“ in the row of buttons after his start; before it the ladder's „Hilfe“ stands in {@link UebungAnsatz}. */
-export function UebungHilfe({ ansicht }: Plaetze["knoepfe"]) {
-  const { brett, laeuft } = useUebung(ansicht);
+export function UebungHilfe({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
-  if (!brett || a?.offen) return null;
+  if (!brett || verdeckt || a?.offen) return null;
   return <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />;
 }
 
@@ -153,11 +160,13 @@ export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
  * "Theorie" beside the field (test point 35). Not in the design, but without it the core's
  * `uebung::theorie` (theory, then back to the same part, logged) is out of reach: typed text goes to the free tutor.
  */
-export function UebungTheorie({ ansicht }: Plaetze["rechts"]) {
-  const { brett, laeuft } = useUebung(ansicht);
-  if (!brett) return null;
+export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const { brett, laeuft } = useUebungAn(b);
+  const a = useAnsatz(brett);
+  // One place at a time: on the cover while his start is open, else at the foot of the tile.
+  if (!brett || verdeckt !== !!a?.offen) return null;
   return (
-    <button type="button" className="hans-senden" disabled={laeuft} title="Ich brauche doch die Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
+    <button type="button" className="hans-knopf-leise" disabled={laeuft} title="Ich brauche doch die Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
       Theorie
     </button>
   );
@@ -169,15 +178,15 @@ export function UebungTheorie({ ansicht }: Plaetze["rechts"]) {
  * into the one field of the tutor window, typed or dictated (F1, finding 3: a second field and a
  * second microphone stood above it). Only while the core's question is open.
  */
-export function UebungAnsatz({ ansicht }: Plaetze["knoepfe"]) {
-  const { brett, laeuft } = useUebung(ansicht);
+export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
   // „Ich erkläre sie“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
   const erklaeren = useErklaerAngebot(brett);
-  if (!brett || !a?.offen || erklaeren) return null;
+  if (!brett || !verdeckt || !a?.offen || erklaeren) return null;
   return (
     <>
-      <button type="button" className="primaer" disabled={laeuft} onClick={(e) => e.currentTarget.closest(".hans-leiste")?.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
+      <button type="button" className="primaer" disabled={laeuft} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
         Ansatz sagen
       </button>
       <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />
@@ -329,19 +338,22 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
         <UebungSelbst brett={stand.id} amKasten />
       </div>
       <div className="uebung-verdeckt-feld">Verdeckt, bis du deinen Ansatz gesagt hast</div>
+      <div className="uebung-verdeckt-knoepfe" onPointerDown={(e) => e.stopPropagation()}>
+        <Steckplatz platz="loesung" brett={stand.id} verdeckt />
+      </div>
     </div>
   );
 }
 
 fuelle("kopf", UebungKopf, 1);
-fuelle("knoepfe", UebungAnsatz);
+fuelle("loesung", UebungAnsatz);
 fuelle("knoepfe", UebungKetteKnoepfe);
 fuelle("marke", UebungMarke);
 fuelle("ebene", UebungAnsatzEbene);
-fuelle("knoepfe", UebungHilfe);
+fuelle("loesung", UebungHilfe, 1);
 fuelle("knoepfe", UebungErklaeren, -1);
 fuelle("knoepfe", UebungZumBlatt, 1);
 fuelle("marke", UebungPdf);
-fuelle("rechts", UebungTheorie);
+fuelle("loesung", UebungTheorie, 2);
 fuelle("rechts", UebungZeitdruck, 1);
 fuelle("rechts", UebungVonVorn, 2);
