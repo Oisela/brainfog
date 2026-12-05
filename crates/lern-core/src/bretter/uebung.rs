@@ -161,7 +161,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt …; Theorie: <wo im Skriptum>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
-         {notation}{thema_liste}Das Blatt:\n{blatt}"
+         {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
+        lernprofil = crate::lehrhinweise::block(vault),
     );
     Ok(Vorbereitung {
         auftrag,
@@ -1571,8 +1572,10 @@ fn herkunft_stelle(
         }
         let art = el.element.get("art").and_then(Value::as_str);
         let herkuenfte: Vec<&Value> = match art {
-            Some("formel") => el.element.get("herkunft").into_iter().collect(),
-            Some("rechnung") => el
+            Some("formel") if el.element.get("zeilen").is_none() => {
+                el.element.get("herkunft").into_iter().collect()
+            }
+            Some("rechnung" | "formel") => el
                 .element
                 .get("zeilen")
                 .and_then(Value::as_array)

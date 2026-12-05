@@ -61,11 +61,40 @@ pub struct Messung {
     pub werkzeug_runden: u32,
     /// Its tool calls in order (0.8, N3); empty where the connection does not see them as they come.
     pub aufrufe: Vec<Aufrufzeit>,
+    /// Each call of the model in the turn (TW1); empty where the connection does not see its rounds.
+    pub runden: Vec<Rundenzeit>,
+    /// From the start of the turn until its first tile stood on the board (TW2); none without one.
+    pub erste_kachel_ms: Option<u32>,
+}
+
+/// One call of the model within a turn (TW1), in ms from the start of the turn like `dauer_ms`:
+/// shows whether the wait goes to the model (and how much it read and wrote) or to the tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Rundenzeit {
+    pub start_ms: u32,
+    pub ende_ms: u32,
+    /// Input tokens of the call, cached ones included: the size of the context.
+    pub kontext_tokens: u64,
+    /// Output tokens, the reasoning included.
+    pub aus_tokens: u64,
+    /// The tools this call asked for, run after it, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub werkzeuge: Vec<Werkzeugdauer>,
+}
+
+/// One tool run after a call of the model (TW1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Werkzeugdauer {
+    pub werkzeug: String,
+    pub dauer_ms: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abgelehnt: bool,
 }
 
 /// One tool call of a turn (0.8, N3), in ms from the start of the turn like `dauer_ms`: shows
 /// whether the time before the first stroke and between strokes goes to the tutor or the playing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Aufrufzeit {
     pub werkzeug: String,
     /// The model began writing the call.
@@ -79,6 +108,20 @@ pub struct Aufrufzeit {
     /// The tool refused it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub abgelehnt: bool,
+}
+
+/// When the first tile of a turn stood on the board, from its calls as the subscription sees them
+/// (TW2): the first step played ahead, else the end of the first `brett_block` not refused.
+pub fn erste_kachel(aufrufe: &[Aufrufzeit]) -> Option<u32> {
+    aufrufe
+        .iter()
+        .filter(|a| a.werkzeug == "brett_block")
+        .find_map(|a| {
+            a.vorab_ms
+                .first()
+                .copied()
+                .or(a.fertig_ms.filter(|_| !a.abgelehnt))
+        })
 }
 
 /// The first question as the title of a chat: one line, cut at a word if there is one.
@@ -218,6 +261,12 @@ impl TutorSitzung {
                 }
                 if !m.aufrufe.is_empty() {
                     felder["aufrufe"] = json!(m.aufrufe);
+                }
+                if !m.runden.is_empty() {
+                    felder["runden"] = json!(m.runden);
+                }
+                if let Some(ms) = m.erste_kachel_ms {
+                    felder["erste_kachel_ms"] = ms.into();
                 }
             }
         }
@@ -585,6 +634,8 @@ mod tests {
                     abgelehnt: false,
                 },
             ],
+            runden: Vec::new(),
+            erste_kachel_ms: None,
         };
         c.antwort(&v, "Feld?", "A", MODELL, AUFWAND, Some(&m))
             .unwrap();
@@ -598,6 +649,83 @@ mod tests {
                 {"werkzeug": "brett_block", "start_ms": 2_100, "fertig_ms": 4_000, "abgelehnt": true},
                 {"werkzeug": "brett_block", "start_ms": 5_000, "vorab_ms": [5_600, 5_600, 6_200]},
             ])
+        );
+    }
+
+    /// TW1: the log says per call of the model how long it took, how much it read and wrote, and
+    /// how long each tool after it ran.
+    #[test]
+    fn the_answer_lists_its_rounds_with_context_and_tool_times() {
+        let (_d, v) = vault();
+        let mut c = chat(&v, &[]);
+        let m = Messung {
+            zeiten: true,
+            dauer_ms: 20_000,
+            werkzeug_runden: 1,
+            runden: vec![
+                Rundenzeit {
+                    start_ms: 100,
+                    ende_ms: 12_000,
+                    kontext_tokens: 66_000,
+                    aus_tokens: 990,
+                    werkzeuge: vec![Werkzeugdauer {
+                        werkzeug: "suche".into(),
+                        dauer_ms: 7_000,
+                        abgelehnt: false,
+                    }],
+                },
+                Rundenzeit {
+                    start_ms: 19_000,
+                    ende_ms: 20_000,
+                    kontext_tokens: 68_000,
+                    aus_tokens: 120,
+                    werkzeuge: Vec::new(),
+                },
+            ],
+            erste_kachel_ms: Some(18_500),
+            ..Messung::default()
+        };
+        c.antwort(&v, "Feld?", "A", MODELL, AUFWAND, Some(&m))
+            .unwrap();
+        let tutor = ereignisse(&v)
+            .into_iter()
+            .find(|z| z.get("rolle").and_then(|r| r.as_str()) == Some("tutor"))
+            .unwrap();
+        assert_eq!(
+            tutor["runden"],
+            json!([
+                {"start_ms": 100, "ende_ms": 12_000, "kontext_tokens": 66_000, "aus_tokens": 990,
+                 "werkzeuge": [{"werkzeug": "suche", "dauer_ms": 7_000}]},
+                {"start_ms": 19_000, "ende_ms": 20_000, "kontext_tokens": 68_000, "aus_tokens": 120},
+            ])
+        );
+        assert!(tutor.get("aufrufe").is_none());
+        assert_eq!(tutor["erste_kachel_ms"], 18_500);
+    }
+
+    /// TW2: the first tile over the subscription: played ahead, else the first block not refused.
+    #[test]
+    fn the_first_tile_is_the_first_step_ahead_or_the_first_block_that_held() {
+        let block = |fertig: u32, vorab: Vec<u32>, abgelehnt: bool| Aufrufzeit {
+            werkzeug: "brett_block".into(),
+            start_ms: 1_000,
+            fertig_ms: Some(fertig),
+            vorab_ms: vorab,
+            abgelehnt,
+        };
+        let suche = Aufrufzeit {
+            werkzeug: "suche".into(),
+            fertig_ms: Some(500),
+            ..Aufrufzeit::default()
+        };
+        assert_eq!(erste_kachel(std::slice::from_ref(&suche)), None);
+        assert_eq!(
+            erste_kachel(&[suche, block(9_000, vec![4_000, 6_000], false)]),
+            Some(4_000)
+        );
+        assert_eq!(
+            erste_kachel(&[block(9_000, vec![], true), block(20_000, vec![], false)]),
+            Some(20_000)
         );
     }
 
@@ -670,6 +798,8 @@ mod tests {
             erstes_wort_ms: Some(4_200),
             werkzeug_runden: 2,
             aufrufe: Vec::new(),
+            runden: Vec::new(),
+            erste_kachel_ms: None,
         };
         // Its write fails: written later, it has no measurement of the call that saved it.
         let ordner = d.path().join("sitzungen");
