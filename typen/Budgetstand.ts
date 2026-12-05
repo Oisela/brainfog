@@ -7,6 +7,14 @@ export type Budgetstand = { budget_usd: number,
  */
 ausgegeben_usd: number, rest_usd: number, zeitraum: BudgetZeitraum | null, 
 /**
+ * Where the period starts (weekday 1 to 7, or day of the month 1 to 28); 1 by default.
+ */
+zeitraum_start: number, 
+/**
+ * The day the budget starts over (`YYYY-MM-DD`); none without a period.
+ */
+erneuert_am: string | null, 
+/**
  * Limits of their own, per connection `id`.
  */
 budget_je_verbindung: { [key in string]: number }, 

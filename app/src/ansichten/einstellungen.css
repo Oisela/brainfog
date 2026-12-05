@@ -1092,3 +1092,11 @@ select.idee-status-wahl {
 .einordnen-liste td {
   padding: var(--s1) var(--s2) var(--s1) 0;
 }
+
+/* Guthaben (Bau › Stand): one block per provider, a quiet small heading, no frame. */
+.guthaben-anbieter h4 {
+  margin: var(--abstand-2, 0.75rem) 0 var(--abstand-1, 0.25rem);
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--text-gedaempft, inherit);
+}
