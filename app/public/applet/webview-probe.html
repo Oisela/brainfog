@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Release gate only, feasibility probe WS2 (app/README.md): loaded in a hidden webview of its
+      own, label "applet-probe", which is in no capability. Applets could later run in such a
+      webview instead of an iframe of the main window. The probe tries an app and a plugin
+      command and reports by navigating to http://probe.invalid, which the shell intercepts.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' tauri://localhost http://tauri.localhost; connect-src ipc: http://ipc.localhost; frame-src 'none'; child-src 'none'; worker-src 'none'"
+    />
+    <title>Webview-Probe</title>
+  </head>
+  <body>
+    <script src="webview-probe.js"></script>
+  </body>
+</html>

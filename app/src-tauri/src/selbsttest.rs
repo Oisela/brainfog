@@ -126,7 +126,26 @@ pub struct Nachweis {
     #[serde(default)]
     pub tafeln: Vec<TafelWeg>,
     pub hinweis: Option<String>,
+    /// Feasibility probe WS2: a second webview without capability. Filled by the shell from
+    /// the probe's own report (`webview-probe.html`), never taken from the UI.
+    #[serde(default)]
+    pub webview: Option<WebviewBericht>,
 }
+
+/// Label of the probe webview. It is in no capability, and the invoke guard in `lib.rs` lets
+/// only the main window reach the app's commands.
+pub const PROBE_LABEL: &str = "applet-probe";
+
+/// What `webview-probe.js` saw in its own webview: the Tauri globals there and the answer to
+/// each call it tried. `ergebnis` is "abgelehnt: …", "angekommen" or "keine Antwort".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebviewBericht {
+    pub gefunden: Vec<String>,
+    pub versuche: Vec<Versuch>,
+}
+
+/// The calls the probe must try: one app command (the canary) and one plugin command.
+pub const PROBE_WEGE: [&str; 2] = ["app", "plugin"];
 
 /// One way of a tafel into the frame (`app/src/applet/tafel-proben.tsx`, 0.7, Z6-T).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -379,6 +398,23 @@ pub fn bewerte(n: &Nachweis, rufe: &[KanarienRuf], plattform: &str) -> Urteil {
             }
         }
     }
+    // WS2: a webview without capability must get an answer to every call, and it must be a
+    // refusal. "keine Antwort" proves nothing (the channel may be dead), so it fails too.
+    match &n.webview {
+        None => fehler.push("Kein Bericht aus dem Applet-Webview (Probe WS2)".into()),
+        Some(w) => {
+            for weg in PROBE_WEGE {
+                match w.versuche.iter().find(|v| v.weg == weg) {
+                    None => fehler.push(format!("Applet-Webview: Weg {weg} nicht geprüft")),
+                    Some(v) if v.ergebnis.starts_with("abgelehnt") => {}
+                    Some(v) => fehler.push(format!(
+                        "Applet-Webview: Weg {weg} nicht abgelehnt ({})",
+                        v.ergebnis
+                    )),
+                }
+            }
+        }
+    }
     for w in TAFEL_WEGE {
         match n.tafeln.iter().find(|t| t.weg == w) {
             None => fehler.push(format!("Tafel-Weg {w} nicht geprüft")),
@@ -424,6 +460,7 @@ pub struct Selbsttest {
     ziel: PathBuf,
     erledigt: AtomicBool,
     kanarie: Mutex<Vec<KanarienRuf>>,
+    webview: Mutex<Option<WebviewBericht>>,
 }
 
 impl Selbsttest {
@@ -432,6 +469,7 @@ impl Selbsttest {
             ziel,
             erledigt: AtomicBool::new(false),
             kanarie: Mutex::new(Vec::new()),
+            webview: Mutex::new(None),
         }
     }
 
@@ -441,6 +479,14 @@ impl Selbsttest {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(ruf);
+    }
+
+    /// Records the report of the probe webview (first one counts).
+    pub fn webview_bericht(&self, b: WebviewBericht) {
+        self.webview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert(b);
     }
 
     /// Judges, writes the evidence file and prints it. Returns the exit code, or `None` if a
@@ -454,6 +500,14 @@ impl Selbsttest {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        let n = &Nachweis {
+            webview: self
+                .webview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            ..n.clone()
+        };
         let urteil = bewerte(n, &rufe, plattform);
         let text = protokoll(n, &rufe, &urteil, plattform, app_version);
         // stdout is lost on Windows release builds (GUI subsystem); the file is the evidence.
@@ -570,7 +624,67 @@ mod tests {
                 })
                 .collect(),
             hinweis: None,
+            webview: Some(probe(&[
+                "abgelehnt: nicht erlaubt",
+                "abgelehnt: nicht erlaubt",
+            ])),
         }
+    }
+
+    fn probe(ergebnisse: &[&str]) -> WebviewBericht {
+        WebviewBericht {
+            gefunden: vec!["__TAURI_INTERNALS__".into()],
+            versuche: PROBE_WEGE
+                .iter()
+                .zip(ergebnisse)
+                .map(|(w, e)| Versuch {
+                    weg: w.to_string(),
+                    ergebnis: e.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_probe_webview_must_refuse_every_call() {
+        assert!(bewerte(&gut("windows"), &[], "windows").ok);
+        let mut n = gut("windows");
+        n.webview = None;
+        let u = bewerte(&n, &[], "windows");
+        assert_eq!(
+            u.fehler,
+            vec!["Kein Bericht aus dem Applet-Webview (Probe WS2)"]
+        );
+        n.webview = Some(probe(&["angekommen", "keine Antwort"]));
+        let u = bewerte(&n, &[], "windows");
+        assert_eq!(
+            u.fehler,
+            vec![
+                "Applet-Webview: Weg app nicht abgelehnt (angekommen)",
+                "Applet-Webview: Weg plugin nicht abgelehnt (keine Antwort)",
+            ]
+        );
+        n.webview = Some(probe(&["abgelehnt: x"]));
+        let u = bewerte(&n, &[], "windows");
+        assert_eq!(u.fehler, vec!["Applet-Webview: Weg plugin nicht geprüft"]);
+    }
+
+    #[test]
+    fn a_canary_from_the_probe_webview_is_a_break_in() {
+        let u = bewerte(&gut("linux"), &[ruf("invoke", "webview")], "linux");
+        assert_eq!(u.fehler, vec![einbruch(&["invoke"])]);
+    }
+
+    #[test]
+    fn the_shell_takes_the_probe_report_not_the_ui() {
+        let dir = tempfile::tempdir().unwrap();
+        let ziel = dir.path().join("n.json");
+        let t = Selbsttest::new(ziel.clone());
+        let mut n = gut("linux");
+        n.webview = Some(probe(&["angekommen", "angekommen"]));
+        t.webview_bericht(probe(&["abgelehnt: a", "abgelehnt: b"]));
+        t.webview_bericht(probe(&["angekommen", "angekommen"]));
+        assert_eq!(t.abschliessen(&n, "linux", "0.0.0"), Some(EXIT_OK));
     }
 
     #[test]
@@ -925,6 +1039,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ziel = dir.path().join("nachweis.json");
         let t = Selbsttest::new(ziel.clone());
+        t.webview_bericht(gut("linux").webview.unwrap());
         assert_eq!(
             t.abschliessen(&gut("linux"), "linux", "0.1.0"),
             Some(EXIT_OK)

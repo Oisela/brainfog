@@ -1636,6 +1636,54 @@ fn recover_web_process(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+/// The app's commands answer the main window only (WS2). Tauri checks app commands against
+/// the capabilities only when the app ships its own ACL manifest, which this one does not, so
+/// any other local webview (applets in a webview of their own) would reach every command.
+/// Plugin commands stay with Tauri's ACL: only `main` is in a capability.
+fn nur_hauptfenster<R: tauri::Runtime>(
+    befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if !darf_befehle(invoke.message.webview_ref().label()) {
+            invoke.resolver.reject("Befehle nur aus dem Hauptfenster.");
+            return true;
+        }
+        befehle(invoke)
+    }
+}
+
+fn darf_befehle(label: &str) -> bool {
+    label == "main"
+}
+
+/// Feasibility probe WS2 (release gate): a hidden webview without capability tries an app and
+/// a plugin command. It cannot report over IPC (that is the point), so it navigates to
+/// `http://probe.invalid/?bericht=…`; this handler keeps the report and stops the navigation.
+fn webview_probe(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let handle = app.clone();
+    tauri::WebviewWindowBuilder::new(
+        app,
+        selbsttest::PROBE_LABEL,
+        tauri::WebviewUrl::App("applet/webview-probe.html".into()),
+    )
+    .visible(false)
+    .on_navigation(move |url| {
+        if url.host_str() != Some("probe.invalid") {
+            return true;
+        }
+        let bericht = url
+            .query_pairs()
+            .find(|(k, _)| k == "bericht")
+            .and_then(|(_, v)| serde_json::from_str::<selbsttest::WebviewBericht>(&v).ok());
+        if let (Some(b), Some(test)) = (bericht, handle.state::<SelbsttestState>().0.as_ref()) {
+            test.webview_bericht(b);
+        }
+        false
+    })
+    .build()?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Before any thread and before GTK starts: GDK reads it once at startup.
@@ -1697,6 +1745,7 @@ pub fn run() {
                 }
             }
             if app.state::<SelbsttestState>().0.is_some() {
+                webview_probe(app.handle())?;
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(selbsttest::WACHHUND);
@@ -1709,7 +1758,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(nur_hauptfenster(tauri::generate_handler![
             vault_open,
             fenster_farbe,
             buehne::buehne_zustand,
@@ -2116,7 +2165,7 @@ pub fn run() {
             eingang::knoten_zuruecknehmen,
             eingang::knoten_ablehnen,
             eingang::knoten_zurueckholen
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
         .run(|app, ereignis| {
@@ -2134,6 +2183,13 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_main_window_reaches_the_commands() {
+        assert!(darf_befehle("main"));
+        assert!(!darf_befehle(selbsttest::PROBE_LABEL));
+        assert!(!darf_befehle("Main"));
+    }
 
     #[test]
     fn appimage_on_wayland_runs_on_x11_unless_told_otherwise() {
