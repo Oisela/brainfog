@@ -59,18 +59,18 @@ describe("Seite Tutor (0.6, A1)", () => {
 
   it("offers his tools in the order of the design, and only moving before there is a whiteboard (A4)", async () => {
     const knoepfe = () => [...ziel.querySelectorAll<HTMLButtonElement>('[aria-label="Werkzeuge"] button')];
-    expect(knoepfe().map((k) => k.getAttribute("aria-label"))).toEqual(["Auswählen und schieben", "Zeigen", "Stift", "Text", "Formel (LaTeX)", "Verbinden", "Radierer", "Rückgängig"]);
-    expect(knoepfe().map((k) => k.disabled)).toEqual([false, true, true, true, true, true, true, true]);
+    expect(knoepfe().map((k) => k.getAttribute("aria-label"))).toEqual(["Auswählen und schieben", "Zeigen", "Stift", "Text", "Formel (LaTeX)", "Verbinden", "Radierer", "Rückgängig", "Whiteboard leeren"]);
+    expect(knoepfe().map((k) => k.disabled)).toEqual([false, true, true, true, true, true, true, true, true]);
     await act(async () => tutorBrett.setze(BRETT));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
     // Nothing done yet: nothing to take back.
-    expect(knoepfe().map((k) => k.disabled)).toEqual([false, false, false, false, false, false, false, true]);
+    expect(knoepfe().map((k) => k.disabled)).toEqual([false, false, false, false, false, false, false, true, false]);
     await act(async () => knoepfe()[2].click());
-    expect(knoepfe().map((k) => k.getAttribute("aria-pressed"))).toEqual(["false", "false", "true", "false", "false", "false", "false", null]);
+    expect(knoepfe().map((k) => k.getAttribute("aria-pressed"))).toEqual(["false", "false", "true", "false", "false", "false", "false", null, null]);
     expect(ziel.querySelector(".brett-raum")!.getAttribute("data-werkzeug")).toBe("stift");
     // Feedback 1. 12. (B5): the pen taken again is put down, it does not go on drawing.
     await act(async () => knoepfe()[2].click());
-    expect(knoepfe().map((k) => k.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false", "false", "false", "false", null]);
+    expect(knoepfe().map((k) => k.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false", "false", "false", "false", null, null]);
     expect(ziel.querySelector(".brett-raum")!.getAttribute("data-werkzeug")).toBe("schieben");
   });
 
@@ -94,6 +94,7 @@ describe("Seite Tutor (0.6, A1)", () => {
       "Verbinden",
       "Radierer",
       "Rückgängig",
+      "Whiteboard leeren",
       "Verkleinern",
       "Vergrößern",
       "Ganzes Brett 0",
@@ -135,6 +136,18 @@ describe("Seite Tutor (0.6, A1)", () => {
     expect(zurueck.disabled).toBe(true);
     // The mock knows no such command: what the core refuses is said.
     expect(ziel.querySelector('.tutor-whiteboard > [role="alert"]')?.textContent).toContain("brett_anhaengen");
+  });
+
+  it("empties the board with one event per tile, and one Rückgängig lays it all again (WB1)", async () => {
+    await act(async () => tutorBrett.setze(BRETT));
+    await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
+    vi.mocked(invoke).mockClear();
+    const leeren = ziel.querySelector<HTMLButtonElement>('[aria-label="Whiteboard leeren"]')!;
+    await act(async () => leeren.click());
+    // The mock answers no append: the first one is refused, so nothing is taken back.
+    expect(invoke).toHaveBeenCalledWith("brett_anhaengen", { id: "B1", ereignis: { art: "brett_weg", wer: "ich", id: "a" } });
+    expect(ziel.querySelector('.tutor-whiteboard > [role="alert"]')?.textContent).toContain("brett_anhaengen");
+    expect(werkzeug.tiefe("B1")).toBe(0);
   });
 
   it("shows the board the tutor sent, live, and reports it while it is on screen", async () => {
