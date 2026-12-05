@@ -82,6 +82,19 @@ ist_fixed_ausnahme() {
 FEHLER=0
 SENKUNGEN=0
 
+# Comments are blanked out before matching: an issue number such as "/* #1337 */"
+# would otherwise count as a hex colour. Newlines stay, so line numbers still match.
+ohne_kommentare() {
+  perl -0777 -pe 's{/\*.*?\*/}{ (my $k = $&) =~ s/[^\n]/ /g; $k }gse' "$1"
+}
+
+suche() {
+  local f
+  for f in "${CSS_DATEIEN[@]}"; do
+    ohne_kommentare "$f" | grep -n -H --label="$f" -E "$1" || true
+  done
+}
+
 pruefe_kategorie() {
   local schluessel="$1"
   local titel="$2"
@@ -130,7 +143,7 @@ for regel in "${REGELN[@]}"; do
   rest="${rest#*%%}"
   regex="${rest%%%%*}"
   modus="${rest#*%%}"
-  funde=$(grep -n -H -E "$regex" "${CSS_DATEIEN[@]}" || true)
+  funde=$(suche "$regex")
   anzahl=0
   gefiltert=""
 
