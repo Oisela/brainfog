@@ -148,6 +148,13 @@ fn finished_word_goes_out_at_once_cursor_word_after_pause() {
 }
 
 #[test]
+fn a_remark_is_its_own_kind_and_the_key_jumps_to_it_like_to_any_mark() {
+    assert_eq!(Art::Anmerkung.klasse(), Klasse::Anmerkung);
+    let m = [mark(0, 3, Art::Wort), mark(10, 14, Art::Anmerkung)];
+    assert_eq!(jump_target(&m, 20, false).unwrap().art, Art::Anmerkung);
+}
+
+#[test]
 fn jump_target_nearest_before_else_first_after_repeat_wraps() {
     let m = [
         mark(0, 3, Art::Wort),

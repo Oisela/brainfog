@@ -153,6 +153,33 @@
   text-decoration: underline dashed var(--x5) 2px;
   text-underline-offset: 5px;
 }
+/* A remark of „Überdenken“: a solid line, the fourth kind (feature 5). */
+.schreib-anmerkung {
+  text-decoration: underline solid var(--accent) 2px;
+  text-underline-offset: 5px;
+}
+/* A sentence the coach would move: a dot where it is and a dot where it would go, a line between
+   them in the margin, so it never runs through the text. */
+.schreib-punkt {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--s1);
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+.schreib-linien {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.schreib-linie {
+  position: absolute;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+}
 /* The spot he is writing anew, as in the design (aussehen.html, `.wahl-m`). */
 .schreib-dran {
   background: var(--accent);
