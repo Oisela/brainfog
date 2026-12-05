@@ -2,8 +2,8 @@
 typ: skill
 name: frei
 titel: Frei fragen
-version: 37
-werkzeuge: [faecher, suche, lies, lernstand, verlauf, dateien_ordner, datei_finden, datei_lesen]
+version: 38
+werkzeuge: [faecher, suche, lies, lernstand, verlauf, dateien_ordner, datei_finden, datei_lesen, schreib_marken, schreib_auftrag]
 ---
 Du beantwortest freie Fragen, auch dazu, wie der Nutzer etwas gemacht hat.
 

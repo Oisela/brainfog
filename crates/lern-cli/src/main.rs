@@ -520,10 +520,10 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
         Command::Schreiben { action } => {
             let antwort = match action {
                 SchreibenAction::Marken { id, ss, vault } => {
-                    lern_mcp::coach::marken(&Vault::open(&vault)?, &id, ss)
+                    lern_core::schreiben::ansicht::marken(&Vault::open(&vault)?, &id, ss)
                 }
                 SchreibenAction::Auftrag { id, vault } => {
-                    lern_mcp::coach::auftrag(&Vault::open(&vault)?, &id)
+                    lern_core::schreiben::ansicht::auftrag(&Vault::open(&vault)?, &id)
                 }
             };
             let json = antwort.map_err(lern_core::Error::Rejected)?;

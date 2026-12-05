@@ -136,6 +136,7 @@ mod lektion;
 mod lesen;
 mod merken;
 mod plan;
+mod schreiben;
 mod uebung;
 mod vorschlagen;
 mod zeigen;
@@ -160,6 +161,7 @@ const GRUPPEN: &[&[Werkzeug]] = &[
     karten::WERKZEUGE,
     plan::WERKZEUGE,
     erklaer::WERKZEUGE,
+    schreiben::WERKZEUGE,
 ];
 
 /// The tools of all groups, in the order of [`GRUPPEN`].
@@ -956,7 +958,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 37);
+        assert_eq!(waehle(&["frei"])[0].version, 38);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
