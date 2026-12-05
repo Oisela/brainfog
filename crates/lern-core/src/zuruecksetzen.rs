@@ -344,14 +344,38 @@ fn filtern(events: &[Event], resets: &[Reset], z: &Zuordnung) -> Vec<bool> {
 /// The events of `ordner` without what a reset forgets. With no reset this is exactly
 /// [`log::read_shared`], so readers pay nothing until one exists.
 pub fn lesen(vault: &Vault, ordner: &str, sicht: Sicht) -> Result<Arc<LogRead>> {
-    let gelesen = log::read_shared(&vault.path(ordner))?;
-    let resets = aktive(vault, sicht)?;
-    if resets.is_empty() || !ORDNER.contains(&ordner) {
-        return Ok(gelesen);
+    Leser::neu(vault, sicht)?.lesen(vault, ordner)
+}
+
+/// [`lesen`] for several folders: the resets and the subject of every object are read once.
+pub struct Leser {
+    resets: Vec<Reset>,
+    zuordnung: Option<Zuordnung>,
+}
+
+impl Leser {
+    pub fn neu(vault: &Vault, sicht: Sicht) -> Result<Leser> {
+        let resets = aktive(vault, sicht)?;
+        let zuordnung = if resets.is_empty() {
+            None
+        } else {
+            Some(Zuordnung::laden(vault)?)
+        };
+        Ok(Leser { resets, zuordnung })
     }
-    let z = Zuordnung::laden(vault)?;
-    let weg = filtern(&gelesen.events, &resets, &z);
-    Ok(Arc::new(LogRead {
+
+    pub fn lesen(&self, vault: &Vault, ordner: &str) -> Result<Arc<LogRead>> {
+        let gelesen = log::read_shared(&vault.path(ordner))?;
+        match &self.zuordnung {
+            Some(z) if ORDNER.contains(&ordner) => Ok(weglassen(&gelesen, &self.resets, z)),
+            _ => Ok(gelesen),
+        }
+    }
+}
+
+fn weglassen(gelesen: &LogRead, resets: &[Reset], z: &Zuordnung) -> Arc<LogRead> {
+    let weg = filtern(&gelesen.events, resets, z);
+    Arc::new(LogRead {
         events: gelesen
             .events
             .iter()
@@ -360,17 +384,19 @@ pub fn lesen(vault: &Vault, ordner: &str, sicht: Sicht) -> Result<Arc<LogRead>> 
             .map(|(e, _)| e.clone())
             .collect(),
         skipped: gelesen.skipped.clone(),
-    }))
+    })
 }
 
+/// A day in the future gives now: what is learnt after the reset must count (test list 7).
 fn bis_von(a: &Auswahl, jetzt: DateTime<FixedOffset>) -> Result<DateTime<FixedOffset>> {
     match a.vor {
         None => Ok(jetzt),
-        Some(tag) => jetzt
+        Some(tag) => Ok(jetzt
             .offset()
             .from_local_datetime(&tag.and_hms_opt(0, 0, 0).unwrap_or_default())
             .single()
-            .ok_or_else(|| Error::Rejected("Dieses Datum gibt es nicht.".into())),
+            .ok_or_else(|| Error::Rejected("Dieses Datum gibt es nicht.".into()))?
+            .min(jetzt)),
     }
 }
 

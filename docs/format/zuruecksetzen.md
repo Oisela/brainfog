@@ -8,7 +8,7 @@ Der Lernende fängt beim Lernen bei 0 an: für ein Fach oder alle, für alles bi
 - `{art:"zurueckgesetzt", id, fach?, bis, verlauf, karten}`
   - `id`: eigene ULID.
   - `fach`: ID des Fachs; fehlt es, gilt das Zurücksetzen für alle Fächer.
-  - `bis`: Zeitpunkt (ISO mit Zeitzone). Vergessen wird, was davor liegt. „Alles bis heute“ ist der Augenblick des Zurücksetzens, „alles vor dem 1. 12.“ ist 00:00 des 1. 12. im Versatz des Geräts.
+  - `bis`: Zeitpunkt (ISO mit Zeitzone). Vergessen wird, was davor liegt. „Alles bis heute“ ist der Augenblick des Zurücksetzens, „alles vor dem 1. 12.“ ist 00:00 des 1. 12. im Versatz des Geräts. Ein Tag in der Zukunft gibt den Augenblick des Zurücksetzens: Was danach gelernt wird, zählt immer.
   - `verlauf`: `true`, wenn auch Verlauf und Lernzeit vergessen werden (Häkchen, Standard `false`).
   - `karten`: die Pfade der Kartendateien (relativ zum Vault, mit `/`), die in den Papierkorb gingen.
 - `{art:"zuruecksetzen_aufgehoben", id}`: macht das Zurücksetzen mit dieser `id` rückgängig.

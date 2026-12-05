@@ -15,6 +15,12 @@ import "./zuruecksetzen.css";
 
 const BLEIBT = "Material, Lektionen, Tafeln, Themen, Plan und Fristen";
 
+/** Today as `YYYY-MM-DD` in local time: the latest day the date field offers. */
+function heuteIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 /** „1. 12. 2026“ from the date part of an ISO string, in the offset it was written in. */
 export function tagText(iso: string): string {
   const [j, m, t] = iso.slice(0, 10).split("-").map(Number);
@@ -153,6 +159,7 @@ export function LernstandZuruecksetzen() {
           <input
             type="date"
             aria-label="Datum"
+            max={heuteIso()}
             value={datum}
             disabled={!mitDatum}
             onChange={(e) => setDatum(e.target.value)}

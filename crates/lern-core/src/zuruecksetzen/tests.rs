@@ -369,3 +369,17 @@ fn the_vault_check_stays_clean() {
     aufheben(&t.v, id, jetzt()).unwrap();
     assert_eq!(startpruefung::fehler_im_vault(&t.v).unwrap(), vorher);
 }
+
+// A day in the future forgets only up to now: learning after the reset counts (test list 7).
+#[test]
+fn a_day_in_the_future_forgets_only_up_to_now() {
+    let t = testvault();
+    let a = Auswahl {
+        vor: NaiveDate::from_ymd_opt(2026, 12, 8),
+        ..Auswahl::default()
+    };
+    zuruecksetzen(&t.v, &a, jetzt()).unwrap();
+    assert_eq!(liste(&t.v).unwrap()[0].bis, "2026-12-05T12:00:00+01:00");
+    review(&t.v, KNOTEN_O, "2026-12-06T10:00:00+01:00");
+    assert_eq!(karten::stand(&t.v).unwrap()[KNOTEN_O].wiederholungen, 1);
+}

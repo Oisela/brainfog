@@ -587,8 +587,8 @@ pub fn woche_geschafft(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Ve
 /// undone items, minutes, points or streaks).
 fn dazugekommen(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Dazugekommen> {
     let heute_tag = lerntag(jetzt);
-    let sitzungen = log::read_shared(&vault.path("sitzungen"))?;
-    let reviews = log::read_shared(&vault.path("reviews"))?;
+    let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Verlauf)?;
+    let reviews = zuruecksetzen::lesen(vault, "reviews", Sicht::Verlauf)?;
     let wb = lernstand::wb_tag(&sitzungen.events, jetzt);
 
     let karten = reviews

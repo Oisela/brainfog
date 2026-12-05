@@ -412,9 +412,10 @@ impl Gelesen {
     }
 
     pub fn laden_mit(vault: &Vault, sicht: Sicht) -> Result<Gelesen> {
-        let reviews = zuruecksetzen::lesen(vault, "reviews", sicht)?;
-        let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", sicht)?;
-        let fortschritt = zuruecksetzen::lesen(vault, "fortschritt", sicht)?;
+        let leser = zuruecksetzen::Leser::neu(vault, sicht)?;
+        let reviews = leser.lesen(vault, "reviews")?;
+        let sitzungen = leser.lesen(vault, "sitzungen")?;
+        let fortschritt = leser.lesen(vault, "fortschritt")?;
         let mut pruefungen = Vec::new();
         for f in objekte::list(vault, Typ::Fach)?.0 {
             // Exams are an extra signal: not every subject has one, and an unreadable folder
