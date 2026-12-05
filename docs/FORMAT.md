@@ -348,7 +348,7 @@ Additiv, keine Versionserhöhung. Gespeichert werden nur die Ereignisse `fehlert
 Logs nach Regel 6 in `sitzungen/<geraet>-<JJJJ-MM>.jsonl`. Jedes Ereignis hat zusätzlich `sitzung` (ULID, für alle Ereignisse einer Sitzung gleich). Ereignisse in einer Lektion haben `lektion` (ID), Ereignisse in einem Schritt zusätzlich `schritt` (`s-<id>`). Leser ignorieren unbekannte `art`-Werte und Felder.
 
 **Vokabular v1, eingefroren:** Die folgenden `art`-Werte und ihre Felder (samt den Werten von `ergebnis`) sind festgeschrieben. Neue Felder und neue `art`-Werte kommen nur additiv dazu; Umbenennen oder Bedeutungsänderung nur mit Migration. Der Vertragstest `crates/lern-core/tests/vertrag.rs` spielt eine Sitzung durch und prüft, dass Note, „Heute“ und Gehirn die geschriebenen Ereignisse lesen.
-- `{art:"start", modus:"lern"|"bau", lektion?, stufe?:"C"|"H"|"A"}`: `modus` unterscheidet Lern- und Bau-Sitzungen (für den Wochenrückblick).
+- `{art:"start", modus:"lern"|"bau", lektion?, stufe?:"C"|"H"|"A", tiefe?:"voll"|"knapp"|"wichtigstes"}`: `modus` unterscheidet Lern- und Bau-Sitzungen (für den Wochenrückblick). `tiefe` (0.8.21, additiv) ist, wie tief die Stunde gehen soll: alles mit Herleitung, nur die Kernideen oder nur, was eine Prüfung verlangt. Er wählt sie beim Start; der Plan schlägt sie vor, wenn die nächste Prüfung höchstens 21 Tage (knapp) oder 7 Tage (nur das Wichtigste) weg ist. Sie ändert die Lektion nicht, `wo_bin_ich` meldet sie, der Tutor richtet sich danach. Fehlt das Feld (älteres Log), gilt `voll`.
 - `{art:"schritt"}`: Der Schritt wurde aufgedeckt.
 - `{art:"versuch", text, sicherheit?, weiss_nicht?, wahl?, ergebnis?, fehlbild?}`:
   - `sicherheit`: 0–100
