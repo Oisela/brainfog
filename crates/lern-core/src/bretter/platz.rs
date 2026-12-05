@@ -41,8 +41,8 @@ pub(super) fn kreis(vault: &crate::Vault, brett: &str, ziel: &str) -> crate::err
 /// `[x, y, b, h]` in board units.
 pub type Kiste = [f64; 4];
 
-/// Room between two tiles of a call, and between a block and what lies above it.
-const ABSTAND: f64 = 2.0;
+/// Room between two tiles of a call, and between a block and what lies above it: whole units, at least the 32 px the surface keeps (`geometrie.ts`, `ABSTAND_MIN`, BL1), so it rarely has to push.
+const ABSTAND: f64 = 4.0;
 const BLOCK: f64 = 4.0;
 /// A row of a block is at most this wide (about what he sees at 100 %), then the next begins.
 const BREITE: f64 = 100.0;
@@ -582,11 +582,11 @@ mod tests {
         let k = lege_alle(liegt.clone(), &mut neu).unwrap();
         // Below all that lies, at its left edge; the calculation right beside the graph.
         assert_eq!(k[0][..2], [10.0, 54.0]);
-        assert_eq!(k[1][..2], [52.0, 54.0]);
+        assert_eq!(k[1][..2], [54.0, 54.0]);
         // 40 more do not fit into 100: a new row below the highest of the first.
-        assert_eq!(k[2][..2], [10.0, 86.0]);
+        assert_eq!(k[2][..2], [10.0, 88.0]);
         // The note starts its own row at the left edge, below the row before (test Z1).
-        assert_eq!(k[3][..2], [10.0, 108.0]);
+        assert_eq!(k[3][..2], [10.0, 112.0]);
         let alle: Vec<Kiste> = liegt.iter().map(|l| l.kiste).chain(k).collect();
         for (i, a) in alle.iter().enumerate() {
             assert!(alle[i + 1..].iter().all(|b| !auf(a, b)), "{a:?} overlaps");
@@ -622,10 +622,14 @@ mod tests {
             el(json!({"id": "4", "art": "kasten", "b": 5, "h": 5, "unter": "3"})),
         ];
         let k = lege_alle(liegt, &mut neu).unwrap();
-        assert_eq!(k[0][..2], [44.0, 0.0], "past b");
-        assert_eq!(k[1][..2], [0.0, 34.0], "past c");
-        assert_eq!(k[2][..2], [42.0, 60.0]);
-        assert_eq!(k[3][..2], [42.0, 66.0], "an element of this call");
+        assert_eq!(k[0][..2], [46.0, 0.0], "past b");
+        assert_eq!(
+            k[1][..2],
+            [0.0, 74.0],
+            "past c, which pushes it onto r, so past r"
+        );
+        assert_eq!(k[2][..2], [44.0, 60.0]);
+        assert_eq!(k[3][..2], [44.0, 68.0], "an element of this call");
         assert!(neu[2].get("neben").is_none() && neu[2].get("zeile").is_none());
 
         let fehler = |v: Value| lege_alle(vec![alt("a", [0.0; 4])], &mut [el(v)]).unwrap_err();
@@ -804,17 +808,41 @@ mod tests {
             json!({"id": "1", "art": "kasten", "b": 20, "h": 2, "unter": "a"}),
         )];
         let liegt = vec![alt("a", [0.0, 0.0, 20.0, 15.0]), skizze.clone()];
-        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 34.0]);
+        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 36.0]);
         // His own drawing has no frame.
         let seine = Liegt {
             ich: true,
+            kiste: [0.0, 30.0, 20.0, 10.0],
             ..skizze
         };
         let mut neu = vec![el(
             json!({"id": "1", "art": "kasten", "b": 20, "h": 2, "unter": "a"}),
         )];
         let liegt = vec![alt("a", [0.0, 0.0, 20.0, 15.0]), seine];
-        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 17.0]);
+        assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 19.0]);
+    }
+
+    #[test]
+    fn tiles_of_a_call_lie_at_least_32_px_apart() {
+        // The surface keeps 32 px between tiles (`geometrie.ts`, BL1); the core lays them so far
+        // apart at once, so the surface does not have to push nearly every tile.
+        let mut neu = vec![
+            el(json!({"id": "1", "art": "graph", "b": 30, "h": 20})),
+            el(json!({"id": "2", "art": "graph", "b": 30, "h": 20})),
+            el(json!({"id": "3", "art": "graph", "b": 30, "h": 20, "unter": "1"})),
+            el(json!({"id": "4", "art": "graph", "b": 30, "h": 20, "neben": "1"})),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        let luecke = |a: &Kiste, b: &Kiste| {
+            (b[0] - (a[0] + a[2]))
+                .max(a[0] - (b[0] + b[2]))
+                .max((b[1] - (a[1] + a[3])).max(a[1] - (b[1] + b[3])))
+        };
+        for (i, a) in k.iter().enumerate() {
+            for b in &k[i + 1..] {
+                assert!(luecke(a, b) * 10.0 >= 32.0, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
