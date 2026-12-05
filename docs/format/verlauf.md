@@ -60,6 +60,8 @@ Nur **neue** Notizen stehen da. Das Ändern einer Notiz hinterlässt keine Spur 
 ## Einblick
 `einblick::einblick(vault)` liefert, was die Seite „Einblick“ unter Einstellungen zeigt: Vault-Pfad, Gerät, Zahl der Objekte je Typ, Einträge je Log-Ordner, Brücke (Schalter, Zahl der Schreibaktionen, die letzten 5), KI-Aufrufe (Budget, Summe, je Zweck und Modell, die letzten 8) und Fehler. Version, Sync und Backups kommen aus den vorhandenen Befehlen.
 
+**App-Log und Zeiten:** Messungen und stille Fehler schreibt `applog::schreibe` als Textzeile `<Zeit> <was>: <text>` nach `.lern/app.log` (nur auf dem Gerät, nie synchronisiert; über 256 KB fällt die ältere Hälfte weg). Hinein gehen jeder gemessene Tutor-Zug (TW1: gesamt, erstes Wort, erste Kachel, je Aufruf Dauer und Tokens, je Werkzeug die Dauer), jeder Abgleich (SY1), in Live die Zeit bis zum ersten Ton und die Hinweise beim Vorbereiten einer Lektion (Vorwissen, Lehrskizze LK1). Ein Release hat keine Konsole (Windows), darum zeigt „Einblick“ unter „Zeiten und App-Log“ die Tabelle der letzten 50 Tutor-Züge (wie `lern tutor-zeiten`) und die letzten 40 Zeilen mit einem Knopf zum Kopieren, dazu den Pfad der Datei zum Anhängen.
+
 - **Sync:** `sync::letzter_abgleich` ist das Änderungsdatum von `.git/FETCH_HEAD`, also der letzte Abruf dieses Geräts. Es startet keinen Prozess.
 - **KI-Kosten:** wie beim Budget je `aufruf` der Abschluss, sonst die Reservierung. Die Summe `ausgegeben_usd` ist dieselbe wie beim Budget, unlesbare Zeilen also mit 0,05 $.
 - **Fehler:** unlesbare Log-Zeilen, unlesbare Objekte, Warnungen und Zirkel des Gehirns, KI-Aufrufe ohne Abschluss und die letzten Konsolenfehler dieses Laufs. Höchstens 20 Zeilen, dazu die Zahl der weiteren.
