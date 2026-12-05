@@ -1422,23 +1422,28 @@ pub fn sprech_tempo() -> f64 {
     ))
 }
 
-/// The slider moved: the voice follows from the next chunk on. Values outside 0.5 to 2 are cut.
-pub fn setze_sprech_tempo(wert: f64) {
-    let wert = if wert.is_finite() {
-        wert.clamp(0.5, 2.0)
+/// The slider's value cut to 0.5 to 2; anything that is no number counts as 1.
+fn gekappt(wert: f64) -> f32 {
+    if wert.is_finite() {
+        wert.clamp(0.5, 2.0) as f32
     } else {
         1.0
-    };
+    }
+}
+
+/// The slider moved: the voice follows from the next chunk on.
+pub fn setze_sprech_tempo(wert: f64) {
     SPRECH_TEMPO.store(
-        (wert as f32).to_bits(),
+        gekappt(wert).to_bits(),
         std::sync::atomic::Ordering::Relaxed,
     );
 }
 
 #[cfg(test)]
 mod tempo_tests {
-    use super::*;
+    use super::gekappt;
 
+    // Only the pure cut: the global tempo is read by other tests of this binary, which run in parallel.
     #[test]
     fn the_slider_value_is_cut_to_half_to_double() {
         for (ein, aus) in [
@@ -1448,13 +1453,8 @@ mod tempo_tests {
             (1.5, 1.5),
             (f64::NAN, 1.0),
         ] {
-            setze_sprech_tempo(ein);
-            let jetzt = f64::from(f32::from_bits(
-                SPRECH_TEMPO.load(std::sync::atomic::Ordering::Relaxed),
-            ));
-            assert!((jetzt - aus).abs() < 1e-6, "{ein}: {jetzt}");
+            assert!((gekappt(ein) - aus).abs() < 1e-6, "{ein}");
         }
-        setze_sprech_tempo(1.0);
     }
 }
 
