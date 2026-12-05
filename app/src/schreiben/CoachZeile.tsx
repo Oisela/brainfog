@@ -9,14 +9,24 @@ interface Props {
   marken: SchreibMarken | null;
   /** The last round of AI work; `null` before the first. */
   ki?: KiStand | null;
+  /** The margin that is open (A5); the buttons open and close it. */
+  rand?: Rand;
+  onRand?: (r: Exclude<Rand, null>) => void;
+  /** What the assignment asks for, e.g. "300 bis 800 Wörter"; `null` without limits. */
+  verlangt?: string | null;
+  /** How many words wait in „Üben“; `null` while the list is not known. */
+  uebenAnzahl?: number | null;
 }
+
+/** What stands at the margin of the page: the assignment (list or form) or the words to practise. */
+export type Rand = "auftrag" | "anlegen" | "ueben" | null;
 
 /**
  * Everything of the coach in one line below the page, which stays while the page scrolls
- * (feature 1). "Überdenken" and "Auftrag" come with the next pieces (A4, A5), each with its own
- * control here; nothing stands in the line before it works.
+ * (feature 1). "Auftrag" and "Üben" open the margin (A5); "Überdenken" comes with A4. Nothing
+ * stands in the line before it works.
  */
-export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null }: Props) {
+export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null, rand = null, onRand, verlangt = null, uebenAnzahl = null }: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
@@ -30,6 +40,11 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null }: Prop
           </button>
         ))}
       </span>
+      {onRand && (
+        <button type="button" aria-pressed={rand === "auftrag" || rand === "anlegen"} onClick={() => onRand("auftrag")}>
+          Auftrag
+        </button>
+      )}
       {an && (
         <span className="coach-legende" data-testid="coach-legende">
           <span>
@@ -59,11 +74,19 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null }: Prop
         </span>
       )}
       <span className="schreiben-frei" />
-      <span data-testid="coach-woerter">{woerterText(zaehlung)}</span>
+      <span data-testid="coach-woerter">
+        {woerterText(zaehlung)}
+        {verlangt && zaehlung ? `, verlangt: ${verlangt}` : ""}
+      </span>
       {anzahl && (
         <span data-testid="coach-marken">
           {anzahl}, springen <kbd>{sprungTaste().label}</kbd>
         </span>
+      )}
+      {onRand && (
+        <button type="button" className="verweis" aria-pressed={rand === "ueben"} onClick={() => onRand("ueben")}>
+          Üben{uebenAnzahl ? ` (${uebenAnzahl})` : ""}
+        </button>
       )}
     </div>
   );

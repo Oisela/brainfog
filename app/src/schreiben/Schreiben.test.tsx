@@ -66,6 +66,17 @@ vi.mock("@tauri-apps/api/core", () => ({
           wortliste: false,
           fehler: "/c/wortliste.fst: kaputt",
         };
+      case "schreiben_auftrag":
+        return args.text === "N2"
+          ? {
+              auftrag: { id: "A1", zu: "N2", titel: "Auftrag: x", pfad: "p", stand: "s", aufgabe: "", punkte: ["Einwand"], woerter_min: 300, woerter_max: 800, faellig: null },
+              woerter: { words: 5, without_references: 5 },
+              woerter_erfuellt: false,
+              punkte: [{ punkt: "Einwand", stand: null, frage: null, veraltet: false }],
+            }
+          : null;
+      case "schreiben_ueben":
+        return [{ falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 0 }];
       case "schreiben_zaehlen": {
         const n = String(args.text).split(/\s+/).filter(Boolean).length;
         return { words: n, without_references: n };
@@ -157,7 +168,7 @@ describe("Schreiben", () => {
     expect(per("notiz-seite")!.closest(".schreiben")).not.toBeNull();
     const coach = per("coach-zeile")!;
     expect([...coach.querySelectorAll(".auswahl > button")].map((b) => b.textContent)).toEqual(["Aus", "Wörter", "Sätze"]);
-    // Nothing in the line before it works: "Überdenken" and "Auftrag" come with A4 and A5.
+    // Nothing in the line before it works: "Überdenken" comes with A4.
     expect(knopf("Überdenken")).toBeUndefined();
 
     await zeit(ZAEHLEN_MS);
@@ -222,5 +233,27 @@ describe("Schreiben", () => {
     await act(async () => knopf("Schreiben").click());
     expect(per("schreiben-start")).not.toBeNull();
     expect(per("coach-zeile")).toBeNull();
+  });
+
+  it("opens the assignment and the words to practise at the margin, and shows what the assignment asks in the line", async () => {
+    localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N2"]));
+    await zeige();
+    await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
+    await zeit(ZAEHLEN_MS);
+    expect(per("auftrag")).toBeNull();
+    expect(knopf("Üben (1)")).toBeDefined();
+    expect(per("coach-woerter")!.textContent).toBe("5 Wörter, verlangt: 300 bis 800 Wörter ohne Literaturverzeichnis");
+
+    await act(async () => knopf("Auftrag").click());
+    expect(per("auftrag")!.textContent).toContain("Einwand");
+    expect(per("auftrag")!.textContent).toContain("noch nicht geprüft");
+    // The page keeps its place beside the margin.
+    expect(per("notiz-seite")!.closest(".schreiben-flaeche")!.classList.contains("mit-rand")).toBe(true);
+
+    await act(async () => knopf("Üben (1)").click());
+    expect(per("auftrag")).toBeNull();
+    expect(per("ueben")!.textContent).toContain("dan → dann");
+    await act(async () => knopf("Üben (1)").click());
+    expect(per("ueben")).toBeNull();
   });
 });
