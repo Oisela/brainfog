@@ -75,6 +75,16 @@ pub fn rang(namen: &[String], quelle: &str) -> usize {
     namen.len() + art
 }
 
+/// Rank of a source named in free text (`quelle: Skript Kapitel 4` of a notation entry): the first
+/// plan file whose name, without `.pdf`, the text contains; else by the kind the words name.
+pub fn rang_text(namen: &[String], text: Option<&str>) -> usize {
+    let t = text.unwrap_or_default().to_lowercase();
+    let treffer = namen
+        .iter()
+        .position(|n| !t.is_empty() && t.contains(n.trim_end_matches(".pdf")));
+    treffer.unwrap_or_else(|| rang(namen, &t))
+}
+
 /// Puts the hits of better-ranked sources first; hits of one rank keep their order.
 pub fn sortiere<T>(namen: &[String], treffer: &mut [T], quelle: impl Fn(&T) -> &str) {
     treffer.sort_by_key(|t| rang(namen, quelle(t)));
@@ -108,6 +118,14 @@ mod tests {
                 "blatt.pdf"
             ]
         );
+    }
+
+    #[test]
+    fn a_source_in_free_text_ranks_by_its_plan_file_or_by_its_words() {
+        let n = namen_von(&["haupt.pdf", "zweit.pdf"]);
+        assert_eq!(rang_text(&n, Some("Zweit, Kapitel 4")), 1);
+        assert_eq!(rang_text(&n, Some("Folien 3")), 3);
+        assert_eq!(rang_text(&n, None), 4);
     }
 
     #[test]
