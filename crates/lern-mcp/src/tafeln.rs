@@ -68,7 +68,16 @@ impl Werkzeuge {
         let jetzt = chrono::Local::now().fixed_offset();
         let (neu, aktion) = match (id, quelle) {
             (Some(id), a) => (
-                tafeln::fortschreiben(&self.vault, id, titel, a, jetzt).map_err(fehler)?,
+                tafeln::fortschreiben(
+                    &self.vault,
+                    id,
+                    titel,
+                    t.thema,
+                    (!t.knoten.is_empty()).then_some(t.knoten),
+                    a,
+                    jetzt,
+                )
+                .map_err(fehler)?,
                 "fortschreiben",
             ),
             (None, Aenderung::Neu(q)) => (
@@ -179,7 +188,10 @@ mod tests {
             .iter()
             .map(|v| v["key"].as_str().unwrap())
             .collect();
-        assert_eq!(keys, vec!["funktion", "herleitung", "whiteboard", "zeiger"]);
+        assert_eq!(
+            keys,
+            vec!["funktion", "herleitung", "skizze", "whiteboard", "zeiger"]
+        );
         assert_eq!(
             json(&w.tafeln(Some(KNOTEN)).unwrap())["tafeln"],
             serde_json::json!([])
@@ -245,10 +257,25 @@ mod tests {
             "{html}"
         );
 
+        // Topic and nodes asked for while carrying on are taken, not dropped.
+        let knoten = [KNOTEN.to_string()];
+        let out = json(
+            &weiter(TafelWunsch {
+                anhaengen: Some("<p>drei</p>"),
+                thema: Some(THEMA),
+                knoten: &knoten,
+                ..TafelWunsch::default()
+            })
+            .unwrap(),
+        );
+        assert_eq!(out["tafel"]["thema"], THEMA);
+        assert_eq!(out["tafel"]["knoten"], serde_json::json!([KNOTEN]));
+        assert_eq!(out["tafel"]["fassung"], 4);
+
         // One tafel, the newest version in the list; the trail says what was done.
         let liste = json(&w.tafeln(None).unwrap());
         assert_eq!(liste["tafeln"].as_array().unwrap().len(), 1);
-        assert_eq!(liste["tafeln"][0]["fassung"], 3);
+        assert_eq!(liste["tafeln"][0]["fassung"], 4);
         let spur = json(&w.schreibspur(None).unwrap());
         assert!(spur["spur"]
             .as_array()
@@ -272,14 +299,14 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(probe["tafel"]["fassung"], 4);
+        assert_eq!(probe["tafel"]["fassung"], 5);
         let e = weiter(TafelWunsch {
             html: Some("<script>fetch('/x')</script>"),
             ..TafelWunsch::default()
         })
         .unwrap_err();
         assert!(e.contains("`fetch`"), "{e}");
-        assert_eq!(tafeln::lesen(&w.vault, &id).unwrap().tafel.fassung, 3);
+        assert_eq!(tafeln::lesen(&w.vault, &id).unwrap().tafel.fassung, 4);
         // Two ways at once are no request.
         let e = weiter(TafelWunsch {
             html: Some("<p>x</p>"),

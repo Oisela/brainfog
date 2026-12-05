@@ -41,18 +41,26 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   // One coach per open text; it keeps its stage itself, so changing it never rebuilds the editor.
   const [ki, setKi] = useState<KiStand | null>(null);
   const [ueber, setUeber] = useState<UeberStand | null>(null);
+  const [wort, setWort] = useState<string | null>(null);
   const [rand, setRand] = useState<Rand>(null);
   const [auftrag, setAuftrag] = useState<SchreibAuftragStand | null>(null);
   // Counts the repaired words, so the list „Üben“ is read again after each one.
   const [fehlerZahl, setFehlerZahl] = useState(0);
   const [steuerung] = useState(() =>
-    coach(stufe, setMarken, setKi, setUeber, (falsch, richtig, versuche, loesung) => {
-      // A failed log line only costs this word its place in the list; writing goes on.
-      schreibenFehler(id, falsch, richtig, versuche, loesung).then(
-        () => setFehlerZahl((n) => n + 1),
-        () => {},
-      );
-    }),
+    coach(
+      stufe,
+      setMarken,
+      setKi,
+      setUeber,
+      (falsch, richtig, versuche, loesung) => {
+        // A failed log line only costs this word its place in the list; writing goes on.
+        schreibenFehler(id, falsch, richtig, versuche, loesung).then(
+          () => setFehlerZahl((n) => n + 1),
+          () => {},
+        );
+      },
+      setWort,
+    ),
   );
   const ueben = useUeben(rand === "ueben", fehlerZahl);
   const erweiterungen = useMemo(() => [textMelder(setText), steuerung.erweiterung], [steuerung]);
@@ -159,6 +167,8 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         ki={ki}
         ueber={ueber}
         onUeberdenken={() => void steuerung.ueberdenke(id)}
+        wort={wort}
+        onWortStimmt={() => void steuerung.wortStimmt()}
         rand={rand}
         onRand={waehleRand}
         verlangt={auftrag && grenzenText(auftrag.auftrag.woerter_min, auftrag.auftrag.woerter_max)}

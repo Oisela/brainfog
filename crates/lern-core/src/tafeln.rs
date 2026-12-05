@@ -207,14 +207,18 @@ pub fn neu(
 
 /// Carries on a tafel that exists: the same `id`, folder and start, the next `fassung`. The old
 /// version moves to `verlauf/<n>/` when it is written. Checks everything like a new tafel and
-/// writes nothing.
+/// writes nothing. `thema` and `knoten` replace those of the tafel when given (`None`: it keeps
+/// them), so nothing asked for is dropped silently.
 pub fn fortschreiben(
     vault: &Vault,
     id: &str,
     titel: Option<&str>,
+    thema: Option<&str>,
+    knoten: Option<&[String]>,
     aenderung: Aenderung<'_>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Neu> {
+    rette_alte(vault)?;
     let alt = lesen(vault, id)?;
     let t = &alt.tafel;
     if t.fassung >= MAX_FASSUNGEN {
@@ -272,8 +276,8 @@ pub fn fortschreiben(
         vault,
         titel.unwrap_or(&t.titel),
         quelle,
-        t.thema.as_deref(),
-        &t.knoten,
+        thema.or(t.thema.as_deref()),
+        knoten.unwrap_or(&t.knoten),
         jetzt,
         Some(bestand),
     )
@@ -504,34 +508,101 @@ pub fn schreiben(vault: &Vault, neu: &Neu) -> Result<Tafel> {
     gebaut.map(|()| neu.tafel.clone())
 }
 
-/// Carries on a tafel in its folder: the old files go to `verlauf/<alt>/` first, then the new
-/// ones take their place, `tafel.md` last, so a break leaves the old page with its old name.
+/// Carries on a tafel in its folder as a whole, like a new one: the folder is built anew beside
+/// it (old files, the history with the old version added, the new files) and then takes its
+/// place, so a break leaves either the old tafel or the new one, never files of both. Between
+/// the two renames the folder is missing for an instant; a break there leaves it as `.alt-<id>`,
+/// which the next write puts back (`rette_alte`).
 fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> {
     let ziel = vault.root().join(&neu.tafel.ordner);
-    let verlauf = ziel.join("verlauf").join(alt.to_string());
-    if !verlauf.exists() {
-        for name in [DATEI, SKRIPT, DATEN] {
-            let quelle = ziel.join(name);
-            if echte_datei(&quelle) {
-                let inhalt = std::fs::read(&quelle).map_err(io(&quelle))?;
-                write_atomic(&verlauf.join(name), &inhalt)?;
+    let bau = vault.path(ORDNER).join(format!(".neu-{}", neu.tafel.id));
+    let name = ziel
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let weg = vault.path(ORDNER).join(format!(".alt-{name}"));
+    rette_alte(vault)?;
+    let _ = std::fs::remove_dir_all(&bau);
+    let _ = std::fs::remove_dir_all(&weg);
+    let gebaut = (|| -> Result<()> {
+        kopiere_ordner(&ziel, &bau)?;
+        // Version `alt` goes into the history whole (never over one that is there).
+        let verlauf = bau.join("verlauf").join(alt.to_string());
+        if !verlauf.exists() {
+            for name in [DATEI, SKRIPT, DATEN] {
+                let quelle = ziel.join(name);
+                if echte_datei(&quelle) {
+                    let inhalt = std::fs::read(&quelle).map_err(io(&quelle))?;
+                    write_atomic(&verlauf.join(name), &inhalt)?;
+                }
             }
         }
+        let ersetze = |name: &str, inhalt: Option<&str>| -> Result<()> {
+            let pfad = bau.join(name);
+            match inhalt {
+                Some(i) => write_atomic(&pfad, i.as_bytes()),
+                None => match std::fs::remove_file(&pfad) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(&pfad)(e)),
+                    _ => Ok(()),
+                },
+            }
+        };
+        ersetze(SKRIPT, Some(neu.skript.as_str()).filter(|s| !s.is_empty()))?;
+        ersetze(DATEN, neu.daten.as_deref())?;
+        ersetze(DATEI, Some(&neu.text))
+    })();
+    if let Err(e) = gebaut {
+        let _ = std::fs::remove_dir_all(&bau);
+        return Err(e);
     }
-    let ersetze = |name: &str, inhalt: Option<&str>| -> Result<()> {
-        let pfad = ziel.join(name);
-        match inhalt {
-            Some(i) => write_atomic(&pfad, i.as_bytes()),
-            None => match std::fs::remove_file(&pfad) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(&pfad)(e)),
-                _ => Ok(()),
-            },
-        }
-    };
-    ersetze(SKRIPT, Some(neu.skript.as_str()).filter(|s| !s.is_empty()))?;
-    ersetze(DATEN, neu.daten.as_deref())?;
-    ersetze(DATEI, Some(&neu.text))?;
+    rename(&ziel, &weg).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&bau);
+    })?;
+    if let Err(e) = rename(&bau, &ziel) {
+        let _ = rename(&weg, &ziel);
+        let _ = std::fs::remove_dir_all(&bau);
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(&weg);
     Ok(neu.tafel.clone())
+}
+
+/// A break between the two renames of a write left the old folder as `.alt-<folder>`: put every
+/// such folder back where its tafel is missing, and drop those whose tafel stands.
+fn rette_alte(vault: &Vault) -> Result<()> {
+    let wurzel = vault.path(ORDNER);
+    let Ok(eintraege) = std::fs::read_dir(&wurzel) else {
+        return Ok(());
+    };
+    for e in eintraege.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(original) = name.strip_prefix(".alt-") else {
+            continue;
+        };
+        let ziel = wurzel.join(original);
+        if ziel.exists() {
+            let _ = std::fs::remove_dir_all(e.path());
+        } else {
+            rename(&e.path(), &ziel)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the regular files and folders below `von` to `nach` (links are left out).
+fn kopiere_ordner(von: &Path, nach: &Path) -> Result<()> {
+    std::fs::create_dir_all(nach).map_err(io(nach))?;
+    for e in std::fs::read_dir(von).map_err(io(von))? {
+        let e = e.map_err(io(von))?;
+        let (quelle, ziel) = (e.path(), nach.join(e.file_name()));
+        let art = e.file_type().map_err(io(&quelle))?;
+        if art.is_dir() {
+            kopiere_ordner(&quelle, &ziel)?;
+        } else if art.is_file() {
+            std::fs::copy(&quelle, &ziel).map_err(io(&quelle))?;
+        }
+    }
+    Ok(())
 }
 
 /// The tafels of the vault, the newest first; with `thema` only those of this topic. One without

@@ -402,14 +402,20 @@ impl Werkzeuge {
         lage.schwaechen.truncate(grenze);
         lage.uebungen.truncate(grenze);
         lage.ohne_thema.truncate(grenze);
-        let ziel =
-            lern_core::zeitplan::naechstes_ziel(&self.vault, heute).map_err(fehler("Zeitplan"))?;
+        let (ziele, hinweis) =
+            lern_core::zeitplan::alle_ziele_mit_hinweis(&self.vault, heute, Some(MAX_LAGE))
+                .map_err(fehler("Zeitplan"))?;
+        let ziel = ziele.first();
         let mut out = json!({
             "lage": lage,
             "schwaechen_gesamt": schwaechen_gesamt,
             "uebungen_gesamt": uebungen_gesamt,
             "naechstes_ziel": ziel,
+            "ziele": ziele,
         });
+        if let Some(hinweis) = hinweis {
+            out["hinweis"] = json!(hinweis);
+        }
         if let Some(id) = fach.as_ref().and_then(|f| f.id.parse::<Id>().ok()) {
             let pausen = lern_core::pause::pausen(&self.vault).map_err(fehler("Pausen"))?;
             if lern_core::pause::pausiert(&pausen, id, heute) {
@@ -1415,6 +1421,7 @@ mod tests {
         let l = json(&w.lage(Some(FACH), None).unwrap());
         assert!(l["lage"]["schwaechen"].is_array(), "{l}");
         assert!(l.get("naechstes_ziel").is_some());
+        assert!(l["ziele"].is_array());
         assert!(l["uebungen_gesamt"].is_u64());
         assert!(w.lage(Some("xy"), None).unwrap_err().contains("faecher"));
     }
@@ -1452,6 +1459,7 @@ mod tests {
         assert!(pausiert["lage"]["uebungen"].as_array().unwrap().is_empty());
         assert_eq!(pausiert["uebungen_gesamt"], 0);
         assert!(pausiert["naechstes_ziel"].is_null());
+        assert!(pausiert["ziele"].as_array().unwrap().is_empty());
         assert!(!pausiert.to_string().contains(FACH));
 
         let direkt = json(&w.lage(Some(FACH), Some(2)).unwrap());

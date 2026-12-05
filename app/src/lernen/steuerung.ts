@@ -1,7 +1,7 @@
 import type { SzeneNachricht, Teil } from "../applet/protokoll";
 import type { LernApi } from "./api";
 import type { SpielerTaste } from "./tasten";
-import type { Aktion, KernNachricht, SchrittAnsicht, Stand, Stufe } from "./typen";
+import type { Aktion, KernNachricht, SchrittAnsicht, Stand, Stufe, Tiefe } from "./typen";
 
 /** The bet's measurement must arrive within this time (docs/FORMAT.md, "Messung"). */
 export const WETTE_FRIST_MS = 5000;
@@ -85,11 +85,13 @@ export class Steuerung {
    * Starts a lesson; `false` if the core refused (the reason is in `zeile`). A refused start
    * leaves the running lesson and its applet exactly as they were.
    */
-  starte(lektion: string, stufe: Stufe | null): Promise<boolean> {
+  starte(lektion: string, stufe: Stufe | null, tiefe?: Tiefe): Promise<boolean> {
     return this.reihe(async () => {
       this.beendet = false;
       try {
-        const stand = await this.api.start(lektion, stufe, this.jetzt());
+        const stand = await (tiefe && tiefe !== "voll"
+          ? this.api.start(lektion, stufe, this.jetzt(), tiefe)
+          : this.api.start(lektion, stufe, this.jetzt()));
         this.neuesApplet();
         this.uebernimm(stand, true);
         return true;

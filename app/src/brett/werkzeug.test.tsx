@@ -13,7 +13,8 @@ import { Karte } from "./karten";
 import "./kacheln/DreiD";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import { bezug, kennung, verschoben } from "./stand";
-import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, gegenteil, gezeigteStelle, strich, verbindungsPfad, werkzeug } from "./werkzeug";
+import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, gegenteil, gezeigteStelle, leeren, strich, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
+import type { BrettVerbindung } from "../../../typen/BrettVerbindung";
 import { hoereVorlagen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 // The 3D tile loads three.js and a cut-out pdf.js lazily; loaded here, with the file, they do not eat
 // into one test's 5 s on a busy PC (the first such test timed out, the rest of its block followed).
@@ -741,5 +742,51 @@ describe("Schieben und Platz der Kacheln (Testbefunde 3 und 5)", () => {
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
       }
     }
+  });
+});
+
+describe("Text auf einer Verbindung (0.8.9, Punkt 5)", () => {
+  const v = { id: "v1", text: "Quelle" } as BrettVerbindung;
+
+  it("writes the label, trims it and cuts it at 200 characters", () => {
+    expect(verbindungsText({ id: "v1" } as BrettVerbindung, "  Blatt 3  ")).toEqual({ art: "brett_aendere", wer: "ich", id: "v1", felder: { text: "Blatt 3" } });
+    const lang = verbindungsText({ id: "v1" } as BrettVerbindung, "ä".repeat(250));
+    expect([...String((lang as { felder: { text: string } }).felder.text)]).toHaveLength(200);
+  });
+
+  it("removes the label with null and does nothing when it stays", () => {
+    expect(verbindungsText(v, "  ")).toEqual({ art: "brett_aendere", wer: "ich", id: "v1", felder: { text: null } });
+    expect(verbindungsText(v, "Quelle")).toBeNull();
+    expect(verbindungsText({ id: "v1" } as BrettVerbindung, "")).toBeNull();
+  });
+});
+
+describe("Whiteboard leeren (WB1)", () => {
+  const stand = {
+    id: "B", titel: "t", fremde: [], gemeldet: [], schritte: [],
+    elemente: [
+      { art: "text", id: "a", text: "x", x: 0, y: 0, wer: "tutor", schritt: 1 },
+      { art: "text", id: "b", text: "y", x: 1, y: 1, wer: "ich" },
+    ],
+    verbindungen: [{ id: "v", von: "a", nach: "b", wer: "ich" }],
+  } as unknown as BrettStand;
+  let n = 0;
+  const neueId = () => `N${++n}`;
+
+  it("takes every tile away once and gives back tiles in order, then each connection once", () => {
+    const p = leeren(stand, neueId)!;
+    expect(p.ereignisse).toEqual([
+      { art: "brett_weg", wer: "ich", id: "a" },
+      { art: "brett_weg", wer: "ich", id: "b" },
+    ]);
+    const z = p.gegenteil.zurueck;
+    expect(z.map((e) => e.art)).toEqual(["brett_lege", "brett_lege", "brett_verbinde"]);
+    const [la, lb, v] = z as { element?: { id: string }; von?: string; nach?: string }[];
+    expect([v.von, v.nach]).toEqual([la.element!.id, lb.element!.id]);
+    expect(p.gegenteil.ersetzt!.map(([alt]) => alt)).toEqual(["a", "b", "v"]);
+  });
+
+  it("does nothing on an empty board", () => {
+    expect(leeren({ ...stand, elemente: [], verbindungen: [] }, neueId)).toBeNull();
   });
 });

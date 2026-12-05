@@ -479,10 +479,13 @@ fn beispiel_vault() -> (tempfile::TempDir, Vault) {
 }
 
 #[test]
-fn the_four_templates_are_valid_and_listed() {
+fn the_five_templates_are_valid_and_listed() {
     let (_d, v) = beispiel_vault();
     let keys: Vec<_> = vorlagen(&v).unwrap().into_iter().map(|v| v.key).collect();
-    assert_eq!(keys, ["funktion", "herleitung", "whiteboard", "zeiger"]);
+    assert_eq!(
+        keys,
+        ["funktion", "herleitung", "skizze", "whiteboard", "zeiger"]
+    );
     let (_, befunde) = pruefe(&v).unwrap();
     assert!(befunde.is_empty(), "all templates pass pruefe: {befunde:?}");
 }
@@ -596,6 +599,35 @@ fn template_funktion_valid_invalid_too_large() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("`daten.regler`: 7 Einträge, höchstens 6"), "{e}");
+}
+
+#[test]
+fn template_skizze_valid_and_invalid() {
+    let (_d, v) = beispiel_vault();
+    let gut = json!({
+        "titel": "Brewster-Winkel",
+        "bereich": 4,
+        "achsen": {"x": {"name": "x", "einheit": "m"}, "y": {"name": "y"}},
+        "punkte": [{"name": "P", "x": 2, "y": 1.5, "farbe": "accent"}],
+        "linien": [
+            {"von": [-3, 3], "bis": [0, 0], "name": "einfallender Strahl"},
+            {"von": [0, 0], "bis": [3, -3], "stil": "gestrichelt", "pfeil": false}
+        ]
+    });
+    let n = aus_vorlage(&v, "skizze", &gut).unwrap();
+    let t = schreiben(&v, &n).unwrap();
+    assert_eq!(t.vorlage.as_deref(), Some("skizze"));
+    assert_eq!(lesen(&v, &t.id).unwrap().daten, Some(gut));
+
+    // The axes are needed: a sketch without named axes is the 9 of 36 rejected blocks.
+    let e = aus_vorlage(&v, "skizze", &json!({"punkte": []}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("`daten.achsen` fehlt"), "{e}");
+    let e = aus_vorlage(&v, "skizze", &json!({"achsen": {"x": {"name": "x"}}}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("y"), "{e}");
 }
 
 #[test]
@@ -898,6 +930,8 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
         &v,
         &t.id,
         None,
+        None,
+        None,
         Aenderung::Anhaengen("<p>Schritt 2</p><script>const b = 2</script>"),
         spaeter,
     )
@@ -944,6 +978,8 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
             &v,
             &t.id,
             Some("Gitter II"),
+            None,
+            None,
             Aenderung::Ersetzen {
                 alt,
                 neu: "<p>Schritt 1, besser</p>",
@@ -966,6 +1002,8 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
         &v,
         &t.id,
         None,
+        None,
+        None,
         Aenderung::Neu(Quelle::Html("<p>ganz neu</p>")),
         spaeter,
     )
@@ -987,6 +1025,8 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
         &v,
         &t.id,
         None,
+        None,
+        None,
         Aenderung::Anhaengen("<script src=\"https://x/y.js\"></script>"),
         jetzt(),
     )
@@ -997,6 +1037,8 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
     let e = fortschreiben(
         &v,
         "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        None,
+        None,
         None,
         Aenderung::Anhaengen("<p>x</p>"),
         jetzt(),
@@ -1021,7 +1063,10 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
 fn every_template_shows_its_example_once() {
     let (_d, v) = beispiel_vault();
     let keys: Vec<String> = vorlagen(&v).unwrap().into_iter().map(|i| i.key).collect();
-    assert_eq!(keys, ["funktion", "herleitung", "whiteboard", "zeiger"]);
+    assert_eq!(
+        keys,
+        ["funktion", "herleitung", "skizze", "whiteboard", "zeiger"]
+    );
     for key in &keys {
         let t = beispiel(&v, key, jetzt()).unwrap_or_else(|e| panic!("{key}: {e}"));
         assert!(t.titel.starts_with("Beispiel: "), "{}", t.titel);
@@ -1033,4 +1078,89 @@ fn every_template_shows_its_example_once() {
     let (_, befunde) = pruefe(&v).unwrap();
     assert!(befunde.is_empty(), "{befunde:?}");
     assert!(beispiel(&v, "gibts-nicht", jetzt()).is_err());
+}
+
+#[test]
+fn carrying_on_takes_a_new_topic_and_nodes_or_keeps_the_old_ones() {
+    let (_d, v, thema, knoten) = vault();
+    let t = schreiben(&v, &neu_html(&v, "<p>eins</p>").unwrap()).unwrap();
+    assert!(t.thema.is_none() && t.knoten.is_empty());
+    let weiter = |thema: Option<&str>, knoten: Option<&[String]>| {
+        let f = fortschreiben(
+            &v,
+            &t.id,
+            None,
+            thema,
+            knoten,
+            Aenderung::Anhaengen("<p>x</p>"),
+            jetzt(),
+        )
+        .unwrap();
+        schreiben(&v, &f).unwrap()
+    };
+    let t2 = weiter(Some(thema.as_str()), Some(std::slice::from_ref(&knoten)));
+    assert_eq!(
+        (t2.thema.as_deref(), t2.knoten.clone()),
+        (Some(thema.as_str()), vec![knoten.clone()])
+    );
+    // Not given: kept. An unknown ID is refused, like for a new tafel.
+    let t3 = weiter(None, None);
+    assert_eq!(
+        (t3.thema.as_deref(), t3.knoten.clone()),
+        (Some(thema.as_str()), vec![knoten.clone()])
+    );
+    let e = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        None,
+        Aenderung::Anhaengen("<p>y</p>"),
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("Thema"), "{e}");
+}
+
+#[test]
+fn a_break_while_carrying_on_leaves_the_old_tafel_whole() {
+    let (_d, v, _t, _k) = vault();
+    let t = schreiben(
+        &v,
+        &neu_html(&v, "<p>eins</p><script>const a = 1</script>").unwrap(),
+    )
+    .unwrap();
+    let ordner = v.root().join(&t.ordner);
+    // The break between the two renames: the old folder stands as `.alt-<id>`, the folder is gone.
+    let weg = v.path(ORDNER).join(format!(
+        ".alt-{}",
+        ordner.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::rename(&ordner, &weg).unwrap();
+    assert!(lesen(&v, &t.id).is_err());
+    // The next write puts it back first and then carries on from it.
+    let f = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        None,
+        None,
+        Aenderung::Anhaengen("<p>zwei</p>"),
+        jetzt(),
+    )
+    .unwrap();
+    schreiben(&v, &f).unwrap();
+    let i = gelesen(&v, &t.id);
+    assert_eq!(i.tafel.fassung, 2);
+    assert!(i.html.contains("eins") && i.html.contains("zwei"));
+    assert!(ordner.join("verlauf/1").join(DATEI).is_file());
+    let rest: Vec<_> = std::fs::read_dir(v.path(ORDNER))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        rest.len(),
+        1,
+        "no building or backup folder is left: {rest:?}"
+    );
 }

@@ -20,6 +20,9 @@ interface Props {
   /** „Überdenken“: the button and what is left to answer. */
   ueber?: UeberStand | null;
   onUeberdenken?: () => void;
+  /** The misspelling selected for repair: the line offers „Das Wort stimmt“. */
+  wort?: string | null;
+  onWortStimmt?: () => void;
 }
 
 /** What stands at the margin of the page: the assignment (list or form) or the words to practise. */
@@ -41,6 +44,8 @@ export function CoachZeile({
   onRand,
   verlangt = null,
   uebenAnzahl = null,
+  wort = null,
+  onWortStimmt,
 }: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
@@ -63,6 +68,11 @@ export function CoachZeile({
       {onRand && (
         <button type="button" aria-pressed={rand === "auftrag" || rand === "anlegen"} onClick={() => onRand("auftrag")}>
           Auftrag
+        </button>
+      )}
+      {an && wort && onWortStimmt && (
+        <button type="button" onClick={onWortStimmt} data-testid="coach-wort-stimmt">
+          Das Wort „{wort}“ stimmt
         </button>
       )}
       {an && (
