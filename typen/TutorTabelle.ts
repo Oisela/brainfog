@@ -21,4 +21,10 @@ anfang_text: string,
 /**
  * One-line hint on which `erklaerart` worked (topic first, else overall). A hint, not proof.
  */
-was_wirkt: string | null, };
+was_wirkt: string | null, 
+/**
+ * KW8: where it caught before on this topic (his questions on side tiles, redrawn tiles),
+ * from the logs of the whiteboards, at most three, newest first. Set by [`tabelle`], not by
+ * [`tabelle_aus`], which has no vault.
+ */
+hakte: string | null, };
