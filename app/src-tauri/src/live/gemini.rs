@@ -905,7 +905,7 @@ mod tests {
                     &Regeln::default(),
                     || true,
                     |_| {},
-                    |_, _, _, _| Ok(()),
+                    |_, _, _, _, _| Ok(()),
                 )
                 .await
             },
@@ -979,7 +979,7 @@ mod tests {
             regeln,
             || true,
             |_| {},
-            |_, _, _, _| {
+            |_, _, _, _, _| {
                 runden += 1;
                 Ok(())
             },
