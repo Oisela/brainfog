@@ -82,7 +82,7 @@ describe("Kopfzeile", () => {
     expect(lektionFenster.klein(b)).toBe(false);
     expect(lektionFenster.klein(a)).toBe(true);
     act(() => lektionFenster.leere());
-    expect(ziel.querySelector(".kopf-mitte")).toBeNull();
+    expect(ziel.querySelector(".kopf-lauf")).toBeNull();
   });
 
   it("carries the app symbol in front of the places (3. 12.)", async () => {
