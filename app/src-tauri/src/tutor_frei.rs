@@ -510,6 +510,8 @@ pub(crate) fn gemessen(
 ) -> Messung {
     let ms = |bis: Instant| u32::try_from((bis - beginn).as_millis()).unwrap_or(u32::MAX);
     Messung {
+        zeiten: true,
+        gemeldet: None,
         dauer_ms: ms(Instant::now()),
         erstes_wort_ms: erstes_wort.map(ms),
         werkzeug_runden,
@@ -525,6 +527,9 @@ pub struct FreiStand {
     pub verbindung: Option<String>,
     /// The running question can be ended (0.6, K3: on every connection).
     pub abbrechbar: bool,
+    /// Which model answered each exchange of `verlauf`, from the log (MA2), so every answer shows
+    /// it again after a restart; none for one written before the log had it.
+    pub meldungen: Vec<Option<Modellmeldung>>,
 }
 
 /// Ready or grey, and the exchanges so far, on the connection of the free tutor.
@@ -557,14 +562,16 @@ pub async fn tutor_frei_stand(
             FREI_MAX_TOKENS,
         ),
     };
-    panel.verlauf = austausch(
-        tutor
-            .frei
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .verlauf(),
-    );
+    let (verlauf, meldungen) = {
+        let chat = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            austausch(chat.verlauf()),
+            chat.verlauf().iter().map(|a| a.meldung.clone()).collect(),
+        )
+    };
+    panel.verlauf = verlauf;
     Ok(FreiStand {
+        meldungen,
         panel,
         verbindung: v.as_ref().ok().map(|v| bezeichnung(v, &v.modelle.schnell)),
         abbrechbar: v.is_ok(),
@@ -1076,7 +1083,9 @@ async fn api_frage<A: Anbieter + Sync>(
         &mut senden,
     );
     let mut a = bis_abbruch(abbruch, async { zug.await.map_err(|e| e.to_string()) }).await?;
-    let messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
+    let mut messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
+    // MA2: the model the connection reported goes into the log with the answer.
+    messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
     // Paid for and on the screen: a full disk must not take the answer away again.
     if let Err(e) = merke_mit_aufruf(
         tutor, vault, stand, jetzt, frage, &a.text, modell, aufwand, &messung,
@@ -1715,6 +1724,7 @@ mod tests {
             .map(|i| ChatAustausch {
                 frage: format!("F{i}"),
                 antwort: format!("A{i}"),
+                meldung: None,
             })
             .collect();
         assert_eq!(austausch(&verlauf).len(), FREI_MAX_VERLAUF + 4);

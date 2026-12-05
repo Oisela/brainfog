@@ -160,6 +160,11 @@ pub struct TutorNachricht {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub aufwand: Option<String>,
+    /// The model the connection reported for this answer (MA2); empty when it reported none, so a
+    /// line without the field is one from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub gemeldet: Option<String>,
     /// Total duration of the answer in milliseconds (0.8, G1/S1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -726,6 +731,10 @@ impl TutorSitzung {
                         .unwrap_or_default(),
                     modell: e.get("modell").and_then(Value::as_str).map(str::to_string),
                     aufwand: e.get("aufwand").and_then(Value::as_str).map(str::to_string),
+                    gemeldet: e
+                        .get("gemeldet")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                     dauer_ms: zahl("dauer_ms"),
                     erstes_wort_ms: zahl("erstes_wort_ms"),
                     werkzeug_runden: zahl("werkzeug_runden"),
@@ -829,6 +838,7 @@ impl TutorSitzung {
                         seiten: Vec::new(),
                         modell: None,
                         aufwand: None,
+                        gemeldet: None,
                         dauer_ms: None,
                         erstes_wort_ms: None,
                         werkzeug_runden: None,
