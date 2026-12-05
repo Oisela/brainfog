@@ -116,6 +116,11 @@ pub struct Finding {
     pub art: Art,
     pub frage: String,
     pub right: String,
+    /// A word in the wrong place (0.8.31, SW1): UTF-16 in the sentence, the end of the word it
+    /// goes behind. Only the app moves it, and only on his yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub nach: Option<u32>,
 }
 
 /// A mark in the text: the spot, what it is, and the solution (shown only after a miss).
@@ -133,6 +138,10 @@ pub struct Mark {
     pub art: Art,
     pub frage: String,
     pub right: String,
+    /// A word that should move: UTF-16 in the text, the end of the word it goes behind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub nach: Option<u32>,
 }
 
 /// The word count of the coach line.
@@ -276,17 +285,21 @@ pub fn all_marks(
     let u = Units::new(text);
     let pos = cursor.map(|c| u.byte(c));
     let masked = text::mask(text);
-    let mut out: Vec<text::F> = Vec::new();
+    // With each mark the byte offset a word should move behind, if it should.
+    let mut out: Vec<(text::F, Option<usize>)> = Vec::new();
     for w in text::words(text) {
         match verdicts.get(&w.word) {
-            Some(right) if *right != w.word && !at_cursor(&w, pos) => out.push(text::F {
-                start: w.start,
-                end: w.end,
-                right: right.clone(),
-                word: w.word,
-                art: Art::Wort,
-                frage: String::new(),
-            }),
+            Some(right) if *right != w.word && !at_cursor(&w, pos) => out.push((
+                text::F {
+                    start: w.start,
+                    end: w.end,
+                    right: right.clone(),
+                    word: w.word,
+                    art: Art::Wort,
+                    frage: String::new(),
+                },
+                None,
+            )),
             _ => {}
         }
     }
@@ -300,6 +313,7 @@ pub fn all_marks(
             if a >= e {
                 return None;
             }
+            let nach = f.nach.map(|n| s.start + su.byte(n));
             let c = text::F {
                 start: a,
                 end: e,
@@ -311,25 +325,31 @@ pub fn all_marks(
             (!rules
                 .iter()
                 .any(|r| r.art == c.art && overlaps(r.start, r.end, a, e)))
-            .then_some(c)
+            .then_some((c, nach))
         });
-        let all: Vec<text::F> = rules.iter().cloned().chain(claude).collect();
-        for m in all {
+        let all: Vec<(text::F, Option<usize>)> = rules
+            .iter()
+            .cloned()
+            .map(|r| (r, None))
+            .chain(claude)
+            .collect();
+        for (m, nach) in all {
             let writing =
                 pos.is_some_and(|p| (p > m.start && p < m.end) || (p == m.end && !s.done));
             if !writing {
-                out.push(m);
+                out.push((m, nach));
             }
         }
     }
     out.into_iter()
-        .map(|f| Mark {
+        .map(|(f, nach)| Mark {
             start: u.u16(f.start),
             end: u.u16(f.end),
             word: f.word,
             art: f.art,
             frage: f.frage,
             right: f.right,
+            nach: nach.map(|n| u.u16(n)),
         })
         .collect()
 }
