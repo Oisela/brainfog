@@ -828,8 +828,8 @@ fn theorie_auftrag(l: &Lauf, s: usize, t: Option<usize>) -> String {
     let punkt = punkt_name(l, s, t);
     format!(
         "Er braucht doch die Theorie zu {punkt}. Erkläre sie mit einem Block der passenden Art \
-         aus dem Skriptum (die Stelle mit `suche` oder `datei_lesen`, rechts mit `zeige_pdf`), \
-         unter der Aufgabe, nicht in der Rechnung; die Kontrollfrage (`frage_stellen`) im \
+         aus dem Skriptum (die Stelle mit `suche`: Sie liefert die beste als `fundstelle` und öffnet sie \
+         selbst rechts; sonst `datei_lesen` und `zeige_pdf`), unter der Aufgabe, nicht in der Rechnung; die Kontrollfrage (`frage_stellen`) im \
          selben Zug wie den Block, sonst reichen die Runden nicht (Z2b-K, Testpunkt 35). Sag \
          zum Schluss in einem Satz, dass es bei dieser Teilaufgabe weitergeht, und halte an; \
          Weiter zeigt dann ihre nächste Zeile."
