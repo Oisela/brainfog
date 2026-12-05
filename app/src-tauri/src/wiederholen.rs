@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::karten::bearbeiten::{self, KarteGespeichert, KartenEntwurf};
 use lern_core::karten::liste::{self, KartenZeile};
-use lern_core::karten::{self, Karte, McAntwort, McErgebnis, SitzungsWirkung, Wiederholen};
+use lern_core::karten::{
+    self, Getippt, Karte, McAntwort, McErgebnis, SitzungsWirkung, Wiederholen,
+};
 use tauri::State;
 
 use crate::{aktueller_vault, AppState};
@@ -84,7 +86,14 @@ pub fn liste_von(
 
 // async: each of these reads all logs and every card of the vault.
 #[tauri::command]
-pub async fn wiederholen_heute(state: State<'_, AppState>) -> Result<Wiederholen, String> {
+pub async fn wiederholen_heute(
+    state: State<'_, AppState>,
+    nur_mc: Option<bool>,
+) -> Result<Wiederholen, String> {
+    if nur_mc == Some(true) {
+        let vault = aktueller_vault(&state)?;
+        return karten::wiederholen_unterwegs(&vault, jetzt()).map_err(|e| e.to_string());
+    }
     runde_von(&state, jetzt())
 }
 
@@ -161,6 +170,19 @@ pub async fn karte_mc_bewerten(
     antwort: McAntwort,
 ) -> Result<McErgebnis, String> {
     mc_von(&state, &sitzung, &karte, &antwort, jetzt())
+}
+
+/// A typed answer: the core compares it with the card and writes the review (PP6, „Eintippen“).
+#[tauri::command]
+pub async fn karte_eintippen(
+    state: State<'_, AppState>,
+    sitzung: String,
+    karte: String,
+    eingabe: String,
+) -> Result<Getippt, String> {
+    let vault = aktueller_vault(&state)?;
+    karten::eintippen_bewerten(&vault, &sitzung, &karte, &eingabe, jetzt())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
