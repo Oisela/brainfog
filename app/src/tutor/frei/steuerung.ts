@@ -142,6 +142,9 @@ export class FreiSteuerung {
       await this.lade();
       return false;
     } finally {
+      // Whatever ended the turn (answer, error, cut off, an exception in between): the sign must not
+      // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state to that one.
+      if (this.lauf === lauf && this.z.frage !== null) this.setze({ frage: null, live: null });
       // Not at once (N4): the next step would take the bar before the answer could be read.
       const weiter = () => this.lauf === lauf && chat.setze({ angehalten: false });
       if (dazwischen && antwort) setTimeout(weiter, lesezeit(antwort, tempo.wert()));

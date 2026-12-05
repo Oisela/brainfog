@@ -456,9 +456,10 @@ fn a_board_is_created_listed_and_written_to_through_the_checks() {
         json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x".repeat(MAX_TEXT + 1)}, "wer": "tutor"}),
     );
     assert!(s.contains("1 bis 2000"), "{s}");
-    // Written strictly: no field the `art` does not have, also not in `felder`.
+    // Written strictly: no field the `art` does not have, also not in `felder` (from the tutor it
+    // is left out instead, TW1).
     let s = nein(
-        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "neu": 1}, "wer": "tutor"}),
+        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "neu": 1}, "wer": "ich"}),
     );
     assert!(s.contains("`neu`"), "{s}");
     let s = nein(
@@ -3020,6 +3021,43 @@ fn writing_still_refuses_an_unknown_colour_word_at_a_connection() {
     };
     assert!(aendere("neongelb").is_err());
     assert!(aendere("blau").is_ok());
+}
+
+/// TW1: a field its `art` does not have no longer throws a whole block away; it is left out.
+#[test]
+fn a_field_the_art_does_not_have_is_left_out_not_refused() {
+    let (_d, v) = beispiel();
+    let id = Id::new().to_string();
+    anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "wer": "tutor", "element": {
+            "id": id, "art": "formel", "x": 1, "y": 2, "formel": "$E=mc^2$", "groesse": 3,
+        }})),
+        jetzt(),
+    )
+    .unwrap();
+    let (ordner, _) = finde(&v, BEISPIEL).unwrap();
+    let gelegt: Value = log_zeilen(&ordner)
+        .unwrap()
+        .into_iter()
+        .filter_map(|z| serde_json::from_str::<Value>(&z.text).ok())
+        .find(|e| e["element"]["id"] == id.as_str())
+        .unwrap();
+    assert!(gelegt["element"].get("groesse").is_none());
+    assert_eq!(gelegt["element"]["formel"], "$E=mc^2$");
+    // From the learner (the app) it may be a newer version's field: still refused.
+    let f = anhaengen(
+        &v,
+        BEISPIEL,
+        ev(json!({"art": "brett_lege", "wer": "ich", "element": {
+            "id": Id::new().to_string(), "art": "formel", "x": 1, "y": 9, "formel": "$a$", "groesse": 3,
+        }})),
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(f.contains("`groesse` gibt es bei `formel` nicht"), "{f}");
 }
 
 fn formel_ev(formel: &str, extra: Value) -> Event {

@@ -90,6 +90,9 @@ export class TutorSteuerung {
       // Budget or key may be gone now; the state then turns the panel grey.
       await this.lade();
       return false;
+    } finally {
+      // Whatever ended the turn: the sign must not stay on „schreibt“ (SH1).
+      if (this.z.frage === frage) this.setze({ frage: null, live: null });
     }
   }
 

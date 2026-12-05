@@ -9,13 +9,16 @@ use chrono::Local;
 use lern_core::bretter::plan::{Begonnen, LektionPlan};
 use lern_core::bretter::uebung::{self, UebungWunsch};
 use lern_core::bretter::vorbereitung::Was;
+use lern_core::gefuehrt::FreiChat;
 use lern_core::Vault;
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
 
 use crate::tutor::{TutorState, TutorStueck};
-use crate::tutor_frei::{frage_runde, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck};
+use crate::tutor_frei::{
+    frage_runde, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+};
 use crate::tutor_lektion::{
     lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf, LektionVorbereitet,
 };
@@ -371,6 +374,25 @@ pub fn tutor_uebung_selbst(
     let vault = aktueller_vault(&state)?;
     uebung::selbst_setzen(&vault, &brett, selbst, Local::now().fixed_offset())
         .map_err(|e| e.to_string())
+}
+
+/// „Von vorn“ (UE7): the exercise starts again at its first part. The core writes the plan once
+/// more under a new ID (the old run stays in the log); the tutor's talk of this board is left
+/// as it is in the log and a new, empty one takes its place. The app clears the board (WB1).
+/// No turn of the tutor: the first „Weiter“ begins the first part again.
+#[tauri::command]
+pub async fn tutor_uebung_von_vorn(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    brett: String,
+) -> Result<String, String> {
+    let vault = aktueller_vault(&state)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let plan =
+        uebung::von_vorn(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
+    verlasse(&tutor, &vault)?;
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(&brett);
+    Ok(plan)
 }
 
 /// The exercise the tutor started in the chat (0.7, A8), for the window: the last

@@ -83,6 +83,7 @@ pub mod plan;
 pub mod probepruefung;
 pub mod profil;
 pub mod pruefen;
+pub mod quellenrang;
 pub mod quelltext;
 pub mod schreiben;
 pub mod skills;

@@ -24,6 +24,7 @@ function stimme() {
       return new Promise<void>((ja) => (a.fertig = ja));
     }),
     vorladen: vi.fn(async (_satz: string) => {}),
+    pause: vi.fn(async (_an: boolean) => {}),
   };
   return a satisfies LiveApi;
 }
@@ -161,6 +162,29 @@ describe("reading aloud", () => {
     expect(api.still).toHaveBeenCalled();
     await Promise.resolve();
     expect(chat.zustand().stimme).toBeNull();
+  });
+
+  // VP1 (feedback Dateien): pause holds the sentence on its word; "Weiter" goes on from there.
+  it("pauses an answer read aloud and goes on with the same sentence", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    steuerung.fragt("Was steht auf Seite 2?");
+    steuerung.antwortet("Das Gaußsche Gesetz.");
+    await Promise.resolve();
+    leiste.pausiere();
+    expect(api.pause).toHaveBeenLastCalledWith(true);
+    expect(leiste.zustand().pausiert).toBe(true);
+    expect(api.still).not.toHaveBeenCalled();
+    expect(chat.zustand().stimme).toBe("spricht");
+    leiste.pausiere();
+    expect(api.pause).toHaveBeenLastCalledWith(false);
+    expect(api.sprich).toHaveBeenCalledTimes(1);
+    // Paused again and then stopped: nothing stays paused for the next answer.
+    leiste.pausiere();
+    leiste.schweige();
+    await Promise.resolve();
+    expect(chat.zustand().stimme).toBeNull();
+    expect(leiste.zustand().pausiert).toBe(false);
   });
 
   it("reads nothing when the question failed, nor while reading aloud is off", async () => {

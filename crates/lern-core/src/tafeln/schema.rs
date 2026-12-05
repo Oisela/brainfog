@@ -254,7 +254,7 @@ fn text(v: &Value) -> String {
 
 /// An example that fits `s`: its first `examples` entry, `enum` value or `default`, otherwise
 /// one built from the type with the required properties.
-fn beispiel(s: &Value) -> Value {
+pub(crate) fn beispiel(s: &Value) -> Value {
     let Some(o) = s.as_object() else {
         return Value::Null;
     };

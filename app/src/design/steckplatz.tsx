@@ -33,6 +33,8 @@ export interface Plaetze {
   kopf: { brett: string | null };
   /** Top right corner of every tile, with the board it lies on. */
   kachel: { el: BrettLiegend; brett: string };
+  /** The solution tile of an exercise (UK1): its foot, and the cover that stands in its place while his start is open. */
+  loesung: { brett: string | null; verdeckt: boolean };
   /** The layer above the tiles, in world pixels, with their measured boxes. */
   ebene: { stand: BrettStand; kisten: Map<string, Kiste> };
 }

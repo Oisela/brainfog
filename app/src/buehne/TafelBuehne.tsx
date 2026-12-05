@@ -18,11 +18,23 @@ export interface TafelApi {
   tafel(id: string): Promise<TafelDaten>;
   /** URL the frame can load `tafel.js` from. */
   codeUrl(pfad: string): string;
+  /** The templates a tutor builds tafeln from (`tafel_vorlagen`). */
+  vorlagen?(): Promise<TafelVorlage[]>;
+  /** Shows a template with its example on the stage (`tafel_vorlage_zeigen`). */
+  vorlageZeigen?(key: string): Promise<void>;
+}
+
+/** Mirrors `lern_core::tafeln::VorlageInfo`; `schema` carries `title` and `description`. */
+export interface TafelVorlage {
+  key: string;
+  schema: { title?: string; description?: string };
 }
 
 export const tauriTafelApi: TafelApi = {
   tafel: (id) => invoke<TafelDaten>("tafel_quelle", { id }),
   codeUrl: (pfad) => convertFileSrc(pfad),
+  vorlagen: () => invoke<TafelVorlage[]>("tafel_vorlagen"),
+  vorlageZeigen: (key) => invoke<void>("tafel_vorlage_zeigen", { key }),
 };
 
 /** The applet frame wants metadata; a tafel has no parameters, presets or measurements. */

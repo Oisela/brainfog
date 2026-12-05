@@ -519,6 +519,7 @@ pub(crate) fn gemessen(
         erstes_wort_ms: erstes_wort.map(ms),
         werkzeug_runden,
         aufrufe: Vec::new(),
+        runden: Vec::new(),
     }
 }
 
@@ -1199,6 +1200,8 @@ async fn api_frage<A: Anbieter + Sync>(
     };
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
     let text = runden_kontext(vault, kontext, auftrag, jetzt);
+    // The rounds count from here; the line counts from `beginn` (TW1).
+    let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     let zug = frei_zug(
         anbieter,
         vault,
@@ -1214,6 +1217,14 @@ async fn api_frage<A: Anbieter + Sync>(
     let mut messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
     // MA2: the model the connection reported goes into the log with the answer.
     messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
+    messung.runden = std::mem::take(&mut a.runden)
+        .into_iter()
+        .map(|mut r| {
+            r.start_ms = r.start_ms.saturating_add(vorlauf);
+            r.ende_ms = r.ende_ms.saturating_add(vorlauf);
+            r
+        })
+        .collect();
     // Paid for and on the screen: a full disk must not take the answer away again.
     if let Err(e) = merke_mit_aufruf(
         tutor, vault, stand, jetzt, frage, &a.text, modell, aufwand, &messung,
