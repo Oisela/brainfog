@@ -1855,6 +1855,8 @@ pub fn run() {
             brett::loesungsblatt_notiz_aendern,
             brett::wb_protokoll,
             brett::wb_feedback_knopf,
+            brett::wb_ueberarbeitung,
+            brett::wb_ab_kachel,
             brett::whiteboards_liste,
             brett::whiteboard_umbenennen,
             einsortieren::whiteboard_einsortieren,
