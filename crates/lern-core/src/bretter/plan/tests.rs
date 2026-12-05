@@ -3321,7 +3321,7 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
 }
 
 /// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
-/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+/// „von der Zwei weiter“ starts at tile two, „mach die Drei nochmal“ gives the order of three again.
 #[test]
 fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
     use ab::{ab_punkt, befehl, WegBefehl};
@@ -3700,6 +3700,31 @@ fn side_tiles_stand_at_their_section_and_von_hier_weiter_jumps_to_the_section() 
     let a = weiter(&v, &brett, spaet + chrono::Duration::minutes(2)).unwrap();
     assert!(a.starts_with("Schritt 1 von 2"), "{a}");
     assert!(a.contains("Teil 2 von 3"), "{a}");
+    // KW3b: said „von 2.2 weiter“ (here chapter 1: „von 1.2 weiter“) starts AT section two, its
+    // own order comes again; „von der Eins weiter“ starts at the chapter.
+    use ab::befehl;
+    let n = befehl(
+        &v,
+        &brett,
+        "von 1.2 weiter",
+        spaet + chrono::Duration::minutes(4),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((n.nummer, n.nochmal, n.abschnitt), (1, true, Some(2)));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 2 von 3"), "{a}");
+    let n = befehl(
+        &v,
+        &brett,
+        "von der Eins weiter",
+        spaet + chrono::Duration::minutes(5),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((n.nummer, n.abschnitt), (1, None));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 1 von 3"), "{a}");
     // A section the chapter does not have is refused.
     let f = ab_punkt(
         &v,
