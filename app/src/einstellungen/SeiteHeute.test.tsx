@@ -96,19 +96,19 @@ describe("WetterEinstellung", () => {
   });
 
   it("takes the name the service found", async () => {
-    befehle.wetterOrtSetzen.mockResolvedValue({ wetter_ort: "Wien, Österreich", kalender: null });
+    befehle.wetterOrtSetzen.mockResolvedValue({ wetter_ort: "Berlin, Deutschland", kalender: null });
     await act(async () => root.render(<WetterEinstellung />));
     const feld = wurzel.querySelector<HTMLInputElement>("#wetter-ort")!;
-    await act(async () => tippe(feld, "wien"));
+    await act(async () => tippe(feld, "berlin"));
     await sende("wetter");
-    expect(befehle.wetterOrtSetzen).toHaveBeenCalledWith("wien");
-    expect(wurzel.querySelector<HTMLInputElement>("#wetter-ort")!.value).toBe("Wien, Österreich");
+    expect(befehle.wetterOrtSetzen).toHaveBeenCalledWith("berlin");
+    expect(wurzel.querySelector<HTMLInputElement>("#wetter-ort")!.value).toBe("Berlin, Deutschland");
   });
 
   it("stays calm without a connection", async () => {
     befehle.wetterOrtSetzen.mockRejectedValue("Der Wetterdienst ist gerade nicht erreichbar.");
     await act(async () => root.render(<WetterEinstellung />));
-    await act(async () => tippe(wurzel.querySelector<HTMLInputElement>("#wetter-ort")!, "Wien"));
+    await act(async () => tippe(wurzel.querySelector<HTMLInputElement>("#wetter-ort")!, "Berlin"));
     await sende("wetter");
     const meldung = wurzel.querySelector("#wetter-meldung")!;
     expect(meldung.textContent).toContain("nicht erreichbar");

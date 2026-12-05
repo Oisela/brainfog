@@ -46,27 +46,38 @@ async function zeige() {
 
 const frage = () => wurzel.querySelector('[data-testid="ort-frage"]');
 const knopf = (text: string) => [...wurzel.querySelectorAll("button")].find((b) => b.textContent === text)!;
+const feld = () => wurzel.querySelector<HTMLInputElement>("#ort-frage-eingabe")!;
+
+// React tracks the input value itself, so the native setter is needed for onChange to see it.
+function tippe(text: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld(), text);
+  feld().dispatchEvent(new Event("input", { bubbles: true }));
+}
 
 describe("OrtFrage", () => {
-  it("asks without a place and names Wien, and asks before anything goes out", async () => {
+  it("asks without a place with an empty field, names no place and sends nothing", async () => {
     await zeige();
-    expect(frage()!.textContent).toContain("Wien");
+    expect(feld().value).toBe("");
     expect(frage()!.textContent).toContain("Open-Meteo");
+    expect(knopf("Speichern").disabled).toBe(true);
+    await act(async () => tippe("   "));
+    expect(knopf("Speichern").disabled).toBe(true);
     expect(befehle.wetterOrtSetzen).not.toHaveBeenCalled();
   });
 
   it("with a place says nothing and stays quiet from then on", async () => {
-    befehle.aussenEinstellung.mockResolvedValue({ wetter_ort: "Graz, Österreich", kalender: null });
+    befehle.aussenEinstellung.mockResolvedValue({ wetter_ort: "Hamburg, Deutschland", kalender: null });
     await zeige();
     expect(frage()).toBeNull();
     expect(localStorage.getItem(ORT_FRAGE_KEY)).not.toBeNull();
   });
 
-  it("„Ja, Wien“ sets the place, and the question is gone for good", async () => {
-    befehle.wetterOrtSetzen.mockResolvedValue({ wetter_ort: "Wien, Österreich", kalender: null });
+  it("saves the typed place, and the question is gone for good", async () => {
+    befehle.wetterOrtSetzen.mockResolvedValue({ wetter_ort: "Berlin, Deutschland", kalender: null });
     await zeige();
-    await act(async () => knopf("Ja, Wien").click());
-    expect(befehle.wetterOrtSetzen).toHaveBeenCalledWith("Wien");
+    await act(async () => tippe(" Berlin "));
+    await act(async () => knopf("Speichern").click());
+    expect(befehle.wetterOrtSetzen).toHaveBeenCalledWith("Berlin");
     expect(onOrt).toHaveBeenCalledOnce();
     expect(frage()).toBeNull();
     // The place cleared later in the settings must not bring it back.
@@ -93,7 +104,8 @@ describe("OrtFrage", () => {
   it("without a connection the question stays and says so quietly", async () => {
     befehle.wetterOrtSetzen.mockRejectedValue("Der Wetterdienst ist gerade nicht erreichbar.");
     await zeige();
-    await act(async () => knopf("Ja, Wien").click());
+    await act(async () => tippe("Berlin"));
+    await act(async () => knopf("Speichern").click());
     expect(frage()!.textContent).toContain("nicht erreichbar");
     expect(onOrt).not.toHaveBeenCalled();
     expect(localStorage.getItem(ORT_FRAGE_KEY)).toBeNull();

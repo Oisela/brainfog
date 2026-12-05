@@ -76,7 +76,7 @@ Hinter „Heute“ steht ein Himmel über Wien, eine flache Illustration in Farb
 
 **Stunden** (`stunden` in `Wetter`): die nächste volle Stunde und zwei weitere im Abstand von je drei Stunden, bei jedem Aufruf aus der gespeicherten Antwort berechnet und in der Uhrzeit des Geräts angegeben. Die Antwort reicht zwei Tage. Fehlen Stunden, stehen weniger da, nie erfundene.
 
-**Ohne Ort** gibt es kein Wetter und keine Anfrage; der Himmel zeigt dann einen Tag mit einigen Wolken. „Heute“ fragt einmal, ob es das Wetter für Wien zeigen soll. Erst der Klick schickt den Ort hinaus. „Nicht jetzt“ merkt sich das Gerät (`lern.ortFrage` im Speicher der Oberfläche, nicht im Vault), ebenso, dass schon ein Ort gesetzt war. Andere Orte gehen über Einstellungen › Lernen.
+**Ohne Ort** gibt es kein Wetter und keine Anfrage; der Himmel zeigt dann einen Tag mit einigen Wolken. „Heute“ fragt einmal mit einem leeren Eingabefeld nach dem Ort; einen festen Standardort gibt es im Code nicht. Erst „Speichern“ schickt den getippten Ort hinaus, danach gilt der gespeicherte Ort. „Nicht jetzt“ merkt sich das Gerät (`lern.ortFrage` im Speicher der Oberfläche, nicht im Vault), ebenso, dass schon ein Ort gesetzt war. Andere Orte gehen über Einstellungen › Lernen.
 
 **Bild:** Tageszeit aus der Uhr, Lage aus `art`. WebGL rechnet das Bild einmal, danach schieben nur noch CSS-Animationen fertige Ebenen (Wolken, Regen, Schnee, Nebel, Riesenrad). Neu gerechnet wird nur bei Wetterwechsel, nach einer Größenänderung und alle 4 Minuten für den Sonnenstand. Weil „Heute“ lange offen bleiben kann, fragt die Seite alle 10 Minuten, was fällig ist; ob etwas hinausgeht, entscheiden die Regeln unter „Abruf“.
 
