@@ -248,6 +248,25 @@ fn note_am_wort(woerter: &[&str], i: usize) -> Option<u8> {
     })
 }
 
+/// Words that may stand around a „stop“ in a call that ends the round.
+const ENDE_FUELLER: [&str; 8] = [
+    "bitte", "jetzt", "das", "reicht", "mir", "für", "heute", "genug",
+];
+
+/// Whether what he said as his ANSWER is nothing but a call to stop. While answering, any other
+/// word is part of the answer: „am Ende null“ must not end the round.
+pub fn nur_ende_gesagt(text: &str) -> bool {
+    let klein = text.to_lowercase();
+    let woerter: Vec<&str> = klein
+        .split(|c: char| !(c.is_alphanumeric() || c == 'ß'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    woerter.iter().any(|w| ENDE.contains(w))
+        && woerter
+            .iter()
+            .all(|w| ENDE.contains(w) || ENDE_FUELLER.contains(w))
+}
+
 /// The grade he said, the wish to stop, or `Unklar`. Words that disagree („leicht, aber schwer“)
 /// are unclear too: better asked once more than a wrong review.
 pub fn wort_lesen(text: &str) -> Wort {
