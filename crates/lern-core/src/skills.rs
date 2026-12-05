@@ -656,8 +656,8 @@ mod tests {
         ] {
             assert!(t.contains(wort), "{wort} fehlt");
         }
-        // Sent on every turn of both tutors (0.8 E2 added the pre-lesson table).
-        assert!(t.chars().count() <= 4800, "{}", t.chars().count());
+        // Sent on every turn of both tutors (0.8 E2 added the pre-lesson table, LK5 the quiet plan).
+        assert!(t.chars().count() <= 5000, "{}", t.chars().count());
     }
 
     /// The core refuses a `satz` without its `schritt` (format/bretter.md), so no text asks for one.
@@ -742,7 +742,8 @@ mod tests {
         // K3 (0.8): origin of a formula. 0.8.5 K4: the chain, only asking (measured 7004).
         // 0.8.9 N2: the templates below, no round of `kachel_vorlagen` (measured 7104).
         // 0.8.9 R2: every picture an HTML tile, check question only on a core point (7100).
-        assert!(t.chars().count() <= 7130, "{}", t.chars().count());
+        // LK5: the plan starts with its goal and follows the arc of teaching (7211).
+        assert!(t.chars().count() <= 7220, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
@@ -958,7 +959,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 38);
+        assert_eq!(waehle(&["frei"])[0].version, 39);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1032,7 +1033,7 @@ mod tests {
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet.
-        assert_eq!(skill.version, 17);
+        assert_eq!(skill.version, 18);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
