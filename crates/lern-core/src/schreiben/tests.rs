@@ -54,6 +54,7 @@ fn mark(start: u32, end: u32, art: Art) -> Mark {
         art,
         frage: String::new(),
         right: String::new(),
+        nach: None,
     }
 }
 
@@ -321,6 +322,7 @@ fn a_claude_finding_the_rules_already_report_counts_once() {
                 art: Art::Zeichen,
                 frage: "Satzzeichen?".into(),
                 right: "essen.".into(),
+                nach: None,
             },
             Finding {
                 at: 0,
@@ -329,6 +331,7 @@ fn a_claude_finding_the_rules_already_report_counts_once() {
                 art: Art::Satz,
                 frage: "Wer macht was?".into(),
                 right: "Was essen wir?".into(),
+                nach: None,
             },
         ],
     )]
@@ -359,6 +362,7 @@ fn claude_marks_vanish_as_soon_as_the_sentence_changes() {
             art: Art::Komma,
             frage: "?".into(),
             right: "glaube, das".into(),
+            nach: None,
         }],
     )]
     .into();
@@ -603,6 +607,7 @@ fn findings_out_of_range_are_dropped_without_panic() {
                 art: Art::Grammatik,
                 frage: "?".into(),
                 right: "y".into(),
+                nach: None,
             }],
         )]
         .into()
