@@ -109,6 +109,12 @@ pub enum Ereignis {
         #[cfg_attr(feature = "ts", ts(optional))]
         stand: Option<String>,
     },
+    /// His Ja or Nein to a word the stage „Sätze“ would move (SW1), in normal writing too.
+    WortVorschlag {
+        notiz: Id,
+        wort: String,
+        angenommen: bool,
+    },
     EigenesWort {
         wort: String,
     },
@@ -142,7 +148,9 @@ fn pruefe(e: &Ereignis) -> Result<()> {
                 return fehler("auftrag_geprueft: every point needs its text");
             }
         }
-        Ereignis::EigenesWort { wort } | Ereignis::EigenesWortWeg { wort } => {
+        Ereignis::EigenesWort { wort }
+        | Ereignis::EigenesWortWeg { wort }
+        | Ereignis::WortVorschlag { wort, .. } => {
             if leer(wort) {
                 return fehler("the word is empty");
             }
@@ -164,7 +172,9 @@ pub fn eintragen(vault: &Vault, ereignis: &Ereignis) -> Result<()> {
             *falsch = falsch.trim().to_string();
             *richtig = richtig.trim().to_string();
         }
-        Ereignis::EigenesWort { wort } | Ereignis::EigenesWortWeg { wort } => {
+        Ereignis::EigenesWort { wort }
+        | Ereignis::EigenesWortWeg { wort }
+        | Ereignis::WortVorschlag { wort, .. } => {
             *wort = wort.trim().to_string();
         }
         Ereignis::AuftragGeprueft { punkte, .. } => {
@@ -340,6 +350,18 @@ mod tests {
         assert_eq!(z["art"], "schreib_sitzung");
         assert_eq!(z["stufe"], "woerter");
         assert_eq!(z["notiz"], n.to_string());
+        // Ja or Nein to a word move (SW1), also outside „Überdenken“; an empty word is refused.
+        let w = |wort: &str, angenommen| Ereignis::WortVorschlag {
+            notiz: n,
+            wort: wort.into(),
+            angenommen,
+        };
+        eintragen(&v, &w(" gestern ", true)).unwrap();
+        let z = &zeilen(&v)[2];
+        assert_eq!(z["art"], "wort_vorschlag");
+        assert_eq!(z["wort"], "gestern");
+        assert_eq!(z["angenommen"], true);
+        assert!(eintragen(&v, &w("  ", false)).is_err());
     }
 
     #[test]
