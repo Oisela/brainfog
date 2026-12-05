@@ -100,12 +100,12 @@ describe("Einstellungen › Schreiben", () => {
     expect(tasteAus({ code: "Insert", key: "Insert" })).toEqual({ code: "Insert", label: "Insert" });
   });
 
-  it("has the AI words switched on, F2 and F3 as Ja and Nein", () => {
+  it("has the AI words switched on, Space and Esc as Ja and Nein", () => {
     expect(woerterKi()).toBe(true);
-    expect(jaTaste().code).toBe("F2");
-    expect(neinTaste().code).toBe("F3");
-    expect(per("jataste")!.textContent).toBe("F2");
-    expect(per("neintaste")!.textContent).toBe("F3");
+    expect(jaTaste().code).toBe("Space");
+    expect(neinTaste().code).toBe("Escape");
+    expect(per("jataste")!.textContent).toBe("Leertaste");
+    expect(per("neintaste")!.textContent).toBe("Esc");
   });
 
   it("switches the unknown words to the AI off and stores it", async () => {

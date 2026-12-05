@@ -195,9 +195,9 @@ export function merkeWoerterKi(an: boolean): void {
   schreib(WOERTER_KI_KEY, an ? "ja" : "nein");
 }
 
-/** F-keys by default: they type nothing and are free in the editor. */
-export const STANDARD_JA: Taste = { code: "F2", label: "F2" };
-export const STANDARD_NEIN: Taste = { code: "F3", label: "F3" };
+/** Yes and no when moving a sentence (A4); nothing in the editor reads them before that. */
+export const STANDARD_JA: Taste = { code: "Space", label: "Leertaste" };
+export const STANDARD_NEIN: Taste = { code: "Escape", label: "Esc" };
 
 function lieseTaste(key: string, standard: Taste): Taste {
   try {
@@ -209,7 +209,7 @@ function lieseTaste(key: string, standard: Taste): Taste {
   return standard;
 }
 
-/** „Das Wort stimmt“ at an unknown word. */
+/** „Ja“ when moving a sentence. */
 export function jaTaste(): Taste {
   return lieseTaste(JA_KEY, STANDARD_JA);
 }
@@ -218,7 +218,7 @@ export function merkeJaTaste(t: Taste): void {
   schreib(JA_KEY, JSON.stringify(t));
 }
 
-/** „Das Wort ist falsch“: the mark stays, the cursor goes back. */
+/** „Nein“ when moving a sentence: everything stays. */
 export function neinTaste(): Taste {
   return lieseTaste(NEIN_KEY, STANDARD_NEIN);
 }

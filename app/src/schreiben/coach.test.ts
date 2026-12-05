@@ -220,19 +220,17 @@ describe("coach in the editor", () => {
     expect(kiAufrufe()).toHaveLength(2);
   });
 
-  it("Ja at a misspelled word adds it to the own words and ends the repair; Nein keeps the mark", async () => {
+  it("„Das Wort stimmt“ (Ctrl+Enter) at a red mark adds the word to the own words", async () => {
     oeffne("Wir dan gehen.", "woerter");
     await zeit(MARKEN_MS);
     taste("§", "Backquote");
     await zeit(0);
-    expect(taste("F3", "F3")).toBe(true);
     expect(vi.mocked(invoke).mock.calls.some((c) => c[0] === "schreiben_eigenes_wort")).toBe(false);
-    expect(tipp()).toBeNull();
-    await zeit(MARKEN_MS);
-    taste("§", "Backquote");
+    const e = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+    view.contentDOM.dispatchEvent(e);
     await zeit(0);
-    expect(taste("F2", "F2")).toBe(true);
-    await zeit(0);
+    expect(e.defaultPrevented).toBe(true);
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "dan", an: true });
   });
+
 });

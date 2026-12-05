@@ -34,8 +34,6 @@ import {
   hinweisStufe,
   inReparatur,
   istSprung,
-  jaTaste,
-  neinTaste,
   neueReparatur,
   reparaturErgebnis,
   reparaturText,
@@ -388,8 +386,8 @@ export function coach(
       if (e.isComposing || aus()) return false;
       const sprung = istSprung(e, sprungTaste());
       const r = this.rep;
-      if (r && !r.typed && istSprung(e, jaTaste())) void this.wortStimmt();
-      else if (r && !r.typed && istSprung(e, neinTaste())) this.abbrechen();
+      // „Das Wort stimmt“ is its own action at the red mark, not the Ja key (that one is for moving).
+      if (r && !r.typed && e.key === "Enter" && e.ctrlKey) void this.wortStimmt();
       else if (r) {
         if (e.key === "Escape") this.abbrechen();
         else if (sprung && !r.typed) void this.springe(true);

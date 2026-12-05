@@ -110,9 +110,9 @@ export function SeiteSchreiben() {
           {ki ? "An" : "Aus"}
         </Schalter>
       </Reihe>
-      <TasteReihe zeile="jataste" name="Ja-Taste" hilfe="Am unbekannten Wort: Das Wort stimmt." lies={jaTaste} merke={merkeJaTaste} />
-      <TasteReihe zeile="neintaste" name="Nein-Taste" hilfe="Am unbekannten Wort: Das Wort ist falsch, die Marke bleibt." lies={neinTaste} merke={merkeNeinTaste} />
-      <Reihe zeile="eigene" name="Eigene Wörter" hilfe="Wörter, die für dich stimmen. Sie gelten auf jedem Gerät.">
+      <TasteReihe zeile="jataste" name="Ja-Taste beim Verschieben" hilfe="Der ganze Satz wandert." lies={jaTaste} merke={merkeJaTaste} />
+      <TasteReihe zeile="neintaste" name="Nein-Taste beim Verschieben" hilfe="Alles bleibt, wie es ist." lies={neinTaste} merke={merkeNeinTaste} />
+      <Reihe zeile="eigene" name="Eigene Wörter" hilfe="Wörter, die für dich stimmen. Sie gelten auf jedem Gerät. An der roten Marke: Strg+Enter.">
         <span className="gedaempft" data-testid="eigene-wort-zahl">
           {eigene.length === 0 ? "keine" : eigene.length}
         </span>
