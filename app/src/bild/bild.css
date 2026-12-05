@@ -41,7 +41,7 @@
 
 /* Raster images bring their own (usually white) ground; on dark paper they get it back. */
 :root[data-theme="dunkel"] .bild-raster {
-  background: #fff;
+  background: white;
   padding: var(--s2);
   border-radius: var(--r-sm);
 }

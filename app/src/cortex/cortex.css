@@ -114,10 +114,10 @@ button.cortex-stufe {
 .cortex-wochentage label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s1);
 }
 .cortex-wochentage .minuten-feld {
-  gap: 4px;
+  gap: var(--s1);
 }
 .cortex-wochentage .minuten-feld input {
   width: 3.4em;

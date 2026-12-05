@@ -176,7 +176,7 @@
   bottom: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 0 2px 2px;
+  padding: 0 var(--s-fein) var(--s-fein);
 }
 
 /* The file name floats above now, so the tile is as high as its picture: no empty band below it. */
