@@ -742,8 +742,8 @@ mod tests {
         // K3 (0.8): origin of a formula. 0.8.5 K4: the chain, only asking (measured 7004).
         // 0.8.9 N2: the templates below, no round of `kachel_vorlagen` (measured 7104).
         // 0.8.9 R2: every picture an HTML tile, check question only on a core point (7100).
-        // FG1: related terms in one circle, formulas explained together in one tile (7272).
-        assert!(t.chars().count() <= 7280, "{}", t.chars().count());
+        // FG1: circles rare, related terms in one, formulas explained together in one tile (7290).
+        assert!(t.chars().count() <= 7300, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
