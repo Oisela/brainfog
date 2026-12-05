@@ -1,0 +1,191 @@
+//! How the learner learns, for the tutor that prepares a lesson or an exercise (LK4): the learning
+//! profile without the parts every call already gets (`gedaechtnis`), and, for a topic the wish
+//! names clearly, the pre-lesson table and "was wirkt" that `lernstand` would bring. Only in the
+//! order to prepare, never in every turn: it costs input on each call it rides along.
+//!
+//! When the Cortex one day keeps the learning preferences itself, it replaces the profile as the
+//! source here.
+
+use chrono::{DateTime, FixedOffset};
+
+use crate::bretter::protokoll::{self, ThemaTreffer};
+use crate::dialog::datenblock;
+use crate::{gedaechtnis, gefuehrt, gehirn, Id, Vault};
+
+/// The profile part stays small; it goes with every preparation.
+pub const MAX: usize = 4 * 1024;
+
+/// The learning profile without "Gespräch" and "Ausdrücke", at most [`MAX`] bytes cut at a line,
+/// as a data block with a heading; empty without a profile. Never an error: an unreadable profile
+/// costs these hints, not the preparation.
+pub fn block(vault: &Vault) -> String {
+    let profil = gefuehrt::profil(vault).ok().flatten().unwrap_or_default();
+    let rest = ohne_abschnitte(&profil, gedaechtnis::ABSCHNITTE);
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Wie er lernt (Lernprofil, plane danach):\n{}\n",
+        datenblock("lernprofil", &gedaechtnis::kuerzen_auf(rest, MAX))
+    )
+}
+
+/// The pre-lesson table and "was wirkt" for the one topic of the Cortex `was` names, as text;
+/// `None` if `was` names none or several, or nothing can be read.
+pub fn vorwissen(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    cortex: Option<&str>,
+    was: &str,
+) -> Option<String> {
+    let themen = protokoll::themen_des_cortex(vault, cortex?).ok()?;
+    let ThemaTreffer::Eindeutig(t) = protokoll::thema_aufloesen(&themen, was) else {
+        return None;
+    };
+    let id: Id = t.id.parse().ok()?;
+    let tab = gehirn::tabelle(vault, jetzt, id, Some(t.titel.clone())).ok()?;
+    let mut text = format!("Thema: {}\n", t.titel);
+    for z in &tab.zeilen {
+        let status = serde_json::to_value(z.status).ok()?;
+        let vor = if z.voraussetzung {
+            " (Voraussetzung)"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "- {}{vor}: {} ({})\n",
+            z.titel,
+            status.as_str()?,
+            z.grund
+        ));
+    }
+    text.push_str(&format!("{}\n", tab.anfang_text));
+    if let Some(w) = &tab.was_wirkt {
+        text.push_str(&format!("Was wirkt: {w}\n"));
+    }
+    Some(format!(
+        "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
+         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):\n{}\n",
+        datenblock("vorwissen", text.trim_end())
+    ))
+}
+
+/// `profil` without the parts under `## <name>` for each of `namen`.
+fn ohne_abschnitte(profil: &str, namen: &[&str]) -> String {
+    let mut weg = false;
+    let mut zeilen = Vec::new();
+    for zeile in profil.lines() {
+        let kopf = zeile.trim_start();
+        if kopf.starts_with("# ") || kopf.starts_with("## ") {
+            weg = namen.contains(&kopf.trim_start_matches('#').trim());
+        }
+        if !weg {
+            zeilen.push(zeile);
+        }
+    }
+    zeilen.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn vault() -> (tempfile::TempDir, Vault) {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        (d, v)
+    }
+
+    fn profil(v: &Vault, text: &str) {
+        fs::create_dir_all(v.root().join("profil")).unwrap();
+        fs::write(
+            v.root().join(gefuehrt::PROFIL),
+            format!(
+                "---\nid: {}\ntyp: profil\nschema: 1\ntitel: Lernprofil\n---\n{text}",
+                Id::new()
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_profile_goes_along_without_the_parts_of_the_short_memory() {
+        let (_d, v) = vault();
+        profil(
+            &v,
+            "## Gespräch\n- kurz bestätigen\n## Einstieg\n- erst ein Bild\n## Ausdrücke\n- Blatt = Übungsblatt\n## Üben\n- selbst rechnen lassen\n",
+        );
+        let b = block(&v);
+        assert!(
+            b.contains("erst ein Bild") && b.contains("selbst rechnen lassen"),
+            "{b}"
+        );
+        assert!(
+            !b.contains("kurz bestätigen") && !b.contains("Übungsblatt"),
+            "{b}"
+        );
+        assert!(b.contains("<daten art=\"lernprofil\">"));
+    }
+
+    #[test]
+    fn without_a_profile_or_with_a_broken_one_nothing_goes_along() {
+        let (_d, v) = vault();
+        assert_eq!(block(&v), "");
+        fs::create_dir_all(v.root().join("profil")).unwrap();
+        fs::write(v.root().join(gefuehrt::PROFIL), "kein Frontmatter").unwrap();
+        assert_eq!(block(&v), "");
+        profil(&v, "## Gespräch\n- nur das\n");
+        assert_eq!(block(&v), "");
+    }
+
+    #[test]
+    fn a_long_profile_is_cut_at_a_line() {
+        let (_d, v) = vault();
+        let lang: String = (0..400).map(|i| format!("- Zeile {i}\n")).collect();
+        profil(&v, &format!("## Einstieg\n{lang}"));
+        let b = block(&v);
+        assert!(b.len() < MAX + 200, "{}", b.len());
+        assert!(b.contains("… (gekürzt)"));
+        assert!(b.contains("- Zeile 0\n") && !b.contains("Zeile 399"));
+    }
+
+    fn fach_mit_themen(v: &Vault, themen: &[&str]) -> String {
+        let fach = Id::new();
+        fs::create_dir_all(v.root().join("faecher/optik/themen")).unwrap();
+        fs::write(
+            v.root().join("faecher/optik/fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\ncortex: 19-Optik\n---\n"),
+        )
+        .unwrap();
+        for (i, t) in themen.iter().enumerate() {
+            fs::write(
+                v.root().join(format!("faecher/optik/themen/t{i}.md")),
+                format!(
+                    "---\nid: {}\ntyp: thema\nschema: 1\ntitel: {t}\nfach: {fach}\n---\n",
+                    Id::new()
+                ),
+            )
+            .unwrap();
+        }
+        "19-Optik".into()
+    }
+
+    #[test]
+    fn the_pre_lesson_table_comes_only_for_one_clear_topic() {
+        let (_d, v) = vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let cortex = fach_mit_themen(&v, &["Fock-Zustände", "Fock-Zustände"]);
+        assert_eq!(vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände"), None);
+        assert_eq!(vorwissen(&v, jetzt, None, "Fock-Zustände"), None);
+        let (_d, v) = vault();
+        let cortex = fach_mit_themen(&v, &["Fock-Zustände", "Kohärente Zustände"]);
+        assert_eq!(vorwissen(&v, jetzt, Some(&cortex), "Laser"), None);
+        let t = vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
+        assert!(
+            t.contains("Thema: Fock-Zustände") && t.contains("Anfang allein"),
+            "{t}"
+        );
+    }
+}

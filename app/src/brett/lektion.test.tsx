@@ -394,7 +394,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(knopf("Los")).toBeDefined();
     await klick("Los");
     expect(document.querySelector(".lektion-schritt.laeuft")).not.toBeNull();
-    expect(knopf("Los").disabled).toBe(true);
+    // MN1: while it runs, Los becomes „Minimieren“, with the hint that it goes on.
+    expect(knopf("Minimieren").disabled).toBe(false);
+    expect(document.body.textContent).toContain("Läuft weiter, ich sage Bescheid.");
     expect(aufrufe("tutor_lektion_vorbereiten")[0].wunsch).toEqual({
       cortex: "T3",
       quellen: ["D1"],
@@ -477,6 +479,60 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     });
     // The default of "Lektion vorbereiten" stays as it was.
     expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+  });
+
+  it("shows the goal of the lesson sketch above the dots, and nothing without a sketch (LK7)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    await act(async () => freiSteuerung.lade());
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 2");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    const fertig = (plan: object) =>
+      bereit({ plan, gelesen: ["Skriptum: Seiten 12"], antwort: ergebnis("Titel: …"), chat: "C1" });
+    await act(async () =>
+      fertig({
+        titel: "Gauß",
+        schritte: [{ titel: "Fluss" }],
+        skizze: { ziel: "Er berechnet das Feld einer Linienladung.", rollen: [] },
+      }),
+    );
+    expect(document.querySelector(".lektion-ziel")!.textContent).toBe(
+      "Am Ende kannst du: Er berechnet das Feld einer Linienladung.",
+    );
+  });
+
+  it("shows no goal line when the plan has no sketch (LK7)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    await act(async () => freiSteuerung.lade());
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 2");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    await act(async () =>
+      bereit({
+        plan: { titel: "Gauß", schritte: [{ titel: "Fluss" }] },
+        gelesen: ["Skriptum: Seiten 12"],
+        antwort: ergebnis("Titel: …"),
+        chat: "C1",
+      }),
+    );
+    expect(document.body.textContent).toContain("Bereit.");
+    expect(document.querySelector(".lektion-ziel")).toBeNull();
   });
 
   it("asks the questions at the start after Bereit; Go sends his answers, or none after „Überspringen“ (K7b)", async () => {
@@ -651,8 +707,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
-    // The cross only puts the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
-    await act(async () => knopf("×").click());
+    // The cross and „Minimieren“ (MN1) only put the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
+    await klick("Minimieren");
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
     expect(lektionFenster.klein()).toBe(true);
     expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });

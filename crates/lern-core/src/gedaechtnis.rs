@@ -96,10 +96,15 @@ fn abschnitt_aus(profil: &str, name: &str) -> Option<String> {
 
 /// At most [`MAX`] bytes, cut at a line where one fits, marked as cut.
 fn kuerzen(t: &str) -> String {
-    if t.len() <= MAX {
+    kuerzen_auf(t, MAX)
+}
+
+/// At most `max` bytes, cut at a line where one fits, marked as cut.
+pub(crate) fn kuerzen_auf(t: &str, max: usize) -> String {
+    if t.len() <= max {
         return t.to_string();
     }
-    let mut ende = MAX - GEKUERZT.len();
+    let mut ende = max - GEKUERZT.len();
     while !t.is_char_boundary(ende) {
         ende -= 1;
     }

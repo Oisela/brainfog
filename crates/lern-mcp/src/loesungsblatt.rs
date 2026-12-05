@@ -134,19 +134,32 @@ impl Werkzeuge {
     pub fn zeile_angesagt(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let brett = self.uebung_brett(e)?;
         let satz = e["satz"].as_str().ok_or("Fehler: `satz` fehlt.")?;
-        if self
-            .uebung_schreiben("zeile_angesagt", "sitzungen", &brett, w, || {
-                uebung::zeile_angesagt(&self.vault, &brett, satz, jetzt())
-            })?
-            .is_none()
-        {
+        let formel = e["formel"].as_str();
+        let Some(was) = self.uebung_schreiben("zeile_angesagt", "sitzungen", &brett, w, || {
+            uebung::zeile_angesagt(&self.vault, &brett, satz, formel, jetzt())
+        })?
+        else {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
-        }
-        pretty(&json!({
-            "gespeichert": true,
-            "hinweis": "Schreib genau diese Zeile mit `loesungsblatt_schreiben`, `herkunft` \
-                        `angesagt`, sonst nichts dazu.",
-        }))
+        };
+        let hinweis = match was {
+            uebung::Angesagt::Frei => "Schreib genau diese Zeile mit `loesungsblatt_schreiben`, \
+                                       `herkunft` `angesagt`, sonst nichts dazu."
+                .to_string(),
+            uebung::Angesagt::OhneFormel => "Die Lösung steht verdeckt auf dem Blatt. Ruf \
+                                             `zeile_angesagt` noch einmal mit `formel` (seine \
+                                             Zeile als `$…$`), dann vergleicht das Programm."
+                .to_string(),
+            uebung::Angesagt::KeinTreffer => "Seine Zeile passt zu keiner verdeckten Zeile \
+                                              dieser Teilaufgabe. Prüf, ob sie trotzdem stimmt \
+                                              (anders geschrieben oder ein anderer Weg), und sag \
+                                              es ihm ehrlich; schreib nichts aufs Blatt."
+                .to_string(),
+            uebung::Angesagt::Treffer(offen) => format!(
+                "Treffer: Diese Zeilen sind jetzt offen:\n{offen}Bestätige ihn in einem Satz; \
+                 schreib nichts aufs Blatt."
+            ),
+        };
+        pretty(&json!({ "gespeichert": true, "hinweis": hinweis }))
     }
 
     /// „Hilfe“: the next stage, or the one he names (`stufe`).
@@ -161,6 +174,15 @@ impl Werkzeuge {
                 Some(s) => uebung::hilfe_waehlen(&self.vault, &brett, s, jetzt()),
                 None => uebung::hilfe(&self.vault, &brett, jetzt()),
             })?;
+        auftrag_antwort(auftrag)
+    }
+
+    /// „Zuerst Theorie“ (UE5): the short lesson on the theory of the task.
+    pub fn uebung_theorie(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let auftrag = self.uebung_schreiben("uebung_theorie", "sitzungen", &brett, w, || {
+            uebung::theorie(&self.vault, &brett, jetzt())
+        })?;
         auftrag_antwort(auftrag)
     }
 

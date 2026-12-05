@@ -59,6 +59,7 @@ function beispielKette(stand: KartenKettenStand = { formel: "offen", ansatz: "of
         aufgabe: {
           aufgabe: "BLATT5#2",
           titel: "Aufgabe 2: Bildweite einer Sammellinse",
+          fach: "F-OPTIK",
           thema: "T-LINSEN",
           ganz: true,
           text: "Ein Gegenstand steht 30 cm vor einer Sammellinse mit f = 20 cm.\n\n**a** Berechne die Bildweite b.",

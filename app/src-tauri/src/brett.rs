@@ -225,6 +225,31 @@ pub async fn loesungsblatt_pdf_speichern(
         .map_err(|e| e.to_string())
 }
 
+/// „Nächste Stufe aufdecken“ on a prepared sheet (LZ1): the core uncovers the next stage of the
+/// part the exercise is at and counts it as help; gives the sheet as written.
+#[tauri::command]
+pub async fn loesungsblatt_aufdecken(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
+    let vault = aktueller_vault(&state)?;
+    lern_core::bretter::uebung::aufdecken(&vault, id_von(&id)?, chrono::Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+/// The lines the next click on „Nächste Stufe aufdecken“ would uncover (LZ1): of the part the
+/// exercise is at, for the button's label. Writes nothing.
+#[tauri::command]
+pub async fn loesungsblatt_naechste_stufe(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<String>, String> {
+    let vault = aktueller_vault(&state)?;
+    lern_core::bretter::uebung::aufdecken_vorschau(&vault, id_von(&id)?)
+        .map(|ids| ids.iter().map(ToString::to_string).collect())
+        .map_err(|e| e.to_string())
+}
+
 /// His note at a line of the sheet (0.8.21, A2b, test point 10): text with LaTeX in `$…$`. The
 /// core keeps notes his and hints the tutor's; it checks the line is on the sheet.
 #[tauri::command]
@@ -324,6 +349,31 @@ pub async fn wb_feedback_knopf(
         gut,
         &betrifft,
         &text,
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Tiles being redrawn and the one just redrawn (KU1); the rule is the core's.
+#[tauri::command]
+pub async fn wb_ueberarbeitung(
+    state: State<'_, AppState>,
+    brett: String,
+) -> Result<bretter::ueberarbeiten::Ueberarbeitung, String> {
+    bretter::ueberarbeiten::stand(&aktueller_vault(&state)?, &brett).map_err(|e| e.to_string())
+}
+
+/// „Von hier weiter“ at a redrawn tile (KU1): the lesson goes back to the dot that showed it.
+#[tauri::command]
+pub async fn wb_ab_kachel(
+    state: State<'_, AppState>,
+    brett: String,
+    kachel: String,
+) -> Result<(), String> {
+    bretter::ueberarbeiten::ab_kachel(
+        &aktueller_vault(&state)?,
+        &brett,
+        &kachel,
         chrono::Local::now().fixed_offset(),
     )
     .map_err(|e| e.to_string())

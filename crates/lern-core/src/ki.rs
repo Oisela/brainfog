@@ -596,6 +596,9 @@ pub struct Einstellungen {
     /// [`STANDARD_GRENZE_STIMME_USD`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub grenze_stimme: BTreeMap<String, f64>,
+    /// How much the tutor talks (`crate::redemenge`); missing means its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redemenge: Option<crate::redemenge::Redemenge>,
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
 }
@@ -608,6 +611,7 @@ impl Default for Einstellungen {
             zeitraum_start: None,
             budget_je_verbindung: BTreeMap::new(),
             grenze_stimme: BTreeMap::new(),
+            redemenge: None,
             rest: BTreeMap::new(),
         }
     }
@@ -698,7 +702,7 @@ pub fn setze_zeitraum_start(vault: &Vault, start: Option<u32>) -> Result<()> {
     schreibe_einstellungen(vault, &e)
 }
 
-fn schreibe_einstellungen(vault: &Vault, e: &Einstellungen) -> Result<()> {
+pub(crate) fn schreibe_einstellungen(vault: &Vault, e: &Einstellungen) -> Result<()> {
     // Through a Value so the keys come out sorted (FORMAT.md rule 8).
     let wert = serde_json::to_value(e).map_err(crate::Error::from)?;
     Ok(write_json(&vault.root().join(DATEI_EINSTELLUNGEN), &wert)?)

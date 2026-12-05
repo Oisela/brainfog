@@ -996,6 +996,17 @@ pub struct Abgleich {
     pub fehler: Vec<AbgleichFehler>,
     /// Why the memory step was left out on purpose (unattended run only); not an error.
     pub gedaechtnis_aus: Option<crate::sync::AutoAus>,
+    /// How long each step took, for the log: where the time of a slow sync goes.
+    pub zeiten: Vec<AbgleichZeit>,
+}
+
+/// Milliseconds one step of [`abgleichen`] took (`drive`, `gedaechtnis`, `einlesen`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AbgleichZeit.ts"))]
+pub struct AbgleichZeit {
+    pub schritt: String,
+    pub ms: u64,
 }
 
 fn drive_abgleichen(befehl: &[String]) -> std::result::Result<(), String> {
@@ -1036,8 +1047,8 @@ fn gedaechtnis_abgleichen(v: &Vault, auto: Option<bool>) -> Result<Option<crate:
     }
 }
 
-/// One after the other: sync Google Drive with [`drive_befehl`], the memory over Git, then read
-/// every Datei-Vault of this device anew. A failed step (no network) is reported and the rest
+/// Sync Google Drive with [`drive_befehl`] and the memory over Git side by side, then read
+/// every Datei-Vault of this device anew (that needs both done). A failed step (no network) is reported and the rest
 /// still runs, so the folders stay current. `auto`: `None` by hand; `Some(testinstanz)` nobody
 /// watches (the app's start), git must not ask for a sign-in and [`crate::sync::auto_sperre`]
 /// decides, with the app's own `testinstanz`, whether the memory step runs at all.
@@ -1059,15 +1070,42 @@ pub fn abgleichen_mit(
             text,
         })
     };
+    // Drive (a folder outside the vault) and the memory (Git in the vault) do not touch each other,
+    // so they run side by side: a slow Drive no longer holds the Git sync back, or the other way round.
+    // One report for both: the app words it "Google Drive und Gedächtnis".
     melde("drive", 0, 0);
-    if let Err(e) = drive_abgleichen(&drive_befehl(v)) {
+    let befehl = drive_befehl(v);
+    let ((drive, t_drive), (gedaechtnis, t_gedaechtnis)) = std::thread::scope(|s| {
+        let drive = s.spawn(|| {
+            let t = std::time::Instant::now();
+            (drive_abgleichen(&befehl), t.elapsed())
+        });
+        let t = std::time::Instant::now();
+        let g = gedaechtnis_abgleichen(v, auto);
+        let g = (g, t.elapsed());
+        let d = drive
+            .join()
+            .unwrap_or_else(|_| (Err("drive: Abbruch".into()), Default::default()));
+        (d, g)
+    });
+    let mut zeiten = vec![
+        AbgleichZeit {
+            schritt: "drive".into(),
+            ms: t_drive.as_millis() as u64,
+        },
+        AbgleichZeit {
+            schritt: "gedaechtnis".into(),
+            ms: t_gedaechtnis.as_millis() as u64,
+        },
+    ];
+    if let Err(e) = drive {
         fehlt("drive", e);
     }
-    melde("gedaechtnis", 0, 0);
-    let gedaechtnis_aus = gedaechtnis_abgleichen(v, auto).unwrap_or_else(|e| {
+    let gedaechtnis_aus = gedaechtnis.unwrap_or_else(|e| {
         fehlt("gedaechtnis", e.to_string());
         None
     });
+    let t_einlesen = std::time::Instant::now();
     let mut neu = Vec::new();
     match vaults(v) {
         Err(e) => fehlt("einlesen", e.to_string()),
@@ -1085,6 +1123,10 @@ pub fn abgleichen_mit(
             }
         }
     }
+    zeiten.push(AbgleichZeit {
+        schritt: "einlesen".into(),
+        ms: t_einlesen.elapsed().as_millis() as u64,
+    });
     let zeit = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     let mut d = abgleich_lesen(v);
     d.zuletzt = Some(zeit.clone());
@@ -1096,6 +1138,7 @@ pub fn abgleichen_mit(
         neu,
         fehler,
         gedaechtnis_aus,
+        zeiten,
     }
 }
 
@@ -1640,6 +1683,116 @@ mod tests {
             std::fs::read_to_string(drive2.path().join("00_Inbox/notiz.md")).unwrap(),
             "# ohne Kopf"
         );
+    }
+
+    /// Measures the scan of a large folder (`cargo test -p lern-core --release scan_speed -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn scan_speed() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let n: usize = std::env::var("SCAN_N")
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(20_000);
+        for i in 0..n {
+            datei(
+                drive.path(),
+                &format!("f{}/u{}/d{i}.pdf", i % 40, i % 7),
+                "x",
+            );
+        }
+        let e = einrichten(&v, drive.path()).unwrap();
+        let t = std::time::Instant::now();
+        let r = einlesen(&v, e.id).unwrap();
+        eprintln!(
+            "first scan of {n} files: {:?} ({} new)",
+            t.elapsed(),
+            r.neu.len()
+        );
+        let t = std::time::Instant::now();
+        let r = einlesen(&v, e.id).unwrap();
+        eprintln!("second scan: {:?} ({} new)", t.elapsed(), r.neu.len());
+        let t = std::time::Instant::now();
+        let l = dateien(&v, e.id).unwrap();
+        eprintln!("list of {} files: {:?}", l.len(), t.elapsed());
+    }
+
+    /// SY1: Drive and the memory take their time side by side (before: one after the other, the
+    /// sum), and each step's time is in the result for the log.
+    #[cfg(unix)]
+    #[test]
+    fn drive_and_memory_run_side_by_side_and_report_their_times() {
+        use std::os::unix::fs::PermissionsExt;
+        let git = |dir: &Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let remote = tmp.path().join("remote.git");
+        std::fs::create_dir(&remote).unwrap();
+        git(&remote, &["init", "--bare", "-q"]);
+        let root = tmp.path().join("vault");
+        let v = Vault::init(&root).unwrap();
+        v.set_device("pc").unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["config", "user.name", "t"]);
+        git(&root, &["config", "user.email", "t@example.invalid"]);
+        git(&root, &["config", "commit.gpgsign", "false"]);
+        git(
+            &root,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        // The commit of the memory step takes 1 s, and so does Drive.
+        let hook = root.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drive_befehl_setzen(&v, &["sleep".into(), "1".into()]).unwrap();
+        let t = std::time::Instant::now();
+        let a = abgleichen(&v, None);
+        let dauer = t.elapsed();
+        assert!(a.fehler.is_empty(), "{:?}", a.fehler);
+        assert!(
+            dauer < std::time::Duration::from_millis(1900),
+            "side by side, not 2 s: {dauer:?}"
+        );
+        let ms = |n: &str| a.zeiten.iter().find(|z| z.schritt == n).unwrap().ms;
+        assert!(
+            ms("drive") >= 1000 && ms("gedaechtnis") >= 1000,
+            "{:?}",
+            a.zeiten
+        );
+        assert!(a.zeiten.iter().any(|z| z.schritt == "einlesen"));
+    }
+
+    /// SY1: the scan of a big folder stays fast (measured: 20 000 files in 0.3 s in release).
+    #[test]
+    fn scanning_five_thousand_files_stays_within_a_generous_limit() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        for i in 0..5000 {
+            datei(
+                drive.path(),
+                &format!("f{}/u{}/d{i}.pdf", i % 40, i % 7),
+                "x",
+            );
+        }
+        let e = einrichten(&v, drive.path()).unwrap();
+        let t = std::time::Instant::now();
+        assert_eq!(einlesen(&v, e.id).unwrap().neu.len(), 5000);
+        let erst = t.elapsed();
+        let t = std::time::Instant::now();
+        assert!(einlesen(&v, e.id).unwrap().neu.is_empty());
+        let zweit = t.elapsed();
+        let grenze = std::time::Duration::from_secs(15);
+        assert!(erst < grenze && zweit < grenze, "{erst:?} / {zweit:?}");
     }
 
     #[test]
@@ -2221,7 +2374,6 @@ mod tests {
             stand,
             [
                 ("drive", 0, 0),
-                ("gedaechtnis", 0, 0),
                 ("einlesen", 0, 3),
                 ("einlesen", 1, 3),
                 ("einlesen", 2, 3),

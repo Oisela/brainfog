@@ -100,6 +100,7 @@ fn schema_uebung_starten() -> Value {
         "type": "object",
         "properties": {
             "text": {"type": "string", "description": "seine Worte, z. B. „ich will Blatt 5 rechnen“, oder der genaue Pfad aus der Rückfrage"},
+            "theorie_zuerst": {"type": "boolean", "description": "er will zuerst die Theorie („zuerst Theorie“): das Fenster wählt „Erst die Theorie“"},
             "cortex": {"type": "string", "description": "Cortex aus dem Kontext; ohne: alle"},
             "trocken": trocken(),
         },
@@ -226,9 +227,20 @@ fn schema_zeile_angesagt() -> Value {
         "properties": {
             "brett": brett_der_uebung(),
             "satz": {"type": "string", "description": "seine Zeile, wörtlich"},
+            "formel": {"type": "string", "description": "seine Zeile als genau eine Formel `$…$`, so wie er sie gesagt hat; das Programm vergleicht sie mit der verdeckten Lösung"},
             "trocken": trocken(),
         },
         "required": ["satz"],
+    })
+}
+
+fn schema_uebung_theorie() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "trocken": trocken(),
+        },
     })
 }
 
@@ -407,8 +419,10 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "zeile_angesagt",
         klasse: Klasse::Stunde,
         beschreibung: "Er sagt eine Zeile der Lösung (auch Gegeben und Gesucht): `satz` \
-                       wörtlich. Danach genau diese eine Zeile mit `loesungsblatt_schreiben`, \
-                       `herkunft` `angesagt`.",
+                       wörtlich, mit `formel` als `$…$`. Steht die Lösung verdeckt auf dem \
+                       Blatt, vergleicht das Programm und deckt bei einem Treffer auf; sonst \
+                       danach genau diese eine Zeile mit `loesungsblatt_schreiben`, `herkunft` \
+                       `angesagt`. Die Antwort sagt, was gilt.",
         schema: schema_zeile_angesagt,
     },
     Werkzeug {
@@ -417,6 +431,15 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         beschreibung: "Nur auf sein Wort „Hilfe“: die nächste Stufe, oder mit `stufe` die, die \
                        er nennt („zeig mir den ersten Schritt“: 4). Antwort: dein Auftrag.",
         schema: schema_uebung_hilfe,
+    },
+    Werkzeug {
+        name: "uebung_theorie",
+        klasse: Klasse::Stunde,
+        beschreibung: "Will er in der laufenden Übung die Theorie („zuerst Theorie“, „erklär \
+                       mir erst die Theorie“): die kurze Lektion zur Theorie der Aufgabe, ein \
+                       Schritt je Weiter, danach geht es bei derselben Teilaufgabe weiter. \
+                       Antwort: dein Auftrag.",
+        schema: schema_uebung_theorie,
     },
     Werkzeug {
         name: "uebung_zeitdruck",

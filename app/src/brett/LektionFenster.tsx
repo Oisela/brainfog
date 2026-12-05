@@ -15,6 +15,8 @@ import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
+import { tutorWartet } from "./wartet";
+import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
@@ -392,7 +394,9 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       // 0.8, I3: when the brain filled a prior-knowledge slip, Hans asks first before step 1.
       const z = await zettelApi.stand(b.kopf.id).catch(() => null);
       // The slip's own buttons set Hans' sentence (ZettelKnoepfe).
-      if (!(z?.zettelart === "vorwissen" && z.offen)) await planWeiter(b.kopf.id);
+      // SL2: from another page the tutor does not start to talk; it begins when he is on the page Tutor.
+      // BG1: after Go the first dot is a bigger preparation; once it takes long, it waits for „Start“.
+      if (!(z?.zettelart === "vorwissen" && z.offen)) await tutorWartet.starte(b.kopf.id, () => (halten.gross(b.kopf.id), planWeiter(b.kopf.id)));
     } catch (e) {
       if (!offen.current) return;
       setLauf({ art: "bereit", v });
@@ -615,14 +619,17 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   : lauf.v,
               ),
           }
-        : {
-            text: "Los",
-            aus: liest || ohneZiel,
-            tu: () => {
-              setWeg(false);
-              void los(wunschLos);
-            },
-          };
+        : lauf?.art === "liest"
+          ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
+            { text: "Minimieren", aus: false, tu: ablegen }
+          : {
+              text: "Los",
+              aus: liest || ohneZiel,
+              tu: () => {
+                setWeg(false);
+                void los(wunschLos);
+              },
+            };
 
   const zusammen = [
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
@@ -879,6 +886,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     </div>
                   )}
                   {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
+                  {v?.plan.skizze?.ziel && (
+                    <p className="lektion-ziel">
+                      Am Ende kannst du: <b>{v.plan.skizze.ziel}</b>
+                    </p>
+                  )}
                   <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
                     {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
                     {zeilen.map((z, i) => (
@@ -920,7 +932,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {lauf.art === "liest" && (
                     <>
                       <p className="lektion-weiter">
-                        Du kannst das Fenster schließen, er arbeitet weiter. Oben in der Leiste holst du es zurück.
+                        Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.
                       </p>
                       <p className="gedaempft lektion-live">
                         {lauf.text.length > 0 && stilleSek < 2

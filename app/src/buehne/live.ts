@@ -32,7 +32,8 @@ export function anmelden(el: HTMLElement, meta: Meta, bruecke: Bruecke, verdeckt
   laufend.add(a);
   // The bridge checked source and shape; only names of the applet's own meta.json count.
   const aus = bruecke.abonniere((n) => {
-    if (n.typ === "stand") a.werte = nurAus(n.werte, meta.parameter);
+    // A tafel has no parameters in its meta: its sliders (`Erklaer.regler`) report under their own names (AP1).
+    if (n.typ === "stand") a.werte = tafel ? n.werte : nurAus(n.werte, meta.parameter);
     else if (n.typ === "wert" && Object.hasOwn(meta.messgroessen, n.name)) a.messwerte = { ...a.messwerte, [n.name]: n.wert };
     else return;
     a.t = new Date().toISOString();
@@ -67,7 +68,8 @@ export function passendesPreset(meta: Meta, werte: Record<string, number>): stri
 
 export function appletStand(links = false): AppletStand | null {
   const a = sichtbaresApplet(links);
-  if (!a || a.tafel) return null;
+  // A tafel has a picture, and values only when it has sliders (AP1).
+  if (!a || (a.tafel && !Object.keys(a.werte).length)) return null;
   return {
     key: a.meta.key,
     preset: passendesPreset(a.meta, a.werte),

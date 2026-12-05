@@ -8,7 +8,7 @@ import { aktionText, eintraege, plattformName, type Eintrag } from "./mcp";
 import { fehlerText, zeitpunktText } from "./meldungen";
 
 /** A copy button with feedback, failure message and timer cleanup. */
-function KopierKnopf({
+export function KopierKnopf({
   text,
   beschriftung = "Kopieren",
   ariaLabel,

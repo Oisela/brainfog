@@ -21,12 +21,26 @@ const RELATIONEN: &[&str] = &[
     "\\sim",
     "\\ll",
     "\\gg",
+    "\\leq",
+    "\\geq",
     "\\le",
     "\\ge",
+    // ASCII forms before their first character, or `a <= b` would split at `<` and leave `= b`.
+    "<=",
+    ">=",
     "=",
     "<",
     ">",
 ];
+
+/// The sign a row shows: the long and ASCII spellings become the short form the tile knows.
+fn zeichen_von(relation: &'static str) -> &'static str {
+    match relation {
+        "\\leq" | "<=" => "\\le",
+        "\\geq" | ">=" => "\\ge",
+        r => r,
+    }
+}
 
 /// What may stand at a `formel` that becomes a row: its place hints go to the tile.
 const FORMEL_FELDER: &[&str] = &[
@@ -52,7 +66,7 @@ pub(super) fn teile(formel: &str) -> Option<(String, &'static str, String)> {
                 if let Some(r) = hit {
                     let (l, rr) = (innen[..i].trim(), innen[i + r.len()..].trim());
                     return (!l.is_empty() && !rr.is_empty())
-                        .then(|| (format!("${l}$"), *r, format!("${rr}$")));
+                        .then(|| (format!("${l}$"), zeichen_von(r), format!("${rr}$")));
                 }
                 // `\{` and the like are no brackets.
                 if b[i] == b'\\' && b.get(i + 1).is_some_and(|c| !c.is_ascii_alphabetic()) {
@@ -181,9 +195,9 @@ pub(super) fn zusammenfassen(
             .flatten()
             .filter(|el| {
                 el.get("art").and_then(Value::as_str) == Some("formel")
+                    // A `marke` goes into the row: the bridge suggests one for every formula with
+                    // an origin (K3), so it says nothing about wanting a tile of its own.
                     && el.keys().all(|k| FORMEL_FELDER.contains(&k.as_str()))
-                    // A `marke` labels one tile on purpose; keep it single.
-                    && !el.contains_key("marke")
             })
             .and_then(|el| Some((el, zeile(el)?)));
         match (reihe, std::mem::replace(&mut kette, Kette::Nichts)) {

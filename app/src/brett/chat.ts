@@ -1,5 +1,5 @@
 import { lesezeit } from "./block";
-import { tempo } from "./tempo";
+import { pauseNachStimme, tempo } from "./tempo";
 import type { BrettOption } from "../../../typen/BrettOption";
 
 export type ChatFrageDaten = {
@@ -22,7 +22,12 @@ export type ChatStand = {
    * "Weiter" of the block on the whiteboard (0.7, G3): the tutor bar shows it beside its field and
    * calls `los`. `frei` once the block is played and no round runs; `null` without a block.
    */
-  weiter: { frei: boolean; titel: string; los: () => void } | null;
+  weiter: { frei: boolean; titel: string; los: () => void; lauf?: boolean } | null;
+  /**
+   * He stopped the lesson (LA1): the block in front of him stands still and the next one is not asked
+   * for until "Weiter". Without it a block that ends without a question goes on by itself.
+   */
+  halt?: boolean;
   /** What the voice does right now (0.6.5, set by the voice): the sign of the tutor bar shows it first. */
   stimme: "spricht" | "hoert" | "nimmt_auf" | null;
 };
@@ -60,11 +65,12 @@ export const chat = {
       spielt: teil.spielt !== undefined ? teil.spielt : aktuell.spielt,
       weiter: teil.weiter !== undefined ? teil.weiter : aktuell.weiter,
       stimme: teil.stimme !== undefined ? teil.stimme : aktuell.stimme,
+      halt: teil.halt !== undefined ? teil.halt : aktuell.halt,
     };
     const s = neu.spielt, a = aktuell.spielt;
     if (s && a && s.brett === a.brett && s.block === a.block && s.kachel === a.kachel) neu.spielt = a;
     const w = neu.weiter, v = aktuell.weiter;
-    if (w && v && w.frei === v.frei && w.titel === v.titel && w.los === v.los) neu.weiter = v;
+    if (w && v && w.frei === v.frei && w.titel === v.titel && w.los === v.los && w.lauf === v.lauf) neu.weiter = v;
     if ((Object.keys(neu) as (keyof ChatStand)[]).every((k) => neu[k] === aktuell[k])) return;
     aktuell = neu;
     for (const fn of hoerer) fn();
@@ -84,7 +90,7 @@ export function meldeSprecher(s: Sprecher | null): void {
  * The agreement "gesprochen" (0.7, G3): resolves when the sentence of a step is said, and the
  * whiteboard waits for that before its next step. Without a voice, or when the voice fails, it is
  * the time the sentence takes to read (`lesezeit`, by the tempo). Never rejects; cut off by `ende`
- * it stays open.
+ * it stays open. With a voice the next step comes a pause after the sentence (`pauseNachStimme`).
  */
 export function spricht(satz: string | undefined, ende?: AbortSignal): Promise<void> {
   const gelesen = () =>
@@ -93,5 +99,12 @@ export function spricht(satz: string | undefined, ende?: AbortSignal): Promise<v
       const t = setTimeout(fertig, lesezeit(satz, tempo.wert()));
       ende?.addEventListener("abort", () => clearTimeout(t));
     });
-  return sprecher && satz ? sprecher(satz, ende).catch(gelesen) : gelesen();
+  // With the voice the pause before the next step is the tempo's too, not only the reading time.
+  const pause = () =>
+    new Promise<void>((fertig) => {
+      if (ende?.aborted) return;
+      const t = setTimeout(fertig, pauseNachStimme(tempo.wert()));
+      ende?.addEventListener("abort", () => clearTimeout(t));
+    });
+  return sprecher && satz ? sprecher(satz, ende).then(pause, gelesen) : gelesen();
 }

@@ -55,7 +55,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [suche, setSuche] = useState("");
   const [welche, setWelche] = useState<Welche>("alle");
   const [diese, setDiese] = useState("");
-  const [theorie, setTheorie] = useState(false);
+  const [theorie, setTheorie] = useState(wo.theorie ?? false);
   const [selbst, setSelbst] = useState(true);
   const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
     uebungApi,
@@ -131,7 +131,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       ? { text: "Weiter", aus: seite === 0 ? !wunsch : fehlt, tu: () => gehe(seite + 1) }
       : lauf?.art === "bereit"
         ? { text: "Go", aus: false, tu: () => void go(wunschLos!, lauf.v) }
-        : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
+        : lauf?.art === "liest"
+          ? // MN1: while it runs, the button says it may go into the background.
+            { text: "Minimieren", aus: false, tu: ablegen }
+          : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
 
   const zusammen = [
     blattName ? name(blattName.pfad) : "",
@@ -319,7 +322,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 </ol>
               )}
               {lauf?.art === "liest" && (
-                <p className="lektion-weiter">Du kannst das Fenster schließen, er arbeitet weiter. Oben in der Leiste holst du es zurück.</p>
+                <p className="lektion-weiter">Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.</p>
               )}
             </>
           )}

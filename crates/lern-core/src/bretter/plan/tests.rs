@@ -1322,7 +1322,7 @@ fn a_question_in_between_the_tutor_did_not_point_at_gets_a_pointer_from_the_core
     let z = &letzter["schritte"][0]["zeiger"][0];
     assert_eq!(
         (&z["art"], &z["stelle"]["kachel"]),
-        (&json!("kreis"), &json!(fluss))
+        (&json!("farbe"), &json!(fluss))
     );
     assert!(nur_zeigen(&v, &brett).unwrap(), "still only pointing");
 }
@@ -2650,4 +2650,388 @@ fn stand_zeile_names_the_current_step_of_a_running_plan() {
         weiter(&v, &kopf.id, um()).unwrap();
     }
     assert_eq!(stand_zeile(&v, &kopf.id).unwrap(), None);
+}
+
+const SKIZZE_PLAN: &str = "Ziel: Er berechnet das Feld einer Linienladung mit dem Satz von Gauß.\n\
+    **Start:** Fluss einer Punktladung\n\
+    - Hürde: Er denkt, der Deckel des Zylinders trägt zum Fluss bei.\n\
+    Huerde: wird von Hürde überschrieben? nein, zweite Zeile\n\
+    Bild: Zylinder um die Linie, Feldlinien nur durch den Mantel\n\
+    Beispiel: Linienladung | Ladung auf einer Ebene\n\
+    Probe: Das Feld einer Ebene allein berechnen\n\
+    Titel: Gaußsches Gesetz\n\
+    1. [bild] Zylinder um die Linie\n   - Mantel und Deckel\n\
+    2. Das Gesetz\n\
+    3. [Beispiel] Linienladung\n\
+    4. [tanz] Noch ein Schritt\n\
+    Beispiel: spätere Zeile bleibt Text";
+
+/// LK1: the six lines before the plan are read, each cut to 160 characters; a role stands in
+/// square brackets before the title and never stays in it; a bracket that is no role does.
+#[test]
+fn the_lesson_sketch_and_the_roles_are_read_from_the_plan() {
+    let plan = plan_aus(SKIZZE_PLAN).unwrap();
+    let k = plan.skizze.clone().unwrap();
+    assert_eq!(
+        k.ziel,
+        "Er berechnet das Feld einer Linienladung mit dem Satz von Gauß."
+    );
+    assert_eq!(k.start.as_deref(), Some("Fluss einer Punktladung"));
+    // The later line wins, the same key; "Huerde" without the umlaut is read too.
+    assert_eq!(
+        k.huerde.as_deref(),
+        Some("wird von Hürde überschrieben? nein, zweite Zeile")
+    );
+    assert_eq!(
+        k.bild.as_deref(),
+        Some("Zylinder um die Linie, Feldlinien nur durch den Mantel")
+    );
+    assert_eq!(
+        k.beispiel.as_deref(),
+        Some("Linienladung | Ladung auf einer Ebene")
+    );
+    assert_eq!(
+        k.probe.as_deref(),
+        Some("Das Feld einer Ebene allein berechnen")
+    );
+    assert_eq!(k.rollen, ["bild", "", "beispiel", ""]);
+    let titel: Vec<&str> = plan.schritte.iter().map(|s| s.titel.as_str()).collect();
+    assert_eq!(
+        titel,
+        [
+            "Zylinder um die Linie",
+            "Das Gesetz",
+            "Linienladung",
+            "[tanz] Noch ein Schritt"
+        ]
+    );
+    // After the first step a line like this is prose, not a sketch line.
+    assert_eq!(plan.schritte.len(), 4);
+
+    let lang = format!("Ziel: {}\nTitel: T\n1. a", "x".repeat(400));
+    assert_eq!(
+        plan_aus(&lang)
+            .unwrap()
+            .skizze
+            .unwrap()
+            .ziel
+            .chars()
+            .count(),
+        MAX_SKIZZE_ZEILE
+    );
+}
+
+/// LK1: no sketch, or one without a goal, is no error: the plan reads as before.
+#[test]
+fn a_plan_without_a_sketch_reads_as_before() {
+    let plan = plan_aus(PLAN).unwrap();
+    assert!(plan.skizze.is_none());
+    assert_eq!(plan.schritte.len(), 3);
+    let nur_start = plan_aus("Start: etwas\nTitel: T\n1. a\n2. b").unwrap();
+    assert!(nur_start.skizze.is_none());
+    // Roles alone make no sketch, and the titles stay clean.
+    let rollen = plan_aus("Titel: T\n1. [bild] a\n2. b").unwrap();
+    assert!(rollen.skizze.is_none());
+    assert_eq!(rollen.schritte[0].titel, "a");
+    // An older plan as JSON has no `skizze`, and one without it is written without it.
+    let alt: LektionPlan =
+        serde_json::from_value(json!({"titel": "T", "schritte": [{"titel": "a"}]})).unwrap();
+    assert!(alt.skizze.is_none());
+    assert!(serde_json::to_value(&alt).unwrap().get("skizze").is_none());
+}
+
+/// LK1: Go writes the sketch as `wb_skizze` on the new board, with the roles of the steps.
+#[test]
+fn go_logs_the_sketch_of_the_plan() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(SKIZZE_PLAN).unwrap(), um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    let e = log.iter().find(|e| e["art"] == "wb_skizze").unwrap();
+    assert_eq!(e["plan"], b.plan.as_str());
+    assert_eq!(
+        e["ziel"],
+        "Er berechnet das Feld einer Linienladung mit dem Satz von Gauß."
+    );
+    assert_eq!(e["rollen"], json!(["bild", "", "beispiel", ""]));
+    assert_eq!(e["probe"], "Das Feld einer Ebene allein berechnen");
+    // Without a sketch nothing is written.
+    let (_d2, _dr2, v2, vid2) = vault();
+    let w2 = LektionWunsch {
+        quellen: vec![kennung(&v2, vid2, "T3/Skriptum/Elektrostatik.pdf")],
+        ..w
+    };
+    let b2 = beginne(&v2, &w2, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    assert!(protokoll::lesen(&v2, Some(&b2.kopf.id))
+        .unwrap()
+        .iter()
+        .all(|e| e["art"] != "wb_skizze"));
+    // ...but the app log says so, also in a release build; with a sketch it stays quiet.
+    let zeilen = crate::applog::letzte(&v2, 10);
+    assert!(
+        zeilen
+            .iter()
+            .any(|z| z.contains("Lektion: Lehrskizze fehlt im Plan")),
+        "{zeilen:?}"
+    );
+    assert!(crate::applog::letzte(&v, 10)
+        .iter()
+        .all(|z| !z.contains("Lehrskizze")));
+}
+
+/// LK1: the order asks for the six lines before the plan; `genau` keeps the big steps in the
+/// order of the script, the other two may move them.
+#[test]
+fn the_order_asks_for_the_sketch_and_the_arc_by_closeness() {
+    let (_d, _dr, v, vid) = vault();
+    let mut w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let genau = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    for kopf in ["Ziel:", "Start:", "Hürde:", "Bild:", "Beispiel:", "Probe:"] {
+        assert!(genau.contains(kopf), "{kopf}");
+    }
+    assert!(genau.find("Ziel:").unwrap() < genau.find("Titel:").unwrap());
+    // LK3: the goal as an infinitive, the app puts „Am Ende kannst du:“ before it.
+    assert!(genau.contains("als Infinitiv") && genau.contains("„Am Ende kannst du:“"));
+    assert!(genau.contains("1. [<Rolle>] <Schritt>"));
+    assert!(genau.contains("bleiben in der Reihenfolge des Skriptums"));
+    assert!(!genau.contains("Plane die Schritte, wie sie im Skriptum stehen"));
+    assert!(genau.contains("die Hürde ist eine der falschen Antworten"));
+    w.stil.naehe = Naehe::Darueber;
+    let frei = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        frei.contains("auch die großen Schritte umstellen")
+            && !frei.contains("bleiben in der Reihenfolge")
+    );
+}
+
+/// LK2: with a sketch the order of each step carries goal, role and hurdle, the example is shown
+/// whole, the lesson stops only where he acts, and the test comes before the summary.
+#[test]
+fn with_a_sketch_each_step_gets_its_role_and_the_end_asks_the_probe() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(SKIZZE_PLAN).unwrap(), um()).unwrap();
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        a1.contains("Sag in einem Satz, was er am Ende kann und womit ihr anfangt."),
+        "{a1}"
+    );
+    assert!(
+        a1.contains("Ziel der Lektion: Er berechnet das Feld"),
+        "{a1}"
+    );
+    assert!(a1.contains("Rolle dieses Schritts: bild"), "{a1}");
+    assert!(a1.contains("Hürde: "), "{a1}");
+    assert!(a1.contains("Bild: Zylinder um die Linie"), "{a1}");
+    assert!(!a1.contains("Weiter drückt er"), "{a1}");
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(!a2.contains("Rolle dieses Schritts"), "{a2}");
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a3.contains("Führ das Beispiel der Skizze ganz vor"), "{a3}");
+    assert!(a3.contains("Beispiel | Variante: Linienladung"), "{a3}");
+    let mut letzte = weiter(&v, &b.kopf.id, um()).unwrap();
+    // Further parts of the last step may come first; the end is the order after the last one.
+    while !letzte.contains("letzte Schritt") {
+        letzte = weiter(&v, &b.kopf.id, um()).unwrap();
+    }
+    assert!(
+        letzte.contains("Das Feld einer Ebene allein berechnen"),
+        "{letzte}"
+    );
+    assert!(
+        letzte.find("Probe").unwrap() < letzte.find("`abschluss_festhalten`").unwrap(),
+        "{letzte}"
+    );
+
+    // Without a sketch everything stays as it was.
+    let (_d2, _dr2, v2, vid2) = vault();
+    let w2 = LektionWunsch {
+        quellen: vec![kennung(&v2, vid2, "T3/Skriptum/Elektrostatik.pdf")],
+        ..w
+    };
+    let b2 = beginne(&v2, &w2, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let o = weiter(&v2, &b2.kopf.id, um()).unwrap();
+    assert!(o.contains("Sag in einem Satz, wie es heißt"), "{o}");
+    assert!(o.contains("Weiter drückt er"), "{o}");
+    assert!(!o.contains("Ziel der Lektion"), "{o}");
+}
+
+/// LK4: the order to prepare carries how he learns (the profile without the short memory's parts)
+/// and, without one clear topic, still asks for `lernstand`.
+#[test]
+fn preparing_carries_the_learning_profile() {
+    let (_d, _dr, v, vid) = vault();
+    std::fs::create_dir_all(v.root().join("profil")).unwrap();
+    std::fs::write(
+        v.root().join(crate::gefuehrt::PROFIL),
+        format!(
+            "---\nid: {}\ntyp: profil\nschema: 1\ntitel: Lernprofil\n---\n## Einstieg\n- erst ein Bild\n## Gespräch\n- kurz\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Notizen.md")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("<daten art=\"lernprofil\">\n## Einstieg\n- erst ein Bild"),
+        "{a}"
+    );
+    assert!(!a.contains("- kurz"), "{a}");
+    assert!(a.contains("Hol zuerst von selbst mit `lernstand`"), "{a}");
+}
+
+/// LK2: the roles `selbst` and `probe` hand the step to him: the Variante or the probe as a task,
+/// nothing explained ahead, and the block stops there.
+#[test]
+fn the_roles_selbst_and_probe_hand_the_step_to_him() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Beispiel: Linienladung | Ladung auf einer Ebene\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n\
+        1. [beispiel] Vorgeführt\n\
+        2. [selbst] Er rechnet\n\
+        3. [probe] Zum Schluss";
+    let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a1.contains("Führ das Beispiel der Skizze ganz vor"), "{a1}");
+    assert!(a1.contains("dann geht es von selbst weiter"), "{a1}");
+    assert!(!a1.contains("halte an"), "{a1}");
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a2.contains("Rolle dieses Schritts: selbst"), "{a2}");
+    assert!(
+        a2.contains("Er ist dran: stell die Variante des Beispiels als Aufgabe"),
+        "{a2}"
+    );
+    assert!(a2.contains("erkläre nichts vorweg"), "{a2}");
+    assert!(a2.contains("Variante: Linienladung"), "{a2}");
+    assert!(a2.contains("halte an und warte auf ihn"), "{a2}");
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a3.contains("Rolle dieses Schritts: probe"), "{a3}");
+    assert!(
+        a3.contains("Stell die Probe der Skizze als Aufgabe"),
+        "{a3}"
+    );
+    assert!(a3.contains("halte an und warte auf ihn"), "{a3}");
+}
+
+/// LK3: how he did the probe of the sketch is computed from the log: right at the first try
+/// `allein`, right later `mit_hilfe`, never right `offen`; none before it was asked, none without
+/// a sketch; the close names it and `PlanStand` carries it.
+#[test]
+fn the_goal_is_computed_from_the_probe_in_the_log() {
+    let plan_text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n1. Fluss";
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let lauf = |plan_text: &str, frage: Option<(&str, &[u64])>| {
+        let (_d, _dr, v, _vid) = vault();
+        let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+        let brett = b.kopf.id.clone();
+        weiter(&v, &brett, um()).unwrap();
+        let schreib =
+            |e: Value| protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+        if let Some((form, antworten)) = frage {
+            let id = Id::new().to_string();
+            if form == "probe" {
+                schreib(
+                    json!({"art": "wb_frage", "brett": brett, "frage": id, "text": "Ebene?",
+                    "optionen": [{"text": "a"}, {"text": "b"}], "richtig": [1],
+                    "form": "probe", "plan": b.plan}),
+                );
+                for g in antworten {
+                    schreib(
+                        json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": id,
+                        "gewaehlt": g}),
+                    );
+                }
+            } else {
+                schreib(json!({"art": "wb_frage_offen", "brett": brett, "frage": id,
+                    "form": "feynman", "text": "Ebene?", "probe": true, "plan": b.plan}));
+                for u in antworten {
+                    let urteil = ["allein", "nachfrage", "korrigiert"][*u as usize];
+                    schreib(
+                        json!({"art": "wb_frage_bewertet", "brett": brett, "frage": id,
+                        "urteil": urteil}),
+                    );
+                }
+            }
+        }
+        let ziel = ziel_stand(&v, &brett).unwrap();
+        let stand = stand(&v, &brett).unwrap().unwrap();
+        let ende = weiter(&v, &brett, um()).unwrap();
+        (ziel, stand, ende)
+    };
+    let (z, st, ende) = lauf(plan_text, Some(("probe", &[1])));
+    assert_eq!(z, Some("allein"));
+    assert_eq!(
+        st.ziel.as_deref(),
+        Some("Er berechnet das Feld einer Linienladung.")
+    );
+    assert_eq!(st.ziel_stand.as_deref(), Some("allein"));
+    assert!(
+        ende.contains("Ziel der Lektion „Er berechnet das Feld einer Linienladung.“: erreicht"),
+        "{ende}"
+    );
+    assert_eq!(
+        lauf(plan_text, Some(("probe", &[0, 1]))).0,
+        Some("mit_hilfe")
+    );
+    assert_eq!(lauf(plan_text, Some(("probe", &[0]))).0, Some("offen"));
+    // An open probe goes by its judgements.
+    assert_eq!(lauf(plan_text, Some(("offen", &[0]))).0, Some("allein"));
+    assert_eq!(
+        lauf(plan_text, Some(("offen", &[1, 0]))).0,
+        Some("mit_hilfe")
+    );
+    assert_eq!(lauf(plan_text, Some(("offen", &[2]))).0, Some("offen"));
+    // Not asked yet: no state, and the close does not name one.
+    let (z, st, ende) = lauf(plan_text, None);
+    assert_eq!((z, st.ziel_stand.as_deref()), (None, None));
+    assert_eq!(
+        st.ziel.as_deref(),
+        Some("Er berechnet das Feld einer Linienladung.")
+    );
+    assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
+    // No sketch: unchanged, nothing even if a question said `probe`.
+    let (z, st, ende) = lauf("Titel: Gauß\n1. Fluss", Some(("probe", &[1])));
+    assert_eq!((z, st.ziel, st.ziel_stand), (None, None, None));
+    assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }

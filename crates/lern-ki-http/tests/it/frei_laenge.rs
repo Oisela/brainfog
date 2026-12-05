@@ -221,3 +221,47 @@ fn vorbereiten_max_tokens_exceeds_frei_and_fits_budget() {
         "{schlimmstenfalls}"
     );
 }
+
+async fn frage_von(frage: &str, antworten: Vec<Vec<Value>>) -> (String, String, Vec<Anfrage>) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("test").unwrap();
+    let a = Attrappe::neu(antworten);
+    let mut live = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut Kasten::default(),
+        &skills::waehle(FREI),
+        "",
+        &[],
+        frage,
+        None,
+        &mut |t| live.push_str(t),
+    )
+    .await
+    .unwrap();
+    (r.text, live, a.anfragen.into_inner().unwrap())
+}
+
+/// RM1: an action asked for gets one sentence, whatever the model says; the
+/// prompt of every turn names the setting.
+#[tokio::test]
+async fn an_action_asked_for_is_cut_after_one_sentence_over_all_rounds() {
+    let runden = || {
+        vec![
+            antwort("Ich schau kurz nach.", Some("{}"), "tool_use"),
+            antwort(
+                "Hier ist es. Es hat zwölf Kapitel. Willst du anfangen?",
+                None,
+                "end_turn",
+            ),
+        ]
+    };
+    let (text, live, anfragen) = frage_von("Öffne das Skriptum", runden()).await;
+    assert_eq!(text, "Ich schau kurz nach.");
+    assert_eq!(live.trim_end(), text);
+    assert!(anfragen[0].system.contains("# Redemenge"));
+    let (text, _, _) = frage_von("Erklär mir das Skriptum", runden()).await;
+    assert!(text.ends_with("Willst du anfangen?"), "{text}");
+}

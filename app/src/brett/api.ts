@@ -66,6 +66,10 @@ export interface Erfahrung {
 export const feedbackKnopf = (brett: string, kachel: string | null, gut: boolean, betrifft: "darstellung" | "erklaerung", text: string) =>
   invoke<Erfahrung | null>("wb_feedback_knopf", { brett, kachel, gut, betrifft, text });
 
+/** KU1: logs his wish to redraw `kachel`; the tile blurs until the tutor's next block. */
+export const ueberarbeite = (brett: string, kachel: string) =>
+  invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite", brett, kachel } }).catch(() => {});
+
 export const whiteboardsListe = () => invoke<Whiteboard[]>("whiteboards_liste");
 /** `cortex` empty: a whiteboard without a Cortex (0.8.11, B5). */
 export const whiteboardAnlegen = (cortex: string) => invoke<BrettKopf>("whiteboard_anlegen", { cortex });
@@ -88,6 +92,10 @@ export const brettLektion = (id: string) => invoke<BrettLektion>("brett_lektion"
 export const loesungsblattLesen = (id: string) => invoke<Loesungsblatt>("loesungsblatt_lesen", { id });
 /** His note with LaTeX at line `zeile` of the sheet (0.8.21, A2b); gives the sheet as written. */
 export const loesungsblattNotiz = (id: string, zeile: string, text: string) => invoke<Loesungsblatt>("loesungsblatt_notiz", { id, zeile, text });
+/** Uncovers the next stage of a prepared sheet (LZ1); counted as help, gives the sheet as written. */
+/** The lines the next click would uncover, of the part the exercise is at (LZ1); writes nothing. */
+export const loesungsblattNaechsteStufe = (id: string) => invoke<string[]>("loesungsblatt_naechste_stufe", { id });
+export const loesungsblattAufdecken = (id: string) => invoke<Loesungsblatt>("loesungsblatt_aufdecken", { id });
 /** Changes his own note, `null` takes it away (0.8.21, A2b). */
 export const loesungsblattNotizAendern = (id: string, notiz: string, text: string | null) =>
   invoke<Loesungsblatt>("loesungsblatt_notiz_aendern", { id, notiz, text });

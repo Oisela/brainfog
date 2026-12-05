@@ -1,4 +1,198 @@
 {
+  "0.8.22": [
+    {
+      "id": "aufgabe-aufs-brett",
+      "titel": "Aufgabe ganz aufs Brett",
+      "satz": "Die ganze Aufgabe steht zuerst auf dem Brett: erst liest du, dann fragst du."
+    },
+    {
+      "id": "theorie-zuerst",
+      "titel": "Theorie zuerst",
+      "satz": "„Theorie zuerst“ ist eine kurze Lektion vor Teil a."
+    },
+    {
+      "id": "loesungsblatt-verdeckt",
+      "titel": "Lösungsblatt verdeckt",
+      "satz": "Das Lösungsblatt ist die Mitte der Übung; die ganze Lösung liegt vorab verdeckt darauf."
+    },
+    {
+      "id": "lektion-laeuft-durch",
+      "titel": "Lektion läuft durch",
+      "satz": "Die Lektion läuft von selbst weiter, ein Knopf hält sie an und lässt sie weiterlaufen."
+    },
+    {
+      "id": "tempo-stimme",
+      "titel": "Tempo auf der Stimme",
+      "satz": "Der Tempo-Regler steuert auch die Stimme und die Pause nach jedem Satz."
+    },
+    {
+      "id": "schieber-bedienbar",
+      "titel": "Schieber bedienbar",
+      "satz": "Die Schieber in den Erklär-Kacheln lassen sich bedienen, und der Tutor sieht ihre Werte."
+    },
+    {
+      "id": "pruefungsfortschritt-uebungen",
+      "titel": "Fortschritt mit Übungen",
+      "satz": "Übungen zählen in den Fortschritt eines Themas, und er folgt Übung und Tafel sofort."
+    },
+    {
+      "id": "tutor-wartet",
+      "titel": "Tutor wartet auf dich",
+      "satz": "Der Tutor wartet, solange du nicht auf dem Brett bist; oben steht „wartet“ oder „Antwort fertig“."
+    },
+    {
+      "id": "uebungen-heute",
+      "titel": "Übungen auf Heute",
+      "satz": "Auf Heute wiederholst du auch Übungen."
+    },
+    {
+      "id": "kachel-neu",
+      "titel": "Von hier weiter",
+      "satz": "Eine Kachel, die neu gezeichnet wird, ist kurz verschwommen; danach geht es mit „Von hier weiter“ weiter."
+    },
+    {
+      "id": "formeln-zusammen",
+      "titel": "Formeln zusammen",
+      "satz": "Formeln, die zusammen gelegt werden, stehen in einer Kachel."
+    },
+    {
+      "id": "lehrskizze-ziel",
+      "titel": "Ziel der Lektion",
+      "satz": "Das Lektion-Fenster zeigt, worauf die Lektion hinaus will."
+    },
+    {
+      "id": "tutor-kuerzer",
+      "titel": "Tutor redet kürzer",
+      "satz": "Bei Aktionen redet der Tutor kürzer, und wie viel er sagt, stellst du selbst ein."
+    },
+    {
+      "id": "start-wenn-fertig",
+      "titel": "Vorbereitung im Hintergrund",
+      "satz": "Eine größere Vorbereitung läuft im Hintergrund, und du startest, sobald sie fertig ist."
+    }
+  ],
+  "0.8.21": [
+    {
+      "id": "vorlesen-pause",
+      "titel": "Vorlesen pausieren",
+      "satz": "Beim Vorlesen hältst du die Stimme mit dem Pause-Knopf an, und sie spricht später ab demselben Wort weiter."
+    },
+    {
+      "id": "uebung-von-vorn",
+      "titel": "Übung von vorn",
+      "satz": "Eine Übung kannst du ganz von vorn beginnen; das Brett wird dabei geleert, der alte Stand bleibt im Verlauf."
+    },
+    {
+      "id": "brett-leeren",
+      "titel": "Brett leeren",
+      "satz": "Ein Knopf leert das ganze Brett, und Rückgängig holt alles zurück."
+    },
+    {
+      "id": "auswahl-rechteck",
+      "titel": "Mehrere Kacheln wählen",
+      "satz": "Mit Shift und Ziehen wählst du alle Kacheln in einem Rechteck und verschiebst oder löschst sie gemeinsam."
+    },
+    {
+      "id": "verbinder-andocken",
+      "titel": "Pfeile docken an",
+      "satz": "Pfeile zwischen Kacheln docken an einer der vier Seiten an."
+    },
+    {
+      "id": "statusleiste",
+      "titel": "Statusleiste oben",
+      "satz": "Oben in der Mitte siehst du, was gerade läuft: Vorbereitungen, die offene Übung und eine laufende Aufnahme."
+    },
+    {
+      "id": "mikrofon-pegel",
+      "titel": "Mikrofon-Pegel",
+      "satz": "Bei Diktat, Live-Modus und Sprach-Feedback siehst du den Pegel, und kommt kein Ton an, sagt dir ein Hinweis Bescheid."
+    },
+    {
+      "id": "karten-stimme",
+      "titel": "Karten mit Stimme",
+      "satz": "Karteikarten beantwortest du im Tutor und beim Wiederholen auch mit der Stimme."
+    },
+    {
+      "id": "dateien-app-oben",
+      "titel": "Dateien aufgeräumt",
+      "satz": "In Dateien stehen Lektionen, Applets und Whiteboards oben, und ein Doppelklick öffnet ein Whiteboard."
+    },
+    {
+      "id": "tiefe-der-stunde",
+      "titel": "Tiefe der Stunde",
+      "satz": "Vor einer Stunde wählst du, wie tief der Tutor gehen soll."
+    },
+    {
+      "id": "quellen-rang",
+      "titel": "Wichtigste Quelle zuerst",
+      "satz": "Je Fach legst du fest, welche Quellen zuerst zählen, etwa das Skriptum vor den Folien, und der Tutor schaut dort zuerst nach."
+    },
+    {
+      "id": "budget-beginn",
+      "titel": "Budget und Guthaben",
+      "satz": "Den Beginn des Budget-Zeitraums wählst du selbst, und du siehst das Guthaben je Anbieter."
+    },
+    {
+      "id": "verbindung-wechseln",
+      "titel": "Nächste Verbindung bei Limit",
+      "satz": "Ist ein Anbieter am Limit, wechselt die App von selbst zur nächsten Verbindung."
+    },
+    {
+      "id": "modell-je-lektion",
+      "titel": "Modell je Lektion",
+      "satz": "Für jede Lektion wählst du Modell und Denkstufe."
+    },
+    {
+      "id": "fachwoerter",
+      "titel": "Fachwörter für die Spracherkennung",
+      "satz": "In den Einstellungen unter Sprache kannst du Fachwörter des Fachs an die Spracherkennung geben, gegen etwa 20 % Aufpreis."
+    },
+    {
+      "id": "tafel-vorlagen",
+      "titel": "Tafel-Vorlagen mit Beispiel",
+      "satz": "Im Reiter Tafel zeigt jede Vorlage auf Knopfdruck ein Beispiel, neu ist die Vorlage Skizze mit Achsen."
+    },
+    {
+      "id": "lektionsliste",
+      "titel": "Lektionsliste geordnet",
+      "satz": "Die Lektionsliste ist nach Thema gruppiert und filtert nach offenen Lektionen und Altaufgaben."
+    },
+    {
+      "id": "schreib-coach",
+      "titel": "Schreib-Coach",
+      "satz": "Beim Schreiben überdenkt der Coach deinen Text mit Anmerkungen; Auftrag und Üben stehen am Rand der Seite."
+    },
+    {
+      "id": "schreibt-woerter",
+      "titel": "Tutor schreibt",
+      "satz": "Während der Tutor schreibt, zählt die Zeile die Wörter mit, und das Schild geht danach zurück."
+    },
+    {
+      "id": "vorige-version-taste",
+      "titel": "Vorige Version beim Start",
+      "satz": "Hältst du beim Start die Umschalttaste, geht die App auf die vorige Version zurück."
+    },
+    {
+      "id": "live-sichtbar",
+      "titel": "Live-Modus sichtbar",
+      "satz": "Ist Live an, ist der Knopf farbig mit pulsierendem Punkt, und oben steht „Live“; ein Klick dort beendet ihn."
+    },
+    {
+      "id": "statuszeile-tutor",
+      "titel": "Was der Tutor gerade tut",
+      "satz": "Die Statuszeile sagt, was der Tutor gerade tut."
+    },
+    {
+      "id": "formeln-eine-kachel",
+      "titel": "Formeln zusammen",
+      "satz": "Formeln, die der Tutor zusammen erklärt, stehen in einer Kachel."
+    },
+    {
+      "id": "schreiben-titel",
+      "titel": "Schreiben ohne Titelfeld",
+      "satz": "Beim Schreiben gibt es kein eigenes Titelfeld mehr."
+    }
+  ],
   "0.8.20": [
     {
       "id": "lernstand-zuruecksetzen",

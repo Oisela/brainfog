@@ -317,6 +317,15 @@ pub fn faecher_uebersicht_am(state: &AppState, heute: NaiveDate) -> Result<Ueber
     with_vault(state, |v| uebersicht::faecher(v, heute))
 }
 
+/// [`faecher_uebersicht_am`] for the app: what was learned at the whiteboard shows as a stage
+/// too (PF1). The plain function stays for the callers that mean the stage events only.
+pub fn faecher_uebersicht_jetzt(
+    state: &AppState,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Uebersicht, String> {
+    with_vault(state, |v| uebersicht::faecher_mit_tafel(v, jetzt))
+}
+
 /// The "bereit" ring of every subject with an exam date (0.8.5 K2, 0.8.7 A2).
 pub fn faecher_bereit_am(
     state: &AppState,
@@ -1201,7 +1210,7 @@ async fn anhang_bild(
 // async for the same reason as above: the overview walks every object in the vault.
 #[tauri::command]
 async fn faecher_uebersicht(state: State<'_, AppState>) -> Result<Uebersicht, String> {
-    faecher_uebersicht_am(&state, Local::now().date_naive())
+    faecher_uebersicht_jetzt(&state, Local::now().fixed_offset())
 }
 
 #[tauri::command]
@@ -1851,10 +1860,14 @@ pub fn run() {
             brett::brett_lektion,
             brett::loesungsblatt_lesen,
             brett::loesungsblatt_pdf_speichern,
+            brett::loesungsblatt_aufdecken,
+            brett::loesungsblatt_naechste_stufe,
             brett::loesungsblatt_notiz,
             brett::loesungsblatt_notiz_aendern,
             brett::wb_protokoll,
             brett::wb_feedback_knopf,
+            brett::wb_ueberarbeitung,
+            brett::wb_ab_kachel,
             brett::whiteboards_liste,
             brett::whiteboard_umbenennen,
             einsortieren::whiteboard_einsortieren,
@@ -1973,6 +1986,8 @@ pub fn run() {
             tutor::quelle_text_ablegen,
             tutor::tutor_budget,
             tutor::tutor_budget_setzen,
+            tutor::tutor_redemenge,
+            tutor::tutor_redemenge_setzen,
             tutor::tutor_zeitraum_start_setzen,
             tutor::tutor_budget_verbindung_setzen,
             tutor_frei::tutor_frei_stand,
@@ -2009,6 +2024,10 @@ pub fn run() {
             tutor_lektion::tutor_vorbereitung_stand,
             tutor_lektion::tutor_vorbereitungen,
             tutor_lektion::tutor_vorbereitung_weg,
+            tutor_lektion::tutor_halt_beginne,
+            tutor_lektion::tutor_halt_ende,
+            tutor_lektion::tutor_halt_weg,
+            tutor_lektion::tutor_halt_offen,
             tutor_uebung::tutor_uebung_go,
             tutor_uebung::tutor_uebung_weiter,
             tutor_uebung::tutor_uebung_hilfe,
@@ -2109,6 +2128,7 @@ pub fn run() {
             live::live_stopp,
             live::stimme_sprich,
             live::stimme_still,
+            live::tempo_setze,
             live::stimme_pause,
             live::stimme_vorbereiten,
             live::stimme_vorladen,
@@ -2191,6 +2211,7 @@ pub fn run() {
             pruefungsbereich::mini_antworten,
             pruefungsbereich::mini_beenden,
             steuerung::steuerung_lage,
+            steuerung::uebungen_wiederholen,
             steuerung::steuerung_probe,
             steuerung::stunde_start,
             kette::steuerung_kette,
