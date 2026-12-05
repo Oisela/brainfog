@@ -16,7 +16,15 @@ import {
   type Tooltip,
   type ViewUpdate,
 } from "@codemirror/view";
-import { schreibenMarken, schreibenSprung, type SchreibMarke, type SchreibMarken } from "./api";
+import {
+  schreibenEigenesWort,
+  schreibenKi,
+  schreibenMarken,
+  schreibenSprung,
+  type KiStand,
+  type SchreibMarke,
+  type SchreibMarken,
+} from "./api";
 import {
   KLASSE,
   bestaetigtMit,
@@ -32,6 +40,7 @@ import {
   schweizerSs,
   stelleEnde,
   sprungTaste,
+  woerterKi,
   type Reparatur,
 } from "./reparatur";
 import type { Stufe } from "./stufe";
@@ -120,8 +129,18 @@ export interface CoachSteuerung {
   setzeStufe(s: Stufe): void;
 }
 
-/** `melde`: the marks after every check (coach line), `null` when the coach is off. */
-export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): CoachSteuerung {
+/** Rounds of AI work in a row; the page asks a few sentences at a time and stops after this many. */
+const KI_RUNDEN = 6;
+
+/**
+ * `melde`: the marks after every check (coach line), `null` when the coach is off.
+ * `meldeKi`: what the last AI round did (line), `null` when nothing is asked.
+ */
+export function coach(
+  start: Stufe,
+  melde: (m: SchreibMarken | null) => void,
+  meldeKi: (k: KiStand | null) => void = () => {},
+): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
   // A function, not a narrowed variable: the stage may change while an answer is on its way.
@@ -135,10 +154,23 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
     uhr = 0;
     ruhe = 0;
     gruen = 0;
+    kiLaeuft = false;
+    /** The text an AI round failed for: not asked again until the text changes. */
+    kiFehlerBei: string | null = null;
 
     constructor(readonly view: EditorView) {
       aktiv = this;
       this.plane();
+      this.ruheStart();
+    }
+
+    /** Without typing the text counts as paused: an opened text is asked once, too. */
+    ruheStart() {
+      clearTimeout(this.ruhe);
+      this.ruhe = window.setTimeout(() => {
+        this.idle = true;
+        void this.pruefe();
+      }, RUHE_MS);
     }
 
     /** The spot being repaired, highlighted while it grows and shrinks with typing. */
@@ -170,6 +202,7 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
       if (aus()) {
         this.view.dispatch({ effects: setzeMarken.of([]) });
         melde(null);
+        meldeKi(null);
         return;
       }
       // A repair in progress: the marks stay as they are until it ends (the draft pauses too).
@@ -177,12 +210,43 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
       const text = this.text;
       const sel = this.view.state.selection.main;
       try {
-        const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs());
+        const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs(), stufe === "saetze");
         if (nr !== this.nr || aktiv !== this || this.text !== text || aus()) return;
         this.view.dispatch({ effects: setzeMarken.of(m.marken) });
         melde(m);
+        if (this.idle) void this.kiRunden(text);
       } catch {
         // Without an answer the marks stay as they were; writing goes on.
+      }
+    }
+
+    /**
+     * The AI work, only when he has paused (a word or sentence is done then). The answers stay in
+     * the app; every round that brought something asks for the marks again. Typing ends it: the
+     * answers belong to a text that is gone.
+     */
+    async kiRunden(text: string) {
+      const woerter = woerterKi();
+      const saetze = stufe === "saetze";
+      if (this.kiLaeuft || this.rep || aus() || (!woerter && !saetze) || this.kiFehlerBei === text) return;
+      this.kiLaeuft = true;
+      try {
+        for (let i = 0; i < KI_RUNDEN; i++) {
+          const sel = this.view.state.selection.main;
+          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter);
+          if (aktiv !== this || this.text !== text || aus()) return;
+          if (k.fehler) this.kiFehlerBei = text;
+          meldeKi(k);
+          if (k.fehler || k.gefragt === 0) return;
+          const m = await schreibenMarken(text, sel.empty ? sel.head : null, true, schweizerSs(), saetze);
+          if (aktiv !== this || this.text !== text || aus() || this.rep) return;
+          this.view.dispatch({ effects: setzeMarken.of(m.marken) });
+          melde(m);
+        }
+      } catch {
+        this.kiFehlerBei = text;
+      } finally {
+        this.kiLaeuft = false;
       }
     }
 
@@ -210,11 +274,7 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
       }
       if (u.docChanged) {
         this.idle = false;
-        clearTimeout(this.ruhe);
-        this.ruhe = window.setTimeout(() => {
-          this.idle = true;
-          void this.pruefe();
-        }, RUHE_MS);
+        this.ruheStart();
       }
       if (u.docChanged || u.selectionSet) this.plane();
     }
@@ -232,7 +292,7 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
         const sel = this.view.state.selection.main;
         const rep = this.rep;
         const cursor = nochmal || !sel.empty ? null : sel.head;
-        const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs());
+        const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), stufe === "saetze");
         const { marken } = antwort;
         const m = await schreibenSprung(marken, nochmal && rep ? rep.start : sel.from, nochmal);
         if (!m || this.text !== text || aktiv !== this) return;
@@ -258,7 +318,7 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
       if (!typed.trim()) return;
       this.beschaeftigt = true;
       try {
-        const antwort = await schreibenMarken(text, null, true, schweizerSs());
+        const antwort = await schreibenMarken(text, null, true, schweizerSs(), stufe === "saetze");
         const { marken } = antwort;
         // Typing meanwhile wins: this result is about a text that is gone.
         if (this.rep !== r || this.text !== text) return;
@@ -301,11 +361,34 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
       this.plane(true);
     }
 
+    /** „Ja“ at a misspelled word: it is right; it joins the own words and the mark is gone. */
+    async wortStimmt() {
+      const r = this.rep;
+      if (!r || r.art !== "wort" || this.beschaeftigt) return;
+      this.beschaeftigt = true;
+      try {
+        await schreibenEigenesWort(reparaturText(r, this.text), true);
+        if (this.rep !== r) return;
+        this.rep = null;
+        this.view.dispatch({
+          selection: { anchor: Math.min(heimNach(r, reparaturText(r, this.text).length), this.view.state.doc.length) },
+          effects: setzeTipp.of(null),
+        });
+        this.plane(true);
+      } catch {
+        // Not saved: the mark stays, he can press again.
+      } finally {
+        this.beschaeftigt = false;
+      }
+    }
+
     taste(e: KeyboardEvent): boolean {
       if (e.isComposing || aus()) return false;
       const sprung = istSprung(e, sprungTaste());
       const r = this.rep;
-      if (r) {
+      // „Das Wort stimmt“ is its own action at the red mark, not the Ja key (that one is for moving).
+      if (r && !r.typed && e.key === "Enter" && e.ctrlKey) void this.wortStimmt();
+      else if (r) {
         if (e.key === "Escape") this.abbrechen();
         else if (sprung && !r.typed) void this.springe(true);
         else if (sprung || bestaetigtMit(r, e.key)) void this.bestaetige();
@@ -351,8 +434,10 @@ export function coach(start: Stufe, melde: (m: SchreibMarken | null) => void): C
       const c = aktiv;
       if (!c) return;
       c.rep = null;
+      c.kiFehlerBei = null;
       c.view.dispatch({ effects: setzeTipp.of(null) });
       c.plane(true);
+      c.ruheStart();
     },
   };
 }

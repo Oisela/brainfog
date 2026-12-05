@@ -1,4 +1,4 @@
-import type { SchreibMarken, SchreibZaehlung } from "./api";
+import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import { STUFEN, markenText, woerterText, type Stufe } from "./stufe";
 
@@ -7,6 +7,8 @@ interface Props {
   onStufe: (s: Stufe) => void;
   zaehlung: SchreibZaehlung | null;
   marken: SchreibMarken | null;
+  /** The last round of AI work; `null` before the first. */
+  ki?: KiStand | null;
 }
 
 /**
@@ -14,7 +16,7 @@ interface Props {
  * (feature 1). "Überdenken" and "Auftrag" come with the next pieces (A4, A5), each with its own
  * control here; nothing stands in the line before it works.
  */
-export function CoachZeile({ stufe, onStufe, zaehlung, marken }: Props) {
+export function CoachZeile({ stufe, onStufe, zaehlung, marken, ki = null }: Props) {
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
@@ -49,6 +51,11 @@ export function CoachZeile({ stufe, onStufe, zaehlung, marken }: Props) {
         <span className="klein gedaempft" data-testid="coach-ohne-liste">
           Ohne Wortliste nur Satzzeichen und Satzanfang. Liste bauen: <code>scripts/wortliste/laden.sh</code>
           {marken.fehler && ` (${marken.fehler})`}
+        </span>
+      )}
+      {an && ki?.fehler && (
+        <span className="klein gedaempft" role="status" data-testid="coach-ki">
+          KI: {ki.fehler}
         </span>
       )}
       <span className="schreiben-frei" />

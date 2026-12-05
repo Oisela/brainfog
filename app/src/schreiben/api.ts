@@ -20,8 +20,42 @@ export interface SchreibMarken {
 }
 
 /** `cursor`: the word being written is not judged or marked; `null` checks everything (confirming). */
-export function schreibenMarken(text: string, cursor: number | null, idle: boolean, ss: boolean): Promise<SchreibMarken> {
-  return invoke<SchreibMarken>("schreiben_marken", { text, cursor, idle, ss });
+export function schreibenMarken(
+  text: string,
+  cursor: number | null,
+  idle: boolean,
+  ss: boolean,
+  saetze = false,
+): Promise<SchreibMarken> {
+  return invoke<SchreibMarken>("schreiben_marken", { text, cursor, idle, ss, saetze });
+}
+
+/** What one round of AI work did; `gefragt` 0 means nothing is left to ask. Never rejects for a missing connection: `fehler` says why. */
+export interface KiStand {
+  gefragt: number;
+  kosten_usd: number;
+  fehler: string | null;
+}
+
+/** One round: the unknown words (`woerter`) and the finished sentences (`saetze`) go to the AI, the answers are kept in the app until the next marks. */
+export function schreibenKi(
+  text: string,
+  cursor: number | null,
+  idle: boolean,
+  saetze: boolean,
+  woerter: boolean,
+): Promise<KiStand> {
+  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter });
+}
+
+/** The own words of this vault, sorted. */
+export function schreibenEigeneWoerter(): Promise<string[]> {
+  return invoke<string[]>("schreiben_eigene_woerter");
+}
+
+/** „Das Wort stimmt“ (`an`) or taking it out of the own words again. */
+export function schreibenEigenesWort(wort: string, an: boolean): Promise<void> {
+  return invoke<void>("schreiben_eigenes_wort", { wort, an });
 }
 
 /** The mark the jump key selects, seen from `von`; `nochmal`: the key again without typing. */
