@@ -5,6 +5,30 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["zeiger"],
+  "examples": [
+    {
+      "titel": "Interferenz zweier Teilwellen",
+      "formel": "$E_\\text{ges} = E_1 + E_2$",
+      "modus": "kette",
+      "summe": true,
+      "r_max": 2.5,
+      "einheit": "V",
+      "zeiger": [
+        {
+          "name": "E_1",
+          "betrag": 1.0,
+          "winkel_grad": 0,
+          "farbe": "accent"
+        },
+        {
+          "name": "E_2",
+          "betrag": 1.0,
+          "winkel_grad": 60,
+          "farbe": "orange"
+        }
+      ]
+    }
+  ],
   "properties": {
     "titel": {
       "type": "string",

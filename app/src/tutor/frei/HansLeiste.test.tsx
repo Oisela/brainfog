@@ -789,18 +789,35 @@ describe("Hans' bar", () => {
   });
 
   // L11 (feedback 2. 12.): in Dateien an answer read aloud had no board sentence, so pause stayed off.
-  it("stops an answer read aloud in Dateien, and nothing stays paused", async () => {
-    const schweige = vi.spyOn(leiste, "schweige").mockImplementation(() => {});
+  // VP1: it pauses the voice on its word instead of stopping it.
+  it("pauses an answer read aloud in Dateien, and the board stays as it is", async () => {
+    const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => {});
     await zeige(null, "dateien");
     const pause = () => box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
     expect(pause().disabled).toBe(true);
     await act(async () => chat.setze({ stimme: "spricht" }));
     expect(pause().disabled).toBe(false);
     await act(async () => pause().click());
-    expect(schweige).toHaveBeenCalledTimes(1);
+    expect(pausiere).toHaveBeenCalledTimes(1);
     expect(chat.zustand().angehalten).toBe(false);
     expect(freiSteuerung.gestoppt).toBeNull();
     await act(async () => chat.setze({ stimme: null }));
+  });
+
+  // VP1 (test 5. 12.): an answer read aloud while the board is held showed "Weiter"; two presses to stop it.
+  it("shows pause while an answer is read aloud over a held board, and one press pauses the voice", async () => {
+    const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => {});
+    await zeige(null, "tutor");
+    await act(async () => chat.setze({ angehalten: true, stimme: "spricht" }));
+    const knopf = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => knopf.click());
+    expect(pausiere).toHaveBeenCalledTimes(1);
+    expect(chat.zustand().angehalten).toBe(true);
+    // The voice done, the button shows the held board again.
+    await act(async () => chat.setze({ stimme: null }));
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).not.toBeNull();
+    await act(async () => chat.setze({ angehalten: false }));
   });
 
   it("takes parts of other pieces into its slots, in their order, and shows the gear elsewhere only when filled", async () => {

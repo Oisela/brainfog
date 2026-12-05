@@ -185,6 +185,8 @@ export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
 export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach: string | null; blatt: string | null }) {
   const z = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const c = useSyncExternalStore(chat.abonniere, chat.zustand, chat.zustand);
+  const pausiert = () => leiste.zustand().pausiert;
+  const stimmePausiert = useSyncExternalStore(leiste.abonniere, pausiert, pausiert);
   const neueStriche = useSyncExternalStore(abonniereStift, hatNeueStriche, hatNeueStriche);
   useFreiStand(freiSteuerung);
   const belegt = useTutorBelegt();
@@ -486,6 +488,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const kannAnhalten = (laeuft && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
   // The tempo belongs to the whiteboard; elsewhere the gear shows only once a piece fills it.
   const hatZahnrad = ansicht === "tutor" || gefuellt("zahnrad");
+  // The button shows what plays (VP1): an answer read aloud while the board is held (a question in
+  // between) or without a board is the voice's, so it pauses the voice instead of showing "Weiter".
+  const nurStimme = (c.stimme === "spricht" || stimmePausiert) && !laeuft && (c.angehalten || !c.satz);
+  const zeigtWeiter = nurStimme ? stimmePausiert : c.angehalten;
 
   return (
     <div className={`hans-unten${seite ? " hans-seite" : ""}${stellung === "links" ? " hans-links" : ""}${dateienSpalteZu ? " hans-spalte-zu" : ""}${mitHans ? "" : " hans-ohne"}`} ref={wurzel}>
@@ -872,14 +878,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <button
                 type="button"
                 className="tutor-symbol"
-                aria-label={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
-                title={c.angehalten ? "Weiter abspielen" : "Tutor anhalten"}
-                aria-pressed={c.angehalten}
+                aria-label={zeigtWeiter ? "Weiter abspielen" : "Tutor anhalten"}
+                title={zeigtWeiter ? "Weiter abspielen" : "Tutor anhalten"}
+                aria-pressed={zeigtWeiter}
                 // Always there, so nothing beside it moves when the tutor starts.
                 disabled={!kannAnhalten}
                 onClick={() => {
-                  // Only the voice to hold: it stops, and nothing stays paused that the next answer would meet.
-                  if (!c.angehalten && !c.satz && !laeuft) return leiste.schweige();
+                  // Only the voice to hold (VP1): it pauses on its word and goes on from there; the
+                  // next answer meets nothing paused, because the pause ends with the voice.
+                  if (nurStimme) return leiste.pausiere();
                   freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
                   if (c.angehalten) chat.setze({ angehalten: false });
                   else {
@@ -888,7 +895,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   }
                 }}
               >
-                <SymbolBild name={c.angehalten ? "weiter" : "pause"} />
+                <SymbolBild name={zeigtWeiter ? "weiter" : "pause"} />
               </button>
               <button
                 type="submit"

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { useVerlauf } from "./api";
+import { tauriBrettApi, useVerlauf } from "./api";
+import { leereBrett } from "./leeren";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
 import { ansatzStand, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
@@ -105,6 +106,46 @@ export function UebungZeitdruck({ ansicht }: Plaetze["rechts"]) {
     <button type="button" className="hans-knopf-leise uebung-zeitdruck" disabled={laeuft} title="Die ganze Lösung dieser Aufgabe, sofort" onClick={() => void uebungFrage(brett, "zeitdruck")}>
       Zeitdruck
     </button>
+  );
+}
+
+/**
+ * „Von vorn“ (UE7): the exercise goes back to its first part, the board is cleared (WB1, one
+ * "Rückgängig" brings the tiles back) and the tutor's talk of the exercise starts empty. The old
+ * run stays in the log. A second press confirms, so a stray tap does not throw the work away.
+ */
+export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
+  const { brett, laeuft } = useUebung(ansicht);
+  const [sicher, setSicher] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  useEffect(() => setSicher(false), [brett]);
+  if (!brett) return null;
+  const los = async () => {
+    setSicher(false);
+    setFehler(null);
+    try {
+      await uebungApi.vonVorn(brett);
+      await leereBrett(tauriBrettApi, brett);
+      await freiSteuerung.lade();
+      await plan.lies(brett);
+    } catch (e) {
+      setFehler(String(e));
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="hans-knopf-leise uebung-von-vorn"
+        disabled={laeuft}
+        title={sicher ? "Noch einmal drücken: Übung und Whiteboard von vorn" : "Die Übung ganz neu anfangen, das Whiteboard wird geleert"}
+        onClick={() => (sicher ? void los() : setSicher(true))}
+        onBlur={() => setSicher(false)}
+      >
+        {sicher ? "Wirklich von vorn?" : "Von vorn"}
+      </button>
+      {fehler && <span className="fehler">{fehler}</span>}
+    </>
   );
 }
 
@@ -320,3 +361,4 @@ fuelle("knoepfe", UebungZumBlatt, 1);
 fuelle("marke", UebungPdf);
 fuelle("rechts", UebungTheorie);
 fuelle("rechts", UebungZeitdruck, 1);
+fuelle("rechts", UebungVonVorn, 2);

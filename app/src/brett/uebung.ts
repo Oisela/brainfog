@@ -41,6 +41,8 @@ export const uebungApi = {
   erklaeren: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_erklaeren", { brett, kontext, kanal: kanal(stueck) }),
   /** 0.8.21, A2b: not explaining it, counted without a word. */
   erklaerenUeberspringen: (brett: string) => invoke<void>("tutor_uebung_erklaeren_ueberspringen", { brett }),
+  /** UE7: the plan starts again under a new ID, the tutor's talk of this board starts empty; the new plan ID. */
+  vonVorn: (brett: string) => invoke<string>("tutor_uebung_von_vorn", { brett }),
   imChat: () => invoke<UebungImChat | null>("tutor_uebung_im_chat"),
 };
 

@@ -250,7 +250,7 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
     // 0.8.21, A2a: "Hilfe" in the row of buttons of Hans' bar, "Theorie" and small "Zeitdruck" beside the field.
     expect(document.querySelector('[data-platz="feld"]')?.textContent).toBe("");
     expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("Hilfe");
-    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("TheorieZeitdruck");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("TheorieZeitdruckVon vorn");
     await klick("Hilfe");
     expect(aufrufe("tutor_uebung_hilfe")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     await klick("Theorie");
@@ -648,6 +648,23 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     await klick("Zeitdruck");
     expect(aufrufe("tutor_uebung_zeitdruck")).toEqual([expect.objectContaining({ brett: "B1", kontext: expect.objectContaining({ brett: expect.objectContaining({ id: "B1" }) }) })]);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("UE7: „Von vorn“ asks twice, then the core starts the plan again, the board is cleared and the chat reloads", async () => {
+    befehle.tutor_uebung_von_vorn = () => "P2";
+    befehle.brett_lesen = () => ({ id: "B1", elemente: [{ id: "K1", art: "text", text: "x" }], verbindungen: [] });
+    await zeige([schritt()]);
+    await klick("Von vorn");
+    expect(aufrufe("tutor_uebung_von_vorn")).toHaveLength(0);
+    expect(knopf("Wirklich von vorn?")).toBeDefined();
+    await klick("Wirklich von vorn?");
+    expect(aufrufe("tutor_uebung_von_vorn")).toEqual([{ brett: "B1" }]);
+    const weg = ruf.mock.calls.filter((c) => c[0] === "brett_anhaengen" && JSON.stringify(c[1]).includes("brett_weg"));
+    expect(weg).toHaveLength(1);
+    // The order: the plan first, then the board; the chat is read again after both.
+    const namen = ruf.mock.calls.map((c) => c[0]);
+    expect(namen.indexOf("tutor_uebung_von_vorn")).toBeLessThan(namen.indexOf("brett_anhaengen"));
+    expect(namen.lastIndexOf("tutor_frei_stand")).toBeGreaterThan(namen.indexOf("brett_anhaengen"));
   });
 
   it("„Ansatz sagen“ opens no second field: it puts the cursor into the one field of the tutor window (F1, finding 3)", async () => {

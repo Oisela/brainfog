@@ -1060,6 +1060,27 @@ fn a_refused_change_leaves_the_tafel_as_it_was() {
 }
 
 #[test]
+fn every_template_shows_its_example_once() {
+    let (_d, v) = beispiel_vault();
+    let keys: Vec<String> = vorlagen(&v).unwrap().into_iter().map(|i| i.key).collect();
+    assert_eq!(
+        keys,
+        ["funktion", "herleitung", "skizze", "whiteboard", "zeiger"]
+    );
+    for key in &keys {
+        let t = beispiel(&v, key, jetzt()).unwrap_or_else(|e| panic!("{key}: {e}"));
+        assert!(t.titel.starts_with("Beispiel: "), "{}", t.titel);
+        assert_eq!(t.vorlage.as_deref(), Some(key.as_str()));
+        // Asked again, the same tafel comes back: no new one per click.
+        assert_eq!(beispiel(&v, key, jetzt()).unwrap().id, t.id);
+    }
+    assert_eq!(liste(&v, None).unwrap().len(), keys.len());
+    let (_, befunde) = pruefe(&v).unwrap();
+    assert!(befunde.is_empty(), "{befunde:?}");
+    assert!(beispiel(&v, "gibts-nicht", jetzt()).is_err());
+}
+
+#[test]
 fn carrying_on_takes_a_new_topic_and_nodes_or_keeps_the_old_ones() {
     let (_d, v, thema, knoten) = vault();
     let t = schreiben(&v, &neu_html(&v, "<p>eins</p>").unwrap()).unwrap();
