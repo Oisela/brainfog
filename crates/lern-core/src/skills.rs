@@ -1070,6 +1070,7 @@ mod tests {
                 "uebung_zeitdruck",
                 "uebung_erklaeren",
                 "uebung_teilaufgaben",
+                "rechnen",
                 "loesungsblatt_hinweis",
                 "lektion_starten",
                 "tutor_sitzung_eintragen"
