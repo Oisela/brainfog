@@ -2104,6 +2104,7 @@ pub fn run() {
             live::live_stopp,
             live::stimme_sprich,
             live::stimme_still,
+            live::tempo_setze,
             live::stimme_vorbereiten,
             live::stimme_vorladen,
             meine_feedbacks::feedback_liste,

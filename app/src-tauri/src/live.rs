@@ -1404,6 +1404,58 @@ impl Ausgabe for Wiedergabe {
     }
 }
 
+/// The tempo of the slider (0.5 to 2, `f32` bits), kept here so the voice reads it for every chunk.
+static SPRECH_TEMPO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// How fast the voice speaks right now: 1 is as the voice made it, 2 twice as fast.
+#[cfg(feature = "sprache")]
+pub fn sprech_tempo() -> f64 {
+    f64::from(f32::from_bits(
+        SPRECH_TEMPO.load(std::sync::atomic::Ordering::Relaxed),
+    ))
+}
+
+/// The slider moved: the voice follows from the next chunk on. Values outside 0.5 to 2 are cut.
+pub fn setze_sprech_tempo(wert: f64) {
+    let wert = if wert.is_finite() {
+        wert.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    SPRECH_TEMPO.store(
+        (wert as f32).to_bits(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use super::*;
+
+    #[test]
+    fn the_slider_value_is_cut_to_half_to_double() {
+        for (ein, aus) in [
+            (1.0, 1.0),
+            (0.1, 0.5),
+            (7.0, 2.0),
+            (1.5, 1.5),
+            (f64::NAN, 1.0),
+        ] {
+            setze_sprech_tempo(ein);
+            let jetzt = f64::from(f32::from_bits(
+                SPRECH_TEMPO.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            assert!((jetzt - aus).abs() < 1e-6, "{ein}: {jetzt}");
+        }
+        setze_sprech_tempo(1.0);
+    }
+}
+
+#[tauri::command]
+pub fn tempo_setze(wert: f64) {
+    setze_sprech_tempo(wert);
+}
+
 /// Where the voice's samples go, at the rate of the device.
 #[cfg(feature = "sprache")]
 pub type Ton = Box<dyn FnMut(&[f32]) + Send>;
@@ -1497,12 +1549,21 @@ where
         }
         neu
     };
+    // The tempo slider speeds the voice up or slows it down without changing the pitch (TP1). It
+    // is read for every chunk, so a move of the slider works in the middle of a sentence.
+    let streck = Arc::new(Mutex::new(lern_sprache::strecken::Strecker::neu(
+        ausgabe.rate(),
+    )));
     let ton: Ton = {
         let ausgabe = Arc::clone(&ausgabe);
         let abbruch = Arc::clone(&abbruch);
+        let streck = Arc::clone(&streck);
         Box::new(move |pcm: &[f32]| {
             if !abbruch.gesetzt() {
-                ausgabe.gib(pcm)
+                let aus = sperre(&streck).schiebe(pcm, sprech_tempo());
+                if !aus.is_empty() {
+                    ausgabe.gib(&aus);
+                }
             }
         })
     };
@@ -1521,6 +1582,10 @@ where
         // What came of a failed sentence does not play on.
         abbruch.setze();
     } else if !abbruch.gesetzt() {
+        let rest = sperre(&streck).beende(sprech_tempo());
+        if !rest.is_empty() {
+            ausgabe.gib(&rest);
+        }
         ausgabe.freigeben();
     }
     let (weiter, uebergeben) = tokio::sync::oneshot::channel();
