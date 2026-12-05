@@ -1390,3 +1390,72 @@ fn cards_rest_while_paused_and_come_spread_after_resuming() {
     }
     assert_eq!(vorher, ids.len());
 }
+
+#[test]
+fn by_voice_only_cards_that_can_be_said_come_and_each_once() {
+    use super::stimme::{bewerten_stimme, naechste, Aktion};
+    let f = fix(None);
+    let begriff = f
+        .knoten(
+            "Loch: negative effektive Masse",
+            "begriff",
+            "aussage: 'Fehlendes Elektron.'\n",
+            "Oberkante.",
+        )
+        .to_string();
+    let zweiter = f
+        .knoten("Phonon", "begriff", "aussage: 'Gitterschwingung.'\n", "")
+        .to_string();
+    let formel = f.knoten("Leitfähigkeit", "formel", "", "$$\\sigma = ne^2\\tau/m$$");
+    let jetzt = um("2026-10-30", "18:00");
+
+    // A dry run shows the card and opens nothing.
+    let v = naechste(&f.v, None, Aktion::Vorschau, jetzt).unwrap();
+    assert!(v.sitzung.is_none() && v.karte.is_some());
+    assert!(reviews(&f.v).unwrap().events.is_empty());
+    // The formula stays for the screen; opening the round only happens for a card to say.
+    let r = naechste(&f.v, None, Aktion::Naechste, jetzt).unwrap();
+    assert_eq!(r.am_bildschirm, 1);
+    assert_eq!(r.uebrig, 1);
+    let sitzung = r.sitzung.clone().unwrap();
+    let erste = r.karte.unwrap();
+    assert!(erste.id == begriff || erste.id == zweiter);
+    assert!(!erste.antwort.contains('$') && erste.id != formel.to_string());
+
+    // Graded: it does not come again, not even after "Again".
+    bewerten_stimme(&f.v, &sitzung, &erste.id, 1, jetzt).unwrap();
+    assert!(bewerten_stimme(&f.v, &sitzung, &erste.id, 3, jetzt).is_err());
+    let r = naechste(&f.v, Some(&sitzung), Aktion::Naechste, jetzt).unwrap();
+    let zweite = r.karte.unwrap();
+    assert_ne!(zweite.id, erste.id);
+    assert_eq!(r.uebrig, 0);
+    bewerten_stimme(&f.v, &sitzung, &zweite.id, 3, jetzt).unwrap();
+
+    // Nothing left to say: no card, the formula waits, and closing gives the effect.
+    let r = naechste(&f.v, Some(&sitzung), Aktion::Naechste, jetzt).unwrap();
+    assert!(r.karte.is_none() && r.am_bildschirm == 1);
+    let ende = naechste(&f.v, Some(&sitzung), Aktion::Beenden, jetzt).unwrap();
+    assert_eq!(ende.wirkung.map(|w| w.karten), Some(2));
+
+    // The grades are the normal reviews of the log, with the round.
+    let st = stand(&f.v).unwrap();
+    assert!(st.contains_key(&erste.id) && st.contains_key(&zweite.id));
+}
+
+#[test]
+fn by_voice_a_card_of_the_screen_or_an_unknown_one_is_refused_and_nothing_is_written() {
+    use super::stimme::{bewerten_stimme, naechste, Aktion};
+    let f = fix(None);
+    let formel = f
+        .knoten("Leitfähigkeit", "formel", "", "$$\\sigma = ne^2\\tau/m$$")
+        .to_string();
+    let jetzt = um("2026-10-30", "18:00");
+    // No card to say: no round is opened either.
+    let r = naechste(&f.v, None, Aktion::Naechste, jetzt).unwrap();
+    assert!(r.sitzung.is_none() && r.karte.is_none() && r.am_bildschirm == 1);
+    assert!(bewerten_stimme(&f.v, "S", &formel, 3, jetzt).is_err());
+    assert!(bewerten_stimme(&f.v, "S", "gibt-es-nicht", 3, jetzt).is_err());
+    assert!(bewerten_stimme(&f.v, " ", &formel, 3, jetzt).is_err());
+    assert!(naechste(&f.v, None, Aktion::Beenden, jetzt).is_err());
+    assert!(stand(&f.v).unwrap().is_empty());
+}

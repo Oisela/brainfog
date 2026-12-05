@@ -224,6 +224,36 @@ pub struct FachPausierenParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct KarteVorlesenParams {
+    #[schemars(
+        description = "`sitzung` aus der Antwort des ersten Aufrufs dieser Runde; ohne: eine neue Runde wird geöffnet (nur wenn eine Karte zum Vorlesen da ist)."
+    )]
+    pub sitzung: Option<String>,
+    #[schemars(
+        description = "true: die Runde beenden (mit `sitzung`) und sagen, was die Karten jetzt halten."
+    )]
+    pub beenden: Option<bool>,
+    #[schemars(description = "true: nur zeigen, welche Karte käme, nichts öffnen oder schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct KarteBewertenParams {
+    #[schemars(description = "`sitzung` aus der Antwort von `karte_vorlesen`.")]
+    pub sitzung: String,
+    #[schemars(description = "`id` der Karte, die du gerade vorgelesen hast.")]
+    pub karte: String,
+    #[schemars(
+        description = "1 nochmal (falsch oder keine Ahnung), 2 schwer (mit Hinweis oder lückenhaft), 3 gut, 4 leicht."
+    )]
+    pub note: u8,
+    #[schemars(description = "true: nur prüfen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct LektionenArchivierenParams {
     #[schemars(description = "Alle Lektionen dieses Fachs (ID oder Kürzel).")]
     pub fach: Option<String>,
@@ -1435,6 +1465,48 @@ impl LernServer {
         let heute = lern_core::heute::lerntag(chrono::Local::now().fixed_offset());
         self.run(move |w| w.fach_pausieren(&e, heute, &wunsch))
             .await
+    }
+
+    #[tool(
+        name = "karte_vorlesen",
+        description = "Karten freihändig, für unterwegs ohne Bildschirm: die nächste fällige Karte der heutigen Runde (dieselbe Runde und Reihenfolge wie `wiederholen`, mit Tageslimit), nur solche, die sich sprechen lassen (keine Formeln, keine Auswahl, keine Lücken; `am_bildschirm` zählt die, die in der App warten). Antwort: `karte` mit `frage` und `auftrag` (die liest du vor), `antwort` (nur für dich: sag sie erst nach seinem eigenen Versuch, bei Rückfragen schau ins Skript), `sitzung` (bei `karte_bewerten` und beim nächsten Aufruf mitgeben), `uebrig`. Eine Karte kommt je Runde einmal, auch nach „nochmal“. Ist keine mehr da, ist `karte` leer; `beenden: true` schließt die Runde und nennt `wirkung` („hält jetzt 3 Wochen“, nie „gelernt“). Öffnet eine Runde, also Freigabe nötig; `trocken: true` schaut nur. Die Bewertung rechnet die App (FSRS), nie du.",
+        annotations(
+            title = "Karte vorlesen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn karte_vorlesen(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<KarteVorlesenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::json!({"sitzung": p.sitzung, "beenden": p.beenden});
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.karte_vorlesen(&e, &wunsch)).await
+    }
+
+    #[tool(
+        name = "karte_bewerten",
+        description = "Bewertet die Karte, die du mit `karte_vorlesen` vorgelesen hast, nachdem er laut geantwortet hat: `note` 1 nochmal, 2 schwer, 3 gut, 4 leicht. Das ist eine ganz normale Bewertung wie in der App (Logzeile in `reviews/`, FSRS und Tageslimit rechnet der Kern). Nur Karten der heutigen Runde, die sich vorlesen lassen, und jede nur einmal je `sitzung`; sonst Fehler und nichts geschrieben. Bewerte ehrlich nach seiner Antwort, nicht nach Nettigkeit. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        annotations(
+            title = "Karte bewerten",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn karte_bewerten(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<KarteBewertenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::json!({"sitzung": p.sitzung, "karte": p.karte, "note": p.note});
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.karte_bewerten(&e, &wunsch)).await
     }
 
     #[tool(
