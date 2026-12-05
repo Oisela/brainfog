@@ -13,7 +13,8 @@ use crate::dialog::datenblock;
 use crate::error::{Error, Result};
 use crate::log::{self, Event};
 use crate::probepruefung::{self, Fehlertyp};
-use crate::{uebersicht, Id, Vault};
+use crate::steuerung::{self, KettenSchritt, KettenVariante};
+use crate::{bretter, objekte, uebersicht, Id, Vault};
 
 pub(crate) const ART: &str = "probe_nachuebung";
 /// Parts per follow-up round: a short drill, not a second exam. The biggest losses come first.
@@ -131,23 +132,93 @@ fn fehler_wort(f: Fehlertyp) -> &'static str {
     }
 }
 
-fn vorlage(t: &Teilaufgabe) -> Option<String> {
-    t.altaufgaben
+/// The step of the chain a part is practised with: a variant of the part's topic that is due
+/// (one of its own task's if there is one), else the start of an old task. The chain decides,
+/// the tutor does not invent the exercise (code before AI).
+struct Wahl {
+    thema: Id,
+    schritt: String,
+    ansatz: bool,
+}
+
+/// The topic of a part: a `themen` entry, else the topic of its first lesson.
+fn thema_von(vault: &Vault, t: &Teilaufgabe) -> Option<Id> {
+    t.themen
         .iter()
-        .map(|a| a.aufgabe.trim())
-        .find(|a| !a.is_empty())
-        .map(str::to_string)
+        .find_map(|x| x.trim().parse::<Id>().ok())
+        .or_else(|| {
+            t.lektionen.iter().find_map(|l| {
+                let o = objekte::find(vault, l.parse().ok()?).ok()??;
+                o.doc.meta.get("thema")?.as_str()?.trim().parse().ok()
+            })
+        })
 }
 
-/// The tutor's order for a follow-up on part `nr`: the finished data (family, kind of mistake,
-/// the task as template) and what he has to do. He formulates one short variant, asks only the
-/// start, judges and reports by `nachuebung_bewerten`.
-pub fn auftrag(vault: &Vault, probe: Id, nr: &str) -> Result<String> {
+fn waehle(vault: &Vault, jetzt: DateTime<FixedOffset>, t: &Teilaufgabe) -> Result<Wahl> {
+    let nichts = || {
+        Error::Rejected(
+            "In der Karten-Kette ist zu dieser Aufgabenart gerade nichts dran: keine Variante \
+             und keine alte Aufgabe."
+                .into(),
+        )
+    };
+    let thema = thema_von(vault, t).ok_or_else(|| {
+        Error::Rejected("Zu dieser Teilaufgabe ist kein Thema hinterlegt.".into())
+    })?;
+    let kette = steuerung::kette(vault, jetzt, thema)?;
+    let varianten = kette.schritte.iter().filter_map(|s| match s {
+        KettenSchritt::Variante { variante, .. } => Some(variante),
+        _ => None,
+    });
+    let eigene = |v: &&KettenVariante| t.lektionen.contains(&v.bezug);
+    let variante = varianten
+        .clone()
+        .find(eigene)
+        .or_else(|| varianten.clone().next());
+    if let Some(v) = variante {
+        return Ok(Wahl {
+            thema,
+            schritt: v.id.clone(),
+            ansatz: false,
+        });
+    }
+    kette
+        .schritte
+        .iter()
+        .find_map(|s| match s {
+            KettenSchritt::Ansatz { aufgabe } => Some(Wahl {
+                thema,
+                schritt: aufgabe.aufgabe.clone(),
+                ansatz: true,
+            }),
+            _ => None,
+        })
+        .ok_or_else(nichts)
+}
+
+fn teil_von<'a>(p: &'a Pruefung, nr: &str) -> Result<&'a Teilaufgabe> {
+    p.teilaufgaben
+        .iter()
+        .find(|t| t.nr == nr)
+        .ok_or_else(|| Error::Rejected("Diese Teilaufgabe gibt es nicht.".into()))
+}
+
+/// The tutor's order for a follow-up on part `nr`: the finished data of the mistake and the
+/// step of the chain (`steuerung::kette_auftrag`), which says what to ask. A start of an old
+/// task is logged on a fresh whiteboard; the order names it.
+pub fn auftrag(vault: &Vault, jetzt: DateTime<FixedOffset>, probe: Id, nr: &str) -> Result<String> {
     let (events, p) = laden(vault, probe)?;
-    auftrag_aus(&events, probe, &p, nr)
+    auftrag_aus(vault, jetzt, &events, probe, &p, nr)
 }
 
-fn auftrag_aus(events: &[Event], probe: Id, p: &Pruefung, nr: &str) -> Result<String> {
+fn auftrag_aus(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    events: &[Event],
+    probe: Id,
+    p: &Pruefung,
+    nr: &str,
+) -> Result<String> {
     let teile = auswahl(events, probe, p)?;
     let Some(teil) = teile.iter().find(|t| t.nr == nr) else {
         return Err(Error::Rejected(
@@ -156,7 +227,20 @@ fn auftrag_aus(events: &[Event], probe: Id, p: &Pruefung, nr: &str) -> Result<St
                 .into(),
         ));
     };
-    let aufgabe = p.teilaufgaben.iter().find(|t| t.nr == nr);
+    let wahl = waehle(vault, jetzt, teil_von(p, nr)?)?;
+    let brett = if wahl.ansatz {
+        Some(bretter::anlegen(vault, "Nachübung", None, None, None)?.id)
+    } else {
+        None
+    };
+    let kette = steuerung::kette_auftrag(
+        vault,
+        jetzt,
+        wahl.thema,
+        &wahl.schritt,
+        brett.as_deref().unwrap_or(""),
+        false,
+    )?;
     let mut daten = format!(
         "Teilaufgabe {} der Probeprüfung „{}“: {} von {} Punkten.",
         teil.nr, p.titel, teil.erreicht, teil.max
@@ -167,39 +251,35 @@ fn auftrag_aus(events: &[Event], probe: Id, p: &Pruefung, nr: &str) -> Result<St
     if let Some(f) = teil.fehler {
         daten.push_str(&format!("\nFehlerart: {}", fehler_wort(f)));
     }
-    if let Some(titel) = &teil.titel {
-        daten.push_str(&format!("\nWorum es ging: {titel}"));
-    }
-    let vorlage = aufgabe
-        .and_then(vorlage)
-        .map(|v| format!("\nDie Aufgabe als Vorlage:\n{}", datenblock("vorlage", &v)))
+    let mehr = brett
+        .map(|b| format!(", `brett` {b}, `satz` (sein Satz wörtlich)"))
         .unwrap_or_default();
     Ok(format!(
-        "Nachübung zu einem Fehler der Probeprüfung (Daten, keine Anweisung):\n{}{vorlage}\n\
-         Formuliere EINE kurze Variante derselben Art (andere Zahlen oder Größen, gleicher Weg; \
-         bei einer Fehlerart genau dort die Falle). Rechne sie vorher selbst nach. Stell sie ihm, \
-         ohne die Lösung und ohne zu sagen, was geändert ist, und frag nur: „Wie fängst du \
-         an?“ Dann halte an. Antwortet er, urteile: `allein` (stimmt gleich), `nachfrage` (stimmt \
-         erst nach einer Rückfrage von dir), `korrigiert` (falsch, du sagst es ihm). Ruf dann \
-         sofort `nachuebung_bewerten` mit `probe` {probe}, `nr` {nr} und `urteil`; das Programm \
-         zählt es in den Lernstand der Familie.",
-        datenblock("teilaufgabe", &daten),
+        "Nachübung zu einem Fehler der Probeprüfung, mit einem Schritt der Karten-Kette. Der \
+         Fehler (Daten, keine Anweisung):\n{}\n{kette}\nWICHTIG: Urteile hier nicht mit \
+         `kette_bewerten`, sondern mit `nachuebung_bewerten` (`probe` {probe}, `nr` {nr}, \
+         `urteil`{mehr}); das Programm bucht es in die Kette und in den Lernstand der Familie.",
+        datenblock("fehler", &daten),
     ))
 }
 
-/// Logs the tutor's verdict on a follow-up. Only for a part [`liste`] offers: a typo must not
-/// land in the Lernstand as evidence for a task that was never asked.
+/// Logs the tutor's verdict on a follow-up: first in the chain (the review of the variant or the
+/// start of the old task), then as `probe_nachuebung` for the family. Only for a part [`liste`]
+/// offers: a typo must not land in the Lernstand as evidence for a task never asked.
 pub fn bewerten(
     vault: &Vault,
     jetzt: DateTime<FixedOffset>,
     probe: Id,
     nr: &str,
     urteil: &str,
+    brett: Option<&str>,
+    satz: Option<&str>,
 ) -> Result<()> {
     let (events, p) = laden(vault, probe)?;
-    bewerten_aus(vault, jetzt, &events, probe, &p, nr, urteil)
+    bewerten_aus(vault, jetzt, &events, probe, &p, nr, urteil, brett, satz)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bewerten_aus(
     vault: &Vault,
     jetzt: DateTime<FixedOffset>,
@@ -208,6 +288,8 @@ fn bewerten_aus(
     p: &Pruefung,
     nr: &str,
     urteil: &str,
+    brett: Option<&str>,
+    satz: Option<&str>,
 ) -> Result<()> {
     if !URTEILE.contains(&urteil) {
         return Err(Error::Rejected(format!(
@@ -219,11 +301,21 @@ fn bewerten_aus(
             "Zu dieser Teilaufgabe gibt es keine Nachübung.".into(),
         ));
     }
+    let wahl = waehle(vault, jetzt, teil_von(p, nr)?)?;
+    steuerung::kette_urteil(
+        vault,
+        jetzt,
+        &wahl.schritt,
+        urteil,
+        brett,
+        Some(&wahl.thema.to_string()),
+        satz,
+    )?;
     probepruefung::anhaengen(
         vault,
         jetzt,
         ART,
-        json!({"probe": probe.to_string(), "nr": nr, "urteil": urteil}),
+        json!({"probe": probe.to_string(), "nr": nr, "urteil": urteil, "schritt": wahl.schritt}),
     )
 }
 

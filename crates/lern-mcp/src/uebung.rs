@@ -119,6 +119,8 @@ impl Werkzeuge {
             probe,
             nr,
             urteil,
+            e["brett"].as_str(),
+            e["satz"].as_str(),
         )
         .map_err(fehler)?;
         pretty(&json!({

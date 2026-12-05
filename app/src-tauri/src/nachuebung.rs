@@ -36,8 +36,13 @@ pub async fn tutor_nachuebung(
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
-    let auftrag =
-        nachuebung::auftrag(&vault, parse_id(&probe)?, &nr).map_err(|e| e.to_string())?;
+    let auftrag = nachuebung::auftrag(
+        &vault,
+        chrono::Local::now().fixed_offset(),
+        parse_id(&probe)?,
+        &nr,
+    )
+    .map_err(|e| e.to_string())?;
     frage_runde(
         app,
         state,
