@@ -1247,6 +1247,58 @@ mod tests {
     }
 
     #[test]
+    fn a_search_does_not_open_the_pdf_place_that_is_already_on_the_right() {
+        use crate::testhilfe::{beispiel, json as parse, schreibe};
+        use lern_core::dateien::Schalter;
+
+        let (_dir, w) = beispiel();
+        let drive = tempfile::tempdir().unwrap();
+        schreibe(drive.path(), "Optik/Blatt 3.pdf", "%PDF-1.4");
+        let vault = w.vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        vault.set_device("pc").unwrap();
+        let vid = dateien::einrichten(vault, drive.path()).unwrap().id;
+        dateien::schalter_setzen(vault, vid, "Optik", Schalter::Lesen, true).unwrap();
+        dateien::einlesen(vault, vid).unwrap();
+        lern_core::pdftext::ablegen(
+            vault,
+            "Optik/Blatt 3.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Aufgabe zur Linse".into(),
+            }],
+        )
+        .unwrap();
+        let zeigen = |befehl: Option<buehne::Befehl>| {
+            buehne::zustand_schreiben(
+                vault,
+                &buehne::Zustand {
+                    ansicht: "tutor".into(),
+                    buehne: befehl,
+                    ..Default::default()
+                },
+                chrono::Local::now().fixed_offset(),
+            )
+            .unwrap();
+        };
+        zeigen(None);
+        let mut k = tutor(&w);
+        let erst = rufe(&mut k, "suche", json!({"text": "Linse"}));
+        assert!(!erst.fehler, "{}", erst.text);
+        let erst = parse(&erst.text);
+        let stelle = &erst["fundstelle"];
+        assert_eq!(stelle["schon_offen"], false, "{erst}");
+        // The place now stands on the right: the second search leaves it alone.
+        zeigen(Some(buehne::Befehl::Pdf {
+            datei: "Optik/Blatt 3.pdf".into(),
+            seite: 1,
+            markiere: None,
+        }));
+        let nochmal = parse(&rufe(&mut k, "suche", json!({"text": "Linse"})).text);
+        assert_eq!(nochmal["fundstelle"]["schon_offen"], true, "{nochmal}");
+    }
+
+    #[test]
     fn tutor_places_and_reads_file_and_board_tiles() {
         use crate::testhilfe::{beispiel, json as parse, schreibe};
         use lern_core::dateien::Schalter;
