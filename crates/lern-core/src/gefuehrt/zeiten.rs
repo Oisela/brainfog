@@ -71,6 +71,49 @@ pub fn auswerten(vault: &Vault, letzte: usize) -> Result<Zeiten> {
     Ok(rechnen(&zuege))
 }
 
+/// Why the `brett_block` calls of the tutor were refused (test point 20, 0.8), from the trail of
+/// the bridge: the reasons of the newest `letzte` refusals, each cut at its first sentence, with
+/// how often it came, most frequent first. Reads only.
+pub fn ablehnungen(vault: &Vault, letzte: usize) -> Result<Vec<(String, usize)>> {
+    let gelesen = log::read_all(&vault.path(crate::bruecke::SPUR_ORDNER))?;
+    let mut nein: Vec<&Map<String, Value>> = gelesen
+        .events
+        .iter()
+        .filter(|e| {
+            let s = |k: &str| e.get(k).and_then(Value::as_str);
+            s("art") == Some(crate::bruecke::TUTOR_ART)
+                && s("werkzeug") == Some("brett_block")
+                && s("ergebnis") == Some("abgelehnt")
+        })
+        .collect();
+    nein.drain(..nein.len().saturating_sub(letzte));
+    let mut zaehler: BTreeMap<String, usize> = BTreeMap::new();
+    for e in nein {
+        let grund = e
+            .get("grund")
+            .and_then(Value::as_str)
+            .unwrap_or("ohne Grund");
+        let satz = grund.split(['.', ':']).next().unwrap_or(grund).trim();
+        *zaehler.entry(satz.chars().take(70).collect()).or_default() += 1;
+    }
+    let mut liste: Vec<_> = zaehler.into_iter().collect();
+    liste.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(liste)
+}
+
+/// [`ablehnungen`] as plain text, empty without a refusal.
+pub fn ablehnungen_text(liste: &[(String, usize)]) -> String {
+    if liste.is_empty() {
+        return String::new();
+    }
+    let alle: usize = liste.iter().map(|(_, n)| n).sum();
+    let mut t = format!("\nAbgelehnte Blöcke (`brett_block`): {alle}\n");
+    for (grund, n) in liste {
+        t.push_str(&format!("{n:>5}  {grund}\n"));
+    }
+    t
+}
+
 /// End of the first `brett_block` that was not refused, with the tools before it in its round.
 fn erste_kachel(runden: &[Rundenzeit]) -> Option<u64> {
     runden.iter().find_map(|r| {
@@ -200,6 +243,46 @@ pub fn tabelle(z: &Zeiten) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn refused_blocks_are_counted_by_the_first_sentence_of_their_reason() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        let spur = |werkzeug: &str, ergebnis: &str, grund: Option<&str>| {
+            crate::bruecke::tutor_spur_mit(&v, werkzeug, ergebnis, None, grund).unwrap()
+        };
+        spur(
+            "brett_block",
+            "abgelehnt",
+            Some("Die Skizze hat keine Beschriftung. Beschrifte."),
+        );
+        spur(
+            "brett_block",
+            "abgelehnt",
+            Some("Die Skizze hat keine Beschriftung. Anders."),
+        );
+        spur(
+            "brett_block",
+            "abgelehnt",
+            Some("Ein anderes Whiteboard ist offen: wechsle."),
+        );
+        spur("brett_block", "abgelehnt", None);
+        spur("brett_block", "angemerkt", None);
+        spur("suche", "abgelehnt", Some("Zählt nicht."));
+        let l = ablehnungen(&v, 100).unwrap();
+        assert_eq!(
+            l,
+            [
+                ("Die Skizze hat keine Beschriftung".to_string(), 2),
+                ("Ein anderes Whiteboard ist offen".to_string(), 1),
+                ("ohne Grund".to_string(), 1),
+            ]
+        );
+        assert_eq!(ablehnungen(&v, 1).unwrap(), [("ohne Grund".to_string(), 1)]);
+        let t = ablehnungen_text(&l);
+        assert!(t.contains("Abgelehnte Blöcke (`brett_block`): 4"), "{t}");
+        assert!(ablehnungen_text(&[]).is_empty());
+    }
 
     #[test]
     fn median_and_p90_per_part_and_the_time_lost_to_refused_tools() {

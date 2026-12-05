@@ -552,6 +552,8 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
         Command::TutorZeiten { letzte, vault } => {
             let z = lern_core::gefuehrt::zeiten::auswerten(&Vault::open(&vault)?, letzte)?;
             print!("{}", lern_core::gefuehrt::zeiten::tabelle(&z));
+            let nein = lern_core::gefuehrt::zeiten::ablehnungen(&Vault::open(&vault)?, 500)?;
+            print!("{}", lern_core::gefuehrt::zeiten::ablehnungen_text(&nein));
             Ok(())
         }
     }?;
