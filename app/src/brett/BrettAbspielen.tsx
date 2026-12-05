@@ -11,7 +11,7 @@ import { chat, spricht } from "./chat";
 import { halten } from "./halten";
 import { abonniereDran, LEKTION_WEITER, plan, planDran, planWeiter } from "./lektion";
 import { tempo } from "./tempo";
-import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatz } from "./uebung";
+import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatzMitTheorie } from "./uebung";
 import { werkzeug } from "./werkzeug";
 import { vorschau } from "./vorschau";
 import { Maus, Zeichen } from "./Zeichen";
@@ -274,7 +274,7 @@ export function BrettAbspielen({
   const nurFrage = useSyncExternalStore(chat.abonniere, () => !!chat.zustand().frage) && s.anzahl === 0;
   // „Wie fängst du an?“ is open (F1, finding 3): "Weiter" only repeated the question. A failed round still asks again.
   // UE6: while he reads a new task "Weiter" is his „gelesen“.
-  const ansatzStand = useAnsatz(stand.id);
+  const { ansatz: ansatzStand, theorieKommt } = useAnsatzMitTheorie(stand.id);
   const ansatzOffen = !!ansatzStand?.offen && !ansatzStand.lesen;
   const fragtAnsatz = useSyncExternalStore(plan.abonniere, () => !plan.nochmal(stand.id)) && ansatzOffen;
   // The block that plays is what the round prepared, though it may still run (finding 6).
@@ -326,6 +326,8 @@ export function BrettAbspielen({
         setHinweis(null);
         // "Weiter" after a stop: the lesson runs by itself again.
         if (halt) chat.setze({ halt: false });
+        // BG1: a step of the lesson on the theory is a bigger preparation; other steps play through (LA1).
+        if (planDran(stand.id) && theorieKommt) halten.gross(stand.id);
         if (planDran(stand.id)) planWeiter(stand.id).catch((f) => setHinweis(String(f)));
         // Confirmed once, even if he asks for the next block again.
         if (block && !bestaetigt && geschrieben.current !== block.id) {

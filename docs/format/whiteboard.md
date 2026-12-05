@@ -325,6 +325,18 @@ Das Vorbereiten einer Lektion oder Übung („Los“ bis „Go“) steht im selb
 
 Die festen Schritte sind **Lesen, Planen, Schreiben** (eine Übung hat kein Schreiben). Der Stand wird nie gespeichert, sondern aus dem Log gerechnet (`vorbereitung::stand`): Schreiben ist erreicht, sobald zur ID der Abschnitte ein `wb_probe_bitte` oder `wb_abschnitt` steht; gezählt werden die gebauten Abschnitte (je `punkt` einmal). Die Liste geht nie zurück. Ein Lauf ohne `vb_ende` aus einem anderen `prozess` ist `unterbrochen` (die App wurde beendet). `vorbereitung::offene` gibt die Läufe **dieses Geräts** ohne `vb_weg`, höchstens 12 Stunden alt, neueste zuerst: Die App holt den neuesten nach einem Start oder Neuladen als weggelegtes Fenster zurück, die Leiste zeigt ihn.
 
+### Größere Vorbereitung auf dem Whiteboard (BG1)
+
+Eine Runde des Tutors für etwas Größeres (Theorie, ein Schritt der kurzen Lektion „Theorie zuerst“, der erste Punkt nach Go, eine freie Frage nach Theorie, Lektion oder Tafel), die nach `LANG_AB_MS` (10 s, `bretter::vorbereitung`) noch nichts zeigt, wartet mit ihrer Antwort auf „Start“. Den Rahmen zeichnet die App; damit er nach einem Neuladen oder Neustart zurückkommt, steht der Lauf im selben Log:
+
+| `art` | Felder | Bedeutung |
+|---|---|---|
+| `vb_halt` | `vorbereitung`, `brett`, `prozess`, `seit` (Beginn der Runde) | Die Runde ist eine größere Vorbereitung geworden |
+| `vb_halt_ende` | `vorbereitung`, `fehler` (Satz, nur bei Fehler) | Fertig oder abgebrochen |
+| `vb_halt_weg` | `vorbereitung` | „Start“, „Nochmal“ oder eine neue Frage am Brett hat ihn genommen |
+
+`vorbereitung::halt::offen` gibt den neuesten Lauf dieses Geräts ohne `vb_halt_weg`, höchstens 12 Stunden alt: `bereit` kommt als „Start“ zurück, ein Lauf ohne Ende aus einem anderen `prozess` als `unterbrochen` mit „Nochmal“. Gewöhnliche Runden (ein Schritt einer Lektion) laufen durch wie bisher (LA1).
+
 ## Noch nicht (andere Stücke von 0.6)
 - Die übrigen Kacheln selbst zeichnen (I2), die Tabelle mit `data-zeile`, damit die Zeichen ihre Stelle finden ([Abspielen](#abspielen-a2)).
 - Wer welches Ereignis schreibt: jedes Stück die seines Features (`docs/versionen/v0.6.md`, „Stücke“).

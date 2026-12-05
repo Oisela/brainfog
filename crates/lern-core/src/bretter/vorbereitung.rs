@@ -11,6 +11,8 @@ use super::protokoll::ORDNER;
 use crate::error::Error;
 use crate::{log, Id, Result, Vault};
 
+pub mod halt;
+
 const START: &str = "vb_start";
 const SCHRITT: &str = "vb_schritt";
 const ENDE: &str = "vb_ende";

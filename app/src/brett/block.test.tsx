@@ -305,6 +305,7 @@ describe("Block abspielen", () => {
   });
 
   it("holds a block of a long preparation hidden and still until „Start“ (BG1)", async () => {
+    halten.gross("B1");
     halten.beginne(1, "B1", () => {});
     await vor(LANG_AB_MS);
     await zeige();
@@ -320,6 +321,16 @@ describe("Block abspielen", () => {
     expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Fertig vorbereitet");
     // „Start“: now it plays from its first step.
     await act(async () => knopf("Start").click());
+    expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+    expect(da()).toEqual(["ALT", "R1"]);
+    expect(satz()).toBe("Wir starten bei Gauß.");
+  });
+
+  it("plays the block of an ordinary long round without a click (LA1, BG1)", async () => {
+    halten.beginne(1, "B1", () => {});
+    await vor(LANG_AB_MS * 2);
+    halten.ende(1);
+    await zeige();
     expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
     expect(da()).toEqual(["ALT", "R1"]);
     expect(satz()).toBe("Wir starten bei Gauß.");

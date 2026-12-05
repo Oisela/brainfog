@@ -4,8 +4,11 @@ import path from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { halten, lang, LANG_AB_MS } from "./halten";
+import { invoke } from "@tauri-apps/api/core";
+import { halten, istGross, lang, LANG_AB_MS } from "./halten";
 import { vorschau, type Vorschau } from "./vorschau";
+import { theorieKommt, type AnsatzStand } from "./uebung";
+import type { PlanStand } from "../../../typen/PlanStand";
 import { FreiSteuerung } from "../tutor/frei/steuerung";
 import type { FreiApi } from "../tutor/frei/api";
 import { Statusleiste } from "../layout/Statusleiste";
@@ -15,6 +18,11 @@ vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+/** A round for something bigger (Theorie, Go) on `brett`. */
+const gross = (n: number, brett: string, nochmal: () => void = () => {}) => {
+  halten.gross(brett);
+  halten.beginne(n, brett, nochmal);
+};
 const vor = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
 describe("Vorbereitung im Hintergrund (BG1)", () => {
@@ -38,7 +46,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
   });
 
   it("a round that shows nothing for ten seconds runs in the background, then waits for „Start“", async () => {
-    halten.beginne(1, "B1", () => {});
+    gross(1, "B1");
     await vor(LANG_AB_MS - 1);
     expect(halten.zustand()).toBeNull();
     await vor(1);
@@ -52,7 +60,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
   });
 
   it("leaves a short round, a round without a board and one that talks already alone", async () => {
-    halten.beginne(1, "B1", () => {});
+    gross(1, "B1");
     await vor(5_000);
     halten.ende(1);
     await vor(LANG_AB_MS);
@@ -63,14 +71,14 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     halten.ende(2);
     // A preview plays: the tutor is talking already, this is no waiting.
     vorschau.setze({ stand: { id: "B1" }, block: { id: "V" } } as unknown as Vorschau);
-    halten.beginne(3, "B1", () => {});
+    gross(3, "B1");
     await vor(LANG_AB_MS);
     expect(halten.zustand()).toBeNull();
   });
 
   it("shows an error with „Nochmal“, which asks the same again", async () => {
     const nochmal = vi.fn();
-    halten.beginne(1, "B1", nochmal);
+    gross(1, "B1", nochmal);
     await vor(LANG_AB_MS);
     halten.ende(1, "Kein Netz.");
     expect(halten.zustand()).toMatchObject({ art: "fehler", fehler: "Kein Netz." });
@@ -82,9 +90,9 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
   });
 
   it("a question in between keeps the frame for the round that replaces it", async () => {
-    halten.beginne(1, "B1", () => {});
+    gross(1, "B1");
     await vor(LANG_AB_MS);
-    halten.beginne(2, "B1", () => {});
+    halten.beginne(2, "B1", () => {}, "Was heißt das?");
     halten.ende(1);
     expect(halten.zustand()?.art).toBe("laeuft");
     halten.ende(2);
@@ -101,6 +109,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     const s = new FreiSteuerung(api);
     await s.lade();
     const k = { ansicht: "tutor", fach: null, blatt: null, brett: { id: "B1", schritt: null, schritte: 0 } };
+    halten.gross("B1");
     const runde = s.frage("Weiter", k);
     await vor(LANG_AB_MS);
     expect(halten.zustand()?.art).toBe("laeuft");
@@ -110,11 +119,66 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     halten.start();
     const s2 = new FreiSteuerung({ ...api, frage: () => new Promise((_ja, nein) => setTimeout(() => nein(new Error("Kein Netz.")), LANG_AB_MS + 10)) } as FreiApi);
     await s2.lade();
-    const r2 = s2.frage("Weiter", k);
+    // His own question asks for theory: bigger by its words.
+    const r2 = s2.frage("Erklär mir die Theorie dazu", k);
     await vor(LANG_AB_MS + 10);
     await act(async () => void (await r2));
     expect(halten.zustand()).toMatchObject({ art: "fehler" });
     expect(halten.zustand()?.fehler).toContain("Kein Netz.");
+  });
+
+  it("an ordinary long round on the board plays through: no frame, no „Start“ (LA1)", async () => {
+    halten.beginne(1, "B1", () => {}, null);
+    await vor(LANG_AB_MS * 3);
+    expect(halten.zustand()).toBeNull();
+    halten.ende(1);
+    expect(halten.zustand()).toBeNull();
+    halten.beginne(2, "B1", () => {}, "Was ist hier gemeint?");
+    await vor(LANG_AB_MS);
+    expect(halten.zustand()).toBeNull();
+    expect(istGross("Mach mir eine Mini-Lektion")).toBe(true);
+    expect(istGross("Zeig das als Tafel")).toBe(true);
+    expect(istGross("Weiter")).toBe(false);
+  });
+
+  it("a round without a board leaves a frame that waits for „Start“ alone", async () => {
+    gross(1, "B1");
+    await vor(LANG_AB_MS);
+    halten.ende(1);
+    halten.beginne(2, null, () => {}, "Wie spät ist es?");
+    expect(halten.zustand()?.art).toBe("fertig");
+  });
+
+  it("writes the run to the log and brings a ready frame back after a reload", async () => {
+    const log = vi.mocked(invoke);
+    log.mockClear();
+    gross(1, "B1");
+    await vor(LANG_AB_MS);
+    const id = halten.zustand()!.id;
+    expect(log).toHaveBeenCalledWith("tutor_halt_beginne", expect.objectContaining({ id, brett: "B1" }));
+    halten.ende(1);
+    expect(log).toHaveBeenCalledWith("tutor_halt_ende", { id, fehler: null });
+    halten.start();
+    expect(log).toHaveBeenCalledWith("tutor_halt_weg", { id });
+    // After a reload: ready comes back as „Start“, a lost round as an error with „Nochmal“.
+    log.mockResolvedValueOnce({ id: "H1", brett: "B2", seit: "2026-12-05T10:00:00.000Z", art: "bereit", fehler: null });
+    await halten.zurueck();
+    expect(halten.zustand()).toMatchObject({ id: "H1", brett: "B2", art: "fertig" });
+    halten.leere();
+    log.mockResolvedValueOnce({ id: "H2", brett: "B2", seit: "2026-12-05T10:00:00.000Z", art: "unterbrochen", fehler: "Die App wurde beendet." });
+    await halten.zurueck();
+    expect(halten.zustand()).toMatchObject({ art: "fehler", fehler: "Die App wurde beendet." });
+  });
+
+  it("a step of the short lesson on the theory is bigger, part a is not (UE5)", () => {
+    const s = { plan: "P1" } as PlanStand;
+    const a = (teil: Partial<AnsatzStand>): AnsatzStand => ({ offen: true, lesen: false, theorie: null, stufe: 0, urteil: null, allein: 0, ...teil });
+    const zuerst = [{ art: "wb_plan", plan: "P1", theorie_zuerst: true }];
+    expect(theorieKommt(zuerst, s, a({ lesen: true }))).toBe(true);
+    expect(theorieKommt([{ art: "wb_plan", plan: "P1" }], s, a({ lesen: true }))).toBe(false);
+    expect(theorieKommt([], s, a({ theorie: 2 }))).toBe(true);
+    expect(theorieKommt(zuerst, s, a({}))).toBe(false);
+    expect(theorieKommt(zuerst, s, null)).toBe(false);
   });
 
   describe("in the status bar", () => {
@@ -134,7 +198,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
       const waehle = vi.fn();
       await act(async () => root.render(<Statusleiste onWaehle={waehle} />));
       expect(el.querySelector('[data-testid="status-halten"]')).toBeNull();
-      halten.beginne(1, "B1", () => {});
+      gross(1, "B1");
       await vor(LANG_AB_MS);
       const chip = () => el.querySelector<HTMLButtonElement>('[data-testid="status-halten"]');
       expect(chip()?.textContent).toBe("Tutor bereitet vor");

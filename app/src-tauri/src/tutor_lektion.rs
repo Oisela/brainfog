@@ -366,6 +366,50 @@ pub fn tutor_vorbereitung_weg(state: State<'_, AppState>, id: String) -> Result<
     Ok(())
 }
 
+/// BG1: round `id` on `brett`, begun `seit` (RFC 3339), became a bigger preparation.
+#[tauri::command]
+pub fn tutor_halt_beginne(
+    state: State<'_, AppState>,
+    id: String,
+    brett: String,
+    seit: String,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = Local::now().fixed_offset();
+    let seit = DateTime::parse_from_rfc3339(&seit).unwrap_or(jetzt);
+    vorbereitung::halt::beginne(&vault, &id, &brett, prozess(), seit, jetzt)
+        .map_err(|e| e.to_string())
+}
+
+/// BG1: the round ended, with its error if it failed.
+#[tauri::command]
+pub fn tutor_halt_ende(
+    state: State<'_, AppState>,
+    id: String,
+    fehler: Option<String>,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::halt::ende(&vault, &id, fehler.as_deref(), Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+/// BG1: „Start“, „Nochmal“ or a new question took the frame.
+#[tauri::command]
+pub fn tutor_halt_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::halt::weg(&vault, &id, Local::now().fixed_offset()).map_err(|e| e.to_string())
+}
+
+/// BG1: the frame that still waits, after a start or a reload.
+#[tauri::command]
+pub fn tutor_halt_offen(
+    state: State<'_, AppState>,
+) -> Result<Option<vorbereitung::halt::Halt>, String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::halt::offen(&vault, prozess(), Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
 /// Preparations in flight. The live mode reads it: a preparation takes minutes in which nobody
 /// speaks, and that silence must not switch it off (LW2).
 static VORBEREITUNGEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
