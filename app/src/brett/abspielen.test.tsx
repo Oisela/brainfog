@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { werkzeug } from "./werkzeug";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -363,16 +364,20 @@ describe("BrettAbspielen", () => {
       expect(aendern).not.toHaveBeenCalled();
     });
 
-    it("lays a text where he double-clicks, and Esc drops it", async () => {
+    it("lays a text where he clicks with the text tool, and Esc drops it; a double click on the plane lays nothing", async () => {
       await schreibbar();
       const raum = box.querySelector(".brett-raum")!;
-      const doppel = () => act(async () => void raum.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 40, clientY: 20 })));
+      await act(async () => void raum.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 40, clientY: 20 })));
+      expect(box.querySelector(".brett-eigen")).toBeNull();
+      await act(async () => werkzeug.setze("text"));
+      const doppel = () => act(async () => void raum.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
       await doppel();
       let feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
       feld.value = "Esc";
       await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       expect(box.querySelector(".brett-eigen")).toBeNull();
       expect(aendern).not.toHaveBeenCalled();
+      await act(async () => werkzeug.setze("text"));
       await doppel();
       feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
       feld.value = "Meine Notiz 0";
@@ -385,7 +390,8 @@ describe("BrettAbspielen", () => {
     it("shows a refused write", async () => {
       aendern.mockRejectedValueOnce("`brett_lege` abgelehnt: `x` liegt außerhalb.");
       await schreibbar();
-      await act(async () => void box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+      await act(async () => werkzeug.setze("text"));
+      await act(async () => void box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
       const feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
       feld.value = "weit weg";
       await enter(feld);

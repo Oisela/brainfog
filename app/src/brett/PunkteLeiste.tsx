@@ -1,6 +1,8 @@
 import { Fragment, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { KACHEL_ZEIGEN } from "./geometrie";
 import { Steckplatz } from "../design/steckplatz";
+import { useStatusPlatz } from "../layout/statusPlatz";
 import type { PlanStand } from "../../../typen/PlanStand";
 import "./lektion.css";
 
@@ -46,6 +48,7 @@ export function PunkteUebersicht({
   cortex?: string | null;
   brett?: string | null;
 }) {
+  const ziel = useStatusPlatz();
   const leiste = useRef<HTMLDivElement>(null);
 
   // If the bar wraps on a narrow window (800 × 600), push `.tutor-whiteboard` down by its real height.
@@ -105,9 +108,14 @@ export function PunkteUebersicht({
           );
         })}
       </div>
-      <div className="plan-marken">
-        <Steckplatz platz="marke" brett={brett ?? null} stand={stand} />
-      </div>
+      {/* In the header's status bar when there is one (SL1); in the bar of the exercise without. */}
+      {ziel ? (
+        createPortal(<Steckplatz platz="marke" brett={brett ?? null} stand={stand} />, ziel)
+      ) : (
+        <div className="plan-marken">
+          <Steckplatz platz="marke" brett={brett ?? null} stand={stand} />
+        </div>
+      )}
     </div>
   );
 }

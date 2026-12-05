@@ -4,7 +4,7 @@ import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { lies, loesche } from "../einstellungen/speicher";
 import type { BudgetZeitraum } from "../../../typen/BudgetZeitraum";
 import { BUDGET_ZIEL_KEY, zeitraumText } from "./gefuehrt/BudgetLink";
-import { tutorBudget, tutorBudgetSetzen } from "./api";
+import { tutorBudget, tutorBudgetSetzen, tutorZeitraumStartSetzen } from "./api";
 import type { Budgetstand } from "./typen";
 
 /** Reads "12,50" and "12.50"; `null` for anything that is no amount. */
@@ -12,6 +12,17 @@ export function budgetAusEingabe(text: string): number | null {
   const t = text.trim().replace(",", ".");
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
   return Number(t);
+}
+
+const WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const TAGE_IM_MONAT = Array.from({ length: 28 }, (_, i) => i + 1);
+
+/** "erneuert am Mi., 11.11." from the ISO day the core computed; nothing without a period. */
+export function erneuertText(iso: string | null): string {
+  if (!iso) return "";
+  const [j, m, t] = iso.split("-").map(Number);
+  const tag = new Date(j, m - 1, t, 12).toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "numeric" });
+  return ` Erneuert am ${tag}.`;
 }
 
 /** The hard limit of the tutor, for all devices (`ki.json`). Stored when the field is left or a
@@ -51,6 +62,16 @@ export function BudgetEinstellung() {
   if (!stand) return null;
 
   const vorher = stand;
+  async function speichereStart(wert: string) {
+    try {
+      const neu = await tutorZeitraumStartSetzen(wert === "" || wert === "1" ? null : Number(wert));
+      setStand(neu);
+      setMeldung(null);
+      melde("budget");
+    } catch (err) {
+      setMeldung({ text: String(err), fehler: true });
+    }
+  }
   async function speichere(betrag: string, zr: BudgetZeitraum | null) {
     const usd = budgetAusEingabe(betrag);
     if (usd === null) {
@@ -72,12 +93,12 @@ export function BudgetEinstellung() {
   return (
     <div className="einstellung" data-testid="tutor-budget">
       <div className="einstellung-text">
-        <Hilfe name="Budget des Tutors" text="Harte Grenze für alle Geräte, in Dollar, pro Woche (ab Montag), pro Monat (ab dem 1.) oder insgesamt. Mit Woche oder Monat gilt sie zu Beginn jedes Zeitraums von vorn. Ein Aufruf, der nicht mehr hineinpasst, läuft nicht.">
+        <Hilfe name="Budget des Tutors" text="Harte Grenze für alle Geräte, in Dollar, pro Woche, pro Monat oder insgesamt. Den Beginn wählst du selbst, sonst Montag oder der 1. Mit Woche oder Monat gilt sie zu Beginn jedes Zeitraums von vorn. Ein Aufruf, der nicht mehr hineinpasst, läuft nicht.">
           <label className="einstellung-name" htmlFor="tutor-budget">
             Budget des Tutors
           </label>
         </Hilfe>
-        <span className="klein gedaempft">{`Noch ${stand.rest_usd.toFixed(2)} $${zeitraumText(stand.zeitraum)}, ausgegeben ${stand.ausgegeben_usd.toFixed(2)} $.`}</span>
+        <span className="klein gedaempft">{`Noch ${stand.rest_usd.toFixed(2)} $${zeitraumText(stand.zeitraum)}, ausgegeben ${stand.ausgegeben_usd.toFixed(2)} $.${erneuertText(stand.erneuert_am)}`}</span>
         {meldung && (
           <span className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role="status">
             {meldung.text}
@@ -116,6 +137,21 @@ export function BudgetEinstellung() {
           <option value="monat">pro Monat</option>
           <option value="">insgesamt</option>
         </select>
+        {zeitraum && zeitraum === stand.zeitraum && (
+          <select
+            aria-label="Beginn des Zeitraums"
+            value={String(stand.zeitraum_start)}
+            onChange={(e) => void speichereStart(e.target.value)}
+          >
+            {zeitraum === "woche"
+              ? WOCHENTAGE.map((n, i) => (
+                  <option key={n} value={i + 1}>{`ab ${n}`}</option>
+                ))
+              : TAGE_IM_MONAT.map((t) => (
+                  <option key={t} value={t}>{`ab dem ${t}.`}</option>
+                ))}
+          </select>
+        )}
       </div>
     </div>
   );

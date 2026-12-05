@@ -140,7 +140,16 @@ function PrZeile({ pr, jetzt }: { pr: Partial<BauPr> & Partial<BauGebaut>; jetzt
   );
 }
 
+/** The three accounts the learner pays or waits for; each gets a block of its own. */
+const ANBIETER = [
+  { id: "claude", name: "Claude" },
+  { id: "gemini", name: "Gemini (Antigravity)" },
+  { id: "openai", name: "OpenAI" },
+] as const;
+type AnbieterId = (typeof ANBIETER)[number]["id"];
+
 interface Konto {
+  anbieter: AnbieterId;
   name: string;
   /** Percent, in the direction of `richtung`. */
   wert: number;
@@ -151,17 +160,23 @@ interface Konto {
 /** One row per readable value; a missing group or value gives no row, never 0 %. */
 function konten(g: Guthaben, jetzt: Date): Konto[] {
   const k: Konto[] = [];
-  const rein = (name: string, wert: number | null | undefined, richtung: Konto["richtung"], reset: string | null | undefined) => {
-    if (wert != null) k.push({ name, wert, richtung, reset: reset ?? null });
+  const rein = (
+    anbieter: AnbieterId,
+    name: string,
+    wert: number | null | undefined,
+    richtung: Konto["richtung"],
+    reset: string | null | undefined,
+  ) => {
+    if (wert != null) k.push({ anbieter, name, wert, richtung, reset: reset ?? null });
   };
   const c = g.claude;
   // Claude's reset is free text from Claude Code; Antigravity's is ISO.
-  rein("Claude, 5 h", c?.fuenf_h_verbraucht, "verbraucht", c?.fuenf_h_reset && wann(c.fuenf_h_reset, jetzt));
-  rein("Claude, Woche", c?.woche_verbraucht, "verbraucht", c?.woche_reset && wann(c.woche_reset, jetzt));
+  rein("claude", "Claude, 5 h", c?.fuenf_h_verbraucht, "verbraucht", c?.fuenf_h_reset && wann(c.fuenf_h_reset, jetzt));
+  rein("claude", "Claude, Woche", c?.woche_verbraucht, "verbraucht", c?.woche_reset && wann(c.woche_reset, jetzt));
   for (const [gruppe, w] of Object.entries(g.antigravity)) {
     const n = gruppe.charAt(0).toUpperCase() + gruppe.slice(1);
-    rein(`${n}, 5 h`, w.fuenf_h_uebrig, "übrig", w.fuenf_h_reset && wann(w.fuenf_h_reset, jetzt));
-    rein(`${n}, Woche`, w.woche_uebrig, "übrig", w.woche_reset && wann(w.woche_reset, jetzt));
+    rein("gemini", `${n}, 5 h`, w.fuenf_h_uebrig, "übrig", w.fuenf_h_reset && wann(w.fuenf_h_reset, jetzt));
+    rein("gemini", `${n}, Woche`, w.woche_uebrig, "übrig", w.woche_reset && wann(w.woche_reset, jetzt));
   }
   return k;
 }
@@ -208,7 +223,19 @@ function GuthabenTeil({ g, alterMin, jetzt }: { g: Guthaben | null; alterMin: nu
       ) : (
         <>
           {alterMin != null && <p className="klein gedaempft mein-feedback-wann">{alterText(alterMin)}</p>}
-          {liste.length > 0 ? liste.map((k) => <KontoZeile key={k.name} k={k} />) : <p className="gedaempft">Keine Werte lesbar.</p>}
+          {ANBIETER.map((a) => {
+            const zeilen = liste.filter((k) => k.anbieter === a.id);
+            return (
+              <section key={a.id} className="guthaben-anbieter" data-anbieter={a.id} aria-label={`Guthaben ${a.name}`}>
+                <h4>{a.name}</h4>
+                {zeilen.length > 0 ? (
+                  zeilen.map((k) => <KontoZeile key={k.name} k={k} />)
+                ) : (
+                  <p className="klein gedaempft">Kein Wert lesbar.</p>
+                )}
+              </section>
+            );
+          })}
         </>
       )}
     </>

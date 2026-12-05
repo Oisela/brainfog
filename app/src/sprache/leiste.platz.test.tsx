@@ -3,9 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chat } from "../brett/chat";
 import { gefuellt, Steckplatz } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { liveModus, merkeGespraechsweg } from "./live";
+import { leiste, VorlesenPause } from "./LeisteKnoepfe";
 import "./leiste.platz";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => {}), Channel: class {} }));
@@ -41,6 +43,21 @@ describe("the voice buttons in the tutor bar", () => {
       ),
     );
   const knopf = (name: RegExp) => [...box.querySelectorAll("button")].find((b) => name.test(b.title))!;
+
+  // VP1: in the column of a lesson pause and go on stand beside "Vorlesen", only while it reads.
+  it("shows pause only while the voice reads, and goes on from the same place", async () => {
+    act(() => root.render(<VorlesenPause />));
+    expect(box.querySelector("button")).toBeNull();
+    act(() => chat.setze({ stimme: "spricht" }));
+    await act(async () => knopf(/^Vorlesen anhalten/).click());
+    expect(invoke).toHaveBeenLastCalledWith("stimme_pause", { an: true });
+    expect(knopf(/^Weiter vorlesen/).getAttribute("aria-pressed")).toBe("true");
+    await act(async () => knopf(/^Weiter vorlesen/).click());
+    expect(invoke).toHaveBeenLastCalledWith("stimme_pause", { an: false });
+    expect(leiste.zustand().pausiert).toBe(false);
+    act(() => chat.setze({ stimme: null }));
+    expect(box.querySelector("button")).toBeNull();
+  });
 
   it("puts live mode left and reading aloud right of the field, symbols only", () => {
     expect(gefuellt("links")).toBe(true);
