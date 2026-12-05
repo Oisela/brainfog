@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::super::block::Quelle;
 use super::super::platz::{self, Kiste};
 use super::super::protokoll;
 use super::PlanPunkt;
@@ -43,6 +44,16 @@ pub struct WegPunkt {
     /// `[x, y, b, h]` in board units: where the main tile lies, else the room kept for it below
     /// the one before.
     pub platz: [f64; 4],
+    /// KW2: the place in the script of the step, as its first `wb_schritt` with one has it, for
+    /// the small line „Skriptum S. 41“ on the tile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub quelle: Option<Quelle>,
+    /// KW10: the topic of the lesson came up often in past exams, as the core counts it
+    /// (`altpruefung::Relevanz::pruefungsrelevant`); the tile then wears a small mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub pruefungsrelevant: bool,
 }
 
 /// The size a section's tile is laid at, in board units: the size its probe ran at (960 × 540
@@ -66,7 +77,7 @@ pub(super) fn setze(
         .into_iter()
         .map(|l| (l.id.clone(), l))
         .collect();
-    let (weitest, erste) = aus_log(&log, plan);
+    let (weitest, erste, mut quellen) = aus_log(&log, plan);
     let ziel = |id: &str| {
         st.elemente
             .iter()
@@ -92,6 +103,7 @@ pub(super) fn setze(
         })
         .collect();
     let plaetze = spalte(&haupt, &liegt);
+    let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
     for (i, s) in schritte.iter_mut().enumerate() {
         s.weg = Some(WegPunkt {
             nummer: i + 1,
@@ -99,6 +111,8 @@ pub(super) fn setze(
             zustand: zustand(i, bei, weitest, fertig),
             nebenkacheln: neben(&log, plan, i),
             platz: plaetze[i],
+            quelle: quellen.remove(&i),
+            pruefungsrelevant: relevant,
         });
     }
     Ok(())
@@ -116,6 +130,34 @@ fn neben(log: &[Map<String, Value>], plan: &str, i: usize) -> Vec<String> {
         .collect()
 }
 
+/// Whether the topic of the lesson (`thema` of its `wb_plan`, in the subject of the board's
+/// Cortex) is often asked in past exams. Without topic, subject or sittings it is not.
+fn pruefungsrelevant(
+    vault: &Vault,
+    cortex: Option<&str>,
+    log: &[Map<String, Value>],
+    plan: &str,
+) -> bool {
+    let thema = log.iter().rev().find_map(|e| {
+        (e.get("art").and_then(Value::as_str) == Some("wb_plan")
+            && e.get("plan").and_then(Value::as_str) == Some(plan))
+        .then(|| e.get("thema").and_then(Value::as_str))
+        .flatten()
+    });
+    let (Some(cortex), Some(thema)) = (cortex, thema) else {
+        return false;
+    };
+    let Ok(Some(fach)) = protokoll::fach_des_cortex(vault, cortex) else {
+        return false;
+    };
+    let themen = protokoll::themen_des_cortex(vault, cortex).unwrap_or_default();
+    let Some(t) = themen.iter().find(|t| t.id == thema) else {
+        return false;
+    };
+    crate::lehrhinweise::relevanz(vault, fach, &t.id, &t.titel)
+        .is_some_and(|r| r.pruefungsrelevant())
+}
+
 /// Before the step it is at done, it current; after it, `war_dran` up to the farthest step ever
 /// begun, then to come. All done once the plan ended.
 fn zustand(i: usize, bei: Option<usize>, weitest: Option<usize>, fertig: bool) -> WegZustand {
@@ -128,21 +170,32 @@ fn zustand(i: usize, bei: Option<usize>, weitest: Option<usize>, fertig: bool) -
     }
 }
 
-/// From the log of the board: the farthest step of `plan` ever begun, and per step the first tile
-/// of its first block that named one.
-fn aus_log(log: &[Map<String, Value>], plan: &str) -> (Option<usize>, BTreeMap<usize, String>) {
+type AusLog = (
+    Option<usize>,
+    BTreeMap<usize, String>,
+    BTreeMap<usize, Quelle>,
+);
+
+/// From the log of the board: the farthest step of `plan` ever begun, per step the first tile of
+/// its first block that named one, and per step its first place in the script.
+fn aus_log(log: &[Map<String, Value>], plan: &str) -> AusLog {
     let mut weitest: Option<usize> = None;
     let mut bei: Option<usize> = None;
     let mut erste = BTreeMap::new();
+    let mut quellen = BTreeMap::new();
     for e in log {
         match e.get("art").and_then(Value::as_str).unwrap_or_default() {
             "wb_schritt" if e.get("plan").and_then(Value::as_str) == Some(plan) => {
                 let s = e.get("schritt").and_then(Value::as_u64).map(|s| s as usize);
                 weitest = weitest.max(s);
                 bei = s;
+                let q = e.get("quelle").cloned();
+                if let (Some(s), Some(q)) = (s, q.and_then(|q| serde_json::from_value(q).ok())) {
+                    quellen.entry(s).or_insert(q);
+                }
             }
-            // A new plan on the board ends this one's steps.
-            "wb_plan" => bei = None,
+            // A new plan on the board, or this one's end, ends its steps.
+            "wb_plan" | "wb_plan_ende" => bei = None,
             "wb_block" => {
                 let k = e
                     .get("kacheln")
@@ -155,7 +208,7 @@ fn aus_log(log: &[Map<String, Value>], plan: &str) -> (Option<usize>, BTreeMap<u
             _ => {}
         }
     }
-    (weitest, erste)
+    (weitest, erste, quellen)
 }
 
 /// The column of main tiles: one that lies keeps its box; a step without one gets the room below
@@ -186,6 +239,32 @@ fn spalte(haupt: &[Option<String>], liegt: &BTreeMap<String, platz::Liegt>) -> V
             k
         })
         .collect()
+}
+
+/// The room the way keeps for main tiles not laid yet, as boxes in the way of every new tile
+/// the core places (`platz::lege`), so nothing else lands where a step to come will stand.
+pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
+    let Some(st) = super::stand(vault, brett)? else {
+        return Ok(Vec::new());
+    };
+    if st.fertig {
+        return Ok(Vec::new());
+    }
+    Ok(st
+        .schritte
+        .iter()
+        .filter_map(|s| s.weg.as_ref())
+        .filter(|w| w.hauptkachel.is_none())
+        .map(|w| platz::Liegt {
+            id: String::new(),
+            kiste: w.platz,
+            art: "weg".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        })
+        .collect())
 }
 
 #[cfg(test)]
