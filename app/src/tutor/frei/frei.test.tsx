@@ -461,6 +461,29 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(renderToStaticMarkup(<FreiPanel steuerung={ohne} />)).not.toContain("frei-verbindung");
   });
 
+  it("jede Antwort nennt ihr Modell aus dem Log, auch nach Neustart (MA2)", async () => {
+    const m = (gemeldet: string | null, weicht_ab = false) => ({ gemeldet, gewaehlt: "claude-opus-5-5", aufwand: "medium", weicht_ab });
+    const s = new FreiSteuerung(
+      api({
+        stand: async () => ({
+          ...STAND,
+          verlauf: [
+            { frage: "Eins", antwort: "A1" },
+            { frage: "Zwei", antwort: "A2" },
+            { frage: "Drei", antwort: "A3" },
+          ],
+          // The first answer is from before the log had the field.
+          meldungen: [null, m("claude-sonnet-5-5", true), m(null)],
+        }),
+      }),
+    );
+    await s.lade();
+    const h = renderToStaticMarkup(<FreiPanel steuerung={s} />);
+    expect(h.match(/data-testid="modell-zeile"/g)).toHaveLength(2);
+    expect(h).toContain("Gewählt war claude-opus-5-5, geantwortet hat claude-sonnet-5-5");
+    expect(h).toContain("Modell unbekannt");
+  });
+
   it("Klick auf Vorschlag-Chip legt die Frage in Hans' Leiste, ohne sie zu senden", async () => {
     const s = new FreiSteuerung(api());
     await s.lade();

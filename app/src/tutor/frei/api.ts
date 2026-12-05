@@ -23,6 +23,8 @@ export interface FreiStand extends PanelStand {
   verbindung?: string | null;
   /** A running question can be ended (only on the subscription). */
   abbrechbar?: boolean;
+  /** MA2: which model answered each exchange of `verlauf`, from the log; `null` for one from before. */
+  meldungen?: (Modellmeldung | null)[];
 }
 
 /** Unsent pen strokes of the open whiteboard as PNG base64 and one-line position (0.6, A7). */

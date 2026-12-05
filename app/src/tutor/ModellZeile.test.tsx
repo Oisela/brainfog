@@ -43,4 +43,9 @@ describe("model line under an answer", () => {
     zeige(null);
     expect(box.textContent).toBe("");
   });
+
+  it("names no effort when none was sent (the live mode)", () => {
+    zeige({ ...OPUS, gemeldet: "gemini-live", aufwand: "" });
+    expect(box.textContent).toBe("gemini-live");
+  });
 });

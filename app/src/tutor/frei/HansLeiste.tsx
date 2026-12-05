@@ -588,7 +588,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 </li>
               )
             )}
-            {!laeuft && <ModellZeile meldung={z.meldung} />}
+            {!laeuft && <ModellZeile meldung={z.meldung ?? z.stand?.meldungen?.at(-1)} />}
             <Angebote steuerung={freiSteuerung} />
           </ol>
           <BlattBereich steuerung={freiSteuerung} />

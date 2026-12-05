@@ -7,11 +7,12 @@ import { AUFWAND_TEXT } from "./gefuehrt/aufwand";
  */
 export function ModellZeile({ meldung }: { meldung: Modellmeldung | null | undefined }) {
   if (!meldung) return null;
-  const aufwand = AUFWAND_TEXT[meldung.aufwand] ?? meldung.aufwand;
+  // The live mode sends no effort: nothing to show then.
+  const aufwand = meldung.aufwand ? (AUFWAND_TEXT[meldung.aufwand] ?? meldung.aufwand) : "";
   return (
     <li className="tutor-modell klein gedaempft" data-testid="modell-zeile">
       <span className="mono">{meldung.gemeldet ?? "Modell unbekannt"}</span>
-      {` · Aufwand ${aufwand.toLowerCase()} (gesendet)`}
+      {aufwand && ` · Aufwand ${aufwand.toLowerCase()} (gesendet)`}
       {meldung.weicht_ab && (
         <span role="status">{` · Gewählt war ${meldung.gewaehlt}, geantwortet hat ${meldung.gemeldet}.`}</span>
       )}

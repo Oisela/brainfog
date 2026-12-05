@@ -16,6 +16,11 @@ modell?: string,
  */
 aufwand?: string, 
 /**
+ * The model the connection reported for this answer (MA2); empty when it reported none, so a
+ * line without the field is one from before.
+ */
+gemeldet?: string, 
+/**
  * Total duration of the answer in milliseconds (0.8, G1/S1).
  */
 dauer_ms?: number, 

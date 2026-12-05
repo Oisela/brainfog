@@ -26,6 +26,7 @@ use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
 use crate::tutor_frei::{frage_kontext, fuer_modell, merke, FreiKontext};
 use crate::AppState;
+use lern_core::gefuehrt::Messung;
 
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct LiveTurn {
@@ -334,7 +335,12 @@ async fn conversation(
                     answer,
                     GEMINI_LIVE_MODELL,
                     "",
-                    None,
+                    // MA2: the live session ran on the model the server accepted at setup; nothing
+                    // is timed here, the log only names it.
+                    Some(&Messung {
+                        gemeldet: Some(GEMINI_LIVE_MODELL.into()),
+                        ..Messung::default()
+                    }),
                 )?;
             }
             sperre(&tutor.wartend)

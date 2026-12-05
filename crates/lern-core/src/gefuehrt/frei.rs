@@ -10,6 +10,7 @@ use serde_json::json;
 use super::{gesperrt, GefuehrtFehler, Result, TutorModus, TutorRolle, TutorSitzung};
 use chrono::{DateTime, FixedOffset};
 
+use crate::modellmeldung::{self, Modellmeldung};
 use crate::{ki, Id, Vault};
 
 /// Length of a title. The list is one line, the question stays whole in the chat.
@@ -28,12 +29,31 @@ const MIN_B64_ZEILE: usize = 16;
 pub struct ChatAustausch {
     pub frage: String,
     pub antwort: String,
+    /// Which model answered, as the log of the chat says (MA2); none for a line from before it.
+    pub meldung: Option<Modellmeldung>,
+}
+
+/// What a saved answer says of its model: only a line that carries `gemeldet` does (MA2); an older
+/// line does not, and is not called "unknown" for that.
+fn meldung_von(n: &super::TutorNachricht) -> Option<Modellmeldung> {
+    let gemeldet = n.gemeldet.as_deref()?;
+    Some(modellmeldung::aus_log(
+        n.modell.as_deref()?,
+        n.aufwand.as_deref().unwrap_or(""),
+        Some(gemeldet),
+    ))
 }
 
 /// How an answer went (0.8, S1): what its `tutor_nachricht` carries, so the log shows where the
 /// time of a turn goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Messung {
+    /// The numbers below were measured (a turn of the free tutor); false for an answer that only
+    /// names its model (the live mode, which times nothing here).
+    pub zeiten: bool,
+    /// The model the connection reported (MA2); `Some("")` when it reported none. Not `None`
+    /// is what makes the line say so, so an old line (no field) is told from "reported nothing".
+    pub gemeldet: Option<String>,
     /// From the start of the turn to the saved answer.
     pub dauer_ms: u32,
     /// From the start of the turn to its first word; none when it said nothing.
@@ -187,13 +207,18 @@ impl TutorSitzung {
         }
         let mut felder = json!({"rolle": "tutor", "text": ohne_binaer(&a.antwort), "modell": modell, "aufwand": aufwand});
         if let Some(m) = messung {
-            felder["dauer_ms"] = m.dauer_ms.into();
-            felder["werkzeug_runden"] = m.werkzeug_runden.into();
-            if let Some(ms) = m.erstes_wort_ms {
-                felder["erstes_wort_ms"] = ms.into();
+            if let Some(g) = &m.gemeldet {
+                felder["gemeldet"] = json!(g.trim());
             }
-            if !m.aufrufe.is_empty() {
-                felder["aufrufe"] = json!(m.aufrufe);
+            if m.zeiten {
+                felder["dauer_ms"] = m.dauer_ms.into();
+                felder["werkzeug_runden"] = m.werkzeug_runden.into();
+                if let Some(ms) = m.erstes_wort_ms {
+                    felder["erstes_wort_ms"] = ms.into();
+                }
+                if !m.aufrufe.is_empty() {
+                    felder["aufrufe"] = json!(m.aufrufe);
+                }
             }
         }
         self.schreibe("tutor_nachricht", felder)
@@ -206,14 +231,17 @@ impl TutorSitzung {
                 (TutorRolle::Lernender, _) => verlauf.push(ChatAustausch {
                     frage: n.text.clone(),
                     antwort: String::new(),
+                    meldung: None,
                 }),
                 (TutorRolle::Tutor, Some(a)) if a.antwort.is_empty() => {
                     a.antwort.clone_from(&n.text);
+                    a.meldung = meldung_von(n);
                 }
                 // Two devices at the same second can cross; nothing gets lost for that.
                 (TutorRolle::Tutor, _) => verlauf.push(ChatAustausch {
                     frage: String::new(),
                     antwort: n.text.clone(),
+                    meldung: meldung_von(n),
                 }),
             }
         }
@@ -335,9 +363,14 @@ impl FreiChat {
         aufwand: &str,
         messung: Option<&Messung>,
     ) -> Result<()> {
+        let meldung = messung
+            .and_then(|m| m.gemeldet.as_deref())
+            .filter(|_| !antwort.trim().is_empty())
+            .map(|g| modellmeldung::aus_log(modell, aufwand, Some(g)));
         self.verlauf.push(ChatAustausch {
             frage: frage.trim().to_string(),
             antwort: antwort.to_string(),
+            meldung,
         });
         self.schreibe_offene(vault, modell, aufwand, messung)
     }
@@ -477,6 +510,7 @@ mod tests {
             [ChatAustausch {
                 frage: "Erste Frage".into(),
                 antwort: "Antwort auf Erste Frage".into(),
+                meldung: None,
             }]
         );
         c.antwort(&v, "Zweite", "Ja.", MODELL, AUFWAND, None)
@@ -522,6 +556,8 @@ mod tests {
         let (_d, v) = vault();
         let mut c = chat(&v, &[]);
         let m = Messung {
+            zeiten: true,
+            gemeldet: None,
             dauer_ms: 9_000,
             erstes_wort_ms: None,
             werkzeug_runden: 2,
@@ -557,11 +593,71 @@ mod tests {
         );
     }
 
+    /// MA2: the model the connection reported stays in the log, so every answer shows it again
+    /// after a restart; a line from before has no field and shows nothing.
+    #[test]
+    fn the_reported_model_is_in_the_log_and_comes_back_with_each_answer() {
+        let (_d, v) = vault();
+        let mut c = chat(&v, &["Alt"]);
+        let gemeldet = |g: &str| Messung {
+            gemeldet: Some(g.into()),
+            ..Messung::default()
+        };
+        c.antwort(
+            &v,
+            "Eins",
+            "A",
+            "abo:claude-opus-5-5",
+            AUFWAND,
+            Some(&gemeldet("claude-opus-5-5[1m]")),
+        )
+        .unwrap();
+        c.antwort(
+            &v,
+            "Zwei",
+            "B",
+            MODELL,
+            AUFWAND,
+            Some(&gemeldet("claude-sonnet-5-5")),
+        )
+        .unwrap();
+        c.antwort(&v, "Drei", "C", MODELL, AUFWAND, Some(&gemeldet("")))
+            .unwrap();
+        let tutor: Vec<_> = ereignisse(&v)
+            .into_iter()
+            .filter(|z| z.get("rolle").and_then(|r| r.as_str()) == Some("tutor"))
+            .collect();
+        assert!(tutor[0].get("gemeldet").is_none());
+        assert_eq!(tutor[1]["gemeldet"], "claude-opus-5-5[1m]");
+        // Only the model is named: no measurement was made.
+        assert!(tutor[1].get("dauer_ms").is_none());
+        let gelesen = FreiChat::oeffne(&v, c.id().unwrap()).unwrap();
+        let m: Vec<_> = gelesen
+            .verlauf()
+            .iter()
+            .map(|a| a.meldung.clone())
+            .collect();
+        assert_eq!(m[0], None, "a line from before says nothing");
+        assert!(
+            !m[1].as_ref().unwrap().weicht_ab,
+            "[1m] and abo: are no difference"
+        );
+        assert!(m[2].as_ref().unwrap().weicht_ab);
+        assert_eq!(
+            m[3].as_ref().unwrap().gemeldet,
+            None,
+            "reported nothing: unknown"
+        );
+        assert_eq!(gelesen, c);
+    }
+
     #[test]
     fn the_newest_answer_carries_its_measurement_and_a_late_one_none() {
         let (d, v) = vault();
         let mut c = chat(&v, &["Eins"]);
         let m = Messung {
+            zeiten: true,
+            gemeldet: None,
             dauer_ms: 16_000,
             erstes_wort_ms: Some(4_200),
             werkzeug_runden: 2,
