@@ -72,6 +72,12 @@ pub(crate) struct Fach {
     pub ordner: PathBuf,
 }
 
+/// The subject's examiner now (`prof` in its `fach.md`), if it names one.
+fn aktueller_prof(f: &Fach) -> Option<String> {
+    let doc = lern_core::frontmatter::read(&f.ordner.join("fach.md")).ok()?;
+    lern_core::angaben::Massstab::aus_fach(&doc, chrono::Local::now().date_naive()).aktueller_prof
+}
+
 impl Werkzeuge {
     pub(crate) fn alle_faecher(&self) -> ToolResult<Vec<Fach>> {
         let (liste, _) = objekte::list(&self.vault, Typ::Fach).map_err(fehler("Fächer"))?;
@@ -855,6 +861,8 @@ impl Werkzeuge {
                 "ordner": relativ(&self.vault, &f.ordner.join("pruefungen")),
                 "pruefungen": pruefungen,
                 "heatmap": altpruefung::heatmap(&nur),
+                // PP3: by examiner, and who sets the next exam when the subject says so.
+                "je_prof": altpruefung::je_prof(&nur, aktueller_prof(&f).as_deref()),
                 "unberuehrt_vorschlag": altpruefung::unberuehrt_vorschlag(&nur),
                 "kaputt": kaputt
                     .iter()
@@ -1848,6 +1856,8 @@ mod tests {
         let verdeckt = liste.iter().find(|p| p["id"] == VERDECKT).unwrap();
         assert!(verdeckt["teilaufgaben"].is_null());
         assert_eq!(f["heatmap"]["familien"][0]["familie"], "Schwingung");
+        // PP3: by examiner too, and nothing of the exam kept back there either (checked below).
+        assert!(f["je_prof"]["profs"].is_array());
         assert!(!out.to_string().contains("Geheim"));
 
         let p = json(&w.pruefung_lesen(PRUEFUNG).unwrap());

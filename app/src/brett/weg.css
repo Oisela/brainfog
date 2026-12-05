@@ -87,3 +87,13 @@
   font-size: var(--brett-schrift-klein);
   pointer-events: none;
 }
+/* KW3: the menu of a big tile, under its bottom right corner. */
+.weg-menue {
+  position: absolute;
+  transform: translateX(-100%);
+  display: flex;
+  gap: var(--s1);
+  align-items: center;
+  pointer-events: auto;
+  font-size: var(--brett-schrift-klein);
+}
