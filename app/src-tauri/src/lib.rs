@@ -54,6 +54,7 @@ mod notizen;
 // Suggestions and comments on a note over the bridge (notizen-vorschlaege).
 mod notiz_vorschlaege;
 mod schreiben;
+mod schreiben_auftrag;
 
 mod geraete;
 #[cfg(feature = "sprache")]
@@ -2016,8 +2017,17 @@ pub fn run() {
             schreiben::schreiben_marken,
             schreiben::schreiben_sprung,
             schreiben::schreiben_ki,
+            schreiben::schreiben_ueberdenken,
+            schreiben::schreiben_ueberdacht_logge,
             schreiben::schreiben_eigene_woerter,
             schreiben::schreiben_eigenes_wort,
+            schreiben_auftrag::schreiben_auftrag,
+            schreiben_auftrag::schreiben_auftrag_speichern,
+            schreiben_auftrag::schreiben_auftrag_uebernehmen,
+            schreiben_auftrag::schreiben_auftrag_texte,
+            schreiben_auftrag::schreiben_ueben,
+            schreiben_auftrag::schreiben_fehler,
+            schreiben_auftrag::schreiben_punkte_vorschlagen,
             notizen::notiz_seite_lesen,
             notizen::notiz_seite_anlegen,
             notizen::notiz_seite_speichern,

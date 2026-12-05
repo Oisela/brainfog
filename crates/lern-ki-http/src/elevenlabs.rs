@@ -28,6 +28,8 @@ pub const SCRIBE_RATE: u32 = 16_000;
 pub const STIMME_RATE: u32 = 24_000;
 /// Prices as researched on 14. 11. (`docs/versionen/v0.6.5.md`).
 pub const SCRIBE_USD_JE_STUNDE: f64 = 0.22;
+/// Surcharge while key terms are set: 20 % of the base price (ElevenLabs docs, read 5. 12.).
+pub const SCRIBE_KEYTERMS_ANTEIL: f64 = 0.2;
 pub const STIMME_USD_JE_1000_ZEICHEN: f64 = 0.04;
 /// Voice library names (14. 11.); their IDs come from [`ElevenLabs::stimme_suchen`].
 pub const STIMME_DEUTSCH: &str = "Helmut Stieglbauer";
@@ -204,16 +206,42 @@ impl ElevenLabs {
     /// (`fertig` in [`ScribeSender::sende`]): when he is done is decided by the rules of the live
     /// mode, not by the server.
     pub async fn scribe(&self) -> Result<(ScribeSender, ScribeEmpfaenger), HttpFehler> {
-        let pfad = format!(
+        self.scribe_mit(&[]).await
+    }
+
+    /// [`Self::scribe`] with subject words as a hint (0.8.14, ST1; `lern_core::fachwoerter`).
+    /// They cost extra for every second heard, so the sender counts that in.
+    pub async fn scribe_mit(
+        &self,
+        keyterms: &[String],
+    ) -> Result<(ScribeSender, ScribeEmpfaenger), HttpFehler> {
+        let mut pfad = format!(
             "/v1/speech-to-text/realtime?model_id={SCRIBE_MODELL}&audio_format=pcm_{SCRIBE_RATE}\
              &include_timestamps=true&include_language_detection=true&language_code=de"
         );
+        for k in keyterms {
+            pfad.push_str("&keyterms=");
+            for b in k.bytes() {
+                match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                        pfad.push(b as char)
+                    }
+                    _ => pfad.push_str(&format!("%{b:02X}")),
+                }
+            }
+        }
         let (senke, quelle) = self.verbinde(&pfad).await?;
+        let zuschlag = if keyterms.is_empty() {
+            0.0
+        } else {
+            SCRIBE_KEYTERMS_ANTEIL
+        };
         Ok((
             ScribeSender {
                 senke,
                 samples: 0,
                 gebucht: 0,
+                usd_je_stunde: SCRIBE_USD_JE_STUNDE * (1.0 + zuschlag),
             },
             ScribeEmpfaenger { quelle },
         ))
@@ -323,6 +351,8 @@ pub struct ScribeSender {
     samples: u64,
     /// Samples already in `ausgaben/`.
     gebucht: u64,
+    /// With the surcharge of key terms, if any were sent.
+    usd_je_stunde: f64,
 }
 
 impl ScribeSender {
@@ -347,7 +377,7 @@ impl ScribeSender {
     }
 
     pub fn kosten_usd(&self) -> f64 {
-        scribe_kosten_usd(self.sekunden())
+        self.sekunden() / 3600.0 * self.usd_je_stunde
     }
 
     /// Books what was sent since the last call (once per segment), then checks the monthly limit:
@@ -355,7 +385,7 @@ impl ScribeSender {
     pub fn buche(&mut self, vault: &Vault) -> Result<(), TutorFehler> {
         let neu = self.samples - self.gebucht;
         if neu > 0 {
-            let usd = scribe_kosten_usd(neu as f64 / SCRIBE_RATE as f64);
+            let usd = neu as f64 / SCRIBE_RATE as f64 / 3600.0 * self.usd_je_stunde;
             ki::buche_stimme(vault, ki::ANBIETER_ELEVENLABS, "hoeren", SCRIBE_MODELL, usd)?;
             self.gebucht = self.samples;
         }
@@ -644,6 +674,30 @@ mod tests {
         assert!(uri.contains("&language_code=de"), "{uri}");
         assert!(!uri.contains("xi-test"), "the key stays out of the URL");
         assert_eq!(key, "xi-test");
+    }
+
+    #[tokio::test]
+    async fn scribe_gets_the_subject_words_and_counts_their_surcharge() {
+        let (el, dienst) = attrappe(|mut ws| async move {
+            json_von(&mut ws).await;
+            ws.close(None).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        })
+        .await;
+        let woerter = ["Gaußsches Gesetz".to_string(), "E=mc²".to_string()];
+        let (mut ohr, gehoert) = el.scribe_mit(&woerter).await.unwrap();
+        ohr.sende(&[0.0; 16_000], true).await.unwrap();
+        let mit = scribe_kosten_usd(1.0) * 1.2;
+        assert!((ohr.kosten_usd() - mit).abs() < 1e-15);
+        // Hung up, so the service ends.
+        drop((ohr, gehoert));
+        let (uri, _) = dienst.await.unwrap();
+        assert!(
+            uri.ends_with(
+                "&language_code=de&keyterms=Gau%C3%9Fsches%20Gesetz&keyterms=E%3Dmc%C2%B2"
+            ),
+            "{uri}"
+        );
     }
 
     #[tokio::test]

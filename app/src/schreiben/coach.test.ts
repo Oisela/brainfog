@@ -58,8 +58,11 @@ describe("coach in the editor", () => {
     vi.useRealTimers();
   });
 
+  let fehler: [string, string, number, boolean][];
+
   function oeffne(text: string, stufe: "aus" | "woerter" | "saetze" = "woerter") {
-    st = coach(stufe, (m) => (gemeldet = m));
+    fehler = [];
+    st = coach(stufe, (m) => (gemeldet = m), undefined, undefined, (f, r, v, l) => fehler.push([f, r, v, l]));
     const parent = document.createElement("div");
     document.body.appendChild(parent);
     // The browser's spelling on, as the note editor (SeitenEditor) has it.
@@ -132,6 +135,25 @@ describe("coach in the editor", () => {
     await zeit(0);
     expect(tipp()).toBeNull();
     expect(sel()).toEqual([15, 15]);
+  });
+
+  it("reports a repaired word for the list Üben: tries, and whether the solution was shown", async () => {
+    oeffne("Die Zeit haben wir dan mit der Stopuhr gemessen.");
+    await zeit(MARKEN_MS);
+    taste("§", "Backquote");
+    await zeit(0);
+    tippe("Stoppuhr");
+    await zeit(0);
+    expect(fehler).toEqual([["Stopuhr", "Stoppuhr", 1, false]]);
+    // A wrong confirm first: the solution stood above the spot, two tries.
+    taste("§", "Backquote");
+    await zeit(0);
+    tippe("dahn");
+    taste(" ");
+    await zeit(0);
+    tippe("dann");
+    await zeit(0);
+    expect(fehler[1]).toEqual(["dan", "dann", 2, true]);
   });
 
   it("the key again without typing goes to the mark before; Esc goes back, the mark stays", async () => {

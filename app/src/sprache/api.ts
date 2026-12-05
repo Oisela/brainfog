@@ -15,6 +15,18 @@ export function merkeHoerenWeg(weg: HoerenWeg): void {
   schreib(HOEREN_WEG_KEY, weg);
 }
 
+export const FACHWOERTER_KEY = "lern.fachwoerter";
+
+/** 0.8.14, ST1: subject words as a hint to Scribe cost extra, so only on his own yes; off by default. */
+export function gemerkteFachwoerter(): boolean {
+  return lies(FACHWOERTER_KEY) === "an";
+}
+
+export function merkeFachwoerter(an: boolean): void {
+  if (an) schreib(FACHWOERTER_KEY, "an");
+  else loesche(FACHWOERTER_KEY);
+}
+
 /** Messages arriving while dictating (`DiktatMeldung` in src-tauri/src/sprache.rs). */
 export type DiktatMeldung = { art: "teil"; text: string } | { art: "hinweis"; text: string };
 
@@ -47,7 +59,7 @@ export const tauriAufnahmeApi: AufnahmeApi = {
   start: (melde) => {
     const kanal = new Channel<DiktatMeldung>();
     if (melde) kanal.onmessage = melde;
-    return invoke("sprache_start", { weg: gemerkterHoerenWeg(), kanal });
+    return invoke("sprache_start", { weg: gemerkterHoerenWeg(), fachwoerter: gemerkteFachwoerter(), kanal });
   },
   stopp: (stand) => {
     const kanal = new Channel<{ fertig: number; gesamt: number }>();

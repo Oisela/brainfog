@@ -207,6 +207,12 @@ fn ist_notiz(doc: &Document) -> Option<Id> {
     doc.id().filter(|_| doc.get_str("typ") == Some("notiz"))
 }
 
+/// The assignment of a text in "Schreiben" is a note file too (so Claude reads it like any note),
+/// but it belongs to its text: it must not show up in the notes list, the graph or as a link target.
+fn ist_auftrag(doc: &Document) -> bool {
+    doc.meta.contains_key("auftrag_zu")
+}
+
 fn ist_gedanke(doc: &Document) -> bool {
     doc.meta.get("gedanke").and_then(Value::as_bool) == Some(true)
 }
@@ -229,6 +235,7 @@ fn zeilen_in(
         let beschreibt_ordner = ordner::ist_datei(&path);
         match frontmatter::read(&path) {
             Ok(doc) => match ist_notiz(&doc) {
+                Some(_) if ist_auftrag(&doc) => {}
                 Some(id) => zeilen.push(zeile_von(vault, &path, &doc, id)),
                 None if beschreibt_ordner => {}
                 None => gemeldet.push(Kaputt {
@@ -961,7 +968,7 @@ pub fn verweis_ziele(vault: &Vault) -> Result<Vec<VerweisZiel>> {
         .filter_map(|o| {
             let id = o.id()?;
             let art = o.doc.get_str("typ")?;
-            if !["notiz", "lektion", "knoten", "thema"].contains(&art) {
+            if !["notiz", "lektion", "knoten", "thema"].contains(&art) || ist_auftrag(&o.doc) {
                 return None;
             }
             Some(VerweisZiel {

@@ -928,6 +928,7 @@ async fn starte_lokal(
 /// and falls back to the local model on missing key, limit or error.
 #[cfg(feature = "sprache")]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn live_start(
     app: tauri::AppHandle,
     app_state: State<'_, AppState>,
@@ -935,8 +936,11 @@ pub async fn live_start(
     state: State<'_, LiveState>,
     regeln: Option<Regeln>,
     weg: Option<HoerenWeg>,
+    fachwoerter: Option<bool>,
     kanal: Channel<Meldung>,
 ) -> Result<(), String> {
+    // Subject words cost extra at Scribe: only with his switch (0.8.14, ST1).
+    let mit_woertern = fachwoerter.unwrap_or(false);
     let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
     let regeln = regeln.unwrap_or_default();
     halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
@@ -951,7 +955,10 @@ pub async fn live_start(
     if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
         let ende = beginne(&state)?;
         let bereit = match vorbereite_scribe(&app, &app_state).await {
-            Ok((client, vault)) => match client.scribe().await {
+            Ok((client, vault)) => match client
+                .scribe_mit(&crate::sprache::fachwoerter(&vault, mit_woertern))
+                .await
+            {
                 Ok((s, e)) => Ok((
                     client,
                     vault,
@@ -981,11 +988,14 @@ pub async fn live_start(
                     lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
                 };
                 tauri::async_runtime::spawn(async move {
+                    // A new session after a cut-off hears the words of the lesson open then.
+                    let woerter_vault = vault.clone();
                     let oeffne =
                         move || -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> {
                             let c = client.clone();
+                            let woerter = crate::sprache::fachwoerter(&woerter_vault, mit_woertern);
                             Box::pin(async move {
-                                c.scribe().await.map(|(s, e)| {
+                                c.scribe_mit(&woerter).await.map(|(s, e)| {
                                     (
                                         Box::new(s) as Box<dyn ScribeSchreiber>,
                                         Box::new(e) as Box<dyn ScribeLeser>,

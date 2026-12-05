@@ -13,6 +13,8 @@ export interface TafelStand {
 
 const LEER: TafelStand = { tafeln: [], pos: null, neu: false };
 let stand = LEER;
+/** How often a tafel came again (the tutor carried it on): the frame loads the newest version. */
+const wieder = new Map<string, number>();
 const hoerer = new Set<() => void>();
 
 function setze(neu: TafelStand) {
@@ -32,8 +34,14 @@ export const tafelReiter = {
       hoerer.delete(f);
     };
   },
-  /** A new tafel: the tab jumps to it. */
-  nimm: (t: TafelBefehl) => setze({ tafeln: [...stand.tafeln, t], pos: null, neu: true }),
+  /** A new tafel: the tab jumps to it. One that came before moves to the end, as its newest version. */
+  nimm(t: TafelBefehl) {
+    const schon = stand.tafeln.some((x) => x.tafel === t.tafel);
+    if (schon) wieder.set(t.tafel, (wieder.get(t.tafel) ?? 0) + 1);
+    setze({ tafeln: [...stand.tafeln.filter((x) => x.tafel !== t.tafel), t], pos: null, neu: true });
+  },
+  /** For the key of the frame: changes when the same tafel is shown again. */
+  fassung: (id: string) => wieder.get(id) ?? 0,
   /** Today's tafeln from before the start, in front of those since. */
   frueher: (alt: readonly TafelBefehl[]) =>
     setze({ ...stand, tafeln: [...alt, ...stand.tafeln], pos: stand.pos === null ? null : stand.pos + alt.length }),
@@ -41,5 +49,8 @@ export const tafelReiter = {
   gesehen: () => {
     if (stand.neu) setze({ ...stand, neu: false });
   },
-  leere: () => setze(LEER),
+  leere() {
+    wieder.clear();
+    setze(LEER);
+  },
 };

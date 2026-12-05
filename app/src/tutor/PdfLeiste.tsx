@@ -119,7 +119,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   );
 
   return (
-    <aside className="wb-pdf" aria-label={md ? `Notiz ${name}` : pdf ? `PDF ${name}` : "PDF"}>
+    <aside className="wb-pdf" data-ruhig="" aria-label={md ? `Notiz ${name}` : pdf ? `PDF ${name}` : "PDF"}>
       <div className="wb-pdf-ziehgriff" aria-label="Breite anpassen" title="Ziehen, Doppelklick: wie vorher" {...griff} />
       {/* With the PDF on screen its name is the tooltip of "Anderes PDF". */}
       {!zeigePdf && (

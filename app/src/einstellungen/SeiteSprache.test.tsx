@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HOEREN_WEG_KEY, type SpracheStand } from "../sprache/api";
+import { FACHWOERTER_KEY, gemerkteFachwoerter, HOEREN_WEG_KEY, type SpracheStand } from "../sprache/api";
 import { GESPRAECHSWEG_KEY, gemerkteRegeln, LIVE_REGELN_KEY, quittungAn } from "../sprache/live";
 import { SeiteSprache, type StimmeApi } from "./SeiteSprache";
 
@@ -88,6 +88,22 @@ describe("SeiteSprache", () => {
       }
     });
   }
+
+  it("sends subject words to the recognition only after his yes, since they cost extra (0.8.14, ST1)", async () => {
+    await act(async () => root.render(<SeiteSprache api={modellApi(VOXTRAL_DA)} stimme={stimmeAttrappe()} />));
+    expect(ziel.textContent).toContain("Fachwörter an die Spracherkennung, +20 % Kosten");
+    const schalter = [...ziel.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((b) =>
+      b.textContent?.includes("Fachwörter"),
+    )!;
+    expect(schalter.getAttribute("aria-checked")).toBe("false");
+    expect(gemerkteFachwoerter()).toBe(false);
+    await klick(schalter);
+    expect(schalter.getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem(FACHWOERTER_KEY)).not.toBeNull();
+    expect(gemerkteFachwoerter()).toBe(true);
+    await klick(schalter);
+    expect(gemerkteFachwoerter()).toBe(false);
+  });
 
   it("deletes a downloaded model with its id and offers Laden afterwards without naming OpenAI", async () => {
     const api = modellApi(VOXTRAL_DA);

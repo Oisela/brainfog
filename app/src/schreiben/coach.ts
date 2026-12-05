@@ -21,9 +21,12 @@ import {
   schreibenKi,
   schreibenMarken,
   schreibenSprung,
+  schreibenUeberdachtLogge,
+  schreibenUeberdenken,
   type KiStand,
   type SchreibMarke,
   type SchreibMarken,
+  type UeberdachtZahlen,
 } from "./api";
 import {
   KLASSE,
@@ -34,6 +37,8 @@ import {
   hinweisStufe,
   inReparatur,
   istSprung,
+  jaTaste,
+  neinTaste,
   neueReparatur,
   reparaturErgebnis,
   reparaturText,
@@ -44,6 +49,22 @@ import {
   type Reparatur,
 } from "./reparatur";
 import type { Stufe } from "./stufe";
+import {
+  anmerkungFeld,
+  anmerkungMarke,
+  entferneAnmerkung,
+  entferneVorschlag,
+  grundFeld,
+  linie,
+  setzeAnmerkungen,
+  setzeGrund,
+  setzeVorschlaege,
+  verschiebung,
+  vorschlagFeld,
+  vorschlagMarke,
+  vorschlagText,
+  type Vor,
+} from "./ueberdenken";
 
 /** Pause after a keystroke before the marks are asked again; typing must never wait for them. */
 export const MARKEN_MS = 150;
@@ -122,9 +143,19 @@ const tippFeld = StateField.define<Tooltip | null>({
   provide: (f) => showTooltip.from(f),
 });
 
+/** „Überdenken“ for the coach line: running, what is left to answer, why it failed. */
+export interface UeberStand {
+  laeuft: boolean;
+  anmerkungen: number;
+  vorschlaege: number;
+  fehler: string | null;
+}
+
 export interface CoachSteuerung {
   /** Goes into the editor's `erweiterungen`. */
   erweiterung: Extension;
+  /** „Überdenken“ of the open text `id`: the whole text goes to the AI, only on this call. */
+  ueberdenke(id: string): Promise<void>;
   /** Another stage: "Aus" clears the marks; the others check again. */
   setzeStufe(s: Stufe): void;
 }
@@ -140,6 +171,9 @@ export function coach(
   start: Stufe,
   melde: (m: SchreibMarken | null) => void,
   meldeKi: (k: KiStand | null) => void = () => {},
+  meldeUeber: (u: UeberStand) => void = () => {},
+  /** A spelling that was repaired (feeds „Üben“): wrong, right, tries, whether the solution was shown. */
+  meldeFehler: (falsch: string, richtig: string, versuche: number, loesung: boolean) => void = () => {},
 ): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
@@ -155,6 +189,13 @@ export function coach(
     ruhe = 0;
     gruen = 0;
     kiLaeuft = false;
+    ueberLaeuft = false;
+    /** The round of „Überdenken“ whose answers are counted for the log. */
+    lauf: { id: string; zahlen: UeberdachtZahlen } | null = null;
+    /** A proposed move waits for Ja or Nein; any typing or click elsewhere ends the wait. */
+    vorschlagAktiv = false;
+    /** Our own dispatch: not typing, so it does not end the wait. */
+    eigen = false;
     /** The text an AI round failed for: not asked again until the text changes. */
     kiFehlerBei: string | null = null;
 
@@ -252,6 +293,10 @@ export function coach(
 
     update(u: ViewUpdate) {
       const sel = u.state.selection.main;
+      if (this.vorschlagAktiv && !this.eigen && (u.docChanged || u.selectionSet)) {
+        this.vorschlagAktiv = false;
+        this.spaeter(() => this.view.dispatch({ effects: setzeGrund.of(null) }));
+      }
       if (this.rep) {
         const text = u.state.doc.toString();
         // Only his own typing repairs; a text loaded anew from the file ends the repair.
@@ -294,10 +339,24 @@ export function coach(
         const cursor = nochmal || !sel.empty ? null : sel.head;
         const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), stufe === "saetze");
         const { marken } = antwort;
-        const m = await schreibenSprung(marken, nochmal && rep ? rep.start : sel.from, nochmal);
+        // The remarks and proposed moves are marks of their own kind: the core decides where the key goes.
+        const st = this.view.state;
+        const ja = jaTaste().label;
+        const nein = neinTaste().label;
+        const alle = [
+          ...marken,
+          ...st.field(anmerkungFeld).map((a) => anmerkungMarke(a, text)),
+          ...st.field(vorschlagFeld).map((v) => vorschlagMarke(v, text, ja, nein)),
+        ].sort((a, b) => a.start - b.start);
+        const m = await schreibenSprung(alle, nochmal && rep ? rep.start : sel.from, nochmal);
         if (!m || this.text !== text || aktiv !== this) return;
         const home = nochmal && rep ? heimNach(rep, reparaturText(rep, text).length) : sel.to;
         this.rep = neueReparatur(m, home, text.length);
+        // A move of a sentence answers to Ja and Nein, a remark to his own writing.
+        this.rep.vorschlag =
+          m.art === "anmerkung" &&
+          st.field(vorschlagFeld).some((v) => v.von === m.start) &&
+          !st.field(anmerkungFeld).some((a) => a.from === m.start);
         this.view.dispatch({
           selection: { anchor: m.start, head: m.end },
           effects: [setzeMarken.of(marken), this.zeigeTipp(this.rep), EditorView.scrollIntoView(m.start, { y: "center" })],
@@ -340,7 +399,18 @@ export function coach(
 
     /** The spot is right: green for a moment, the cursor back where he was writing. */
     fertig(home: number, start: number, len: number) {
+      const r = this.rep;
       this.rep = null;
+      if (r && KLASSE[r.art] === "falsch") {
+        const richtig = this.view.state.doc.sliceString(start, start + len);
+        // Only a changed word is a mistake; the solution counts as shown once a try missed.
+        if (richtig.trim() && richtig !== r.wrong) meldeFehler(r.wrong, richtig, r.misses + 1, r.misses > 0);
+      }
+      if (r?.art === "anmerkung" && !r.vorschlag) {
+        this.view.dispatch({ effects: entferneAnmerkung.of(start) });
+        if (this.lauf) this.lauf.zahlen.selbstGeloest++;
+        this.meldeStand();
+      }
       const pos = Math.min(home, this.view.state.doc.length);
       this.view.dispatch({
         selection: { anchor: pos },
@@ -359,6 +429,109 @@ export function coach(
       const home = heimNach(r, reparaturText(r, this.text).length);
       this.view.dispatch({ selection: { anchor: Math.min(home, this.view.state.doc.length) }, effects: setzeTipp.of(null) });
       this.plane(true);
+    }
+
+    meldeStand(laeuft = false, fehler: string | null = null) {
+      const st = this.view.state;
+      meldeUeber({ laeuft, anmerkungen: st.field(anmerkungFeld).length, vorschlaege: st.field(vorschlagFeld).length, fehler });
+    }
+
+    /** The end of a round goes to the log once: when the text is closed or thought over again. */
+    logge() {
+      const l = this.lauf;
+      this.lauf = null;
+      if (l) void schreibenUeberdachtLogge(l.id, l.zahlen).catch(() => {});
+    }
+
+    async ueberdenke(id: string) {
+      if (this.ueberLaeuft) return;
+      this.ueberLaeuft = true;
+      this.logge();
+      meldeUeber({ laeuft: true, anmerkungen: 0, vorschlaege: 0, fehler: null });
+      const text = this.text;
+      try {
+        const r = await schreibenUeberdenken(id, text);
+        if (aktiv !== this) return;
+        if (r.fehler || !r.ergebnis) return this.meldeStand(false, r.fehler ?? "Es kam keine Antwort.");
+        // The places belong to the text that was read.
+        if (this.text !== text) return this.meldeStand(false, "Der Text hat sich geändert. Überdenke noch einmal.");
+        const e = r.ergebnis;
+        this.rep = null;
+        this.lauf = {
+          id,
+          zahlen: { anmerkungen: e.anmerkungen.length, vorschlaege: e.verschiebungen.length, angenommen: 0, abgelehnt: 0, selbstGeloest: 0 },
+        };
+        this.eigenDispatch({
+          effects: [
+            setzeTipp.of(null),
+            setzeAnmerkungen.of(e.anmerkungen.map((a) => ({ from: a.at, to: a.at + a.len, was: a.was, warum: a.warum, tun: a.tun }))),
+            setzeVorschlaege.of(e.verschiebungen),
+          ],
+        });
+        this.warteAufJaNein();
+        this.meldeStand();
+      } catch (err) {
+        this.meldeStand(false, String(err));
+      } finally {
+        this.ueberLaeuft = false;
+      }
+    }
+
+    eigenDispatch(spec: Parameters<EditorView["dispatch"]>[0]) {
+      this.eigen = true;
+      try {
+        this.view.dispatch(spec);
+      } finally {
+        this.eigen = false;
+      }
+    }
+
+    /** The proposal Ja and Nein are about: the one jumped to, else the first. */
+    aktuellerVorschlag(): Vor | undefined {
+      const l = this.view.state.field(vorschlagFeld);
+      return (this.rep?.vorschlag ? l.find((v) => v.von === this.rep!.start) : undefined) ?? l[0];
+    }
+
+    /** The first proposal waits for his answer, its reason standing under the place it goes to. */
+    warteAufJaNein() {
+      const v = this.view.state.field(vorschlagFeld)[0];
+      this.vorschlagAktiv = !!v;
+      this.eigenDispatch({
+        effects: setzeGrund.of(v ? { pos: v.nach, text: vorschlagText(v, jaTaste().label, neinTaste().label) } : null),
+      });
+    }
+
+    /** Ja: the sentence goes to its new place in one step, so Ctrl+Z brings it back. */
+    async verschiebe() {
+      const v = this.aktuellerVorschlag();
+      if (!v) return;
+      const aenderung = verschiebung(this.text, v);
+      this.rep = null;
+      if (aenderung) {
+        this.eigenDispatch({
+          changes: aenderung,
+          effects: [entferneVorschlag.of(v.von), setzeTipp.of(null), EditorView.scrollIntoView(v.nach, { y: "center" })],
+          userEvent: "move",
+        });
+        if (this.lauf) this.lauf.zahlen.angenommen++;
+      } else {
+        // The text is no longer what the AI read there: nothing moves.
+        this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
+      }
+      this.warteAufJaNein();
+      this.meldeStand();
+      this.plane(true);
+    }
+
+    /** Nein: everything stays as it is. */
+    lasse() {
+      const v = this.aktuellerVorschlag();
+      if (!v) return;
+      this.rep = null;
+      this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
+      if (this.lauf) this.lauf.zahlen.abgelehnt++;
+      this.warteAufJaNein();
+      this.meldeStand();
     }
 
     /** „Ja“ at a misspelled word: it is right; it joins the own words and the mark is gone. */
@@ -386,6 +559,15 @@ export function coach(
       if (e.isComposing || aus()) return false;
       const sprung = istSprung(e, sprungTaste());
       const r = this.rep;
+      // A proposed move: Ja moves the sentence, Nein leaves everything (also Esc, as set).
+      if (this.vorschlagAktiv || r?.vorschlag) {
+        const ja = istSprung(e, jaTaste());
+        if (ja || istSprung(e, neinTaste())) {
+          void (ja ? this.verschiebe() : this.lasse());
+          e.preventDefault();
+          return true;
+        }
+      }
       // „Das Wort stimmt“ is its own action at the red mark, not the Ja key (that one is for moving).
       if (r && !r.typed && e.key === "Enter" && e.ctrlKey) void this.wortStimmt();
       else if (r) {
@@ -403,6 +585,7 @@ export function coach(
     }
 
     destroy() {
+      this.logge();
       clearTimeout(this.uhr);
       clearTimeout(this.ruhe);
       clearTimeout(this.gruen);
@@ -424,11 +607,18 @@ export function coach(
       markenFeld,
       gruenFeld,
       tippFeld,
+      anmerkungFeld,
+      vorschlagFeld,
+      grundFeld,
+      linie,
       // The key handler runs before every other keymap (Enter, Esc of the note page).
       Prec.highest(plugin),
       // With the coach on, the browser's spelling would draw a second underline (feature 2).
       Prec.highest(EditorView.contentAttributes.of(() => (aus() ? null : { spellcheck: "false" }))),
     ],
+    async ueberdenke(id) {
+      await aktiv?.ueberdenke(id);
+    },
     setzeStufe(s) {
       stufe = s;
       const c = aktiv;
