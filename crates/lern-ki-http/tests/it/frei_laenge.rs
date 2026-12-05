@@ -244,10 +244,10 @@ async fn frage_von(frage: &str, antworten: Vec<Vec<Value>>) -> (String, String, 
     (r.text, live, a.anfragen.into_inner().unwrap())
 }
 
-/// RM1: an action asked for gets a sentence before and one after, whatever the model says; the
+/// RM1: an action asked for gets one sentence, whatever the model says; the
 /// prompt of every turn names the setting.
 #[tokio::test]
-async fn an_action_asked_for_is_cut_after_two_sentences_over_all_rounds() {
+async fn an_action_asked_for_is_cut_after_one_sentence_over_all_rounds() {
     let runden = || {
         vec![
             antwort("Ich schau kurz nach.", Some("{}"), "tool_use"),
@@ -259,7 +259,7 @@ async fn an_action_asked_for_is_cut_after_two_sentences_over_all_rounds() {
         ]
     };
     let (text, live, anfragen) = frage_von("Öffne das Skriptum", runden()).await;
-    assert_eq!(text, "Ich schau kurz nach.\n\nHier ist es.");
+    assert_eq!(text, "Ich schau kurz nach.");
     assert_eq!(live.trim_end(), text);
     assert!(anfragen[0].system.contains("# Redemenge"));
     let (text, _, _) = frage_von("Erklär mir das Skriptum", runden()).await;

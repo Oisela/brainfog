@@ -42,7 +42,7 @@ export function RedemengeEinstellung({
 
   return (
     <>
-      <Zeile name="Bei Aktionen" hilfe="Öffnen, zeigen, nachschauen, Tafel: Kurz heißt ein Satz davor und einer danach, den Rest schneidet die App ab.">
+      <Zeile name="Bei Aktionen" hilfe="Öffnen, zeigen, nachschauen, Tafel: Kurz heißt ein einziger Satz, den Rest schneidet die App ab.">
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="rede-aktion" />
           <select

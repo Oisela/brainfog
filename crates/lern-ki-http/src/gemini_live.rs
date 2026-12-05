@@ -783,10 +783,16 @@ mod tests {
             assert_eq!(d["description"], json!(w.beschreibung), "{}", w.name);
             assert_eq!(d["parametersJsonSchema"], w.schema, "{}", w.name);
         }
+        // The tutor's text, then how much to talk (RM1; its joke line is cast per turn).
+        let system = setup["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap();
+        let (vorn, redemenge) = system.split_once("\n\n# Redemenge\n\n").unwrap();
         assert_eq!(
-            setup["systemInstruction"]["parts"][0]["text"],
+            vorn,
             skills::system_text_mit(&wahl, "", &skills::gemerkt(&v))
         );
+        assert!(redemenge.contains("Bei Aktionen"), "{redemenge}");
         assert!(setup["systemInstruction"]["parts"][0]["text"]
             .as_str()
             .unwrap()

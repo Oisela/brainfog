@@ -1366,9 +1366,9 @@ mod tests {
         assert_eq!(laufen(&s).0.unwrap().modell, None);
     }
 
-    /// RM1: an action asked for keeps two sentences over all text blocks; tool lines still show.
+    /// RM1: an action asked for keeps one sentence over all text blocks; tool lines still show.
     #[test]
-    fn an_action_asked_for_is_cut_after_two_sentences() {
+    fn an_action_asked_for_is_cut_after_one_sentence() {
         let ereignis =
             |e: Value| json!({"type": "stream_event", "parent_tool_use_id": null, "event": e});
         let block =
@@ -1399,7 +1399,7 @@ mod tests {
                 .zeile(&v.to_string(), &mut |t| gezeigt.push_str(t))
                 .unwrap();
         }
-        assert_eq!(strom.text, "Ich schau kurz nach.\n\nHier ist es.");
+        assert_eq!(strom.text, "Ich schau kurz nach.");
         assert!(
             gezeigt.contains("zeige_pdf") && !gezeigt.contains("zwölf"),
             "{gezeigt}"

@@ -11,11 +11,11 @@ use crate::Vault;
 
 type Result<T> = std::result::Result<T, KiFehler>;
 
-/// An action asked for: one sentence before it, one when it is there („Ich schau kurz nach.“ –
-/// „Hier ist es.“). The rest is cut by the app, whatever the model says.
-pub const ANSAGE_SAETZE: usize = 2;
+/// An action asked for gets one sentence („Ich öffne das Skriptum.“, card RM1). The rest is cut by
+/// the app, whatever the model says.
+pub const ANSAGE_SAETZE: usize = 1;
 /// The same in characters, for sentences that cannot be counted.
-pub const ANSAGE_ZEICHEN: usize = 240;
+pub const ANSAGE_ZEICHEN: usize = 160;
 /// About one turn in this many may bring a small joke while waiting (feedback 5. 12.: „nur
 /// wenig, ein Mal zufällig“). The die is cast in code, not by the model.
 pub const WITZ_JEDE: u64 = 8;
@@ -84,11 +84,11 @@ impl Redemenge {
     pub fn abschnitt(self, witz: bool) -> String {
         let aktion = match self.aktion {
             Aktion::Kurz => {
-                "Bei Aktionen (öffnen, zeigen, nachschauen, eine Tafel, etwas aufs Brett) sagst du \
-                 höchstens einen kurzen Satz davor und einen, wenn es da ist, z. B. „Ich schau \
-                 kurz nach.“ und „Hier ist es.“ Nichts über den Inhalt erzählen, bevor er offen \
-                 ist; was an der Tafel steht, liest du nicht vor. Hat er nur um die Aktion \
-                 gebeten, schneidet die App nach zwei Sätzen ab."
+                "Bei Aktionen (öffnen, zeigen, nachschauen, eine Tafel, etwas aufs Brett) sagst \
+                 du einen einzigen kurzen Satz, z. B. „Ich öffne das Skriptum.“, und danach \
+                 nichts mehr dazu: nichts über den Inhalt, kein „hier ist es“ hinterher; was an \
+                 der Tafel steht, liest du nicht vor. Hat er nur ums Öffnen oder Zeigen gebeten, \
+                 schneidet die App nach diesem Satz ab."
             }
             Aktion::Normal => "Bei Aktionen sag kurz, was du tust und was jetzt zu sehen ist.",
         };
@@ -113,8 +113,7 @@ impl Redemenge {
              Witze."
         };
         format!(
-            "\n\n# Redemenge\n\n{aktion}\n{erklaeren}\n{warten}\nSagt er „rede weniger“, gilt ab \
-             sofort die kürzere Stufe; die App hat sie schon gespeichert."
+            "\n\n# Redemenge\n\n{aktion}\n{erklaeren}\n{warten}\nSagt er „rede weniger“, gilt ab sofort die kürzere Stufe."
         )
     }
 }
@@ -198,54 +197,81 @@ pub fn befolge(vault: &Vault, frage: &str) -> Result<Option<Redemenge>> {
     Ok(Some(neu))
 }
 
-/// Only an action, nothing to explain: „öffne das Skriptum“, „zeig die Tafel“, „such Blatt 3“.
+/// Only opening or showing a thing, nothing to work out: „öffne das Skriptum“, „zeig die Tafel“,
+/// „mach das PDF auf“. A verb of opening or showing and a thing that opens; anything that asks for
+/// content („rechne vor“, „Rechenweg“, „Fehler“, „erklär“) is a real question and is never cut.
 pub fn ist_aktion(frage: &str) -> bool {
     let t = normal(frage);
-    if t.split_whitespace().count() > 14 {
+    if t.split_whitespace().count() > 10 {
         return false;
     }
-    const ERKLAEREN: &[&str] = &[
+    const INHALT: &[&str] = &[
         " erklär",
         " warum ",
         " wieso ",
         " weshalb ",
         " wie ",
-        " was ist ",
-        " was sind ",
-        " was bedeutet ",
+        " was ",
         " versteh",
         " herleit",
-        " bedeutet ",
+        " bedeut",
+        " rechne",
+        " rechen",
+        " lös",
+        " fehler",
+        " beweis",
+        " beispiel",
+        " vor ",
+        " vorrechnen",
+        " zusammen",
+        " fass ",
+        " schritt",
+        " ableit",
+        " frage",
     ];
-    if ERKLAEREN.iter().any(|w| t.contains(w)) {
+    if INHALT.iter().any(|w| t.contains(w)) {
         return false;
     }
-    const AKTION: &[&str] = &[
+    const VERB: &[&str] = &[
         " öffne",
-        " öffnen ",
         " mach auf ",
         " mach mal auf ",
+        " aufmachen ",
+        " auf ",
         " zeig",
-        " schau nach ",
-        " schau mal nach ",
-        " such",
-        " finde ",
-        " find ",
-        " leg ",
-        " geh zu ",
-        " geh auf ",
-        " spring",
-        " blätter",
-        " tafel ",
-        " brett ",
-        " zeichne",
-        " mal mir ",
         " lade ",
         " lad ",
+        " such ",
+        " suche ",
+        " geh auf ",
+        " geh zu ",
+        " spring",
         " open ",
         " show ",
     ];
-    AKTION.iter().any(|w| t.contains(w))
+    const DING: &[&str] = &[
+        " skript",
+        " pdf",
+        " tafel",
+        " blatt",
+        " übungsblatt",
+        " seite ",
+        " folie",
+        " lektion",
+        " applet",
+        " brett",
+        " datei",
+        " buch",
+        " video",
+        " link",
+        " kapitel",
+        " mitschrift",
+        " notiz",
+        " script",
+        " sheet",
+        " page ",
+    ];
+    VERB.iter().any(|w| t.contains(w)) && DING.iter().any(|w| t.contains(w))
 }
 
 /// The cut for the answer to `frage`: `Some` only for an action asked for with actions short.
@@ -322,16 +348,21 @@ mod tests {
     }
 
     #[test]
-    fn an_action_asked_for_is_cut_after_two_sentences() {
+    fn an_action_asked_for_is_cut_after_one_sentence() {
         let r = Redemenge::default();
         assert!(ist_aktion("Öffne das Skriptum."));
         assert!(ist_aktion("zeig mir mal die Tafel"));
-        assert!(ist_aktion(
-            "Kannst du das PDF aufmachen? Mach auf, Seite 12"
-        ));
+        assert!(ist_aktion("Kannst du das PDF aufmachen?"));
+        assert!(ist_aktion("Such Blatt 3"));
         assert!(!ist_aktion("Erklär mir die Formel"));
         assert!(!ist_aktion("Zeig mir, wie man das herleitet"));
         assert!(!ist_aktion("Was ist Beugung?"));
+        // Real questions that name a board or a showing verb (review of #103).
+        assert!(!ist_aktion("Rechne das an der Tafel vor"));
+        assert!(!ist_aktion("Lös die Aufgabe auf dem Brett"));
+        assert!(!ist_aktion("Zeig mir den Rechenweg für 2b"));
+        assert!(!ist_aktion("Such mir den Fehler in Zeile 3"));
+        assert!(!ist_aktion("Zeig mir ein Beispiel"));
         assert!(ansage_zuschnitt(
             Redemenge {
                 aktion: Aktion::Normal,
@@ -341,11 +372,11 @@ mod tests {
         )
         .is_none());
         let mut z = ansage_zuschnitt(r, "Öffne das Skriptum").unwrap();
-        let mut gezeigt = z.stueck("Ich schau kurz nach. Hier ist es. ");
-        gezeigt.push_str(&z.stueck("Das Skriptum hat zwölf Kapitel und beginnt mit"));
+        let mut gezeigt = z.stueck("Ich öffne das Skriptum. Hier ist es. ");
+        gezeigt.push_str(&z.stueck("Es hat zwölf Kapitel und beginnt mit"));
         let (text, rest) = z.ende();
         gezeigt.push_str(&rest);
-        assert_eq!(text, "Ich schau kurz nach. Hier ist es.");
+        assert_eq!(text, "Ich öffne das Skriptum.");
         assert_eq!(gezeigt.trim_end(), text);
     }
 
@@ -353,7 +384,7 @@ mod tests {
     fn the_section_names_both_levels_and_a_joke_only_when_the_die_says_so() {
         let s = Redemenge::default().abschnitt(false);
         assert!(s.contains("# Redemenge"));
-        assert!(s.contains("höchstens einen kurzen Satz"));
+        assert!(s.contains("einen einzigen kurzen Satz"));
         assert!(s.contains("normaler Länge"));
         assert!(s.contains("keine Witze"));
         assert!(Redemenge::default()
