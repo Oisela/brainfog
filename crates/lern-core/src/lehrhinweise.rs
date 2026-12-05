@@ -92,14 +92,22 @@ pub fn pruefung_zeile(
 /// questions that became side tiles (`wb_nebenkachel`, `sorte: frage`, with the number of the tile
 /// and the date) and tiles he had redrawn (`wb_ueberarbeite`, as the point of the lesson it lay
 /// on). The most recent first, at most [`MAX_HAKTE`]; `None` if nothing caught on this topic.
-/// The point is the `schritt` of the last `wb_schritt` of that board, 0 before the first.
 pub fn hakte_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
+    hakte_alle(vault).remove(thema_id)
+}
+
+/// [`hakte_zeile`] for every topic in one pass over the logs (KW8b, the list of the Cortex shows
+/// all topics of a subject at once). The point is the `schritt` of the last `wb_schritt` of that
+/// board, 0 before the first; a board belongs to the topic of its latest `wb_plan`.
+pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
     use serde_json::Value;
     use std::collections::HashMap;
-    let ereignisse = protokoll::lesen(vault, None).ok()?;
+    let Ok(ereignisse) = protokoll::lesen(vault, None) else {
+        return HashMap::new();
+    };
     // Per whiteboard: the topic of its latest plan and the point it is at.
-    let mut stand: HashMap<String, (bool, u64)> = HashMap::new();
-    let mut gefunden: Vec<(String, String)> = Vec::new();
+    let mut stand: HashMap<String, (Option<String>, u64)> = HashMap::new();
+    let mut gefunden: HashMap<String, Vec<String>> = HashMap::new();
     let tag = |e: &crate::log::Event| {
         let t = e.get("t").and_then(Value::as_str)?;
         let t = DateTime::parse_from_rfc3339(t).ok()?;
@@ -112,35 +120,41 @@ pub fn hakte_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
         let art = e.get("art").and_then(Value::as_str).unwrap_or_default();
         let zeit = tag(e).unwrap_or_default();
         let eintrag = stand.entry(brett.to_string()).or_default();
-        match art {
+        let was = match art {
             "wb_plan" => {
-                *eintrag = (e.get("thema").and_then(Value::as_str) == Some(thema_id), 0);
+                *eintrag = (
+                    e.get("thema").and_then(Value::as_str).map(str::to_string),
+                    0,
+                );
+                continue;
             }
-            "wb_schritt" => eintrag.1 = e.get("schritt").and_then(Value::as_u64).unwrap_or(0),
-            "wb_nebenkachel"
-                if eintrag.0 && e.get("sorte").and_then(Value::as_str) == Some("frage") =>
-            {
+            "wb_schritt" => {
+                eintrag.1 = e.get("schritt").and_then(Value::as_u64).unwrap_or(0);
+                continue;
+            }
+            "wb_nebenkachel" if e.get("sorte").and_then(Value::as_str) == Some("frage") => {
                 let nummer = e.get("nummer").and_then(Value::as_str).unwrap_or("?");
                 let frage = e.get("text").and_then(Value::as_str).unwrap_or_default();
                 let frage: String = frage.chars().take(MAX_FRAGE_ZEICHEN).collect();
-                gefunden.push((zeit, format!("Frage {nummer}: „{}“", frage.trim())));
+                format!("Frage {nummer}: „{}“", frage.trim())
             }
-            "wb_ueberarbeite" if eintrag.0 => {
-                gefunden.push((zeit, format!("Punkt {} neu gezeichnet", eintrag.1 + 1)));
-            }
-            _ => {}
+            "wb_ueberarbeite" => format!("Punkt {} neu gezeichnet", eintrag.1 + 1),
+            _ => continue,
+        };
+        if let Some(thema) = &eintrag.0 {
+            gefunden
+                .entry(thema.clone())
+                .or_default()
+                .push(format!("{was} ({zeit})"));
         }
     }
-    if gefunden.is_empty() {
-        return None;
-    }
-    let text: Vec<String> = gefunden
-        .iter()
-        .rev()
-        .take(MAX_HAKTE)
-        .map(|(zeit, was)| format!("{was} ({zeit})"))
-        .collect();
-    Some(text.join("; "))
+    gefunden
+        .into_iter()
+        .map(|(thema, liste)| {
+            let neueste: Vec<String> = liste.into_iter().rev().take(MAX_HAKTE).collect();
+            (thema, neueste.join("; "))
+        })
+        .collect()
 }
 
 /// At most this many entries in the line „Hakte“.
@@ -425,6 +439,10 @@ mod tests {
             "Punkt 2 neu gezeichnet (2. 12.); Frage 2a: „Warum ist der Fluss null?“ (1. 12.)"
         );
         assert_eq!(hakte_zeile(&v, "T3"), None);
+        // KW8b: all topics in one pass, each with its own.
+        let alle = hakte_alle(&v);
+        assert_eq!(alle.len(), 2);
+        assert_eq!(alle["T2"], "Frage 1a: „anderes Thema“ (3. 12.)");
         // More than three: only the three newest.
         for i in 0..3 {
             schreibe(
