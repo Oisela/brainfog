@@ -38,6 +38,66 @@ impl Werkzeuge {
         pretty(&out)
     }
 
+    /// The opening of a session in one answer (TE1): the four calls the tutor makes first, each
+    /// from the function of its own tool, within a size limit (`lern_core::startpaket`).
+    pub fn start_paket(
+        &self,
+        modus: Option<&str>,
+        max_kb: Option<u32>,
+        heute: chrono::NaiveDate,
+    ) -> ToolResult {
+        use lern_core::startpaket::{baue, Teil, STANDARD_BYTES};
+        // A part that failed is told as such; it must not cost the others.
+        let wert = |r: ToolResult| match r {
+            Ok(t) => serde_json::from_str(&t).unwrap_or(serde_json::Value::String(t)),
+            Err(e) => json!({"fehler": e}),
+        };
+        let mut a = wert(self.tutor_anleitung(modus));
+        // In the order of priority: what the session cannot start without comes first.
+        let mut teile = vec![
+            Teil {
+                name: "wo_bin_ich",
+                holen: "wo_bin_ich",
+                wert: wert(self.wo_bin_ich()),
+            },
+            Teil {
+                name: "heute",
+                holen: "heute",
+                wert: wert(self.heute()),
+            },
+            Teil {
+                name: "plan_lesen",
+                holen: "plan_lesen",
+                wert: wert(self.plan_lesen(&json!({}), heute)),
+            },
+        ];
+        if a.get("fehler").is_some() {
+            teile.push(Teil {
+                name: "tutor_anleitung",
+                holen: "tutor_anleitung",
+                wert: a.take(),
+            });
+        }
+        for name in [
+            "begleitung",
+            "redemenge",
+            "gedaechtnis",
+            "teile",
+            "profil",
+            "erfahrungen",
+        ] {
+            if let Some(wert) = a.get_mut(name).map(serde_json::Value::take) {
+                teile.push(Teil {
+                    name,
+                    holen: "tutor_anleitung",
+                    wert,
+                });
+            }
+        }
+        let max = max_kb.map_or(STANDARD_BYTES, |k| k as usize * 1024);
+        pretty(&baue(teile, max))
+    }
+
     pub fn wo_bin_ich(&self) -> ToolResult {
         let jetzt = chrono::Local::now().fixed_offset();
         let w = lern_core::wobinich::wo_bin_ich(&self.vault, jetzt)
@@ -500,6 +560,36 @@ mod tests {
             .tutor_anleitung(Some("x"))
             .unwrap_err()
             .contains("erlaubt"));
+    }
+
+    #[test]
+    fn the_start_package_holds_the_four_first_calls_and_names_what_it_left_out() {
+        let (_d, w) = beispiel();
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let p = json(&w.start_paket(None, None, tag).unwrap());
+        for name in [
+            "wo_bin_ich",
+            "heute",
+            "plan_lesen",
+            "begleitung",
+            "redemenge",
+        ] {
+            assert!(p["teile"].get(name).is_some(), "{name} fehlt");
+        }
+        // Same content as the single tool, not a second reading.
+        let a = json(&w.tutor_anleitung(None).unwrap());
+        assert_eq!(p["teile"]["begleitung"], a["begleitung"]);
+        assert!(p["bytes"].as_u64().unwrap() <= p["grenze"].as_u64().unwrap());
+        // A tight limit leaves the big parts out and says which tool returns them.
+        let eng = json(&w.start_paket(Some("begleiten"), Some(1), tag).unwrap());
+        assert!(eng["bytes"].as_u64().unwrap() <= 1024);
+        let weg = eng["gekuerzt"].as_array().unwrap();
+        assert!(weg
+            .iter()
+            .any(|g| g["teil"] == "begleitung" && g["holen"] == "tutor_anleitung"));
+        // The limit has a ceiling.
+        let alles = json(&w.start_paket(None, Some(100_000), tag).unwrap());
+        assert_eq!(alles["grenze"], 64 * 1024);
     }
 
     #[test]
