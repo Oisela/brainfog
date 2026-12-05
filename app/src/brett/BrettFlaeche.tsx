@@ -333,7 +333,7 @@ export function BrettFlaeche({
       const voll = new Map(ganz?.elemente.map((e) => [e.id, e]));
       const fehlen = (e: BrettLiegend) => {
         const g = voll.get(e.id);
-        return g && "zeilen" in g && "zeilen" in e ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
+        return g && "zeilen" in g && "zeilen" in e && g.zeilen && e.zeilen ? Math.max(0, g.zeilen.length - e.zeilen.length) : 0;
       };
       const fehlt = new Map(elemente.map((e) => [e.id, fehlen(e)]));
       const platz = new Map<string, Kiste>();
@@ -1016,11 +1016,8 @@ export function BrettFlaeche({
     const titel = ziel.closest(".brett-gruppe-titel")?.closest<HTMLElement>("[data-id]")?.dataset.id;
     const gruppe = titel ? elemente.find((x) => x.id === titel) : undefined;
     if (gruppe && istGruppe(gruppe)) return benenne(gruppe as unknown as GruppeEl);
-    if (ziel.closest("[data-id], [data-ziehe], button, input")) return;
-    const [x, y] = inWelt(e.clientX, e.clientY);
-    // On a whiteboard with a Cortex a double click lays a new card like "Karte hinzufügen" (point 29).
-    if (stand.cortex) return karteHier(x, y);
-    setEntwurf({ x, y });
+    // An empty spot does nothing on a double click (feedback 5. 12., KD1): a note comes from the
+    // tool or the menu, never from a slip of the finger.
   };
   const benenne = (g: GruppeEl) => setEntwurf({ x: g.x * EINHEIT, y: g.y * EINHEIT, text: g.titel ?? GRUPPE, id: g.id, gruppe: true });
   // A new card at world pixel (x, y), at once to write in (point 29); its file lies beside the whiteboard.
