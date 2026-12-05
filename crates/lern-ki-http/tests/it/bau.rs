@@ -202,6 +202,7 @@ async fn two_questions_in_a_row_are_built_one_after_another_in_order() {
             }
         },
         &mut |z: &str| zeilen.push(z.to_string()),
+        &mut || {},
     )
     .await;
     assert_eq!(hoechstens.load(Ordering::SeqCst), 1, "one build at a time");
@@ -246,6 +247,7 @@ async fn a_cut_off_ends_the_running_build_and_the_ones_waiting() {
     let (tx, mut rx) = watch::channel(());
     let mut zeilen = Vec::new();
     let mut hoere = |z: &str| zeilen.push(z.to_string());
+    let mut keine = || {};
     let lauf = arbeite_ab(
         &v,
         &kopf.id,
@@ -255,6 +257,7 @@ async fn a_cut_off_ends_the_running_build_and_the_ones_waiting() {
             async move { rufe(modell, v, &text).await }
         },
         &mut hoere,
+        &mut keine,
     );
     let abbrechen = async {
         // Only when the first one builds, as the learner does it from the placeholder.
@@ -307,6 +310,7 @@ async fn a_failed_build_does_not_stop_the_one_behind_it() {
             async move { rufe(modell, v, &text).await }
         },
         &mut |z: &str| zeilen.push(z.to_string()),
+        &mut || {},
     )
     .await;
     assert_eq!(ergebnis.len(), 3);
@@ -339,6 +343,7 @@ async fn an_order_of_an_earlier_dot_is_not_built() {
             async move { rufe(modell, v, &text).await }
         },
         &mut |_: &str| {},
+        &mut || {},
     )
     .await;
     assert_eq!(

@@ -30,6 +30,7 @@ pub async fn arbeite_ab<F, Fut>(
     abbruch: &mut watch::Receiver<()>,
     mut bauen: F,
     zeile: &mut (dyn FnMut(&str) + Send),
+    geaendert: &mut (dyn FnMut() + Send),
 ) -> Vec<(Bau, Ausgang)>
 where
     F: FnMut(Bau, String) -> Fut,
@@ -53,6 +54,7 @@ where
                 if bau::beginnen(vault, brett, &b, jetzt()).is_err() {
                     Ausgang::Fehler("Der Auftrag ließ sich nicht beginnen.".into())
                 } else {
+                    geaendert();
                     let text = bau::bau_text(&b);
                     let lauf = bauen(b.clone(), text);
                     tokio::pin!(lauf);
@@ -91,6 +93,7 @@ where
                 }
             }
         }
+        geaendert();
         // An end that cannot be written would make the same order come up again for ever.
         let zu = bau::offene(vault, brett, jetzt()).is_ok_and(|o| o.iter().all(|x| x.id != b.id));
         erledigt.push((b, ausgang));
@@ -103,6 +106,7 @@ where
                 if let Ok(z) = bau::gescheitert(vault, brett, &w, "abgebrochen", jetzt()) {
                     zeile(&z);
                 }
+                geaendert();
                 erledigt.push((w, Ausgang::Fehler("abgebrochen".into())));
             }
         }
