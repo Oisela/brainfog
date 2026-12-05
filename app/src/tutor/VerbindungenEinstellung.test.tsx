@@ -405,3 +405,33 @@ describe("Verbindung testen", () => {
     expect(abo.className).toContain("fehler");
   });
 });
+
+describe("Modell und Denkstufe (0.8.22, MR1)", () => {
+  it("shows the model and effort choice under 'Wer nutzt welche Verbindung' and reads again after a change", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    vi.mocked(invoke).mockImplementation(async (befehl: string) =>
+      befehl === "tutor_frei_wahl"
+        ? {
+            modelle: [{ verbindung: "api", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · API-Schlüssel" }],
+            gewaehlt: { verbindung: "api", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · API-Schlüssel" },
+            vorbereiten: null,
+            aufwand: "medium",
+            vorbereiten_aufwand: "medium",
+            aufwaende: ["low", "medium", "high"],
+          }
+        : undefined,
+    );
+    const { api } = fake();
+    const lesen = vi.spyOn(api, "lesen");
+    const div = await zeige(api);
+    const zuordnung = div.querySelector("[data-testid=zuordnung]")!;
+    const modell = zuordnung.querySelector<HTMLSelectElement>("select[aria-label='Modell fürs Gespräch']")!;
+    expect(modell).not.toBeNull();
+    expect(zuordnung.querySelector("select[aria-label='Denkstufe für die Vorbereitung']")).not.toBeNull();
+
+    const vorher = lesen.mock.calls.length;
+    await waehle(zuordnung.querySelector<HTMLSelectElement>("select[aria-label='Denkstufe fürs Gespräch']")!, "high");
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("tutor_frei_waehlen", { verbindung: "api", modell: "claude-opus-5-5", aufwand: "high" });
+    expect(lesen.mock.calls.length).toBeGreaterThan(vorher);
+  });
+});
