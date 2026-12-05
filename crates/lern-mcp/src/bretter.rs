@@ -458,17 +458,14 @@ impl Werkzeuge {
         let gerichtet = self.aufs_offene(e, w, jetzt);
         let e = gerichtet.as_ref().unwrap_or(e);
         let wahl = self.brett_wahl(e, jetzt)?;
+        let mut neben = None;
         if let Some(id) = wahl.id() {
             self.nur_das_offene(id, w, jetzt)?;
-            // „Mach das anders“ (`feedback`) asks for a new tile, also in between (test points 42, 51).
-            if !elemente.is_empty()
-                && e["feedback"].is_null()
-                && bretter::plan::nur_zeigen(&self.vault, id).map_err(fehler)?
-            {
-                return Err("Fehler: Zwischenfrage mitten in der Lektion: keine neue Kachel. \
-                     Antworte im Chat und zeig mit `brett_block` ohne `elemente` auf das, was liegt; \
-                     bittet er, eine Kachel anders zu zeichnen: mit `feedback`."
-                    .into());
+            // KW4: a new tile in between lies beside the main tile, placed and numbered by the
+            // core; „Mach das anders“ (`feedback`) redraws one in the lesson (test points 42, 51).
+            if e["feedback"].is_null() {
+                neben =
+                    bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?;
             }
             if let Some(b) = &mut block {
                 bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
@@ -622,6 +619,10 @@ impl Werkzeuge {
             return Err(format!("Fehler (Spur): {e} Es wurde nichts gelegt."));
         }
         bretter::anhaengen_alle(&self.vault, &kopf.id, ereignisse, jetzt).map_err(fehler)?;
+        if let Some(n) = neben {
+            bretter::protokoll::schreibe(&self.vault, n, jetzt)
+                .map_err(|f| format!("Fehler: {f} Die Kachel liegt, ohne Nummer."))?;
+        }
         if let Some(b) = &block {
             let mut ev = bretter::protokoll::block_ereignis(b, &kopf.id);
             let dauer_ms = self
