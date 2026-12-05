@@ -126,6 +126,8 @@ export function BrettAbspielen({
   const [gespielt, setGespielt] = useState(() => bisher(block));
   const eigen = bestaetigt && block ? { id: block.id, n: block.schritte.length, ruht: true } : gespielt.id === block?.id ? weiterBeiMehr(gespielt, block) : bisher(block);
   const angehalten = useSyncExternalStore(chat.abonniere, () => chat.zustand().angehalten);
+  // He stopped the lesson with the one button or Enter/Space (LA1): nothing goes on by itself until "Weiter".
+  const halt = useSyncExternalStore(chat.abonniere, () => !!chat.zustand().halt);
   // A block a question in between cut off (K3, test finding 4): the answer came as a block of its
   // own while this one stood still. What it had not shown stays hidden, and once the answer's
   // block is through it plays on from the step it stood at.
@@ -228,7 +230,7 @@ export function BrettAbspielen({
   useEffect(() => {
     chat.setze({ spielt: akt && spieltKachel ? { brett: ganz.id, block: akt.id, kachel: spieltKachel } : null });
   }, [ganz.id, akt?.id, spieltKachel]);
-  useEffect(() => () => chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null }), []);
+  useEffect(() => () => chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false }), []);
   // Our own confirmation, until the log read again says so too.
   const geschrieben = useRef<string | null>(null);
   const s = schrittAn(stand, pos);
@@ -276,7 +278,15 @@ export function BrettAbspielen({
   // Without a listening tutor "Weiter" at the last step has nothing to do (UI-KLEIN V4); Enter still says why.
   const hoert = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [hinweis, setHinweis] = useState<string | null>(null);
+  // A block plays and goes on by itself (LA1): while it plays or the tutor prepares the next one, the
+  // one button, Enter and Space say "Anhalten"; stopped, they say "Weiter".
+  const lauft = !!block && !halt && hoert && ((!fertig && !bestaetigt) || legt);
   const weiter = () => {
+    if (lauft) {
+      chat.setze({ halt: true });
+      if (legt && abbrechbar) freiSteuerung.abbrechen();
+      return;
+    }
     // Read now, not from the last render: a second Enter right after the first must not send again.
     // A block waits only once it is played; before that Enter does nothing.
     // Old steps still ahead come first, also in a plan: "Zurück" then "Weiter" must not skip to the next dot.
@@ -306,6 +316,8 @@ export function BrettAbspielen({
       } else if (!planDran(stand.id) && !sendeAnTutor({ aktion: "weiter", text: block ? WEITER_BLOCK : WEITER })) setHinweis("Der Tutor ist hier gerade nicht da.");
       else {
         setHinweis(null);
+        // "Weiter" after a stop: the lesson runs by itself again.
+        if (halt) chat.setze({ halt: false });
         if (planDran(stand.id)) planWeiter(stand.id).catch((f) => setHinweis(String(f)));
         // Confirmed once, even if he asks for the next block again.
         if (block && !bestaetigt && geschrieben.current !== block.id) {
@@ -320,7 +332,7 @@ export function BrettAbspielen({
   useEffect(() => {
     const taste = (e: KeyboardEvent) => {
       // A held key would race through the steps.
-      if (e.key !== "Enter" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if ((e.key !== "Enter" && e.key !== " ") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const ziel = e.target instanceof Element ? e.target : null;
       // The chat field with nothing to send (its button is off) hands Enter on.
       const leeresFeld = !!ziel?.closest(".hans-unten") && ziel instanceof HTMLInputElement && !!ziel.form?.querySelector<HTMLButtonElement>("[type=submit]")?.disabled;
@@ -337,6 +349,16 @@ export function BrettAbspielen({
   weiterJetzt.current = weiter;
   const los = useRef(() => weiterJetzt.current()).current;
   const frei = fertig && !legt && hoert;
+  // A block that ends without a question goes on by itself (LA1): it stops only at a question to him or
+  // when he stopped it. Once per block; "Weiter" by hand sets the same mark.
+  const selbst = useRef<string | null>(null);
+  useEffect(() => {
+    if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig) return;
+    if (selbst.current === block.id || geschrieben.current === block.id) return;
+    if (chat.zustand().frage || rahmen.current?.querySelector(".brett-el[data-offen]")) return;
+    selbst.current = block.id;
+    weiterJetzt.current();
+  }, [block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);
   useEffect(() => {
     const titel = !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
     chat.setze({
@@ -347,14 +369,16 @@ export function BrettAbspielen({
           ? { frei: true, titel: "Die Frage auslassen", los }
           : null
         : block
-          ? { frei, titel, los }
+          ? lauft
+            ? { frei: true, titel: "Anhalten", los, lauf: true }
+            : { frei, titel, los }
           : planDa
             ? { frei: !laeuft, titel: "Der Tutor erklärt den nächsten Punkt", los }
             : nurFrage
               ? { frei: true, titel: "Die Frage auslassen", los }
               : null,
     });
-  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz]);
+  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, halt, lauft]);
   // A step's circle and arrow stand on through the next step at the same tile ("circle, arrow,
   // insert, then gone", test point 6), unless that one circles there too (UZ1).
   const bleibt = (j: number) => !!akt && zeichenBleiben(akt.schritte, j);
@@ -377,7 +401,7 @@ export function BrettAbspielen({
           {legt ? (block ? "Tutor bereitet den nächsten Block vor …" : "Tutor legt den nächsten Schritt …") : hinweis}
         </span>
       )}
-      {legt && abbrechbar && (
+      {legt && abbrechbar && !block && (
         <button type="button" onClick={() => freiSteuerung.abbrechen()}>
           Stopp
         </button>

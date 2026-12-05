@@ -752,6 +752,10 @@ describe("Hans' bar", () => {
       expect([knopf().textContent, knopf().disabled, knopf().title]).toEqual(["Weiter ↵", true, "Der Tutor zeigt noch"]);
       await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
       expect([knopf().textContent, knopf().disabled]).toEqual(["Weiter ↵", false]);
+      // A lesson that goes on by itself: the same button says "Anhalten" (LA1) and stays usable.
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Anhalten", los, lauf: true } }));
+      expect([knopf().textContent, knopf().disabled]).toEqual(["Anhalten ↵", false]);
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Der Tutor zeigt den nächsten Block", los } }));
       expect(feld().parentElement).toBe(knopf().parentElement);
       await sende();
       expect(los).toHaveBeenCalledTimes(1);
