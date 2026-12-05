@@ -1,0 +1,39 @@
+/* KW6: where a tile the tutor ordered will lie: blurred like a tile in work (KU1), in the blue of the side tiles. */
+.bau-platzhalter {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brett-abstand);
+  box-sizing: border-box;
+  padding: var(--brett-abstand);
+  backdrop-filter: blur(4px);
+  background: color-mix(in srgb, var(--sk-blau) 12%, transparent);
+  border: 1px dashed var(--sk-blau);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+  pointer-events: auto;
+  text-align: center;
+}
+.bau-frage {
+  color: var(--sk-blau);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.bau-hinweis {
+  position: absolute;
+  right: var(--brett-abstand);
+  bottom: var(--brett-abstand);
+  display: flex;
+  gap: var(--brett-abstand);
+  align-items: center;
+  max-width: 24rem;
+  padding: var(--brett-abstand);
+  background: var(--paper);
+  border-radius: 8px;
+  font-size: var(--brett-schrift-klein);
+  pointer-events: auto;
+}

@@ -80,6 +80,10 @@ pub struct TutorState {
     /// The running `claude` of the subscription engine and its session.
     #[cfg(feature = "abo-motor")]
     pub(crate) abo: std::sync::Arc<crate::abo_motor::AboState>,
+    /// The same for the builds of the role „bauen“ (KW6): the tutor stays free while one runs, and
+    /// a new question must not end the `claude` that builds.
+    #[cfg(feature = "abo-motor")]
+    pub(crate) bau_abo: std::sync::Arc<crate::abo_motor::AboState>,
 }
 
 impl TutorState {

@@ -23,7 +23,10 @@ const MAX_WAS: usize = 800;
 /// One order that is not finished.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "Bau.ts"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "KachelAuftrag.ts", rename = "KachelAuftrag")
+)]
 pub struct Bau {
     pub id: String,
     /// What the tile shall show, as the tutor worded it.

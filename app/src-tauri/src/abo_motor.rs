@@ -789,9 +789,12 @@ pub async fn frage(
     bild: Option<Foto>,
     kanal: Channel<TutorStueck>,
     beginn: Instant,
+    bauen: bool,
 ) -> Result<FreiErgebnis, String> {
+    // KW6: a build has its own `claude`, so the tutor's next question does not end it.
+    let abo = if bauen { &tutor.bau_abo } else { &tutor.abo };
     // Before anything else, so a click during the preparation still counts.
-    tutor.abo.abgebrochen.store(false, Ordering::SeqCst);
+    abo.abgebrochen.store(false, Ordering::SeqCst);
     let modell = MODELLE
         .iter()
         .find(|m| m.id == modell)
@@ -803,7 +806,11 @@ pub async fn frage(
     let lern_mcp = crate::bruecke::programm_pfad(Some(daten)).ok_or(OHNE_LERN_MCP)?;
     let ordner = daten.join("abo-tutor");
     std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
-    let stand = tutor.frei_stand.load(Ordering::SeqCst);
+    let stand = if bauen {
+        crate::tutor_frei::KEIN_CHAT
+    } else {
+        tutor.frei_stand.load(Ordering::SeqCst)
+    };
     let seit = chrono::Local::now().fixed_offset();
     let ansage = lern_core::redemenge::ansage_zuschnitt(lern_core::redemenge::lies(&vault), &frage);
     let (argumente, eingabe) = vorbereitet(
@@ -824,7 +831,7 @@ pub async fn frage(
     );
     let mut befehl = frei_befehl();
     befehl.args(argumente).current_dir(&ordner);
-    let zustand = Arc::clone(&tutor.abo);
+    let zustand = Arc::clone(abo);
     let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
     let app_live = app.clone();
     let a = tauri::async_runtime::spawn_blocking(move || {

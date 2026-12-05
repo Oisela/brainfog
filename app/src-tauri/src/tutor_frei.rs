@@ -98,6 +98,9 @@ fn schau_foto(
     korrektur::foto_pruefen(&b64).ok()
 }
 
+/// The `stand` of a round that belongs to no chat (the builds of KW6): never the one that is open.
+pub(crate) const KEIN_CHAT: u64 = u64::MAX;
+
 /// The view of the Explorer: there the tutor starts from the files, not from a lesson.
 const EXPLORER: &str = "dateien";
 const TUTOR: &str = "tutor";
@@ -624,12 +627,16 @@ pub struct FreiErgebnis {
 pub(crate) enum Zweck {
     Gespraech,
     Vorbereiten,
+    /// KW6: the second call that draws a tile while the tutor answers. Runs on the connection and
+    /// model of preparing (strong, not fast) until MR1 gives the role a pick of its own; it keeps
+    /// no chat of its own and takes none of the tutor's slot.
+    Bauen,
 }
 
 pub(crate) fn max_tokens_fuer(zweck: Zweck) -> u32 {
     match zweck {
         Zweck::Gespraech => FREI_MAX_TOKENS,
-        Zweck::Vorbereiten => VORBEREITEN_MAX_TOKENS,
+        Zweck::Vorbereiten | Zweck::Bauen => VORBEREITEN_MAX_TOKENS,
     }
 }
 
@@ -761,7 +768,7 @@ pub(crate) fn modell_aus(
             let m = v.modelle.schnell.clone();
             Ok((v, m))
         }
-        Zweck::Vorbereiten => {
+        Zweck::Vorbereiten | Zweck::Bauen => {
             let v = verbindungen::fuer_aus(ordner, Tutor::Vorbereiten)?;
             let m = v.modelle.normal.clone();
             Ok((v, m))
@@ -790,7 +797,7 @@ fn ersatz_aus(
         .ok_or("Die Verbindung gibt es nicht mehr.")?;
     let m = match zweck {
         Zweck::Gespraech => v.modelle.schnell.clone(),
-        Zweck::Vorbereiten => v.modelle.normal.clone(),
+        Zweck::Vorbereiten | Zweck::Bauen => v.modelle.normal.clone(),
     };
     Ok((v, m))
 }
@@ -839,7 +846,7 @@ fn bei_limit(
 pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
     match zweck {
         Zweck::Gespraech => verbindungen::frei_aufwand_aus(ordner),
-        Zweck::Vorbereiten => verbindungen::vorbereiten_aufwand_aus(ordner),
+        Zweck::Vorbereiten | Zweck::Bauen => verbindungen::vorbereiten_aufwand_aus(ordner),
     }
 }
 
@@ -857,6 +864,50 @@ pub(crate) fn lauf_aus(
             Ok((v, m, aufwand_aus(ordner, zweck)))
         }
     }
+}
+
+/// KW6: the call of the role „bauen“ for one order of the board `brett`: the same tools and texts
+/// as a turn of the tutor, the model of the role, no chat, no slot of the tutor and a cut-off of
+/// its own. `text` is what `bretter::bau::bau_text` tells it. Nothing is streamed: the tile
+/// shows when its block is in the log.
+pub(crate) async fn runde_bauen(
+    app: &tauri::AppHandle,
+    vault: Vault,
+    brett: &str,
+    text: String,
+    abbruch: &mut tokio::sync::watch::Receiver<()>,
+) -> Result<(), String> {
+    let tutor = app.state::<TutorState>();
+    let kontext = FreiKontext {
+        ansicht: TUTOR.into(),
+        brett: Some(BrettSicht {
+            id: brett.to_string(),
+            schritt: None,
+            schritte: 0,
+            kisten: Default::default(),
+        }),
+        ..FreiKontext::default()
+    };
+    let nichts = Channel::new(|_| Ok(()));
+    let a = runde_frei(
+        app,
+        &tutor,
+        vault,
+        text,
+        false,
+        Zweck::Bauen,
+        kontext,
+        None,
+        nichts,
+        abbruch,
+        false,
+        None,
+    )
+    .await?;
+    if a.abgelehnt {
+        return Err("Das Modell lehnte den Auftrag ab.".into());
+    }
+    Ok(())
 }
 
 /// One question, on a click of the learner, on the connection of the free tutor. Shares the one
@@ -1057,6 +1108,11 @@ pub(crate) async fn frage_runde(
     if lektion.is_some() && lektion != lektion_vorher {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
+    // KW6: what the tutor ordered in this turn is built now, after his answer and his pointer; he
+    // is free again at once.
+    if let Some(brett) = &brett_id {
+        crate::bauen::anstossen(&app, &vault, brett);
+    }
     ergebnis
 }
 
@@ -1090,13 +1146,19 @@ async fn runde_frei(
         None => lauf_aus(&daten, zweck, kontext.modell.as_ref())?,
     };
     // The chat of the log, whichever connection wrote it: a chat goes on after a change of it.
-    let verlauf = fuer_modell(
-        tutor
-            .frei
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .verlauf(),
-    );
+    // KW6: a build is no part of the chat: it sees none of it and leaves nothing in it.
+    let bauen = zweck == Zweck::Bauen;
+    let verlauf = if bauen {
+        Vec::new()
+    } else {
+        fuer_modell(
+            tutor
+                .frei
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .verlauf(),
+        )
+    };
     #[cfg(feature = "abo-motor")]
     if v.art == ART_ABO {
         if let Some(l) = live_state.as_deref() {
@@ -1105,7 +1167,7 @@ async fn runde_frei(
         let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
         return crate::abo_motor::frage(
             app, tutor, vault, &daten, &modell, &aufwand, verlauf, frage, &auftrag, text, bild,
-            kanal, beginn,
+            kanal, beginn, bauen,
         )
         .await;
     }
@@ -1113,7 +1175,7 @@ async fn runde_frei(
         l.merke_anfrage("api", vorige_abgebrochen);
     }
     let erste_kachel = std::sync::Arc::new(ErsteKachel::default());
-    let retry = ist_getippt || zweck == Zweck::Vorbereiten;
+    let retry = ist_getippt || zweck != Zweck::Gespraech;
     let max_tokens = max_tokens_fuer(zweck);
     if v.art == ART_OPENAI_ABO {
         let token = verbindungen::chatgpt_token(retry).await?;
@@ -1144,6 +1206,7 @@ async fn runde_frei(
             beginn,
             live_state.as_deref(),
             &erste_kachel,
+            bauen,
         )
         .await;
     }
@@ -1175,6 +1238,7 @@ async fn runde_frei(
             beginn,
             live_state.as_deref(),
             &erste_kachel,
+            bauen,
         )
         .await;
     }
@@ -1205,6 +1269,7 @@ async fn runde_frei(
             beginn,
             live_state.as_deref(),
             &erste_kachel,
+            bauen,
         )
         .await;
     }
@@ -1239,6 +1304,7 @@ async fn runde_frei(
         beginn,
         live_state.as_deref(),
         &erste_kachel,
+        bauen,
     )
     .await
 }
@@ -1262,6 +1328,7 @@ async fn api_frage<A: Anbieter + Sync>(
     beginn: Instant,
     live: Option<&crate::live::LiveState>,
     erste_kachel: &ErsteKachel,
+    bauen: bool,
 ) -> Result<FreiErgebnis, String> {
     let wahl = skills::waehle(skills::FREI);
     let jetzt = Local::now().fixed_offset();
@@ -1272,7 +1339,12 @@ async fn api_frage<A: Anbieter + Sync>(
         live,
         erste_kachel,
     };
-    let stand = tutor.frei_stand.load(Ordering::SeqCst);
+    // A build writes no exchange: a `stand` that is none makes `merke` skip it (KW6).
+    let stand = if bauen {
+        KEIN_CHAT
+    } else {
+        tutor.frei_stand.load(Ordering::SeqCst)
+    };
     let mut erstes_wort = None;
     let mut senden = |t: &str| {
         if !t.trim().is_empty() {
@@ -2383,6 +2455,23 @@ mod tests {
         assert!(schau_foto(&v, &FreiKontext::default(), "schau", jetzt).is_none());
         let foto = schau_foto(&v, &k, "schau mal", jetzt).unwrap();
         assert_eq!(foto.medientyp, "image/png");
+    }
+
+    /// KW6: the role „bauen“ draws with the strong model of preparing, not with the fast one of the
+    /// talk, and has the room for a whole tile; it is no part of any chat (`KEIN_CHAT`).
+    #[test]
+    fn the_role_bauen_runs_on_the_strong_model_and_in_no_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let (v_b, m_b) = modell_aus(dir.path(), Zweck::Bauen).unwrap();
+        let (v_v, m_v) = modell_aus(dir.path(), Zweck::Vorbereiten).unwrap();
+        assert_eq!((v_b.id, m_b), (v_v.id, m_v));
+        assert_eq!(
+            aufwand_aus(dir.path(), Zweck::Bauen),
+            aufwand_aus(dir.path(), Zweck::Vorbereiten)
+        );
+        assert_eq!(max_tokens_fuer(Zweck::Bauen), VORBEREITEN_MAX_TOKENS);
+        let t = TutorState::default();
+        assert_ne!(t.frei_stand.load(Ordering::SeqCst), KEIN_CHAT);
     }
 
     /// 0.8, S2: preparing uses the strong (`normal`) model of `Tutor::Vorbereiten`,

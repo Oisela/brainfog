@@ -2775,7 +2775,10 @@ fn a_tile_for_his_question_lies_beside_the_main_tile_with_number_colour_and_line
         ("Warum die Gruppe?", "Weil."),
         ("Und die Phase?", "Später."),
     ] {
-        lern_core::bretter::protokoll::unterbrochen(v, &kopf, Some(frage), jetzt).unwrap();
+        // The call below stamps with the real time: his question must not sort before the answer of
+        // the round before when a second turns over (it did under load).
+        let hier = chrono::Local::now().fixed_offset();
+        lern_core::bretter::protokoll::unterbrochen(v, &kopf, Some(frage), hier).unwrap();
         let e = rufe(
             &mut k,
             "brett_block",
@@ -4384,7 +4387,8 @@ fn kachel_auftrag_logs_the_order_and_lays_nothing() {
     assert!(!e.fehler, "{}", e.text);
     let haupt = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
     let kopf = lern_core::bretter::fuer_tutor(v, &brett).unwrap();
-    lern_core::bretter::protokoll::unterbrochen(v, &kopf, Some("Warum die Gruppe?"), jetzt)
+    let hier = chrono::Local::now().fixed_offset();
+    lern_core::bretter::protokoll::unterbrochen(v, &kopf, Some("Warum die Gruppe?"), hier)
         .unwrap();
     let vorher = lern_core::bretter::lesen(v, &brett).unwrap().elemente.len();
     let e = rufe(
