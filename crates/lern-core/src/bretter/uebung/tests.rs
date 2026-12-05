@@ -2612,3 +2612,63 @@ fn preparing_an_exercise_carries_the_learning_profile() {
         "{a}"
     );
 }
+
+/// LK6: the line per task carries how one recognises the approach and the typical mistake; the
+/// leading question aims at the first, the first step names the second. Without them, as before.
+#[test]
+fn the_leading_question_names_the_mark_and_the_first_step_the_trap() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let auftrag = vorbereiten(&v, &w).unwrap().auftrag;
+    assert!(auftrag.contains("Merkmal: <woran") && auftrag.contains("Falle: <der"));
+
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Theorie: Skriptum S. 12; Merkmal: T bleibt fest; Falle: Vorzeichen von Q",
+    );
+    let p = plan::plan_aus(&text).unwrap();
+    assert_eq!(p.schritte[0].merkmal.as_deref(), Some("T bleibt fest"));
+    assert_eq!(p.schritte[0].falle.as_deref(), Some("Vorzeichen von Q"));
+    assert_eq!(
+        (&p.schritte[1].merkmal, &p.schritte[1].falle),
+        (&None, &None)
+    );
+    // Only one part is fine, and no part at all is no such line.
+    let halb = plan::plan_aus(&PLAN.replace("Theorie: S. 20", "Falle: Wirkungsgrad > 1")).unwrap();
+    assert_eq!(
+        (&halb.schritte[1].merkmal, halb.schritte[1].falle.as_deref()),
+        (&None, Some("Wirkungsgrad > 1"))
+    );
+
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    // Beside the steps in the log, so older readers keep the plan.
+    let wb = protokoll::lesen(&v, Some(brett))
+        .unwrap()
+        .into_iter()
+        .find(|e| e["art"] == "wb_plan")
+        .unwrap();
+    assert_eq!(
+        wb["lehre"],
+        json!([{"schritt": 0, "merkmal": "T bleibt fest", "falle": "Vorzeichen von Q"}])
+    );
+    assert!(wb["schritte"][0].get("merkmal").is_none());
+    weiter(&v, brett, um()).unwrap();
+    let h3 = hilfe_waehlen(&v, brett, 3, um()).unwrap();
+    assert!(h3.contains("„T bleibt fest“"), "{h3}");
+    assert!(!h3.contains("Vorzeichen"), "{h3}");
+    let h4 = hilfe(&v, brett, um()).unwrap();
+    assert!(h4.contains("„Vorzeichen von Q“"), "{h4}");
+
+    // An old plan without them: the orders stay silent about both.
+    let (_d2, _dr2, v2, blatt2) = vault();
+    let b2 = begonnen(&v2, &wunsch(&blatt2, true, false));
+    let brett2 = b2.kopf.id.as_str();
+    weiter(&v2, brett2, um()).unwrap();
+    let h3 = hilfe_waehlen(&v2, brett2, 3, um()).unwrap();
+    let h4 = hilfe(&v2, brett2, um()).unwrap();
+    assert!(
+        !h3.contains("Merkmal") && !h4.contains("Falle"),
+        "{h3}\n{h4}"
+    );
+}
