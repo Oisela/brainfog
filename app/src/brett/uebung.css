@@ -146,3 +146,10 @@
   color: var(--muted);
   font-size: var(--t-s);
 }
+
+/* UE6: „Lies die Aufgabe durch, dann Weiter“ while a new task is read, before any question. */
+.uebung-lesen {
+  align-self: center;
+  color: var(--ink);
+  font-size: var(--t-s);
+}

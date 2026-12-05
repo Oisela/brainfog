@@ -269,7 +269,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const letzte = verlauf.at(-1) ?? null;
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
-  const ansatzBrett = useAnsatz(ansicht === "tutor" ? brettDa : null)?.offen ? brettDa : null;
+  const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
+  const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
   const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt;
   const zeigeKarte = gross || (karteAuf && hatKarte);
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.

@@ -93,7 +93,7 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
 export function UebungHilfe({ ansicht }: Plaetze["knoepfe"]) {
   const { brett, laeuft } = useUebung(ansicht);
   const a = useAnsatz(brett);
-  if (!brett || a?.offen) return null;
+  if (!brett || a?.offen || a?.lesen) return null;
   return <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />;
 }
 
@@ -133,7 +133,7 @@ export function UebungAnsatz({ ansicht }: Plaetze["knoepfe"]) {
   const a = useAnsatz(brett);
   // „Ich erkläre sie“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
   const erklaeren = useErklaerAngebot(brett);
-  if (!brett || !a?.offen || erklaeren) return null;
+  if (!brett || !a?.offen || a.lesen || erklaeren) return null;
   return (
     <>
       <button type="button" className="primaer" disabled={laeuft} onClick={(e) => e.currentTarget.closest(".hans-leiste")?.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
@@ -144,6 +144,22 @@ export function UebungAnsatz({ ansicht }: Plaetze["knoepfe"]) {
         Überspringen ›
       </button>
     </>
+  );
+}
+
+/**
+ * UE6 (test 5 Dec): a new task lies on the board and he reads it before any question; „Weiter“ in
+ * the tutor bar says he has read it (the core logs `gelesen`, then asks „Wie fängst du an?“).
+ */
+export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
+  const { brett } = useUebung(ansicht);
+  const a = useAnsatz(brett);
+  const erklaeren = useErklaerAngebot(brett);
+  if (!brett || !a?.lesen || erklaeren) return null;
+  return (
+    <span className="uebung-lesen" data-testid="uebung-lesen">
+      Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.
+    </span>
   );
 }
 
@@ -294,6 +310,7 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
 
 fuelle("kopf", UebungKopf, 1);
 fuelle("knoepfe", UebungAnsatz);
+fuelle("knoepfe", UebungLesen);
 fuelle("knoepfe", UebungKetteKnoepfe);
 fuelle("marke", UebungMarke);
 fuelle("ebene", UebungAnsatzEbene);

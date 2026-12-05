@@ -718,6 +718,13 @@ fn schreibe_tat(
 pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
+        if lesen_offen(&l, t, &seit) {
+            schreibe_tat(vault, brett, &l, "gelesen", None, None, jetzt)?;
+            if l.theorie_zuerst {
+                return theorie_nach_lesen(vault, brett, &l, s, t);
+            }
+            // Read: the part goes on as before, „Wie fängst du an?“ or the first line.
+        }
         if !geloest(vault, brett, &l, &seit) {
             let erste = !seit.iter().any(|e| tat(e) == Some("weiter"));
             // 0.8 K2: the first line would give the start away, so he is asked for his first.
@@ -894,6 +901,11 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
         // From part b on nothing is laid down, so the question is the order there (shortcut:
         // a failed round of the part's own „drück Weiter“ also gets the question, the log can't
         // tell the two apart).
+        if liegt && lesen_offen(&l, t, &seit) {
+            return Ok(format!(
+                "Die Aufgabe liegt. Sag genau: „{LIES}“ Dann halte an."
+            ));
+        }
         if (liegt || t.unwrap_or(0) > 0) && ansatz_offen(&l, &seit) {
             return frage_auftrag(vault, brett, &l, s, t);
         }
@@ -902,6 +914,8 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
     // Only „Weiß nicht“ and the theory climb the ladder; a tapped line keeps its own order.
     let offen = ansatz_offen(&l, &seit);
     Ok(match tat(letzte) {
+        Some("gelesen") if l.theorie_zuerst => theorie_nach_lesen(vault, brett, &l, s, t)?,
+        Some("gelesen") => frage_auftrag(vault, brett, &l, s, t)?,
         Some("hilfe") if offen => leiter_auftrag(vault, brett, &l, s, t, leiter(&seit))?,
         Some("theorie") if offen => leiter_auftrag(vault, brett, &l, s, t, 2)?,
         Some("hilfe") => hilfe_auftrag(&l, s, t, stufen(&seit).0),
@@ -1885,6 +1899,95 @@ fn zeile_auftrag(
     )
 }
 
+/// The task's number on the sheet: the first number of its title, else its place.
+fn aufgabe_nr(l: &Lauf, s: usize) -> u32 {
+    zahlen(&l.schritte[s].titel)
+        .first()
+        .copied()
+        .unwrap_or((s + 1) as u32)
+}
+
+/// Width of the task's cut on the board, in board units: readable beside the solution.
+const AUSSCHNITT_B: f64 = 60.0;
+
+/// How to lay task `nr` of the sheet `pfad` (UE6, code before AI): the frames come from the PDF,
+/// the whole task from its heading to the next one, one `ausschnitt` per page. Without them
+/// (no text layer, heading not found) the tutor frames it as before.
+fn ausschnitt_auftrag(vault: &Vault, pfad: &str, nr: u32) -> String {
+    let stellen = pdftext::aufgabe::stellen(vault, pfad, nr)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if stellen.is_empty() {
+        return format!(
+            "als `ausschnitt` aus dem Blatt (`brett_lege`, `quelle` `{pfad}`), die ganze \
+             Aufgabe von ihrer Überschrift bis vor die nächste, ohne Blattkopf"
+        );
+    }
+    let teile: Vec<String> = stellen
+        .iter()
+        .enumerate()
+        .map(|(i, st)| {
+            let h = (AUSSCHNITT_B / st.seitenverhaeltnis).round().max(4.0);
+            let b = st.bereich;
+            let wo = if i == 0 { "" } else { ", `unter` dem davor" };
+            format!(
+                "`seite` {}, `bereich` {{\"x\": {}, \"y\": {}, \"b\": {}, \"h\": {}}}, `b` \
+                 {AUSSCHNITT_B}, `h` {h}{wo}",
+                st.seite, b.x, b.y, b.b, b.h
+            )
+        })
+        .collect();
+    let wie_viele = if teile.len() == 1 {
+        "als ein `ausschnitt`".to_string()
+    } else {
+        format!(
+            "über einen Seitenumbruch, als {} `ausschnitt` untereinander in einem Aufruf",
+            teile.len()
+        )
+    };
+    format!(
+        "{wie_viele} aus dem Blatt (`brett_lege`, `quelle` `{pfad}`) mit genau diesen Werten; \
+         das Programm hat sie aus dem PDF berechnet, ändere nichts und schneide nichts ab: {}",
+        teile.join("; ")
+    )
+}
+
+/// What he is asked to do when a new task lies on the board (UE6); the app shows it too.
+const LIES: &str = "Lies die Aufgabe durch und drück Weiter, wenn du fertig bist.";
+
+/// A new task lies on the board and he has not said yet that he read it (UE6): the first part of
+/// a task, nothing done there yet. Then his „Weiter“ means „gelesen“, not „I have the line“.
+fn lesen_offen(l: &Lauf, t: Option<usize>, seit: &[Event]) -> bool {
+    t.unwrap_or(0) == 0
+        && !seit
+            .iter()
+            .any(|e| matches!(tat(e), Some("gelesen" | "weiter")))
+        && !hat_ansatz(l, seit)
+}
+
+/// The order after „gelesen“ with theory first: the theory, then the part goes on as always.
+fn theorie_nach_lesen(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+) -> Result<String> {
+    let weiter = if l.selbst {
+        frage_auftrag(vault, brett, l, s, t)?
+    } else {
+        "Die Lösung schreibst du noch nicht: Sag, dass er Weiter drückt, wenn er die erste \
+         Zeile sehen will. Dann halte an."
+            .to_string()
+    };
+    Ok(format!(
+        "Er hat die Aufgabe gelesen. Erkläre jetzt die Theorie dazu mit einem Block aus dem \
+         Skriptum (die Stelle mit `suche`, rechts mit `zeige_pdf`). {weiter} {}",
+        modus(l)
+    ))
+}
+
 /// The order when a part begins: a new task is laid down first and stays (its cut from the
 /// sheet, data and hint), with theory first if chosen; the solution stays empty until „Weiter“.
 fn punkt_auftrag(
@@ -1903,20 +2006,19 @@ fn punkt_auftrag(
         let wie = pfad
             .filter(|p| p.to_lowercase().ends_with(".pdf"))
             .map_or("als `text`".to_string(), |p| {
-                format!("als `ausschnitt` aus dem Blatt (`brett_lege`, `quelle` `{p}`)")
+                ausschnitt_auftrag(vault, &p, aufgabe_nr(l, s))
             });
         a.push_str(&format!(
-            "Leg zuerst die Aufgabe hin, sie bleibt stehen: {wie}, daneben ihre Angaben und \
-             den Hinweis vom Blatt als `text`. "
+            "Leg zuerst die ganze Aufgabe hin, sie bleibt stehen: {wie}, daneben ihre Angaben \
+             und den Hinweis vom Blatt als `text`. "
         ));
-        if l.theorie_zuerst {
-            a.push_str(
-                "Erkläre dann die Theorie dazu mit einem Block aus dem Skriptum (die Stelle \
-                 mit `suche`, rechts mit `zeige_pdf`). ",
-            );
-        }
-    }
-    if l.selbst {
+        // UE6: he reads the task first; theory and the first question come with his „Weiter“.
+        a.push_str(&format!(
+            "Sag in einem Satz, welche Aufgabe dran ist, dann genau: „{LIES}“ Keine Frage, \
+             keine Erklärung, kein Beispiel, nichts von der Lösung. Dann halte an. {}",
+            modus(l)
+        ));
+    } else if l.selbst {
         // F1, finding 3: Hans asks at once, not only after a „Weiter“ that says nothing.
         a.push_str(&format!(
             "Sag in einem Satz, welche Teilaufgabe dran ist. {} {}",

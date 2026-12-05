@@ -68,7 +68,7 @@ pub const URTEILE: &[&str] = &["allein", "nachfrage", "korrigiert"];
 pub const MAX_HILFE: u64 = 2;
 /// What he does at a part of an exercise (`wb_uebung`): has the line, asks for help, needs the
 /// theory after all, taps a line he does not follow; 0.8.21 K2: says a line for the solution
-/// sheet, or „Zeitdruck“ for the whole task.
+/// sheet, or „Zeitdruck“ for the whole task; UE6: has read a new task (its first „Weiter“).
 pub const TATEN: &[&str] = &[
     "weiter",
     "hilfe",
@@ -76,6 +76,7 @@ pub const TATEN: &[&str] = &[
     "angetippt",
     "angesagt",
     "zeitdruck",
+    "gelesen",
 ];
 /// Verdict on the learner's own starting approach (`wb_ansatz`, 0.8 G1).
 pub const ANSATZ_URTEILE: &[&str] = &["allein", "nach_hilfe", "gezeigt", "uebersprungen"];

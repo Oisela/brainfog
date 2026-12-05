@@ -268,7 +268,9 @@ export function BrettAbspielen({
   // A question on a board with no steps has no other way out than this "Weiter" (it has none of its own).
   const nurFrage = useSyncExternalStore(chat.abonniere, () => !!chat.zustand().frage) && s.anzahl === 0;
   // „Wie fängst du an?“ is open (F1, finding 3): "Weiter" only repeated the question. A failed round still asks again.
-  const ansatzOffen = !!useAnsatz(stand.id)?.offen;
+  // UE6: while he reads a new task "Weiter" is his „gelesen“.
+  const ansatzStand = useAnsatz(stand.id);
+  const ansatzOffen = !!ansatzStand?.offen && !ansatzStand.lesen;
   const fragtAnsatz = useSyncExternalStore(plan.abonniere, () => !plan.nochmal(stand.id)) && ansatzOffen;
   // The block that plays is what the round prepared, though it may still run (finding 6).
   const legt = fragtWeiter && !spieltKachel;
