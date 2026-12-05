@@ -2553,6 +2553,39 @@ pub fn nebenkachel(
             "Zwischenfrage: höchstens eine neue Kachel; sie kommt neben die Hauptkachel.",
         ));
     }
+    lege_neben(vault, brett, ereignisse, "frage", "blau")
+}
+
+/// KW9: an old tile the tutor fetches (`kachel_hole`) lies beside the main tile of the current dot
+/// like a side tile, `sorte: erinnerung`, sand-coloured and joined by a sand line, numbered with
+/// the others (2a, 2b). `ereignisse` holds exactly one new tile; works in a running lesson, not
+/// only after a question. `None` when no lesson runs or its dot shows no block yet.
+pub fn erinnerung(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: &mut Vec<Map<String, Value>>,
+) -> Result<Option<Map<String, Value>>> {
+    let neu = ereignisse
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("brett_lege"))
+        .count();
+    if neu != 1 {
+        return Err(abgelehnt("Erinnerung: genau eine Kachel."));
+    }
+    lege_neben(vault, brett, ereignisse, "erinnerung", "sand")
+}
+
+/// Puts the one new tile of `ereignisse` beside the main tile of the current dot (see
+/// [`nebenkachel`]) and gives back its `wb_nebenkachel` of this `sorte`.
+fn lege_neben(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: &mut Vec<Map<String, Value>>,
+    sorte: &str,
+    farbe: &str,
+) -> Result<Option<Map<String, Value>>> {
+    let ist_lege =
+        |e: &Map<String, Value>| e.get("art").and_then(Value::as_str) == Some("brett_lege");
     let (Some(l), log) = (
         laufend(vault, brett)?,
         protokoll::lesen(vault, Some(brett))?,
@@ -2587,13 +2620,17 @@ pub fn nebenkachel(
         }
     };
     let nummer = format!("{}{}", schritt + 1, buchstabe(schon));
-    let text = log
-        .iter()
-        .rev()
-        .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
-        .find(|e| art(e, "wb_unterbrochen"))
-        .and_then(|e| e.get("text").and_then(Value::as_str))
-        .map(str::to_string);
+    // Only his own question stands over a tile; a fetched one has none.
+    let text = (sorte == "frage")
+        .then(|| {
+            log.iter()
+                .rev()
+                .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
+                .find(|e| art(e, "wb_unterbrochen"))
+                .and_then(|e| e.get("text").and_then(Value::as_str))
+                .map(str::to_string)
+        })
+        .flatten();
     let lege = ereignisse
         .iter_mut()
         .find(|e| ist_lege(e))
@@ -2605,7 +2642,7 @@ pub fn nebenkachel(
         el.remove(k);
     }
     el.insert("neben".into(), haupt.clone().into());
-    el.insert("farbe".into(), "blau".into());
+    el.insert("farbe".into(), farbe.into());
     let kachel = el
         .get("id")
         .and_then(Value::as_str)
@@ -2616,7 +2653,7 @@ pub fn nebenkachel(
     linie.insert("id".into(), Id::new().to_string().into());
     linie.insert("von".into(), haupt.clone().into());
     linie.insert("nach".into(), kachel.clone().into());
-    linie.insert("farbe".into(), "blau".into());
+    linie.insert("farbe".into(), farbe.into());
     linie.insert("wer".into(), "tutor".into());
     ereignisse.push(linie);
     let mut e = Map::new();
@@ -2625,7 +2662,7 @@ pub fn nebenkachel(
     e.insert("plan".into(), l.plan.into());
     e.insert("schritt".into(), schritt.into());
     e.insert("kachel".into(), kachel.into());
-    e.insert("sorte".into(), "frage".into());
+    e.insert("sorte".into(), sorte.into());
     e.insert("nummer".into(), nummer.into());
     e.insert("an".into(), haupt.into());
     if let Some(t) = text {
