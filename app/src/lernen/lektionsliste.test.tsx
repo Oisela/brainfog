@@ -90,11 +90,38 @@ describe("Lektionsliste", () => {
       ["1", "Kristallstruktur"],
       ["2", "Gitterschwingungen"],
     ]);
-    const zeilen = [...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.querySelector(".nr")?.textContent);
-    expect(zeilen).toEqual(["1.1", "1.2", "2.1", "2.1"]);
-    expect(v.wurzel.textContent).toContain("Altaufgabe");
+    // The number stands once, on the topic line, not on every lesson.
+    const themen = [...v.wurzel.querySelectorAll(".lernen-thema-kopf")].map((z) => [
+      z.querySelector(".nr")?.textContent,
+      z.querySelector(".lernen-thema-name")?.textContent,
+    ]);
+    expect(themen).toEqual([
+      ["1.1", "Gitter"],
+      ["1.2", "Miller-Indizes"],
+      ["2.1", "Lineare Kette"],
+    ]);
+    expect(v.wurzel.querySelectorAll(".lektion-zeile .nr")).toHaveLength(0);
+    // Tasks are a folded group of their topic until opened.
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(3);
+    expect(v.wurzel.textContent).not.toContain("Altaufgabe zur Kette");
+    await klick(v.knopf("Übungen und Altaufgaben"));
+    expect(v.wurzel.textContent).toContain("Altaufgabe zur Kette");
     // No "Weiterlernen" without a running lesson.
     expect(v.knopf("Weiterlernen")).toBeUndefined();
+    v.weg();
+  });
+
+  it("folds a topic and says how many of its lessons are done", async () => {
+    const fertig = { ...lektion("L-KETTE", "Einatomige lineare Kette", "T-KETTE"), abgeschlossen: true };
+    const v = await zeige(<Lektionsliste {...leer} liste={[fertig, ...liste.filter((l) => l.id !== "L-KETTE")]} />);
+    const kopf = () => v.wurzel.querySelectorAll<HTMLButtonElement>(".lernen-thema-kopf")[2];
+    expect(kopf().textContent).toContain("2 Lektionen, 1 erledigt");
+    expect(kopf().getAttribute("aria-expanded")).toBe("true");
+    await klick(kopf());
+    expect(kopf().getAttribute("aria-expanded")).toBe("false");
+    expect(v.wurzel.textContent).not.toContain("Einatomige lineare Kette");
+    await klick(kopf());
+    expect(v.wurzel.textContent).toContain("Einatomige lineare Kette");
     v.weg();
   });
 
@@ -103,10 +130,14 @@ describe("Lektionsliste", () => {
     const suche = v.wurzel.querySelector("input[type=search]") as HTMLInputElement;
     await tippe(suche, "miller");
     expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(1);
+    // A search opens the folded tasks too.
+    await tippe(suche, "altaufgabe");
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(1);
+    await tippe(suche, "miller");
     await tippe(suche, "brillouin");
     expect(v.wurzel.textContent).toContain("Keine Lektion passt zu „brillouin“");
     await klick(v.knopf("Suche leeren"));
-    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(4);
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(3);
     await klick(v.knopf("Aufgaben"));
     expect([...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.textContent)).toEqual([
       expect.stringContaining("Altaufgabe zur Kette"),
@@ -130,13 +161,16 @@ describe("Lektionsliste", () => {
   it("a click on a title opens the choice for that lesson", async () => {
     const onWaehle = vi.fn();
     const v = await zeige(<Lektionsliste {...leer} onWaehle={onWaehle} />);
-    await klick(v.knopf("Miller-Indizes"));
+    const titel = [...v.wurzel.querySelectorAll<HTMLButtonElement>("button.lektion-zeile-titel")].find((b) => b.textContent === "Miller-Indizes")!;
+    await klick(titel);
     expect(onWaehle.mock.calls[0][0].id).toBe("L-MILLER");
     v.weg();
   });
 
   it("without subjects the lessons still appear, in one plain list", async () => {
     const v = await zeige(<Lektionsliste {...leer} faecher={null} />);
+    expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(3);
+    await klick(v.knopf("Übungen und Altaufgaben"));
     expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(4);
     v.weg();
   });
@@ -217,6 +251,7 @@ describe("Lektionsliste: Titel ändern", () => {
     expect(ohne.wurzel.querySelectorAll("button.lektion-stift")).toHaveLength(0);
     ohne.weg();
     const mit = await zeige(<Lektionsliste {...basis} liste={[...liste, importiert]} onUmbenennen={async () => {}} />);
+    await klick([...mit.wurzel.querySelectorAll("button")].find((b) => b.textContent?.includes("Übungen und Altaufgaben"))!);
     expect(mit.wurzel.querySelectorAll("button.lektion-stift")).toHaveLength(4);
     expect(mit.wurzel.querySelector('button[aria-label="Titel von „Importierte Übung“ ändern"]')).toBeNull();
     mit.weg();

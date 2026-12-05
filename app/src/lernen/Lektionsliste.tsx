@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Bearbeitfeld } from "../ansichten/Bearbeiten";
-import { anzahl, filtere, gliedere, istAufgabe, rollenWort, sagtNichtsNeues, type Art, type Eintrag, type FachKern } from "./liste";
+import { anzahl, erledigt, filtere, gliedere, istAufgabe, nachThema, type ThemaBlock, rollenWort, sagtNichtsNeues, type Art, type Eintrag, type FachKern } from "./liste";
 import { laufText } from "./spieler-darstellung";
 import type { Uebung } from "../steuerung/api";
 import type { LektionKurz, Stand } from "./typen";
@@ -153,17 +153,17 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
                       {k.eintraege.length === 1 ? "1 Lektion" : `${k.eintraege.length} Lektionen`}
                     </span>
                   </Kopf>
-                  <ol className="lernen-liste">
-                    {k.eintraege.map((e) => (
-                      <Zeile
-                        key={e.lektion.id}
-                        e={e}
-                        laeuft={laufend?.lektion === e.lektion.id}
-                        onWaehle={() => onWaehle(e.lektion, e)}
-                        onUmbenennen={onUmbenennen && ((titel) => onUmbenennen(e.lektion, titel))}
-                      />
-                    ))}
-                  </ol>
+                  {nachThema(k.eintraege).map((b) => (
+                    <ThemaTeil
+                      key={b.thema?.id ?? "ohne"}
+                      b={b}
+                      offenErzwungen={gefiltert}
+                      aufgabenErzwungen={suche.trim() !== "" || art === "aufgaben"}
+                      laeuftId={laufend?.lektion}
+                      onWaehle={onWaehle}
+                      onUmbenennen={onUmbenennen}
+                    />
+                  ))}
                 </section>
               );
             })}
@@ -171,6 +171,83 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
         ))
       )}
     </>
+  );
+}
+
+interface ThemaTeilProps {
+  b: ThemaBlock;
+  /** A search or a filter is on: nothing stays folded away from the result. */
+  offenErzwungen: boolean;
+  aufgabenErzwungen: boolean;
+  laeuftId: string | undefined;
+  onWaehle: (l: LektionKurz, e: Eintrag) => void;
+  onUmbenennen?: (l: LektionKurz, titel: string) => Promise<void>;
+}
+
+/**
+ * A topic of a chapter: one line with its number once, title, count and how many are done, that
+ * folds; below it the learning paths, then the exercises and old tasks as a folded group.
+ */
+function ThemaTeil({ b, offenErzwungen, aufgabenErzwungen, laeuftId, onWaehle, onUmbenennen }: ThemaTeilProps) {
+  const [zu, setZu] = useState(false);
+  const [aufgabenOffen, setAufgabenOffen] = useState(false);
+  const alle = [...b.pfade, ...b.aufgaben];
+  const fertig = erledigt(alle);
+  const liste = (eintraege: Eintrag[]) => (
+    <ol className="lernen-liste">
+      {eintraege.map((e) => (
+        <Zeile
+          key={e.lektion.id}
+          e={e}
+          laeuft={laeuftId === e.lektion.id}
+          onWaehle={() => onWaehle(e.lektion, e)}
+          onUmbenennen={onUmbenennen && ((titel) => onUmbenennen(e.lektion, titel))}
+        />
+      ))}
+    </ol>
+  );
+  const aufgaben =
+    b.aufgaben.length > 0 &&
+    (() => {
+      const offen = aufgabenOffen || aufgabenErzwungen;
+      return (
+        <div className="lernen-aufgaben">
+          <button className="lernen-gruppe-kopf klein" aria-expanded={offen} onClick={() => setAufgabenOffen(!offen)}>
+            <span aria-hidden="true">{offen ? "▾" : "▸"}</span>
+            Übungen und Altaufgaben
+            <span className="gedaempft">{b.aufgaben.length}</span>
+          </button>
+          {offen && liste(b.aufgaben)}
+        </div>
+      );
+    })();
+  if (!b.thema) {
+    return (
+      <>
+        {liste(b.pfade)}
+        {aufgaben}
+      </>
+    );
+  }
+  const offen = !zu || offenErzwungen;
+  return (
+    <div className="lernen-thema">
+      <button className="lernen-gruppe-kopf lernen-thema-kopf" aria-expanded={offen} onClick={() => setZu(offen)}>
+        <span aria-hidden="true">{offen ? "▾" : "▸"}</span>
+        <span className="nr">{b.nummer}</span>
+        <span className="lernen-thema-name">{b.thema.titel}</span>
+        <span className="klein gedaempft lernen-kapitel-zahl">
+          {alle.length === 1 ? "1 Lektion" : `${alle.length} Lektionen`}
+          {fertig > 0 && `, ${fertig} erledigt`}
+        </span>
+      </button>
+      {offen && (
+        <>
+          {b.pfade.length > 0 && liste(b.pfade)}
+          {aufgaben}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -207,7 +284,6 @@ function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
   const themaAnders = e.thema && !rolle && !sagtNichtsNeues(e.thema.titel, l.titel) ? e.thema.titel : null;
   return (
     <li className={laeuft ? "lektion-zeile laeuft" : "lektion-zeile"}>
-      <span className="nr">{e.nummer}</span>
       <span className="lektion-zeile-text">
         {aendern && umbenennbar ? (
           <Bearbeitfeld
