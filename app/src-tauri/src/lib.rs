@@ -38,6 +38,7 @@ mod blatt;
 mod cortex;
 mod dateien;
 mod kette;
+mod nachuebung;
 mod lektionen_archiv;
 mod leseplan;
 mod plan_seite;
@@ -2223,6 +2224,8 @@ pub fn run() {
             kette::tutor_kette,
             kette::kette_urteil,
             kette::kette_beurteilt,
+            nachuebung::nachuebung_liste,
+            nachuebung::tutor_nachuebung,
             gehirn::gehirn_ansicht,
             gehirn::gehirn_verlauf,
             gehirn::gehirn_chronik,

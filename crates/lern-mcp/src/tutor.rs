@@ -929,6 +929,7 @@ impl TutorKasten {
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
             "kette_bewerten" => w.kette_bewerten(e, &wunsch),
+            "nachuebung_bewerten" => w.nachuebung_bewerten(e, &wunsch),
             "lektion_starten" => w.lektion_starten(e, &wunsch),
             "pdf_notiz" => w.pdf_notiz(e, &wunsch),
             "zettel_eintrag" | "zettel_aendern" | "zettel_abhaken" | "zettel_zeigen" => {
@@ -1079,6 +1080,7 @@ impl TutorKasten {
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"
             | "kette_bewerten"
+            | "nachuebung_bewerten"
             | "lektion_starten"
             | "tutor_sitzung_eintragen"
             | "zettel_eintrag"

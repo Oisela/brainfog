@@ -113,3 +113,7 @@ Die Oberfläche sagt „hakt“ statt „schwach“, zeigt keine Noten und keine
 ## Bewusst nicht
 - Knoten ohne Thema und Lektionen ohne Thema werden keine Schwäche: Es gäbe keinen Ort, wohin ein Knopf führen könnte. Im Gehirn stehen sie trotzdem.
 - `steuerung` schreibt nichts. Stufen, FSRS und Lernstand ändern sich nur durch neue Ereignisse.
+
+## Nachübung nach der Probeprüfung (0.9, PP4)
+
+Nach der Auswertung wählt der Kern (`nachuebung::liste`) die korrigierten Teilaufgaben mit Punktverlust, den größten Verlust zuerst, höchstens fünf. Zu jeder gibt es einen Knopf „Nachüben“ in der Auswertung. Der Auftrag (`nachuebung::auftrag`) gibt dem Tutor fertige Daten: Punkte, Familie, Fehlerart, Titel und die Aufgabe als Vorlage, nie die Lösung. Er formuliert eine kurze Variante derselben Art, fragt nur „Wie fängst du an?“ und urteilt mit `nachuebung_bewerten` (`allein`, `nachfrage`, `korrigiert`, wie in der Karten-Kette). Der Kern schreibt `probe_nachuebung` ([Format](../FORMAT.md)); der Lernstand rechnet daraus (0,9, 0,6, 0 für dieselben Knoten und dieselbe Familie wie die Teilaufgabe). Gespeichert wird sonst nichts. Eine als `unberuehrt` markierte Prüfung bleibt tabu: Liste, Auftrag und Urteil lehnen sie ab.
