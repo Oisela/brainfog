@@ -8,9 +8,10 @@ import { FORMEL_DAUER, FormelSpiel, ZeileAntippen } from "./formel/Rechenzeile";
 import { Text } from "./karten";
 import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
 import { chat, spricht } from "./chat";
+import { halten } from "./halten";
 import { abonniereDran, LEKTION_WEITER, plan, planDran, planWeiter } from "./lektion";
 import { tempo } from "./tempo";
-import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatz } from "./uebung";
+import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatzMitTheorie } from "./uebung";
 import { werkzeug } from "./werkzeug";
 import { vorschau } from "./vorschau";
 import { Maus, Zeichen } from "./Zeichen";
@@ -104,7 +105,9 @@ export function BrettAbspielen({
   const vorGespielt = hier ? gespielteBloecke.get(hier.block.id) : undefined;
   const ausgespielt = !!hier && !!vorGespielt?.ruht && vorGespielt.n >= hier.block.schritte.length;
   // shortcut: a round that ends before its block was read drops the preview, and the block starts over; only if the watch lags behind the turn.
-  const spieltVor = !!hier && (echtDa ? !ausgespielt : laeuft);
+  // BG1: a bigger preparation waits for „Start“: its preview does not play, its block stands still and hidden.
+  const gehalten = useSyncExternalStore(halten.abonniere, () => halten.haelt(echt.id));
+  const spieltVor = !gehalten && !!hier && (echtDa ? !ausgespielt : laeuft);
   if (echtDa && !spieltVor && vorGespielt && !gespielteBloecke.has(echterBlock!.id)) gespielteBloecke.set(echterBlock!.id, vorGespielt);
   useEffect(() => {
     if (hier && !spieltVor) vorschau.setze(null);
@@ -184,7 +187,7 @@ export function BrettAbspielen({
     if (angehalten) lief.current = Date.now() - beginn.current;
   }, [angehalten]);
   useEffect(() => {
-    if (!akt || spiel.ruht || angehalten) return;
+    if (!akt || spiel.ruht || angehalten || gehalten) return;
     // The step stands until its sentence is said (`spricht`: the voice, or the time to read it) and
     // its line is written; the sentence waits for a line its signs point into, like the signs.
     const ende = new AbortController();
@@ -205,12 +208,12 @@ export function BrettAbspielen({
         else setGespielt(neu);
       });
     return () => ende.abort();
-  }, [akt?.id, spiel.n, spiel.ruht, dauer, angehalten]);
+  }, [akt?.id, spiel.n, spiel.ruht, dauer, angehalten, gehalten]);
   // The same object as long as nothing changed: the surface measures anew with every new state.
   const restN = dran?.n ?? rest?.n;
   const stand = useMemo(
-    () => (block && !bestaetigt ? imBlock(rest && restN ? imBlock(ganz, rest.block, restN) : ganz, block, eigen.n) : ganz),
-    [ganz, block, bestaetigt, eigen.n, rest, restN],
+    () => (block && !bestaetigt ? imBlock(rest && restN ? imBlock(ganz, rest.block, restN) : ganz, block, gehalten ? 0 : eigen.n) : ganz),
+    [ganz, block, bestaetigt, eigen.n, rest, restN, gehalten],
   );
   // What he said last stays below while a step without a sentence plays; once confirmed the bar is the round's again.
   const gesagt = akt?.schritte.slice(0, spiel.n).reduce<string | undefined>((satz, s) => s.satz ?? satz, undefined);
@@ -222,11 +225,11 @@ export function BrettAbspielen({
   const beimSchritt = useMemo(() => runden, [akt?.id, spiel.n]);
   const ueberholt = runden > beimSchritt;
   useEffect(() => {
-    chat.setze({ satz: block && !bestaetigt && !ueberholt ? (gesagt ?? null) : null });
-  }, [block, bestaetigt, gesagt, ueberholt]);
+    chat.setze({ satz: block && !bestaetigt && !ueberholt && !gehalten ? (gesagt ?? null) : null });
+  }, [block, bestaetigt, gesagt, ueberholt, gehalten]);
   // A question sent while this plays is one in between, whether a round runs or not (steuerung.ts).
   // A preview's IDs are in no log; while it plays the round runs, which makes a question one in between anyway.
-  const spieltKachel = akt && !bestaetigt && !fertig && !spieltVor ? bs?.kachel : undefined;
+  const spieltKachel = akt && !bestaetigt && !fertig && !spieltVor && !gehalten ? bs?.kachel : undefined;
   useEffect(() => {
     chat.setze({ spielt: akt && spieltKachel ? { brett: ganz.id, block: akt.id, kachel: spieltKachel } : null });
   }, [ganz.id, akt?.id, spieltKachel]);
@@ -271,19 +274,22 @@ export function BrettAbspielen({
   const nurFrage = useSyncExternalStore(chat.abonniere, () => !!chat.zustand().frage) && s.anzahl === 0;
   // „Wie fängst du an?“ is open (F1, finding 3): "Weiter" only repeated the question. A failed round still asks again.
   // UE6: while he reads a new task "Weiter" is his „gelesen“.
-  const ansatzStand = useAnsatz(stand.id);
+  const { ansatz: ansatzStand, theorieKommt } = useAnsatzMitTheorie(stand.id);
   const ansatzOffen = !!ansatzStand?.offen && !ansatzStand.lesen;
   const fragtAnsatz = useSyncExternalStore(plan.abonniere, () => !plan.nochmal(stand.id)) && ansatzOffen;
   // The block that plays is what the round prepared, though it may still run (finding 6).
-  const legt = fragtWeiter && !spieltKachel;
+  // While it prepares in the background the frame on the board says so, not the bar below (BG1).
+  const legt = fragtWeiter && !spieltKachel && !gehalten;
   const abbrechbar = useSyncExternalStore(freiSteuerung.abonniere, () => !!freiSteuerung.zustand().stand?.abbrechbar);
   // Without a listening tutor "Weiter" at the last step has nothing to do (UI-KLEIN V4); Enter still says why.
   const hoert = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [hinweis, setHinweis] = useState<string | null>(null);
   // A block plays and goes on by itself (LA1): while it plays or the tutor prepares the next one, the
   // one button, Enter and Space say "Anhalten"; stopped, they say "Weiter".
-  const lauft = !!block && !halt && hoert && ((!fertig && !bestaetigt) || legt);
+  const lauft = !!block && !halt && !gehalten && hoert && ((!fertig && !bestaetigt) || legt);
   const weiter = () => {
+    // BG1: Enter at the frame is its „Start“; while it prepares nothing goes on.
+    if (gehalten) return halten.start();
     if (lauft) {
       chat.setze({ halt: true });
       if (legt && abbrechbar) freiSteuerung.abbrechen();
@@ -320,6 +326,8 @@ export function BrettAbspielen({
         setHinweis(null);
         // "Weiter" after a stop: the lesson runs by itself again.
         if (halt) chat.setze({ halt: false });
+        // BG1: a step of the lesson on the theory is a bigger preparation; other steps play through (LA1).
+        if (planDran(stand.id) && theorieKommt) halten.gross(stand.id);
         if (planDran(stand.id)) planWeiter(stand.id).catch((f) => setHinweis(String(f)));
         // Confirmed once, even if he asks for the next block again.
         if (block && !bestaetigt && geschrieben.current !== block.id) {

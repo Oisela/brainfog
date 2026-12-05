@@ -1057,6 +1057,9 @@
       tempo = typeof d.tempo === "number" && d.tempo >= 0.5 && d.tempo <= 2 ? d.tempo : 1;
       document.documentElement.style.setProperty("--erklaer-k", String(1 / tempo));
       if (d.bewegung === "an" || d.bewegung === "dezent" || d.bewegung === "aus") document.documentElement.dataset.bewegung = d.bewegung;
+      // The sliders were made while the page loaded, before the app listened: say their start
+      // values now, or the tutor knows nothing until the first drag.
+      meldeStand();
     } else if (d.typ === "befehl" && typeof d.nr === "number") {
       try {
         befehl(d.befehl);

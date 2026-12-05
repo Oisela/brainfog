@@ -229,12 +229,14 @@ pub fn vorbereitet(
     mcp: &str,
     kontext: &str,
     gemerkt: &[String],
+    redemenge: &str,
     verlauf: &[Austausch],
     frage: &str,
     bild: Option<&Foto>,
 ) -> (Vec<String>, String) {
     let anfrage = anfrage_aus(&Bitte {
-        system: skills::system_text_mit(&skills::waehle(skills::FREI), kontext, gemerkt),
+        system: skills::system_text_mit(&skills::waehle(skills::FREI), kontext, gemerkt)
+            + redemenge,
         nachrichten: gespraech(verlauf, frage),
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
@@ -338,6 +340,8 @@ struct Strom {
     /// The run ended on the output limit (`api_error` of the last line).
     zu_lang: bool,
     neuer_block: bool,
+    /// RM1: the cut of an answer to an action asked for (`redemenge::ansage_zuschnitt`).
+    ansage: Option<lern_core::ki::Zuschnitt>,
     /// Something stands in the window already.
     gezeigt: bool,
     geschrieben: bool,
@@ -371,6 +375,22 @@ impl Strom {
 
     /// `t` goes to the window, and into the answer that is kept only if `behalten`.
     fn anhaengen(&mut self, t: &str, behalten: bool, stueck: &mut dyn FnMut(&str)) {
+        // RM1: an action asked for gets its sentence, not a talk; the cut runs over all blocks.
+        if let (true, Some(z)) = (behalten, self.ansage.as_mut()) {
+            let neu = std::mem::take(&mut self.neuer_block) && !self.text.is_empty();
+            let t = z.stueck(&if neu {
+                format!("\n\n{t}")
+            } else {
+                t.to_string()
+            });
+            self.text.push_str(&t);
+            if !t.trim().is_empty() {
+                self.erstes_wort.get_or_insert_with(Instant::now);
+            }
+            self.gezeigt |= !t.is_empty();
+            stueck(&t);
+            return;
+        }
         if std::mem::take(&mut self.neuer_block) {
             if self.gezeigt {
                 stueck("\n\n");
@@ -583,7 +603,15 @@ pub fn lauf(
     stille: Duration,
     stueck: &mut dyn FnMut(&str),
 ) -> Result<Antwort, String> {
-    lauf_mit(befehl, eingabe, zustand, stille, stueck, &mut |_, _| false)
+    lauf_mit(
+        befehl,
+        eingabe,
+        zustand,
+        stille,
+        None,
+        stueck,
+        &mut |_, _| false,
+    )
 }
 
 /// [`lauf`], and `vorab` gets what of a block being written can play already (0.8, S5); it says
@@ -593,6 +621,7 @@ pub fn lauf_mit(
     eingabe: &str,
     zustand: &AboState,
     stille: Duration,
+    ansage: Option<lern_core::ki::Zuschnitt>,
     stueck: &mut dyn FnMut(&str),
     vorab: &mut dyn FnMut(String, Value) -> bool,
 ) -> Result<Antwort, String> {
@@ -639,7 +668,10 @@ pub fn lauf_mit(
             }
         });
     }
-    let mut strom = Strom::default();
+    let mut strom = Strom {
+        ansage,
+        ..Strom::default()
+    };
     let mut kaputt = None;
     loop {
         let fehler = match zeilen.recv_timeout(stille) {
@@ -685,6 +717,11 @@ pub fn lauf_mit(
         k.wait().ok()
     });
     let fehlerzeile = fehler.join().ok().flatten();
+    if let Some(z) = strom.ansage.take() {
+        let (_, rest) = z.ende();
+        strom.text.push_str(&rest);
+        stueck(&rest);
+    }
     if let Some(e) = kaputt {
         return Err(e);
     }
@@ -768,6 +805,7 @@ pub async fn frage(
     std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
     let stand = tutor.frei_stand.load(Ordering::SeqCst);
     let seit = chrono::Local::now().fixed_offset();
+    let ansage = lern_core::redemenge::ansage_zuschnitt(lern_core::redemenge::lies(&vault), &frage);
     let (argumente, eingabe) = vorbereitet(
         modell,
         aufwand,
@@ -779,6 +817,7 @@ pub async fn frage(
         ),
         &kontext,
         &skills::gemerkt(&vault),
+        &lern_core::redemenge::abschnitt_jetzt(&vault),
         &verlauf,
         &frage,
         bild.as_ref(),
@@ -820,8 +859,16 @@ pub async fn frage(
                 aktion: None,
             });
         };
-        lauf_mit(befehl, &eingabe, &zustand, STILLE, &mut stueck, &mut vorab)
-            .map(|a| nie_leer(a, &mut stueck))
+        lauf_mit(
+            befehl,
+            &eingabe,
+            &zustand,
+            STILLE,
+            ansage,
+            &mut stueck,
+            &mut vorab,
+        )
+        .map(|a| nie_leer(a, &mut stueck))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1320,6 +1367,46 @@ mod tests {
         assert_eq!(laufen(&s).0.unwrap().modell, None);
     }
 
+    /// RM1: an action asked for keeps one sentence over all text blocks; tool lines still show.
+    #[test]
+    fn an_action_asked_for_is_cut_after_one_sentence() {
+        let ereignis =
+            |e: Value| json!({"type": "stream_event", "parent_tool_use_id": null, "event": e});
+        let block =
+            || ereignis(json!({"type": "content_block_start", "content_block": {"type": "text"}}));
+        let text = |t: &str| {
+            ereignis(
+                json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}),
+            )
+        };
+        let mut strom = Strom {
+            ansage: lern_core::redemenge::ansage_zuschnitt(
+                lern_core::redemenge::Redemenge::default(),
+                "Öffne das Skriptum",
+            ),
+            ..Strom::default()
+        };
+        let mut gezeigt = String::new();
+        for v in [
+            block(),
+            text("Ich schau kurz nach."),
+            ereignis(
+                json!({"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__lern__zeige_pdf"}}),
+            ),
+            block(),
+            text("Hier ist es. Es hat zwölf Kapitel."),
+        ] {
+            strom
+                .zeile(&v.to_string(), &mut |t| gezeigt.push_str(t))
+                .unwrap();
+        }
+        assert_eq!(strom.text, "Ich schau kurz nach.");
+        assert!(
+            gezeigt.contains("zeige_pdf") && !gezeigt.contains("zwölf"),
+            "{gezeigt}"
+        );
+    }
+
     /// 0.8, S5 (Mitspielen): while `brett_block` is written, each new step that can play goes to
     /// the app once, under one ID per call; another tool gives nothing.
     #[test]
@@ -1608,6 +1695,7 @@ mod tests {
             "MCP",
             "Ansicht: faecher",
             &["Achsen größer.".into()],
+            "",
             &verlauf,
             "  Und der Abstand?  ",
             None,
@@ -1626,7 +1714,17 @@ mod tests {
         );
         assert!(!a.contains(&"--input-format".into()));
         // A first question has no history, and nothing of it reads as a switch.
-        let (a, eingabe) = vorbereitet("opus", "medium", "MCP", "", &[], &[], "--resume x", None);
+        let (a, eingabe) = vorbereitet(
+            "opus",
+            "medium",
+            "MCP",
+            "",
+            &[],
+            "",
+            &[],
+            "--resume x",
+            None,
+        );
         assert!(eingabe.starts_with("### Lernender\n--resume x\n\n"));
         assert!(!a.contains(&"--resume".into()) && !a.iter().any(|x| x.contains("resume x")));
     }
@@ -1637,14 +1735,24 @@ mod tests {
             medientyp: "image/png".into(),
             daten: "AAAA".into(),
         };
-        let (ohne_args, ohne_ein) =
-            vorbereitet("opus", "medium", "MCP", "K", &[], &[], "Stimmt das?", None);
+        let (ohne_args, ohne_ein) = vorbereitet(
+            "opus",
+            "medium",
+            "MCP",
+            "K",
+            &[],
+            "",
+            &[],
+            "Stimmt das?",
+            None,
+        );
         let (mit_args, mit_ein) = vorbereitet(
             "opus",
             "medium",
             "MCP",
             "K",
             &[],
+            "",
             &[],
             "Stimmt das?",
             Some(&foto),

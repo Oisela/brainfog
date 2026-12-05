@@ -19,6 +19,7 @@ use crate::fachformat::{self, Schreibweise, Zweck};
 use crate::fortschritt::{self, Stand, Stufe, Verteilung};
 use crate::frontmatter::{self, text, Document};
 use crate::log;
+use crate::plan::fortschritt::PostenStand;
 use crate::vault::Vault;
 use crate::zuruecksetzen::{self, Sicht};
 use crate::Id;
@@ -570,13 +571,23 @@ pub(crate) fn themen_des_fachs(vault: &Vault, fach_id: &str) -> Result<Option<Ve
 pub fn faecher_mit_tafel(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Uebersicht> {
     let mut u = faecher(vault, crate::heute::lerntag(jetzt))?;
     let stand = crate::gehirn::lernstand::lernstand(vault, jetzt)?;
+    // The plan's own reckoning: sheets, mock exams, lessons and the board, "alone" fully and
+    // "with help" half. The same source as the plan progress, so both agree.
+    let belege = crate::plan::fortschritt::Belege::laden(vault)?;
     for t in u.faecher.iter_mut().flat_map(|f| f.themen.iter_mut()) {
         let ohne_ereignis = t.stufe.is_none() && t.verteilung.gesamt() == t.verteilung.offen;
-        let Some(s) = t.id.parse::<Id>().ok().and_then(|id| stand.thema(id)) else {
+        let Some(id) = t.id.parse::<Id>().ok() else {
             continue;
         };
         if ohne_ereignis {
-            if let Some(stufe) = tafel_stufe(&stand, s) {
+            let aus_tafel = stand.thema(id).and_then(|s| tafel_stufe(&stand, s));
+            // Exercises count too: with help is "H" (practised), alone at most "A?".
+            let aus_plan = match belege.thema_stand(id) {
+                PostenStand::Offen => None,
+                PostenStand::MitHilfe => Some(Stufe::H),
+                PostenStand::Allein => Some(Stufe::AVorlaeufig),
+            };
+            if let Some(stufe) = aus_tafel.into_iter().chain(aus_plan).max() {
                 // The distribution counts objects with stage events; it stays as it is so the
                 // bars and the subject sum keep adding up.
                 t.stufe = Some(stufe);
@@ -935,6 +946,34 @@ mod tests {
         f.stufe("2026-11-22T10:00:00+01:00", knoten, "C");
         let u = faecher_mit_tafel(&f.vault, jetzt).unwrap();
         assert_eq!(zeile(&u, linsen).stufe, Some(Stufe::C));
+    }
+
+    #[test]
+    fn a_task_worked_through_alone_counts_as_a_provisional_a_in_the_app_overview() {
+        let f = fixture();
+        let (fach, linsen) = ("01M61H2D000000000000000F11", "01M61H2D000000000000000T11");
+        f.fach(fach, "Optik", "");
+        f.thema(fach, linsen, "Linsen", "");
+        let log = |e: serde_json::Value| {
+            log::append(
+                &f.vault.path("sitzungen"),
+                "pc",
+                e.as_object().unwrap().clone(),
+            )
+            .unwrap();
+        };
+        log(
+            json!({"art": "wb_plan", "brett": "B", "plan": "P1", "ablauf": "lektion",
+                   "thema": linsen, "schritte": [{"titel": "A"}], "t": "2026-11-20T10:00:00+01:00"}),
+        );
+        // Alone, but no start (`wb_ansatz`): the ring "bereit" wants both, the stage already
+        // counts the exercise as practised alone, as the plan progress does.
+        log(
+            json!({"art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0, "teil": 0,
+                   "hilfe": 0, "thema": linsen, "t": "2026-11-21T10:10:00+01:00"}),
+        );
+        let u = faecher_mit_tafel(&f.vault, t("2026-11-26T12:00:00+01:00")).unwrap();
+        assert_eq!(u.faecher[0].themen[0].stufe, Some(Stufe::AVorlaeufig));
     }
 
     fn ids(u: &Uebersicht) -> Vec<&str> {

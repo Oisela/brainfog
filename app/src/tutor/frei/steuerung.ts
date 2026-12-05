@@ -2,6 +2,7 @@ import { protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
 import { tempo } from "../../brett/tempo";
+import { halten } from "../../brett/halten";
 import type { Modellmeldung, PanelStand } from "../typen";
 import {
   tauriFreiApi,
@@ -97,7 +98,8 @@ export class FreiSteuerung {
   }
 
   /** `ruf` asks in place of the free question, with the same window: "Weiter" of a lesson (0.7, A5). */
-  async frage(eingabe: string, kontext: FreiKontext, ruf: FreiApi["frage"] = (f, k, s) => this.api.frage(f, k, s)): Promise<boolean> {
+  async frage(eingabe: string, kontext: FreiKontext, eigenerRuf?: FreiApi["frage"]): Promise<boolean> {
+    const ruf: FreiApi["frage"] = eigenerRuf ?? ((f, k, s) => this.api.frage(f, k, s));
     const frage = eingabe.trim();
     if (!frage || this.z.blatt?.art === "liest" || !this.z.stand?.bereit) return false;
     // Sent into a running round (0.6, K3): the shell ends that round, the tutor answers and goes on
@@ -109,6 +111,10 @@ export class FreiSteuerung {
     if (dazwischen) chat.setze({ angehalten: true });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
     const lauf = ++this.lauf;
+    // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
+    // His own question is bigger by its words; Theorie and Go mark their round themselves (`halten.gross`).
+    halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf), eigenerRuf ? null : frage);
+    let fehler: string | null = null;
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
     this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
@@ -138,10 +144,12 @@ export class FreiSteuerung {
     } catch (e) {
       // The one cut off says nothing: its successor is on screen.
       if (this.lauf !== lauf) return true;
-      this.setze({ frage: null, live: null, zeile: text(e) });
+      fehler = text(e);
+      this.setze({ frage: null, live: null, zeile: fehler });
       await this.lade();
       return false;
     } finally {
+      halten.ende(lauf, fehler);
       // Whatever ended the turn (answer, error, cut off, an exception in between): the sign must not
       // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state to that one.
       if (this.lauf === lauf && this.z.frage !== null) this.setze({ frage: null, live: null });

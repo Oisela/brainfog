@@ -2772,6 +2772,17 @@ fn go_logs_the_sketch_of_the_plan() {
         .unwrap()
         .iter()
         .all(|e| e["art"] != "wb_skizze"));
+    // ...but the app log says so, also in a release build; with a sketch it stays quiet.
+    let zeilen = crate::applog::letzte(&v2, 10);
+    assert!(
+        zeilen
+            .iter()
+            .any(|z| z.contains("Lektion: Lehrskizze fehlt im Plan")),
+        "{zeilen:?}"
+    );
+    assert!(crate::applog::letzte(&v, 10)
+        .iter()
+        .all(|z| !z.contains("Lehrskizze")));
 }
 
 /// LK1: the order asks for the six lines before the plan; `genau` keeps the big steps in the

@@ -206,16 +206,23 @@ pub async fn dateien_abgleichen(
         )
     })
     .await?;
-    // Where the time of a slow sync goes (SY1): one line per run in the log.
-    eprintln!(
-        "Abgleich{}: {}",
-        if beim_start { " beim Start" } else { "" },
-        a.zeiten
-            .iter()
-            .map(|z| format!("{} {} ms", z.schritt, z.ms))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    // Where the time of a slow sync goes (SY1): one line per run in the app log, which a release
+    // build can send (no console there).
+    if let Ok(v) = crate::aktueller_vault(&app.state::<AppState>()) {
+        lern_core::applog::schreibe(
+            &v,
+            if beim_start {
+                "Abgleich beim Start"
+            } else {
+                "Abgleich"
+            },
+            &a.zeiten
+                .iter()
+                .map(|z| format!("{} {} ms", z.schritt, z.ms))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
     // Like "Jetzt abgleichen": the sign shows the memory step's outcome instead of an old error.
     let fehler = a.fehler.iter().find(|f| f.schritt == "gedaechtnis");
     auto.senden(Botschaft::NachHand(fehler.map(|f| f.text.clone())));

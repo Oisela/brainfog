@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Einblick } from "../../../typen/Einblick";
-import { bereinige, EinblickAnzeige, usdText } from "./SeiteEinblick";
+import { bereinige, EinblickAnzeige, usdText, zeitenText } from "./SeiteEinblick";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "1.0.0") }));
 
@@ -26,6 +26,7 @@ function stand(teil: Partial<Einblick> = {}): Einblick {
     ki: { budget_usd: 10, zeitraum: null, ausgegeben_usd: 0, aufrufe: 0, offen: 0, posten: [], letzte: [] },
     fehler: [],
     fehler_weitere: 0,
+    app_log: { datei: "C:/vault/.lern/app.log", zeilen: [], tutor_zeiten: null },
     ...teil,
   };
 }
@@ -59,9 +60,29 @@ describe("the page Einblick", () => {
     expect(ziel.textContent).toContain("noch nichts");
   });
 
-  it("has no control: it is only there to be read", () => {
+  it("has no control while nothing is measured: it is only there to be read", () => {
     zeige(stand());
     expect(ziel.querySelectorAll("button, input, select")).toHaveLength(0);
+  });
+
+  it("shows the tutor times and the app log to copy and send, without addresses", () => {
+    zeige(stand());
+    expect(ziel.textContent).toContain("Noch nichts gemessen.");
+    expect(ziel.querySelector('[data-testid="einblick-applog-datei"]')!.textContent).toBe("C:/vault/.lern/app.log");
+    const e = stand({
+      app_log: {
+        datei: "C:/vault/.lern/app.log",
+        zeilen: ["2026-12-05T16:00:00+01:00 Abgleich: drive 40 ms", "2026-12-05T16:01:00+01:00 Fehler: https://x.y/z?t=1"],
+        tutor_zeiten: "Tutor-Züge mit Messung: 3",
+      },
+    });
+    zeige(e);
+    const pre = ziel.querySelector('[data-testid="einblick-zeiten"]')!.textContent!;
+    expect(pre).toBe(zeitenText(e));
+    expect(pre.startsWith("Tutor-Züge mit Messung: 3\n\n2026-12-05T16:00:00+01:00 Abgleich: drive 40 ms")).toBe(true);
+    expect(pre).toContain("[Adresse]");
+    // The one control of the page: copying what it shows.
+    expect(ziel.querySelectorAll("button")).toHaveLength(1);
   });
 
   it("stays quiet when nothing was paid and nothing went wrong", () => {
