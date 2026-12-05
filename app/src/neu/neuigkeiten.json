@@ -7,8 +7,8 @@
     },
     {
       "id": "ziel-aus-probe",
-      "titel": "Ziel der Lektion aus der Probe",
-      "satz": "Das Ziel einer Lektion richtet sich nach der Probe am Schluss."
+      "titel": "Ziel der Lektion erreicht?",
+      "satz": "Ob du das Ziel einer Lektion erreicht hast, rechnet die App aus deiner Antwort auf die Probe am Schluss."
     },
     {
       "id": "minimieren-nach-los",

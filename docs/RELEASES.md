@@ -28,7 +28,7 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 
 Alles, was seit 0.8.22 auf `main` gemergt ist. **Nur Linux:** Windows bleibt gesperrt (Build-Anything 1387) und bekommt dieses Update nicht.
 
-- Tutor plant still und sagt nur einen Satz (LK5, brainfog#132); Ziel der Lehrskizze aus der Probe gerechnet (LK3, brainfog#138).
+- Tutor plant still und sagt nur einen Satz (LK5, brainfog#132); ob das Ziel der Lehrskizze erreicht ist, rechnet die App aus der Probe (LK3, brainfog#138).
 - „Los“ wird zu „Minimieren“, solange eine Lektion oder Übung vorbereitet wird (MN1, brainfog#140).
 - Größere Formeln aufs Brett, eine Zeile orange statt ganzer Kacheln eingekreist (FW1, brainfog#141).
 - Schreiben: Mikro in der Coach-Zeile, im Lesemodus gesperrt (DK1, KB2, brainfog#142, brainfog#143, brainfog#144).
