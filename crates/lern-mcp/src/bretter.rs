@@ -685,6 +685,15 @@ impl Werkzeuge {
                 .collect();
             if !weg.is_empty() {
                 a["zusammengefasst"] = json!(weg);
+                // Where they went, so he can address the tile without reading the board first.
+                if let Some(r) = st
+                    .elemente
+                    .iter()
+                    .rev()
+                    .find(|l| l.element["art"] == "rechnung")
+                {
+                    a["rechnung"] = r.element["id"].clone();
+                }
                 a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
             }
         }
@@ -1196,6 +1205,37 @@ mod tests {
             name: name.into(),
             eingabe,
         })
+    }
+
+    #[test]
+    fn folded_formulas_report_the_id_of_the_rechnung_they_became() {
+        use crate::testhilfe::{beispiel, json as parse};
+        let (_dir, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        let board = whiteboards::anlegen_frei(
+            w.vault(),
+            "Rechnen",
+            None,
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap();
+        let mut k = tutor(&w);
+        let r = rufe(
+            &mut k,
+            "brett_lege",
+            json!({"brett": board.id, "elemente": [
+                {"art": "formel", "formel": "$F = m a$", "herkunft": "hergeleitet"},
+                {"art": "formel", "formel": "$a = F / m$", "herkunft": "hergeleitet", "unter": 1}
+            ]}),
+        );
+        assert!(!r.fehler, "{}", r.text);
+        let a = parse(&r.text);
+        let id = a["rechnung"].as_str().unwrap_or_else(|| panic!("no rechnung id: {a} {:?}", bretter::lesen(w.vault(), &board.id).unwrap().elemente.iter().map(|l| l.element.clone()).collect::<Vec<_>>()));
+        let st = bretter::lesen(w.vault(), &board.id).unwrap();
+        assert!(st
+            .elemente
+            .iter()
+            .any(|l| l.element["id"] == id && l.element["art"] == "rechnung"));
     }
 
     #[test]
