@@ -20,6 +20,8 @@ function karte(id: string, mc = false): Karte {
     thema_titel: null,
     quelle: null,
     luecke: null,
+    thema: null,
+    eintippen: false,
   };
 }
 

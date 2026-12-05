@@ -69,6 +69,7 @@ pub mod log;
 pub mod minitest;
 pub mod modellmeldung;
 pub mod nachrichten;
+pub mod nachuebung;
 pub mod neuigkeiten;
 pub mod notiz;
 pub mod notiz_vorschlaege;
