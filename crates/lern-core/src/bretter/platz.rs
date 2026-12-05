@@ -43,6 +43,8 @@ pub type Kiste = [f64; 4];
 
 /// Room between two tiles of a call, and between a block and what lies above it: whole units, at least the 32 px the surface keeps (`geometrie.ts`, `ABSTAND_MIN`, BL1), so it rarely has to push.
 const ABSTAND: f64 = 4.0;
+/// Room between two lines of one calculation: they stand close by design (rule 5), as on the surface.
+const ZEILE_ABSTAND: f64 = 2.0;
 const BLOCK: f64 = 4.0;
 /// A row of a block is at most this wide (about what he sees at 100 %), then the next begins.
 const BREITE: f64 = 100.0;
@@ -472,6 +474,10 @@ pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<
         } else {
             // Where it would like to lie, with a sketch's frame, and which way it gives way: 0 right, 1 down.
             let (b, h) = (b + 2.0 * rand, h + kopf + rand);
+            let ab = match &unter {
+                Some(u) if art == "zeile" && finde(u, "unter")?.art == "zeile" => ZEILE_ABSTAND,
+                _ => ABSTAND,
+            };
             let (mut k, weg) = if let Some(n) = &neben {
                 let w = finde(n, "neben")?;
                 let dy = match zeile.as_ref().map(|z| z.as_u64().map(|z| z as usize)) {
@@ -490,7 +496,7 @@ pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<
             } else if let Some(u) = &unter {
                 let w = finde(u, "unter")?;
                 let wp = w.platz();
-                ([wp[0], wp[1] + wp[3] + ABSTAND, b, h], 1)
+                ([wp[0], wp[1] + wp[3] + ab, b, h], 1)
             } else {
                 match letzte {
                     // "Skizze und daneben 3D" (test Z1b, point 23): a legend or formula between
@@ -510,7 +516,7 @@ pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<
             k[1] = k[1].round();
             // Each move passes one more box and only goes one way, so this ends.
             while let Some(im) = liegt.iter().map(Liegt::platz).find(|l| auf(&k, l)) {
-                k[weg] = (im[weg] + im[weg + 2] + ABSTAND).ceil();
+                k[weg] = (im[weg] + im[weg + 2] + ab).ceil();
             }
             letzte = Some(k);
             if matches!(art.as_str(), "pfad" | "kasten" | "graph") {
@@ -820,6 +826,19 @@ mod tests {
         )];
         let liegt = vec![alt("a", [0.0, 0.0, 20.0, 15.0]), seine];
         assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 19.0]);
+    }
+
+    #[test]
+    fn lines_of_one_calculation_stay_close() {
+        // Rule 5: the steps of one calculation stand one under the other, not apart like tiles.
+        let mut neu: Vec<Map<String, Value>> = (1..=3)
+            .map(|i| el(json!({"id": format!("z{i}"), "art": "zeile", "rechnung": "r", "links": "a", "rechts": "b"})))
+            .collect();
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        for w in k.windows(2) {
+            assert_eq!(w[1][1] - (w[0][1] + w[0][3]), ZEILE_ABSTAND, "{w:?}");
+            assert_eq!(w[1][0], w[0][0]);
+        }
     }
 
     #[test]
