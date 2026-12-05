@@ -93,12 +93,25 @@ pub fn ablehnungen(vault: &Vault, letzte: usize) -> Result<Vec<(String, usize)>>
             .get("grund")
             .and_then(Value::as_str)
             .unwrap_or("ohne Grund");
-        let satz = grund.split(['.', ':']).next().unwrap_or(grund).trim();
+        let satz = erster_satz(grund);
         *zaehler.entry(satz.chars().take(70).collect()).or_default() += 1;
     }
     let mut liste: Vec<_> = zaehler.into_iter().collect();
     liste.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     Ok(liste)
+}
+
+/// The first sentence of a reason: up to a full stop or colon that is followed by a space (or ends
+/// the text). A point or colon inside a word, as in a field name `titel.zeile` or `wb:feld`, does not
+/// end it (#139).
+fn erster_satz(grund: &str) -> &str {
+    let b = grund.as_bytes();
+    for (i, c) in grund.char_indices() {
+        if (c == '.' || c == ':') && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace()) {
+            return grund[..i].trim();
+        }
+    }
+    grund.trim()
 }
 
 /// [`ablehnungen`] as plain text, empty without a refusal.
@@ -266,6 +279,12 @@ mod tests {
             "abgelehnt",
             Some("Ein anderes Whiteboard ist offen: wechsle."),
         );
+        // A point inside a field name does not end the sentence.
+        spur(
+            "brett_block",
+            "abgelehnt",
+            Some("Feld `kachel.titel` fehlt: setze es."),
+        );
         spur("brett_block", "abgelehnt", None);
         spur("brett_block", "angemerkt", None);
         spur("suche", "abgelehnt", Some("Zählt nicht."));
@@ -275,12 +294,13 @@ mod tests {
             [
                 ("Die Skizze hat keine Beschriftung".to_string(), 2),
                 ("Ein anderes Whiteboard ist offen".to_string(), 1),
+                ("Feld `kachel.titel` fehlt".to_string(), 1),
                 ("ohne Grund".to_string(), 1),
             ]
         );
         assert_eq!(ablehnungen(&v, 1).unwrap(), [("ohne Grund".to_string(), 1)]);
         let t = ablehnungen_text(&l);
-        assert!(t.contains("Abgelehnte Blöcke (`brett_block`): 4"), "{t}");
+        assert!(t.contains("Abgelehnte Blöcke (`brett_block`): 5"), "{t}");
         assert!(ablehnungen_text(&[]).is_empty());
     }
 
