@@ -178,12 +178,23 @@ pub struct FortschrittParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct FaecherParams {
+    #[schemars(description = "Nur dieses Fach (ID oder Kürzel), dann mit allen Themen.")]
+    pub fach: Option<String>,
+    #[schemars(
+        description = "true: alle Themen aller Fächer. Sonst je Fach die ersten 8, der Rest steht als `weitere_themen` (Zahl)."
+    )]
+    pub alle: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct SitzungenParams {
     #[schemars(description = "Nur Ereignisse dieser Lektion (ID).")]
     pub lektion: Option<String>,
     #[schemars(description = "Nur Ereignisse dieser Sitzung (ID).")]
     pub sitzung: Option<String>,
-    #[schemars(description = "Die jüngsten n Ereignisse (1–500, Standard 50).")]
+    #[schemars(description = "Die jüngsten n Ereignisse (1–500, Standard 20).")]
     pub anzahl: Option<usize>,
 }
 
@@ -1195,7 +1206,7 @@ impl LernServer {
 
     #[tool(
         name = "faecher",
-        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A; „H“ und „A?“ können auch vom Whiteboard kommen, ohne Stufen-Ereignis). Ausgangspunkt, um IDs für `fach` und `thema` zu finden.",
+        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A; „H“ und „A?“ können auch vom Whiteboard kommen, ohne Stufen-Ereignis). Ausgangspunkt, um IDs für `fach` und `thema` zu finden. Je Fach nur die ersten 8 Themen (`weitere_themen` nennt den Rest); `fach` liefert ein Fach ganz, `alle: true` alles.",
         annotations(
             title = "Fächer",
             read_only_hint = true,
@@ -1204,8 +1215,12 @@ impl LernServer {
             open_world_hint = false
         )
     )]
-    async fn faecher(&self) -> Result<CallToolResult, McpError> {
-        self.run(|w| w.faecher()).await
+    async fn faecher(
+        &self,
+        Parameters(p): Parameters<FaecherParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.faecher_mit(p.fach.as_deref(), p.alle.unwrap_or(false)))
+            .await
     }
 
     #[tool(
