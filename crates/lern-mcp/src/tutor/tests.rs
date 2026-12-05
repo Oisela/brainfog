@@ -2826,6 +2826,16 @@ fn a_tile_for_his_question_lies_beside_the_main_tile_with_number_colour_and_line
     }
     // The lesson is where it was: no new dot.
     assert_eq!(log.iter().filter(|e| e["art"] == "wb_schritt").count(), 1);
+    // KW1: the way names them at their step.
+    let weg = lern_core::bretter::plan::stand(v, &brett)
+        .unwrap()
+        .unwrap()
+        .schritte[0]
+        .weg
+        .clone()
+        .unwrap();
+    assert_eq!(weg.nebenkacheln, neben);
+    assert_eq!(weg.hauptkachel.as_deref(), Some(haupt.as_str()));
 }
 
 /// Z3-K, test point 12: big topic from a full whiteboard opens a new whiteboard and takes the
