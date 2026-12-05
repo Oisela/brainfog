@@ -17,6 +17,7 @@ export const KLASSE: Record<SchreibArt, SchreibKlasse> = {
   gross: "grammatik",
   grammatik: "grammatik",
   satz: "grammatik",
+  anmerkung: "anmerkung",
 };
 
 /**
@@ -35,6 +36,8 @@ export interface Reparatur {
   misses: number;
   /** Typed since the jump: the key then confirms instead of jumping on. */
   typed: boolean;
+  /** The spot is a sentence the coach would move: Ja and Nein answer it, nothing is rewritten. */
+  vorschlag?: boolean;
 }
 
 export function neueReparatur(m: SchreibMarke, home: number, textLen: number): Reparatur {
@@ -81,11 +84,13 @@ const GENAU: Record<SchreibArt, string> = {
   gross: "Groß oder klein",
   grammatik: "Grammatik",
   satz: "Kein ganzer Satz",
+  anmerkung: "Anmerkung",
 };
 const GROB: Record<SchreibKlasse, string> = {
   falsch: "Rechtschreibung",
   zeichen: "Satzzeichen",
   grammatik: "Grammatik",
+  anmerkung: "Anmerkung",
 };
 
 /**
@@ -93,6 +98,8 @@ const GROB: Record<SchreibKlasse, string> = {
  * grammar: a hint at once (as set), the solution after a miss. No solution known: nothing.
  */
 export function hinweisFuer(r: Reparatur, stufe: Hinweis = "grob"): { text: string; frage: boolean } | null {
+  // A remark of „Überdenken“ says everything at once, whatever „Hinweis beim Sprung“ is set to.
+  if (r.art === "anmerkung" && r.misses === 0) return r.frage ? { text: r.frage, frage: true } : null;
   if (r.misses > 0) return r.right ? { text: r.right, frage: false } : null;
   if (r.art === "wort" || stufe === "aus") return null;
   const text = stufe === "frage" ? r.frage : stufe === "genau" ? GENAU[r.art] : GROB[KLASSE[r.art]];
@@ -118,6 +125,11 @@ export function reparaturErgebnis(r: Reparatur, typed: string, ok?: boolean): Er
 
 /** Done when no mark of the same kind is left at the spot. */
 export function bestaetigungOk(r: Reparatur, marken: readonly SchreibMarke[], text: string): boolean {
+  // A remark has no check to pass: it is solved when he wrote the spot anew.
+  if (r.art === "anmerkung") {
+    const neu = reparaturText(r, text);
+    return neu.trim() !== "" && neu !== r.wrong;
+  }
   const a = r.start;
   const b = stelleEnde(r, text.length);
   return !marken.some((m) => KLASSE[m.art] === KLASSE[r.art] && m.start < b && a < m.end);
