@@ -240,3 +240,65 @@ describe("Anschluss nach dem Verschieben", () => {
     vi.useRealTimers();
   });
 });
+
+describe("Wort verschieben (SW1)", () => {
+  const T = "Ich habe gestern das Buch gelesen.";
+  const wortMarke: SchreibMarke = { start: 9, end: 16, word: "gestern", art: "grammatik", frage: "Erst was, dann wann.", right: "", nach: 25 };
+  let view: EditorView;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    vi.mocked(invoke).mockImplementation(async (b: string, a?: unknown) => {
+      const args = a as Record<string, unknown>;
+      // The core keeps the finding while its sentence stays as it was.
+      if (b === "schreiben_marken") return { marken: args.text === T ? [wortMarke] : [], wortliste: true };
+      return standard(b, a as Parameters<typeof standard>[1]);
+    });
+    const st = coach("saetze", () => {});
+    view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({ doc: T, selection: { anchor: T.length }, extensions: [history(), st.erweiterung] }),
+    });
+  });
+  afterEach(() => {
+    view.destroy();
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+  });
+
+  const taste = (key: string, code = key) => {
+    const e = new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true });
+    view.contentDOM.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const punkte = () => view.contentDOM.querySelectorAll(".schreib-punkt").length;
+
+  it("a word in the wrong place gets two dots, not a mark; the jump and Ja move it in one step, Ctrl+Z brings it back", async () => {
+    await vi.advanceTimersByTimeAsync(MARKEN_MS);
+    expect(punkte()).toBe(2);
+    expect(view.contentDOM.querySelector(".schreib-grammatik")).toBeNull();
+    expect(taste("§", "Backquote")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[data-testid="schreib-tipp"]')?.textContent).toContain("Erst was, dann wann.");
+    expect(taste(" ", "Space")).toBe(true);
+    await vi.advanceTimersByTimeAsync(MARKEN_MS);
+    expect(view.state.doc.toString()).toBe("Ich habe das Buch gestern gelesen.");
+    expect(punkte()).toBe(0);
+    undo(view);
+    expect(view.state.doc.toString()).toBe(T);
+  });
+
+  it("Nein leaves the text and does not offer the same move again", async () => {
+    await vi.advanceTimersByTimeAsync(MARKEN_MS);
+    taste("§", "Backquote");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(taste("Escape")).toBe(true);
+    // A click elsewhere asks the core again; it still has the finding.
+    view.dispatch({ selection: { anchor: 0 } });
+    await vi.advanceTimersByTimeAsync(MARKEN_MS * 3);
+    expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_marken").length).toBeGreaterThan(2);
+    expect(view.state.doc.toString()).toBe(T);
+    expect(punkte()).toBe(0);
+  });
+});

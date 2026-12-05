@@ -61,7 +61,10 @@ import {
   setzeAnmerkungen,
   setzeGrund,
   setzeVorschlaege,
+  setzeWortVorschlaege,
   verschiebung,
+  wortSchluessel,
+  wortVorschlaege,
   vorschlagFeld,
   vorschlagMarke,
   vorschlagText,
@@ -205,6 +208,8 @@ export function coach(
     eigen = false;
     /** The text an AI round failed for: not asked again until the text changes. */
     kiFehlerBei: string | null = null;
+    /** Word moves he said no to: not offered again while their sentence stays (word and reason). */
+    wortNein = new Set<string>();
 
     constructor(readonly view: EditorView) {
       aktiv = this;
@@ -233,6 +238,14 @@ export function coach(
       return this.view.state.doc.toString();
     }
 
+    /** The marks of the core: a word with a new place becomes a move, the rest stays a mark. */
+    marken(marken: readonly SchreibMarke[], text: string) {
+      return [
+        setzeMarken.of(marken.filter((m) => m.nach == null)),
+        setzeWortVorschlaege.of(wortVorschlaege(marken, text, this.wortNein)),
+      ];
+    }
+
     /** Dispatching from inside an update is not allowed; this runs right after it. */
     spaeter(f: () => void) {
       queueMicrotask(() => {
@@ -248,7 +261,7 @@ export function coach(
     async pruefe() {
       const nr = ++this.nr;
       if (aus()) {
-        this.view.dispatch({ effects: setzeMarken.of([]) });
+        this.view.dispatch({ effects: this.marken([], "") });
         melde(null);
         meldeKi(null);
         return;
@@ -260,7 +273,7 @@ export function coach(
       try {
         const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs(), stufe === "saetze");
         if (nr !== this.nr || aktiv !== this || this.text !== text || aus()) return;
-        this.view.dispatch({ effects: setzeMarken.of(m.marken) });
+        this.view.dispatch({ effects: this.marken(m.marken, text) });
         melde(m);
         if (this.idle) void this.kiRunden(text);
       } catch {
@@ -288,7 +301,7 @@ export function coach(
           if (k.fehler || k.gefragt === 0) return;
           const m = await schreibenMarken(text, sel.empty ? sel.head : null, true, schweizerSs(), saetze);
           if (aktiv !== this || this.text !== text || aus() || this.rep) return;
-          this.view.dispatch({ effects: setzeMarken.of(m.marken) });
+          this.view.dispatch({ effects: this.marken(m.marken, text) });
           melde(m);
         }
       } catch {
@@ -356,7 +369,10 @@ export function coach(
         const rep = this.rep;
         const cursor = nochmal || !sel.empty ? null : sel.head;
         const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), stufe === "saetze");
-        const { marken } = antwort;
+        if (this.text !== text || aktiv !== this) return;
+        const marken = antwort.marken.filter((m) => m.nach == null);
+        // The word moves join the proposals first, so the key can go to them.
+        this.eigenDispatch({ effects: this.marken(antwort.marken, text) });
         // The remarks and proposed moves are marks of their own kind: the core decides where the key goes.
         const st = this.view.state;
         const ja = jaTaste().label;
@@ -396,7 +412,7 @@ export function coach(
       this.beschaeftigt = true;
       try {
         const antwort = await schreibenMarken(text, null, true, schweizerSs(), stufe === "saetze");
-        const { marken } = antwort;
+        const marken = antwort.marken.filter((m) => m.nach == null);
         // Typing meanwhile wins: this result is about a text that is gone.
         if (this.rep !== r || this.text !== text) return;
         const e = reparaturErgebnis(r, typed, bestaetigungOk(r, marken, text));
@@ -541,7 +557,8 @@ export function coach(
           this.eigen = false;
         }
         if (this.lauf) this.lauf.zahlen.angenommen++;
-        void this.anschlussPruefen(stellen);
+        // A word moves inside its sentence: no sentence opens anew.
+        if (!v.wort) void this.anschlussPruefen(stellen);
       } else {
         // The text is no longer what the AI read there: nothing moves.
         this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
@@ -576,6 +593,7 @@ export function coach(
       const v = this.aktuellerVorschlag();
       if (!v) return;
       this.rep = null;
+      if (v.wort) this.wortNein.add(wortSchluessel(v));
       this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
       if (this.lauf) this.lauf.zahlen.abgelehnt++;
       this.warteAufJaNein();
