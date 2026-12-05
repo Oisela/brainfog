@@ -54,7 +54,12 @@
 }
 
 /* ---- The page ---- */
-.schreiben > .notiz-seite {
+.schreiben-flaeche {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.schreiben-flaeche > .notiz-seite {
   flex: 1;
   max-width: none;
   margin: 0;
@@ -202,4 +207,79 @@
   background: var(--sheet);
   border: 1px solid var(--rule-stark);
   border-radius: var(--r-xs);
+}
+
+/* ---- The margin (A5): the assignment and the words to practise, beside the page ---- */
+.schreiben-rand {
+  flex: none;
+  width: min(360px, 40%);
+  overflow-y: auto;
+  padding: var(--s4);
+  border-left: 1px solid var(--rule);
+  background: var(--paper);
+}
+.schreiben-rand-inhalt {
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+}
+.schreiben-rand-inhalt h2 {
+  margin: 0;
+}
+.auftrag-punkt {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+}
+.auftrag-punkt small {
+  display: block;
+  color: var(--muted);
+}
+.auftrag-punkt .gl {
+  flex: none;
+  width: var(--s4);
+  height: var(--s4);
+  margin-top: var(--s1);
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+}
+.auftrag-punkt .gl.ok {
+  stroke: var(--ok);
+}
+.auftrag-knoepfe,
+.auftrag-grenzen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+.auftrag-grenzen input {
+  width: 6ch;
+}
+.auftrag-punkt-zeile {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+.auftrag-punkt-zeile input {
+  flex: 1;
+  min-width: 0;
+}
+.schreiben-rand textarea {
+  width: 100%;
+  resize: vertical;
+}
+.auftrag-andere {
+  display: grid;
+  gap: var(--s1);
+  justify-items: start;
+}
+.auftrag-liste {
+  display: grid;
+  gap: var(--s2);
+}
+.auftrag-liste small {
+  display: block;
+  color: var(--muted);
 }
