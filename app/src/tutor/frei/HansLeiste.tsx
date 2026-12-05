@@ -896,7 +896,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 title={weiterDran?.titel}
                 disabled={weiterDran ? !weiterDran.frei : gewaehlt < 0 && (!bereit || (!eingabe.trim() && !neueStriche))}
               >
-                {weiterDran ? "Weiter" : "Senden"} <kbd>↵</kbd>
+                {weiterDran ? (weiterDran.lauf ? "Anhalten" : "Weiter") : "Senden"} <kbd>↵</kbd>
               </button>
               <Steckplatz platz="hinten" ansicht={ansicht} />
             </div>
