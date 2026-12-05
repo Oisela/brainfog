@@ -11,6 +11,7 @@ import type { BlattGelesen, FreiApi, KlickKarte } from "./api";
 import { BlattVorschauKarte } from "./BlattBereich";
 import { FreiPanel, KarteZeile } from "./FreiPanel";
 import { FreiSteuerung } from "./steuerung";
+import { statusZeile } from "./HansLeiste";
 import { hoereVorlagen } from "../anfrage";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
@@ -160,6 +161,40 @@ describe("Frei fragen", () => {
     vi.useRealTimers();
     // The shell logs a round it cuts off; the window does not write a second line.
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("setzt das Schild nach Übungsende, Abbruch, Fehler und hängender Antwort zurück (SH1)", async () => {
+    const ende = { text: "Das war die Übung.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] };
+    const ruhig = (s: FreiSteuerung) => {
+      expect(s.laeuft()).toBe(false);
+      expect(s.zustand().frage).toBeNull();
+      expect(s.zustand().live).toBeNull();
+      expect(statusZeile(s.zustand())).not.toMatch(/schreibt|denkt/);
+    };
+    // The last turn of an exercise: text streamed, then the end.
+    let s = new FreiSteuerung(api({ frage: async (_f, _k, stueck) => (stueck("Das war "), ende) }));
+    await s.lade();
+    expect(await s.frage("Weiter", KONTEXT)).toBe(true);
+    ruhig(s);
+    // A failure with text already streamed.
+    s = new FreiSteuerung(api({ frage: async (_f, _k, stueck) => (stueck("Halb"), Promise.reject(new Error("Netz weg"))) }));
+    await s.lade();
+    expect(await s.frage("Weiter", KONTEXT)).toBe(false);
+    ruhig(s);
+    // Cut off by the learner: the shell ends the call with its calm line.
+    let breche = (_e: Error) => {};
+    s = new FreiSteuerung(api({ frage: (_f, _k, stueck) => new Promise((_ja, nein) => (stueck("Ein"), (breche = nein))), abbrechen: async () => breche(new Error("Abgebrochen.")) }));
+    await s.lade();
+    const lauf = s.frage("Weiter", KONTEXT);
+    expect(s.zustand().live).toBe("Ein");
+    s.abbrechen();
+    expect(await lauf).toBe(false);
+    ruhig(s);
+    // An answer whose handling throws after the call: the turn still ends.
+    s = new FreiSteuerung(api({ frage: async () => ({ ...ende, vorhaben: undefined as never }) }));
+    await s.lade();
+    await s.frage("Weiter", KONTEXT);
+    ruhig(s);
   });
 
   it("hält einen Block an, der noch spielt, auch wenn keine Runde mehr läuft, und schreibt es ins Log (Testbefund 4)", async () => {

@@ -184,3 +184,14 @@
   padding: 0 var(--s1);
   font-variant-numeric: tabular-nums;
 }
+
+/* Templates under the tafel (idea of 10. 11.): a quiet list, the tafel keeps the room. */
+.tafel-vorlagen {
+  margin-top: 0.75rem;
+}
+.tafel-vorlagen ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.4rem;
+}

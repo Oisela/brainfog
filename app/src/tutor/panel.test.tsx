@@ -42,7 +42,7 @@ const fireEvent = {
 const OHNE_KEY = "Ohne API-Schlüssel bleibt der Tutor still. Du kannst ihn in den Einstellungen hinterlegen.";
 
 function stand(teil: Partial<PanelStand> = {}): PanelStand {
-  return { bereit: true, grund: null, budget: { budget_usd: 10, ausgegeben_usd: 0.2, rest_usd: 9.8, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} }, verlauf: [], laeuft: false, ...teil };
+  return { bereit: true, grund: null, budget: { budget_usd: 10, ausgegeben_usd: 0.2, rest_usd: 9.8, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} }, verlauf: [], laeuft: false, ...teil };
 }
 
 function antwort(teil: Partial<PanelAntwort> = {}): PanelAntwort {
@@ -121,7 +121,7 @@ describe("tutor panel", () => {
 
   it("shows the spent budget when it ran out", async () => {
     const f = fakeApi(
-      stand({ bereit: false, grund: "Das KI-Budget ist aufgebraucht.", budget: { budget_usd: 10, ausgegeben_usd: 10, rest_usd: 0, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} } }),
+      stand({ bereit: false, grund: "Das KI-Budget ist aufgebraucht.", budget: { budget_usd: 10, ausgegeben_usd: 10, rest_usd: 0, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} } }),
     );
     const s = new TutorSteuerung(f.api);
     await s.lade();
@@ -526,7 +526,7 @@ describe("the bar beside the lesson", () => {
 
   it("a used-up budget has the way to its setting right there", () => {
     const z: TutorZustand = {
-      stand: stand({ bereit: false, grund: "Das KI-Budget ist aufgebraucht.", budget: { budget_usd: 1, ausgegeben_usd: 1, rest_usd: 0, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} } }),
+      stand: stand({ bereit: false, grund: "Das KI-Budget ist aufgebraucht.", budget: { budget_usd: 1, ausgegeben_usd: 1, rest_usd: 0, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} } }),
       frage: null,
       live: null,
       angebot: null,

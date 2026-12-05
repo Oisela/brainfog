@@ -14,7 +14,7 @@ function stand(teil: Partial<GefuehrtStand> = {}): GefuehrtStand {
     bereit: true,
     grund: null,
     key_da: true,
-    budget: { budget_usd: 10, ausgegeben_usd: 0.2, rest_usd: 9.8, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} },
+    budget: { budget_usd: 10, ausgegeben_usd: 0.2, rest_usd: 9.8, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} },
     modelle: [
       { id: "claude-opus-5-5", name: "Claude Opus 5.5", hinweis: "Stark, Standard" },
       { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", hinweis: "Günstig" },
