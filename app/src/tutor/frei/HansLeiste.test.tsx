@@ -266,6 +266,25 @@ describe("Hans' bar", () => {
     });
   });
 
+  it("KW3: „von der Zwei weiter“ on a lesson board goes to the core, not to the tutor", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    vi.mocked(invoke).mockImplementation(async (befehl: string, a?: unknown) =>
+      befehl === "wb_weg_befehl" && (a as { text: string }).text === "von der Zwei weiter" ? { nummer: 2, nochmal: false } : null,
+    );
+    meldeBuehne({ art: "brett", brett: "B1", titel: "Brett" });
+    meldeBrett("B1", { id: "B1", schritt: 2, schritte: 2 });
+    await zeige();
+    await tippe("Warum der Sinus?");
+    await sende();
+    expect(frage).toHaveBeenLastCalledWith("Warum der Sinus?", expect.anything());
+    frage.mockClear();
+    await tippe("von der Zwei weiter");
+    await sende();
+    expect(invoke).toHaveBeenCalledWith("wb_weg_befehl", { brett: "B1", text: "von der Zwei weiter" });
+    expect(frage).not.toHaveBeenCalledWith("von der Zwei weiter", expect.anything());
+    vi.mocked(invoke).mockImplementation(async () => null);
+  });
+
   it("sends the board on screen and its step with the question, and the bar's Weiter as it is", async () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     meldeBuehne({ art: "brett", brett: "B1", titel: "Brett" });

@@ -156,6 +156,26 @@ describe("Weg der Lektion (KW2)", () => {
     expect(box.querySelectorAll(".weg-pruefung")).toHaveLength(2);
   });
 
+  it("KW3: each big tile that lies has its menu; „Von hier weiter“ moves the lesson in the core", async () => {
+    await zeige(PLAN);
+    const menues = box.querySelectorAll(".weg-menue");
+    expect(menues).toHaveLength(2);
+    const knoepfe = [...menues[1].querySelectorAll("button")].map((b) => b.textContent);
+    expect(knoepfe).toEqual(["Von hier weiter", "Überarbeiten"]);
+    await act(async () => menues[1].querySelector("button")!.click());
+    expect(invoke).toHaveBeenCalledWith("wb_ab_punkt", { brett: "B", nummer: 2, nochmal: false });
+  });
+
+  it("KW3: „Frage dazu“ with a tile on the board, „Rest neu bauen“ only where sections still play", async () => {
+    const mitKachel = { ...STAND, elemente: [{ art: "tafel", id: "K1", ziel: "T", x: 10, y: 0, b: 96, h: 54, wer: "tutor" }] } as BrettStand;
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => (befehl === "tutor_lektion_stand" ? { ...PLAN, abschnitte: "A", abspiel_bis: 1 } : null));
+    await act(async () => root.render(<Weg stand={mitKachel} kisten={KISTEN} />));
+    await act(async () => {});
+    const [eins, zwei] = [...box.querySelectorAll(".weg-menue")].map((m) => [...m.querySelectorAll("button")].map((b) => b.textContent));
+    expect(eins).toEqual(["Von hier weiter", "Überarbeiten", "Frage dazu", "Rest neu bauen"]);
+    expect(zwei).toEqual(["Von hier weiter", "Überarbeiten"]);
+  });
+
   it("shows nothing outside a lesson", async () => {
     await zeige({ ...PLAN, ablauf: "uebung" });
     expect(box.innerHTML).toBe("");
