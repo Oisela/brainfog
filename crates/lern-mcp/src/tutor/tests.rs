@@ -2949,6 +2949,67 @@ fn a_fetched_tile_lies_beside_the_main_tile_as_a_sand_coloured_copy() {
     );
 }
 
+/// KW14: in the evening round the old tile comes without a lesson, free on the board, and his
+/// answer to the question about it names the topic, so it counts as a review of it.
+#[test]
+fn the_evening_round_shows_an_old_tile_without_a_lesson_and_the_answer_names_the_topic() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let v = w.vault();
+    let jetzt = chrono::Local::now().fixed_offset();
+    let mut k = kasten(&w, FREI);
+    let alt = lern_core::bretter::whiteboards::anlegen_frei(v, "Früher", None, jetzt).unwrap();
+    let e = rufe(
+        &mut k,
+        "brett_block",
+        json!({"brett": alt.id, "elemente": [{"art": "text", "text": "Dreieck mit Strahlen"}],
+            "block": {"art": "frei", "schritte": [{"kachel": 1, "satz": "Das Dreieck."}]}}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let alte_kachel = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
+    let brett = lern_core::bretter::whiteboards::anlegen_frei(v, "Abend", None, jetzt)
+        .unwrap()
+        .id;
+    let e = rufe(
+        &mut k,
+        "kachel_hole",
+        json!({"brett": brett, "von_brett": alt.id, "kachel": alte_kachel, "runde": true}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let neu = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
+    let stand = lern_core::bretter::lesen(v, &brett).unwrap();
+    let kopie = &stand
+        .elemente
+        .iter()
+        .find(|l| l.element["id"] == *neu)
+        .unwrap()
+        .element;
+    assert_eq!(kopie["text"], "Dreieck mit Strahlen");
+    let e = rufe(
+        &mut k,
+        "frage_offen",
+        json!({"brett": brett, "form": "feynman", "text": "Was zeigt das Dreieck?"}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let thema = Id::new().to_string();
+    let e = rufe(
+        &mut k,
+        "frage_bewerten",
+        json!({"brett": brett, "urteil": "allein", "thema": thema}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let log = lern_core::bretter::protokoll::lesen(v, Some(&brett)).unwrap();
+    let b = log
+        .iter()
+        .find(|e| e["art"] == "wb_frage_bewertet")
+        .unwrap();
+    assert_eq!(b["thema"], thema.as_str());
+    // The list itself: a subject without anything forgotten says so.
+    let e = rufe(&mut k, "vergessen", json!({"fach": FACH}));
+    assert!(!e.fehler, "{}", e.text);
+    assert_eq!(parse(&e.text)["themen"], json!([]));
+}
+
 /// Z3-K, test point 12: big topic from a full whiteboard opens a new whiteboard and takes the
 /// just-started free plan (and its dots) along onto the new board.
 #[test]
