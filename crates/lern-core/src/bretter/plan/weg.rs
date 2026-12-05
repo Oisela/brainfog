@@ -49,6 +49,11 @@ pub struct WegPunkt {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub quelle: Option<Quelle>,
+    /// KW10: the topic of the lesson came up often in past exams, as the core counts it
+    /// (`altpruefung::Relevanz::pruefungsrelevant`); the tile then wears a small mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub pruefungsrelevant: bool,
 }
 
 /// The size a section's tile is laid at, in board units: the size its probe ran at (960 × 540
@@ -98,6 +103,7 @@ pub(super) fn setze(
         })
         .collect();
     let plaetze = spalte(&haupt, &liegt);
+    let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
     for (i, s) in schritte.iter_mut().enumerate() {
         s.weg = Some(WegPunkt {
             nummer: i + 1,
@@ -106,9 +112,38 @@ pub(super) fn setze(
             nebenkacheln: Vec::new(),
             platz: plaetze[i],
             quelle: quellen.remove(&i),
+            pruefungsrelevant: relevant,
         });
     }
     Ok(())
+}
+
+/// Whether the topic of the lesson (`thema` of its `wb_plan`, in the subject of the board's
+/// Cortex) is often asked in past exams. Without topic, subject or sittings it is not.
+fn pruefungsrelevant(
+    vault: &Vault,
+    cortex: Option<&str>,
+    log: &[Map<String, Value>],
+    plan: &str,
+) -> bool {
+    let thema = log.iter().rev().find_map(|e| {
+        (e.get("art").and_then(Value::as_str) == Some("wb_plan")
+            && e.get("plan").and_then(Value::as_str) == Some(plan))
+        .then(|| e.get("thema").and_then(Value::as_str))
+        .flatten()
+    });
+    let (Some(cortex), Some(thema)) = (cortex, thema) else {
+        return false;
+    };
+    let Ok(Some(fach)) = protokoll::fach_des_cortex(vault, cortex) else {
+        return false;
+    };
+    let themen = protokoll::themen_des_cortex(vault, cortex).unwrap_or_default();
+    let Some(t) = themen.iter().find(|t| t.id == thema) else {
+        return false;
+    };
+    crate::lehrhinweise::relevanz(vault, fach, &t.id, &t.titel)
+        .is_some_and(|r| r.pruefungsrelevant())
 }
 
 /// Before the step it is at done, it current; after it, `war_dran` up to the farthest step ever
@@ -147,8 +182,8 @@ fn aus_log(log: &[Map<String, Value>], plan: &str) -> AusLog {
                     quellen.entry(s).or_insert(q);
                 }
             }
-            // A new plan on the board ends this one's steps.
-            "wb_plan" => bei = None,
+            // A new plan on the board, or this one's end, ends its steps.
+            "wb_plan" | "wb_plan_ende" => bei = None,
             "wb_block" => {
                 let k = e
                     .get("kacheln")
@@ -192,6 +227,32 @@ fn spalte(haupt: &[Option<String>], liegt: &BTreeMap<String, platz::Liegt>) -> V
             k
         })
         .collect()
+}
+
+/// The room the way keeps for main tiles not laid yet, as boxes in the way of every new tile
+/// the core places (`platz::lege`), so nothing else lands where a step to come will stand.
+pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
+    let Some(st) = super::stand(vault, brett)? else {
+        return Ok(Vec::new());
+    };
+    if st.fertig {
+        return Ok(Vec::new());
+    }
+    Ok(st
+        .schritte
+        .iter()
+        .filter_map(|s| s.weg.as_ref())
+        .filter(|w| w.hauptkachel.is_none())
+        .map(|w| platz::Liegt {
+            id: String::new(),
+            kiste: w.platz,
+            art: "weg".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        })
+        .collect())
 }
 
 #[cfg(test)]

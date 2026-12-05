@@ -3177,3 +3177,89 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
     assert_eq!(st.schritte[1].stand, TutorPlanStand::Kommend);
     assert!(st.schritte[0].teile.iter().all(|t| t.weg.is_none()));
 }
+
+/// KW2: the room the way keeps for steps to come is taken for every tile the core places, so
+/// nothing else lands where a main tile will stand.
+#[test]
+fn the_room_for_steps_to_come_is_kept_free_when_the_core_places_a_tile() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let frei = freigehalten(&v, &b.kopf.id).unwrap();
+    assert_eq!(frei.len(), 3);
+    let mut el =
+        json!({"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "Fluss"});
+    let st = crate::bretter::lesen(&v, &b.kopf.id).unwrap();
+    let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+    liegt.extend(frei.clone());
+    crate::bretter::platz::lege(liegt, vec![el.as_object_mut().unwrap()]).unwrap();
+    let (x, y) = (el["x"].as_f64().unwrap(), el["y"].as_f64().unwrap());
+    for f in &frei {
+        let [fx, fy, fb, fh] = f.kiste;
+        let drin = x >= fx && x < fx + fb && y >= fy && y < fy + fh;
+        assert!(
+            !drin,
+            "a tile at ({x}, {y}) lies in the room kept at {:?}",
+            f.kiste
+        );
+    }
+    // Once the plan ended, no room is kept.
+    let ende = json!({"art": "wb_plan_ende", "brett": b.kopf.id, "plan": b.plan});
+    protokoll::schreibe(&v, ende.as_object().cloned().unwrap(), um()).unwrap();
+    assert!(freigehalten(&v, &b.kopf.id).unwrap().is_empty());
+}
+
+/// KW2 with KW10: a lesson on a topic often asked in past exams marks its main tiles.
+#[test]
+fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
+    let (_d, _dr, v, _vid) = vault();
+    let (fid, tid) = (Id::new(), Id::new());
+    let fach = v.path("faecher").join("t3");
+    std::fs::create_dir_all(fach.join("themen")).unwrap();
+    std::fs::create_dir_all(fach.join("pruefungen")).unwrap();
+    std::fs::write(
+        fach.join("fach.md"),
+        format!("---\nid: {fid}\ntyp: fach\nschema: 1\ntitel: T3\nkurz: t3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        fach.join(format!("themen/{tid}.md")),
+        format!(
+            "---\nid: {tid}\ntyp: thema\nschema: 1\ntitel: Gaußsches Gesetz\nfach: {fid}\n---\n"
+        ),
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let relevant = || {
+        let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+        let st = stand(&v, &b.kopf.id).unwrap().unwrap();
+        st.schritte
+            .iter()
+            .map(|s| s.weg.as_ref().unwrap().pruefungsrelevant)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(relevant(), [false; 3]);
+    for n in ["a", "b"] {
+        std::fs::write(
+            fach.join(format!("pruefungen/{n}.md")),
+            format!(
+                "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: {n}\nart: pruefung\nteilaufgaben:\n  - {{nr: 1, punkte: 5, themen: [Gaußsches Gesetz]}}\n---\n",
+                Id::new()
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(relevant(), [true; 3]);
+}

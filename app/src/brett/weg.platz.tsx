@@ -9,7 +9,8 @@ import "./weg.css";
 
 // KW2: a lesson of big tiles shows as a way. The core (KW1, `plan::stand`) says per step its
 // number, main tile, state and place; here it is only drawn: number and line from tile to tile,
-// a dashed placeholder for a step to come, a paler tile that was there before.
+// a dashed placeholder for a step to come, a paler tile that was there before, and the mark
+// „prüfungsrelevant“ when the core counts the topic as often asked (KW10).
 
 type Punkt = {
   nummer: number;
@@ -18,6 +19,7 @@ type Punkt = {
   kiste: Kiste;
   liegt: boolean;
   quelle?: Quelle;
+  relevant: boolean;
 };
 
 /** The steps of the way with the box each takes: the measured one of its main tile, else the room the core keeps. */
@@ -38,6 +40,7 @@ export function wegPunkte(
         kiste: gemessen ?? { x, y, b, h },
         liegt: !!gemessen,
         quelle: w.quelle,
+        relevant: !!w.pruefungsrelevant,
       },
     ];
   });
@@ -103,6 +106,11 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
             {p.liegt && p.zustand === "war_dran" && (
               <span className="weg-marke" style={{ left: x + b, top: y }}>
                 war schon dran
+              </span>
+            )}
+            {p.liegt && p.relevant && (
+              <span className="weg-pruefung" style={{ left: x + 20, top: y }}>
+                prüfungsrelevant
               </span>
             )}
             {p.liegt && zeile && (

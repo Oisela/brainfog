@@ -76,3 +76,14 @@
   text-decoration: underline;
   cursor: pointer;
 }
+/* KW10: the topic came up often in past exams; a small mark beside the number. */
+.weg-pruefung {
+  position: absolute;
+  transform: translateY(-130%);
+  padding: 0 var(--s1);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--brett-schrift-klein);
+  pointer-events: none;
+}

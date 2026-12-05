@@ -27,4 +27,9 @@ platz: [number, number, number, number],
  * KW2: the place in the script of the step, as its first `wb_schritt` with one has it, for
  * the small line „Skriptum S. 41“ on the tile.
  */
-quelle?: Quelle, };
+quelle?: Quelle, 
+/**
+ * KW10: the topic of the lesson came up often in past exams, as the core counts it
+ * (`altpruefung::Relevanz::pruefungsrelevant`); the tile then wears a small mark.
+ */
+pruefungsrelevant?: boolean, };

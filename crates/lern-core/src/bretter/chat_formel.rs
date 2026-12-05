@@ -156,7 +156,9 @@ fn lege(
     if formeln.is_empty() {
         return Ok(0);
     }
-    let liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
+    let mut liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
+    // KW2: not where a lesson keeps room for a step to come.
+    liegt.extend(super::plan::freigehalten(vault, brett)?);
     let mut els: Vec<Value> = formeln
         .iter()
         .map(|f| json!({"art": "formel", "id": Id::new().to_string(), "formel": format!("${f}$"), "x": 0, "y": 0}))

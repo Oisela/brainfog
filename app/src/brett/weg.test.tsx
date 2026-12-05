@@ -144,6 +144,18 @@ describe("Weg der Lektion (KW2)", () => {
     expect(zeigeBlockQuelle).toHaveBeenCalledWith({ datei: "D", seite: 41 });
   });
 
+  it("marks a main tile „prüfungsrelevant“ only when the core counts it so", async () => {
+    await zeige(PLAN);
+    expect(box.textContent).not.toContain("prüfungsrelevant");
+    act(() => root.unmount());
+    root = createRoot(box);
+    plan.leere();
+    const relevant = { ...PLAN, schritte: PLAN.schritte.map((s) => ({ ...s, weg: { ...s.weg!, pruefungsrelevant: true } })) };
+    await zeige(relevant);
+    // Only on the two tiles that lie, not on the placeholder.
+    expect(box.querySelectorAll(".weg-pruefung")).toHaveLength(2);
+  });
+
   it("shows nothing outside a lesson", async () => {
     await zeige({ ...PLAN, ablauf: "uebung" });
     expect(box.innerHTML).toBe("");
