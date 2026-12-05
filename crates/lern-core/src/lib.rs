@@ -9,6 +9,7 @@ pub mod angaben;
 pub mod anlegen;
 pub mod anschauen;
 pub mod applets;
+pub mod archiv;
 pub mod atomic;
 pub mod ausblick;
 pub mod aussen;

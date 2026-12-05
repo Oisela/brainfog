@@ -181,7 +181,7 @@ pub fn pruefe_knoten(vault: &Vault) -> Result<KnotenPruefung> {
 fn bekannt(vault: &Vault, knoten: &[Objekt]) -> Result<Bekannt> {
     let (themen, _) = objekte::list(vault, Typ::Thema)?;
     let (faecher, _) = objekte::list(vault, Typ::Fach)?;
-    let (lektionen, _) = objekte::list(vault, Typ::Lektion)?;
+    let (lektionen, _) = objekte::list_mit_archiv(vault, Typ::Lektion)?;
 
     let mut schritte = BTreeMap::new();
     for l in &lektionen {
