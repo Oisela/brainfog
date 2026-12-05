@@ -20,7 +20,7 @@ use crate::log::Event;
 use crate::{dateien, fachformat, pdftext, Result, Vault};
 
 /// Pages „Blatt“ and „Aufgaben“ of the window, as the learner left them.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "UebungWunsch.ts"))]

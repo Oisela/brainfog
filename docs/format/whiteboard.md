@@ -307,6 +307,19 @@ Jedes Ereignis außer `wb_pdf_…` nimmt eine `quelle` (ein Test schreibt sie au
 {"art":"wb_pdf_seite","brett":"01M7D4J9Z3F5P7B1S6E0Y4G8KC","cortex":"09-Theoretische Physik III","datei":"00000000004ZK8M2Q7V3N9T5RB","geraet":"pc","seite":42,"t":"2026-11-14T10:05:03+01:00","wer":"tutor"}
 ```
 
+## Vorbereitung im Hintergrund (VH1)
+
+Das Vorbereiten einer Lektion oder Übung („Los“ bis „Go“) steht im selben Log, mit dem Präfix `vb_` und dem Feld `vorbereitung` (ULID, vom Fenster vergeben). Geschrieben nur über `lern_core::bretter::vorbereitung`, additiv, keine Versionserhöhung.
+
+| `art` | Felder | Bedeutung |
+|---|---|---|
+| `vb_start` | `vorbereitung`, `was` (`lektion`/`uebung`), `wunsch` (wie an den Befehl geschickt), `prozess` (ID des App-Laufs) | „Los“ |
+| `vb_schritt` | `vorbereitung`, `schritt` (`lesen`/`planen`), optional `zeile` (gelesene Quelle) und `abschnitte` (ID der Abschnitte, H5) | Der Kern liest eine Quelle; der Tutor plant |
+| `vb_ende` | `vorbereitung`, `ergebnis` (das `LektionVorbereitet` der App) oder `fehler` (Satz) | Fertig oder abgebrochen |
+| `vb_weg` | `vorbereitung` | „Go“ hat sie genommen, oder er hat sie weggelegt |
+
+Die festen Schritte sind **Lesen, Planen, Schreiben** (eine Übung hat kein Schreiben). Der Stand wird nie gespeichert, sondern aus dem Log gerechnet (`vorbereitung::stand`): Schreiben ist erreicht, sobald zur ID der Abschnitte ein `wb_probe_bitte` oder `wb_abschnitt` steht; gezählt werden die gebauten Abschnitte (je `punkt` einmal). Die Liste geht nie zurück. Ein Lauf ohne `vb_ende` aus einem anderen `prozess` ist `unterbrochen` (die App wurde beendet). `vorbereitung::offene` gibt die Läufe **dieses Geräts** ohne `vb_weg`, höchstens 12 Stunden alt, neueste zuerst: Die App holt den neuesten nach einem Start oder Neuladen als weggelegtes Fenster zurück, die Leiste zeigt ihn.
+
 ## Noch nicht (andere Stücke von 0.6)
 - Die übrigen Kacheln selbst zeichnen (I2), die Tabelle mit `data-zeile`, damit die Zeichen ihre Stelle finden ([Abspielen](#abspielen-a2)).
 - Wer welches Ereignis schreibt: jedes Stück die seines Features (`docs/versionen/v0.6.md`, „Stücke“).

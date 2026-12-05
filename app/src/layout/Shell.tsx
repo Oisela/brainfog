@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { lektionFenster, useLektionImChat } from "../brett/lektion";
+import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
 import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
 import { bauSeiteAusHash } from "../bau/seiten";
@@ -109,6 +109,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
 
   // Started in the chat from any view (0.7, A9): open the lesson window on the Tutor page.
   useLektionImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
+  // VH1: a preparation that ran or got ready before a reload or a restart comes back in the header.
+  useEffect(() => void vorbereitungZurueck(), []);
   // LP1: the lesson window brought back (from the header or by an error) shows on the Tutor page.
   useEffect(
     () =>

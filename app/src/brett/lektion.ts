@@ -18,6 +18,7 @@ import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
 import type { LektionPlan } from "../../../typen/LektionPlan";
 import type { LektionWunsch } from "../../../typen/LektionWunsch";
 import type { PlanStand } from "../../../typen/PlanStand";
+import type { Vorbereitung } from "../../../typen/Vorbereitung";
 import type { Antwort } from "./LektionFenster";
 
 /** Mirrors `tutor_lektion.rs::LektionVorbereitet`: the plan for Go, a line per source read, the chat it ran in. */
@@ -66,14 +67,17 @@ export const lektionApi = {
     gelesen: (zeile: string) => void,
     aktion?: (text: string) => void,
     antwort?: Antwort,
+    vorbereitung?: string,
   ) =>
     invoke<LektionVorbereitet>("tutor_lektion_vorbereiten", {
       wunsch,
       kontext,
       kanal: kanal(stueck, gelesen, aktion),
       rueckfrage: antwort ?? null,
+      vorbereitung: vorbereitung ?? null,
     }),
-  go: (wunsch: LektionWunsch, plan: LektionPlan, chat: string | null) => invoke<LektionBegonnen>("tutor_lektion_go", { wunsch, plan, chat }),
+  go: (wunsch: LektionWunsch, plan: LektionPlan, chat: string | null, vorbereitung?: string) =>
+    invoke<LektionBegonnen>("tutor_lektion_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
   weiter: (brett: string, nochmal: boolean, kontext: FreiKontext, stueck: (text: string) => void) =>
     invoke<FreiErgebnis>("tutor_lektion_weiter", { brett, nochmal, kontext, kanal: kanal(stueck) }),
   stand: (brett: string) => invoke<PlanStand | null>("tutor_lektion_stand", { brett }),
@@ -84,6 +88,33 @@ export const lektionApi = {
   vorbereitung: (plan: string, geplant: number) => invoke<ErklaerVorbereitung>("erklaer_stand", { plan, geplant }),
   probenOffen: () => invoke<ProbeBitte[]>("erklaer_proben_offen"),
 };
+
+/** VH1: the runs the core logs; their list, and the way back after a reload or a restart. */
+export const vorbereitungApi = {
+  stand: (id: string) => invoke<Vorbereitung | null>("tutor_vorbereitung_stand", { id }),
+  offene: () => invoke<Vorbereitung[]>("tutor_vorbereitungen"),
+  weg: (id: string) => invoke<void>("tutor_vorbereitung_weg", { id }),
+};
+
+/**
+ * After a start or a reload (VH1): the newest run not taken by Go nor put away comes back as its
+ * window, put away, so the header shows where it stands. One at a time, as the store holds one window.
+ */
+export async function vorbereitungZurueck(): Promise<void> {
+  const v = (await vorbereitungApi.offene().catch(() => []))[0];
+  if (!v || lektionFenster.zustand()) return;
+  const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string };
+  lektionFenster.oeffne({
+    cortex: w.cortex ?? null,
+    dateien: w.quellen,
+    datei: w.blatt,
+    was: w.was,
+    seite: "start",
+    uebung: v.was === "uebung",
+    wieder: v,
+  });
+  lektionFenster.setzeKlein(true);
+}
 
 /** What "Weiter" of a plan asks, as the question in the tutor window; the core writes the real order. */
 export const LEKTION_WEITER = "Weiter: der nächste Punkt.";
@@ -98,6 +129,8 @@ export interface LektionWo {
   dateien?: string[];
   was?: string;
   seite?: "start" | "quellen";
+  /** VH1: a run brought back after a reload or a restart, with his wish and, once ready, its plan. */
+  wieder?: Vorbereitung;
 }
 
 /** The last `wb_lektion_start` line no lesson has begun after, as `tutor_lektion_im_chat` gives it (Z2b-K). */

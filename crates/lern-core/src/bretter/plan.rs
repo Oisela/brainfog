@@ -84,7 +84,7 @@ pub struct LektionAngebot {
 }
 
 /// Pages „Quellen“ and „Stil“ of the window, as the learner left them.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "LektionWunsch.ts"))]

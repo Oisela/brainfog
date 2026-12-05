@@ -8,6 +8,8 @@
 use chrono::Local;
 use lern_core::bretter::plan::{Begonnen, LektionPlan};
 use lern_core::bretter::uebung::{self, UebungWunsch};
+use lern_core::bretter::vorbereitung::Was;
+use lern_core::Vault;
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -15,7 +17,7 @@ use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{
     frage_runde, tutor_frei_leeren, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
 };
-use crate::tutor_lektion::{nimm_vorbereitung_mit, vorbereitungs_chat, LektionVorbereitet};
+use crate::tutor_lektion::{nimm_vorbereitung_mit, vorbereitungs_chat, Lauf, LektionVorbereitet};
 use crate::{aktueller_vault, AppState};
 
 /// „Los“: the core reads the sheet, the tutor prepares tasks and parts in a new, empty chat (his
@@ -26,13 +28,36 @@ pub async fn tutor_uebung_vorbereiten(
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     wunsch: UebungWunsch,
-    mut kontext: FreiKontext,
+    kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
+    vorbereitung: Option<String>,
 ) -> Result<LektionVorbereitet, String> {
     let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
-    let v = uebung::vorbereiten(&vault, &wunsch).map_err(|e| e.to_string())?;
+    // VH1: logged like a lesson's, so the list and the way back come from the core.
+    let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Uebung, &wunsch)?;
+    let r = uebung_vorbereiten(app, state, tutor, &vault, wunsch, kontext, kanal, &lauf).await;
+    lauf.ende(&vault, &r);
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn uebung_vorbereiten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    vault: &Vault,
+    wunsch: UebungWunsch,
+    mut kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+    lauf: &Lauf,
+) -> Result<LektionVorbereitet, String> {
+    let v = uebung::vorbereiten(vault, &wunsch).map_err(|e| e.to_string())?;
+    for g in &v.gelesen {
+        lauf.gelesen(vault, g);
+    }
     tutor_frei_leeren(state.clone(), tutor.clone()).await?;
+    lauf.planen(vault, None);
     // Preparing draws nothing: no board in sight for this turn.
     kontext.brett = None;
     let antwort = frage_runde(
@@ -46,7 +71,7 @@ pub async fn tutor_uebung_vorbereiten(
         Zweck::Vorbereiten,
     )
     .await?;
-    let plan = uebung::plan_fuer(&vault, &wunsch, &antwort.text).map_err(|e| e.to_string())?;
+    let plan = uebung::plan_fuer(vault, &wunsch, &antwort.text).map_err(|e| e.to_string())?;
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
@@ -67,6 +92,7 @@ pub async fn tutor_uebung_go(
     wunsch: UebungWunsch,
     plan: LektionPlan,
     chat: Option<String>,
+    vorbereitung: Option<String>,
 ) -> Result<Begonnen, String> {
     let vault = aktueller_vault(&state)?;
     let seit = Local::now().fixed_offset();
@@ -74,6 +100,7 @@ pub async fn tutor_uebung_go(
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
         whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
     }
+    crate::tutor_lektion::lauf_weg(&vault, vorbereitung.as_deref());
     Ok(b)
 }
 

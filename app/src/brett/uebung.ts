@@ -18,9 +18,11 @@ type Stueck = (text: string) => void;
 
 /** The commands of `app/src-tauri/src/tutor_uebung.rs` (0.7, K6); "Weiter" is the lesson's, the core tells them apart. */
 export const uebungApi = {
-  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck) =>
-    invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck) }),
-  go: (wunsch: UebungWunsch, plan: LektionPlan, chat: string | null) => invoke<LektionBegonnen>("tutor_uebung_go", { wunsch, plan, chat }),
+  // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
+  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, _r?: unknown, vorbereitung?: string) =>
+    invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null }),
+  go: (wunsch: UebungWunsch, plan: LektionPlan, chat: string | null, vorbereitung?: string) =>
+    invoke<LektionBegonnen>("tutor_uebung_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
   hilfe: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_hilfe", { brett, kontext, kanal: kanal(stueck) }),
   theorie: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_theorie", { brett, kontext, kanal: kanal(stueck) }),
   /** 0.8.21, A2a: a stage of the help ladder he picks (1 script … 4 first step), the core's `hilfe_waehlen`. */
