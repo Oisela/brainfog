@@ -6,6 +6,8 @@
 # 3. position: fixed in Ausnahmepfaden (z. B. feedback) wird nicht als Verstoß gezählt.
 # 4. position: fixed in regulären Pfaden zählt als Verstoß und führt bei Grenze 0 zum Fehler.
 # 5. Grenze für position_fixed erhöht -> erfolgreich (Exit-Code 0).
+# 6. Issue-Nummern und Hex-Werte in Kommentaren zählen nicht als Hex-Farbe.
+# 7. Eine echte Hex-Farbe neben einem Kommentar zählt weiter, mit richtiger Zeilennummer.
 set -euo pipefail
 
 SKRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ui-pruefe.sh"
@@ -46,6 +48,36 @@ if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
   exit 1
 fi
 
+# 6. Fall: Kommentare mit Issue-Nummern und Hex-Werten bei Grenze 1 -> MUSS erfolgreich sein
+cat <<'EOF' > "$CSS_DIR/kommentar.css"
+/* #1337: Abstand wie im Entwurf */
+.a {
+  /*
+   * alt: color: #abcdef;
+   * siehe #1234
+   */
+  margin: 0;
+}
+EOF
+if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte erfolgreich sein müssen (Hex-Werte in Kommentaren zählen nicht), ist aber fehlgeschlagen." >&2
+  exit 1
+fi
+
+# 7. Fall: echte Hex-Farbe nach den Kommentaren (Zeile 9) -> MUSS fehlschlagen und Zeile 9 nennen
+cat <<'EOF' >> "$CSS_DIR/kommentar.css"
+.b { color: #abc; } /* #1234 */
+EOF
+if AUSGABE=$("$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" 2>&1); then
+  echo "FEHLER: ui-pruefe.sh hätte fehlschlagen müssen (echte Hex-Farbe neben Kommentar > Grenze 1), war aber erfolgreich." >&2
+  exit 1
+fi
+if ! grep -q "kommentar.css:9:" <<< "$AUSGABE"; then
+  echo "FEHLER: ui-pruefe.sh nennt die Hex-Farbe nicht in kommentar.css Zeile 9." >&2
+  exit 1
+fi
+rm -f "$CSS_DIR/kommentar.css"
+
 # 3. Fall: position: fixed in Ausnahme-Pfad (feedback) bei position_fixed=0 -> MUSS erfolgreich sein
 rm -f "$CSS_DIR/test.css"
 sed -i 's/farben_hex=1/farben_hex=0/' "$GRENZEN"
@@ -81,5 +113,5 @@ if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Selbsttest ui-pruefe.sh erfolgreich (Hex-Farben und position:fixed-Ausnahmen geprüft)."
+echo "Selbsttest ui-pruefe.sh erfolgreich (Hex-Farben, Kommentare und position:fixed-Ausnahmen geprüft)."
 exit 0
