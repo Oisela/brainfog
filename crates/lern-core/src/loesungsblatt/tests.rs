@@ -20,6 +20,8 @@ fn zeile(inhalt: Inhalt, herkunft: Herkunft) -> Zeile {
             skript: None,
         },
         vorher: Vec::new(),
+        schicht: None,
+        verdeckt: false,
     }
 }
 
@@ -367,4 +369,37 @@ fn saved_as_pdf_beside_its_exercise_sheet() {
         assert!(als_pdf_speichern(&v, b.id, &seiten, Some(neben)).is_err());
     }
     assert_eq!(std::fs::read_dir(&ordner).unwrap().count(), 3);
+}
+
+/// LZ1: a covered line carries its layer, is uncovered once and never covered again.
+#[test]
+fn a_covered_line_is_uncovered_once_and_never_covered_again() {
+    let (_d, v) = vault();
+    let mut b = blatt(&v);
+    let mut z = zeile(formel("$E = 0$"), Herkunft::Vorbereitet);
+    z.verdeckt = true;
+    b.abschnitte[0].zeilen.push(z.clone());
+    assert!(b.pruefe().unwrap_err().contains("`schicht`"));
+    z.schicht = Some(Schicht::Ergebnis);
+    *b.abschnitte[0].zeilen.last_mut().unwrap() = z.clone();
+    let b = schreiben(&v, b, None).unwrap();
+    let text = std::fs::read_to_string(datei_von(&v.path(ORDNER), b.id).unwrap().unwrap()).unwrap();
+    assert!(text.contains("\"verdeckt\": true") && text.contains("\"herkunft\": \"vorbereitet\""));
+
+    let mut offen = b.clone();
+    offen.abschnitte[0].zeilen.last_mut().unwrap().verdeckt = false;
+    let offen = schreiben(&v, offen, Some(b.fassung)).unwrap();
+    // An open line drops the field.
+    let text = std::fs::read_to_string(datei_von(&v.path(ORDNER), b.id).unwrap().unwrap()).unwrap();
+    assert!(!text.contains("verdeckt"));
+
+    let mut zu = offen.clone();
+    zu.abschnitte[0].zeilen.last_mut().unwrap().verdeckt = true;
+    let f = schreiben(&v, zu, Some(offen.fassung))
+        .unwrap_err()
+        .to_string();
+    assert!(f.contains("nie wieder verdeckt"), "{f}");
+    let mut andere = offen.clone();
+    andere.abschnitte[0].zeilen.last_mut().unwrap().schicht = Some(Schicht::Ansatz);
+    assert!(schreiben(&v, andere, Some(offen.fassung)).is_err());
 }

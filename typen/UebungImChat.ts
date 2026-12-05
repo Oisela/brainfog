@@ -11,4 +11,8 @@ datei: string,
 /**
  * Its file name.
  */
-blatt: string, cortex: string | null, };
+blatt: string, cortex: string | null, 
+/**
+ * He asked for the theory first (UE5): the window starts with „Erst die Theorie“.
+ */
+theorie_zuerst: boolean, };

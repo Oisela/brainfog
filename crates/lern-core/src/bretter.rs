@@ -2465,6 +2465,7 @@ pub mod plan;
 pub mod platz;
 pub mod protokoll;
 mod sammeln;
+pub use sammeln::formeln_falten;
 pub mod schau;
 pub mod sprechen;
 mod stunde;

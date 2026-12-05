@@ -479,6 +479,60 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
   });
 
+  it("shows the goal of the lesson sketch above the dots, and nothing without a sketch (LK7)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    await act(async () => freiSteuerung.lade());
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 2");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    const fertig = (plan: object) =>
+      bereit({ plan, gelesen: ["Skriptum: Seiten 12"], antwort: ergebnis("Titel: …"), chat: "C1" });
+    await act(async () =>
+      fertig({
+        titel: "Gauß",
+        schritte: [{ titel: "Fluss" }],
+        skizze: { ziel: "Er berechnet das Feld einer Linienladung.", rollen: [] },
+      }),
+    );
+    expect(document.querySelector(".lektion-ziel")!.textContent).toBe(
+      "Am Ende kannst du: Er berechnet das Feld einer Linienladung.",
+    );
+  });
+
+  it("shows no goal line when the plan has no sketch (LK7)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    await act(async () => freiSteuerung.lade());
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 2");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Los");
+    await act(async () =>
+      bereit({
+        plan: { titel: "Gauß", schritte: [{ titel: "Fluss" }] },
+        gelesen: ["Skriptum: Seiten 12"],
+        antwort: ergebnis("Titel: …"),
+        chat: "C1",
+      }),
+    );
+    expect(document.body.textContent).toContain("Bereit.");
+    expect(document.querySelector(".lektion-ziel")).toBeNull();
+  });
+
   it("asks the questions at the start after Bereit; Go sends his answers, or none after „Überspringen“ (K7b)", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",

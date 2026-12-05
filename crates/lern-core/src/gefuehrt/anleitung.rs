@@ -79,6 +79,8 @@ pub struct Anleitung {
     pub gedaechtnis: Option<String>,
     /// What worked, beside `begleitung` and never in it, so the core stays as it is.
     pub erfahrungen: Vec<super::erfahrungen::Erfahrung>,
+    /// How much to talk (RM1, `crate::redemenge`), the same section the app's tutor gets.
+    pub redemenge: String,
     pub modi: Vec<&'static str>,
 }
 
@@ -147,6 +149,12 @@ pub fn anleitung(vault: &Vault, modus: Option<&str>) -> Result<Anleitung> {
         profil: profil(vault)?,
         gedaechtnis: crate::gedaechtnis::block(vault, chrono::Local::now().date_naive()),
         erfahrungen: super::erfahrungen::geltende(vault)?,
+        // No die here: two reads of the guide must agree (the bridge compares them); the joke
+        // while waiting belongs to the app's own turns.
+        redemenge: crate::redemenge::lies(vault)
+            .abschnitt(false)
+            .trim()
+            .to_string(),
         modi: MODI.iter().map(|(n, _)| *n).collect(),
     })
 }

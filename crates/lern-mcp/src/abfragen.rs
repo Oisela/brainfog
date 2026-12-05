@@ -112,8 +112,10 @@ impl Werkzeuge {
     }
 
     pub fn faecher(&self) -> ToolResult {
-        let heute = lern_core::heute::lerntag(chrono::Local::now().fixed_offset());
-        let u = uebersicht::faecher(&self.vault, heute).map_err(fehler("Fächer"))?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let heute = lern_core::heute::lerntag(jetzt);
+        // Same call as the app: a topic learned at the whiteboard shows its stage here too.
+        let u = uebersicht::faecher_mit_tafel(&self.vault, jetzt).map_err(fehler("Fächer"))?;
         let pausen = lern_core::pause::pausen(&self.vault).map_err(fehler("Pausen"))?;
         let ordner: std::collections::BTreeMap<String, String> = self
             .alle_faecher()?
@@ -1229,6 +1231,23 @@ mod tests {
         assert_eq!(f["id"], FACH);
         assert_eq!(f["ordner"], FACH_ORDNER);
         assert_eq!(f["themen"][0]["id"], THEMA);
+    }
+
+    #[test]
+    fn faecher_shows_the_stage_of_a_topic_learned_at_the_whiteboard() {
+        let (_d, w) = beispiel();
+        let stufe =
+            |w: &Werkzeuge| json(&w.faecher().unwrap())["faecher"][0]["themen"][0]["stufe"].clone();
+        assert!(stufe(&w).is_null());
+        let e = json!({"art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0,
+            "teil": 0, "hilfe": 2, "thema": THEMA});
+        lern_core::log::append(
+            &w.vault.path("sitzungen"),
+            "pc",
+            e.as_object().unwrap().clone(),
+        )
+        .unwrap();
+        assert_eq!(stufe(&w), "H");
     }
 
     #[test]

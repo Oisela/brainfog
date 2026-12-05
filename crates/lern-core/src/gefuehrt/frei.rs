@@ -206,6 +206,33 @@ fn base64_ende(daten: &str) -> usize {
     }
 }
 
+/// A measured turn as one line of the app log (TW1), seconds with one decimal.
+fn zug_zeile(m: &Messung, modell: &str) -> String {
+    let s = |ms: u32| format!("{:.1} s", f64::from(ms) / 1000.0);
+    let mut t = format!("{} gesamt", s(m.dauer_ms));
+    if let Some(ms) = m.erstes_wort_ms {
+        t.push_str(&format!(", erstes Wort {}", s(ms)));
+    }
+    if let Some(ms) = m.erste_kachel_ms {
+        t.push_str(&format!(", erste Kachel {}", s(ms)));
+    }
+    t.push_str(&format!(", {} Werkzeugrunden", m.werkzeug_runden));
+    for (i, r) in m.runden.iter().enumerate() {
+        t.push_str(&format!(
+            ", Aufruf {} {} ({} Kontext, {} aus)",
+            i + 1,
+            s(r.ende_ms.saturating_sub(r.start_ms)),
+            r.kontext_tokens,
+            r.aus_tokens
+        ));
+        for w in &r.werkzeuge {
+            let nein = if w.abgelehnt { " abgelehnt" } else { "" };
+            t.push_str(&format!(", {} {}{nein}", w.werkzeug, s(w.dauer_ms)));
+        }
+    }
+    format!("{t}, {modell}")
+}
+
 impl TutorSitzung {
     /// Writes the start of a chat, with the whiteboard it belongs to. The title comes from the
     /// question, no call is made.
@@ -268,6 +295,7 @@ impl TutorSitzung {
                 if let Some(ms) = m.erste_kachel_ms {
                     felder["erste_kachel_ms"] = ms.into();
                 }
+                crate::applog::schreibe(&self.vault, "Tutor-Zug", &zug_zeile(m, modell));
             }
         }
         self.schreibe("tutor_nachricht", felder)
@@ -701,6 +729,16 @@ mod tests {
         );
         assert!(tutor.get("aufrufe").is_none());
         assert_eq!(tutor["erste_kachel_ms"], 18_500);
+        // The same in the app log, to be sent from a release build.
+        let zeile = crate::applog::letzte(&v, 1).pop().unwrap();
+        assert!(
+            zeile.contains(
+                "Tutor-Zug: 20.0 s gesamt, erste Kachel 18.5 s, 1 Werkzeugrunden, \
+                 Aufruf 1 11.9 s (66000 Kontext, 990 aus), suche 7.0 s, \
+                 Aufruf 2 1.0 s (68000 Kontext, 120 aus)"
+            ),
+            "{zeile}"
+        );
     }
 
     /// TW2: the first tile over the subscription: played ahead, else the first block not refused.

@@ -4,7 +4,7 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, THEORIE_SCHRITTE, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste, zeigeBlockQuelle } from "./pdf-leiste";
 import type { Quelle } from "../../../typen/Quelle";
@@ -186,9 +186,10 @@ export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
   const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
   // One place at a time: on the cover while his start is open, else at the foot of the tile.
-  if (!brett || a?.lesen || verdeckt !== !!a?.offen) return null;
+  // UE5: gone while the short lesson on the theory runs, it would only repeat its step.
+  if (!brett || a?.lesen || verdeckt !== !!a?.offen || (a?.theorie ?? 0) > 0) return null;
   return (
-    <button type="button" className="hans-knopf-leise" disabled={laeuft} title="Ich brauche doch die Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
+    <button type="button" className="hans-knopf-leise" disabled={laeuft} title="Eine kurze Lektion zur Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
       Theorie
     </button>
   );
@@ -326,7 +327,9 @@ export function UebungMarke({ brett, stand }: Plaetze["marke"]) {
   const gefuehrt = a ? a.urteil === "gezeigt" || a.urteil === "uebersprungen" || (!a.urteil && !stand.selbst) : false;
   const [text, f] = !a
     ? ["", ""]
-    : gefuehrt
+    : a.theorie !== null
+      ? [`Theorie ${a.theorie}/${THEORIE_SCHRITTE}`, "skript"]
+      : gefuehrt
       ? ["geführt", "hilfe"]
       : a.urteil !== "allein" && a.stufe > 0
         ? [`Hilfe ${a.stufe}`, a.stufe === 2 ? "skript" : "hilfe"]

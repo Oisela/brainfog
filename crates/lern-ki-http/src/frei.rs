@@ -8,6 +8,7 @@ use lern_core::dialog::{
 use lern_core::gefuehrt::{Rundenzeit, Werkzeugdauer};
 use lern_core::ki;
 use lern_core::korrektur::Foto;
+use lern_core::redemenge;
 use lern_core::skills::{self, Klasse, Skill};
 use lern_core::Vault;
 use serde::Serialize;
@@ -204,6 +205,7 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         });
     }
     let mut system = skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault));
+    system.push_str(&redemenge::abschnitt_jetzt(vault));
     if !verlauf.is_empty() {
         system.push_str(VERLAUF_HINWEIS);
     }
@@ -226,6 +228,7 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut nachbessern = FREI_MAX_NACHBESSERN;
     let mut abschnitte = FREI_MAX_ABSCHNITT_RUNDEN;
     let mut kuerzer_versucht = false;
+    let mut ansage = redemenge::ansage_zuschnitt(redemenge::lies(vault), frage);
     let beginn = Instant::now();
     let mut runden = Vec::new();
     while runde < FREI_MAX_RUNDEN {
@@ -236,12 +239,18 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         };
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
-            if std::mem::take(&mut neu) {
-                gesamt.push_str("\n\n");
-                text("\n\n");
-            }
-            gesamt.push_str(d);
-            text(d);
+            let d = if std::mem::take(&mut neu) {
+                format!("\n\n{d}")
+            } else {
+                d.to_string()
+            };
+            // RM1: an action asked for gets its sentence, not a talk; the cut runs over all rounds.
+            let d = match ansage.as_mut() {
+                Some(z) => z.stueck(&d),
+                None => d,
+            };
+            gesamt.push_str(&d);
+            text(&d);
         };
         let start = Instant::now();
         let antwort = bezahlt(
@@ -339,6 +348,11 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             teile,
             roh: None,
         });
+    }
+    if let Some(z) = ansage {
+        let (_, rest) = z.ende();
+        gesamt.push_str(&rest);
+        text(&rest);
     }
     if let Some(s) = zu_lang {
         let trenner = if gesamt.is_empty() { "" } else { "\n\n" };

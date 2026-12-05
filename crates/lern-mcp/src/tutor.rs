@@ -923,6 +923,7 @@ impl TutorKasten {
             "loesungsblatt_schreiben" => w.loesungsblatt_schreiben(e, &wunsch),
             "zeile_angesagt" => w.zeile_angesagt(e, &wunsch),
             "uebung_hilfe" => w.uebung_hilfe(e, &wunsch),
+            "uebung_theorie" => w.uebung_theorie(e, &wunsch),
             "uebung_zeitdruck" => w.uebung_zeitdruck(e, &wunsch),
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
@@ -1072,6 +1073,7 @@ impl TutorKasten {
             | "loesungsblatt_schreiben"
             | "zeile_angesagt"
             | "uebung_hilfe"
+            | "uebung_theorie"
             | "uebung_zeitdruck"
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"

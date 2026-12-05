@@ -134,6 +134,8 @@ export interface LektionWo {
   cortex?: string | null;
   /** The pen or "Übung daraus" (0.7, A7): the window of the exercise instead. */
   uebung?: boolean;
+  /** UE5: he asked for the theory first in the chat, so the window starts with „Erst die Theorie“. */
+  theorie?: boolean;
   /** Started in the chat (0.7, A9): the sources the core found ticked, "Was daraus?" filled, on that page. */
   dateien?: string[];
   was?: string;
