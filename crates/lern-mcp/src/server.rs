@@ -178,12 +178,23 @@ pub struct FortschrittParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct FaecherParams {
+    #[schemars(description = "Nur dieses Fach (ID oder Kürzel), dann mit allen Themen.")]
+    pub fach: Option<String>,
+    #[schemars(
+        description = "true: alle Themen aller Fächer. Sonst je Fach die ersten 8, der Rest steht als `weitere_themen` (Zahl)."
+    )]
+    pub alle: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct SitzungenParams {
     #[schemars(description = "Nur Ereignisse dieser Lektion (ID).")]
     pub lektion: Option<String>,
     #[schemars(description = "Nur Ereignisse dieser Sitzung (ID).")]
     pub sitzung: Option<String>,
-    #[schemars(description = "Die jüngsten n Ereignisse (1–500, Standard 50).")]
+    #[schemars(description = "Die jüngsten n Ereignisse (1–500, Standard 20).")]
     pub anzahl: Option<usize>,
 }
 
@@ -464,6 +475,17 @@ pub struct AltaufgabePromptParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct StartPaketParams {
+    #[schemars(
+        description = "Optional wie bei `tutor_anleitung`: lehren, ueben, begleiten, quelle oder kleinigkeiten."
+    )]
+    pub modus: Option<String>,
+    #[schemars(description = "Größengrenze in KB, Standard 32, höchstens 64.")]
+    pub max_kb: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct TutorAnleitungParams {
     #[schemars(
         description = "Optional: lehren, ueben, begleiten, quelle oder kleinigkeiten, dann kommen die Prompts dieser Sitzungsart der App dazu. Ohne: Methode, Grundton und Profil."
@@ -677,9 +699,7 @@ pub struct FeedbackAntwortParams {
 pub struct LernstandParams {
     #[schemars(description = "Nur dieses Fach: ID oder Kürzel (`kurz`, z. B. `e4`).")]
     pub fach: Option<String>,
-    #[schemars(
-        description = "ID oder Titel eines Themas: liefert die Vorwissen-Tabelle (höchstens 8 Zeilen: `kann_er`, `nachfragen`, `weiss_er_nicht`), „Anfang allein x von y“, `was_wirkt` und seine Knoten."
-    )]
+    #[schemars(description = "ID oder Titel eines Themas.")]
     pub thema: Option<String>,
     #[schemars(description = "ID eines Knotens: sein Stand, woher er kommt, seine Verbindungen.")]
     pub knoten: Option<String>,
@@ -801,7 +821,7 @@ pub struct NotizVorschlaegeParams {
 #[serde(deny_unknown_fields)]
 pub struct ZeigePdfParams {
     #[schemars(
-        description = "Pfad des PDF unter einem PDF-Ordner, z. B. `Optik/Skript.pdf` (so nennt `suche` es), ein eindeutiger Dateiname oder die ID einer Quelle mit `datei`. Ein unbekannter Name liefert die passenden vorhandenen."
+        description = "Pfad unter einem PDF-Ordner, wie `suche` ihn nennt (z. B. `Optik/Skript.pdf`), ein eindeutiger Dateiname oder die ID einer Quelle mit `datei`."
     )]
     pub quelle: String,
     #[schemars(description = "Seite, ab 1 (Standard 1).")]
@@ -811,9 +831,7 @@ pub struct ZeigePdfParams {
     )]
     #[serde(default, deserialize_with = "oder_als_text")]
     pub markiere: Option<MarkiereParams>,
-    #[schemars(
-        description = "Seite des Tutor-Fensters bei „Nebeneinander“: `links` statt der Ansicht, sonst rechts. Ohne zwei Seiten das eine Fenster."
-    )]
+    #[schemars(description = "Bei „Nebeneinander“ `links` statt der Ansicht, sonst rechts.")]
     pub spalte: Option<SpalteParam>,
 }
 
@@ -886,9 +904,7 @@ pub struct ZeigeLektionParams {
 pub struct ZeigeAppletParams {
     #[schemars(description = "Key des Applets (aus `applets_liste`).")]
     pub key: String,
-    #[schemars(
-        description = "Seite des Tutor-Fensters bei „Nebeneinander“: `links` statt der Ansicht, sonst rechts. Ohne zwei Seiten das eine Fenster."
-    )]
+    #[schemars(description = "Bei „Nebeneinander“ `links` statt der Ansicht, sonst rechts.")]
     pub spalte: Option<SpalteParam>,
 }
 
@@ -900,9 +916,7 @@ pub struct ZeigeLinkParams {
     pub url: String,
     #[schemars(description = "Kurzer Titel, den die App beim Nachfragen zeigt (1–200 Zeichen).")]
     pub titel: String,
-    #[schemars(
-        description = "Seite des Tutor-Fensters bei „Nebeneinander“: `links` statt der Ansicht, sonst rechts. Ohne zwei Seiten das eine Fenster."
-    )]
+    #[schemars(description = "Bei „Nebeneinander“ `links` statt der Ansicht, sonst rechts.")]
     pub spalte: Option<SpalteParam>,
 }
 
@@ -934,7 +948,7 @@ pub struct ZeigeTafelParams {
     #[schemars(description = "Neue Tafel: Titel, eine Zeile, höchstens 200 Zeichen.")]
     pub titel: Option<String>,
     #[schemars(
-        description = "Neue freie Tafel: die Seite als HTML mit `<style>` und `<script>`, gern als ganze Seite; höchstens 512 KB. Regeln in der Beschreibung des Werkzeugs."
+        description = "Neue freie Tafel: die Seite als HTML mit `<style>` und `<script>`, höchstens 512 KB."
     )]
     pub html: Option<String>,
     #[schemars(
@@ -946,7 +960,7 @@ pub struct ZeigeTafelParams {
     )]
     pub daten: Option<serde_json::Value>,
     #[schemars(
-        description = "Mit `id`: HTML (mit `<style>`, `<script>`), das hinter den Text der vorhandenen Tafel kommt, z. B. der nächste Schritt. Ihre Skripte laufen nach den alten. Nicht bei einer Tafel aus einer Vorlage."
+        description = "Mit `id`: HTML hinter den Text der Tafel; ihre Skripte laufen nach den alten. Nicht bei einer Vorlage."
     )]
     pub anhaengen: Option<String>,
     #[schemars(
@@ -961,9 +975,7 @@ pub struct ZeigeTafelParams {
         description = "true: nur prüfen, nichts speichern und nichts zeigen. Geht auch ohne Freigabe."
     )]
     pub trocken: Option<bool>,
-    #[schemars(
-        description = "Seite des Tutor-Fensters bei „Nebeneinander“: `links` statt der Ansicht, sonst rechts. Ohne zwei Seiten das eine Fenster."
-    )]
+    #[schemars(description = "Bei „Nebeneinander“ `links` statt der Ansicht, sonst rechts.")]
     pub spalte: Option<SpalteParam>,
 }
 
@@ -1010,6 +1022,93 @@ fn felder_pruefen(name: &str, e: &serde_json::Value) -> crate::werkzeuge::ToolRe
     crate::tutor::fremde_felder(name, &schema, e)
 }
 
+/// Drops what a schema carries for machines, not for the model (TE2): `$schema`, the Rust type
+/// names in `title`, and the descriptions of `$defs`, which are the doc comments of Rust types.
+/// An optional field also says `null` as a second type (`["string", "null"]`, `anyOf` with
+/// `{"type": "null"}`) and a number its Rust `format`; leaving the field out says the same.
+fn schlank(schema: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    schema.remove("$schema");
+    schema.remove("title");
+    if let Some(Value::Object(defs)) = schema.get_mut("$defs") {
+        for d in defs.values_mut() {
+            if let Value::Object(d) = d {
+                d.remove("description");
+                d.remove("title");
+            }
+        }
+    }
+    fn ohne_null(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                o.remove("format");
+                if let Some(Value::Array(t)) = o.get("type") {
+                    let rest: Vec<Value> = t.iter().filter(|x| *x != "null").cloned().collect();
+                    if rest.len() == 1 {
+                        o.insert("type".into(), rest[0].clone());
+                    }
+                }
+                if let Some(Value::Array(a)) = o.get("anyOf") {
+                    let rest: Vec<Value> = a
+                        .iter()
+                        .filter(|x| x.get("type") != Some(&Value::from("null")))
+                        .cloned()
+                        .collect();
+                    if let [eins] = rest.as_slice() {
+                        o.remove("anyOf");
+                        if let Value::Object(e) = eins {
+                            for (k, w) in e {
+                                o.entry(k.clone()).or_insert_with(|| w.clone());
+                            }
+                        }
+                    }
+                }
+                o.values_mut().for_each(ohne_null);
+            }
+            Value::Array(a) => a.iter_mut().for_each(ohne_null),
+            _ => {}
+        }
+    }
+    if let Some(p) = schema.get_mut("properties") {
+        ohne_null(p);
+    }
+    if let Some(d) = schema.get_mut("$defs") {
+        ohne_null(d);
+    }
+}
+
+/// The tools of the set `lernen` (TE2, `--satz lernen`): learning, showing and the board, the
+/// tools the tutor in a chat needs. Building content, inbox, plan changes and the way back to
+/// the build stay in the whole set, which remains the default for Claude in claude.ai.
+pub const LERNEN: &[&str] = &[
+    "wo_bin_ich",
+    "heute",
+    "tutor_anleitung",
+    "lernstand",
+    "suche",
+    "lies",
+    "dateien_ordner",
+    "datei_finden",
+    "datei_lesen",
+    "zeige_pdf",
+    "zeige_lektion",
+    "zeige_applet",
+    "zeige_link",
+    "zeige_tafel",
+    "tafeln",
+    "buehne_bild",
+    "handschrift",
+    "brett_lesen",
+    "brett_lege",
+    "aufgabe_stellen",
+    "hinweis_geben",
+    "schritt_vorrechnen",
+    "loesung_zeigen",
+    "beleg_melden",
+    "blatt_stand",
+    "tutor_sitzung_eintragen",
+];
+
 #[derive(Clone)]
 pub struct LernServer {
     werkzeuge: Werkzeuge,
@@ -1047,9 +1146,20 @@ impl LernServer {
 #[tool_router]
 impl LernServer {
     pub fn new(werkzeuge: Werkzeuge) -> Self {
+        let mut tool_router = Self::tool_router();
+        if werkzeuge.nur_lernen {
+            tool_router
+                .map
+                .retain(|name, _| LERNEN.contains(&name.as_ref()));
+            for r in tool_router.map.values_mut() {
+                let mut schema = (*r.attr.input_schema).clone();
+                schlank(&mut schema);
+                r.attr.input_schema = std::sync::Arc::new(schema);
+            }
+        }
         Self {
             werkzeuge,
-            tool_router: Self::tool_router(),
+            tool_router,
             prompt_router: Self::prompt_router(),
             anleitung: ANLEITUNG,
         }
@@ -1057,7 +1167,7 @@ impl LernServer {
 
     #[tool(
         name = "suche",
-        description = "Volltextsuche im Vault (Titel und Text, tippfehlertolerant). Liefert je Treffer pfad, id, typ, titel und einen Ausschnitt. Auch die Texte der PDFs in den PDF-Ordnern dieses Geräts (Skripte, Blätter aus Drive), sobald die App sie gelesen hat: dann `typ: pdf` mit `quelle` und der passendsten `seite`, für `lies` mit `quelle` und `zeige_pdf`. Lektionen einer `unberuehrt`-Prüfung und deren PDFs fehlen hier (zurückgehalten, nicht gelöscht).",
+        description = "Volltextsuche im Vault (Titel und Text, tippfehlertolerant): je Treffer pfad, id, typ, titel und Ausschnitt. Auch die PDFs der PDF-Ordner dieses Geräts, sobald die App sie gelesen hat: `typ: pdf` mit `quelle` und passendster `seite`, für `lies` und `zeige_pdf`. Lektionen und PDFs einer `unberuehrt`-Prüfung fehlen (zurückgehalten).",
         annotations(
             title = "Suchen",
             read_only_hint = true,
@@ -1075,7 +1185,7 @@ impl LernServer {
 
     #[tool(
         name = "lies",
-        description = "Liest ein Objekt des Vaults (Frontmatter und Text) über seine ID oder seinen relativen Pfad. Nur Markdown-Dateien im Vault, höchstens 256 KiB. Mit `quelle` (und `seite`) stattdessen den Text eines PDF aus den PDF-Ordnern dieses Geräts, höchstens 10 Seiten je Aufruf, im Feld `text_seiten`; `weiter_ab_seite` sagt, wo es weitergeht. Lektionen einer `unberuehrt`-Prüfung und die PDFs solcher Prüfungen werden mit einem Hinweis abgelehnt (zurückgehalten, nicht gelöscht).",
+        description = "Liest ein Objekt des Vaults (Frontmatter und Text) über ID oder relativen Pfad, nur Markdown, höchstens 256 KiB. Mit `quelle` (und `seite`) stattdessen den Text eines PDF aus den PDF-Ordnern dieses Geräts, höchstens 10 Seiten je Aufruf (`text_seiten`, weiter bei `weiter_ab_seite`). Lektionen und PDFs einer `unberuehrt`-Prüfung werden mit Hinweis abgelehnt (zurückgehalten).",
         annotations(
             title = "Lesen",
             read_only_hint = true,
@@ -1195,7 +1305,7 @@ impl LernServer {
 
     #[tool(
         name = "faecher",
-        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A; „H“ und „A?“ können auch vom Whiteboard kommen, ohne Stufen-Ereignis). Ausgangspunkt, um IDs für `fach` und `thema` zu finden.",
+        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A; „H“ und „A?“ können auch vom Whiteboard kommen, ohne Stufen-Ereignis). Ausgangspunkt, um IDs für `fach` und `thema` zu finden. Je Fach nur die ersten 8 Themen (`weitere_themen` nennt den Rest); `fach` liefert ein Fach ganz, `alle: true` alles.",
         annotations(
             title = "Fächer",
             read_only_hint = true,
@@ -1204,8 +1314,12 @@ impl LernServer {
             open_world_hint = false
         )
     )]
-    async fn faecher(&self) -> Result<CallToolResult, McpError> {
-        self.run(|w| w.faecher()).await
+    async fn faecher(
+        &self,
+        Parameters(p): Parameters<FaecherParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.faecher_mit(p.fach.as_deref(), p.alle.unwrap_or(false)))
+            .await
     }
 
     #[tool(
@@ -1284,7 +1398,7 @@ impl LernServer {
 
     #[tool(
         name = "lernstand",
-        description = "Wie sicher der Lernende Aussagen, Verbindungen und Themen hält: Stärke 0 bis 1 und `kaum`, `wackelig` oder `sitzt`, berechnet aus allen Logs (nie gespeichert, kein Modell). Ohne Angabe die Verteilung, die Themen und die schwächsten Knoten; mit `thema` (ID oder Titel) die Vorwissen-Tabelle für den Tutor (`tabelle`, höchstens 8 Zeilen: `kann_er` / `nachfragen` / `weiss_er_nicht`, Voraussetzungen zuerst), `anfang_allein` („Anfang allein x von y“), `was_wirkt` (eine Zeile, Hinweis aus bisherigen Fragen und Daumen, kein Beweis) und die Knoten des Themas; mit `knoten` Stand, Herkunft und Verbindungen. Jeder Knoten trägt `vertrauen`, `stand` (wie gut es lief, als es geprüft wurde, 0 bis 1; kein Vertrauen: „hoch“ bei wenig Belegen sagt wenig) und `handlung` (`erklaeren`, `ueben`, `nachpruefen`, `in_ruhe`). Ohne `thema` und `knoten` dazu `nachpruefen` (höchstens 5 Knoten, erst kurz prüfen statt raten, Prämissen zuerst) und `hinweis` (Fächer ohne Prüfungsdatum). Jedes Thema trägt `anfang` (Ansatz am Whiteboard, `wb_ansatz`), `durchgerechnet` (Teilaufgabe, `wb_teilaufgabe`) und `wirkt` (welche Erklärarten wirkten: Fragen allein und Daumen, ein Hinweis, kein Beweis), je mit Zahl der Belege statt Prozenten (Erklärt-bekommen zählt nicht). `knoten: 0` heißt: zum Thema gibt es noch keine Aussagen; `staerke` und `vertrauen` des Themas sagen dann nichts, es zählen nur `anfang` und `durchgerechnet`. Für Wiederholen, Tutor und neue Aufgaben: zuerst das Schwächste. Formel: docs/format/lernstand.md.",
+        description = "Wie sicher er Aussagen, Verbindungen und Themen hält: Stärke 0 bis 1 und `kaum`, `wackelig` oder `sitzt`, berechnet aus allen Logs (nie gespeichert, kein Modell). Ohne Angabe die Verteilung, die Themen, die schwächsten Knoten, `nachpruefen` (höchstens 5, erst kurz prüfen statt raten, Prämissen zuerst) und `hinweis` (Fächer ohne Prüfungsdatum). Mit `thema` die Vorwissen-Tabelle (`tabelle`, höchstens 8 Zeilen `kann_er`/`nachfragen`/`weiss_er_nicht`, Voraussetzungen zuerst), `anfang_allein`, `was_wirkt` (ein Hinweis, kein Beweis) und seine Knoten; mit `knoten` Stand, Herkunft und Verbindungen. Knoten tragen `vertrauen` (hoch bei wenig Belegen sagt wenig), `stand` (wie gut es beim Prüfen lief) und `handlung` (`erklaeren`, `ueben`, `nachpruefen`, `in_ruhe`); Themen `anfang` (`wb_ansatz`), `durchgerechnet` (`wb_teilaufgabe`) und `wirkt`, je mit Zahl der Belege (Erklärt-bekommen zählt nicht). `knoten: 0`: noch keine Aussagen, dann zählen nur `anfang` und `durchgerechnet`. Zuerst das Schwächste.",
         annotations(
             title = "Lernstand",
             read_only_hint = true,
@@ -1329,7 +1443,7 @@ impl LernServer {
 
     #[tool(
         name = "heute",
-        description = "Was die App unter „Heute“ zeigt, aus derselben Kernfunktion: `weiter` (Lektion, Titel, `schritt`, `nummer` von `schritte`: „Weiter bei …, Schritt n/m“; `sicher: true` heißt, nach mindestens 2 Tagen Pause beginnt es bei einem schon gekonnten Schritt), `letzte_sitzung` (Lektion, `schritte_erreicht`, `fertig`: nur mit `ende{grund: fertig}`, `kernaussage`), `fortsetzung` (der eigene Merksatz vom letzten Abschluss), `checkout` (Vorschlag dafür) und `tage_seit_letzter_lernsitzung`. `whiteboard` (`id`, `titel`, `cortex`, `zuletzt`): das zuletzt benutzte Whiteboard, nur wenn es jünger ist als die letzte Lektion; dann geht es dort weiter und nicht bei `weiter` (es heißt NICHT, dass er gerade daran arbeitet). `todos`: nur die offenen To-dos (`text`, `bis` nur mit genanntem Datum, `vom_tutor`). `lerntag`: der heutige Lerntag, er wechselt erst um 4 Uhr. `ruhe`: `true`, wenn heute schon „Schluss für heute“ gedrückt wurde (bis zum nächsten Lerntag nichts Fälliges anbieten; Lernen bleibt möglich). `startfrage`: der Satz zur Verwirrung vom jüngsten Checkout eines früheren Lerntags (`null`, wenn dort keiner stand; ältere rücken nicht nach). `weiter` heißt NICHT, dass er gerade lernt (das sagt `wo_bin_ich`), und `weiter: null` heißt nur: nichts fortzusetzen. Teile, die auf eine zurückgehaltene Lektion zeigen, sind `null` (`checkout` ist leer). Dazu `nochmal_rechnen` (dieselbe Liste wie „Nochmal rechnen“ auf Heute in der App): Teilaufgaben von Blättern, die mit Hilfe gingen und noch nicht gekonnt sind (gekonnt = allein, mindestens 2 Tage nach der letzten Hilfe), je mit `ab` (ab dann zählt allein) und `dran` (jetzt nochmal rechnen).",
+        description = "Was die App unter „Heute“ zeigt, aus derselben Kernfunktion. `weiter` (Lektion, Titel, `schritt`, `nummer`: „Weiter bei …, Schritt n/m“; `sicher: true`: nach mindestens 2 Tagen Pause beginnt es bei einem schon gekonnten Schritt) heißt NICHT, dass er gerade lernt (das sagt `wo_bin_ich`), `null` nur: nichts fortzusetzen. `letzte_sitzung` (Lektion, `schritte_erreicht`, `fertig` nur mit `ende{grund: fertig}`, `kernaussage`), `fortsetzung` (sein Merksatz vom letzten Abschluss), `checkout` (Vorschlag dafür), `tage_seit_letzter_lernsitzung`. `whiteboard` (`id`, `titel`, `cortex`, `zuletzt`): nur wenn jünger als die letzte Lektion, dann geht es dort weiter statt bei `weiter` (heißt NICHT, dass er daran arbeitet). `todos`: die offenen (`text`, `bis` nur mit genanntem Datum, `vom_tutor`). `lerntag` wechselt um 4 Uhr. `ruhe: true`: heute schon „Schluss für heute“, bis zum nächsten Lerntag nichts Fälliges anbieten (Lernen bleibt möglich). `startfrage`: sein Satz zur Verwirrung vom jüngsten Checkout eines früheren Lerntags (`null` ohne; ältere rücken nicht nach). Teile zu einer zurückgehaltenen Lektion sind `null` (`checkout` leer). `nochmal_rechnen` (wie in der App): Teilaufgaben, die mit Hilfe gingen und noch nicht gekonnt sind (gekonnt = allein, mindestens 2 Tage nach der letzten Hilfe), je mit `ab` (ab dann zählt allein) und `dran`.",
         annotations(
             title = "Heute",
             read_only_hint = true,
@@ -2365,8 +2479,28 @@ impl LernServer {
     }
 
     #[tool(
+        name = "start_paket",
+        description = "Der Anfang einer Tutor-Sitzung in einem Aufruf statt vier: `wo_bin_ich`, `heute`, `plan_lesen` und `tutor_anleitung` (Methode, Redemenge, Gedächtnis, Prompts, Profil, Erfahrungen) unter `teile`, je wie im eigenen Werkzeug. Was über die Größengrenze geht, steht in `gekuerzt` mit dem Werkzeug, das es ganz liefert. Danach nicht noch einmal einzeln aufrufen.",
+        annotations(
+            title = "Start-Paket",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn start_paket(
+        &self,
+        Parameters(p): Parameters<StartPaketParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let heute = lern_core::heute::lerntag(chrono::Local::now().fixed_offset());
+        self.run(move |w| w.start_paket(p.modus.as_deref(), p.max_kb, heute))
+            .await
+    }
+
+    #[tool(
         name = "tutor_anleitung",
-        description = "Wie du als Tutor außerhalb der App begleitest: `begleitung` (die Methode fürs Gespräch, auch per Sprache), `teile` (der Grundton und mit `modus` die Prompts dieser Sitzungsart, dieselben Texte wie in der App, samt eigener Fassungen aus dem Vault), `profil` (wie der Lernende lernen will, aus `profil/lernprofil.md`; fehlt die Datei, fehlt das Feld, frag nicht danach) und `erfahrungen` (was sich beim Begleiten bewährt hat, Regeln zum Wie mit `id`, `regel`, `grund`, `seit`, die älteste zuerst; sie gelten neben `begleitung`, nie gegen ihre Lernregeln). Das Profil ist eine Lernanpassung, keine Diagnose: nichts davon dem Nutzer vorlesen. Vor einer Tutor-Sitzung zuerst aufrufen.",
+        description = "Wie du als Tutor außerhalb der App begleitest; vor einer Tutor-Sitzung zuerst aufrufen. `begleitung` (die Methode, auch per Sprache), `teile` (Grundton und mit `modus` die Prompts dieser Sitzungsart, wie in der App, samt eigener Fassungen), `profil` (wie er lernen will, aus `profil/lernprofil.md`; fehlt es, frag nicht danach) und `erfahrungen` (bewährte Regeln zum Wie mit `id`, `regel`, `grund`, `seit`; sie gelten neben `begleitung`, nie gegen ihre Lernregeln). Das Profil ist eine Lernanpassung, keine Diagnose: nichts davon vorlesen.",
         annotations(
             title = "Tutor-Anleitung",
             read_only_hint = true,
@@ -2427,7 +2561,7 @@ impl LernServer {
 
     #[tool(
         name = "wo_bin_ich",
-        description = "Wo der Nutzer gerade in der App ist, in einem Aufruf: `app` meldet die App selbst (Ansicht, `tutor` nur bei offenem Tutor-Fenster, dann nennen `pdf`, `lektion` und `buehne` nur dessen Inhalt; `tutor` heißt Fenster offen, zeigt es die Lektionsliste (nach „Zurück“ im Spieler), sind `lektion` und `buehne` leer; die Tutor-Seite der App heißt `tutor-seite`; offenes PDF mit Seite, Lektion mit Schritt, solange ihr Spieler oder ihre Startseite zu sehen ist, und in `app.buehne`, was das Tutor-Fenster gerade zeigt: Applet, Link, Tafel oder PDF als `{art, …}` mit der Seite, auf der er gerade ist, `null` nach dem Schließen; in `app.buehne_wartet` als `{befehl, seit}` der neueste Befehl, der auf sein „Zeigen“ wartet, weil er gerade beschäftigt war; `buehne_wartet: null` bei `app.t` ab dem `t` deines Befehls heißt: gezeigt oder mit „Später“ verworfen, also nicht erneut senden; `app.t` ist der Zeitpunkt der Meldung, vergleiche ihn mit `t` aus `zeige_*`), wenn sie auf diesem Rechner offen ist und sich in den letzten 5 Minuten gemeldet hat; steht dort keine Lektion oder eine andere als die offene der Sitzungen (Startseite einer neuen), ist `laufend` leer; gehört ein gezeigtes PDF zu einer zurückgehaltenen Prüfung, fehlt das jeweilige Feld (`app.pdf`, `app.buehne` oder `app.buehne_wartet`; eine Lektion einer zurückgehaltenen Prüfung fehlt in `app.buehne` und `app.buehne_wartet` ebenso), und statt des Namens steht `pdf_verdeckt: true` da. `laufend` ist die offene Lektion (Titel, Fach, Thema, Stufe, Minuten seit Beginn und seit dem letzten Ereignis) mit dem aktuellen `schritt` (Nummer von `schritte`, Titel, Knoten, Applet mit Preset und Wette des Schritts) und seinen letzten `eingaben` (eigene Versuche). `schritt.tutor_sicht` ist, was du als Tutor vom Schritt wissen darfst: vor seinem eigenen Versuch nur die Frage, ohne Erklärung, Hinweise und Lösung; nach dem Versuch auch Hinweise und Lösung, die er selbst NICHT unbedingt geöffnet hat. Gezählt werden Versuche aller Sitzungen wie beim Tutor in der App; `schritt.versuch_aus_dieser_sitzung` sagt, ob der Versuch aus dieser Sitzung stammt (`true`) oder nur aus einer früheren (`false`), leer heißt noch kein Versuch. `eingaben` sind nur die dieser Sitzung. Was er selbst geöffnet hat, steht in `geoeffnete_hinweise`; verrate darüber hinaus nichts, gib Hinweise in eigenen Worten und stufenweise. Gehört die Lektion zu einer zurückgehaltenen Prüfung, steht nur `schritt.verdeckt` mit dem Grund da, ohne Titel der Lektion und des Schritts, Thema, Knoten und Text. `schritt` fehlt in der Einleitung; nach dem letzten Schritt bleibt er stehen, bis die App `ende` schreibt (Abschluss). `app.applet` ist das Applet, das er gerade sieht (im Fenster, frei oder in der Lektion), mit seinen Live-Werten: `werte` der Regler, `preset` (das gerade eingestellte), `messwerte` (leer, solange er sie selbst nicht sieht) und `t` der letzten Änderung; nie geloggt, bei einer zurückgehaltenen Lektion `null`. Vor dem Erklären eines Applets lies hier seine Einstellungen; wie es aussieht, zeigt `buehne_bild`. `app.split: true` heißt: Das Tutor-Fenster steht neben der Ansicht, beide sind zu sehen; dann kommt `app.lektion` aus der Ansicht, und `app.pdf` ist das PDF des Fensters, wenn es eines zeigt, sonst das der Ansicht. `app.links` ist, was du mit `spalte: links` auf die linke Seite gelegt hast (`buehne`, `pdf`, `applet`, `buehne_wartet` wie oben; verdeckt ist die Ansicht nur, wenn `links.buehne` gesetzt ist); die übrigen Felder meinen das Fenster rechts. Ohne offene Lektion (beendet oder seit 2 Stunden still) ist `laufend` leer und `weiter` sagt wie „Heute“, wo es weitergeht (Lektion, Schritt n/m); `weiter` heißt nicht, dass er gerade lernt. Liest nur den Zustand der App (`app` hat Vorrang vor dem Raten von `laufend`) und die Sitzungsdateien, schnell genug für jede Runde: zu Beginn einer Begleitung und wann immer du nicht sicher bist, wo er ist. `test_vault: true` heißt: Der offene Vault ist ein Test-Vault (`lern testvault`), nichts darin ist echt; sag ihm das, bevor ihr lernt, und halte dort keinen echten Lernstand fest. `uebung` ist die laufende Übung (0.8.21): `brett` (für alle Werkzeuge der Übung), `titel`, `blatt` (Datei des Aufgabenblatts), `teilaufgabe` (die, die dran ist) und `loesungsblatt`, sobald es eines gibt; fehlt sie, läuft keine.",
+        description = "Wo der Nutzer gerade in der App ist, in einem Aufruf und schnell genug für jede Runde: zu Beginn einer Begleitung und wann immer du nicht sicher bist. `app` meldet die App selbst, wenn sie auf diesem Rechner offen ist und sich in den letzten 5 Minuten gemeldet hat; sie hat Vorrang vor dem Raten aus `laufend`. Darin: die Ansicht (die Tutor-Seite heißt `tutor-seite`); `tutor` nur bei offenem Tutor-Fenster, dann meinen `pdf`, `lektion` und `buehne` nur dessen Inhalt (zeigt es die Lektionsliste, sind `lektion` und `buehne` leer); das offene PDF mit Seite; die Lektion mit Schritt, solange ihr Spieler oder ihre Startseite zu sehen ist; `buehne`, was das Fenster zeigt (Applet, Link, Tafel oder PDF als `{art, …}` mit der Seite, `null` nach dem Schließen); `buehne_wartet` (`{befehl, seit}`), der neueste Befehl, der auf sein „Zeigen“ wartet; `buehne_wartet: null` bei `app.t` ab dem `t` deines Befehls heißt gezeigt oder mit „Später“ verworfen, also nicht erneut senden (`app.t` ist der Zeitpunkt der Meldung, vergleiche mit `t` aus `zeige_*`). `app.applet`: das Applet, das er sieht, mit Live-Werten (`werte`, `preset`, `messwerte` nur, wenn er sie selbst sieht, `t`; nie geloggt); vor dem Erklären eines Applets hier lesen, das Aussehen zeigt `buehne_bild`. `app.split: true`: Fenster und Ansicht nebeneinander, dann kommt `app.lektion` aus der Ansicht und `app.pdf` aus dem Fenster, wenn es eines zeigt, sonst aus der Ansicht. `app.links`: was du mit `spalte: links` gelegt hast (`buehne`, `pdf`, `applet`, `buehne_wartet`; verdeckt ist die Ansicht nur mit `links.buehne`), die übrigen Felder meinen rechts. Zurückgehaltene Prüfung: das betroffene Feld (`pdf`, `buehne`, `buehne_wartet`) fehlt, statt des Namens steht `pdf_verdeckt: true`, `app.applet` ist `null`, vom Schritt steht nur `schritt.verdeckt` mit Grund. `laufend`: die offene Lektion (Titel, Fach, Thema, Stufe, Minuten seit Beginn und seit dem letzten Ereignis), leer, wenn die App keine oder eine andere zeigt; mit `schritt` (Nummer von `schritte`, Titel, Knoten, Applet mit Preset und Wette; fehlt in der Einleitung, bleibt nach dem letzten stehen, bis die App `ende` schreibt) und `eingaben` (seine Versuche dieser Sitzung). `schritt.tutor_sicht`: was du wissen darfst, vor seinem Versuch nur die Frage, danach auch Hinweise und Lösung, die er nicht unbedingt geöffnet hat (Versuche aller Sitzungen zählen; `versuch_aus_dieser_sitzung` sagt, woher). Was er geöffnet hat, steht in `geoeffnete_hinweise`; verrate nicht mehr, gib Hinweise in eigenen Worten und stufenweise. Ohne offene Lektion (beendet oder seit 2 Stunden still) sagt `weiter` wie „Heute“, wo es weitergeht; das heißt nicht, dass er lernt. `test_vault: true`: ein Test-Vault, nichts darin ist echt; sag ihm das vorher und halte keinen echten Lernstand fest. `uebung`: die laufende Übung (`brett` für alle Werkzeuge der Übung, `titel`, `blatt`, `teilaufgabe`, `loesungsblatt`, sobald es eines gibt); fehlt sie, läuft keine.",
         annotations(
             title = "Wo bin ich",
             read_only_hint = true,
@@ -2442,7 +2576,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_pdf",
-        description = "Bühne: zeigt im Tutor-Fenster der laufenden App ein PDF an einer Seite, damit der Nutzer mit dir hinschaut. Nur PDFs aus quellen/dateien/ oder den PDF-Ordnern dieses Geräts (mit Unterordnern, z. B. der Uni-Ordner in Drive); `quelle` ist der Pfad darunter, wie `suche` ihn nennt, oder ein eindeutiger Dateiname. Ein unbekannter oder mehrdeutiger Name liefert die passenden vorhandenen. Mit `markiere` zeigst du auf der Seite: `text` hebt die Stelle farbig hervor, `bereich` zeichnet einen Rahmen, und die App scrollt hin. Hat die App das PDF schon gelesen, wird ein `text`, der nicht auf der Seite steht, gleich abgelehnt, mit den Seiten, wo er steht, und den ähnlichsten Zeilen; sonst meldet `wo_bin_ich` in `app.pdf.markierung` `gefunden: false`. Wirkt nur, wenn die App auf demselben Rechner mit demselben Vault offen ist; ob es ankam, sagt `wo_bin_ich` (`app.pdf`, mit `markierung`, sobald sie zu sehen ist). Hat er in den letzten 5 s geklickt oder getippt oder steht ungesendeter Text da, wechselt die App nicht: Sie zeigt den Hinweis „Claude will dir … zeigen“, und er entscheidet (`wo_bin_ich` meldet das in `app.buehne_wartet`). Ändert nichts im Vault, braucht keine Freigabe.",
+        description = "Bühne: zeigt im Tutor-Fenster ein PDF an einer Seite, damit er mit dir hinschaut. Nur PDFs aus quellen/dateien/ oder den PDF-Ordnern dieses Geräts (mit Unterordnern); `quelle` wie `suche` sie nennt oder ein eindeutiger Dateiname, ein unbekannter oder mehrdeutiger liefert die passenden. `markiere`: `text` hebt die Stelle hervor, `bereich` zeichnet einen Rahmen, die App scrollt hin. Steht `text` nicht auf der Seite, wird er gleich abgelehnt, mit den Seiten, wo er steht, und den ähnlichsten Zeilen, wenn die App das PDF schon gelesen hat; sonst meldet `wo_bin_ich` `app.pdf.markierung.gefunden: false`. Ob es ankam, sagt `wo_bin_ich` (`app.pdf`). Ist er gerade beschäftigt (Klick oder Tippen in den letzten 5 s, ungesendeter Text), wechselt die App nicht, sondern fragt ihn („Claude will dir … zeigen“, `app.buehne_wartet`). Wirkt nur mit offener App auf demselben Rechner und Vault. Ändert nichts im Vault, braucht keine Freigabe.",
         annotations(
             title = "PDF zeigen",
             read_only_hint = false,
@@ -2476,7 +2610,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_lektion",
-        description = "Bühne: zeigt im Tutor-Fenster der laufenden App eine Lektion im Spieler von „Lernen“, mit `schritt` direkt an diesem Schritt (die Schritte davor gelten als übersprungen, wie beim Sprung aus dem Gehirn), aber nur, wenn gerade keine Lektion läuft. Läuft diese Lektion schon, zeigt die App ihren Spieler dort, wo er steht, ohne zu springen (den Schritt nennt `wo_bin_ich`); läuft eine andere, fragt die App den Nutzer, statt sie zu beenden. Lektionen einer `unberuehrt`-Prüfung werden abgelehnt (zurückgehalten). Wirkt nur, wenn die App auf demselben Rechner offen ist. Hat er in den letzten 5 s geklickt oder getippt oder steht ungesendeter Text da, wechselt die App nicht: Sie zeigt den Hinweis „Claude will dir … zeigen“, und er entscheidet (`wo_bin_ich` meldet das in `app.buehne_wartet`). Ändert nichts im Vault, braucht keine Freigabe.",
+        description = "Bühne: zeigt im Tutor-Fenster eine Lektion im Spieler, mit `schritt` direkt an diesem Schritt (die davor gelten als übersprungen), aber nur, wenn gerade keine Lektion läuft. Läuft diese schon, zeigt die App sie, wo er steht, ohne zu springen (den Schritt nennt `wo_bin_ich`); läuft eine andere, fragt die App ihn, statt sie zu beenden. Lektionen einer `unberuehrt`-Prüfung werden abgelehnt. Ist er gerade beschäftigt (Klick oder Tippen in den letzten 5 s, ungesendeter Text), wechselt die App nicht, sondern fragt ihn („Claude will dir … zeigen“, `app.buehne_wartet`). Wirkt nur mit offener App auf demselben Rechner. Ändert nichts im Vault, braucht keine Freigabe.",
         annotations(
             title = "Lektion zeigen",
             read_only_hint = false,
@@ -2500,7 +2634,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_applet",
-        description = "Bühne: zeigt im Tutor-Fenster der laufenden App ein Applet frei, ohne Lektion und ohne Wette, zum gemeinsamen Ausprobieren. Nur Applets aus dem Vault (`applets_liste`). Wirkt nur, wenn die App auf demselben Rechner offen ist. Hat er in den letzten 5 s geklickt oder getippt oder steht ungesendeter Text da, wechselt die App nicht: Sie zeigt den Hinweis „Claude will dir … zeigen“, und er entscheidet (`wo_bin_ich` meldet das in `app.buehne_wartet`). Ändert nichts im Vault, braucht keine Freigabe.",
+        description = "Bühne: zeigt im Tutor-Fenster ein Applet frei, ohne Lektion und ohne Wette, zum gemeinsamen Ausprobieren. Nur Applets aus dem Vault (`applets_liste`). Ist er gerade beschäftigt (Klick oder Tippen in den letzten 5 s, ungesendeter Text), wechselt die App nicht, sondern fragt ihn („Claude will dir … zeigen“, `app.buehne_wartet`). Wirkt nur mit offener App auf demselben Rechner. Ändert nichts im Vault, braucht keine Freigabe.",
         annotations(
             title = "Applet zeigen",
             read_only_hint = false,
@@ -2524,7 +2658,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_link",
-        description = "Bühne: schlägt in der laufenden App einen Weblink vor, z. B. ein passendes Video. Nur http(s). Die App fragt den Nutzer mit `titel` und Adresse, bevor sie den Browser öffnet. Hat er in den letzten 5 s geklickt oder getippt oder steht ungesendeter Text da, wechselt die App nicht: Sie zeigt den Hinweis „Claude will dir … zeigen“, und er entscheidet (`wo_bin_ich` meldet das in `app.buehne_wartet`). Ändert nichts im Vault, braucht keine Freigabe.",
+        description = "Bühne: schlägt in der App einen Weblink vor, z. B. ein passendes Video. Nur http(s). Die App fragt ihn mit `titel` und Adresse, bevor sie den Browser öffnet. Ist er gerade beschäftigt (Klick oder Tippen in den letzten 5 s, ungesendeter Text), wartet der Vorschlag (`app.buehne_wartet`). Ändert nichts im Vault, braucht keine Freigabe.",
         annotations(
             title = "Link vorschlagen",
             read_only_hint = false,
@@ -2548,7 +2682,7 @@ impl LernServer {
 
     #[tool(
         name = "handschrift",
-        description = "Was der Nutzer auf dem Boox neu geschrieben hat, als Bild: das neueste Bildschirmfoto aus dem Handschrift-Ordner dieses Rechners (Syncthing oder die Seite /handschrift), zugeschnitten auf das, was sich seit dem zuletzt gesehenen geändert hat (Graustufen, höchstens 1568 px), mit einer Zeile wie „neu seit 14:02, unterer Bereich“. Ohne Basis die ganze beschriebene Seite. Mit `neu_seit` statt des zuletzt gesehenen das Bildschirmfoto von spätestens dieser Zeit als Basis. Kein neues Bildschirmfoto oder nichts geändert: nur die Zeile. Aufrufen, wenn er „schau“ sagt; den Ort des ersten echten Fehlers nennen, nicht die Lösung. Legt den Ausschnitt mit Freigabe lokal unter .lern/handschrift/ ab (nicht in Git) und vermerkt in handschrift/, wann du was gesehen hast; sonst sagt die Zeile, warum nicht. Format: docs/format/handschrift.md.",
+        description = "Was er auf dem Boox neu geschrieben hat, als Bild: das neueste Bildschirmfoto aus dem Handschrift-Ordner dieses Rechners, zugeschnitten auf das seit dem zuletzt gesehenen Geänderte (Graustufen, höchstens 1568 px), mit einer Zeile wie „neu seit 14:02, unterer Bereich“; ohne Basis die ganze Seite, mit `neu_seit` das Foto von spätestens dieser Zeit als Basis. Nichts Neues: nur die Zeile. Aufrufen, wenn er „schau“ sagt; den Ort des ersten echten Fehlers nennen, nicht die Lösung. Legt den Ausschnitt mit Freigabe lokal unter .lern/handschrift/ ab (nicht in Git) und vermerkt in handschrift/, wann du was gesehen hast; sonst sagt die Zeile, warum nicht.",
         annotations(
             title = "Handschrift ansehen",
             read_only_hint = false,
@@ -2569,7 +2703,7 @@ impl LernServer {
 
     #[tool(
         name = "buehne_bild",
-        description = "Bild dessen, was der Nutzer gerade auf der Bühne sieht: die Zeichnung des sichtbaren Applets, die ganze sichtbare Tafel in der Breite und an der Stelle, die er sieht (auch Überdecktes und am Rand Abgeschnittenes), oder sonst die offene PDF-Seite (mit der Markierung von `zeige_pdf`), als PNG (lange Kante höchstens 1568 px) mit einer Zeile, was es zeigt. Nur fürs Aussehen (Form, Muster, wo etwas liegt); Zahlen (Regler, Preset, Messgrößen) sagt `wo_bin_ich` in `app.applet` schneller. Wirkt nur mit offener App auf diesem Rechner und wartet höchstens 5 s. Kein Bild von einem Link, einer Lektion ohne Applet oder von Zurückgehaltenem (Probeprüfung); die Antwort sagt dann, warum.",
+        description = "Bild dessen, was er auf der Bühne sieht: die Zeichnung des sichtbaren Applets, die sichtbare Tafel (Breite und Stelle wie bei ihm, auch Überdecktes und Abgeschnittenes) oder sonst die offene PDF-Seite mit der Markierung von `zeige_pdf`, als PNG (lange Kante höchstens 1568 px) mit einer Zeile, was es zeigt. Nur fürs Aussehen; Zahlen (Regler, Preset, Messgrößen) sagt `wo_bin_ich` in `app.applet` schneller. Wirkt nur mit offener App auf diesem Rechner, wartet höchstens 5 s. Kein Bild von einem Link, einer Lektion ohne Applet oder Zurückgehaltenem; die Antwort sagt, warum.",
         annotations(
             title = "Bühne ansehen",
             read_only_hint = false,
@@ -2591,7 +2725,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_tafel",
-        description = "Bühne: eine Tafel, eine kleine HTML-Seite, die du jetzt baust. Die App zeigt sie sofort und behält sie im Vault (`tafeln/`). Nimm eine Tafel, wenn eine Erklärung eine Formelreihe, eine Skizze oder einen Regler braucht und es dafür keine Lektion und kein Applet gibt; ein Applet (`applet_schreiben`) lohnt erst für ein Modell, das in Lektionen und Wetten wiederkommt. Neu als freie Seite: `titel` und `html`; neu aus einer Vorlage (geht schneller und ist geprüft, wenn eine passt): `titel`, `vorlage` und `daten`, die Vorlagen mit ihrem Schema nennt `tafeln`. Dazu `thema` und `knoten` (IDs). Wieder zeigen: nur `id` (aus `tafeln` oder `suche`). Fortschreiben statt neu anlegen: `id` mit `html` (die Seite ganz neu), `anhaengen` (HTML hinter den Text, z. B. der nächste Schritt) oder `ersetze` (`alt` genau einmal wörtlich im Text, `neu` an seiner Stelle), bei einer Vorlage mit neuen `daten`; `titel` ist dabei optional. Die Tafel behält ihre ID, die App zeigt die neueste Fassung, die älteren bleiben als Verlauf derselben Tafel. Hilfen: `$…$`, `$$…$$`, `\\(…\\)` setzt KaTeX von selbst; im Skript `katex.render(tex, el)`, `renderMathInElement(el)` oder `Kit.formel(el, tex)`; Farben der App mit `var(--ink)`, `var(--paper)`, `var(--sheet)`, `var(--muted)`, `var(--accent)`, `var(--rule)`, `<html data-theme>` ist `hell` oder `dunkel`. Grenzen: kein Netz und nichts nachladen (kein `<script src>`, `fetch`, keine `http(s)://`-Adressen, Bilder nur als `data:` oder inline-SVG), keine Inline-Handler (`oninput=` läuft nicht, `addEventListener` schon), höchstens 512 KB; ein Verstoß wird mit Grund abgelehnt, nichts wird gespeichert. Baust du an derselben Erklärung weiter, schreib die Tafel fort, statt eine neue anzulegen. Neu anlegen und fortschreiben brauchen die Freigabe des Nutzers (`trocken: true` prüft nur), eine vorhandene zeigen nicht. Gespeicherte Tafeln findet er später in der App beim Thema auf „Anschauen“ (oder in der Ablage unter „Tafeln“); sag ihm das, wenn er fragt. Wirkt nur, wenn die App auf demselben Rechner offen ist.",
+        description = "Bühne: eine Tafel, eine kleine HTML-Seite, die du jetzt baust; die App zeigt sie sofort und behält sie im Vault (`tafeln/`). Für eine Formelreihe, Skizze oder einen Regler, wenn es keine Lektion und kein Applet gibt (ein Applet lohnt erst für ein Modell, das in Lektionen und Wetten wiederkommt). Neu: `titel` mit `html` oder mit `vorlage` und `daten` (schneller und geprüft, wenn eine passt; Vorlagen mit Schema nennt `tafeln`), dazu `thema` und `knoten`. Wieder zeigen: nur `id`. Baust du an derselben Erklärung weiter, schreib sie fort statt neu: `id` mit `html` (ganz neu), `anhaengen` (HTML dahinter) oder `ersetze` (`alt` genau einmal wörtlich, `neu`), bei einer Vorlage mit neuen `daten`; die Tafel behält ihre ID, ältere Fassungen bleiben als Verlauf. KaTeX setzt `$…$`, `$$…$$`, `\\(…\\)` selbst, im Skript `katex.render(tex, el)`, `renderMathInElement(el)` oder `Kit.formel(el, tex)`; Farben `var(--ink)`, `var(--paper)`, `var(--sheet)`, `var(--muted)`, `var(--accent)`, `var(--rule)`, `<html data-theme>` ist `hell` oder `dunkel`. Grenzen: kein Netz, nichts nachladen (kein `<script src>`, `fetch`, `http(s)://`; Bilder nur als `data:` oder inline-SVG), keine Inline-Handler (`addEventListener` geht), höchstens 512 KB; ein Verstoß wird mit Grund abgelehnt, nichts gespeichert. Anlegen und Fortschreiben brauchen die Freigabe des Nutzers (`trocken: true` prüft nur), Zeigen nicht. Gespeicherte Tafeln findet er beim Thema unter „Anschauen“ oder in der Ablage unter „Tafeln“. Wirkt nur mit offener App auf demselben Rechner.",
         annotations(
             title = "Tafel zeigen",
             read_only_hint = false,
@@ -2644,7 +2778,7 @@ impl LernServer {
 
     #[tool(
         name = "tutor_sitzung_eintragen",
-        description = "Trägt eine Tutor-Sitzung, die außerhalb der App lief, als abgeschlossene Sitzung mit `modus: extern` in `sitzungen/` ein (nur anhängen, nie ändern). Pflicht: `thema` und `zusammenfassung`; dazu `knoten` (IDs), `sass` und `nicht`. Die App zeigt sie unter Tutor und in „Was ist passiert“; nur Punkte mit Knoten zählen im Lernstand, mit halbem Gewicht wie alles vom Tutor. Ändert keine Stufe C/H/A, keine Karte und keine Lektion: Eine Lektion gilt dadurch NICHT als bearbeitet oder abgeschlossen. Je Frage oder Aufgabe ein Punkt mit ihrem Knoten (mit Hilfe gelöst: `hilfe: true`). Einmal am Ende der Sitzung aufrufen, nicht nach jeder Frage (dafür `beleg_melden`); ein Punkt zu einem Knoten, der in den 12 Stunden davor schon mit `beleg_melden` gemeldet ist, zählt nicht noch einmal. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Trägt eine Tutor-Sitzung außerhalb der App als abgeschlossene Sitzung (`modus: extern`) in `sitzungen/` ein, nur anhängen. Pflicht: `thema` und `zusammenfassung`; dazu `knoten`, `sass` und `nicht`, je Frage oder Aufgabe ein Punkt mit ihrem Knoten (mit Hilfe gelöst: `hilfe: true`). Nur Punkte mit Knoten zählen im Lernstand, mit halbem Gewicht; einer, der in den 12 Stunden davor schon mit `beleg_melden` kam, zählt nicht noch einmal. Ändert keine Stufe, Karte oder Lektion: Eine Lektion gilt dadurch NICHT als bearbeitet. Einmal am Ende aufrufen, nicht nach jeder Frage. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         annotations(
             title = "Tutor-Sitzung eintragen",
             read_only_hint = false,
@@ -2675,7 +2809,7 @@ impl LernServer {
 
     #[tool(
         name = "beleg_melden",
-        description = "Sofort nach jeder Frage und jedem Lösungsschritt, auch im freien Gespräch und bei mitgebrachten Aufgaben: ein Beleg mit `knoten` (1 bis 3 IDs aus `lernstand`), `ergebnis` und `hilfe`, dazu `form` und bei Fehlern `fehler`. Eine Logzeile in `sitzungen/` (nur anhängen), kein Text; zählt sofort im Lernstand, mit halbem Gewicht wie alles vom Tutor, auch wenn die Stunde abbricht. Ein unbekannter Knoten wird abgelehnt und nichts geschrieben; fehlt das Konzept, `knoten_vorschlagen`. Die Antwort nennt `sitzung`: beim nächsten Beleg mitgeben. Eine bloße Frage des Nutzers ist kein Beleg. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Sofort nach jeder Frage und jedem Lösungsschritt, auch im freien Gespräch und bei mitgebrachten Aufgaben: ein Beleg mit `knoten` (1 bis 3 IDs aus `lernstand`), `ergebnis`, `hilfe`, `form` und bei Fehlern `fehler`. Eine Logzeile in `sitzungen/`, zählt sofort im Lernstand, mit halbem Gewicht wie alles vom Tutor. Ein unbekannter Knoten wird abgelehnt (fehlt das Konzept: `knoten_vorschlagen`). Die Antwort nennt `sitzung`, beim nächsten Beleg mitgeben. Eine bloße Frage des Nutzers ist kein Beleg. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         annotations(
             title = "Beleg melden",
             read_only_hint = false,
@@ -2837,7 +2971,7 @@ impl LernServer {
 
     #[tool(
         name = "blatt_stand",
-        description = "Nach jeder Teilaufgabe eines Übungsblatts: wie der Nutzer sie gelöst hat, derselbe Eintrag wie sein Klick am Blatt in der App (nur anhängen an `sitzungen/`). `hilfe`: sobald von dir ein Anstoß, ein Hinweis, der Ort eines Fehlers, ein Teilschritt oder die Lösung kam. `allein`: nichts davon kam von dir; bestätigen darfst du. Gesehen oder nachvollzogen zählt nie als Können, also nie `allein`. Deine `hilfe` gilt für den ganzen Tag: ein späteres `allein` oder `offen` von dir nimmt sie nicht zurück, nur der Nutzer selbst mit seinem Klick am Blatt. Gekonnt ist sie erst allein, mindestens 2 Tage nach der letzten Hilfe; bis dahin steht sie in `heute` unter `nochmal_rechnen` und ist ab dann wieder dran, in der App wie in `lage` (Teilaufgaben mit `lektionen` kommen in `lage` als diese Lektion nach deren Regel wieder). Ein unbekanntes Blatt oder eine unbekannte `nr` nennt die vorhandenen. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Nach jeder Teilaufgabe eines Übungsblatts: wie er sie gelöst hat, derselbe Eintrag wie sein Klick am Blatt (nur anhängen an `sitzungen/`). `hilfe`, sobald von dir ein Anstoß, Hinweis, der Ort eines Fehlers, ein Teilschritt oder die Lösung kam; `allein` nur, wenn nichts davon kam (bestätigen darfst du); Gesehenes oder Nachvollzogenes nie `allein`. Deine `hilfe` gilt den ganzen Tag, nur sein Klick am Blatt nimmt sie zurück. Gekonnt ist sie erst allein, mindestens 2 Tage nach der letzten Hilfe; bis dahin steht sie in `heute` unter `nochmal_rechnen`. Ein unbekanntes Blatt oder eine unbekannte `nr` nennt die vorhandenen. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         annotations(
             title = "Stand am Blatt eintragen",
             read_only_hint = false,
@@ -3082,7 +3216,7 @@ impl LernServer {
 
     #[tool(
         name = "brett_lesen",
-        description = "Was auf dem Brett liegt (ohne `brett` das in der App offene, sonst das der Stunde), kurz: Elemente mit `id`, `art`, `lage` [x, y, b, h] in Brett-Einheiten (wie gezeigt, sonst geschätzt), Kurztext, Schritt und `wer: ich`, wenn der Nutzer es selbst gelegt hat, von `rechnung` und `tabelle` die `zeilen`, von `graph` und `dreid` `funktionen`, `variable`, `regler`, `feld`, die Stiftstriche des Nutzers als ein Eintrag mit `anzahl` und `lage` (sie kommen als Bild); dazu `schritte`, `verbindungen`, `antworten` (was der Nutzer bei einer `frage` gewählt hat) und `farben` (wofür jede Farbe auf diesem Brett schon steht). Vor jedem `brett_lege`. Ein Brett einer zurückgehaltenen Lektion bleibt zu. Format: docs/format/bretter.md.",
+        description = "Was auf dem Brett liegt (ohne `brett` das in der App offene, sonst das der Stunde), kurz: Elemente mit `id`, `art`, `lage` [x, y, b, h] in Brett-Einheiten, Kurztext, Schritt und `wer: ich`, wenn er es gelegt hat; von `rechnung` und `tabelle` die `zeilen`, von `graph` und `dreid` `funktionen`, `variable`, `regler`, `feld`; seine Stiftstriche als ein Eintrag mit `anzahl` und `lage`. Dazu `schritte`, `verbindungen`, `antworten` (was er bei einer `frage` wählte) und `farben` (wofür jede Farbe hier schon steht). Vor jedem `brett_lege`. Ein Brett einer zurückgehaltenen Lektion bleibt zu.",
         input_schema = uebe_schema("brett_lesen"),
         annotations(
             title = "Brett lesen",
@@ -3106,7 +3240,7 @@ impl LernServer {
 
     #[tool(
         name = "brett_lege",
-        description = "Schreibt einen ganzen Schritt aufs Whiteboard der Stunde, in einem Aufruf und alles oder nichts: `elemente` mit gemeinsamem `schritt` und `satz` (der Untertitel), dazu `verbinde` (`von`, `nach`, `text?`, `seite?`: `oben`, `rechts`, `unten` oder `links` der Zielkachel, an der der Pfeil einrastet), `aendere` und `weg`, in dieser Reihenfolge: aendere, weg, elemente, verbinde. Ohne `brett` gilt das in der App offene, sonst das Brett der Stunde (eins je Lektion, sonst je Thema und Tag; zeigt die App keines, ein neues Whiteboard, ohne App das freie von heute); fehlt es, wird es angelegt. Erklärst du Schritt für Schritt oder rechnest vor: genau ein Schritt, dann gibst du ab. Koordinaten gibst du nicht: Den Platz bestimmt das Programm (unter allem, dann nebeneinander; sonst `neben`, `unter` oder `an` am Element), nichts überlappt. Der Kern prüft alles; ein Fehler nennt Ereignis, Feld und Grenze, und nichts ist geschrieben. Die Antwort nennt die neuen IDs. Die App öffnet das Brett im Tutor-Fenster bei Schritt 1; der Lernende geht selbst mit „Weiter“ (Enter) zum nächsten. Bis wohin er sieht, sagt `wo_bin_ich` (`app.brett.schritt`); `schritte` im Stand heißt nicht „gesehen“. Nur anhängen, nie ersetzen. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Schreibt einen ganzen Schritt aufs Whiteboard der Stunde, alles oder nichts: `elemente` mit gemeinsamem `schritt` und `satz` (Untertitel), dazu `verbinde` (`von`, `nach`, `text?`, `seite?`: `oben`, `rechts`, `unten` oder `links` der Zielkachel), `aendere` und `weg`, angewandt in der Reihenfolge aendere, weg, elemente, verbinde. Ohne `brett` das in der App offene, sonst das der Stunde (eins je Lektion, sonst je Thema und Tag; zeigt die App keines, ein neues, ohne App das freie von heute), fehlt es, wird es angelegt. Beim Erklären oder Vorrechnen genau ein Schritt, dann gibst du ab. Keine Koordinaten: den Platz bestimmt das Programm, nichts überlappt. Ein Fehler nennt Ereignis, Feld und Grenze, nichts ist geschrieben; die Antwort nennt die neuen IDs. Die App öffnet das Brett bei Schritt 1, er geht selbst mit „Weiter“; bis wohin er sieht, sagt `wo_bin_ich` (`app.brett.schritt`), `schritte` heißt nicht „gesehen“. Nur anhängen, nie ersetzen. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("brett_lege"),
         annotations(
             title = "Aufs Brett schreiben",
@@ -3346,6 +3480,35 @@ mod tests {
         assert_eq!(json[1]["mimeType"], "image/png");
         assert_eq!(json[1]["data"], "iVBORyBiaWxk");
         assert_eq!(inhalt("nichts".into(), None).len(), 1);
+    }
+
+    /// TE2: `--satz lernen` offers exactly the tools of [`LERNEN`], and their list stays under
+    /// 10 000 tokens (estimated as characters / 4, as in the tempo report); without it, all.
+    #[test]
+    fn the_learning_set_is_small_and_the_default_keeps_every_tool() {
+        let (_dir, w) = crate::testhilfe::beispiel();
+        let alle = LernServer::new(w.clone()).tool_router.list_all();
+        assert_eq!(alle.len(), LernServer::tool_router().list_all().len());
+        let lernen = LernServer::new(w.mit_nur_lernen(true))
+            .tool_router
+            .list_all();
+        let mut namen: Vec<&str> = lernen.iter().map(|t| t.name.as_ref()).collect();
+        namen.sort_unstable();
+        let mut soll = LERNEN.to_vec();
+        soll.sort_unstable();
+        assert_eq!(namen, soll);
+        let zeichen = serde_json::to_string(&lernen).unwrap().chars().count();
+        assert!(
+            zeichen / 4 < 10_000,
+            "{zeichen} Zeichen, etwa {} Token",
+            zeichen / 4
+        );
+        // The schemas lose only what says nothing to the model.
+        let pdf = lernen.iter().find(|t| t.name == "zeige_pdf").unwrap();
+        let schema = serde_json::Value::Object((*pdf.input_schema).clone());
+        assert!(schema.get("$schema").is_none());
+        assert_eq!(schema["properties"]["seite"]["type"], "integer");
+        assert_eq!(schema["required"], serde_json::json!(["quelle"]));
     }
 
     /// The board tools of the bridge take the tutor's schema, not one by hand beside it, and

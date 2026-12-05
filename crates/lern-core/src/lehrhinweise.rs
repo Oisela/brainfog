@@ -31,6 +31,48 @@ pub fn block(vault: &Vault) -> String {
     )
 }
 
+/// The line „Prüfung“ for a topic of the subject `fach` (KW10): in how many of its past sittings
+/// it came up and as which kind of part, counted by the core. Sittings kept back count only as a
+/// number. `None` without any sitting or when the folder of the subject cannot be read.
+pub fn pruefung_zeile(
+    vault: &Vault,
+    fach: Id,
+    thema_id: &str,
+    thema_titel: &str,
+) -> Option<String> {
+    let (faecher, _) = crate::objekte::list(vault, crate::objekte::Typ::Fach).ok()?;
+    let ordner = faecher
+        .iter()
+        .find(|f| f.id() == Some(fach))?
+        .path
+        .parent()?
+        .to_path_buf();
+    let (pruefungen, _) = crate::altpruefung::lade_fach(&ordner).ok()?;
+    let r = crate::altpruefung::relevanz(&pruefungen, thema_id, thema_titel);
+    if r.von == 0 {
+        return None;
+    }
+    let mut zeile = if r.vorkommen == 0 {
+        format!("kam in keiner der {} Altprüfungen vor", r.von)
+    } else {
+        let art = r
+            .art
+            .as_deref()
+            .map_or(String::new(), |a| format!(", meist als {a}"));
+        format!("kam in {} von {} Altprüfungen vor{art}", r.vorkommen, r.von)
+    };
+    if r.zurueckgehalten > 0 {
+        zeile.push_str(&format!(
+            " (dazu {} zurückgehaltene, nicht gezählt)",
+            r.zurueckgehalten
+        ));
+    }
+    if r.pruefungsrelevant() {
+        zeile.push_str(" [prüfungsrelevant]");
+    }
+    Some(zeile)
+}
+
 /// The pre-lesson table and "was wirkt" for the one topic of the Cortex `was` names, as text;
 /// `None` if `was` names none or several, or nothing can be read.
 pub fn vorwissen(
@@ -46,6 +88,11 @@ pub fn vorwissen(
     let id: Id = t.id.parse().ok()?;
     let tab = gehirn::tabelle(vault, jetzt, id, Some(t.titel.clone())).ok()?;
     let mut text = format!("Thema: {}\n", t.titel);
+    // KW10: how often it was asked, so the tutor gives what is asked its own tile and the probe.
+    let pruefung = protokoll::fach_des_cortex(vault, cortex?)
+        .ok()
+        .flatten()
+        .and_then(|f| pruefung_zeile(vault, f, &t.id, &t.titel));
     for z in &tab.zeilen {
         let status = serde_json::to_value(z.status).ok()?;
         let vor = if z.voraussetzung {
@@ -64,9 +111,21 @@ pub fn vorwissen(
     if let Some(w) = &tab.was_wirkt {
         text.push_str(&format!("Was wirkt: {w}\n"));
     }
+    if let Some(p) = &pruefung {
+        text.push_str(&format!("Prüfung: {p}\n"));
+    }
+    let oft = if pruefung
+        .as_deref()
+        .is_some_and(|p| p.ends_with("[prüfungsrelevant]"))
+    {
+        " Das Thema wird oft geprüft („Prüfung“): gib dem, was geprüft wird, die eigene Kachel \
+         und die Probe."
+    } else {
+        ""
+    };
     Some(format!(
         "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
-         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):\n{}\n",
+         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
         datenblock("vorwissen", text.trim_end())
     ))
 }
@@ -187,5 +246,57 @@ mod tests {
             t.contains("Thema: Fock-Zustände") && t.contains("Anfang allein"),
             "{t}"
         );
+    }
+
+    /// KW10: the line „Prüfung“ counts the sittings of the subject; one kept back adds only its
+    /// number, whatever is in it.
+    #[test]
+    fn the_line_pruefung_counts_the_sittings_and_a_kept_back_one_only_as_a_number() {
+        let (d, v) = vault();
+        let fach = Id::new();
+        let ordner = d.path().join(format!("faecher/{fach}-optik"));
+        fs::create_dir_all(ordner.join("pruefungen")).unwrap();
+        fs::write(
+            ordner.join("fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+        )
+        .unwrap();
+        let pruefung = |n: &str, art: &str, unberuehrt: bool, teile: &str| {
+            fs::write(
+                ordner.join(format!("pruefungen/{n}.md")),
+                format!(
+                    "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: {n}\nart: {art}\nunberuehrt: {unberuehrt}\nteilaufgaben:\n{teile}---\n",
+                    Id::new()
+                ),
+            )
+            .unwrap();
+        };
+        let beugung = "  - {nr: 1, punkte: 5, typ: Rechenaufgabe, themen: [Beugung]}\n";
+        pruefung("a", "pruefung", false, beugung);
+        pruefung("b", "gedaechtnisprotokoll", false, beugung);
+        pruefung(
+            "c",
+            "pruefung",
+            false,
+            "  - {nr: 1, punkte: 5, themen: [Linsen]}\n",
+        );
+        // Kept back: it has the topic, which must not show in any number; a sheet is no sitting.
+        pruefung("d", "pruefung", true, beugung);
+        pruefung("e", "uebung", false, beugung);
+        let zeile = |titel: &str| pruefung_zeile(&v, fach, "T1", titel);
+        assert_eq!(
+            zeile("Beugung").unwrap(),
+            "kam in 2 von 3 Altprüfungen vor, meist als rechenaufgabe (dazu 1 zurückgehaltene, nicht gezählt) [prüfungsrelevant]"
+        );
+        assert_eq!(
+            zeile("Linsen").unwrap(),
+            "kam in 1 von 3 Altprüfungen vor (dazu 1 zurückgehaltene, nicht gezählt)"
+        );
+        assert!(zeile("Polarisation")
+            .unwrap()
+            .starts_with("kam in keiner der 3 Altprüfungen"));
+        // Without any sitting there is no line.
+        fs::remove_dir_all(ordner.join("pruefungen")).unwrap();
+        assert_eq!(zeile("Beugung"), None);
     }
 }
