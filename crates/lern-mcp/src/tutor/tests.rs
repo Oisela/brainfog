@@ -4197,6 +4197,8 @@ fn formulas_of_one_brett_lege_stand_as_rows_of_one_tile() {
     let el = &st.elemente[0].element;
     assert_eq!(el["id"], a["elemente"][0]);
     assert_eq!(el["zeilen"].as_array().unwrap().len(), 3);
+    assert_eq!(a["kachel"], a["elemente"][0]);
+    assert!(a.get("rechnung").is_none());
     assert_eq!(el["zeilen"][1]["formel"], "$[a, a^\\dagger] = 1$");
 
     // On a free board, statements without a relation fold too; the first placed keeps them single.

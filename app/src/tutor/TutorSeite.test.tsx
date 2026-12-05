@@ -161,7 +161,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     await act(async () => tutorBrett.setze(BRETT));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
     await act(async () => ziel.querySelector<HTMLButtonElement>('[aria-label="Whiteboard leeren"]')!.click());
-    expect(ziel.querySelector('[role="status"].brett-hinweis')?.textContent).toContain("Rückgängig möglich bis Neustart");
+    expect(ziel.querySelector('[role="status"].brett-hinweis')?.textContent).toContain("Rückgängig mit Strg+Z, solange die App offen ist");
     expect(werkzeug.tiefe("B1")).toBe(1);
     vi.mocked(i).mockImplementation(vorher);
   });

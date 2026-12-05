@@ -3232,3 +3232,29 @@ fn the_first_relation_outside_brackets_splits_a_formula() {
     assert_eq!(teile("$a =$"), None);
     assert_eq!(teile("$\\leq a$"), None);
 }
+
+#[test]
+fn long_and_ascii_spellings_of_less_and_greater_equal_split_as_the_short_sign() {
+    use super::fortschreiben::teile;
+    let teil = |f: &str| teile(f).map(|t| (t.0, t.1, t.2));
+    for f in ["$a \\leq b$", "$a <= b$"] {
+        assert_eq!(teil(f), Some(("$a$".into(), "\\le", "$b$".into())), "{f}");
+    }
+    for f in ["$a \\geq b$", "$a >= b$"] {
+        assert_eq!(teil(f), Some(("$a$".into(), "\\ge", "$b$".into())), "{f}");
+    }
+    // `\leftarrow` is no `\le`.
+    assert_eq!(teile("$a \\leftarrow b$"), None);
+}
+
+#[test]
+fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
+    // The app creates a field only with the text tool and a click (feedback 5. 12.).
+    let doc = include_str!("../../../../docs/format/bretter.md");
+    for zeile in doc.lines().filter(|z| z.contains("Doppelklick")) {
+        assert!(
+            zeile.contains("legt nichts an"),
+            "double click must not create anything: {zeile}"
+        );
+    }
+}

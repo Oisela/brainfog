@@ -204,7 +204,8 @@ fn an_exercise_goes_line_by_line_and_logs_what_each_part_took() {
     assert!(a.starts_with("Go: Die Übung beginnt"), "{a}");
     assert!(a.contains("Teilaufgabe „a) Zeige die Relation“"), "{a}");
     assert!(a.contains("`ausschnitt` aus dem Blatt (`brett_lege`, `quelle` `T3/Blatt 5.pdf`)"));
-    assert!(a.contains("Schreib keine Zeile der Lösung"));
+    // UE6: he reads the task first, nothing is asked yet.
+    assert!(a.contains(LIES) && !a.contains("Wie fängst"), "{a}");
     assert!(!a.contains("Theorie dazu"));
 
     // 0.8 K2: the first line follows his start; skipping it walks the part as in 0.7.
@@ -294,7 +295,7 @@ fn an_exercise_goes_line_by_line_and_logs_what_each_part_took() {
     block(&v, brett, &kachel, "ergebnis");
     let a = weiter(&v, brett, um()).unwrap();
     assert!(a.contains("Aufgabe 2: Carnot."), "{a}");
-    assert!(a.contains("Leg zuerst die Aufgabe hin"), "{a}");
+    assert!(a.contains("Leg zuerst die ganze Aufgabe hin"), "{a}");
     let log = uebungs_log(&v, brett);
     let b_fertig = log.iter().rfind(|e| e["art"] == "wb_teilaufgabe").unwrap();
     assert_eq!(b_fertig["teil"], 1);
@@ -333,8 +334,13 @@ fn theory_first_and_only_showing_change_the_orders() {
     let b = begonnen(&v, &wunsch(&blatt, false, true));
     let brett = b.kopf.id.as_str();
     let a = weiter(&v, brett, um()).unwrap();
-    assert!(a.contains("Erkläre dann die Theorie dazu"), "{a}");
+    assert!(a.contains(LIES) && !a.contains("Theorie"), "{a}");
     assert!(a.contains("nenne das Ergebnis gleich"), "{a}");
+    // UE6: the theory comes once he has read the task.
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(a.contains("Erkläre jetzt die Theorie dazu"), "{a}");
+    assert!(a.contains("nenne das Ergebnis gleich"), "{a}");
+    assert_eq!(plan::nochmal(&v, brett).unwrap(), a);
     assert!(weiter(&v, brett, um())
         .unwrap()
         .contains("nenne das Ergebnis gleich"));
@@ -361,13 +367,23 @@ fn a_failed_round_gets_the_same_order_again() {
     let a = weiter(&v, brett, um()).unwrap();
     let n = uebungs_log(&v, brett).len();
     assert_eq!(plan::nochmal(&v, brett).unwrap(), a);
-    assert!(a.starts_with("Go:") && a.contains("`ausschnitt`") && a.contains("Theorie"));
+    assert!(a.starts_with("Go:") && a.contains("`ausschnitt`") && a.contains(LIES));
 
-    // A2: the task lies and the round of „Wie fängst du an?“ failed; the question again.
+    // A1: the task lies and the round failed; only the sentence to read it again.
     let liegt = rechnung(&v, brett);
     block(&v, brett, &liegt, "start");
+    let lies = plan::nochmal(&v, brett).unwrap();
+    assert!(
+        lies.contains(LIES) && !lies.contains("`ausschnitt`"),
+        "{lies}"
+    );
+
+    // A2: he read it, theory first and „Wie fängst du an?“ failed; the same again.
     let frage = weiter(&v, brett, um()).unwrap();
-    assert!(frage.contains("Wie fängst du an?"), "{frage}");
+    assert!(
+        frage.contains("Wie fängst du an?") && frage.contains("Theorie"),
+        "{frage}"
+    );
     assert_eq!(plan::nochmal(&v, brett).unwrap(), frage);
 
     // B: the round of the first line failed; again the first line, in a new `rechnung`.
@@ -392,8 +408,8 @@ fn a_failed_round_gets_the_same_order_again() {
     assert_eq!(plan::nochmal(&v, brett).unwrap(), tipp);
     assert_eq!(
         uebungs_log(&v, brett).len(),
-        n + 6,
-        "nochmal writes nothing"
+        n + 7,
+        "nochmal writes nothing, `gelesen` is the one more"
     );
 }
 
@@ -910,6 +926,8 @@ fn a_part_begins_with_the_question_for_his_start() {
     let (_d, _dr, v, blatt) = vault();
     let b = begonnen(&v, &wunsch(&blatt, true, false));
     let brett = b.kopf.id.as_str();
+    // UE6: a new task is read first; the question comes with his „Weiter“.
+    assert!(weiter(&v, brett, um()).unwrap().contains(LIES));
     let a = weiter(&v, brett, um()).unwrap();
     assert!(a.contains("Wie fängst du an?"), "{a}");
     assert!(a.contains("letzte Satz deiner Antwort"), "{a}");
@@ -926,10 +944,10 @@ fn a_part_begins_with_the_question_for_his_start() {
 
     let b = begonnen(&v, &wunsch(&blatt, false, false));
     let a = weiter(&v, b.kopf.id.as_str(), um()).unwrap();
-    assert!(
-        a.contains("Weiter drückt") && !a.contains("Wie fängst"),
-        "{a}"
-    );
+    assert!(a.contains(LIES) && !a.contains("Wie fängst"), "{a}");
+    // Read: with „nur zeigen“ the first line comes at once.
+    let a = weiter(&v, b.kopf.id.as_str(), um()).unwrap();
+    assert!(a.contains("die erste Zeile"), "{a}");
 }
 
 /// F1, finding 2: the chat hides the orders of the exercise by these marks
@@ -985,7 +1003,10 @@ fn the_first_weiter_of_a_part_asks_for_his_start() {
     assert!(!frage.contains("die erste Zeile"), "{frage}");
     assert!(!frage.contains("Beispiel"), "no topic: {frage}");
     assert_eq!(weiter(&v, brett, um()).unwrap(), frage);
-    assert_eq!(protokoll::lesen(&v, Some(brett)).unwrap().len(), n);
+    // UE6: only the first Weiter, „gelesen“, is logged.
+    let log = protokoll::lesen(&v, Some(brett)).unwrap();
+    assert_eq!(log.len(), n + 1);
+    assert_eq!(log[n]["tat"], "gelesen");
     // Saying a start and skipping need an open question.
     assert!(ansatz_sagen(&v, brett, "  ").is_err());
     let lang = "x".repeat(crate::bretter::MAX_TEXT + 1);
@@ -2237,6 +2258,52 @@ fn the_open_exercise_names_its_board_and_part() {
     zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     assert!(blatt::offene(&v).unwrap().is_none());
+}
+
+/// UE6 (test 5 Dec): the whole task is laid from frames the program computed from the sheet, and
+/// he reads it before anything is asked.
+#[test]
+fn the_task_is_laid_whole_from_frames_out_of_the_pdf() {
+    let (_d, dr, v, blatt) = vault();
+    std::fs::write(
+        dr.path().join("T3/Blatt 5.pdf"),
+        crate::testvault::pdf_mit_zeilen(&[vec![
+            (200.0, 780.0, 17.0, "Uebungsblatt 5"),
+            (80.0, 700.0, 12.0, "Aufgabe 1: Isotherme Expansion"),
+            (80.0, 680.0, 10.0, "a Zeige die Relation"),
+            (80.0, 660.0, 10.0, "b Berechne dS"),
+            (80.0, 600.0, 12.0, "Aufgabe 2: Carnot"),
+        ]]),
+    )
+    .unwrap();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("das Programm hat sie aus dem PDF berechnet"),
+        "{a}"
+    );
+    assert!(
+        a.contains("als ein `ausschnitt`") && a.contains("`seite` 1"),
+        "{a}"
+    );
+    let st = pdftext::aufgabe::stellen(&v, "T3/Blatt 5.pdf", 1)
+        .unwrap()
+        .unwrap();
+    assert!(a.contains(&format!("\"y\": {}", st[0].bereich.y)), "{a}");
+    // From the heading of task 1 down to before task 2, without the sheet's head.
+    assert!(st[0].bereich.y * 842.0 > 120.0, "{st:?}");
+    assert!(
+        (st[0].bereich.y + st[0].bereich.h) * 842.0 < 842.0 - 600.0 - 12.0 + 1.0,
+        "{st:?}"
+    );
+    assert!(a.contains(LIES), "{a}");
+    assert!(!uebungs_log(&v, brett)
+        .iter()
+        .any(|e| e.get("tat") == Some(&json!("gelesen"))));
+    let frage = weiter(&v, brett, um()).unwrap();
+    assert!(frage.contains("Wie fängst du an?"), "{frage}");
+    assert_eq!(plan::nochmal(&v, brett).unwrap(), frage);
 }
 
 /// UE7: „Von vorn“ writes the plan once more under a new ID. The position, help and parts begin
