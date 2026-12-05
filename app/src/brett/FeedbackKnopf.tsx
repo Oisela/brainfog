@@ -88,7 +88,7 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
         aria-expanded={!!offen}
         onClick={() => (offen ? zu() : setOffen({ brett: brett() }))}
       >
-        <SymbolBild name="feedback" groesse={16} />
+        <SymbolBild name="feedback" groesse={kachel ? 12 : 16} />
       </button>
       {offen && (
         <div
