@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibZaehlung } from "../../../typen/SchreibZaehlung";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
+import type { SchreibAnschluss } from "../../../typen/SchreibAnschluss";
 import type { SchreibUeberdacht } from "../../../typen/SchreibUeberdacht";
 
 export type { SchreibZaehlung };
@@ -96,4 +97,11 @@ export function schreibenUeberdachtLogge(id: string, z: UeberdachtZahlen): Promi
     abgelehnt: z.abgelehnt,
     selbstGeloest: z.selbstGeloest,
   });
+}
+
+export type { SchreibAnschluss };
+
+/** After a sentence moved: which places start a sentence that leans on the one before it (the core's fixed list). */
+export function schreibenAnschluss(text: string, stellen: number[]): Promise<SchreibAnschluss[]> {
+  return invoke<SchreibAnschluss[]>("schreiben_anschluss", { text, stellen });
 }

@@ -17,6 +17,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import {
+  schreibenAnschluss,
   schreibenEigenesWort,
   schreibenKi,
   schreibenMarken,
@@ -52,6 +53,7 @@ import type { Stufe } from "./stufe";
 import {
   anmerkungFeld,
   anmerkungMarke,
+  anschlussAnmerkung,
   entferneAnmerkung,
   entferneVorschlag,
   grundFeld,
@@ -457,7 +459,7 @@ export function coach(
         this.eigenDispatch({
           effects: [
             setzeTipp.of(null),
-            setzeAnmerkungen.of(e.anmerkungen.map((a) => ({ from: a.at, to: a.at + a.len, was: a.was, warum: a.warum, tun: a.tun }))),
+            setzeAnmerkungen.of(e.anmerkungen.map((a) => ({ from: a.at, to: a.at + a.len, was: a.was, warum: a.warum, tun: a.tun, fassung: a.fassung }))),
             setzeVorschlaege.of(e.verschiebungen),
           ],
         });
@@ -501,12 +503,22 @@ export function coach(
       const aenderung = verschiebung(this.text, v);
       this.rep = null;
       if (aenderung) {
-        this.eigenDispatch({
+        const tr = this.view.state.update({
           changes: aenderung,
           effects: [entferneVorschlag.of(v.von), setzeTipp.of(null), EditorView.scrollIntoView(v.nach, { y: "center" })],
           userEvent: "move",
         });
+        // Where the sentence stands now, and what now follows the gap it left.
+        const geloescht = aenderung[0] as { to: number };
+        const stellen = [tr.changes.mapPos(v.nach, -1) + 1, tr.changes.mapPos(geloescht.to, 1)];
+        this.eigen = true;
+        try {
+          this.view.dispatch(tr);
+        } finally {
+          this.eigen = false;
+        }
         if (this.lauf) this.lauf.zahlen.angenommen++;
+        void this.anschlussPruefen(stellen);
       } else {
         // The text is no longer what the AI read there: nothing moves.
         this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
@@ -514,6 +526,26 @@ export function coach(
       this.warteAufJaNein();
       this.meldeStand();
       this.plane(true);
+    }
+
+    /**
+     * After a move, a sentence that opens with a leaning word („Daher …“) may no longer fit what
+     * stands before it: the spot gets a remark. Decided by the core's fixed list, not by the AI.
+     */
+    async anschlussPruefen(stellen: number[]) {
+      const text = this.text;
+      try {
+        const a = await schreibenAnschluss(text, stellen);
+        if (aktiv !== this || this.text !== text || a.length === 0) return;
+        const alt = this.view.state.field(anmerkungFeld);
+        const neu = a.map(anschlussAnmerkung).filter((n) => !alt.some((x) => x.from === n.from));
+        if (neu.length === 0) return;
+        this.eigenDispatch({ effects: setzeAnmerkungen.of([...alt, ...neu]) });
+        if (this.lauf) this.lauf.zahlen.anmerkungen += neu.length;
+        this.meldeStand();
+      } catch {
+        // No remark without an answer; the move stays.
+      }
     }
 
     /** Nein: everything stays as it is. */

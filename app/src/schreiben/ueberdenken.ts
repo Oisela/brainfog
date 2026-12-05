@@ -24,6 +24,8 @@ export interface Anm {
   was: string;
   warum: string;
   tun: string;
+  /** The coach's own wording of the spot, to type off after a miss; empty if there is none. */
+  fassung: string;
 }
 
 /** A sentence that should move from `von`–`bis` to behind `nach`, with the reason. */
@@ -190,6 +192,18 @@ export const linie = ViewPlugin.fromClass(
   },
 );
 
+/** The remark a moved sentence gets when its first word leaned on the sentence that stood before it. */
+export function anschlussAnmerkung(a: { at: number; len: number; wort: string }): Anm {
+  return {
+    from: a.at,
+    to: a.at + a.len,
+    was: `Der Anschluss „${a.wort}“ passt vielleicht nicht mehr.`,
+    warum: "Der Satz hat seinen Platz gewechselt und beginnt mit einem Wort, das sich auf den Satz davor stützt.",
+    tun: `Prüfe, ob sich „${a.wort}“ noch auf den Satz davor bezieht, und ändere es sonst.`,
+    fassung: "",
+  };
+}
+
 /** The remark as a mark for the jump: the whole remark stands above it, as set by nothing else. */
 export function anmerkungMarke(a: Anm, text: string): SchreibMarke {
   return {
@@ -198,8 +212,8 @@ export function anmerkungMarke(a: Anm, text: string): SchreibMarke {
     word: text.slice(a.from, a.to),
     art: "anmerkung",
     frage: `${a.was} ${a.warum} Ich würde: ${a.tun}`,
-    // No solution to type off: the advice stands in `frage` only.
-    right: "",
+    // After a miss: the coach's wording, to type off. Without one the advice stands in `frage` only.
+    right: a.fassung,
   };
 }
 

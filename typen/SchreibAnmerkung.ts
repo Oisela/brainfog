@@ -4,4 +4,9 @@
  * A remark on a spot of the text: what does not fit, why, and what the coach would do. `at`
  * and `len` are UTF-16 in the whole text.
  */
-export type SchreibAnmerkung = { at: number, len: number, stelle: string, was: string, warum: string, tun: string, };
+export type SchreibAnmerkung = { at: number, len: number, stelle: string, was: string, warum: string, tun: string, 
+/**
+ * The coach's own wording of exactly this spot, to type off after a miss. Empty if the AI
+ * brought none the core could use (also: the same as the spot, or far longer than it).
+ */
+fassung: string, };
