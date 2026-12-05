@@ -36,4 +36,10 @@ wirkt_kacheln: string | null,
 /**
  * KW9: up to three of them as the call of `kachel_hole` that lays one beside the current tile.
  */
-holen: string | null, };
+holen: string | null, 
+/**
+ * KW13: when the topic caught (`hakte`), the earliest statement along `folgt_aus` that does
+ * not sit yet, with the tile to fetch for its topic if one solved something. Set by
+ * [`tabelle`]. No chain, no line.
+ */
+ursache: string | null, };
