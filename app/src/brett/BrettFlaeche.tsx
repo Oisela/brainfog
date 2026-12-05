@@ -1297,7 +1297,7 @@ export function BrettFlaeche({
             {dazu?.(kisten)}
             {/* The button at a tile asks whether it has a frame (I1). */}
             <RahmenKontext.Provider value={rahmen}>
-              <KachelPlaetze elemente={elemente} kisten={kisten} brett={stand.id} nur={wahl} />
+              <KachelPlaetze elemente={elemente} kisten={kistenJetzt} brett={stand.id} nur={wahl} />
             </RahmenKontext.Provider>
             <Steckplatz platz="ebene" stand={stand} kisten={kisten} />
             {elemente.map((el) => {
