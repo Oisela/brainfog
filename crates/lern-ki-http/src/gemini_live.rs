@@ -615,6 +615,7 @@ mod tests {
         let wahl = skills::waehle(FREI);
         let mut kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
         let namen: Vec<String> = kasten.werkzeuge().into_iter().map(|w| w.name).collect();
+        let soll = kasten.werkzeuge();
 
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
@@ -726,6 +727,19 @@ mod tests {
             .collect();
         assert_eq!(angeboten, namen, "the same tools as on every other way");
         assert!(namen.iter().any(|n| n == "brett_block"));
+        // Same call, same board on every way (#1332): Gemini Live gets the system text and each
+        // tool description and schema whole, as the chain does, nothing cut.
+        let erklaerungen = setup["tools"][0]["functionDeclarations"]
+            .as_array()
+            .unwrap();
+        for (d, w) in erklaerungen.iter().zip(&soll) {
+            assert_eq!(d["description"], json!(w.beschreibung), "{}", w.name);
+            assert_eq!(d["parametersJsonSchema"], w.schema, "{}", w.name);
+        }
+        assert_eq!(
+            setup["systemInstruction"]["parts"][0]["text"],
+            skills::system_text_mit(&wahl, "", &skills::gemerkt(&v))
+        );
         assert!(setup["systemInstruction"]["parts"][0]["text"]
             .as_str()
             .unwrap()

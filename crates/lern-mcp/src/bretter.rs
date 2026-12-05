@@ -865,6 +865,16 @@ impl Werkzeuge {
                 "Fehler: `{k}` fehlt, eine Zahl in Brett-Einheiten."
             ));
         }
+        // Code before AI: a stamp-sized tile and a determinant called matrix are sent back with
+        // the way out, as the same call gives the same board on every way (chain and Live).
+        tafeln::pruefe_groesse(
+            e["b"].as_f64().unwrap_or_default(),
+            e["h"].as_f64().unwrap_or_default(),
+        )
+        .map_err(|f| format!("Fehler: {f}"))?;
+        if let Some(h) = tafeln::matrix_hinweis(titel, html) {
+            return Err(format!("Fehler: {h}"));
+        }
         // Before the tafel as well: a sentence the block refuses would leave it without its tile.
         if let Some(s) = e["satz"].as_str() {
             block::sprechbar("satz", s).map_err(|f| format!("Fehler: {f}"))?;

@@ -1272,6 +1272,22 @@ fn the_tutor_builds_what_has_no_template_and_finds_it_again() {
     ohne_ort.as_object_mut().unwrap().remove("h");
     let e = rufe(&mut k, "kachel_bauen", ohne_ort);
     assert!(e.fehler && e.text.contains("`h` fehlt"), "{}", e.text);
+    // Feedback 4. 12. (#1332): a stamp-sized tile and a matrix with determinant bars come back
+    // with the way out, and nothing is built.
+    let mut klein = bau.clone();
+    klein["b"] = 10.into();
+    klein["h"] = 8.into();
+    let e = rufe(&mut k, "kachel_bauen", klein);
+    assert!(
+        e.fehler && e.text.contains("mindestens 28 mal 20"),
+        "{}",
+        e.text
+    );
+    let mut det = bau.clone();
+    det["titel"] = "Beispielmatrix".into();
+    det["html"] = r"<p>$\begin{vmatrix}1&2\\3&4\end{vmatrix}$</p>".into();
+    let e = rufe(&mut k, "kachel_bauen", det);
+    assert!(e.fehler && e.text.contains("pmatrix"), "{}", e.text);
     // A sentence that cannot be spoken is refused before the tafel is built (0.7, G1).
     let mut latex = bau.clone();
     latex["satz"] = "Hier schwingt $\\varphi$.".into();
