@@ -16,6 +16,7 @@ fn teil(nr: &str, punkte: f64, familie: Option<&str>) -> Teilaufgabe {
         quelle: None,
         link: None,
         kapitel: vec![],
+        ausschnitt: None,
         lektionen: vec![],
         altaufgaben: vec![Altaufgabe {
             lektion: "L".into(),
