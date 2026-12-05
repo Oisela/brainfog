@@ -635,6 +635,23 @@ pub fn richte_aufruf(aufruf: &mut Map<String, Value>) -> Result<(), String> {
             }
         }
     }
+    // FW1: a line he talks about is shown in orange; `farbe` without a colour takes it.
+    if let Some(schritte) = aufruf
+        .get_mut("block")
+        .and_then(|b| b.get_mut("schritte"))
+        .and_then(Value::as_array_mut)
+    {
+        for z in schritte
+            .iter_mut()
+            .filter_map(|s| s.get_mut("zeiger").and_then(Value::as_array_mut))
+            .flatten()
+            .filter_map(Value::as_object_mut)
+        {
+            if z.get("art").and_then(Value::as_str) == Some("farbe") {
+                z.entry("farbe").or_insert("orange".into());
+            }
+        }
+    }
     let neu = aufruf
         .get("elemente")
         .and_then(Value::as_array)
@@ -970,8 +987,31 @@ pub fn pruefe(stand: &BrettStand, block: &Block) -> Result<(), String> {
                 s.zeiger.len()
             ));
         }
+        // FW1: he circled everything over everything. A circle names one place inside a tile, one
+        // per step; a line he talks about is shown with `farbe` (orange), not ringed.
+        if s.zeiger
+            .iter()
+            .filter(|z| z.art == ZeigerArt::Kreis)
+            .count()
+            > 1
+        {
+            return Err(format!(
+                "`{feld}.zeiger`: Höchstens ein `kreis` je Schritt. Zeig eine Zeile mit `farbe` und `zeile`; \
+                 den Rest zeigst du im nächsten Schritt."
+            ));
+        }
         for (j, z) in s.zeiger.iter().enumerate() {
             let feld = format!("{feld}.zeiger[{j}]");
+            if z.art == ZeigerArt::Kreis
+                && z.stelle.zeile.is_none()
+                && z.stelle.marke.is_none()
+                && z.stelle.punkt.is_none()
+            {
+                return Err(format!(
+                    "`{feld}`: Ein `kreis` braucht `zeile`, `marke` oder `punkt`, nie die ganze Kachel. \
+                     Für eine Zeile nimm `farbe` mit `zeile`."
+                ));
+            }
             pruefe_stelle(stand, &format!("{feld}.stelle"), &z.stelle)?;
             match (&z.nach, z.art) {
                 (Some(n), ZeigerArt::Pfeil) => pruefe_stelle(stand, &format!("{feld}.nach"), n)?,
@@ -1493,7 +1533,7 @@ mod tests {
         );
         nein(
             zeiger(
-                json!({"art": "kreis", "stelle": {"kachel": RECHNUNG}, "nach": {"kachel": GRAPH}}),
+                json!({"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 0}, "nach": {"kachel": GRAPH}}),
             ),
             "nur bei `pfeil`",
         );
@@ -1519,6 +1559,26 @@ mod tests {
         nein(
             zeiger(json!({"art": "kreis", "stelle": {"kachel": RECHNUNG, "marke": "t-q"}})),
             "steht nicht in der Kachel (dort: t-e)",
+        );
+        // FW1: one circle per step, on a place inside a tile, never round the whole tile.
+        nein(
+            zeiger(json!({"art": "kreis", "stelle": {"kachel": RECHNUNG}})),
+            "nie die ganze Kachel",
+        );
+        nein(
+            json!([{"kachel": RECHNUNG, "zeiger": [
+                {"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 0}},
+                {"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 1}}]}]),
+            "Höchstens ein `kreis`",
+        );
+        assert_eq!(
+            pruefe(
+                &brett(),
+                &block(json!([{"kachel": RECHNUNG, "zeiger": [
+                {"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 1, "marke": "t-e"}},
+                {"art": "farbe", "stelle": {"kachel": RECHNUNG, "zeile": 0}, "farbe": "orange"}]}]))
+            ),
+            Ok(())
         );
         let mut b = block(json!([{"kachel": RECHNUNG}]));
         b.kacheln.push(RECHNUNG.into());
@@ -1554,6 +1614,22 @@ mod tests {
         // Changing a tile on „mach das anders“ needs no kind.
         let aendere = json!([{"id": RECHNUNG, "felder": {"titel": "Gauß"}}]);
         assert!(gerichtet(json!({"aendere": aendere, "block": {"schritte": []}})).is_ok());
+    }
+
+    /// FW1: a line shown with `farbe` is orange unless the tutor names a colour.
+    #[test]
+    fn a_line_shown_in_colour_is_orange_by_default() {
+        let a = gerichtet(json!({"block": {"schritte": [{"kachel": 1, "zeiger": [
+            {"art": "farbe", "stelle": {"kachel": 1, "zeile": 0}},
+            {"art": "farbe", "stelle": {"kachel": 1, "zeile": 1}, "farbe": "gruen"},
+            {"art": "kreis", "stelle": {"kachel": 1, "zeile": 2}}]}]}}))
+        .unwrap();
+        let z = &a["block"]["schritte"][0]["zeiger"];
+        assert_eq!(
+            (&z[0]["farbe"], &z[1]["farbe"]),
+            (&json!("orange"), &json!("gruen"))
+        );
+        assert!(z[2].get("farbe").is_none());
     }
 
     /// Z1 (ergänzt, 2): Abo 9× „`thema` … gibt es im Vault nicht“, the topic of the block outside.

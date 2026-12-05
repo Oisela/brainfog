@@ -963,6 +963,16 @@ pub(crate) async fn frage_runde(
             }
         }
     }
+    // FW1: a larger formula he wrote or said in the chat stands on the board too (the core's rule).
+    if let (Ok(e), Some(brett)) = (&mut ergebnis, &brett_id) {
+        match bretter::chat_formel::auflegen(&vault, brett, &e.text, Local::now().fixed_offset()) {
+            Ok(0) => {}
+            Ok(_) => {
+                let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
+            }
+            Err(f) => e.warnungen.push(format!("Die Formel ließ sich nicht aufs Brett legen: {f}")),
+        }
+    }
     let lektion = bretter::plan::lektion_im_chat(&vault).ok().flatten();
     if lektion.is_some() && lektion != lektion_vorher {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());

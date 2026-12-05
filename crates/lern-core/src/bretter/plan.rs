@@ -2044,7 +2044,7 @@ pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
 /// The tutor answered a question in between without pointing (Z2b-K, test point 8: over the
 /// subscription no pointer): the core points itself, a block of one step with a circle on the
 /// tile of the current dot that has most words of his question and the answer, at a tie the one
-/// shown last. Only while [`nur_zeigen`]; back comes the tile, `None` when nothing was written.
+/// shown last, marked in orange (FW1). Only while [`nur_zeigen`]; back comes the tile, `None` when nothing was written.
 pub fn zeige_zwischenfrage(
     vault: &Vault,
     brett: &str,
@@ -2108,11 +2108,12 @@ pub fn zeige_zwischenfrage(
             kachel: kachel.clone(),
             zeile: None,
             satz: None,
+            // FW1: a circle never goes round a whole tile; the tile is marked in orange.
             zeiger: vec![Zeiger {
-                art: ZeigerArt::Kreis,
+                art: ZeigerArt::Farbe,
                 stelle,
                 nach: None,
-                farbe: None,
+                farbe: Some(super::Farbe::Orange),
             }],
             teil: None,
         }],

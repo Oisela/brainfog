@@ -157,7 +157,7 @@ fn schema_brett_block() -> Value {
                             "zeiger": {
                                 "type": "array",
                                 "maxItems": 5,
-                                "description": "flüchtige Zeichen, die mit dem Schritt vergehen (nur `streichen` bleibt: durchgestrichen, was gekürzt wird); ein Pfeil, der bleibt, ist `verbinde`. `pfeil` geht von `stelle` nach `nach` und braucht `nach` (sonst abgelehnt); auf eine Stelle allein zeigt `kreis`",
+                                "description": "flüchtige Zeichen, die mit dem Schritt vergehen (nur `streichen` bleibt: durchgestrichen, was gekürzt wird); ein Pfeil, der bleibt, ist `verbinde`. `pfeil` geht von `stelle` nach `nach` und braucht `nach` (sonst abgelehnt); eine Zeile zeigst du mit `farbe` und `zeile` (orange); `kreis` nur um eine `zeile`, `marke` oder einen `punkt`, höchstens einer je Schritt, nie um die ganze Kachel",
                                 "items": {
                                     "type": "object",
                                     "properties": {
