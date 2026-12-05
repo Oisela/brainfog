@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { abgleichText } from "./abgleich";
 
 const jetzt = new Date("2026-11-13T15:00:00");
-const ergebnis = { zeit: "2026-11-13T14:02:00+01:00", neu: [], fehler: [], gedaechtnis_aus: null };
+const ergebnis = { zeit: "2026-11-13T14:02:00+01:00", neu: [], fehler: [], gedaechtnis_aus: null, zeiten: [] };
 
 describe("abgleichText", () => {
   it("shows nothing before the first sync, then its time", () => {
@@ -31,7 +31,7 @@ describe("abgleichText", () => {
   it("shows the running step and how many files are read", () => {
     const lauf = (schritt: string, fertig = 0, gesamt = 0) =>
       abgleichText({ laeuft: true, ergebnis: null, fehler: null, schritt: { schritt, fertig, gesamt } }, jetzt)?.text;
-    expect(lauf("drive")).toBe("Gleicht ab: Google Drive …");
+    expect(lauf("drive")).toBe("Gleicht ab: Google Drive und Gedächtnis …");
     expect(lauf("gedaechtnis")).toBe("Gleicht ab: Gedächtnis …");
     expect(lauf("einlesen", 0, 0)).toBe("Gleicht ab: Einlesen …");
     expect(lauf("einlesen", 120, 800)).toBe("Abgleich: 120 von 800 Dateien");

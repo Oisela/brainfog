@@ -94,7 +94,7 @@ function api(texte: Record<string, string> = {}) {
       vorschlaege = [{ vault: "a", kennung: "id-00_Inbox/Blatt 5.pdf", pfad: "00_Inbox/Blatt 5.pdf", art: "uebungsblatt", cortex: "T3" }];
       // Local wall time like the core (chrono::Local); toISOString alone is UTC and says "gestern" around midnight.
       const zeit = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19);
-      return { zeit, neu: vorschlaege, fehler: [], gedaechtnis_aus: null };
+      return { zeit, neu: vorschlaege, fehler: [], gedaechtnis_aus: null, zeiten: [] };
     }),
     vorschlaege: vi.fn(async () => vorschlaege),
     uebernehmen: vi.fn(async (_v: string, kennung: string, art: string, cortex: string | null) => {
@@ -491,6 +491,7 @@ describe("Explorer", () => {
       neu: [],
       fehler: [{ schritt: "drive", text: "kein Netz" }],
       gedaechtnis_aus: null,
+      zeiten: [],
     });
     await render(a);
     await klick(knopf("Abgleich"));

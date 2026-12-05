@@ -206,6 +206,16 @@ pub async fn dateien_abgleichen(
         )
     })
     .await?;
+    // Where the time of a slow sync goes (SY1): one line per run in the log.
+    eprintln!(
+        "Abgleich{}: {}",
+        if beim_start { " beim Start" } else { "" },
+        a.zeiten
+            .iter()
+            .map(|z| format!("{} {} ms", z.schritt, z.ms))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     // Like "Jetzt abgleichen": the sign shows the memory step's outcome instead of an old error.
     let fehler = a.fehler.iter().find(|f| f.schritt == "gedaechtnis");
     auto.senden(Botschaft::NachHand(fehler.map(|f| f.text.clone())));
