@@ -31,6 +31,7 @@ import { lies, schreib } from "../einstellungen/speicher";
 import { WasDran } from "../steuerung/WasDran";
 import type { ProbeZiel } from "./Altpruefungen";
 import { KorrekturTutor } from "./KorrekturTutor";
+import { Nachuebung } from "./Nachuebung";
 import { PdfFenster, type PdfSprung } from "./PdfFenster";
 import { mitAusschnitt, ProbeAusschnitte, type TeilOrt } from "./ProbeAusschnitt";
 import { Ablauf, Erlaubt, merkeAblaufGesehen, PdfHinweis } from "./ProbeStart";
@@ -436,6 +437,7 @@ function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
           </ul>
         </>
       )}
+      <Nachuebung probe={a.probe} korrektur={korrektur} onStart={onEnde} />
       {lage && (
         <WasDran lage={lage} ebene="h3" ruhig="In dieser Probeprüfung hat nichts gehakt, was jetzt Vorrang hätte." vorher={onEnde} />
       )}
