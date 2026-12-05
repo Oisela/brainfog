@@ -1,0 +1,20 @@
+/* KU1: a tile in work is veiled and takes no clicks until the tutor's answer comes. */
+.ueberarbeiten-schleier {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(4px);
+  background: color-mix(in srgb, var(--paper, #fff) 40%, transparent);
+  border-radius: 8px;
+  pointer-events: auto;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+}
+.ueberarbeiten-weiter {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  pointer-events: auto;
+}

@@ -66,6 +66,10 @@ export interface Erfahrung {
 export const feedbackKnopf = (brett: string, kachel: string | null, gut: boolean, betrifft: "darstellung" | "erklaerung", text: string) =>
   invoke<Erfahrung | null>("wb_feedback_knopf", { brett, kachel, gut, betrifft, text });
 
+/** KU1: logs his wish to redraw `kachel`; the tile blurs until the tutor's next block. */
+export const ueberarbeite = (brett: string, kachel: string) =>
+  invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite", brett, kachel } }).catch(() => {});
+
 export const whiteboardsListe = () => invoke<Whiteboard[]>("whiteboards_liste");
 /** `cortex` empty: a whiteboard without a Cortex (0.8.11, B5). */
 export const whiteboardAnlegen = (cortex: string) => invoke<BrettKopf>("whiteboard_anlegen", { cortex });
