@@ -148,6 +148,13 @@ fn finished_word_goes_out_at_once_cursor_word_after_pause() {
 }
 
 #[test]
+fn a_remark_is_its_own_kind_and_the_key_jumps_to_it_like_to_any_mark() {
+    assert_eq!(Art::Anmerkung.klasse(), Klasse::Anmerkung);
+    let m = [mark(0, 3, Art::Wort), mark(10, 14, Art::Anmerkung)];
+    assert_eq!(jump_target(&m, 20, false).unwrap().art, Art::Anmerkung);
+}
+
+#[test]
 fn jump_target_nearest_before_else_first_after_repeat_wraps() {
     let m = [
         mark(0, 3, Art::Wort),
@@ -864,4 +871,24 @@ fn the_ai_reads_only_finished_sentences_with_right_words_and_never_twice() {
     assert!(fragen(&f, true).is_empty());
     // A sentence whose words are not judged yet waits.
     assert!(sentences_to_ask(t, &Verdicts::new(), &Findings::new(), None, true, true).is_empty());
+}
+
+#[test]
+fn a_sentence_that_leans_on_the_one_before_is_found_after_a_move() {
+    let text = "Wir messen die Zeit. Daher ist der Wert klein. Die Messung lief zwei Stunden.";
+    // The place inside the second sentence: its first word leans.
+    let a = connectors_at(text, &[25]);
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0].wort, "Daher");
+    assert_eq!(
+        &text[a[0].at as usize..(a[0].at + a[0].len) as usize],
+        "Daher"
+    );
+    // A sentence that stands alone, or a place twice: nothing, or once.
+    assert!(connectors_at(text, &[0, 50]).is_empty());
+    assert_eq!(connectors_at(text, &[22, 30]).len(), 1);
+    // Umlauts before it count in UTF-16, not bytes.
+    let u = "Größe prüfen wir. Deshalb gilt es.";
+    let b = connectors_at(u, &[20]);
+    assert_eq!(b[0].at, 18);
 }

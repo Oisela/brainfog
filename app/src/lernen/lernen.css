@@ -589,6 +589,29 @@ h3.lernen-kapitel-titel {
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
+/* A topic line (number once, title, count) that folds its lessons; the tasks fold on their own. */
+.lernen-gruppe-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 0;
+  padding: var(--s2);
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.lernen-thema-kopf {
+  font-weight: 600;
+}
+.lernen-thema-kopf .nr {
+  min-width: 2em;
+  color: var(--muted);
+  font-weight: 400;
+}
+.lernen-aufgaben {
+  margin-left: var(--s4);
+}
 /* Lessons fill the page in as many columns as stay readable. */
 .lernen-liste {
   list-style: none;
@@ -603,7 +626,7 @@ h3.lernen-kapitel-titel {
 /* One row per lesson: number, title (opens the choice), duration. Hairlines, no cards. */
 .lektion-zeile {
   display: grid;
-  grid-template-columns: 3em minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: var(--s3);
   padding: var(--s2);

@@ -1124,6 +1124,7 @@ mod tests {
             nach: GRAPH.into(),
             text: Some("S -> T".into()),
             richtung: None,
+            seite: None,
             farbe: None,
             wer: super::super::Wer::Tutor,
         });

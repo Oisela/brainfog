@@ -5,14 +5,15 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use lern_core::schreiben::aufrufe::{SatzPruefung, Woerter, MAX_WOERTER};
+use lern_core::schreiben::aufrufe::{SatzPruefung, Ueberdacht, Ueberdenken, Woerter, MAX_WOERTER};
 use lern_core::schreiben::{
     self, Count, Ereignis, Findings, Mark, Schreibung, Verdicts, Wortliste,
 };
 use lern_core::verbindungen::{Tutor, ART_ABO};
 use lern_ki_http::{
-    schreiben_satz, schreiben_woerter, Client, Konfig, Transport, TutorFehler, OHNE_KEY,
-    SCHREIBEN_SATZ_MAX_TOKENS,
+    schreiben_satz, schreiben_ueberdenken as schreiben_ueberdenken_ki, schreiben_woerter, Client,
+    Konfig, Transport, TutorFehler, OHNE_KEY, SCHREIBEN_SATZ_MAX_TOKENS,
+    SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -358,6 +359,58 @@ async fn arbeit<T: Transport>(
     stand
 }
 
+/// The way to the AI for one call: the subscription's engine or the key, with the model and
+/// effort of the call. Chosen the same for the quick rounds and for „Überdenken“.
+enum Weg {
+    #[cfg(feature = "abo-motor")]
+    Abo(crate::abo_motor::AboTransport),
+    Api(Client),
+}
+
+/// Takes the tutor's slot and picks the connection of the guided tutor. `gruendlich`: the normal
+/// model instead of the fast one (the one call over the whole text may be slower and better).
+/// The text of an `Err` is for the coach line.
+#[cfg_attr(not(feature = "abo-motor"), allow(unused_variables))]
+async fn weg_waehlen(
+    app: &AppHandle,
+    tutor: &TutorState,
+    gruendlich: bool,
+    max_tokens: u32,
+) -> Result<Weg, String> {
+    let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
+    let modell = if gruendlich {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    };
+    let aufwand = if gruendlich { "medium" } else { "low" };
+    #[cfg(feature = "abo-motor")]
+    if v.art == ART_ABO {
+        let daten = crate::sicherung::daten_ordner(app)?;
+        return Ok(Weg::Abo(crate::abo_motor::AboTransport::neu(
+            &modell,
+            aufwand,
+            &daten,
+            std::sync::Arc::clone(&tutor.abo),
+        )));
+    }
+    if v.art == ART_ABO {
+        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
+    }
+    let key = verbindungen::key(&v, false)
+        .await?
+        .ok_or_else(|| OHNE_KEY.to_string())?;
+    let konfig = Konfig {
+        modell,
+        max_tokens,
+        aufwand: aufwand.into(),
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig).map_err(|e| e.to_string())?;
+    drop(key);
+    Ok(Weg::Api(client.mit_verbindung(Some(v.id.clone()))))
+}
+
 /// The AI work of the coach, one round, on the connection of the guided tutor with its fast
 /// model (subscription or API). It shares the tutor's slot: while the tutor talks, this waits and
 /// says so. Never an `Err`: a missing connection or budget is a line in the coach, not a failure.
@@ -385,53 +438,160 @@ pub async fn schreiben_ki(
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
     let liste = liste_von(&app, &state).0.is_some();
-    let v = match verbindungen::fuer(&app, Tutor::Gefuehrt) {
-        Ok(v) => v,
+    let weg = match weg_waehlen(&app, &tutor, false, SCHREIBEN_SATZ_MAX_TOKENS).await {
+        Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
-    let modell = v.modelle.schnell.clone();
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = match crate::sicherung::daten_ordner(&app) {
-            Ok(d) => d,
-            Err(e) => return Ok(fehler(e)),
-        };
-        let motor = crate::abo_motor::AboTransport::neu(
-            &modell,
-            "low",
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        );
-        return Ok(arbeit(
-            &motor, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
-        )
-        .await);
-    }
-    if v.art == ART_ABO {
-        return Ok(fehler(
-            "Das Abo gibt es in dieser Fassung der App nicht.".into(),
-        ));
-    }
-    let key = match verbindungen::key(&v, false).await {
-        Ok(Some(k)) => k,
-        Ok(None) => return Ok(fehler(OHNE_KEY.to_string())),
+    Ok(match &weg {
+        #[cfg(feature = "abo-motor")]
+        Weg::Abo(t) => {
+            arbeit(
+                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+            )
+            .await
+        }
+        Weg::Api(t) => {
+            arbeit(
+                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+            )
+            .await
+        }
+    })
+}
+
+/// What „Überdenken“ brought back, or why it could not: the remarks and moves go to the page, the
+/// verdicts on the points of the assignment are in the log already.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct UeberdenkenStand {
+    pub ergebnis: Option<Ueberdacht>,
+    pub kosten_usd: f64,
+    pub fehler: Option<String>,
+}
+
+/// „Überdenken“: the whole text, only on his click, with the assignment of the text if it has one
+/// (`id` is the text). One paid call; the points' verdicts are written as `auftrag_geprueft` for
+/// the saved version of the text, so a text that changed since counts as outdated.
+#[tauri::command]
+pub async fn schreiben_ueberdenken(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    id: String,
+    text: String,
+) -> Result<UeberdenkenStand, String> {
+    let fehler = |m: String| UeberdenkenStand {
+        fehler: Some(m),
+        ..UeberdenkenStand::default()
+    };
+    let Ok(vault) = aktueller_vault(&app_state) else {
+        return Ok(fehler("Es ist kein Vault offen.".into()));
+    };
+    let notiz: lern_core::Id = id
+        .parse()
+        .map_err(|_| "Das ist keine Text-ID.".to_string())?;
+    let Ok(_belegt) = tutor.panel.belege() else {
+        return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
+    };
+    let weg = match weg_waehlen(&app, &tutor, true, SCHREIBEN_UEBERDENKEN_MAX_TOKENS).await {
+        Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
-    let konfig = Konfig {
-        modell,
-        max_tokens: SCHREIBEN_SATZ_MAX_TOKENS,
-        aufwand: "low".into(),
-        ..Konfig::default()
+    Ok(match &weg {
+        #[cfg(feature = "abo-motor")]
+        Weg::Abo(t) => ueberdenken_lauf(t, &vault, notiz, &text).await,
+        Weg::Api(t) => ueberdenken_lauf(t, &vault, notiz, &text).await,
+    })
+}
+
+/// The call itself and its log line, apart from the connection.
+async fn ueberdenken_lauf<T: Transport>(
+    t: &T,
+    vault: &lern_core::Vault,
+    notiz: lern_core::Id,
+    text: &str,
+) -> UeberdenkenStand {
+    let fehler = |m: String| UeberdenkenStand {
+        fehler: Some(m),
+        ..UeberdenkenStand::default()
     };
-    let client = match Client::neu(&key, konfig) {
-        Ok(c) => c.mit_verbindung(Some(v.id.clone())),
-        Err(e) => return Ok(fehler(e.to_string())),
+    let auftrag = match schreiben::auftrag::lesen(vault, notiz) {
+        Ok(a) => a,
+        Err(e) => return fehler(e.to_string()),
     };
-    drop(key);
-    Ok(arbeit(
-        &client, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+    let frage = match Ueberdenken::neu(vault, text, auftrag.as_ref().map(|a| &a.inhalt)) {
+        Ok(f) => f,
+        Err(e) => return fehler(e.to_string()),
+    };
+    match schreiben_ueberdenken_ki(t, vault, &frage).await {
+        Ok(r) => {
+            // The verdicts belong to the version of the text that is saved; a failed log line must
+            // not take the remarks away from him.
+            if let Some(a) = auftrag.filter(|_| !r.ergebnis.punkte.is_empty()) {
+                let stand = lern_core::notizen::lesen(vault, notiz)
+                    .ok()
+                    .map(|s| s.stand);
+                let _ = schreiben::eintragen(
+                    vault,
+                    &Ereignis::AuftragGeprueft {
+                        notiz,
+                        auftrag: a.id,
+                        punkte: r.ergebnis.punkte.clone(),
+                        stand,
+                    },
+                );
+            }
+            UeberdenkenStand {
+                ergebnis: Some(r.ergebnis),
+                kosten_usd: r.kosten_usd,
+                fehler: None,
+            }
+        }
+        Err(TutorFehler::ProbeUngueltig { kosten_usd, .. }) => UeberdenkenStand {
+            kosten_usd,
+            fehler: Some(
+                "Die Antwort der KI war nicht zu gebrauchen. Versuch es noch einmal.".into(),
+            ),
+            ..UeberdenkenStand::default()
+        },
+        Err(e) => fehler(e.to_string()),
+    }
+}
+
+/// After a sentence moved: which of the given places (UTF-16, in the text as it is now) start a
+/// sentence that leans on the one before it. A fixed list, no AI.
+#[tauri::command]
+pub fn schreiben_anschluss(text: String, stellen: Vec<u32>) -> Vec<schreiben::Anschluss> {
+    schreiben::connectors_at(&text, &stellen)
+}
+
+/// How the durchgang ended, as the log wants it: counts of what he did with the remarks and moves.
+/// Written when the text is closed or thought over again (`docs/format/schreiben.md`).
+#[tauri::command]
+pub fn schreiben_ueberdacht_logge(
+    app_state: State<'_, AppState>,
+    id: String,
+    anmerkungen: u32,
+    vorschlaege: u32,
+    angenommen: u32,
+    abgelehnt: u32,
+    selbst_geloest: u32,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&app_state)?;
+    let notiz = id
+        .parse()
+        .map_err(|_| "Das ist keine Text-ID.".to_string())?;
+    schreiben::eintragen(
+        &vault,
+        &Ereignis::Ueberdacht {
+            notiz,
+            anmerkungen,
+            vorschlaege,
+            angenommen,
+            abgelehnt,
+            selbst_geloest,
+        },
     )
-    .await)
+    .map_err(|e| e.to_string())
 }
 
 /// The own words of this vault (the log), sorted, for Einstellungen › Schreiben.
@@ -737,5 +897,64 @@ mod tests {
             log.push_str(&std::fs::read_to_string(e.unwrap().path()).unwrap());
         }
         assert!(log.contains("schreiben_woerter") && log.contains("schreiben_satz"));
+    }
+
+    #[test]
+    fn ueberdenken_returns_remarks_and_logs_the_verdicts_of_the_assignment() {
+        use lern_core::schreiben::auftrag::{self, AuftragInhalt};
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let notiz = lern_core::notizen::anlegen(&v, "Hausübung", None, &[], &[])
+            .unwrap()
+            .id;
+        let text = "Der Effekt ist zu klein. Die Messung lief zwei Stunden.";
+        let stand = lern_core::notizen::lesen(&v, notiz).unwrap().stand;
+        lern_core::notizen::speichern(&v, notiz, text, &stand).unwrap();
+        let inhalt = AuftragInhalt {
+            aufgabe: "Beschreibe die Messung.".into(),
+            punkte: vec!["Dauer nennen".into()],
+            woerter_min: None,
+            woerter_max: None,
+            faellig: None,
+        };
+        let a = auftrag::schreiben(&v, notiz, &inhalt, None).unwrap();
+        let f = Fake(Mutex::new(vec![(
+            "ueberdenken",
+            serde_json::json!({
+                "anmerkungen": [{"stelle": "Der Effekt ist zu klein.", "was": "Nicht präzise.", "warum": "Keine Zahl.", "tun": "Nenne die Größe.", "fassung": "Der Effekt beträgt 3 Prozent."}],
+                "verschiebungen": [],
+                "punkte": [{"punkt": "Dauer nennen", "stand": "erfuellt"}],
+            }),
+        )]));
+        let r = tauri::async_runtime::block_on(ueberdenken_lauf(&f, &v, notiz, text));
+        assert_eq!(r.fehler, None);
+        let e = r.ergebnis.unwrap();
+        assert_eq!(e.anmerkungen.len(), 1);
+        assert_eq!((e.anmerkungen[0].at, e.anmerkungen[0].len), (0, 24));
+        assert_eq!(e.anmerkungen[0].fassung, "Der Effekt beträgt 3 Prozent.");
+        assert!(r.kosten_usd > 0.0);
+        // The verdict is in the log, for the saved version of the text.
+        let st = auftrag::stand(&v, notiz).unwrap().unwrap();
+        assert_eq!(st.auftrag.id, a.id);
+        assert_eq!(
+            st.punkte[0].stand,
+            Some(lern_core::schreiben::PunktStand::Erfuellt)
+        );
+        assert!(!st.punkte[0].veraltet);
+    }
+
+    #[test]
+    fn ueberdenken_of_an_empty_text_says_so_and_asks_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let notiz = lern_core::notizen::anlegen(&v, "Leer", None, &[], &[])
+            .unwrap()
+            .id;
+        let f = Fake(Mutex::new(vec![]));
+        let r = tauri::async_runtime::block_on(ueberdenken_lauf(&f, &v, notiz, "  "));
+        assert!(r.ergebnis.is_none());
+        assert!(r.fehler.is_some());
     }
 }

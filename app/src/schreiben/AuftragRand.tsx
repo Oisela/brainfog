@@ -1,0 +1,288 @@
+import { useEffect, useState } from "react";
+import {
+  schreibenAuftragSpeichern,
+  schreibenAuftragTexte,
+  schreibenAuftragUebernehmen,
+  schreibenPunkteVorschlagen,
+  schreibenUeben,
+  type SchreibAuftragInhalt,
+  type SchreibAuftragStand,
+  type SchreibUebWort,
+} from "./api";
+
+/** "25. 1. 2027" from "2027-01-25"; anything else as it is. */
+export function faelligWort(iso: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
+  return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : (iso ?? "");
+}
+
+/** "300 bis 800 Wörter ohne Literaturverzeichnis", or what is given; `null` without limits. */
+export function grenzenText(min: number | null, max: number | null): string | null {
+  if (min === null && max === null) return null;
+  const wo = min !== null && max !== null ? `${min} bis ${max}` : min !== null ? `mindestens ${min}` : `höchstens ${max}`;
+  return `${wo} Wörter ohne Literaturverzeichnis`;
+}
+
+const HAKEN = (
+  <svg className="gl ok" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M2.5 8.6 6.4 12.4 13.5 3.6" />
+  </svg>
+);
+const KREIS = (
+  <svg className="gl" viewBox="0 0 16 16" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5" />
+  </svg>
+);
+
+function Punkt({ ok, was, stand }: { ok: boolean; was: string; stand: React.ReactNode }) {
+  return (
+    <div className="auftrag-punkt" data-testid="auftrag-punkt" data-ok={ok}>
+      {ok ? HAKEN : KREIS}
+      <span>
+        {was}
+        <small>{stand}</small>
+      </span>
+    </div>
+  );
+}
+
+/** What one point says about itself: checked by „Überdenken“ (A4) or not yet. */
+function standText(p: SchreibAuftragStand["punkte"][number]): string {
+  const alt = p.veraltet ? " (der Text hat sich seitdem geändert)" : "";
+  switch (p.stand) {
+    case "erfuellt":
+      return `erfüllt${alt}`;
+    case "offen":
+      return `fehlt noch${p.frage ? `: ${p.frage}` : ""}${alt}`;
+    case "unklar":
+      return `unklar${p.frage ? `: ${p.frage}` : ""}${alt}`;
+    default:
+      return "noch nicht geprüft";
+  }
+}
+
+interface AuftragProps {
+  /** The title of the text, for the line under the heading. */
+  titel: string;
+  stand: SchreibAuftragStand | null;
+  onAendern: () => void;
+}
+
+/** The assignment at the margin: where every point stands, the count from the app. */
+export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
+  const grenzen = stand && grenzenText(stand.auftrag.woerter_min, stand.auftrag.woerter_max);
+  return (
+    <section className="schreiben-rand-inhalt" data-testid="auftrag">
+      <h2>Auftrag</h2>
+      {stand ? (
+        <>
+          <p className="leise klein">
+            {titel}
+            {stand.auftrag.faellig ? `, fällig am ${faelligWort(stand.auftrag.faellig)}` : ""}
+          </p>
+          {stand.punkte.map((p) => (
+            <Punkt key={p.punkt} ok={p.stand === "erfuellt"} was={p.punkt} stand={standText(p)} />
+          ))}
+          {grenzen && (
+            <Punkt
+              ok={stand.woerter_erfuellt === true}
+              was={grenzen}
+              stand={`${stand.woerter.without_references} Wörter, zählt die App`}
+            />
+          )}
+        </>
+      ) : (
+        <p className="leise klein">Zu diesem Text gibt es noch keinen Auftrag.</p>
+      )}
+      <div className="auftrag-knoepfe">
+        <button type="button" onClick={onAendern}>
+          {stand ? "Punkte ändern" : "Auftrag anlegen"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+interface AnlegenProps {
+  /** The text the assignment belongs to, and the title the others are listed with. */
+  text: string;
+  stand: SchreibAuftragStand | null;
+  /** The titles by ID of the texts that can lend their points. */
+  titelVon: (id: string) => string;
+  onFertig: () => void;
+}
+
+const zahl = (s: string): number | null => (s.trim() === "" ? null : Number(s));
+
+/** „Auftrag anlegen“: the task as he got it, the points (proposed, changed, removed), the limits. */
+export function AuftragAnlegen({ text, stand, titelVon, onFertig }: AnlegenProps) {
+  const alt = stand?.auftrag ?? null;
+  const [aufgabe, setAufgabe] = useState(alt?.aufgabe ?? "");
+  const [punkte, setPunkte] = useState<string[]>(alt?.punkte ?? []);
+  const [min, setMin] = useState(alt?.woerter_min?.toString() ?? "");
+  const [max, setMax] = useState(alt?.woerter_max?.toString() ?? "");
+  const [faellig, setFaellig] = useState(alt?.faellig ?? "");
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const [andere, setAndere] = useState<string[] | null>(null);
+
+  async function vorschlagen() {
+    setFehler(null);
+    setLaeuft(true);
+    try {
+      const a = await schreibenPunkteVorschlagen(aufgabe);
+      if (a.fehler) setFehler(a.fehler);
+      else setPunkte((alte) => [...alte, ...a.punkte.filter((p) => !alte.includes(p))]);
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  async function speichern() {
+    setFehler(null);
+    const inhalt: SchreibAuftragInhalt = {
+      aufgabe,
+      punkte: punkte.map((p) => p.trim()).filter(Boolean),
+      woerter_min: zahl(min),
+      woerter_max: zahl(max),
+      faellig: faellig.trim() === "" ? null : faellig.trim(),
+    };
+    try {
+      await schreibenAuftragSpeichern(text, inhalt, alt?.stand ?? null);
+      onFertig();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  async function uebernehmen(von: string) {
+    setFehler(null);
+    try {
+      await schreibenAuftragUebernehmen(von, text);
+      onFertig();
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  async function zeigeAndere() {
+    try {
+      setAndere((await schreibenAuftragTexte()).filter((id) => id !== text));
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  return (
+    <section className="schreiben-rand-inhalt" data-testid="auftrag-anlegen">
+      <h2>Auftrag anlegen</h2>
+      <label className="leise klein" htmlFor="auftrag-aufgabe">
+        Die Aufgabe, so wie du sie bekommen hast:
+      </label>
+      <textarea id="auftrag-aufgabe" rows={6} value={aufgabe} onChange={(e) => setAufgabe(e.target.value)} />
+      <div className="auftrag-knoepfe">
+        <button type="button" disabled={laeuft || aufgabe.trim() === ""} onClick={() => void vorschlagen()}>
+          {laeuft ? "Schlägt vor …" : "Punkte vorschlagen"}
+        </button>
+      </div>
+      {punkte.map((p, i) => (
+        <div key={i} className="auftrag-punkt-zeile" data-testid="auftrag-punkt-zeile">
+          <input
+            aria-label={`Punkt ${i + 1}`}
+            value={p}
+            onChange={(e) => setPunkte(punkte.map((x, j) => (j === i ? e.target.value : x)))}
+          />
+          <button type="button" className="verweis" onClick={() => setPunkte(punkte.filter((_, j) => j !== i))}>
+            Entfernen
+          </button>
+        </div>
+      ))}
+      <div className="auftrag-knoepfe">
+        <button type="button" className="verweis" onClick={() => setPunkte([...punkte, ""])}>
+          Punkt dazu
+        </button>
+        {!alt && (
+          <button type="button" className="verweis" onClick={() => void zeigeAndere()}>
+            Aus einem anderen Text übernehmen
+          </button>
+        )}
+      </div>
+      {andere && (
+        <div className="auftrag-andere" data-testid="auftrag-andere">
+          {andere.length === 0 && <p className="leise klein">Noch kein anderer Text hat einen Auftrag.</p>}
+          {andere.map((id) => (
+            <button key={id} type="button" className="verweis" onClick={() => void uebernehmen(id)}>
+              {titelVon(id)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="auftrag-grenzen">
+        <label>
+          Wörter von{" "}
+          <input aria-label="Wörter von" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} />
+        </label>
+        <label>
+          bis <input aria-label="Wörter bis" inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} />
+        </label>
+        <label>
+          fällig <input aria-label="Fällig am" type="date" value={faellig} onChange={(e) => setFaellig(e.target.value)} />
+        </label>
+      </div>
+      {fehler && (
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+      <div className="auftrag-knoepfe">
+        <button type="button" className="primaer" onClick={() => void speichern()}>
+          Speichern
+        </button>
+        <button type="button" onClick={onFertig}>
+          Abbrechen
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** "3 mal", "2 mal, 1 mal mit Lösung". */
+export function malText(w: SchreibUebWort): string {
+  return w.mit_loesung > 0 ? `${w.mal} mal, ${w.mit_loesung} mal mit Lösung` : `${w.mal} mal`;
+}
+
+/** „Wörter zum Üben“ at the margin: computed from the log, never stored. */
+export function UebenListe({ liste }: { liste: SchreibUebWort[] | null }) {
+  return (
+    <section className="schreiben-rand-inhalt" data-testid="ueben">
+      <h2>Wörter zum Üben</h2>
+      {liste?.length === 0 && <p className="leise klein">Noch keine. Ein repariertes Wort steht danach hier.</p>}
+      <div className="auftrag-liste">
+        {(liste ?? []).map((w) => (
+          <div key={`${w.falsch}→${w.richtig}`} data-testid="ueben-wort">
+            {w.falsch} → {w.richtig}
+            <small>{malText(w)}</small>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The list for the margin and its length for the coach line. */
+export function useUeben(offen: boolean, version: number): SchreibUebWort[] | null {
+  const [liste, setListe] = useState<SchreibUebWort[] | null>(null);
+  useEffect(() => {
+    let lebt = true;
+    schreibenUeben().then(
+      (l) => lebt && setListe(l),
+      () => lebt && setListe(null),
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [offen, version]);
+  return liste;
+}

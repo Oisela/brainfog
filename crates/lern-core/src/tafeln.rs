@@ -101,6 +101,9 @@ pub struct Tafel {
     pub geruest: Option<u64>,
     /// The folder, relative to the vault with `/`.
     pub ordner: String,
+    /// The number of the version in the folder: 1 for a tafel never carried on, `n + 1` after
+    /// each `fortschreiben`. The older ones lie in `verlauf/<n>/`.
+    pub fassung: u64,
 }
 
 /// A tafel to show: the markup goes into the frame page, `skript` is loaded from its file.
@@ -145,6 +148,30 @@ pub struct Neu {
     text: String,
     skript: String,
     daten: Option<String>,
+    /// Set when it carries on a tafel that exists: the version it puts in the place of.
+    ersetzt: Option<u64>,
+}
+
+/// What a tafel that exists is carried on with.
+#[derive(Debug, Clone, Copy)]
+pub enum Aenderung<'a> {
+    /// The whole page anew, or the data of its template.
+    Neu(Quelle<'a>),
+    /// A fragment of HTML behind the markup; its scripts go behind the old ones.
+    Anhaengen(&'a str),
+    /// One passage of the markup, which must stand there exactly once, for another.
+    Ersetzen { alt: &'a str, neu: &'a str },
+}
+
+/// The most versions one tafel keeps: beyond this a new tafel is the better start.
+pub const MAX_FASSUNGEN: u64 = 50;
+
+/// What a tafel carried on keeps of the old one.
+struct Bestand {
+    id: Id,
+    ordner: String,
+    erstellt: String,
+    fassung: u64,
 }
 
 impl Neu {
@@ -174,6 +201,97 @@ pub fn neu(
     thema: Option<&str>,
     knoten: &[String],
     jetzt: DateTime<FixedOffset>,
+) -> Result<Neu> {
+    bauen(vault, titel, quelle, thema, knoten, jetzt, None)
+}
+
+/// Carries on a tafel that exists: the same `id`, folder and start, the next `fassung`. The old
+/// version moves to `verlauf/<n>/` when it is written. Checks everything like a new tafel and
+/// writes nothing.
+pub fn fortschreiben(
+    vault: &Vault,
+    id: &str,
+    titel: Option<&str>,
+    aenderung: Aenderung<'_>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Neu> {
+    let alt = lesen(vault, id)?;
+    let t = &alt.tafel;
+    if t.fassung >= MAX_FASSUNGEN {
+        return Err(abgelehnt(format!(
+            "Die Tafel hat schon {MAX_FASSUNGEN} Fassungen. Eine neue Tafel anlegen."
+        )));
+    }
+    let skript = match &alt.skript {
+        Some(p) => std::fs::read_to_string(p).map_err(io(p))?,
+        None => String::new(),
+    };
+    // The markup stays whole and its scripts come first, so a fragment's scripts follow them.
+    let weiter = |markup: &str| {
+        if t.vorlage.is_some() || t.geruest.is_some() {
+            return Err(abgelehnt(
+                "Eine Tafel aus einer Vorlage oder eine Erklärkachel lässt sich nicht stückweise ändern: die ganze Seite (`html`) oder neue `daten` schicken.",
+            ));
+        }
+        let skript = if skript.is_empty() {
+            String::new()
+        } else {
+            format!("<script>{skript}</script>\n")
+        };
+        Ok(format!("{skript}{markup}"))
+    };
+    let seite;
+    let quelle = match aenderung {
+        Aenderung::Neu(q) => q,
+        Aenderung::Anhaengen(f) => {
+            seite = weiter(&format!("{}\n{f}", alt.html.trim_end()))?;
+            Quelle::Html(&seite)
+        }
+        Aenderung::Ersetzen { alt: von, neu } => {
+            let n = if von.is_empty() {
+                0
+            } else {
+                alt.html.matches(von).count()
+            };
+            if n != 1 {
+                return Err(abgelehnt(format!(
+                    "`ersetze.alt` muss genau einmal im Text der Tafel stehen, steht aber {n}-mal da."
+                )));
+            }
+            seite = weiter(&alt.html.replacen(von, neu, 1))?;
+            Quelle::Html(&seite)
+        }
+    };
+    let bestand = Bestand {
+        id: ordner_id_aus(&t.id)?,
+        ordner: t.ordner.clone(),
+        erstellt: t.erstellt.clone(),
+        fassung: t.fassung + 1,
+    };
+    bauen(
+        vault,
+        titel.unwrap_or(&t.titel),
+        quelle,
+        t.thema.as_deref(),
+        &t.knoten,
+        jetzt,
+        Some(bestand),
+    )
+}
+
+fn ordner_id_aus(id: &str) -> Result<Id> {
+    id.parse()
+        .map_err(|_| abgelehnt("Die Tafel hat keine gültige `id`."))
+}
+
+fn bauen(
+    vault: &Vault,
+    titel: &str,
+    quelle: Quelle<'_>,
+    thema: Option<&str>,
+    knoten: &[String],
+    jetzt: DateTime<FixedOffset>,
+    bestand: Option<Bestand>,
 ) -> Result<Neu> {
     let titel = titel.trim();
     if titel.is_empty() || titel.chars().count() > MAX_TITEL || titel.chars().any(char::is_control)
@@ -235,10 +353,17 @@ pub fn neu(
         .map(|k| objekt_id(vault, k.trim(), "knoten", "Knoten"))
         .collect::<Result<Vec<_>>>()?;
 
-    let id = Id::new();
-    let erstellt = jetzt.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let jetzt_text = jetzt.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let (id, erstellt, fassung) = match &bestand {
+        Some(b) => (b.id, b.erstellt.clone(), b.fassung),
+        None => (Id::new(), jetzt_text.clone(), 1),
+    };
     let mut doc = Document::new(id, TYP, titel);
     doc.set("erstellt", erstellt.clone());
+    if fassung > 1 {
+        doc.set("fassung", fassung);
+        doc.set("geaendert", jetzt_text);
+    }
     if let Some(t) = &thema {
         doc.set("thema", t.clone());
     }
@@ -271,13 +396,18 @@ pub fn neu(
             erstellt,
             thema,
             knoten,
-            ordner: format!("{ORDNER}/{id}-{}", slug(titel)),
+            ordner: bestand.as_ref().map_or_else(
+                || format!("{ORDNER}/{id}-{}", slug(titel)),
+                |b| b.ordner.clone(),
+            ),
             vorlage: vorlage.as_ref().map(|(k, _)| k.clone()),
             geruest: geruest.then_some(crate::erklaer::GERUEST),
+            fassung,
         },
         text,
         skript,
         daten: vorlage.map(|(_, d)| d),
+        ersetzt: bestand.map(|b| b.fassung - 1),
     })
 }
 
@@ -353,6 +483,9 @@ fn objekt_id(vault: &Vault, text: &str, typ: &str, wort: &str) -> Result<String>
 /// Writes a checked tafel as a whole: both files go into a hidden folder that then takes its
 /// place, so a crash leaves no half tafel the app would try to show.
 pub fn schreiben(vault: &Vault, neu: &Neu) -> Result<Tafel> {
+    if let Some(alt) = neu.ersetzt {
+        return fortschreiben_schreiben(vault, neu, alt);
+    }
     let bau = vault.path(ORDNER).join(format!(".neu-{}", neu.tafel.id));
     let ziel = vault.root().join(&neu.tafel.ordner);
     let gebaut = write_atomic(&bau.join(DATEI), neu.text.as_bytes())
@@ -369,6 +502,36 @@ pub fn schreiben(vault: &Vault, neu: &Neu) -> Result<Tafel> {
         let _ = std::fs::remove_dir_all(&bau);
     }
     gebaut.map(|()| neu.tafel.clone())
+}
+
+/// Carries on a tafel in its folder: the old files go to `verlauf/<alt>/` first, then the new
+/// ones take their place, `tafel.md` last, so a break leaves the old page with its old name.
+fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> {
+    let ziel = vault.root().join(&neu.tafel.ordner);
+    let verlauf = ziel.join("verlauf").join(alt.to_string());
+    if !verlauf.exists() {
+        for name in [DATEI, SKRIPT, DATEN] {
+            let quelle = ziel.join(name);
+            if echte_datei(&quelle) {
+                let inhalt = std::fs::read(&quelle).map_err(io(&quelle))?;
+                write_atomic(&verlauf.join(name), &inhalt)?;
+            }
+        }
+    }
+    let ersetze = |name: &str, inhalt: Option<&str>| -> Result<()> {
+        let pfad = ziel.join(name);
+        match inhalt {
+            Some(i) => write_atomic(&pfad, i.as_bytes()),
+            None => match std::fs::remove_file(&pfad) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(&pfad)(e)),
+                _ => Ok(()),
+            },
+        }
+    };
+    ersetze(SKRIPT, Some(neu.skript.as_str()).filter(|s| !s.is_empty()))?;
+    ersetze(DATEN, neu.daten.as_deref())?;
+    ersetze(DATEI, Some(&neu.text))?;
+    Ok(neu.tafel.clone())
 }
 
 /// The tafels of the vault, the newest first; with `thema` only those of this topic. One without
@@ -535,6 +698,7 @@ fn eintrag(ordner: &Path, doc: &Document, vault: &Vault) -> Tafel {
         },
         vorlage: text("vorlage"),
         geruest: doc.meta.get("geruest").and_then(Value::as_u64),
+        fassung: doc.meta.get("fassung").and_then(Value::as_u64).unwrap_or(1),
         ordner: rel.to_string_lossy().replace('\\', "/"),
     }
 }
@@ -667,6 +831,13 @@ fn pruefe_ordner(ordner: &Path) -> (Option<Document>, Vec<(&'static str, Befund)
     }
     if finde_tag(&doc.body.to_ascii_lowercase(), "<script", 0).is_some() {
         fehler.push(format!("Skripte stehen in {SKRIPT}, nicht in {DATEI}."));
+    }
+    if doc
+        .meta
+        .get("fassung")
+        .is_some_and(|f| f.as_u64().is_none_or(|n| n < 1))
+    {
+        fehler.push("`fassung` ist eine ganze Zahl ab 1.".into());
     }
     let geruest = doc.meta.get("geruest");
     if let Some(g) = geruest {

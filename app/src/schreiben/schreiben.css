@@ -54,7 +54,12 @@
 }
 
 /* ---- The page ---- */
-.schreiben > .notiz-seite {
+.schreiben-flaeche {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.schreiben-flaeche > .notiz-seite {
   flex: 1;
   max-width: none;
   margin: 0;
@@ -153,6 +158,33 @@
   text-decoration: underline dashed var(--x5) 2px;
   text-underline-offset: 5px;
 }
+/* A remark of „Überdenken“: a solid line, the fourth kind (feature 5). */
+.schreib-anmerkung {
+  text-decoration: underline solid var(--accent) 2px;
+  text-underline-offset: 5px;
+}
+/* A sentence the coach would move: a dot where it is and a dot where it would go, a line between
+   them in the margin, so it never runs through the text. */
+.schreib-punkt {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--s1);
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+.schreib-linien {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.schreib-linie {
+  position: absolute;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+}
 /* The spot he is writing anew, as in the design (aussehen.html, `.wahl-m`). */
 .schreib-dran {
   background: var(--accent);
@@ -175,4 +207,79 @@
   background: var(--sheet);
   border: 1px solid var(--rule-stark);
   border-radius: var(--r-xs);
+}
+
+/* ---- The margin (A5): the assignment and the words to practise, beside the page ---- */
+.schreiben-rand {
+  flex: none;
+  width: min(360px, 40%);
+  overflow-y: auto;
+  padding: var(--s4);
+  border-left: 1px solid var(--rule);
+  background: var(--paper);
+}
+.schreiben-rand-inhalt {
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+}
+.schreiben-rand-inhalt h2 {
+  margin: 0;
+}
+.auftrag-punkt {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+}
+.auftrag-punkt small {
+  display: block;
+  color: var(--muted);
+}
+.auftrag-punkt .gl {
+  flex: none;
+  width: var(--s4);
+  height: var(--s4);
+  margin-top: var(--s1);
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+}
+.auftrag-punkt .gl.ok {
+  stroke: var(--ok);
+}
+.auftrag-knoepfe,
+.auftrag-grenzen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+.auftrag-grenzen input {
+  width: 6ch;
+}
+.auftrag-punkt-zeile {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+.auftrag-punkt-zeile input {
+  flex: 1;
+  min-width: 0;
+}
+.schreiben-rand textarea {
+  width: 100%;
+  resize: vertical;
+}
+.auftrag-andere {
+  display: grid;
+  gap: var(--s1);
+  justify-items: start;
+}
+.auftrag-liste {
+  display: grid;
+  gap: var(--s2);
+}
+.auftrag-liste small {
+  display: block;
+  color: var(--muted);
 }

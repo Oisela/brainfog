@@ -873,6 +873,150 @@ fn a_stamp_sized_tile_and_a_determinant_called_matrix_are_sent_back_with_the_way
     assert!(matrix_hinweis("Drehmatrix", r"$\lvert v \rvert$").is_none());
 }
 
+fn gelesen(v: &Vault, id: &str) -> Inhalt {
+    lesen(v, id).unwrap()
+}
+
+#[test]
+fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
+    let (_d, v, thema, knoten) = vault();
+    let n = neu(
+        &v,
+        "Gitter",
+        Quelle::Html("<p>Schritt 1</p><script>const a = 1</script>"),
+        Some(thema.as_str()),
+        std::slice::from_ref(&knoten),
+        jetzt(),
+    )
+    .unwrap();
+    let t = schreiben(&v, &n).unwrap();
+    assert_eq!(t.fassung, 1);
+    let spaeter = DateTime::parse_from_rfc3339("2026-11-09T19:00:00+01:00").unwrap();
+
+    // A step behind the markup: its script follows the old one.
+    let f = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        Aenderung::Anhaengen("<p>Schritt 2</p><script>const b = 2</script>"),
+        spaeter,
+    )
+    .unwrap();
+    assert_eq!(
+        v.path(ORDNER).read_dir().unwrap().count(),
+        1,
+        "a dry run writes nothing"
+    );
+    let t2 = schreiben(&v, &f).unwrap();
+    assert_eq!(
+        (t2.id.as_str(), t2.fassung, t2.ordner.as_str()),
+        (t.id.as_str(), 2, t.ordner.as_str())
+    );
+    let i = gelesen(&v, &t.id);
+    assert!(i.html.contains("Schritt 1") && i.html.contains("Schritt 2"));
+    let js = std::fs::read_to_string(i.skript.unwrap()).unwrap();
+    assert!(
+        js.find("const a").unwrap() < js.find("const b").unwrap(),
+        "{js}"
+    );
+    assert_eq!(i.tafel.erstellt, "2026-11-09T18:00:00+01:00");
+    assert_eq!(
+        (i.tafel.thema.as_deref(), i.tafel.knoten.clone()),
+        (Some(thema.as_str()), vec![knoten.clone()])
+    );
+    let doc = frontmatter::read(&v.root().join(&t.ordner).join(DATEI)).unwrap();
+    assert_eq!(doc.get_str("geaendert"), Some("2026-11-09T19:00:00+01:00"));
+    // Version 1 lies in the history, whole.
+    let alt = v.root().join(&t.ordner).join("verlauf/1");
+    assert!(std::fs::read_to_string(alt.join(DATEI))
+        .unwrap()
+        .contains("Schritt 1"));
+    assert!(!std::fs::read_to_string(alt.join(DATEI))
+        .unwrap()
+        .contains("Schritt 2"));
+    assert!(std::fs::read_to_string(alt.join(SKRIPT))
+        .unwrap()
+        .contains("const a"));
+
+    // One passage for another; it has to stand there exactly once.
+    let ersetzt = |alt: &str| {
+        fortschreiben(
+            &v,
+            &t.id,
+            Some("Gitter II"),
+            Aenderung::Ersetzen {
+                alt,
+                neu: "<p>Schritt 1, besser</p>",
+            },
+            spaeter,
+        )
+    };
+    assert!(ersetzt("<p>Schritt 9</p>")
+        .unwrap_err()
+        .to_string()
+        .contains("0-mal"));
+    assert!(ersetzt("").unwrap_err().to_string().contains("0-mal"));
+    let t3 = schreiben(&v, &ersetzt("<p>Schritt 1</p>").unwrap()).unwrap();
+    assert_eq!((t3.fassung, t3.titel.as_str()), (3, "Gitter II"));
+    assert!(gelesen(&v, &t.id).html.contains("besser"));
+    assert!(v.root().join(&t.ordner).join("verlauf/2").is_dir());
+
+    // The whole page anew drops the script; the list shows one tafel with the newest version.
+    let neu_ganz = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        Aenderung::Neu(Quelle::Html("<p>ganz neu</p>")),
+        spaeter,
+    )
+    .unwrap();
+    schreiben(&v, &neu_ganz).unwrap();
+    let i = gelesen(&v, &t.id);
+    assert!(i.skript.is_none() && i.html.contains("ganz neu"));
+    let liste = liste(&v, None).unwrap();
+    assert_eq!((liste.len(), liste[0].fassung), (1, 4));
+    let (_, befunde) = pruefe(&v).unwrap();
+    assert!(befunde.is_empty(), "{befunde:?}");
+}
+
+#[test]
+fn a_refused_change_leaves_the_tafel_as_it_was() {
+    let (_d, v, _t, _k) = vault();
+    let t = schreiben(&v, &neu_html(&v, "<p>eins</p>").unwrap()).unwrap();
+    let e = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        Aenderung::Anhaengen("<script src=\"https://x/y.js\"></script>"),
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("<script src"), "{e}");
+    assert_eq!(gelesen(&v, &t.id).tafel.fassung, 1);
+    assert!(!v.root().join(&t.ordner).join("verlauf").exists());
+    let e = fortschreiben(
+        &v,
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        None,
+        Aenderung::Anhaengen("<p>x</p>"),
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("Keine Tafel"), "{e}");
+    // A bad `fassung` is a finding of `lern pruefe`.
+    let datei = v.root().join(&t.ordner).join(DATEI);
+    let text =
+        std::fs::read_to_string(&datei)
+            .unwrap()
+            .replacen("schema: 1", "schema: 1\nfassung: 0", 1);
+    std::fs::write(&datei, text).unwrap();
+    assert!(pruefe(&v)
+        .unwrap()
+        .1
+        .iter()
+        .any(|(_, b)| b.text.contains("`fassung`")));
+}
+
 #[test]
 fn every_template_shows_its_example_once() {
     let (_d, v) = beispiel_vault();

@@ -1,5 +1,7 @@
 // Pure camera and line math of the board. Camera: screen = world * k + (x, y), world in CSS pixels.
 
+import type { Seite } from "../../../typen/Seite";
+
 /** One board unit is 10 CSS pixels at 100 % zoom (contract). */
 export const EINHEIT = 10;
 
@@ -131,6 +133,27 @@ export function randpunkt(k: Kiste, p: [number, number]): [number, number] {
   return [cx + dx * t, cy + dy * t];
 }
 
+/** The four docking points of a tile: the middle of a side, and the point `luft` outside it, from where the arrow comes in. */
+export function andockpunkt(k: Kiste, seite: Seite, luft = EINHEIT): [[number, number], [number, number]] {
+  const [cx, cy] = mitte(k);
+  const [dx, dy] = { oben: [0, -1], unten: [0, 1], links: [-1, 0], rechts: [1, 0] }[seite];
+  const ziel: [number, number] = [cx + (dx * k.b) / 2, cy + (dy * k.h) / 2];
+  return [ziel, [ziel[0] + dx * luft, ziel[1] + dy * luft]];
+}
+
+export const SEITEN: Seite[] = ["oben", "rechts", "unten", "links"];
+
+/** The docking point of the tile that `p` lies within `radius` of, if any (letting go of a dragged arrow there docks it). */
+export function naechsteSeite(k: Kiste, p: [number, number], radius: number): Seite | undefined {
+  let beste: Seite | undefined, nah = radius;
+  for (const s of SEITEN) {
+    const [z] = andockpunkt(k, s, 0);
+    const d = Math.hypot(z[0] - p[0], z[1] - p[1]);
+    if (d <= nah) [beste, nah] = [s, d];
+  }
+  return beste;
+}
+
 /** Triangle of an arrow head at `nach`, pointing away from `von`, as SVG points. */
 export function spitze(von: [number, number], nach: [number, number], laenge = 10): string {
   const w = Math.atan2(nach[1] - von[1], nach[0] - von[0]);
@@ -160,7 +183,12 @@ function schneidet(p: [number, number], q: [number, number], k: Kiste): boolean 
  * (BL1: the arrow ran under a tile on its way round); if one side stays blocked, the other side
  * and the other direction are tried before the first way is kept.
  */
-export function umweg(a: Kiste, b: Kiste, andere: Kiste[], luft = EINHEIT): [number, number][] {
+export function umweg(a: Kiste, b: Kiste, andere: Kiste[], luft = EINHEIT, seite?: Seite): [number, number][] {
+  if (seite) {
+    // Docked: the arrow ends in the middle of that side, coming straight in from outside (0.8.20).
+    const [ziel, aus] = andockpunkt(b, seite, luft);
+    return [...umweg(a, { x: aus[0], y: aus[1], b: 0, h: 0 }, andere, luft), ziel];
+  }
   const p = randpunkt(a, mitte(b)), q = randpunkt(b, mitte(a));
   const direkt = andere.filter((k) => schneidet(p, q, k));
   if (!direkt.length) return [p, q];
