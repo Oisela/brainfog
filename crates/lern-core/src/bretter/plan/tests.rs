@@ -3108,7 +3108,10 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
 
     // Before the first „Weiter“: three steps to come, each with room in one column.
     assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
-    assert_eq!((weg(0).nummer, weg(2).nummer), (1, 3));
+    assert_eq!(
+        (weg(0).nummer, weg(2).nummer),
+        ("1".to_string(), "3".to_string())
+    );
     assert_eq!(weg(0).hauptkachel, None);
     assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
     assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
@@ -3262,6 +3265,219 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
         .unwrap();
     }
     assert_eq!(relevant(), [true; 3]);
+}
+
+/// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
+/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+#[test]
+fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
+    use ab::{ab_punkt, befehl, WegBefehl};
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    // Through to the end: (0,0), (0,1), (1), (2,0), end.
+    for _ in 0..5 {
+        weiter(&v, &brett, um()).unwrap();
+    }
+    assert!(stand(&v, &brett).unwrap().unwrap().fertig);
+    assert_eq!(laufender_plan(&v, &brett).unwrap(), None);
+
+    // „Von hier weiter“ at tile 1: the lesson runs again, the next Weiter is step 2.
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+        },
+        um(),
+    )
+    .unwrap();
+    let st = stand(&v, &brett).unwrap().unwrap();
+    assert!(!st.fertig);
+    let z: Vec<_> = st
+        .schritte
+        .iter()
+        .map(|s| s.weg.as_ref().unwrap().zustand)
+        .collect();
+    assert_eq!(
+        z,
+        [
+            WegZustand::Aktuell,
+            WegZustand::WarDran,
+            WegZustand::WarDran
+        ]
+    );
+    let a = weiter(&v, &brett, um()).unwrap();
+    assert!(a.starts_with("Schritt 2 von 3"), "{a}");
+    assert!(a.contains("Er ist an Kachel 2."), "{a}");
+
+    // His words: „mach die Drei nochmal“ sets the lesson at the start of three, its order again.
+    let n = befehl(&v, &brett, "Mach die Drei nochmal", um()).unwrap();
+    assert_eq!(
+        n,
+        Some(WegBefehl {
+            nummer: 3,
+            nochmal: true
+        })
+    );
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(
+        a.starts_with("Schritt 3 von 3: „Beispiel Kugel“, Teil 1 von 1"),
+        "{a}"
+    );
+    // Another sentence goes to the tutor; a tile that is not there is refused with the count.
+    assert_eq!(befehl(&v, &brett, "Warum der Sinus?", um()).unwrap(), None);
+    let f = befehl(&v, &brett, "von der Fünf weiter", um()).unwrap_err();
+    assert!(f.to_string().contains("3 Kacheln"), "{f}");
+    assert!(stand_zeile(&v, &brett)
+        .unwrap()
+        .unwrap()
+        .contains("an Kachel 3"));
+}
+
+/// KW5: a plan on several chapters carries the role `kapitel`, reads back with it, and its
+/// sections stand as columns; a plan without chapters is one column.
+#[test]
+fn a_plan_with_chapters_keeps_its_role_and_gets_columns() {
+    use super::super::spalten::{hat_kapitel, weg};
+    let mit = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n   - Gauß\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let rollen = mit.skizze.as_ref().unwrap().rollen.clone();
+    assert_eq!(rollen, ["kapitel", "kapitel"]);
+    assert!(hat_kapitel(&rollen));
+    let w = weg(&mit.schritte, &rollen);
+    assert_eq!(w.len(), 5);
+    assert_eq!(
+        (w[3].nummer.as_str(), w[3].spalte, w[3].zeile),
+        ("2.1", 1, 0)
+    );
+    // The role passes the check of the log event.
+    pruefe(&mit, &[], None).unwrap();
+
+    let ohne = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n1. [einstieg] a\n   - x\n2. [kern] b\n3. [probe] c",
+    )
+    .unwrap();
+    let rollen = ohne.skizze.as_ref().unwrap().rollen.clone();
+    assert!(!hat_kapitel(&rollen));
+    assert!(weg(&ohne.schritte, &rollen).iter().all(|k| k.spalte == 0));
+}
+
+/// KW5: the order asks for few large sections and says what to do with several chapters.
+#[test]
+fn the_order_asks_for_large_sections_and_chapters_as_columns() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("drei bis fünf, jeder ein ganzer Abschnitt"),
+        "{a}"
+    );
+    assert!(a.contains("auch das Applet und das Beispiel"));
+    assert!(a.contains("nennst du nur die Stelle"));
+    assert!(a.contains("jedes Kapitel ein Schritt mit der Rolle `kapitel`"));
+    assert!(!a.contains("Höchstens 7 Schritte"));
+}
+
+/// KW5b: a lesson on two chapters: each chapter is a column, its sections lie below each other,
+/// numbered 2.1, 2.2; the main tile of a section is the explainer tile of its turn.
+#[test]
+fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let kachel = |min: i64, id: &str, x: i32, y: i32| {
+        let n = crate::tafeln::neu(
+            &v,
+            "Abschnitt",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+        let el = json!({"art": "tafel", "id": id, "ziel": tafel, "x": x, "y": y, "b": 96, "h": 54});
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+    };
+    let st = || stand(&v, &brett).unwrap().unwrap();
+    let nr = |st: &PlanStand| -> Vec<(String, [f64; 2])> {
+        let mut aus = Vec::new();
+        for s in &st.schritte {
+            aus.push((s.weg.as_ref().unwrap().nummer.clone(), {
+                let p = s.weg.as_ref().unwrap().platz;
+                [p[0], p[1]]
+            }));
+            for t in &s.teile {
+                let p = t.weg.as_ref().unwrap();
+                aus.push((p.nummer.clone(), [p.platz[0], p.platz[1]]));
+            }
+        }
+        aus
+    };
+
+    // Nothing laid yet: two columns side by side, rows below each other, all to come.
+    let vor = nr(&st());
+    let namen: Vec<&str> = vor.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(namen, ["1", "1.1", "1.2", "2", "2.1", "2.2"]);
+    let (a, b2, c) = (vor[1].1, vor[2].1, vor[4].1);
+    assert_eq!(a[0], b2[0], "one column for a chapter");
+    assert_eq!(b2[1], a[1] + 54.0 + 4.0, "sections below each other");
+    assert_eq!(c[0], a[0] + 96.0 + 4.0, "the next chapter beside it");
+    assert_eq!(vor[3].1, c, "a chapter lies where its first section does");
+
+    // The first section's tile lies: it is the main tile of 1.1 and keeps its place.
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    let id = Id::new().to_string();
+    kachel(2, &id, 30, 20);
+    let s = st();
+    let erste = s.schritte[0].teile[0].weg.as_ref().unwrap();
+    assert_eq!(erste.hauptkachel.as_deref(), Some(id.as_str()));
+    assert_eq!(erste.platz, [30.0, 20.0, 96.0, 54.0]);
+    assert_eq!(s.schritte[0].weg.as_ref().unwrap().nummer, "1");
+    // The grid hangs on it: the other chapter's column stands one column to the right.
+    assert_eq!(s.schritte[1].teile[0].weg.as_ref().unwrap().platz[0], 130.0);
+    // A section whose tile is not laid yet has none.
+    assert!(s.schritte[0].teile[1]
+        .weg
+        .as_ref()
+        .unwrap()
+        .hauptkachel
+        .is_none());
 }
 
 // ---- KW6: the tutor talks, a second call builds ----

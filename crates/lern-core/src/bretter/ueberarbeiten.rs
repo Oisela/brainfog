@@ -155,7 +155,8 @@ pub fn ab_kachel(
     kachel: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<()> {
-    let Some(id) = plan::laufender_plan(vault, brett)? else {
+    // KW3: also in a lesson that ended: it runs again from there.
+    let Some(id) = plan::lektion_oder_laufend(vault, brett)? else {
         return Err(abgelehnt("Auf diesem Whiteboard läuft keine Lektion."));
     };
     let log = protokoll::lesen(vault, Some(brett))?;

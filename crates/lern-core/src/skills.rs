@@ -525,6 +525,7 @@ mod tests {
                     [
                         "brett_lege",
                         "brett_block",
+                        "kachel_hole",
                         "kachel_bauen",
                         "kachel_auftrag",
                         "whiteboard_umbenennen",
@@ -1042,7 +1043,7 @@ mod tests {
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`, KW6 `kachel_auftrag`.
-        assert_eq!(skill.version, 20);
+        assert_eq!(skill.version, 21);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1059,6 +1060,7 @@ mod tests {
                 "brett_lege",
                 "brett_block",
                 "kachel_vorlagen",
+                "kachel_hole",
                 "kachel_bauen",
                 "kachel_auftrag",
                 "whiteboard_umbenennen",

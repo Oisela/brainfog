@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { Bruecke } from "../../applet/bruecke";
 import type { AppletHandle } from "../../applet/AppletRahmen";
-import { abspiel, befehleFuer, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
+import { abKachel, abspiel, befehleFuer, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
 import { chat } from "../chat";
 import { LektionFenster } from "../LektionFenster";
 import { ProbeLaeufer, TafelKarte } from "./Erklaer";
@@ -280,6 +280,35 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     befehle.tutor_lektion_weiter = () => ({ text: "Zusammenfassung.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
     await act(async () => planWeiter("B"));
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
+  });
+
+  it("KW3: a lesson taken up again plays its sections without the model, from the tile he chose", async () => {
+    abspiel.leere();
+    // Days later: the playing in memory is gone, the log knows the sections (`wb_abspiel`).
+    befehle.tutor_lektion_stand = () => ({
+      plan: "P",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: PLAN,
+      schritte: [
+        { titel: "Linie", stand: "aktuell", teile: [] },
+        { titel: "Zylinder", stand: "kommend", teile: [] },
+      ],
+    });
+    befehle.erklaer_abschnitte = () => abschnitte;
+    befehle.erklaer_stand = () => ({ plan: PLAN, geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true })) });
+    befehle.wb_ab_punkt = () => null;
+    naechster = [1];
+    // „Von hier weiter“ at tile 1: on with tile 2, played.
+    await act(async () => abKachel("B", 1, false));
+    expect(aufrufe("wb_ab_punkt")).toEqual([{ brett: "B", nummer: 1, nochmal: false }]);
+    expect(chat.zustand().satz).toBe("Der Zylinder.");
+    // „Nochmal“ at tile 1: its section from its first sentence.
+    await act(async () => abKachel("B", 1, true));
+    expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
+    expect(aufrufe("tutor_frei_frage")).toEqual([]);
   });
 
   it("lets the pointer reach the sliders of an explanation tile (AP1)", async () => {

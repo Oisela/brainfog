@@ -172,6 +172,10 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
             if let Ok(Some(z)) = bretter::zettel::kontext_zeile(vault, &kopf.id) {
                 t.push_str(&z);
             }
+            // KW3: where the lesson is, with the number of its big tile, in every round.
+            if let Ok(Some(z)) = bretter::plan::stand_zeile(vault, &kopf.id) {
+                t.push_str(&z);
+            }
         }
     }
     // Only a file the tutor may read; one in a locked folder stays unnamed.

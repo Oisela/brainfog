@@ -908,6 +908,7 @@ impl TutorKasten {
         match name {
             "brett_lege" => w.brett_lege(e, &wunsch),
             "brett_block" => w.brett_block(e, &wunsch),
+            "kachel_hole" => w.kachel_hole(e, &wunsch),
             "kachel_bauen" => w.kachel_bauen(e, &wunsch),
             "kachel_auftrag" => w.kachel_auftrag(e, &wunsch),
             "whiteboard_umbenennen" => w.whiteboard_umbenennen(e, &wunsch),
@@ -1049,6 +1050,7 @@ impl TutorKasten {
             "rechnen" => self.w.rechnen(e),
             "brett_lege"
             | "brett_block"
+            | "kachel_hole"
             | "kachel_bauen"
             | "kachel_auftrag"
             | "whiteboard_umbenennen"

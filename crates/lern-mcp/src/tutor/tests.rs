@@ -2841,6 +2841,110 @@ fn a_tile_for_his_question_lies_beside_the_main_tile_with_number_colour_and_line
     assert_eq!(weg.hauptkachel.as_deref(), Some(haupt.as_str()));
 }
 
+/// KW9: an old tile fetched with `kachel_hole` lies beside the main tile as a copy, sand-coloured,
+/// joined and numbered like the side tiles of a question; the old board stays as it was, and
+/// without a running lesson nothing is laid.
+#[test]
+fn a_fetched_tile_lies_beside_the_main_tile_as_a_sand_coloured_copy() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let v = w.vault();
+    let jetzt = chrono::Local::now().fixed_offset();
+    let mut k = kasten(&w, FREI);
+    // The old board with the tile that once helped.
+    let alt = lern_core::bretter::whiteboards::anlegen_frei(v, "Früher", None, jetzt).unwrap();
+    let e = rufe(
+        &mut k,
+        "brett_block",
+        json!({"brett": alt.id, "elemente": [{"art": "text", "text": "Dreieck mit Strahlen"}],
+            "block": {"art": "frei", "schritte": [{"kachel": 1, "satz": "Das Dreieck."}]}}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let alte_kachel = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
+    let vorher = lern_core::bretter::lesen(v, &alt.id)
+        .unwrap()
+        .elemente
+        .len();
+    // The board of the lesson, with its block.
+    let brett = lern_core::bretter::whiteboards::anlegen_frei(v, "Jetzt", None, jetzt)
+        .unwrap()
+        .id;
+    let hole = json!({"brett": brett, "von_brett": alt.id, "kachel": alte_kachel});
+    let e = rufe(&mut k, "kachel_hole", hole.clone());
+    assert!(
+        e.fehler && e.text.contains("laufenden Lektion"),
+        "{}",
+        e.text
+    );
+    let plan = Id::new().to_string();
+    for ev in [
+        json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "lektion",
+            "schritte": [{"titel": "Gruppe"}, {"titel": "Phase"}]}),
+        json!({"art": "wb_schritt", "brett": brett, "plan": plan, "schritt": 0}),
+    ] {
+        lern_core::bretter::protokoll::schreibe(v, ev.as_object().unwrap().clone(), jetzt).unwrap();
+    }
+    let e = rufe(
+        &mut k,
+        "brett_block",
+        json!({"brett": brett, "elemente": [{"art": "text", "text": "Gruppe"}],
+            "block": {"art": "was_ist_das", "thema": "Gruppe", "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Die Gruppe."}]}}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let haupt = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
+    let e = rufe(&mut k, "kachel_hole", hole);
+    assert!(!e.fehler, "{}", e.text);
+    let neu = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
+    let log = lern_core::bretter::protokoll::lesen(v, Some(&brett)).unwrap();
+    let n: Vec<_> = log
+        .iter()
+        .filter(|e| e["art"] == "wb_nebenkachel")
+        .collect();
+    assert_eq!(n.len(), 1);
+    assert_eq!(
+        (
+            n[0]["sorte"].as_str(),
+            n[0]["nummer"].as_str(),
+            n[0]["an"].as_str()
+        ),
+        (Some("erinnerung"), Some("1a"), Some(haupt.as_str()))
+    );
+    assert!(n[0].get("text").is_none());
+    let stand = lern_core::bretter::lesen(v, &brett).unwrap();
+    let kopie = &stand
+        .elemente
+        .iter()
+        .find(|l| l.element["id"] == *neu)
+        .unwrap()
+        .element;
+    assert_eq!(kopie["farbe"], "sand");
+    assert_eq!(kopie["text"], "Dreieck mit Strahlen");
+    assert_ne!(neu, alte_kachel);
+    assert!(stand
+        .verbindungen
+        .iter()
+        .any(|c| c.von == haupt && c.nach == neu));
+    // A copy: the old board is as it was.
+    assert_eq!(
+        lern_core::bretter::lesen(v, &alt.id)
+            .unwrap()
+            .elemente
+            .len(),
+        vorher
+    );
+    // A tile that does not lie there is refused with its place named.
+    let e = rufe(
+        &mut k,
+        "kachel_hole",
+        json!({"brett": brett, "von_brett": alt.id, "kachel": "gibt-es-nicht"}),
+    );
+    assert!(
+        e.fehler && e.text.contains("liegt keine Kachel"),
+        "{}",
+        e.text
+    );
+}
+
 /// Z3-K, test point 12: big topic from a full whiteboard opens a new whiteboard and takes the
 /// just-started free plan (and its dots) along onto the new board.
 #[test]

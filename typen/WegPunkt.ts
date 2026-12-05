@@ -7,9 +7,10 @@ import type { WegZustand } from "./WegZustand";
  */
 export type WegPunkt = { 
 /**
- * From 1, as he says it („von der Zwei weiter“).
+ * From 1, as he says it („von der Zwei weiter“); in a chapter its sections are „2.1“, „2.2“
+ * (KW5, `bretter::spalten`).
  */
-nummer: number, 
+nummer: string, 
 /**
  * The ID of the main tile on the board; none before the step laid one.
  */
