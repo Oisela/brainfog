@@ -2897,6 +2897,13 @@ fn a_fetched_tile_lies_beside_the_main_tile_as_a_sand_coloured_copy() {
         (Some("erinnerung"), Some("1a"), Some(haupt.as_str()))
     );
     assert!(n[0].get("text").is_none());
+    // KW9b: it names its origin and the day the old tile was laid (today, in this test).
+    assert_eq!(n[0]["von_brett"], alt.id.as_str());
+    assert_eq!(n[0]["von_kachel"], alte_kachel.as_str());
+    assert_eq!(
+        n[0]["am"].as_str(),
+        Some(jetzt.format("%Y-%m-%d").to_string().as_str())
+    );
     let stand = lern_core::bretter::lesen(v, &brett).unwrap();
     let kopie = &stand
         .elemente

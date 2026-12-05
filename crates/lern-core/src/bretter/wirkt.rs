@@ -1,7 +1,9 @@
 //! The layer „Wirkt“ of a topic (KW9): which tile of an earlier lesson solved something, worked out
 //! from the logs of the whiteboards and never stored. A tile solved something when a check
 //! question about it was answered right (`wb_frage` with `nachsehen.kachel`, then
-//! `wb_frage_beantwortet` with `richtig`) or he gave it a good feedback (`wb_feedback`, `gut`).
+//! `wb_frage_beantwortet` with `richtig`), the probe of the lesson about it was done alone
+//! (`wb_abschluss` with `ziel: allein` and its `kachel`, KW9b) or he gave it a good feedback
+//! (`wb_feedback`, `gut`).
 //! The tutor reads no logs: the slip before a lesson names up to three of these tiles to fetch,
 //! and `kachel_hole` lays one beside the current tile (`plan::erinnerung`).
 
@@ -23,7 +25,8 @@ pub const MAX_HOLEN: usize = 3;
 pub struct Holen {
     pub brett: String,
     pub kachel: String,
-    /// `frage` (a check question about it was answered right) or `feedback` (a good one).
+    /// `frage` (a check question about it was answered right), `probe` (the probe of the lesson,
+    /// done alone) or `feedback` (a good one).
     pub grund: &'static str,
     /// Day of the proof, `3. 12.`.
     pub tag: String,
@@ -96,6 +99,15 @@ pub fn kacheln(vault: &Vault, thema_id: &str) -> Result<Vec<Holen>> {
                     beweise.push((b, k.clone(), "frage", tag(e)));
                 }
             }
+            // KW9b: the probe of the sketch, done alone, about this tile.
+            "wb_abschluss"
+                if e.get("ziel").and_then(Value::as_str) == Some("allein")
+                    && gehoert.get(&b) == Some(&true) =>
+            {
+                if let Some(k) = e.get("kachel").and_then(Value::as_str) {
+                    beweise.push((b, k.to_string(), "probe", tag(e)));
+                }
+            }
             "wb_feedback"
                 if e.get("gut") == Some(&Value::Bool(true)) && gehoert.get(&b) == Some(&true) =>
             {
@@ -139,12 +151,26 @@ pub fn kacheln(vault: &Vault, thema_id: &str) -> Result<Vec<Holen>> {
     Ok(aus)
 }
 
+/// The day (`JJJJ-MM-TT`) the tile `kachel` was laid on `brett`, from the log of that board: shown
+/// on a fetched tile (KW9b). `None` if the board or the line cannot be found.
+pub fn angelegt_am(vault: &Vault, brett: &str, kachel: &str) -> Option<String> {
+    let kopf = super::fuer_tutor(vault, brett).ok()?;
+    let zeilen = super::log_zeilen(&vault.root().join(&kopf.ordner)).ok()?;
+    zeilen.iter().find_map(|z| {
+        let e: Value = serde_json::from_str(&z.text).ok()?;
+        (e["art"] == "brett_lege" && e["element"]["id"] == kachel).then_some(())?;
+        let t = DateTime::parse_from_rfc3339(e["t"].as_str()?).ok()?;
+        Some(t.format("%Y-%m-%d").to_string())
+    })
+}
+
 /// The two lines of the slip: „Wirkt“ (what solved something, with the day) and the tiles to fetch.
 /// `None` when no tile solved anything.
 pub fn zeilen(vault: &Vault, thema_id: &str) -> Option<(String, String)> {
     let h = kacheln(vault, thema_id).ok().filter(|h| !h.is_empty())?;
     let grund = |g: &str| match g {
         "frage" => "seine Kontrollfrage danach war richtig",
+        "probe" => "die Probe dazu schaffte er allein",
         _ => "sein Feedback war gut",
     };
     let wirkt = h
@@ -269,6 +295,42 @@ mod tests {
         );
         assert!(holen.contains(&format!("`kachel` {k2}")), "{holen}");
         assert_eq!(zeilen(&v, "T9"), None);
+    }
+
+    /// KW9b: a probe done alone counts for the tile it was about, one with help does not.
+    #[test]
+    fn a_probe_done_alone_counts_for_its_tile() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let (b1, k1) = brett_mit_kachel(&v, "Skizze der Ebene");
+        let (b2, k2) = brett_mit_kachel(&v, "mit Hilfe");
+        for b in [&b1, &b2] {
+            log(&v, json!({"art": "wb_plan", "brett": b, "thema": "T1"}));
+        }
+        log(
+            &v,
+            json!({"art": "wb_abschluss", "brett": b1, "ziel": "allein", "kachel": k1,
+            "t": "2026-12-04T10:00:00+01:00"}),
+        );
+        log(
+            &v,
+            json!({"art": "wb_abschluss", "brett": b2, "ziel": "mit_hilfe", "kachel": k2}),
+        );
+        let h = kacheln(&v, "T1").unwrap();
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert_eq!((h[0].kachel.as_str(), h[0].grund), (k1.as_str(), "probe"));
+        let (wirkt, _) = zeilen(&v, "T1").unwrap();
+        assert!(
+            wirkt.contains("Probe") && wirkt.contains("4. 12."),
+            "{wirkt}"
+        );
+        // The day the tile was laid, from the log of its board.
+        assert_eq!(
+            angelegt_am(&v, &b1, &k1).unwrap(),
+            chrono::Local::now().format("%Y-%m-%d").to_string()
+        );
+        assert_eq!(angelegt_am(&v, &b1, "gibt-es-nicht"), None);
     }
 
     #[test]
