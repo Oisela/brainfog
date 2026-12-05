@@ -65,7 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   ziel.remove();
-  lektionFenster.schliesse();
+  lektionFenster.leere();
   vi.useRealTimers();
 });
 const warte = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -127,5 +127,64 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     act(() => lektionFenster.schliesse());
     await warte();
     expect(aufrufe("tutor_vorbereitung_weg")).toEqual([{ id: bereit.id }]);
+  });
+
+  it("two runs side by side (VH2): a second window does not end the first, each has its own mark and ID", async () => {
+    // Never ends, so both stay running; each gets its own steps from the core by its ID.
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+    befehle.tutor_lektion_start = () => ({ quellen: [{ datei: "D1", pfad: "Skript.pdf", gewaehlt: true }], cortex: null });
+    befehle.tutor_vorbereitung_stand = (a) => ({
+      ...bereit,
+      id: a.id,
+      art: "laeuft",
+      ergebnis: null,
+      zeilen: [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+      ],
+    });
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Linsen", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(2000);
+    // The first one is put away and runs on; the second window is the one shown.
+    act(() => lektionFenster.setzeKlein(true));
+    const zweite = lektionFenster.oeffne({ dateien: ["D1"], was: "Wellen", seite: "start", uebung: true });
+    await warte();
+    expect(lektionFenster.fenster()).toHaveLength(2);
+    expect(lektionFenster.klein(zweite)).toBe(false);
+    expect(lektionFenster.laeufe().map((l) => [l.was, l.art])).toEqual([["Lektion", "laeuft"]]);
+    expect(aufrufe("tutor_vorbereitung_weg")).toEqual([]);
+    expect(lektionFenster.laeufe()[0]).toMatchObject({ fertig: 1, gesamt: 2 });
+    // The chat of the first one is not asked to stop by the second window's opening.
+    expect(aufrufe("tutor_frei_abbrechen")).toEqual([]);
+  });
+
+  it("a window nobody ran in is gone when the next one opens; a ready one stays and waits in the header", () => {
+    const leer = lektionFenster.oeffne({ was: "x" });
+    const bereitFenster = lektionFenster.oeffne({ was: "y" });
+    expect(lektionFenster.fenster().map((f) => f.key)).toEqual([bereitFenster]);
+    lektionFenster.melde({ was: "Lektion", art: "bereit" }, bereitFenster, { vid: "V1", fertig: 3, gesamt: 3 });
+    const neu = lektionFenster.oeffne({ was: "z" });
+    expect(lektionFenster.fenster().map((f) => f.key)).toEqual([bereitFenster, neu]);
+    expect(lektionFenster.klein(bereitFenster)).toBe(true);
+    expect(leer).not.toBe(bereitFenster);
+    // Bringing the ready one back puts the other away (it never ran, so it goes).
+    lektionFenster.setzeKlein(false, bereitFenster);
+    expect(lektionFenster.fenster().map((f) => f.key)).toEqual([bereitFenster]);
+    expect(lektionFenster.zustand()).toEqual({ was: "y" });
+  });
+
+  it("all runs come back after a restart, each once", async () => {
+    const zweite = { ...bereit, id: "01JF00000000000000000VB002", was: "uebung" as const };
+    befehle.tutor_vorbereitungen = () => [zweite, bereit];
+    await act(async () => root.render(<StartFenster />));
+    await act(async () => vorbereitungZurueck());
+    await act(async () => vorbereitungZurueck());
+    await warte();
+    expect(lektionFenster.fenster()).toHaveLength(2);
+    expect(lektionFenster.laeufe().map((l) => l.was).sort()).toEqual(["Lektion", "Übung"]);
   });
 });

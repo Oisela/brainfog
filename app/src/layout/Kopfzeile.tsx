@@ -57,31 +57,38 @@ function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu
   );
 }
 
-const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist bereit", wartet: "wartet auf dich" };
+const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
 
 /**
- * Where the preparation of a lesson or exercise stands (4. 12.): he may close its window and
- * go elsewhere, this brings it back on the page Tutor.
+ * Where the preparations of lessons and exercises stand (VH2): one chip in the middle of the
+ * header per run, in the look of the update notice. It says "Lektion wird vorbereitet (2/3)", goes
+ * green and clear once it is ready, and a click brings its window back on the page Tutor.
  */
-function LaufMarke({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
-  const lauf = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.lauf);
-  if (!lauf) return null;
+function LaufMarken({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
+  if (laeufe.length === 0) return null;
   return (
-    <button
-      className="kopf-lauf"
-      data-art={lauf.art}
-      title="Fenster wieder öffnen"
-      onClick={(e) => {
-        onWaehle("tutor");
-        lektionFenster.setzeKlein(false);
-        loseFokus(e);
-      }}
-    >
-      {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" ? <Haken /> : <SymbolBild name="uhr" />}
-      <span role="status">
-        {lauf.was} {LAUF_TEXT[lauf.art]}
-      </span>
-    </button>
+    <div className="kopf-mitte" role="group" aria-label="Vorbereitungen">
+      {laeufe.map((lauf) => (
+        <button
+          key={lauf.key}
+          className="kopf-lauf"
+          data-art={lauf.art}
+          title="Fenster öffnen"
+          onClick={(e) => {
+            onWaehle("tutor");
+            lektionFenster.setzeKlein(false, lauf.key);
+            loseFokus(e);
+          }}
+        >
+          {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" ? <Haken /> : <SymbolBild name="uhr" />}
+          <span role="status">
+            {lauf.was} {LAUF_TEXT[lauf.art]}
+            {lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""}
+          </span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -143,8 +150,8 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
       <nav className="kopf-orte" aria-label="Lernen">
         {orte("lernen")}
       </nav>
+      <LaufMarken onWaehle={onWaehle} />
       <div className="kopf-rechts">
-        <LaufMarke onWaehle={onWaehle} />
         <span className="kopf-update">
           <UpdateKnopf />
         </span>
