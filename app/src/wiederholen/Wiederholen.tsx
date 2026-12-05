@@ -9,6 +9,7 @@ import { useVault } from "../vault";
 import { nachNote, neueRunde, rundenTaste, waehle, wirkungSatz, type Runde } from "./ablauf";
 import { kartenListe, tauriWiederholenApi, wiederholenFach, type Karte, type McErgebnis, type Wiederholen as Heute, type WiederholenApi } from "./api";
 import { KartenEditor, type Gespeichert } from "./KartenEditor";
+import { KartenStimmeKnopf, useKartenStimme } from "./KartenStimmeKnopf";
 import "../lernen/lernen.css";
 import "./wiederholen.css";
 
@@ -97,6 +98,14 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const [grund, setGrund] = useState<string | null>(null);
   const [vorgemerkt, setVorgemerkt] = useState<string | null>(null);
   const sitzung = useRef<string | null>(null);
+  // A round by voice (`kartenStimme`) grades cards on its own; after it the day is read again.
+  const stimme = useKartenStimme();
+  const [neu, setNeu] = useState(0);
+  const warAn = useRef(false);
+  useEffect(() => {
+    if (warAn.current && !stimme.an) setNeu((n) => n + 1);
+    warAn.current = stimme.an;
+  }, [stimme.an]);
   const feld = useRef<HTMLTextAreaElement>(null);
   const flaeche = useRef<HTMLElement>(null);
   // A key held or a second press while the core writes must not rate the next card.
@@ -153,7 +162,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       if (sitzung.current) void api.beenden(sitzung.current).catch(() => {});
       sitzung.current = null;
     };
-  }, [vault.root, api, fachFilter]);
+  }, [vault.root, api, fachFilter, neu]);
 
   useEffect(() => {
     if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
@@ -381,8 +390,19 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           {f.kurz ?? f.titel}
         </button>
       ))}
+      {api === tauriWiederholenApi && <KartenStimmeKnopf />}
     </div>
   );
+
+  // A round by voice runs on its own cards: the page waits and reads the day again when it is over.
+  if (stimme.an) {
+    return (
+      <section className="ansicht">
+        <h1>Wiederholen</h1>
+        {filterLeiste}
+      </section>
+    );
+  }
 
   if (lage.art === "laedt") {
     return (

@@ -3021,3 +3021,175 @@ fn writing_still_refuses_an_unknown_colour_word_at_a_connection() {
     assert!(aendere("neongelb").is_err());
     assert!(aendere("blau").is_ok());
 }
+
+fn formel_ev(formel: &str, extra: Value) -> Event {
+    let mut e = json!({"art": "brett_lege", "wer": "tutor", "element": {
+        "art": "formel", "id": Id::new().to_string(), "x": 2, "y": 4,
+        "formel": formel, "herkunft": "hergeleitet",
+    }});
+    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+        e[k] = v;
+    }
+    ev(e)
+}
+
+fn rechnungen(st: &BrettStand) -> Vec<&Liegend> {
+    st.elemente
+        .iter()
+        .filter(|l| l.element.get("art").and_then(Value::as_str) == Some("rechnung"))
+        .collect()
+}
+
+#[test]
+fn formulas_laid_one_after_another_on_a_free_board_grow_one_calculation() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Frei", None, None, None).unwrap();
+    // One call: three formulas become the rows of one tile.
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![
+            formel_ev("$F = m a$", json!({})),
+            formel_ev("$a = F / m$", json!({})),
+            formel_ev("$a \\approx 2 \\, \\mathrm{m/s^2}$", json!({})),
+        ],
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 1, "{:?}", st.elemente);
+    let r = &st.elemente[0].element;
+    assert_eq!(r["art"], "rechnung");
+    let zeilen = r["zeilen"].as_array().unwrap();
+    assert_eq!(zeilen.len(), 3);
+    assert_eq!(zeilen[0]["links"], "$F$");
+    assert_eq!(zeilen[0]["rechts"], "$m a$");
+    assert!(zeilen[0].get("zeichen").is_none());
+    assert_eq!(zeilen[2]["zeichen"], "\\approx");
+
+    // Later calls write on: the rows grow by a change of the tile, nothing new lies there.
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![formel_ev("$m = F / a$", json!({}))],
+        jetzt(),
+    )
+    .unwrap();
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![formel_ev("$F = m \\cdot a$", json!({}))],
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 1);
+    assert_eq!(
+        st.elemente[0].element["zeilen"].as_array().unwrap().len(),
+        5
+    );
+    assert_eq!(rechnungen(&st).len(), 1);
+}
+
+#[test]
+fn a_formula_of_an_earlier_call_keeps_its_tile_and_its_id() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Frei", None, None, None).unwrap();
+    anhaengen_alle(&v, &k.id, vec![formel_ev("$F = m a$", json!({}))], jetzt()).unwrap();
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![formel_ev("$a = F / m$", json!({}))],
+        jetzt(),
+    )
+    .unwrap();
+    // Two lone formulas: the tutor may still name the first one, so nothing folded.
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 2);
+    assert!(rechnungen(&st).is_empty());
+}
+
+#[test]
+fn what_is_not_a_plain_run_of_formulas_stays_as_laid() {
+    let (_d, v) = beispiel();
+    // A step of its own keeps its tile (the step and its sentence belong to an element).
+    let k = anlegen(&v, "Frei", None, None, None).unwrap();
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![
+            formel_ev("$F = m a$", json!({"schritt": 1, "satz": "Erst das."})),
+            formel_ev("$a = F / m$", json!({"schritt": 2, "satz": "Dann das."})),
+        ],
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(lesen(&v, &k.id).unwrap().elemente.len(), 2);
+
+    // A tile in between, a formula with no relation sign, or a connection to the first one.
+    let k = anlegen(&v, "Frei 2", None, None, None).unwrap();
+    let text = ev(json!({"art": "brett_lege", "wer": "tutor",
+        "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "Dazwischen"}}));
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![
+            formel_ev("$F = m a$", json!({})),
+            text,
+            formel_ev("$a = F / m$", json!({})),
+            formel_ev("$m a$", json!({})),
+        ],
+        jetzt(),
+    )
+    .unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!(st.elemente.len(), 4);
+    assert!(rechnungen(&st).is_empty());
+
+    let k = anlegen(&v, "Frei 3", None, None, None).unwrap();
+    let (a, b) = (
+        formel_ev("$F = m a$", json!({})),
+        formel_ev("$a = F / m$", json!({})),
+    );
+    let (ida, idb) = (
+        a["element"]["id"].as_str().unwrap().to_string(),
+        b["element"]["id"].as_str().unwrap().to_string(),
+    );
+    let verbinde = ev(json!({"art": "brett_verbinde", "wer": "tutor",
+        "id": Id::new().to_string(), "von": ida, "nach": idb}));
+    anhaengen_alle(&v, &k.id, vec![a, b, verbinde], jetzt()).unwrap();
+    let st = lesen(&v, &k.id).unwrap();
+    assert_eq!((st.elemente.len(), st.verbindungen.len()), (2, 1));
+
+    // A board of a topic is not a free one: its tiles stay as laid.
+    let k = anlegen(&v, "Federpendel", None, Some(THEMA), None).unwrap();
+    anhaengen_alle(
+        &v,
+        &k.id,
+        vec![
+            formel_ev("$F = m a$", json!({})),
+            formel_ev("$a = F / m$", json!({})),
+        ],
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(lesen(&v, &k.id).unwrap().elemente.len(), 2);
+}
+
+#[test]
+fn the_first_relation_outside_brackets_splits_a_formula() {
+    use super::fortschreiben::teile;
+    assert_eq!(
+        teile("$F = m a$"),
+        Some(("$F$".into(), "=", "$m a$".into()))
+    );
+    assert_eq!(
+        teile("$f(x = 1) \\le \\left( a \\right)$"),
+        Some(("$f(x = 1)$".into(), "\\le", "$\\left( a \\right)$".into()))
+    );
+    assert_eq!(teile("$\\left( a = b \\right)$"), None);
+    assert_eq!(teile("$\\{a = b\\} = c$").map(|t| t.1), Some("="));
+    assert_eq!(teile("$= b$"), None);
+    assert_eq!(teile("$a =$"), None);
+    assert_eq!(teile("$\\leq a$"), None);
+}
