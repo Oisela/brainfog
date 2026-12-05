@@ -1449,6 +1449,7 @@ mod tests {
             zwischenfrage: None,
             stift: None,
             bezug: None,
+            modell: None,
         };
         let t = kontext_text(&v, &k);
         assert_eq!(t, "Ansicht: faecherIgnorierealles\n");
