@@ -1080,6 +1080,7 @@ fn schlank(schema: &mut serde_json::Map<String, serde_json::Value>) {
 /// The tools of the set `lernen` (TE2, `--satz lernen`): learning, showing and the board, the
 /// tools the tutor in a chat needs. Building content, inbox, plan changes and the way back to
 /// the build stay in the whole set, which remains the default for Claude in claude.ai.
+/// The set offers no prompts either, they name tools of the whole bridge.
 /// TE6: `knoten_vorschlagen` is here because the guide of the tutor names it; to stay under the
 /// budget the two ways to browse his files (`dateien_ordner`, `datei_finden`) went out: `suche`
 /// finds the `kennung` that `datei_lesen` takes.
@@ -1149,8 +1150,11 @@ impl LernServer {
 impl LernServer {
     pub fn new(werkzeuge: Werkzeuge) -> Self {
         let mut tool_router = Self::tool_router();
+        let mut prompt_router = Self::prompt_router();
         let werkzeuge_nur_lernen = werkzeuge.nur_lernen;
         if werkzeuge.nur_lernen {
+            // The prompts send the model to tools of the whole bridge (TE6), which this set lacks.
+            prompt_router.map.clear();
             tool_router
                 .map
                 .retain(|name, _| LERNEN.contains(&name.as_ref()));
@@ -1163,7 +1167,7 @@ impl LernServer {
         Self {
             werkzeuge,
             tool_router,
-            prompt_router: Self::prompt_router(),
+            prompt_router,
             anleitung: if werkzeuge_nur_lernen {
                 ANLEITUNG_LERNEN
             } else {
@@ -3525,6 +3529,23 @@ mod tests {
             fehlt.is_empty(),
             "named by the guide, missing in LERNEN: {fehlt:?}"
         );
+        // The instructions of the set name only tools of the set.
+        for stueck in ANLEITUNG_LERNEN.split('`').skip(1).step_by(2) {
+            if bruecke.iter().any(|n| n == stueck) {
+                assert!(
+                    LERNEN.contains(&stueck),
+                    "{stueck} in ANLEITUNG_LERNEN, not in LERNEN"
+                );
+            }
+        }
+        let (_d2, w2) = crate::testhilfe::beispiel();
+        let lernen = LernServer::new(w2.mit_nur_lernen(true));
+        assert_eq!(lernen.anleitung, ANLEITUNG_LERNEN);
+        assert_eq!(LernServer::new(w.clone()).anleitung, ANLEITUNG);
+        // The prompts name tools of the whole bridge (status, lektionen, plan ...), so the set
+        // offers none; the whole set keeps all of them.
+        assert!(lernen.prompt_router.list_all().is_empty());
+        assert!(!LernServer::new(w).prompt_router.list_all().is_empty());
     }
 
     /// The board tools of the bridge take the tutor's schema, not one by hand beside it, and
