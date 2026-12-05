@@ -2,6 +2,7 @@ import { protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
 import { tempo } from "../../brett/tempo";
+import { halten } from "../../brett/halten";
 import type { Modellmeldung, PanelStand } from "../typen";
 import {
   tauriFreiApi,
@@ -109,6 +110,9 @@ export class FreiSteuerung {
     if (dazwischen) chat.setze({ angehalten: true });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
     const lauf = ++this.lauf;
+    // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
+    halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, ruf));
+    let fehler: string | null = null;
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
     this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
@@ -138,10 +142,12 @@ export class FreiSteuerung {
     } catch (e) {
       // The one cut off says nothing: its successor is on screen.
       if (this.lauf !== lauf) return true;
-      this.setze({ frage: null, live: null, zeile: text(e) });
+      fehler = text(e);
+      this.setze({ frage: null, live: null, zeile: fehler });
       await this.lade();
       return false;
     } finally {
+      halten.ende(lauf, fehler);
       // Whatever ended the turn (answer, error, cut off, an exception in between): the sign must not
       // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state to that one.
       if (this.lauf === lauf && this.z.frage !== null) this.setze({ frage: null, live: null });

@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { lektionFenster, plan } from "../brett/lektion";
+import { halten } from "../brett/halten";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
 import { Haken } from "../design/Tinte";
@@ -47,6 +48,34 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         </button>
       ))}
     </>
+  );
+}
+
+const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Tutor ist fertig: Start", fehler: "Vorbereitung abgebrochen" };
+
+/**
+ * A bigger preparation on the board (BG1): „läuft“ while the tutor works, he may leave meanwhile;
+ * „fertig“ once it waits for „Start“. A click goes to the frame on the board.
+ */
+function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const h = useSyncExternalStore(halten.abonniere, halten.zustand);
+  if (!h) return null;
+  return (
+    <button
+      type="button"
+      className="kopf-lauf"
+      data-art={h.art === "fertig" ? "bereit" : undefined}
+      data-testid="status-halten"
+      title={h.art === "laeuft" ? "Du kannst weggehen, ich sage Bescheid" : "Zum Rahmen auf dem Whiteboard"}
+      onClick={(e) => {
+        halten.zeige();
+        onWaehle("tutor");
+        loseFokus(e);
+      }}
+    >
+      {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : h.art === "fertig" ? <Haken /> : null}
+      <span role="status">{HALT_TEXT[h.art]}</span>
+    </button>
   );
 }
 
@@ -127,6 +156,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
   return (
     <div className="kopf-mitte" role="group" aria-label="Status">
       <Vorbereitungen onWaehle={onWaehle} />
+      <Halten onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />
       <Live />

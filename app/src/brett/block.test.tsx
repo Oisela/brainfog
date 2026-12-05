@@ -11,6 +11,8 @@ import { BrettFenster } from "./BrettFenster";
 import { WEITER_BLOCK } from "./stand";
 import { LEKTION_WEITER, plan } from "./lektion";
 import { tempo } from "./tempo";
+import { halten, LANG_AB_MS } from "./halten";
+import "./halten.platz";
 import { vorschau } from "./vorschau";
 import { werkzeug } from "./werkzeug";
 import { fuelle } from "../design/steckplatz";
@@ -260,6 +262,7 @@ describe("Block abspielen", () => {
     tempo.setze(1);
     gespielteBloecke.clear();
     vorschau.setze(null);
+    halten.leere();
     chat.setze({ satz: null, frage: null, angehalten: false, halt: false });
     gesendet = [];
     hoereTutorAnfragen((a) => gesendet.push(a));
@@ -299,6 +302,27 @@ describe("Block abspielen", () => {
     await vor(s(2));
     expect(da()).toEqual(["ALT", "R1", "R2"]);
     expect(satz()).toBe("Das setzen wir ein.");
+  });
+
+  it("holds a block of a long preparation hidden and still until „Start“ (BG1)", async () => {
+    halten.beginne(1, "B1", () => {});
+    await vor(LANG_AB_MS);
+    await zeige();
+    // Its tiles wait, nothing is said, and the bar does not offer „Anhalten“.
+    expect(da()).toEqual(["ALT"]);
+    expect(satz()).toBeNull();
+    expect(chat.zustand().weiter?.lauf).toBeFalsy();
+    expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Du kannst weggehen");
+    halten.ende(1);
+    await vor(s(0) + s(1));
+    expect(da()).toEqual(["ALT"]);
+    expect(satz()).toBeNull();
+    expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Fertig vorbereitet");
+    // „Start“: now it plays from its first step.
+    await act(async () => knopf("Start").click());
+    expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+    expect(da()).toEqual(["ALT", "R1"]);
+    expect(satz()).toBe("Wir starten bei Gauß.");
   });
 
   it("lets the formula engine write the line of the step, and only that one", async () => {
