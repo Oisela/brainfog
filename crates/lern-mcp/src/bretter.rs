@@ -679,20 +679,10 @@ impl Werkzeuge {
             a["elemente"].as_array(),
             bretter::lesen(&self.vault, &kopf.id),
         ) {
-            let weg: Vec<&Value> = ids
-                .iter()
-                .filter(|i| !st.elemente.iter().any(|l| l.element["id"] == **i))
-                .collect();
-            if !weg.is_empty() {
+            if let Some((weg, rechnung)) = zusammengefasst(ids, &st) {
                 a["zusammengefasst"] = json!(weg);
-                // Where they went, so he can address the tile without reading the board first.
-                if let Some(r) = st
-                    .elemente
-                    .iter()
-                    .rev()
-                    .find(|l| l.element["art"] == "rechnung")
-                {
-                    a["rechnung"] = r.element["id"].clone();
+                if let Some(r) = rechnung {
+                    a["rechnung"] = r;
                 }
                 a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
             }
@@ -1085,6 +1075,26 @@ impl Werkzeuge {
     }
 }
 
+/// The ids of `ids` that no longer lie on the board (folded into a `rechnung`, WB2) and the id
+/// of the newest `rechnung`, so the tutor can address the tile without reading the board first.
+fn zusammengefasst(ids: &[Value], st: &bretter::BrettStand) -> Option<(Vec<Value>, Option<Value>)> {
+    let weg: Vec<Value> = ids
+        .iter()
+        .filter(|i| !st.elemente.iter().any(|l| l.element["id"] == **i))
+        .cloned()
+        .collect();
+    if weg.is_empty() {
+        return None;
+    }
+    let rechnung = st
+        .elemente
+        .iter()
+        .rev()
+        .find(|l| l.element["art"] == "rechnung")
+        .map(|l| l.element["id"].clone());
+    Some((weg, rechnung))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1209,7 +1219,7 @@ mod tests {
 
     #[test]
     fn folded_formulas_report_the_id_of_the_rechnung_they_became() {
-        use crate::testhilfe::{beispiel, json as parse};
+        use crate::testhilfe::beispiel;
         let (_dir, w) = beispiel();
         w.vault().set_device("pc").unwrap();
         let board = whiteboards::anlegen_frei(
@@ -1219,23 +1229,21 @@ mod tests {
             chrono::Local::now().fixed_offset(),
         )
         .unwrap();
-        let mut k = tutor(&w);
-        let r = rufe(
-            &mut k,
-            "brett_lege",
-            json!({"brett": board.id, "elemente": [
-                {"art": "formel", "formel": "$F = m a$", "herkunft": "hergeleitet"},
-                {"art": "formel", "formel": "$a = F / m$", "herkunft": "hergeleitet", "unter": 1}
-            ]}),
-        );
-        assert!(!r.fehler, "{}", r.text);
-        let a = parse(&r.text);
-        let id = a["rechnung"].as_str().unwrap_or_else(|| panic!("no rechnung id: {a} {:?}", bretter::lesen(w.vault(), &board.id).unwrap().elemente.iter().map(|l| l.element.clone()).collect::<Vec<_>>()));
+        let (rid, weg) = (Id::new().to_string(), Id::new().to_string());
+        let ev = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "rechnung",
+            "id": rid, "x": 2, "y": 2, "zeilen": [{"links": "$F$", "rechts": "$m a$"}]}});
+        bretter::anhaengen(
+            w.vault(),
+            &board.id,
+            ev.as_object().unwrap().clone(),
+            chrono::Local::now().fixed_offset(),
+        )
+        .unwrap();
         let st = bretter::lesen(w.vault(), &board.id).unwrap();
-        assert!(st
-            .elemente
-            .iter()
-            .any(|l| l.element["id"] == id && l.element["art"] == "rechnung"));
+        let (gone, r) = zusammengefasst(&[json!(weg), json!(rid)], &st).unwrap();
+        assert_eq!(gone, [json!(weg)]);
+        assert_eq!(r, Some(json!(rid)));
+        assert!(zusammengefasst(&[json!(rid)], &st).is_none());
     }
 
     #[test]

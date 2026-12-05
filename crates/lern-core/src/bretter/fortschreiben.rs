@@ -195,9 +195,9 @@ pub(super) fn zusammenfassen(
             .flatten()
             .filter(|el| {
                 el.get("art").and_then(Value::as_str) == Some("formel")
-                    // A `marke` does not keep a formula single: the bridge sets one on every
-                    // formula with an origin before this runs, and the row carries it along.
                     && el.keys().all(|k| FORMEL_FELDER.contains(&k.as_str()))
+                    // A `marke` labels one tile on purpose; keep it single.
+                    && !el.contains_key("marke")
             })
             .and_then(|el| Some((el, zeile(el)?)));
         match (reihe, std::mem::replace(&mut kette, Kette::Nichts)) {
