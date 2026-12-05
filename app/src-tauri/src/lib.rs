@@ -2099,6 +2099,7 @@ pub fn run() {
             geraete::geraete_pegel_start,
             geraete::geraete_pegel,
             geraete::geraete_pegel_stopp,
+            geraete::mikrofon_pegel,
             live::live_start,
             live::gemini_live_start,
             live::live_stopp,
