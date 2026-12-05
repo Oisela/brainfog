@@ -76,7 +76,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
-        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, false))}>
+        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true))}>
           Von hier weiter
         </button>
         <button

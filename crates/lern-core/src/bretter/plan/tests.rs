@@ -3268,7 +3268,7 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
 }
 
 /// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
-/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+/// „von der Zwei weiter“ starts at tile two, „mach die Drei nochmal“ gives the order of three again.
 #[test]
 fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
     use ab::{ab_punkt, befehl, WegBefehl};
@@ -3341,6 +3341,17 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         .unwrap()
         .unwrap()
         .contains("an Kachel 3"));
+    // KW3b: „von der Zwei weiter“ starts AT tile two, its order comes again (not tile three).
+    let n = befehl(&v, &brett, "von der Zwei weiter", um()).unwrap();
+    assert_eq!(
+        n,
+        Some(WegBefehl {
+            nummer: 2,
+            nochmal: true
+        })
+    );
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.starts_with("Schritt 2 von 3"), "{a}");
 }
 
 /// KW5: a plan on several chapters carries the role `kapitel`, reads back with it, and its

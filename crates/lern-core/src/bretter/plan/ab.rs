@@ -162,9 +162,11 @@ pub fn erkenne(text: &str) -> Option<WegBefehl> {
             nummer,
             nochmal: true,
         }),
+        // „Von der Zwei weiter“ starts AT tile two, as the menu „Von hier weiter“ does (KW3b):
+        // he names the tile he wants to be at, not the one he is done with.
         (false, true) => Some(WegBefehl {
             nummer,
-            nochmal: false,
+            nochmal: true,
         }),
         _ => None,
     }
@@ -195,8 +197,8 @@ mod tests {
     #[test]
     fn his_words_become_a_command_on_the_way_only_when_short_and_clear() {
         let b = |nummer, nochmal| Some(WegBefehl { nummer, nochmal });
-        assert_eq!(erkenne("von der Zwei weiter"), b(2, false));
-        assert_eq!(erkenne("Ab Kachel 3 weiter, bitte."), b(3, false));
+        assert_eq!(erkenne("von der Zwei weiter"), b(2, true));
+        assert_eq!(erkenne("Ab Kachel 3 weiter, bitte."), b(3, true));
         assert_eq!(erkenne("Mach die Drei nochmal"), b(3, true));
         assert_eq!(erkenne("Schritt 2 noch mal"), b(2, true));
         assert_eq!(erkenne("die erste noch einmal"), b(1, true));

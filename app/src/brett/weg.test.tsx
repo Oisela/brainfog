@@ -163,7 +163,7 @@ describe("Weg der Lektion (KW2)", () => {
     const knoepfe = [...menues[1].querySelectorAll("button")].map((b) => b.textContent);
     expect(knoepfe).toEqual(["Von hier weiter", "Überarbeiten"]);
     await act(async () => menues[1].querySelector("button")!.click());
-    expect(invoke).toHaveBeenCalledWith("wb_ab_punkt", { brett: "B", nummer: 2, nochmal: false });
+    expect(invoke).toHaveBeenCalledWith("wb_ab_punkt", { brett: "B", nummer: 2, nochmal: true });
   });
 
   it("KW3: „Frage dazu“ with a tile on the board, „Rest neu bauen“ only where sections still play", async () => {
