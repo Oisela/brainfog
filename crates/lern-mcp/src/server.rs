@@ -1195,7 +1195,7 @@ impl LernServer {
 
     #[tool(
         name = "faecher",
-        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A). Ausgangspunkt, um IDs für `fach` und `thema` zu finden.",
+        description = "Alle Fächer mit Ordner, `datum` (der Wert aus `fach.md`, nur der bearbeitet wird), `termin` (der Termin, der zählt: der nächste aus `datum` und `termine`, der noch kommt, sonst der letzte; nie als `datum` zurückschreiben), `tage_bis` (bis `termin`) und Themen (mit Kapitel, Nummer und Stufe C/H/A; „H“ und „A?“ können auch vom Whiteboard kommen, ohne Stufen-Ereignis). Ausgangspunkt, um IDs für `fach` und `thema` zu finden.",
         annotations(
             title = "Fächer",
             read_only_hint = true,

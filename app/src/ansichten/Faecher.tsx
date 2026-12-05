@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useNachVerlauf } from "./nachVerlauf";
 import {
   altpruefungen,
   blaetter as blaetterLesen,
@@ -1037,6 +1038,8 @@ export function Faecher() {
   const titelRef = useRef<HTMLHeadingElement>(null);
   const cortexRef = useRef<HTMLSelectElement>(null);
   const [stand, setStand] = useState(0);
+  // The numbers follow what is learned beside the subject list, not only the next visit (PF1).
+  useNachVerlauf(() => setStand((n) => n + 1));
   const [lektionen, setLektionen] = useState<readonly LektionKurz[]>([]);
   useEffect(() => {
     // For "Applet" and the tasks of a topic; without the list the rest works as before.
