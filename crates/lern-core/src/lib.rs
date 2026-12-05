@@ -86,6 +86,7 @@ pub mod schreiben;
 pub mod skills;
 pub mod slug;
 pub mod startpruefung;
+pub mod startsymbol;
 pub mod steuerung;
 pub mod stufen;
 pub mod stunde;
