@@ -8,7 +8,7 @@ import "./kachel-leiste.css";
 // The bar above the chosen tile (0.8.9, A1; docs/nachbau/obsidian-canvas.md, Teil 1). Behaviour
 // after Obsidian Canvas, nothing taken from it. Later pieces add their buttons (A2 "Bearbeiten" of a note).
 
-/** The seven fixed colors of the format, no color first; no own color (24. 11.). */
+/** The fixed colors of the format (seven strong, then the soft ones of 0.8.20), no color first; no own color (24. 11.). */
 export const FARBWAHL: [Farbe | null, string][] = [
   [null, "Keine Farbe"],
   ["accent", "Akzent"],
@@ -18,6 +18,17 @@ export const FARBWAHL: [Farbe | null, string][] = [
   ["rot", "Rot"],
   ["ink", "Tinte"],
   ["muted", "Grau"],
+  ["gelb", "Gelb"],
+  ["blau", "Blau"],
+  ["himmelblau", "Himmelblau"],
+  ["tuerkis", "Türkis"],
+  ["hellgruen", "Hellgrün"],
+  ["mint", "Mint"],
+  ["sand", "Sand"],
+  ["pfirsich", "Pfirsich"],
+  ["rosa", "Rosa"],
+  ["lila", "Lila"],
+  ["lavendel", "Lavendel"],
 ];
 
 // Text and formulas show their color as the color of the writing (Zeichenregel 6), drawings and

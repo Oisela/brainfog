@@ -46,6 +46,18 @@
   --x3: #855715;
   --x4: #8a4a3a;
   --x5: #5b5781;
+  /* Soft tile colors (0.8.20): washed out, but dark/light enough to read as writing. */
+  --sk-gelb: #766117;
+  --sk-blau: #44668f;
+  --sk-himmelblau: #366a86;
+  --sk-tuerkis: #2d6d64;
+  --sk-hellgruen: #436e2d;
+  --sk-mint: #366e55;
+  --sk-sand: #766245;
+  --sk-pfirsich: #905438;
+  --sk-rosa: #934d66;
+  --sk-lila: #765787;
+  --sk-lavendel: #625e96;
   /* Status of a lesson or step (open, running, solved, with help, mistake): quiet colors,
      always next to a word, never a filled area. */
   --status-offen: #5c636e;
@@ -88,6 +100,18 @@
   --x3: #d9b25f;
   --x4: #e09f8c;
   --x5: #b1acd8;
+  /* Soft tile colors (0.8.20): washed out, but dark/light enough to read as writing. */
+  --sk-gelb: #d9cc8a;
+  --sk-blau: #a3bddd;
+  --sk-himmelblau: #96c6dc;
+  --sk-tuerkis: #8fcfc4;
+  --sk-hellgruen: #b3d39a;
+  --sk-mint: #a0d4b8;
+  --sk-sand: #cdbb9a;
+  --sk-pfirsich: #e6b196;
+  --sk-rosa: #e0a5bb;
+  --sk-lila: #c6a8d6;
+  --sk-lavendel: #b7b3e0;
   --status-offen: #9ea5ae;
   --status-laeuft: #9db7d8;
   --status-geloest: #9cc7a3;
@@ -140,6 +164,8 @@
   --s8: 32px;
   --s12: 48px;
   --s16: 64px;
+  /* The fine gap of dense controls; the density setting leaves it alone. */
+  --s-fein: 2px;
 
   /* One height for every button, input and segmented choice, so a row of controls lines up.
      Small chips (error types, tags) use the small height. */
@@ -159,6 +185,7 @@
   --r4: var(--r-md);
 
   /* Layer scale (D5): content, bars, full-surface modes, floating elements, dialogs, pause, dev badge. */
+  --z-grund: 0;
   --z-inhalt: 1;
   --z-leiste: 2;
   --z-vollbild: 10;
@@ -166,6 +193,7 @@
   --z-dialog: 40;
   --z-pause: 50;
   --z-entwicklung: 100;
+  --z-feedback: 200;
 
   --leiste-breit: 260px;
   --leiste-schmal: 56px;

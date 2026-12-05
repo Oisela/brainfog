@@ -67,7 +67,7 @@
           },
           "farbe": {
             "type": "string",
-            "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"],
+            "enum": ["accent", "gruen", "orange", "pink", "rot", "ink", "muted", "gelb", "blau", "himmelblau", "tuerkis", "hellgruen", "mint", "sand", "pfirsich", "rosa", "lila", "lavendel"],
             "examples": ["accent"]
           },
           "stil": {

@@ -157,8 +157,9 @@ describe("Schreiben", () => {
     expect(per("notiz-seite")!.closest(".schreiben")).not.toBeNull();
     const coach = per("coach-zeile")!;
     expect([...coach.querySelectorAll(".auswahl > button")].map((b) => b.textContent)).toEqual(["Aus", "Wörter", "Sätze"]);
-    // Nothing in the line before it works: "Überdenken" and "Auftrag" come with A4 and A5.
-    expect(knopf("Überdenken")).toBeUndefined();
+    // Nothing in the line before it works: "Auftrag" comes with A5; "Überdenken" is there with A4.
+    expect(knopf("Überdenken")).toBeDefined();
+    expect(knopf("Auftrag")).toBeUndefined();
 
     await zeit(ZAEHLEN_MS);
     expect(per("coach-woerter")!.textContent).toBe("5 Wörter");

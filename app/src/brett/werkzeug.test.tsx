@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fuelle } from "../design/steckplatz";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -631,6 +632,36 @@ describe("Schieben und Platz der Kacheln (Testbefunde 3 und 5)", () => {
       await zieh(stueck("T2"), 2);
       expect(aendern.mock.calls[0][0]).toEqual({ art: "brett_aendere", wer: "ich", id: "T2", felder: { x: 2, y: 24 } });
     } finally {
+      for (const [k, d] of vorher) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("keeps the button at the tile's corner while the tile is dragged (L12)", async () => {
+    // happy-dom has no layout: every tile measures 300 × 200 px at its style's place.
+    const zahl = (n: HTMLElement, k: "left" | "top") => parseFloat(n.style[k]) || 0;
+    const eigenschaften = { offsetLeft: (n: HTMLElement) => zahl(n, "left"), offsetTop: (n: HTMLElement) => zahl(n, "top"), offsetWidth: () => 300, offsetHeight: () => 200 };
+    const vorher = Object.keys(eigenschaften).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eigenschaften)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    const weg = fuelle("kachel", ({ el }) => <b className="probe-kachel">{el.id}</b>);
+    try {
+      await zeige([{ art: "text", id: "T1", text: "T1", x: 0, y: 0, wer: "ich" }]);
+      const k = zoom();
+      await zeiger(stueck("T1"), "pointerdown", 10);
+      await zeiger(stueck("T1"), "pointerup", 10);
+      const platz = () => box.querySelector<HTMLElement>('.brett-kachel-platz[data-fuer="T1"]')!;
+      const vorn = parseFloat(platz().style.left);
+      await zeiger(stueck("T1"), "pointerdown", 10);
+      await zeiger(stueck("T1"), "pointermove", 10 + 5 * 10 * k);
+      // Still held: the button went along with the tile (it lagged and jumped on release).
+      expect(parseFloat(platz().style.left)).toBe(vorn + 50);
+      await zeiger(stueck("T1"), "pointerup", 10 + 5 * 10 * k);
+    } finally {
+      weg();
       for (const [k, d] of vorher) {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];

@@ -62,7 +62,7 @@ Additiv seit 16. 11., keine Versionserhöhung (16. 11.: Die Kosten der Stimme z�
 
 - `anbieter`: `elevenlabs` (Scribe, Stimme) oder `gemini_live`.
 - `kosten_usd`: Anders als beim Gehirn steht der Betrag in der Zeile. Er entsteht aus Sekunden, Zeichen (mal dem Faktor einer Bibliotheksstimme) oder Ton-Tokens zu den Preisen des Anbieters, die nur `lern-ki-http` kennt. Eine Zeile ohne lesbaren Betrag zählt 0,05 $.
-- Keine Reservierung vorher: Ein Aufruf kostet Cent. Bricht die App mitten in einem ab, fehlt er. Gebucht wird je gesprochenem Satz (`ElevenLabs::sprich_bezahlt`), je gehörtem Abschnitt (`ScribeSender::buche`) und je Meldung des Verbrauchs von Gemini Live (`LiveEmpfaenger`).
+- Keine Reservierung vorher: Ein Aufruf kostet Cent. Bricht die App mitten in einem ab, fehlt er. Gebucht wird je gesprochenem Satz (`ElevenLabs::sprich_bezahlt`), je gehörtem Abschnitt (`ScribeSender::buche`) (nur mit dem Schalter „Fachwörter an die Spracherkennung“ unter Einstellungen › Sprache, Standard aus: mit den Fachwörtern der offenen Lektion als `keyterms` zum Aufpreis von 20 % auf den Preis von Scribe, 0.8.14 ST1, `lern_core::fachwoerter`) und je Meldung des Verbrauchs von Gemini Live (`LiveEmpfaenger`).
 - Die Zeilen mit `art: "stimme"` zählen nie zum Budget des Gehirns (`budget_usd`, `budget_je_verbindung`), dessen Zeilen (`art: "ki"`) nie zur Grenze der Stimme.
 
 **Die Grenze steht in `ki.json`**, je Anbieter, immer pro Kalendermonat (ab dem 1., Tag wie oben):

@@ -244,7 +244,7 @@ body {
 .kit-segmente button,
 .kit-presets button {
   min-height: 30px;
-  padding: 4px var(--s2);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--sheet);

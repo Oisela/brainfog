@@ -438,6 +438,47 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
   });
 
+  it("picks model and thinking level for this lesson only, preset with the preparation default (0.8.22, MW1)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+    const sonnet = { verbindung: "abo", modell: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 · Claude-Abo" };
+    befehle.tutor_frei_wahl = () => ({
+      modelle: [opus, sonnet],
+      gewaehlt: sonnet,
+      vorbereiten: opus,
+      aufwand: "medium",
+      vorbereiten_aufwand: "high",
+      aufwaende: ["low", "medium", "high"],
+    });
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await klick("Weiter");
+    await klick("Weiter");
+    const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
+    expect(feld("Modell für diese Lektion").value).toBe("abo\nclaude-opus-5-5");
+    expect(feld("Denkstufe für diese Lektion").value).toBe("high");
+    expect(document.body.textContent).toContain("stärker = gründlicher, langsamer");
+    const waehle = (s: HTMLSelectElement, wert: string) =>
+      act(async () => {
+        s.value = wert;
+        s.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await waehle(feld("Modell für diese Lektion"), "abo\nclaude-sonnet-5-5");
+    await waehle(feld("Denkstufe für diese Lektion"), "low");
+    await klick("Weiter");
+    await klick("Los");
+    expect(aufrufe("tutor_lektion_vorbereiten")[0].modell).toEqual({
+      verbindung: "abo",
+      modell: "claude-sonnet-5-5",
+      aufwand: "low",
+    });
+    // The default of "Lektion vorbereiten" stays as it was.
+    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+  });
+
   it("asks the questions at the start after Bereit; Go sends his answers, or none after „Überspringen“ (K7b)", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
