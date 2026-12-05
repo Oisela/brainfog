@@ -4,7 +4,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
@@ -41,8 +41,10 @@ const FRAGE = ".hans-rechts > .chat-frage, .hans-rechts > .frage-offen:not(.frag
 const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.";
 
 /** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
-type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; rand?: boolean; fertig?: boolean };
+type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; ziel?: string; rand?: boolean; fertig?: boolean };
 const ANSCHLUSS_SEITEN = ["oben", "rechts", "unten", "links"];
+/** Screen pixels around a docking point within which letting go docks the arrow there. */
+const DOCK_RADIUS = 28;
 const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett"]);
 const anschluesse = ({ x, y, b, h }: Kiste): [number, number][] =>
   [[x + b / 2, y], [x + b, y + h / 2], [x + b / 2, y + h], [x, y + h / 2]];
@@ -782,7 +784,12 @@ export function BrettFlaeche({
       // under any tool, until the next release. It ends where it was last seen.
       if (!(e.buttons & 1)) return s.art === "stift" ? legeStrich(s.punkte) : male(null);
       const p = inWelt(e.clientX, e.clientY);
-      if (s.art === "verbinden") return male({ ...s, punkte: [s.punkte[0], p] });
+      if (s.art === "verbinden") {
+        // The tile under the pointer shows its four docking points (0.8.20).
+        const id = unter(e)?.closest("[data-id]")?.getAttribute("data-id");
+        const ziel = id && id !== s.von && kistenJetzt.has(id) ? id : undefined;
+        return male({ ...s, punkte: [s.punkte[0], p], ziel });
+      }
       const vor = s.punkte.at(-1)!;
       // Closer than two pixels on screen adds nothing to see.
       if (Math.hypot(p[0] - vor[0], p[1] - vor[1]) * kam.k < 2) return;
@@ -840,7 +847,11 @@ export function BrettFlaeche({
         const ziel = unter(e);
         const nach = ziel?.closest("[data-id]")?.getAttribute("data-id");
         if (!s.von || nach === s.von) return;
-        if (nach) return schreibe({ art: "brett_verbinde", wer: "ich", id: neueId(), von: s.von, nach });
+        if (nach) {
+          const box = kistenJetzt.get(nach);
+          const seite = box && naechsteSeite(box, inWelt(e.clientX, e.clientY), DOCK_RADIUS / kam.k);
+          return schreibe({ art: "brett_verbinde", wer: "ich", id: neueId(), von: s.von, nach, ...(seite ? { seite } : {}) });
+        }
         if (s.rand && stand.cortex && (ziel === welt.current || ziel === raum.current)) {
           const [x, y] = inWelt(e.clientX, e.clientY);
           if (Math.hypot(x - s.punkte[0][0], y - s.punkte[0][1]) * kam.k < 4) return;
@@ -1335,6 +1346,15 @@ export function BrettFlaeche({
               {spur.art === "verbinden"
                 ? <path d={verbindungsPfad(spur.punkte).d} stroke="currentColor" strokeWidth={2} fill="none" />
                 : <polyline points={spur.punkte.map((p) => p.join(",")).join(" ")} />}
+            </svg>
+          )}
+          {spur?.art === "verbinden" && spur.ziel && kistenJetzt.get(spur.ziel) && (
+            <svg className="brett-verbindungen" aria-hidden="true" style={{ pointerEvents: "none" }}>
+              {SEITEN.map((seite) => {
+                const [cx, cy] = andockpunkt(kistenJetzt.get(spur.ziel!)!, seite, 0)[0];
+                const nah = naechsteSeite(kistenJetzt.get(spur.ziel!)!, spur.punkte[1], DOCK_RADIUS / kam.k) === seite;
+                return <circle key={seite} data-andockpunkt={seite} cx={cx} cy={cy} r={(nah ? 7 : 5) / kam.k} fill={nah ? "var(--accent)" : "var(--paper)"} stroke="var(--accent)" strokeWidth={2 / kam.k} />;
+              })}
             </svg>
           )}
           {randBei && randKiste && (

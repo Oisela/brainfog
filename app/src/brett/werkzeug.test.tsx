@@ -387,6 +387,23 @@ describe("Werkzeuge auf dem Brett", () => {
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_weg", wer: "ich", id: "V2" });
   });
 
+  it("shows the four docking points of the target and docks where it is let go (0.8.20)", async () => {
+    await nimm("verbinden");
+    const t = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([^)]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform);
+    const [tx, ty, k] = t ? [Number(t[1]), Number(t[2]), Number(t[3])] : [0, 0, zoom()];
+    const bildschirm = (w: [number, number]): [number, number] => [w[0] * k + tx, w[1] * k + ty];
+    await zeiger(stueck(TITEL.id), "pointerdown", 10);
+    // Over the middle of the target tile: its four points show.
+    const mitteWelt: [number, number] = [EIGEN.x * 10 + 20, EIGEN.y * 10 + 10];
+    await zeiger(raum(), "pointermove", ...bildschirm(mitteWelt), stueck("EIGEN"));
+    expect([...box.querySelectorAll("[data-andockpunkt]")].map((c) => c.getAttribute("data-andockpunkt"))).toEqual(["oben", "rechts", "unten", "links"]);
+    // Happy DOM measures no tile, so the four points lie together; which one is let go on is told by `naechsteSeite` (geometrie test).
+    const kreis = box.querySelector("[data-andockpunkt=\"oben\"]")!;
+    const oben: [number, number] = [Number(kreis.getAttribute("cx")), Number(kreis.getAttribute("cy"))];
+    await zeiger(stueck("EIGEN"), "pointerup", ...bildschirm(oben));
+    expect(aendern.mock.calls).toEqual([[{ art: "brett_verbinde", wer: "ich", id: expect.any(String), von: TITEL.id, nach: "EIGEN", seite: expect.stringMatching(/^(oben|rechts|unten|links)$/) }]]);
+  });
+
   it("creates a connected note when a handle is released on the empty board", async () => {
     await act(async () => root.render(<BrettFlaeche stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
     await zeiger(stueck(EIGEN.id), "pointerover", 10);

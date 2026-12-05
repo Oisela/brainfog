@@ -141,6 +141,19 @@ export function andockpunkt(k: Kiste, seite: Seite, luft = EINHEIT): [[number, n
   return [ziel, [ziel[0] + dx * luft, ziel[1] + dy * luft]];
 }
 
+export const SEITEN: Seite[] = ["oben", "rechts", "unten", "links"];
+
+/** The docking point of the tile that `p` lies within `radius` of, if any (letting go of a dragged arrow there docks it). */
+export function naechsteSeite(k: Kiste, p: [number, number], radius: number): Seite | undefined {
+  let beste: Seite | undefined, nah = radius;
+  for (const s of SEITEN) {
+    const [z] = andockpunkt(k, s, 0);
+    const d = Math.hypot(z[0] - p[0], z[1] - p[1]);
+    if (d <= nah) [beste, nah] = [s, d];
+  }
+  return beste;
+}
+
 /** Triangle of an arrow head at `nach`, pointing away from `von`, as SVG points. */
 export function spitze(von: [number, number], nach: [number, number], laenge = 10): string {
   const w = Math.atan2(nach[1] - von[1], nach[0] - von[0]);
