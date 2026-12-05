@@ -156,6 +156,13 @@ describe("Teile und Zeige-Schicht", () => {
 });
 
 describe("Regler", () => {
+  it("says its start values again on `init`, as the app only listens after the page loaded (AP1)", () => {
+    const { gesendet, sende } = kachel("<p>x</p>", "Erklaer.regler('lambda', { von: -3, bis: 3, wert: 1 }, function () {}); Erklaer.regler('q', { von: 0, bis: 3 }, function () {});");
+    gesendet.length = 0;
+    sende({ typ: "init" });
+    expect(gesendet.filter((n) => n.typ === "stand")).toEqual([{ typ: "stand", werte: { lambda: 1, q: 0 } }]);
+  });
+
   it("lays a slider into the bar at the bottom, calls fn at once and on a command, sofort", () => {
     const { win, doc, befehl } = kachel(
       "<p>x</p>",
