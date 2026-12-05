@@ -358,6 +358,18 @@ describe("BrettFlaeche", () => {
     expect(zumTutor()).toBe(true);
   });
 
+  it("draws formulas explained together as rows of one tile, each a place a pointer can find (FG1)", async () => {
+    const f = { art: "formel", id: "F", x: 0, y: 0, wer: "tutor", zeilen: [
+      { formel: "$[a,b]=1$", text: "Kommutator", herkunft: "hergeleitet" },
+      { formel: "$n = a^\\dagger a$", herkunft: "hergeleitet" },
+    ] } as BrettLiegend;
+    await zeige({ ...BEISPIEL, elemente: [f] });
+    const zeilen = box.querySelectorAll(".brett-formel [data-zeile]");
+    expect([...zeilen].map((z) => z.getAttribute("data-zeile"))).toEqual(["0", "1"]);
+    expect(zeilen[0].querySelector(".katex")).not.toBeNull();
+    expect(zeilen[0].textContent).toContain("Kommutator");
+  });
+
   it("draws the example board with formulas, term marks and the connection", async () => {
     await zeige(BEISPIEL);
     expect(ids()).toEqual(BEISPIEL.elemente.map((e) => e.id));

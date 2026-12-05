@@ -14,9 +14,12 @@ use crate::{frontmatter, objekte, Id, Vault};
 /// The parts of an element that are one formula each, with their field: the element itself
 /// (`formel`, `zeile`) or each line of a `rechnung`.
 fn formeln(el: &Map<String, Value>) -> Vec<(String, &Map<String, Value>)> {
+    let zeilen = el.get("zeilen").is_some_and(Value::is_array);
     match el.get("art").and_then(Value::as_str) {
-        Some("formel" | "zeile") => vec![(String::new(), el)],
-        Some("rechnung") => el
+        Some("formel") if !zeilen => vec![(String::new(), el)],
+        Some("zeile") => vec![(String::new(), el)],
+        // The rows of a `formel` (FG1) carry origin and mark each, as the lines of a `rechnung`.
+        Some("rechnung" | "formel") => el
             .get("zeilen")
             .and_then(Value::as_array)
             .into_iter()
@@ -224,13 +227,15 @@ pub fn marke_setzen(
                 ))
             })?;
             let felder = match (el.get("art").and_then(Value::as_str), zeile) {
-                (Some("formel" | "zeile"), None) => json!({ "marke": marke }),
-                (Some("rechnung"), Some(i)) => {
+                (Some("formel" | "zeile"), None) if el.get("zeilen").is_none() => {
+                    json!({ "marke": marke })
+                }
+                (Some("rechnung" | "formel"), Some(i)) => {
                     let mut zeilen = el.get("zeilen").cloned().unwrap_or_default();
                     let z = zeilen
                         .get_mut(i)
                         .and_then(Value::as_object_mut)
-                        .ok_or_else(|| abgelehnt(format!("Die Rechnung hat keine Zeile {i}.")))?;
+                        .ok_or_else(|| abgelehnt(format!("Die Kachel hat keine Zeile {i}.")))?;
                     z.insert("marke".into(), json!(marke));
                     json!({ "zeilen": zeilen })
                 }
