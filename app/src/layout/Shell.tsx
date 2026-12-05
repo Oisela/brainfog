@@ -1,5 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
+import { ansichtStand } from "./ansichtStand";
+import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
 import { bauSeiteAusHash } from "../bau/seiten";
@@ -152,7 +154,9 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useLayoutEffect(() => {
     loescheLektionKontext();
     setzeKontext({ ansicht: z.ansicht });
+    ansichtStand.setze(z.ansicht);
   }, [z.ansicht]);
+  useEffect(beobachteTutorWartet, []);
 
   // Removing the button that had focus would drop it to <body>; move it explicitly.
   useEffect(() => {

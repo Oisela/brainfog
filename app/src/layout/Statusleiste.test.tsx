@@ -8,6 +8,9 @@ import { useStatusPlatz } from "./statusPlatz";
 import { sprachFeedback } from "../feedback/sprachFeedback";
 import { tutorBrett } from "../brett/seite";
 import { plan } from "../brett/lektion";
+import { ansichtStand } from "./ansichtStand";
+import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import { liveModus } from "../sprache/live";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
@@ -93,6 +96,58 @@ describe("Statusleiste", () => {
     expect(el.querySelector(".kopf-offen")).toBeNull();
     spion.mockRestore();
     tutorBrett.setze(null);
+  });
+
+  it("SL2: away from the board the tutor waits, begins when he is on Tutor, and the chip says so", async () => {
+    beobachteTutorWartet();
+    tutorWartet.leere();
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+    const spion = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P1", ablauf: "lektion", fertig: false, selbst: true,
+      schritte: [{ titel: "A1", stand: "kommend", teile: [] }],
+    } as never);
+    const waehle = vi.fn();
+    const los = vi.fn(async () => {});
+    ansichtStand.setze("heute");
+    await act(async () => root.render(<Statusleiste onWaehle={waehle} />));
+    await act(async () => void tutorWartet.starte("B1", los));
+    // Not started away from the board; the chip says what waits.
+    expect(los).not.toHaveBeenCalled();
+    expect(el.querySelector(".kopf-offen")!.textContent).toBe("Lektion wartet auf dich");
+    // On the page Tutor it begins by itself.
+    await act(async () => ansichtStand.setze("tutor"));
+    expect(los).toHaveBeenCalledTimes(1);
+    expect(el.querySelector(".kopf-offen")!.textContent).toBe("Lektion noch nicht begonnen");
+    // On the board it starts at once.
+    await act(async () => void tutorWartet.starte("B1", los));
+    expect(los).toHaveBeenCalledTimes(2);
+    spion.mockRestore();
+    tutorBrett.setze(null);
+    ansichtStand.setze("heute");
+  });
+
+  it("SL2: a free question in the bar of another page does not mark the exercise „Antwort fertig“", async () => {
+    beobachteTutorWartet();
+    tutorWartet.leere();
+    ansichtStand.setze("heute");
+    const laeuft = vi.spyOn(freiSteuerung, "laeuft");
+    const lauscher = (freiSteuerung as unknown as { lauscher: Set<() => void> }).lauscher;
+    const wirf = () => lauscher.forEach((f) => f());
+    laeuft.mockReturnValue(true);
+    wirf();
+    laeuft.mockReturnValue(false);
+    wirf();
+    expect(tutorWartet.stand().fertig).toBe(false);
+    // A turn that began on Tutor and ends while he is away does.
+    await act(async () => ansichtStand.setze("tutor"));
+    laeuft.mockReturnValue(true);
+    wirf();
+    await act(async () => ansichtStand.setze("heute"));
+    laeuft.mockReturnValue(false);
+    wirf();
+    expect(tutorWartet.stand().fertig).toBe(true);
+    laeuft.mockRestore();
+    tutorWartet.leere();
   });
 
   it("shows nothing while nothing runs", async () => {

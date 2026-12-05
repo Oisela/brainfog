@@ -102,7 +102,7 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
 export function UebungHilfe({ brett: b, verdeckt }: Plaetze["loesung"]) {
   const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
-  if (!brett || verdeckt || a?.offen) return null;
+  if (!brett || verdeckt || a?.offen || a?.lesen) return null;
   return <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />;
 }
 
@@ -186,7 +186,7 @@ export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
   const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
   // One place at a time: on the cover while his start is open, else at the foot of the tile.
-  if (!brett || verdeckt !== !!a?.offen) return null;
+  if (!brett || a?.lesen || verdeckt !== !!a?.offen) return null;
   return (
     <button type="button" className="hans-knopf-leise" disabled={laeuft} title="Ich brauche doch die Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
       Theorie
@@ -205,7 +205,7 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
   const a = useAnsatz(brett);
   // „Ich erkläre sie“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
   const erklaeren = useErklaerAngebot(brett);
-  if (!brett || !verdeckt || !a?.offen || erklaeren) return null;
+  if (!brett || !verdeckt || !a?.offen || a.lesen || erklaeren) return null;
   return (
     <>
       <button type="button" className="primaer" disabled={laeuft} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
@@ -216,6 +216,22 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
         Überspringen ›
       </button>
     </>
+  );
+}
+
+/**
+ * UE6 (test 5 Dec): a new task lies on the board and he reads it before any question; „Weiter“ in
+ * the tutor bar says he has read it (the core logs `gelesen`, then asks „Wie fängst du an?“).
+ */
+export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
+  const { brett } = useUebung(ansicht);
+  const a = useAnsatz(brett);
+  const erklaeren = useErklaerAngebot(brett);
+  if (!brett || !a?.lesen || erklaeren) return null;
+  return (
+    <span className="uebung-lesen" data-testid="uebung-lesen">
+      Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.
+    </span>
   );
 }
 
@@ -371,6 +387,7 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
 fuelle("kopf", UebungKopf, 1);
 fuelle("loesung", UebungAnsatz);
 fuelle("knoepfe", UebungAnsatzFeld);
+fuelle("knoepfe", UebungLesen);
 fuelle("knoepfe", UebungHilfeFeld, 1);
 fuelle("rechts", UebungTheorieFeld, -1);
 fuelle("knoepfe", UebungKetteKnoepfe);

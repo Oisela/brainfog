@@ -1471,6 +1471,12 @@ fn a_said_word_is_a_grade_by_the_rules_of_the_core() {
     assert_eq!(note("gut"), n(3));
     assert_eq!(note("Das war leicht!"), n(4));
     assert_eq!(note("Stopp, das reicht"), Wort::Ende);
+    // As an answer only a bare call ends the round, not a sentence with „Ende“ in it.
+    assert!(stimme::nur_ende_gesagt("Stopp, das reicht"));
+    assert!(stimme::nur_ende_gesagt("Ende"));
+    assert!(!stimme::nur_ende_gesagt("am Ende null"));
+    assert!(!stimme::nur_ende_gesagt("Ende der Linse ist konvex"));
+    assert!(!stimme::nur_ende_gesagt("die Antwort ist gleich"));
     assert_eq!(note("keine Ahnung"), n(1));
     assert_eq!(note("Das habe ich nicht gewusst"), n(1));
     // A negation turns the word round, a softener makes it a hard one, not a miss.
