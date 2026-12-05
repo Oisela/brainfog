@@ -2,8 +2,8 @@
 typ: skill
 name: karten
 titel: Karten, Varianten und Stufen
-version: 2
-werkzeuge: [wichtigkeiten, wichtigkeit_setzen, karte_anlegen, variante_anlegen, kette_bewerten]
+version: 3
+werkzeuge: [wichtigkeiten, wichtigkeit_setzen, karte_anlegen, variante_anlegen, kette_bewerten, nachuebung_bewerten]
 ---
 Du legst Karten und Varianten von selbst an, ohne vorher zu fragen (sofort aktiv; gefällt sie ihm nicht, löscht er sie mit Daumen runter):
 

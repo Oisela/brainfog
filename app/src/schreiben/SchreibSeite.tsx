@@ -6,6 +6,7 @@ import { DiktatKnopf } from "../sprache/DiktatKnopf";
 import {
   schreibenAuftrag,
   schreibenFehler,
+  schreibenWortVorschlag,
   schreibenZaehlen,
   type KiStand,
   type SchreibAuftragStand,
@@ -62,6 +63,8 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         );
       },
       setWort,
+      // Only a log line; a failed one costs nothing on the page.
+      (w, ja) => void schreibenWortVorschlag(id, w, ja).catch(() => {}),
     ),
   );
   // The editor's handle: the microphone in the coach line dictates into it.

@@ -100,6 +100,23 @@ pub fn schreiben_fehler(
     schreiben::eintragen(&vault, &e).map_err(fehler)
 }
 
+/// His Ja or Nein to a word the coach would move (`wort_vorschlag` in the log, SW1).
+#[tauri::command]
+pub fn schreiben_wort_vorschlag(
+    app_state: State<'_, AppState>,
+    notiz: String,
+    wort: String,
+    angenommen: bool,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&app_state)?;
+    let e = Ereignis::WortVorschlag {
+        notiz: id_von(&notiz)?,
+        wort,
+        angenommen,
+    };
+    schreiben::eintragen(&vault, &e).map_err(fehler)
+}
+
 /// The proposal of the points: never an `Err` for a missing connection, the page shows `fehler`.
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct PunkteAntwort {
