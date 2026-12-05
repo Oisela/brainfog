@@ -277,6 +277,14 @@ impl FreiChat {
         })
     }
 
+    /// An empty chat that will belong to `brett` (UE7: an exercise starts again, its talk with it).
+    pub fn leer_zum_brett(brett: &str) -> Self {
+        FreiChat {
+            brett: Some(brett.to_string()),
+            ..Self::default()
+        }
+    }
+
     /// The chat of a whiteboard (0.6, K1): the last one started on it that is not deleted, else a
     /// new one that will belong to it. Opening a whiteboard goes on with its talk.
     pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Self> {

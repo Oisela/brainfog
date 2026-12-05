@@ -875,6 +875,30 @@ fn angetippt_auftrag(kachel: &str, zeile: usize) -> String {
     )
 }
 
+/// „Von vorn“ (UE7): the exercise starts again at the first part. The log only grows: the plan
+/// line is written once more under a new plan ID, so everything that hangs on the plan (the
+/// position, help, parts, his starts) begins empty, and the old run stays readable under its own
+/// ID. Without `sitzen`: the steps he had right at the start count again from scratch. The
+/// board itself is cleared by the app (WB1). Gives the new plan ID.
+pub fn von_vorn(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
+    let Some(l) = plan::lauf(vault, brett)?.filter(|l| l.ablauf == "uebung") else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Übung."));
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let Some(alt) = log.iter().rev().find(|e| {
+        e.get("art").and_then(Value::as_str) == Some("wb_plan")
+            && e.get("plan") == Some(&json!(l.plan))
+    }) else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Übung."));
+    };
+    let neu = crate::Id::new().to_string();
+    let mut e = alt.clone();
+    e.insert("plan".into(), neu.as_str().into());
+    e.remove("sitzen");
+    protokoll::schreibe(vault, e, jetzt)?;
+    Ok(neu)
+}
+
 /// The order of the last round again, writing nothing, for a round that failed (Nachbesserung
 /// 1, M1): the part's own order before its first „Weiter“, else that of the last action.
 pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {

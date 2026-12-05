@@ -82,4 +82,30 @@ describe("TafelSeite", () => {
     expect(appZustand().buehne).toBeNull();
     root = createRoot(ziel);
   });
+
+  it("lists the templates with their description and shows one with its example (idea of 10. 11.)", async () => {
+    const zeigen = vi.fn(async () => {});
+    const mit: TafelApi = {
+      ...api,
+      vorlagen: async () => [
+        { key: "zeiger", schema: { title: "Zeiger- und Phasordiagramm", description: "Zeigt Phasoren." } },
+        { key: "funktion", schema: { title: "Funktionsgraph mit Reglern" } },
+      ],
+      vorlageZeigen: zeigen,
+    };
+    await act(async () => root.render(<TafelSeite api={mit} />));
+    const liste = ziel.querySelector<HTMLDetailsElement>(".tafel-vorlagen")!;
+    // Without a tafel the list is open: it is what the tab has to show.
+    expect(liste.open).toBe(true);
+    expect(liste.textContent).toContain("Zeiger- und Phasordiagramm");
+    expect(liste.textContent).toContain("Zeigt Phasoren.");
+    const knoepfe = [...liste.querySelectorAll("button")].filter((b) => b.textContent === "Beispiel zeigen");
+    expect(knoepfe).toHaveLength(2);
+    await act(async () => knoepfe[0].click());
+    expect(zeigen).toHaveBeenCalledWith("zeiger");
+
+    // With a tafel on the tab the list stays below it, closed.
+    await act(async () => tafelReiter.nimm(t("A", "Gitter")));
+    expect(ziel.querySelector<HTMLDetailsElement>(".tafel-vorlagen")!.open).toBe(false);
+  });
 });
