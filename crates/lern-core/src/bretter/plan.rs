@@ -229,6 +229,51 @@ pub struct LektionPlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub thema: Option<String>,
+    /// The tutor's lesson sketch (LK1): what he wants to teach and how, six lines before the plan.
+    /// Optional: a plan without it runs as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub skizze: Option<Lehrskizze>,
+}
+
+/// The roles a step of the plan may carry (LK1): the arc of a lesson.
+pub const ROLLEN: [&str; 6] = ["einstieg", "bild", "kern", "beispiel", "selbst", "probe"];
+
+/// Longest line of the sketch, in characters.
+pub const MAX_SKIZZE_ZEILE: usize = 160;
+
+/// The lesson sketch (LK1): goal, start, hurdle, picture, example and test of a lesson, as the
+/// tutor wrote them before the plan, and the role of each step (`""`: none). Read, kept in the log
+/// (`wb_skizze`) and handed on by the program; the model only words it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Lehrskizze.ts"))]
+pub struct Lehrskizze {
+    /// What he can do at the end: compute, justify, recognise.
+    pub ziel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub start: Option<String>,
+    /// The one place where people fail here, the wrong picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub huerde: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bild: Option<String>,
+    /// `<shown example> | <variant he does himself>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub beispiel: Option<String>,
+    /// The task at the end that tests the goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub probe: Option<String>,
+    /// The role of each step of the plan, one entry per step, `""` for none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub rollen: Vec<String>,
 }
 
 /// A question at the start (0.7, K7b; Decided 16. 11.: multiple choice only, „Überspringen“
@@ -565,6 +610,7 @@ pub fn vorbereiten(
         }],
         fragen: Vec::new(),
         thema: None,
+        skizze: None,
     };
     pruefe(&probe, &quellen_von(w), Some(&w.stil)).map_err(abgelehnt)?;
     let budget = MAX_KONTEXT_ZEICHEN / w.quellen.len().max(1);
@@ -670,9 +716,19 @@ pub fn vorbereiten(
          Thema: {was}\nStil: {stil}\n\
          Hol zuerst von selbst mit `lernstand` (`thema`) die Vorwissen-Tabelle zum Thema, bevor \
          du den Plan schreibst.\n\
-         Zuerst der Plan. Plane die Schritte, wie sie im Skriptum stehen, und schreib ihn genau \
-         in dieser Form, als Text vor dem ersten Werkzeug, ohne `#` und ohne Codeblock:\n\
-         Titel: <Name des Whiteboards, kurz>\n1. <Schritt>\n   - <Teil>\n   - <Teil>\n2. <Schritt>\n\
+         Zuerst die Lehrskizze (LK1), sechs Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
+         vor dem Plan: überleg, wie man das jemandem beibringt.\n\
+         Ziel: <was er am Ende tun kann: berechnen, begründen, erkennen>\n\
+         Start: <woran er anknüpft; welche Lücke vorher kurz geklärt wird>\n\
+         Hürde: <die eine Stelle, an der man hier scheitert; das falsche Bild>\n\
+         Bild: <die eine Darstellung, die trägt, und was er darin sieht>\n\
+         Beispiel: <vorgeführtes Beispiel> | <Variante, die er selbst macht>\n\
+         Probe: <Aufgabe am Schluss, die das Ziel prüft>\n\
+         Dann der Plan. {reihenfolge} Inhalt und Schreibweise kommen immer aus der Quelle. \
+         Schreib ihn genau in dieser Form, als Text vor dem ersten Werkzeug, ohne `#` und ohne \
+         Codeblock; ein Schritt darf eine Rolle tragen (`einstieg`, `bild`, `kern`, `beispiel`, \
+         `selbst`, `probe`), sie steht vor dem Titel in eckigen Klammern:\n\
+         Titel: <Name des Whiteboards, kurz>\n1. [<Rolle>] <Schritt>\n   - <Teil>\n   - <Teil>\n2. <Schritt>\n\
          Dazu zwei, drei Fragen am Anfang, Multiple Choice, je eine Zeile zu einem Schritt, \
          ob er ihn schon kann:\n\
          F<Nummer des Schritts>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
@@ -680,7 +736,9 @@ pub fn vorbereiten(
          Fragen und Antworten.\n\
          {themenliste}\
          Danach baust du zu jedem Schritt des Plans einen Abschnitt, mit `plan` {plan} und \
-         seinem `punkt` (Schritt 1 ist `punkt` 0):\n\
+         seinem `punkt` (Schritt 1 ist `punkt` 0). Die Kachel eines Schritts mit der Rolle \
+         `bild` zeigt das Bild der Skizze; die Fragen im Drehbuch prüfen das Ziel, die Hürde ist \
+         eine der falschen Antworten:\n\
          - `erklaer_bauen`: die Erklärkachel des Schritts, aus einer Vorlage unten oder frei auf \
          dem Grundgerüst. Sie zeigt in ihren Schritten, was die Teile des Plans sagen. Die \
          Antwort bringt die Probe: Schritte, Teile, Regler und Befunde. Befunde berichtigst du \
@@ -696,6 +754,16 @@ pub fn vorbereiten(
          Was er gewählt hat:{quellen}\n\n{vorlagen}",
         was = thema_von(vault, w)?,
         stil = stil_text(&w.stil),
+        reihenfolge = match w.stil.naehe {
+            Naehe::Genau => {
+                "Die großen Schritte bleiben in der Reihenfolge des Skriptums; innerhalb eines \
+                 Schritts gilt der Lehrbogen (Einstieg, Bild, Kern, Beispiel, Selbst)."
+            }
+            Naehe::Darueber | Naehe::Uebersicht => {
+                "Du darfst auch die großen Schritte umstellen, wenn der Lehrbogen es braucht \
+                 (Einstieg, Bild, Kern, Beispiel, Selbst)."
+            }
+        },
         quellen = if text.is_empty() {
             " keine Quelle, frei erklären.".to_string()
         } else {
@@ -958,6 +1026,8 @@ fn gliederung(text: &str) -> LektionPlan {
     let mut schritte: Vec<WbPlanSchritt> = Vec::new();
     let mut fragen = Vec::new();
     let mut thema = None;
+    let mut skizze: Option<Lehrskizze> = None;
+    let mut rollen: Vec<String> = Vec::new();
     for zeile in text.lines() {
         // Models dress the plan in Markdown: `## Titel: …`, `### 1. …`, `**Titel:**` (L6, #1101).
         let z = zeile.trim().replace("**", "");
@@ -968,6 +1038,18 @@ fn gliederung(text: &str) -> LektionPlan {
         } else if let Some(t) = kopf(z, "Thema") {
             let t = t.trim().trim_matches(['`', '<', '>', '„', '“', '"']).trim();
             thema = Some(t.to_string()).filter(|t| !t.is_empty());
+        } else if let Some(k) = skizzen_zeile(z).filter(|_| schritte.is_empty()) {
+            // Only before the first step: later a line like this is prose.
+            let sk = skizze.get_or_insert_with(Lehrskizze::default);
+            let (feld, text) = k;
+            match feld {
+                "Ziel" => sk.ziel = text,
+                "Start" => sk.start = Some(text),
+                "Huerde" => sk.huerde = Some(text),
+                "Bild" => sk.bild = Some(text),
+                "Beispiel" => sk.beispiel = Some(text),
+                _ => sk.probe = Some(text),
+            }
         } else if let Some(f) = einstieg_aus(z) {
             fragen.push(f);
         } else if let Some(t) = z.strip_prefix(['-', '*', '•']) {
@@ -975,17 +1057,69 @@ fn gliederung(text: &str) -> LektionPlan {
                 s.teile.push(t.trim().to_string());
             }
         } else if let Some(t) = schritt_aus(z, ueberschrift) {
+            let (rolle, t) = rolle_aus(t);
+            rollen.push(rolle.to_string());
             schritte.push(WbPlanSchritt {
                 titel: t.to_string(),
                 teile: Vec::new(),
             });
         }
     }
+    let skizze = skizze.filter(|k| !k.ziel.is_empty()).map(|mut k| {
+        k.rollen = if rollen.iter().all(String::is_empty) {
+            Vec::new()
+        } else {
+            rollen
+        };
+        k
+    });
     LektionPlan {
         titel,
         schritte,
         fragen,
         thema,
+        skizze,
+    }
+}
+
+/// A line of the lesson sketch: `Ziel:`, `Start:`, `Hürde:` (also `Huerde`), `Bild:`, `Beispiel:` or
+/// `Probe:`, with Markdown dress allowed; the key as `Huerde` and the text cut to
+/// [`MAX_SKIZZE_ZEILE`] characters. Empty text is no line.
+fn skizzen_zeile(z: &str) -> Option<(&'static str, String)> {
+    const KOEPFE: [(&str, &str); 7] = [
+        ("Ziel", "Ziel"),
+        ("Start", "Start"),
+        ("Hürde", "Huerde"),
+        ("Huerde", "Huerde"),
+        ("Bild", "Bild"),
+        ("Beispiel", "Beispiel"),
+        ("Probe", "Probe"),
+    ];
+    let z = z.trim_start_matches(['-', '*', '•', ' ']);
+    KOEPFE.iter().find_map(|(wort, key)| {
+        let t = kopf(z, wort)?.trim_matches(['`', '<', '>']).trim();
+        let t: String = t.chars().take(MAX_SKIZZE_ZEILE).collect();
+        (!t.is_empty()).then_some((*key, t))
+    })
+}
+
+/// `[bild] Titel` → (`bild`, `Titel`); a bracket that is no role stays in the title.
+fn rolle_aus(t: &str) -> (&str, &str) {
+    let Some(rest) = t.strip_prefix('[') else {
+        return ("", t);
+    };
+    match rest.split_once(']') {
+        Some((r, titel))
+            if ROLLEN.contains(&r.trim().to_lowercase().as_str()) && !titel.trim().is_empty() =>
+        {
+            let r = ROLLEN
+                .iter()
+                .find(|x| **x == r.trim().to_lowercase())
+                .copied()
+                .unwrap_or("");
+            (r, titel.trim())
+        }
+        _ => ("", t),
     }
 }
 
@@ -1302,6 +1436,30 @@ pub fn beginne(
             e
         },
     )?;
+    // LK1: the sketch goes into the log of the new board. A line the log would refuse is logged;
+    // never a reason to stop the lesson.
+    if let Some(k) = plan.skizze.as_ref().filter(|k| !k.ziel.is_empty()) {
+        let mut e = json!({"art": "wb_skizze", "brett": b.kopf.id, "plan": b.plan, "ziel": k.ziel});
+        for (key, v) in [
+            ("start", &k.start),
+            ("huerde", &k.huerde),
+            ("bild", &k.bild),
+            ("beispiel", &k.beispiel),
+            ("probe", &k.probe),
+        ] {
+            if let Some(v) = v {
+                e[key] = v.as_str().into();
+            }
+        }
+        if !k.rollen.is_empty() {
+            e["rollen"] = json!(k.rollen);
+        }
+        if let Err(err) =
+            protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)
+        {
+            eprintln!("wb_skizze not written for board {}: {err}", b.kopf.id);
+        }
+    }
     // 0.8, I3: populate the prior-knowledge slip from E2's brain table at the start of a lesson.
     let mut vorwissen = false;
     if let Some((tid, ttitel)) = thema.and_then(|t| t.id.parse::<Id>().ok().map(|id| (id, t.titel)))
