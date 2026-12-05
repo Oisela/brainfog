@@ -25,6 +25,7 @@ use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{
     frage_runde, tutor_frei_leeren, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
 };
+use crate::verbindungen;
 use crate::{aktueller_vault, AppState};
 
 /// The window on a file of a Cortex or on a Cortex (test point 1): what it offers, that file
