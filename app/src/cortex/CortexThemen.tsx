@@ -182,6 +182,11 @@ export function CortexThemen({
                   {onThema ? (
                     <button className="verweis" onClick={() => onThema(t.thema, t.titel)}>{t.titel}</button>
                   ) : t.titel}
+                  {t.hakte && (
+                    <div className="klein gedaempft cortex-hakte" data-testid={`hakte-${t.thema}`}>
+                      Hakte: {t.hakte}
+                    </div>
+                  )}
                 </td>
                 <td>
                   <button
