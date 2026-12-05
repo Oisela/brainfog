@@ -2931,3 +2931,68 @@ fn soft_colors_are_known_words_and_old_ones_stay() {
     let unbekannt = json!({"farbe": "neongelb"});
     assert!(!farbe_bekannt(unbekannt.as_object().unwrap()));
 }
+
+#[test]
+fn a_connection_with_an_unknown_colour_word_reads_like_one_without_colour() {
+    let (a, b, v1) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+    let mut log = vec![
+        json!({"art": "brett_lege", "element": text_el(&a), "t": t(1), "wer": "ich"}),
+        json!({"art": "brett_lege", "element": text_el(&b), "t": t(2), "wer": "ich"}),
+        json!({"art": "brett_verbinde", "id": v1, "von": a, "nach": b, "farbe": "neongelb", "t": t(3), "wer": "ich"}),
+    ];
+    let lesen = |log: &[Value]| stand(&kopf(), &zeilen("pc-2026-11.jsonl", log));
+    let st = lesen(&log);
+    assert!(st.gemeldet.is_empty(), "{:?}", st.gemeldet);
+    assert_eq!(st.verbindungen.len(), 1);
+    assert_eq!(st.verbindungen[0].farbe, None);
+
+    // A change to an unknown word takes the colour away; a known colour before stays until then.
+    log.push(json!({"art": "brett_aendere", "id": v1, "felder": {"farbe": "gruen"}, "t": t(4), "wer": "ich"}));
+    assert_eq!(lesen(&log).verbindungen[0].farbe, Some(Farbe::Gruen));
+    log.push(json!({"art": "brett_aendere", "id": v1, "felder": {"farbe": "neongelb"}, "t": t(5), "wer": "ich"}));
+    let st = lesen(&log);
+    assert!(st.gemeldet.is_empty(), "{:?}", st.gemeldet);
+    assert_eq!(st.verbindungen[0].farbe, None);
+}
+
+#[test]
+fn writing_still_refuses_an_unknown_colour_word_at_a_connection() {
+    let (_d, v) = beispiel();
+    let (a, b) = (Id::new().to_string(), Id::new().to_string());
+    for id in [&a, &b] {
+        anhaengen(
+            &v,
+            BEISPIEL,
+            ev(json!({"art": "brett_lege", "element": text_el(id), "wer": "ich"})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    let verbinde = |farbe: &str| {
+        anhaengen(
+            &v,
+            BEISPIEL,
+            ev(
+                json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": a, "nach": b, "farbe": farbe, "wer": "ich"}),
+            ),
+            jetzt(),
+        )
+    };
+    assert!(verbinde("neongelb").is_err());
+    assert!(verbinde("gruen").is_ok());
+    let id = lesen(&v, BEISPIEL).unwrap().verbindungen[0].id.clone();
+    let aendere = |farbe: &str| {
+        anhaengen(
+            &v,
+            BEISPIEL,
+            ev(json!({"art": "brett_aendere", "id": id, "felder": {"farbe": farbe}, "wer": "ich"})),
+            jetzt(),
+        )
+    };
+    assert!(aendere("neongelb").is_err());
+    assert!(aendere("blau").is_ok());
+}
