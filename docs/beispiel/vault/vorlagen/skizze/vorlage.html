@@ -1,0 +1,187 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--paper, #fff);
+    color: var(--ink, #111);
+    padding: 16px;
+    line-height: 1.4;
+  }
+  .sk-container {
+    max-width: 600px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sk-kopf { text-align: center; }
+  .sk-titel { font-size: 1.15rem; font-weight: 600; margin-bottom: 4px; }
+  .sk-formel { font-size: 1.05rem; min-height: 1.4em; }
+  .sk-box {
+    background: var(--sheet, #f9fafb);
+    border: 1px solid var(--rule, #e5e7eb);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  svg.sk-svg { width: 100%; height: auto; display: block; user-select: none; }
+  .sk-text { font-size: 15px; font-family: inherit; }
+  .sk-tick { font-size: 11px; fill: var(--muted, #6b7280); font-family: inherit; }
+</style>
+</head>
+<body>
+<div class="sk-container">
+  <header class="sk-kopf">
+    <h2 id="sk-titel" class="sk-titel"></h2>
+    <div id="sk-formel" class="sk-formel"></div>
+  </header>
+  <div class="sk-box">
+    <svg id="sk-svg" class="sk-svg" viewBox="0 0 500 500" xmlns="http://www.w3.org/2000/svg">
+      <defs id="sk-defs"></defs>
+      <g id="sk-achsen"></g>
+      <g id="sk-formen"></g>
+      <g id="sk-texte"></g>
+    </svg>
+  </div>
+</div>
+<script>
+(function() {
+  var daten = window.__TAFEL_DATEN__ || {};
+  var NS = "http://www.w3.org/2000/svg";
+  var FARBEN = {
+    accent: "var(--accent, #2563eb)", gruen: "var(--x2, #2e6b61)", orange: "var(--x3, #8a5f17)",
+    pink: "var(--x4, #8a4a3a)", rot: "var(--bad, #dc2626)", ink: "var(--ink, #111)",
+    muted: "var(--muted, #6b7280)", gelb: "var(--sk-gelb, #766117)", blau: "var(--sk-blau, #44668f)",
+    himmelblau: "var(--sk-himmelblau, #366a86)", tuerkis: "var(--sk-tuerkis, #2d6d64)",
+    hellgruen: "var(--sk-hellgruen, #436e2d)", mint: "var(--sk-mint, #366e55)",
+    sand: "var(--sk-sand, #766245)", pfirsich: "var(--sk-pfirsich, #905438)",
+    rosa: "var(--sk-rosa, #934d66)", lila: "var(--sk-lila, #765787)", lavendel: "var(--sk-lavendel, #625e96)"
+  };
+  var standard = ["accent", "gruen", "orange", "pink", "lila"];
+  function farbe(f, i) { return FARBEN[f] || FARBEN[standard[i % standard.length]]; }
+
+  var titel = document.getElementById("sk-titel");
+  var formel = document.getElementById("sk-formel");
+  if (daten.titel) titel.textContent = daten.titel; else titel.style.display = "none";
+  if (daten.formel) {
+    formel.textContent = daten.formel;
+    if (typeof window.renderMathInElement === "function") {
+      window.renderMathInElement(formel, {
+        delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
+        throwOnError: false
+      });
+    }
+  } else formel.style.display = "none";
+
+  // Symmetric about the origin: the same range on both sides and on both axes, so the cross sits in the middle.
+  var M = 250, R = 205;
+  var bereich = typeof daten.bereich === "number" && daten.bereich > 0 ? daten.bereich : 5;
+  var s = R / bereich;
+  function px(x) { return M + x * s; }
+  function py(y) { return M - y * s; }
+  function el(name, attr, eltern, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attr) e.setAttribute(k, attr[k]);
+    if (text !== undefined) e.textContent = text;
+    eltern.appendChild(e);
+    return e;
+  }
+  var defs = document.getElementById("sk-defs");
+  var achsenG = document.getElementById("sk-achsen");
+  var formenG = document.getElementById("sk-formen");
+  var texteG = document.getElementById("sk-texte");
+
+  function spitze(id, f) {
+    var m = el("marker", { id: id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
+    el("path", { d: "M0,0 L10,5 L0,10 z", fill: f }, m);
+  }
+  spitze("sk-pfeil-achse", "var(--ink, #111)");
+
+  // Axes with arrow heads, running through the middle.
+  el("line", { x1: M - R - 12, y1: M, x2: M + R + 12, y2: M, stroke: "var(--ink, #111)", "stroke-width": 1.6, "marker-end": "url(#sk-pfeil-achse)" }, achsenG);
+  el("line", { x1: M, y1: M + R + 12, x2: M, y2: M - R - 12, stroke: "var(--ink, #111)", "stroke-width": 1.6, "marker-end": "url(#sk-pfeil-achse)" }, achsenG);
+
+  var belegt = [];
+  // The axes and their tick numbers are taken: a label never lies on them.
+  belegt.push({ x: M - R - 12, y: M - 7, w: 2 * R + 24, h: 14 }, { x: M - 7, y: M - R - 12, w: 14, h: 2 * R + 24 });
+  // Ticks at round steps (1, 2, 5, 10 ... times a power of ten), the zero is left out.
+  var roh = bereich / 4, pot = Math.pow(10, Math.floor(Math.log(roh) / Math.LN10)), schritt = pot;
+  [1, 2, 5, 10].some(function(f) { schritt = f * pot; return schritt >= roh; });
+  function zahl(v) { return String(Math.round(v * 1e6) / 1e6).replace(".", ","); }
+  for (var v = schritt; v <= bereich + 1e-9; v += schritt) {
+    [v, -v].forEach(function(w) {
+      el("line", { x1: px(w), y1: M - 4, x2: px(w), y2: M + 4, stroke: "var(--ink, #111)", "stroke-width": 1 }, achsenG);
+      el("line", { x1: M - 4, y1: py(w), x2: M + 4, y2: py(w), stroke: "var(--ink, #111)", "stroke-width": 1 }, achsenG);
+      var tw = zahl(w).length * 6.5 + 4;
+      belegt.push({ x: px(w) - tw / 2, y: M + 7, w: tw, h: 14 }, { x: M - 8 - tw, y: py(w) - 8, w: tw, h: 14 });
+      el("text", { x: px(w), y: M + 17, "text-anchor": "middle", "class": "sk-tick" }, achsenG, zahl(w));
+      el("text", { x: M - 8, y: py(w) + 4, "text-anchor": "end", "class": "sk-tick" }, achsenG, zahl(w));
+    });
+  }
+
+  // Labels are placed one after the other: the first free spot of eight around the anchor wins.
+  function frei(b) {
+    if (b.x < 2 || b.y < 2 || b.x + b.w > 498 || b.y + b.h > 498) return false;
+    return !belegt.some(function(o) { return b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h; });
+  }
+  function beschrifte(text, ax, ay, f, bevorzugt) {
+    var w = text.length * 7.4 + 6, h = 18;
+    var lagen = [[1, -1], [1, 1], [-1, -1], [-1, 1], [0, -1], [0, 1], [1, 0], [-1, 0]];
+    if (bevorzugt) lagen.sort(function(a, b) { return (a[0] * bevorzugt[0] + a[1] * bevorzugt[1] < b[0] * bevorzugt[0] + b[1] * bevorzugt[1]) ? 1 : -1; });
+    var wahl = null, d = 9;
+    // Nearest spot first; when all eight are taken, the same eight a bit further out.
+    for (var ring = 0; ring < 6 && !wahl; ring++, d += 14) {
+      lagen.some(function(l) {
+        var x = l[0] > 0 ? ax + d : l[0] < 0 ? ax - d - w : ax - w / 2;
+        var y = l[1] > 0 ? ay + d : l[1] < 0 ? ay - d - h : ay - h / 2;
+        var b = { x: x, y: y, w: w, h: h };
+        if (frei(b)) { wahl = b; return true; }
+        return false;
+      });
+    }
+    d = 9;
+    if (!wahl) wahl = { x: Math.min(Math.max(ax + d, 2), 498 - w), y: Math.min(Math.max(ay - d - h, 2), 498 - h), w: w, h: h };
+    belegt.push(wahl);
+    var t = el("text", { x: wahl.x + w / 2, y: wahl.y + 13, "text-anchor": "middle", "class": "sk-text" }, texteG, text);
+    t.style.fill = f || "var(--ink, #111)";
+  }
+
+  // Axis names first, so they keep the ends of the axes.
+  var achsen = daten.achsen || {};
+  function achsenName(a) { return (a && a.name ? a.name : "") + (a && a.einheit ? " / " + a.einheit : ""); }
+  var xn = achsenName(achsen.x), yn = achsenName(achsen.y);
+  if (xn) { var bx = { x: M + R - xn.length * 8.5 - 4, y: M + 20, w: xn.length * 8.5 + 4, h: 18 }; belegt.push(bx); el("text", { x: bx.x + bx.w, y: bx.y + 13, "text-anchor": "end", "class": "sk-text" }, texteG, xn); }
+  if (yn) { var by = { x: M + 10, y: M - R - 12, w: yn.length * 8.5 + 4, h: 18 }; belegt.push(by); el("text", { x: by.x, y: by.y + 13, "class": "sk-text" }, texteG, yn); }
+
+  var spaeter = [];
+  (daten.linien || []).forEach(function(l, i) {
+    var f = farbe(l.farbe, i), id = "sk-spitze-" + i;
+    var mitPfeil = l.pfeil !== false;
+    if (mitPfeil) spitze(id, f);
+    var a = { "x1": px(l.von[0]), "y1": py(l.von[1]), "x2": px(l.bis[0]), "y2": py(l.bis[1]), stroke: f, "stroke-width": 2.2 };
+    if (l.stil === "gestrichelt") a["stroke-dasharray"] = "6 5";
+    if (mitPfeil) a["marker-end"] = "url(#" + id + ")";
+    el("line", a, formenG);
+    // The line takes room too: a box every few pixels along it.
+    var dx = a.x2 - a.x1, dy = a.y2 - a.y1, len = Math.sqrt(dx * dx + dy * dy) || 1;
+    for (var k = 0; k <= len; k += 8) belegt.push({ x: a.x1 + dx * k / len - 4, y: a.y1 + dy * k / len - 4, w: 8, h: 8 });
+    if (l.name) spaeter.push({ l: l, f: f, a: a, dx: dx, dy: dy, len: len });
+  });
+  spaeter.forEach(function(e) {
+    var mx = (e.a.x1 + e.a.x2) / 2, my = (e.a.y1 + e.a.y2) / 2;
+    // Away from the line, on the side away from the axis cross.
+    var nx = -e.dy / e.len, ny = e.dx / e.len;
+    if (nx * (mx - M) + ny * (my - M) < 0) { nx = -nx; ny = -ny; }
+    beschrifte(e.l.name, mx, my, e.f, [Math.sign(nx), Math.sign(ny)]);
+  });
+  (daten.punkte || []).forEach(function(p, i) {
+    var f = farbe(p.farbe, i);
+    el("circle", { cx: px(p.x), cy: py(p.y), r: 4.5, fill: f }, formenG);
+    beschrifte(p.name, px(p.x), py(p.y), f, [Math.sign(p.x) || 1, -(Math.sign(p.y) || 1)]);
+  });
+})();
+</script>
+</body>
+</html>

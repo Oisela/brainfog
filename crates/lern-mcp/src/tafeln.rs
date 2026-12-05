@@ -180,7 +180,10 @@ mod tests {
             .iter()
             .map(|v| v["key"].as_str().unwrap())
             .collect();
-        assert_eq!(keys, vec!["funktion", "herleitung", "whiteboard", "zeiger"]);
+        assert_eq!(
+            keys,
+            vec!["funktion", "herleitung", "skizze", "whiteboard", "zeiger"]
+        );
         assert_eq!(
             json(&w.tafeln(Some(KNOTEN)).unwrap())["tafeln"],
             serde_json::json!([])
