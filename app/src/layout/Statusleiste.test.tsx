@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Statusleiste } from "./Statusleiste";
 import { useStatusPlatz } from "./statusPlatz";
 import { sprachFeedback } from "../feedback/sprachFeedback";
+import { tutorBrett } from "../brett/seite";
+import { plan } from "../brett/lektion";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
 
@@ -48,6 +50,33 @@ describe("Statusleiste", () => {
     expect(stoppe).toHaveBeenCalled();
     zustand.mockRestore();
     stoppe.mockRestore();
+  });
+
+  it("shows the open lesson or exercise with its step on every page; a click goes to Tutor", async () => {
+    const waehle = vi.fn();
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+    const stand = (fertig = false) => ({
+      plan: "P1", ablauf: "uebung", fertig, selbst: true,
+      schritte: [
+        { titel: "A1", stand: "besucht", teile: [] },
+        { titel: "A2", stand: "aktuell", teile: [] },
+        { titel: "A3", stand: "kommend", teile: [] },
+      ],
+    });
+    const mit = (s: unknown) => vi.spyOn(plan, "stand").mockReturnValue(s as never);
+    let spion = mit(stand());
+    await act(async () => root.render(<Statusleiste onWaehle={waehle} />));
+    const chip = el.querySelector<HTMLButtonElement>(".kopf-offen")!;
+    expect(chip.textContent).toBe("Übung 2 von 3");
+    act(() => chip.click());
+    expect(waehle).toHaveBeenCalledWith("tutor");
+    // Done, or a free board: nothing to come back to.
+    spion.mockRestore();
+    spion = mit(stand(true));
+    await act(async () => root.render(<Statusleiste onWaehle={waehle} />));
+    expect(el.querySelector(".kopf-offen")).toBeNull();
+    spion.mockRestore();
+    tutorBrett.setze(null);
   });
 
   it("shows nothing while nothing runs", async () => {

@@ -1,3 +1,4 @@
+import { schreibtZeile } from "../woerter";
 import { HansBild, type HansPose } from "../../design/HansPose";
 import { useZiehBreite } from "../../layout/ziehbreite";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -80,7 +81,7 @@ export function statusZeile(z: FreiZustand, satz: string | null = null): string 
     const urteil = istAnsatzRunde(runde.frage) ? ersterSatz(text) : "";
     return [urteil, satz, frageAmEnde(text)].filter((t, i, alle) => t && (t === satz || !satz.includes(t)) && alle.indexOf(t) === i).join(" ");
   }
-  if (z.frage !== null) return z.live ? "Hans schreibt die Antwort …" : "Hans denkt nach …";
+  if (z.frage !== null) return (z.live && schreibtZeile(z.live, "Hans")) || "Hans denkt nach …";
   if (z.zeile) return z.zeile;
   if (!z.stand.bereit) return z.stand.grund ?? "Der Tutor ist gerade nicht bereit.";
   const letzte = trenneWerkzeuge(z.stand.verlauf.filter((e) => !ausVorbereitung(e.frage)).at(-1)?.antwort ?? "").text;

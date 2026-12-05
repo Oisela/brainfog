@@ -673,6 +673,21 @@ impl Werkzeuge {
             "elemente": elemente,
             "verbindungen": verbindungen,
         });
+        // On a free board the core folds plain formulas into one `rechnung`; those ids no longer
+        // lie, and the tutor must not point at them (WB2).
+        if let (Some(ids), Ok(st)) = (
+            a["elemente"].as_array(),
+            bretter::lesen(&self.vault, &kopf.id),
+        ) {
+            let weg: Vec<&Value> = ids
+                .iter()
+                .filter(|i| !st.elemente.iter().any(|l| l.element["id"] == **i))
+                .collect();
+            if !weg.is_empty() {
+                a["zusammengefasst"] = json!(weg);
+                a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
+            }
+        }
         if let Some(b) = block {
             a["block"] = b.id.into();
         }

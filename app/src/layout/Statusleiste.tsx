@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { lektionFenster } from "../brett/lektion";
+import { lektionFenster, plan } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
 import { Haken } from "../design/Tinte";
 import { SymbolBild } from "../design/SymbolBild";
 import { FEEDBACK_UI } from "../feedback/markierung";
@@ -47,6 +48,26 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   );
 }
 
+/**
+ * The lesson or exercise that is open on the board (SL1), with where it stands: „Übung 2 von 5“.
+ * It shows on every page, so he can leave it and a click brings him back to it.
+ */
+function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
+  const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
+  if (!s || s.ablauf === "frei" || s.fertig) return null;
+  const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
+  const i = s.schritte.findIndex((p) => p.stand === "aktuell");
+  const wo = i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
+  return (
+    <button className="kopf-lauf kopf-offen" title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
+      <span role="status">
+        {was} {wo}
+      </span>
+    </button>
+  );
+}
+
 /** The voice feedback that records now (SF1): the running time, the level, a stop. */
 function Aufnahme() {
   const z = useSyncExternalStore(sprachFeedback.abonniere, sprachFeedback.zustand);
@@ -81,6 +102,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
   return (
     <div className="kopf-mitte" role="group" aria-label="Status">
       <Vorbereitungen onWaehle={onWaehle} />
+      <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />
       <Aufnahme />
     </div>
