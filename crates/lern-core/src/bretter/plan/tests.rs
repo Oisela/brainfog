@@ -3059,6 +3059,211 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
 
+/// KW1: each step of a lesson is a big tile on the way: its number, its main tile (the
+/// Erklärkachel laid while it ran, else the first tile of its first block), its state from the
+/// log in all four forms, and its place in one column with room kept for the steps to come.
+#[test]
+fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let lege = |min: i64, el: Value| {
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+    };
+    let block = |min: i64, kachel: &str| {
+        let e = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [kachel], "schritte": [{"kachel": kachel, "satz": "Los."}]});
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaeter(min)).unwrap();
+    };
+    let weg = |i: usize| {
+        stand(&v, &brett).unwrap().unwrap().schritte[i]
+            .weg
+            .clone()
+            .unwrap()
+    };
+    let zustaende = || -> Vec<WegZustand> {
+        let st = stand(&v, &brett).unwrap().unwrap();
+        st.schritte
+            .iter()
+            .map(|s| s.weg.as_ref().unwrap().zustand)
+            .collect()
+    };
+    use WegZustand::*;
+    let (notiz, erklaer, gesetz, nachtrag) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+
+    // Before the first „Weiter“: three steps to come, each with room in one column.
+    assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
+    assert_eq!((weg(0).nummer, weg(2).nummer), (1, 3));
+    assert_eq!(weg(0).hauptkachel, None);
+    assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
+    assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
+    assert!(weg(0).nebenkacheln.is_empty());
+
+    // Step 1 is a prepared section: a note first, then its Erklärkachel, which is the main tile.
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    lege(
+        2,
+        json!({"art": "text", "id": notiz, "x": 0, "y": 0, "text": "Fluss"}),
+    );
+    let n = crate::tafeln::neu(
+        &v,
+        "Fluss",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+    lege(
+        3,
+        json!({"art": "tafel", "id": erklaer, "ziel": tafel, "x": 10, "y": 5,
+        "b": 96, "h": 54}),
+    );
+    assert_eq!(zustaende(), [Aktuell, Kommt, Kommt]);
+    assert_eq!(weg(0).hauptkachel.as_deref(), Some(erklaer.as_str()));
+    assert_eq!(weg(0).platz, [10.0, 5.0, 96.0, 54.0]);
+    assert_eq!(weg(1).platz, [10.0, 63.0, 96.0, 54.0]);
+
+    // Step 2 has no section: the first tile of its first block is the main tile.
+    weiter(&v, &brett, spaeter(4)).unwrap();
+    weiter(&v, &brett, spaeter(5)).unwrap();
+    let rechnung = |id: &str, y: i32| {
+        json!({"art": "rechnung", "id": id, "x": 10, "y": y,
+            "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]})
+    };
+    lege(6, rechnung(&gesetz, 70));
+    block(6, &gesetz);
+    lege(7, rechnung(&nachtrag, 90));
+    block(7, &nachtrag);
+    assert_eq!(zustaende(), [Fertig, Aktuell, Kommt]);
+    assert_eq!(weg(1).hauptkachel.as_deref(), Some(gesetz.as_str()));
+    assert_eq!(weg(1).platz[1], 70.0);
+    let unter = weg(1).platz[1] + weg(1).platz[3] + 4.0;
+    assert_eq!(weg(2).platz, [10.0, unter, 96.0, 54.0]);
+
+    // On to step 3, then „Von hier weiter“ at step 1: 2 and 3 were there already.
+    weiter(&v, &brett, spaeter(8)).unwrap();
+    assert_eq!(zustaende(), [Fertig, Fertig, Aktuell]);
+    let skript = Id::new().to_string();
+    let zurueck = json!({"art": "wb_schritt", "brett": brett, "plan": b.plan, "schritt": 0,
+        "quelle": {"datei": skript, "seite": 41}});
+    protokoll::schreibe(&v, zurueck.as_object().cloned().unwrap(), spaeter(9)).unwrap();
+    assert_eq!(zustaende(), [Aktuell, WarDran, WarDran]);
+    // KW2: the place in the script of a step goes with it, for the line on its tile.
+    let q = weg(0).quelle.unwrap();
+    assert_eq!((q.datei, q.seite), (Some(skript), Some(41)));
+    assert!(weg(1).quelle.is_none());
+    // The main tiles stay what they were; nothing of the way is written.
+    assert_eq!(weg(0).hauptkachel.as_deref(), Some(erklaer.as_str()));
+    assert_eq!(weg(1).hauptkachel.as_deref(), Some(gesetz.as_str()));
+    // The bar keeps its own dots as before.
+    let st = stand(&v, &brett).unwrap().unwrap();
+    assert_eq!(st.schritte[1].stand, TutorPlanStand::Kommend);
+    assert!(st.schritte[0].teile.iter().all(|t| t.weg.is_none()));
+}
+
+/// KW2: the room the way keeps for steps to come is taken for every tile the core places, so
+/// nothing else lands where a main tile will stand.
+#[test]
+fn the_room_for_steps_to_come_is_kept_free_when_the_core_places_a_tile() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let frei = freigehalten(&v, &b.kopf.id).unwrap();
+    assert_eq!(frei.len(), 3);
+    let mut el =
+        json!({"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "Fluss"});
+    let st = crate::bretter::lesen(&v, &b.kopf.id).unwrap();
+    let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+    liegt.extend(frei.clone());
+    crate::bretter::platz::lege(liegt, vec![el.as_object_mut().unwrap()]).unwrap();
+    let (x, y) = (el["x"].as_f64().unwrap(), el["y"].as_f64().unwrap());
+    for f in &frei {
+        let [fx, fy, fb, fh] = f.kiste;
+        let drin = x >= fx && x < fx + fb && y >= fy && y < fy + fh;
+        assert!(
+            !drin,
+            "a tile at ({x}, {y}) lies in the room kept at {:?}",
+            f.kiste
+        );
+    }
+    // Once the plan ended, no room is kept.
+    let ende = json!({"art": "wb_plan_ende", "brett": b.kopf.id, "plan": b.plan});
+    protokoll::schreibe(&v, ende.as_object().cloned().unwrap(), um()).unwrap();
+    assert!(freigehalten(&v, &b.kopf.id).unwrap().is_empty());
+}
+
+/// KW2 with KW10: a lesson on a topic often asked in past exams marks its main tiles.
+#[test]
+fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
+    let (_d, _dr, v, _vid) = vault();
+    let (fid, tid) = (Id::new(), Id::new());
+    let fach = v.path("faecher").join("t3");
+    std::fs::create_dir_all(fach.join("themen")).unwrap();
+    std::fs::create_dir_all(fach.join("pruefungen")).unwrap();
+    std::fs::write(
+        fach.join("fach.md"),
+        format!("---\nid: {fid}\ntyp: fach\nschema: 1\ntitel: T3\nkurz: t3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        fach.join(format!("themen/{tid}.md")),
+        format!(
+            "---\nid: {tid}\ntyp: thema\nschema: 1\ntitel: Gaußsches Gesetz\nfach: {fid}\n---\n"
+        ),
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let relevant = || {
+        let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+        let st = stand(&v, &b.kopf.id).unwrap().unwrap();
+        st.schritte
+            .iter()
+            .map(|s| s.weg.as_ref().unwrap().pruefungsrelevant)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(relevant(), [false; 3]);
+    for n in ["a", "b"] {
+        std::fs::write(
+            fach.join(format!("pruefungen/{n}.md")),
+            format!(
+                "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: {n}\nart: pruefung\nteilaufgaben:\n  - {{nr: 1, punkte: 5, themen: [Gaußsches Gesetz]}}\n---\n",
+                Id::new()
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(relevant(), [true; 3]);
+}
+
 // ---- KW6: the tutor talks, a second call builds ----
 
 /// A lesson at its first dot with a main tile and his question „Warum?“ open: the state in which

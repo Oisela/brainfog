@@ -234,12 +234,22 @@ pub(crate) fn frage_kontext(
         }
     }
     if k.ansicht != EXPLORER {
-        if let Ok(Some(satz)) = lern_core::heute::heute(vault, jetzt).map(|h| h.startfrage) {
+        let heute = lern_core::heute::heute(vault, jetzt).ok();
+        if let Some(satz) = heute.as_ref().and_then(|h| h.startfrage.as_ref()) {
             text.push_str(&format!("Startfrage vom letzten Abschluss: {satz}\n"));
         }
-        if let Ok(Some(l)) = wobinich::laufend(vault, jetzt) {
-            text.push('\n');
-            text.push_str(&l.als_zeile());
+        match wobinich::laufend(vault, jetzt) {
+            Ok(Some(l)) => {
+                text.push('\n');
+                text.push_str(&l.als_zeile());
+            }
+            // Nothing open: say where "Heute" goes on, so he need not call `heute` first (TE1).
+            _ => {
+                if let Some(z) = heute.as_ref().and_then(lern_core::startpaket::heute_zeilen) {
+                    text.push('\n');
+                    text.push_str(&z);
+                }
+            }
         }
     }
     if let Some(z) = &k.zwischenfrage {
@@ -2227,7 +2237,9 @@ mod tests {
             .count();
         assert_eq!(unterbrochen, 2, "the one cut off, then one for both typed");
         let text = frage_kontext(&v, &k, jetzt);
-        assert!(text.contains("neben die Hauptkachel") && !text.contains("höchstens zwei Schritte"));
+        assert!(
+            text.contains("neben die Hauptkachel") && !text.contains("höchstens zwei Schritte")
+        );
     }
 
     #[test]

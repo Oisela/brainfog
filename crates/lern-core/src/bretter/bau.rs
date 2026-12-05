@@ -190,7 +190,11 @@ pub fn auftrag(
                      Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
                 ));
             }
-            let Some(haupt) = plan::hauptkachel(&log) else {
+            let Some(haupt) = plan::schritt_jetzt(vault, brett)?
+                .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
+                .transpose()?
+                .flatten()
+            else {
                 return Err(abgelehnt(
                     "Der Punkt hat noch keine Hauptkachel, neben die eine neue käme.",
                 ));

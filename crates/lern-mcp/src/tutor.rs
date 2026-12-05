@@ -125,6 +125,7 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("lektionen", "listet Lektionen an der Sicht vorbei; der Tutor nimmt `suche` und `lies`"),
     ("lektion_lesen", "zeigt Lösungen vor dem Versuch; der Tutor liest Lektionen nur über `lies` durch die Sicht"),
     ("fortschritt", "rohe Stufen je Objekt; der Tutor bekommt den gerechneten `lernstand` und setzt keine Stufe"),
+    ("start_paket", "fasst `wo_bin_ich`, `heute`, `plan_lesen` und `tutor_anleitung` für eine Sitzung außerhalb der App zusammen; der Tutor der App bekommt das in seinem Kontext"),
     ("heute", "„Heute“ für ein Statusgespräch außerhalb der App; der Tutor der App kennt die Lektion schon"),
     ("wiederholen", "Runde ohne Antworten für ein Statusgespräch; der Tutor fragt ab, was ihm `was_ist_dran` gibt"),
     ("lage", "Übersicht für ein Statusgespräch außerhalb der App; was dran ist, sagt dem Tutor `was_ist_dran`"),
