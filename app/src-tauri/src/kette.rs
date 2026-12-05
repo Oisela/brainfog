@@ -178,7 +178,7 @@ pub async fn tutor_kette(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,

@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { neueId, whiteboardOeffnen } from "./api";
 import {
@@ -199,7 +198,7 @@ function laufVon(w: Vorbereitung | undefined): Lauf | null {
  * Los and Go of a window in `lektionFenster`, the same for lesson and exercise: Los prepares in a
  * chat of its own, Go makes the new board and asks for its first dot; closing without Go goes back.
  */
-export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung" = "Lektion", wieder?: Vorbereitung) {
+export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung" = "Lektion", wieder?: Vorbereitung, schluessel?: string) {
   const [lauf, setLauf] = useState<Lauf | null>(() => laufVon(wieder));
   // VH1: the run's ID in the core's log, and its fixed steps as the core counts them.
   const id = useRef<string | null>(wieder?.id ?? null);
@@ -210,10 +209,15 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     const i = id.current;
     if (i) void vorbereitungApi.stand(i).then((st) => i === id.current && Array.isArray(st?.zeilen) && setZeilen(st.zeilen), () => {});
   };
-  const klein = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.klein);
+  const klein = useSyncExternalStore(lektionFenster.abonniere, () => lektionFenster.klein(schluessel));
   // Put away and no run any more: it ended in an error or a question, so the header says it waits.
   const stand = lauf?.art === "bereit" ? "bereit" : lauf ? "laeuft" : klein ? "wartet" : null;
-  useEffect(() => lektionFenster.melde(stand && { was, art: stand }), [stand, was]);
+  // VH2: the header lists every run with its ID and how far its steps are.
+  const fertig = zeilen.filter((z) => z.stand === "fertig").length;
+  useEffect(
+    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length }),
+    [stand, was, schluessel, fertig, zeilen.length, lauf],
+  );
   const [fehler, setFehler] = useState<string | null>(() =>
     wieder?.fehler ? `${wieder.fehler} Drück noch einmal Los.` : null,
   );
@@ -227,8 +231,6 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   const runde = useRef<Promise<unknown>>(Promise.resolve());
   const offen = useRef(true);
   const abgebrochen = useRef(false);
-  const liestJetzt = useRef(false);
-  liestJetzt.current = lauf?.art === "liest";
   // VH1: while a run goes, its list is read from the core; the log grows with sources read and
   // sections built, on any connection. A run brought back while it still goes (after a reload)
   // has no stream to this window, so here it also learns the end: its plan or its error.
@@ -259,10 +261,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       // Closed without Go: the header does not bring the run back.
       if (id.current && !begonnen.current) void vorbereitungApi.weg(id.current).catch(() => {});
       if (!gelaufen.current) return;
-      if (liestJetzt.current)
-        void invoke("tutor_frei_abbrechen").catch(() => {});
       // Otherwise the window would open again later on the page Tutor, empty, with the preparation lost.
-      lektionFenster.schliesse();
+      lektionFenster.schliesse(schluessel);
       // Los ran without Go: the chat of the preparation must not take the next question of the board before.
       // A Go still running decides itself: once it took the chat over, the new board is the one open.
       void runde.current
@@ -280,13 +280,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   }, []);
 
   // Closing unmounts the window; its cleanup above aborts and goes back.
-  const zu = () => lektionFenster.schliesse();
+  const zu = () => lektionFenster.schliesse(schluessel);
   // The cross, Esc and a click beside the window: while a preparation runs or is ready they only put
   // the window away, he gets it back from the header; "Abbrechen" is the way to stop it.
   const ablegen = () => {
     if (!lauf) return zu();
     (document.activeElement as HTMLElement | null)?.blur();
-    lektionFenster.setzeKlein(true);
+    lektionFenster.setzeKlein(true, schluessel);
   };
 
   function abbrechen() {
@@ -294,7 +294,6 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     id.current = null;
     setZeilen([]);
-    void invoke("tutor_frei_abbrechen").catch(() => {});
     setLauf(null);
   }
 
@@ -391,7 +390,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       begonnen.current = true;
       tutorBrett.setze({ art: "brett", brett: b.kopf.id, titel: b.kopf.titel });
       await freiSteuerung.frisch();
-      lektionFenster.schliesse();
+      lektionFenster.schliesse(schluessel);
       // 0.8.9, H5: a preparation that built sections plays them; „Weiter“ then needs no model.
       // Only ready sections play; a step whose section is not ready falls to the model (`nochmal`).
       if (v.abschnitte) {
@@ -423,7 +422,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
  * Weiter, then Los, then Go. Los prepares in the window until "Bereit"; Go makes the new
  * whiteboard, opens it and starts step one. Everything it decides comes from the core (K4).
  */
-export function LektionFenster({ wo }: { wo: LektionWo }) {
+export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?: string }) {
   const [seite, setSeite] = useState(wo.seite === "start" ? START : 0);
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
@@ -441,7 +440,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
     },
   );
   const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt, setGemerkt } =
-    useVorbereiten<LektionWunsch>(lektionApi, "Lektion", wo.wieder);
+    useVorbereiten<LektionWunsch>(lektionApi, "Lektion", wo.wieder, schluessel);
   const [antwort, setAntwort] = useState("");
   const [jetzt, setJetzt] = useState(() => Date.now());
   useEffect(() => {
@@ -582,8 +581,8 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   // came back interrupted after a start waits in the header instead (VH1): it is not new.
   const ersterFehler = useRef(fehler);
   useEffect(() => {
-    if ((fehler && fehler !== ersterFehler.current) || rueckfrage !== null || haengt) lektionFenster.setzeKlein(false);
-  }, [fehler, rueckfrage, haengt]);
+    if ((fehler && fehler !== ersterFehler.current) || rueckfrage !== null || haengt) lektionFenster.setzeKlein(false, schluessel);
+  }, [fehler, rueckfrage, haengt, schluessel]);
   // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
   const gehe = (i: number) => {
     setSeite(i);

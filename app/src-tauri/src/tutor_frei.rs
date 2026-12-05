@@ -709,7 +709,7 @@ pub async fn tutor_frei_frage(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         frage,
         kontext,
         kanal,
@@ -724,7 +724,7 @@ pub async fn tutor_frei_frage(
 pub(crate) async fn frage_runde(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
+    tutor: &TutorState,
     frage: String,
     mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
@@ -738,7 +738,7 @@ pub(crate) async fn frage_runde(
         None => None,
     };
     // Before the slot, and so let go after it: the question waiting here finds the slot free.
-    let (mut runde, bitte, mut abbruch) = antreten(&tutor).await;
+    let (mut runde, bitte, mut abbruch) = antreten(tutor).await;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     if verwirrung_oeffnen(
         &vault,
@@ -753,7 +753,7 @@ pub(crate) async fn frage_runde(
     let vorige_abgebrochen = bitte.is_some();
     if let Some(bitte) = bitte {
         dazwischen(
-            &tutor,
+            tutor,
             &vault,
             &mut kontext,
             &bitte,
@@ -783,7 +783,7 @@ pub(crate) async fn frage_runde(
     let seit_ms = Local::now().timestamp_millis();
     let ergebnis = runde_frei(
         &app,
-        &tutor,
+        tutor,
         vault.clone(),
         frage,
         getippt,
@@ -1110,7 +1110,7 @@ pub fn tutor_frei_abbrechen(tutor: State<'_, TutorState>) {
 
 /// Leaves the running chat with nothing unsaved. If that fails it stays open: a new chat must not
 /// cost what the log does not have yet.
-fn verlasse(tutor: &TutorState, vault: &Vault) -> Result<(), String> {
+pub(crate) fn verlasse(tutor: &TutorState, vault: &Vault) -> Result<(), String> {
     tutor
         .frei
         .lock()

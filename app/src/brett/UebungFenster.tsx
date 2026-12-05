@@ -42,7 +42,7 @@ export const nummern = (text: string): number[] => [...new Set((text.match(/\d+/
  * Start, like the lesson's window. Los reads the sheet and plans tasks and parts (K6) until
  * "Bereit"; Go makes the new whiteboard, its dots big a task, small a part, and starts the first.
  */
-export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: string | null }) {
+export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo; brett?: string | null; schluessel?: string }) {
   const [modus, setModus] = useState<"blatt" | "kette">("blatt");
   const [kettenThemen, setKettenThemen] = useState<KettenThema[] | null>(null);
   const [kettenThema, setKettenThema] = useState<string | null>(null);
@@ -61,6 +61,7 @@ export function UebungFenster({ wo, brett = null }: { wo: LektionWo; brett?: str
     uebungApi,
     "Übung",
     wo.wieder,
+    schluessel,
   );
   useEffect(() => {
     let aus = false;

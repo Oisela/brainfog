@@ -616,7 +616,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(lektionFenster.klein()).toBe(true);
     expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
     await klick("Abbrechen");
-    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    // VH2: the run has a chat of its own; putting it away ends that one, never the chat he has open.
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
     await act(async () => knopf("×").click());
     expect(lektionFenster.zustand()).toBeNull();
     await act(async () => {
@@ -768,7 +770,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       expect(document.body.textContent).toContain("Anderer Anbieter");
 
       await klick("Abbrechen");
-      expect(aufrufe("tutor_frei_abbrechen").length).toBeGreaterThanOrEqual(1);
+      expect(aufrufe("tutor_vorbereitung_weg").length).toBeGreaterThanOrEqual(1);
       expect(document.body.textContent).not.toContain("wartet auf Anbieter");
 
       // Start again and test "Anderer Anbieter" after 60 s.
@@ -813,7 +815,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     act(() => root.unmount());
     root = createRoot(ziel);
     expect(lektionFenster.zustand()).toBeNull();
-    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
     await act(async () => {
       haelt = false;
       endet("abgebrochen");
