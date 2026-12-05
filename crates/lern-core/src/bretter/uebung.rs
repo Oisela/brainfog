@@ -161,7 +161,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt …; Theorie: <wo im Skriptum>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
-         {notation}{thema_liste}Das Blatt:\n{blatt}"
+         {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
+        lernprofil = crate::lehrhinweise::block(vault),
     );
     Ok(Vorbereitung {
         auftrag,
