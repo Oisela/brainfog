@@ -5,7 +5,7 @@
   align-items: center;
   justify-content: center;
   backdrop-filter: blur(4px);
-  background: color-mix(in srgb, var(--paper, #fff) 40%, transparent);
+  background: color-mix(in srgb, var(--paper) 40%, transparent);
   border-radius: 8px;
   pointer-events: auto;
   color: var(--muted);
@@ -14,7 +14,7 @@
 .ueberarbeiten-weiter {
   position: absolute;
   display: flex;
-  gap: 8px;
+  gap: var(--brett-abstand);
   align-items: center;
   pointer-events: auto;
 }
