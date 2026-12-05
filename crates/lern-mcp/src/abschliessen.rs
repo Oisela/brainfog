@@ -36,9 +36,12 @@ impl Werkzeuge {
             };
         // LK3: how he did the sketch's probe, from the log; the tutor never sets it.
         let ziel = bretter::plan::ziel_stand(&self.vault, &kopf.id).map_err(fehler)?;
+        // KW9b: and the tile it was about, so „Wirkt“ can count a probe done alone.
+        let kachel = bretter::plan::probe_kachel(&self.vault, &kopf.id).map_err(fehler)?;
         let ev = ereignis(&[
             ("art", &json!("wb_abschluss")),
             ("ziel", &json!(ziel)),
+            ("kachel", &json!(kachel)),
             ("brett", &json!(kopf.id)),
             ("allein", &allein),
             ("mit_hilfe", &mit_hilfe),

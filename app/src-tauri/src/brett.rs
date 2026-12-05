@@ -387,7 +387,7 @@ pub async fn wb_ab_punkt(
     brett: String,
     nummer: usize,
     nochmal: bool,
-    teil: Option<usize>,
+    abschnitt: Option<usize>,
 ) -> Result<(), String> {
     bretter::plan::ab::ab_punkt(
         &aktueller_vault(&state)?,
@@ -395,7 +395,7 @@ pub async fn wb_ab_punkt(
         bretter::plan::ab::WegBefehl {
             nummer,
             nochmal,
-            teil,
+            abschnitt,
         },
         chrono::Local::now().fixed_offset(),
     )

@@ -38,4 +38,12 @@ ohne_optionen: boolean, thema_titel: string | null, quelle: string | null,
  * The equation with one side hidden, as `$$…$$`: today the card comes as cloze. It stands
  * under the question; the back stays the same.
  */
-luecke: string | null, };
+luecke: string | null, 
+/**
+ * The topic the card stands under, for „Verstehe ich nicht“ (its learning path).
+ */
+thema: string | null, 
+/**
+ * Today the card asks for the answer typed in; the core compares it (`eintippen_bewerten`).
+ */
+eintippen: boolean, };

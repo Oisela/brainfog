@@ -317,6 +317,19 @@ fn exam_draft_and_its_rules() {
     let summe = pruefung_text("").replace("max: 12", "max: 20");
     let out = json(&w.pruefung_pruefen(Some(&summe), None, None).unwrap());
     assert!(mit_text(&out, "ergeben 12").is_some(), "{out}");
+    // A cut-out needs a frame on the page and a link with a page (PP1); a good one is quiet.
+    let gut = pruefung_text("").replace(
+        "  familie: Schwingung\n",
+        "  familie: Schwingung\n  link: alt.pdf#page=3\n  ausschnitt: {x: 0.1, y: 0.2, b: 0.8, h: 0.3}\n",
+    );
+    let out = json(&w.pruefung_pruefen(Some(&gut), None, None).unwrap());
+    assert_eq!(out["warnungen"], 0, "{out}");
+    let schief = gut.replace("x: 0.1", "x: 0.5");
+    let out = json(&w.pruefung_pruefen(Some(&schief), None, None).unwrap());
+    assert!(mit_text(&out, "`ausschnitt` braucht").is_some(), "{out}");
+    let ohne_seite = gut.replace("alt.pdf#page=3", "alt.pdf");
+    let out = json(&w.pruefung_pruefen(Some(&ohne_seite), None, None).unwrap());
+    assert!(mit_text(&out, "`ausschnitt` braucht").is_some(), "{out}");
     let ohne_fach = pruefung_text("").replace(&format!("fach: {FACH}\n"), "");
     let out = json(&w.pruefung_pruefen(Some(&ohne_fach), None, None).unwrap());
     assert_eq!(out["bereit"], false);

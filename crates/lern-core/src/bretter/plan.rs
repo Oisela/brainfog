@@ -789,7 +789,7 @@ pub fn vorbereiten(
          kurz; LaTeX in $…$ nur in den Fragen und Antworten.\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
-         fünf je Kapitel, jeder eine Kachel. Die Kapitel stehen dann als Spalten nebeneinander \
+         fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
          (Kachel 2.1, 2.2 …), und die Fragen am Anfang beziehen sich auf den Schritt, also \
          das Kapitel.\n\
          {themenliste}\
@@ -2134,6 +2134,29 @@ pub fn ziel_stand(vault: &Vault, brett: &str) -> Result<Option<&'static str>> {
     }))
 }
 
+/// KW9b: the tile the probe of the lesson's sketch was about, for `wb_abschluss`: the one a probe
+/// question points to (`nachsehen.kachel` at `frage_stellen`, `kachel` at `frage_offen`); the last
+/// probe question that names one counts. `None` without a lesson, a sketch or such a question.
+pub fn probe_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf != "frei" && l.skizze.is_some()) else {
+        return Ok(None);
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    Ok(log.iter().rev().find_map(|e| {
+        if e.get("plan") != Some(&json!(l.plan)) {
+            return None;
+        }
+        let kachel = match e.get("art").and_then(Value::as_str) {
+            Some("wb_frage") if e.get("form") == Some(&json!("probe")) => {
+                e.get("nachsehen")?.get("kachel")
+            }
+            Some("wb_frage_offen") if e.get("probe") == Some(&json!(true)) => e.get("kachel"),
+            _ => None,
+        };
+        kachel?.as_str().map(str::to_string)
+    }))
+}
+
 /// What stuck in the lesson or exercise on `brett`, computed from his answers in the log since
 /// its `wb_plan`, never from the tutor's memory (Z2: over the API he saw none of 24 answers).
 /// A question (not those at the start) right at the first try is `allein`, right later
@@ -2592,34 +2615,48 @@ fn lege_neben(
     ) else {
         return Ok(None);
     };
-    let Some((schritt, _)) = l.bei else {
+    let Some((schritt, teil)) = l.bei else {
         return Ok(None);
     };
-    // The main tile of the way (KW1: its Erklärkachel, else the first of its first block).
-    let weg = stand(vault, brett)?
-        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    // The main tile of the way (KW1: its Erklärkachel, else the first of its first block); in a
+    // chapter (KW5) that of the section.
+    let weg = stand(vault, brett)?.and_then(|st| {
+        let s = st.schritte.get(schritt)?;
+        let p = teil
+            .and_then(|t| s.teile.get(t))
+            .and_then(|t| t.weg.as_ref())
+            .or(s.weg.as_ref())?;
+        p.hauptkachel.clone()
+    });
     let Some(haupt) = weg.or_else(|| hauptkachel(&log)) else {
         return Ok(None);
     };
     let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
+    // KW5c: in a lesson on chapters the number is the section's, chapter and part (2.1a); else the
+    // dot's (2a). The letters count the side tiles that already carry this number.
+    let basis = if l
+        .skizze
+        .as_ref()
+        .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen))
+        && !l.schritte[schritt].teile.is_empty()
+    {
+        format!("{}.{}", schritt + 1, teil.unwrap_or(0) + 1)
+    } else {
+        (schritt + 1).to_string()
+    };
     let schon = log
         .iter()
         .filter(|e| {
             art(e, "wb_nebenkachel")
                 && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
-                && e.get("schritt").and_then(Value::as_u64) == Some(schritt as u64)
+                && e.get("nummer")
+                    .and_then(Value::as_str)
+                    .and_then(|n| n.strip_prefix(basis.as_str()))
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_lowercase()))
         })
         .count();
     // 26 side tiles at one dot are more than a board shows; past `z` the letters go on in pairs.
-    let buchstabe = |n: usize| {
-        let a = (b'a' + (n % 26) as u8) as char;
-        if n < 26 {
-            a.to_string()
-        } else {
-            format!("{}{a}", (b'a' + (n / 26 - 1) as u8) as char)
-        }
-    };
-    let nummer = format!("{}{}", schritt + 1, buchstabe(schon));
+    let nummer = super::spalten::frage_nummer(&basis, schon);
     // Only his own question stands over a tile; a fetched one has none.
     let text = (sorte == "frage")
         .then(|| {
@@ -2844,6 +2881,15 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         .and_then(|k| k.rollen.get(s))
         .map(String::as_str)
         .unwrap_or_default();
+    // KW5c: chapters carry no `probe` step, so the last section of the last chapter asks the probe
+    // of the sketch; else `ziel_stand` would stay empty for such a lesson.
+    let letzter_abschnitt =
+        s + 1 == l.schritte.len() && t.is_none_or(|t| t + 1 == schritt.teile.len());
+    let rolle = if rolle == super::spalten::KAPITEL && letzter_abschnitt {
+        "probe"
+    } else {
+        rolle
+    };
     let (erklaere, schluss_satz) = match (&l.skizze, rolle) {
         (None, _) => (erklaere.to_string(), "dann halte an: Weiter drückt er."),
         (Some(_), "beispiel") => (
