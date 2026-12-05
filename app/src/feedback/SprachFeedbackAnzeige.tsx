@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { statusPlatz } from "../layout/statusPlatz";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
 import { FEEDBACK_UI } from "./markierung";
@@ -25,6 +26,8 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
   }, [z.phase]);
 
   if (z.phase === "ruhe" && !z.meldung) return null;
+  // The header bar shows the running recording (SL1); the corner keeps it only without a header.
+  if (z.phase === "laeuft" && statusPlatz.element()) return null;
   const ui = { [FEEDBACK_UI]: "" };
   const sek = z.seit === null ? 0 : Math.floor((Date.now() - z.seit) / 1000);
 
