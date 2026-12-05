@@ -336,7 +336,7 @@ pub struct PlanPunkt {
     pub weg: Option<WegPunkt>,
 }
 
-pub use weg::{WegPunkt, WegZustand};
+pub use weg::{freigehalten, WegPunkt, WegZustand};
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
 #[derive(Debug, Clone, PartialEq, Serialize)]

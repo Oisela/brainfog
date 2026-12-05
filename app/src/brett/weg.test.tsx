@@ -1,0 +1,169 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { BrettStand } from "../../../typen/BrettStand";
+import type { PlanStand } from "../../../typen/PlanStand";
+import { Weg, skriptZeile } from "./weg.platz";
+import { plan } from "./lektion";
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+const zeigeBlockQuelle = vi.hoisted(() => vi.fn(async (_q: unknown) => {}));
+vi.mock("./pdf-leiste", async (orig) => ({
+  ...(await orig<typeof import("./pdf-leiste")>()),
+  zeigeBlockQuelle,
+}));
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const STAND: BrettStand = {
+  id: "B",
+  titel: "Gauß",
+  elemente: [],
+  fremde: [],
+  verbindungen: [],
+  schritte: [],
+  gemeldet: [],
+};
+const KISTEN = new Map([
+  ["K1", { x: 100, y: 0, b: 960, h: 540 }],
+  ["K2", { x: 100, y: 580, b: 960, h: 540 }],
+]);
+
+const PLAN: PlanStand = {
+  plan: "P",
+  ablauf: "lektion",
+  fertig: false,
+  selbst: true,
+  schritte: [
+    {
+      titel: "Fluss",
+      stand: "aktuell",
+      teile: [],
+      weg: {
+        nummer: 1,
+        hauptkachel: "K1",
+        zustand: "aktuell",
+        nebenkacheln: [],
+        platz: [10, 0, 96, 54],
+        quelle: { datei: "D", seite: 41 },
+      },
+    },
+    {
+      titel: "Gesetz",
+      stand: "kommend",
+      teile: [],
+      weg: {
+        nummer: 2,
+        hauptkachel: "K2",
+        zustand: "war_dran",
+        nebenkacheln: [],
+        platz: [10, 58, 96, 54],
+      },
+    },
+    {
+      titel: "Beispiel Kugel",
+      stand: "kommend",
+      teile: [],
+      weg: {
+        nummer: 3,
+        zustand: "kommt",
+        nebenkacheln: [],
+        platz: [10, 116, 96, 54],
+      },
+    },
+  ],
+};
+
+let box: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  box = document.createElement("div");
+  document.body.append(box);
+  root = createRoot(box);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  box.remove();
+  plan.leere();
+});
+
+const zeige = async (p: PlanStand) => {
+  vi.mocked(invoke).mockImplementation(async (befehl: string) =>
+    befehl === "tutor_lektion_stand" ? p : null,
+  );
+  await act(async () => root.render(<Weg stand={STAND} kisten={KISTEN} />));
+  await act(async () => {});
+};
+
+describe("Weg der Lektion (KW2)", () => {
+  it("numbers each main tile and joins them with a line, the one to come dashed", async () => {
+    await zeige(PLAN);
+    const nummern = [...box.querySelectorAll(".weg-nummer")].map(
+      (n) => n.textContent,
+    );
+    expect(nummern).toEqual(["1", "2", "3"]);
+    const linien = box.querySelectorAll(".weg-linien line");
+    expect(linien).toHaveLength(2);
+    // From the bottom of tile 1 to the top of tile 2.
+    expect(linien[0].getAttribute("y1")).toBe("540");
+    expect(linien[0].getAttribute("y2")).toBe("580");
+    expect(linien[0].hasAttribute("data-kommt")).toBe(false);
+    expect(linien[1].hasAttribute("data-kommt")).toBe(true);
+  });
+
+  it("shows a step to come as a dashed placeholder with its title at the room the core keeps", async () => {
+    await zeige(PLAN);
+    const h = box.querySelectorAll<HTMLElement>(".weg-platzhalter");
+    expect(h).toHaveLength(1);
+    expect(h[0].textContent).toBe("Beispiel Kugel");
+    expect(h[0].style.top).toBe("1160px");
+    expect(h[0].style.width).toBe("960px");
+  });
+
+  it("makes a tile that was there before paler, with its mark", async () => {
+    await zeige(PLAN);
+    expect(box.querySelectorAll(".weg-blass")).toHaveLength(1);
+    expect(box.querySelector<HTMLElement>(".weg-blass")!.style.top).toBe(
+      "580px",
+    );
+    expect(box.textContent).toContain("war schon dran");
+  });
+
+  it("puts the place in the script under the tile and opens the PDF there on a click", async () => {
+    await zeige(PLAN);
+    const knopf = box.querySelector<HTMLButtonElement>(".weg-skript")!;
+    expect(knopf.textContent).toBe("Skriptum S. 41");
+    await act(async () => knopf.click());
+    expect(zeigeBlockQuelle).toHaveBeenCalledWith({ datei: "D", seite: 41 });
+  });
+
+  it("marks a main tile „prüfungsrelevant“ only when the core counts it so", async () => {
+    await zeige(PLAN);
+    expect(box.textContent).not.toContain("prüfungsrelevant");
+    act(() => root.unmount());
+    root = createRoot(box);
+    plan.leere();
+    const relevant = { ...PLAN, schritte: PLAN.schritte.map((s) => ({ ...s, weg: { ...s.weg!, pruefungsrelevant: true } })) };
+    await zeige(relevant);
+    // Only on the two tiles that lie, not on the placeholder.
+    expect(box.querySelectorAll(".weg-pruefung")).toHaveLength(2);
+  });
+
+  it("shows nothing outside a lesson", async () => {
+    await zeige({ ...PLAN, ablauf: "uebung" });
+    expect(box.innerHTML).toBe("");
+  });
+
+  it("names the place in the script by page, else in words", () => {
+    expect(skriptZeile({ seite: 12 })).toBe("Skriptum S. 12");
+    expect(skriptZeile({ abschnitt: "Kapitel 2" })).toBe("Skriptum: Kapitel 2");
+    expect(skriptZeile({ datei: "D" })).toBeNull();
+  });
+});
