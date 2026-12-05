@@ -402,8 +402,9 @@ impl Werkzeuge {
         lage.schwaechen.truncate(grenze);
         lage.uebungen.truncate(grenze);
         lage.ohne_thema.truncate(grenze);
-        let ziele = lern_core::zeitplan::alle_ziele(&self.vault, heute, Some(MAX_LAGE))
-            .map_err(fehler("Zeitplan"))?;
+        let (ziele, hinweis) =
+            lern_core::zeitplan::alle_ziele_mit_hinweis(&self.vault, heute, Some(MAX_LAGE))
+                .map_err(fehler("Zeitplan"))?;
         let ziel = ziele.first();
         let mut out = json!({
             "lage": lage,
@@ -412,6 +413,9 @@ impl Werkzeuge {
             "naechstes_ziel": ziel,
             "ziele": ziele,
         });
+        if let Some(hinweis) = hinweis {
+            out["hinweis"] = json!(hinweis);
+        }
         if let Some(id) = fach.as_ref().and_then(|f| f.id.parse::<Id>().ok()) {
             let pausen = lern_core::pause::pausen(&self.vault).map_err(fehler("Pausen"))?;
             if lern_core::pause::pausiert(&pausen, id, heute) {
