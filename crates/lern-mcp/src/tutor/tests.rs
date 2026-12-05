@@ -4059,6 +4059,32 @@ fn the_tools_of_the_solution_sheet_are_the_same_in_the_app_and_on_the_bridge() {
     let t = parse(&t_app)["teilaufgaben"].clone();
     assert_eq!(t[0]["zeitdruck"], true);
     assert_eq!(t[0]["ansatz"], "gezeigt");
+
+    // The calculator: number and unit from the code, same on the bridge.
+    let r = json!({"ausdruck": "m*g*h", "werte": {"m": "2 kg", "g": "9.81 m/s^2", "h": "10 m"}, "ziel": "J"});
+    let a = rufe(&mut app, "rechnen", r.clone());
+    assert!(!a.fehler, "{}", a.text);
+    assert_eq!(a.text, w.rechnen(&r).unwrap());
+    let v = parse(&a.text);
+    assert!((v["wert"].as_f64().unwrap() - 196.2).abs() < 1e-9, "{v}");
+    assert_eq!(v["einheit"], "J");
+    let i = json!({"ausdruck": "x^2", "variable": "x", "von": "0", "bis": "3 m"});
+    let a = rufe(&mut app, "rechnen", i);
+    assert!(!a.fehler, "{}", a.text);
+    assert!((parse(&a.text)["wert"].as_f64().unwrap() - 9.0).abs() < 1e-6);
+    // Wrong units and missing bounds are refused with a reason.
+    let a = rufe(
+        &mut app,
+        "rechnen",
+        json!({"ausdruck": "m*g", "werte": {"m": "2 kg", "g": "9.81 m/s^2"}, "ziel": "m"}),
+    );
+    assert!(a.fehler, "{}", a.text);
+    let a = rufe(
+        &mut app,
+        "rechnen",
+        json!({"ausdruck": "x", "variable": "x", "von": "0"}),
+    );
+    assert!(a.fehler && a.text.contains("`bis`"), "{}", a.text);
     // Lines `zeitdruck` pass now; dry writes nothing.
     let e3 = json!({"zeile": {"art": "ergebnis", "formel": "$\\Delta S = nR\\ln 2$",
         "stufe": "schluss", "herkunft": "zeitdruck"}, "trocken": true});
