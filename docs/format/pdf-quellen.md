@@ -22,6 +22,16 @@ Skripte, Blätter und Handschrift liegen in Ordnern auf dem Gerät, typisch die 
 - Der Suchindex (`.lern/index.sqlite`) nimmt die Textdateien bei jedem Abgleich mit auf (`typ: pdf`). `suche` liefert dafür `quelle`, `titel`, `seite` (die passendste) und einen Ausschnitt; `lies{quelle, seite}` höchstens 10 Seiten oder 40 000 Zeichen im eigenen Feld `text_seiten`, mit `weiter_ab_seite`.
 - Ein Text, dessen PDF nicht mehr da ist, ist kein Treffer mehr.
 
+## Gliederung (QE1)
+Die Kapitel einer PDF-Quelle werden **einmal erfasst** und im Vault gehalten, damit „Lektion erstellen“ sie auf jedem Gerät sofort zeigt (`bretter::plan::pdf_gliederung`, Logik in `bretter/plan/gliederung.rs`). Rein additiv: ältere Versionen lassen den Ordner liegen.
+
+- **Ort:** `gliederungen/<datei>.json` im Vault, `<datei>` ist die feste Kennung der Datei ([Dateien](dateien.md)). Klein, in Git und synchronisiert; das PDF selbst bleibt, wo es ist.
+- **Inhalt** (hübsch, Schlüssel sortiert): `datei`, `groesse` (Bytes des PDFs beim Erfassen), `herkunft` (`lesezeichen` oder `inhaltsverzeichnis`), `kapitel` (je `titel`, `ebene` ab 1, `von`, `bis`, PDF-Seiten ab 1), `schema` (1), `seiten`.
+- **Erfassen, Code vor KI:** zuerst die Lesezeichen des PDFs; fehlen sie, das Inhaltsverzeichnis: eine Seite unter den ersten 20 mit einer Zeile „Inhalt…“ oder „Contents“ und mindestens drei Zeilen „Titel …… Seite“, dazu die direkt folgenden Seiten, solange sie überwiegend aus solchen Zeilen bestehen. Die Ebene folgt der Nummer (`2.3` ist Ebene 2). Gedruckte Seiten werden auf PDF-Seiten gelegt wie bei „Seite 17“ (LZ1): erst die Seitenlabels, sonst der Versatz, auf den sich die gedruckten Nummern einigen, sonst die Seite, auf der der erste Titel steht. Gelesen wird der Text der App, wenn er zur Datei passt, sonst die ersten 60 Seiten mit lopdf.
+- **Gilt, solange** `groesse` stimmt (Größe statt Zeit, denn die Zeit ist auf jedem Gerät anders). Eine geänderte Datei, auch durch Anmerkungen, wird beim nächsten Wählen neu erfasst.
+- **Nichts gefunden** wird nicht gehalten: Kommt der Text der App später, findet das nächste Wählen das Inhaltsverzeichnis dann. Das Fenster bietet in dem Fall nur „Seiten von … bis …“ mit der Vorschau.
+- Eine Datei einer zurückgehaltenen Prüfung zeigt auch mit gehaltener Gliederung nichts.
+
 ## Zurückgehaltene Prüfungen
 PDFs, auf die eine zurückgehaltene Prüfung per `link` zeigt (`steuerung::zurueckgehaltene_pdfs`), zählen über ihren **Dateinamen**, egal in welchem Ordner: eine Kopie in Drive ist dieselbe Prüfung. Die App liest ihren Text nicht, `ablegen` lehnt ihn ab, `lies` lehnt sie ab, `suche` zeigt sie nicht, `zeige_pdf` öffnet sie nicht, und die Quellenwahl des Tutors bietet sie nicht an (`quelltext::liste`, `quelltext::ablegen`).
 

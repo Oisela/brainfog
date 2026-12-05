@@ -9,6 +9,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const G: LektionGliederung = {
+  quelle: "T3/Skript.pdf",
+  herkunft: "lesezeichen",
   seiten: 6,
   kapitel: [
     { titel: "Kapitel 1", ebene: 1, von: 1, bis: 3 },
@@ -83,10 +85,32 @@ it("ticking chapters shows what the window holds and reports the ranges", async 
 it("without bookmarks only the pages", async () => {
   await act(async () =>
     root.render(
-      <Kapitelwahl datei="D" onWahl={() => {}} laden={async () => ({ seiten: 3, kapitel: [] })} />,
+      <Kapitelwahl datei="D" onWahl={() => {}} laden={async () => ({ quelle: "a.pdf", herkunft: "keine", seiten: 3, kapitel: [] })} />,
     ),
   );
   expect(host.querySelectorAll('input[type="checkbox"]').length).toBe(0);
   expect(host.textContent).toContain("Nur diese Seiten");
   expect(host.textContent).toContain("von 3");
+  expect(host.textContent).toContain("Keine Kapitel gefunden");
+});
+
+it("QE1: the preview starts on the first ticked page and flips", async () => {
+  const gezeichnet: number[] = [];
+  const oeffnen = vi.fn(async () => ({
+    seiten: 6,
+    zeichne: async (s: number) => void gezeichnet.push(s),
+    stuecke: async () => [],
+    schliesse: () => {},
+  }));
+  const wahl: KapitelWahl = { haken: [2], von: "", bis: "", bereiche: [{ von: 4, bis: 5 }] };
+  await act(async () =>
+    root.render(<Kapitelwahl datei="D" wahl={wahl} onWahl={() => {}} laden={async () => G} oeffnen={oeffnen} />),
+  );
+  expect(host.textContent).toContain("Seite 4 von 6");
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Seite vor"]')!.click());
+  expect(host.textContent).toContain("Seite 5 von 6");
+  expect(gezeichnet).toEqual([4, 5]);
+  // Opened once for the PDF, not once per page.
+  expect(oeffnen).toHaveBeenCalledTimes(1);
+  expect(oeffnen).toHaveBeenCalledWith("T3/Skript.pdf");
 });

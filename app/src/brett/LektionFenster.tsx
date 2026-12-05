@@ -37,7 +37,9 @@ import type { Vorbereitung } from "../../../typen/Vorbereitung";
 import type { VorbereitungZeile } from "../../../typen/VorbereitungZeile";
 import "./lektion.css";
 
-const SEITEN = ["Quellen", "Stil", "Start"] as const;
+const SEITEN = ["Quellen", "Seiten", "Stil", "Start"] as const;
+/** The page with the summary and Los. */
+const START = SEITEN.length - 1;
 
 const SPRACHE: [LektionSprache, string][] = [
   ["einfach", "Einfach"],
@@ -422,7 +424,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
  * whiteboard, opens it and starts step one. Everything it decides comes from the core (K4).
  */
 export function LektionFenster({ wo }: { wo: LektionWo }) {
-  const [seite, setSeite] = useState(wo.seite === "start" ? 2 : 0);
+  const [seite, setSeite] = useState(wo.seite === "start" ? START : 0);
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [gewaehlt, setGewaehlt] = useState<Set<string>>(new Set());
@@ -506,6 +508,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
       (wahlen[datei]?.bereiche ?? []).map((b) => ({ datei, ...b })),
     ),
   };
+  const pdfs = (liste ?? []).filter((q) => gewaehlt.has(q.datei) && /\.pdf$/i.test(q.pfad));
   const gewaehltNamen = (liste ?? [])
     .filter((q) => gewaehlt.has(q.datei))
     .map((q) => name(q.pfad));
@@ -584,7 +587,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
   const gehe = (i: number) => {
     setSeite(i);
-    if (i < 2) {
+    if (i < START) {
       setLauf(null);
       setGemerkt(undefined);
     }
@@ -593,7 +596,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
   const wunschLos = gemerkt ?? wunsch;
   const ohneZiel = !wunsch.was && gewaehlt.size === 0;
   const haupt =
-    seite < 2
+    seite < START
       ? {
           text: "Weiter",
           aus: seite === 0 && ohneZiel,
@@ -710,13 +713,6 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
         <span title={q.pfad}>{name(q.pfad)}</span>
         <small>{art(q.pfad)}</small>
       </label>
-      {gewaehlt.has(q.datei) && /\.pdf$/i.test(q.pfad) && (
-        <Kapitelwahl
-          datei={q.datei}
-          wahl={wahlen[q.datei]}
-          onWahl={(w) => setWahlen((alt) => ({ ...alt, [q.datei]: w }))}
-        />
-      )}
     </li>
   );
 
@@ -813,6 +809,24 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
           )}
           {seite === 1 && (
             <>
+              {/* QE1: each chosen PDF one after the other, its chapters or pages to tick. */}
+              {pdfs.length === 0 && (
+                <p className="gedaempft">Keine PDF gewählt. Der Tutor nimmt die Quellen ganz.</p>
+              )}
+              {pdfs.map((q) => (
+                <section key={q.datei} className="lektion-pdf" aria-label={name(q.pfad)}>
+                  <p className="lektion-titel">{name(q.pfad)}</p>
+                  <Kapitelwahl
+                    datei={q.datei}
+                    wahl={wahlen[q.datei]}
+                    onWahl={(w) => setWahlen((alt) => ({ ...alt, [q.datei]: w }))}
+                  />
+                </section>
+              ))}
+            </>
+          )}
+          {seite === 2 && (
+            <>
               <Wahl
                 titel="Sprache"
                 werte={SPRACHE}
@@ -833,7 +847,7 @@ export function LektionFenster({ wo }: { wo: LektionWo }) {
               />
             </>
           )}
-          {seite === 2 && (
+          {seite === START && (
             <>
               <p>{zusammen}</p>
               {lauf && (

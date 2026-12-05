@@ -2250,6 +2250,77 @@ fn skript_mit_lesezeichen() -> Vec<u8> {
     out
 }
 
+/// QE1: an outline is captured once and kept in the vault; a PDF without bookmarks gets its
+/// chapters from the contents in the app's text, printed pages put onto PDF pages; a PDF of
+/// another size is captured again; nothing found is not kept.
+#[test]
+fn an_outline_is_captured_once_and_kept_until_the_pdf_changes() {
+    let (_d, dr, v, vid) = vault();
+    std::fs::write(dr.path().join("T3/Skript.pdf"), skript_mit_lesezeichen()).unwrap();
+    std::fs::write(
+        dr.path().join("T3/Ohne.pdf"),
+        crate::testvault::pdf("Ohne", 6),
+    )
+    .unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let skript = kennung(&v, vid, "T3/Skript.pdf");
+    let g = pdf_gliederung(&v, &skript).unwrap().unwrap();
+    assert_eq!(
+        (g.herkunft, g.quelle.as_str()),
+        (GliederungHerkunft::Lesezeichen, "T3/Skript.pdf")
+    );
+    let datei = v.path("gliederungen").join(format!("{skript}.json"));
+    let text = std::fs::read_to_string(&datei).unwrap();
+    assert!(text.contains("\"herkunft\": \"lesezeichen\""), "{text}");
+    // Kept: what lies in the vault is what the window gets, the PDF is not read again.
+    std::fs::write(&datei, text.replace("Kapitel 2 Gauß", "Kapitel 2 Gauss")).unwrap();
+    let g = pdf_gliederung(&v, &skript).unwrap().unwrap();
+    assert_eq!(g.kapitel[2].titel, "Kapitel 2 Gauss");
+
+    // No bookmarks, no text yet: nothing, and nothing kept.
+    let ohne = kennung(&v, vid, "T3/Ohne.pdf");
+    let g = pdf_gliederung(&v, &ohne).unwrap().unwrap();
+    assert_eq!(
+        (g.herkunft, g.kapitel.len()),
+        (GliederungHerkunft::Keine, 0)
+    );
+    let ohne_datei = v.path("gliederungen").join(format!("{ohne}.json"));
+    assert!(!ohne_datei.exists());
+    // The app's text has a contents page; PDF page 2 is printed 1.
+    let mut seiten = vec![SeitenText {
+        seite: 1,
+        text: "Inhalt\n1 Coulomb ....... 1\n2 Gauß ....... 3\n3 Potential ....... 5".into(),
+    }];
+    seiten.extend((2..=6).map(|p| SeitenText {
+        seite: p,
+        text: format!("Worte\n{}", p - 1),
+    }));
+    pdftext::ablegen(&v, "T3/Ohne.pdf", &seiten).unwrap();
+    let g = pdf_gliederung(&v, &ohne).unwrap().unwrap();
+    let k: Vec<_> = g
+        .kapitel
+        .iter()
+        .map(|k| (k.titel.as_str(), k.von, k.bis))
+        .collect();
+    assert_eq!(
+        (g.herkunft, k),
+        (
+            GliederungHerkunft::Inhaltsverzeichnis,
+            vec![("1 Coulomb", 2, 3), ("2 Gauß", 4, 5), ("3 Potential", 6, 6)]
+        )
+    );
+    assert!(ohne_datei.exists());
+
+    // Another PDF under the same name: captured again, its kept outline no longer counts.
+    std::fs::write(
+        dr.path().join("T3/Skript.pdf"),
+        crate::testvault::pdf("Skript", 2),
+    )
+    .unwrap();
+    let g = pdf_gliederung(&v, &skript).unwrap().unwrap();
+    assert_eq!((g.seiten, g.herkunft), (2, GliederungHerkunft::Keine));
+}
+
 /// #1337: the window shows the bookmarks of a PDF, each to the page before the next of its level;
 /// ticked pages are all the tutor gets of it, also before the app has read the text.
 #[test]

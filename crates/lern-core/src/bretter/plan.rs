@@ -117,19 +117,34 @@ pub struct LektionBereich {
     pub bis: u32,
 }
 
-/// The bookmarks of a PDF (#1337), for ticking chapters in the lesson window.
+/// The outline of a PDF (#1337, QE1), for ticking chapters on „Seiten“ of the lesson window.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "LektionGliederung.ts"))]
 pub struct LektionGliederung {
+    /// The PDF as `pdf_lesen` takes it, for the page preview.
+    pub quelle: String,
     /// Pages of the PDF, for „Seiten von … bis …“.
     pub seiten: u32,
-    /// Empty if the PDF has no bookmarks.
+    /// Empty if neither bookmarks nor a table of contents were found.
     pub kapitel: Vec<LektionKapitel>,
+    pub herkunft: GliederungHerkunft,
 }
 
-/// One bookmark: from its page to the page before the next one of its level or above.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// Where the chapters came from, for the line above them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "GliederungHerkunft.ts"))]
+pub enum GliederungHerkunft {
+    Lesezeichen,
+    Inhaltsverzeichnis,
+    Keine,
+}
+
+/// One chapter: from its page to the page before the next one of its level or above.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "LektionKapitel.ts"))]
 pub struct LektionKapitel {
@@ -141,7 +156,8 @@ pub struct LektionKapitel {
 }
 
 /// The outline of the chosen file `id` (#1337): `None` if it is no PDF here or lopdf cannot open
-/// it. A folder kept from the tutor or an exam kept back shows nothing.
+/// it. A folder kept from the tutor or an exam kept back shows nothing. Captured once (QE1):
+/// bookmarks, else the table of contents, kept in the vault until the PDF changes its size.
 pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederung>> {
     let Some((pfad, ort)) = datei_von(vault, id)? else {
         return Ok(None);
@@ -152,28 +168,38 @@ pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederun
     {
         return Ok(None);
     }
+    let groesse = std::fs::metadata(&ort).map(|m| m.len()).ok();
+    if let Some(g) = groesse.and_then(|n| gliederung::gespeichert(vault, id, &pfad, n)) {
+        // Kept back since it was captured: refused, as below.
+        pdftext::nicht_verdeckt(vault, &pfad)?;
+        return Ok(Some(g));
+    }
     let Some((seiten, marken)) = pdftext::lesezeichen(vault, &pfad)? else {
         return Ok(None);
     };
-    let kapitel = marken
-        .iter()
-        .enumerate()
-        .map(|(i, (titel, ebene, von))| {
-            // Ends before the next bookmark of its level or above; a section starting on the
-            // same page as the next chapter still keeps that page.
-            let bis = marken[i + 1..]
-                .iter()
-                .find(|(_, e, _)| e <= ebene)
-                .map_or(seiten, |(_, _, n)| n.saturating_sub(1));
-            LektionKapitel {
-                titel: titel.clone(),
-                ebene: *ebene,
-                von: *von,
-                bis: bis.max(*von),
-            }
-        })
-        .collect();
-    Ok(Some(LektionGliederung { seiten, kapitel }))
+    let (herkunft, marken) = if marken.is_empty() {
+        let m = gliederung::aus_text(vault, &pfad, seiten)?;
+        let h = if m.is_empty() {
+            GliederungHerkunft::Keine
+        } else {
+            GliederungHerkunft::Inhaltsverzeichnis
+        };
+        (h, m)
+    } else {
+        (GliederungHerkunft::Lesezeichen, marken)
+    };
+    let g = LektionGliederung {
+        quelle: pfad,
+        seiten,
+        kapitel: gliederung::kapitel_aus(&marken, seiten),
+        herkunft,
+    };
+    // Nothing found is not kept: the app's text may come later and find the contents then.
+    if let (Some(n), false) = (groesse, g.kapitel.is_empty()) {
+        // A vault that cannot be written only costs capturing again next time.
+        let _ = gliederung::speichern(vault, id, n, &g);
+    }
+    Ok(Some(g))
 }
 
 /// The plan the tutor prepared: the name of the whiteboard and the big and small dots.
@@ -2407,6 +2433,7 @@ fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<
     Ok(aus)
 }
 
+mod gliederung;
 mod seiten;
 
 #[cfg(test)]

@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { pdfLesen } from "../api";
+import { ladePdf, type PdfDokument } from "../ansichten/pdf-laden";
 import { lektionApi } from "./lektion";
 import type { LektionGliederung } from "../../../typen/LektionGliederung";
 import type { LektionKapitel } from "../../../typen/LektionKapitel";
@@ -43,8 +45,76 @@ export function bereicheAus(
 
 export const spanne = (s: Seiten) => (s.von === s.bis ? `${s.von}` : `${s.von}–${s.bis}`);
 
+const oeffnePdf = async (quelle: string) => ladePdf(await pdfLesen(quelle));
+
 /**
- * Under a chosen PDF on „Quellen“ (#1337): its chapters to tick, or pages from … to …. Nothing
+ * QE1: one page of the PDF, small, to see what the ticked pages hold; it starts on the first
+ * ticked page, ‹ › flip. Opened once per PDF and closed when the step goes.
+ */
+export function Vorschau({
+  quelle,
+  seiten,
+  ab,
+  oeffnen = oeffnePdf,
+}: {
+  quelle: string;
+  seiten: number;
+  ab: number;
+  oeffnen?: (quelle: string) => Promise<PdfDokument>;
+}) {
+  const [seite, setSeite] = useState(ab);
+  const [fehlt, setFehlt] = useState(false);
+  const leinwand = useRef<HTMLCanvasElement>(null);
+  const dok = useRef<Promise<PdfDokument> | null>(null);
+  useEffect(() => setSeite(ab), [ab]);
+  useEffect(
+    () => () => {
+      dok.current?.then(
+        (d) => d.schliesse(),
+        () => {},
+      );
+      dok.current = null;
+    },
+    [quelle],
+  );
+  useEffect(() => {
+    let aus = false;
+    dok.current ??= oeffnen(quelle);
+    dok.current
+      .then((d) => (aus || !leinwand.current ? undefined : d.zeichne(seite, leinwand.current, 220)))
+      // No preview is no reason to stop: the pages can still be ticked.
+      .catch(() => aus || setFehlt(true));
+    return () => {
+      aus = true;
+    };
+  }, [quelle, seite]);
+  if (fehlt) return null;
+  return (
+    <figure className="lektion-vorschau">
+      <canvas ref={leinwand} aria-label={`Vorschau Seite ${seite}`} />
+      <figcaption>
+        <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
+          ‹
+        </button>
+        <span>
+          Seite {seite} von {seiten}
+        </span>
+        <button type="button" aria-label="Seite vor" disabled={seite >= seiten} onClick={() => setSeite(seite + 1)}>
+          ›
+        </button>
+      </figcaption>
+    </figure>
+  );
+}
+
+const HERKUNFT = {
+  lesezeichen: "",
+  inhaltsverzeichnis: "Kapitel aus dem Inhaltsverzeichnis erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
+  keine: "Keine Kapitel gefunden. Wähl die Seiten mit der Vorschau.",
+} as const;
+
+/**
+ * On „Seiten“ under each chosen PDF (#1337, QE1): its chapters to tick, or pages from … to …. Nothing
  * ticked means the whole file, as before. The core sends only these pages to the tutor.
  */
 export function Kapitelwahl({
@@ -52,11 +122,13 @@ export function Kapitelwahl({
   wahl = KEINE_WAHL,
   onWahl,
   laden = lektionApi.gliederung,
+  oeffnen,
 }: {
   datei: string;
   wahl?: KapitelWahl;
   onWahl: (w: KapitelWahl) => void;
   laden?: (datei: string) => Promise<LektionGliederung | null>;
+  oeffnen?: (quelle: string) => Promise<PdfDokument>;
 }) {
   const [g, setG] = useState<LektionGliederung | null>(null);
   const haken = new Set(wahl.haken);
@@ -82,6 +154,7 @@ export function Kapitelwahl({
       <p className="lektion-titel" id={id}>
         {k.length ? "Nur diese Kapitel (leer = ganzes Skript)" : "Nur diese Seiten (leer = alle)"}
       </p>
+      {HERKUNFT[g.herkunft] && <p className="gedaempft">{HERKUNFT[g.herkunft]}</p>}
       {k.length > 0 && (
         <ul className="lektion-kapitel" aria-labelledby={id}>
           {k.map((x, i) => (
@@ -128,6 +201,7 @@ export function Kapitelwahl({
         />
         <small>von {g.seiten}</small>
       </div>
+      <Vorschau quelle={g.quelle} seiten={g.seiten} ab={wahl.bereiche[0]?.von ?? 1} oeffnen={oeffnen} />
     </div>
   );
 }

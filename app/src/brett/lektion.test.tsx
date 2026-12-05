@@ -315,6 +315,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
     });
     befehle.tutor_lektion_gliederung = () => ({
+      quelle: "T3/Skriptum.pdf",
+      herkunft: "inhaltsverzeichnis",
       seiten: 40,
       kapitel: [
         { titel: "1 Coulomb", ebene: 1, von: 1, bis: 11 },
@@ -324,6 +326,10 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    // QE1: the chapters are on their own page „Seiten“, not under the source.
+    expect(document.querySelector(".lektion-kapitelwahl")).toBeNull();
+    await klick("Weiter");
+    expect(document.querySelector(".lektion-pdf")?.textContent).toContain("Skriptum");
     const kapitel = [
       ...document.querySelectorAll<HTMLInputElement>(
         ".lektion-kapitelwahl input[type=checkbox]",
@@ -334,7 +340,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     // Weiter and back: the chapter still shows ticked (Prüfer #1344, Muss 1).
     await klick("Weiter");
     await act(async () =>
-      [...document.querySelectorAll<HTMLButtonElement>(".lektion-schiene button")][0].click(),
+      [...document.querySelectorAll<HTMLButtonElement>(".lektion-schiene button")][1].click(),
     );
     const wieder = [
       ...document.querySelectorAll<HTMLInputElement>(
@@ -342,6 +348,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       ),
     ];
     expect(wieder.map((b) => b.checked)).toEqual([false, true]);
+    expect(document.body.textContent).toContain("aus dem Inhaltsverzeichnis");
     await klick("Weiter");
     await klick("Weiter");
     expect(document.body.textContent).toContain("Seiten 12–29");
@@ -373,7 +380,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       "Kapitel 2, Gaußsches Gesetz",
     );
     await klick("Weiter");
-    // Page two: the style, "normal" is chosen; "streng" for how exact.
+    // QE1: page two, the pages of each chosen PDF.
+    await klick("Weiter");
+    // Page three: the style, "normal" is chosen; "streng" for how exact.
     await act(async () =>
       [
         ...document.querySelectorAll<HTMLInputElement>(
@@ -466,6 +475,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     await klick("Weiter");
     await klick("Weiter");
+    await klick("Weiter");
     await klick("Los");
     expect(document.body.textContent).toContain("Fragen am Anfang");
     const wahl = (frage: number, i: number) =>
@@ -538,6 +548,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     await klick("Weiter");
     await klick("Weiter");
+    await klick("Weiter");
     await klick("Los");
     const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
       onmessage: (m: unknown) => void;
@@ -597,6 +608,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     await klick("Weiter");
     await klick("Weiter");
+    await klick("Weiter");
     await klick("Los");
     // The cross only puts the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
     await act(async () => knopf("×").click());
@@ -630,6 +642,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     await klick("Weiter");
     await klick("Weiter");
+    await klick("Weiter");
     await klick("Los");
     expect(document.body.textContent).toContain(
       "Der Tutor fragt: Soll ich entlang der Aufgaben aufbauen?",
@@ -653,6 +666,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     });
     befehle.tutor_lektion_vorbereiten = () => new Promise((_, nein) => (scheitere = nein));
     await zeigeImKopf();
+    await klick("Weiter");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
@@ -707,6 +721,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
         document.querySelector<HTMLInputElement>("#lektion-was")!,
         "Kapitel 3",
       );
+      await klick("Weiter");
       await klick("Weiter");
       await klick("Weiter");
       await klick("Los");
@@ -793,6 +808,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     await klick("Weiter");
     await klick("Weiter");
+    await klick("Weiter");
     await klick("Los");
     act(() => root.unmount());
     root = createRoot(ziel);
@@ -819,6 +835,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       document.querySelector<HTMLInputElement>("#lektion-was")!,
       "Wellenpakete",
     );
+    await klick("Weiter");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
@@ -849,6 +866,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       document.querySelector<HTMLInputElement>("#lektion-was")!,
       "Wellenpakete",
     );
+    await klick("Weiter");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");

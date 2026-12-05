@@ -235,14 +235,20 @@ pub fn sofort(
     Ok(Some((kopf, text)))
 }
 
-/// The PDF opened with lopdf: `None` where there is no such PDF, it is over [`MAX_BYTES`] or
-/// lopdf cannot open it. Exams kept back are refused.
-fn oeffnen(vault: &Vault, quelle: &str) -> Result<Option<(pdf::Fund, lopdf::Document)>> {
+/// Refuses the PDF of an exam kept back.
+pub(crate) fn nicht_verdeckt(vault: &Vault, quelle: &str) -> Result<()> {
     if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
         return Err(Error::Rejected(
             "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
         ));
     }
+    Ok(())
+}
+
+/// The PDF opened with lopdf: `None` where there is no such PDF, it is over [`MAX_BYTES`] or
+/// lopdf cannot open it. Exams kept back are refused.
+fn oeffnen(vault: &Vault, quelle: &str) -> Result<Option<(pdf::Fund, lopdf::Document)>> {
+    nicht_verdeckt(vault, quelle)?;
     let Some(f) = pdf::fund(vault, quelle)? else {
         return Ok(None);
     };

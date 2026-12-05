@@ -14,7 +14,7 @@ pub(crate) enum Zahl {
 }
 
 impl Zahl {
-    fn aus(wort: &str) -> Option<Zahl> {
+    pub(crate) fn aus(wort: &str) -> Option<Zahl> {
         if wort.chars().all(|c| c.is_ascii_digit()) {
             return wort
                 .parse()
@@ -197,7 +197,7 @@ pub(crate) fn zuordnung<'a>(seiten: &[SeitenText], labels: &'a [String]) -> Zuor
 
 impl Zuordnung<'_> {
     /// The PDF page of a printed number; `None` if the printed numbers were not found.
-    fn pdf_seite(&self, z: Zahl) -> Option<u32> {
+    pub(crate) fn pdf_seite(&self, z: Zahl) -> Option<u32> {
         if !self.labels.is_empty() {
             let t = z.text();
             let i = self
