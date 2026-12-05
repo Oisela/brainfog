@@ -669,9 +669,10 @@ describe("Block abspielen", () => {
     // The watch's echo of the same state changes nothing on the board, and reads no log.
     await act(async () => melde(structuredClone(mitStrich)));
     expect(da()).toEqual(["ALT", "R1", "R2", "S1"]);
-    expect(api.verlauf).toHaveBeenCalledTimes(1);
-    await act(async () => f.gewachsen());
+    // His stroke wrote its `wb_zug` line (WB1b): that grew the log once, so the log was read once more.
     expect(api.verlauf).toHaveBeenCalledTimes(2);
+    await act(async () => f.gewachsen());
+    expect(api.verlauf).toHaveBeenCalledTimes(3);
     await act(async () => werkzeug.setze("schieben"));
   });
 

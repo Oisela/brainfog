@@ -6,6 +6,7 @@ import { BrettAbspielen } from "./BrettAbspielen";
 import { chat } from "./chat";
 import { AbgehaktKontext } from "./karten";
 import { zeigeBlockQuelle } from "./pdf-leiste";
+import { werkzeug } from "./werkzeug";
 import type { Block } from "../../../typen/Block";
 import type { BrettStand } from "../../../typen/BrettStand";
 
@@ -75,6 +76,10 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
       aus = true;
     };
   }, [api, id, takt]);
+  // What he did on this board before the last start can still be taken back (WB1b).
+  useEffect(() => {
+    void werkzeug.lade(id);
+  }, [id]);
   // The right sidebar follows the running block's source (PDF page or Markdown note, 0.7, Z3-A, point 4).
   const gezeigteQuelle = useRef<string | null>(null);
   useEffect(() => {

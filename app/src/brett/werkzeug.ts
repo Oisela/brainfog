@@ -1,4 +1,5 @@
-import type { BrettEreignis } from "./api";
+import { invoke } from "@tauri-apps/api/core";
+import { neueId as neueZugId, protokolliere, type BrettEreignis } from "./api";
 import { EINHEIT, type Kiste } from "./geometrie";
 import type { PdfAbwurf } from "./pdf-leiste";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -8,7 +9,8 @@ import type { Farbe } from "../../../typen/Farbe";
 import type { Stelle } from "../../../typen/Stelle";
 
 // His tools on the whiteboard (0.6, A4): which one is taken, and what "Rückgängig" takes back.
-// Both belong to the view: nothing of it is in a file or a log.
+// What he took is the view's. What "Rückgängig" takes back is also written to the history of the
+// board (`wb_zug`, WB1b), so it is still there after a restart; a move is one line and one command.
 
 export type Werkzeug = "schieben" | "zeigen" | "stift" | "text" | "formel" | "verbinden" | "radierer";
 
@@ -16,7 +18,11 @@ export type Werkzeug = "schieben" | "zeigen" | "stift" | "text" | "formel" | "ve
 export type Gegenteil = { zurueck: BrettEreignis[]; ersetzt?: [string, string][] };
 
 let wahl: Werkzeug = "schieben";
-let stapel: { brett: string; g: Gegenteil }[] = [];
+let stapel: { brett: string; g: Gegenteil; zug: string }[] = [];
+// The boards whose saved moves are read already.
+const geladen = new Set<string>();
+// Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only.
+const still = (f: () => Promise<unknown> | unknown) => void Promise.resolve().then(f).catch(() => {});
 // IDs are never used twice (bretter.md): an element laid again has a new one, older entries follow it.
 const ersetzt = new Map<string, string>();
 const lauscher = new Set<() => void>();
@@ -46,8 +52,10 @@ export const werkzeug = {
     if (!g) return;
     for (const [alt, neu] of g.ersetzt ?? []) ersetzt.set(alt, neu);
     // The last hundred are enough; an older one would rarely still apply.
-    stapel = [...stapel, { brett, g }].slice(-100);
+    const zug = neueZugId();
+    stapel = [...stapel, { brett, g, zug }].slice(-100);
     melde();
+    still(() => protokolliere({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) }));
   },
   /** How many things he can take back on this board. */
   tiefe: (brett: string) => stapel.filter((s) => s.brett === brett).length,
@@ -55,17 +63,35 @@ export const werkzeug = {
   async zurueck(brett: string, schreiben: (e: BrettEreignis) => Promise<unknown>) {
     const i = stapel.map((s) => s.brett).lastIndexOf(brett);
     if (i < 0) return;
-    const [{ g }] = stapel.splice(i, 1);
+    const [{ g, zug }] = stapel.splice(i, 1);
     melde();
+    still(() => protokolliere({ art: "wb_zug_zurueck", brett, zug }));
     for (const e of g.zurueck) {
       const jetzt = { ...e };
       for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);
       await schreiben(jetzt);
     }
   },
+  /** Reads the moves of this board that were saved in an earlier session, once; they come before the new ones. */
+  async lade(brett: string) {
+    if (geladen.has(brett)) return;
+    geladen.add(brett);
+    try {
+      const alt = await invoke<{ zug: string; zurueck: BrettEreignis[]; ersetzt: [string, string][] }[] | null>("wb_zuege", { id: brett });
+      const da = new Set(stapel.map((s) => s.zug));
+      const neu = (alt ?? []).filter((z) => !da.has(z.zug));
+      for (const z of neu) for (const [a, b] of z.ersetzt) ersetzt.set(a, b);
+      if (!neu.length) return;
+      stapel = [...neu.map((z) => ({ brett, zug: z.zug, g: { zurueck: z.zurueck, ersetzt: z.ersetzt } })), ...stapel].slice(-100);
+      melde();
+    } catch {
+      geladen.delete(brett);
+    }
+  },
   /** For tests only. */
   leere() {
     stapel = [];
+    geladen.clear();
     ersetzt.clear();
     melde();
   },

@@ -57,7 +57,9 @@ const log = () =>
   vi
     .mocked(invoke)
     .mock.calls.filter((c) => c[0] === "wb_protokoll")
-    .map((c) => (c[1] as { ereignis: Record<string, unknown> }).ereignis);
+    .map((c) => (c[1] as { ereignis: Record<string, unknown> }).ereignis)
+    // What he did can be taken back later (`wb_zug`, WB1b); this test is about the PDF lines.
+    .filter((e) => e.art !== "wb_zug");
 
 describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
   let ziel: HTMLDivElement;
