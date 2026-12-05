@@ -625,11 +625,11 @@ describe("Schieben und Platz der Kacheln (Testbefunde 3 und 5)", () => {
       // T2 lies in the middle of T1 (as the tutor's text on his calculation); his own note stays.
       await zeige([text("T1", 0), text("T2", 10), text("MEINS", 12, "ich")]);
       expect(stueck("T1").style.top).toBe("0px");
-      expect(stueck("T2").style.top).toBe("220px");
+      expect(stueck("T2").style.top).toBe("240px");
       expect(stueck("MEINS").style.top).toBe("120px");
       // Dragged two units to the right: the log gets the place he saw it at.
       await zieh(stueck("T2"), 2);
-      expect(aendern.mock.calls[0][0]).toEqual({ art: "brett_aendere", wer: "ich", id: "T2", felder: { x: 2, y: 22 } });
+      expect(aendern.mock.calls[0][0]).toEqual({ art: "brett_aendere", wer: "ich", id: "T2", felder: { x: 2, y: 24 } });
     } finally {
       for (const [k, d] of vorher) {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
@@ -662,11 +662,11 @@ describe("Schieben und Platz der Kacheln (Testbefunde 3 und 5)", () => {
     try {
       // One of three lines shown: the text goes below all three at once, not line by line.
       await act(async () => root.render(<BrettFlaeche stand={teil} ganz={ganz} />));
-      expect(stueck("T1").style.top).toBe("620px");
-      expect(appZustand().brett?.kisten).toEqual({ R1: [0, 0, 30, 60], T1: [0, 62, 30, 20] });
+      expect(stueck("T1").style.top).toBe("640px");
+      expect(appZustand().brett?.kisten).toEqual({ R1: [0, 0, 30, 60], T1: [0, 64, 30, 20] });
       // All lines there: the same place, nothing jumped.
       await act(async () => root.render(<BrettFlaeche stand={ganz} ganz={ganz} />));
-      expect(stueck("T1").style.top).toBe("620px");
+      expect(stueck("T1").style.top).toBe("640px");
       // Gone from the screen: the core guesses again.
       await act(async () => root.render(<></>));
       expect(appZustand().brett?.kisten).toBeUndefined();
