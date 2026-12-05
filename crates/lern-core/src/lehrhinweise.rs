@@ -193,6 +193,13 @@ pub fn vorwissen(
     if let Some(h) = &tab.hakte {
         text.push_str(&format!("Hakte: {h}\n"));
     }
+    // KW9: what solved something before, and the tiles to fetch; the tutor reads no logs for it.
+    if let Some(w) = &tab.wirkt_kacheln {
+        text.push_str(&format!("Wirkt (Kacheln): {w}\n"));
+    }
+    if let Some(h) = &tab.holen {
+        text.push_str(&format!("Kacheln zum Holen: {h}\n"));
+    }
     let oft = if pruefung
         .as_deref()
         .is_some_and(|p| p.ends_with("[prüfungsrelevant]"))

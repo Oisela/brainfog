@@ -395,3 +395,16 @@ export function ignoriertText(i: Auswertung["ignoriert"][number]): string {
   const wo = i.nr === null ? "" : ` zu Teilaufgabe ${i.nr}`;
   return `${was}${wo} nicht gewertet: ${i.grund}`;
 }
+
+/** PP3: one line per examiner, „3 Prüfungen · 120 Punkte · meist Grenzwerte, Reihen“. */
+export function profZeileText(z: { pruefungen: number; zurueckgehalten: number; punkte: number; heatmap: { familien: { familie: string }[]; kapitel: { familie: string }[] } }): string {
+  const meist = (z.heatmap.familien.length > 0 ? z.heatmap.familien : z.heatmap.kapitel).slice(0, 3).map((f) => f.familie);
+  return [
+    z.pruefungen === 1 ? "1 Prüfung" : `${z.pruefungen} Prüfungen`,
+    z.zurueckgehalten > 0 ? `${z.zurueckgehalten} zurückgehalten` : null,
+    punkteText(z.punkte),
+    meist.length > 0 ? `meist ${meist.join(", ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}

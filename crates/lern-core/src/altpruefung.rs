@@ -909,6 +909,105 @@ pub fn heatmap(pruefungen: &[Pruefung]) -> Heatmap {
     }
 }
 
+/// PP3: what one examiner's exams asked, from the real exams that name them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProfZeile {
+    /// As the first exam in date order spells it.
+    pub prof: String,
+    /// The subject names them as its examiner now (`prof` in `fach.md`).
+    pub aktuell: bool,
+    /// Real exams naming them, those kept back included.
+    pub pruefungen: usize,
+    /// Kept back for the mock exam: counted here with their points only, never their parts.
+    pub zurueckgehalten: usize,
+    /// All points of their exams; one kept back adds its total (`max`, else the sum of its parts).
+    pub punkte: f64,
+    /// Where the points lay in the exams that are not kept back ([`heatmap`] of those).
+    pub heatmap: Heatmap,
+    pub zuletzt: Option<NaiveDate>,
+}
+
+/// PP3: the past exams of one subject by examiner.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JeProf {
+    /// The examiner of this subject now first, then by exams, then by name.
+    pub profs: Vec<ProfZeile>,
+    /// Who sets the next exam, when the subject says so.
+    pub naechster: Option<String>,
+    /// Real exams that name no examiner.
+    pub ohne_prof: usize,
+}
+
+/// The names of an examiner field („Pichler, Sepiol“, „Pichler und Sepiol“), as written.
+fn prof_namen(feld: &str) -> Vec<String> {
+    feld.split([',', ';', '/', '&'])
+        .flat_map(|t| t.split(" und "))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// PP3: the real exams of ONE subject by examiner: per name how many exams and points, and
+/// where the points lay ([`heatmap`] of their exams). An exam with two names counts for each.
+/// `aktuell` is the subject's examiner now (`prof` in `fach.md`). Exams kept back count with
+/// their points only, so nothing of their content leaves the core.
+pub fn je_prof(pruefungen: &[Pruefung], aktuell: Option<&str>) -> JeProf {
+    let aktuelle: Vec<String> = aktuell
+        .map(prof_namen)
+        .unwrap_or_default()
+        .iter()
+        .map(|n| n.to_lowercase())
+        .collect();
+    let mut echt: Vec<&Pruefung> = pruefungen.iter().filter(|p| p.art.ist_echt()).collect();
+    echt.sort_by_key(|p| (p.datum.is_none(), p.datum, p.id));
+    let mut je: BTreeMap<String, (String, Vec<Pruefung>)> = BTreeMap::new();
+    let mut ohne_prof = 0;
+    for p in echt {
+        let namen = p.prof.as_deref().map(prof_namen).unwrap_or_default();
+        if namen.is_empty() {
+            ohne_prof += 1;
+        }
+        for n in namen {
+            je.entry(n.to_lowercase())
+                .or_insert_with(|| (n.clone(), Vec::new()))
+                .1
+                .push(p.clone());
+        }
+    }
+    let mut profs: Vec<ProfZeile> = je
+        .into_iter()
+        .map(|(key, (prof, ps))| ProfZeile {
+            prof,
+            aktuell: aktuelle.contains(&key),
+            pruefungen: ps.len(),
+            zurueckgehalten: ps.iter().filter(|p| p.unberuehrt).count(),
+            punkte: ps
+                .iter()
+                .map(|p| match (p.unberuehrt, p.max) {
+                    (true, Some(m)) => m,
+                    _ => p.teilaufgaben.iter().map(|t| t.punkte).sum(),
+                })
+                .sum(),
+            heatmap: heatmap(&ps),
+            zuletzt: ps.iter().filter_map(|p| p.datum).max(),
+        })
+        .collect();
+    profs.sort_by(|a, b| {
+        b.aktuell
+            .cmp(&a.aktuell)
+            .then(b.pruefungen.cmp(&a.pruefungen))
+            .then_with(|| a.prof.to_lowercase().cmp(&b.prof.to_lowercase()))
+    });
+    JeProf {
+        profs,
+        naechster: aktuell
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(str::to_string),
+        ohne_prof,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Vorschlag {
     pub pruefung: Id,
@@ -1578,6 +1677,62 @@ Text
         let fach = tempfile::tempdir().unwrap();
         let (ok, broken) = lade_fach(fach.path()).unwrap();
         assert!(ok.is_empty() && broken.is_empty());
+    }
+
+    /// PP3: per examiner how many exams and points and where they lay; the subject's examiner
+    /// first; an exam kept back counts with its points only; a generated one not at all.
+    #[test]
+    fn exams_by_examiner_count_points_and_keep_back_the_content() {
+        let mit = |prof: &str, datum: &str, teile| {
+            let mut p = pr(Art::Pruefung, Some(datum), teile);
+            p.prof = Some(prof.into());
+            p
+        };
+        let a = mit(
+            "Pichler",
+            "2023-01-10",
+            vec![teil("1", 20.0, Some("Grenzwerte"))],
+        );
+        let b = mit(
+            "Pichler, Sepiol",
+            "2024-01-10",
+            vec![teil("1", 10.0, Some("Reihen"))],
+        );
+        let mut c = mit(
+            "sepiol",
+            "2025-01-10",
+            vec![teil("1", 40.0, Some("Geheim"))],
+        );
+        (c.unberuehrt, c.max) = (true, Some(50.0));
+        let mut ki = mit("Pichler", "2025-02-01", vec![teil("1", 99.0, Some("KI"))]);
+        ki.art = Art::KiProbe;
+        let ohne = pr(
+            Art::Pruefung,
+            Some("2022-01-10"),
+            vec![teil("1", 5.0, None)],
+        );
+        let j = je_prof(&[a, b, c, ki, ohne], Some("Sepiol"));
+        assert_eq!(j.naechster.as_deref(), Some("Sepiol"));
+        assert_eq!(j.ohne_prof, 1);
+        let namen: Vec<_> = j.profs.iter().map(|p| p.prof.as_str()).collect();
+        assert_eq!(
+            namen,
+            ["Sepiol", "Pichler"],
+            "the examiner now first, as first spelt"
+        );
+        let (s, p) = (&j.profs[0], &j.profs[1]);
+        assert!(s.aktuell && !p.aktuell);
+        assert_eq!((s.pruefungen, s.zurueckgehalten, s.punkte), (2, 1, 60.0));
+        let familien: Vec<_> = s
+            .heatmap
+            .familien
+            .iter()
+            .map(|f| f.familie.as_str())
+            .collect();
+        assert_eq!(familien, ["Reihen"], "nothing of the exam kept back");
+        assert_eq!((p.pruefungen, p.punkte), (2, 30.0));
+        assert_eq!(p.heatmap.familien[0].familie, "Grenzwerte");
+        assert_eq!(s.zuletzt, "2025-01-10".parse().ok());
     }
 
     #[test]
