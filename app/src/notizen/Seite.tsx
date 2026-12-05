@@ -5,7 +5,6 @@ import {
   notizSeiteAnlegen,
   notizSeiteLesen,
   notizSeiteSpeichern,
-  notizTitelSetzen,
   notizVerschieben,
   notizVerschiebenZurueck,
   notizZuordnen,
@@ -113,7 +112,6 @@ export function Seite({
   const [seite, setSeite] = useState<NotizSeite | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [text, setText] = useState("");
-  const [titel, setTitel] = useState("");
   const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
   const [fehler, setFehler] = useState<string | null>(null);
   // Another text stands in the file: the writer decides, nothing is overwritten by itself.
@@ -135,11 +133,11 @@ export function Seite({
 
   const stand = useRef("");
   const textSpeicher = useRef<NotizSpeicher | null>(null);
-  const titelSpeicher = useRef<NotizSpeicher | null>(null);
   const griff = useRef<EditorGriff | null>(null);
-  const titelFeld = useRef<HTMLInputElement>(null);
   const zieleRef = useRef(ziele);
   zieleRef.current = ziele;
+  // The title is the first heading of the text itself (ST2): the core sets it when the text is saved.
+  const titel = seite?.titel ?? "";
   const titelRef = useRef(titel);
   titelRef.current = titel;
   const konfliktRef = useRef(konflikt);
@@ -157,6 +155,15 @@ export function Seite({
         if (lebt) {
           setSeite((s) => s && { ...s, knoten: r.knoten });
           setKonflikt(null);
+          // The core may have named the page by its text just now.
+          void notizSeiteLesen(id).then(
+            (n) => {
+              if (!lebt) return;
+              setSeite((s) => (s && s.titel !== n.titel ? { ...s, titel: n.titel } : s));
+              onTitelGeaendert?.();
+            },
+            () => {},
+          );
         }
         return;
       }
@@ -192,8 +199,6 @@ export function Seite({
           setText(n.text);
           setNeuGeladen(true);
         }
-        const titelSp = titelSpeicher.current;
-        if (titelSp && !titelSp.offen() && n.titel !== titelRef.current && titelSp.uebernehmen(n.titel)) setTitel(n.titel);
         setSeite((s) =>
           s &&
           (s.fach !== n.fach || s.themen.join() !== n.themen.join() || s.knoten.join() !== n.knoten.join() || s.titel !== n.titel)
@@ -215,7 +220,6 @@ export function Seite({
           stand.current = n.stand;
           setSeite(n);
           setText(n.text);
-          setTitel(n.titel);
           const melde = (z: SpeicherZustand, f?: string) => {
             if (!lebt) return;
             setZustand(z);
@@ -224,14 +228,8 @@ export function Seite({
             if (z === "gespeichert") setGespeichertUm(new Date());
           };
           textSpeicher.current = notizSpeicher(schreibeText, { anfang: n.text, onZustand: melde });
-          // An emptied field writes nothing: a note always has a title, the last one stays.
-          titelSpeicher.current = notizSpeicher(async (t) => (t.trim() ? notizTitelSetzen(id, t) : undefined), {
-            anfang: n.titel,
-            onZustand: melde,
-          });
           // Under its topic if it has one: the note at the topic waits for this file then.
           schliessen.push(notizOeffnen(n.themen[0] ?? `notiz:${id}`, textSpeicher.current));
-          schliessen.push(notizOeffnen(`notiz:${id}:titel`, titelSpeicher.current));
           // Coming back from Obsidian is the usual moment; the clock catches Git and the bridge.
           const uhr = setInterval(() => {
             if (document.visibilityState === "visible") void schaueNachAussen();
@@ -259,16 +257,15 @@ export function Seite({
       // Leaving the note or the view: write what is still open.
       for (const s of schliessen) s();
       textSpeicher.current = null;
-      titelSpeicher.current = null;
     };
   }, [id]);
 
-  // A page just made (no title, no text) asks for its title first, as in Obsidian: typing replaces it.
+  // A page just made (no title, no text) starts at the text: its first line names it (ST2).
   const frisch = seite !== null && seite.titel === "Ohne Titel" && !seite.text.trim();
   useEffect(() => {
     if (!frisch) return;
-    titelFeld.current?.focus();
-    titelFeld.current?.select();
+    const t = setTimeout(() => griff.current?.fokus(), 50);
+    return () => clearTimeout(t);
   }, [frisch]);
 
   const titelVon = useMemo(() => {
@@ -293,10 +290,6 @@ export function Seite({
     schreib(ANSICHT_KEY, an ? "quelltext" : "schreiben");
   }
 
-  function umbenennen() {
-    titelFeld.current?.focus();
-    titelFeld.current?.select();
-  }
 
   async function verschieben(ablage: string, wohin: string) {
     setWohin(false);
@@ -348,18 +341,6 @@ export function Seite({
     textSpeicher.current?.aendern(neu);
   }
 
-  function onTitelTaste(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter" || e.key === "ArrowDown") {
-      e.preventDefault();
-      griff.current?.fokus();
-    }
-  }
-
-  function onTitelEnde() {
-    void titelSpeicher.current?.sofort()?.then(onTitelGeaendert);
-    if (!titel.trim() && seite) setTitel(seite.titel);
-  }
-
   /** Follows a link of the text. A dead link says so, it must not look like a broken click. */
   function folge(ziel: string) {
     setMeldung(null);
@@ -404,9 +385,8 @@ export function Seite({
     setMeldung(null);
     try {
       await textSpeicher.current?.sofort();
-      await titelSpeicher.current?.sofort();
       await notizLoeschen(id);
-      onGeloescht(titel.trim() || seite?.titel || "Ohne Titel");
+      onGeloescht(titel.trim() || "Ohne Titel");
     } catch (e) {
       setMeldung(String(e));
     }
@@ -461,7 +441,6 @@ export function Seite({
         onQuelltext={zeigeQuelltext}
         lesen={lesen}
         onLesen={setLesen}
-        onUmbenennen={umbenennen}
         onVerschieben={() => setWohin(true)}
         onSuche={() => onSuche?.()}
         onAlle={onZurueck}
@@ -475,22 +454,6 @@ export function Seite({
       <div className="notiz-bogen">
         {kopf ? kopf(rechts) : <div className="notiz-werkzeug">{rechts}</div>}
         <article className="notiz-blatt">
-          <h1 className="notiz-ueberschrift">
-            <input
-              ref={titelFeld}
-              className="notiz-titel"
-              data-testid="notiz-titel"
-              aria-label="Titel der Notiz"
-              placeholder="Titel"
-              value={titel}
-              onChange={(e) => {
-                setTitel(e.target.value);
-                titelSpeicher.current?.aendern(e.target.value);
-              }}
-              onBlur={onTitelEnde}
-              onKeyDown={onTitelTaste}
-            />
-          </h1>
           <Zuordnung seite={seite} faecher={faecher} ziele={ziele} text={text} onAendern={(f) => void zuordnen(f)} />
           {konflikt && (
             <div className="notiz-konflikt" role="alert" data-testid="notiz-konflikt">
@@ -513,7 +476,7 @@ export function Seite({
           {gezogen && (
             <p className="notiz-rueckgaengig klein" role="status" data-testid="notiz-gezogen">
               <span>
-                „{titel.trim() || seite.titel}“ liegt jetzt in {gezogen.wohin}.
+                „{titel.trim()}“ liegt jetzt in {gezogen.wohin}.
               </span>
               <button className="verweis" onClick={() => void verschiebenZurueck(gezogen)}>
                 Rückgängig

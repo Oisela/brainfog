@@ -123,9 +123,10 @@ describe("Seite", () => {
     feld.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  it("is one field: title as heading, properties, text; no separate preview, the source behind the three dots", async () => {
+  it("is one field: properties, text, no field of its own for the title (ST2); no separate preview, the source behind the three dots", async () => {
     await zeige();
-    expect(ziel.querySelector("h1 input")).toBe(per("notiz-titel"));
+    expect(per("notiz-titel")).toBeNull();
+    expect(ziel.querySelector("article h1 input")).toBeNull();
     expect(per("notiz-bezug")!.textContent).toContain("Freie Notiz");
     expect(ziel.querySelector("[data-ansicht]")).toBeNull();
     expect(per("notiz-vorschau")).toBeNull();
@@ -159,17 +160,16 @@ describe("Seite", () => {
     expect(standWort("fehler", um, "Platte voll", false)).toBe("Nicht gespeichert: Platte voll");
   });
 
-  it("asks a fresh page for its title first, with the placeholder title selected", async () => {
+  it("ST2: a fresh page has no title field; the title is the core's, from the text", async () => {
     api.notizSeiteLesen.mockResolvedValue({ ...SEITE, titel: "Ohne Titel", text: "" });
     await zeige();
-    const feld = per<HTMLInputElement>("notiz-titel")!;
-    expect(document.activeElement).toBe(feld);
-    expect([feld.selectionStart, feld.selectionEnd]).toEqual([0, "Ohne Titel".length]);
-  });
-
-  it("leaves the focus alone on a page that has a title", async () => {
-    await zeige();
-    expect(document.activeElement).not.toBe(per("notiz-titel"));
+    expect(per("notiz-titel")).toBeNull();
+    // After saving the page is read again and shows what the core named it.
+    api.notizSeiteLesen.mockResolvedValue({ ...SEITE, titel: "Federpendel", text: "# Federpendel" });
+    tippe("# Federpendel");
+    await zeit(800);
+    expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N1", "# Federpendel", expect.anything());
+    expect(api.notizTitelSetzen).not.toHaveBeenCalled();
   });
 
   it("starts on the one field after the old reading mode", async () => {
@@ -195,7 +195,6 @@ describe("Seite", () => {
     await zeit(AUSSEN_MS);
     expect(editor.neuLaden).toHaveBeenCalledWith("Von Obsidian");
     expect(per("notiz-status")!.textContent).toBe("Von außen neu geladen");
-    expect(per<HTMLInputElement>("notiz-titel")!.value).toBe("Bloch neu");
 
     // Writing goes on from the new text, with its state.
     tippe("Von Obsidian, weiter");
@@ -279,7 +278,6 @@ describe("Seite", () => {
 
       const punkte = Array.from(menue.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]'));
       expect(punkte.map((p) => p.textContent)).toEqual([
-        "Umbenennen",
         "Verschieben …",
         "Notiz suchen Strg O",
         "Ganzen Quelltext zeigen",
@@ -378,14 +376,6 @@ describe("Seite", () => {
       expect(aufrufe[0]).toBe(titel[1]);
       expect(editor.zuZeile).not.toHaveBeenCalled();
       spion.mockRestore();
-    });
-
-    it("renames through the title field", async () => {
-      await zeige();
-      await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
-      const umbenennen = [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === "Umbenennen")!;
-      await act(async () => umbenennen.click());
-      expect(document.activeElement).toBe(per("notiz-titel"));
     });
 
     it("moves the note only on the button, says where, and takes it back", async () => {

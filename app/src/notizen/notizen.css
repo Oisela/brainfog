@@ -579,34 +579,6 @@
 .notiz-blatt > * + * {
   margin-top: var(--s2);
 }
-.notiz-ueberschrift {
-  margin: 0 0 var(--s2);
-}
-.notiz-titel {
-  width: 100%;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  padding: var(--s1) 0;
-  font-family: var(--titelfont);
-  font-size: var(--t-titel);
-  line-height: var(--lh-titel);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  transition: border-color 0.15s ease-out;
-}
-.notiz-titel:hover {
-  border-bottom-color: var(--rule);
-}
-.notiz-titel:focus,
-.notiz-titel:focus-visible {
-  outline: none;
-  box-shadow: none;
-  border-bottom-color: var(--accent);
-}
-
 /* Properties: marks under the title; a click opens the fields to change them. */
 .notiz-bezug > summary {
   cursor: pointer;

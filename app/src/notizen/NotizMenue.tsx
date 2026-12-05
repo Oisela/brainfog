@@ -11,7 +11,6 @@ interface Props {
   /** The finished page only, with images and tables as in a lesson. */
   lesen: boolean;
   onLesen: (an: boolean) => void;
-  onUmbenennen: () => void;
   /** Asks where to: the page shows `NotizVerschieben`. */
   onVerschieben: () => void;
   onSuche: () => void;
@@ -24,7 +23,7 @@ interface Props {
  * quiet (entwuerfe/gesamt, Notizen). Arrow keys walk the items, Esc closes and returns the focus.
  */
 export function NotizMenue(props: Props) {
-  const { konflikt, quelltext, onQuelltext, lesen, onLesen, onUmbenennen, onVerschieben, onSuche, onAlle, onLoeschen } = props;
+  const { konflikt, quelltext, onQuelltext, lesen, onLesen, onVerschieben, onSuche, onAlle, onLoeschen } = props;
   const [offen, setOffen] = useState(false);
   const huelle = useRef<HTMLDivElement>(null);
   const knopf = useRef<HTMLButtonElement>(null);
@@ -81,9 +80,6 @@ export function NotizMenue(props: Props) {
         <Zeichen name="mehr" groesse={20} />
       </button>
       <div className="notiz-mehr-menue" role="menu" aria-label="Mehr zu dieser Notiz" hidden={!offen}>
-        <button type="button" role="menuitem" className="notiz-menue-punkt" onClick={tu(onUmbenennen)}>
-          Umbenennen
-        </button>
         <button type="button" role="menuitem" className="notiz-menue-punkt" onClick={tu(onVerschieben)}>
           Verschieben …
         </button>
