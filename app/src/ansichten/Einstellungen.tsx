@@ -28,6 +28,7 @@ import { SeiteSprache } from "../einstellungen/SeiteSprache";
 import { Zeile } from "../einstellungen/Zeile";
 import { KalenderEinstellung, WetterEinstellung } from "../einstellungen/SeiteHeute";
 import { KartenGrenzenEinstellung, PausenEinstellung, Tagesgrenze } from "../einstellungen/SeiteLernen";
+import { LernstandZuruecksetzen } from "../einstellungen/Zuruecksetzen";
 import { LernzeitJeTag, StufenZahlen } from "../cortex/CortexEinstellungen";
 import { NachrichtenEinstellung } from "../nachrichten/NachrichtenEinstellung";
 import { gemerkteSeite, merkeSeite, SEITEN, seiteAusHash, seiteFuerTaste, vergissHash, type SeiteId } from "../einstellungen/seiten";
@@ -424,6 +425,10 @@ function SeiteLernen() {
           <KalenderEinstellung />
           <NachrichtenEinstellung />
         </details>
+      </section>
+      <section id="e-zuruecksetzen" aria-labelledby="h-zuruecksetzen">
+        <h2 id="h-zuruecksetzen">Lernstand zurücksetzen</h2>
+        <LernstandZuruecksetzen />
       </section>
     </>
   );

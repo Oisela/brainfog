@@ -85,6 +85,7 @@ mod pruefungsbereich;
 mod steuerung;
 mod wiederholen;
 mod zettel;
+mod zuruecksetzen;
 
 /// The vault the window currently works on. `None` until the user picks one.
 #[derive(Default)]
@@ -1818,6 +1819,10 @@ pub fn run() {
             plan_seite::plan_rest_vorschlagen,
             todos::todo_anlegen,
             todos::todo_abhaken,
+            zuruecksetzen::zuruecksetzen_vorschau,
+            zuruecksetzen::zuruecksetzen_ausfuehren,
+            zuruecksetzen::zuruecksetzen_aufheben,
+            zuruecksetzen::zuruecksetzen_liste,
             tagesgrenze::tagesgrenze_lesen,
             tagesgrenze::tagesgrenze_setzen,
             tagesgrenze::lernzeit_heute,

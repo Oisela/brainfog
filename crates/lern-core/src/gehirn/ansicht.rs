@@ -16,11 +16,11 @@ use crate::bretter::protokoll;
 use crate::dateien;
 use crate::error::{Error, Result};
 use crate::karten;
-use crate::log;
 use crate::notizen;
 use crate::objekte::{self, Objekt, Typ};
 use crate::steuerung;
 use crate::uebersicht::{self, FachZeile};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -348,7 +348,7 @@ fn quelle_text(q: &Value, namen: &BTreeMap<String, String>) -> Option<String> {
 
 /// Collects whiteboard plans with their resolved topics and sources ("womit gelernt").
 fn wb_eintraege(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<GehirnEintrag>> {
-    let sitzungen = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
     let heute = jetzt.date_naive();
     let ctx = WbKontext::aus(&sitzungen.events);
     let namen = datei_namen(vault);
