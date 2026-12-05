@@ -249,7 +249,8 @@ impl Vault {
         Ok(out)
     }
 
-    /// Number of Markdown files per top-level folder.
+    /// Number of Markdown and event-log (`.jsonl`) files per top-level folder: `sitzungen/` and
+    /// `journal/` hold only logs, so counting `.md` alone showed 0 there.
     pub fn stats(&self) -> Result<BTreeMap<String, usize>> {
         let mut out = BTreeMap::new();
         for folder in FOLDERS {
@@ -322,7 +323,7 @@ fn count_markdown(dir: &Path) -> Result<usize> {
         let path = entry.map_err(io(dir))?.path();
         if path.is_dir() {
             n += count_markdown(&path)?;
-        } else if path.extension().is_some_and(|x| x == "md") {
+        } else if path.extension().is_some_and(|x| x == "md" || x == "jsonl") {
             n += 1;
         }
     }
@@ -579,5 +580,17 @@ mod tests {
         assert_eq!(stats["faecher"], 2);
         assert_eq!(stats["notizen"], 1);
         assert_eq!(stats["knoten"], 0);
+    }
+
+    #[test]
+    fn stats_count_the_log_files_of_sitzungen_and_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        std::fs::write(dir.path().join("sitzungen/pc-2026-12.jsonl"), "{}\n").unwrap();
+        std::fs::write(dir.path().join("journal/pc-2026-12.jsonl"), "{}\n").unwrap();
+        std::fs::write(dir.path().join("journal/pc-2026-11.jsonl"), "{}\n").unwrap();
+        let stats = v.stats().unwrap();
+        assert_eq!(stats["sitzungen"], 1);
+        assert_eq!(stats["journal"], 2);
     }
 }

@@ -174,6 +174,8 @@ export function coach(
   melde: (m: SchreibMarken | null) => void,
   meldeKi: (k: KiStand | null) => void = () => {},
   meldeUeber: (u: UeberStand) => void = () => {},
+  /** A spelling that was repaired (feeds „Üben“): wrong, right, tries, whether the solution was shown. */
+  meldeFehler: (falsch: string, richtig: string, versuche: number, loesung: boolean) => void = () => {},
 ): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
@@ -401,6 +403,11 @@ export function coach(
     fertig(home: number, start: number, len: number) {
       const r = this.rep;
       this.rep = null;
+      if (r && KLASSE[r.art] === "falsch") {
+        const richtig = this.view.state.doc.sliceString(start, start + len);
+        // Only a changed word is a mistake; the solution counts as shown once a try missed.
+        if (richtig.trim() && richtig !== r.wrong) meldeFehler(r.wrong, richtig, r.misses + 1, r.misses > 0);
+      }
       if (r?.art === "anmerkung" && !r.vorschlag) {
         this.view.dispatch({ effects: entferneAnmerkung.of(start) });
         if (this.lauf) this.lauf.zahlen.selbstGeloest++;
