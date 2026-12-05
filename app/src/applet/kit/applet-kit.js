@@ -434,6 +434,8 @@
   }
 
   function formelInto(ziel, tex, block) {
+    // `<=` and `>=` stand for ≤ and ≥; set as they are they would be two signs (KB3).
+    tex = String(tex).replace(/<=/g, "\\le ").replace(/>=/g, "\\ge ");
     var huelle = el("span", block ? "kx kx-block" : "kx");
     var katex = window.katex;
     if (katex && typeof katex.render === "function") {
