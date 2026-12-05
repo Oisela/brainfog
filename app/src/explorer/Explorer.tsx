@@ -15,6 +15,7 @@ import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./a
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { LektionDatei } from "./LektionDatei";
 import { MdDatei } from "./MdDatei";
+import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
 import "../ansichten/probepruefung.css";
 import "./explorer.css";
@@ -186,6 +187,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (!datei.da) return;
     // The log is a record, not a condition for reading: a failed entry must not keep the file shut.
     api.geoeffnet(vault, datei.kennung).catch(() => {});
+  }
+
+  /** Double click on a whiteboard (EX2): its board on the page Tutor. */
+  async function brettOeffnen(vault: string, datei: Datei) {
+    try {
+      const id = brettId(await api.textLesen(vault, datei.kennung));
+      if (!id) throw new Error("Die Datei zeigt auf kein Whiteboard.");
+      await api.brettOeffnen(id);
+      geheZu("tutor");
+    } catch (e) {
+      setAnzeigeFehler(e instanceof Error ? e.message : String(e));
+    }
   }
 
   /** Opens the file a `[[link]]` in `von` leads to, with its folders; `false` if there is none. */
@@ -472,6 +485,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             }}
             onDragEnd={zugEnde}
             onClick={() => oeffne(vault, d)}
+            onDoubleClick={() => d.da && d.art === "whiteboard" && void brettOeffnen(vault, d)}
           >
             <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
             {name}
@@ -634,6 +648,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         />
       );
     }
+    if (art === "whiteboard") {
+      return (
+        <WhiteboardDatei
+          key={datei.kennung}
+          api={api}
+          vault={vault}
+          kennung={datei.kennung}
+          onOeffne={(id) => {
+            void api.brettOeffnen(id).then(() => geheZu("tutor"), (e) => setAnzeigeFehler(String(e)));
+          }}
+        />
+      );
+    }
     if (art === "md") {
       const schluessel = `${vault}:${datei.kennung}`;
       if (datei.art === "lektion" && !lektionAlsMd.has(schluessel)) {
@@ -692,7 +719,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <h2 className="explorer-vault-name">{v.name}</h2>
           {suche.trim()
             ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), []), "", b.cortex)
-            : zeilen(v.id, baueBaum(b.dateien, b.ordner), "", b.cortex)}
+            : zeilen(v.id, baueBaum(b.dateien, b.ordner, b.cortex), "", b.cortex)}
         </section>
       );
     });

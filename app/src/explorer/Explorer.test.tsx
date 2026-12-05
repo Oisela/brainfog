@@ -79,6 +79,8 @@ function api(texte: Record<string, string> = {}) {
     pdfNotizSetzen: vi.fn(async () => [{ notiz: "N1", seite: 1, x: 0.5, y: 0.5, text: "", wer: "ich" as const }, null as string | null]),
     textLesen: vi.fn(async (_v: string, d: string) => texte[d] ?? ""),
     lektion: vi.fn(async (_v: string, d: string) => ({ id: d, titel: "Lektion", text: texte[d] ?? "" })),
+    whiteboards: vi.fn(async () => [{ id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "2026-12-01T10:00:00" }]),
+    brettOeffnen: vi.fn(async (_id: string) => {}),
     textSchreiben: vi.fn(async () => {}),
     notizAnlegen: vi.fn(async (_v: string, pfad: string) => {
       baum.dateien = [...baum.dateien, datei(pfad)];
@@ -147,6 +149,44 @@ async function editor(): Promise<HTMLElement> {
 }
 
 describe("Explorer", () => {
+  it("puts app things first, shows a whiteboard as a preview on click and opens its board on double click (EX2)", async () => {
+    const a = api({ "id-T3/Whiteboards/Gauß.whiteboard": '{"brett":"B1","schema":1}' });
+    const b = await a.baum("a");
+    b.dateien = [
+      ...b.dateien,
+      { ...datei("T3/Whiteboards/Gauß.whiteboard"), kennung: "id-T3/Whiteboards/Gauß.whiteboard", art: "whiteboard", cortex: "T3" },
+    ];
+    b.ordner = [...b.ordner, "T3/Whiteboards", "T3/Skripte"];
+    a.baum.mockResolvedValue(b);
+    const geheZu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={{ geheZu } as unknown as Navigation}>
+          <Explorer api={a} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    await klick(knopf("T3"));
+    const namen = [...wurzel.querySelectorAll(".explorer-vault li > div > button:first-of-type")].map((x) => x.textContent ?? "");
+    const ort = (n: string) => namen.findIndex((t) => t.includes(n));
+    expect(ort("Whiteboards")).toBeLessThan(ort("Skripte"));
+    expect(ort("Skripte")).toBeLessThan(ort("alt.md"));
+
+    await klick(knopf("Whiteboards"));
+    await klick(knopf("Gauß.whiteboard"));
+    expect(wurzel.querySelector("[aria-label='Vorschau Whiteboard']")?.textContent).toContain("Gauß");
+    expect(a.brettOeffnen).not.toHaveBeenCalled();
+    await act(async () => {
+      knopf("Gauß.whiteboard").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    await warte(10);
+    expect(a.brettOeffnen).toHaveBeenCalledWith("B1");
+    expect(geheZu).toHaveBeenCalledWith("tutor");
+  });
+
   it("starts a lesson at a file of a Cortex: the window on the tutor page, this file ticked (0.7, A5, test point 1)", async () => {
     const a = api();
     const b = await a.baum("a");
