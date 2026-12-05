@@ -24,6 +24,7 @@ import { WhiteboardKopf } from "./Uebersicht";
 import { werkzeug } from "./werkzeug";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettElement } from "../../../typen/BrettElement";
+import { OrtMarke } from "./loesungsort";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -224,6 +225,13 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
         <span data-platz="knoepfe">
           <Steckplatz platz="knoepfe" ansicht="tutor" />
         </span>
+        {/* UK1: on the solution, as its cover (his start open) or its foot. */}
+        <span data-platz="loesung">
+          <OrtMarke art="verdeckt" brett="B1" />
+          <OrtMarke art="fuss" brett="B1" />
+          <Steckplatz platz="loesung" brett="B1" verdeckt />
+          <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+        </span>
         <span data-platz="feld">
           <Steckplatz platz="feld" ansicht="tutor" />
         </span>
@@ -249,8 +257,9 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
     await act(async () => plan.lies("B1"));
     // 0.8.21, A2a: "Hilfe" in the row of buttons of Hans' bar, "Theorie" and small "Zeitdruck" beside the field.
     expect(document.querySelector('[data-platz="feld"]')?.textContent).toBe("");
-    expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("Hilfe");
-    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("TheorieZeitdruckVon vorn");
+    expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("");
+    expect(document.querySelector('[data-platz="loesung"]')?.textContent).toBe("HilfeTheorie");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("ZeitdruckVon vorn");
     await klick("Hilfe");
     expect(aufrufe("tutor_uebung_hilfe")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     await klick("Theorie");
@@ -547,6 +556,13 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
         <span data-platz="knoepfe">
           <Steckplatz platz="knoepfe" ansicht="tutor" />
         </span>
+        {/* UK1: on the solution, as its cover (his start open) or its foot. */}
+        <span data-platz="loesung">
+          <OrtMarke art="verdeckt" brett="B1" />
+          <OrtMarke art="fuss" brett="B1" />
+          <Steckplatz platz="loesung" brett="B1" verdeckt />
+          <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+        </span>
         <span data-platz="feld">
           <Steckplatz platz="feld" ansicht="tutor" />
         </span>
@@ -556,7 +572,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
       </>
     );
   }
-  const knoepfe = () => [...document.querySelectorAll('[data-platz="knoepfe"] button')].map((b) => b.textContent?.trim());
+  const knoepfe = () => [...document.querySelectorAll('[data-platz="loesung"] button')].map((b) => b.textContent?.trim());
   async function zeige(v: Record<string, unknown>[], s: PlanStand = uebungStand(true)) {
     verlauf = v;
     befehle.wb_verlauf = () => verlauf;
@@ -588,13 +604,13 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   it("asks with three buttons in the slot, in the design's order; „Hilfe“ waits until his start is there", async () => {
     await zeige([schritt()]);
     // 0.8.21, A2a: the ladder's button is „Hilfe“, its arrow picks a stage.
-    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›"]);
+    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);
     expect(knopf("Ansatz sagen").className).toContain("primaer");
     expect(knopf("Überspringen ›").className).toContain("hans-knopf-leise");
 
     await zeige([schritt(), ansatz("allein"), tat("weiter")]);
     // After his start: „Hilfe“ alone, the stages are the ladder's before it.
-    expect(knoepfe()).toEqual(["Hilfe"]);
+    expect(knoepfe()).toEqual(["Hilfe", "Theorie"]);
   });
 
   it("„Hilfe“ climbs the ladder, asking as he would: „Weiß nicht“, „Noch nicht“, then „Zeig mir den ersten Schritt“", async () => {
@@ -662,9 +678,57 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(namen.lastIndexOf("tutor_frei_stand")).toBeGreaterThan(namen.indexOf("brett_anhaengen"));
   });
 
+  it("UK1: without a place on the board the buttons stay in the tutor window; with one they go there", async () => {
+    // The Fenster helper mounts the places; here none: no tile, no cover.
+    befehle.tutor_lektion_stand = () => uebungStand(true);
+    befehle.wb_verlauf = () => [schritt(), ansatz("allein"), tat("weiter")];
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+    await act(async () => freiSteuerung.lade());
+    await act(async () => plan.lies("B1"));
+    neu();
+    await act(async () =>
+      root.render(
+        <>
+          <span data-platz="knoepfe">
+            <Steckplatz platz="knoepfe" ansicht="tutor" />
+          </span>
+          <span data-platz="rechts">
+            <Steckplatz platz="rechts" ansicht="tutor" />
+          </span>
+          <span data-platz="loesung">
+            <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+          </span>
+        </>,
+      ),
+    );
+    // No foot: „Hilfe“ and „Theorie“ are where they were, and not twice.
+    expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("Hilfe");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toContain("Theorie");
+    // The tile is there now: they move onto it.
+    await act(async () =>
+      root.render(
+        <>
+          <OrtMarke art="fuss" brett="B1" />
+          <span data-platz="knoepfe">
+            <Steckplatz platz="knoepfe" ansicht="tutor" />
+          </span>
+          <span data-platz="rechts">
+            <Steckplatz platz="rechts" ansicht="tutor" />
+          </span>
+          <span data-platz="loesung">
+            <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+          </span>
+        </>,
+      ),
+    );
+    expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).not.toContain("Theorie");
+    expect(document.querySelector('[data-platz="loesung"]')?.textContent).toBe("HilfeTheorie");
+  });
+
   it("„Ansatz sagen“ opens no second field: it puts the cursor into the one field of the tutor window (F1, finding 3)", async () => {
     await zeige([schritt()]);
-    expect(document.querySelector('[data-platz="knoepfe"] input')).toBeNull();
+    expect(document.querySelector('[data-platz="loesung"] input')).toBeNull();
     // The slot sits in the tutor window, whose field is its sibling.
     ziel.className = "hans-leiste";
     const feld = document.createElement("input");
@@ -730,7 +794,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   it("„nur zeigen“, a lesson or free learning: no question", async () => {
     await zeige([schritt()], uebungStand(true, false, false));
     // „nur zeigen“ is still an exercise: no question, but „Hilfe“ (0.8.21, A2a).
-    expect(knoepfe()).toEqual(["Hilfe"]);
+    expect(knoepfe()).toEqual(["Hilfe", "Theorie"]);
     await zeige([schritt()], { ...uebungStand(true), ablauf: "lektion" });
     expect(knoepfe()).toEqual([]);
     await zeige([schritt()], { ...uebungStand(true), ablauf: "frei" });
@@ -817,7 +881,7 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
   const schritt = (teil = 0) => ({ art: "wb_schritt", plan: "P1", schritt: 0, teil });
   const fertig = (teil = 0) => ({ art: "wb_teilaufgabe", plan: "P1", schritt: 0, teil });
   const erklaert = (urteil: string, teil = 0) => ({ art: "wb_erklaeren", plan: "P1", schritt: 0, teil, urteil });
-  const knoepfe = () => [...document.querySelectorAll('[data-platz="knoepfe"] button')].map((b) => b.textContent?.trim());
+  const knoepfe = () => [...document.querySelectorAll('[data-platz="knoepfe"] button, [data-platz="loesung"] button')].map((b) => b.textContent?.trim());
   async function zeige(v: Record<string, unknown>[], s: PlanStand = uebungStand(true)) {
     befehle.wb_verlauf = () => v;
     befehle.tutor_lektion_stand = () => s;
@@ -828,9 +892,17 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
     root = createRoot(ziel);
     await act(async () =>
       root.render(
-        <span data-platz="knoepfe">
-          <Steckplatz platz="knoepfe" ansicht="tutor" />
-        </span>,
+        <>
+          <span data-platz="knoepfe">
+            <Steckplatz platz="knoepfe" ansicht="tutor" />
+          </span>
+          <span data-platz="loesung">
+            <OrtMarke art="verdeckt" brett="B1" />
+          <OrtMarke art="fuss" brett="B1" />
+          <Steckplatz platz="loesung" brett="B1" verdeckt />
+            <Steckplatz platz="loesung" brett="B1" verdeckt={false} />
+          </span>
+        </>,
       ),
     );
   }
@@ -852,12 +924,12 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
   it("test point 14: after a part „Ich erkläre sie“ comes first, the next question waits; it is a round with the core's order", async () => {
     befehle.tutor_uebung_erklaeren = () => ergebnis("Erklär los, ich höre zu.");
     await zeige([schritt(), fertig(), schritt(1)]);
-    expect(knoepfe()).toEqual(["Ich erkläre sie", "Überspringen ›"]);
+    expect(knoepfe()).toEqual(["Ich erkläre sie", "Überspringen ›", "Theorie"]);
     expect(knopf("Ich erkläre sie").className).toContain("primaer");
     await klick("Ich erkläre sie");
     expect(aufrufe("tutor_uebung_erklaeren")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     // While he explains, the offer is gone and the next part's question is back.
-    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›"]);
+    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);
   });
 
   it("test point 15: „Überspringen“ is counted by the core without a round of the tutor", async () => {
@@ -868,7 +940,7 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
     expect(aufrufe("tutor_uebung_erklaeren")).toHaveLength(0);
     expect(aufrufe("tutor_uebung_ueberspringen")).toHaveLength(0);
     await zeige([schritt(), fertig(), erklaert("uebersprungen"), schritt(1)]);
-    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›"]);
+    expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);
   });
 
   it("test point 11: a block after the sheet's last line is beside it; „Zurück zum Blatt“ glides back, the next line too", async () => {
@@ -889,8 +961,8 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
       await zeige([schritt(), zeile, block]);
       zurueck.mockClear();
       befehle.wb_verlauf = () => [schritt(), zeile, block, zeile];
-      const [[, hoere]] = vi.mocked(listen).mock.calls.slice(-1) as unknown as [[string, () => void]];
-      await act(async () => hoere());
+      // Every reader of the log hears it (the solution's buttons read it too since UK1).
+      for (const [, hoere] of vi.mocked(listen).mock.calls as unknown as [string, () => void][]) await act(async () => hoere());
       expect(zurueck).toHaveBeenCalledTimes(1);
     } finally {
       document.removeEventListener(BLATT_ZEIGEN, zurueck);
