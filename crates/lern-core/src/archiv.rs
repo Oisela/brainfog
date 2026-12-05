@@ -253,4 +253,16 @@ mod tests {
         crate::frontmatter::write(&o.path, &o.doc).unwrap();
         assert!(!sichtbar(&w).contains(&w.l3));
     }
+
+    /// Mastery of a node runs through its lessons, so archiving must not take them out of the
+    /// brain: the learner's state stays.
+    #[test]
+    fn the_brain_keeps_archived_lessons() {
+        let w = welt();
+        aendern(&w.v, &Ziel::Fach(w.fach), true, None, false).unwrap();
+        let g = crate::gehirn::Gehirn::laden(&w.v).unwrap();
+        assert!(g.lektionen.contains_key(&w.l1));
+        assert!(g.lektionen.contains_key(&w.l2));
+        assert!(g.lektionen.contains_key(&w.l3));
+    }
 }

@@ -17,7 +17,7 @@ Zwei Arten von Zeilen in `journal/` (nur angehängt, nie geändert). Kein Feld i
 
 ## Wirkung
 
-- `objekte::list` lässt archivierte Lektionen weg (Listen, Heute, Plan, `lage`, Gehirn, Themenblöcke). `objekte::list_mit_archiv` und `objekte::find` sehen sie weiter.
+- `objekte::list` lässt archivierte Lektionen weg (Listen, Heute, Plan, `lage`, Themenblöcke). `objekte::list_mit_archiv` und `objekte::find` sehen sie weiter. Wo gerechnet oder geprüft wird, bleiben sie dabei: das Gehirn (die Beherrschung eines Knotens läuft über seine Lektionen, der Lernstand bleibt also), `lern pruefe` und der Umzug.
 - Datei, Lernstand und Logs bleiben unberührt. Zurückholen macht alles wieder sichtbar.
 - Ein Import findet die Datei wie bisher und aktualisiert sie, archiviert bleibt sie.
 

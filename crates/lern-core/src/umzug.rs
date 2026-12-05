@@ -378,7 +378,7 @@ pub fn umzug(vault: &Vault, optionen: &UmzugOptionen) -> Result<UmzugBericht> {
     let mut geplante_dateien: Vec<GeplanteDatei> = Vec::new();
 
     // A. Lektionen
-    let (lektionen, _) = objekte::list(vault, Typ::Lektion)?;
+    let (lektionen, _) = objekte::list_mit_archiv(vault, Typ::Lektion)?;
     for lektion in lektionen {
         let Some(fid) = lektion
             .doc
