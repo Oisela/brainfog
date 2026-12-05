@@ -688,13 +688,16 @@ impl Werkzeuge {
         ) {
             if let Some((weg, rechnung)) = zusammengefasst(ids, &st) {
                 // FG1: the rows went into the first formula of the run, which still lies.
-                let formel = ids.iter().cloned().find(|i| {
-                    st.elemente.iter().any(|l| {
-                        l.element["id"] == *i
-                            && l.element["art"] == "formel"
-                            && l.element.get("zeilen").is_some()
+                let formel = ids
+                    .iter()
+                    .find(|&i| {
+                        st.elemente.iter().any(|l| {
+                            l.element["id"] == *i
+                                && l.element["art"] == "formel"
+                                && l.element.get("zeilen").is_some()
+                        })
                     })
-                });
+                    .cloned();
                 a["zusammengefasst"] = json!(weg);
                 if let Some(k) = formel {
                     a["kachel"] = k;
