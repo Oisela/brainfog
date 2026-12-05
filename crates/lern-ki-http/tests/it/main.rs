@@ -5,6 +5,7 @@ mod frei;
 mod frei_laenge;
 mod gefuehrt;
 mod gemini;
+mod gliederung;
 mod korrektur;
 mod openai;
 mod panel;

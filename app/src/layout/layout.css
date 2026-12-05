@@ -113,24 +113,36 @@
   margin: 0;
   padding: 0;
 }
-/* The preparation of a lesson or exercise (LaufMarke): a quiet chip, green once it is ready. */
+/* The preparations (LaufMarken, VH2): in the middle of the header, chips like the update notice
+   (update.css). Running is quiet; ready turns green and fills, so he sees it from the side. */
+.kopf-mitte {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  margin: 0 auto;
+}
 .kopf-lauf {
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s3);
-  border-color: var(--rule);
-  background: var(--sheet);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: var(--t-s);
   white-space: nowrap;
 }
 .kopf-lauf[data-art="bereit"] {
   border-color: var(--ok);
-  color: var(--ok);
+  background: var(--ok);
+  color: var(--sheet);
+  font-weight: 700;
 }
 .kopf-lauf[data-art="wartet"] {
   border-color: var(--due);
+  background: var(--sheet);
   color: var(--due);
 }
 .kopf-knopf {

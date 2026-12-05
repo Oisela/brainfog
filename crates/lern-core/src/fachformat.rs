@@ -1037,7 +1037,7 @@ pub fn pruefe(vault: &Vault) -> Result<Vec<(PathBuf, Befund)>> {
             befunde.push((o.path.clone(), Befund::fehler(None, satz)));
         }
     }
-    for o in objekte::list(vault, Typ::Lektion)?.0 {
+    for o in objekte::list_mit_archiv(vault, Typ::Lektion)?.0 {
         if o.doc
             .meta
             .get("zweck")

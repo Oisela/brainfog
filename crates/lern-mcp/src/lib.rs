@@ -5,6 +5,7 @@
 mod abfragen;
 mod abschliessen;
 mod anleitung;
+mod archiv;
 mod bauen;
 mod begleitung;
 mod bretter;

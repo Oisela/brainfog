@@ -123,6 +123,7 @@ pub fn themen_bloecke(vault: &Vault, fach: Id, tag: NaiveDate) -> Result<Vec<The
     teile.sort_by_key(|(p, _, _)| (p.art != Art::Uebung, p.id));
 
     let zurueck = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
+    let archiviert = crate::archiv::archivierte(vault).unwrap_or_default();
     let mut lektionen = Vec::new();
     let mut karten: Vec<String> = Vec::new();
     for o in objekte::alle(vault)? {
@@ -135,7 +136,9 @@ pub fn themen_bloecke(vault: &Vault, fach: Id, tag: NaiveDate) -> Result<Vec<The
         match o.doc.get_str("typ") {
             // A lesson holding the text of a part is shown as that part.
             Some("lektion")
-                if !zurueck.contains(&id) && !texte_der_teile.contains(&id.to_string()) =>
+                if !zurueck.contains(&id)
+                    && !archiviert.contains(&id)
+                    && !texte_der_teile.contains(&id.to_string()) =>
             {
                 lektionen.push((
                     thema.to_string(),

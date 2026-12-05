@@ -191,7 +191,20 @@ pub struct Warnung {
 /// All objects of one type, sorted by ID (that is: by creation time).
 /// Files that cannot be read or parsed are skipped and reported, not fatal: one
 /// hand-edited file must not hide the rest of the vault.
+///
+/// Archived lessons (`archiv`) are left out; [`list_mit_archiv`] has them.
 pub fn list(vault: &Vault, typ: Typ) -> Result<(Vec<Objekt>, Vec<Warnung>)> {
+    let (mut out, warnings) = list_mit_archiv(vault, typ)?;
+    if typ == Typ::Lektion {
+        // A damaged journal must not hide the lessons: then nothing counts as archived.
+        let archiv = crate::archiv::archivierte(vault).unwrap_or_default();
+        out.retain(|o| !o.id().is_some_and(|id| archiv.contains(&id)));
+    }
+    Ok((out, warnings))
+}
+
+/// [`list`] including archived lessons.
+pub fn list_mit_archiv(vault: &Vault, typ: Typ) -> Result<(Vec<Objekt>, Vec<Warnung>)> {
     let mut out = Vec::new();
     let mut warnings = Vec::new();
     for (path, stempel) in gestempelt(vault)? {

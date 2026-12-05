@@ -293,7 +293,7 @@ impl Gehirn {
     /// Builds the brain from all nodes and lessons of the vault.
     pub fn laden(vault: &Vault) -> Result<Gehirn> {
         let (knoten, w1) = objekte::list(vault, Typ::Knoten)?;
-        let (lektionen, w2) = objekte::list(vault, Typ::Lektion)?;
+        let (lektionen, w2) = objekte::list_mit_archiv(vault, Typ::Lektion)?;
         let mut g = Gehirn::aus_objekten(&knoten, &lektionen);
         let datei_warnungen = w1.into_iter().chain(w2).map(|w| Warnung {
             objekt: None,

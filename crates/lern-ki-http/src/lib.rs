@@ -24,6 +24,7 @@ mod frei;
 mod gefuehrt;
 mod gemini;
 mod gemini_live;
+mod gliederung;
 mod handschrift;
 mod korrektur;
 mod openai;
@@ -64,6 +65,7 @@ pub use gemini_live::{
     GEMINI_LIVE_MODELL, LIVE_AUS_RATE, LIVE_EIN_RATE, LIVE_PFAD, LIVE_USD_AUS_TEXT,
     LIVE_USD_AUS_TON, LIVE_USD_EIN_TEXT, LIVE_USD_EIN_TON,
 };
+pub use gliederung::{gliederung_erkennen, Erkannt, GLIEDERUNG_MAX_TOKENS};
 pub use handschrift::{
     handschrift_bitte, handschrift_erkennen, HANDSCHRIFT_MAX_TOKENS, MAX_NOTIZEN_JE_AUFRUF,
 };

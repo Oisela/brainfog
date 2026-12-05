@@ -114,3 +114,24 @@ it("QE1: the preview starts on the first ticked page and flips", async () => {
   expect(oeffnen).toHaveBeenCalledTimes(1);
   expect(oeffnen).toHaveBeenCalledWith("T3/Skript.pdf");
 });
+
+it("QE2: without any outline a click lets the model read it, a failure shows its words", async () => {
+  const leer: LektionGliederung = { quelle: "a.pdf", herkunft: "keine", seiten: 6, kapitel: [] };
+  const erkennen = vi
+    .fn<(d: string) => Promise<LektionGliederung>>()
+    .mockRejectedValueOnce("Das Modell hat keine Gliederung erkannt.")
+    .mockResolvedValueOnce({ ...G, herkunft: "modell" });
+  await act(async () =>
+    root.render(<Kapitelwahl datei="D" onWahl={() => {}} laden={async () => leer} erkennen={erkennen} />),
+  );
+  const knopf = () =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("vom Modell"))!;
+  await act(async () => knopf().click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("keine Gliederung erkannt");
+  await act(async () => knopf().click());
+  expect(erkennen).toHaveBeenCalledWith("D");
+  expect(host.querySelectorAll('input[type="checkbox"]').length).toBe(4);
+  expect(host.textContent).toContain("vom Modell aus den ersten Seiten erkannt");
+  // An outline is there: no second call to offer.
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("vom Modell erkennen"))).toBe(false);
+});

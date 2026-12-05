@@ -10,14 +10,15 @@ use lern_core::bretter::plan::{Begonnen, LektionPlan};
 use lern_core::bretter::uebung::{self, UebungWunsch};
 use lern_core::bretter::vorbereitung::Was;
 use lern_core::Vault;
+use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
 
 use crate::tutor::{TutorState, TutorStueck};
-use crate::tutor_frei::{
-    frage_runde, tutor_frei_leeren, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+use crate::tutor_frei::{frage_runde, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck};
+use crate::tutor_lektion::{
+    lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf, LektionVorbereitet,
 };
-use crate::tutor_lektion::{nimm_vorbereitung_mit, vorbereitungs_chat, Lauf, LektionVorbereitet};
 use crate::{aktueller_vault, AppState};
 
 /// „Los“: the core reads the sheet, the tutor prepares tasks and parts in a new, empty chat (his
@@ -26,7 +27,6 @@ use crate::{aktueller_vault, AppState};
 pub async fn tutor_uebung_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
     wunsch: UebungWunsch,
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
@@ -34,6 +34,8 @@ pub async fn tutor_uebung_vorbereiten(
 ) -> Result<LektionVorbereitet, String> {
     let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    // VH2: a chat of its own, so it runs beside other preparations.
+    let tutor = lauf_tutor(vorbereitung.as_deref());
     // VH1: logged like a lesson's, so the list and the way back come from the core.
     let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Uebung, &wunsch)?;
     let r = uebung_vorbereiten(app, state, tutor, &vault, wunsch, kontext, kanal, &lauf).await;
@@ -45,7 +47,7 @@ pub async fn tutor_uebung_vorbereiten(
 async fn uebung_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
+    tutor: Arc<TutorState>,
     vault: &Vault,
     wunsch: UebungWunsch,
     mut kontext: FreiKontext,
@@ -56,14 +58,13 @@ async fn uebung_vorbereiten(
     for g in &v.gelesen {
         lauf.gelesen(vault, g);
     }
-    tutor_frei_leeren(state.clone(), tutor.clone()).await?;
     lauf.planen(vault, None);
     // Preparing draws nothing: no board in sight for this turn.
     kontext.brett = None;
     let antwort = frage_runde(
         app,
         state,
-        tutor.clone(),
+        &tutor,
         v.auftrag,
         kontext,
         kanal,
@@ -97,6 +98,7 @@ pub async fn tutor_uebung_go(
     let vault = aktueller_vault(&state)?;
     let seit = Local::now().fixed_offset();
     let b = uebung::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
+    uebernimm_chat(&tutor, &vault, vorbereitung.as_deref(), chat.as_deref())?;
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
         whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
     }
@@ -120,7 +122,7 @@ pub async fn tutor_uebung_weiter(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -147,7 +149,7 @@ pub async fn tutor_uebung_hilfe(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -176,7 +178,7 @@ pub async fn tutor_uebung_hilfe_waehlen(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -203,7 +205,7 @@ pub async fn tutor_uebung_zeitdruck(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -229,7 +231,7 @@ pub async fn tutor_uebung_erklaeren(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -266,7 +268,7 @@ pub async fn tutor_uebung_theorie(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -293,7 +295,7 @@ pub async fn tutor_uebung_ansatz(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -319,7 +321,7 @@ pub async fn tutor_uebung_ueberspringen(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -348,7 +350,7 @@ pub async fn tutor_uebung_zeile(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,

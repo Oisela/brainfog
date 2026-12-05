@@ -115,8 +115,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(
     () =>
       lektionFenster.abonniere(() => {
-        const wo = lektionFenster.zustand();
-        if (wo && !wo.uebung && !lektionFenster.klein())
+        const wo = lektionFenster.gezeigt();
+        if (wo && !wo.uebung)
           setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" }));
       }),
     [],
