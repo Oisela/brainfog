@@ -183,6 +183,8 @@ export function coach(
   meldeFehler: (falsch: string, richtig: string, versuche: number, loesung: boolean) => void = () => {},
   /** The misspelling selected for repair, or `null`: the line offers „Das Wort stimmt“ then. */
   meldeWort: (wort: string | null) => void = () => {},
+  /** His Ja or Nein to a word move (SW1), for the log, in every stage. */
+  meldeWortVorschlag: (wort: string, angenommen: boolean) => void = () => {},
 ): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
@@ -208,7 +210,7 @@ export function coach(
     eigen = false;
     /** The text an AI round failed for: not asked again until the text changes. */
     kiFehlerBei: string | null = null;
-    /** Word moves he said no to: not offered again while their sentence stays (word and reason). */
+    /** Word moves he said no to: not offered again while this text is open (word and reason). */
     wortNein = new Set<string>();
 
     constructor(readonly view: EditorView) {
@@ -557,6 +559,7 @@ export function coach(
           this.eigen = false;
         }
         if (this.lauf) this.lauf.zahlen.angenommen++;
+        if (v.wort) meldeWortVorschlag(v.satz, true);
         // A word moves inside its sentence: no sentence opens anew.
         if (!v.wort) void this.anschlussPruefen(stellen);
       } else {
@@ -593,7 +596,10 @@ export function coach(
       const v = this.aktuellerVorschlag();
       if (!v) return;
       this.rep = null;
-      if (v.wort) this.wortNein.add(wortSchluessel(v));
+      if (v.wort) {
+        this.wortNein.add(wortSchluessel(v));
+        meldeWortVorschlag(v.satz, false);
+      }
       this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
       if (this.lauf) this.lauf.zahlen.abgelehnt++;
       this.warteAufJaNein();

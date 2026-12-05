@@ -245,17 +245,19 @@ describe("Wort verschieben (SW1)", () => {
   const T = "Ich habe gestern das Buch gelesen.";
   const wortMarke: SchreibMarke = { start: 9, end: 16, word: "gestern", art: "grammatik", frage: "Erst was, dann wann.", right: "", nach: 25 };
   let view: EditorView;
+  let log: [string, boolean][];
 
   beforeEach(() => {
     vi.useFakeTimers();
     localStorage.clear();
+    log = [];
     vi.mocked(invoke).mockImplementation(async (b: string, a?: unknown) => {
       const args = a as Record<string, unknown>;
       // The core keeps the finding while its sentence stays as it was.
       if (b === "schreiben_marken") return { marken: args.text === T ? [wortMarke] : [], wortliste: true };
       return standard(b, a as Parameters<typeof standard>[1]);
     });
-    const st = coach("saetze", () => {});
+    const st = coach("saetze", () => {}, undefined, undefined, undefined, undefined, (w, ja) => log.push([w, ja]));
     view = new EditorView({
       parent: document.body,
       state: EditorState.create({ doc: T, selection: { anchor: T.length }, extensions: [history(), st.erweiterung] }),
@@ -285,6 +287,8 @@ describe("Wort verschieben (SW1)", () => {
     await vi.advanceTimersByTimeAsync(MARKEN_MS);
     expect(view.state.doc.toString()).toBe("Ich habe das Buch gestern gelesen.");
     expect(punkte()).toBe(0);
+    // Counted for the log in normal writing, without „Überdenken“.
+    expect(log).toEqual([["gestern", true]]);
     undo(view);
     expect(view.state.doc.toString()).toBe(T);
   });
@@ -300,5 +304,6 @@ describe("Wort verschieben (SW1)", () => {
     expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_marken").length).toBeGreaterThan(2);
     expect(view.state.doc.toString()).toBe(T);
     expect(punkte()).toBe(0);
+    expect(log).toEqual([["gestern", false]]);
   });
 });
