@@ -14,7 +14,6 @@ fn teil(nr: &str, punkte: f64, familie: Option<&str>) -> Teilaufgabe {
         themen: vec![],
         titel: Some(format!("Teil {nr}")),
         quelle: None,
-        ausschnitt: None,
         link: None,
         kapitel: vec![],
         lektionen: vec![],
