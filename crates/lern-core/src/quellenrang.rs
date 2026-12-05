@@ -25,15 +25,20 @@ fn kurz(name: &str) -> String {
         .to_lowercase()
 }
 
-/// The names of the plans' files in rank order, one each. Subjects in the order of the overview.
-pub fn namen(vault: &Vault, heute: NaiveDate) -> Result<Vec<String>> {
+/// The names of the plans' files in rank order, one each. With a `fach` (its ID) the files of that
+/// subject's plan come first, so its script wins over a script of another subject; the others
+/// follow in the order of the overview.
+pub fn namen(vault: &Vault, heute: NaiveDate, fach: Option<&str>) -> Result<Vec<String>> {
     let mut aus: Vec<String> = Vec::new();
     let mut ein = |n: String| {
         if !n.is_empty() && !aus.contains(&n) {
             aus.push(n);
         }
     };
-    for f in uebersicht::faecher(vault, heute)?.faecher {
+    let mut faecher = uebersicht::faecher(vault, heute)?.faecher;
+    // Stable: the chosen subject first, the rest as they were.
+    faecher.sort_by_key(|f| Some(f.id.as_str()) != fach);
+    for f in faecher {
         let Some(ordner) = uebersicht::fach_verzeichnis(vault, &f.id)? else {
             continue;
         };
@@ -121,6 +126,29 @@ mod tests {
     }
 
     #[test]
+    fn the_script_of_the_asked_subject_comes_before_that_of_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let mut ids = Vec::new();
+        for (titel, datei) in [("Mechanik", "mech.pdf"), ("Optik", "optik.pdf")] {
+            let f = objekte::create(&v, Typ::Fach, titel, None).unwrap();
+            std::fs::write(
+                f.path.parent().unwrap().join(leseplan::DATEI),
+                format!("---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: leseplan\nschema: 1\ntitel: S\nfach: {}\nabschnitte:\n- nr: '1'\n  titel: Eins\n  link: {datei}#page=1\n---\n", f.id().unwrap()),
+            )
+            .unwrap();
+            ids.push(f.id().unwrap().to_string());
+        }
+        let heute: NaiveDate = "2026-12-05".parse().unwrap();
+        let ohne = namen(&v, heute, None).unwrap();
+        assert_eq!(ohne.len(), 2);
+        for (id, erste) in [(&ids[0], "mech.pdf"), (&ids[1], "optik.pdf")] {
+            assert_eq!(namen(&v, heute, Some(id)).unwrap()[0], erste);
+        }
+    }
+
+    #[test]
     fn a_source_in_free_text_ranks_by_its_plan_file_or_by_its_words() {
         let n = namen_von(&["haupt.pdf", "zweit.pdf"]);
         assert_eq!(rang_text(&n, Some("Zweit, Kapitel 4")), 1);
@@ -150,12 +178,12 @@ mod tests {
         };
         let heute: NaiveDate = "2026-12-05".parse().unwrap();
         std::fs::write(ordner.join(leseplan::DATEI), kopf("")).unwrap();
-        assert_eq!(namen(&v, heute).unwrap(), ["haupt.pdf", "zweit.pdf"]);
+        assert_eq!(namen(&v, heute, None).unwrap(), ["haupt.pdf", "zweit.pdf"]);
         std::fs::write(
             ordner.join(leseplan::DATEI),
             kopf("rangfolge: [Zweit.pdf]\n"),
         )
         .unwrap();
-        assert_eq!(namen(&v, heute).unwrap(), ["zweit.pdf", "haupt.pdf"]);
+        assert_eq!(namen(&v, heute, None).unwrap(), ["zweit.pdf", "haupt.pdf"]);
     }
 }

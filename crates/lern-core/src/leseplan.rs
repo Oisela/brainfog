@@ -163,7 +163,8 @@ pub fn notation(vault: &Vault, fach: &str) -> Vec<Notation> {
     // QP1: where sources write one symbol differently, the one of the best-ranked source counts
     // (the professor's script before slides before the rest); the order of the file breaks ties.
     let namen =
-        crate::quellenrang::namen(vault, chrono::Local::now().date_naive()).unwrap_or_default();
+        crate::quellenrang::namen(vault, chrono::Local::now().date_naive(), Some(fach.trim()))
+            .unwrap_or_default();
     liste.sort_by_key(|n| crate::quellenrang::rang_text(&namen, n.quelle.as_deref()));
     let mut gesehen = std::collections::BTreeSet::new();
     liste.retain(|n| gesehen.insert(n.symbol.clone()));

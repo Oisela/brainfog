@@ -420,7 +420,14 @@ impl TutorKasten {
             .map_or(10, |n| n as usize)
             .clamp(1, MAX_TREFFER);
         // Filtered after the search, so ask for more than is shown.
-        let roh = self.w.suche(text, Some(anzahl * 3))?;
+        // The subject whose script ranks first (QP1); without one all plans count in their order.
+        let fach = match e["fach"].as_str() {
+            Some(f) => Some(self.w.fach(f)?.id.to_string()),
+            None => None,
+        };
+        let roh = self
+            .w
+            .suche_im_fach(text, Some(anzahl * 3), fach.as_deref())?;
         let roh: Value = serde_json::from_str(&roh).map_err(|e| format!("Fehler: {e}"))?;
         let lage = self.lage()?;
         let mut treffer = Vec::new();

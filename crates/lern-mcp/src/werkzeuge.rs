@@ -95,6 +95,16 @@ impl Werkzeuge {
     }
 
     pub fn suche(&self, text: &str, anzahl: Option<usize>) -> ToolResult {
+        self.suche_im_fach(text, anzahl, None)
+    }
+
+    /// [`Self::suche`] with the subject whose sources rank first (`fach`: its ID, QP1).
+    pub fn suche_im_fach(
+        &self,
+        text: &str,
+        anzahl: Option<usize>,
+        fach: Option<&str>,
+    ) -> ToolResult {
         let anzahl = anzahl.unwrap_or(STANDARD_ANZAHL).clamp(1, MAX_ANZAHL);
         let hits = self.with_index(|idx| idx.search(text, anzahl))?;
         let zurueck = self.zurueckgehalten()?;
@@ -121,7 +131,7 @@ impl Werkzeuge {
             })
             .collect();
         if !pdf_hits.is_empty() {
-            treffer.extend(self.pdf_treffer(pdf_hits, text)?);
+            treffer.extend(self.pdf_treffer(pdf_hits, text, fach)?);
         }
         if treffer.is_empty() {
             // A file the learner means may lie in a folder the app does not read (PDF-ORDNER-MEHRERE).
@@ -163,7 +173,12 @@ impl Werkzeuge {
 
     /// Hits in the text of a PDF of this device (`pdftext`): named by `quelle` as `zeige_pdf` and
     /// `lies` take it, with the page that fits best. A text whose PDF is gone or kept back stays out.
-    fn pdf_treffer(&self, hits: Vec<lern_core::index::Hit>, suche: &str) -> ToolResult<Vec<Value>> {
+    fn pdf_treffer(
+        &self,
+        hits: Vec<lern_core::index::Hit>,
+        suche: &str,
+        fach: Option<&str>,
+    ) -> ToolResult<Vec<Value>> {
         let verdeckt =
             steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
         let da: BTreeSet<String> = pdf::namen(&self.vault)
@@ -189,8 +204,8 @@ impl Werkzeuge {
             })
             .collect();
         // QP1: the script of the reading plan before slides before the rest, whatever the search ranks.
-        let rang =
-            quellenrang::namen(&self.vault, chrono::Local::now().date_naive()).unwrap_or_default();
+        let rang = quellenrang::namen(&self.vault, chrono::Local::now().date_naive(), fach)
+            .unwrap_or_default();
         quellenrang::sortiere(&rang, &mut treffer, |t| {
             t["quelle"].as_str().unwrap_or_default()
         });
