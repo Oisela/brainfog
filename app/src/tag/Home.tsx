@@ -7,6 +7,7 @@ import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt } from "./api";
 import { besondereTage, datum, iso, KURZ, plus, wochenName } from "./Plan";
 import { zahl } from "./PlanTutor";
+import { UebungenWiederholen } from "./UebungenWiederholen";
 import { tauriPlanApi, type FachWoche, type PlanApi, type PlanSeiteDaten, type Woche } from "./planApi";
 import { fachVon, restText, wochenText } from "./teile";
 import "./home.css";
@@ -650,6 +651,8 @@ export function HomeHeute({
           </section>
         </div>
       </div>
+
+      <UebungenWiederholen />
 
       <p className="klein gedaempft home-tiefer">
         Eine Ebene tiefer:{" "}

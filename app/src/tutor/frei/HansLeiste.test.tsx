@@ -698,7 +698,7 @@ describe("Hans' bar", () => {
       cmd === "tutor_lektion_stand"
         ? { plan: "P1", ablauf: "uebung", fertig: false, selbst: true, schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }] }
         : cmd === "wb_verlauf"
-          ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }]
+          ? [{ art: "wb_schritt", plan: "P1", schritt: 0 }, { art: "wb_uebung", plan: "P1", schritt: 0, tat: "gelesen" }]
           : null,
     );
     const gesagt = vi.spyOn(uebungApi, "ansatz").mockResolvedValue({ text: "Stimmt.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
