@@ -1868,6 +1868,8 @@ pub fn run() {
             brett::wb_feedback_knopf,
             brett::wb_ueberarbeitung,
             brett::wb_ab_kachel,
+            brett::wb_ab_punkt,
+            brett::wb_weg_befehl,
             brett::whiteboards_liste,
             brett::whiteboard_umbenennen,
             einsortieren::whiteboard_einsortieren,
