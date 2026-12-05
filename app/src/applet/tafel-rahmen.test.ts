@@ -79,6 +79,24 @@ describe("frame.js", () => {
     }
   });
 
+  it("on Windows loads with the known unremovable names, not with a foreign one (WN1)", () => {
+    const daten = { meta: { key: "T" }, html: '<p id="m">x</p>', stile: [], skripte: [] };
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120");
+    seite(daten, { nicht_entfernbar: ["__TAURI_INTERNALS__", "chrome.webview", "ipc"] });
+    expect(document.body.firstElementChild?.id).toBe("m");
+    document.body.innerHTML = "";
+    seite(daten, { nicht_entfernbar: ["__TAURI_INTERNALS__", "fremd"] });
+    expect(document.body.firstElementChild?.id).toBe("rahmen");
+    ua.mockRestore();
+  });
+
+  it("on Linux still locks on __TAURI_INTERNALS__ (WN1)", () => {
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15");
+    seite({ meta: { key: "T" }, html: '<p id="m">x</p>', stile: [], skripte: [] }, { nicht_entfernbar: ["__TAURI_INTERNALS__"] });
+    expect(document.body.firstElementChild?.id).toBe("rahmen");
+    ua.mockRestore();
+  });
+
   it("leaves an applet page without markup and data", () => {
     seite({ meta: { key: "feder" }, stile: [], skripte: [] });
     expect(document.body.firstElementChild?.id).toBe("rahmen");
