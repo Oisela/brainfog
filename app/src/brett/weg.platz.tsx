@@ -81,14 +81,14 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     setFehler(null);
     f().catch((e) => setFehler({ nummer, text: String(e) }));
   };
-  // The step the core moves: a chapter's section „2.1“ starts at its chapter, step 2.
+  // The step the core moves: „2.1“ is section 1 of chapter 2, and the lesson goes on after it.
   const menue = (p: Punkt) => {
-    const n = Number.parseInt(p.nummer, 10);
+    const [n, abschnitt] = p.nummer.split(".").map((z) => Number.parseInt(z, 10));
     const el = stand.elemente.find((e) => e.id === p.hauptkachel);
     const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
-        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, false))}>
+        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, false, undefined, abschnitt))}>
           Von hier weiter
         </button>
         <button
