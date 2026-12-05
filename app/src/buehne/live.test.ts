@@ -85,4 +85,17 @@ describe("a tafel in the frame (BUEHNE-6)", () => {
     ab();
     el.remove();
   });
+
+  it("reports the slider values of an explanation tile under their own names (AP1)", () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const bruecke = new Bruecke(iframe);
+    const ab = anmelden(el, testFeder.meta, bruecke, () => false, true);
+    bruecke.annehmen(iframe, { protokoll: 1, typ: "stand", werte: { lambda: 2, "radius-1": 0.5 } });
+    expect(appletStand()).toMatchObject({ werte: { lambda: 2, "radius-1": 0.5 }, messwerte: {} });
+    bruecke.annehmen(iframe, { protokoll: 1, typ: "stand", werte: { lambda: 3, "radius-1": 0.5 } });
+    expect(appletStand()?.werte.lambda).toBe(3);
+    ab();
+    el.remove();
+  });
 });

@@ -24,7 +24,7 @@ export const SEITEN: readonly Seite[] = [
   { id: "sprache", titel: "Sprache", symbol: "mikrofon", kurz: "Spracherkennung, Stimme, Live-Modus und was die Stimme kostet." },
   { id: "schreiben", titel: "Schreiben", symbol: "stift", kurz: "Der Schreib-Coach: Sprungtaste, Hinweis, Stufe beim Öffnen, ß oder ss. Gilt für dieses Gerät." },
   { id: "verbindungen", titel: "Verbindungen", symbol: "verbindung", kurz: "Schlüssel und Abos, je mit Modellen, das Budget und welcher Tutor welche nimmt." },
-  { id: "tutor", titel: "Tutor", symbol: "tutor", kurz: "Standard-Modell, Aufwand, Sitzungen und welche Verbindung der Tutor nutzt." },
+  { id: "tutor", titel: "Tutor", symbol: "tutor", kurz: "Standard-Modell, Aufwand, wie viel er redet, Sitzungen und welche Verbindung der Tutor nutzt." },
   { id: "mcp", titel: "MCP", symbol: "bruecke", kurz: "Die Brücke für Claude und andere KIs: eintragen und Schreiben freigeben." },
   { id: "ueber", titel: "Über", symbol: "info", kurz: "Version, Neuigkeiten und Vault dieser App." },
 ];

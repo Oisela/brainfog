@@ -36,6 +36,7 @@ import { setzeKontext } from "../feedback/kontext";
 import { WasIstNeu } from "../neu/WasIstNeu";
 import { ChatGptAnmeldung } from "./ChatGptAnmeldung";
 import { BudgetEinstellung } from "../tutor/BudgetEinstellung";
+import { RedemengeEinstellung } from "../tutor/RedemengeEinstellung";
 import { TutorStandard } from "../tutor/gefuehrt/TutorStandard";
 import { TutorModelle } from "../tutor/TutorModelle";
 import { VerbindungenEinstellung } from "../tutor/VerbindungenEinstellung";
@@ -464,6 +465,7 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
       <section id="e-tutor" aria-labelledby="h-tutor">
         <h2 id="h-tutor">Sitzungen</h2>
         <TutorStandard />
+        <RedemengeEinstellung />
         <Zeile name="Verbindung" hilfe="Schlüssel, Abos und welche Verbindung ein Tutor nutzt.">
           <button type="button" className="verweis" onClick={() => onSeite("verbindungen")}>
             Unter Verbindungen

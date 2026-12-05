@@ -758,6 +758,22 @@ pub async fn tutor_budget_setzen(
     ki::budgetstand(&vault).map_err(|e| e.to_string())
 }
 
+/// How much the tutor talks (RM1), for all devices (`ki.json`).
+#[tauri::command]
+pub async fn tutor_redemenge(
+    state: State<'_, AppState>,
+) -> Result<lern_core::redemenge::Redemenge, String> {
+    Ok(lern_core::redemenge::lies(&aktueller_vault(&state)?))
+}
+
+#[tauri::command]
+pub async fn tutor_redemenge_setzen(
+    state: State<'_, AppState>,
+    redemenge: lern_core::redemenge::Redemenge,
+) -> Result<(), String> {
+    lern_core::redemenge::setze(&aktueller_vault(&state)?, redemenge).map_err(|e| e.to_string())
+}
+
 /// Where the budget period starts (weekday 1 to 7, day of the month 1 to 28); `None` is the
 /// default, Monday or the 1st.
 #[tauri::command]

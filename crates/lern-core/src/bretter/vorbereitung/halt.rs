@@ -1,0 +1,184 @@
+//! A bigger preparation on a whiteboard (BG1): a round of the tutor that ran `LANG_AB_MS` without
+//! showing anything. Its answer waits for his „Start“. The round itself lives in the app; these
+//! lines only let the frame come back after a reload or a new start, so a ready answer still waits
+//! for „Start“ and a round the app lost says so. Same log and same rules as the runs of VH1.
+
+use chrono::{DateTime, Duration, FixedOffset, SecondsFormat};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use super::super::protokoll::ORDNER;
+use super::{s, schreibe, zeile, Art, HOECHSTENS_ALT_STUNDEN};
+use crate::error::Error;
+use crate::{log, Id, Result, Vault};
+
+const START: &str = "vb_halt";
+const ENDE: &str = "vb_halt_ende";
+const WEG: &str = "vb_halt_weg";
+
+/// The frame as the app shows it. `seit`: when the round began (RFC 3339).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettHalt.ts", rename = "BrettHalt")
+)]
+pub struct Halt {
+    pub id: String,
+    pub brett: String,
+    pub seit: String,
+    pub art: Art,
+    pub fehler: Option<String>,
+}
+
+/// The round `id` on `brett`, begun at `seit` by the app run `prozess`, became a bigger preparation.
+pub fn beginne(
+    vault: &Vault,
+    id: &str,
+    brett: &str,
+    prozess: &str,
+    seit: DateTime<FixedOffset>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    if id.parse::<Id>().is_err() {
+        return Err(Error::Rejected(format!("`{id}` ist keine ID")));
+    }
+    let seit = seit.to_rfc3339_opts(SecondsFormat::Millis, false);
+    let e =
+        json!({"art": START, "vorbereitung": id, "brett": brett, "prozess": prozess, "seit": seit});
+    schreibe(vault, zeile(e), jetzt)
+}
+
+/// The round ended, with the sentence why not if it failed.
+pub fn ende(
+    vault: &Vault,
+    id: &str,
+    fehler: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let mut e = zeile(json!({"art": ENDE, "vorbereitung": id}));
+    if let Some(f) = fehler {
+        e.insert("fehler".into(), f.into());
+    }
+    schreibe(vault, e, jetzt)
+}
+
+/// „Start“, „Nochmal“ or a new question took it: it does not come back.
+pub fn weg(vault: &Vault, id: &str, jetzt: DateTime<FixedOffset>) -> Result<()> {
+    schreibe(vault, zeile(json!({"art": WEG, "vorbereitung": id})), jetzt)
+}
+
+/// The frame of this device that still waits, the newest, younger than half a day. A round begun by
+/// another app run and never ended is `unterbrochen`: that app is gone, and so is its round.
+pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Result<Option<Halt>> {
+    let geraet = vault.device()?;
+    let alle = log::read_shared(&vault.path(ORDNER))?;
+    let grenze = jetzt - Duration::hours(HOECHSTENS_ALT_STUNDEN);
+    let mut halt: Option<(Halt, String, bool)> = None;
+    for e in &alle.events {
+        if geraet.is_some() && s(e, "geraet") != geraet.as_deref() {
+            continue;
+        }
+        let (Some(art), Some(id)) = (s(e, "art"), s(e, "vorbereitung")) else {
+            continue;
+        };
+        match art {
+            START => {
+                let t = s(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok());
+                halt = Some((
+                    Halt {
+                        id: id.into(),
+                        brett: s(e, "brett").unwrap_or_default().into(),
+                        seit: s(e, "seit").unwrap_or_default().into(),
+                        art: Art::Laeuft,
+                        fehler: None,
+                    },
+                    s(e, "prozess").unwrap_or_default().into(),
+                    t.is_some_and(|t| t >= grenze),
+                ));
+            }
+            ENDE | WEG => {
+                let Some((h, _, _)) = halt.as_mut().filter(|(h, _, _)| h.id == id) else {
+                    continue;
+                };
+                if art == WEG {
+                    halt = None;
+                } else if let Some(f) = e.get("fehler").and_then(Value::as_str) {
+                    h.art = Art::Fehler;
+                    h.fehler = Some(f.into());
+                } else {
+                    h.art = Art::Bereit;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(halt.filter(|(_, _, jung)| *jung).map(|(mut h, p, _)| {
+        if h.art == Art::Laeuft && p != prozess {
+            h.art = Art::Unterbrochen;
+            h.fehler = Some("Die App wurde beendet, bevor die Vorbereitung fertig war.".into());
+        }
+        h
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        (dir, v)
+    }
+
+    fn um(min: i64) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-12-05T10:00:00+01:00").unwrap() + Duration::minutes(min)
+    }
+
+    #[test]
+    fn a_frame_comes_back_until_start_and_a_lost_round_is_interrupted() {
+        let (_d, v) = vault();
+        assert_eq!(offen(&v, "p1", um(0)).unwrap(), None);
+        let id = Id::new().to_string();
+        beginne(&v, &id, "B1", "p1", um(0), um(0)).unwrap();
+        let h = offen(&v, "p1", um(1)).unwrap().unwrap();
+        assert_eq!((h.brett.as_str(), h.art), ("B1", Art::Laeuft));
+        // The app started anew: its round is gone.
+        assert_eq!(
+            offen(&v, "p2", um(1)).unwrap().unwrap().art,
+            Art::Unterbrochen
+        );
+        ende(&v, &id, None, um(2)).unwrap();
+        // Ready: after a new start the answer still waits for „Start“.
+        assert_eq!(offen(&v, "p2", um(3)).unwrap().unwrap().art, Art::Bereit);
+        assert_eq!(
+            offen(&v, "p2", um(13 * 60)).unwrap(),
+            None,
+            "half a day old"
+        );
+        weg(&v, &id, um(4)).unwrap();
+        assert_eq!(offen(&v, "p2", um(5)).unwrap(), None);
+        assert!(beginne(&v, "kein id", "B1", "p1", um(0), um(0)).is_err());
+    }
+
+    #[test]
+    fn an_error_stays_with_its_sentence_and_a_newer_round_wins() {
+        let (_d, v) = vault();
+        let a = Id::new().to_string();
+        let b = Id::new().to_string();
+        beginne(&v, &a, "B1", "p1", um(0), um(0)).unwrap();
+        ende(&v, &a, Some("Kein Netz."), um(1)).unwrap();
+        let h = offen(&v, "p1", um(2)).unwrap().unwrap();
+        assert_eq!(
+            (h.art, h.fehler.as_deref()),
+            (Art::Fehler, Some("Kein Netz."))
+        );
+        beginne(&v, &b, "B2", "p1", um(3), um(3)).unwrap();
+        // The older one's lines no longer count.
+        ende(&v, &a, None, um(4)).unwrap();
+        let h = offen(&v, "p1", um(5)).unwrap().unwrap();
+        assert_eq!((h.id.as_str(), h.art), (b.as_str(), Art::Laeuft));
+    }
+}

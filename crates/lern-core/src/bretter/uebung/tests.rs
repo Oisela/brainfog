@@ -255,10 +255,17 @@ fn an_exercise_goes_line_by_line_and_logs_what_each_part_took() {
     );
     // Smaller steps ending in a result of their own do not solve the part.
     block(&v, brett, &kachel, "ergebnis");
+    // UE5: „Theorie“ mid-part switches into the short lesson, then back to the same part.
     let a = theorie(&v, brett, um()).unwrap();
-    assert!(a.contains("bei dieser Teilaufgabe weitergeht"), "{a}");
-    // Z2b-K, 35: search, read, show and block use up the rounds; the question goes with the block.
-    assert!(a.contains("im selben Zug wie den Block"), "{a}");
+    assert!(a.contains("Schritt 1 von 4"), "{a}");
+    for _ in 1..THEORIE_SCHRITTE {
+        assert!(weiter(&v, brett, um()).unwrap().contains("Theorie zuerst"));
+    }
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("Lektion zur Theorie ist fertig") && a.contains("nächste Zeile hat"),
+        "{a}"
+    );
     assert!(weiter(&v, brett, um())
         .unwrap()
         .contains("die nächste Zeile"));
@@ -336,11 +343,13 @@ fn theory_first_and_only_showing_change_the_orders() {
     let a = weiter(&v, brett, um()).unwrap();
     assert!(a.contains(LIES) && !a.contains("Theorie"), "{a}");
     assert!(a.contains("nenne das Ergebnis gleich"), "{a}");
-    // UE6: the theory comes once he has read the task.
+    // UE5: once he has read the task, the lesson on the theory, one step per Weiter.
     let a = weiter(&v, brett, um()).unwrap();
-    assert!(a.contains("Erkläre jetzt die Theorie dazu"), "{a}");
-    assert!(a.contains("nenne das Ergebnis gleich"), "{a}");
+    assert!(a.contains("Schritt 1 von 4"), "{a}");
     assert_eq!(plan::nochmal(&v, brett).unwrap(), a);
+    for _ in 1..=THEORIE_SCHRITTE {
+        weiter(&v, brett, um()).unwrap();
+    }
     assert!(weiter(&v, brett, um())
         .unwrap()
         .contains("nenne das Ergebnis gleich"));
@@ -377,8 +386,13 @@ fn a_failed_round_gets_the_same_order_again() {
         lies.contains(LIES) && !lies.contains("`ausschnitt`"),
         "{lies}"
     );
-
-    // A2: he read it, theory first and „Wie fängst du an?“ failed; the same again.
+    // UE5: he read it; each step of the lesson on the theory, and its end, again.
+    for n in 1..=THEORIE_SCHRITTE {
+        let a = weiter(&v, brett, um()).unwrap();
+        assert!(a.contains(&format!("Schritt {n} von")), "{a}");
+        assert_eq!(plan::nochmal(&v, brett).unwrap(), a);
+    }
+    // A2: the round of „Wie fängst du an?“ after the lesson failed; the question again.
     let frage = weiter(&v, brett, um()).unwrap();
     assert!(
         frage.contains("Wie fängst du an?") && frage.contains("Theorie"),
@@ -404,12 +418,14 @@ fn a_failed_round_gets_the_same_order_again() {
     assert_eq!(plan::nochmal(&v, brett).unwrap(), h2);
     let th = theorie(&v, brett, um()).unwrap();
     assert_eq!(plan::nochmal(&v, brett).unwrap(), th);
+    // Pressed again during the lesson: the same step, nothing logged.
+    assert_eq!(theorie(&v, brett, um()).unwrap(), th);
     let tipp = angetippt(&v, brett, &kachel, 1, um()).unwrap();
     assert_eq!(plan::nochmal(&v, brett).unwrap(), tipp);
     assert_eq!(
         uebungs_log(&v, brett).len(),
-        n + 7,
-        "nochmal writes nothing, `gelesen` is the one more"
+        n + 8 + THEORIE_SCHRITTE,
+        "nochmal writes nothing; `gelesen`, the lesson's steps and its end are more"
     );
 }
 
@@ -562,7 +578,7 @@ fn the_sheet_is_found_from_his_words() {
 #[test]
 fn starting_in_the_chat_tells_the_app_the_sheet() {
     let (_d, dr, v, blatt) = vault();
-    let q = im_chat(&v, None, "Blatt 5", um()).unwrap();
+    let q = im_chat(&v, None, "Blatt 5", false, um()).unwrap();
     assert_eq!(q.datei, blatt);
     let log = protokoll::lesen(&v, None).unwrap();
     let start = log.last().unwrap();
@@ -571,14 +587,120 @@ fn starting_in_the_chat_tells_the_app_the_sheet() {
     assert_eq!(start["blatt"], "Blatt 5.pdf");
     assert_eq!(start["cortex"], "T3");
 
-    let e = im_chat(&v, Some("T3"), "Blatt 7", um()).unwrap_err();
+    let e = im_chat(&v, Some("T3"), "Blatt 7", false, um()).unwrap_err();
     assert!(e.to_string().contains("Kein Blatt"), "{e}");
     std::fs::create_dir_all(dr.path().join("T3/alt")).unwrap();
     std::fs::write(dr.path().join("T3/alt/Blatt 5.pdf"), "%PDF").unwrap();
     dateien::einlesen(&v, dateien::vaults(&v).unwrap()[0].id).unwrap();
-    let e = im_chat(&v, Some("T3"), "Blatt 5", um()).unwrap_err();
+    let e = im_chat(&v, Some("T3"), "Blatt 5", false, um()).unwrap_err();
     assert!(e.to_string().contains("T3/alt/Blatt 5.pdf"), "{e}");
     assert_eq!(protokoll::lesen(&v, None).unwrap().len(), log.len());
+}
+
+/// UE5: „zuerst Theorie“ said in the chat goes to the line, so the window starts with it chosen.
+#[test]
+fn theory_first_said_in_the_chat_reaches_the_window() {
+    let (_d, _dr, v, _blatt) = vault();
+    im_chat(&v, None, "Blatt 5", true, um()).unwrap();
+    assert!(uebung_im_chat(&v).unwrap().unwrap().theorie_zuerst);
+    im_chat(&v, None, "Blatt 5", false, um()).unwrap();
+    let z = uebung_im_chat(&v).unwrap().unwrap();
+    assert!(!z.theorie_zuerst);
+    let log = protokoll::lesen(&v, None).unwrap();
+    assert!(log.last().unwrap().get("theorie_zuerst").is_none());
+}
+
+/// UE5 (feedback 5. 12.): with „Erst die Theorie“ a task is laid down and read first, then a
+/// short lesson of four steps, one per Weiter, from the script; only then „Wie fängst du an?“ at
+/// part a. Part b gets none, the next task again.
+#[test]
+fn theory_first_is_a_short_lesson_between_reading_and_part_a() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, true, true));
+    let brett = b.kopf.id.as_str();
+    let lesen = weiter(&v, brett, um()).unwrap();
+    assert!(
+        lesen.contains("Leg zuerst die ganze Aufgabe hin") && lesen.contains(LIES),
+        "{lesen}"
+    );
+    assert!(
+        !lesen.contains("Wie fängst du an?"),
+        "no question yet: {lesen}"
+    );
+    let taten = |v: &Vault| -> Vec<String> {
+        uebungs_log(v, brett)
+            .iter()
+            .filter_map(|e| e.get("tat").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    assert!(taten(&v).is_empty(), "reading logs nothing");
+
+    let eins = weiter(&v, brett, um()).unwrap();
+    assert!(
+        eins.contains("Schritt 1 von 4")
+            && eins.contains("Isotherme Expansion")
+            && eins.contains("`zeige_pdf`")
+            && eins.contains("löst nichts"),
+        "{eins}"
+    );
+    let zwei = weiter(&v, brett, um()).unwrap();
+    assert!(zwei.contains("Schritt 2 von 4"));
+    let drei = weiter(&v, brett, um()).unwrap();
+    assert!(drei.contains("Schritt 3 von 4"));
+    let frage = weiter(&v, brett, um()).unwrap();
+    // The order adds no kind of its own: the app still picks the kind from the title.
+    for o in [&eins, &zwei, &drei, &frage] {
+        let o = o.replace("Isotherme Expansion", "Berechne ΔS");
+        assert!(crate::bretter::arten::aus_auftrag(&o).is_some(), "{o}");
+    }
+    assert!(
+        frage.contains("Schritt 4 von 4") && frage.contains("`frage_stellen`"),
+        "{frage}"
+    );
+    assert!(frage.contains("a) Zeige die Relation"), "{frage}");
+    // Hilfe and Theorie during it: the ladder still waits, Theorie repeats the step.
+    assert_eq!(theorie(&v, brett, um()).unwrap(), frage);
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("Lektion zur Theorie ist fertig") && a.contains("Wie fängst du an?"),
+        "{a}"
+    );
+    assert_eq!(
+        taten(&v),
+        [
+            "gelesen",
+            "theorie_lektion",
+            "theorie_lektion",
+            "theorie_lektion",
+            "theorie_lektion",
+            "theorie_ende"
+        ]
+    );
+    // The lesson is no help on the ladder: a right start is still his own.
+    ansatz_bewerten(&v, brett, true, "Maxwell", um()).unwrap();
+    assert_eq!(ansaetze(&v, brett)[0]["urteil"], "allein");
+    let kachel = rechnung(&v, brett);
+    block(&v, brett, &kachel, "ergebnis");
+    let b_teil = weiter(&v, brett, um()).unwrap();
+    assert!(b_teil.contains("b) Berechne ΔS") && b_teil.contains("Wie fängst du an?"));
+    let a_fertig = uebungs_log(&v, brett)
+        .into_iter()
+        .find(|e| e["art"] == "wb_teilaufgabe")
+        .unwrap();
+    assert_eq!(a_fertig["theorie"], true);
+
+    ansatz_ueberspringen(&v, brett, um()).unwrap();
+    block(&v, brett, &kachel, "ergebnis");
+    let zwei = weiter(&v, brett, um()).unwrap();
+    assert!(
+        zwei.contains("Aufgabe 2: Carnot.") && zwei.contains(LIES),
+        "{zwei}"
+    );
+    // His start in the middle of the lesson ends it; the next Weiter is his first line.
+    weiter(&v, brett, um()).unwrap();
+    ansatz_bewerten(&v, brett, true, "Wirkungsgrad", um()).unwrap();
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(!a.contains("Theorie zuerst"), "{a}");
 }
 
 /// Test point 31: the app opens the window at the open `wb_uebung_start` line, and no more once
@@ -587,7 +709,7 @@ fn starting_in_the_chat_tells_the_app_the_sheet() {
 fn the_open_start_in_the_chat_is_read_until_an_exercise_begins() {
     let (_d, _dr, v, blatt) = vault();
     assert_eq!(uebung_im_chat(&v).unwrap(), None);
-    im_chat(&v, None, "Blatt 5", um()).unwrap();
+    im_chat(&v, None, "Blatt 5", false, um()).unwrap();
     let z = uebung_im_chat(&v).unwrap().unwrap();
     assert_eq!(
         (z.datei.as_str(), z.blatt.as_str(), z.cortex.as_deref()),
@@ -646,28 +768,35 @@ fn exact_path_or_file_name_picks_one_of_two_similar_sheets() {
     dateien::einlesen(&v, vid).unwrap();
 
     // Generic request stays ambiguous.
-    let e = im_chat(&v, None, "ich will Blatt 5 rechnen", um()).unwrap_err();
+    let e = im_chat(&v, None, "ich will Blatt 5 rechnen", false, um()).unwrap_err();
     assert!(e.to_string().contains("Mehrere Blätter passen"), "{e}");
 
     // Full path selects uniquely, even inside a sentence.
-    let q = im_chat(&v, None, "00_Inbox/Blatt 5.pdf", um()).unwrap();
+    let q = im_chat(&v, None, "00_Inbox/Blatt 5.pdf", false, um()).unwrap();
     assert_eq!(q.pfad, "00_Inbox/Blatt 5.pdf");
-    let q = im_chat(&v, None, "Ich will 00_Inbox/Blatt 5.pdf rechnen", um()).unwrap();
+    let q = im_chat(
+        &v,
+        None,
+        "Ich will 00_Inbox/Blatt 5.pdf rechnen",
+        false,
+        um(),
+    )
+    .unwrap();
     assert_eq!(q.pfad, "00_Inbox/Blatt 5.pdf");
-    let q = im_chat(&v, None, "T3/Übungsblatt 5.pdf", um()).unwrap();
+    let q = im_chat(&v, None, "T3/Übungsblatt 5.pdf", false, um()).unwrap();
     assert_eq!(q.pfad, "T3/Übungsblatt 5.pdf");
 
     // Exact file name selects uniquely when unique.
-    let q = im_chat(&v, None, "Übungsblatt 5.pdf", um()).unwrap();
+    let q = im_chat(&v, None, "Übungsblatt 5.pdf", false, um()).unwrap();
     assert_eq!(q.pfad, "T3/Übungsblatt 5.pdf");
-    let q = im_chat(&v, None, "Blatt 5.pdf", um()).unwrap();
+    let q = im_chat(&v, None, "Blatt 5.pdf", false, um()).unwrap();
     assert_eq!(q.pfad, "00_Inbox/Blatt 5.pdf");
 
     // Same file name in two folders: bare file name stays ambiguous, full path picks one.
     std::fs::write(dr.path().join("T3/Blatt 5.pdf"), "%PDF").unwrap();
     dateien::einlesen(&v, vid).unwrap();
-    assert!(im_chat(&v, None, "Blatt 5.pdf", um()).is_err());
-    let q = im_chat(&v, None, "00_Inbox/Blatt 5.pdf", um()).unwrap();
+    assert!(im_chat(&v, None, "Blatt 5.pdf", false, um()).is_err());
+    let q = im_chat(&v, None, "00_Inbox/Blatt 5.pdf", false, um()).unwrap();
     assert_eq!(q.pfad, "00_Inbox/Blatt 5.pdf");
 }
 
@@ -1062,8 +1191,6 @@ fn the_help_ladder_climbs_in_its_order() {
             && h2.contains("löst nichts"),
         "{h2}"
     );
-    // „Ich brauche doch die Theorie“ before his start is the same stage.
-    assert!(theorie(&v, brett, um()).unwrap().starts_with("Hilfe 2"));
 
     let h3 = hilfe(&v, brett, um()).unwrap();
     assert!(
@@ -1865,11 +1992,11 @@ fn a_line_needs_his_word_help_or_zeitdruck() {
     pruefe_zeile(&v, brett, Herkunft::TutorHinweis, true).unwrap();
 
     // Given and Wanted, before his start: one said, one written.
-    zeile_angesagt(&v, brett, "Gegeben ist n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "Gegeben ist n = 1 mol", None, um()).unwrap();
     pruefe_zeile(&v, brett, Herkunft::Angesagt, false).unwrap();
     blatt_zeile(&v, brett, "angesagt", formel());
     assert!(pruefe_zeile(&v, brett, Herkunft::Angesagt, false).is_err());
-    assert!(zeile_angesagt(&v, brett, " ", um()).is_err());
+    assert!(zeile_angesagt(&v, brett, " ", None, um()).is_err());
     let said = protokoll::lesen(&v, Some(brett))
         .unwrap()
         .into_iter()
@@ -1898,7 +2025,7 @@ fn a_line_needs_his_word_help_or_zeitdruck() {
 
     // A new part begins: nothing said there yet.
     ansatz_ueberspringen(&v, brett, um()).unwrap();
-    zeile_angesagt(&v, brett, "ΔS = nR ln 2", um()).unwrap();
+    zeile_angesagt(&v, brett, "ΔS = nR ln 2", None, um()).unwrap();
     blatt_zeile(
         &v,
         brett,
@@ -2080,7 +2207,7 @@ fn the_tutor_writes_a_line_only_after_the_gate() {
     assert_eq!(ohne, k2);
     assert!(blatt::zum_brett(&v, brett).unwrap().is_none());
 
-    zeile_angesagt(&v, brett, "n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "n = 1 mol", None, um()).unwrap();
     // The first line lays the sheet out, and for that it needs the language.
     let e = fehler(blatt::schreiben(
         &v,
@@ -2158,7 +2285,7 @@ fn the_first_line_puts_the_sheet_on_the_board_once() {
             .collect::<Vec<_>>()
     };
     assert!(kacheln().is_empty());
-    zeile_angesagt(&v, brett, "n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "n = 1 mol", None, um()).unwrap();
     let wohin = Wohin::Neu {
         art: AbschnittArt::Gegeben,
         aufgabe: Some("1".into()),
@@ -2174,7 +2301,7 @@ fn the_first_line_puts_the_sheet_on_the_board_once() {
         um(),
     )
     .unwrap();
-    zeile_angesagt(&v, brett, "T = 300 K", um()).unwrap();
+    zeile_angesagt(&v, brett, "T = 300 K", None, um()).unwrap();
     blatt::schreiben(
         &v,
         brett,
@@ -2219,7 +2346,7 @@ fn a_sheet_without_its_tile_gets_it_at_the_next_line() {
             .collect::<Vec<_>>()
     };
     assert!(kacheln().is_empty());
-    zeile_angesagt(&v, brett, "n = 1 mol", um()).unwrap();
+    zeile_angesagt(&v, brett, "n = 1 mol", None, um()).unwrap();
     let wohin = Wohin::Neu {
         art: AbschnittArt::Gegeben,
         aufgabe: Some("1".into()),
@@ -2258,6 +2385,111 @@ fn the_open_exercise_names_its_board_and_part() {
     zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     assert!(blatt::offene(&v).unwrap().is_none());
+}
+
+/// LZ1: the preparation brings the whole solution; at Go it lies covered on the sheet in the
+/// middle, and the exercise only uncovers it: a click (help), „Weiter“, his own matching line,
+/// „Zeitdruck“. Nothing is appended, and the close lays no second solution.
+#[test]
+fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    assert_eq!(plan.schritte.len(), 2);
+    assert!(plan.loesung.is_some());
+    // The order of the preparation asks for it.
+    assert!(vorbereiten(&v, &w).unwrap().auftrag.contains("```loesung"));
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let zeilen = |s: &crate::loesungsblatt::Loesungsblatt| -> Vec<(bool, String)> {
+        s.abschnitte
+            .iter()
+            .flat_map(|a| &a.zeilen)
+            .map(|z| (z.verdeckt, z.id.to_string()))
+            .collect()
+    };
+    assert!(zeilen(&sheet).iter().all(|(zu, _)| *zu));
+    // Its tile lies on the board from Go on.
+    assert!(super::super::lesen(&v, brett)
+        .unwrap()
+        .elemente
+        .iter()
+        .any(|l| l.element["art"] == "loesungsblatt"));
+
+    // Part a): first he reads the task (UE6), then the question for his start; a click shows
+    // the start, counted `gezeigt`.
+    weiter(&v, brett, um()).unwrap();
+    assert!(weiter(&v, brett, um())
+        .unwrap()
+        .contains("Wie fängst du an?"));
+    // The preview names what the click opens, and writes nothing.
+    let vor = aufdecken_vorschau(&v, sheet.id).unwrap();
+    assert_eq!(vor.len(), 2);
+    let s = aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(vor.iter().all(|id| !s.zeile(*id).unwrap().verdeckt));
+    let offen: Vec<bool> = zeilen(&s).iter().map(|(zu, _)| !zu).collect();
+    assert_eq!(&offen[..3], &[true, true, false]);
+    assert_eq!(ansaetze(&v, brett)[0]["urteil"], "gezeigt");
+
+    // „Weiter“: the next stage, and the order writes nothing.
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("nächste Stufe offen") && a.contains("keine Kachel"),
+        "{a}"
+    );
+    assert!(a.contains("$b = c$") && a.contains("$c = d$"), "{a}");
+    // No line is appended to a prepared sheet.
+    zeile_angesagt(&v, brett, "x", None, um()).unwrap();
+    let f = fehler(blatt::schreiben(
+        &v,
+        brett,
+        blatt::Tat::Anhaengen(crate::loesungsblatt::kern::Wohin::Unten),
+        fassung("angesagt"),
+        None,
+        um(),
+    ));
+    assert!(f.contains("verdeckt auf dem Lösungsblatt"), "{f}");
+
+    // His own result matches the covered final value: uncovered, the part is solved.
+    assert_eq!(
+        zeile_angesagt(&v, brett, "x", Some("$y = z$"), um()).unwrap(),
+        Angesagt::KeinTreffer
+    );
+    let r = zeile_angesagt(
+        &v,
+        brett,
+        "Maxwell",
+        Some("$(\\frac{\\partial S}{\\partial V})_T = (\\frac{\\partial p}{\\partial T})_V$"),
+        um(),
+    )
+    .unwrap();
+    assert!(matches!(r, Angesagt::Treffer(_)), "{r:?}");
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(a.contains("b) Berechne ΔS"), "{a}");
+    assert!(teilaufgaben(&v, brett).unwrap()[0].fertig);
+
+    // A click at b) after his start counts as help.
+    ansatz_ueberspringen(&v, brett, um()).unwrap();
+    aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(uebungs_log(&v, brett)
+        .iter()
+        .any(|e| e.get("tat") == Some(&json!("hilfe")) && e.get("teil") == Some(&json!(1))));
+
+    // Zeitdruck at task 2 opens it all, and the close lays no second solution.
+    weiter(&v, brett, um()).unwrap();
+    let a = zeitdruck(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("steht jetzt offen") && a.contains("keine Kachel `rechnung`"),
+        "{a}"
+    );
+    assert!(
+        a.contains("leg keine zweite hin") && !a.contains("mit einer `rechnung`"),
+        "{a}"
+    );
+    let s = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert!(zeilen(&s).iter().all(|(zu, _)| !zu));
+    assert!(aufdecken(&v, sheet.id, um()).is_err());
 }
 
 /// UE6 (test 5 Dec): the whole task is laid from frames the program computed from the sheet, and
@@ -2378,5 +2610,65 @@ fn preparing_an_exercise_carries_the_learning_profile() {
     assert!(
         a.contains("<daten art=\"lernprofil\">\n## Üben\n- selbst rechnen lassen"),
         "{a}"
+    );
+}
+
+/// LK6: the line per task carries how one recognises the approach and the typical mistake; the
+/// leading question aims at the first, the first step names the second. Without them, as before.
+#[test]
+fn the_leading_question_names_the_mark_and_the_first_step_the_trap() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let auftrag = vorbereiten(&v, &w).unwrap().auftrag;
+    assert!(auftrag.contains("Merkmal: <woran") && auftrag.contains("Falle: <der"));
+
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Theorie: Skriptum S. 12; Merkmal: T bleibt fest; Falle: Vorzeichen von Q",
+    );
+    let p = plan::plan_aus(&text).unwrap();
+    assert_eq!(p.schritte[0].merkmal.as_deref(), Some("T bleibt fest"));
+    assert_eq!(p.schritte[0].falle.as_deref(), Some("Vorzeichen von Q"));
+    assert_eq!(
+        (&p.schritte[1].merkmal, &p.schritte[1].falle),
+        (&None, &None)
+    );
+    // Only one part is fine, and no part at all is no such line.
+    let halb = plan::plan_aus(&PLAN.replace("Theorie: S. 20", "Falle: Wirkungsgrad > 1")).unwrap();
+    assert_eq!(
+        (&halb.schritte[1].merkmal, halb.schritte[1].falle.as_deref()),
+        (&None, Some("Wirkungsgrad > 1"))
+    );
+
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    // Beside the steps in the log, so older readers keep the plan.
+    let wb = protokoll::lesen(&v, Some(brett))
+        .unwrap()
+        .into_iter()
+        .find(|e| e["art"] == "wb_plan")
+        .unwrap();
+    assert_eq!(
+        wb["lehre"],
+        json!([{"schritt": 0, "merkmal": "T bleibt fest", "falle": "Vorzeichen von Q"}])
+    );
+    assert!(wb["schritte"][0].get("merkmal").is_none());
+    weiter(&v, brett, um()).unwrap();
+    let h3 = hilfe_waehlen(&v, brett, 3, um()).unwrap();
+    assert!(h3.contains("„T bleibt fest“"), "{h3}");
+    assert!(!h3.contains("Vorzeichen"), "{h3}");
+    let h4 = hilfe(&v, brett, um()).unwrap();
+    assert!(h4.contains("„Vorzeichen von Q“"), "{h4}");
+
+    // An old plan without them: the orders stay silent about both.
+    let (_d2, _dr2, v2, blatt2) = vault();
+    let b2 = begonnen(&v2, &wunsch(&blatt2, true, false));
+    let brett2 = b2.kopf.id.as_str();
+    weiter(&v2, brett2, um()).unwrap();
+    let h3 = hilfe_waehlen(&v2, brett2, 3, um()).unwrap();
+    let h4 = hilfe(&v2, brett2, um()).unwrap();
+    assert!(
+        !h3.contains("Merkmal") && !h4.contains("Falle"),
+        "{h3}\n{h4}"
     );
 }

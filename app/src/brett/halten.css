@@ -1,0 +1,25 @@
+/* BG1: the place reserved for a bigger preparation, dashed like an open step (st0). */
+.halten-rahmen {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  padding: var(--s4);
+  border: 2px dashed var(--rule-stark);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--sheet) 70%, transparent);
+  color: var(--muted);
+  font-size: var(--t-m);
+  text-align: center;
+  pointer-events: auto;
+}
+.halten-rahmen[data-art="fertig"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.halten-rahmen strong {
+  color: var(--ink);
+  font-weight: 600;
+}

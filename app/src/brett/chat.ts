@@ -1,5 +1,5 @@
 import { lesezeit } from "./block";
-import { tempo } from "./tempo";
+import { pauseNachStimme, tempo } from "./tempo";
 import type { BrettOption } from "../../../typen/BrettOption";
 
 export type ChatFrageDaten = {
@@ -90,7 +90,7 @@ export function meldeSprecher(s: Sprecher | null): void {
  * The agreement "gesprochen" (0.7, G3): resolves when the sentence of a step is said, and the
  * whiteboard waits for that before its next step. Without a voice, or when the voice fails, it is
  * the time the sentence takes to read (`lesezeit`, by the tempo). Never rejects; cut off by `ende`
- * it stays open.
+ * it stays open. With a voice the next step comes a pause after the sentence (`pauseNachStimme`).
  */
 export function spricht(satz: string | undefined, ende?: AbortSignal): Promise<void> {
   const gelesen = () =>
@@ -99,5 +99,12 @@ export function spricht(satz: string | undefined, ende?: AbortSignal): Promise<v
       const t = setTimeout(fertig, lesezeit(satz, tempo.wert()));
       ende?.addEventListener("abort", () => clearTimeout(t));
     });
-  return sprecher && satz ? sprecher(satz, ende).catch(gelesen) : gelesen();
+  // With the voice the pause before the next step is the tempo's too, not only the reading time.
+  const pause = () =>
+    new Promise<void>((fertig) => {
+      if (ende?.aborted) return;
+      const t = setTimeout(fertig, pauseNachStimme(tempo.wert()));
+      ende?.addEventListener("abort", () => clearTimeout(t));
+    });
+  return sprecher && satz ? sprecher(satz, ende).then(pause, gelesen) : gelesen();
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNachVerlauf } from "../ansichten/nachVerlauf";
 import { hilfsmittelSetzen, type FachZeile } from "../api";
 import { Schalter } from "../design/Schalter";
 import { cortexThemen, wichtigkeitSetzen, type CortexThema, type CortexThemen as Daten } from "./befehle";
@@ -94,6 +95,8 @@ export function CortexThemen({
   useEffect(() => {
     void lade();
   }, [lade, version]);
+  // The ring and the stages follow an exercise beside the list at once (PF1).
+  useNachVerlauf(() => void lade());
 
   async function klick(t: CortexThema) {
     setLaeuft(t.thema);

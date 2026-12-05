@@ -5,6 +5,7 @@ import type { Kiste } from "./geometrie";
 import { kanal, kontext, lektionFenster, plan, type LektionVorbereitet } from "./lektion";
 import type { FreiErgebnis, FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { halten } from "./halten";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
@@ -56,7 +57,7 @@ export async function uebungImChat(): Promise<void> {
   // A window open: the line stays unseen, so the next line of the log opens it after.
   if (schluessel === imChatGesehen || (z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
-  if (z) lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true });
+  if (z) lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst });
 }
 
 /** Listens for `uebungImChat` while the head of the page Tutor shows, as `useLektionImChat`. */
@@ -129,6 +130,8 @@ export async function uebungFrage(
               : "stufe" in was
                 ? `${HILFE_STUFEN[was.stufe - 1]}.`
                 : uebungZeileFrage(was.zeile));
+  // BG1: theory is a bigger preparation, its answer waits for „Start“ once it takes long.
+  if (was === "theorie") halten.gross(brett);
   const ok = await freiSteuerung.frage(text, kontext(brett), (_f, k, stueck) =>
     was === "hilfe" || was === "theorie" || was === "ueberspringen" || was === "zeitdruck" || was === "erklaeren"
       ? uebungApi[was](brett, k, stueck)
@@ -171,6 +174,23 @@ export interface AnsatzStand {
   allein: number;
   /** A new task lies and he reads it first (UE6, core `lesen_offen`): his next „Weiter“ means „gelesen“. */
   lesen: boolean;
+  /** The short lesson „Theorie zuerst“ (UE5, core `theorie_stand`): at step n, `null` none. */
+  theorie: number | null;
+}
+
+/** Steps of that lesson, as the core's `THEORIE_SCHRITTE`. */
+export const THEORIE_SCHRITTE = 4;
+
+/** The core's `theorie_stand` over the log since the part began. */
+export function theorieStand(seit: BrettEreignis[], plan: string): number | null {
+  let stand: number | null = null;
+  for (const e of seit) {
+    if (e.art === "wb_ansatz") stand = null;
+    const tat = e.art === "wb_uebung" && e.plan === plan ? e.tat : undefined;
+    if (tat === "theorie_lektion") stand = (stand ?? 0) + 1;
+    else if (tat === "theorie_ende" || tat === "weiter" || tat === "zeitdruck") stand = null;
+  }
+  return stand;
 }
 
 /** The part of a running exercise as `bretter::uebung` counts it; `null` outside one or before its first part. */
@@ -187,9 +207,11 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   const ansatz = seit.find(istAnsatz);
   const neueAufgabe = ((verlauf[ab].teil as number | undefined) ?? 0) === 0;
   const lesen = neueAufgabe && bis < 0 && !ansatz && !seit.some((e) => tat(e) === "gelesen");
+  const theorie = theorieStand(seit, s.plan);
   return {
-    offen: s.selbst && bis < 0 && !ansatz,
+    offen: s.selbst && bis < 0 && !ansatz && theorie === null,
     lesen,
+    theorie,
     stufe,
     urteil: (ansatz?.urteil as WbAnsatzUrteil | undefined) ?? null,
     allein: verlauf.filter((e) => istAnsatz(e) && e.urteil === "allein").length,
@@ -198,9 +220,25 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
 
 /** The part's „Wie fängst du an?“ on board `brett` (0.8, A2). */
 export function useAnsatz(brett: string | null): AnsatzStand | null {
+  return useAnsatzMitTheorie(brett).ansatz;
+}
+
+/**
+ * BG1: the next „Weiter“ of the exercise brings a step of the short lesson on the theory (UE5): he
+ * reads the task and wanted „Erst die Theorie“, or the lesson runs. That round is a bigger preparation.
+ */
+export function theorieKommt(verlauf: BrettEreignis[], s: PlanStand, a: AnsatzStand | null): boolean {
+  if (!a) return false;
+  if (a.theorie !== null) return true;
+  return a.lesen && verlauf.some((e) => e.art === "wb_plan" && e.plan === s.plan && e.theorie_zuerst === true);
+}
+
+/** `useAnsatz` and whether the next „Weiter“ brings theory, from one read of the log. */
+export function useAnsatzMitTheorie(brett: string | null): { ansatz: AnsatzStand | null; theorieKommt: boolean } {
   const verlauf = useVerlauf(brett);
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
-  return s ? ansatzStand(verlauf, s) : null;
+  const ansatz = s ? ansatzStand(verlauf, s) : null;
+  return { ansatz, theorieKommt: !!s && theorieKommt(verlauf, s, ansatz) };
 }
 
 /**
