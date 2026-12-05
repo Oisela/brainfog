@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
+import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
@@ -158,6 +159,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     loescheLektionKontext();
     setzeKontext({ ansicht: z.ansicht });
     ansichtStand.setze(z.ansicht);
+    meldeAnsicht(z.ansicht);
   }, [z.ansicht]);
   useEffect(beobachteTutorWartet, []);
 

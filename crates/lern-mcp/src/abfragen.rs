@@ -21,7 +21,10 @@ pub const STANDARD_SCHWAECHSTE: usize = 10;
 pub const MAX_SCHWAECHSTE: usize = 100;
 pub const STANDARD_LAGE: usize = 10;
 pub const MAX_LAGE: usize = 50;
-pub const STANDARD_EREIGNISSE: usize = 50;
+/// TE3: the bridge answered 50 events at 117 KB; a client that wants more asks with `anzahl`.
+pub const STANDARD_EREIGNISSE: usize = 20;
+/// TE3: topics per subject in `faecher` without `alle`.
+pub const STANDARD_THEMEN: usize = 8;
 pub const MAX_EREIGNISSE: usize = 500;
 /// The inbox is walked file by file; this bounds the answer, not the folder.
 const MAX_EINGANG: usize = 2000;
@@ -112,6 +115,15 @@ impl Werkzeuge {
     }
 
     pub fn faecher(&self) -> ToolResult {
+        self.faecher_mit(None, true)
+    }
+
+    /// [`Self::faecher`] as the bridge offers it (TE3): without `alle` each subject lists only its
+    /// first [`STANDARD_THEMEN`] topics and says how many more there are (`weitere_themen`), the
+    /// whole answer was 40 KB in front of every chat. `fach` names one subject, which then always
+    /// comes whole.
+    pub fn faecher_mit(&self, fach: Option<&str>, alle: bool) -> ToolResult {
+        let nur = fach.map(|f| self.fach(f)).transpose()?.map(|f| f.id);
         let jetzt = chrono::Local::now().fixed_offset();
         let heute = lern_core::heute::lerntag(jetzt);
         // Same call as the app: a topic learned at the whiteboard shows its stage here too.
@@ -124,7 +136,19 @@ impl Werkzeuge {
             .collect();
         let mut faecher = serde_json::to_value(&u.faecher).map_err(|e| format!("Fehler: {e}"))?;
         if let Some(liste) = faecher.as_array_mut() {
+            if let Some(id) = &nur {
+                liste.retain(|f| f["id"].as_str() == Some(id));
+            }
             for f in liste {
+                if !alle && nur.is_none() {
+                    if let Some(themen) = f["themen"].as_array_mut() {
+                        let mehr = themen.len().saturating_sub(STANDARD_THEMEN);
+                        themen.truncate(STANDARD_THEMEN);
+                        if mehr > 0 {
+                            f["weitere_themen"] = json!(mehr);
+                        }
+                    }
+                }
                 let id_str = f["id"].as_str().map(str::to_string);
                 let pfad = id_str.as_deref().and_then(|id| ordner.get(id)).cloned();
                 let leseplan = pfad
@@ -353,6 +377,10 @@ impl Werkzeuge {
     /// `naechstes_ziel` beside `lage`: the parts of sheets to work out again and the old tasks
     /// that come back for due topics.
     pub fn heute(&self) -> ToolResult {
+        self.zwischen("heute", "", || self.heute_neu())
+    }
+
+    fn heute_neu(&self) -> ToolResult {
         let jetzt = chrono::Local::now().fixed_offset();
         let h = lern_core::heute::heute(&self.vault, jetzt).map_err(fehler("Heute"))?;
         let nochmal = lern_core::blatt::nochmal_rechnen(&self.vault, jetzt.date_naive())
@@ -369,6 +397,10 @@ impl Werkzeuge {
     /// Today's review round as the app plays it, plus the counts of `lern karten`. Cards only by
     /// id, kind and topic: a rating over MCP is never logged, so answers here would bypass FSRS.
     pub fn wiederholen(&self) -> ToolResult {
+        self.zwischen("wiederholen", "", || self.wiederholen_neu())
+    }
+
+    fn wiederholen_neu(&self) -> ToolResult {
         let jetzt = chrono::Local::now().fixed_offset();
         let runde =
             lern_core::karten::wiederholen_heute(&self.vault, jetzt).map_err(fehler("Karten"))?;
@@ -473,6 +505,19 @@ impl Werkzeuge {
     /// How firmly the learner holds nodes and topics, computed from the logs at every call
     /// (`lern_core::gehirn::lernstand`). Nothing here is stored or written.
     pub fn lernstand(
+        &self,
+        fach: Option<&str>,
+        thema: Option<&str>,
+        knoten: Option<&str>,
+        anzahl: Option<usize>,
+    ) -> ToolResult {
+        let args = format!("{fach:?}|{thema:?}|{knoten:?}|{anzahl:?}");
+        self.zwischen("lernstand", &args, || {
+            self.lernstand_neu(fach, thema, knoten, anzahl)
+        })
+    }
+
+    fn lernstand_neu(
         &self,
         fach: Option<&str>,
         thema: Option<&str>,
@@ -1221,6 +1266,68 @@ mod tests {
             .unwrap_err()
             .contains("keine Aussagen"));
         assert!(w.lernstand(Some("xy"), None, None, None).is_err());
+    }
+
+    /// TE3: a second call of the same tool with the vault unchanged is answered from memory, and
+    /// a changed file brings a new calculation.
+    #[test]
+    fn a_second_call_without_a_change_comes_from_memory_and_a_change_ends_it() {
+        let d = tempfile::tempdir().unwrap();
+        let w = Werkzeuge::new(Vault::init(d.path()).unwrap());
+        let mut berechnet = 0;
+        let mut rufe = |w: &Werkzeuge| {
+            w.zwischen("test", "a", || {
+                berechnet += 1;
+                Ok(format!("antwort {berechnet}"))
+            })
+            .unwrap()
+        };
+        assert_eq!(rufe(&w), "antwort 1");
+        assert_eq!(rufe(&w), "antwort 1");
+        // Another call (other arguments) is its own answer.
+        assert_eq!(
+            w.zwischen("test", "b", || Ok("anders".into())).unwrap(),
+            "anders"
+        );
+        let log = d.path().join("sitzungen");
+        std::fs::create_dir_all(&log).unwrap();
+        std::fs::write(log.join("pc-2026-12.jsonl"), "{}\n").unwrap();
+        assert_eq!(rufe(&w), "antwort 2");
+        assert_eq!(rufe(&w), "antwort 2");
+        // A failed answer is never kept.
+        assert!(w
+            .zwischen("fehler", "", || Err("Fehler: x".into()))
+            .is_err());
+        assert_eq!(
+            w.zwischen("fehler", "", || Ok("jetzt gut".into())).unwrap(),
+            "jetzt gut"
+        );
+    }
+
+    /// TE3: without `alle` a subject lists its first topics and counts the rest; `fach` and `alle`
+    /// bring everything.
+    #[test]
+    fn faecher_caps_the_topics_and_gives_them_all_on_request() {
+        let (d, w) = beispiel();
+        for n in 0..10 {
+            let id = lern_core::Id::new();
+            crate::testhilfe::schreibe(
+                d.path(),
+                &format!("{FACH_ORDNER}/themen/{id}-extra-{n}.md"),
+                &format!(
+                    "---\nid: {id}\ntyp: thema\nschema: 1\ntitel: Extra {n}\nfach: {FACH}\n---\nText.\n"
+                ),
+            );
+        }
+        let kurz = json(&w.faecher_mit(None, false).unwrap());
+        let f = &kurz["faecher"][0];
+        assert_eq!(f["themen"].as_array().unwrap().len(), STANDARD_THEMEN);
+        assert_eq!(f["weitere_themen"], 11 - STANDARD_THEMEN);
+        for ganz in [w.faecher_mit(None, true), w.faecher_mit(Some(FACH), false)] {
+            let ganz = json(&ganz.unwrap());
+            assert_eq!(ganz["faecher"][0]["themen"].as_array().unwrap().len(), 11);
+            assert!(ganz["faecher"][0].get("weitere_themen").is_none());
+        }
     }
 
     #[test]

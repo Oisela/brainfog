@@ -108,6 +108,7 @@ pub mod uebersicht;
 pub mod uebungsstand;
 pub mod umzug;
 pub mod vault;
+pub mod vault_stand;
 pub mod verbindungen;
 pub mod verwaist;
 pub mod watch;
