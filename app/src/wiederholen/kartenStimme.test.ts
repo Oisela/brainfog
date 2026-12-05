@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveApi, LiveMeldung } from "../sprache/live";
-import { neueKartenStimme, noteAusWort, type KartenStimmeApi, type StimmeKarte, type StimmeRunde } from "./kartenStimme";
+import { neueKartenStimme, type KartenStimmeApi, type StimmeKarte, type StimmeRunde, type Wort } from "./kartenStimme";
 
 const karte = (n: number): StimmeKarte => ({
   id: `K${n}`,
@@ -23,7 +23,15 @@ const runde = (k: StimmeKarte | null, extra: Partial<StimmeRunde> = {}): StimmeR
 function kern(karten: StimmeKarte[]) {
   const offen = [...karten];
   const bewertet: [string, number][] = [];
+  // The words as the core reads them (tested in Rust): here only the few of these tests.
+  const woerter: Record<string, Wort> = {
+    nochmal: { art: "note", note: 1 },
+    gut: { art: "note", note: 3 },
+    leicht: { art: "note", note: 4 },
+    stopp: { art: "ende" },
+  };
   const api: KartenStimmeApi = {
+    wort: vi.fn(async (text) => woerter[text.toLowerCase()] ?? { art: "unklar" }),
     naechste: vi.fn(async (_s, beenden) =>
       beenden ? runde(null, { wirkung: { karten: bewertet.length, haelt_tage: 21 } }) : runde(offen.shift() ?? null),
     ),
@@ -56,24 +64,6 @@ const tick = async () => {
 };
 
 beforeEach(() => localStorage.clear());
-
-describe("the grade by word", () => {
-  it("reads the four words of the buttons and stop", () => {
-    expect(noteAusWort("Nochmal bitte")).toBe(1);
-    expect(noteAusWort("Das war schwer.")).toBe(2);
-    expect(noteAusWort("gut")).toBe(3);
-    expect(noteAusWort("Das war leicht!")).toBe(4);
-    expect(noteAusWort("Stopp, das reicht")).toBe("ende");
-    expect(noteAusWort("keine Ahnung")).toBe(1);
-  });
-
-  it("turns a negation round and does not guess", () => {
-    expect(noteAusWort("nicht leicht")).toBe(2);
-    expect(noteAusWort("nicht gut")).toBe(1);
-    expect(noteAusWort("ich war unsicher")).toBe(2);
-    expect(noteAusWort("hmm, mal sehen")).toBeNull();
-  });
-});
 
 describe("a round of cards by voice", () => {
   it("says the question, hears the answer, says the card's answer and writes the grade", async () => {

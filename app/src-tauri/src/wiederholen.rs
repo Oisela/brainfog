@@ -120,6 +120,13 @@ pub async fn karten_stimme_naechste(
     karten::stimme::naechste(&vault, sitzung.as_deref(), aktion, jetzt()).map_err(|e| e.to_string())
 }
 
+/// What he said after the card's answer: a grade, „stop“ or unclear. Read by the rules of the core
+/// (`karten::stimme::wort_lesen`), so the same sentence always gives the same grade.
+#[tauri::command]
+pub fn karten_stimme_wort(text: String) -> karten::stimme::Wort {
+    karten::stimme::wort_lesen(&text)
+}
+
 /// The grade he said (1 to 4): refused unless it is a speakable card of this round, then written
 /// as the review of a press on the screen.
 #[tauri::command]

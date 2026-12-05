@@ -19,34 +19,22 @@ export interface StimmeRunde {
   wirkung: SitzungsWirkung | null;
 }
 
+/** Mirrors `Wort` in lern_core::karten::stimme: what he said after the card's answer. */
+export type Wort = { art: "note"; note: 1 | 2 | 3 | 4 } | { art: "ende" } | { art: "unklar" };
+
 /** The core's side of a round by voice; the same rules and the same review as on the screen. */
 export interface KartenStimmeApi {
+  /** The rules of the core read the said word (grade, stop or unclear); the model does not. */
+  wort(text: string): Promise<Wort>;
   naechste(sitzung: string | null, beenden: boolean): Promise<StimmeRunde>;
   bewerten(sitzung: string, karte: string, note: number): Promise<void>;
 }
 
 export const tauriKartenStimmeApi: KartenStimmeApi = {
+  wort: (text) => invoke<Wort>("karten_stimme_wort", { text }),
   naechste: (sitzung, beenden) => invoke<StimmeRunde>("karten_stimme_naechste", { sitzung, beenden }),
   bewerten: (sitzung, karte, note) => invoke<void>("karten_stimme_bewerten", { sitzung, karte, note }),
 };
-
-/**
- * What he says after the answer: the grade by word. Code, not the model (code before AI): the
- * four words of the buttons on the screen, and "stopp" to end. A word it cannot read is `null`.
- */
-export function noteAusWort(text: string): 1 | 2 | 3 | 4 | "ende" | null {
-  const t = ` ${text.toLowerCase().replace(/[.,!?;:]/g, " ").replace(/\s+/g, " ")} `;
-  const hat = (...w: string[]) => w.some((x) => t.includes(` ${x} `) || t.includes(` ${x}`));
-  if (hat("stopp", "stop", "ende", "schluss", "aufhören", "beenden", "fertig")) return "ende";
-  // "Not easy" is a hard one, "not good" is a miss: the negation turns the word round.
-  if (hat("nicht leicht", "nicht einfach", "nicht sicher")) return 2;
-  if (hat("nicht gut", "nicht richtig")) return 1;
-  if (hat("nochmal", "noch mal", "wiederholen", "falsch", "nicht gewusst", "wusste ich nicht", "keine ahnung")) return 1;
-  if (hat("schwer", "mühsam", "mit mühe", "knapp", "unsicher", "nicht ganz")) return 2;
-  if (hat("leicht", "einfach", "locker", "sicher")) return 4;
-  if (hat("gut", "richtig", "gewusst", "stimmt", "sofort")) return 3;
-  return null;
-}
 
 export type KartenStimmePhase = "aus" | "startet" | "frage" | "hoert" | "note";
 
@@ -150,18 +138,21 @@ export function neueKartenStimme(
         setze({ phase: "hoert" });
         const antwort = await hoere();
         if (!gilt() || antwort === null) break;
-        if (noteAusWort(antwort) === "ende") break;
+        if ((await api.wort(antwort)).art === "ende") break;
         setze({ phase: "note" });
         await ohr.sprich(`Die Karte sagt: ${k.antwort} ${NOTE_FRAGE}`).catch(() => {});
-        let note: 1 | 2 | 3 | 4 | "ende" | null = null;
+        let note: 1 | 2 | 3 | 4 | null = null;
+        let ende = false;
         for (let i = 0; i < MAX_UNVERSTANDEN && gilt(); i++) {
-          const wort = await hoere();
-          if (!gilt() || wort === null) break;
-          note = noteAusWort(wort);
-          if (note !== null) break;
+          const gesagt = await hoere();
+          if (!gilt() || gesagt === null) break;
+          const w = await api.wort(gesagt);
+          if (w.art === "note") note = w.note;
+          if (w.art === "ende") ende = true;
+          if (note !== null || ende) break;
           await ohr.sprich("Das habe ich nicht verstanden. Nochmal, schwer, gut oder leicht?").catch(() => {});
         }
-        if (!gilt() || note === null || note === "ende") break;
+        if (!gilt() || note === null || ende) break;
         await api.bewerten(sitzung as string, k.id, note);
         gemacht++;
         setze({ gemacht });
