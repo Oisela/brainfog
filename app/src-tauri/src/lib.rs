@@ -2191,6 +2191,7 @@ pub fn run() {
             pruefungsbereich::mini_antworten,
             pruefungsbereich::mini_beenden,
             steuerung::steuerung_lage,
+            steuerung::uebungen_wiederholen,
             steuerung::steuerung_probe,
             steuerung::stunde_start,
             kette::steuerung_kette,
