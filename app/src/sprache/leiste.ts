@@ -11,6 +11,8 @@ export interface LeisteZustand {
   vorlesen: boolean;
   /** One sentence when the voice failed. */
   fehler: string | null;
+  /** The voice holds where it is until he goes on (VP1). */
+  pausiert: boolean;
 }
 
 interface Teile {
@@ -64,7 +66,7 @@ const KURZ = 12;
  * answer without a block has no step, so it is read here once the round is over.
  */
 export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
-  let z: LeisteZustand = { vorlesen: lies(VORLESEN_KEY) === "an", fehler: null };
+  let z: LeisteZustand = { vorlesen: lies(VORLESEN_KEY) === "an", fehler: null, pausiert: false };
   const hoerer = new Set<() => void>();
   const stimme = stimmeSprecher(api, () => null);
   // Each sentence asks the voice anew (test 29. 11.: the keychain failed on every one), so a failure
@@ -128,6 +130,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     // Only the press of "Anhalten" or learner speaking into the tutor: drop remaining sentences.
     if ((c.angehalten && !angehalten) || c.stimme === "nimmt_auf") lesen?.abort();
     angehalten = c.angehalten;
+    // A pause ends with the voice: a stopped or cut off sentence leaves nothing to go on with.
+    if (z.pausiert && c.stimme !== "spricht") setze({ pausiert: false });
   });
   /** Sentences one after another; a new block of the board or "Anhalten" drops what is left. */
   function sage(r: Runde, liste: string[]) {
@@ -217,6 +221,12 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
         lesen?.abort();
         void api.still().catch(() => {});
       }
+    },
+    /** Holds the voice read aloud where it is, or goes on from the same word (VP1). */
+    pausiere(): void {
+      const an = !z.pausiert;
+      setze({ pausiert: an });
+      void api.pause?.(an).catch(() => {});
     },
     /** Stops an answer read aloud (Dateien, 0.8.13): without a board there is nothing to go on with. */
     schweige(): void {

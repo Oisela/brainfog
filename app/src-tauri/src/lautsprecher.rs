@@ -23,6 +23,8 @@ struct Puffer {
     vorpuffer: usize,
     spielt: bool,
     freigegeben: bool,
+    /// Paused by him (VP1): the device gets silence and the queue keeps its place.
+    pausiert: bool,
     unterlaeufe: u64,
     unterlauf_samples: u64,
 }
@@ -35,6 +37,7 @@ impl Puffer {
             vorpuffer,
             spielt: false,
             freigegeben: false,
+            pausiert: false,
             unterlaeufe: 0,
             unterlauf_samples: 0,
         }
@@ -158,6 +161,10 @@ impl PcmUmrechner {
 /// Fills one buffer of the device: each frame takes the next sample on all its channels.
 fn fuelle<T: SizedSample + FromSample<f32>>(daten: &mut [T], kanaele: usize, q: &Warteschlange) {
     let mut p = sperre(q);
+    if p.pausiert {
+        daten.fill(T::from_sample(0.0));
+        return;
+    }
     if !p.spielt {
         if !p.samples.is_empty() && (p.samples.len() >= p.vorpuffer || p.freigegeben) {
             p.spielt = true;
@@ -294,12 +301,22 @@ impl Wiedergabe {
         sperre(&self.q).samples.len()
     }
 
-    /// Stops at once: what is queued is dropped.
+    /// Stops at once: what is queued is dropped, a pause ends with it.
     pub fn still(&self) {
         let mut p = sperre(&self.q);
         p.samples.clear();
         p.spielt = false;
         p.freigegeben = false;
+        p.pausiert = false;
+    }
+
+    /// Holds the voice where it is, or lets it go on from there (VP1).
+    pub fn pausiere(&self, an: bool) {
+        sperre(&self.q).pausiert = an;
+    }
+
+    pub fn pausiert(&self) -> bool {
+        sperre(&self.q).pausiert
     }
 
     /// Underrun count and total silence duration (ms) since the last reset.
@@ -383,6 +400,27 @@ mod tests {
         }
         fuelle(&mut ganz, 1, &q);
         assert_eq!(ganz, [i16::MAX, 0]);
+    }
+
+    #[test]
+    fn a_pause_plays_silence_and_goes_on_at_the_same_sample() {
+        let mut p = Puffer::neu(1_000);
+        p.vorpuffer = 0;
+        p.samples.extend([0.1, 0.2, 0.3]);
+        let q: Warteschlange = Arc::new(Mutex::new(p));
+        let mut out = [9.0f32; 1];
+        fuelle(&mut out, 1, &q);
+        assert_eq!(out, [0.1]);
+        sperre(&q).pausiert = true;
+        let mut still = [9.0f32; 4];
+        fuelle(&mut still, 1, &q);
+        assert_eq!(still, [0.0; 4]);
+        assert_eq!(sperre(&q).samples.len(), 2, "the queue keeps its place");
+        assert_eq!(sperre(&q).unterlaeufe, 0, "a pause is no underrun");
+        sperre(&q).pausiert = false;
+        let mut weiter = [9.0f32; 2];
+        fuelle(&mut weiter, 1, &q);
+        assert_eq!(weiter, [0.2, 0.3]);
     }
 
     #[test]
