@@ -1120,7 +1120,6 @@ pub const LERNEN: &[&str] = &[
     "heute",
     "tutor_anleitung",
     "lernstand",
-    "cortex_zettel",
     "suche",
     "lies",
     "datei_lesen",
