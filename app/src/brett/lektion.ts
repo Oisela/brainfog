@@ -60,6 +60,8 @@ export function kanal(
 export const lektionApi = {
   start: (wo: LektionWo) => invoke<LektionAngebot>("tutor_lektion_start", { datei: wo.datei ?? null, cortex: wo.cortex ?? null }),
   gliederung: (datei: string) => invoke<LektionGliederung | null>("tutor_lektion_gliederung", { datei }),
+  /** QE2: the model reads the first pages; only on a click, where neither bookmarks nor contents exist. */
+  gliederungErkennen: (datei: string) => invoke<LektionGliederung>("tutor_lektion_gliederung_erkennen", { datei }),
   vorbereiten: (
     wunsch: LektionWunsch,
     kontext: FreiKontext,
@@ -97,23 +99,26 @@ export const vorbereitungApi = {
 };
 
 /**
- * After a start or a reload (VH1): the newest run not taken by Go nor put away comes back as its
- * window, put away, so the header shows where it stands. One at a time, as the store holds one window.
+ * After a start or a reload (VH1): each run not taken by Go nor put away comes back as its window,
+ * put away, so the header shows where it stands (VH2: all of them, not only the newest).
  */
 export async function vorbereitungZurueck(): Promise<void> {
-  const v = (await vorbereitungApi.offene().catch(() => []))[0];
-  if (!v || lektionFenster.zustand()) return;
-  const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string };
-  lektionFenster.oeffne({
-    cortex: w.cortex ?? null,
-    dateien: w.quellen,
-    datei: w.blatt,
-    was: w.was,
-    seite: "start",
-    uebung: v.was === "uebung",
-    wieder: v,
-  });
-  lektionFenster.setzeKlein(true);
+  const offene = await vorbereitungApi.offene().catch(() => []);
+  // Oldest first, so the newest ends up the current one.
+  for (const v of [...offene].reverse()) {
+    if (lektionFenster.fenster().some((f) => f.wo.wieder?.id === v.id)) continue;
+    const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string };
+    lektionFenster.oeffne({
+      cortex: w.cortex ?? null,
+      dateien: w.quellen,
+      datei: w.blatt,
+      was: w.was,
+      seite: "start",
+      uebung: v.was === "uebung",
+      wieder: v,
+    });
+    lektionFenster.setzeKlein(true);
+  }
 }
 
 /** What "Weiter" of a plan asks, as the question in the tutor window; the core writes the real order. */
@@ -143,48 +148,119 @@ export interface LektionImChat {
   t: string;
 }
 
-let fenster: LektionWo | null = null;
-const fensterHoerer = new Set<() => void>();
-let fensterKlein = false;
 /** What the header shows of a preparation: it runs, it is ready, or it waits for him (an error, a question). */
 export interface FensterLauf {
   was: "Lektion" | "Übung";
   art: "laeuft" | "bereit" | "wartet";
 }
-let fensterLauf: FensterLauf | null = null;
+
+/** One window and its run (VH2): several prepare side by side, one is shown, the others are put away. */
+interface Eintrag {
+  key: string;
+  wo: LektionWo;
+  klein: boolean;
+  lauf: FensterLauf | null;
+  /** The run's ID in the core's log, and how many of its steps are done, for the header. */
+  vid: string | null;
+  fertig: number;
+  gesamt: number;
+}
+
+/** What the header shows per run (VH2). */
+export interface LaufAnzeige extends FensterLauf {
+  key: string;
+  fertig: number;
+  gesamt: number;
+}
+
+let eintraege: Eintrag[] = [];
+// The one a call without a key means: the last one opened or brought back.
+let aktuell: string | null = null;
+let laufAnzeigen: LaufAnzeige[] = [];
+let fensterZaehler = 0;
+const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt }] : []));
+  const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
+  if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
 };
+const eintrag = (key?: string): Eintrag | undefined => eintraege.find((e) => e.key === (key ?? aktuell));
+const aenderung = (key: string | undefined, f: (e: Eintrag) => void) => {
+  const e = eintrag(key);
+  if (!e) return;
+  f(e);
+  // A new object per change: `fenster()` is a snapshot for `useSyncExternalStore`.
+  eintraege = eintraege.map((x) => (x === e ? { ...e } : x));
+  fensterMelde();
+};
+let fensterListe: { key: string; wo: LektionWo }[] = [];
+const liste = () => {
+  fensterListe = eintraege.map((e) => ({ key: e.key, wo: e.wo }));
+};
 
-/** The lesson window (0.7, A5): the book in the head and a file in the Cortex open it, the head shows it. */
+/** The lesson and exercise windows (0.7, A5; VH2: several at once): the head shows them. */
 export const lektionFenster = {
-  zustand: (): LektionWo | null => fenster,
+  /** The window a call without a key means. */
+  zustand: (): LektionWo | null => eintrag()?.wo ?? null,
+  /** The window shown, not put away. */
+  gezeigt: (): LektionWo | null => eintraege.find((e) => !e.klein)?.wo ?? null,
+  /** All windows, each with the key it asks its own state by. Same array until one is added or goes. */
+  fenster: () => fensterListe,
   abonniere(l: () => void) {
     fensterHoerer.add(l);
     return () => void fensterHoerer.delete(l);
   },
-  oeffne(wo: LektionWo) {
-    fenster = wo;
-    fensterKlein = false;
+  /** A new window, shown; those with a run are put away and go on, those without are done with. */
+  oeffne(wo: LektionWo): string {
+    const schon = wo.wieder && eintraege.find((e) => e.vid === wo.wieder?.id);
+    if (schon) {
+      this.setzeKlein(false, schon.key);
+      return schon.key;
+    }
+    const key = `fenster-${++fensterZaehler}`;
+    eintraege = [
+      ...eintraege.filter((e) => e.lauf || e.wo.wieder).map((e) => ({ ...e, klein: true })),
+      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0 },
+    ];
+    aktuell = key;
+    liste();
     fensterMelde();
+    return key;
   },
-  schliesse() {
-    fenster = null;
-    fensterKlein = false;
-    fensterLauf = null;
+  schliesse(key?: string) {
+    const k = key ?? aktuell;
+    eintraege = eintraege.filter((e) => e.key !== k);
+    if (aktuell === k) aktuell = eintraege.at(-1)?.key ?? null;
+    liste();
     fensterMelde();
   },
   /** Put away while it prepares (4. 12.): it stays mounted and works on, the header brings it back. */
-  klein: (): boolean => fensterKlein,
-  setzeKlein(klein: boolean) {
-    if (!fenster || fensterKlein === klein) return;
-    fensterKlein = klein;
+  klein: (key?: string): boolean => eintrag(key)?.klein ?? false,
+  setzeKlein(klein: boolean, key?: string) {
+    const e = eintrag(key);
+    if (!e || e.klein === klein) return;
+    if (klein) return aenderung(e.key, (x) => (x.klein = true));
+    // One shown at a time: the one that was shown goes away, or is gone if it never ran.
+    eintraege = eintraege.filter((x) => x === e || x.lauf || x.wo.wieder).map((x) => (x === e ? { ...x, klein: false } : { ...x, klein: true }));
+    aktuell = e.key;
+    liste();
     fensterMelde();
   },
-  lauf: (): FensterLauf | null => fensterLauf,
-  melde(lauf: FensterLauf | null) {
-    if (!fenster && lauf) return;
-    fensterLauf = lauf;
+  lauf: (key?: string): FensterLauf | null => eintrag(key)?.lauf ?? null,
+  /** The runs the header lists. Same array until one changes. */
+  laeufe: (): LaufAnzeige[] => laufAnzeigen,
+  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number }) {
+    aenderung(key, (e) => {
+      e.lauf = lauf;
+      if (fortschritt) Object.assign(e, fortschritt);
+    });
+  },
+  /** For tests only. */
+  leere() {
+    eintraege = [];
+    aktuell = null;
+    liste();
     fensterMelde();
   },
 };
@@ -202,7 +278,7 @@ export async function lektionImChat(merken = false, beiOeffnen?: () => void): Pr
   const schluessel = z?.t ?? null;
   if (schluessel === imChatGesehen) return;
   imChatGesehen = schluessel;
-  if (z && !merken && !lektionFenster.zustand()) {
+  if (z && !merken && !lektionFenster.gezeigt()) {
     lektionFenster.oeffne({ cortex: z.cortex, dateien: z.dateien, was: z.was, seite: z.seite });
     beiOeffnen?.();
   }

@@ -6,22 +6,28 @@
 
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::bretter::plan::{
-    self, Begonnen, LektionAngebot, LektionGliederung, LektionImChat, LektionPlan, LektionWunsch,
-    PlanStand,
+    self, gliederung_modell, Begonnen, LektionAngebot, LektionGliederung, LektionImChat,
+    LektionPlan, LektionWunsch, PlanStand,
 };
 use lern_core::bretter::vorbereitung::{self, Was};
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
+use lern_core::verbindungen::{Tutor, ART_ABO};
 use lern_core::Vault;
-use lern_ki_http::FREI_OHNE_ANTWORT;
+use lern_ki_http::{
+    gliederung_erkennen, Client, Konfig, FREI_OHNE_ANTWORT, GLIEDERUNG_MAX_TOKENS, OHNE_KEY,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::ipc::Channel;
 use tauri::{Emitter, State};
 
 use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{
-    frage_runde, tutor_frei_leeren, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+    frage_runde, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
 };
+use crate::verbindungen;
 use crate::{aktueller_vault, AppState};
 
 /// The window on a file of a Cortex or on a Cortex (test point 1): what it offers, that file
@@ -44,6 +50,56 @@ pub fn tutor_lektion_gliederung(
 ) -> Result<Option<LektionGliederung>, String> {
     let vault = aktueller_vault(&state)?;
     plan::pdf_gliederung(&vault, &datei).map_err(|e| e.to_string())
+}
+
+/// „Gliederung erkennen lassen“ (QE2): the last way for a PDF with neither bookmarks nor a
+/// contents the code can read. One call on a click, on the connection of the guided tutor with
+/// its fast model; it shares the tutor's slot, so two never run at once. The core keeps the
+/// outline, the window gets it back.
+#[tauri::command]
+pub async fn tutor_lektion_gliederung_erkennen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    datei: String,
+) -> Result<LektionGliederung, String> {
+    let vault = aktueller_vault(&state)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let auftrag = gliederung_modell::auftrag(&vault, &datei).map_err(|e| e.to_string())?;
+    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let modell = v.modelle.schnell.clone();
+    #[cfg(feature = "abo-motor")]
+    if v.art == ART_ABO {
+        let daten = crate::sicherung::daten_ordner(&app)?;
+        let motor = crate::abo_motor::AboTransport::neu(
+            &modell,
+            "low",
+            &daten,
+            std::sync::Arc::clone(&tutor.abo),
+        );
+        return gliederung_erkennen(&motor, &vault, &auftrag)
+            .await
+            .map(|e| e.gliederung)
+            .map_err(|e| e.to_string());
+    }
+    if v.art == ART_ABO {
+        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
+    }
+    let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+    let konfig = Konfig {
+        modell,
+        max_tokens: GLIEDERUNG_MAX_TOKENS,
+        aufwand: "low".into(),
+        ..Konfig::default()
+    };
+    let client = Client::neu(&key, konfig)
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(Some(v.id.clone()));
+    drop(key);
+    gliederung_erkennen(&client, &vault, &auftrag)
+        .await
+        .map(|e| e.gliederung)
+        .map_err(|e| e.to_string())
 }
 
 /// What preparing gave: the plan for Go, one line per source read, the tutor's turn, and the
@@ -75,7 +131,6 @@ pub struct Rueckfrage {
 pub async fn tutor_lektion_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
     wunsch: LektionWunsch,
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
@@ -84,6 +139,7 @@ pub async fn tutor_lektion_vorbereiten(
 ) -> Result<LektionVorbereitet, String> {
     let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    let tutor = lauf_tutor(vorbereitung.as_deref());
     let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Lektion, &wunsch)?;
     let r = lektion_vorbereiten(
         app, state, tutor, &vault, wunsch, kontext, kanal, rueckfrage, &lauf,
@@ -97,7 +153,7 @@ pub async fn tutor_lektion_vorbereiten(
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
+    tutor: Arc<TutorState>,
     vault: &Vault,
     wunsch: LektionWunsch,
     mut kontext: FreiKontext,
@@ -128,7 +184,6 @@ async fn lektion_vorbereiten(
         Some(r) => plan::auftrag_mit_antwort(&v.auftrag, &r.frage, &r.antwort),
         None => v.auftrag,
     };
-    tutor_frei_leeren(state.clone(), tutor.clone()).await?;
     lauf.planen(&vault, v.plan.as_deref());
     // Planning draws nothing: no board in sight for this turn.
     kontext.brett = None;
@@ -145,7 +200,7 @@ async fn lektion_vorbereiten(
     let runde = frage_runde(
         app,
         state,
-        tutor.clone(),
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -172,6 +227,50 @@ async fn lektion_vorbereiten(
         chat: vorbereitungs_chat(&tutor),
         abschnitte: v.plan,
     })
+}
+
+/// VH2: every preparation runs in a tutor state of its own: its chat, its turn slot, its
+/// subscription process and its stop. So a lesson and an exercise (or two lessons) prepare side by
+/// side, and neither touches the chat he has open. Go takes the chat over (`uebernimm_chat`).
+static LAEUFE: LazyLock<Mutex<HashMap<String, Arc<TutorState>>>> = LazyLock::new(Default::default);
+
+/// The state of run `id`, made on the first call. A run without an ID has one nobody can find.
+pub(crate) fn lauf_tutor(id: Option<&str>) -> Arc<TutorState> {
+    let Some(id) = id else {
+        return Arc::default();
+    };
+    let mut alle = LAEUFE.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(alle.entry(id.to_string()).or_default())
+}
+
+/// The run is put away: what still runs in it ends, and its state is gone.
+pub(crate) fn lauf_beenden(id: &str) {
+    let eigener = LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    if let Some(t) = eigener {
+        t.frei_abbrechen();
+    }
+}
+
+/// Go takes the preparation's chat over as the chat he has open (the one he had is saved first),
+/// so the pages read there reach the lesson. Nothing to take: nothing changes.
+pub(crate) fn uebernimm_chat(
+    tutor: &TutorState,
+    vault: &Vault,
+    vorbereitung: Option<&str>,
+    chat: Option<&str>,
+) -> Result<(), String> {
+    let eigener =
+        vorbereitung.and_then(|id| LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(id));
+    let (Some(eigener), Some(chat)) = (eigener, chat) else {
+        return Ok(());
+    };
+    let mut eigen = eigener.frei.lock().unwrap_or_else(|e| e.into_inner());
+    if eigen.id().map(|i| i.to_string()).as_deref() != Some(chat) {
+        return Ok(());
+    }
+    verlasse(tutor, vault)?;
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = std::mem::take(&mut *eigen);
+    Ok(())
 }
 
 /// This app run, so a run begun before a restart counts as interrupted, not as running (VH1).
@@ -260,6 +359,7 @@ pub fn tutor_vorbereitungen(
 pub fn tutor_vorbereitung_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
     lauf_weg(&vault, Some(&id));
+    lauf_beenden(&id);
     Ok(())
 }
 
@@ -330,6 +430,7 @@ pub async fn tutor_lektion_go(
     let vault = aktueller_vault(&state)?;
     let seit = Local::now().fixed_offset();
     let b = plan::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
+    uebernimm_chat(&tutor, &vault, vorbereitung.as_deref(), chat.as_deref())?;
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
         whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
     }
@@ -379,7 +480,7 @@ pub async fn tutor_lektion_weiter(
     frage_runde(
         app,
         state,
-        tutor,
+        &tutor,
         auftrag,
         kontext,
         kanal,
@@ -586,6 +687,42 @@ mod tests {
         assert!(nimm_vorbereitung_mit(&t, &v, &b.kopf.id, vorbereitet.as_deref(), seit).unwrap());
         let chat = FreiChat::zum_brett(&v, &b.kopf.id).unwrap();
         assert!(chat.verlauf()[0].frage.contains("[Seite 12]"));
+    }
+
+    /// VH2: two preparations hold a chat each, none is the chat he has open; Go of one takes only
+    /// its own chat over, the other stays apart.
+    #[test]
+    fn preparations_have_chats_of_their_own_and_go_takes_only_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = || Local::now().fixed_offset();
+        let (a, b) = (lauf_tutor(Some("vh2-a")), lauf_tutor(Some("vh2-b")));
+        assert!(Arc::ptr_eq(&a, &lauf_tutor(Some("vh2-a"))));
+        assert!(!Arc::ptr_eq(&a, &b));
+        for (t, frage) in [(&a, "Seite 1"), (&b, "Seite 2")] {
+            let stand = t.frei_stand.load(Ordering::SeqCst);
+            merke(t, &v, stand, jetzt(), frage, "Titel", "m", "a", None).unwrap();
+        }
+        let (chat_a, chat_b) = (vorbereitungs_chat(&a), vorbereitungs_chat(&b));
+        assert!(chat_a.is_some() && chat_a != chat_b);
+
+        let offen = TutorState::default();
+        uebernimm_chat(&offen, &v, Some("vh2-a"), chat_a.as_deref()).unwrap();
+        assert_eq!(vorbereitungs_chat(&offen), chat_a);
+        // The other run is untouched, and a stop reaches only it.
+        assert_eq!(vorbereitungs_chat(&b), chat_b);
+        lauf_beenden("vh2-b");
+        assert!(!Arc::ptr_eq(&b, &lauf_tutor(Some("vh2-b"))));
+        lauf_beenden("vh2-b");
+        // A chat that is not the run's: nothing is taken.
+        let anders = TutorState::default();
+        let fremd = Some(lern_core::Id::new().to_string());
+        let c = lauf_tutor(Some("vh2-c"));
+        uebernimm_chat(&anders, &v, Some("vh2-c"), fremd.as_deref()).unwrap();
+        assert!(vorbereitungs_chat(&anders).is_none());
+        drop(c);
+        lauf_beenden("vh2-c");
     }
 
     /// H5: „Weiter“ of a played section runs past the parts of its step and begins the next step;

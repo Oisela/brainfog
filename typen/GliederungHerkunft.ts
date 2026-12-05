@@ -3,4 +3,4 @@
 /**
  * Where the chapters came from, for the line above them.
  */
-export type GliederungHerkunft = "lesezeichen" | "inhaltsverzeichnis" | "keine";
+export type GliederungHerkunft = "lesezeichen" | "inhaltsverzeichnis" | "modell" | "keine";

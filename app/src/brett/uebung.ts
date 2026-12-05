@@ -52,7 +52,7 @@ export async function uebungImChat(): Promise<void> {
   const z = await uebungApi.imChat().catch(() => null);
   const schluessel = z && JSON.stringify(z);
   // A window open: the line stays unseen, so the next line of the log opens it after.
-  if (schluessel === imChatGesehen || (z && lektionFenster.zustand())) return;
+  if (schluessel === imChatGesehen || (z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
   if (z) lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true });
 }

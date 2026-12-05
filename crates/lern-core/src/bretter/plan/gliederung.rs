@@ -1,13 +1,16 @@
 //! The outline of a PDF source, captured once and kept (QE1): from its bookmarks, else from its
 //! table of contents („Inhalt“, lines „Titel …… Seite“) with the printed pages put onto the PDF's
 //! own. Kept in `gliederungen/<datei>.json` of the vault, so every device has it; a PDF of
-//! another size is captured again. See `docs/format/pdf-quellen.md`, „Gliederung“.
+//! another size or content is captured again. See `docs/format/pdf-quellen.md`, „Gliederung“.
+
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::seiten::{self, Zahl};
 use super::{GliederungHerkunft, LektionGliederung, LektionKapitel};
 use crate::atomic::write_json;
+use crate::pdf_anmerkungen;
 use crate::pdftext::{self, Lesezeichen};
 use crate::quelltext::SeitenText;
 use crate::{Result, Vault};
@@ -27,6 +30,10 @@ struct Gespeichert {
     datei: String,
     /// Size of the PDF in bytes when captured: the same on every device, unlike its time.
     groesse: u64,
+    /// SHA-256 of the PDF when captured (QE2): two PDFs of one size and name are not the same.
+    /// Missing in files kept before, which then count by size alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stand: Option<String>,
     herkunft: GliederungHerkunft,
     kapitel: Vec<LektionKapitel>,
     schema: u32,
@@ -37,16 +44,25 @@ fn pfad(vault: &Vault, datei: &str) -> std::path::PathBuf {
     vault.path(ORDNER).join(format!("{datei}.json"))
 }
 
-/// The kept outline of `datei` if it was captured from a PDF of this size.
+fn stand_von(ort: &Path) -> Option<String> {
+    std::fs::read(ort).ok().map(|b| pdf_anmerkungen::stand(&b))
+}
+
+/// The kept outline of `datei` if it was captured from this PDF at `ort`.
 pub(super) fn gespeichert(
     vault: &Vault,
     datei: &str,
     quelle: &str,
-    groesse: u64,
+    ort: &Path,
 ) -> Option<LektionGliederung> {
     let text = std::fs::read_to_string(pfad(vault, datei)).ok()?;
     let g: Gespeichert = serde_json::from_str(&text).ok()?;
-    (g.schema == SCHEMA && g.groesse == groesse && g.datei == datei).then(|| LektionGliederung {
+    let gleich = g.schema == SCHEMA
+        && g.datei == datei
+        && std::fs::metadata(ort).ok()?.len() == g.groesse
+        // The size is cheap and rules out most; the hash reads the file, so only after it.
+        && g.stand.as_ref().is_none_or(|s| stand_von(ort).as_ref() == Some(s));
+    gleich.then(|| LektionGliederung {
         quelle: quelle.to_string(),
         seiten: g.seiten,
         kapitel: g.kapitel,
@@ -54,16 +70,18 @@ pub(super) fn gespeichert(
     })
 }
 
-/// Keeps a captured outline. Datei IDs are ULIDs, never a path.
+/// Keeps a captured outline of the PDF at `ort`. Datei IDs are ULIDs, never a path.
 pub(super) fn speichern(
     vault: &Vault,
     datei: &str,
-    groesse: u64,
+    ort: &Path,
     g: &LektionGliederung,
 ) -> Result<()> {
+    let bytes = std::fs::read(ort).map_err(crate::error::io(ort))?;
     let wert = serde_json::to_value(Gespeichert {
         datei: datei.to_string(),
-        groesse,
+        groesse: bytes.len() as u64,
+        stand: Some(pdf_anmerkungen::stand(&bytes)),
         herkunft: g.herkunft,
         kapitel: g.kapitel.clone(),
         schema: SCHEMA,

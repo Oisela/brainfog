@@ -156,27 +156,48 @@ function schneidet(p: [number, number], q: [number, number], k: Kiste): boolean 
  * The way of an arrow that stays, from box `a` to box `b`, as points (rule 2 of drawing, 0.7):
  * straight from edge to edge; if that runs through a tile in `andere`, around the outside of all
  * that is in the way, on the nearer side (above or below for a way that goes sideways, else left
- * or right).
+ * or right). A way around that itself runs through another tile takes that tile into the detour
+ * (BL1: the arrow ran under a tile on its way round); if one side stays blocked, the other side
+ * and the other direction are tried before the first way is kept.
  */
-// shortcut: the way around is not checked against tiles beside the ones in the way; upgrade to a
-// real search if arrows still cross text on full boards.
 export function umweg(a: Kiste, b: Kiste, andere: Kiste[], luft = EINHEIT): [number, number][] {
   const p = randpunkt(a, mitte(b)), q = randpunkt(b, mitte(a));
-  const h = huelle(andere.filter((k) => schneidet(p, q, k)));
-  if (!h) return [p, q];
+  const direkt = andere.filter((k) => schneidet(p, q, k));
+  if (!direkt.length) return [p, q];
   const [ax, ay] = mitte(a), [bx, by] = mitte(b);
-  const [x0, x1, y0, y1] = [h.x - luft, h.x + h.b + luft, h.y - luft, h.y + h.h + luft];
-  const naeher = (m: number, lo: number, hi: number) => (Math.abs(m - lo) <= Math.abs(m - hi) ? lo : hi);
-  let ecken: [number, number][];
-  if (Math.abs(bx - ax) >= Math.abs(by - ay)) {
-    const y = naeher((ay + by) / 2, y0, y1);
-    ecken = ax <= bx ? [[x0, y], [x1, y]] : [[x1, y], [x0, y]];
-  } else {
-    const x = naeher((ax + bx) / 2, x0, x1);
-    ecken = ay <= by ? [[x, y0], [x, y1]] : [[x, y1], [x, y0]];
-  }
-  return [randpunkt(a, ecken[0]), ...ecken, randpunkt(b, ecken[1])];
+  const waagrecht = Math.abs(bx - ax) >= Math.abs(by - ay);
+  const quer = (w: [number, number][]) => andere.filter((k) => w.slice(1).some((e, i) => schneidet(w[i], e, k)));
+  // `waagr`: the way runs along x past the tiles above (side 0) or below (side 1); the other way round for a steep one.
+  const versuch = (waagr: boolean, seite: 0 | 1): { weg: [number, number][]; frei: boolean } => {
+    let im = direkt;
+    for (let n = 0; ; n++) {
+      const h = huelle(im)!;
+      const [x0, x1, y0, y1] = [h.x - luft, h.x + h.b + luft, h.y - luft, h.y + h.h + luft];
+      let ecken: [number, number][];
+      if (waagr) {
+        const y = seite ? y1 : y0;
+        ecken = ax <= bx ? [[x0, y], [x1, y]] : [[x1, y], [x0, y]];
+      } else {
+        const x = seite ? x1 : x0;
+        ecken = ay <= by ? [[x, y0], [x, y1]] : [[x, y1], [x, y0]];
+      }
+      const weg: [number, number][] = [randpunkt(a, ecken[0]), ...ecken, randpunkt(b, ecken[1])];
+      const mehr = quer(weg).filter((k) => !im.includes(k));
+      // Each round takes one more tile in, so this ends.
+      if (!mehr.length || n > andere.length) return { weg, frei: !mehr.length };
+      im = [...im, ...mehr];
+    }
+  };
+  const naeher = (m: number, lo: number, hi: number) => (Math.abs(m - lo) <= Math.abs(m - hi) ? 0 : 1);
+  const h = huelle(direkt)!;
+  const erste = waagrecht ? naeher((ay + by) / 2, h.y - luft, h.y + h.h + luft) : naeher((ax + bx) / 2, h.x - luft, h.x + h.b + luft);
+  const folge: [boolean, 0 | 1][] = [[waagrecht, erste], [waagrecht, erste ? 0 : 1], [!waagrecht, 0], [!waagrecht, 1]];
+  const alle = folge.map(([w, s]) => versuch(w, s));
+  return (alle.find((v) => v.frei) ?? alle[0]).weg;
 }
+
+/** The feedback flag sits just outside a tile at its top right (feedback-knopf.css); a label keeps off it (BL1). */
+export const flagge = (k: Kiste): Kiste => ({ x: k.x + k.b, y: k.y - 22, b: 32, h: 22 });
 
 /**
  * Where the label of a connection goes (rule 2 of drawing, 0.7; test Z1: "−TS" lay on a formula):
@@ -217,6 +238,9 @@ export function beschriftung(p: [number, number], q: [number, number], [b, h]: [
 }
 
 /** Kinds that take their place: nothing the tutor laid lies on one of them. */
+/** Least room between two tiles (BL1): arrows and their labels need it. */
+export const ABSTAND_MIN = 32;
+
 export const KACHEL = new Set(["text", "formel", "zeile", "rechnung", "graph", "tabelle", "dreid", "ausschnitt", "frage", "lektion", "tafel", "applet", "bild", "pdf"]);
 
 /** How far the frame of a sketch reaches past what it holds, its title in the top (world pixels; the core keeps `platz.rs::KOPF`, `RAND` free). */
@@ -244,14 +268,16 @@ export const umSkizze = (k: Kiste): Kiste => ({
  */
 // shortcut: an arrow or frame laid before a tile was pushed does not follow it; upgrade if that
 // still shows once the tutor places by the shown boxes.
-export function entzerre(teile: { id: string; art: string; wer?: string; an?: string; kiste: Kiste }[], luft = 2 * EINHEIT): Map<string, [number, number]> {
-  const liegt: Kiste[] = [];
+export function entzerre(teile: { id: string; art: string; wer?: string; an?: string; kiste: Kiste }[], luft = ABSTAND_MIN): Map<string, [number, number]> {
+  const liegt: { k: Kiste; art: string }[] = [];
   const schub = new Map<string, [number, number]>();
   const glieder = new Map<string, Kiste[]>();
   for (const t of teile) if (t.an) glieder.set(t.an, [...(glieder.get(t.an) ?? []), t.kiste]);
-  // A hair of overlap is none: boxes that only touch stay.
-  const auf = (a: Kiste, b: Kiste) => a.x < b.x + b.b - 2 && b.x < a.x + a.b - 2 && a.y < b.y + b.h - 2 && b.y < a.y + a.h - 2;
-  const weiter = (von: number, bis: number) => von + Math.ceil((bis + luft - von) / EINHEIT) * EINHEIT;
+  // A hair of overlap is none, and so is less than `luft` between two tiles. Lines of one calculation
+  // (`zeile`) stand close by design: they only must not overlap.
+  const auf = (a: Kiste, b: Kiste, l: number) => a.x < b.x + b.b + l - 2 && b.x < a.x + a.b + l - 2 && a.y < b.y + b.h + l - 2 && b.y < a.y + a.h + l - 2;
+  const lueck = (x: string, y: string) => (x === "zeile" || y === "zeile" ? 0 : luft);
+  const weiter = (von: number, bis: number, l: number) => von + Math.ceil((bis + Math.max(l, 2 * EINHEIT) - von) / EINHEIT) * EINHEIT;
   for (const t of teile) {
     if (t.an) {
       const d = schub.get(t.an);
@@ -263,13 +289,14 @@ export function entzerre(teile: { id: string; art: string; wer?: string; an?: st
     const kiste = skizze ? umSkizze(huelle([t.kiste, ...(glieder.get(t.id) ?? [])])!) : t.kiste;
     const k = { ...kiste };
     // Each push clears one more tile and only goes right or down, so this ends after at most all of them.
-    for (let im: Kiste | undefined; (im = liegt.find((l) => auf(k, l))); ) {
+    for (let im: { k: Kiste; art: string } | undefined; (im = liegt.find((l) => auf(k, l.k, lueck(t.art, l.art)))); ) {
+      const l = lueck(t.art, im.art);
       // Beside it: it starts further left and reaches less far into this one sideways than downwards.
-      if (im.x < k.x && im.x + im.b - k.x < im.y + im.h - k.y) k.x = weiter(kiste.x, im.x + im.b);
-      else k.y = weiter(kiste.y, im.y + im.h);
+      if (im.k.x < k.x && im.k.x + im.k.b - k.x < im.k.y + im.k.h - k.y) k.x = weiter(kiste.x, im.k.x + im.k.b, l);
+      else k.y = weiter(kiste.y, im.k.y + im.k.h, l);
     }
     if (k.x !== kiste.x || k.y !== kiste.y) schub.set(t.id, [k.x - kiste.x, k.y - kiste.y]);
-    liegt.push(k);
+    liegt.push({ k, art: t.art });
   }
   return schub;
 }

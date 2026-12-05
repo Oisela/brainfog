@@ -584,7 +584,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     ]);
   });
 
-  it("closed after Los without Go, the board before is opened again once the preparation has let go (K4, S2)", async () => {
+  it("closed after Los without Go, the board and chat he has open stay as they are (VH2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
@@ -616,14 +616,19 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(lektionFenster.klein()).toBe(true);
     expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
     await klick("Abbrechen");
-    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    // VH2: the run has a chat of its own; putting it away ends that one, never the chat he has open.
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
     await act(async () => knopf("×").click());
     expect(lektionFenster.zustand()).toBeNull();
     await act(async () => {
       haelt = false;
       endet("abgebrochen");
     });
-    await vi.waitFor(() => expect(geoeffnet).toEqual(["ALT"]));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(geoeffnet).toEqual([]);
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+    expect(aufrufe("tutor_frei_leeren")).toEqual([]);
   });
 
   it("a question back instead of a plan is asked in the window, and his answer prepares again (LZ1, 9)", async () => {
@@ -768,7 +773,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       expect(document.body.textContent).toContain("Anderer Anbieter");
 
       await klick("Abbrechen");
-      expect(aufrufe("tutor_frei_abbrechen").length).toBeGreaterThanOrEqual(1);
+      expect(aufrufe("tutor_vorbereitung_weg").length).toBeGreaterThanOrEqual(1);
       expect(document.body.textContent).not.toContain("wartet auf Anbieter");
 
       // Start again and test "Anderer Anbieter" after 60 s.
@@ -784,7 +789,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
-  it("unmounted mid-Los (view switched), it aborts and opens the board before like closing does", async () => {
+  it("unmounted mid-Los (view switched), it ends its own run and touches neither board nor chat (VH2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
@@ -813,15 +818,18 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     act(() => root.unmount());
     root = createRoot(ziel);
     expect(lektionFenster.zustand()).toBeNull();
-    expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
     await act(async () => {
       haelt = false;
       endet("abgebrochen");
     });
-    await vi.waitFor(() => expect(geoeffnet).toEqual(["ALT"]));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(geoeffnet).toEqual([]);
+    expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+    expect(aufrufe("tutor_frei_leeren")).toEqual([]);
   });
 
-  it("closed after Los without Go and without a board before, the chat of the preparation is left", async () => {
+  it("closed after Los without Go and without a board before, the chat he has open is not emptied (VH2)", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
     befehle.tutor_lektion_vorbereiten = () => ({
@@ -841,9 +849,10 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Los");
     // Ready: „Abbrechen“ throws the preparation away and closes.
     await klick("Abbrechen");
-    await vi.waitFor(() =>
-      expect(aufrufe("tutor_frei_leeren")).toHaveLength(1),
-    );
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    // The run had its own chat: the one he works in (after the Go of another run) stays as it is.
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(aufrufe("tutor_frei_leeren")).toEqual([]);
     expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
   });
 
