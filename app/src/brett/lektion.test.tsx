@@ -394,7 +394,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(knopf("Los")).toBeDefined();
     await klick("Los");
     expect(document.querySelector(".lektion-schritt.laeuft")).not.toBeNull();
-    expect(knopf("Los").disabled).toBe(true);
+    // MN1: while it runs, Los becomes „Minimieren“, with the hint that it goes on.
+    expect(knopf("Minimieren").disabled).toBe(false);
+    expect(document.body.textContent).toContain("Läuft weiter, ich sage Bescheid.");
     expect(aufrufe("tutor_lektion_vorbereiten")[0].wunsch).toEqual({
       cortex: "T3",
       quellen: ["D1"],
@@ -651,8 +653,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
-    // The cross only puts the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
-    await act(async () => knopf("×").click());
+    // The cross and „Minimieren“ (MN1) only put the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
+    await klick("Minimieren");
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
     expect(lektionFenster.klein()).toBe(true);
     expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });

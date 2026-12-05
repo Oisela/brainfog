@@ -615,14 +615,17 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   : lauf.v,
               ),
           }
-        : {
-            text: "Los",
-            aus: liest || ohneZiel,
-            tu: () => {
-              setWeg(false);
-              void los(wunschLos);
-            },
-          };
+        : lauf?.art === "liest"
+          ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
+            { text: "Minimieren", aus: false, tu: ablegen }
+          : {
+              text: "Los",
+              aus: liest || ohneZiel,
+              tu: () => {
+                setWeg(false);
+                void los(wunschLos);
+              },
+            };
 
   const zusammen = [
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
@@ -920,7 +923,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {lauf.art === "liest" && (
                     <>
                       <p className="lektion-weiter">
-                        Du kannst das Fenster schließen, er arbeitet weiter. Oben in der Leiste holst du es zurück.
+                        Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.
                       </p>
                       <p className="gedaempft lektion-live">
                         {lauf.text.length > 0 && stilleSek < 2
