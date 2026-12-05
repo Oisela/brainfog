@@ -340,6 +340,15 @@ pub struct PlanStand {
     pub fertig: bool,
     /// Of an exercise: „ich rechne selbst“ (else „nur zeigen“), newest of `wb_plan` and `wb_selbst`.
     pub selbst: bool,
+    /// LK3: the goal of the lesson's sketch, for the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ziel: Option<String>,
+    /// LK3: how the probe went (`allein`, `mit_hilfe`, `offen`), computed from the log; none until
+    /// the probe was asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ziel_stand: Option<String>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -1723,15 +1732,35 @@ pub(super) fn haengen_zeile(vault: &Vault, brett: &str) -> Result<String> {
         [] => "nichts".to_string(),
         _ => l.join("; "),
     };
+    // LK3: the goal of the sketch and how the probe went; `abschluss_festhalten` keeps it.
+    let ziel = match (ziel_stand(vault, brett)?, skizzen_ziel(vault, brett)?) {
+        (Some(st), Some(z)) => format!(
+            " Ziel der Lektion „{z}“: {}.",
+            match st {
+                "allein" => "erreicht, die Probe allein geschafft",
+                "mit_hilfe" => "mit Hilfe erreicht",
+                _ => "noch nicht erreicht",
+            }
+        ),
+        _ => String::new(),
+    };
     Ok(format!(
         "\nWas hängen blieb, aus seinen Antworten gerechnet (so hält es \
          `abschluss_festhalten` fest; für `teil` `falsch` nur was hier unter Mit Hilfe oder \
          Noch offen steht, sonst nichts — keine erfundenen Fallen): Allein: {}. Mit Hilfe: {}. \
-         Noch offen: {}.",
+         Noch offen: {}.{ziel}",
         zeile(&h.allein),
         zeile(&h.mit_hilfe),
         zeile(&h.offen)
     ))
+}
+
+/// The goal line of the lesson's sketch on `brett`, if it has one.
+fn skizzen_ziel(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    Ok(lauf(vault, brett)?
+        .and_then(|l| l.skizze)
+        .map(|k| k.ziel)
+        .filter(|z| !z.is_empty()))
 }
 
 fn schluss(vault: &Vault, brett: &str, l: &Lauf) -> Result<String> {
@@ -1745,9 +1774,9 @@ fn schluss(vault: &Vault, brett: &str, l: &Lauf) -> Result<String> {
         .and_then(|k| k.probe.as_deref())
         .map_or(String::new(), |p| {
             format!(
-                "Stell vorher die Probe der Lehrskizze als eine Frage an ihn (`frage_stellen`, \
-                 `form` „kontrollfrage“ oder `frage_offen`): „{p}“. Zusammengefasst wird erst \
-                 nach seiner Antwort. "
+                "Stell vorher die Probe der Lehrskizze als eine Frage an ihn (`frage_stellen` mit \
+                 `form` „probe“ oder `frage_offen` mit `probe` true): „{p}“. Zusammengefasst \
+                 wird erst nach seiner Antwort. "
             )
         });
     Ok(format!("{probe}{ENDE}{}", haengen_zeile(vault, brett)?))
@@ -1851,6 +1880,82 @@ pub struct HaengenBlieb {
     pub offen: Vec<String>,
 }
 
+/// How well he knew one question (Z2b-K), the same for the lists of „Was hängen blieb“ and LK3.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stufe {
+    Allein,
+    MitHilfe,
+    Offen,
+}
+
+fn log_zu<'a>(
+    log: &'a [Map<String, Value>],
+    art: &str,
+    frage: Option<&Value>,
+) -> impl Iterator<Item = &'a Map<String, Value>> {
+    let (art, frage) = (art.to_string(), frage.cloned());
+    log.iter().filter(move |e| {
+        e.get("art").and_then(Value::as_str) == Some(art.as_str())
+            && e.get("frage") == frage.as_ref()
+    })
+}
+
+/// A multiple-choice question: right at the first try `allein`, right later `mit_hilfe`.
+fn stufe_wahl(log: &[Map<String, Value>], frage: &Map<String, Value>) -> Stufe {
+    let erst = log_zu(log, "wb_frage_beantwortet", frage.get("frage"))
+        .position(|a| a.get("richtig") == Some(&json!(true)));
+    match erst {
+        Some(0) => Stufe::Allein,
+        Some(_) => Stufe::MitHilfe,
+        None => Stufe::Offen,
+    }
+}
+
+/// An open question by its judgements: all `allein`, any `nachfrage` `mit_hilfe`, any
+/// `korrigiert` or none `offen`.
+fn stufe_offen(log: &[Map<String, Value>], frage: &Map<String, Value>) -> Stufe {
+    let urteile: Vec<&str> = log_zu(log, "wb_frage_bewertet", frage.get("frage"))
+        .filter_map(|b| b.get("urteil")?.as_str())
+        .collect();
+    if urteile.is_empty() || urteile.contains(&"korrigiert") {
+        Stufe::Offen
+    } else if urteile.contains(&"nachfrage") {
+        Stufe::MitHilfe
+    } else {
+        Stufe::Allein
+    }
+}
+
+/// LK3: how he did the probe of the lesson's sketch on `brett`: `allein`, `mit_hilfe` or `offen`,
+/// computed from the log, never stored. `None` without a lesson, a sketch or a probe question
+/// asked yet (`form` „probe“ at `frage_stellen`, `probe` at `frage_offen`); the last one counts.
+pub fn ziel_stand(vault: &Vault, brett: &str) -> Result<Option<&'static str>> {
+    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf != "frei" && l.skizze.is_some()) else {
+        return Ok(None);
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let probe = log.iter().rev().find(|e| {
+        e.get("plan") == Some(&json!(l.plan))
+            && match e.get("art").and_then(Value::as_str) {
+                Some("wb_frage") => e.get("form") == Some(&json!("probe")),
+                Some("wb_frage_offen") => e.get("probe") == Some(&json!(true)),
+                _ => false,
+            }
+    });
+    Ok(probe.map(|p| {
+        let stufe = if p.get("art") == Some(&json!("wb_frage")) {
+            stufe_wahl(&log, p)
+        } else {
+            stufe_offen(&log, p)
+        };
+        match stufe {
+            Stufe::Allein => "allein",
+            Stufe::MitHilfe => "mit_hilfe",
+            Stufe::Offen => "offen",
+        }
+    }))
+}
+
 /// What stuck in the lesson or exercise on `brett`, computed from his answers in the log since
 /// its `wb_plan`, never from the tutor's memory (Z2: over the API he saw none of 24 answers).
 /// A question (not those at the start) right at the first try is `allein`, right later
@@ -1885,27 +1990,18 @@ pub fn haengen_blieb(vault: &Vault, brett: &str) -> Result<Option<HaengenBlieb>>
         let text = e.get("text").and_then(Value::as_str).unwrap_or_default();
         let (liste, text) = match art(e) {
             "wb_frage" if e.get("form") != Some(&json!("einstieg")) => {
-                let erst = zu(log, "wb_frage_beantwortet", e.get("frage"))
-                    .iter()
-                    .position(|a| a.get("richtig") == Some(&json!(true)));
-                let liste = match erst {
-                    Some(0) => &mut h.allein,
-                    Some(_) => &mut h.mit_hilfe,
-                    None => &mut h.offen,
+                let liste = match stufe_wahl(log, e) {
+                    Stufe::Allein => &mut h.allein,
+                    Stufe::MitHilfe => &mut h.mit_hilfe,
+                    Stufe::Offen => &mut h.offen,
                 };
                 (liste, text.to_string())
             }
             "wb_frage_offen" => {
-                let urteile: Vec<&str> = zu(log, "wb_frage_bewertet", e.get("frage"))
-                    .iter()
-                    .filter_map(|b| b.get("urteil")?.as_str())
-                    .collect();
-                let liste = if urteile.is_empty() || urteile.contains(&"korrigiert") {
-                    &mut h.offen
-                } else if urteile.contains(&"nachfrage") {
-                    &mut h.mit_hilfe
-                } else {
-                    &mut h.allein
+                let liste = match stufe_offen(log, e) {
+                    Stufe::Allein => &mut h.allein,
+                    Stufe::MitHilfe => &mut h.mit_hilfe,
+                    Stufe::Offen => &mut h.offen,
                 };
                 (liste, text.to_string())
             }
@@ -2600,12 +2696,16 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             }
         })
         .collect();
+    let ziel = l.skizze.as_ref().map(|k| k.ziel.clone());
+    let ziel_stand = ziel_stand(vault, brett)?.map(str::to_string);
     Ok(Some(PlanStand {
         plan: l.plan,
         ablauf: l.ablauf,
         schritte,
         fertig,
         selbst: l.selbst,
+        ziel,
+        ziel_stand,
     }))
 }
 

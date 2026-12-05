@@ -339,7 +339,7 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[
             KACHEL,
-            ("form", F::Wahl(&["kontrollfrage", "einstieg"])),
+            ("form", F::Wahl(&["kontrollfrage", "einstieg", "probe"])),
             PLAN,
             ("nachsehen", F::Eigen),
         ],
@@ -452,7 +452,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("form", F::Wahl(FRAGE_FORMEN)),
             TEXT,
         ],
-        &[("punkte", F::Texte), KACHEL, PLAN],
+        // LK3: `probe` marks the sketch's test; its form stays one of the three open ones.
+        &[("punkte", F::Texte), KACHEL, PLAN, ("probe", F::Bool)],
     ),
     (
         "wb_frage_bewertet",
@@ -489,7 +490,12 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("mit_hilfe", F::Texte),
             ("offen", F::Texte),
         ],
-        &[("gedankenbild", F::Text(MAX_TEXT)), PLAN],
+        // LK3: how he did the probe of the sketch, computed by the core (`plan::ziel_stand`).
+        &[
+            ("gedankenbild", F::Text(MAX_TEXT)),
+            PLAN,
+            ("ziel", F::Wahl(&["allein", "mit_hilfe", "offen"])),
+        ],
     ),
     (
         "wb_aufgeraeumt",
