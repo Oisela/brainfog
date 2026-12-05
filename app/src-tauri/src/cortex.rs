@@ -10,7 +10,7 @@ use lern_core::stufen::{
 };
 use lern_core::Error;
 use lern_core::Id;
-use lern_core::{bearbeiten, heute, pause, themenbloecke, uebersicht};
+use lern_core::{bearbeiten, heute, lehrhinweise, pause, themenbloecke, uebersicht};
 use serde::Serialize;
 use tauri::State;
 
@@ -23,6 +23,9 @@ pub struct CortexThema {
     pub thema: ThemaWichtigkeit,
     /// The start of a task of this topic was found alone at least once.
     pub anfang: bool,
+    /// KW8b: where it caught before on this topic (his questions on side tiles, redrawn tiles),
+    /// from the logs of the whiteboards, at most three, newest first; computed in the core.
+    pub hakte: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,12 +61,15 @@ pub fn themen_am(
         tage_bis,
         ..stufen::bereit_aus(&muss, &stand)
     };
+    // One pass over the logs of the whiteboards for all topics.
+    let mut hakte = lehrhinweise::hakte_alle(&vault);
     let themen = themen
         .into_iter()
         .map(|t| {
             let s = t.thema.parse::<Id>().ok().and_then(|id| stand.thema(id));
             CortexThema {
                 anfang: s.is_some_and(|s| s.anfang.allein > 0),
+                hakte: hakte.remove(&t.thema),
                 thema: t,
             }
         })
