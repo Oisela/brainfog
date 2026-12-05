@@ -37,6 +37,7 @@ mod blatt;
 mod cortex;
 mod dateien;
 mod kette;
+mod lektionen_archiv;
 mod leseplan;
 mod plan_seite;
 mod tagesgrenze;
@@ -1837,6 +1838,8 @@ pub fn run() {
             cortex::themen_bloecke,
             cortex::fach_farbe_setzen,
             cortex::fach_pause_setzen,
+            lektionen_archiv::lektionen_archiv_liste,
+            lektionen_archiv::lektionen_archivieren,
             cortex::behaltensraten_lesen,
             cortex::behaltensraten_setzen,
             cortex::grenze_je_tag_lesen,

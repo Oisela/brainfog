@@ -62,6 +62,7 @@ import { CortexThemen } from "../cortex/CortexThemen";
 import { blattKapitel } from "../cortex/aufgaben";
 import { CortexUebersicht } from "../cortex/CortexUebersicht";
 import { FachKopf, FachThemen } from "../cortex/FachThemen";
+import { LektionenArchiv } from "../cortex/LektionenArchiv";
 import { fachPauseSetzen, themenBloecke, type ThemenBlock } from "../cortex/fachApi";
 import {
   hatFortschritt,
@@ -652,6 +653,9 @@ export function FachAnsicht({
       )}
       {zeigeReiter === "stufen" && mitStufen && <StufenBalken themen={fach.themen} />}
 
+      {zeigeReiter === "themen" && (
+        <LektionenArchiv fach={fach.id} themen={bloecke ?? []} onGeaendert={() => setBlattStand((n) => n + 1)} />
+      )}
       {zeigeReiter === "themen" ? (
         bloecke ? (
           <FachThemen
