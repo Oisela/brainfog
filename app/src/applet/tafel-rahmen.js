@@ -4,6 +4,91 @@
 (function () {
   "use strict";
   var meta = window.__APPLET_META__ || {};
+  // A tafel animation may only hold itself up (idea "Tafel-Animationen dürfen die App nicht
+  // ausbremsen"): the page shares the app's process, so a drawing loop that needs too long per frame
+  // freezes the whole window. Its `requestAnimationFrame` callbacks run at most 30 times a second;
+  // a frame that takes long, or three heavy ones in a row, pauses the tafel with "Tafel pausiert"
+  // and a button "Weiter". Timers (`setInterval`) are not watched: only what draws per frame is.
+  var echtRaf = typeof window.requestAnimationFrame === "function" ? window.requestAnimationFrame.bind(window) : null;
+  var MIN_ABSTAND_MS = 33;
+  // One frame this long pauses at once; shorter than that only when it repeats.
+  var SEHR_LANG_MS = 800;
+  var LANG_MS = 120;
+  var LANG_IN_FOLGE = 3;
+  if (echtRaf) {
+    var wartend = [];
+    var naechsteNr = 1;
+    var getaktet = false;
+    var pausiert = false;
+    var letzterLauf = -Infinity;
+    var langInFolge = 0;
+    var pauseBox = null;
+    var jetztMs = function () {
+      return typeof performance === "object" && performance.now ? performance.now() : Date.now();
+    };
+    var planeTakt = function () {
+      if (getaktet || pausiert || !wartend.length) return;
+      getaktet = true;
+      echtRaf(takt);
+    };
+    var pausiere = function () {
+      pausiert = true;
+      if (!document.body || pauseBox) return;
+      pauseBox = document.createElement("div");
+      pauseBox.className = "tafel-pause";
+      pauseBox.setAttribute("role", "status");
+      var text = document.createElement("span");
+      text.textContent = "Tafel pausiert: Ein Bild braucht zu lange.";
+      var weiter = document.createElement("button");
+      weiter.type = "button";
+      weiter.textContent = "Weiter";
+      weiter.addEventListener("click", function () {
+        pauseBox.remove();
+        pauseBox = null;
+        pausiert = false;
+        langInFolge = 0;
+        letzterLauf = -Infinity;
+        planeTakt();
+      });
+      pauseBox.appendChild(text);
+      pauseBox.appendChild(weiter);
+      document.body.appendChild(pauseBox);
+    };
+    var takt = function (jetzt) {
+      getaktet = false;
+      if (pausiert) return;
+      if (jetzt - letzterLauf < MIN_ABSTAND_MS) return planeTakt();
+      letzterLauf = jetzt;
+      var liste = wartend;
+      wartend = [];
+      var start = jetztMs();
+      liste.forEach(function (e) {
+        try {
+          e.fn(jetzt);
+        } catch (err) {
+          // As the browser does: reported, the other callbacks still run.
+          setTimeout(function () {
+            throw err;
+          });
+        }
+      });
+      var dauer = jetztMs() - start;
+      langInFolge = dauer > LANG_MS ? langInFolge + 1 : 0;
+      if (dauer > SEHR_LANG_MS || langInFolge >= LANG_IN_FOLGE) pausiere();
+      planeTakt();
+    };
+    window.requestAnimationFrame = function (fn) {
+      var nr = naechsteNr++;
+      wartend.push({ nr: nr, fn: fn });
+      planeTakt();
+      return nr;
+    };
+    window.cancelAnimationFrame = function (nr) {
+      wartend = wartend.filter(function (e) {
+        return e.nr !== nr;
+      });
+    };
+  }
   // Show script/runtime errors visibly inside the tile instead of leaving a blank area (0.7, Z4-A, point 23).
   function zeigeFehler(text) {
     if (!document.body) return;
@@ -210,7 +295,7 @@
   function plane() {
     if (geplant) return;
     geplant = true;
-    requestAnimationFrame(passeEin);
+    (echtRaf || window.requestAnimationFrame)(passeEin);
   }
   window.addEventListener("resize", plane);
   // The page's own script builds its parts after this one runs. Only new or removed elements: a
