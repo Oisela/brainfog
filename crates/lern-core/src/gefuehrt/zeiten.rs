@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::{Rundenzeit, ORDNER};
+use super::{Aufrufzeit, Rundenzeit, ORDNER};
 use crate::{log, Result, Vault};
 
 /// One part with its count, median and 90th percentile.
@@ -71,10 +71,25 @@ pub fn auswerten(vault: &Vault, letzte: usize) -> Result<Zeiten> {
     Ok(rechnen(&zuege))
 }
 
+/// End of the first `brett_block` that was not refused, with the tools before it in its round.
+fn erste_kachel(runden: &[Rundenzeit]) -> Option<u64> {
+    runden.iter().find_map(|r| {
+        let mut bis = u64::from(r.ende_ms);
+        for w in &r.werkzeuge {
+            bis += u64::from(w.dauer_ms);
+            if w.werkzeug == "brett_block" && !w.abgelehnt {
+                return Some(bis);
+            }
+        }
+        None
+    })
+}
+
 fn rechnen(zuege: &[&Map<String, Value>]) -> Zeiten {
     let mut mit = Vec::new();
     let mut ohne = Vec::new();
     let mut wort = Vec::new();
+    let mut kachel = Vec::new();
     let mut modell = Vec::new();
     let mut kontext = Vec::new();
     let mut aus = Vec::new();
@@ -95,6 +110,16 @@ fn rechnen(zuege: &[&Map<String, Value>]) -> Zeiten {
             .get("runden")
             .and_then(|r| serde_json::from_value(r.clone()).ok())
             .unwrap_or_default();
+        // A line from before TW2 has no `erste_kachel_ms`: the first block stood once its call ran.
+        let aufrufe: Vec<Aufrufzeit> = e
+            .get("aufrufe")
+            .and_then(|r| serde_json::from_value(r.clone()).ok())
+            .unwrap_or_default();
+        kachel.extend(
+            zahl(e, "erste_kachel_ms")
+                .or_else(|| erste_kachel(&runden))
+                .or_else(|| super::erste_kachel(&aufrufe).map(u64::from)),
+        );
         for r in runden {
             let ms = u64::from(r.ende_ms.saturating_sub(r.start_ms));
             modell.push(ms);
@@ -116,6 +141,7 @@ fn rechnen(zuege: &[&Map<String, Value>]) -> Zeiten {
         teil("Zug mit Werkzeug", mit),
         teil("Zug ohne Werkzeug", ohne),
         teil("Erstes Wort", wort),
+        teil("Erste Kachel", kachel),
         teil("Modell je Aufruf", modell),
     ]
     .into_iter()
@@ -183,10 +209,11 @@ mod tests {
              "werkzeuge": [{"werkzeug": "suche", "dauer_ms": 7_000}]},
             {"start_ms": 19_000, "ende_ms": 58_000, "kontext_tokens": 78_000, "aus_tokens": 4_500,
              "werkzeuge": [{"werkzeug": "brett_block", "dauer_ms": 50, "abgelehnt": true}]},
-            {"start_ms": 58_000, "ende_ms": 73_000, "kontext_tokens": 83_000, "aus_tokens": 2_100},
+            {"start_ms": 58_000, "ende_ms": 73_000, "kontext_tokens": 83_000, "aus_tokens": 2_100,
+             "werkzeuge": [{"werkzeug": "brett_block", "dauer_ms": 500}]},
         ]});
         let b = json!({"art": "tutor_nachricht", "rolle": "tutor", "dauer_ms": 5_000,
-            "erstes_wort_ms": 4_000, "werkzeug_runden": 0});
+            "erstes_wort_ms": 4_000, "werkzeug_runden": 0, "erste_kachel_ms": 3_000});
         let z = rechnen(&[a.as_object().unwrap(), b.as_object().unwrap()]);
         assert_eq!(z.zuege, 2);
         let von = |n: &str| z.teile.iter().find(|t| t.name == n).cloned().unwrap();
@@ -199,6 +226,9 @@ mod tests {
         let m = von("Modell je Aufruf");
         assert_eq!((m.anzahl, m.median, m.p90), (3, 15_000, 39_000));
         assert_eq!(von("Werkzeug suche").median, 7_000);
+        // Measured (TW2) or, before, the end of the first block that was not refused.
+        let k = von("Erste Kachel");
+        assert_eq!((k.anzahl, k.median, k.p90), (2, 3_000, 73_500));
         assert_eq!((z.abgelehnt_ms, z.modell_ms), (39_000, 66_000));
         assert_eq!(z.tokens[0].median, 78_000);
         assert!(tabelle(&z).contains("39.0 s von 66.0 s (59 %)"));

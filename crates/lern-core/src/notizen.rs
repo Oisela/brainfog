@@ -91,6 +91,56 @@ pub struct NotizSeite {
     pub knoten: Vec<Id>,
 }
 
+/// The title a page without a title still has (`notizen::anlegen_in` with this name, as the app
+/// creates a page); the first words of the text replace it.
+pub const OHNE_TITEL: &str = "Ohne Titel";
+
+/// The title of a page from its own text (ST2): the first Markdown heading (`# …`, any level),
+/// else the first line with words, without list and quote marks. `None` for an empty text. Cut at
+/// a word like a thought's title when it is long. Program, not model, and no field of its own:
+/// Markdown has headings.
+pub fn titel_aus_text(text: &str) -> Option<String> {
+    let mut im_code = false;
+    let mut erste_zeile = None;
+    for zeile in text.lines().map(str::trim) {
+        if zeile.starts_with("```") || zeile.starts_with("~~~") {
+            im_code = !im_code;
+            continue;
+        }
+        if im_code || zeile.is_empty() {
+            continue;
+        }
+        let ohne = zeile.trim_start_matches('#');
+        let ebene = zeile.len() - ohne.len();
+        if (1..=6).contains(&ebene) && ohne.starts_with(char::is_whitespace) {
+            let titel = ohne.trim().trim_end_matches('#').trim();
+            if !titel.is_empty() {
+                return Some(gekuerzt(titel));
+            }
+            continue;
+        }
+        if erste_zeile.is_none() {
+            let wort = zeile.trim_start_matches(['>', '-', '*', '+', ' ']).trim();
+            if !wort.is_empty() {
+                erste_zeile = Some(wort.to_string());
+            }
+        }
+    }
+    erste_zeile.map(|z| gekuerzt(&z))
+}
+
+fn gekuerzt(satz: &str) -> String {
+    if satz.chars().count() <= GEDANKE_TITEL_MAX {
+        return satz.to_string();
+    }
+    let schnitt: String = satz.chars().take(GEDANKE_TITEL_MAX).collect();
+    let ende = schnitt
+        .rfind(char::is_whitespace)
+        .filter(|&e| e > 0)
+        .unwrap_or(schnitt.len());
+    format!("{}…", schnitt[..ende].trim_end())
+}
+
 /// What saving did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -566,6 +616,22 @@ pub fn speichern(vault: &Vault, id: Id, text: &str, stand: &str) -> Result<Notiz
     if neu != roh {
         write_atomic(&path, neu.as_bytes())?;
     }
+    // ST2: the title follows the text while it is still the one the text gave (or none yet). A title
+    // he gave by hand, or a thought's, differs from it and stays.
+    let alt = doc.get_str("titel").unwrap_or_default().trim();
+    let folgt = alt.is_empty()
+        || alt == OHNE_TITEL
+        || titel_aus_text(&body_lf(&doc)).as_deref() == Some(alt);
+    if let Some(titel) = titel_aus_text(&text).filter(|t| folgt && t != alt) {
+        if let Ok((yaml, titel)) = bearbeiten::titel_yaml(&titel) {
+            setze_zeilen(
+                &path,
+                &[("titel", Some((yaml, Value::String(titel))))],
+                false,
+                false,
+            )?;
+        }
+    }
     let neue = neue_knoten(vault, &doc, &text)?;
     let mut knoten = ids(&doc, "knoten");
     if !neue.is_empty() {
@@ -745,15 +811,7 @@ pub fn gedanke_titel(text: &str) -> String {
     if satz.is_empty() {
         return "Gedanke".to_string();
     }
-    if satz.chars().count() <= GEDANKE_TITEL_MAX {
-        return satz.to_string();
-    }
-    let schnitt: String = satz.chars().take(GEDANKE_TITEL_MAX).collect();
-    let ende = schnitt
-        .rfind(char::is_whitespace)
-        .filter(|&e| e > 0)
-        .unwrap_or(schnitt.len());
-    format!("{}…", schnitt[..ende].trim_end())
+    gekuerzt(satz)
 }
 
 /// Subject and topic of the lesson a thought was spoken in. Nothing if it is unknown by now: a
@@ -1083,6 +1141,47 @@ mod tests {
         assert_eq!(lesen(&w.v, n.id).unwrap().text, "anders");
         let geloescht = loeschen(&w.v, n.id).unwrap();
         assert!(geloescht.starts_with("papierkorb/notizen/"));
+    }
+
+    #[test]
+    fn the_title_comes_from_the_first_heading_else_the_first_line() {
+        assert_eq!(titel_aus_text("# Feder\n\nText"), Some("Feder".into()));
+        assert_eq!(
+            titel_aus_text("Vorwort\n## Kapitel ##\n"),
+            Some("Kapitel".into())
+        );
+        assert_eq!(
+            titel_aus_text("\n\n- Erste Zeile\nZweite"),
+            Some("Erste Zeile".into())
+        );
+        // A heading in a code block and a `#tag` are no headings.
+        assert_eq!(
+            titel_aus_text("```\n# kein\n```\n#tag stimmt"),
+            Some("#tag stimmt".into())
+        );
+        assert_eq!(titel_aus_text("  \n\n"), None);
+        let lang = titel_aus_text(&format!("# {}", "wort ".repeat(40))).unwrap();
+        assert!(lang.ends_with("wort…"), "{lang}");
+    }
+
+    #[test]
+    fn saving_a_page_names_it_by_its_text_and_keeps_a_title_he_gave() {
+        let w = welt();
+        // A new page has the placeholder; the heading names it, and follows the heading after.
+        let n = anlegen_in(&w.v, OHNE_TITEL, "", None, &[], &[]).unwrap();
+        speichern(&w.v, n.id, "# Federpendel\n\nText", &n.stand).unwrap();
+        let n = lesen(&w.v, n.id).unwrap();
+        assert_eq!(n.titel, "Federpendel");
+        speichern(&w.v, n.id, "# Federschwingung\n\nText", &n.stand).unwrap();
+        let n = lesen(&w.v, n.id).unwrap();
+        assert_eq!(n.titel, "Federschwingung");
+        // An empty text leaves the title alone.
+        speichern(&w.v, n.id, "", &n.stand).unwrap();
+        assert_eq!(lesen(&w.v, n.id).unwrap().titel, "Federschwingung");
+        // A title he gave by hand does not follow the text.
+        let m = anlegen_in(&w.v, "Mein Titel", "", None, &[], &[]).unwrap();
+        speichern(&w.v, m.id, "# Etwas ganz anderes", &m.stand).unwrap();
+        assert_eq!(lesen(&w.v, m.id).unwrap().titel, "Mein Titel");
     }
 
     #[test]

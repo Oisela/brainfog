@@ -87,6 +87,7 @@ export function abgleichText(s: AbgleichStand, jetzt: Date): { text: string; tit
 
 function laufText(s: AbgleichSchritt | undefined): string {
   if (s?.schritt === "einlesen" && s.gesamt) return `Abgleich: ${s.fertig} von ${s.gesamt} Dateien`;
-  const name = s && SCHRITTE[s.schritt];
+  // Drive and the memory run side by side; the core reports them as one step, "drive".
+  const name = s?.schritt === "drive" ? "Google Drive und Gedächtnis" : s && SCHRITTE[s.schritt];
   return name ? `Gleicht ab: ${name} …` : "Gleicht ab …";
 }

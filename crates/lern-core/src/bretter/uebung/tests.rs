@@ -2390,3 +2390,25 @@ fn von_vorn_starts_the_exercise_again_and_keeps_the_old_run_in_the_log() {
     assert!(!plan::stand(&v, brett).unwrap().unwrap().fertig);
     assert!(von_vorn(&v, "gibt-es-nicht", um()).is_err());
 }
+
+/// LK4: preparing an exercise carries how he learns, too.
+#[test]
+fn preparing_an_exercise_carries_the_learning_profile() {
+    let (_d, _dr, v, blatt) = vault();
+    std::fs::create_dir_all(v.root().join("profil")).unwrap();
+    std::fs::write(
+        v.root().join(crate::gefuehrt::PROFIL),
+        format!(
+            "---\nid: {}\ntyp: profil\nschema: 1\ntitel: Lernprofil\n---\n## Üben\n- selbst rechnen lassen\n",
+            crate::Id::new()
+        ),
+    )
+    .unwrap();
+    let a = vorbereiten(&v, &wunsch(&blatt, true, false))
+        .unwrap()
+        .auftrag;
+    assert!(
+        a.contains("<daten art=\"lernprofil\">\n## Üben\n- selbst rechnen lassen"),
+        "{a}"
+    );
+}

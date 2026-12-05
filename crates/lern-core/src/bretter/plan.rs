@@ -668,13 +668,22 @@ pub fn vorbereiten(
     // plan first, so the window knows how many sections are planned, then a section per step.
     // The templates last, behind what changes from lesson to lesson.
     let plan = Id::new().to_string();
+    // LK4: what `lernstand` would bring for a clear topic goes along, saving a round of tools.
+    let was = thema_von(vault, w)?;
+    let vorwissen = match crate::lehrhinweise::vorwissen(vault, jetzt, w.cortex.as_deref(), &w.was)
+    {
+        Some(v) => v,
+        None => "Hol zuerst von selbst mit `lernstand` (`thema`) die Vorwissen-Tabelle zum Thema, \
+                 bevor du den Plan schreibst.\n"
+            .to_string(),
+    };
+    let lernprofil = crate::lehrhinweise::block(vault);
     let auftrag = format!(
         "Bereite eine Lektion vor: Du baust sie jetzt ganz fertig, sie wird später nur noch \
          abgespielt. Aufs Whiteboard kommt jetzt nichts (kein `brett_block`, kein \
          `kachel_bauen`).\n\
          Thema: {was}\nStil: {stil}\n\
-         Hol zuerst von selbst mit `lernstand` (`thema`) die Vorwissen-Tabelle zum Thema, bevor \
-         du den Plan schreibst.\n\
+         {vorwissen}{lernprofil}\
          Zuerst der Plan. Plane die Schritte, wie sie im Skriptum stehen, und schreib ihn genau \
          in dieser Form, als Text vor dem ersten Werkzeug, ohne `#` und ohne Codeblock:\n\
          Titel: <Name des Whiteboards, kurz>\n1. <Schritt>\n   - <Teil>\n   - <Teil>\n2. <Schritt>\n\
@@ -699,7 +708,6 @@ pub fn vorbereiten(
          jede Kachel klein und schlank (nur das Nötige an HTML/JS). Außer dem Plan schreibst du \
          keinen Text: keine Liste, keine Zusammenfassung.\n\
          Was er gewählt hat:{quellen}\n\n{vorlagen}",
-        was = thema_von(vault, w)?,
         stil = stil_text(&w.stil),
         quellen = if text.is_empty() {
             " keine Quelle, frei erklären.".to_string()

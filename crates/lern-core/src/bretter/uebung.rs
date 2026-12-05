@@ -163,8 +163,9 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          Blatt>: Angaben …; Hinweis vom Blatt …; Theorie: <wo im Skriptum>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}\n\
-         {notation}{thema_liste}Das Blatt:\n{blatt}",
+         {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
         loesung = loesung::AUFTRAG,
+        lernprofil = crate::lehrhinweise::block(vault),
     );
     Ok(Vorbereitung {
         auftrag,
