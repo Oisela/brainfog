@@ -2791,6 +2791,8 @@ fn the_order_asks_for_the_sketch_and_the_arc_by_closeness() {
         assert!(genau.contains(kopf), "{kopf}");
     }
     assert!(genau.find("Ziel:").unwrap() < genau.find("Titel:").unwrap());
+    // LK3: the goal as an infinitive, the app puts „Am Ende kannst du:“ before it.
+    assert!(genau.contains("als Infinitiv") && genau.contains("„Am Ende kannst du:“"));
     assert!(genau.contains("1. [<Rolle>] <Schritt>"));
     assert!(genau.contains("bleiben in der Reihenfolge des Skriptums"));
     assert!(!genau.contains("Plane die Schritte, wie sie im Skriptum stehen"));
@@ -2931,4 +2933,94 @@ fn the_roles_selbst_and_probe_hand_the_step_to_him() {
         "{a3}"
     );
     assert!(a3.contains("halte an und warte auf ihn"), "{a3}");
+}
+
+/// LK3: how he did the probe of the sketch is computed from the log: right at the first try
+/// `allein`, right later `mit_hilfe`, never right `offen`; none before it was asked, none without
+/// a sketch; the close names it and `PlanStand` carries it.
+#[test]
+fn the_goal_is_computed_from_the_probe_in_the_log() {
+    let plan_text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n1. Fluss";
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let lauf = |plan_text: &str, frage: Option<(&str, &[u64])>| {
+        let (_d, _dr, v, _vid) = vault();
+        let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+        let brett = b.kopf.id.clone();
+        weiter(&v, &brett, um()).unwrap();
+        let schreib =
+            |e: Value| protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+        if let Some((form, antworten)) = frage {
+            let id = Id::new().to_string();
+            if form == "probe" {
+                schreib(
+                    json!({"art": "wb_frage", "brett": brett, "frage": id, "text": "Ebene?",
+                    "optionen": [{"text": "a"}, {"text": "b"}], "richtig": [1],
+                    "form": "probe", "plan": b.plan}),
+                );
+                for g in antworten {
+                    schreib(
+                        json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": id,
+                        "gewaehlt": g}),
+                    );
+                }
+            } else {
+                schreib(json!({"art": "wb_frage_offen", "brett": brett, "frage": id,
+                    "form": "feynman", "text": "Ebene?", "probe": true, "plan": b.plan}));
+                for u in antworten {
+                    let urteil = ["allein", "nachfrage", "korrigiert"][*u as usize];
+                    schreib(
+                        json!({"art": "wb_frage_bewertet", "brett": brett, "frage": id,
+                        "urteil": urteil}),
+                    );
+                }
+            }
+        }
+        let ziel = ziel_stand(&v, &brett).unwrap();
+        let stand = stand(&v, &brett).unwrap().unwrap();
+        let ende = weiter(&v, &brett, um()).unwrap();
+        (ziel, stand, ende)
+    };
+    let (z, st, ende) = lauf(plan_text, Some(("probe", &[1])));
+    assert_eq!(z, Some("allein"));
+    assert_eq!(
+        st.ziel.as_deref(),
+        Some("Er berechnet das Feld einer Linienladung.")
+    );
+    assert_eq!(st.ziel_stand.as_deref(), Some("allein"));
+    assert!(
+        ende.contains("Ziel der Lektion „Er berechnet das Feld einer Linienladung.“: erreicht"),
+        "{ende}"
+    );
+    assert_eq!(
+        lauf(plan_text, Some(("probe", &[0, 1]))).0,
+        Some("mit_hilfe")
+    );
+    assert_eq!(lauf(plan_text, Some(("probe", &[0]))).0, Some("offen"));
+    // An open probe goes by its judgements.
+    assert_eq!(lauf(plan_text, Some(("offen", &[0]))).0, Some("allein"));
+    assert_eq!(
+        lauf(plan_text, Some(("offen", &[1, 0]))).0,
+        Some("mit_hilfe")
+    );
+    assert_eq!(lauf(plan_text, Some(("offen", &[2]))).0, Some("offen"));
+    // Not asked yet: no state, and the close does not name one.
+    let (z, st, ende) = lauf(plan_text, None);
+    assert_eq!((z, st.ziel_stand.as_deref()), (None, None));
+    assert_eq!(
+        st.ziel.as_deref(),
+        Some("Er berechnet das Feld einer Linienladung.")
+    );
+    assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
+    // No sketch: unchanged, nothing even if a question said `probe`.
+    let (z, st, ende) = lauf("Titel: Gauß\n1. Fluss", Some(("probe", &[1])));
+    assert_eq!((z, st.ziel, st.ziel_stand), (None, None, None));
+    assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }

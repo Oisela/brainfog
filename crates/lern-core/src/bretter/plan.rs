@@ -736,7 +736,8 @@ pub fn vorbereiten(
          {vorwissen}{lernprofil}\
          Zuerst die Lehrskizze (LK1), sechs Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
          vor dem Plan: überleg, wie man das jemandem beibringt.\n\
-         Ziel: <was er am Ende tun kann: berechnen, begründen, erkennen>\n\
+         Ziel: <was er am Ende tun kann, als Infinitiv ohne „er“: „Energieerhaltung anwenden“; \
+         die App setzt „Am Ende kannst du:“ davor>\n\
          Start: <woran er anknüpft; welche Lücke vorher kurz geklärt wird>\n\
          Hürde: <die eine Stelle, an der man hier scheitert; das falsche Bild>\n\
          Bild: <die eine Darstellung, die trägt, und was er darin sieht>\n\
@@ -1969,15 +1970,6 @@ pub fn haengen_blieb(vault: &Vault, brett: &str) -> Result<Option<HaengenBlieb>>
     let log = protokoll::lesen(vault, Some(brett))?;
     fn art(e: &Map<String, Value>) -> &str {
         e.get("art").and_then(Value::as_str).unwrap_or_default()
-    }
-    fn zu<'a>(
-        log: &'a [Map<String, Value>],
-        a: &str,
-        id: Option<&Value>,
-    ) -> Vec<&'a Map<String, Value>> {
-        log.iter()
-            .filter(|e| art(e) == a && e.get("frage") == id)
-            .collect()
     }
     let ab = log
         .iter()
