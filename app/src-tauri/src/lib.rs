@@ -2018,6 +2018,7 @@ pub fn run() {
             tutor_uebung::tutor_uebung_ansatz,
             tutor_uebung::tutor_uebung_ueberspringen,
             tutor_uebung::tutor_uebung_selbst,
+            tutor_uebung::tutor_uebung_von_vorn,
             tutor_uebung::tutor_uebung_im_chat,
             verbindungen::verbindungen_lesen,
             verbindungen::verbindungen_speichern,
