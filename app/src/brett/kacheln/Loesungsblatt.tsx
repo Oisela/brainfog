@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
-import { loesungsblattLesen, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
+import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
@@ -29,7 +29,15 @@ type Inhalt =
   | { art: "kette"; formeln: string[] }
   | { art: "ergebnis"; formel: string; stufe: "schluss" | "zwischen" };
 type Skript = { quelle: string; seite: number };
-export type BlattZeile = Inhalt & { id: string; herkunft: string; skript?: Skript; vorher?: unknown[] };
+export type BlattZeile = Inhalt & {
+  id: string;
+  herkunft: string;
+  skript?: Skript;
+  vorher?: unknown[];
+  /** LZ1: a line of the prepared solution and its layer; `verdeckt` shows a bar until uncovered. */
+  schicht?: "ansatz" | "zwischen" | "ergebnis";
+  verdeckt?: boolean;
+};
 type Abschnitt = { id: string; art: "gegeben" | "gesucht" | "schritt"; aufgabe?: string; teil?: string; titel?: string; zeilen: BlattZeile[] };
 type Notiz = { id: string; anker: { zeile: string; ausschnitt?: string }; text: string };
 type Symbol = { zeichen: string; bedeutung: string; einheit?: string };
@@ -45,9 +53,19 @@ export interface Loesungsblatt {
 }
 
 const UEBERSCHRIFT = {
-  de: { gegeben: "Gegeben", gesucht: "Gesucht", geaendert: "geändert", skript: "Stelle im Skriptum zeigen" },
-  en: { gegeben: "Given", gesucht: "Wanted", geaendert: "changed", skript: "Show the place in the script" },
+  de: { gegeben: "Gegeben", gesucht: "Gesucht", geaendert: "geändert", skript: "Stelle im Skriptum zeigen", verdeckt: "verdeckt" },
+  en: { gegeben: "Given", gesucht: "Wanted", geaendert: "changed", skript: "Show the place in the script", verdeckt: "covered" },
 };
+const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
+
+/**
+ * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
+ * of the part the exercise is at), else the first covered line of the sheet; `null` when all are open.
+ */
+export function naechsteVerdeckte(blatt: Loesungsblatt, stufe?: string[] | null): BlattZeile | null {
+  const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+  return zeilen.find((z) => z.verdeckt && z.id === stufe?.[0]) ?? zeilen.find((z) => z.verdeckt) ?? null;
+}
 
 /** Writing his notes (0.8.21, A2b): a new one at a line, or his own changed (`null` takes it away). */
 export interface NotizSchreiben {
@@ -113,6 +131,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
   const [gespeichert, setGespeichert] = useState<{ art: "laeuft" } | { art: "da"; pfad: string } | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
+  const [deckt, setDeckt] = useState(false);
+  const [stufe, setStufe] = useState<string[] | null>(null);
   const brett = useContext(BrettKontext)?.id ?? null;
 
   useEffect(() => {
@@ -140,6 +160,20 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   }, [el.ziel]);
 
   const blatt = lage.art === "da" ? lage.blatt : null;
+
+  // LZ1: which stage the next click opens, asked of the core whenever the sheet changes.
+  const verdeckt = !!blatt && naechsteVerdeckte(blatt) !== null;
+  useEffect(() => {
+    if (!blatt || !verdeckt) return setStufe(null);
+    let weg = false;
+    loesungsblattNaechsteStufe(blatt.id).then(
+      (ids) => !weg && setStufe(ids),
+      () => {},
+    );
+    return () => {
+      weg = true;
+    };
+  }, [blatt, verdeckt]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {
@@ -212,6 +246,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     );
   }
 
+  const naechste = naechsteVerdeckte(blatt, stufe);
   return (
     <div
       ref={flaeche}
@@ -243,6 +278,28 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
         <OrtMarke art="fuss" brett={brett} />
         <Steckplatz platz="loesung" brett={brett} verdeckt={false} />
+        {naechste && (
+          // LZ1: the whole solution lies covered; one click opens the next stage and counts as help.
+          <button
+            type="button"
+            className="lb-aufdecken"
+            disabled={deckt}
+            title="Deckt die nächste Stufe der Lösung auf. Zählt als Hilfe."
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setDeckt(true);
+              setPdfFehler(null);
+              loesungsblattAufdecken(blatt.id)
+                .then(
+                  (b) => setLage({ art: "da", blatt: b }),
+                  (e) => setPdfFehler(String(e)),
+                )
+                .finally(() => setDeckt(false));
+            }}
+          >
+            {deckt ? "…" : `Nächste Stufe aufdecken (${SCHICHT[naechste.schicht ?? "zwischen"]})`}
+          </button>
+        )}
       </div>
       {gespeichert?.art === "da" && <p className="lb-gespeichert">Gespeichert: {gespeichert.pfad}</p>}
       {pdfFehler && <p className="fehler">{pdfFehler}</p>}
@@ -259,7 +316,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
 }
 
 /** The sheet's content without its frame: what the tile shows, also laid out alone in the layout test. */
-export function BlattInhalt({ blatt, oeffne, notiz }: { blatt: Loesungsblatt; oeffne: (s: Skript) => void; notiz?: NotizSchreiben }) {
+export function BlattInhalt({
+  blatt,
+  oeffne,
+  notiz,
+  druck,
+}: {
+  blatt: Loesungsblatt;
+  oeffne: (s: Skript) => void;
+  notiz?: NotizSchreiben;
+  druck?: boolean;
+}) {
   const w = UEBERSCHRIFT[blatt.sprache] ?? UEBERSCHRIFT.de;
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
   // The note being written: at a line, new or one of his.
@@ -272,7 +339,11 @@ export function BlattInhalt({ blatt, oeffne, notiz }: { blatt: Loesungsblatt; oe
       {blatt.abschnitte.map((a) => (
         <section key={a.id} className="lb-abschnitt" data-art={a.art}>
           <h3 className="lb-ueberschrift">{a.art === "schritt" ? <Text text={a.titel ?? ""} /> : w[a.art]}</h3>
-          {a.zeilen.map((z) => (
+          {a.zeilen.map((z) =>
+            z.verdeckt ? (
+              // LZ1: a covered line is a bar, its content never in the page; the PDF leaves it out.
+              druck ? null : <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
+            ) : (
             <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id}>
               <div className="lb-haupt">
                 <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
@@ -309,7 +380,8 @@ export function BlattInhalt({ blatt, oeffne, notiz }: { blatt: Loesungsblatt; oe
                 </button>
               )}
             </div>
-          ))}
+            ),
+          )}
         </section>
       ))}
     </>

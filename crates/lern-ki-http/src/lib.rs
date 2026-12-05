@@ -88,7 +88,7 @@ pub use schreiben::{
     SCHREIBEN_PUNKTE_MAX_TOKENS, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
     SCHREIBEN_WOERTER_MAX_TOKENS,
 };
-pub use sse::Sammler;
+pub use sse::{Sammler, Vorab};
 
 pub const API_URL: &str = "https://api.anthropic.com";
 pub const API_VERSION: &str = "2026-10-21";
@@ -243,6 +243,7 @@ pub struct Client {
     konfig: Konfig,
     api_key: String,
     verbindung: Option<String>,
+    vorab: Option<sse::Vorab>,
 }
 
 /// Never prints the key.
@@ -252,6 +253,7 @@ impl std::fmt::Debug for Client {
             .field("konfig", &self.konfig)
             .field("api_key", &"<verborgen>")
             .field("verbindung", &self.verbindung)
+            .field("vorab", &self.vorab.is_some())
             .finish()
     }
 }
@@ -264,12 +266,20 @@ impl Client {
             konfig,
             api_key: api_key.to_string(),
             verbindung: None,
+            vorab: None,
         })
     }
 
     /// The connection this key belongs to (`verbindungen.json`).
     pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
         self.verbindung = verbindung;
+        self
+    }
+
+    /// Mitspielen over the API (TW2): `brett_block` streams its input piece by piece
+    /// (`eager_input_streaming`), and each piece goes to `vorab`.
+    pub fn mit_vorab(mut self, vorab: sse::Vorab) -> Self {
+        self.vorab = Some(vorab);
         self
     }
 
@@ -296,6 +306,13 @@ impl Client {
         });
         if let Some(t) = &anfrage.tools {
             b["tools"] = t.clone();
+            if self.vorab.is_some() {
+                for w in b["tools"].as_array_mut().into_iter().flatten() {
+                    if w["name"] == sse::VORAB_WERKZEUG {
+                        w["eager_input_streaming"] = true.into();
+                    }
+                }
+            }
             // A turn with tools sends the same tools and rules with every round and every
             // question, and each round the conversation before it again: a read from the cache
             // costs a tenth or less (15. 11.: 28 000 tokens of input per call). The
@@ -345,7 +362,8 @@ impl Client {
             .map_err(netzfehler)?;
 
         let antwort = nur_ok(antwort).await?;
-        let mut sammler = Sammler::neu(&self.konfig.modell, self.konfig.max_tokens);
+        let mut sammler =
+            Sammler::neu(&self.konfig.modell, self.konfig.max_tokens).mit_vorab(self.vorab.clone());
         let mut antwort = antwort;
         loop {
             match antwort.chunk().await {
@@ -582,7 +600,8 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
     messages.push(json!({"role": "user", "content": frage}));
     let mut anfrage = Anfrage {
         system: ki::system_text(prompt, &kern.kontext())
-            + &lern_core::gedaechtnis::abschnitt(vault, chrono::Local::now().date_naive()),
+            + &lern_core::gedaechtnis::abschnitt(vault, chrono::Local::now().date_naive())
+            + &lern_core::redemenge::abschnitt_jetzt(vault),
         messages,
         tools: Some(ki::werkzeuge_mit(&katalog)),
         tool_choice: Some(json!({"type": "auto", "disable_parallel_tool_use": true})),

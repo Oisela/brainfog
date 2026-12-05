@@ -46,7 +46,7 @@ export async function seitenAlsJpeg(blatt: Loesungsblatt): Promise<string[]> {
   document.body.append(huelle);
   const root = createRoot(seite);
   try {
-    flushSync(() => root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} />));
+    flushSync(() => root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} druck />));
     await document.fonts?.ready;
     passeFormelnAn(seite);
     const oben = seite.getBoundingClientRect().top;

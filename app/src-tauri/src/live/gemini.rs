@@ -326,6 +326,8 @@ async fn conversation(
             let _ = kanal.send(m);
         },
         |question, answer, seit, tools| {
+            // RM1: the model heard it already (its prompt says so); the next session starts with it.
+            let _ = lern_core::redemenge::befolge(&vault, question);
             if !question.is_empty() || !answer.is_empty() {
                 merke(
                     &tutor,

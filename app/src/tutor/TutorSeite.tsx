@@ -154,7 +154,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       />
       {leerHinweis && !fehler && (
         <p className="brett-hinweis" role="status">
-          Whiteboard geleert. Rückgängig möglich bis Neustart.
+          Whiteboard geleert. Rückgängig mit Strg+Z, solange die App offen ist.
         </p>
       )}
       {fehler && (

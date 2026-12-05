@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat, meldeSprecher, spricht } from "../brett/chat";
+import { ansichtStand } from "../layout/ansichtStand";
 import type { FreiZustand } from "../tutor/frei/steuerung";
 import { neueAufnahme } from "./aufnahme";
 import { neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
@@ -116,6 +117,30 @@ describe("reading aloud", () => {
     expect(chat.zustand().stimme).toBe("spricht");
     leiste.schalteVorlesen();
     expect(api.still).toHaveBeenCalled();
+  });
+
+  it("SL2: every turn that began on Tutor stays silent while he is on another page, a free question there is read", async () => {
+    const { api, leiste, steuerung } = baue();
+    leiste.schalteVorlesen();
+    // Two turns of the board, one after the other: he leaves in the first, neither is said.
+    ansichtStand.setze("tutor");
+    steuerung.fragt("Weiter.");
+    ansichtStand.setze("heute");
+    steuerung.antwortet("Erster Zug.");
+    ansichtStand.setze("tutor");
+    steuerung.fragt("Weiter.");
+    ansichtStand.setze("heute");
+    steuerung.antwortet("Zweiter Zug.");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual([]);
+    // A free question asked in the bar of that page is his own and is read.
+    steuerung.fragt("Was ist ein Fluss?");
+    steuerung.antwortet("Das ist ein Fluss.");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Das ist ein Fluss."]);
+    api.fertig();
+    await Promise.resolve();
+    ansichtStand.setze("tutor");
   });
 
   it("reads an answer without a block, but not one that put a block on the whiteboard", async () => {

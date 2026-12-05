@@ -16,6 +16,7 @@ const css = readFileSync(`${import.meta.dirname}/loesungsblatt.css`, "utf8");
 
 const aufrufe: { befehl: string; args: Record<string, unknown> }[] = [];
 let blatt: Loesungsblatt;
+let naechsteImTeil = false;
 let verlauf: (() => void) | undefined;
 const gezeigt: unknown[][] = [];
 
@@ -32,6 +33,21 @@ vi.mock("@tauri-apps/api/core", () => ({
     // As the core's `kern::notiz` / `notiz_aendern` for the user, without its checks.
     if (befehl === "loesungsblatt_notiz") {
       blatt.notizen = [...(blatt.notizen ?? []), { id: "N-neu", anker: { zeile: args.zeile as string }, text: args.text as string }];
+      return structuredClone(blatt);
+    }
+    // As the core's `uebung::aufdecken`: the next covered run of one layer opens.
+    // As the core's `uebung::aufdecken_vorschau`, with the part the exercise is at: here its last line.
+    if (befehl === "loesungsblatt_naechste_stufe") {
+      const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen).filter((z) => z.verdeckt);
+      return naechsteImTeil ? zeilen.slice(-1).map((z) => z.id) : zeilen.slice(0, 1).map((z) => z.id);
+    }
+    if (befehl === "loesungsblatt_aufdecken") {
+      const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+      const i = zeilen.findIndex((z) => z.verdeckt);
+      for (const z of zeilen.slice(i)) {
+        if (!z.verdeckt || z.schicht !== zeilen[i].schicht) break;
+        z.verdeckt = false;
+      }
       return structuredClone(blatt);
     }
     if (befehl === "loesungsblatt_notiz_aendern") {
@@ -88,6 +104,34 @@ describe("Kachel loesungsblatt", () => {
     });
   };
   const taste = (t: HTMLElement, key: string) => act(async () => void t.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+  it("LZ1: covered lines are bars without their content; the button opens the next stage until all are open", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < 2 ? "ansatz" : "zwischen" }));
+    await zeige();
+    expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length);
+    expect(box.querySelector(".lb-zeile .katex")).toBeNull();
+    expect(q(".lb-aufdecken").textContent).toContain("Ansatz");
+    await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
+    expect(aufrufe).toContainEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
+    expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length - 2);
+    expect(q(".lb-aufdecken").textContent).toContain("Zwischenschritt");
+    await act(async () => q<HTMLButtonElement>(".lb-aufdecken").click());
+    expect(alle(".lb-verdeckt")).toHaveLength(0);
+    expect(box.querySelector(".lb-aufdecken")).toBeNull();
+  });
+
+  it("LZ1: the button names the stage of the part the exercise is at, not the first covered line of the sheet", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < zeilen.length - 1 ? "ansatz" : "ergebnis" }));
+    naechsteImTeil = true;
+    try {
+      await zeige();
+      expect(q(".lb-aufdecken").textContent).toContain("Ergebnis");
+    } finally {
+      naechsteImTeil = false;
+    }
+  });
 
   it("UK1: the foot of the solution tile carries the buttons of the exercise, for the board it lies on", async () => {
     const weg = fuelle("loesung", ({ brett, verdeckt }) => <button type="button" data-brett={brett}>{verdeckt ? "Decke" : "Hilfe"}</button>);

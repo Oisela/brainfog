@@ -55,7 +55,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [suche, setSuche] = useState("");
   const [welche, setWelche] = useState<Welche>("alle");
   const [diese, setDiese] = useState("");
-  const [theorie, setTheorie] = useState(false);
+  const [theorie, setTheorie] = useState(wo.theorie ?? false);
   const [selbst, setSelbst] = useState(true);
   const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
     uebungApi,

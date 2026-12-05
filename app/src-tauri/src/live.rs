@@ -1162,10 +1162,12 @@ pub async fn stimme_sprich(
     let beginn = std::time::Instant::now();
     let mut gemessen = seit_ms.map(|ms| (ms, satz.clone()));
     let messung = Arc::clone(&state.messung);
+    // Into the app log, so a release build (no console) can send it.
+    let log_vault = crate::aktueller_vault(&app_state).ok();
     let mut erster_ton = move || {
         messung.ton_hoerbar(quittung);
-        if let Some((ms, satz)) = gemessen.take() {
-            eprintln!("{}", erster_ton_zeile(ms, beginn.elapsed(), &satz));
+        if let (Some((ms, satz)), Some(v)) = (gemessen.take(), &log_vault) {
+            lern_core::applog::schreibe(v, "Live", &erster_ton_zeile(ms, beginn.elapsed(), &satz));
         }
     };
     halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
@@ -1313,7 +1315,7 @@ pub async fn stimme_vorladen(_satz: String, _sprache: Option<String>) -> Result<
 #[cfg(feature = "sprache")]
 fn erster_ton_zeile(seit_ms: u64, danach: Duration, satz: &str) -> String {
     let ms = seit_ms.saturating_add(danach.as_millis() as u64);
-    format!("Live: {ms} ms vom Satzende bis zum ersten Ton („{satz}“)")
+    format!("{ms} ms vom Satzende bis zum ersten Ton („{satz}“)")
 }
 
 /// The library voice by name, found once per run: its ID does not change.
@@ -1409,6 +1411,58 @@ impl Ausgabe for Wiedergabe {
     fn pausiert(&self) -> bool {
         Wiedergabe::pausiert(self)
     }
+}
+
+/// The tempo of the slider (0.5 to 2, `f32` bits), kept here so the voice reads it for every chunk.
+static SPRECH_TEMPO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// How fast the voice speaks right now: 1 is as the voice made it, 2 twice as fast.
+#[cfg(feature = "sprache")]
+pub fn sprech_tempo() -> f64 {
+    f64::from(f32::from_bits(
+        SPRECH_TEMPO.load(std::sync::atomic::Ordering::Relaxed),
+    ))
+}
+
+/// The slider's value cut to 0.5 to 2; anything that is no number counts as 1.
+fn gekappt(wert: f64) -> f32 {
+    if wert.is_finite() {
+        wert.clamp(0.5, 2.0) as f32
+    } else {
+        1.0
+    }
+}
+
+/// The slider moved: the voice follows from the next chunk on.
+pub fn setze_sprech_tempo(wert: f64) {
+    SPRECH_TEMPO.store(
+        gekappt(wert).to_bits(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use super::gekappt;
+
+    // Only the pure cut: the global tempo is read by other tests of this binary, which run in parallel.
+    #[test]
+    fn the_slider_value_is_cut_to_half_to_double() {
+        for (ein, aus) in [
+            (1.0, 1.0),
+            (0.1, 0.5),
+            (7.0, 2.0),
+            (1.5, 1.5),
+            (f64::NAN, 1.0),
+        ] {
+            assert!((gekappt(ein) - aus).abs() < 1e-6, "{ein}");
+        }
+    }
+}
+
+#[tauri::command]
+pub fn tempo_setze(wert: f64) {
+    setze_sprech_tempo(wert);
 }
 
 /// Where the voice's samples go, at the rate of the device.
@@ -1507,12 +1561,21 @@ where
         }
         neu
     };
+    // The tempo slider speeds the voice up or slows it down without changing the pitch (TP1). It
+    // is read for every chunk, so a move of the slider works in the middle of a sentence.
+    let streck = Arc::new(Mutex::new(lern_sprache::strecken::Strecker::neu(
+        ausgabe.rate(),
+    )));
     let ton: Ton = {
         let ausgabe = Arc::clone(&ausgabe);
         let abbruch = Arc::clone(&abbruch);
+        let streck = Arc::clone(&streck);
         Box::new(move |pcm: &[f32]| {
             if !abbruch.gesetzt() {
-                ausgabe.gib(pcm)
+                let aus = sperre(&streck).schiebe(pcm, sprech_tempo());
+                if !aus.is_empty() {
+                    ausgabe.gib(&aus);
+                }
             }
         })
     };
@@ -1531,6 +1594,10 @@ where
         // What came of a failed sentence does not play on.
         abbruch.setze();
     } else if !abbruch.gesetzt() {
+        let rest = sperre(&streck).beende(sprech_tempo());
+        if !rest.is_empty() {
+            ausgabe.gib(&rest);
+        }
         ausgabe.freigeben();
     }
     let (weiter, uebergeben) = tokio::sync::oneshot::channel();
@@ -1652,7 +1719,7 @@ mod tests {
         let zeile = erster_ton_zeile(900, Duration::from_millis(350), "Ja, Moment.");
         assert_eq!(
             zeile,
-            "Live: 1250 ms vom Satzende bis zum ersten Ton („Ja, Moment.“)"
+            "1250 ms vom Satzende bis zum ersten Ton („Ja, Moment.“)"
         );
     }
 

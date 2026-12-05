@@ -53,7 +53,8 @@ Auf dem Brett liegt es als Kachel `loesungsblatt` mit `x`, `y`, `b`, `h` und `zi
 | `kette` | `formeln` (2–20, je genau eine Formel `$…$`) | eine Gleichungskette: je Glied eine Zeile, dazwischen der Folgepfeil |
 | `ergebnis` | `formel`, `stufe` (`schluss` oder `zwischen`) | Schlusswert (doppelt rot) oder Zwischenwert (einfach rot) |
 
-- `herkunft` sagt, woher die Zeile kommt: `angesagt` (der Nutzer hat sie gesagt), `hilfe:<stufe>` (nach Hilfe, Stufe 1 bis 4 wie die Hilfe-Leiter in `wb_ansatz`), `zeitdruck` (Notausgang) oder `tutor_hinweis` (der Tutor hat sie nach einem Hinweis gesetzt, etwa eine Korrektur).
+- `herkunft` sagt, woher die Zeile kommt: `angesagt` (der Nutzer hat sie gesagt), `hilfe:<stufe>` (nach Hilfe, Stufe 1 bis 4 wie die Hilfe-Leiter in `wb_ansatz`), `zeitdruck` (Notausgang), `tutor_hinweis` (der Tutor hat sie nach einem Hinweis gesetzt, etwa eine Korrektur) oder `vorbereitet` (vorab aus der Vorbereitung, LZ1).
+- `schicht` (`ansatz`, `zwischen`, `ergebnis`) und `verdeckt` (Wahrheitswert, fehlt = offen): nur an Zeilen der vorbereiteten Lösung ([unten](#vorab-verdeckt-lz1)). Eine verdeckte Zeile braucht ihre `schicht`.
 - `skript` `{quelle, seite}`: die Stelle im Skriptum, nur an `formel`, `kette` und `ergebnis`. `quelle` wie beim [`ausschnitt`](bretter.md#elemente) (Quellen-ID oder Pfad unter einem PDF-Ordner), `seite` ab 1. Die App zeigt dafür den kleinen Punkt oben rechts.
 - Klammer unter einem Ausdruck und „=!“ sind LaTeX in der Formel (`\underbrace{…}_{…}`, `\overset{!}{=}`), kein eigenes Feld.
 - Formeln laufen in KaTeX mit `trust: false`; `\href`, `\url`, `\includegraphics` und `\html…` sind verboten wie auf dem Brett.
@@ -104,6 +105,21 @@ Jede Zeile, die `anhaengen` oder `ersetzen` schreibt, steht danach als `wb_blatt
 
 Tutor der App und Brücke schreiben das Blatt nur über `bretter::uebung::blatt` (Werkzeuge `loesungsblatt_schreiben` und `loesungsblatt_hinweis`, [Tutor-Werkzeuge](tutor-werkzeuge.md)): erst `bretter::uebung::pruefe_zeile` mit der `herkunft` der Zeile, dann `kern`. Je Whiteboard ein Blatt; die erste Zeile legt es an, mit dem Titel des Whiteboards, dem laufenden `plan` und der `sprache`, die der Tutor mitgibt.
 
+## Vorab verdeckt (LZ1)
+
+Additiv wie der Rest, ältere Versionen übergehen `schicht` und `verdeckt` und zeigen die Zeile offen. Code: `bretter::uebung::loesung`.
+
+- **Vorbereitung:** Der Auftrag zum Vorbereiten einer Übung verlangt am Ende einen Block ```` ```loesung ```` mit JSON: `sprache` und `abschnitte` (je `aufgabe`, `teil`, `art`, `titel`, `zeilen`; jede Zeile wie oben plus `schicht`). Der Kern liest ihn, gibt jeder Zeile `herkunft` `vorbereitet` und `verdeckt: true` und prüft alles mit den Regeln dieses Formats; dazu hat jede Teilaufgabe genau ein `ergebnis` mit `stufe` `schluss`. Hält der Block nicht, wird die Vorbereitung abgelehnt, mit dem Grund. Ohne Block bleibt alles wie vor LZ1. Die Lösung reist im Plan (`LektionPlan.loesung`) bis Go und wird dort als Lösungsblatt mit Kachel auf das neue Brett gelegt.
+- **Stufe:** Die nächste Stufe ist ab der ersten verdeckten Zeile der Teilaufgabe jede folgende verdeckte Zeile derselben `schicht`, über Abschnitte hinweg.
+- **Aufdecken:** nur von verdeckt nach offen, nie zurück, `schicht` bleibt (`pruefe_aenderung`). Jedes Aufdecken steht als `wb_blatt_aufgedeckt` im Log; `stand` hält Zeilen offen, die eine verlorene Fassung der Datei noch verdeckt hat.
+  - **Klick** („Nächste Stufe aufdecken“ an der Kachel): zählt als Hilfe, `wb_uebung` `hilfe`; ist sein Anfang noch offen, zählt er `gezeigt` (wie Hilfe 4).
+  - **Weiter** („ich habe die Zeile“), nach seinem richtigen Anfang, nach Überspringen und bei Hilfe 4: die nächste Stufe, ohne als Hilfe zu zählen; der Auftrag an den Tutor nennt die offenen Zeilen und verbietet eine Kachel `rechnung`.
+  - **Treffer:** `zeile_angesagt` mit `formel`: Der Kern vergleicht sie (ohne `$`, Leerraum, `\left`/`\right`, Abstände und Klammern `{}`) mit jeder Formel der verdeckten Zeilen der Teilaufgabe. Bei einem Treffer deckt er alles bis zu dieser Zeile und den Rest ihrer Stufe auf. Ob seine eigene Zeile zusätzlich aufs Blatt kommt, ist offen; bis dahin nur aufdecken.
+  - **Zeitdruck:** die ganze Aufgabe offen; der Tutor geht sie mit ihm durch, ohne zweite Lösung.
+- **Gelöst** ist eine Teilaufgabe auf einem vorbereiteten Blatt, wenn keine ihrer Zeilen mehr verdeckt ist.
+- **Kein Anhängen:** Auf einem vorbereiteten Blatt lehnt `uebung::blatt::schreiben` jedes Anhängen ab. Der Tutor ändert eine Zeile nur an ihrer Stelle (`ersetzt`, `herkunft` `tutor_hinweis`, sie bleibt verdeckt, wenn sie es war) und zeigt mit `loesungsblatt_hinweis` (Anker) auf eine Zeile.
+- **App:** Eine verdeckte Zeile ist ein Balken ohne Inhalt; das PDF lässt sie weg.
+
 ## Log-Ereignisse
 
 In `sitzungen/`, geschrieben nur über `lern_core::bretter::protokoll` wie alle `wb_…` ([Whiteboard](whiteboard.md#verlauf-ereignisse-wb_)). `wb_ansatz` bleibt, wie es ist.
@@ -111,4 +127,5 @@ In `sitzungen/`, geschrieben nur über `lern_core::bretter::protokoll` wie alle 
 | `art` | Pflicht | Optional | Bedeutung |
 |---|---|---|---|
 | `wb_blatt_geaendert` | `brett`, `loesungsblatt`, `tat` (`angehaengt`, `ersetzt`), `abschnitt`, `zeile`, `womit`, `herkunft` | `plan` | eine Zeile angehängt oder an ihrer Stelle ersetzt. `womit` ist die ganze neue Zeile (wie in der Datei, ohne `vorher`), `herkunft` dieselbe wie dort. Ein neuer Abschnitt kommt mit seiner ersten Zeile |
+| `wb_blatt_aufgedeckt` | `brett`, `loesungsblatt`, `zeilen` (IDs), `wie` (`klick`, `treffer`, `weiter`, `ansatz`, `zeitdruck`) | `plan` | verdeckte Zeilen der vorbereiteten Lösung aufgedeckt (LZ1) |
 | `wb_erklaeren` | `brett`, `plan`, `schritt`, `urteil` (`ohne_korrektur`, `mit_korrektur`, `uebersprungen`) | `teil`, `thema` | er hat die Teilaufgabe erklärt (Feynman für Übungen), ohne oder mit Korrektur am Ende, oder hat übersprungen. `schritt` und `teil` wie bei `wb_ansatz` |

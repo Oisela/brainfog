@@ -112,8 +112,10 @@ impl Werkzeuge {
     }
 
     pub fn faecher(&self) -> ToolResult {
-        let heute = lern_core::heute::lerntag(chrono::Local::now().fixed_offset());
-        let u = uebersicht::faecher(&self.vault, heute).map_err(fehler("Fächer"))?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let heute = lern_core::heute::lerntag(jetzt);
+        // Same call as the app: a topic learned at the whiteboard shows its stage here too.
+        let u = uebersicht::faecher_mit_tafel(&self.vault, jetzt).map_err(fehler("Fächer"))?;
         let pausen = lern_core::pause::pausen(&self.vault).map_err(fehler("Pausen"))?;
         let ordner: std::collections::BTreeMap<String, String> = self
             .alle_faecher()?
@@ -348,14 +350,19 @@ impl Werkzeuge {
 
     /// "Heute" of the app: where to continue, the last session and the check-out. The core
     /// leaves out parts that point at a lesson kept back for the mock exam. Beside it, like
-    /// `naechstes_ziel` beside `lage`: the parts of sheets to work out again.
+    /// `naechstes_ziel` beside `lage`: the parts of sheets to work out again and the old tasks
+    /// that come back for due topics.
     pub fn heute(&self) -> ToolResult {
         let jetzt = chrono::Local::now().fixed_offset();
         let h = lern_core::heute::heute(&self.vault, jetzt).map_err(fehler("Heute"))?;
         let nochmal = lern_core::blatt::nochmal_rechnen(&self.vault, jetzt.date_naive())
             .map_err(fehler("Blätter"))?;
+        // 0.8.5 "Übungen wiederholen": one old task per due topic, no chapter names.
+        let wieder = lern_core::steuerung::aufgaben_wiederholen(&self.vault, jetzt, None)
+            .map_err(fehler("Übungen"))?;
         let mut out = serde_json::to_value(&h).map_err(|e| format!("Fehler (JSON): {e}"))?;
         out["nochmal_rechnen"] = json!(nochmal);
+        out["uebungen_wiederholen"] = json!(wieder);
         pretty(&out)
     }
 
@@ -1227,6 +1234,23 @@ mod tests {
     }
 
     #[test]
+    fn faecher_shows_the_stage_of_a_topic_learned_at_the_whiteboard() {
+        let (_d, w) = beispiel();
+        let stufe =
+            |w: &Werkzeuge| json(&w.faecher().unwrap())["faecher"][0]["themen"][0]["stufe"].clone();
+        assert!(stufe(&w).is_null());
+        let e = json!({"art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0,
+            "teil": 0, "hilfe": 2, "thema": THEMA});
+        lern_core::log::append(
+            &w.vault.path("sitzungen"),
+            "pc",
+            e.as_object().unwrap().clone(),
+        )
+        .unwrap();
+        assert_eq!(stufe(&w), "H");
+    }
+
+    #[test]
     fn objekte_by_type_and_subject() {
         let (_d, w) = beispiel();
         let out = json(&w.objekte("knoten", None).unwrap());
@@ -1335,6 +1359,7 @@ mod tests {
     fn heute_says_where_to_go_on_like_the_app() {
         let (_d, w) = beispiel();
         assert_eq!(json(&w.heute().unwrap())["weiter"], Value::Null);
+        assert!(json(&w.heute().unwrap())["uebungen_wiederholen"].is_array());
         let dir = w.vault.path("sitzungen");
         let logge = |e: Value| log::append(&dir, "pc", e.as_object().unwrap().clone()).unwrap();
         logge(

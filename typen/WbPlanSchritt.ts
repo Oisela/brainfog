@@ -3,4 +3,13 @@
 /**
  * One step of a plan: big dot, with its parts as small dots.
  */
-export type WbPlanSchritt = { titel: string, teile?: Array<string>, };
+export type WbPlanSchritt = { titel: string, teile?: Array<string>, 
+/**
+ * Of an exercise task (LK6): how one recognises the approach, named by the leading question.
+ * In the log it stands in `wb_plan.lehre`, not here (see [`WbLehre`]).
+ */
+merkmal?: string, 
+/**
+ * Of an exercise task (LK6): the typical mistake, named at the first step.
+ */
+falle?: string, };

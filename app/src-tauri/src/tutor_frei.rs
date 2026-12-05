@@ -520,6 +520,7 @@ pub(crate) fn gemessen(
         werkzeug_runden,
         aufrufe: Vec::new(),
         runden: Vec::new(),
+        erste_kachel_ms: None,
     }
 }
 
@@ -652,6 +653,64 @@ struct MeldenderKasten<'a> {
     kanal: &'a Channel<TutorStueck>,
     kachel_nr: usize,
     live: Option<&'a crate::live::LiveState>,
+    /// When the first tile of the turn stood on the board (TW2).
+    erste_kachel: &'a ErsteKachel,
+}
+
+/// When the first tile of a turn stood on the board, by the finished call or ahead of it (TW2).
+type ErsteKachel = std::sync::Mutex<Option<Instant>>;
+
+/// Mitspielen over the API (TW2): each step of a `brett_block` call that is complete in the stream
+/// is checked and placed like the real call, written by nobody (`brett_vorschau`), and goes to the
+/// window, as over the subscription (`abo_motor`). The real call takes over when it is done; what it
+/// would refuse never shows.
+fn vorab_ueber_api(
+    vault: &Vault,
+    kanal: &Channel<TutorStueck>,
+    erste_kachel: std::sync::Arc<ErsteKachel>,
+) -> lern_ki_http::Vorab {
+    let kanal = kanal.clone();
+    // Call ID, preview ID, steps sent; the tools sit in the lock too, the hook is shared.
+    let stand = std::sync::Mutex::new((
+        lern_mcp::Werkzeuge::new(vault.clone()),
+        String::new(),
+        String::new(),
+        0usize,
+    ));
+    std::sync::Arc::new(move |id: &str, json: &str| {
+        let Some(aufruf) = bretter::vorab::vorab(json) else {
+            return;
+        };
+        let n = aufruf["block"]["schritte"].as_array().map_or(0, Vec::len);
+        let mut s = stand.lock().unwrap_or_else(|e| e.into_inner());
+        if s.1 != id {
+            s.1 = id.to_string();
+            s.2 = Id::new().to_string();
+            s.3 = 0;
+        }
+        if n <= s.3 {
+            return;
+        }
+        let Ok((brett, mut block)) = s.0.brett_vorschau(&aufruf) else {
+            return;
+        };
+        block.id = s.2.clone();
+        let gesendet = kanal
+            .send(TutorStueck {
+                text: String::new(),
+                gelesen: None,
+                vorschau: Some(serde_json::json!({"stand": brett, "block": block})),
+                aktion: None,
+            })
+            .is_ok();
+        if gesendet {
+            s.3 = n;
+            erste_kachel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(Instant::now);
+        }
+    })
 }
 
 impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
@@ -673,6 +732,12 @@ impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
         }
         let start = Instant::now();
         let ergebnis = self.innen.ausfuehren(aufruf);
+        if aufruf.name == "brett_block" && !ergebnis.fehler {
+            self.erste_kachel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(Instant::now);
+        }
         if let Some(live) = self.live {
             live.merke_werkzeug(aufruf.name.clone(), start.elapsed().as_millis() as u64);
         }
@@ -826,6 +891,11 @@ pub(crate) async fn frage_runde(
     zweck: Zweck,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
+    // RM1: „rede weniger“ holds from this very answer on; a ki.json that cannot be written costs
+    // the setting, not the answer.
+    if getippt {
+        let _ = lern_core::redemenge::befolge(&vault, &frage);
+    }
     let bild = match stift_foto(&kontext)? {
         Some(b) => Some(b),
         None if getippt => schau_foto(&vault, &kontext, &frage, Local::now().fixed_offset()),
@@ -1023,6 +1093,7 @@ async fn runde_frei(
     if let Some(l) = live_state.as_deref() {
         l.merke_anfrage("api", vorige_abgebrochen);
     }
+    let erste_kachel = std::sync::Arc::new(ErsteKachel::default());
     let retry = ist_getippt || zweck == Zweck::Vorbereiten;
     let max_tokens = max_tokens_fuer(zweck);
     if v.art == ART_OPENAI_ABO {
@@ -1053,6 +1124,7 @@ async fn runde_frei(
             abbruch,
             beginn,
             live_state.as_deref(),
+            &erste_kachel,
         )
         .await;
     }
@@ -1083,6 +1155,7 @@ async fn runde_frei(
             abbruch,
             beginn,
             live_state.as_deref(),
+            &erste_kachel,
         )
         .await;
     }
@@ -1112,6 +1185,7 @@ async fn runde_frei(
             abbruch,
             beginn,
             live_state.as_deref(),
+            &erste_kachel,
         )
         .await;
     }
@@ -1123,7 +1197,12 @@ async fn runde_frei(
     };
     let client = Client::neu(&key, konfig)
         .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()));
+        .mit_verbindung(Some(v.id.clone()))
+        .mit_vorab(vorab_ueber_api(
+            &vault,
+            &kanal,
+            std::sync::Arc::clone(&erste_kachel),
+        ));
     drop(key);
     api_frage(
         &client,
@@ -1140,6 +1219,7 @@ async fn runde_frei(
         abbruch,
         beginn,
         live_state.as_deref(),
+        &erste_kachel,
     )
     .await
 }
@@ -1162,6 +1242,7 @@ async fn api_frage<A: Anbieter + Sync>(
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     beginn: Instant,
     live: Option<&crate::live::LiveState>,
+    erste_kachel: &ErsteKachel,
 ) -> Result<FreiErgebnis, String> {
     let wahl = skills::waehle(skills::FREI);
     let jetzt = Local::now().fixed_offset();
@@ -1170,6 +1251,7 @@ async fn api_frage<A: Anbieter + Sync>(
         kanal,
         kachel_nr: 0,
         live,
+        erste_kachel,
     };
     let stand = tutor.frei_stand.load(Ordering::SeqCst);
     let mut erstes_wort = None;
@@ -1205,6 +1287,10 @@ async fn api_frage<A: Anbieter + Sync>(
     );
     let mut a = bis_abbruch(abbruch, async { zug.await.map_err(|e| e.to_string()) }).await?;
     let mut messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
+    messung.erste_kachel_ms = erste_kachel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .map(|t| u32::try_from((t - beginn).as_millis()).unwrap_or(u32::MAX));
     // MA2: the model the connection reported goes into the log with the answer.
     messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
     messung.runden = std::mem::take(&mut a.runden)

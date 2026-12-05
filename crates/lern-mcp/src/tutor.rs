@@ -18,7 +18,7 @@ use chrono::{DateTime, FixedOffset};
 use lern_core::blatt::{self, BlattEingabe};
 use lern_core::bretter::arten::{self, ErklaerArt, Genauigkeit};
 use lern_core::bruecke::{self, SpurNeu};
-use lern_core::buehne::{self, Bereich, Markierung, Spalte};
+use lern_core::buehne::{self, Befehl, Bereich, Markierung, Spalte};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
 use lern_core::eingang;
 use lern_core::gefuehrt::{Beleg, Eintrag, Helfen, HilfeArt, Stellen};
@@ -471,17 +471,22 @@ impl TutorKasten {
             });
         if let Some((quelle, seite)) = stelle {
             let seite = seite.and_then(|n| u32::try_from(n).ok());
-            let offen = self
-                .w
-                .zeige_pdf(
-                    buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None),
-                    None,
-                )
-                .is_ok();
+            let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None);
+            // The same place already stands on the right: opening it again would only jump the
+            // page back under him.
+            let schon = match (&ziel, buehne::zustand_frisch(self.w.vault(), self.jetzt)) {
+                (Ok((Befehl::Pdf { datei, seite, .. }, _)), Some(z)) => matches!(
+                    &z.buehne,
+                    Some(Befehl::Pdf { datei: d, seite: s, .. }) if d == datei && s == seite
+                ),
+                _ => false,
+            };
+            let offen = schon || self.w.zeige_pdf(ziel, None).is_ok();
             antwort["fundstelle"] = json!({
                 "quelle": quelle,
                 "seite": seite,
                 "rechts_geoeffnet": offen,
+                "schon_offen": schon,
                 "hinweis": "Die beste Stelle (Skript vor Folien vor dem Rest) ist schon rechts offen. Sag in einem Satz, wo sie steht; öffne sie nicht noch einmal.",
             });
         }
@@ -918,6 +923,7 @@ impl TutorKasten {
             "loesungsblatt_schreiben" => w.loesungsblatt_schreiben(e, &wunsch),
             "zeile_angesagt" => w.zeile_angesagt(e, &wunsch),
             "uebung_hilfe" => w.uebung_hilfe(e, &wunsch),
+            "uebung_theorie" => w.uebung_theorie(e, &wunsch),
             "uebung_zeitdruck" => w.uebung_zeitdruck(e, &wunsch),
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
@@ -1067,6 +1073,7 @@ impl TutorKasten {
             | "loesungsblatt_schreiben"
             | "zeile_angesagt"
             | "uebung_hilfe"
+            | "uebung_theorie"
             | "uebung_zeitdruck"
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"

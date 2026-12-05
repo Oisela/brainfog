@@ -14,6 +14,7 @@ pub mod live;
 pub mod modell;
 #[cfg(feature = "parakeet")]
 mod parakeet;
+pub mod strecken;
 mod voxtral;
 mod whisper;
 

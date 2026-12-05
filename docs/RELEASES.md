@@ -24,6 +24,42 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.22 (5. Dezember 2026)
+
+Alles, was seit 0.8.21 auf `main` gemergt ist. **Nur Linux:** Windows bleibt gesperrt (Build-Anything 1387) und bekommt dieses Update nicht.
+
+- Übung: Aufgabe ganz aufs Brett, erst lesen, dann fragen (UE6, brainfog#101); „Theorie zuerst“ als kurze Lektion vor Teil a (UE5, brainfog#124); Lösungsblatt als Zentrum, Lösung vorab verdeckt (LZ1, brainfog#119); Sprung zu einem Blatt-Ziel nimmt die Teilaufgabe mit (brainfog#126).
+- Lektion läuft von selbst, ein Knopf Anhalten/Weiter, größere Blöcke (LA1, brainfog#111); Lehrskizze vor dem Plan, Ziel im Lektion-Fenster (LK1, LK7, brainfog#127, brainfog#131).
+- Tutor redet kürzer bei Aktionen, Redemenge einstellbar (RM1, brainfog#103); größere Vorbereitung im Hintergrund, Start wenn fertig (BG1, brainfog#133).
+- Tempo-Regler steuert Stimme und Pause nach dem Satz (TP1, brainfog#112).
+- Schieber der Erklär-Kacheln bedienbar, Werte an den Tutor (AP1, brainfog#115, brainfog#116).
+- Fortschritt: Übungen zählen in die Themen-Stufe (PF2, brainfog#134) und folgen Übung und Tafel sofort (PF1, brainfog#110); Übungen wiederholen auf Heute (brainfog#121).
+- Tutor wartet, solange niemand auf dem Brett ist, Chip „wartet“ und „Antwort fertig“ (SL2, brainfog#114).
+- Brett: Kachel beim Neuzeichnen verschwommen, „Von hier weiter“, Zug ohne Block gibt sie frei (KU1, brainfog#122, brainfog#129); Formeln im selben Zug in einer Kachel (FG1, brainfog#128).
+- Feedback-Dialog geht beim Senden sofort zu (L5, brainfog#58).
+- Im Hintergrund: Zeitmessungen ins App-Log und auf Einblick (brainfog#135); die Übungsvorbereitung nennt je Aufgabe Merkmal und Falle (LK6, brainfog#136).
+- Kleinigkeiten der Nacht: Doku, Strg+Z-Hinweis, `\leq`, Live-Puls (brainfog#125).
+
+## v0.8.21 (5. Dezember 2026)
+
+Alles, was seit 0.8.20 auf `main` gemergt ist. **Nur Linux:** Windows bleibt gesperrt (Build-Anything 1387) und bekommt dieses Update nicht.
+
+- Vorlesen pausieren und an derselben Stelle weiter; der Knopf zeigt den echten Zustand (VP1, brainfog#97).
+- Übung von vorn (UE7, brainfog#95); Brett leeren mit Rückgängig (WB1, brainfog#84, brainfog#87).
+- Brett: Auswahl-Rechteck mit Shift (BR2, brainfog#93), Pfeile docken an (brainfog#53), Übungsknöpfe auf der Lösungs-Kachel (UK1, brainfog#99), Kreise verdecken sich nicht (UZ1, brainfog#100), keine Notiz mehr per Doppelklick (KD1, brainfog#106), Formeln des Tutors wachsen zu einer Rechnung (brainfog#86), zusammen erklärte Formeln in einer Kachel (FG1, brainfog#109).
+- Statusleiste in der Hauptleiste (SL1, brainfog#91) mit Eintrag „Live“, Live-Knopf farbig (LI1, brainfog#113); Statuszeile nennt, was der Tutor tut (brainfog#107); Mikrofon-Pegel und Hinweis ohne Ton (MP1, brainfog#88).
+- Karten mit Stimme in Tutor und Wiederholen (brainfog#85, brainfog#77).
+- Dateien: App-Sachen oben, Whiteboard per Doppelklick (EX2, brainfog#89).
+- Tiefe der Stunde (brainfog#73); Quellen-Rang je Fach (QP1, brainfog#94, brainfog#102).
+- Budget-Zeitraum und Guthaben je Anbieter (brainfog#104); nächste Verbindung bei Limit (brainfog#50); Modell und Denkstufe je Lektion (MW1, brainfog#55).
+- Fachwörter an die Spracherkennung, aus per Voreinstellung (ST1, brainfog#61).
+- Tafeln: Vorlagen mit Beispiel und Daten als JSON-Text (brainfog#82), Vorlage Skizze (brainfog#81), fortschreiben statt neu anlegen (brainfog#69, brainfog#80), Bildrate begrenzt (brainfog#71).
+- Lektionsliste nach Thema, Filter offen und Altaufgaben (brainfog#65, brainfog#67).
+- Schreib-Coach: Überdenken mit Anmerkungen, Auftrag und Üben am Rand, „Das Wort stimmt“, kein eigenes Titelfeld (ST2, brainfog#108, brainfog#56, brainfog#62, brainfog#64, brainfog#68, brainfog#75, brainfog#57).
+- Tutor-Zeile zählt die Wörter beim Schreiben (SW1, brainfog#92); Schild „schreibt“ geht zurück (SH1, brainfog#96).
+- Umschalttaste beim Start geht auf die vorige Version zurück (brainfog#83).
+- Im Hintergrund: Wartezeit je Tutor-Runde gemessen, abgelehnte Brett-Blöcke vermieden (TW1, brainfog#105); `lage` nennt alle kommenden Prüfungen und bleibt heil bei kaputtem Sitzungs-Log (brainfog#70, brainfog#78); `pruefungen` ohne Fach als Kurzliste (brainfog#66); Bühne im Splitscreen (brainfog#63); CSS auf Tokens (brainfog#60).
+
 ## v0.8.20 (5. Dezember 2026)
 
 Alles, was seit 0.8.19 auf `main` gemergt ist. **Nur Linux:** Der Windows-Bau scheitert weiter am Applet-Selbsttest (Build-Anything 1387). Windows bekommt dieses Update nicht und bleibt auf der Version, die dort installiert ist.
