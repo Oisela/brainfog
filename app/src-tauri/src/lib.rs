@@ -1986,6 +1986,8 @@ pub fn run() {
             tutor::quelle_text_ablegen,
             tutor::tutor_budget,
             tutor::tutor_budget_setzen,
+            tutor::tutor_redemenge,
+            tutor::tutor_redemenge_setzen,
             tutor::tutor_zeitraum_start_setzen,
             tutor::tutor_budget_verbindung_setzen,
             tutor_frei::tutor_frei_stand,
