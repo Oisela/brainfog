@@ -10,6 +10,7 @@ import { tutorBrett } from "../brett/seite";
 import { plan } from "../brett/lektion";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
 
@@ -107,6 +108,30 @@ describe("Statusleiste", () => {
     spion.mockRestore();
     tutorBrett.setze(null);
     ansichtStand.setze("heute");
+  });
+
+  it("SL2: a free question in the bar of another page does not mark the exercise „Antwort fertig“", async () => {
+    beobachteTutorWartet();
+    tutorWartet.leere();
+    ansichtStand.setze("heute");
+    const laeuft = vi.spyOn(freiSteuerung, "laeuft");
+    const lauscher = (freiSteuerung as unknown as { lauscher: Set<() => void> }).lauscher;
+    const wirf = () => lauscher.forEach((f) => f());
+    laeuft.mockReturnValue(true);
+    wirf();
+    laeuft.mockReturnValue(false);
+    wirf();
+    expect(tutorWartet.stand().fertig).toBe(false);
+    // A turn that began on Tutor and ends while he is away does.
+    await act(async () => ansichtStand.setze("tutor"));
+    laeuft.mockReturnValue(true);
+    wirf();
+    await act(async () => ansichtStand.setze("heute"));
+    laeuft.mockReturnValue(false);
+    wirf();
+    expect(tutorWartet.stand().fertig).toBe(true);
+    laeuft.mockRestore();
+    tutorWartet.leere();
   });
 
   it("shows nothing while nothing runs", async () => {

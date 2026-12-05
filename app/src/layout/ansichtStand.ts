@@ -14,6 +14,8 @@ export const ansichtStand = {
     for (const f of hoerer) f();
   },
   jetzt: (): AnsichtId | null => jetzt,
+  /** On the page Tutor, or before the shell said anything (tests, start-up). */
+  beiTutor: (): boolean => jetzt === null || jetzt === "tutor",
   abonniere(f: () => void) {
     hoerer.add(f);
     return () => void hoerer.delete(f);

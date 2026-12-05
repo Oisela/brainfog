@@ -4,8 +4,8 @@ import { freiSteuerung } from "../tutor/frei/steuerung";
 /**
  * What the tutor holds back while he is not on the page Tutor (SL2). A lesson or exercise that was
  * started from the window on another page does not start talking there: it waits for him and
- * begins when the page Tutor shows. A turn that ends while he is away is marked „fertig“ until he
- * comes back. The status bar shows both.
+ * begins when the page Tutor shows. A turn of the board that ends while he is away is marked „fertig“ until he
+ * comes back, and it is not read aloud (`sprache/leiste.ts`). The status bar shows both.
  */
 const wartend = new Map<string, () => Promise<void>>();
 let fertig = false;
@@ -20,7 +20,7 @@ const melde = () => {
 export const tutorWartet = {
   /** Starts at once on the page Tutor, else when he gets there. */
   starte(brett: string, los: () => Promise<void>): Promise<void> {
-    if (ansichtStand.jetzt() === "tutor" || ansichtStand.jetzt() === null) return los();
+    if (ansichtStand.beiTutor()) return los();
     wartend.set(brett, los);
     melde();
     return Promise.resolve();
@@ -40,6 +40,8 @@ export const tutorWartet = {
 };
 
 let laufDavor = false;
+/** The running turn began on the page Tutor, so it belongs to the board and not to a free question elsewhere. */
+let zugAmBrett = true;
 let beobachtet = false;
 /** Called once by the shell: starts what waited when the page Tutor shows, marks turns that ended away. */
 export function beobachteTutorWartet(): void {
@@ -55,7 +57,9 @@ export function beobachteTutorWartet(): void {
   });
   freiSteuerung.abonniere(() => {
     const laeuft = freiSteuerung.laeuft();
-    if (laufDavor && !laeuft && ansichtStand.jetzt() !== "tutor") {
+    if (!laufDavor && laeuft) zugAmBrett = ansichtStand.beiTutor();
+    // Only a turn of the board: a free question asked in the bar of another page says nothing about the exercise.
+    if (laufDavor && !laeuft && zugAmBrett && !ansichtStand.beiTutor()) {
       fertig = true;
       melde();
     }

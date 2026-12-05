@@ -1,3 +1,4 @@
+import { ansichtStand } from "../layout/ansichtStand";
 import { chat, meldeSprecher, spricht, type Sprecher } from "../brett/chat";
 import { lies, schreib } from "../einstellungen/speicher";
 import { trenneWerkzeuge } from "../tutor/TutorAntwort";
@@ -120,6 +121,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     vorgeladen: Set<string>;
     /** Queued sentences that have not started yet, in order. */
     offen: string[];
+    /** The turn began on the page Tutor: it is held back while he is on another page (SL2). */
+    amBrett: boolean;
   };
   let runde: Runde | null = null;
   let lesen: AbortController | null = null;
@@ -162,6 +165,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     }
   }
   const vorlesen = () => z.vorlesen || live.zustand().an;
+  /** Every turn of the board waits, not only the first: nothing is said while he is away. */
+  const abseits = (r: Runde) => r.amBrett && !ansichtStand.beiTutor();
   let steuerung = start;
   const beobachte = () => {
     const s = steuerung.zustand();
@@ -179,12 +184,13 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
         kette: null,
         vorgeladen: new Set(),
         offen: [],
+        amBrett: ansichtStand.beiTutor(),
       };
     }
     const r = runde;
     if (!r) return;
     if (s.frage !== null) {
-      if (!s.live || r.neu || !vorlesen()) return;
+      if (!s.live || r.neu || !vorlesen() || abseits(r)) return;
       const neu = saetze(sprechbar(s.live, true)).fertig.slice(r.gesagt);
       r.gesagt += neu.length;
       sage(r, neu);
@@ -192,7 +198,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     }
     runde = null;
     const text = verlauf.length > r.laenge ? sprechbar(verlauf.at(-1)!.antwort) : "";
-    if (!text || r.neu || !vorlesen()) return;
+    if (!text || r.neu || !vorlesen() || abseits(r)) return;
     const { fertig, rest } = saetze(text);
     sage(r, [...fertig.slice(r.gesagt), ...(rest ? [rest] : [])]);
   };
