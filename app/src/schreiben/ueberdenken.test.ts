@@ -121,7 +121,7 @@ describe("Überdenken in the editor", () => {
     expect(text()).toBe(TEXT);
   });
 
-  it("the jump shows the whole remark at once; Enter without a change shows the coach's way, the text stays his", async () => {
+  it("the jump shows the whole remark at once; Enter without a change offers no text to type off, the text stays his", async () => {
     antwort.verschiebungen = [];
     await ueberdenke();
     view.dispatch({ selection: { anchor: TEXT.length } });
@@ -131,7 +131,7 @@ describe("Überdenken in the editor", () => {
     expect(text()).toBe(TEXT);
     taste("Enter");
     await zeit(0);
-    expect(tipp()).toBe("Nenne die Größe in Prozent.");
+    expect(tipp()).toBe("Nicht präzise genug. Es fehlt eine Größe. Ich würde: Nenne die Größe in Prozent.");
     expect(text()).toBe(TEXT);
   });
 

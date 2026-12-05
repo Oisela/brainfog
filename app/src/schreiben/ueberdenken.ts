@@ -198,8 +198,8 @@ export function anmerkungMarke(a: Anm, text: string): SchreibMarke {
     word: text.slice(a.from, a.to),
     art: "anmerkung",
     frage: `${a.was} ${a.warum} Ich würde: ${a.tun}`,
-    // After a miss: what the coach would do, to type off.
-    right: a.tun,
+    // No solution to type off: the advice stands in `frage` only.
+    right: "",
   };
 }
 
