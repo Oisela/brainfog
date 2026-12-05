@@ -11,6 +11,7 @@ import { plan } from "../brett/lektion";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { liveModus } from "../sprache/live";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
 
@@ -40,6 +41,21 @@ describe("Statusleiste", () => {
     const gruppe = el.querySelector('[aria-label="Status"]')!;
     expect(gruppe.querySelector('[data-testid="chip"]')?.textContent).toBe("Hilfe 1");
     expect(el.querySelector('[data-testid="chip-unten"]')).toBeNull();
+  });
+
+  it("shows live mode while it is on, and a click ends it (LI1)", async () => {
+    const aus = vi.spyOn(liveModus, "aus").mockResolvedValue(undefined);
+    const zustand = vi.spyOn(liveModus, "zustand");
+    await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+    expect(el.querySelector('[data-testid="status-live"]')).toBeNull();
+    zustand.mockReturnValue({ ...liveModus.zustand(), an: true });
+    await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="an" />));
+    const chip = el.querySelector<HTMLButtonElement>('[data-testid="status-live"]')!;
+    expect(chip.textContent).toBe("Live");
+    act(() => chip.click());
+    expect(aus).toHaveBeenCalled();
+    zustand.mockRestore();
+    aus.mockRestore();
   });
 
   it("shows the running recording with its level and stops it", async () => {

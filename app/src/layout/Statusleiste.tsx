@@ -6,6 +6,7 @@ import { Haken } from "../design/Tinte";
 import { SymbolBild } from "../design/SymbolBild";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
+import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
@@ -95,6 +96,27 @@ function Aufnahme() {
   );
 }
 
+/** Live mode on (LI1): seen from every page, and a click ends it. */
+function Live() {
+  const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
+  if (!an) return null;
+  return (
+    <button
+      type="button"
+      className="kopf-lauf kopf-live"
+      title="Live-Modus beenden"
+      data-testid="status-live"
+      onClick={(e) => {
+        void liveModus.aus();
+        loseFokus(e);
+      }}
+    >
+      <span className="live-punkt" aria-hidden="true" />
+      <span role="status">Live</span>
+    </button>
+  );
+}
+
 /**
  * The status bar in the middle of the main header (SL1), between the places and the version: what
  * runs or waits now, each as a chip you can click. Preparations of lessons and exercises, the
@@ -107,6 +129,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
       <Vorbereitungen onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />
+      <Live />
       <Aufnahme />
     </div>
   );
