@@ -4,6 +4,7 @@ import { anzahl, erledigt, filtere, gliedere, istAufgabe, nachThema, type ThemaB
 import { laufText } from "./spieler-darstellung";
 import type { Uebung } from "../steuerung/api";
 import type { LektionKurz, Stand } from "./typen";
+import { lies, schreib } from "../einstellungen/speicher";
 import "../steuerung/steuerung.css";
 
 interface Props {
@@ -28,22 +29,46 @@ const ARTEN: readonly [Art, string][] = [
   ["alle", "Alle"],
   ["pfade", "Lernpfade"],
   ["aufgaben", "Aufgaben"],
+  ["altaufgaben", "Altaufgaben"],
 ];
+
+/** The filter stays as he left it. */
+export const FILTER_KEY = "lernen.liste.filter";
+
+function gespeichert(): { art: Art; nurOffen: boolean } {
+  try {
+    const f = JSON.parse(lies(FILTER_KEY) ?? "{}");
+    const art = ARTEN.some(([a]) => a === f.art) ? (f.art as Art) : "alle";
+    return { art, nurOffen: f.nurOffen === true };
+  } catch {
+    return { art: "alle", nurOffen: false };
+  }
+}
 
 /** "Lernen" without a lesson open: where to continue, then every lesson by chapter. */
 export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onUmbenennen, zuerst = [] }: Props) {
   const [suche, setSuche] = useState("");
-  const [art, setArt] = useState<Art>("alle");
+  const [start] = useState(gespeichert);
+  const [art, setArtRoh] = useState<Art>(start.art);
+  const [nurOffen, setNurOffenRoh] = useState(start.nurOffen);
+  const setArt = (a: Art) => {
+    setArtRoh(a);
+    schreib(FILTER_KEY, JSON.stringify({ art: a, nurOffen }));
+  };
+  const setNurOffen = (n: boolean) => {
+    setNurOffenRoh(n);
+    schreib(FILTER_KEY, JSON.stringify({ art, nurOffen: n }));
+  };
   const sucheRef = useRef<HTMLInputElement>(null);
   const gruppen = useMemo(() => gliedere(liste ?? [], faecher ?? []), [liste, faecher]);
-  const gezeigt = useMemo(() => filtere(gruppen, { suche, art }), [gruppen, suche, art]);
+  const gezeigt = useMemo(() => filtere(gruppen, { suche, art, nurOffen }), [gruppen, suche, art, nurOffen]);
   const mitAufgaben = useMemo(() => (liste ?? []).some(istAufgabe), [liste]);
   const zahl = anzahl(gezeigt);
   const eintraege = useMemo(() => gruppen.flatMap((f) => f.kapitel.flatMap((k) => k.eintraege)), [gruppen]);
   const vorn = zuerst
     .flatMap((u) => eintraege.filter((e) => e.lektion.id === u.lektion).map((e) => ({ u, e })))
     .slice(0, MAX_ZUERST);
-  const gefiltert = suche.trim() !== "" || art !== "alle";
+  const gefiltert = suche.trim() !== "" || art !== "alle" || nurOffen;
 
   function onSucheTaste(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Escape" && suche) {
@@ -61,6 +86,8 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
   function leeren() {
     setSuche("");
     setArt("alle");
+    setNurOffenRoh(false);
+    schreib(FILTER_KEY, JSON.stringify({ art: "alle", nurOffen: false }));
     sucheRef.current?.focus();
   }
 
@@ -126,6 +153,9 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
             ))}
           </span>
         )}
+        <button aria-pressed={nurOffen} onClick={() => setNurOffen(!nurOffen)}>
+          Nur offen
+        </button>
         <span className="klein gedaempft lernen-zahl" aria-live="polite">
           {gefiltert ? `${zahl} von ${liste.length}` : liste.length === 1 ? "1 Lektion" : `${liste.length} Lektionen`}
         </span>
@@ -134,9 +164,13 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
       {gezeigt.length === 0 ? (
         <div className="lernen-leer">
           <p className="gedaempft">
-            {suche.trim() ? `Keine Lektion passt zu „${suche.trim()}“.` : "In dieser Auswahl gibt es keine Lektion."}
+            {suche.trim()
+              ? `Keine Lektion passt zu „${suche.trim()}“.`
+              : nurOffen
+                ? "Alles in dieser Auswahl ist erledigt."
+                : "In dieser Auswahl gibt es keine Lektion."}
           </p>
-          <button onClick={leeren}>Suche leeren</button>
+          <button onClick={leeren}>Filter leeren</button>
         </div>
       ) : (
         gezeigt.map((f) => (
@@ -158,7 +192,7 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
                       key={b.thema?.id ?? "ohne"}
                       b={b}
                       offenErzwungen={gefiltert}
-                      aufgabenErzwungen={suche.trim() !== "" || art === "aufgaben"}
+                      aufgabenErzwungen={suche.trim() !== "" || art === "aufgaben" || art === "altaufgaben"}
                       laeuftId={laufend?.lektion}
                       onWaehle={onWaehle}
                       onUmbenennen={onUmbenennen}

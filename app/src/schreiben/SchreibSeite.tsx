@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { notizBestand, useNotizBestand } from "../notizen/bestand";
 import { Seite } from "../notizen/Seite";
-import { schreibenZaehlen, type KiStand, type SchreibMarken, type SchreibZaehlung } from "./api";
+import {
+  schreibenAuftrag,
+  schreibenFehler,
+  schreibenZaehlen,
+  type KiStand,
+  type SchreibAuftragStand,
+  type SchreibMarken,
+  type SchreibZaehlung,
+} from "./api";
+import { AuftragAnlegen, AuftragListe, grenzenText, UebenListe, useUeben } from "./AuftragRand";
 import { coach, type UeberStand } from "./coach";
-import { CoachZeile } from "./CoachZeile";
+import { CoachZeile, type Rand } from "./CoachZeile";
 import { startStufe, type Stufe } from "./stufe";
 import { textMelder } from "./textMelder";
 
@@ -33,7 +42,27 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   const [ki, setKi] = useState<KiStand | null>(null);
   const [ueber, setUeber] = useState<UeberStand | null>(null);
   const [wort, setWort] = useState<string | null>(null);
-  const [steuerung] = useState(() => coach(stufe, setMarken, setKi, setUeber, setWort));
+  const [rand, setRand] = useState<Rand>(null);
+  const [auftrag, setAuftrag] = useState<SchreibAuftragStand | null>(null);
+  // Counts the repaired words, so the list „Üben“ is read again after each one.
+  const [fehlerZahl, setFehlerZahl] = useState(0);
+  const [steuerung] = useState(() =>
+    coach(
+      stufe,
+      setMarken,
+      setKi,
+      setUeber,
+      (falsch, richtig, versuche, loesung) => {
+        // A failed log line only costs this word its place in the list; writing goes on.
+        schreibenFehler(id, falsch, richtig, versuche, loesung).then(
+          () => setFehlerZahl((n) => n + 1),
+          () => {},
+        );
+      },
+      setWort,
+    ),
+  );
+  const ueben = useUeben(rand === "ueben", fehlerZahl);
   const erweiterungen = useMemo(() => [textMelder(setText), steuerung.erweiterung], [steuerung]);
   const zeile = liste?.notizen.find((n) => n.id === id);
   // The title as a file name, as in the design: the file's own name starts with the note's ID.
@@ -54,6 +83,23 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
       clearTimeout(uhr);
     };
   }, [text]);
+
+  // The assignment: read when the text opens, again when the count changes (the core counts) and
+  // after saving; the margin and the line ask for what it requires.
+  useEffect(() => {
+    let lebt = true;
+    schreibenAuftrag(id).then(
+      (a) => lebt && setAuftrag(a),
+      () => lebt && setAuftrag(null),
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [id, zaehlung, rand]);
+
+  function waehleRand(r: Exclude<Rand, null>) {
+    setRand((alt) => (alt === r || (r === "auftrag" && alt === "anlegen") ? null : r));
+  }
 
   function waehleStufe(s: Stufe) {
     setStufe(s);
@@ -78,6 +124,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
 
   return (
     <>
+      <div className={`schreiben-flaeche${rand ? " mit-rand" : ""}`}>
       <Seite
         id={id}
         faecher={faecher}
@@ -94,12 +141,38 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
         gliederung={gliederung}
         onGliederung={() => setGliederung((g) => !g)}
       />
-      <CoachZeile stufe={stufe} onStufe={waehleStufe} zaehlung={zaehlung} marken={marken}
+      {rand && (
+        <aside className="schreiben-rand" aria-label={rand === "ueben" ? "Wörter zum Üben" : "Auftrag"}>
+          {rand === "ueben" ? (
+            <UebenListe liste={ueben} />
+          ) : rand === "anlegen" ? (
+            <AuftragAnlegen
+              key={auftrag?.auftrag.stand ?? "neu"}
+              text={id}
+              stand={auftrag}
+              titelVon={(i) => liste?.notizen.find((n) => n.id === i)?.titel || "Ohne Titel"}
+              onFertig={() => setRand("auftrag")}
+            />
+          ) : (
+            <AuftragListe titel={zeile?.titel || "Ohne Titel"} stand={auftrag} onAendern={() => setRand("anlegen")} />
+          )}
+        </aside>
+      )}
+      </div>
+      <CoachZeile
+        stufe={stufe}
+        onStufe={waehleStufe}
+        zaehlung={zaehlung}
+        marken={marken}
         ki={ki}
         ueber={ueber}
         onUeberdenken={() => void steuerung.ueberdenke(id)}
         wort={wort}
         onWortStimmt={() => void steuerung.wortStimmt()}
+        rand={rand}
+        onRand={waehleRand}
+        verlangt={auftrag && grenzenText(auftrag.auftrag.woerter_min, auftrag.auftrag.woerter_max)}
+        uebenAnzahl={ueben?.length ?? null}
       />
     </>
   );

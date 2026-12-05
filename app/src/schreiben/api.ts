@@ -1,7 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibZaehlung } from "../../../typen/SchreibZaehlung";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
+import type { SchreibAnschluss } from "../../../typen/SchreibAnschluss";
 import type { SchreibUeberdacht } from "../../../typen/SchreibUeberdacht";
+import type { SchreibAuftrag } from "../../../typen/SchreibAuftrag";
+import type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
+import type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
+import type { SchreibUebWort } from "../../../typen/SchreibUebWort";
 
 export type { SchreibZaehlung };
 
@@ -97,3 +102,67 @@ export function schreibenUeberdachtLogge(id: string, z: UeberdachtZahlen): Promi
     selbstGeloest: z.selbstGeloest,
   });
 }
+
+export type { SchreibAnschluss };
+
+/** After a sentence moved: which places start a sentence that leans on the one before it (the core's fixed list). */
+export function schreibenAnschluss(text: string, stellen: number[]): Promise<SchreibAnschluss[]> {
+  return invoke<SchreibAnschluss[]>("schreiben_anschluss", { text, stellen });
+}
+
+export type { SchreibAuftrag } from "../../../typen/SchreibAuftrag";
+export type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
+export type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
+export type { SchreibUebWort } from "../../../typen/SchreibUebWort";
+
+/** The assignment of a text with the count and where every point stands; `null` without one. */
+export function schreibenAuftrag(text: string): Promise<SchreibAuftragStand | null> {
+  return invoke<SchreibAuftragStand | null>("schreiben_auftrag", { text });
+}
+
+/** `stand` is the one read before (`null` for a new assignment); a changed file is not overwritten. */
+export function schreibenAuftragSpeichern(
+  text: string,
+  inhalt: SchreibAuftragInhalt,
+  stand: string | null,
+): Promise<SchreibAuftrag> {
+  return invoke<SchreibAuftrag>("schreiben_auftrag_speichern", { text, inhalt, stand });
+}
+
+/** The points and limits of the assignment of `von` become a new assignment of `zu`. */
+export function schreibenAuftragUebernehmen(von: string, zu: string): Promise<SchreibAuftrag> {
+  return invoke<SchreibAuftrag>("schreiben_auftrag_uebernehmen", { von, zu });
+}
+
+/** The IDs of the texts that have an assignment. */
+export function schreibenAuftragTexte(): Promise<string[]> {
+  return invoke<string[]>("schreiben_auftrag_texte");
+}
+
+/** The points proposed from the task text; never rejects for a missing connection: `fehler` says why. */
+export interface PunkteAntwort {
+  punkte: string[];
+  kosten_usd: number;
+  fehler: string | null;
+}
+
+export function schreibenPunkteVorschlagen(aufgabe: string): Promise<PunkteAntwort> {
+  return invoke<PunkteAntwort>("schreiben_punkte_vorschlagen", { aufgabe });
+}
+
+/** The words to practise, from the log: most frequent first. */
+export function schreibenUeben(): Promise<SchreibUebWort[]> {
+  return invoke<SchreibUebWort[]>("schreiben_ueben");
+}
+
+/** A misspelling that was repaired: it feeds the list „Üben“. */
+export function schreibenFehler(
+  notiz: string,
+  falsch: string,
+  richtig: string,
+  versuche: number,
+  loesungGezeigt: boolean,
+): Promise<void> {
+  return invoke<void>("schreiben_fehler", { notiz, falsch, richtig, versuche, loesungGezeigt });
+}
+

@@ -98,9 +98,9 @@ const GROB: Record<SchreibKlasse, string> = {
  * grammar: a hint at once (as set), the solution after a miss. No solution known: nothing.
  */
 export function hinweisFuer(r: Reparatur, stufe: Hinweis = "grob"): { text: string; frage: boolean } | null {
-  // A remark of „Überdenken“ says everything at once, whatever „Hinweis beim Sprung“ is set to,
-  // and stays that way: the coach's advice is no solution to type off (a rewrite is a later piece).
-  if (r.art === "anmerkung") return r.frage ? { text: r.frage, frage: true } : null;
+  // A remark of „Überdenken“ says everything at once, whatever „Hinweis beim Sprung“ is set to.
+  // Only the coach's own wording (`right`) is a solution to type off, after a miss; the advice is not.
+  if (r.art === "anmerkung" && (r.misses === 0 || !r.right)) return r.frage ? { text: r.frage, frage: true } : null;
   if (r.misses > 0) return r.right ? { text: r.right, frage: false } : null;
   if (r.art === "wort" || stufe === "aus") return null;
   const text = stufe === "frage" ? r.frage : stufe === "genau" ? GENAU[r.art] : GROB[KLASSE[r.art]];

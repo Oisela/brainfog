@@ -23,6 +23,13 @@ vi.mock("@tauri-apps/api/core", () => ({
       const vor = ms.filter((m) => m.end <= von);
       return vor.length ? vor[vor.length - 1] : ms.length ? (args.nochmal ? ms[ms.length - 1] : ms[0]) : null;
     }
+    if (befehl === "schreiben_anschluss") {
+      const t = String(args.text);
+      return (args.stellen as number[]).flatMap((x) => {
+        const m = /^\s*Daher/.exec(t.slice(x));
+        return m ? [{ at: x + m[0].length - 5, len: 5, wort: "Daher" }] : [];
+      });
+    }
     if (befehl === "schreiben_ueberdenken") return { ergebnis: antwort, kosten_usd: 0.01, fehler: null };
     return null;
   }),
@@ -66,7 +73,7 @@ describe("Überdenken in the editor", () => {
     vi.mocked(invoke).mockImplementation(standard);
     stand = null;
     antwort = {
-      anmerkungen: [{ at: 0, len: 24, stelle: "Der Effekt ist zu klein.", was: "Nicht präzise genug.", warum: "Es fehlt eine Größe.", tun: "Nenne die Größe in Prozent." }],
+      anmerkungen: [{ at: 0, len: 24, stelle: "Der Effekt ist zu klein.", was: "Nicht präzise genug.", warum: "Es fehlt eine Größe.", tun: "Nenne die Größe in Prozent.", fassung: "Der Effekt beträgt nur 3 Prozent." }],
       verschiebungen: [{ von: 56, bis: 76, nach: 24, satz: "Wir messen die Zeit.", grund: "Erst die Methode, dann die Dauer." }],
       punkte: [],
     };
@@ -121,7 +128,7 @@ describe("Überdenken in the editor", () => {
     expect(text()).toBe(TEXT);
   });
 
-  it("the jump shows the whole remark at once; Enter without a change offers no text to type off, the text stays his", async () => {
+  it("the jump shows the whole remark at once; Enter without a change shows the coach's wording to type off, the text stays his", async () => {
     antwort.verschiebungen = [];
     await ueberdenke();
     view.dispatch({ selection: { anchor: TEXT.length } });
@@ -131,8 +138,19 @@ describe("Überdenken in the editor", () => {
     expect(text()).toBe(TEXT);
     taste("Enter");
     await zeit(0);
-    expect(tipp()).toBe("Nicht präzise genug. Es fehlt eine Größe. Ich würde: Nenne die Größe in Prozent.");
+    expect(tipp()).toBe("Der Effekt beträgt nur 3 Prozent.");
     expect(text()).toBe(TEXT);
+  });
+
+  it("without a wording of the coach the advice stays a remark, never a text to type off", async () => {
+    antwort.verschiebungen = [];
+    antwort.anmerkungen[0].fassung = "";
+    await ueberdenke();
+    taste("§", "Backquote");
+    await zeit(0);
+    taste("Enter");
+    await zeit(0);
+    expect(tipp()).toBe("Nicht präzise genug. Es fehlt eine Größe. Ich würde: Nenne die Größe in Prozent.");
   });
 
   it("writing the spot anew solves the remark and counts it for the log, once, at the end", async () => {
@@ -192,5 +210,33 @@ describe("Überdenken in the editor", () => {
     expect(taste("F6")).toBe(true);
     await zeit(MARKEN_MS);
     expect(text()).not.toBe(TEXT);
+  });
+});
+
+describe("Anschluss nach dem Verschieben", () => {
+  it("a moved sentence that leans on the one before gets a remark, by the core's list", async () => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    vi.mocked(invoke).mockImplementation(standard);
+    const t = "Wir messen die Zeit. Daher ist der Wert klein. Die Messung lief lange.";
+    antwort = {
+      anmerkungen: [],
+      verschiebungen: [{ von: 21, bis: 46, nach: 70, satz: "Daher ist der Wert klein.", grund: "Erst die Messung." }],
+      punkte: [],
+    };
+    const st = coach("woerter", () => {});
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({ doc: t, selection: { anchor: 0 }, extensions: [st.erweiterung] }),
+    });
+    await st.ueberdenke("01TEXT");
+    await vi.advanceTimersByTimeAsync(0);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.state.doc.toString()).toBe("Wir messen die Zeit. Die Messung lief lange. Daher ist der Wert klein.");
+    expect(view.contentDOM.querySelector(".schreib-anmerkung")?.textContent).toBe("Daher");
+    view.destroy();
+    document.body.innerHTML = "";
+    vi.useRealTimers();
   });
 });

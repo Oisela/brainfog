@@ -17,6 +17,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import {
+  schreibenAnschluss,
   schreibenEigenesWort,
   schreibenKi,
   schreibenMarken,
@@ -52,6 +53,7 @@ import type { Stufe } from "./stufe";
 import {
   anmerkungFeld,
   anmerkungMarke,
+  anschlussAnmerkung,
   entferneAnmerkung,
   entferneVorschlag,
   grundFeld,
@@ -174,6 +176,8 @@ export function coach(
   melde: (m: SchreibMarken | null) => void,
   meldeKi: (k: KiStand | null) => void = () => {},
   meldeUeber: (u: UeberStand) => void = () => {},
+  /** A spelling that was repaired (feeds „Üben“): wrong, right, tries, whether the solution was shown. */
+  meldeFehler: (falsch: string, richtig: string, versuche: number, loesung: boolean) => void = () => {},
   /** The misspelling selected for repair, or `null`: the line offers „Das Wort stimmt“ then. */
   meldeWort: (wort: string | null) => void = () => {},
 ): CoachSteuerung {
@@ -415,6 +419,11 @@ export function coach(
     fertig(home: number, start: number, len: number) {
       const r = this.rep;
       this.rep = null;
+      if (r && KLASSE[r.art] === "falsch") {
+        const richtig = this.view.state.doc.sliceString(start, start + len);
+        // Only a changed word is a mistake; the solution counts as shown once a try missed.
+        if (richtig.trim() && richtig !== r.wrong) meldeFehler(r.wrong, richtig, r.misses + 1, r.misses > 0);
+      }
       if (r?.art === "anmerkung" && !r.vorschlag) {
         this.view.dispatch({ effects: entferneAnmerkung.of(start) });
         if (this.lauf) this.lauf.zahlen.selbstGeloest++;
@@ -473,7 +482,7 @@ export function coach(
         this.eigenDispatch({
           effects: [
             setzeTipp.of(null),
-            setzeAnmerkungen.of(e.anmerkungen.map((a) => ({ from: a.at, to: a.at + a.len, was: a.was, warum: a.warum, tun: a.tun }))),
+            setzeAnmerkungen.of(e.anmerkungen.map((a) => ({ from: a.at, to: a.at + a.len, was: a.was, warum: a.warum, tun: a.tun, fassung: a.fassung }))),
             setzeVorschlaege.of(e.verschiebungen),
           ],
         });
@@ -517,12 +526,22 @@ export function coach(
       const aenderung = verschiebung(this.text, v);
       this.rep = null;
       if (aenderung) {
-        this.eigenDispatch({
+        const tr = this.view.state.update({
           changes: aenderung,
           effects: [entferneVorschlag.of(v.von), setzeTipp.of(null), EditorView.scrollIntoView(v.nach, { y: "center" })],
           userEvent: "move",
         });
+        // Where the sentence stands now, and what now follows the gap it left.
+        const geloescht = aenderung[0] as { to: number };
+        const stellen = [tr.changes.mapPos(v.nach, -1) + 1, tr.changes.mapPos(geloescht.to, 1)];
+        this.eigen = true;
+        try {
+          this.view.dispatch(tr);
+        } finally {
+          this.eigen = false;
+        }
         if (this.lauf) this.lauf.zahlen.angenommen++;
+        void this.anschlussPruefen(stellen);
       } else {
         // The text is no longer what the AI read there: nothing moves.
         this.eigenDispatch({ effects: [entferneVorschlag.of(v.von), setzeTipp.of(null)] });
@@ -530,6 +549,26 @@ export function coach(
       this.warteAufJaNein();
       this.meldeStand();
       this.plane(true);
+    }
+
+    /**
+     * After a move, a sentence that opens with a leaning word („Daher …“) may no longer fit what
+     * stands before it: the spot gets a remark. Decided by the core's fixed list, not by the AI.
+     */
+    async anschlussPruefen(stellen: number[]) {
+      const text = this.text;
+      try {
+        const a = await schreibenAnschluss(text, stellen);
+        if (aktiv !== this || this.text !== text || a.length === 0) return;
+        const alt = this.view.state.field(anmerkungFeld);
+        const neu = a.map(anschlussAnmerkung).filter((n) => !alt.some((x) => x.from === n.from));
+        if (neu.length === 0) return;
+        this.eigenDispatch({ effects: setzeAnmerkungen.of([...alt, ...neu]) });
+        if (this.lauf) this.lauf.zahlen.anmerkungen += neu.length;
+        this.meldeStand();
+      } catch {
+        // No remark without an answer; the move stays.
+      }
     }
 
     /** Nein: everything stays as it is. */

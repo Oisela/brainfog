@@ -73,6 +73,20 @@ fn finde(text: &str, stelle: &str) -> Option<(u32, u32)> {
     Some((u16s(&text[..b]), u16s(stelle)))
 }
 
+/// The coach's wording of a spot, if it can be used: not the spot itself, and of about its size
+/// (a rewrite that grows into a paragraph is no wording of this spot). Otherwise none; the remark
+/// stays, as advice only.
+fn fassung_von(v: &Value, stelle: &str) -> String {
+    let Some(f) = zeile(v, MAX_ZEILE) else {
+        return String::new();
+    };
+    let kurz = f.chars().count() <= stelle.chars().count() * 2 + 40;
+    if normal(&f).to_lowercase() == normal(stelle).to_lowercase() || !kurz {
+        return String::new();
+    }
+    f
+}
+
 fn werkzeug(name: &str, beschreibung: &str, eigenschaften: Value, pflicht: &[&str]) -> Value {
     json!([{
         "name": name,
@@ -274,6 +288,9 @@ pub struct Anmerkung {
     pub was: String,
     pub warum: String,
     pub tun: String,
+    /// The coach's own wording of exactly this spot, to type off after a miss. Empty if the AI
+    /// brought none the core could use (also: the same as the spot, or far longer than it).
+    pub fassung: String,
 }
 
 /// A sentence that should move: from `von` to `bis` (UTF-16) to the place `nach`, the end of the
@@ -355,8 +372,8 @@ impl Ueberdenken {
         }
         kontext.push_str(&format!("Text:\n{}", text.trim_end()));
         let anm = json!({"type": "object", "additionalProperties": false,
-            "required": ["stelle", "was", "warum", "tun"],
-            "properties": {"stelle": {"type": "string"}, "was": {"type": "string"}, "warum": {"type": "string"}, "tun": {"type": "string"}}});
+            "required": ["stelle", "was", "warum", "tun", "fassung"],
+            "properties": {"stelle": {"type": "string"}, "was": {"type": "string"}, "warum": {"type": "string"}, "tun": {"type": "string"}, "fassung": {"type": "string"}}});
         let ver = json!({"type": "object", "additionalProperties": false,
             "required": ["satz", "hinter", "grund"],
             "properties": {"satz": {"type": "string"}, "hinter": {"type": "string"}, "grund": {"type": "string"}}});
@@ -406,6 +423,7 @@ impl Ueberdenken {
             let Some((at, len)) = finde(&self.text, &stelle) else {
                 continue;
             };
+            let fassung = fassung_von(&e["fassung"], &stelle);
             if out.anmerkungen.len() < MAX_ANMERKUNGEN
                 && !out.anmerkungen.iter().any(|a| a.at == at && a.len == len)
             {
@@ -416,6 +434,7 @@ impl Ueberdenken {
                     was,
                     warum,
                     tun,
+                    fassung,
                 });
             }
         }
@@ -600,6 +619,21 @@ mod tests {
     }
 
     #[test]
+    fn a_wording_of_the_spot_is_kept_only_if_it_is_one() {
+        let stelle = "Der Effekt ist zu klein.";
+        let ok = |f: serde_json::Value| fassung_von(&f, stelle);
+        assert_eq!(
+            ok(json!("Der Effekt beträgt nur 3 Prozent.")),
+            "Der Effekt beträgt nur 3 Prozent."
+        );
+        // The same as the spot, empty, missing, or a paragraph: no wording, the remark stays.
+        assert_eq!(ok(json!("  der effekt ist zu klein. ")), "");
+        assert_eq!(ok(json!("")), "");
+        assert_eq!(ok(json!(null)), "");
+        assert_eq!(ok(json!("x".repeat(200))), "");
+    }
+
+    #[test]
     fn thinking_it_over_keeps_only_what_the_core_can_place() {
         let (_d, v) = vault();
         let text = "Erstens gilt das Gesetz. Zweitens gilt die Regel. Drittens folgt das Ergebnis aus dem Gesetz.";
@@ -613,7 +647,7 @@ mod tests {
         let r = u
             .annehmen(&json!({
                 "anmerkungen": [
-                    {"stelle": "Zweitens gilt die Regel.", "was": "unklar", "warum": "kein Bezug", "tun": "Bezug nennen"},
+                    {"stelle": "Zweitens gilt die Regel.", "was": "unklar", "warum": "kein Bezug", "tun": "Bezug nennen", "fassung": "Zweitens gilt die Regel, weil das Gesetz sie trägt."},
                     {"stelle": "steht nirgends", "was": "x", "warum": "y", "tun": "z"},
                     {"stelle": "Zweitens gilt die Regel.", "was": "doppelt", "warum": "y", "tun": "z"},
                     {"stelle": "gilt", "was": "mehrdeutig", "warum": "y", "tun": "z"},
@@ -634,6 +668,10 @@ mod tests {
             .unwrap();
         assert_eq!(r.anmerkungen.len(), 1);
         assert_eq!((r.anmerkungen[0].at, r.anmerkungen[0].len), (25, 24));
+        assert_eq!(
+            r.anmerkungen[0].fassung,
+            "Zweitens gilt die Regel, weil das Gesetz sie trägt."
+        );
         assert_eq!(r.verschiebungen.len(), 1);
         let m = &r.verschiebungen[0];
         assert_eq!(
