@@ -36,6 +36,8 @@ pub struct AlteAufgabe {
     /// The task's own title, never the topic's: mixed practice names no chapter.
     pub titel: String,
     pub thema: Id,
+    /// The subject of the sheet for a part of a sheet (`<sheet id>#<nr>`); `None` for a lesson.
+    pub fach: Option<String>,
     /// "muss ich wirklich können": work it through. Otherwise only the start.
     pub ganz: bool,
     /// The task as Markdown with its givens and part, from the lesson; a part of a sheet without
@@ -208,22 +210,24 @@ impl Bild {
     fn alte_aufgaben(&self, thema: Id, schwach: bool) -> Vec<(AlteAufgabe, bool)> {
         let ganz = self.wichtigkeiten.von(&self.themen[&thema].roh) == Wichtigkeit::Muss;
         let mut out: Vec<(NaiveDate, AlteAufgabe, bool)> = Vec::new();
-        let mut dazu = |aufgabe: String, titel: &str, versuche: &[Versuch]| {
-            let mut versuche = versuche.to_vec();
-            versuche.extend(self.ansaetze.get(&aufgabe).into_iter().flatten());
-            let Some(letzte) = versuche.iter().map(|v| v.tag).max() else {
-                return;
+        let mut dazu =
+            |aufgabe: String, fach: Option<String>, titel: &str, versuche: &[Versuch]| {
+                let mut versuche = versuche.to_vec();
+                versuche.extend(self.ansaetze.get(&aufgabe).into_iter().flatten());
+                let Some(letzte) = versuche.iter().map(|v| v.tag).max() else {
+                    return;
+                };
+                let dran = self.aufgabe_dran(&versuche, Some(thema), schwach);
+                let a = AlteAufgabe {
+                    aufgabe,
+                    titel: titel.to_string(),
+                    thema,
+                    fach,
+                    ganz,
+                    text: None,
+                };
+                out.push((letzte, a, dran));
             };
-            let dran = self.aufgabe_dran(&versuche, Some(thema), schwach);
-            let a = AlteAufgabe {
-                aufgabe,
-                titel: titel.to_string(),
-                thema,
-                ganz,
-                text: None,
-            };
-            out.push((letzte, a, dran));
-        };
         for l in &self.lektionen {
             let Ok(id) = l.id.parse::<Id>() else {
                 continue;
@@ -235,11 +239,16 @@ impl Bild {
                 continue;
             }
             let versuche = self.versuche.get(&id).map_or(&[][..], Vec::as_slice);
-            dazu(l.id.clone(), &l.titel, versuche);
+            dazu(l.id.clone(), None, &l.titel, versuche);
         }
         for ((blatt, nr), t) in &self.teile {
             if t.themen.contains(&thema) {
-                dazu(format!("{blatt}#{nr}"), &t.titel, &t.versuche);
+                dazu(
+                    format!("{blatt}#{nr}"),
+                    t.fach.clone(),
+                    &t.titel,
+                    &t.versuche,
+                );
             }
         }
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.titel.cmp(&b.1.titel)));
