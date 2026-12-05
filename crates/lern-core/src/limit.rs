@@ -15,21 +15,25 @@ pub const STANDARD_SPERRE_MIN: i64 = 30;
 /// Other failures (no key, bad request, network) never count: another provider would not help.
 pub fn ist_limit(meldung: &str) -> bool {
     let k = meldung.to_lowercase();
-    [
-        "429",
-        "rate limit",
-        "rate_limit",
-        "ratelimit",
-        "usage limit",
-        "limit reached",
-        "limit des claude-abos",
-        "too many requests",
-        "quota",
-        "resource_exhausted",
-        "credit balance",
-    ]
-    .iter()
-    .any(|s| k.contains(s))
+    // "429" only as a whole number: "204293 tokens" must not count as a limit.
+    let status_429 = k
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "429");
+    status_429
+        || [
+            "rate limit",
+            "rate_limit",
+            "ratelimit",
+            "usage limit",
+            "limit reached",
+            "limit des claude-abos",
+            "too many requests",
+            "quota",
+            "resource_exhausted",
+            "credit balance",
+        ]
+        .iter()
+        .any(|s| k.contains(s))
 }
 
 /// Until when to skip the connection: the Unix time after `|` in "usage limit reached|1731340800"
@@ -108,6 +112,8 @@ mod tests {
     fn limit_errors_are_told_from_other_errors() {
         for m in [
             "HTTP 429 Too Many Requests",
+            "status=429",
+            "429",
             "Das Limit des Claude-Abos ist erreicht. (Claude AI usage limit reached|1731340800)",
             "You exceeded your current quota",
             "RESOURCE_EXHAUSTED",
@@ -120,6 +126,9 @@ mod tests {
             "HTTP 401 invalid api key",
             "Claude Code ist nicht angemeldet.",
             "connection reset",
+            "prompt is too long: 204293 tokens",
+            "request id 14290 failed",
+            "error 4291",
         ] {
             assert!(!ist_limit(m), "{m}");
         }
