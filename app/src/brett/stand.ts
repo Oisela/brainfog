@@ -56,7 +56,8 @@ export const WEITER_BLOCK = "Weiter: Zeig den nächsten Block, wenn noch etwas f
 export function kurzText(el: BrettLiegend): string {
   const t =
     el.art === "text" || el.art === "ausschnitt" || el.art === "frage" ? el.text
-    : el.art === "formel" || el.art === "zeile" ? el.formel
+    : el.art === "formel" ? (el.formel ?? el.zeilen?.[0]?.formel ?? "")
+    : el.art === "zeile" ? el.formel
     : el.art === "kasten" ? (el.titel ?? "Kasten")
     : el.art === "pfeil" ? (el.text ?? "Pfeil")
     : el.art === "pfad" ? "Skizze"

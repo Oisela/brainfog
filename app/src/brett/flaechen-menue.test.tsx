@@ -99,7 +99,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(box.querySelector(".flaechen-menue")).toBeNull();
   });
 
-  it("lays a new card from the menu and by a double click on the plane (test point 6)", async () => {
+  it("lays a new card from the menu, and a double click on the plane lays none (test point 6, KD1)", async () => {
     befehl.mockImplementation(async (b) => (b === "brett_karte_anlegen" ? { kachel: "NEU", datei: "DATEI" } : null));
     await rechts(raum());
     await klick(zeile("Karte hinzufügen"));
@@ -108,7 +108,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: "NEU" });
     befehl.mockClear();
     await klick(raum(), "dblclick");
-    expect(befehl.mock.calls.map(([b]) => b)).toContain("brett_karte_anlegen");
+    expect(befehl.mock.calls.map(([b]) => b)).not.toContain("brett_karte_anlegen");
     expect(box.querySelector(".brett-eigen")).toBeNull();
   });
 

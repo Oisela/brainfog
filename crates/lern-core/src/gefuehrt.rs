@@ -31,6 +31,7 @@ pub(crate) mod inhalte;
 mod knoten;
 mod seite;
 mod uebung;
+pub mod zeiten;
 mod zug;
 
 pub use anleitung::{anleitung, profil, Anleitung, AnleitungTeil, MODI as ANLEITUNG_MODI, PROFIL};
@@ -39,7 +40,10 @@ pub use beleg::{
     zurueck_pruefe as beleg_zurueck_pruefen, Beleg,
 };
 pub use eintrag::{eintragen, eintragen_als, pruefe as eintrag_pruefen, EinPunkt, Eintrag};
-pub use frei::{chat_loeschen, Aufrufzeit, ChatAustausch, FreiChat, Messung};
+pub use frei::{
+    chat_loeschen, erste_kachel, Aufrufzeit, ChatAustausch, FreiChat, Messung, Rundenzeit,
+    Werkzeugdauer,
+};
 pub use gehirnbild::{
     gehirnbild, TutorGehirnbild, TutorHaken, TutorKnotenZeile, TutorMaterial, TutorThemaZeile,
     TutorUebungZeile,

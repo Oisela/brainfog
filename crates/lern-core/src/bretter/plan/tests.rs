@@ -2860,3 +2860,33 @@ fn with_a_sketch_each_step_gets_its_role_and_the_end_asks_the_probe() {
     assert!(o.contains("Weiter drückt er"), "{o}");
     assert!(!o.contains("Ziel der Lektion"), "{o}");
 }
+
+/// LK4: the order to prepare carries how he learns (the profile without the short memory's parts)
+/// and, without one clear topic, still asks for `lernstand`.
+#[test]
+fn preparing_carries_the_learning_profile() {
+    let (_d, _dr, v, vid) = vault();
+    std::fs::create_dir_all(v.root().join("profil")).unwrap();
+    std::fs::write(
+        v.root().join(crate::gefuehrt::PROFIL),
+        format!(
+            "---\nid: {}\ntyp: profil\nschema: 1\ntitel: Lernprofil\n---\n## Einstieg\n- erst ein Bild\n## Gespräch\n- kurz\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Notizen.md")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("<daten art=\"lernprofil\">\n## Einstieg\n- erst ein Bild"),
+        "{a}"
+    );
+    assert!(!a.contains("- kurz"), "{a}");
+    assert!(a.contains("Hol zuerst von selbst mit `lernstand`"), "{a}");
+}

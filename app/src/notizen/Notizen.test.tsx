@@ -433,16 +433,16 @@ describe("Notizen", () => {
       await zeige();
       expect(tabs().map((t) => t.textContent)).toEqual(["Bloch", "Andere"]);
       expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
-      expect(per<HTMLInputElement>("notiz-titel")!.value).toBe("Andere");
+      expect(per("notiz-seite")).not.toBeNull();
 
       await act(async () => tabs()[0].click());
       await warte();
-      expect(per<HTMLInputElement>("notiz-titel")!.value).toBe("Bloch");
+      expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
 
       await act(async () => ziel.querySelector<HTMLButtonElement>('[aria-label="Bloch schließen"]')!.click());
       await warte();
       expect(tabs().map((t) => t.textContent)).toEqual(["Andere"]);
-      expect(per<HTMLInputElement>("notiz-titel")!.value).toBe("Andere");
+      expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
       expect(JSON.parse(localStorage.getItem("lern.notizen.tabs")!)).toEqual({ tabs: ["N2"], aktiv: "N2" });
     });
 

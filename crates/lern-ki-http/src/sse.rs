@@ -125,7 +125,15 @@ pub struct Sammler {
     bloecke: Vec<Block>,
     stop: Option<String>,
     fertig: bool,
+    vorab: Option<Vorab>,
 }
+
+/// Mitspielen over the API (TW2): gets the ID of a `brett_block` call and its input as far as it
+/// has streamed, after each piece. The caller decides what of it can play already.
+pub type Vorab = std::sync::Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// The tool whose input streams piece by piece when [`Vorab`] is set (`eager_input_streaming`).
+pub const VORAB_WERKZEUG: &str = "brett_block";
 
 impl Sammler {
     pub fn neu(modell: &str, max_tokens: u32) -> Self {
@@ -136,7 +144,14 @@ impl Sammler {
             bloecke: Vec::new(),
             stop: None,
             fertig: false,
+            vorab: None,
         }
+    }
+
+    /// [`Sammler::neu`] that hands each piece of a `brett_block` input to `vorab`.
+    pub fn mit_vorab(mut self, vorab: Option<Vorab>) -> Self {
+        self.vorab = vorab;
+        self
     }
 
     /// Feeds one chunk of the body; complete lines are processed.
@@ -207,8 +222,11 @@ impl Sammler {
                         t.push_str(stueck);
                         text(stueck);
                     }
-                    (Some(Block::Werkzeug { json, .. }), Some("input_json_delta")) => {
+                    (Some(Block::Werkzeug { id, name, json }), Some("input_json_delta")) => {
                         json.push_str(d["partial_json"].as_str().unwrap_or(""));
+                        if let Some(v) = self.vorab.as_ref().filter(|_| name == VORAB_WERKZEUG) {
+                            v(id, json);
+                        }
                     }
                     (Some(Block::Denken { denken, .. }), Some("thinking_delta")) => {
                         denken.push_str(d["thinking"].as_str().unwrap_or(""));
@@ -286,6 +304,9 @@ impl Sammler {
                         // Cut off at the limit the block is half written: the answer still counts,
                         // the caller sees the stop reason and never runs it.
                         _ if stop == StopGrund::MaxTokens => json!({}),
+                        // Streamed piece by piece the API no longer checks the input (TW2): the
+                        // tool refuses the empty call and the model writes it again.
+                        _ if self.vorab.is_some() && name == VORAB_WERKZEUG => json!({}),
                         _ => return Err(self.abbruch("unvollständige Werkzeug-Eingabe")),
                     };
                     inhalt.push(
@@ -347,5 +368,65 @@ mod tests {
         // A connection cut before the start may still be billed: the worst case stays.
         let a = Sammler::neu("claude-opus-5-5", 4096);
         assert_eq!(a.abbruch("weg").verbrauch(), None);
+    }
+}
+
+#[cfg(test)]
+mod vorab_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn zeile(v: Value) -> Vec<u8> {
+        format!("data: {v}\n\n").into_bytes()
+    }
+
+    /// TW2: each piece of a `brett_block` input goes to the hook as far as it came; other tools not.
+    #[test]
+    fn the_pieces_of_a_block_go_to_the_hook_and_a_broken_one_is_refused_by_the_tool() {
+        let gesehen = Arc::new(Mutex::new(Vec::new()));
+        let g = Arc::clone(&gesehen);
+        let hook: Vorab = Arc::new(move |id: &str, json: &str| {
+            g.lock().unwrap().push(format!("{id}:{json}"));
+        });
+        let mut s = Sammler::neu("claude-opus-5-5", 4096).mit_vorab(Some(hook));
+        let mut nichts = |_: &str| {};
+        for v in [
+            json!({"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 3}}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "a", "name": "suche"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{}"}}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "b", "name": "brett_block"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"block\": "}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"art\": "}}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 9}}),
+            json!({"type": "message_stop"}),
+        ] {
+            s.stueck(&zeile(v), &mut nichts).unwrap();
+        }
+        assert_eq!(
+            *gesehen.lock().unwrap(),
+            ["b:{\"block\": ", "b:{\"block\": {\"art\": "]
+        );
+        // Streamed eagerly the input is unchecked: the tool gets `{}` and refuses it.
+        let a = s.ende().unwrap();
+        assert_eq!(a.inhalt[1]["input"], json!({}));
+    }
+
+    /// TW2: only with a hook does `brett_block` stream eagerly; every other tool stays as it was.
+    #[test]
+    fn only_the_block_streams_eagerly_and_only_with_a_hook() {
+        let anfrage = crate::Anfrage {
+            system: "s".into(),
+            messages: vec![json!({"role": "user", "content": "x"})],
+            tools: Some(json!([{"name": "suche"}, {"name": "brett_block"}])),
+            tool_choice: None,
+        };
+        let ohne = crate::Client::neu("k", crate::Konfig::default()).unwrap();
+        assert!(ohne.body(&anfrage)["tools"][1]
+            .get("eager_input_streaming")
+            .is_none());
+        let mit = ohne.mit_vorab(Arc::new(|_: &str, _: &str| {}));
+        let b = mit.body(&anfrage);
+        assert_eq!(b["tools"][1]["eager_input_streaming"], true);
+        assert!(b["tools"][0].get("eager_input_streaming").is_none());
     }
 }
