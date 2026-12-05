@@ -2473,6 +2473,7 @@ pub mod sprechen;
 mod stunde;
 pub mod ueberarbeiten;
 pub mod uebung;
+pub mod vergessen;
 pub mod vorab;
 pub mod vorbereitung;
 pub mod vorlagen;

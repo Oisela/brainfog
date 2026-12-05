@@ -214,9 +214,20 @@ fn schema_kachel_hole() -> Value {
             "von_brett": {"type": "string", "description": "ID des Whiteboards, auf dem die alte Kachel liegt (steht im Zettel bei „Kacheln zum Holen“)"},
             "kachel": {"type": "string", "description": "ID der alten Kachel"},
             "brett": {"type": "string", "description": "Das Whiteboard, auf das sie kommt; ohne: das in der App offene"},
+            "runde": {"type": "boolean", "description": "true nur in der Abendrunde (`vergessen`): dann auch ohne laufende Lektion, die Kopie liegt frei auf dem Whiteboard"},
             "trocken": trocken(),
         },
         "required": ["von_brett", "kachel"],
+    })
+}
+
+fn schema_vergessen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "fach": {"type": "string", "description": "ID des Fachs"},
+        },
+        "required": ["fach"],
     })
 }
 
@@ -353,10 +364,22 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        vor der Lektion nennt bis zu drei unter „Kacheln zum Holen“, je mit \
                        `von_brett` und `kachel`. Das Programm legt eine Kopie neben die Hauptkachel \
                        des Punkts, sandfarben, verbunden und mit Nummer; die alte bleibt, wie sie \
-                       ist. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts. Zeig \
+                       ist. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts, außer \
+                       in der Abendrunde (`vergessen`, mit `runde: true`). Zeig \
                        danach auf sie und sag in einem Satz, woran sie ihn erinnern soll. Lies dafür \
                        keine Logs.",
         schema: schema_kachel_hole,
+    },
+    Werkzeug {
+        name: "vergessen",
+        klasse: Klasse::Lesen,
+        beschreibung: "Abends, für die Runde „5 Minuten“: höchstens drei Themen des Fachs, die \
+                       prüfungsrelevant sind und lange nicht dran waren, je mit der besten alten \
+                       Kachel (`von_brett`, `kachel`). Das rechnet das Programm. Zeig je Thema die \
+                       Kachel mit `kachel_hole` und `runde: true`, stell eine Frage dazu \
+                       (`frage_offen`) und halte seine Antwort mit `frage_bewerten` und `thema` fest. \
+                       Bau nichts neu.",
+        schema: schema_vergessen,
     },
     Werkzeug {
         name: "kachel_bauen",

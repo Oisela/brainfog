@@ -38,6 +38,7 @@ export const BEFEHLE: readonly Befehl[] = [
   { name: "/öffnen", text: "eine Notiz öffnen (Strg+O)", handlung: { art: "notiz" } },
   { name: "/erklären", text: "Hans erklärt dir etwas", handlung: { art: "frage", text: "Erkläre mir " } },
   { name: "/üben", text: "Hans fragt dich ab", handlung: { art: "frage", text: "Frag mich ab zu " } },
+  { name: "/vergessen", text: "5 Minuten: Vergessenes zurückholen", handlung: { art: "frage", text: "5 Minuten: Hol mir Vergessenes zurück in " } },
   { name: "/sitzung", text: "geführte Sitzung wählen, frühere Sitzungen", handlung: { art: "sitzung", modus: null } },
   { name: "/sitzung-lernen", text: "geführt lernen, Schritt für Schritt", handlung: { art: "sitzung", modus: "lehren" } },
   { name: "/sitzung-üben", text: "geführt üben, Hinweise nach deinem Versuch", handlung: { art: "sitzung", modus: "ueben" } },

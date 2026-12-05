@@ -80,6 +80,7 @@ fn schema_frage_bewerten() -> Value {
             },
             "punkt": {"type": "integer", "minimum": 0, "description": "bei eigene_worte Pflicht: welcher Punkt, Index in `punkte` ab 0"},
             "text": {"type": "string", "description": "was er sagte, in Kurzform; steht neben der Frage"},
+            "thema": {"type": "string", "description": "nur in der Abendrunde (`vergessen`): die ID des Themas, zu dem die alte Kachel gehört; dann zählt seine Antwort als Wiederholung dieses Themas"},
         },
         "required": ["brett", "urteil"],
     })
