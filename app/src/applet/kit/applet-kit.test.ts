@@ -434,6 +434,10 @@ describe("Kit 2: formulas without KaTeX", () => {
   };
   beforeEach(() => startKit());
 
+  it("sets <= and >= as one sign, like \\le and \\ge (KB3)", () => {
+    expect(setze("a <= b >= c").textContent?.replace(/\s/g, "")).toBe("a≤b≥c");
+  });
+
   it("stacks fractions, raises and lowers scripts, sets Greek letters and functions", () => {
     const s = setze("\\omega_{max} = 2\\sqrt{\\frac{D}{m}}\\,|\\sin\\tfrac{qa}{2}|");
     expect(s.querySelector(".kx-bruch .kx-zaehler")!.textContent).toBe("D");
