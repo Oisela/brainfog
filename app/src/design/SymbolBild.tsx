@@ -200,6 +200,13 @@ const FORMEN = {
       <path d="M7 13a4.2 4.2 0 0 1 0-6M13 7a4.2 4.2 0 0 1 0 6M4.7 15.3a7.5 7.5 0 0 1 0-10.6M15.3 4.7a7.5 7.5 0 0 1 0 10.6" />
     </>
   ),
+  // A card with sound waves: a round of cards by voice (Wiederholen, Tutor).
+  kartenstimme: (
+    <>
+      <rect x="2.5" y="5" width="9" height="10" rx="1.6" />
+      <path d="M14 7.8a3 3 0 0 1 0 4.4M16.4 5.8a6 6 0 0 1 0 8.4" />
+    </>
+  ),
   // A loudspeaker: reading aloud; with a cross when it is off.
   vorlesen: (
     <>

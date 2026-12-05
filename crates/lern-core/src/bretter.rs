@@ -1838,6 +1838,22 @@ fn anhaengen_aus(
     }
     let (mut zustand, gemeldet) = rechnen(&log_zeilen(&ordner)?);
     let mut ereignisse = mache(&zustand)?;
+    // A free board grows in one tile (WB2); kept only if the folded events pass the same checks.
+    if let Some(neu) = fortschreiben::zusammenfassen(&kopf, &zustand, &ereignisse) {
+        let (mut probe, _) = rechnen(&log_zeilen(&ordner)?);
+        if pruefe_alle(
+            vault,
+            Some(&kopf.id),
+            &mut probe,
+            &mut neu.clone(),
+            &geraet,
+            jetzt,
+        )
+        .is_ok()
+        {
+            ereignisse = neu;
+        }
+    }
     pruefe_alle(
         vault,
         Some(&kopf.id),
@@ -2422,6 +2438,7 @@ pub mod abschluss;
 pub mod arten;
 pub mod block;
 pub mod formel;
+mod fortschreiben;
 pub mod kacheln;
 pub mod plan;
 pub mod platz;

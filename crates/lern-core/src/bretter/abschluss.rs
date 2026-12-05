@@ -1585,6 +1585,10 @@ mod tests {
         let mut rechte = std::fs::metadata(&log).unwrap().permissions();
         rechte.set_readonly(true);
         std::fs::set_permissions(&log, rechte).unwrap();
+        // Root (a container, some CI) writes to a read-only file anyway: nothing to test there.
+        if std::fs::OpenOptions::new().append(true).open(&log).is_ok() {
+            return;
+        }
         assert!(alte_anordnung(&v, &wb.id, jetzt()).is_err());
         let nach = crate::bretter::lesen(&v, &wb.id).unwrap();
         let plaetze = |s: &BrettStand| -> Vec<(Value, Value)> {
