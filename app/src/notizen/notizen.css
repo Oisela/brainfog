@@ -791,3 +791,9 @@
     flex: 1 1 auto;
   }
 }
+
+/* ST2: the small field for renaming by hand; the title has no field of its own over the text. */
+.notiz-umbenennen {
+  width: 100%;
+  max-width: 46rem;
+}

@@ -278,6 +278,7 @@ describe("Seite", () => {
 
       const punkte = Array.from(menue.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]'));
       expect(punkte.map((p) => p.textContent)).toEqual([
+        "Umbenennen …",
         "Verschieben …",
         "Notiz suchen Strg O",
         "Ganzen Quelltext zeigen",
@@ -376,6 +377,30 @@ describe("Seite", () => {
       expect(aufrufe[0]).toBe(titel[1]);
       expect(editor.zuZeile).not.toHaveBeenCalled();
       spion.mockRestore();
+    });
+
+    it("ST2: a title he gave stays changeable: „Umbenennen …“ opens a small field, Enter sets it, Escape leaves it", async () => {
+      await zeige();
+      await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+      const punkt = () => [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === "Umbenennen …")!;
+      await act(async () => punkt().click());
+      const feld = per<HTMLInputElement>("notiz-umbenennen")!;
+      expect(feld.value).toBe(SEITE.titel);
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(feld, "Bloch-Theorem");
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      expect(api.notizTitelSetzen).toHaveBeenCalledWith("N1", "Bloch-Theorem");
+      expect(per("notiz-umbenennen")).toBeNull();
+      // Escape changes nothing.
+      await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+      await act(async () => punkt().click());
+      api.notizTitelSetzen.mockClear();
+      await act(async () => void per("notiz-umbenennen")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(per("notiz-umbenennen")).toBeNull();
+      expect(api.notizTitelSetzen).not.toHaveBeenCalled();
     });
 
     it("moves the note only on the button, says where, and takes it back", async () => {

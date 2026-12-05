@@ -5,6 +5,7 @@ import {
   notizSeiteAnlegen,
   notizSeiteLesen,
   notizSeiteSpeichern,
+  notizTitelSetzen,
   notizVerschieben,
   notizVerschiebenZurueck,
   notizZuordnen,
@@ -123,6 +124,8 @@ export function Seite({
   const [gespeichertUm, setGespeichertUm] = useState<Date | null>(null);
   const [gezogen, setGezogen] = useState<Gezogen | null>(null);
   const [wohin, setWohin] = useState(false);
+  // Renaming by hand (ST2): no field over the text, but the menu still has „Umbenennen …“.
+  const [neuerTitel, setNeuerTitel] = useState<string | null>(null);
   const [lesen, setLesen] = useState(false);
   // Suggestions: one link between editor and list per note, its extension before the given ones.
   const vorschlaege = useMemo(() => vorschlagSteuerung(), [id]);
@@ -441,6 +444,7 @@ export function Seite({
         onQuelltext={zeigeQuelltext}
         lesen={lesen}
         onLesen={setLesen}
+        onUmbenennen={() => setNeuerTitel(titel)}
         onVerschieben={() => setWohin(true)}
         onSuche={() => onSuche?.()}
         onAlle={onZurueck}
@@ -454,6 +458,35 @@ export function Seite({
       <div className="notiz-bogen">
         {kopf ? kopf(rechts) : <div className="notiz-werkzeug">{rechts}</div>}
         <article className="notiz-blatt">
+          {neuerTitel !== null && (
+            <input
+              className="notiz-umbenennen"
+              data-testid="notiz-umbenennen"
+              aria-label="Neuer Titel der Notiz"
+              autoFocus
+              value={neuerTitel}
+              onChange={(e) => setNeuerTitel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setNeuerTitel(null);
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  const t = neuerTitel.trim();
+                  setNeuerTitel(null);
+                  if (!t || t === titel) return;
+                  void notizTitelSetzen(id, t).then(
+                    () => {
+                      setSeite((s) => (s ? { ...s, titel: t } : s));
+                      onTitelGeaendert?.();
+                    },
+                    (f) => setFehler(String(f)),
+                  );
+                }
+              }}
+              onBlur={() => setNeuerTitel(null)}
+            />
+          )}
           <Zuordnung seite={seite} faecher={faecher} ziele={ziele} text={text} onAendern={(f) => void zuordnen(f)} />
           {konflikt && (
             <div className="notiz-konflikt" role="alert" data-testid="notiz-konflikt">
