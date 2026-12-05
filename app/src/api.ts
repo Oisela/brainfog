@@ -9,6 +9,7 @@ import type { Kaputt } from "../../typen/Kaputt";
 import type { Notiz as PdfNotiz } from "../../typen/PdfNotiz";
 import type { Uebersicht } from "../../typen/Uebersicht";
 import type { Wirkung } from "../../typen/Wirkung";
+import type { Bereich as PdfBereich } from "../../typen/PdfBereich";
 import type { FeedbackArt } from "../../typen/FeedbackArt";
 import type { FeedbackMarkierung } from "../../typen/FeedbackMarkierung";
 import type { FeedbackSprache } from "../../typen/FeedbackSprache";
@@ -436,6 +437,8 @@ export interface Teilaufgabe {
   kapitel?: string[];
   titel?: string | null;
   link?: string | null;
+  /** Where the task stands on the page of `link`, in shares of the page (PP1); the mock exam shows only that. */
+  ausschnitt?: PdfBereich | null;
   /** Linked past exam task lessons (`rolle: altaufgabe`). */
   lektionen?: string[];
   /** Task text and solution of those lessons, derived by the core. */

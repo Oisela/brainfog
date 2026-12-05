@@ -32,6 +32,7 @@ import { WasDran } from "../steuerung/WasDran";
 import type { ProbeZiel } from "./Altpruefungen";
 import { KorrekturTutor } from "./KorrekturTutor";
 import { PdfFenster, type PdfSprung } from "./PdfFenster";
+import { mitAusschnitt, ProbeAusschnitte, type TeilOrt } from "./ProbeAusschnitt";
 import { Ablauf, Erlaubt, merkeAblaufGesehen, PdfHinweis } from "./ProbeStart";
 import {
   brauchtErwartung,
@@ -170,14 +171,14 @@ function TeileNebenPdf({
   onSeite,
 }: {
   teile: Teilaufgabe[] | null;
-  seiten: ReadonlyMap<string, number>;
+  seiten: ReadonlyMap<string, TeilOrt>;
   onSeite: (seite: number) => void;
 }) {
   if (!teile || teile.length === 0) return null;
   return (
     <ol className="liste-schlicht probe-pdf-teile" aria-label="Teilaufgaben">
       {teile.map((t) => {
-        const seite = seiten.get(t.nr);
+        const seite = seiten.get(t.nr)?.seite;
         return (
           <li key={t.nr}>
             <TeilKopf nr={t.nr} titel={t.titel} />
@@ -465,7 +466,9 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
   const [pdfStandNr, setPdfStandNr] = useState(0);
   const [als, setAls] = useState(lies(ANSICHT_SCHLUESSEL) === "pdf" ? "pdf" : "text");
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
-  const [teilSeiten, setTeilSeiten] = useState<ReadonlyMap<string, number>>(new Map());
+  const [teilSeiten, setTeilSeiten] = useState<ReadonlyMap<string, TeilOrt>>(new Map());
+  // With cut-outs the parts show only their tasks; the whole PDF is one click away (PP1).
+  const [ganz, setGanz] = useState(false);
   const wurzel = useRef<HTMLDivElement>(null);
   const punkteFelder = useRef<(HTMLInputElement | null)[]>([]);
   const erwartungFeld = useRef<HTMLInputElement>(null);
@@ -580,8 +583,8 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     Promise.all(mitLink.map((t) => pdfStand(t.link!))).then(
       (staende) => {
         if (!aktuell) return;
-        const seiten = new Map<string, number>();
-        staende.forEach((s, i) => s?.seite && seiten.set(mitLink[i].nr, s.seite));
+        const seiten = new Map<string, TeilOrt>();
+        staende.forEach((s, i) => s?.seite && s.vorhanden && seiten.set(mitLink[i].nr, { datei: s.datei, seite: s.seite }));
         setTeilSeiten(seiten);
       },
       () => {},
@@ -842,11 +845,33 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                   ))}
                 </span>
               )}
+              {zeigePdf && mitAusschnitt(teile, teilSeiten) && (
+                <button className="verweis klein" onClick={() => setGanz((g) => !g)}>
+                  {ganz ? "Nur die Aufgaben" : "Ganzes PDF"}
+                </button>
+              )}
             </div>
             {pdf && !pdfDa && (
               <PdfHinweis pdf={pdf} fehler={pdfFehler} onOrdner={() => setPdfStandNr((n) => n + 1)} />
             )}
-            {zeigePdf ? (
+            {zeigePdf && teile && !ganz && mitAusschnitt(teile, teilSeiten) ? (
+              <div className="stapel">
+                <ProbeAusschnitte
+                  teile={teile}
+                  orte={teilSeiten}
+                  kopf={(t) => (
+                    <>
+                      <TeilKopf nr={t.nr} titel={t.titel} />
+                      <span className="probe-punkte">{punkteText(t.punkte)}</span>
+                    </>
+                  )}
+                  onSeite={(seite) => {
+                    setGanz(true);
+                    setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }));
+                  }}
+                />
+              </div>
+            ) : zeigePdf ? (
               <div className="probe-pdf">
                 <TeileNebenPdf
                   teile={teile}
