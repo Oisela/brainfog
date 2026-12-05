@@ -397,6 +397,90 @@ pub fn jump_target(marks: &[Mark], cursor: u32, again: bool) -> Option<&Mark> {
     }
 }
 
+/// Words that open a sentence by leaning on the one before it: after a sentence moved, they may
+/// no longer fit (feature 5). A plain list, no AI: it is only a hint to look at the spot.
+const ANSCHLUSS: &[&str] = &[
+    "daher",
+    "deshalb",
+    "deswegen",
+    "dann",
+    "danach",
+    "außerdem",
+    "zudem",
+    "ebenso",
+    "also",
+    "somit",
+    "folglich",
+    "trotzdem",
+    "dennoch",
+    "dabei",
+    "dadurch",
+    "jedoch",
+    "schließlich",
+    "dies",
+    "dieser",
+    "diese",
+    "dieses",
+    "therefore",
+    "thus",
+    "then",
+    "hence",
+    "however",
+    "moreover",
+    "furthermore",
+    "finally",
+    "this",
+    "these",
+    "additionally",
+];
+
+/// A sentence that opens with a leaning word: the word's place (UTF-16) and the word.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "SchreibAnschluss.ts", rename = "SchreibAnschluss")
+)]
+pub struct Anschluss {
+    pub at: u32,
+    pub len: u32,
+    pub wort: String,
+}
+
+/// For each place in `stellen` (UTF-16, in the text as it is now): if the sentence there starts
+/// with a leaning word, that word. The app asks after moving a sentence, for the moved sentence
+/// and the one that now follows the gap.
+pub fn connectors_at(text: &str, stellen: &[u32]) -> Vec<Anschluss> {
+    let saetze = sentences(text, None, true);
+    let mut out: Vec<Anschluss> = Vec::new();
+    for x in stellen {
+        let Some(s) = saetze
+            .iter()
+            .find(|s| s.start <= *x && *x < s.end.max(s.start + 1))
+        else {
+            continue;
+        };
+        let lead = s.text.len() - s.text.trim_start().len();
+        let erstes: String = s.text[lead..]
+            .chars()
+            .take_while(|c| c.is_alphabetic())
+            .collect();
+        if erstes.is_empty() || !ANSCHLUSS.contains(&erstes.to_lowercase().as_str()) {
+            continue;
+        }
+        let vor = s.text[..lead].encode_utf16().count() as u32;
+        let a = Anschluss {
+            at: s.start + vor,
+            len: erstes.encode_utf16().count() as u32,
+            wort: erstes,
+        };
+        if !out.iter().any(|o| o.at == a.at) {
+            out.push(a);
+        }
+    }
+    out
+}
+
 /// The word count for the coach line.
 pub fn count(text: &str) -> Count {
     let (all, without) = text::count(text);

@@ -557,6 +557,13 @@ async fn ueberdenken_lauf<T: Transport>(
     }
 }
 
+/// After a sentence moved: which of the given places (UTF-16, in the text as it is now) start a
+/// sentence that leans on the one before it. A fixed list, no AI.
+#[tauri::command]
+pub fn schreiben_anschluss(text: String, stellen: Vec<u32>) -> Vec<schreiben::Anschluss> {
+    schreiben::connectors_at(&text, &stellen)
+}
+
 /// How the durchgang ended, as the log wants it: counts of what he did with the remarks and moves.
 /// Written when the text is closed or thought over again (`docs/format/schreiben.md`).
 #[tauri::command]
@@ -915,7 +922,7 @@ mod tests {
         let f = Fake(Mutex::new(vec![(
             "ueberdenken",
             serde_json::json!({
-                "anmerkungen": [{"stelle": "Der Effekt ist zu klein.", "was": "Nicht präzise.", "warum": "Keine Zahl.", "tun": "Nenne die Größe."}],
+                "anmerkungen": [{"stelle": "Der Effekt ist zu klein.", "was": "Nicht präzise.", "warum": "Keine Zahl.", "tun": "Nenne die Größe.", "fassung": "Der Effekt beträgt 3 Prozent."}],
                 "verschiebungen": [],
                 "punkte": [{"punkt": "Dauer nennen", "stand": "erfuellt"}],
             }),
@@ -925,6 +932,7 @@ mod tests {
         let e = r.ergebnis.unwrap();
         assert_eq!(e.anmerkungen.len(), 1);
         assert_eq!((e.anmerkungen[0].at, e.anmerkungen[0].len), (0, 24));
+        assert_eq!(e.anmerkungen[0].fassung, "Der Effekt beträgt 3 Prozent.");
         assert!(r.kosten_usd > 0.0);
         // The verdict is in the log, for the saved version of the text.
         let st = auftrag::stand(&v, notiz).unwrap().unwrap();

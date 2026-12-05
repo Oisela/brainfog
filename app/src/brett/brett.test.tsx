@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { ABSTAND_MIN, BLATT_ZEIGEN, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
 import { sichtbar } from "./stand";
@@ -230,6 +230,31 @@ describe("Kamera", () => {
     // Downwards it passes at the side, and back the other way round.
     const unten = { x: 0, y: 200, b: 20, h: 20 };
     expect(umweg(unten, a, [{ x: -30, y: 90, b: 60, h: 20 }]).slice(1, 3)).toEqual([[40, 120], [40, 80]]);
+  });
+
+  it("docks an arrow at the chosen side of the target tile and comes straight in (0.8.20)", () => {
+    const a = { x: 0, y: 0, b: 20, h: 20 }, b = { x: 200, y: 0, b: 20, h: 20 };
+    expect(andockpunkt(b, "oben")).toEqual([[210, 0], [210, -10]]);
+    expect(andockpunkt(b, "rechts")).toEqual([[220, 10], [230, 10]]);
+    expect(umweg(a, b, [], EINHEIT, "links")).toEqual([[20, 10], [190, 10], [200, 10]]);
+    const weg = umweg(a, b, [], EINHEIT, "oben");
+    expect(weg[weg.length - 1]).toEqual([210, 0]);
+    expect(weg[weg.length - 2]).toEqual([210, -10]);
+    // Without a side nothing changes; a tile in the way is still passed before the docking point.
+    expect(umweg(a, b, [], EINHEIT)).toEqual([[20, 10], [200, 10]]);
+    const um = umweg(a, b, [{ x: 90, y: 0, b: 20, h: 40 }], EINHEIT, "links");
+    expect(um.length).toBeGreaterThan(3);
+    expect(um[um.length - 1]).toEqual([200, 10]);
+  });
+
+  it("docks a let-go arrow only near a point, at the nearest one (0.8.20)", () => {
+    const b = { x: 200, y: 0, b: 20, h: 20 };
+    expect(naechsteSeite(b, [211, 2], 8)).toBe("oben");
+    expect(naechsteSeite(b, [218, 11], 8)).toBe("rechts");
+    expect(naechsteSeite(b, [209, 19], 8)).toBe("unten");
+    expect(naechsteSeite(b, [201, 9], 8)).toBe("links");
+    // Between the points, in the middle of the tile: automatic.
+    expect(naechsteSeite(b, [210, 10], 8)).toBeUndefined();
   });
 
   it("keeps what the tutor shows above his open window, unless it is grown large (rule 7 of drawing, 0.7)", () => {

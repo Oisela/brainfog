@@ -93,7 +93,7 @@ export function gegenteil(e: BrettEreignis, stand: BrettStand, neueId: () => str
     return { zurueck: [{ art: "brett_aendere", wer: "ich", id: el.id, felder }] };
   }
   if (e.art === "brett_aendere" && v) {
-    const vorher = { text: v.text ?? null, richtung: v.richtung ?? null, farbe: v.farbe ?? null };
+    const vorher = { text: v.text ?? null, richtung: v.richtung ?? null, farbe: v.farbe ?? null, seite: v.seite ?? null };
     const felder = Object.fromEntries(Object.keys(e.felder as typeof vorher).map((k) => [k, vorher[k as keyof typeof vorher]]));
     return { zurueck: [{ art: "brett_aendere", wer: "ich", id: v.id, felder }] };
   }
