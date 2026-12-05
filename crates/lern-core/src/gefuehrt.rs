@@ -29,6 +29,7 @@ mod frei;
 mod gehirnbild;
 pub(crate) mod inhalte;
 mod knoten;
+mod live_zug;
 mod seite;
 mod uebung;
 pub mod zeiten;
@@ -50,6 +51,7 @@ pub use gehirnbild::{
 };
 pub use inhalte::{finde, TutorTreffer, MAX_KONTEXT_ZEICHEN, MAX_TREFFER};
 pub use knoten::{last_min, MAX_VORSCHLAEGE};
+pub use live_zug::LiveZug;
 pub use uebung::{helfen, stellen, Geholfen, Gestellt, Helfen, HilfeArt, Stellen};
 pub use zug::{Ablage, Runde2, Werkzeugwirkung, Zugart, Zugplan};
 
