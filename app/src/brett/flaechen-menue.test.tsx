@@ -173,6 +173,38 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "gruppe", x: 8, y: 6, b: 124, h: 26 }) });
   });
 
+  it("chooses every tile a Shift rectangle touches, takes them along when one is dragged and removes them with Delete (BR2)", async () => {
+    await zeiger(raum(), "pointerdown", -5000, -5000, true);
+    await zeiger(raum(), "pointermove", 50000, 50000, true);
+    expect(box.querySelector("[data-testid=brett-auswahl]")).not.toBeNull();
+    await zeiger(raum(), "pointerup", 50000, 50000, true);
+    expect(box.querySelector("[data-testid=brett-auswahl]")).toBeNull();
+    expect(box.querySelectorAll(".kachel-rahmen.gewaehlt")).toHaveLength(2);
+    // Dragged by one of them, both move.
+    const k = zoom();
+    await zeiger(stueck("A"), "pointerdown", 0);
+    await zeiger(raum(), "pointermove", 100 * k);
+    await zeiger(raum(), "pointerup", 100 * k);
+    await vi.waitFor(() => expect(aendern).toHaveBeenCalledTimes(2));
+    expect(aendern.mock.calls.map((c) => (c[0] as { id: string }).id).sort()).toEqual(["A", "B"]);
+    aendern.mockClear();
+    await act(async () => void raum().dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+    await vi.waitFor(() => expect(aendern).toHaveBeenCalledTimes(2));
+    expect(aendern.mock.calls.map((c) => c[0])).toEqual([
+      { art: "brett_weg", wer: "ich", id: "A" },
+      { art: "brett_weg", wer: "ich", id: "B" },
+    ]);
+  });
+
+  it("a Shift rectangle in empty space chooses nothing and does not move the plane (BR2)", async () => {
+    const vorher = box.querySelector<HTMLElement>(".brett-welt")!.style.transform;
+    await zeiger(raum(), "pointerdown", -5000, -5000, true);
+    await zeiger(raum(), "pointermove", -4900, -4900, true);
+    await zeiger(raum(), "pointerup", -4900, -4900, true);
+    expect(box.querySelectorAll(".kachel-rahmen.gewaehlt")).toHaveLength(0);
+    expect(box.querySelector<HTMLElement>(".brett-welt")!.style.transform).toBe(vorher);
+  });
+
   it("moves a group by its title with the tiles in it, and one Rückgängig takes all back (test point 8)", async () => {
     await zeige({ ...STAND, elemente: [G, A, B] });
     const k = zoom();

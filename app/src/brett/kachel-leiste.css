@@ -97,3 +97,10 @@
 .kachel-griff {
   position: absolute;
 }
+/* The rectangle he pulls with Shift on the empty plane (BR2): lines stay one pixel wide at any zoom. */
+.brett-auswahl {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
