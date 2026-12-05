@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Ueberarbeitung } from "../../../typen/Ueberarbeitung";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import { useVerlauf } from "./api";
 import { planWeiter, usePlanStand } from "./lektion";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import "./ueberarbeiten.css";
 
 // KU1: a tile he asked to redraw stays blurred and out of reach while the tutor works on it; once
@@ -23,6 +24,19 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
       aus = true;
     };
   }, [stand.id, verlauf]);
+  // A turn that ends without a block (an answer in words, cut off, failed) leaves the tile as it
+  // was: its veil goes, only for the tiles still in work here.
+  const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
+  const lief = useRef(laeuft);
+  useEffect(() => {
+    const vorbei = lief.current && !laeuft;
+    lief.current = laeuft;
+    if (!vorbei || !u?.in_arbeit.length) return;
+    // After the round its block is in the log: the core frees only what is still in work.
+    void Promise.all(u.in_arbeit.map((kachel) => invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett: stand.id, kachel } }).catch(() => {}))).then(() =>
+      invoke<Ueberarbeitung>("wb_ueberarbeitung", { brett: stand.id }).then(setU, () => {}),
+    );
+  }, [laeuft]);
   const plan = usePlanStand(stand.id);
   const lektion = plan?.ablauf === "lektion" && !plan.fertig;
   const [fehler, setFehler] = useState<string | null>(null);
