@@ -24,7 +24,7 @@ const BUDGET: Budgetstand = {
   budget_usd: 10,
   ausgegeben_usd: 3,
   rest_usd: 7,
-  zeitraum: "monat",
+  zeitraum: "monat", zeitraum_start: 1, erneuert_am: null,
   budget_je_verbindung: {},
   ausgegeben_je_verbindung: { api: 1.25, weg: 1 },
 };

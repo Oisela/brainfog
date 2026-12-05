@@ -120,6 +120,28 @@ pub async fn tafel_quelle(
     lern_core::tafeln::lesen(&vault, &id).map_err(|e| e.to_string())
 }
 
+/// The templates a tutor builds a tafel from quickly, for the tab "Tafel" (idea of 10. 11.).
+#[tauri::command]
+pub async fn tafel_vorlagen(
+    state: State<'_, AppState>,
+) -> Result<Vec<lern_core::tafeln::VorlageInfo>, String> {
+    let vault = aktueller_vault(&state)?;
+    lern_core::tafeln::vorlagen(&vault).map_err(|e| e.to_string())
+}
+
+/// "Beispiel zeigen": the template with its example on the stage, made once
+/// (`lern_core::tafeln::beispiel`).
+#[tauri::command]
+pub fn tafel_vorlage_zeigen(state: State<'_, AppState>, key: String) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = chrono::Local::now().fixed_offset();
+    let t = lern_core::tafeln::beispiel(&vault, &key, jetzt).map_err(|e| e.to_string())?;
+    let befehl = buehne::tafel(&vault, &t.id).map_err(|e| e.to_string())?;
+    buehne::senden(&vault, &befehl, None)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// "Anschauen" of a subject (ANSCHAUEN-LISTE): its tafeln and applets per topic.
 // async: walks the tafeln, lessons, applets and nodes of the vault.
 #[tauri::command]

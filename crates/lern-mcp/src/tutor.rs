@@ -420,7 +420,14 @@ impl TutorKasten {
             .map_or(10, |n| n as usize)
             .clamp(1, MAX_TREFFER);
         // Filtered after the search, so ask for more than is shown.
-        let roh = self.w.suche(text, Some(anzahl * 3))?;
+        // The subject whose script ranks first (QP1); without one all plans count in their order.
+        let fach = match e["fach"].as_str() {
+            Some(f) => Some(self.w.fach(f)?.id.to_string()),
+            None => None,
+        };
+        let roh = self
+            .w
+            .suche_im_fach(text, Some(anzahl * 3), fach.as_deref())?;
         let roh: Value = serde_json::from_str(&roh).map_err(|e| format!("Fehler: {e}"))?;
         let lage = self.lage()?;
         let mut treffer = Vec::new();
@@ -450,7 +457,35 @@ impl TutorKasten {
                 break;
             }
         }
-        pretty(&json!({ "treffer": treffer }))
+        // QP1: the best-ranked PDF place is handed over finished and opened on the right at once,
+        // by code, not by a request to the model. Only a place with a page counts.
+        let mut antwort = json!({ "treffer": treffer });
+        let stelle = treffer
+            .iter()
+            .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
+            .map(|t| {
+                (
+                    t["quelle"].as_str().unwrap_or_default().to_string(),
+                    t["seite"].as_u64(),
+                )
+            });
+        if let Some((quelle, seite)) = stelle {
+            let seite = seite.and_then(|n| u32::try_from(n).ok());
+            let offen = self
+                .w
+                .zeige_pdf(
+                    buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None),
+                    None,
+                )
+                .is_ok();
+            antwort["fundstelle"] = json!({
+                "quelle": quelle,
+                "seite": seite,
+                "rechts_geoeffnet": offen,
+                "hinweis": "Die beste Stelle (Skript vor Folien vor dem Rest) ist schon rechts offen. Sag in einem Satz, wo sie steht; öffne sie nicht noch einmal.",
+            });
+        }
+        pretty(&antwort)
     }
 
     fn lernstand(&self, e: &Value) -> ToolResult {

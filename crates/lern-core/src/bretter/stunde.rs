@@ -198,6 +198,24 @@ pub(super) fn rahmen(el: &Map<String, Value>) -> [f64; 4] {
             let zeilen: f64 = breiten.iter().map(|w| (w / b).ceil().max(1.0)).sum();
             [x, y, b, zeilen.max(1.0) * 2.4 * f]
         }
+        // FG1: rows of a `formel` stand under each other, each with its label beside it.
+        "formel" if el.get("zeilen").is_some() => {
+            let zeilen: Vec<&Map<String, Value>> = el
+                .get("zeilen")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+                .collect();
+            let b = zeilen
+                .iter()
+                .map(|z| {
+                    let text = zeichen(z, "text");
+                    zeichen(z, "formel") * 0.5 + if text > 0.0 { text * 0.8 + 2.0 } else { 0.0 }
+                })
+                .fold(2.0, f64::max);
+            [x, y, b, zeilen.len().max(1) as f64 * 5.0 + 1.0]
+        }
         "formel" => [x, y, (zeichen(el, "formel") * 0.5).max(2.0), 4.0],
         "zeile" => {
             let warum = zeichen(el, "warum");
@@ -280,7 +298,9 @@ pub fn gezeigt(
 fn kurztext(el: &Map<String, Value>, max: usize) -> Option<String> {
     let t = ["text", "formel", "titel", "ziel"]
         .iter()
-        .find_map(|k| el.get(*k).and_then(Value::as_str))?;
+        .find_map(|k| el.get(*k).and_then(Value::as_str))
+        // A `formel` with rows (FG1) by its first row.
+        .or_else(|| el.get("zeilen")?.get(0)?.get("formel")?.as_str())?;
     let mut k: String = t.chars().take(max).collect();
     if t.chars().count() > max {
         k.push('…');

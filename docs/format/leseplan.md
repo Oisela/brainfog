@@ -117,6 +117,9 @@ Lesen allein bleibt unter „wackelig“ (siehe Lernstand), deshalb trennt die S
     "lektionen": [{"id": "01M6…", "titel": "Linsengleichung"}], "status": "geuebt", "verdeckt": false}]}]}
 ```
 
+## Rangfolge der Quellen (QP1)
+Die PDFs, auf die die Abschnitte verlinken, bilden die **Rangfolge** der Quellen des Fachs: das erste ist das Hauptskriptum. Optional steht im Kopf `rangfolge: [haupt.pdf, folien.pdf]` (Dateinamen); diese Namen gehen vor. Was kein Plan nennt, folgt danach: Dateien mit „skript“ im Namen, dann Folien (`folien`, `slides`, `lecture`, `vorlesung`), dann der Rest (`lern_core::quellenrang`). `suche` ordnet seine PDF-Treffer so; der Tutor bekommt die beste Stelle als `fundstelle` (`quelle`, `seite`) und die App öffnet sie rechts, ohne dass er darum bitten muss.
+
 ## Nächster Abschnitt
 Der erste nicht gelesene ohne `optional`. Optionale Abschnitte stehen in der Liste, „Weiter“ geht an ihnen vorbei. Erst wenn nur noch sie offen sind, kommt der erste von ihnen.
 

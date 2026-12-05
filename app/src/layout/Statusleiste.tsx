@@ -1,0 +1,133 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { lektionFenster, plan } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
+import { Haken } from "../design/Tinte";
+import { SymbolBild } from "../design/SymbolBild";
+import { FEEDBACK_UI } from "../feedback/markierung";
+import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
+import { liveModus } from "../sprache/live";
+import { MikrofonPegel } from "../sprache/MikrofonPegel";
+import type { AnsichtId } from "./ansichten";
+import { statusPlatz } from "./statusPlatz";
+
+const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
+
+/** A click with the mouse must not leave the focus on the chip (Space belongs to the view). */
+const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
+  if (e.detail > 0) e.currentTarget.blur();
+};
+
+/**
+ * Where the preparations of lessons and exercises stand (VH2): one chip per run, in the look of the
+ * update notice. It says "Lektion wird vorbereitet (2/3)", goes green once it is ready, and a click
+ * brings its window back on the page Tutor. The window itself can be put away and works on.
+ */
+function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
+  return (
+    <>
+      {laeufe.map((lauf) => (
+        <button
+          key={lauf.key}
+          className="kopf-lauf"
+          data-art={lauf.art}
+          title="Fenster öffnen"
+          onClick={(e) => {
+            onWaehle("tutor");
+            lektionFenster.setzeKlein(false, lauf.key);
+            loseFokus(e);
+          }}
+        >
+          {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" ? <Haken /> : <SymbolBild name="uhr" />}
+          <span role="status">
+            {lauf.was} {LAUF_TEXT[lauf.art]}
+            {lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""}
+          </span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The lesson or exercise that is open on the board (SL1), with where it stands: „Übung 2 von 5“.
+ * It shows on every page, so he can leave it and a click brings him back to it.
+ */
+function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
+  const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
+  if (!s || s.ablauf === "frei" || s.fertig) return null;
+  const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
+  const i = s.schritte.findIndex((p) => p.stand === "aktuell");
+  const wo = i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
+  return (
+    <button className="kopf-lauf kopf-offen" title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
+      <span role="status">
+        {was} {wo}
+      </span>
+    </button>
+  );
+}
+
+/** The voice feedback that records now (SF1): the running time, the level, a stop. */
+function Aufnahme() {
+  const z = useSyncExternalStore(sprachFeedback.abonniere, sprachFeedback.zustand);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (z.phase !== "laeuft") return;
+    const uhr = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(uhr);
+  }, [z.phase]);
+  if (z.phase !== "laeuft") return null;
+  return (
+    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" data-testid="status-aufnahme" {...{ [FEEDBACK_UI]: "" }}>
+      <span className="sprach-feedback-punkt" aria-hidden="true" />
+      <span role="status">
+        Aufnahme läuft <span className="sprach-feedback-zeit">{mmss(z.seit === null ? 0 : (Date.now() - z.seit) / 1000)}</span>
+      </span>
+      <MikrofonPegel />
+      <button type="button" className="kopf-aufnahme-stopp" onClick={() => void sprachFeedback.stoppe()}>
+        Stopp
+      </button>
+    </span>
+  );
+}
+
+/** Live mode on (LI1): seen from every page, and a click ends it. */
+function Live() {
+  const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
+  if (!an) return null;
+  return (
+    <button
+      type="button"
+      className="kopf-lauf kopf-live"
+      title="Live-Modus beenden"
+      data-testid="status-live"
+      onClick={(e) => {
+        void liveModus.aus();
+        loseFokus(e);
+      }}
+    >
+      <span className="live-punkt" aria-hidden="true" />
+      <span role="status">Live</span>
+    </button>
+  );
+}
+
+/**
+ * The status bar in the middle of the main header (SL1), between the places and the version: what
+ * runs or waits now, each as a chip you can click. Preparations of lessons and exercises, the
+ * chip of the open exercise (it comes from the page Tutor through `statusPlatz`) and a running voice
+ * feedback with its level. Nothing runs: nothing shows.
+ */
+export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  return (
+    <div className="kopf-mitte" role="group" aria-label="Status">
+      <Vorbereitungen onWaehle={onWaehle} />
+      <OffenesBrett onWaehle={onWaehle} />
+      <span className="kopf-marken" ref={statusPlatz.setze} />
+      <Live />
+      <Aufnahme />
+    </div>
+  );
+}

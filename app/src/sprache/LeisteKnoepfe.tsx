@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { chat } from "../brett/chat";
 import { SymbolBild } from "../design/SymbolBild";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { sprachAufnahme } from "./aufnahme";
@@ -6,6 +7,7 @@ import { SpracheFehler, useAufnahme } from "./DiktatKnopf";
 import { neueLeiste } from "./leiste";
 import { GESPRAECHSWEG_TITEL, gemerkterGespraechsweg, liveModus, tauriLiveApi } from "./live";
 import { Meldung } from "./meldung";
+import "./sprache.css";
 import { MikrofonPegel } from "./MikrofonPegel";
 
 export const leiste = neueLeiste({ api: tauriLiveApi, live: liveModus, aufnahme: sprachAufnahme, steuerung: freiSteuerung });
@@ -32,6 +34,8 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
         onClick={() => void leiste.schalteLive()}
       >
         <SymbolBild name="live" />
+        {/* LI1 (5. 12.): on, it stands out at a glance, not only by a pressed state. */}
+        {live.an && <span className="live-punkt" aria-hidden="true" data-testid="live-punkt" />}
       </button>
       <Meldung>
         {live.an && <MikrofonPegel />}
@@ -73,5 +77,27 @@ export function VorlesenKnopf() {
       </button>
       <Meldung>{z.fehler && <SpracheFehler text={z.fehler} onSchliessen={() => leiste.vergissFehler()} />}</Meldung>
     </>
+  );
+}
+
+/** Beside "Vorlesen" in the column of a lesson, only while the voice reads: pause and go on (VP1). */
+export function VorlesenPause() {
+  const spricht = () => chat.zustand().stimme === "spricht";
+  const an = useSyncExternalStore(chat.abonniere, spricht, spricht);
+  const z = useSyncExternalStore(leiste.abonniere, leiste.zustand, leiste.zustand);
+  if (!an) return null;
+  const name = z.pausiert ? "Weiter vorlesen" : "Vorlesen anhalten";
+  return (
+    <button
+      type="button"
+      className="tutor-symbol"
+      aria-label={name}
+      title={name}
+      aria-pressed={z.pausiert}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => leiste.pausiere()}
+    >
+      <SymbolBild name={z.pausiert ? "weiter" : "pause"} />
+    </button>
   );
 }

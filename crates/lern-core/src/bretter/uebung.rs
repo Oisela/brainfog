@@ -977,8 +977,8 @@ fn theorie_auftrag(l: &Lauf, s: usize, t: Option<usize>) -> String {
     let punkt = punkt_name(l, s, t);
     format!(
         "Er braucht doch die Theorie zu {punkt}. Erkläre sie mit einem Block der passenden Art \
-         aus dem Skriptum (die Stelle mit `suche` oder `datei_lesen`, rechts mit `zeige_pdf`), \
-         unter der Aufgabe, nicht in der Rechnung; die Kontrollfrage (`frage_stellen`) im \
+         aus dem Skriptum (die Stelle mit `suche`: Sie liefert die beste als `fundstelle` und öffnet sie \
+         selbst rechts; sonst `datei_lesen` und `zeige_pdf`), unter der Aufgabe, nicht in der Rechnung; die Kontrollfrage (`frage_stellen`) im \
          selben Zug wie den Block, sonst reichen die Runden nicht (Z2b-K, Testpunkt 35). Sag \
          zum Schluss in einem Satz, dass es bei dieser Teilaufgabe weitergeht, und halte an; \
          Weiter zeigt dann ihre nächste Zeile."
@@ -1022,6 +1022,30 @@ fn angetippt_auftrag(kachel: &str, zeile: usize) -> String {
          und `teil` `nebenrechnung`. Dann halte an.",
         nr = zeile + 1,
     )
+}
+
+/// „Von vorn“ (UE7): the exercise starts again at the first part. The log only grows: the plan
+/// line is written once more under a new plan ID, so everything that hangs on the plan (the
+/// position, help, parts, his starts) begins empty, and the old run stays readable under its own
+/// ID. Without `sitzen`: the steps he had right at the start count again from scratch. The
+/// board itself is cleared by the app (WB1). Gives the new plan ID.
+pub fn von_vorn(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
+    let Some(l) = plan::lauf(vault, brett)?.filter(|l| l.ablauf == "uebung") else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Übung."));
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let Some(alt) = log.iter().rev().find(|e| {
+        e.get("art").and_then(Value::as_str) == Some("wb_plan")
+            && e.get("plan") == Some(&json!(l.plan))
+    }) else {
+        return Err(abgelehnt("Auf diesem Whiteboard läuft keine Übung."));
+    };
+    let neu = crate::Id::new().to_string();
+    let mut e = alt.clone();
+    e.insert("plan".into(), neu.as_str().into());
+    e.remove("sitzen");
+    protokoll::schreibe(vault, e, jetzt)?;
+    Ok(neu)
 }
 
 /// The order of the last round again, writing nothing, for a round that failed (Nachbesserung
@@ -1709,8 +1733,10 @@ fn herkunft_stelle(
         }
         let art = el.element.get("art").and_then(Value::as_str);
         let herkuenfte: Vec<&Value> = match art {
-            Some("formel") => el.element.get("herkunft").into_iter().collect(),
-            Some("rechnung") => el
+            Some("formel") if el.element.get("zeilen").is_none() => {
+                el.element.get("herkunft").into_iter().collect()
+            }
+            Some("rechnung" | "formel") => el
                 .element
                 .get("zeilen")
                 .and_then(Value::as_array)

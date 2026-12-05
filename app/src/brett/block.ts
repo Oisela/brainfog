@@ -197,7 +197,7 @@ export const lesezeit = (satz: string | undefined, tempo: number): number => Mat
 
 /**
  * What lies there once `n` steps of the block are played (`n` from 1): a tile of the block
- * (`block.kacheln`, new or changed) shows from its first step, a `rechnung` or `tabelle` stepped by
+ * (`block.kacheln`, new or changed) shows from its first step, a `rechnung`, `tabelle` or `formel` with rows stepped by
  * `zeile` up to the line reached. Lines below the first one the block names lay there before and
  * always show. A tile a step only points at (not in `block.kacheln`) lay before and stays whole.
  */
@@ -214,8 +214,8 @@ export function imBlock(stand: BrettStand, block: Block, n: number): BrettStand 
     elemente: stand.elemente
       .filter((e) => zeilen(e.id) > 0)
       .map((e) =>
-        (e.art === "rechnung" || e.art === "tabelle") && e.zeilen.length > zeilen(e.id)
-          ? ({ ...e, zeilen: e.zeilen.slice(0, zeilen(e.id)) } as BrettLiegend)
+        (e.art === "rechnung" || e.art === "tabelle" || (e.art === "formel" && e.zeilen)) && e.zeilen!.length > zeilen(e.id)
+          ? ({ ...e, zeilen: e.zeilen!.slice(0, zeilen(e.id)) } as BrettLiegend)
           : e,
       ),
   };
@@ -236,4 +236,24 @@ export function stelleKiste(kiste: Kiste, aussen: Rechteck, innen: Rechteck | nu
   const k = aussen.width / kiste.b;
   if (!innen || !(k > 0)) return kiste;
   return { x: kiste.x + (innen.left - aussen.left) / k, y: kiste.y + (innen.top - aussen.top) / k, b: innen.width / k, h: innen.height / k };
+}
+
+/**
+ * Whether the signs of step `j` (from 1) stand on through the next step: only at the same tile
+ * ("circle, arrow, insert, then gone", test point 6), and not when the next step circles there
+ * too. Then the old circle goes first, so two never cover each other (UZ1).
+ */
+export function zeichenBleiben(schritte: readonly BlockSchritt[], j: number): boolean {
+  const naechster = schritte[j];
+  return !!naechster && naechster.kachel === schritte[j - 1]?.kachel && !naechster.zeiger?.some((z) => z.art === "kreis");
+}
+
+/**
+ * Where the tutor's mouse points in step `n` (from 1), as in a lesson (UZ1): the first sign's
+ * place, without one the line or tile the step talks about.
+ */
+export function mausStelle(schritte: readonly BlockSchritt[], n: number): Stelle | null {
+  const s = schritte[n - 1];
+  if (!s) return null;
+  return s.zeiger?.[0]?.stelle ?? { kachel: s.kachel, ...(s.zeile !== undefined && { zeile: s.zeile }) };
 }

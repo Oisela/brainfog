@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { useVerlauf } from "./api";
+import { tauriBrettApi, useVerlauf } from "./api";
+import { leereBrett } from "./leeren";
+import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
 import { ansatzStand, THEORIE_SCHRITTE, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
@@ -10,7 +12,7 @@ import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
-import { fuelle, type Plaetze } from "../design/steckplatz";
+import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import "./uebung.css";
 
@@ -21,6 +23,13 @@ export function UebungKopf(_: Plaetze["kopf"]) {
 }
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
+
+/** The same for a board the tile or the cover itself names (UK1): no page check, the tile lies on the board. */
+function useUebungAn(brett: string | null) {
+  const da = useSyncExternalStore(plan.abonniere, () => uebungLaeuft(brett));
+  const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
+  return { brett: da ? brett : null, laeuft };
+}
 
 /** The board in sight while a part of its exercise runs (0.7, A7), and whether a round is under way. */
 function useUebung(ansicht: Plaetze["feld"]["ansicht"]) {
@@ -90,10 +99,10 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
 }
 
 /** „Hilfe“ in the row of buttons after his start; before it the ladder's „Hilfe“ stands in {@link UebungAnsatz}. */
-export function UebungHilfe({ ansicht }: Plaetze["knoepfe"]) {
-  const { brett, laeuft } = useUebung(ansicht);
+export function UebungHilfe({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
-  if (!brett || a?.offen) return null;
+  if (!brett || verdeckt || a?.offen) return null;
   return <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />;
 }
 
@@ -109,15 +118,78 @@ export function UebungZeitdruck({ ansicht }: Plaetze["rechts"]) {
 }
 
 /**
- * "Theorie" beside the field (test point 35): switches into the short lesson on the task's theory
- * (UE5, core `uebung::theorie`), one step per Weiter, then back to the same part. Gone while it runs.
+ * Without a place on the board (no solution tile yet, no room for the cover) the buttons stay where
+ * they were, in the tutor window (UK1): so after his start „Hilfe“ and „Theorie“ are never nowhere.
  */
-export function UebungTheorie({ ansicht }: Plaetze["rechts"]) {
+export function UebungAnsatzFeld({ ansicht }: Plaetze["knoepfe"]) {
+  const { brett } = useUebung(ansicht);
+  const da = useOrtDa("verdeckt", brett);
+  return da ? null : <UebungAnsatz brett={brett} verdeckt />;
+}
+export function UebungHilfeFeld({ ansicht }: Plaetze["knoepfe"]) {
+  const { brett } = useUebung(ansicht);
+  const da = useOrtDa("fuss", brett);
+  return da ? null : <UebungHilfe brett={brett} verdeckt={false} />;
+}
+export function UebungTheorieFeld({ ansicht }: Plaetze["rechts"]) {
+  const { brett } = useUebung(ansicht);
+  const offen = !!useAnsatz(brett)?.offen;
+  const da = useOrtDa(offen ? "verdeckt" : "fuss", brett);
+  return da ? null : <UebungTheorie brett={brett} verdeckt={offen} />;
+}
+
+/**
+ * „Von vorn“ (UE7): the exercise goes back to its first part, the board is cleared (WB1, one
+ * "Rückgängig" brings the tiles back) and the tutor's talk of the exercise starts empty. The old
+ * run stays in the log. A second press confirms, so a stray tap does not throw the work away.
+ */
+export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
   const { brett, laeuft } = useUebung(ansicht);
-  const a = useAnsatz(brett);
-  if (!brett || (a?.theorie ?? 0) > 0) return null;
+  const [sicher, setSicher] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  useEffect(() => setSicher(false), [brett]);
+  if (!brett) return null;
+  const los = async () => {
+    setSicher(false);
+    setFehler(null);
+    try {
+      await uebungApi.vonVorn(brett);
+      await leereBrett(tauriBrettApi, brett);
+      await freiSteuerung.lade();
+      await plan.lies(brett);
+    } catch (e) {
+      setFehler(String(e));
+    }
+  };
   return (
-    <button type="button" className="hans-senden" disabled={laeuft} title="Eine kurze Lektion zur Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
+    <>
+      <button
+        type="button"
+        className="hans-knopf-leise uebung-von-vorn"
+        disabled={laeuft}
+        title={sicher ? "Noch einmal drücken: Übung und Whiteboard von vorn" : "Die Übung ganz neu anfangen, das Whiteboard wird geleert"}
+        onClick={() => (sicher ? void los() : setSicher(true))}
+        onBlur={() => setSicher(false)}
+      >
+        {sicher ? "Wirklich von vorn?" : "Von vorn"}
+      </button>
+      {fehler && <span className="fehler">{fehler}</span>}
+    </>
+  );
+}
+
+/**
+ * "Theorie" beside the field (test point 35). Not in the design, but without it the core's
+ * `uebung::theorie` (theory, then back to the same part, logged) is out of reach: typed text goes to the free tutor.
+ */
+export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const { brett, laeuft } = useUebungAn(b);
+  const a = useAnsatz(brett);
+  // One place at a time: on the cover while his start is open, else at the foot of the tile.
+  // UE5: gone while the short lesson on the theory runs, it would only repeat its step.
+  if (!brett || verdeckt !== !!a?.offen || (a?.theorie ?? 0) > 0) return null;
+  return (
+    <button type="button" className="hans-knopf-leise" disabled={laeuft} title="Eine kurze Lektion zur Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
       Theorie
     </button>
   );
@@ -129,15 +201,15 @@ export function UebungTheorie({ ansicht }: Plaetze["rechts"]) {
  * into the one field of the tutor window, typed or dictated (F1, finding 3: a second field and a
  * second microphone stood above it). Only while the core's question is open.
  */
-export function UebungAnsatz({ ansicht }: Plaetze["knoepfe"]) {
-  const { brett, laeuft } = useUebung(ansicht);
+export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
   // „Ich erkläre sie“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
   const erklaeren = useErklaerAngebot(brett);
-  if (!brett || !a?.offen || erklaeren) return null;
+  if (!brett || !verdeckt || !a?.offen || erklaeren) return null;
   return (
     <>
-      <button type="button" className="primaer" disabled={laeuft} onClick={(e) => e.currentTarget.closest(".hans-leiste")?.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
+      <button type="button" className="primaer" disabled={laeuft} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
         Ansatz sagen
       </button>
       <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />
@@ -243,7 +315,7 @@ export function UebungMarke({ brett, stand }: Plaetze["marke"]) {
       ? ["Erst lesen", "skript"]
       : a.theorie !== null
         ? [`Theorie ${a.theorie}/${THEORIE_SCHRITTE}`, "skript"]
-        : gefuehrt
+      : gefuehrt
       ? ["geführt", "hilfe"]
       : a.urteil !== "allein" && a.stufe > 0
         ? [`Hilfe ${a.stufe}`, a.stufe === 2 ? "skript" : "hilfe"]
@@ -293,18 +365,26 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
         <UebungSelbst brett={stand.id} amKasten />
       </div>
       <div className="uebung-verdeckt-feld">Verdeckt, bis du deinen Ansatz gesagt hast</div>
+      <div className="uebung-verdeckt-knoepfe" onPointerDown={(e) => e.stopPropagation()}>
+        <OrtMarke art="verdeckt" brett={stand.id} />
+        <Steckplatz platz="loesung" brett={stand.id} verdeckt />
+      </div>
     </div>
   );
 }
 
 fuelle("kopf", UebungKopf, 1);
-fuelle("knoepfe", UebungAnsatz);
+fuelle("loesung", UebungAnsatz);
+fuelle("knoepfe", UebungAnsatzFeld);
+fuelle("knoepfe", UebungHilfeFeld, 1);
+fuelle("rechts", UebungTheorieFeld, -1);
 fuelle("knoepfe", UebungKetteKnoepfe);
 fuelle("marke", UebungMarke);
 fuelle("ebene", UebungAnsatzEbene);
-fuelle("knoepfe", UebungHilfe);
+fuelle("loesung", UebungHilfe, 1);
 fuelle("knoepfe", UebungErklaeren, -1);
 fuelle("knoepfe", UebungZumBlatt, 1);
 fuelle("marke", UebungPdf);
-fuelle("rechts", UebungTheorie);
+fuelle("loesung", UebungTheorie, 2);
 fuelle("rechts", UebungZeitdruck, 1);
+fuelle("rechts", UebungVonVorn, 2);
