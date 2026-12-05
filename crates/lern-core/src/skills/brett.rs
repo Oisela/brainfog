@@ -231,6 +231,19 @@ fn schema_kachel_bauen() -> Value {
     })
 }
 
+fn schema_kachel_auftrag() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "was": {"type": "string", "description": "was die Kachel zeigen soll, 1–800 Zeichen; so, dass jemand ohne dein Gespräch sie bauen kann"},
+            "kachel": {"type": "string", "description": "ID der Kachel, die neu gezeichnet werden soll; ohne: eine neue Kachel neben der Hauptkachel (nur zu seiner Zwischenfrage)"},
+            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "trocken": trocken(),
+        },
+        "required": ["was"],
+    })
+}
+
 fn schema_whiteboard_umbenennen() -> Value {
     json!({
         "type": "object",
@@ -346,6 +359,17 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        im Cortex des Whiteboards, und `kachel_vorlagen` findet sie beim nächsten \
                        Mal.",
         schema: schema_kachel_bauen,
+    },
+    Werkzeug {
+        name: "kachel_auftrag",
+        klasse: Klasse::Stunde,
+        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du schon \
+                       antwortest: zu seiner Zwischenfrage in der Lektion eine neue neben der \
+                       Hauptkachel, oder mit `kachel` eine Kachel neu zeichnen. Der Auftrag \
+                       kommt sofort zurück; sag ihm in einem Satz, dass sie kommt, und zeig auf \
+                       das, was schon liegt (`brett_block` ohne `elemente`). Warte nicht darauf \
+                       und leg die Kachel nicht selbst.",
+        schema: schema_kachel_auftrag,
     },
     Werkzeug {
         name: "whiteboard_umbenennen",

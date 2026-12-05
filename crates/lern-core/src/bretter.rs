@@ -2457,6 +2457,7 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, Befunde)> {
 
 pub mod abschluss;
 pub mod arten;
+pub mod bau;
 pub mod block;
 pub mod chat_formel;
 pub mod formel;

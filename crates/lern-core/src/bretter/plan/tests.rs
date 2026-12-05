@@ -3058,3 +3058,162 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert_eq!((z, st.ziel, st.ziel_stand), (None, None, None));
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
+
+// ---- KW6: the tutor talks, a second call builds ----
+
+/// A lesson at its first dot with a main tile and his question „Warum?“ open: the state in which
+/// the tutor may order a tile. Gives the board, its head and the main tile.
+fn mit_frage() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Vault,
+    BrettKopf,
+    String,
+) {
+    let (d, dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    weiter(&v, &b.kopf.id, um()).unwrap();
+    ein_block(&v, &b.kopf.id);
+    let haupt = hauptkachel(&protokoll::lesen(&v, Some(&b.kopf.id)).unwrap()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, Some("Warum?"), um()).unwrap();
+    (d, dr, v, b.kopf, haupt)
+}
+
+/// The order stands at once with its place and his words, a second one waits behind it, and only
+/// one build runs at a time: the next comes when the first has ended.
+#[test]
+fn orders_wait_in_line_and_only_one_builds_at_a_time() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, kopf, haupt) = mit_frage();
+    let brett = &kopf.id;
+    let a = bau::auftrag(&v, brett, "Eine Skizze der Feldlinien", None, um()).unwrap();
+    assert_eq!(a.an.as_deref(), Some(haupt.as_str()));
+    assert_eq!(a.frage.as_deref(), Some("Warum?"));
+    protokoll::unterbrochen(&v, &kopf, Some("Und wenn doppelt?"), um()).unwrap();
+    let b = bau::auftrag(&v, brett, "Dasselbe mit doppelter Ladung", None, um()).unwrap();
+    assert_eq!(bau::offene(&v, brett, um()).unwrap().len(), 2);
+    assert_eq!(bau::naechster(&v, brett, um()).unwrap().unwrap().id, a.id);
+    bau::beginnen(&v, brett, &a, um()).unwrap();
+    assert!(
+        bau::naechster(&v, brett, um()).unwrap().is_none(),
+        "one at a time"
+    );
+    assert!(bau::offene(&v, brett, um()).unwrap()[0].laeuft);
+    bau::fertig(&v, brett, &a, None, um()).unwrap();
+    assert_eq!(bau::naechster(&v, brett, um()).unwrap().unwrap().id, b.id);
+    bau::beginnen(&v, brett, &b, um()).unwrap();
+    bau::fertig(&v, brett, &b, None, um()).unwrap();
+    assert!(bau::offene(&v, brett, um()).unwrap().is_empty());
+    assert!(bau::naechster(&v, brett, um()).unwrap().is_none());
+}
+
+/// A build that fails or is cut off gives the line for the app log, takes its placeholder away
+/// and lets the next one run; a redrawn tile is free again and keeps its old look.
+#[test]
+fn a_failed_build_frees_the_line_and_the_tile_in_work() {
+    use crate::bretter::{bau, ueberarbeiten};
+    let (_d, _dr, v, kopf, haupt) = mit_frage();
+    let brett = &kopf.id;
+    let redraw = bau::auftrag(&v, brett, "Achsen größer", Some(&haupt), um()).unwrap();
+    let neben = bau::auftrag(&v, brett, "Ein Bild dazu", None, um()).unwrap();
+    let u = ueberarbeiten::stand(&v, brett).unwrap();
+    assert_eq!(
+        (u.in_arbeit.clone(), u.im_bau.clone()),
+        (vec![haupt.clone()], vec![haupt.clone()])
+    );
+    // The tutor's answer in words points at what lies: that block does not free a tile in a build.
+    ein_block(&v, brett);
+    assert_eq!(
+        ueberarbeiten::stand(&v, brett).unwrap().in_arbeit,
+        vec![haupt.clone()]
+    );
+    bau::beginnen(&v, brett, &redraw, um()).unwrap();
+    let zeile = bau::gescheitert(&v, brett, &redraw, "abgebrochen", um()).unwrap();
+    assert!(zeile.contains("abgebrochen") && zeile.contains(&redraw.id));
+    let u = ueberarbeiten::stand(&v, brett).unwrap();
+    assert!(u.in_arbeit.is_empty() && u.im_bau.is_empty() && u.fertig.is_none());
+    assert_eq!(
+        bau::naechster(&v, brett, um()).unwrap().unwrap().id,
+        neben.id
+    );
+    assert!(bau::fehlersatz(&redraw).contains("neu zeichnen"));
+    assert!(bau::fehlersatz(&neben).contains("ließ sich nicht bauen"));
+}
+
+/// A redrawn tile is done with the build, not with the tutor's words, and offers „Von hier weiter“.
+#[test]
+fn a_redrawn_tile_is_done_when_its_build_ends() {
+    use crate::bretter::{bau, ueberarbeiten};
+    let (_d, _dr, v, kopf, haupt) = mit_frage();
+    let brett = &kopf.id;
+    let a = bau::auftrag(&v, brett, "Achsen größer", Some(&haupt), um()).unwrap();
+    bau::beginnen(&v, brett, &a, um()).unwrap();
+    bau::fertig(&v, brett, &a, None, um()).unwrap();
+    let u = ueberarbeiten::stand(&v, brett).unwrap();
+    assert!(u.in_arbeit.is_empty());
+    assert_eq!(u.fertig.as_deref(), Some(haupt.as_str()));
+}
+
+/// A build that started and wrote nothing for ten minutes died with the app: its placeholder goes
+/// when the board is tidied, and the next order runs.
+#[test]
+fn a_dead_build_is_closed_and_the_next_one_runs() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, kopf, _haupt) = mit_frage();
+    let brett = &kopf.id;
+    let a = bau::auftrag(&v, brett, "Eine Skizze", None, um()).unwrap();
+    protokoll::unterbrochen(&v, &kopf, Some("Noch eine?"), um()).unwrap();
+    let b = bau::auftrag(&v, brett, "Noch eine Skizze", None, um()).unwrap();
+    bau::beginnen(&v, brett, &a, um()).unwrap();
+    let spaeter = um() + chrono::Duration::minutes(bau::BAU_FRIST_MIN + 1);
+    assert!(bau::naechster(&v, brett, um()).unwrap().is_none());
+    assert_eq!(
+        bau::offene(&v, brett, spaeter).unwrap().len(),
+        1,
+        "the dead one is not shown"
+    );
+    let zeilen = bau::aufraeumen(&v, brett, spaeter).unwrap();
+    assert_eq!(zeilen.len(), 1);
+    assert_eq!(
+        bau::naechster(&v, brett, spaeter).unwrap().unwrap().id,
+        b.id
+    );
+    assert!(bau::aufraeumen(&v, brett, spaeter).unwrap().is_empty());
+}
+
+/// The order has to fit: a new tile only to his question, at most [`bau::MAX_OFFEN`] at once, and
+/// a lesson that went on makes an order void.
+#[test]
+fn an_order_needs_his_question_and_goes_void_when_the_lesson_goes_on() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, kopf, _haupt) = mit_frage();
+    let brett = &kopf.id;
+    assert!(bau::auftrag(&v, brett, " ", None, um()).is_err());
+    assert!(bau::auftrag(
+        &v,
+        brett,
+        "Ein Bild",
+        Some("01M61H2CE45YKR6N0PCTWSMM3C"),
+        um()
+    )
+    .is_err());
+    let a = bau::auftrag(&v, brett, "Ein Bild", None, um()).unwrap();
+    assert!(bau::gueltig(&v, brett, &a).unwrap().is_ok());
+    for _ in 1..bau::MAX_OFFEN {
+        bau::auftrag(&v, brett, "Mehr", None, um()).unwrap();
+    }
+    assert!(bau::auftrag(&v, brett, "Zu viel", None, um()).is_err());
+    weiter(&v, brett, um()).unwrap();
+    assert!(bau::gueltig(&v, brett, &a).unwrap().is_err());
+    assert!(
+        bau::auftrag(&v, brett, "Ein Bild", None, um()).is_err(),
+        "no question open any more"
+    );
+}

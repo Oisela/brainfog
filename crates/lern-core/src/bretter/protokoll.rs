@@ -760,6 +760,26 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[],
     ),
+    // KW6: the tutor ordered a tile; a second call builds it. `kachel` is the tile to redraw, `an` the
+    // main tile a new one lies beside, `text` his question.
+    (
+        "wb_bau_auftrag",
+        &[BRETT, ("bau", F::Id), ("was", F::Text(800))],
+        &[
+            KACHEL,
+            ("an", F::Id),
+            ("schritt", F::Index),
+            ("text", F::Text(MAX_FRAGE)),
+        ],
+    ),
+    ("wb_bau_start", &[BRETT, ("bau", F::Id)], &[]),
+    // `kachel`: the first tile the build laid.
+    ("wb_bau_ende", &[BRETT, ("bau", F::Id)], &[KACHEL]),
+    (
+        "wb_bau_fehler",
+        &[BRETT, ("bau", F::Id), ("grund", F::Text(300))],
+        &[],
+    ),
 ];
 
 /// Where the lesson window opens after a start in the chat: at Go („mit diesen Quellen“) or at
@@ -2193,6 +2213,11 @@ mod tests {
                     "warum": "Folgt aus der Symmetrie."}]}),
             json!({"art": "wb_abschluss_entschieden", "brett": brett, "plan": plan,
                 "merken": [], "karten": [], "formeln": [{"formel": "$E = 0$", "marke": "auswendig"}]}),
+            json!({"art": "wb_bau_auftrag", "brett": brett, "bau": kachel, "was": "Ein Bild dazu",
+                "an": kachel, "schritt": 1, "text": "Warum?"}),
+            json!({"art": "wb_bau_start", "brett": brett, "bau": kachel}),
+            json!({"art": "wb_bau_ende", "brett": brett, "bau": kachel, "kachel": kachel}),
+            json!({"art": "wb_bau_fehler", "brett": brett, "bau": kachel, "grund": "abgebrochen"}),
         ];
         // The mark of the topic (0.7, K7): every event but the PDF ones takes a `quelle`.
         let stelle = json!({"datei": DATEI, "seite": 12, "abschnitt": "2.3 Gauß"});

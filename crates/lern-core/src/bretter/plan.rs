@@ -2432,13 +2432,16 @@ pub fn ergaenze_block(vault: &Vault, brett: &str, b: &mut Block) -> Result<()> {
 }
 
 /// What the tutor reads with a question in between in a lesson (test point 8).
-pub const ZWISCHENFRAGE: &str = "Zwischenfrage mitten in der Lektion: Antworte kurz im Chat. \
+pub const ZWISCHENFRAGE: &str =
+    "Zwischenfrage mitten in der Lektion: Antworte sofort kurz im Chat. \
      Reicht ein Satz, zeig nur auf das, was liegt (`brett_block` ohne `elemente`, Schritte mit \
-     `kachel` und `zeiger`). Braucht die Antwort mehr, leg genau eine neue Kachel: Das Programm \
-     legt sie neben die Hauptkachel, blau, verbunden und mit Nummer, seine Frage steht darüber. \
-     Keine Kontrollfrage. Ein Satz aus dem Skriptum oder eine Aufgabe, die er erklärt, kommt nie \
-     daneben, sondern in die Lektion. Bittet er, eine Kachel anders zu zeichnen: `brett_block` \
-     mit `feedback`. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
+     `kachel` und `zeiger`). Braucht die Antwort mehr, bestell genau eine neue Kachel mit \
+     `kachel_auftrag`: Ein zweiter Aufruf baut sie, das Programm legt sie neben die Hauptkachel, \
+     blau, verbunden und mit Nummer, seine Frage steht darüber. Du wartest nicht darauf, \
+     antwortest in Worten und zeigst auf Vorhandenes. Keine Kontrollfrage. Ein Satz aus dem \
+     Skriptum oder eine Aufgabe, die er erklärt, kommt nie daneben, sondern in die Lektion. \
+     Bittet er, eine Kachel anders zu zeichnen: `kachel_auftrag` mit `kachel`, ebenfalls ohne zu \
+     warten. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
 
 /// A question he types while a lesson runs is one in between (test point 8). Not in an exercise
 /// (the theory he asks for there is a block, test point 35) and not while an open question waits
@@ -2470,8 +2473,13 @@ pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// KW6: the step of the running lesson the board is at, `None` without one.
+pub(super) fn schritt_jetzt(vault: &Vault, brett: &str) -> Result<Option<usize>> {
+    Ok(laufend(vault, brett)?.and_then(|l| l.bei.map(|(s, _)| s)))
+}
+
 /// KW4: the tile of the current dot everything else lies beside: the first tile of its first block.
-fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
+pub(super) fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
     let seit = log.iter().rposition(|e| {
         matches!(
             e.get("art").and_then(Value::as_str),

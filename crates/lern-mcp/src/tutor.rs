@@ -908,6 +908,7 @@ impl TutorKasten {
             "brett_lege" => w.brett_lege(e, &wunsch),
             "brett_block" => w.brett_block(e, &wunsch),
             "kachel_bauen" => w.kachel_bauen(e, &wunsch),
+            "kachel_auftrag" => w.kachel_auftrag(e, &wunsch),
             "whiteboard_umbenennen" => w.whiteboard_umbenennen(e, &wunsch),
             "frage_stellen" => w.frage_stellen(e, &wunsch),
             "frage_offen" => w.frage_offen(e, &wunsch),
@@ -1048,6 +1049,7 @@ impl TutorKasten {
             "brett_lege"
             | "brett_block"
             | "kachel_bauen"
+            | "kachel_auftrag"
             | "whiteboard_umbenennen"
             | "frage_stellen"
             | "frage_offen"
