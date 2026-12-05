@@ -455,7 +455,8 @@
    second delay (inline, Zeichen.tsx) is when they go. With animations off they just stand until
    the step is over. */
 .brett-zeichen,
-.brett-gestrichen {
+.brett-gestrichen,
+.brett-mausbahn {
   position: absolute;
   left: 0;
   top: 0;
@@ -474,9 +475,6 @@
    the same tile, step back for the new ones, and there is one mouse. */
 .brett-zeichen:has(~ :is(.brett-zeichen, .brett-zeichen-bald)) {
   opacity: 0.3;
-}
-.brett-zeichen:has(~ :is(.brett-zeichen, .brett-zeichen-bald)) .brett-maus {
-  display: none;
 }
 .brett-zeichen-bald {
   display: none;
@@ -516,12 +514,14 @@
 }
 /* Mouse and stroke in the design's one warm color (erklaeren, `--warm`), so the mouse stands out
    in a blue circle; a stroke the tutor colors keeps its color (inline). */
-.brett-zeichen .brett-maus,
+.brett-mausbahn .brett-maus,
 .streich {
   color: var(--due);
 }
-/* The tutor's mouse (A2): the arrow of the design, with a rim on any background. */
-.brett-zeichen .brett-maus polygon {
+/* The tutor's mouse (A2): the arrow of the design, with a rim on any background. It stays through
+   all steps of a block (UZ1), so it lies in a layer of its own that does not fade. */
+.brett-mausbahn .brett-maus polygon {
+  fill: currentColor;
   stroke: var(--sheet);
   stroke-width: 1;
 }

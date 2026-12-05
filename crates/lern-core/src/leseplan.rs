@@ -157,9 +157,18 @@ pub fn notation(vault: &Vault, fach: &str) -> Vec<Notation> {
     let Ok(Some(ordner)) = uebersicht::fach_verzeichnis(vault, fach.trim()) else {
         return Vec::new();
     };
-    frontmatter::read(&ordner.join(DATEI))
+    let mut liste = frontmatter::read(&ordner.join(DATEI))
         .map(|doc| notation_lesen(&doc))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // QP1: where sources write one symbol differently, the one of the best-ranked source counts
+    // (the professor's script before slides before the rest); the order of the file breaks ties.
+    let namen =
+        crate::quellenrang::namen(vault, chrono::Local::now().date_naive(), Some(fach.trim()))
+            .unwrap_or_default();
+    liste.sort_by_key(|n| crate::quellenrang::rang_text(&namen, n.quelle.as_deref()));
+    let mut gesehen = std::collections::BTreeSet::new();
+    liste.retain(|n| gesehen.insert(n.symbol.clone()));
+    liste
 }
 
 /// A section as the file says it.
