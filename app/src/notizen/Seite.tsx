@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Extension } from "@codemirror/state";
 import {
   notizLoeschen,
@@ -92,6 +92,10 @@ interface Props {
   onGliederung?: () => void;
   /** Opens the quick switcher (Ctrl+O). */
   onSuche?: () => void;
+  /** The handle of the editor, when the parent places the microphone itself (Schreiben, DK1). */
+  griff?: RefObject<EditorGriff | null>;
+  /** No microphone in the tab row: the parent shows one. */
+  ohneDiktat?: boolean;
 }
 
 /** One note as a whole page: title, properties, and the text in one sheet, saved while writing. */
@@ -108,6 +112,8 @@ export function Seite({
   gliederung = false,
   onGliederung,
   onSuche,
+  griff: fremderGriff,
+  ohneDiktat = false,
 }: Props) {
   const { lernpfad, oeffneFach, oeffneKnoten } = useNavigation();
   const [seite, setSeite] = useState<NotizSeite | null>(null);
@@ -136,7 +142,8 @@ export function Seite({
 
   const stand = useRef("");
   const textSpeicher = useRef<NotizSpeicher | null>(null);
-  const griff = useRef<EditorGriff | null>(null);
+  const eigenerGriff = useRef<EditorGriff | null>(null);
+  const griff = fremderGriff ?? eigenerGriff;
   const zieleRef = useRef(ziele);
   zieleRef.current = ziele;
   // The title is the first heading of the text itself (ST2): the core sets it when the text is saved.
@@ -427,11 +434,13 @@ export function Seite({
         {(zustand === "ruhe" || zustand === "gespeichert") && <Zeichen name="haken" groesse={16} />}
         <span>{status}</span>
       </span>
-      <DiktatKnopf
-        ziel={() => griff.current?.wurzel() ?? null}
-        deaktiviert={lesen}
-        onText={(t) => griff.current?.einfuegen(t)}
-      />
+      {!ohneDiktat && (
+        <DiktatKnopf
+          ziel={() => griff.current?.wurzel() ?? null}
+          deaktiviert={lesen}
+          onText={(t) => griff.current?.einfuegen(t)}
+        />
+      )}
       <Vorschlaege notiz={id} steuerung={vorschlaege} />
       {onGliederung && (
         <button type="button" className="klein" aria-pressed={gliederung} data-testid="notiz-gliederung" onClick={onGliederung}>

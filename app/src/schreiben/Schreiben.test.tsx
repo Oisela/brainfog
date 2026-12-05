@@ -210,7 +210,7 @@ describe("Schreiben", () => {
     expect(per("coach-legende")).toBeNull();
   });
 
-  it("DK1: the microphone is on the page, and dictated words land at the cursor and are counted like typed ones", async () => {
+  it("DK1: the microphone stands in the coach line, and dictated words land at the cursor and are counted like typed ones", async () => {
     localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N1"]));
     await zeige();
     await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
@@ -219,7 +219,9 @@ describe("Schreiben", () => {
     // The shell's recording is replaced by one that answers at once with the spoken words.
     const spion = vi.spyOn(sprachAufnahme, "umschalte").mockImplementation(async (_b, onText) => onText("und dann dan"));
     const mikro = per<HTMLButtonElement>("diktat-knopf")!;
-    expect(mikro.closest(".schreiben-kopf")).not.toBeNull();
+    // In the coach line below the page, once: a second one in the head would answer Alt+D too.
+    expect(mikro.closest('[data-testid="coach-zeile"]')).not.toBeNull();
+    expect(document.querySelectorAll('[data-testid="diktat-knopf"]')).toHaveLength(1);
     editor.view!.dispatch({ selection: { anchor: editor.view!.state.doc.length } });
     await act(async () => mikro.click());
     expect(editor.view!.state.doc.toString()).toBe("Die Zeit haben wir gemessen. und dann dan");
