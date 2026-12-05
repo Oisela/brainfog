@@ -164,7 +164,7 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin: 0 3px;
+  margin: 0 var(--s1);
   border-radius: 50%;
   background: var(--accent);
   vertical-align: middle;
