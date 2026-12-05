@@ -1255,7 +1255,6 @@ mod tests {
         let drive = tempfile::tempdir().unwrap();
         schreibe(drive.path(), "Optik/Blatt 3.pdf", "%PDF-1.4");
         let vault = w.vault();
-        let jetzt = chrono::Local::now().fixed_offset();
         vault.set_device("pc").unwrap();
         let vid = dateien::einrichten(vault, drive.path()).unwrap().id;
         dateien::schalter_setzen(vault, vid, "Optik", Schalter::Lesen, true).unwrap();
