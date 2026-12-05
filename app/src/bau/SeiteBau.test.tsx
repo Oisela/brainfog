@@ -256,6 +256,17 @@ describe("BauAnsicht", () => {
     expect(ziel.textContent).toContain("Stand vor 30 Minuten");
   });
 
+  it("trennt das Guthaben in drei Blöcke je Anbieter, auch wenn einer keinen Wert hat", () => {
+    rendere(GEFUELLT);
+    const block = (id: string) => ziel.querySelector<HTMLElement>(`[data-anbieter=${id}]`)!;
+    expect([...ziel.querySelectorAll("[data-anbieter] h4")].map((h) => h.textContent)).toEqual(["Claude", "Gemini (Antigravity)", "OpenAI"]);
+    expect(guthabenZeilen(block("claude")).map((z) => z.dataset.guthaben)).toEqual(["Claude, 5 h", "Claude, Woche"]);
+    expect(guthabenZeilen(block("gemini")).map((z) => z.dataset.guthaben)).toEqual(["Argon, Woche", "Gemini, 5 h", "Gemini, Woche"]);
+    // No source reads OpenAI yet: the block says so instead of vanishing or showing 0 %.
+    expect(guthabenZeilen(block("openai"))).toHaveLength(0);
+    expect(block("openai").textContent).toContain("Kein Wert lesbar.");
+  });
+
   it("zeigt Warteschlange, zuletzt gebaut, nächste Version und Platte", () => {
     rendere(GEFUELLT);
     expect(ziel.textContent).toContain("Platte 61 % belegt");

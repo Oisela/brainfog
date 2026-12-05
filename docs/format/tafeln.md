@@ -29,7 +29,7 @@ Drei Wege: die Seite ganz neu (`html`, bei einer Vorlage neue `daten`), `anhaeng
 ## Vorlagen
 `vorlagen/<key>/` im Vault, in Git wie Applets; `<key>` besteht aus `a-z`, `0-9` und `-`.
 - **`vorlage.html`:** eine Seite nach denselben Regeln wie freies HTML (siehe „Prüfen“), mit Inline-Skripten. Das Skript liest die Daten aus `window.__TAFEL_DATEN__` und baut daraus die Seite; Formeln, die es schreibt, setzt es selbst (`renderMathInElement(element)`).
-- **`schema.json`:** die erlaubten Daten als JSON Schema, davon nur diese Wörter: `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`), `properties`, `required`, `additionalProperties` (nur `true` oder `false`), `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `enum`, dazu `title`, `description`, `examples`, `default` und `$schema`, die nur beschreiben. Ein anderes Wort ist ein Fehler, damit niemand eine Regel für geprüft hält, die der Code nicht kennt. `title` und `description` der obersten Ebene beschreiben die Vorlage für das Modell; das erste Element von `examples` ist das Beispiel in einer Fehlermeldung, sonst baut der Code eines aus dem Schema.
+- **`schema.json`:** die erlaubten Daten als JSON Schema, davon nur diese Wörter: `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`), `properties`, `required`, `additionalProperties` (nur `true` oder `false`), `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `enum`, dazu `title`, `description`, `examples`, `default` und `$schema`, die nur beschreiben. Ein anderes Wort ist ein Fehler, damit niemand eine Regel für geprüft hält, die der Code nicht kennt. `title` und `description` der obersten Ebene beschreiben die Vorlage für das Modell; das erste Element von `examples` ist das Beispiel in einer Fehlermeldung, sonst baut der Code eines aus dem Schema. Dasselbe Beispiel zeigt die App im Reiter „Tafel“ unter „Vorlagen“ mit „Beispiel zeigen“: Es wird einmal als Tafel „Beispiel: <title>“ geschrieben (`tafeln::beispiel`) und danach wieder gezeigt. Darum hat jede Vorlage oben ein vollständiges `examples`.
 
 Beispiel (synthetisch): `schema.json` einer Liste von Schritten
 ```json
@@ -143,6 +143,28 @@ Beispiel `daten.json`:
       "winkel_grad": 90
     }
   ]
+}
+```
+
+### Vorlage `skizze`: Koordinatenkreuz mit benannten Achsen und Beschriftung (0.8, S4)
+Eine Skizze wie im Skriptum: Das Achsenkreuz liegt in der Mitte, beide Achsen laufen symmetrisch von $-b$ bis $+b$, mit Pfeilspitzen, Teilstrichen und Zahlen. Punkte und Linien tragen ihre Beschriftung, die Beschriftungen überlappen weder einander noch Achsen, Teilstriche oder Linien (das Programm sucht je Text den ersten freien Platz).
+
+**Felder in `daten.json`:**
+- `achsen` (Pflicht): `x` und `y`, je mit `name` (Pflicht, Klartext, max. 30 Zeichen) und `einheit` (optional, max. 20 Zeichen). Beschriftet als „Name / Einheit“ am Ende der Achse.
+- `bereich` (optional, Zahl, 0,1..1000, Standard 5): halbe Breite und Höhe.
+- `punkte` (optional, höchstens 12): `{name, x, y, farbe?}`.
+- `linien` (optional, höchstens 12): `{von: [x, y], bis: [x, y], name?, pfeil?, stil?, farbe?}`; `pfeil` Standard ja, `stil` `durchgezogen` oder `gestrichelt`.
+- `titel`, `formel` (optional wie bei den anderen Vorlagen).
+
+```json
+{
+  "achsen": {"x": {"name": "x", "einheit": "m"}, "y": {"name": "y"}},
+  "bereich": 4,
+  "linien": [
+    {"bis": [0, 0], "name": "einfallender Strahl", "von": [-3, 3]},
+    {"bis": [3, 3], "name": "reflektierter Strahl", "von": [0, 0]}
+  ],
+  "titel": "Brewster-Winkel"
 }
 ```
 

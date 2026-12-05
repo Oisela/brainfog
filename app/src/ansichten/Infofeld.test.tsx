@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { AussenStand, Budgetstand } from "../api";
 import { Infofeld } from "./Infofeld";
 
-const GUTHABEN: Budgetstand = { budget_usd: 10, ausgegeben_usd: 1, rest_usd: 9, zeitraum: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} };
+const GUTHABEN: Budgetstand = { budget_usd: 10, ausgegeben_usd: 1, rest_usd: 9, zeitraum: null, zeitraum_start: 1, erneuert_am: null, budget_je_verbindung: {}, ausgegeben_je_verbindung: {} };
 
 let root: Root;
 let wurzel: HTMLElement;

@@ -5,7 +5,9 @@ import type { DateiVault } from "../../../typen/DateiVault";
 import type { Abgleich } from "../../../typen/Abgleich";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
 import type { Vorschlag } from "../../../typen/Vorschlag";
-import type { BrettLektion } from "../brett/api";
+import { whiteboardsListe, type BrettLektion } from "../brett/api";
+import { oeffneBrett } from "../tutor/Hineinspringen";
+import type { Whiteboard } from "../../../typen/Whiteboard";
 
 /** What the Explorer shows of one Datei-Vault (`Baum` in `app/src-tauri/src/dateien.rs`). */
 export interface Baum {
@@ -41,6 +43,10 @@ export const explorerApi = {
   pdfNotizSetzen: (vault: string, datei: string, seite: number, x: number, y: number, text: string) =>
     invoke<[PdfNotiz, string | null]>("dateien_pdf_notiz_setzen", { vault, datei, seite, x, y, text }),
   textLesen: (vault: string, datei: string) => invoke<string>("dateien_text_lesen", { vault, datei }),
+  /** The whiteboards the file of a `.whiteboard` points at (EX2): title and Cortex for the preview. */
+  whiteboards: (): Promise<Whiteboard[]> => whiteboardsListe(),
+  /** Opens the whiteboard on the page Tutor as it was left (EX2). */
+  brettOeffnen: (id: string): Promise<void> => oeffneBrett(id),
   lektion: (vault: string, datei: string) => invoke<BrettLektion>("dateien_lektion", { vault, datei }),
   /** `vorher`: the text last read or written; the core refuses if the disk holds something else. */
   textSchreiben: (vault: string, datei: string, vorher: string, text: string) =>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
+import { leereBrett } from "../brett/leeren";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
@@ -61,6 +62,13 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const wahl = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
   const tiefe = useSyncExternalStore(werkzeug.abonniere, () => (brett ? werkzeug.tiefe(brett.brett) : 0));
   const [fehler, setFehler] = useState<string | null>(null);
+  // After emptying: how long he can still take it back (WB1), for a few seconds.
+  const [leerHinweis, setLeerHinweis] = useState(false);
+  useEffect(() => {
+    if (!leerHinweis) return;
+    const t = setTimeout(() => setLeerHinweis(false), 6000);
+    return () => clearTimeout(t);
+  }, [leerHinweis]);
   const [cortex, setCortex] = useState<string | null>(null);
   useEffect(() => {
     setCortex(null);
@@ -128,9 +136,27 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
         >
           <SymbolBild name="zurueck" />
         </button>
+        <button
+          type="button"
+          className="mit-symbol"
+          disabled={!brett}
+          aria-label="Whiteboard leeren"
+          title="Whiteboard leeren (danach mit Rückgängig zurückholen)"
+          onClick={() => {
+            setFehler(null);
+            if (brett) leereBrett(api, brett.brett, () => setLeerHinweis(true)).catch((f) => setFehler(String(f)));
+          }}
+        >
+          <SymbolBild name="papierkorb" />
+        </button>
       </div>
         }
       />
+      {leerHinweis && !fehler && (
+        <p className="brett-hinweis" role="status">
+          Whiteboard geleert. Rückgängig möglich bis Neustart.
+        </p>
+      )}
       {fehler && (
         <p className="brett-hinweis fehler" role="alert">
           {fehler}

@@ -106,6 +106,9 @@ der Nutzer verschiebt Dateien immer selbst, wie in einem Dateimanager (0.5, der 
 ## Explorer (0.5, D5)
 Die Seite „Dateien“ schreibt nur auf des Nutzers Klick in den Datei-Vault:
 
+- **Reihenfolge (EX2):** In jedem Ordner stehen zuerst die App-Sachen (die Ordner `Whiteboards`, `Lektionen`, `Applets` eines Cortex und Dateien einer App-Art, in dieser Reihenfolge), dann die Ordner, dann die Dateien.
+- **Whiteboard (EX2):** Ein Klick auf eine `.whiteboard`-Datei zeigt eine kleine Vorschau (Titel, Cortex, zuletzt) mit „Im Brett öffnen“; ein Doppelklick öffnet das Brett auf der Seite Tutor.
+
 - **Notiz bearbeiten:** nur Dateien auf `.md`, die das Gedächtnis kennt und die auf der Platte liegen. Gespeichert wird der Text genau so, wie er im Editor steht, atomar (`dateien::text_schreiben`); ein Kopf kommt nie hinein. Steht auf der Platte nicht mehr der Text, den die App zuletzt gelesen oder gespeichert hat (geändert am anderen Gerät oder in einem anderen Programm), lehnt der Kern das Speichern ab, statt die fremde Änderung zu überschreiben. Ein Text, der kein UTF-8 ist, wird nicht geöffnet, damit Speichern ihn nicht beschädigt. Das nächste Einlesen schreibt `datei_geaendert`.
 - **Neue Notiz:** eine leere Datei `<Name>.md` in einem Ordner, den es gibt; liegt dort schon etwas, wird nichts überschrieben. Danach wird eingelesen, die Datei bekommt so `datei_neu` und ihre feste Kennung (`dateien::notiz_anlegen`).
 - **Neuer Ordner:** ein leerer Ordner, ohne Ereignis, denn das Gedächtnis kennt nur Dateien (`dateien::ordner_anlegen`).

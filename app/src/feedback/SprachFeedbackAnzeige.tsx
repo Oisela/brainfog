@@ -1,4 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { useStatusPlatz } from "../layout/statusPlatz";
+import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
 import { FEEDBACK_UI } from "./markierung";
 import { MAX_MS, mmss, sprachFeedback } from "./sprachFeedback";
@@ -12,6 +14,7 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
   const z = useSyncExternalStore(sf.abonniere, sf.zustand);
   const { bereit } = useSyncExternalStore(beobachteFeedback, feedbackLage);
   const [, tick] = useState(0);
+  const imKopf = useStatusPlatz();
 
   useEffect(() => {
     if (bereit) void sf.rette();
@@ -24,6 +27,8 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
   }, [z.phase]);
 
   if (z.phase === "ruhe" && !z.meldung) return null;
+  // The header bar shows the running recording (SL1); the corner keeps it only without a header.
+  if (z.phase === "laeuft" && imKopf) return null;
   const ui = { [FEEDBACK_UI]: "" };
   const sek = z.seit === null ? 0 : Math.floor((Date.now() - z.seit) / 1000);
 
@@ -37,6 +42,7 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
             Aufnahme läuft <span className="sprach-feedback-zeit">{mmss(sek)}</span>
             <span className="gedaempft"> / {mmss(MAX_MS / 1000)}</span>
           </span>
+          <MikrofonPegel />
           <button type="button" className="primaer" onClick={() => void sf.stoppe()}>
             Stopp
           </button>
