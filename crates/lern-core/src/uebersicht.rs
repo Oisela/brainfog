@@ -19,6 +19,7 @@ use crate::fachformat::{self, Schreibweise, Zweck};
 use crate::fortschritt::{self, Stand, Stufe, Verteilung};
 use crate::frontmatter::{self, text, Document};
 use crate::log;
+use crate::plan::fortschritt::PostenStand;
 use crate::vault::Vault;
 use crate::zuruecksetzen::{self, Sicht};
 use crate::Id;
@@ -570,13 +571,23 @@ pub(crate) fn themen_des_fachs(vault: &Vault, fach_id: &str) -> Result<Option<Ve
 pub fn faecher_mit_tafel(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Uebersicht> {
     let mut u = faecher(vault, crate::heute::lerntag(jetzt))?;
     let stand = crate::gehirn::lernstand::lernstand(vault, jetzt)?;
+    // The plan's own reckoning: sheets, mock exams, lessons and the board, "alone" fully and
+    // "with help" half. The same source as the plan progress, so both agree.
+    let belege = crate::plan::fortschritt::Belege::laden(vault)?;
     for t in u.faecher.iter_mut().flat_map(|f| f.themen.iter_mut()) {
         let ohne_ereignis = t.stufe.is_none() && t.verteilung.gesamt() == t.verteilung.offen;
-        let Some(s) = t.id.parse::<Id>().ok().and_then(|id| stand.thema(id)) else {
+        let Some(id) = t.id.parse::<Id>().ok() else {
             continue;
         };
         if ohne_ereignis {
-            if let Some(stufe) = tafel_stufe(&stand, s) {
+            let aus_tafel = stand.thema(id).and_then(|s| tafel_stufe(&stand, s));
+            // Exercises count too: with help is "H" (practised), alone at most "A?".
+            let aus_plan = match belege.thema_stand(id) {
+                PostenStand::Offen => None,
+                PostenStand::MitHilfe => Some(Stufe::H),
+                PostenStand::Allein => Some(Stufe::AVorlaeufig),
+            };
+            if let Some(stufe) = aus_tafel.into_iter().chain(aus_plan).max() {
                 // The distribution counts objects with stage events; it stays as it is so the
                 // bars and the subject sum keep adding up.
                 t.stufe = Some(stufe);
