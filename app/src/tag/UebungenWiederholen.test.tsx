@@ -10,8 +10,8 @@ vi.mock("../steuerung/ziel", () => ({ useZielOeffnen: () => ({ oeffne, fehler: n
 vi.mock("../vault", () => ({ useVault: () => ({ vault: { root: "/v" } }) }));
 vi.mock("../markdown/Formeltext", () => ({ Formeltext: ({ text }: { text: string }) => <span>{text}</span> }));
 
-const lektion: AlteAufgabe = { aufgabe: "L1", titel: "Kondensator", thema: "T1", ganz: true, text: null };
-const blatt: AlteAufgabe = { aufgabe: "B1#2a", titel: "Blatt 1, 2a", thema: "T2", ganz: false, text: null };
+const lektion: AlteAufgabe = { aufgabe: "L1", titel: "Kondensator", thema: "T1", fach: null, ganz: true, text: null };
+const blatt: AlteAufgabe = { aufgabe: "B1#2a", titel: "Blatt 1, 2a", thema: "T2", fach: "F1", ganz: false, text: null };
 
 let ziel: HTMLElement;
 let root: Root;
@@ -46,8 +46,9 @@ describe("Übungen wiederholen auf Heute", () => {
     expect(oeffne).toHaveBeenCalledWith(zielVon(lektion));
   });
 
-  it("opens a lesson as itself and a sheet part through its topic", () => {
+  it("opens a lesson as itself, a sheet part at its sheet and without a subject through its topic", () => {
     expect(zielVon(lektion)).toMatchObject({ art: "lektion", lektion: "L1", aufgabe: true });
-    expect(zielVon(blatt)).toEqual({ art: "thema", thema: "T2", titel: "Blatt 1, 2a" });
+    expect(zielVon(blatt)).toEqual({ art: "blatt", blatt: "B1", titel: "Blatt 1, 2a", fach: "F1", nr: "2a" });
+    expect(zielVon({ ...blatt, fach: null })).toEqual({ art: "thema", thema: "T2", titel: "Blatt 1, 2a" });
   });
 });

@@ -330,6 +330,8 @@ struct Bild {
 /// A part of a sheet without a lesson, answered before.
 struct TeilAlt {
     titel: String,
+    /// The sheet's subject: where a button for the part leads.
+    fach: Option<String>,
     themen: BTreeSet<Id>,
     versuche: Vec<Versuch>,
 }
@@ -598,6 +600,7 @@ impl Bild {
                         .entry((a.blatt, a.nr.clone()))
                         .or_insert_with(|| TeilAlt {
                             titel: titel.clone(),
+                            fach: fach.clone(),
                             themen: themen.clone(),
                             versuche: Vec::new(),
                         })
@@ -636,6 +639,7 @@ impl Bild {
             let themen = self.teil_themen(teil, fach.as_deref());
             let t = self.teile.entry((blatt, nr)).or_insert_with(|| TeilAlt {
                 titel,
+                fach: fach.clone(),
                 themen,
                 versuche: Vec::new(),
             });

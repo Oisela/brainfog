@@ -4,8 +4,10 @@ import { uebungenWiederholen, type AlteAufgabe, type SteuerZiel } from "../steue
 import { useZielOeffnen } from "../steuerung/ziel";
 import { useVault } from "../vault";
 
-/** A lesson comes back as itself; a part of a sheet (`<sheet>#<nr>`) through its topic. */
+/** A lesson comes back as itself, a part of a sheet (`<sheet>#<nr>`) at its sheet in the subject. */
 export function zielVon(a: AlteAufgabe): SteuerZiel {
+  const [blatt, nr] = a.aufgabe.split("#");
+  if (nr !== undefined && a.fach) return { art: "blatt", blatt, titel: a.titel, fach: a.fach, nr };
   return a.aufgabe.includes("#")
     ? { art: "thema", thema: a.thema, titel: a.titel }
     : { art: "lektion", lektion: a.aufgabe, titel: a.titel, thema: a.thema, schritt: null, aufgabe: true };
