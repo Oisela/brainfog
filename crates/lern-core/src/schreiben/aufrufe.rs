@@ -62,9 +62,13 @@ fn zeile(v: &Value, max: usize) -> Option<String> {
         .then(|| s.to_string())
 }
 
-/// UTF-16 start and length of the first `stelle` in `text`.
+/// UTF-16 start and length of `stelle` in `text`, only if it stands there exactly once: with two
+/// places the core cannot know which one is meant, and a mark on the wrong one is worse than none.
 fn finde(text: &str, stelle: &str) -> Option<(u32, u32)> {
     let b = text.find(stelle)?;
+    if text.rfind(stelle)? != b {
+        return None;
+    }
     let u16s = |s: &str| s.encode_utf16().count() as u32;
     Some((u16s(&text[..b]), u16s(stelle)))
 }
@@ -581,6 +585,15 @@ mod tests {
         // „Über α glaube “ is 14 UTF-16 units: α is one unit, as in the editor.
         assert_eq!((f[0].at, f[0].len, f[0].art), (14, 7, Art::Komma));
         assert_eq!(f[0].word, "ich das");
+        // A snippet that stands twice has no clear place and is dropped.
+        let zweimal = SatzPruefung::neu(&v, "Das ist so, das ist gut.", "").unwrap();
+        let eingabe = json!({"befunde": [
+            {"stelle": "ist", "art": "komma", "frage": "q", "richtig": "r"},
+            {"stelle": "so, das", "art": "komma", "frage": "q", "richtig": "r"},
+        ]});
+        let f2 = zweimal.annehmen(&eingabe).unwrap();
+        assert_eq!(f2.len(), 1);
+        assert_eq!(f2[0].word, "so, das");
         // A fine sentence is an empty list, no list is an error.
         assert!(p.annehmen(&json!({"befunde": []})).unwrap().is_empty());
         assert!(p.annehmen(&json!({"x": 1})).is_err());
@@ -603,6 +616,7 @@ mod tests {
                     {"stelle": "Zweitens gilt die Regel.", "was": "unklar", "warum": "kein Bezug", "tun": "Bezug nennen"},
                     {"stelle": "steht nirgends", "was": "x", "warum": "y", "tun": "z"},
                     {"stelle": "Zweitens gilt die Regel.", "was": "doppelt", "warum": "y", "tun": "z"},
+                    {"stelle": "gilt", "was": "mehrdeutig", "warum": "y", "tun": "z"},
                 ],
                 "verschiebungen": [
                     {"satz": "Drittens folgt das Ergebnis aus dem Gesetz.", "hinter": "Erstens gilt das Gesetz.", "grund": "A zuerst"},

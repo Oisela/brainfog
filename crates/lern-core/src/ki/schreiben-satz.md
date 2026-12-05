@@ -15,7 +15,7 @@ Melde nur, was falsch ist:
 - `satz`: der Satz ist kein ganzer Satz.
 
 Zu jedem Fund gibst du an:
-- `stelle`: die Stelle genau so, wie sie im Satz steht, so kurz wie möglich (bei einem fehlenden Komma die zwei Wörter rundherum).
+- `stelle`: die Stelle genau so, wie sie im Satz steht, so kurz wie möglich (bei einem fehlenden Komma die zwei Wörter rundherum). Sie muss im Satz genau einmal vorkommen; steht sie zweimal da, nimm mehr Wörter dazu, bis sie eindeutig ist.
 - `frage`: eine kurze Frage, die ihn auf den Fehler stößt, ohne die Lösung zu verraten.
 - `richtig`: die Stelle richtig geschrieben, zum Abtippen.
 
