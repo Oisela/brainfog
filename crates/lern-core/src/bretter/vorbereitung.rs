@@ -1,0 +1,537 @@
+//! Preparing a lesson or an exercise in the background (VH1): fixed, named steps and where a run
+//! stands, from the log, so the window's list does not guess and a run outlives the window and a
+//! reload. The app writes a line when a run starts, moves on, ends, and when Go took it or he put
+//! it away; everything else is computed here. See `docs/format/whiteboard.md`, „Vorbereitung“.
+
+use chrono::{DateTime, Duration, FixedOffset, SecondsFormat};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use super::protokoll::ORDNER;
+use crate::error::Error;
+use crate::{log, Id, Result, Vault};
+
+const START: &str = "vb_start";
+const SCHRITT: &str = "vb_schritt";
+const ENDE: &str = "vb_ende";
+const WEG: &str = "vb_weg";
+
+/// A run older than this is not brought back after a start: yesterday's plan is not today's.
+const HOECHSTENS_ALT_STUNDEN: i64 = 12;
+
+/// What is being prepared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "VorbereitungWas.ts", rename = "VorbereitungWas")
+)]
+pub enum Was {
+    Lektion,
+    Uebung,
+}
+
+/// The fixed steps, in order. An exercise has no scripts to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "VorbereitungSchritt.ts",
+        rename = "VorbereitungSchritt"
+    )
+)]
+pub enum Schritt {
+    Lesen,
+    Planen,
+    Schreiben,
+}
+
+impl Was {
+    pub fn schritte(self) -> &'static [Schritt] {
+        match self {
+            Was::Lektion => &[Schritt::Lesen, Schritt::Planen, Schritt::Schreiben],
+            Was::Uebung => &[Schritt::Lesen, Schritt::Planen],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "VorbereitungSchrittStand.ts",
+        rename = "VorbereitungSchrittStand"
+    )
+)]
+pub enum SchrittStand {
+    Offen,
+    Laeuft,
+    Fertig,
+}
+
+/// One line of the window's list: the step, its words, and where it stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "VorbereitungZeile.ts",
+        rename = "VorbereitungZeile"
+    )
+)]
+pub struct Zeile {
+    pub schritt: Schritt,
+    pub text: String,
+    pub stand: SchrittStand,
+}
+
+/// Where a run stands. `unterbrochen`: it began in an app that has since ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "VorbereitungArt.ts", rename = "VorbereitungArt")
+)]
+pub enum Art {
+    Laeuft,
+    Bereit,
+    Fehler,
+    Unterbrochen,
+}
+
+/// A run as the app shows it: the list, and for Go or another Los what he asked and what came.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Vorbereitung.ts"))]
+pub struct Vorbereitung {
+    pub id: String,
+    pub was: Was,
+    pub art: Art,
+    pub zeilen: Vec<Zeile>,
+    /// The wish of Los, as the app sent it (`LektionWunsch` or `UebungWunsch`).
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub wunsch: Value,
+    /// What preparing gave (the app's `LektionVorbereitet`), once ready.
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub ergebnis: Option<Value>,
+    pub fehler: Option<String>,
+}
+
+fn schreibe(vault: &Vault, mut e: Map<String, Value>, jetzt: DateTime<FixedOffset>) -> Result<()> {
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    e.insert(
+        "t".into(),
+        jetzt.to_rfc3339_opts(SecondsFormat::Millis, false).into(),
+    );
+    log::append(&vault.path(ORDNER), &geraet, e).map(|_| ())
+}
+
+fn zeile(v: Value) -> Map<String, Value> {
+    match v {
+        Value::Object(m) => m,
+        _ => unreachable!("always built with json!({{…}})"),
+    }
+}
+
+/// Los: run `id` (the window's, so it can follow the run before it ends) of `was` with his wish,
+/// begun by the app run `prozess`.
+pub fn beginne(
+    vault: &Vault,
+    id: &str,
+    was: Was,
+    wunsch: Value,
+    prozess: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    if id.parse::<Id>().is_err() {
+        return Err(Error::Rejected(format!("`{id}` ist keine ID")));
+    }
+    let e =
+        json!({"art": START, "vorbereitung": id, "was": was, "wunsch": wunsch, "prozess": prozess});
+    schreibe(vault, zeile(e), jetzt)
+}
+
+/// The core read a source for run `id` (its line, as the window shows it).
+pub fn gelesen(vault: &Vault, id: &str, quelle: &str, jetzt: DateTime<FixedOffset>) -> Result<()> {
+    let e = json!({"art": SCHRITT, "vorbereitung": id, "schritt": Schritt::Lesen, "zeile": quelle});
+    schreibe(vault, zeile(e), jetzt)
+}
+
+/// The tutor plans now. `abschnitte` is the ID the sections are built under (0.8.9, H5): once the
+/// first tile of it is asked for a probe, the run writes, and each built section counts.
+pub fn planen(
+    vault: &Vault,
+    id: &str,
+    abschnitte: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let mut e = zeile(json!({"art": SCHRITT, "vorbereitung": id, "schritt": Schritt::Planen}));
+    if let Some(a) = abschnitte {
+        e.insert("abschnitte".into(), a.into());
+    }
+    schreibe(vault, e, jetzt)
+}
+
+/// The run ended: with what it gave, or with the sentence why not.
+pub fn ende(
+    vault: &Vault,
+    id: &str,
+    ergebnis: std::result::Result<Value, String>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let e = match ergebnis {
+        Ok(v) => json!({"art": ENDE, "vorbereitung": id, "ergebnis": v}),
+        Err(f) => json!({"art": ENDE, "vorbereitung": id, "fehler": f}),
+    };
+    schreibe(vault, zeile(e), jetzt)
+}
+
+/// Go took it, or he put it away: it is not brought back any more.
+pub fn weg(vault: &Vault, id: &str, jetzt: DateTime<FixedOffset>) -> Result<()> {
+    schreibe(vault, zeile(json!({"art": WEG, "vorbereitung": id})), jetzt)
+}
+
+struct Lauf {
+    id: String,
+    was: Was,
+    wunsch: Value,
+    prozess: String,
+    t: Option<DateTime<FixedOffset>>,
+    erreicht: Option<Schritt>,
+    abschnitte: Option<String>,
+    /// The sections built so far, by `punkt`.
+    gebaut: std::collections::BTreeSet<u64>,
+    gelesen: Vec<String>,
+    ende: Option<std::result::Result<Value, String>>,
+    weg: bool,
+}
+
+fn s<'a>(e: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    e.get(k).and_then(Value::as_str)
+}
+
+/// The runs of this device, oldest first, as the log has them.
+fn laeufe(vault: &Vault) -> Result<Vec<Lauf>> {
+    let geraet = vault.device()?;
+    let alle = log::read_shared(&vault.path(ORDNER))?;
+    let mut laeufe: Vec<Lauf> = Vec::new();
+    for e in &alle.events {
+        let Some(art) = s(e, "art") else {
+            continue;
+        };
+        // A run of another device is not this app's to take up (its chat is not here).
+        if geraet.is_some() && s(e, "geraet") != geraet.as_deref() {
+            continue;
+        }
+        // The sections of H5 are the core's own lines: writing is seen there, on every connection.
+        if art == "wb_probe_bitte" || art == "wb_abschnitt" {
+            let plan = s(e, "plan");
+            if let Some(l) = laeufe
+                .iter_mut()
+                .rev()
+                .find(|l| plan.is_some() && l.abschnitte.as_deref() == plan)
+            {
+                l.erreicht = Some(Schritt::Schreiben);
+                if art == "wb_abschnitt" {
+                    l.gebaut.extend(e.get("punkt").and_then(Value::as_u64));
+                }
+            }
+            continue;
+        }
+        if !art.starts_with("vb_") {
+            continue;
+        }
+        let Some(id) = s(e, "vorbereitung") else {
+            continue;
+        };
+        if art == START {
+            let Some(was) = e.get("was").and_then(|w| Was::deserialize(w).ok()) else {
+                continue;
+            };
+            laeufe.push(Lauf {
+                id: id.into(),
+                was,
+                wunsch: e.get("wunsch").cloned().unwrap_or(Value::Null),
+                prozess: s(e, "prozess").unwrap_or_default().into(),
+                t: s(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
+                erreicht: None,
+                abschnitte: None,
+                gebaut: Default::default(),
+                gelesen: Vec::new(),
+                ende: None,
+                weg: false,
+            });
+            continue;
+        }
+        let Some(l) = laeufe.iter_mut().rev().find(|l| l.id == id) else {
+            continue;
+        };
+        match art {
+            SCHRITT => {
+                let Some(sch) = e.get("schritt").and_then(|w| Schritt::deserialize(w).ok()) else {
+                    continue;
+                };
+                if let Some(z) = s(e, "zeile") {
+                    l.gelesen.push(z.into());
+                }
+                if let Some(a) = s(e, "abschnitte") {
+                    l.abschnitte = Some(a.into());
+                }
+                // The list never goes back.
+                l.erreicht = l.erreicht.max(Some(sch));
+            }
+            ENDE => {
+                l.ende = Some(match (e.get("ergebnis"), s(e, "fehler")) {
+                    (Some(v), _) => Ok(v.clone()),
+                    (None, f) => Err(f.unwrap_or_default().into()),
+                });
+            }
+            WEG => l.weg = true,
+            _ => {}
+        }
+    }
+    Ok(laeufe)
+}
+
+fn text(
+    was: Was,
+    schritt: Schritt,
+    stand: SchrittStand,
+    gebaut: usize,
+    gelesen: &[String],
+) -> String {
+    let fertig = stand == SchrittStand::Fertig;
+    match (schritt, was) {
+        (Schritt::Lesen, _) if fertig && !gelesen.is_empty() => {
+            format!("Gelesen: {}", gelesen.join(", "))
+        }
+        (Schritt::Lesen, Was::Lektion) if fertig => "Quellen gelesen".into(),
+        (Schritt::Lesen, Was::Uebung) if fertig => "Blatt gelesen".into(),
+        (Schritt::Lesen, Was::Lektion) if !gelesen.is_empty() => {
+            format!("Quellen lesen: {} gelesen", gelesen.len())
+        }
+        (Schritt::Lesen, Was::Lektion) => "Quellen lesen".into(),
+        (Schritt::Lesen, Was::Uebung) => "Blatt lesen".into(),
+        (Schritt::Planen, Was::Lektion) if fertig => "Gliederung geplant".into(),
+        (Schritt::Planen, Was::Uebung) if fertig => "Aufgaben geplant".into(),
+        (Schritt::Planen, Was::Lektion) => "Gliederung planen".into(),
+        (Schritt::Planen, Was::Uebung) => "Aufgaben planen".into(),
+        (Schritt::Schreiben, _) if fertig => "Schritte geschrieben".into(),
+        (Schritt::Schreiben, _) if gebaut > 0 => format!("Schritte schreiben: {gebaut} fertig"),
+        (Schritt::Schreiben, _) => "Schritte schreiben".into(),
+    }
+}
+
+fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
+    let art = match &l.ende {
+        Some(Ok(_)) => Art::Bereit,
+        Some(Err(_)) => Art::Fehler,
+        None if l.prozess == prozess => Art::Laeuft,
+        None => Art::Unterbrochen,
+    };
+    let erreicht = l.erreicht.unwrap_or(Schritt::Lesen);
+    let zeilen = l
+        .was
+        .schritte()
+        .iter()
+        .map(|&sch| {
+            let stand = if art == Art::Bereit || sch < erreicht {
+                SchrittStand::Fertig
+            } else if sch == erreicht && art == Art::Laeuft {
+                SchrittStand::Laeuft
+            } else {
+                SchrittStand::Offen
+            };
+            Zeile {
+                schritt: sch,
+                text: text(l.was, sch, stand, l.gebaut.len(), &l.gelesen),
+                stand,
+            }
+        })
+        .collect();
+    Vorbereitung {
+        id: l.id.clone(),
+        was: l.was,
+        art,
+        zeilen,
+        wunsch: l.wunsch.clone(),
+        ergebnis: l.ende.as_ref().and_then(|e| e.as_ref().ok().cloned()),
+        fehler: match (&l.ende, art) {
+            (Some(Err(f)), _) => Some(f.clone()),
+            (_, Art::Unterbrochen) => {
+                Some("Die App wurde beendet, bevor die Vorbereitung fertig war.".into())
+            }
+            _ => None,
+        },
+    }
+}
+
+/// Where run `id` stands, seen from the app run `prozess`.
+pub fn stand(vault: &Vault, id: &str, prozess: &str) -> Result<Option<Vorbereitung>> {
+    Ok(laeufe(vault)?
+        .iter()
+        .rev()
+        .find(|l| l.id == id)
+        .map(|l| stand_von(l, prozess)))
+}
+
+/// The runs the header brings back after a start or reload: not taken by Go nor put away, younger
+/// than half a day, newest first.
+pub fn offene(
+    vault: &Vault,
+    prozess: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Vec<Vorbereitung>> {
+    let grenze = jetzt - Duration::hours(HOECHSTENS_ALT_STUNDEN);
+    Ok(laeufe(vault)?
+        .iter()
+        .rev()
+        .filter(|l| !l.weg && l.t.is_some_and(|t| t >= grenze))
+        .map(|l| stand_von(l, prozess))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Vault;
+
+    fn vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        (dir, v)
+    }
+
+    fn um(min: i64) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-12-05T08:00:00+01:00").unwrap() + Duration::minutes(min)
+    }
+
+    fn stande(z: &[Zeile]) -> Vec<(Schritt, SchrittStand)> {
+        z.iter().map(|z| (z.schritt, z.stand)).collect()
+    }
+
+    fn neu(v: &Vault, was: Was, wunsch: Value, prozess: &str) -> String {
+        let id = Id::new().to_string();
+        beginne(v, &id, was, wunsch, prozess, um(0)).unwrap();
+        id
+    }
+
+    fn wb(v: &Vault, e: Value) {
+        schreibe(v, zeile(e), um(3)).unwrap();
+    }
+
+    #[test]
+    fn a_lesson_moves_through_fixed_steps_seen_in_the_cores_own_lines() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Lektion, json!({"was": "Linsen"}), "p1");
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.art, Art::Laeuft);
+        use SchrittStand::*;
+        assert_eq!(
+            stande(&st.zeilen),
+            [
+                (Schritt::Lesen, Laeuft),
+                (Schritt::Planen, Offen),
+                (Schritt::Schreiben, Offen)
+            ]
+        );
+        gelesen(&v, &id, "Skript.pdf", um(1)).unwrap();
+        assert_eq!(
+            stand(&v, &id, "p1").unwrap().unwrap().zeilen[0].text,
+            "Quellen lesen: 1 gelesen"
+        );
+        planen(&v, &id, Some("PLAN"), um(2)).unwrap();
+        // Another plan's tile says nothing about this run.
+        wb(
+            &v,
+            json!({"art": "wb_probe_bitte", "plan": "ANDERER", "tafel": "t0"}),
+        );
+        assert_eq!(
+            stand(&v, &id, "p1").unwrap().unwrap().zeilen[1].stand,
+            Laeuft
+        );
+        wb(
+            &v,
+            json!({"art": "wb_probe_bitte", "plan": "PLAN", "tafel": "t0"}),
+        );
+        wb(
+            &v,
+            json!({"art": "wb_abschnitt", "plan": "PLAN", "punkt": 0, "tafel": "t0"}),
+        );
+        wb(
+            &v,
+            json!({"art": "wb_abschnitt", "plan": "PLAN", "punkt": 0, "tafel": "t0"}),
+        );
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(
+            stande(&st.zeilen),
+            [
+                (Schritt::Lesen, Fertig),
+                (Schritt::Planen, Fertig),
+                (Schritt::Schreiben, Laeuft)
+            ]
+        );
+        assert_eq!(st.zeilen[0].text, "Gelesen: Skript.pdf");
+        assert_eq!(st.zeilen[2].text, "Schritte schreiben: 1 fertig");
+        // A source read late changes the list no more: it never goes back.
+        gelesen(&v, &id, "Blatt.pdf", um(4)).unwrap();
+        assert_eq!(
+            stand(&v, &id, "p1").unwrap().unwrap().zeilen[2].stand,
+            Laeuft
+        );
+    }
+
+    #[test]
+    fn an_exercise_has_no_writing_step_and_ids_are_checked() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Uebung, json!({}), "p1");
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen.len(), 2);
+        assert_eq!(st.zeilen[0].text, "Blatt lesen");
+        assert!(beginne(&v, "../x", Was::Uebung, json!({}), "p1", um(0)).is_err());
+    }
+
+    #[test]
+    fn a_ready_run_comes_back_with_wish_and_result_until_go_takes_it() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Lektion, json!({"was": "Linsen"}), "p1");
+        ende(&v, &id, Ok(json!({"plan": {"titel": "Linsen"}})), um(5)).unwrap();
+        // The app started anew: another process, the ready run is still there.
+        let o = offene(&v, "p2", um(10)).unwrap();
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].art, Art::Bereit);
+        assert_eq!(o[0].wunsch, json!({"was": "Linsen"}));
+        assert_eq!(o[0].ergebnis, Some(json!({"plan": {"titel": "Linsen"}})));
+        assert!(o[0].zeilen.iter().all(|z| z.stand == SchrittStand::Fertig));
+        weg(&v, &id, um(11)).unwrap();
+        assert!(offene(&v, "p2", um(12)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_run_of_an_app_that_ended_is_interrupted_and_old_ones_stay_away() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Uebung, json!({}), "p1");
+        assert_eq!(offene(&v, "p1", um(1)).unwrap()[0].art, Art::Laeuft);
+        let o = offene(&v, "p2", um(1)).unwrap();
+        assert_eq!(o[0].art, Art::Unterbrochen);
+        assert!(o[0].fehler.is_some());
+        assert!(o[0].zeilen.iter().all(|z| z.stand != SchrittStand::Laeuft));
+        assert!(offene(&v, "p2", um(13 * 60)).unwrap().is_empty());
+        ende(&v, &id, Err("kein Netz".into()), um(2)).unwrap();
+        let st = stand(&v, &id, "p2").unwrap().unwrap();
+        assert_eq!(
+            (st.art, st.fehler.as_deref()),
+            (Art::Fehler, Some("kein Netz"))
+        );
+    }
+}

@@ -1,0 +1,131 @@
+// @vitest-environment happy-dom
+// VH1: the preparation of a lesson or an exercise goes on in the background. The list comes from
+// the core's fixed steps, and a run comes back after a reload or a restart, until Go takes it.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { lektionFenster, vorbereitungZurueck } from "./lektion";
+import { StartFenster } from "./StartFenster";
+import type { Vorbereitung } from "../../../typen/Vorbereitung";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  convertFileSrc: (p: string) => p,
+  Channel: class {
+    onmessage?: (m: unknown) => void;
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ruf = vi.mocked(invoke);
+let befehle: Record<string, (a: Record<string, unknown>) => unknown>;
+const aufrufe = (cmd: string) => ruf.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, unknown>);
+const WUNSCH = { cortex: null, quellen: ["D1"], was: "Linsen", stil: { sprache: "einfach", naehe: "genau", genauigkeit: "normal" } };
+const ERGEBNIS = {
+  plan: { titel: "Linsen", schritte: [{ titel: "Brennweite" }] },
+  gelesen: ["Skript.pdf"],
+  antwort: { text: "" },
+  chat: null,
+  abschnitte: null,
+};
+const bereit: Vorbereitung = {
+  id: "01JF00000000000000000VB001",
+  was: "lektion",
+  art: "bereit",
+  zeilen: [
+    { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+    { schritt: "planen", text: "Gliederung geplant", stand: "fertig" },
+    { schritt: "schreiben", text: "Schritte geschrieben", stand: "fertig" },
+  ],
+  wunsch: WUNSCH,
+  ergebnis: ERGEBNIS,
+  fehler: null,
+};
+
+let ziel: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  ruf.mockReset();
+  befehle = {
+    tutor_lektion_start: () => ({ quellen: [{ datei: "D1", pfad: "Skript.pdf", gewaehlt: true }], cortex: null }),
+    tutor_frei_stand: () => ({ bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] }),
+  };
+  ruf.mockImplementation(async (cmd: string, args?: unknown) => {
+    const a = befehle[cmd];
+    return a ? a((args ?? {}) as Record<string, unknown>) : null;
+  });
+  ziel = document.createElement("div");
+  document.body.append(ziel);
+  root = createRoot(ziel);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  ziel.remove();
+  lektionFenster.schliesse();
+  vi.useRealTimers();
+});
+const warte = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const knopf = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+
+describe("Vorbereitung im Hintergrund (VH1)", () => {
+  it("Los gives the run an ID, and the list shows the core's fixed steps", async () => {
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    befehle.tutor_vorbereitung_stand = (a) => ({
+      ...bereit,
+      id: a.id,
+      art: "laeuft",
+      ergebnis: null,
+      zeilen: [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+        { schritt: "schreiben", text: "Schritte schreiben", stand: "offen" },
+      ],
+    });
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Linsen", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(2000);
+    const id = aufrufe("tutor_lektion_vorbereiten")[0].vorbereitung as string;
+    expect(id).toMatch(/^[0-9A-Z]{26}$/);
+    expect(aufrufe("tutor_vorbereitung_stand").at(-1)).toEqual({ id });
+    const zeilen = [...document.querySelectorAll(".lektion-schritt")].map((z) => [z.textContent?.trim(), z.hasAttribute("data-fertig")]);
+    // Only steps reached show: done with a tick, the one running turns; none still to come.
+    expect(zeilen).toEqual([
+      ["Gelesen: Skript.pdf", true],
+      ["Gliederung planen …", false],
+    ]);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
+  });
+
+  it("a ready run comes back after a restart: the header says so, Go takes it with his wish of then", async () => {
+    befehle.tutor_vorbereitungen = () => [bereit];
+    befehle.tutor_lektion_go = () => ({ kopf: { id: "B1", titel: "Linsen" } });
+    await act(async () => root.render(<StartFenster />));
+    await act(async () => vorbereitungZurueck());
+    await warte();
+    expect(lektionFenster.klein()).toBe(true);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "bereit" });
+    act(() => lektionFenster.setzeKlein(false));
+    await act(async () => knopf("Go").click());
+    await warte();
+    expect(aufrufe("tutor_lektion_go")[0]).toMatchObject({ wunsch: WUNSCH, plan: ERGEBNIS.plan, vorbereitung: bereit.id });
+    // Go took it: the core already knows, nothing is put away on top.
+    expect(aufrufe("tutor_vorbereitung_weg")).toEqual([]);
+  });
+
+  it("closing a run that came back without Go puts it away, so it does not come again", async () => {
+    befehle.tutor_vorbereitungen = () => [{ ...bereit, art: "unterbrochen", ergebnis: null, fehler: "Die App wurde beendet." }];
+    await act(async () => root.render(<StartFenster />));
+    await act(async () => vorbereitungZurueck());
+    await warte();
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "wartet" });
+    act(() => lektionFenster.schliesse());
+    await warte();
+    expect(aufrufe("tutor_vorbereitung_weg")).toEqual([{ id: bereit.id }]);
+  });
+});
