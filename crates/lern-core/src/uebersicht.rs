@@ -568,7 +568,7 @@ pub(crate) fn themen_des_fachs(vault: &Vault, fach_id: &str) -> Result<Option<Ve
 /// the logs on every call, never stored. Never above "A?": the confirmed A stays with the
 /// stage events, which need days between the proofs.
 pub fn faecher_mit_tafel(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Uebersicht> {
-    let mut u = faecher(vault, jetzt.date_naive())?;
+    let mut u = faecher(vault, crate::heute::lerntag(jetzt))?;
     let stand = crate::gehirn::lernstand::lernstand(vault, jetzt)?;
     for t in u.faecher.iter_mut().flat_map(|f| f.themen.iter_mut()) {
         let ohne_ereignis = t.stufe.is_none() && t.verteilung.gesamt() == t.verteilung.offen;
@@ -577,11 +577,9 @@ pub fn faecher_mit_tafel(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<
         };
         if ohne_ereignis {
             if let Some(stufe) = tafel_stufe(&stand, s) {
+                // The distribution counts objects with stage events; it stays as it is so the
+                // bars and the subject sum keep adding up.
                 t.stufe = Some(stufe);
-                match stufe {
-                    Stufe::AVorlaeufig => t.verteilung.a_vorlaeufig += 1,
-                    _ => t.verteilung.h += 1,
-                }
             }
         }
     }
@@ -902,7 +900,16 @@ mod tests {
                 .clone()
         };
         assert_eq!(zeile(&u, linsen).stufe, Some(Stufe::H));
-        assert_eq!(zeile(&u, linsen).verteilung.h, 1);
+        let verteilung = zeile(&u, linsen).verteilung;
+        let ohne = f.uebersicht("2026-11-26");
+        let roh = ohne.faecher[0]
+            .themen
+            .iter()
+            .find(|z| z.id == linsen)
+            .unwrap();
+        assert_eq!(verteilung.offen, roh.verteilung.offen);
+        assert_eq!(verteilung.gesamt(), roh.verteilung.gesamt());
+        assert_eq!(verteilung.h, 0);
         // Untouched stays untouched, and nothing was stored: the plain call still shows none.
         assert_eq!(zeile(&u, spiegel).stufe, None);
         assert!(f.uebersicht("2026-11-26").faecher[0]
