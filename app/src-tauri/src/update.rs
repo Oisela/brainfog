@@ -78,6 +78,8 @@ pub fn vorige_gewuenscht(args: &[std::ffi::OsString], shift_gehalten: bool) -> b
 /// dependency; elsewhere the flag is the way (`false`).
 #[cfg(windows)]
 fn shift_gehalten() -> bool {
+    // The import library is named here so a release link does not depend on what else pulls it in.
+    #[link(name = "user32")]
     extern "system" {
         fn GetAsyncKeyState(vkey: i32) -> i16;
     }
@@ -507,16 +509,17 @@ pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn the_previous_version_is_asked_for_by_flag_or_shift() {
-        let flag = vec!["brainfog".into(), super::VORIGE_VERSION_FLAG.into()];
+        let flag = vec!["brainfog".into(), VORIGE_VERSION_FLAG.into()];
         let nichts = vec!["brainfog".into()];
-        assert!(super::vorige_gewuenscht(&flag, false));
-        assert!(super::vorige_gewuenscht(&nichts, true));
-        assert!(!super::vorige_gewuenscht(&nichts, false));
+        assert!(vorige_gewuenscht(&flag, false));
+        assert!(vorige_gewuenscht(&nichts, true));
+        assert!(!vorige_gewuenscht(&nichts, false));
     }
 
-    use super::*;
     use crate::open_vault;
     use std::fs;
 
