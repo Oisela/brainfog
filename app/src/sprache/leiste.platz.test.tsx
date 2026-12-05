@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // @vitest-environment happy-dom
 import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
@@ -95,4 +96,11 @@ describe("the voice buttons in the tutor bar", () => {
     expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("true");
     expect(knopf(/^Vorlesen/).disabled).toBe(true);
   });
+});
+
+it("pulses the live dot three times only, never in a loop", () => {
+  const css = readFileSync("src/sprache/sprache.css", "utf8");
+  const regel = css.match(/\.live-punkt \{[^}]*\}/)![0];
+  expect(regel).toMatch(/animation: live-puls [\d.]+s ease-in-out 3;/);
+  expect(regel).not.toContain("infinite");
 });
