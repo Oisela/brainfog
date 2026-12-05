@@ -15,7 +15,6 @@ use lern_core::altpruefung::{self, Heatmap, Pruefung, PruefungKurz, Teilaufgabe,
 use lern_core::angaben::{self, FachAngaben};
 use lern_core::feedback::{self, Art as FeedbackArt, Feedback, Kontext, Markierung};
 use lern_core::frontmatter;
-use lern_core::tiefe::{Tiefe, TiefeVorschlag};
 use lern_core::heute::{self, Heute};
 use lern_core::lektion::Stufe;
 use lern_core::lernen::{
@@ -23,6 +22,7 @@ use lern_core::lernen::{
 };
 use lern_core::log;
 use lern_core::probepruefung::{self, Auswertung, Fehlertyp};
+use lern_core::tiefe::{Tiefe, TiefeVorschlag};
 use lern_core::uebersicht::{self, Kaputt, Uebersicht, Wirkung};
 use lern_core::{Id, Vault};
 use serde::{Deserialize, Serialize};
@@ -150,7 +150,8 @@ pub fn lektion_starten_mit(
         .transpose()?;
     let mut guard = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
     let (sitzung, stand) =
-        Lernsitzung::starte_mit(&vault, id, stufe, tiefe, None, lernen::zeit(t_ms)).map_err(fehler)?;
+        Lernsitzung::starte_mit(&vault, id, stufe, tiefe, None, lernen::zeit(t_ms))
+            .map_err(fehler)?;
     if let Some(mut alt) = guard.replace(sitzung) {
         // Already ended is fine; anything else must not block the new lesson.
         let _ = alt.aktion(Aktion::Abbruch, lernen::zeit(t_ms));
@@ -1146,7 +1147,8 @@ async fn lektion_start(
 #[tauri::command]
 async fn tiefe_vorschlag(state: State<'_, AppState>) -> Result<Option<TiefeVorschlag>, String> {
     let vault = aktueller_vault(&state)?;
-    lern_core::tiefe::vorschlag(&vault, chrono::Local::now().date_naive()).map_err(|e| e.to_string())
+    lern_core::tiefe::vorschlag(&vault, chrono::Local::now().date_naive())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
