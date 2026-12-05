@@ -110,6 +110,7 @@ export function Vorschau({
 const HERKUNFT = {
   lesezeichen: "",
   inhaltsverzeichnis: "Kapitel aus dem Inhaltsverzeichnis erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
+  modell: "Kapitel vom Modell aus den ersten Seiten erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
   keine: "Keine Kapitel gefunden. Wähl die Seiten mit der Vorschau.",
 } as const;
 
@@ -122,15 +123,19 @@ export function Kapitelwahl({
   wahl = KEINE_WAHL,
   onWahl,
   laden = lektionApi.gliederung,
+  erkennen = lektionApi.gliederungErkennen,
   oeffnen,
 }: {
   datei: string;
   wahl?: KapitelWahl;
   onWahl: (w: KapitelWahl) => void;
   laden?: (datei: string) => Promise<LektionGliederung | null>;
+  erkennen?: (datei: string) => Promise<LektionGliederung>;
   oeffnen?: (quelle: string) => Promise<PdfDokument>;
 }) {
   const [g, setG] = useState<LektionGliederung | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState("");
   const haken = new Set(wahl.haken);
   const { von, bis } = wahl;
   useEffect(() => {
@@ -155,6 +160,26 @@ export function Kapitelwahl({
         {k.length ? "Nur diese Kapitel (leer = ganzes Skript)" : "Nur diese Seiten (leer = alle)"}
       </p>
       {HERKUNFT[g.herkunft] && <p className="gedaempft">{HERKUNFT[g.herkunft]}</p>}
+      {g.herkunft === "keine" && (
+        <p>
+          <button
+            type="button"
+            disabled={laeuft}
+            onClick={() => {
+              setLaeuft(true);
+              setFehler("");
+              erkennen(datei).then(
+                (x) => setG(x),
+                (e) => setFehler(String(e)),
+              ).finally(() => setLaeuft(false));
+            }}
+          >
+            {laeuft ? "Das Modell liest die ersten Seiten …" : "Gliederung vom Modell erkennen lassen"}
+          </button>{" "}
+          <small className="gedaempft">Ein kleiner KI-Aufruf auf die ersten 15 Seiten.</small>
+        </p>
+      )}
+      {fehler && <p role="alert">{fehler}</p>}
       {k.length > 0 && (
         <ul className="lektion-kapitel" aria-labelledby={id}>
           {k.map((x, i) => (

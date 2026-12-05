@@ -60,6 +60,8 @@ export function kanal(
 export const lektionApi = {
   start: (wo: LektionWo) => invoke<LektionAngebot>("tutor_lektion_start", { datei: wo.datei ?? null, cortex: wo.cortex ?? null }),
   gliederung: (datei: string) => invoke<LektionGliederung | null>("tutor_lektion_gliederung", { datei }),
+  /** QE2: the model reads the first pages; only on a click, where neither bookmarks nor contents exist. */
+  gliederungErkennen: (datei: string) => invoke<LektionGliederung>("tutor_lektion_gliederung_erkennen", { datei }),
   vorbereiten: (
     wunsch: LektionWunsch,
     kontext: FreiKontext,

@@ -1918,6 +1918,7 @@ pub fn run() {
             tutor_frei::tutor_blatt_eintragen,
             tutor_lektion::tutor_lektion_start,
             tutor_lektion::tutor_lektion_gliederung,
+            tutor_lektion::tutor_lektion_gliederung_erkennen,
             tutor_lektion::tutor_lektion_vorbereiten,
             tutor_lektion::tutor_lektion_go,
             tutor_lektion::tutor_lektion_weiter,

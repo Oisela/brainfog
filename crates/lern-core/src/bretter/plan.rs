@@ -139,6 +139,8 @@ pub struct LektionGliederung {
 pub enum GliederungHerkunft {
     Lesezeichen,
     Inhaltsverzeichnis,
+    /// Read by the model from the first pages, on a click (QE2).
+    Modell,
     Keine,
 }
 
@@ -159,17 +161,10 @@ pub struct LektionKapitel {
 /// it. A folder kept from the tutor or an exam kept back shows nothing. Captured once (QE1):
 /// bookmarks, else the table of contents, kept in the vault until the PDF changes its size.
 pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederung>> {
-    let Some((pfad, ort)) = datei_von(vault, id)? else {
+    let Some((pfad, ort)) = pdf_ort(vault, id)? else {
         return Ok(None);
     };
-    let darf = dateien::tutor_darf(vault)?;
-    if !pfad.to_lowercase().ends_with(".pdf")
-        || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
-    {
-        return Ok(None);
-    }
-    let groesse = std::fs::metadata(&ort).map(|m| m.len()).ok();
-    if let Some(g) = groesse.and_then(|n| gliederung::gespeichert(vault, id, &pfad, n)) {
+    if let Some(g) = gliederung::gespeichert(vault, id, &pfad, &ort) {
         // Kept back since it was captured: refused, as below.
         pdftext::nicht_verdeckt(vault, &pfad)?;
         return Ok(Some(g));
@@ -195,11 +190,26 @@ pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederun
         herkunft,
     };
     // Nothing found is not kept: the app's text may come later and find the contents then.
-    if let (Some(n), false) = (groesse, g.kapitel.is_empty()) {
+    if !g.kapitel.is_empty() {
         // A vault that cannot be written only costs capturing again next time.
-        let _ = gliederung::speichern(vault, id, n, &g);
+        let _ = gliederung::speichern(vault, id, &ort, &g);
     }
     Ok(Some(g))
+}
+
+/// The chosen file `id` as a PDF the tutor may read: its path in the Datei-Vault and where it
+/// lies. `None` if it is no PDF here or the folder is kept from the tutor.
+pub(super) fn pdf_ort(vault: &Vault, id: &str) -> Result<Option<(String, std::path::PathBuf)>> {
+    let Some((pfad, ort)) = datei_von(vault, id)? else {
+        return Ok(None);
+    };
+    let darf = dateien::tutor_darf(vault)?;
+    if !pfad.to_lowercase().ends_with(".pdf")
+        || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
+    {
+        return Ok(None);
+    }
+    Ok(Some((pfad, ort)))
 }
 
 /// The plan the tutor prepared: the name of the whiteboard and the big and small dots.
@@ -2434,6 +2444,7 @@ fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<
 }
 
 mod gliederung;
+pub mod gliederung_modell;
 mod seiten;
 
 #[cfg(test)]
