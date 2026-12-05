@@ -8,6 +8,8 @@
 //! - The behaviour follows the `logic` block of `docs/entwurf/v0.8.30/schreib-coach/index.html`;
 //!   its tests are ported to `schreiben/tests.rs`.
 
+pub mod ansicht;
+pub mod aufrufe;
 pub mod auftrag;
 pub mod ereignisse;
 mod text;
@@ -39,9 +41,12 @@ pub enum Art {
     Gross,
     Grammatik,
     Satz,
+    /// A remark of „Überdenken“ (feature 5). The core never produces it; the app adds the
+    /// remarks to the marks it hands to the jump, so one place decides where the key goes.
+    Anmerkung,
 }
 
-/// The three kinds the page shows, each with its own color and line (feature 4).
+/// The kinds the page shows, each with its own color and line (features 2 to 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
@@ -53,6 +58,7 @@ pub enum Klasse {
     Falsch,
     Zeichen,
     Grammatik,
+    Anmerkung,
 }
 
 impl Art {
@@ -61,6 +67,7 @@ impl Art {
             Art::Wort => Klasse::Falsch,
             Art::Komma | Art::Zeichen => Klasse::Zeichen,
             Art::Gross | Art::Grammatik | Art::Satz => Klasse::Grammatik,
+            Art::Anmerkung => Klasse::Anmerkung,
         }
     }
 }
@@ -218,6 +225,40 @@ pub fn pending_words(text: &str, verdicts: &Verdicts, cursor: Option<u32>) -> Ve
     for w in text::words(text) {
         if !verdicts.contains_key(&w.word) && !at_cursor(&w, pos) && !out.contains(&w.word) {
             out.push(w.word);
+        }
+    }
+    out
+}
+
+/// The sentences the AI reads now (stage „Sätze“): finished, never asked before (`findings` has no
+/// entry for the text, an empty list counts: it was asked and was fine), each text once, and all
+/// their words judged and right, since a sentence with a wrong word is not worth a call yet.
+/// `liste` false: no word list judged anything, so the words do not hold a sentence back.
+pub fn sentences_to_ask(
+    text: &str,
+    verdicts: &Verdicts,
+    findings: &Findings,
+    cursor: Option<u32>,
+    idle: bool,
+    liste: bool,
+) -> Vec<Sentence> {
+    let woerter = words(text);
+    let mut out: Vec<Sentence> = Vec::new();
+    for s in sentences(text, cursor, idle) {
+        if !s.done
+            || findings.contains_key(&s.text)
+            || out.iter().any(|o| o.text == s.text)
+            || s.text.trim().is_empty()
+        {
+            continue;
+        }
+        let ok = !liste
+            || woerter
+                .iter()
+                .filter(|w| w.start >= s.start && w.end <= s.end)
+                .all(|w| verdicts.get(&w.word).is_some_and(|r| *r == w.word));
+        if ok {
+            out.push(s);
         }
     }
     out

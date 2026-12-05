@@ -167,6 +167,11 @@ enum Command {
         #[command(subcommand)]
         action: BrettAction,
     },
+    /// Schreib-Coach: Marken eines Textes und Stand seines Auftrags (nur lesen, keine KI).
+    Schreiben {
+        #[command(subcommand)]
+        action: SchreibenAction,
+    },
     /// Datei-Vaults (eigene Ordner, z. B. in Google Drive) und ihr Gedächtnis in dateien/.
     Dateien {
         #[command(subcommand)]
@@ -267,6 +272,27 @@ enum BrettAction {
     /// Zeigt den Stand eines Bretts als JSON (Elemente, Verbindungen, Schritte, übersprungene Zeilen).
     Zeige {
         /// ID des Bretts
+        id: String,
+        #[arg(long, default_value = ".")]
+        vault: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum SchreibenAction {
+    /// Zeigt die Marken eines Textes als JSON, wie die Seite sie zeigt (Wortliste und feste Regeln).
+    Marken {
+        /// ID des Textes (einer Notiz)
+        id: String,
+        /// Schweizer Schreibung: ss statt ß
+        #[arg(long)]
+        ss: bool,
+        #[arg(long, default_value = ".")]
+        vault: PathBuf,
+    },
+    /// Zeigt den Auftrag eines Textes: Punkte, Wörter von bis und wo jeder Punkt steht, als JSON.
+    Auftrag {
+        /// ID des Textes (einer Notiz)
         id: String,
         #[arg(long, default_value = ".")]
         vault: PathBuf,
@@ -488,6 +514,19 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
             let stand = bretter::lesen(&Vault::open(&vault)?, &id)?;
             // Through `Value`, so the keys come out sorted like in the logs.
             let json = serde_json::to_value(&stand)?;
+            println!("{}", serde_json::to_string_pretty(&json)?);
+            Ok(())
+        }
+        Command::Schreiben { action } => {
+            let antwort = match action {
+                SchreibenAction::Marken { id, ss, vault } => {
+                    lern_core::schreiben::ansicht::marken(&Vault::open(&vault)?, &id, ss)
+                }
+                SchreibenAction::Auftrag { id, vault } => {
+                    lern_core::schreiben::ansicht::auftrag(&Vault::open(&vault)?, &id)
+                }
+            };
+            let json = antwort.map_err(lern_core::Error::Rejected)?;
             println!("{}", serde_json::to_string_pretty(&json)?);
             Ok(())
         }

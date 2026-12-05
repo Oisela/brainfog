@@ -42,7 +42,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
   max-width: 100%;
 }
 .wb-loeschen button {

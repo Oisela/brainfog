@@ -136,6 +136,35 @@ export function filtere(gruppen: readonly FachGruppe[], filter: Filter): FachGru
     .filter((f) => f.kapitel.length > 0);
 }
 
+/** One topic inside a chapter: its learning paths first, tasks (exercises, old exams) as a group of their own. */
+export interface ThemaBlock {
+  /** `null` for lessons without a known topic. */
+  thema: ThemaKern | null;
+  nummer: string;
+  pfade: Eintrag[];
+  aufgaben: Eintrag[];
+}
+
+/** The entries of a chapter by topic, in the order they come (they are built topic by topic). */
+export function nachThema(eintraege: readonly Eintrag[]): ThemaBlock[] {
+  const bloecke: ThemaBlock[] = [];
+  for (const e of eintraege) {
+    const id = e.thema?.id ?? null;
+    let b = bloecke.find((x) => (x.thema?.id ?? null) === id);
+    if (!b) {
+      b = { thema: e.thema, nummer: e.nummer, pfade: [], aufgaben: [] };
+      bloecke.push(b);
+    }
+    (istAufgabe(e.lektion) ? b.aufgaben : b.pfade).push(e);
+  }
+  return bloecke;
+}
+
+/** How many of the entries a learning session has reached the end of. */
+export function erledigt(eintraege: readonly Eintrag[]): number {
+  return eintraege.filter((e) => e.lektion.abgeschlossen).length;
+}
+
 export function anzahl(gruppen: readonly FachGruppe[]): number {
   return gruppen.reduce((n, f) => n + f.kapitel.reduce((m, k) => m + k.eintraege.length, 0), 0);
 }

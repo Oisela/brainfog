@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
+  gemerkteFachwoerter,
   gemerkterHoerenWeg,
+  merkeFachwoerter,
   merkeHoerenWeg,
   modellAbbruch,
   modellLaden,
@@ -142,6 +144,7 @@ export function SeiteSprache({
   const [stand, setStand] = useState<SpracheStand | null>(null);
   const [gespraech, setGespraech] = useState(gemerkterGespraechsweg);
   const [weg, setWeg] = useState<HoerenWeg>(() => gemerkterHoerenWeg());
+  const [fachwoerter, setFachwoerter] = useState(() => gemerkteFachwoerter());
   const [fortschritt, setFortschritt] = useState<{ bytes: number; gesamt: number } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -335,6 +338,25 @@ export function SeiteSprache({
                 </button>
               ))}
             </span>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <span className="einstellung-name">Fachwörter an die Spracherkennung, +20 % Kosten</span>
+            <span className="einstellung-beschreibung">
+              Nur bei ElevenLabs: Die Namen der Themen und Lektionen deines Fachs helfen beim Hören. ElevenLabs berechnet dafür 20 % mehr fürs Hören. Standard: aus.
+            </span>
+          </div>
+          <div className="einstellung-wert">
+            <Schalter
+              an={fachwoerter}
+              onWechsel={(an) => {
+                setFachwoerter(an);
+                merkeFachwoerter(an);
+              }}
+            >
+              <span className="visuell-verborgen">Fachwörter an die Spracherkennung</span>
+            </Schalter>
           </div>
         </div>
         {stand && stand.varianten.length > 1 && (

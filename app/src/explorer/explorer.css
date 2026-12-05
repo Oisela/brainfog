@@ -268,7 +268,7 @@
 /* Same slim browser-like PDF bar as in the Tutor sidebar (4. 12.). */
 .explorer-inhalt .pdf-fenster .pdf-leiste {
   flex-wrap: nowrap;
-  gap: 2px;
+  gap: var(--s-fein);
   padding: 3px var(--s2);
   background: var(--faint);
   position: relative;
@@ -299,7 +299,7 @@
   color: var(--ink);
 }
 .explorer-inhalt .pdf-fenster .pdf-leiste input {
-  padding-inline: 2px;
+  padding-inline: var(--s-fein);
   text-align: center;
   width: 2.6em;
   height: 24px;
@@ -324,8 +324,8 @@
   z-index: var(--z-leiste);
   width: fit-content;
   max-width: calc(100% - 2 * var(--s2));
-  margin-top: 2px;
-  padding: 2px var(--s2);
+  margin-top: var(--s-fein);
+  padding: var(--s-fein) var(--s2);
   border-radius: 4px;
   background: var(--ink);
   color: var(--paper);
@@ -553,7 +553,7 @@
 @media (min-width: 1000px) {
   .shell:has(> .hans-unten.hans-seite) .hans-eingabe {
     justify-content: flex-start;
-    gap: 2px;
+    gap: var(--s-fein);
   }
   .shell:has(> .hans-unten.hans-seite) .hans-eingabe > .hans-feld {
     order: 1;
@@ -573,7 +573,7 @@
 }
 /* Search left in the tree's head, compact width, symbols tight beside it (3./4. 12.). */
 .explorer-symbole {
-  gap: 2px;
+  gap: var(--s-fein);
   margin-bottom: var(--s1);
 }
 /* Two classes: base.css sets the height of inputs with a selector stronger than one class. */
@@ -647,7 +647,7 @@
   padding: 0;
   border: 0;
   background: none;
-  font-size: 20px;
+  font-size: var(--t-xl);
   line-height: 1;
   color: var(--muted);
 }

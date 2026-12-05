@@ -13,7 +13,7 @@
 .kachel-farben {
   display: flex;
   gap: var(--s1);
-  padding: 2px;
+  padding: var(--s-fein);
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);

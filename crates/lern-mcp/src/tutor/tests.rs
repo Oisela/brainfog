@@ -294,6 +294,27 @@ fn a_note_of_the_learner_can_be_read_but_not_written() {
     assert_eq!(stand(d.path()), vorher);
 }
 
+#[test]
+fn the_tutor_reads_marks_and_assignment_of_a_text_and_changes_nothing() {
+    let (d, w) = beispiel();
+    let id = Id::new().to_string();
+    schreibe(
+        d.path(),
+        &format!("notizen/{id}-hu4.md"),
+        &format!("---\nid: {id}\ntyp: notiz\nschema: 1\ntitel: Hausübung 4\n---\nDie Zeit haben wir dan gemesen.\n"),
+    );
+    let vorher = stand(d.path());
+    let mut k = kasten(&w, FREI);
+    let m = rufe(&mut k, "schreib_marken", json!({"id": id}));
+    assert!(!m.fehler, "{}", m.text);
+    assert_eq!(parse(&m.text)["id"], id.as_str());
+    let a = rufe(&mut k, "schreib_auftrag", json!({"id": id}));
+    assert!(!a.fehler, "{}", a.text);
+    assert!(parse(&a.text)["auftrag"].is_null());
+    assert!(rufe(&mut k, "schreib_auftrag", json!({})).fehler);
+    assert_eq!(stand(d.path()), vorher);
+}
+
 /// A task that passes every rule; a test of the bridge keeps it that way.
 const VORLAGE: &str = include_str!("../../../../docs/beispiel/vault/.vorlagen/aufgabe.md");
 const ENTWURF: &str = "---\ntyp: lektion\nschema: 1\ntitel: Neue Übung\nfach: 01M61H2CE45YKR6N0PCTWSMM3C\nthema: 01M61H2CKRFX9D24ABQ3HJ2CND\nrolle: uebung\nki: ungeprueft\n---\nText.\n";
@@ -3886,6 +3907,7 @@ fn the_subscription_profile_exposes_todo_and_plan_tools() {
         "plan_lesen",
         "plan_vorschlagen",
         "aufsparen_vorschlagen",
+        "zuruecksetzen_vorschlagen",
     ] {
         assert!(
             namen.contains(&erwartet),
@@ -3954,6 +3976,42 @@ fn the_tutor_proposes_saving_exams_without_changing_them_until_confirmed() {
     lern_core::fachformat::aufsparen_uebernehmen(w.vault(), offen[0].vorschlag).unwrap();
     let mut k2 = kasten(&w, FREI);
     assert!(rufe(&mut k2, "lies", json!({"id": OFFEN})).fehler);
+}
+
+/// 0.8.22 T1, test points 8 and 9: the tutor of the app only proposes a reset; no tool of his
+/// resets, and the proposal changes nothing until the learner decides.
+#[test]
+fn the_tutor_proposes_a_reset_and_cannot_reset_himself() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let mut k = kasten(&w, FREI);
+    let e = rufe(
+        &mut k,
+        "zuruecksetzen_vorschlagen",
+        json!({"fach": FACH, "vor": "2026-12-01", "grund": "Die alten Karten passen nicht mehr."}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let offen = lern_core::zuruecksetzen::vorschlaege(w.vault()).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].quelle.as_deref(), Some("tutor"));
+    assert!(lern_core::zuruecksetzen::liste(w.vault())
+        .unwrap()
+        .is_empty());
+    for name in [
+        "zuruecksetzen",
+        "zuruecksetzen_ausfuehren",
+        "lernstand_zuruecksetzen",
+    ] {
+        assert!(rufe(&mut k, name, json!({})).fehler, "{name}");
+    }
+    assert!(lern_core::zuruecksetzen::liste(w.vault())
+        .unwrap()
+        .is_empty());
+    let namen: Vec<&str> = skills::werkzeuge().map(|w| w.name).collect();
+    assert!(namen
+        .iter()
+        .filter(|n| n.contains("zuruecksetzen"))
+        .all(|n| *n == "zuruecksetzen_vorschlagen"));
 }
 
 /// 0.8.21 T1a, test points 7, 16, 25 and 26: the tools of the solution sheet are the same for
@@ -4059,6 +4117,32 @@ fn the_tools_of_the_solution_sheet_are_the_same_in_the_app_and_on_the_bridge() {
     let t = parse(&t_app)["teilaufgaben"].clone();
     assert_eq!(t[0]["zeitdruck"], true);
     assert_eq!(t[0]["ansatz"], "gezeigt");
+
+    // The calculator: number and unit from the code, same on the bridge.
+    let r = json!({"ausdruck": "m*g*h", "werte": {"m": "2 kg", "g": "9.81 m/s^2", "h": "10 m"}, "ziel": "J"});
+    let a = rufe(&mut app, "rechnen", r.clone());
+    assert!(!a.fehler, "{}", a.text);
+    assert_eq!(a.text, w.rechnen(&r).unwrap());
+    let v = parse(&a.text);
+    assert!((v["wert"].as_f64().unwrap() - 196.2).abs() < 1e-9, "{v}");
+    assert_eq!(v["einheit"], "J");
+    let i = json!({"ausdruck": "x^2", "variable": "x", "von": "0", "bis": "3 m"});
+    let a = rufe(&mut app, "rechnen", i);
+    assert!(!a.fehler, "{}", a.text);
+    assert!((parse(&a.text)["wert"].as_f64().unwrap() - 9.0).abs() < 1e-6);
+    // Wrong units and missing bounds are refused with a reason.
+    let a = rufe(
+        &mut app,
+        "rechnen",
+        json!({"ausdruck": "m*g", "werte": {"m": "2 kg", "g": "9.81 m/s^2"}, "ziel": "m"}),
+    );
+    assert!(a.fehler, "{}", a.text);
+    let a = rufe(
+        &mut app,
+        "rechnen",
+        json!({"ausdruck": "x", "variable": "x", "von": "0"}),
+    );
+    assert!(a.fehler && a.text.contains("`bis`"), "{}", a.text);
     // Lines `zeitdruck` pass now; dry writes nothing.
     let e3 = json!({"zeile": {"art": "ergebnis", "formel": "$\\Delta S = nR\\ln 2$",
         "stufe": "schluss", "herkunft": "zeitdruck"}, "trocken": true});

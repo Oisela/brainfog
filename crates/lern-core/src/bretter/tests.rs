@@ -339,7 +339,7 @@ fn an_unknown_art_stays_counts_and_can_be_connected_changed_and_removed() {
         &zeilen(
             "pc-2026-11.jsonl",
             &[
-                json!({"art": "brett_lege", "element": {"art": "text", "id": n, "x": 4, "y": 0, "text": "a", "farbe": "lila", "schatten": true}, "t": t(1), "wer": "ich"}),
+                json!({"art": "brett_lege", "element": {"art": "text", "id": n, "x": 4, "y": 0, "text": "a", "farbe": "neongelb", "schatten": true}, "t": t(1), "wer": "ich"}),
             ],
         ),
     );
@@ -440,7 +440,7 @@ fn a_board_is_created_listed_and_written_to_through_the_checks() {
     );
     assert!(nein(json!({"art": "brett_xyz", "wer": "ich"})).contains("`art`"));
     assert!(nein(
-        json!({"art": "brett_aendere", "id": a, "felder": {"farbe": "lila"}, "wer": "ich"})
+        json!({"art": "brett_aendere", "id": a, "felder": {"farbe": "neongelb"}, "wer": "ich"})
     )
     .contains("`farbe`"));
     for k in ["id", "art", "wer", "schritt", "satz"] {
@@ -462,7 +462,7 @@ fn a_board_is_created_listed_and_written_to_through_the_checks() {
     );
     assert!(s.contains("`neu`"), "{s}");
     let s = nein(
-        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "farbe": "lila"}, "wer": "tutor"}),
+        json!({"art": "brett_lege", "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "text": "x", "farbe": "neongelb"}, "wer": "tutor"}),
     );
     assert!(s.contains("`farbe`"), "{s}");
     let s = nein(json!({"art": "brett_aendere", "id": a, "felder": {"h": 3}, "wer": "ich"}));
@@ -611,7 +611,7 @@ fn elements_follow_the_rules_of_their_art() {
         assert_eq!(pruefe_element(e.as_object().unwrap()), Ok(()), "{e}");
     }
     // Read leniently: a colour or a field of a newer version does not cost the element.
-    let neuer = json!({"art": "text", "id": id(), "x": 0, "y": 0, "text": "a", "farbe": "lila", "schatten": true});
+    let neuer = json!({"art": "text", "id": id(), "x": 0, "y": 0, "text": "a", "farbe": "neongelb", "schatten": true});
     assert_eq!(pruefe_element(neuer.as_object().unwrap()), Ok(()));
     let schlecht = [
         (
@@ -2761,7 +2761,7 @@ fn a_connection_into_empty_space_lays_the_note_and_edge_together() {
         kurz(&st, &BTreeMap::new())["verbindungen"][0]["farbe"],
         "gruen"
     );
-    assert!(aendere(json!({"farbe": "lila"})).is_err());
+    assert!(aendere(json!({"farbe": "neongelb"})).is_err());
     aendere(json!({"farbe": null})).unwrap();
     assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].farbe, None);
     assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].seite, None);
@@ -2929,4 +2929,30 @@ fn a_solution_sheet_tile_lies_only_on_a_sheet_that_is_there_and_pruefe_warns_if_
         Schwere::Warnung,
         "gibt es im Vault nicht"
     ));
+}
+
+#[test]
+fn soft_colors_are_known_words_and_old_ones_stay() {
+    let alt = ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"];
+    let neu = [
+        "gelb",
+        "blau",
+        "himmelblau",
+        "tuerkis",
+        "hellgruen",
+        "mint",
+        "sand",
+        "pfirsich",
+        "rosa",
+        "lila",
+        "lavendel",
+    ];
+    for wort in alt.iter().chain(&neu) {
+        let f: Farbe = serde_json::from_value(json!(wort)).unwrap();
+        assert_eq!(serde_json::to_value(f).unwrap(), json!(wort));
+        let m = json!({"farbe": wort});
+        assert!(farbe_bekannt(m.as_object().unwrap()), "{wort}");
+    }
+    let unbekannt = json!({"farbe": "neongelb"});
+    assert!(!farbe_bekannt(unbekannt.as_object().unwrap()));
 }

@@ -158,8 +158,8 @@
 .tafel-blaettern {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--s-fein);
+  padding: var(--s-fein);
   border: 1px solid var(--rule);
   border-radius: 6px;
   background: var(--sheet);

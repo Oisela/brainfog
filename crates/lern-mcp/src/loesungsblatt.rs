@@ -193,6 +193,32 @@ impl Werkzeuge {
         pretty(&json!({ "brett": brett, "teilaufgaben": t }))
     }
 
+    /// Puts numbers with units into an expression or integrates it; the number comes from the code.
+    pub fn rechnen(&self, e: &Value) -> ToolResult {
+        use lern_core::pruefen::rechnen;
+        let text = |k: &str| e[k].as_str();
+        let ausdruck = text("ausdruck").ok_or("Fehler: `ausdruck` fehlt.")?;
+        let mut werte = std::collections::BTreeMap::new();
+        if let Some(o) = e["werte"].as_object() {
+            for (k, v) in o {
+                let v = v.as_str().ok_or_else(|| {
+                    format!("Fehler: `werte.{k}` muss Text sein, z. B. \"2 kg\".")
+                })?;
+                werte.insert(k.clone(), v.to_string());
+            }
+        }
+        let r = match text("variable") {
+            None => rechnen::einsetzen(ausdruck, &werte, text("ziel")),
+            Some(v) => {
+                let von = text("von").ok_or("Fehler: `von` fehlt (Integral).")?;
+                let bis = text("bis").ok_or("Fehler: `bis` fehlt (Integral).")?;
+                rechnen::integral(ausdruck, v, von, bis, &werte, text("ziel"))
+            }
+        };
+        let w = r.map_err(|f| format!("Fehler: {f}"))?;
+        pretty(&json!({ "wert": w.wert, "einheit": w.einheit }))
+    }
+
     /// A hint of the tutor's at a line of the sheet, optionally at a circled part.
     pub fn loesungsblatt_hinweis(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let brett = self.uebung_brett(e)?;

@@ -10,6 +10,7 @@ mod korrektur;
 mod openai;
 mod panel;
 mod probe;
+mod schreiben;
 mod server;
 mod smoke;
 

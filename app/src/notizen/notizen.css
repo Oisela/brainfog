@@ -71,7 +71,7 @@
 }
 .notiz-baum-leer {
   margin: 0;
-  padding: 2px var(--s1);
+  padding: var(--s-fein) var(--s1);
 }
 .leiste .notiz-baum li + li {
   margin-top: 0;
@@ -120,7 +120,7 @@
 .baum-kopf-aktionen {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s-fein);
   margin-left: auto;
 }
 .baum-kopf-aktionen .baum-knopf {
@@ -319,7 +319,7 @@
   width: 100%;
 }
 .baum-feld {
-  padding: 2px 0;
+  padding: var(--s-fein) 0;
 }
 .baum-feld input {
   width: 100%;
@@ -648,7 +648,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
-  padding: 2px var(--s3);
+  padding: var(--s-fein) var(--s3);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--sheet);
@@ -674,7 +674,7 @@
 }
 .notiz-marke > button {
   min-height: 0;
-  padding: 0 2px;
+  padding: 0 var(--s-fein);
   border: 0;
   color: var(--muted);
   line-height: 1;

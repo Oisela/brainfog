@@ -34,6 +34,7 @@ import type { Genauigkeit } from "../../../typen/Genauigkeit";
 import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
 import type { VorbereitungZeile } from "../../../typen/VorbereitungZeile";
+import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import "./lektion.css";
 
 const SEITEN = ["Quellen", "Seiten", "Stil", "Start"] as const;
@@ -425,8 +426,15 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       genauigkeit: "normal",
     },
   );
+  // MW1: model and thinking level for this lesson only; the choice goes with every Los of it.
+  const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt, setGemerkt } =
-    useVorbereiten<LektionWunsch>(lektionApi, "Lektion", wo.wieder, schluessel);
+    useVorbereiten<LektionWunsch>(
+      { ...lektionApi, vorbereiten: (w, k, s, g, a, r, v) => lektionApi.vorbereiten(w, k, s, g, a, r, v, modell) },
+      "Lektion",
+      wo.wieder,
+      schluessel,
+    );
   const [antwort, setAntwort] = useState("");
   const [jetzt, setJetzt] = useState(() => Date.now());
   useEffect(() => {
@@ -830,6 +838,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 wert={stil.genauigkeit}
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />
+              <fieldset className="lektion-wahl">
+                <legend>Modell</legend>
+                <LektionModellwahl wert={modell} onWahl={setModell} />
+              </fieldset>
             </>
           )}
           {seite === START && (

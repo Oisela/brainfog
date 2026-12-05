@@ -30,6 +30,7 @@ mod korrektur;
 mod openai;
 mod panel;
 mod probe;
+mod schreiben;
 mod sse;
 
 pub use abruf::{hole, lade_datei, AbrufFehler};
@@ -46,9 +47,9 @@ pub use chatgpt_anmeldung::{
 pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 pub use elevenlabs::{
     gehoert_aus, scribe_kosten_usd, stimme_fuer, stimme_kosten_usd, ElevenLabs, ElevenLabsKonfig,
-    Gehoert, Gesprochen, ScribeEmpfaenger, ScribeSender, Stimme, ELEVENLABS_URL, SCRIBE_MODELL,
-    SCRIBE_RATE, SCRIBE_USD_JE_STUNDE, STIMME_DEUTSCH, STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE,
-    STIMME_USD_JE_1000_ZEICHEN,
+    Gehoert, Gesprochen, ScribeEmpfaenger, ScribeSender, Stimme, ELEVENLABS_URL,
+    SCRIBE_KEYTERMS_ANTEIL, SCRIBE_MODELL, SCRIBE_RATE, SCRIBE_USD_JE_STUNDE, STIMME_DEUTSCH,
+    STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
 };
 pub use frei::{
     frei_zug, gesagt, gespraech, FreiAntwort, FREI_BLOCK_ZU_LANG, FREI_MAX_ABSCHNITT_RUNDEN,
@@ -81,6 +82,11 @@ pub use panel::{
 };
 pub use probe::{
     probe_anfrage, probe_erzeugen, probe_hoechstkosten, ProbeErzeugt, PROBE_MAX_TOKENS,
+};
+pub use schreiben::{
+    schreiben_punkte, schreiben_satz, schreiben_ueberdenken, schreiben_woerter, Geantwortet,
+    SCHREIBEN_PUNKTE_MAX_TOKENS, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
+    SCHREIBEN_WOERTER_MAX_TOKENS,
 };
 pub use sse::Sammler;
 

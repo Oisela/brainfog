@@ -16,7 +16,7 @@ use lern_ki_http::{
     ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE, LEHR_AUFWAND,
     MODELLE, NEU_ANMELDEN, OPENAI_MODELLE,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::sicherung::daten_ordner;
@@ -249,9 +249,34 @@ pub fn lade_aus(ordner: &Path) -> Result<Verbindungen, String> {
         .unwrap_or_else(|| Verbindungen::aus_alt(&Alt::default(), MIT_ABO)))
 }
 
+/// Model and thinking level he picked for one lesson (0.8.22, MW1). Comes from the window, checked
+/// like the setting, never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LektionModell {
+    pub verbindung: String,
+    pub modell: String,
+    pub aufwand: String,
+}
+
+/// Connection, model and effort of one preparation on his pick: the stored choice with it laid
+/// over, in memory only, so the default of "Lektion vorbereiten" stays.
+pub fn vorbereiten_einmal_aus(
+    ordner: &Path,
+    w: &LektionModell,
+) -> Result<(Verbindung, String, String), String> {
+    let mut alle = lade_aus(ordner)?;
+    mit_arten(|a| alle.waehle_vorbereiten(&w.verbindung, &w.modell, &w.aufwand, a, AUFWAENDE))?;
+    let v = fuer_in(&alle, Tutor::Vorbereiten)?;
+    let m = v.modelle.normal.clone();
+    Ok((v, m, w.aufwand.clone()))
+}
+
 /// The connection a tutor runs on, if this build can run it.
 pub fn fuer_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
-    let alle = lade_aus(ordner)?;
+    fuer_in(&lade_aus(ordner)?, tutor)
+}
+
+fn fuer_in(alle: &Verbindungen, tutor: Tutor) -> Result<Verbindung, String> {
     let v = alle.fuer(tutor)?;
     if !arten()
         .iter()
@@ -873,6 +898,35 @@ mod tests {
         // Non-Gemini model IDs must not pass for a Google API connection.
         v.verbindungen[1].modelle.normal = "claude-opus-5-5".into();
         assert!(pruefe(&v).is_err());
+    }
+
+    #[test]
+    fn a_pick_for_one_lesson_runs_on_it_and_leaves_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        Verbindungen::aus_alt(&Alt::default(), MIT_ABO)
+            .speichere(dir.path())
+            .unwrap();
+        vorbereiten_waehlen_in(dir.path(), "api", "claude-opus-5-5", "high").unwrap();
+        let wahl = |modell: &str, aufwand: &str| LektionModell {
+            verbindung: "api".into(),
+            modell: modell.into(),
+            aufwand: aufwand.into(),
+        };
+
+        let (v, m, a) =
+            vorbereiten_einmal_aus(dir.path(), &wahl("claude-sonnet-5-5", "low")).unwrap();
+        assert_eq!(
+            (v.id.as_str(), m.as_str(), a.as_str()),
+            ("api", "claude-sonnet-5-5", "low")
+        );
+        // The default of "Lektion vorbereiten" is untouched.
+        let w = frei_wahl_aus(dir.path()).unwrap();
+        assert_eq!(w.vorbereiten.unwrap().modell, "claude-opus-5-5");
+        assert_eq!(w.vorbereiten_aufwand, "high");
+
+        // Checked like the setting: no unknown model or effort slips through.
+        assert!(vorbereiten_einmal_aus(dir.path(), &wahl("gpt-9", "low")).is_err());
+        assert!(vorbereiten_einmal_aus(dir.path(), &wahl("claude-opus-5-5", "max")).is_err());
     }
 
     #[test]

@@ -260,6 +260,21 @@ fn schema_uebung_teilaufgaben() -> Value {
     })
 }
 
+fn schema_rechnen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "ausdruck": {"type": "string", "description": "der Ausdruck mit Symbolen, z. B. `m*g*h` oder `x^2*sin(x)`"},
+            "werte": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Symbol → Zahl mit Einheit, z. B. {\"m\": \"2 kg\", \"g\": \"9.81 m/s^2\"}"},
+            "ziel": {"type": "string", "description": "Einheit des Ergebnisses, z. B. `kJ`; ohne: SI-Basiseinheiten"},
+            "variable": {"type": "string", "description": "nur für ein Integral: die Integrationsvariable; ohne: einsetzen"},
+            "von": {"type": "string", "description": "untere Grenze (Zahl mit Einheit oder Ausdruck wie `0`, `L/2`); mit `variable`"},
+            "bis": {"type": "string", "description": "obere Grenze; mit `variable`"},
+        },
+        "required": ["ausdruck"],
+    })
+}
+
 fn schema_uebung_erklaeren() -> Value {
     json!({
         "type": "object",
@@ -423,6 +438,14 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         beschreibung: "Stand jeder Teilaufgabe der Übung: welche dran ist (`jetzt`), Hilfe, \
                        Zeitdruck, fertig, erklärt.",
         schema: schema_uebung_teilaufgaben,
+    },
+    Werkzeug {
+        name: "rechnen",
+        klasse: Klasse::Lesen,
+        beschreibung: "Zahlen mit Einheiten einsetzen oder ein Integral numerisch prüfen \
+                       (mit `variable`, `von`, `bis`). Die Zahl und ihre Einheit kommen aus dem \
+                       Programm, nicht von dir. Keine Umformungen, keine Ableitungen.",
+        schema: schema_rechnen,
     },
     Werkzeug {
         name: "loesungsblatt_hinweis",

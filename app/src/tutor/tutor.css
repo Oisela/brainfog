@@ -113,7 +113,7 @@
     position: absolute;
     inset: 0;
     z-index: var(--z-inhalt);
-    background: rgb(0 0 0 / 0.25);
+    background: color-mix(in srgb, black 25%, transparent);
   }
 }
 .tutor {

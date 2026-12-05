@@ -109,6 +109,18 @@ pub enum Farbe {
     Rot,
     Ink,
     Muted,
+    // Soft tones (0.8.20, Etappe 2): additive, old words stay readable.
+    Gelb,
+    Blau,
+    Himmelblau,
+    Tuerkis,
+    Hellgruen,
+    Mint,
+    Sand,
+    Pfirsich,
+    Rosa,
+    Lila,
+    Lavendel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,7 +911,7 @@ fn verbindung_text(t: &Value) -> std::result::Result<String, String> {
 
 const RICHTUNG_FEHLER: &str = "`richtung` ist `ohne`, `ziel` oder `beide`.";
 const SEITE_FEHLER: &str = "`seite` ist `oben`, `rechts`, `unten` oder `links`.";
-const FARBE_FEHLER: &str = "`farbe` ist accent, gruen, orange, pink, rot, ink oder muted.";
+const FARBE_FEHLER: &str = "`farbe` ist accent, gruen, orange, pink, rot, ink, muted, gelb, blau, himmelblau, tuerkis, hellgruen, mint, sand, pfirsich, rosa, lila oder lavendel.";
 
 /// An optional word of a connection: missing or `null` is none, an unknown word refuses the line.
 fn wahl<T: serde::de::DeserializeOwned>(
@@ -1942,7 +1954,7 @@ fn pruefe_eines(
                 }
                 if !farbe_bekannt(el) {
                     return Err(nein(
-                        "`farbe` ist accent, gruen, orange, pink, rot, ink oder muted.",
+                        "`farbe` ist accent, gruen, orange, pink, rot, ink, muted, gelb, blau, himmelblau, tuerkis, hellgruen, mint, sand, pfirsich, rosa, lila oder lavendel.",
                     ));
                 }
                 let art = el["art"].as_str().unwrap_or_default();
@@ -1980,7 +1992,7 @@ fn pruefe_eines(
                 }
                 if !farbe_bekannt(f) {
                     return Err(nein(
-                        "`farbe` ist accent, gruen, orange, pink, rot, ink oder muted.",
+                        "`farbe` ist accent, gruen, orange, pink, rot, ink, muted, gelb, blau, himmelblau, tuerkis, hellgruen, mint, sand, pfirsich, rosa, lila oder lavendel.",
                     ));
                 }
                 let mut neu = el.element.clone();

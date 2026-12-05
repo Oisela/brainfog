@@ -277,7 +277,7 @@
   padding: 3px 14px;
   border-radius: 0 0 var(--r-xs) var(--r-xs);
   background: #b3261e;
-  color: #fff;
+  color: white;
   font: 700 12px/1.4 system-ui, sans-serif;
   letter-spacing: 0.04em;
   pointer-events: none;

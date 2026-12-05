@@ -2,7 +2,7 @@
 //! `lern_core::zuruecksetzen`; this only reads the clock and translates the form.
 
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
-use lern_core::zuruecksetzen::{self, Auswahl, Vorschau, Zurueckgesetzt};
+use lern_core::zuruecksetzen::{self, Auswahl, Vorschau, Vorschlag, Zurueckgesetzt};
 use tauri::State;
 
 use crate::{aktueller_vault, parse_id, AppState};
@@ -38,17 +38,42 @@ pub async fn zuruecksetzen_vorschau(
         .map_err(|e| e.to_string())
 }
 
+/// With `vorschlag`, the reset takes over that proposal of the tutor and closes it.
 #[tauri::command]
 pub async fn zuruecksetzen_ausfuehren(
     state: State<'_, AppState>,
     fach: Option<String>,
     vor: Option<String>,
     verlauf: bool,
+    vorschlag: Option<String>,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
-    zuruecksetzen::zuruecksetzen(&vault, &auswahl(fach, vor, verlauf)?, jetzt())
-        .map(|id| id.to_string())
-        .map_err(|e| e.to_string())
+    let a = auswahl(fach, vor, verlauf)?;
+    match vorschlag {
+        Some(v) => zuruecksetzen::vorschlag_uebernehmen(&vault, parse_id(&v)?, &a, jetzt()),
+        None => zuruecksetzen::zuruecksetzen(&vault, &a, jetzt()),
+    }
+    .map(|id| id.to_string())
+    .map_err(|e| e.to_string())
+}
+
+/// Open proposals of the tutor, oldest first.
+#[tauri::command]
+pub async fn zuruecksetzen_vorschlaege(
+    state: State<'_, AppState>,
+) -> Result<Vec<Vorschlag>, String> {
+    let vault = aktueller_vault(&state)?;
+    zuruecksetzen::vorschlaege(&vault).map_err(|e| e.to_string())
+}
+
+/// „Lassen“: the proposal goes away, nothing else changes.
+#[tauri::command]
+pub async fn zuruecksetzen_vorschlag_lassen(
+    state: State<'_, AppState>,
+    vorschlag: String,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    zuruecksetzen::vorschlag_lassen(&vault, parse_id(&vorschlag)?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
