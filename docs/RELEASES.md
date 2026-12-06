@@ -24,6 +24,20 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.27 (6. Dezember 2026)
+
+Alles, was seit 0.8.26 auf `main` gemergt ist (Linux und Windows). Großer Teil: Fehler und Kann-Punkte aus dem Gutachten der Nachtwelle FG2 (Build-Anything 1508) und der UI-Bewertungen UB1/UB2 (Build-Anything 1509, 1536), dazu der Kern von „Vorlesung aufnehmen“.
+
+- Heute in der Vorlesung: Tutor fragt nach dem Stoff des Tages, liest eine Aufnahme zuerst (KW12, brainfog#216; VL12, #238).
+- Schreib-Coach Stufe „Schnell“ mit KI (SW2, #219); ruhiger und lesbarer (UI5, #232).
+- Übung: Frage wird Neben-Kachel am Lösungsblatt (FX4, #223); Tutor-Leiste, PDF-Leiste und Lösungsblatt lesbar (UI4, #230).
+- Probeprüfung: Ausschnitt einer Aufgabe in der App setzen (FX3, #227), auch ohne Probe-Versuch (FX3b, #234); Selbstkorrektur zeigt Angabe und Lösung (UI2, #214).
+- Karten-Runde: Zahlen am Ende, Stufe in der Kopfzeile, „Verstehe ich nicht“ erklärt sich (UI6, #229).
+- Lektion: Weg lesbar (UI1, #220), Kleines aus UB1 (UI3, #222), Rest neu bauen und Kapitel-Lektion (FX2, #215), Auftrag an der Kachel des Abschnitts (KW14c, #221), „Lektion starten“ öffnet direkt (KB8, #237).
+- Sechs kleine Fehler der Nachtwelle (FX1, #217); Kann-Bündel K1–K6, K8 (KB7, #224).
+- Im Hintergrund, noch ohne Oberfläche: Vorlesung als Objekt im Vault (VL2, #212), lange Aufnahme, die nichts verliert (VL3, #228), Text im Hintergrund auf dem Gerät oder mit Scribe (VL4, #239), Abschnitte (VL9, #225), Werkzeuge für Tutor und Brücke (VL10, #226), Aufarbeiten im Tutor (VL11, #233). Die Oberflächen (VL5, VL6) kommen mit 0.8.28.
+- Tests: erfundene Namen in Beispielen (FX0, #213), Zeitgrenzen im Debug (#218, KB8 #231), Test-Vault Schreib-Coach (SC2, #211).
+
 ## v0.8.26 (6. Dezember 2026)
 
 Alles, was seit 0.8.25 auf `main` gemergt ist (Linux und Windows). Großer Teil: Tempo-Runde aus dem Code-Audit PA1 (Build-Anything 1493).
