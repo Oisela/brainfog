@@ -173,13 +173,15 @@ fn schema_brett_block() -> Value {
             "required": ["art", "schritte"],
         }),
     );
-    let schritt = p["block"]["properties"]["schritte"]["items"].clone();
+    // PA3: the long texts stand once. The elements are those of `brett_lege`, which every skill
+    // with `brett_block` names too (test); a later step is a step like the first.
+    p["elemente"]["description"] = json!("wie bei `brett_lege`");
     p.insert(
         "weitere_schritte".into(),
         json!({
             "type": "array",
-            "description": "Nach `elemente`: die Schritte ab dem zweiten in ihrer Reihenfolge. Bei nur einem Schritt weglassen.",
-            "items": schritt,
+            "description": "Nach `elemente`: die Schritte ab dem zweiten in ihrer Reihenfolge, je wie ein Schritt in `block.schritte`. Bei nur einem Schritt weglassen.",
+            "items": {"type": "object"},
         }),
     );
     p.insert(

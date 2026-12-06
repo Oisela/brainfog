@@ -232,6 +232,8 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     let beginn = Instant::now();
     let mut runden = Vec::new();
     while runde < FREI_MAX_RUNDEN {
+        // PA3: a skill fetched in the round before brings its tools from this one on.
+        bitte.werkzeuge = kasten.werkzeuge();
         bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
             Wahl::Keine
         } else {
