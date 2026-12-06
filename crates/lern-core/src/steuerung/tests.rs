@@ -1610,10 +1610,11 @@ fn the_understanding_topics_are_those_of_the_lage() {
     assert!(aus_lage(jetzt).is_empty());
 }
 
-/// PA2: the table of a topic on a vault of 150 lessons of 25 KB and 300 nodes. Measured in
-/// release: 120 ms before (brain and logs read twice), 73 ms now; most of the rest is the walk
-/// over the vault that every object listing does (about 9 ms each, eight of them).
-/// Debug builds are slower and say nothing, so only release is held to the limit.
+/// PA2: the table of a topic on a vault of 150 lessons of 25 KB and 300 nodes. The vault is
+/// written just now, and the read buffer does not trust a file younger than three seconds, so
+/// this is the cold path: about 75 ms in release (27 ms on main with files a day old, 21 ms
+/// with this change). The limit holds the cold path; debug builds are slower and say nothing,
+/// so only release is held to it.
 #[test]
 fn the_table_of_a_topic_stays_fast_on_a_big_vault() {
     let f = fix();
