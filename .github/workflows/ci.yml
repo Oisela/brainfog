@@ -103,7 +103,8 @@ jobs:
   app:
     needs: aendert
     if: needs.aendert.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which has no libwebkit2gtk-4.1-dev for Tauri.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: app
