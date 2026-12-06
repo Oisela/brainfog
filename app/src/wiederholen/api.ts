@@ -40,6 +40,8 @@ export interface WiederholenApi {
   mc(sitzung: string, karte: string, antwort: McAntwort): Promise<McErgebnis>;
   /** A typed answer; the core compares it with the card (PP6, „Eintippen“). */
   eintippen(sitzung: string, karte: string, eingabe: string): Promise<Getippt>;
+  /** „War doch richtig“ (K3): the core appends a Good after the wrong typed answer of this round. */
+  eintippenKorrigieren(sitzung: string, karte: string): Promise<Getippt>;
   beenden(sitzung: string): Promise<SitzungsWirkung | null>;
   /** „Karte ist schlecht“: the card never comes again; the core writes the event. */
   schlecht(sitzung: string, karte: string): Promise<void>;
@@ -70,6 +72,7 @@ export const tauriWiederholenApi: WiederholenApi = {
   bewerten: (sitzung, karte, note) => invoke<Karte | null>("karte_bewerten", { sitzung, karte, note }),
   mc: (sitzung, karte, antwort) => invoke<McErgebnis>("karte_mc_bewerten", { sitzung, karte, antwort }),
   eintippen: (sitzung, karte, eingabe) => invoke<Getippt>("karte_eintippen", { sitzung, karte, eingabe }),
+  eintippenKorrigieren: (sitzung, karte) => invoke<Getippt>("karte_eintippen_korrigieren", { sitzung, karte }),
   beenden: (sitzung) => invoke<SitzungsWirkung | null>("wiederholen_beenden", { sitzung }),
   schlecht: (sitzung, karte) => invoke<void>("karte_schlecht", { sitzung, karte }),
   markieren: (sitzung, karte, grund) => invoke<void>("karte_markieren", { sitzung, karte, grund }),

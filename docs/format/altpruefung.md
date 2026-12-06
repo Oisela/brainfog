@@ -12,7 +12,7 @@ Der Reiter im Fach heißt seit 1. 11. „Probeprüfungen“, das Wort Altprüfun
 
 ## Felder in `fach.md`
 ```yaml
-prof: Pichler
+prof: Beispiel
 datum: 2026-11-13
 termine:
   - {datum: 2027-01-20, text: 2. Antritt}
@@ -23,7 +23,7 @@ gewichtung:
   uebung: 0.5
   profs: {Steinacker: 1, Hiesmayr: 0.4, unbekannt: 0.4}
 ```
-- **`prof`** ist der erste Prüfer. Mehrere Namen sind erlaubt (Liste oder `Pichler, Sepiol`); verglichen wird je Name, Groß- und Kleinschreibung zählt nicht.
+- **`prof`** ist der erste Prüfer. Mehrere Namen sind erlaubt (Liste oder `Beispiel, Muster`); verglichen wird je Name, Groß- und Kleinschreibung zählt nicht.
 - **`datum`** bleibt der erste Termin. **`termine`** sind die weiteren: eine Liste aus ISO-Daten oder `{datum, text}`, sortiert nach Datum, unlesbare Einträge entfallen. Gezählt wird (Tage bis zur Prüfung, Reihenfolge der Fächer, Zeitplan, `lage`, Stichtag) zum nächsten Termin aus `datum` und `termine`, der noch kommt; sind alle vorbei, zum letzten (`angaben::naechster_termin`, seit 0.8.10, #954). In der Datei ändert sich dadurch nichts.
 - **`formelsammlung`** heißt in der App „Hilfsmittel“ und bleibt unter diesem Namen, damit bestehende Fächer und die MCP-Prüfung gelten. `modus` ist `keine`, `gestellt`, `eigene` oder `unklar`, `text` sagt es genauer (auch Taschenrechner und Ähnliches). Reiner Text statt `{modus, text}` wird angezeigt. Angezeigt wird `text`, ohne ihn der Name des `modus`.
 - **`gewichtung`** (aus der Lernzentrale): Gewicht je Prof, `profs.unbekannt` (Standard 0,4) für Prüfungen ohne eigenes Gewicht, `halbwert` in Jahren (Standard 2), `uebung` (Standard 0,5).

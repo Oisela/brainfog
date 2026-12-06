@@ -838,7 +838,8 @@ impl Werkzeuge {
         pretty(&a)
     }
 
-    /// „Nenn es Gauß“ (K1): renames a whiteboard, its title and its file in `Whiteboards/`.
+    /// KW6: orders the build of a tile for his question and answers at once; the tile comes with a
+    /// second call (`bretter::bau`).
     pub fn kachel_auftrag(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let was = e["was"].as_str().ok_or("Fehler: `was` fehlt.")?;
         self.schreiben_frei(w)?;
@@ -864,6 +865,7 @@ impl Werkzeuge {
         }))
     }
 
+    /// „Nenn es Gauß“ (K1): renames a whiteboard, its title and its file in `Whiteboards/`.
     pub fn whiteboard_umbenennen(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let id = e["brett"].as_str().ok_or("Fehler: `brett` fehlt.")?;
         let titel = e["titel"].as_str().ok_or("Fehler: `titel` fehlt.")?;

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
-import { FERN_AB } from "./fern";
+import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
 import { sichtbar } from "./stand";
@@ -517,6 +517,18 @@ describe("BrettFlaeche", () => {
     expect(welt.classList.contains("fern")).toBe(true);
     while (k() < FERN_AB) await act(async () => knopf("Vergrößern").click());
     expect(welt.classList.contains("fern")).toBe(false);
+  });
+
+  it("is an overview below UEBERBLICK_AB and tells the stylesheet the zoom (UI1)", async () => {
+    await zeige(BEISPIEL);
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const k = () => Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1]);
+    const knopf = (name: string) => box.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    while (k() >= UEBERBLICK_AB) await act(async () => knopf("Verkleinern").click());
+    expect(welt.classList.contains("ueberblick")).toBe(true);
+    expect(Number(welt.style.getPropertyValue("--kam-k"))).toBeCloseTo(k());
+    while (k() < UEBERBLICK_AB) await act(async () => knopf("Vergrößern").click());
+    expect(welt.classList.contains("ueberblick")).toBe(false);
   });
 
   it("measures once per state and again with the current elements when fonts arrive (audit 0.6, finding 15)", async () => {

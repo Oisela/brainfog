@@ -4,17 +4,23 @@
 //! shows as a placeholder, and the rule „one build at a time per board“ is read from the log, so
 //! it holds across processes too. Everything from the session log, nothing stored.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use super::protokoll::{self, MAX_FRAGE};
-use super::{abgelehnt, plan, ueberarbeiten};
+use super::{abgelehnt, plan, ueberarbeiten, uebung};
 use crate::error::Result;
 use crate::{Id, Vault};
 
 /// A build that started and wrote nothing for this long died with the app: its placeholder goes.
 pub const BAU_FRIST_MIN: i64 = 10;
+/// An order that no build began in this time is dead as well (K5): the app was closed between the
+/// order and the build, and its placeholder would stay until the next round on this board. Longer
+/// than a build, because an order may wait behind others.
+pub const BESTELL_FRIST_MIN: i64 = 30;
 /// Orders open on one board at most; a tutor that asks for more is talking too much about tiles.
 pub const MAX_OFFEN: usize = 4;
 /// Longest order text.
@@ -60,21 +66,27 @@ fn text(e: &Map<String, Value>, k: &str) -> Option<String> {
 pub fn aus_log(log: &[Map<String, Value>], jetzt: DateTime<FixedOffset>) -> (Vec<Bau>, Vec<Bau>) {
     let mut offen: Vec<Bau> = Vec::new();
     let mut tot = Vec::new();
+    let mut bestellt: BTreeMap<String, DateTime<FixedOffset>> = BTreeMap::new();
     let bei = |offen: &mut Vec<Bau>, e: &Map<String, Value>| {
         let id = text(e, "bau").unwrap_or_default();
         offen.iter().position(|b| b.id == id)
     };
     for e in log {
         match art(e) {
-            "wb_bau_auftrag" => offen.push(Bau {
-                id: text(e, "bau").unwrap_or_default(),
-                was: text(e, "was").unwrap_or_default(),
-                kachel: text(e, "kachel"),
-                an: text(e, "an"),
-                schritt: e.get("schritt").and_then(Value::as_u64).map(|s| s as usize),
-                frage: text(e, "text"),
-                laeuft: false,
-            }),
+            "wb_bau_auftrag" => {
+                if let Some(t) = text(e, "t").and_then(|t| DateTime::parse_from_rfc3339(&t).ok()) {
+                    bestellt.insert(text(e, "bau").unwrap_or_default(), t);
+                }
+                offen.push(Bau {
+                    id: text(e, "bau").unwrap_or_default(),
+                    was: text(e, "was").unwrap_or_default(),
+                    kachel: text(e, "kachel"),
+                    an: text(e, "an"),
+                    schritt: e.get("schritt").and_then(Value::as_u64).map(|s| s as usize),
+                    frage: text(e, "text"),
+                    laeuft: false,
+                });
+            }
             "wb_bau_start" => {
                 if let Some(i) = bei(&mut offen, e) {
                     // Remembered with the time, to tell a build that died from one that works.
@@ -94,6 +106,15 @@ pub fn aus_log(log: &[Map<String, Value>], jetzt: DateTime<FixedOffset>) -> (Vec
                 }
             }
             _ => {}
+        }
+    }
+    // An order nobody began in time (K5).
+    for b in offen.iter().filter(|b| !b.laeuft) {
+        let alt = bestellt
+            .get(&b.id)
+            .is_some_and(|t| jetzt - *t > Duration::minutes(BESTELL_FRIST_MIN));
+        if alt {
+            tot.push(b.clone());
         }
     }
     offen.retain(|b| !tot.iter().any(|t| t.id == b.id));
@@ -116,6 +137,20 @@ pub(super) fn frage_des_laufenden(log: &[Map<String, Value>]) -> Option<String> 
     log.iter()
         .find(|e| art(e) == "wb_bau_auftrag" && text(e, "bau").as_deref() == Some(&id))
         .and_then(|e| text(e, "text"))
+}
+
+/// A build of a new tile runs now (the last start no end followed, its order names no `kachel`):
+/// his question it was ordered for, `Some(None)` when the order has none.
+pub(super) fn neubau_laeuft(log: &[Map<String, Value>]) -> Option<Option<String>> {
+    let id = log.iter().rev().find_map(|e| match art(e) {
+        "wb_bau_ende" | "wb_bau_fehler" => Some(None),
+        "wb_bau_start" => Some(text(e, "bau")),
+        _ => None,
+    })??;
+    log.iter()
+        .find(|e| art(e) == "wb_bau_auftrag" && text(e, "bau").as_deref() == Some(&id))
+        .filter(|e| !e.contains_key("kachel"))
+        .map(|e| text(e, "text"))
 }
 
 /// The order to build next: the oldest that waits, and only while no other one builds. This is the
@@ -184,17 +219,24 @@ pub fn auftrag(
             (None, None)
         }
         None => {
-            if !plan::zwischenfrage_moeglich(vault, brett)? || !in_zwischenfrage(&log) {
+            // FX4: in an exercise the tile lies beside the solution sheet, its main tile.
+            let blatt = uebung::frage_blatt(vault, brett)?;
+            if !(blatt.is_some() || plan::zwischenfrage_moeglich(vault, brett)?)
+                || !in_zwischenfrage(&log)
+            {
                 return Err(abgelehnt(
-                    "Nur zu einer Zwischenfrage mitten in der Lektion oder mit `kachel` zum \
-                     Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
+                    "Nur zu einer Zwischenfrage mitten in der Lektion oder Übung oder mit \
+                     `kachel` zum Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
                 ));
             }
-            let Some(haupt) = plan::schritt_jetzt(vault, brett)?
-                .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
-                .transpose()?
-                .flatten()
-            else {
+            let haupt = match blatt {
+                Some(b) => Some(b),
+                None => plan::schritt_jetzt(vault, brett)?
+                    .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
+                    .transpose()?
+                    .flatten(),
+            };
+            let Some(haupt) = haupt else {
                 return Err(abgelehnt(
                     "Der Punkt hat noch keine Hauptkachel, neben die eine neue käme.",
                 ));
@@ -325,7 +367,9 @@ pub fn gueltig(vault: &Vault, brett: &str, bau: &Bau) -> Result<std::result::Res
             Err("Die Kachel liegt nicht mehr auf dem Whiteboard.".into())
         });
     }
-    if bau.schritt == plan::schritt_jetzt(vault, brett)? && plan::nur_zeigen(vault, brett)? {
+    if bau.schritt == plan::schritt_jetzt(vault, brett)?
+        && (plan::nur_zeigen(vault, brett)? || uebung::frage_blatt(vault, brett)?.is_some())
+    {
         return Ok(Ok(()));
     }
     Ok(Err("Die Lektion ist schon weitergegangen.".into()))
@@ -390,5 +434,46 @@ pub fn fehlersatz(b: &Bau) -> String {
         "Die Kachel zu seiner Frage ließ sich nicht bauen. Sag es ihm in einem Satz, die \
          Antwort in Worten gilt, und biete an, es noch einmal zu versuchen."
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn e(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn zeit(min: i64) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-12-06T10:00:00+01:00").unwrap() + Duration::minutes(min)
+    }
+
+    /// K5: an order that was never begun dies after the longer time, one that waits behind a
+    /// running build does not die before; a begun order keeps its own time.
+    #[test]
+    fn an_order_nobody_began_dies_too() {
+        let auftrag = |bau: &str, min: i64| {
+            e(json!({"art": "wb_bau_auftrag", "bau": bau, "was": "x", "t": zeit(min).to_rfc3339()}))
+        };
+        let log = vec![auftrag("a", 0), auftrag("b", 1)];
+        let (offen, tot) = aus_log(&log, zeit(BESTELL_FRIST_MIN - 1));
+        assert_eq!((offen.len(), tot.len()), (2, 0));
+        let (offen, tot) = aus_log(&log, zeit(BESTELL_FRIST_MIN + 1));
+        assert_eq!(
+            (
+                offen.len(),
+                tot.iter().map(|b| b.id.as_str()).collect::<Vec<_>>()
+            ),
+            (1, vec!["a"])
+        );
+        // One that was begun lives by the build time.
+        let mut log = log;
+        log.push(e(
+            json!({"art": "wb_bau_start", "bau": "b", "t": zeit(BESTELL_FRIST_MIN).to_rfc3339()}),
+        ));
+        let (offen, tot) = aus_log(&log, zeit(BESTELL_FRIST_MIN + 1));
+        assert_eq!((offen.len(), tot.len()), (1, 1));
     }
 }

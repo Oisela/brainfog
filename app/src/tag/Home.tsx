@@ -651,6 +651,8 @@ export function HomeHeute({
                           </span>
                         </span>
                       )}
+                      {/* UI3: without topics marked for the exam there is nothing to count; say so instead of a gap. */}
+                      {b && b.muss === 0 && <span className="klein gedaempft home-bereit">Noch kein Thema auf „muss ich wirklich können“</span>}
                     </li>
                   );
                 })}

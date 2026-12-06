@@ -92,8 +92,8 @@ const pruefung: PruefungKurz = {
   max: 20,
   unberuehrt: false,
   link: "alt.pdf#page=47",
-  prof: "Pichler",
-  einschaetzung: { prof: "aktuell", aktueller_prof: "Pichler", alter_jahre: null, gewicht: null },
+  prof: "Beispiel",
+  einschaetzung: { prof: "aktuell", aktueller_prof: "Beispiel", alter_jahre: null, gewicht: null },
   teilaufgaben: [
     {
       nr: "1",
@@ -118,7 +118,7 @@ describe("before the clock", () => {
   it("says what is allowed, whose exam it is and that the date is missing", async () => {
     const { wurzel, ende } = await zeige(probe("A4 handschriftlich, Taschenrechner"));
     expect(wurzel.querySelector(".probe-erlaubt")?.textContent).toContain("A4 handschriftlich, Taschenrechner");
-    expect(wurzel.textContent).toContain("Vom aktuellen Prof (Pichler)");
+    expect(wurzel.textContent).toContain("Vom aktuellen Prof (Beispiel)");
     expect(wurzel.textContent).toContain("Datum fehlt, Alter unbekannt");
     await ende();
   });
@@ -335,7 +335,7 @@ describe("the subject", () => {
     const mit: FachZeile = {
       ...fach,
       angaben: {
-        prof: "Pichler",
+        prof: "Beispiel",
         hilfsmittel: { modus: "eigene", text: "A4 handschriftlich" },
         termine: [{ datum: "2027-01-20", text: "2. Antritt" }],
         taschenrechner: null,
@@ -344,7 +344,7 @@ describe("the subject", () => {
     };
     const { wurzel, ende } = await zeige(ansicht(mit));
     const kopf = wurzel.querySelector(".fach-angaben")!.textContent;
-    expect(kopf).toContain("Pichler");
+    expect(kopf).toContain("Beispiel");
     expect(kopf).toContain("A4 handschriftlich");
     expect(kopf).toContain("Mi 20. 1. 2027, 2. Antritt");
 
