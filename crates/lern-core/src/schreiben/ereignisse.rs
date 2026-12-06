@@ -126,6 +126,12 @@ pub enum Ereignis {
     EigenesWort {
         wort: String,
     },
+    /// One word asked in „Üben“ (UI5b): `richtig` as it was shown, `gewusst` when he typed it right
+    /// from memory. Not tied to a text.
+    WortGeuebt {
+        richtig: String,
+        gewusst: bool,
+    },
     EigenesWortWeg {
         wort: String,
     },
@@ -158,7 +164,8 @@ fn pruefe(e: &Ereignis) -> Result<()> {
         }
         Ereignis::EigenesWort { wort }
         | Ereignis::EigenesWortWeg { wort }
-        | Ereignis::WortVorschlag { wort, .. } => {
+        | Ereignis::WortVorschlag { wort, .. }
+        | Ereignis::WortGeuebt { richtig: wort, .. } => {
             if leer(wort) {
                 return fehler("the word is empty");
             }
@@ -182,7 +189,8 @@ pub fn eintragen(vault: &Vault, ereignis: &Ereignis) -> Result<()> {
         }
         Ereignis::EigenesWort { wort }
         | Ereignis::EigenesWortWeg { wort }
-        | Ereignis::WortVorschlag { wort, .. } => {
+        | Ereignis::WortVorschlag { wort, .. }
+        | Ereignis::WortGeuebt { richtig: wort, .. } => {
             *wort = wort.trim().to_string();
         }
         Ereignis::AuftragGeprueft { punkte, .. } => {
@@ -252,48 +260,68 @@ pub struct UebWort {
     pub mit_loesung: u32,
     /// How often the coach put it right itself in the stage „Schnell“; not in `mal` (SW2).
     pub schnell: u32,
+    /// Right from memory in „Üben“ in a row since the last time it was written wrong (UI5b).
+    pub geuebt: u32,
 }
+
+/// Right from memory this often in a row since the last mistake: the word leaves the list (UI5b).
+/// Twice, so one lucky guess only moves it to the back.
+pub const GEUEBT_RAUS: u32 = 2;
 
 fn ueben_aus(ereignisse: &[Ereignis]) -> Vec<UebWort> {
     let mut je: HashMap<(String, String), (u32, u32, u32)> = HashMap::new();
+    // Per right spelling: right from memory in a row since the last mistake (the log is in order).
+    let mut reihe: HashMap<String, u32> = HashMap::new();
     for e in ereignisse {
-        if let Ereignis::Schreibfehler {
-            falsch,
-            richtig,
-            loesung_gezeigt,
-            schnell,
-            ..
-        } = e
-        {
-            let z = je.entry((normal(falsch), normal(richtig))).or_default();
-            if *schnell {
-                z.2 += 1;
-            } else {
-                z.0 += 1;
-                z.1 += u32::from(*loesung_gezeigt);
+        match e {
+            Ereignis::Schreibfehler {
+                falsch,
+                richtig,
+                loesung_gezeigt,
+                schnell,
+                ..
+            } => {
+                let z = je.entry((normal(falsch), normal(richtig))).or_default();
+                if *schnell {
+                    z.2 += 1;
+                } else {
+                    z.0 += 1;
+                    z.1 += u32::from(*loesung_gezeigt);
+                }
+                reihe.insert(normal(richtig), 0);
             }
+            Ereignis::WortGeuebt { richtig, gewusst } => {
+                let r = reihe.entry(normal(richtig)).or_default();
+                *r = if *gewusst { *r + 1 } else { 0 };
+            }
+            _ => {}
         }
     }
     let mut out: Vec<UebWort> = je
         .into_iter()
         .map(|((falsch, richtig), (mal, mit_loesung, schnell))| UebWort {
+            geuebt: reihe.get(&richtig).copied().unwrap_or(0),
             falsch,
             richtig,
             mal,
             mit_loesung,
             schnell,
         })
+        .filter(|w| w.geuebt < GEUEBT_RAUS)
         .collect();
+    // Practised words go to the back; among the rest the most frequent first.
     out.sort_by(|a, b| {
-        (b.mal, b.mit_loesung, b.schnell)
-            .cmp(&(a.mal, a.mit_loesung, a.schnell))
+        a.geuebt
+            .cmp(&b.geuebt)
+            .then_with(|| (b.mal, b.mit_loesung, b.schnell).cmp(&(a.mal, a.mit_loesung, a.schnell)))
             .then_with(|| a.falsch.cmp(&b.falsch))
             .then_with(|| a.richtig.cmp(&b.richtig))
     });
     out
 }
 
-/// The list „Üben“ (feature 7): every misspelling with its right spelling, most frequent first.
+/// The list „Üben“ (feature 7): every misspelling with its right spelling, most frequent first;
+/// what was practised moves to the back, and leaves after `GEUEBT_RAUS` right in a row (UI5b).
 pub fn ueben(vault: &Vault) -> Result<Vec<UebWort>> {
     Ok(ueben_aus(&alle(vault)?))
 }
@@ -475,14 +503,16 @@ mod tests {
                     richtig: "Rhythmus".into(),
                     mal: 2,
                     mit_loesung: 1,
-                    schnell: 0
+                    schnell: 0,
+                    geuebt: 0
                 },
                 UebWort {
                     falsch: "Stopuhr".into(),
                     richtig: "Stoppuhr".into(),
                     mal: 1,
                     mit_loesung: 0,
-                    schnell: 0
+                    schnell: 0,
+                    geuebt: 0
                 },
             ]
         );
@@ -507,6 +537,45 @@ mod tests {
         assert_eq!(z[2]["schnell"], true);
         let u = ueben(&v).unwrap();
         assert_eq!((u[0].mal, u[0].mit_loesung, u[0].schnell), (1, 0, 1));
+    }
+
+    /// UI5b: practising writes a line; right from memory moves the word back, twice in a row takes
+    /// it out, a miss or a new mistake starts over.
+    #[test]
+    fn practising_moves_words_back_and_out() {
+        let (_d, v) = vault();
+        let geuebt = |w: &str, gewusst| Ereignis::WortGeuebt {
+            richtig: w.into(),
+            gewusst,
+        };
+        eintragen(&v, &fehler("Stopuhr", "Stoppuhr", false)).unwrap();
+        eintragen(&v, &fehler("Stopuhr", "Stoppuhr", false)).unwrap();
+        eintragen(&v, &fehler("dan", "dann", false)).unwrap();
+        let reihe = |v: &Vault| {
+            ueben(v)
+                .unwrap()
+                .into_iter()
+                .map(|w| (w.richtig, w.geuebt))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reihe(&v), [("Stoppuhr".into(), 0), ("dann".into(), 0)]);
+        eintragen(&v, &geuebt(" Stoppuhr ", true)).unwrap();
+        let z = &zeilen(&v)[3];
+        assert_eq!(
+            (&z["art"], &z["richtig"], &z["gewusst"]),
+            (&"wort_geuebt".into(), &"Stoppuhr".into(), &true.into())
+        );
+        assert_eq!(reihe(&v), [("dann".into(), 0), ("Stoppuhr".into(), 1)]);
+        // A miss starts over.
+        eintragen(&v, &geuebt("Stoppuhr", false)).unwrap();
+        assert_eq!(reihe(&v), [("Stoppuhr".into(), 0), ("dann".into(), 0)]);
+        eintragen(&v, &geuebt("Stoppuhr", true)).unwrap();
+        eintragen(&v, &geuebt("Stoppuhr", true)).unwrap();
+        assert_eq!(reihe(&v), [("dann".into(), 0)]);
+        // Written wrong again: back in the list, from the start.
+        eintragen(&v, &fehler("Stopuhr", "Stoppuhr", true)).unwrap();
+        assert_eq!(reihe(&v), [("Stoppuhr".into(), 0), ("dann".into(), 0)]);
+        assert!(eintragen(&v, &geuebt(" ", true)).is_err());
     }
 
     #[test]

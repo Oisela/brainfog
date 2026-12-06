@@ -2118,6 +2118,7 @@ pub fn run() {
             schreiben_auftrag::schreiben_auftrag_texte,
             schreiben_auftrag::schreiben_ueben,
             schreiben_auftrag::schreiben_fehler,
+            schreiben_auftrag::schreiben_geuebt,
             schreiben_auftrag::schreiben_wort_vorschlag,
             schreiben_auftrag::schreiben_schnell_an,
             schreiben_auftrag::schreiben_punkte_vorschlagen,

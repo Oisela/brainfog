@@ -71,10 +71,10 @@ describe("Auftrag und Üben am Rand", () => {
     expect(grenzenText(300, null)).toBe("mindestens 300 Wörter ohne Literaturverzeichnis");
     expect(grenzenText(null, null)).toBeNull();
     expect(faelligWort("2027-01-25")).toBe("25. 1. 2027");
-    expect(malText({ falsch: "a", richtig: "b", mal: 2, mit_loesung: 1, schnell: 0 })).toBe("2 mal, 1 mal mit Lösung");
-    expect(malText({ falsch: "a", richtig: "b", mal: 1, mit_loesung: 0, schnell: 2 })).toBe("1 mal, 2 mal im Schnell-Modus");
-    expect(malText({ falsch: "a", richtig: "b", mal: 0, mit_loesung: 0, schnell: 1 })).toBe("1 mal im Schnell-Modus");
-    expect(malText({ falsch: "a", richtig: "b", mal: 3, mit_loesung: 0, schnell: 0 })).toBe("3 mal");
+    expect(malText({ falsch: "a", richtig: "b", mal: 2, mit_loesung: 1, schnell: 0, geuebt: 0 })).toBe("2 mal, 1 mal mit Lösung");
+    expect(malText({ falsch: "a", richtig: "b", mal: 1, mit_loesung: 0, schnell: 2, geuebt: 0 })).toBe("1 mal, 2 mal im Schnell-Modus");
+    expect(malText({ falsch: "a", richtig: "b", mal: 0, mit_loesung: 0, schnell: 1, geuebt: 0 })).toBe("1 mal im Schnell-Modus");
+    expect(malText({ falsch: "a", richtig: "b", mal: 3, mit_loesung: 0, schnell: 0, geuebt: 0 })).toBe("3 mal");
   });
 
   it("shows every point with where it stands, and the count of the app for the limits", async () => {
@@ -151,8 +151,8 @@ describe("Auftrag und Üben am Rand", () => {
     await zeige(
       <UebenListe
         liste={[
-          { falsch: "stopuhr", richtig: "stoppuhr", mal: 3, mit_loesung: 0, schnell: 0 },
-          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0 },
+          { falsch: "stopuhr", richtig: "stoppuhr", mal: 3, mit_loesung: 0, schnell: 0, geuebt: 0 },
+          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0, geuebt: 0 },
         ]}
       />,
     );
@@ -169,8 +169,8 @@ describe("Auftrag und Üben am Rand", () => {
     await zeige(
       <UebenListe
         liste={[
-          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0 },
-          { falsch: "stopuhr", richtig: "Stoppuhr", mal: 1, mit_loesung: 0, schnell: 0 },
+          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0, geuebt: 0 },
+          { falsch: "stopuhr", richtig: "Stoppuhr", mal: 1, mit_loesung: 0, schnell: 0, geuebt: 0 },
         ]}
       />,
     );
@@ -194,5 +194,17 @@ describe("Auftrag und Üben am Rand", () => {
     expect(per("ueben-ende")!.textContent).toBe("1 von 2 richtig geschrieben.");
     await klick(knopf("Zur Liste"));
     expect(ziel.querySelectorAll('[data-testid="ueben-wort"]')).toHaveLength(2);
+    // UI5b: every check goes into the log, the right word as it was shown.
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_geuebt", { richtig: "dann", gewusst: true });
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_geuebt", { richtig: "Stoppuhr", gewusst: false });
+  });
+
+  it("says how often a word was practised right, and asks for the list again at the end (UI5b)", async () => {
+    const neu = vi.fn();
+    await zeige(<UebenListe liste={[{ falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 0, schnell: 0, geuebt: 1 }]} onGeuebt={neu} />);
+    expect(ziel.querySelector('[data-testid="ueben-wort"]')!.textContent).toContain("1 mal richtig geübt");
+    await klick(knopf("Jetzt üben"));
+    await klick(knopf("Aufhören"));
+    expect(neu).toHaveBeenCalledTimes(1);
   });
 });

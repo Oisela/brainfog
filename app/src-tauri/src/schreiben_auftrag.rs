@@ -102,6 +102,13 @@ pub fn schreiben_fehler(
     schreiben::eintragen(&vault, &e).map_err(fehler)
 }
 
+/// One word asked in „Üben“ (`wort_geuebt` in the log, UI5b): right from memory or not.
+#[tauri::command]
+pub fn schreiben_geuebt(app_state: State<'_, AppState>, richtig: String, gewusst: bool) -> Result<(), String> {
+    let vault = aktueller_vault(&app_state)?;
+    schreiben::eintragen(&vault, &Ereignis::WortGeuebt { richtig, gewusst }).map_err(fehler)
+}
+
 /// He switched the stage „Schnell“ on for this text (`schnell_an` in the log, SW2).
 #[tauri::command]
 pub fn schreiben_schnell_an(app_state: State<'_, AppState>, notiz: String) -> Result<(), String> {

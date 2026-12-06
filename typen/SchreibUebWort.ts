@@ -8,4 +8,8 @@ export type SchreibUebWort = { falsch: string, richtig: string, mal: number, mit
 /**
  * How often the coach put it right itself in the stage „Schnell“; not in `mal` (SW2).
  */
-schnell: number, };
+schnell: number, 
+/**
+ * Right from memory in „Üben“ in a row since the last time it was written wrong (UI5b).
+ */
+geuebt: number, };
