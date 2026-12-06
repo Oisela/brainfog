@@ -3300,8 +3300,10 @@ fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
 /// PA11: a block of the tutor asks the log of the board eight times, most of them for the last
 /// event of a kind. Measured in release on a log of 5000 board events and 20000 other lines:
 /// 8.2 ms per call when each call copied the events, 2.0 ms looking at them in place; this test
-/// (5000 events only) takes 0.45 ms. Debug builds say nothing, so only release is held to the
-/// limit (5 ms per call, the limit of the card).
+/// (5000 events only) takes 0.45 ms in release, about 1 ms in debug. The lookup is compared with
+/// copying the events in the same run (at least three times faster, so a machine's speed does not
+/// matter) and held to the limit of the card (5 ms per call), so a fall back to
+/// copying the log shows up in a plain `cargo test` too.
 #[test]
 fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
     let (d, v) = beispiel();
@@ -3332,15 +3334,24 @@ fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
     }
     let je = t.elapsed() / n;
     eprintln!("PA11 lauf bei 5000 Ereignissen: {je:?} je Aufruf");
-    if !cfg!(debug_assertions) {
-        assert!(je < std::time::Duration::from_millis(5), "{je:?}");
+    // The old way, in the same run on the same machine: copying the events of the board.
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        protokoll::lesen(&v, Some(&b.id)).unwrap();
     }
+    let kopie = t.elapsed() / n;
+    eprintln!("PA11 mit Kopie: {kopie:?} je Aufruf");
+    assert!(
+        je * 3 < kopie,
+        "looking up {je:?} is not far below copying {kopie:?}"
+    );
+    assert!(je < std::time::Duration::from_millis(5), "{je:?}");
 }
 
 /// PA9: one change of a board with 150 tiles: the append and the state it gives back, and the
-/// state alone. Measured in release (150 tiles, 5000 other session events): 0.8 ms to read,
-/// 1.2 ms to append and read, 18 KB of JSON to the surface. The card allows 10 ms, so nothing
-/// is cached; debug builds are slower and say nothing, so only release is held to the limit.
+/// state alone. Measured in release (150 tiles, nothing else in the log): 0.8 ms to read,
+/// 1.2 ms to append and read, 18 KB of JSON to the surface (debug: 2.5 and 3.3 ms). The card
+/// allows 10 ms, so nothing is cached; the same 10 ms hold in debug (2.5 and 3.3 ms there).
 #[test]
 fn a_change_of_a_board_with_150_tiles_is_fast() {
     let (_d, v) = beispiel();
@@ -3377,11 +3388,9 @@ fn a_change_of_a_board_with_150_tiles_is_fast() {
     }
     let anhaengen_je = t.elapsed() / n;
     eprintln!("PA9 150 Kacheln: lesen {lesen_je:?}, anhängen und lesen {anhaengen_je:?}");
-    if !cfg!(debug_assertions) {
-        let grenze = std::time::Duration::from_millis(10);
-        assert!(
-            lesen_je < grenze && anhaengen_je < grenze,
-            "{lesen_je:?} {anhaengen_je:?}"
-        );
-    }
+    let grenze = std::time::Duration::from_millis(10);
+    assert!(
+        lesen_je < grenze && anhaengen_je < grenze,
+        "{lesen_je:?} {anhaengen_je:?}"
+    );
 }

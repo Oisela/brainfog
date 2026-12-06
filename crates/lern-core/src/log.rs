@@ -895,41 +895,47 @@ mod tests {
         assert_eq!(read_all(d).unwrap().events.last().unwrap()["art"], "h");
     }
 
-    /// PA4, measured: the cost of a read after one appended event. Run with
-    /// `cargo test -p lern-core --release log::tests::read_after_append_time -- --ignored --nocapture`.
+    /// PA4: a read after one appended event, on a log of 20 000 events, against reading every
+    /// file again (`ohne_puffer`) in the same run: at least three times faster, so a machine's
+    /// speed does not matter and reading everything again after each append turns this red.
+    /// Release is also held to 10 ms.
     #[test]
-    #[ignore = "measures time"]
-    fn read_after_append_time() {
-        for n in [2_000_usize, 20_000, 100_000] {
-            let dir = tempfile::tempdir().unwrap();
-            let d = dir.path();
-            let evs: Vec<Event> = (0..n)
-                .map(|i| {
-                    event(json!({"art": "review", "karte": format!("K{i}"), "note": 3,
-                        "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00",
-                            1 + i / 3000 % 28, i / 120 % 24, i / 2 % 60, i % 60)}))
-                })
-                .collect();
-            append_many(d, "pc", evs).unwrap();
-            let t0 = std::time::Instant::now();
+    fn read_after_append_is_fast() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let evs: Vec<Event> = (0..20_000_usize)
+            .map(|i| {
+                event(json!({"art": "review", "karte": format!("K{i}"), "note": 3,
+                    "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00",
+                        1 + i / 3000 % 28, i / 120 % 24, i / 2 % 60, i % 60)}))
+            })
+            .collect();
+        append_many(d, "pc", evs).unwrap();
+        drop(read_shared(d).unwrap());
+        let mut summe = std::time::Duration::ZERO;
+        let mut neu = std::time::Duration::ZERO;
+        for i in 0..20 {
+            append(
+                d,
+                "pc",
+                event(json!({"art": "review", "t": format!("2026-12-01T10:00:{i:02}+01:00")})),
+            )
+            .unwrap();
+            let t = std::time::Instant::now();
             drop(read_shared(d).unwrap());
-            let erst = t0.elapsed();
-            let mut summe = std::time::Duration::ZERO;
-            for i in 0..20 {
-                append(
-                    d,
-                    "pc",
-                    event(json!({"art": "review", "t": format!("2026-12-01T10:00:{i:02}+01:00")})),
-                )
-                .unwrap();
-                let t = std::time::Instant::now();
-                drop(read_shared(d).unwrap());
-                summe += t.elapsed();
-            }
-            println!(
-                "{n} events: first read {erst:?}, read after an append {:?} (mean of 20)",
-                summe / 20
-            );
+            summe += t.elapsed();
+            let t = std::time::Instant::now();
+            drop(ohne_puffer(d));
+            neu += t.elapsed();
+        }
+        let (je, voll) = (summe / 20, neu / 20);
+        eprintln!("PA4 nach Anhängen: {je:?}, alles neu lesen: {voll:?}");
+        assert!(
+            je * 3 < voll,
+            "{je:?} is not far below reading all again {voll:?}"
+        );
+        if !cfg!(debug_assertions) {
+            assert!(je < std::time::Duration::from_millis(10), "{je:?}");
         }
     }
 
