@@ -108,3 +108,11 @@
   justify-content: space-between;
   gap: var(--s3);
 }
+
+/* UI3: "Vergessenes holen" and "Schluss für heute" as one group on the right. */
+.heute-kopf-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  justify-content: flex-end;
+}

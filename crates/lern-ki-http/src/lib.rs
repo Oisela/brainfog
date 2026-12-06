@@ -33,6 +33,7 @@ mod panel;
 mod probe;
 mod schreiben;
 mod sse;
+mod vorlesung;
 
 pub use abruf::{hole, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, zug_aus, Anbieter};
@@ -91,6 +92,7 @@ pub use schreiben::{
     SCHREIBEN_WOERTER_MAX_TOKENS,
 };
 pub use sse::{Sammler, Vorab};
+pub use vorlesung::{abschnitte_anfrage, abschnitte_erstellen, Gegliedert, ABSCHNITTE_MAX_TOKENS};
 
 pub const API_URL: &str = "https://api.anthropic.com";
 pub const API_VERSION: &str = "2026-10-21";

@@ -999,7 +999,7 @@ mod tests {
         f.fach("F4", "Vorbei", "datum: 2026-10-01\n");
         f.fach("F5", "Heute", "datum: 2026-11-01\n");
         f.fach("F6", "Auch ohne", "");
-        f.fach("F7", "Ohne Termin", "prof: Pichler\n");
+        f.fach("F7", "Ohne Termin", "prof: Beispiel\n");
         let u = f.uebersicht("2026-11-01");
         assert_eq!(ids(&u), ["F5", "F3", "F2", "F7", "F4", "F6", "F1"]);
     }
@@ -1009,7 +1009,7 @@ mod tests {
         let f = fixture();
         f.fach("F1", "Schwarze Löcher", "");
         f.fach("F2", "Termin", "datum: 2026-12-01\n");
-        f.fach("F3", "Prüfer", "prof: Pichler\n");
+        f.fach("F3", "Prüfer", "prof: Beispiel\n");
         f.fach("F4", "Vertippt", "datum: 13.11.\n");
         f.fach("F5", "Vorbei", "datum: 2026-10-01\n");
         f.fach("F6", "Altprüfung", "");
@@ -1579,12 +1579,12 @@ kapitel_titel: '  '
     #[test]
     fn exam_details_come_along_and_a_subject_without_them_has_none() {
         let f = fixture();
-        f.fach("F1", "Analysis", "prof: Pichler\n");
+        f.fach("F1", "Analysis", "prof: Beispiel\n");
         f.fach("F2", "Yoga", "");
         let u = faecher(&f.vault, day("2026-01-01")).unwrap();
         let von = |t: &str| u.faecher.iter().find(|x| x.titel == t).unwrap();
         let a = von("Analysis").angaben.as_ref().unwrap();
-        assert_eq!(a.prof.as_deref(), Some("Pichler"));
+        assert_eq!(a.prof.as_deref(), Some("Beispiel"));
         assert_eq!(von("Yoga").angaben, None);
         let json = serde_json::to_value(von("Yoga")).unwrap();
         assert!(json.get("angaben").is_none());

@@ -257,4 +257,36 @@ mod tests {
             )
             .is_err());
     }
+
+    /// K6: with a big log of the whiteboards (many boards, many events) the Zettel is still made
+    /// in a moment, from the shared log, and says the same as for the small one.
+    #[test]
+    fn the_zettel_is_fast_with_a_large_whiteboard_log() {
+        let (_d, w) = beispiel();
+        w.vault().set_device("test").unwrap();
+        let klein = json(&w.cortex_zettel(THEMA, None).unwrap());
+        let events: Vec<_> = (0..40_000)
+            .map(|i| {
+                let serde_json::Value::Object(m) = json!({
+                    "art": "wb_schritt", "brett": format!("b{}", i % 40), "plan": "p",
+                    "schritt": i % 7,
+                    "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00", 1 + i / 2000 % 28, i / 90 % 24, i / 2 % 60, i % 60)
+                }) else {
+                    unreachable!()
+                };
+                m
+            })
+            .collect();
+        lern_core::log::append_many(&w.vault().path(protokoll::ORDNER), "test", events).unwrap();
+        w.cortex_zettel(THEMA, None).unwrap();
+        let t = std::time::Instant::now();
+        for _ in 0..3 {
+            w.cortex_zettel(THEMA, None).unwrap();
+        }
+        let je = t.elapsed() / 3;
+        // Generous on purpose (slow CI, debug build); copying the log four times was the cost.
+        assert!(je < std::time::Duration::from_secs(1), "{je:?}");
+        let gross = json(&w.cortex_zettel(THEMA, None).unwrap());
+        assert_eq!(gross["zettel"], klein["zettel"]);
+    }
 }

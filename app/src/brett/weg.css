@@ -37,26 +37,59 @@
   border-radius: 8px;
   pointer-events: none;
 }
-.weg-nummer {
+/* UI1: the row above a tile of the way: number, title, exam mark. It sits in the gap above the
+   tile, never on its corner. In the overview (`.ueberblick`, fern.ts) its font grows against the
+   zoom (--kam-k, BrettFlaeche), so the way stays readable when the tiles are not. */
+.weg-kopf {
   position: absolute;
-  transform: translate(-50%, -50%);
-  min-width: 24px;
-  height: 24px;
+  transform: translateY(-100%);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  box-sizing: border-box;
+  padding-bottom: var(--s-fein);
+  /* The menu of the tile above ends in the same gap, at the right: leave it its room. */
+  max-width: calc(var(--weg-b) * 0.6);
+  white-space: nowrap;
+  font-size: var(--brett-schrift-klein);
+  line-height: 1.4;
+  pointer-events: none;
+}
+.brett-welt.ueberblick :is(.weg-kopf, .weg-platzhalter) {
+  font-size: calc(var(--t-s) / var(--kam-k, 1));
+}
+/* The grown row is higher than the gap between two tiles: its own ground keeps it readable. */
+.brett-welt.ueberblick .weg-kopf {
+  max-width: var(--weg-b);
+  padding: 0 0.3em 0 0;
+  background: var(--paper);
+  border-radius: 0.7em;
+}
+.weg-nummer {
+  flex: none;
+  min-width: 1.4em;
+  height: 1.4em;
+  padding: 0 0.3em;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: 0.7em;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: var(--brett-schrift-klein);
   font-weight: 600;
-  pointer-events: none;
 }
 .weg-nummer[data-zustand="kommt"],
 .weg-nummer[data-zustand="war_dran"] {
   background: var(--paper);
   color: var(--muted);
   border: 1px solid var(--rule-stark);
+}
+.weg-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }
 .weg-marke {
   position: absolute;
@@ -78,14 +111,11 @@
 }
 /* KW10: the topic came up often in past exams; a small mark beside the number. */
 .weg-pruefung {
-  position: absolute;
-  transform: translateY(-130%);
+  flex: none;
   padding: 0 var(--s1);
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: var(--brett-schrift-klein);
-  pointer-events: none;
 }
 /* KW3: the menu of a big tile, under its bottom right corner. */
 .weg-menue {
@@ -96,4 +126,21 @@
   align-items: center;
   pointer-events: auto;
   font-size: var(--brett-schrift-klein);
+}
+/* UI1: one row that fits the gap between two tiles: the words never wrap (the menu is as wide
+   as its content, however little room is left of its anchor), the buttons are low. */
+.weg-menue {
+  width: max-content;
+  white-space: nowrap;
+}
+.weg-menue button {
+  min-height: 0;
+  padding: var(--s-fein) var(--s2);
+  font-size: var(--t-s);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+/* In the overview only the way shows: no menus and script lines under tiles too small to read. */
+.brett-welt.ueberblick :is(.weg-menue, .weg-skript) {
+  display: none;
 }

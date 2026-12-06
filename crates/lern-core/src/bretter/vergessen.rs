@@ -71,7 +71,7 @@ pub(crate) fn waehle(kandidaten: Vec<Kandidat>, heute: NaiveDate) -> Vec<Vergess
 pub(crate) fn zuletzt(vault: &Vault) -> Result<HashMap<String, NaiveDate>> {
     let mut thema_von: HashMap<String, String> = HashMap::new();
     let mut aus: HashMap<String, NaiveDate> = HashMap::new();
-    for e in protokoll::lesen(vault, None)? {
+    for e in protokoll::lesen_ref(vault, None)?.iter() {
         let Some(tag) = e
             .get("t")
             .and_then(Value::as_str)

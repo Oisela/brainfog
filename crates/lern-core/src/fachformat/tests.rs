@@ -355,8 +355,8 @@ fn past_exams_carry_assessment_state_and_place_in_plan() {
     use crate::angaben::ProfStand;
     use crate::plan::{FachWoche, Hintergrund, Plan, Posten, Weitere, Woche};
     let f = vault();
-    setze_pruefer(&f.v, &f.fach.to_string(), "Pichler").unwrap();
-    let (a, _) = altpruefung(&f, "WS 24", "Pichler", "");
+    setze_pruefer(&f.v, &f.fach.to_string(), "Beispiel").unwrap();
+    let (a, _) = altpruefung(&f, "WS 24", "Beispiel", "");
     let (b, _) = altpruefung(&f, "SS 24", "Mayer", "unberuehrt: true\n");
     let (ki, _) = datei(
         &f,
@@ -419,10 +419,10 @@ fn past_exams_carry_assessment_state_and_place_in_plan() {
 #[test]
 fn keeping_back_is_a_proposal_until_confirmed() {
     let f = vault();
-    let (a, pa) = altpruefung(&f, "WS 24", "Pichler", "");
-    let (b, pb) = altpruefung(&f, "SS 24", "Pichler", "");
-    let (c, pc) = altpruefung(&f, "WS 23", "Pichler", "");
-    let (schon, _) = altpruefung(&f, "SS 23", "Pichler", "unberuehrt: true\n");
+    let (a, pa) = altpruefung(&f, "WS 24", "Beispiel", "");
+    let (b, pb) = altpruefung(&f, "SS 24", "Beispiel", "");
+    let (c, pc) = altpruefung(&f, "WS 23", "Beispiel", "");
+    let (schon, _) = altpruefung(&f, "SS 23", "Beispiel", "unberuehrt: true\n");
     let unberuehrt = |p: &PathBuf| {
         Pruefung::from_document(&frontmatter::read(p).unwrap())
             .unwrap()
@@ -494,7 +494,7 @@ fn learning_material_lists_sheets_exams_and_plan_files_with_decisions() {
     use crate::plan::{FachWoche, Hintergrund, Plan, Posten, Weitere, Woche};
     let f = vault();
     let (blatt, _) = datei(&f, "pruefungen", BLATT);
-    let (alt, _) = altpruefung(&f, "WS 24", "Pichler", "");
+    let (alt, _) = altpruefung(&f, "WS 24", "Beispiel", "");
     datei(
         &f,
         "pruefungen",

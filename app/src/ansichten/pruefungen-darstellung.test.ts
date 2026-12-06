@@ -313,14 +313,14 @@ describe("ignoriertText", () => {
 describe("Einschätzung einer Altprüfung", () => {
   const e = (prof: "aktuell" | "anderer" | "ohne_angabe" | "aktuell_fehlt") => ({
     prof,
-    aktueller_prof: prof === "anderer" ? "Pichler" : null,
+    aktueller_prof: prof === "anderer" ? "Beispiel" : null,
     alter_jahre: null,
     gewicht: null,
   });
 
   it("names the examiner against the current one", () => {
-    expect(profText({ prof: "Pichler", einschaetzung: e("aktuell") })).toBe("Vom aktuellen Prof (Pichler)");
-    expect(profText({ prof: "Mayer", einschaetzung: e("anderer") })).toContain("aktuell prüft Pichler");
+    expect(profText({ prof: "Beispiel", einschaetzung: e("aktuell") })).toBe("Vom aktuellen Prof (Beispiel)");
+    expect(profText({ prof: "Mayer", einschaetzung: e("anderer") })).toContain("aktuell prüft Beispiel");
     expect(profText({ prof: "Mayer", einschaetzung: e("aktuell_fehlt") })).toContain("unter Bearbeiten");
     expect(profText({ prof: null, einschaetzung: e("ohne_angabe") })).toBe("Prof nicht bekannt");
     expect(profText({ prof: "Mayer" })).toBe("Von Mayer");
