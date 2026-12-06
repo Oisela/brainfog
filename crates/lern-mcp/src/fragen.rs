@@ -69,6 +69,7 @@ impl Werkzeuge {
             ("urteil", &e["urteil"]),
             ("punkt", &e["punkt"]),
             ("text", &e["text"]),
+            ("thema", &e["thema"]),
         ]);
         let _sperre = self.sperre(w)?;
         protokoll::schreibe(&self.vault, ev, chrono::Local::now().fixed_offset())

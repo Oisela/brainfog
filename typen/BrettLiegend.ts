@@ -23,7 +23,7 @@ export type BrettLiegend = { wer: Wer, schritt?: number, id: string, farbe?: Far
 /**
  * Shown when the PDF is not on this device.
  */
-text: string, x: number, y: number, b: number, h: number, } | { "art": "bild", pfad: string, text?: string, x: number, y: number, b: number, h: number, } | { "art": "frage", text: string, optionen: Array<BrettOption>, richtig: Array<number>, x: number, y: number, b: number, h: number, } | { "art": "rechnung", x: number, y: number, zeilen: Array<BrettRechenzeile>, titel?: string, b?: number, } | { "art": "graph", funktionen: Array<BrettFunktion>, x_achse: BrettAchse, y_achse: BrettAchse, titel?: string, 
+text: string, x: number, y: number, b: number, h: number, } | { "art": "bild", pfad: string, text?: string, x: number, y: number, b: number, h: number, } | { "art": "frage", text: string, optionen: Array<BrettOption>, richtig: Array<number>, frage?: string, x: number, y: number, b: number, h: number, } | { "art": "rechnung", x: number, y: number, zeilen: Array<BrettRechenzeile>, titel?: string, b?: number, } | { "art": "graph", funktionen: Array<BrettFunktion>, x_achse: BrettAchse, y_achse: BrettAchse, titel?: string, 
 /**
  * The name of the variable in the expressions, `x` without it.
  */

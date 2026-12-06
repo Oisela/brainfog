@@ -238,6 +238,10 @@ pub fn zettel(
     if let Some(h) = &tab.holen {
         text.push_str(&format!("Kacheln zum Holen: {h}\n"));
     }
+    // KW13: along `folgt_aus` the earliest premise that does not sit, where it caught.
+    if let Some(u) = &tab.ursache {
+        text.push_str(&format!("Ursache vermutlich: {u}\n"));
+    }
     if let Some(g) = geplant_zeile(vault, jetzt.date_naive(), id) {
         text.push_str(&format!("Geplant: {g}\n"));
     }
@@ -625,5 +629,57 @@ mod tests {
         }
         let mit = vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
         assert!(mit.contains("Hakte: Frage 1a: „Warum diskret?“"), "{mit}");
+    }
+
+    /// KW13: where the topic caught and a chain of three statements lies under it, the slip names
+    /// the earliest premise that does not sit; without the catch, or without a chain, no line.
+    #[test]
+    fn the_slip_names_the_likely_cause_along_the_chain_where_the_topic_caught() {
+        let (_d, v) = vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let cortex = fach_mit_themen(&v, &["Fock-Zustände", "Kohärente Zustände"]);
+        let themen = protokoll::themen_des_cortex(&v, &cortex).unwrap();
+        let fock = themen.iter().find(|t| t.titel == "Fock-Zustände").unwrap();
+        let (a, b, c) = (Id::new(), Id::new(), Id::new());
+        let koh = themen
+            .iter()
+            .find(|t| t.titel == "Kohärente Zustände")
+            .unwrap();
+        let knoten = |id: Id, titel: &str, thema: &str, folgt: Option<Id>| {
+            let folgt = folgt.map_or(String::new(), |f| format!("folgt_aus: [[{f}]]\n"));
+            fs::create_dir_all(v.root().join("knoten")).unwrap();
+            fs::write(
+                v.root().join(format!("knoten/{id}.md")),
+                format!(
+                    "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {titel}\nart: begriff\nthemen: [{}]\n{folgt}---\n",
+                    thema
+                ),
+            )
+            .unwrap();
+        };
+        // The two premises belong to another topic: only the last statement is the topic's own.
+        knoten(a, "Grundgesetz", &koh.id, None);
+        knoten(b, "Zwischenschritt", &koh.id, Some(a));
+        knoten(c, "Folgerung", &fock.id, Some(b));
+        let hint = || vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
+        // The chain alone, no catch: no line.
+        assert!(!hint().contains("Ursache vermutlich"), "{}", hint());
+        for (art, extra) in [
+            ("wb_plan", json!({"thema": fock.id})),
+            (
+                "wb_nebenkachel",
+                json!({"sorte": "frage", "nummer": "1a", "text": "Warum?"}),
+            ),
+        ] {
+            let mut m = extra.as_object().unwrap().clone();
+            m.insert("art".into(), art.into());
+            m.insert("brett".into(), "b1".into());
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        }
+        let mit = hint();
+        assert!(
+            mit.contains("Ursache vermutlich: Grundgesetz (noch kein Beleg)"),
+            "{mit}"
+        );
     }
 }

@@ -73,7 +73,7 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
         "gruppe" => &["x", "y", "b", "h", "titel"],
         "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
         "bild" => &["x", "y", "b", "h", "pfad", "text"],
-        "frage" => &["x", "y", "b", "h", "text", "optionen", "richtig"],
+        "frage" => &["x", "y", "b", "h", "text", "optionen", "richtig", "frage"],
         "rechnung" => &["x", "y", "b", "titel", "zeilen"],
         "graph" => &[
             "x",
@@ -312,11 +312,14 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// Multiple choice: `richtig` holds the index of the right answer, in the order of
-    /// `optionen`, as in `auswahl`.
+    /// `optionen`, as in `auswahl`. KW4: a check question of the tutor (`wb_frage`) lies as such a
+    /// card beside its tile; `frage` is its ID, and it is answered and judged as `wb_frage`.
     Frage {
         text: String,
         optionen: Vec<BrettOption>,
         richtig: Vec<usize>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        frage: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -480,6 +483,10 @@ pub struct Verbindung {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub seite: Option<Seite>,
+    /// VA2: the side of the start tile (`von`) the arrow leaves from; missing: as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub von_seite: Option<Seite>,
     pub wer: Wer,
 }
 
@@ -790,12 +797,11 @@ impl Zustand {
             return Ok(());
         }
         if let Some(&pos) = self.verbindung_pos.get(id) {
-            if let Some(k) = felder
-                .keys()
-                .find(|k| !["text", "richtung", "farbe", "seite"].contains(&k.as_str()))
-            {
+            if let Some(k) = felder.keys().find(|k| {
+                !["text", "richtung", "farbe", "seite", "von_seite"].contains(&k.as_str())
+            }) {
                 return Err(format!(
-                    "Bei einer Verbindung sind nur `text`, `richtung`, `farbe` und `seite` änderbar, nicht `{k}`."
+                    "Bei einer Verbindung sind nur `text`, `richtung`, `farbe`, `seite` und `von_seite` änderbar, nicht `{k}`."
                 ));
             }
             let v = self.verbindungen[pos].as_mut().expect("lying connection");
@@ -816,10 +822,15 @@ impl Zustand {
                 None => v.seite,
                 wert => wahl(wert, SEITE_FEHLER)?,
             };
+            let von_seite = match felder.get("von_seite") {
+                None => v.von_seite,
+                wert => wahl(wert, SEITE_FEHLER)?,
+            };
             v.text = text;
             v.richtung = richtung;
             v.farbe = farbe;
             v.seite = seite;
+            v.von_seite = von_seite;
             return Ok(());
         }
         Err(format!(
@@ -882,6 +893,7 @@ impl Zustand {
         let richtung = wahl(e.get("richtung"), RICHTUNG_FEHLER)?;
         let farbe = lesbare_farbe(e.get("farbe"));
         let seite = wahl(e.get("seite"), SEITE_FEHLER)?;
+        let von_seite = wahl(e.get("von_seite"), SEITE_FEHLER)?;
         self.vergeben.insert(id.to_string());
         self.verbindung_pos
             .insert(id.to_string(), self.verbindungen.len());
@@ -893,6 +905,7 @@ impl Zustand {
             richtung,
             farbe,
             seite,
+            von_seite,
             wer,
         }));
         Ok(())
@@ -1148,6 +1161,7 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             optionen,
             richtig,
             rahmen: r,
+            ..
         } => {
             rahmen(r)?;
             laenge("text", text, 1, MAX_FRAGE)?;
@@ -2473,12 +2487,14 @@ pub mod sprechen;
 mod stunde;
 pub mod ueberarbeiten;
 pub mod uebung;
+pub mod vergessen;
 pub mod vorab;
 pub mod vorbereitung;
 pub mod vorlagen;
 pub mod whiteboards;
 pub mod wirkt;
 pub mod zettel;
+pub mod zuege;
 pub use stunde::{der_stunde, fuer_tutor, gezeigt, kurz, neues_freies, neues_zum_thema, Wahl};
 
 #[cfg(test)]

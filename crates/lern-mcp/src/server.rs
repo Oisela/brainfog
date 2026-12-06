@@ -1107,6 +1107,12 @@ fn schlank(schema: &mut serde_json::Map<String, serde_json::Value>) {
     }
 }
 
+/// `wo_bin_ich` in the set `lernen` says the split view in short, to stay under the budget
+/// (KW9b); the whole set keeps where `lektion` and `pdf` come from, so Claude there does not
+/// guess (KB4). A test keeps `SPLIT_VOLL` inside the description.
+const SPLIT_VOLL: &str = "`app.split: true`: Fenster und Ansicht nebeneinander, dann kommt `app.lektion` aus der Ansicht und `app.pdf` aus dem Fenster, wenn es eines zeigt, sonst aus der Ansicht. `app.links`: was du mit `spalte: links` gelegt hast (`buehne`, `pdf`, `applet`, `buehne_wartet`; verdeckt ist die Ansicht nur mit `links.buehne`), die übrigen Felder meinen rechts.";
+const SPLIT_KURZ: &str = "`app.split: true`: Fenster und Ansicht nebeneinander; `app.links` ist, was du mit `spalte: links` gelegt hast, die übrigen Felder meinen rechts.";
+
 /// The tools of the set `lernen` (TE2, `--satz lernen`): learning, showing and the board, the
 /// tools the tutor in a chat needs. Building content, inbox, plan changes and the way back to
 /// the build stay in the whole set, which remains the default for Claude in claude.ai.
@@ -1191,6 +1197,13 @@ impl LernServer {
                 .map
                 .retain(|name, _| LERNEN.contains(&name.as_ref()));
             for r in tool_router.map.values_mut() {
+                if r.attr.name == "wo_bin_ich" {
+                    r.attr.description = r
+                        .attr
+                        .description
+                        .as_ref()
+                        .map(|d| d.replace(SPLIT_VOLL, SPLIT_KURZ).into());
+                }
                 let mut schema = (*r.attr.input_schema).clone();
                 schlank(&mut schema);
                 r.attr.input_schema = std::sync::Arc::new(schema);
@@ -2643,7 +2656,7 @@ impl LernServer {
 
     #[tool(
         name = "wo_bin_ich",
-        description = "Wo der Nutzer gerade in der App ist, in einem Aufruf und schnell genug für jede Runde: zu Beginn einer Begleitung und wann immer du nicht sicher bist. `app` meldet die App selbst, wenn sie auf diesem Rechner offen ist und sich in den letzten 5 Minuten gemeldet hat; sie hat Vorrang vor dem Raten aus `laufend`. Darin: die Ansicht (die Tutor-Seite heißt `tutor-seite`); `tutor` nur bei offenem Tutor-Fenster, dann meinen `pdf`, `lektion` und `buehne` nur dessen Inhalt (zeigt es die Lektionsliste, sind `lektion` und `buehne` leer); das offene PDF mit Seite; die Lektion mit Schritt, solange ihr Spieler oder ihre Startseite zu sehen ist; `buehne`, was das Fenster zeigt (Applet, Link, Tafel oder PDF als `{art, …}` mit der Seite, `null` nach dem Schließen); `buehne_wartet` (`{befehl, seit}`), der neueste Befehl, der auf sein „Zeigen“ wartet; `buehne_wartet: null` bei `app.t` ab dem `t` deines Befehls heißt gezeigt oder mit „Später“ verworfen, also nicht erneut senden (`app.t` ist der Zeitpunkt der Meldung, vergleiche mit `t` aus `zeige_*`). `app.applet`: das Applet, das er sieht, mit Live-Werten (`werte`, `preset`, `messwerte` nur, wenn er sie selbst sieht, `t`; nie geloggt); vor dem Erklären eines Applets hier lesen, das Aussehen zeigt `buehne_bild`. `app.split: true`: Fenster und Ansicht nebeneinander; `app.links` ist, was du mit `spalte: links` gelegt hast, die übrigen Felder meinen rechts. Zurückgehaltene Prüfung: das betroffene Feld (`pdf`, `buehne`, `buehne_wartet`) fehlt, statt des Namens steht `pdf_verdeckt: true`, `app.applet` ist `null`, vom Schritt steht nur `schritt.verdeckt` mit Grund. `laufend`: die offene Lektion (Titel, Fach, Thema, Stufe, Minuten seit Beginn und seit dem letzten Ereignis), leer, wenn die App keine oder eine andere zeigt; mit `schritt` (Nummer von `schritte`, Titel, Knoten, Applet mit Preset und Wette; fehlt in der Einleitung, bleibt nach dem letzten stehen, bis die App `ende` schreibt) und `eingaben` (seine Versuche dieser Sitzung). `schritt.tutor_sicht`: was du wissen darfst, vor seinem Versuch nur die Frage, danach auch Hinweise und Lösung, die er nicht unbedingt geöffnet hat (Versuche aller Sitzungen zählen; `versuch_aus_dieser_sitzung` sagt, woher). Was er geöffnet hat, steht in `geoeffnete_hinweise`; verrate nicht mehr, gib Hinweise in eigenen Worten und stufenweise. Ohne offene Lektion (beendet oder seit 2 Stunden still) sagt `weiter` wie „Heute“, wo es weitergeht; das heißt nicht, dass er lernt. `test_vault: true`: ein Test-Vault, nichts darin ist echt; sag ihm das vorher und halte keinen echten Lernstand fest. `uebung`: die laufende Übung (`brett` für alle Werkzeuge der Übung, `titel`, `blatt`, `teilaufgabe`, `loesungsblatt`, sobald es eines gibt); fehlt sie, läuft keine.",
+        description = "Wo der Nutzer gerade in der App ist, in einem Aufruf und schnell genug für jede Runde: zu Beginn einer Begleitung und wann immer du nicht sicher bist. `app` meldet die App selbst, wenn sie auf diesem Rechner offen ist und sich in den letzten 5 Minuten gemeldet hat; sie hat Vorrang vor dem Raten aus `laufend`. Darin: die Ansicht (die Tutor-Seite heißt `tutor-seite`); `tutor` nur bei offenem Tutor-Fenster, dann meinen `pdf`, `lektion` und `buehne` nur dessen Inhalt (zeigt es die Lektionsliste, sind `lektion` und `buehne` leer); das offene PDF mit Seite; die Lektion mit Schritt, solange ihr Spieler oder ihre Startseite zu sehen ist; `buehne`, was das Fenster zeigt (Applet, Link, Tafel oder PDF als `{art, …}` mit der Seite, `null` nach dem Schließen); `buehne_wartet` (`{befehl, seit}`), der neueste Befehl, der auf sein „Zeigen“ wartet; `buehne_wartet: null` bei `app.t` ab dem `t` deines Befehls heißt gezeigt oder mit „Später“ verworfen, also nicht erneut senden (`app.t` ist der Zeitpunkt der Meldung, vergleiche mit `t` aus `zeige_*`). `app.applet`: das Applet, das er sieht, mit Live-Werten (`werte`, `preset`, `messwerte` nur, wenn er sie selbst sieht, `t`; nie geloggt); vor dem Erklären eines Applets hier lesen, das Aussehen zeigt `buehne_bild`. `app.split: true`: Fenster und Ansicht nebeneinander, dann kommt `app.lektion` aus der Ansicht und `app.pdf` aus dem Fenster, wenn es eines zeigt, sonst aus der Ansicht. `app.links`: was du mit `spalte: links` gelegt hast (`buehne`, `pdf`, `applet`, `buehne_wartet`; verdeckt ist die Ansicht nur mit `links.buehne`), die übrigen Felder meinen rechts. Zurückgehaltene Prüfung: das betroffene Feld (`pdf`, `buehne`, `buehne_wartet`) fehlt, statt des Namens steht `pdf_verdeckt: true`, `app.applet` ist `null`, vom Schritt steht nur `schritt.verdeckt` mit Grund. `laufend`: die offene Lektion (Titel, Fach, Thema, Stufe, Minuten seit Beginn und seit dem letzten Ereignis), leer, wenn die App keine oder eine andere zeigt; mit `schritt` (Nummer von `schritte`, Titel, Knoten, Applet mit Preset und Wette; fehlt in der Einleitung, bleibt nach dem letzten stehen, bis die App `ende` schreibt) und `eingaben` (seine Versuche dieser Sitzung). `schritt.tutor_sicht`: was du wissen darfst, vor seinem Versuch nur die Frage, danach auch Hinweise und Lösung, die er nicht unbedingt geöffnet hat (Versuche aller Sitzungen zählen; `versuch_aus_dieser_sitzung` sagt, woher). Was er geöffnet hat, steht in `geoeffnete_hinweise`; verrate nicht mehr, gib Hinweise in eigenen Worten und stufenweise. Ohne offene Lektion (beendet oder seit 2 Stunden still) sagt `weiter` wie „Heute“, wo es weitergeht; das heißt nicht, dass er lernt. `test_vault: true`: ein Test-Vault, nichts darin ist echt; sag ihm das vorher und halte keinen echten Lernstand fest. `uebung`: die laufende Übung (`brett` für alle Werkzeuge der Übung, `titel`, `blatt`, `teilaufgabe`, `loesungsblatt`, sobald es eines gibt); fehlt sie, läuft keine.",
         annotations(
             title = "Wo bin ich",
             read_only_hint = true,
@@ -3348,7 +3361,7 @@ impl LernServer {
 
     #[tool(
         name = "kachel_hole",
-        description = "Holt eine alte Kachel aus dem Zettel („Kacheln zum Holen“: `von_brett`, `kachel`) als sandfarbene Kopie neben die Hauptkachel des Punkts. Nur in laufender Lektion. `trocken: true` prüft nur.",
+        description = "Holt eine alte Kachel aus dem Zettel („Kacheln zum Holen“: `von_brett`, `kachel`) als Kopie neben die Hauptkachel des Punkts. Nur in laufender Lektion.",
         input_schema = uebe_schema("kachel_hole"),
         annotations(
             title = "Alte Kachel holen",
@@ -3611,6 +3624,16 @@ mod tests {
             "{zeichen} Zeichen, etwa {} Token",
             zeichen / 4
         );
+        // KB4: only the set is short on the split view, the whole bridge keeps the detail.
+        let wo = |l: &[rmcp::model::Tool]| {
+            l.iter()
+                .find(|t| t.name == "wo_bin_ich")
+                .and_then(|t| t.description.clone())
+                .unwrap()
+                .to_string()
+        };
+        assert!(wo(&alle).contains(SPLIT_VOLL));
+        assert!(wo(&lernen).contains(SPLIT_KURZ) && !wo(&lernen).contains("links.buehne"));
         // The schemas lose only what says nothing to the model.
         let pdf = lernen.iter().find(|t| t.name == "zeige_pdf").unwrap();
         let schema = serde_json::Value::Object((*pdf.input_schema).clone());
