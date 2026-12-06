@@ -15,6 +15,7 @@ import {
   stimmeKosten,
   stimmeProbe,
   stimmenListe,
+  type BibliothekStimme,
   type HoerenWeg,
   type KetteStimmen,
   type SpracheStand,
@@ -160,7 +161,7 @@ export function SeiteSprache({
   const [probeLaeuft, setProbeLaeuft] = useState<"de" | "en" | null>(null);
   const [probeFehler, setProbeFehler] = useState<Partial<Record<"de" | "en", string>>>({});
   const [ketteStimmen, setKetteStimmen] = useState<KetteStimmen>(() => gemerkteKetteStimmen());
-  const [angebot, setAngebot] = useState<Partial<Record<"de" | "en", string[]>>>({});
+  const [angebot, setAngebot] = useState<Partial<Record<"de" | "en", BibliothekStimme[]>>>({});
 
   const [anfang] = useState(() => gemerkteRegeln());
   const [geduld, setGeduld] = useState<Geduld>(anfang?.geduld ?? STANDARD_REGELN.geduld);
@@ -234,8 +235,9 @@ export function SeiteSprache({
     };
   }, [stimme]);
 
-  function waehleStimme(sprache: "de" | "en", name: string) {
-    const neu = { ...ketteStimmen, [sprache]: name || undefined };
+  function waehleStimme(sprache: "de" | "en", id: string) {
+    const liste = [...(ketteStimmen[sprache] ? [ketteStimmen[sprache]] : []), ...(angebot[sprache] ?? [])];
+    const neu = { ...ketteStimmen, [sprache]: liste.find((s) => s.id === id) };
     setKetteStimmen(neu);
     merkeKetteStimmen(neu);
     melde(`kette-stimme-${sprache}`);
@@ -504,17 +506,18 @@ export function SeiteSprache({
               <GespeichertMarke zeile={`kette-stimme-${p.sprache}`} />
               <select
                 aria-label={`Stimme ${p.zeile}`}
-                value={ketteStimmen[p.sprache] ?? ""}
+                value={ketteStimmen[p.sprache]?.id ?? ""}
                 onChange={(e) => waehleStimme(p.sprache, e.target.value)}
                 data-testid={`sprache-stimme-${p.sprache}`}
               >
                 <option value="">{p.standard}</option>
                 {/* A chosen voice stays in the list even when the library does not send it this time. */}
-                {[...new Set([...(ketteStimmen[p.sprache] ? [ketteStimmen[p.sprache]!] : []), ...(angebot[p.sprache] ?? [])])]
-                  .filter((n) => n !== p.standard)
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      {n}
+                {[...(ketteStimmen[p.sprache] ? [ketteStimmen[p.sprache]!] : []), ...(angebot[p.sprache] ?? [])]
+                  .filter((s, i, alle) => s.name !== p.standard && alle.findIndex((t) => t.id === s.id) === i)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {/* A library voice can cost more than the default. */}
+                      {s.faktor !== 1 ? `${s.name} (×${String(s.faktor).replace(".", ",")})` : s.name}
                     </option>
                   ))}
               </select>

@@ -1159,7 +1159,8 @@ pub async fn stimme_sprich(
     }
     let quittung = ist_quittung.unwrap_or(false);
     state.messung.stimme_start(quittung);
-    let (name, code) = stimme_und_code(sprache.as_deref(), stimmen.as_ref());
+    let (wahl, code) = stimme_und_code(sprache.as_deref(), stimmen.as_ref());
+    let name = schluessel(&wahl);
     let beginn = std::time::Instant::now();
     let mut gemessen = seit_ms.map(|ms| (ms, satz.clone()));
     let messung = Arc::clone(&state.messung);
@@ -1215,7 +1216,7 @@ pub async fn stimme_sprich(
     }
     let vault = crate::aktueller_vault(&app_state)?;
     let client = elevenlabs(&app).await?;
-    let stimme = stimme_von(&client, &state, &name).await?;
+    let stimme = stimme_fertig(&client, &state, &wahl).await?;
     sprich_mit(
         &state.satz,
         satz.clone(),
@@ -1260,7 +1261,8 @@ pub async fn stimme_vorladen(
     if satz.is_empty() {
         return Ok(());
     }
-    let (name, code) = stimme_und_code(sprache.as_deref(), stimmen.as_ref());
+    let (wahl, code) = stimme_und_code(sprache.as_deref(), stimmen.as_ref());
+    let name = schluessel(&wahl);
     let schluessel = (name.clone(), satz.clone());
     if sperre(&state.vorrat).contains_key(&schluessel) {
         return Ok(());
@@ -1282,7 +1284,7 @@ pub async fn stimme_vorladen(
     let ergebnis: Result<Pcm16, String> = async {
         let vault = crate::aktueller_vault(&app_state)?;
         let client = elevenlabs(&app).await?;
-        let stimme = stimme_von(&client, &state, &name).await?;
+        let stimme = stimme_fertig(&client, &state, &wahl).await?;
         let mut pcm = Vec::new();
         client
             .sprich_bezahlt(&vault, &satz, &stimme, code, &mut |b: &[u8]| {
@@ -1321,18 +1323,42 @@ pub async fn stimme_vorladen(
 #[derive(Debug, Default, serde::Deserialize)]
 #[cfg_attr(not(feature = "sprache"), allow(dead_code))]
 pub struct KetteStimmen {
-    de: Option<String>,
-    en: Option<String>,
+    de: Option<lern_ki_http::Stimme>,
+    en: Option<lern_ki_http::Stimme>,
 }
 
+/// The chosen voice with its ID and rate as stored, or the default by name.
 #[cfg(feature = "sprache")]
-fn stimme_und_code(
-    sprache: Option<&str>,
-    stimmen: Option<&KetteStimmen>,
-) -> (String, &'static str) {
-    let s = stimmen.map(|s| (s.de.as_deref(), s.en.as_deref()));
+type Wahl = Result<Stimme, &'static str>;
+
+#[cfg(feature = "sprache")]
+fn stimme_und_code(sprache: Option<&str>, stimmen: Option<&KetteStimmen>) -> (Wahl, &'static str) {
+    let s = stimmen.map(|s| (s.de.as_ref(), s.en.as_ref()));
     let (de, en) = s.unwrap_or_default();
-    stimme_gewaehlt(sprache, de, en)
+    let (wahl, code) = stimme_gewaehlt(sprache, de, en);
+    (wahl.cloned(), code)
+}
+
+/// Key of a voice in the stores of sentences: the ID of a chosen one, the name of the default.
+#[cfg(feature = "sprache")]
+fn schluessel(wahl: &Wahl) -> String {
+    match wahl {
+        Ok(s) => s.id.clone(),
+        Err(name) => name.to_string(),
+    }
+}
+
+/// A chosen voice speaks by its stored ID, never by a new search for its name (#1331).
+#[cfg(feature = "sprache")]
+async fn stimme_fertig(
+    client: &ElevenLabs,
+    state: &LiveState,
+    wahl: &Wahl,
+) -> Result<Stimme, String> {
+    match wahl {
+        Ok(s) => Ok(s.clone()),
+        Err(name) => stimme_von(client, state, name).await,
+    }
 }
 
 /// The line for the log: from the end of his sentence to the tutor's first sound.
@@ -1370,8 +1396,9 @@ pub async fn stimme_vorbereiten(
 ) -> Result<(), String> {
     let vault = crate::aktueller_vault(&app_state)?;
     let client = elevenlabs(&app).await?;
-    let (name, _) = stimme_und_code(None, stimmen.as_ref());
-    let stimme = stimme_von(&client, &state, &name).await?;
+    let (wahl, _) = stimme_und_code(None, stimmen.as_ref());
+    let name = schluessel(&wahl);
+    let stimme = stimme_fertig(&client, &state, &wahl).await?;
     for satz in saetze {
         let satz = lern_core::bretter::block::sprechtext(&satz);
         if satz.is_empty() || sperre(&state.vorrat).contains_key(&(name.clone(), satz.clone())) {
@@ -1398,21 +1425,20 @@ pub async fn stimme_vorbereiten(
     Err(NICHT_EINGEBAUT.to_string())
 }
 
-/// Names of the library voices for `sprache` ("de" or "en") to choose from (#1331).
+/// Library voices for `sprache` ("de" or "en") to choose from, with ID and rate (#1331).
 #[cfg(feature = "sprache")]
 #[tauri::command]
-pub async fn stimmen_liste(app: tauri::AppHandle, sprache: String) -> Result<Vec<String>, String> {
+pub async fn stimmen_liste(app: tauri::AppHandle, sprache: String) -> Result<Vec<Stimme>, String> {
     let client = elevenlabs(&app).await?;
-    let liste = client
+    client
         .stimmen_liste(&sprache)
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(liste.into_iter().map(|s| s.name).collect())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn stimmen_liste(_sprache: String) -> Result<Vec<String>, String> {
+pub async fn stimmen_liste(_sprache: String) -> Result<Vec<lern_ki_http::Stimme>, String> {
     Err(NICHT_EINGEBAUT.to_string())
 }
 

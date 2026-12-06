@@ -48,21 +48,21 @@ pub fn stimme_fuer(sprache: Option<&str>) -> &'static str {
     }
 }
 
-/// The voice for the language with his choice from Einstellungen › Sprache (#1331), else the
-/// default; with the language code ElevenLabs gets.
-pub fn stimme_gewaehlt(
+/// The voice for the language: his choice from Einstellungen › Sprache (#1331), spoken by its
+/// stored ID and rate, or else the name of the default voice; with the language code ElevenLabs gets.
+pub fn stimme_gewaehlt<'a>(
     sprache: Option<&str>,
-    de: Option<&str>,
-    en: Option<&str>,
-) -> (String, &'static str) {
+    de: Option<&'a Stimme>,
+    en: Option<&'a Stimme>,
+) -> (Result<&'a Stimme, &'static str>, &'static str) {
     let standard = stimme_fuer(sprache);
     let (wahl, code) = if standard == STIMME_ENGLISCH {
         (en, "en")
     } else {
         (de, "de")
     };
-    let name = wahl.map(str::trim).filter(|n| !n.is_empty());
-    (name.unwrap_or(standard).to_string(), code)
+    let wahl = wahl.filter(|s| !s.id.trim().is_empty());
+    (wahl.ok_or(standard), code)
 }
 
 /// The voices of an answer of `/v1/shared-voices`, in its order.
@@ -131,7 +131,7 @@ impl std::fmt::Debug for ElevenLabs {
 }
 
 /// A voice of the library, ready to speak.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stimme {
     pub id: String,
     pub name: String,
@@ -190,9 +190,19 @@ impl ElevenLabs {
             .bibliothek(&[("search", name), ("page_size", "10")])
             .await?;
         let gesucht = name.to_lowercase();
-        stimmen_aus(&wert)
-            .into_iter()
-            .find(|v| v.name.to_lowercase().contains(&gesucht))
+        let stimmen = stimmen_aus(&wert);
+        // Names repeat in the shared library: an exact match before one that only contains it.
+        let genau = stimmen
+            .iter()
+            .position(|v| v.name.to_lowercase() == gesucht);
+        let teil = || {
+            stimmen
+                .iter()
+                .position(|v| v.name.to_lowercase().contains(&gesucht))
+        };
+        genau
+            .or_else(teil)
+            .map(|i| stimmen[i].clone())
             .ok_or_else(|| HttpFehler::Anfrage {
                 status: 404,
                 meldung: format!(
@@ -564,23 +574,59 @@ pub(crate) fn ws_netz(e: WsError) -> HttpFehler {
 mod tests {
     use super::*;
 
+    fn stimme(id: &str, name: &str) -> Stimme {
+        Stimme {
+            id: id.into(),
+            name: name.into(),
+            faktor: 2.0,
+        }
+    }
+
     #[test]
-    fn his_choice_wins_per_language_and_an_empty_one_is_the_default() {
-        let de = Some("Anna");
-        let en = Some("Tom");
-        assert_eq!(stimme_gewaehlt(None, de, en), ("Anna".to_string(), "de"));
+    fn his_choice_is_spoken_by_its_stored_id_and_an_empty_one_is_the_default() {
+        let anna = stimme("id-anna", "Anna");
+        let tom = stimme("id-tom", "Tom");
+        let leer = stimme(" ", "Tom");
         assert_eq!(
-            stimme_gewaehlt(Some("eng"), de, en),
-            ("Tom".to_string(), "en")
+            stimme_gewaehlt(None, Some(&anna), Some(&tom)),
+            (Ok(&anna), "de")
         );
         assert_eq!(
-            stimme_gewaehlt(Some("en"), de, Some("  ")),
-            (STIMME_ENGLISCH.to_string(), "en")
+            stimme_gewaehlt(Some("eng"), Some(&anna), Some(&tom)),
+            (Ok(&tom), "en")
         );
         assert_eq!(
-            stimme_gewaehlt(Some("de"), None, en),
-            (STIMME_DEUTSCH.to_string(), "de")
+            stimme_gewaehlt(Some("en"), None, Some(&leer)),
+            (Err(STIMME_ENGLISCH), "en")
         );
+        assert_eq!(
+            stimme_gewaehlt(Some("de"), None, Some(&tom)),
+            (Err(STIMME_DEUTSCH), "de")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_finds_its_exact_voice_before_one_that_only_contains_it() {
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut l, _) = hoerer.accept().await.unwrap();
+            let mut puffer = [0u8; 4096];
+            let _ = l.read(&mut puffer).await.unwrap();
+            let body = r#"{"voices":[{"voice_id":"x","name":"Annabelle","rate":3.0},{"voice_id":"a","name":"Anna","rate":1.5}]}"#;
+            let antwort = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            l.write_all(antwort.as_bytes()).await.unwrap();
+        });
+        let konfig = ElevenLabsKonfig {
+            basis_url: format!("http://{adresse}"),
+        };
+        let client = ElevenLabs::neu("k", konfig).unwrap();
+        let s = client.stimme_suchen("Anna").await.unwrap();
+        assert_eq!((s.id.as_str(), s.faktor), ("a", 1.5));
     }
 
     #[test]

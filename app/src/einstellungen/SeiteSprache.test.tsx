@@ -226,26 +226,36 @@ describe("SeiteSprache", () => {
     expect(JSON.parse(localStorage.getItem(LIVE_REGELN_KEY)!).aus_nach_s).toBe(60);
   });
 
-  it("offers the library voices of the chain per language and stores the choice at once (#1331)", async () => {
-    const stimme = { ...stimmeAttrappe(), liste: vi.fn(async (s: "de" | "en") => (s === "de" ? ["Anna", "Helmut Stieglbauer"] : ["Tom"])) };
+  it("offers the library voices of the chain per language and stores the choice with its ID at once (#1331)", async () => {
+    const anna = { id: "id-anna", name: "Anna", faktor: 1 };
+    // Names repeat in the library: two voices called Anna stay two choices.
+    const anna2 = { id: "id-anna-2", name: "Anna", faktor: 2 };
+    const tom = { id: "id-tom", name: "Tom", faktor: 1.5 };
+    const helmut = { id: "id-helmut", name: "Helmut Stieglbauer", faktor: 1 };
+    const stimme = { ...stimmeAttrappe(), liste: vi.fn(async (s: "de" | "en") => (s === "de" ? [anna, anna2, helmut] : [tom])) };
     await act(async () => root.render(<SeiteSprache api={modellApi(VOXTRAL_DA)} stimme={stimme} />));
     const de = ziel.querySelector<HTMLSelectElement>('[data-testid="sprache-stimme-de"]')!;
     const en = ziel.querySelector<HTMLSelectElement>('[data-testid="sprache-stimme-en"]')!;
-    // The default comes first and only once.
-    expect([...de.options].map((o) => o.textContent)).toEqual(["Helmut Stieglbauer", "Anna"]);
-    expect([...en.options].map((o) => o.textContent)).toEqual(["Michael C. Vincent", "Tom"]);
+    // The default comes first and only once; a dearer voice says so.
+    expect([...de.options].map((o) => o.textContent)).toEqual(["Helmut Stieglbauer", "Anna", "Anna (×2)"]);
+    expect([...en.options].map((o) => o.textContent)).toEqual(["Michael C. Vincent", "Tom (×1,5)"]);
     const setze = async (wahl: HTMLSelectElement, wert: string) =>
       act(async () => {
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(wahl, wert);
         wahl.dispatchEvent(new Event("change", { bubbles: true }));
       });
-    await setze(de, "Anna");
-    expect(JSON.parse(localStorage.getItem(KETTE_STIMMEN_KEY)!)).toEqual({ de: "Anna" });
-    // Read on every sentence, so the next one and the sample already use it.
-    expect(gemerkteKetteStimmen()).toEqual({ de: "Anna" });
-    await setze(en, "Tom");
+    await setze(de, "id-anna-2");
+    expect(JSON.parse(localStorage.getItem(KETTE_STIMMEN_KEY)!)).toEqual({ de: anna2 });
+    // Read on every sentence with its ID, so the next one and the sample already use exactly this voice.
+    expect(gemerkteKetteStimmen()).toEqual({ de: anna2 });
+    await setze(en, "id-tom");
     await setze(de, "");
-    expect(gemerkteKetteStimmen()).toEqual({ en: "Tom" });
+    expect(gemerkteKetteStimmen()).toEqual({ en: tom });
+  });
+
+  it("drops a stored voice without ID, so it never falls back to a search by name (#1331)", () => {
+    localStorage.setItem(KETTE_STIMMEN_KEY, JSON.stringify({ de: "Anna", en: { id: "", name: "Tom", faktor: 1 } }));
+    expect(gemerkteKetteStimmen()).toEqual({});
   });
 
   it("keeps the default voice alone when the library cannot be asked (#1331)", async () => {
