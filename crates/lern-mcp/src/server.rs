@@ -3290,7 +3290,7 @@ impl LernServer {
 
     #[tool(
         name = "kachel_hole",
-        description = "Holt eine alte Kachel aus dem Zettel („Kacheln zum Holen“: `von_brett`, `kachel`) als sandfarbene Kopie neben die Hauptkachel des Punkts. Nur in laufender Lektion. `trocken: true` prüft nur.",
+        description = "Holt eine alte Kachel aus dem Zettel („Kacheln zum Holen“: `von_brett`, `kachel`) als Kopie neben die Hauptkachel des Punkts. Nur in laufender Lektion.",
         input_schema = uebe_schema("kachel_hole"),
         annotations(
             title = "Alte Kachel holen",
