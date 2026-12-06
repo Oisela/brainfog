@@ -2152,6 +2152,7 @@ pub fn run() {
             live::stimme_pause,
             live::stimme_vorbereiten,
             live::stimme_vorladen,
+            live::stimmen_liste,
             meine_feedbacks::feedback_liste,
             meine_feedbacks::features_liste,
             dateien::dateien_vaults,

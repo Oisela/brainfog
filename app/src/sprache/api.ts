@@ -27,6 +27,49 @@ export function merkeFachwoerter(an: boolean): void {
   else loesche(FACHWOERTER_KEY);
 }
 
+export const KETTE_STIMMEN_KEY = "lern.ketteStimmen";
+
+/** A voice of the ElevenLabs library (`Stimme` in crates/lern-ki-http/src/elevenlabs.rs). */
+export interface BibliothekStimme {
+  id: string;
+  name: string;
+  /** Credit multiplier; 1 is the normal price. */
+  faktor: number;
+}
+
+/** Voices of the chain per language (#1331), kept with their ID so exactly this one speaks; missing: the default. */
+export interface KetteStimmen {
+  de?: BibliothekStimme;
+  en?: BibliothekStimme;
+}
+
+const istStimme = (w: unknown): w is BibliothekStimme => {
+  const o = w as Record<string, unknown> | null;
+  return !!o && typeof o === "object" && typeof o.id === "string" && !!o.id && typeof o.name === "string" && typeof o.faktor === "number";
+};
+
+export function gemerkteKetteStimmen(): KetteStimmen {
+  try {
+    const w: unknown = JSON.parse(lies(KETTE_STIMMEN_KEY) ?? "{}");
+    const o = w && typeof w === "object" ? (w as Record<string, unknown>) : {};
+    const s: KetteStimmen = {};
+    if (istStimme(o.de)) s.de = o.de;
+    if (istStimme(o.en)) s.en = o.en;
+    return s;
+  } catch {
+    return {};
+  }
+}
+
+export function merkeKetteStimmen(s: KetteStimmen): void {
+  schreib(KETTE_STIMMEN_KEY, JSON.stringify(s));
+}
+
+/** Library voices for a language, to choose from (#1331). */
+export function stimmenListe(sprache: "de" | "en"): Promise<BibliothekStimme[]> {
+  return invoke<BibliothekStimme[]>("stimmen_liste", { sprache });
+}
+
 /** Messages arriving while dictating (`DiktatMeldung` in src-tauri/src/sprache.rs). */
 export type DiktatMeldung = { art: "teil"; text: string } | { art: "hinweis"; text: string };
 
@@ -93,7 +136,7 @@ export function modellLoeschen(variante: string): Promise<SpracheStand> {
 }
 
 export function stimmeProbe(satz: string, sprache: "de" | "en"): Promise<void> {
-  return invoke("stimme_sprich", { satz, sprache });
+  return invoke("stimme_sprich", { satz, sprache, stimmen: gemerkteKetteStimmen() });
 }
 
 export interface StimmeStand {

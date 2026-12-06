@@ -4,7 +4,7 @@ import { lies, schreib } from "../einstellungen/speicher";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { FreiErgebnis } from "../tutor/frei/api";
 import { sendeAnTutor } from "../tutor/anfrage";
-import { gemerkterHoerenWeg, gemerkteFachwoerter } from "./api";
+import { gemerkterHoerenWeg, gemerkteFachwoerter, gemerkteKetteStimmen } from "./api";
 
 export type Gespraechsweg = "kette" | "gemini_live";
 export const GESPRAECHSWEG_KEY = "lern.gespraechsweg";
@@ -138,11 +138,12 @@ export const tauriLiveApi: LiveApi = {
     return invoke("live_start", { regeln, weg: gemerkterHoerenWeg(), fachwoerter: gemerkteFachwoerter(), kanal });
   },
   stopp: () => invoke("live_stopp"),
-  sprich: (satz, seitMs, istQuittung) => invoke("stimme_sprich", { satz, seitMs, istQuittung }),
+  // The chosen voices are read on every call, so a new choice counts at once (#1331).
+  sprich: (satz, seitMs, istQuittung) => invoke("stimme_sprich", { satz, seitMs, istQuittung, stimmen: gemerkteKetteStimmen() }),
   still: () => invoke("stimme_still"),
   pause: (an) => invoke("stimme_pause", { an }),
-  vorbereiten: (saetze) => invoke("stimme_vorbereiten", { saetze }),
-  vorladen: (satz) => invoke("stimme_vorladen", { satz }),
+  vorbereiten: (saetze) => invoke("stimme_vorbereiten", { saetze, stimmen: gemerkteKetteStimmen() }),
+  vorladen: (satz) => invoke("stimme_vorladen", { satz, stimmen: gemerkteKetteStimmen() }),
 };
 
 /** Why it went off: the reasons of the log in 0.6.5 (button, silence) and a failure. */
