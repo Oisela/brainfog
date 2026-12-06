@@ -136,6 +136,9 @@ fn start_costs_with_large_review_logs() {
         messe("schwache_themen (shared)", || {
             crate::steuerung::schwache_themen(&v, jetzt.date_naive()).unwrap()
         });
+        messe("faecher_mit_tafel (shared)", || {
+            uebersicht::faecher_mit_tafel(&v, jetzt).unwrap()
+        });
         messe("bereit_alle (shared)", || {
             stufen::bereit_alle(&v, jetzt).unwrap()
         });

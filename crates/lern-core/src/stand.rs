@@ -11,6 +11,8 @@
 //! before the computation, so a change during it leaves a stamp that the next call no longer
 //! shows. As in `log` and `objekte::lesepuffer`, a file younger than [`UNSICHER`] proves nothing
 //! against a coarse clock (FAT 2 s): then nothing is kept, and the next call computes again.
+//! `.lern/` (device name, local settings) is not part of the stamp: nothing kept here may read
+//! from it, or a change there would show only on the next day.
 //! Whatever depends on the time of day, not only on the day (the learning time of an open
 //! session), does not belong in here.
 
