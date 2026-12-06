@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use super::protokoll::{self, MAX_FRAGE};
-use super::{abgelehnt, plan, ueberarbeiten};
+use super::{abgelehnt, plan, ueberarbeiten, uebung};
 use crate::error::Result;
 use crate::{Id, Vault};
 
@@ -118,6 +118,20 @@ pub(super) fn frage_des_laufenden(log: &[Map<String, Value>]) -> Option<String> 
         .and_then(|e| text(e, "text"))
 }
 
+/// A build of a new tile runs now (the last start no end followed, its order names no `kachel`):
+/// his question it was ordered for, `Some(None)` when the order has none.
+pub(super) fn neubau_laeuft(log: &[Map<String, Value>]) -> Option<Option<String>> {
+    let id = log.iter().rev().find_map(|e| match art(e) {
+        "wb_bau_ende" | "wb_bau_fehler" => Some(None),
+        "wb_bau_start" => Some(text(e, "bau")),
+        _ => None,
+    })??;
+    log.iter()
+        .find(|e| art(e) == "wb_bau_auftrag" && text(e, "bau").as_deref() == Some(&id))
+        .filter(|e| !e.contains_key("kachel"))
+        .map(|e| text(e, "text"))
+}
+
 /// The order to build next: the oldest that waits, and only while no other one builds. This is the
 /// whole rule „at most one build at a time on a board“.
 pub fn naechster(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<Option<Bau>> {
@@ -184,17 +198,24 @@ pub fn auftrag(
             (None, None)
         }
         None => {
-            if !plan::zwischenfrage_moeglich(vault, brett)? || !in_zwischenfrage(&log) {
+            // FX4: in an exercise the tile lies beside the solution sheet, its main tile.
+            let blatt = uebung::frage_blatt(vault, brett)?;
+            if !(blatt.is_some() || plan::zwischenfrage_moeglich(vault, brett)?)
+                || !in_zwischenfrage(&log)
+            {
                 return Err(abgelehnt(
-                    "Nur zu einer Zwischenfrage mitten in der Lektion oder mit `kachel` zum \
-                     Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
+                    "Nur zu einer Zwischenfrage mitten in der Lektion oder Übung oder mit \
+                     `kachel` zum Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
                 ));
             }
-            let Some(haupt) = plan::schritt_jetzt(vault, brett)?
-                .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
-                .transpose()?
-                .flatten()
-            else {
+            let haupt = match blatt {
+                Some(b) => Some(b),
+                None => plan::schritt_jetzt(vault, brett)?
+                    .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
+                    .transpose()?
+                    .flatten(),
+            };
+            let Some(haupt) = haupt else {
                 return Err(abgelehnt(
                     "Der Punkt hat noch keine Hauptkachel, neben die eine neue käme.",
                 ));
@@ -325,7 +346,9 @@ pub fn gueltig(vault: &Vault, brett: &str, bau: &Bau) -> Result<std::result::Res
             Err("Die Kachel liegt nicht mehr auf dem Whiteboard.".into())
         });
     }
-    if bau.schritt == plan::schritt_jetzt(vault, brett)? && plan::nur_zeigen(vault, brett)? {
+    if bau.schritt == plan::schritt_jetzt(vault, brett)?
+        && (plan::nur_zeigen(vault, brett)? || uebung::frage_blatt(vault, brett)?.is_some())
+    {
         return Ok(Ok(()));
     }
     Ok(Err("Die Lektion ist schon weitergegangen.".into()))

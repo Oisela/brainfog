@@ -373,7 +373,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "kachel_auftrag",
         klasse: Klasse::Stunde,
-        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du antwortest: zu seiner Zwischenfrage in der Lektion eine neue neben der Hauptkachel, oder mit `kachel` eine neu gezeichnete. Sag in einem Satz, dass sie kommt, und zeig auf das, was liegt (`brett_block` ohne `elemente`). Leg sie nicht selbst.",
+        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du antwortest: zu seiner Zwischenfrage in der Lektion oder Übung eine neue neben der Hauptkachel (in der Übung das Lösungsblatt), oder mit `kachel` eine neu gezeichnete. Sag in einem Satz, dass sie kommt, und zeig auf das, was liegt (`brett_block` ohne `elemente`). Leg sie nicht selbst.",
         schema: schema_kachel_auftrag,
     },
     Werkzeug {

@@ -1050,6 +1050,84 @@ fn in_theorie(seit: &[Event]) -> bool {
     matches!(letzte.and_then(tat), Some("theorie" | "theorie_lektion"))
 }
 
+fn ist_neben(e: &Event, sorte: &str) -> bool {
+    e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel")
+        && e.get("sorte").and_then(Value::as_str) == Some(sorte)
+}
+
+/// The tile of the solution sheet on the board, the main tile of an exercise.
+fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    Ok(super::lesen(vault, brett)?
+        .elemente
+        .iter()
+        .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+        .find_map(|e| e.element.get("id")?.as_str().map(str::to_string)))
+}
+
+/// What the tutor reads with a question he types in an exercise (FX4).
+pub const ZWISCHENFRAGE: &str =
+    "Zwischenfrage in der Übung: Antworte sofort kurz im Chat und verrate dabei keine \
+     Lösungszeile. Braucht die Antwort mehr als Worte, bestell genau eine Kachel mit \
+     `kachel_auftrag`: Ein zweiter Aufruf baut sie, das Programm legt sie neben das \
+     Lösungsblatt, blau, verbunden und mit Nummer, seine Frage steht darüber. Du wartest \
+     nicht darauf. Das Lösungsblatt bleibt, wie es ist, und die Übung geht danach am selben \
+     Punkt weiter.\n";
+
+/// FX4: the sheet a tile for his question lies beside, while an exercise is at a part and its
+/// sheet lies; `None` else. In an exercise a question is one in between at any time, also in the
+/// theory of a part.
+pub fn frage_blatt(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    if !plan::laufend(vault, brett)?.is_some_and(|l| l.ablauf == "uebung" && l.bei.is_some()) {
+        return Ok(None);
+    }
+    blatt_kachel(vault, brett)
+}
+
+/// FX4: the one tile a build lays for his question in an exercise lies beside the solution sheet
+/// like in a lesson (KW4): blue, joined to the sheet, numbered by the part's letter and counted
+/// apart from the theory (a?1, a?2), his question over it. The sheet stays the main tile.
+fn frage_kachel(
+    brett: &str,
+    l: &Lauf,
+    (s, t): (usize, Option<usize>),
+    seit: &[Event],
+    blatt: &str,
+    text: Option<String>,
+    ereignisse: &mut Vec<Event>,
+) -> Result<Event> {
+    let ist_lege = |e: &Event| e.get("art").and_then(Value::as_str) == Some("brett_lege");
+    let mut neue = ereignisse.iter_mut().filter(|e| ist_lege(e));
+    let (Some(lege), None) = (neue.next(), neue.next()) else {
+        return Err(abgelehnt(
+            "Zwischenfrage: höchstens eine neue Kachel; sie kommt neben das Lösungsblatt.",
+        ));
+    };
+    let Some(Value::Object(el)) = lege.get_mut("element") else {
+        return Err(abgelehnt("Zwischenfrage: der Kachel fehlt `element`."));
+    };
+    for k in ["neben", "unter", "an"] {
+        el.remove(k);
+    }
+    el.insert("neben".into(), blatt.into());
+    el.insert("farbe".into(), "blau".into());
+    let kachel = el
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let schon = seit.iter().filter(|e| ist_neben(e, "frage")).count();
+    let linie = json!({"art": "brett_verbinde", "id": crate::Id::new().to_string(),
+        "von": blatt, "nach": kachel, "farbe": "blau", "wer": "tutor"});
+    ereignisse.extend(linie.as_object().cloned());
+    let mut n = json!({"art": "wb_nebenkachel", "brett": brett, "plan": l.plan, "schritt": s,
+        "kachel": kachel, "sorte": "frage",
+        "nummer": format!("{}?{}", theorie_buchstabe(l, s, t), schon + 1), "an": blatt});
+    if let Some(text) = text {
+        n["text"] = text.into();
+    }
+    Ok(n.as_object().cloned().unwrap_or_default())
+}
+
 /// Main tiles the theory of one part may have (KW7, as the way of a lesson in KW1, small).
 pub const THEORIE_KACHELN: usize = 2;
 
@@ -1064,21 +1142,23 @@ pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> 
     };
     let ist_lege = |e: &Event| e.get("art").and_then(Value::as_str) == Some("brett_lege");
     let neu = ereignisse.iter().filter(|e| ist_lege(e)).count();
-    let Some((s, t)) = l.bei.filter(|_| neu > 0 && in_theorie(&seit)) else {
-        return Ok(Vec::new());
-    };
-    let st = super::lesen(vault, brett)?;
-    let Some(blatt) = st
-        .elemente
-        .iter()
-        .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
-        .find_map(|e| e.element.get("id")?.as_str().map(str::to_string))
+    // FX4: the tile a build lays for his question is a side tile of its own, theory or not.
+    let frage = super::bau::neubau_laeuft(&protokoll::lesen(vault, Some(brett))?);
+    let Some((s, t)) = l
+        .bei
+        .filter(|_| neu > 0 && (frage.is_some() || in_theorie(&seit)))
     else {
         return Ok(Vec::new());
     };
+    let Some(blatt) = blatt_kachel(vault, brett)? else {
+        return Ok(Vec::new());
+    };
+    if let Some(text) = frage {
+        return frage_kachel(brett, &l, (s, t), &seit, &blatt, text, ereignisse).map(|e| vec![e]);
+    }
     let schon: Vec<String> = seit
         .iter()
-        .filter(|e| e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel"))
+        .filter(|e| ist_neben(e, "vertiefung"))
         .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
         .collect();
     if schon.len() + neu > THEORIE_KACHELN {
@@ -1163,7 +1243,7 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
     let ist = |e: &Event, art: &str| e.get("art").and_then(Value::as_str) == Some(art);
     let kacheln: Vec<(String, String)> = seit
         .iter()
-        .filter(|e| ist(e, "wb_nebenkachel"))
+        .filter(|e| ist_neben(e, "vertiefung"))
         .filter_map(|e| {
             Some((
                 e.get("kachel")?.as_str()?.to_string(),
