@@ -3074,6 +3074,13 @@ fn the_evening_round_shows_an_old_tile_without_a_lesson_and_the_answer_names_the
     let e = rufe(&mut k, "vergessen", json!({"fach": FACH}));
     assert!(!e.fehler, "{}", e.text);
     assert_eq!(parse(&e.text)["themen"], json!([]));
+    // KW14c: without `fach` the core picks it; with nothing forgotten anywhere it says so, with no
+    // subject.
+    let e = rufe(&mut k, "vergessen", json!({}));
+    assert!(!e.fehler, "{}", e.text);
+    let r = parse(&e.text);
+    assert_eq!(r["themen"], json!([]));
+    assert!(r["fach"].is_null(), "{r}");
 }
 
 /// Z3-K, test point 12: big topic from a full whiteboard opens a new whiteboard and takes the
