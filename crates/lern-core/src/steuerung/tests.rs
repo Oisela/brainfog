@@ -1643,6 +1643,6 @@ fn the_table_of_a_topic_stays_fast_on_a_big_vault() {
     let je = t.elapsed() / n;
     eprintln!("PA2 tabelle: {je:?} je Aufruf");
     if !cfg!(debug_assertions) {
-        assert!(je < std::time::Duration::from_millis(150), "{je:?}");
+        assert!(je < std::time::Duration::from_millis(100), "{je:?}");
     }
 }
