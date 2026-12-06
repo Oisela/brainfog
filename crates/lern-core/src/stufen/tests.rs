@@ -456,6 +456,29 @@ fn the_ring_counts_muss_topics_with_start_and_working_through_alone() {
     assert!(bereit(&f.v, jetzt, "01M63GBXDHR96JVT5CKSW5EDHP").is_err());
 }
 
+/// PA8: the ring of all subjects at once is the ring of each subject alone.
+#[test]
+fn the_rings_of_all_subjects_equal_those_of_each_alone() {
+    let f = fix(Some("2026-12-08"));
+    let [linsen, spiegel, _] = f.themen.clone();
+    f.pruefung(&[(&linsen, "Linsen"), (&spiegel, "Abbildung")], false);
+    let jetzt = um("2026-11-26");
+    f.logge(
+        json!({"art": "wb_plan", "brett": "B", "plan": "01M61H2D000000000000000P11",
+                   "ablauf": "uebung", "thema": linsen, "schritte": [{"titel": "A1"}],
+                   "t": "2026-11-20T10:00:00+01:00"}),
+    );
+    f.logge(
+        json!({"art": "wb_ansatz", "brett": "B", "plan": "01M61H2D000000000000000P11",
+                   "schritt": 0, "teil": 0, "urteil": "allein", "hilfe": 0,
+                   "t": "2026-11-20T10:05:00+01:00"}),
+    );
+    let alle = bereit_alle(&f.v, jetzt).unwrap();
+    assert_eq!(alle.len(), 1);
+    assert_eq!(alle[&f.fach], bereit(&f.v, jetzt, &f.fach).unwrap());
+    assert!(alle[&f.fach].muss > 0);
+}
+
 #[test]
 fn old_logs_with_the_former_value_of_wer_read_as_nutzer() {
     // Logs before the rename carry the user's first name; they stay unchanged in the vault.

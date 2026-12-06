@@ -92,6 +92,8 @@ pub mod redemenge;
 pub mod schreiben;
 pub mod skills;
 pub mod slug;
+#[cfg(test)]
+mod startmessung;
 pub mod startpaket;
 pub mod startpruefung;
 pub mod startsymbol;

@@ -294,11 +294,12 @@ pub fn laden(vault: &Vault, heute: NaiveDate) -> Result<Wichtigkeiten> {
         gewaehlt: gewaehlt(&log::read_shared(&vault.path(LOG_DIR))?.events),
         ..Wichtigkeiten::default()
     };
+    let lektionen = crate::lernen::lektionen(vault).map_err(|e| Error::Rejected(e.to_string()))?;
     for f in uebersicht::faecher(vault, heute)?.faecher {
         if f.gebiet {
             continue;
         }
-        let themen = ausblick::lage(vault, &f.id, heute, None)?
+        let themen = ausblick::lage_mit(vault, &f.id, heute, None, &lektionen)?
             .ausblick
             .map(|a| a.themen)
             .unwrap_or_default();
@@ -415,6 +416,38 @@ pub fn bereit(vault: &Vault, jetzt: DateTime<FixedOffset>, fach: &str) -> Result
         tage_bis,
         ..bereit_aus(&muss, &gehirn::lernstand(vault, jetzt)?)
     })
+}
+
+/// [`bereit`] of every subject with an exam date, for the Home screen. The importance of the
+/// topics and the learning state are computed once for all, not once for each subject (PA8:
+/// that was 140 ms for each of six subjects at 100 000 reviews).
+pub fn bereit_alle(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<std::collections::BTreeMap<String, Bereit>> {
+    let faecher = uebersicht::faecher(vault, jetzt.date_naive())?.faecher;
+    let mut out = std::collections::BTreeMap::new();
+    if faecher.iter().all(|f| f.datum.is_none()) {
+        return Ok(out);
+    }
+    let w = laden(vault, jetzt.date_naive())?;
+    let stand = gehirn::lernstand(vault, jetzt)?;
+    for f in faecher.into_iter().filter(|f| f.datum.is_some()) {
+        let muss: Vec<String> = f
+            .themen
+            .into_iter()
+            .filter(|t| w.von(&t.id) == Wichtigkeit::Muss)
+            .map(|t| t.id)
+            .collect();
+        out.insert(
+            f.id,
+            Bereit {
+                tage_bis: f.tage_bis,
+                ..bereit_aus(&muss, &stand)
+            },
+        );
+    }
+    Ok(out)
 }
 
 /// The count of [`bereit`] on a computed state, without the exam date.

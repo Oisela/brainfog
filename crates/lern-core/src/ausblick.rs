@@ -482,6 +482,19 @@ pub fn lage(
     heute: NaiveDate,
     dauer_min: Option<u32>,
 ) -> Result<Lage> {
+    let lektionen = lernen::lektionen(vault).map_err(|e| Error::Rejected(e.to_string()))?;
+    lage_mit(vault, fach_id, heute, dauer_min, &lektionen)
+}
+
+/// [`lage`] for a caller that has the lessons already: those of all subjects are the same, and
+/// reading them is most of what a subject costs (PA8).
+pub fn lage_mit(
+    vault: &Vault,
+    fach_id: &str,
+    heute: NaiveDate,
+    dauer_min: Option<u32>,
+    lektionen: &[lernen::LektionKurz],
+) -> Result<Lage> {
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
     let (pruefungen, _) = altpruefung::lade_fach(&dir)?;
@@ -500,7 +513,6 @@ pub fn lage(
         .flat_map(|p| &p.teilaufgaben)
         .flat_map(|t| &t.lektionen)
         .collect();
-    let lektionen = lernen::lektionen(vault).map_err(|e| Error::Rejected(e.to_string()))?;
     let lektion_thema: BTreeMap<String, String> = lektionen
         .iter()
         .filter_map(|l| Some((l.id.clone(), l.thema.clone()?)))
