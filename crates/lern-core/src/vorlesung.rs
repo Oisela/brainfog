@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub use abschnitte::{Abschnitt, Kandidat, KandidatArt};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::json;
@@ -79,6 +80,10 @@ pub struct Vorlesung {
     /// The model that wrote the text; none while there is no text yet.
     pub modell: Option<String>,
     pub stuecke: Vec<Stueck>,
+    /// VL9: the lecture cut into sections, empty until [`abschnitte`] has run.
+    pub abschnitte: Vec<Abschnitt>,
+    /// VL9: candidates for exam notes and to-dos the model found; the learner confirms them.
+    pub kandidaten: Vec<Kandidat>,
 }
 
 fn zahl(doc: &Document, key: &str) -> std::result::Result<u32, String> {
@@ -111,6 +116,8 @@ impl Vorlesung {
             })?,
             modell: text(doc, "modell"),
             stuecke: text_lesen(&doc.body)?,
+            abschnitte: liste_lesen(doc, "abschnitte")?,
+            kandidaten: liste_lesen(doc, "kandidaten")?,
         })
     }
 
@@ -124,8 +131,28 @@ impl Vorlesung {
         if let Some(m) = &self.modell {
             doc.set("modell", m.as_str());
         }
+        for (k, v) in [
+            ("abschnitte", serde_yaml::to_value(&self.abschnitte)),
+            ("kandidaten", serde_yaml::to_value(&self.kandidaten)),
+        ] {
+            if let Ok(v @ Value::Sequence(_)) = v {
+                if v.as_sequence().is_some_and(|l| !l.is_empty()) {
+                    doc.set(k, v);
+                }
+            }
+        }
         doc.body = text_schreiben(&self.stuecke);
         doc
+    }
+}
+
+fn liste_lesen<T: serde::de::DeserializeOwned>(
+    doc: &Document,
+    key: &str,
+) -> std::result::Result<Vec<T>, String> {
+    match doc.meta.get(key) {
+        None => Ok(Vec::new()),
+        Some(v) => serde_yaml::from_value(v.clone()).map_err(|e| format!("`{key}`: {e}")),
     }
 }
 
@@ -205,6 +232,7 @@ pub fn pruefe_vorlesung(v: &Vorlesung) -> Vec<String> {
             zeit(v.dauer)
         ));
     }
+    f.extend(abschnitte::pruefe(v));
     f
 }
 
@@ -506,6 +534,8 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
     }
     Ok((gelesen, befunde))
 }
+
+pub mod abschnitte;
 
 #[cfg(test)]
 mod tests;
