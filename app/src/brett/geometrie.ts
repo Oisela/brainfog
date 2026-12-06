@@ -183,7 +183,12 @@ function schneidet(p: [number, number], q: [number, number], k: Kiste): boolean 
  * (BL1: the arrow ran under a tile on its way round); if one side stays blocked, the other side
  * and the other direction are tried before the first way is kept.
  */
-export function umweg(a: Kiste, b: Kiste, andere: Kiste[], luft = EINHEIT, seite?: Seite): [number, number][] {
+export function umweg(a: Kiste, b: Kiste, andere: Kiste[], luft = EINHEIT, seite?: Seite, vonSeite?: Seite): [number, number][] {
+  if (vonSeite) {
+    // VA2: drawn from a point of the start tile, the arrow leaves there, straight out, then on as before.
+    const [start, aus] = andockpunkt(a, vonSeite, luft);
+    return [start, ...umweg({ x: aus[0], y: aus[1], b: 0, h: 0 }, b, andere, luft, seite)];
+  }
   if (seite) {
     // Docked: the arrow ends in the middle of that side, coming straight in from outside (0.8.20).
     const [ziel, aus] = andockpunkt(b, seite, luft);

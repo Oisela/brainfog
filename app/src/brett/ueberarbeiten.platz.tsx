@@ -31,9 +31,10 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
   useEffect(() => {
     const vorbei = lief.current && !laeuft;
     lief.current = laeuft;
-    if (!vorbei || !u?.in_arbeit.length) return;
+    if (!vorbei || !u?.in_arbeit.filter((k) => !u.im_bau?.includes(k)).length) return;
     // After the round its block is in the log: the core frees only what is still in work.
-    void Promise.all(u.in_arbeit.map((kachel) => invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett: stand.id, kachel } }).catch(() => {}))).then(() =>
+    // KW6: a tile a build draws is freed by the build, not by the end of the tutor's words.
+    void Promise.all(u.in_arbeit.filter((kachel) => !u.im_bau?.includes(kachel)).map((kachel) => invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett: stand.id, kachel } }).catch(() => {}))).then(() =>
       invoke<Ueberarbeitung>("wb_ueberarbeitung", { brett: stand.id }).then(setU, () => {}),
     );
   }, [laeuft]);
@@ -57,6 +58,11 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
         return k ? (
           <div key={id} className="ueberarbeiten-schleier" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} aria-busy="true">
             <span>Wird neu gezeichnet …</span>
+            {u.im_bau?.includes(id) && (
+              <button type="button" onClick={() => void invoke("bau_abbrechen", { brett: stand.id })}>
+                Abbrechen
+              </button>
+            )}
           </div>
         ) : null;
       })}

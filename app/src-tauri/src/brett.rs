@@ -387,11 +387,16 @@ pub async fn wb_ab_punkt(
     brett: String,
     nummer: usize,
     nochmal: bool,
+    abschnitt: Option<usize>,
 ) -> Result<(), String> {
     bretter::plan::ab::ab_punkt(
         &aktueller_vault(&state)?,
         &brett,
-        bretter::plan::ab::WegBefehl { nummer, nochmal },
+        bretter::plan::ab::WegBefehl {
+            nummer,
+            nochmal,
+            abschnitt,
+        },
         chrono::Local::now().fixed_offset(),
     )
     .map_err(|e| e.to_string())
@@ -422,6 +427,15 @@ pub async fn wb_verlauf(state: State<'_, AppState>, id: String) -> Result<Vec<Ev
 
 pub fn verlauf_von(state: &AppState, id: &str) -> Result<Vec<Event>, String> {
     bretter::protokoll::lesen(&aktueller_vault(state)?, Some(id)).map_err(|e| e.to_string())
+}
+
+/// The moves of a board that "Rückgängig" can still take back, read from its history (WB1b).
+#[tauri::command]
+pub async fn wb_zuege(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<bretter::zuege::Zug>, String> {
+    bretter::zuege::offene(&aktueller_vault(&state)?, &id).map_err(|e| e.to_string())
 }
 
 /// Ends the watch of the open board; the vault changes, its boards are not the new vault's.

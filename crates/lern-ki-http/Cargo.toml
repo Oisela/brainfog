@@ -20,6 +20,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
+# `watch` and `select!` for the builds of a board (KW6); already in the tree through reqwest.
+tokio = { workspace = true, features = ["macros", "sync"] }
 # WebSocket for ElevenLabs (Scribe realtime, voice) and Gemini Live (0.6.5). Same TLS as reqwest:
 # rustls with the `ring` provider this crate installs, roots from the system store.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }

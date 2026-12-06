@@ -241,7 +241,16 @@ pub struct LektionPlan {
 }
 
 /// The roles a step of the plan may carry (LK1): the arc of a lesson.
-pub const ROLLEN: [&str; 6] = ["einstieg", "bild", "kern", "beispiel", "selbst", "probe"];
+pub const ROLLEN: [&str; 7] = [
+    "einstieg",
+    "bild",
+    "kern",
+    "beispiel",
+    "selbst",
+    "probe",
+    // KW5: a chapter of a lesson on several chapters; its parts are its sections.
+    super::spalten::KAPITEL,
+];
 
 /// Longest line of the sketch, in characters.
 pub const MAX_SKIZZE_ZEILE: usize = 160;
@@ -369,6 +378,10 @@ pub struct PlanStand {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub abspiel_bis: Option<usize>,
+    /// KW7b: of an exercise, the theory of the part he is at as a small way (`uebung::theorie_weg`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PlanPunkt>>", optional))]
+    pub theorie: Vec<PlanPunkt>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -774,8 +787,15 @@ pub fn vorbereiten(
          Dazu zwei, drei Fragen am Anfang, Multiple Choice, je eine Zeile zu einem Schritt, \
          ob er ihn schon kann:\n\
          F<Nummer des Schritts>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
-         Höchstens 7 Schritte mit je 1 bis 4 Teilen, jede Zeile kurz; LaTeX in $…$ nur in den \
-         Fragen und Antworten.\n\
+         Wenige große Schritte, drei bis fünf, jeder ein ganzer Abschnitt und eine Kachel (KW5): \
+         Alles, was zum Abschnitt gehört, steht in seiner Kachel, auch das Applet und das \
+         Beispiel; aus dem Skriptum nennst du nur die Stelle, nicht seinen Text. Jede Zeile \
+         kurz; LaTeX in $…$ nur in den Fragen und Antworten.\n\
+         Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
+         `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
+         fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
+         (Kachel 2.1, 2.2 …), und die Fragen am Anfang beziehen sich auf den Schritt, also \
+         das Kapitel.\n\
          {themenliste}\
          Danach baust du zu jedem Schritt des Plans einen Abschnitt, mit `plan` {plan} und \
          seinem `punkt` (Schritt 1 ist `punkt` 0). Die Kachel eines Schritts mit der Rolle \
@@ -2118,6 +2138,29 @@ pub fn ziel_stand(vault: &Vault, brett: &str) -> Result<Option<&'static str>> {
     }))
 }
 
+/// KW9b: the tile the probe of the lesson's sketch was about, for `wb_abschluss`: the one a probe
+/// question points to (`nachsehen.kachel` at `frage_stellen`, `kachel` at `frage_offen`); the last
+/// probe question that names one counts. `None` without a lesson, a sketch or such a question.
+pub fn probe_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf != "frei" && l.skizze.is_some()) else {
+        return Ok(None);
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    Ok(log.iter().rev().find_map(|e| {
+        if e.get("plan") != Some(&json!(l.plan)) {
+            return None;
+        }
+        let kachel = match e.get("art").and_then(Value::as_str) {
+            Some("wb_frage") if e.get("form") == Some(&json!("probe")) => {
+                e.get("nachsehen")?.get("kachel")
+            }
+            Some("wb_frage_offen") if e.get("probe") == Some(&json!(true)) => e.get("kachel"),
+            _ => None,
+        };
+        kachel?.as_str().map(str::to_string)
+    }))
+}
+
 /// What stuck in the lesson or exercise on `brett`, computed from his answers in the log since
 /// its `wb_plan`, never from the tutor's memory (Z2: over the API he saw none of 24 answers).
 /// A question (not those at the start) right at the first try is `allein`, right later
@@ -2461,13 +2504,16 @@ pub fn ergaenze_block(vault: &Vault, brett: &str, b: &mut Block) -> Result<()> {
 }
 
 /// What the tutor reads with a question in between in a lesson (test point 8).
-pub const ZWISCHENFRAGE: &str = "Zwischenfrage mitten in der Lektion: Antworte kurz im Chat. \
+pub const ZWISCHENFRAGE: &str =
+    "Zwischenfrage mitten in der Lektion: Antworte sofort kurz im Chat. \
      Reicht ein Satz, zeig nur auf das, was liegt (`brett_block` ohne `elemente`, Schritte mit \
-     `kachel` und `zeiger`). Braucht die Antwort mehr, leg genau eine neue Kachel: Das Programm \
-     legt sie neben die Hauptkachel, blau, verbunden und mit Nummer, seine Frage steht darüber. \
-     Keine Kontrollfrage. Ein Satz aus dem Skriptum oder eine Aufgabe, die er erklärt, kommt nie \
-     daneben, sondern in die Lektion. Bittet er, eine Kachel anders zu zeichnen: `brett_block` \
-     mit `feedback`. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
+     `kachel` und `zeiger`). Braucht die Antwort mehr, bestell genau eine neue Kachel mit \
+     `kachel_auftrag`: Ein zweiter Aufruf baut sie, das Programm legt sie neben die Hauptkachel, \
+     blau, verbunden und mit Nummer, seine Frage steht darüber. Du wartest nicht darauf, \
+     antwortest in Worten und zeigst auf Vorhandenes. Keine Kontrollfrage. Ein Satz aus dem \
+     Skriptum oder eine Aufgabe, die er erklärt, kommt nie daneben, sondern in die Lektion. \
+     Bittet er, eine Kachel anders zu zeichnen: `kachel_auftrag` mit `kachel`, ebenfalls ohne zu \
+     warten. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
 
 /// A question he types while a lesson runs is one in between (test point 8). Not in an exercise
 /// (the theory he asks for there is a block, test point 35) and not while an open question waits
@@ -2499,8 +2545,25 @@ pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// The main tile of dot `schritt` (KW1: its Erklärkachel, else the first of its first block).
+pub(super) fn haupt_des_punkts(
+    vault: &Vault,
+    brett: &str,
+    schritt: usize,
+    log: &[Map<String, Value>],
+) -> Result<Option<String>> {
+    let weg = stand(vault, brett)?
+        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    Ok(weg.or_else(|| hauptkachel(log)))
+}
+
+/// KW6: the step of the running lesson the board is at, `None` without one.
+pub(super) fn schritt_jetzt(vault: &Vault, brett: &str) -> Result<Option<usize>> {
+    Ok(laufend(vault, brett)?.and_then(|l| l.bei.map(|(s, _)| s)))
+}
+
 /// KW4: the tile of the current dot everything else lies beside: the first tile of its first block.
-fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
+pub(super) fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
     let seit = log.iter().rposition(|e| {
         matches!(
             e.get("art").and_then(Value::as_str),
@@ -2607,30 +2670,101 @@ pub fn nebenkachel(
             "Zwischenfrage: höchstens eine neue Kachel; sie kommt neben die Hauptkachel.",
         ));
     }
+    lege_neben(vault, brett, ereignisse, "frage", "blau")
+}
+
+/// KW9: an old tile the tutor fetches (`kachel_hole`) lies beside the main tile of the current dot
+/// like a side tile, `sorte: erinnerung`, sand-coloured and joined by a sand line, numbered with
+/// the others (2a, 2b). `ereignisse` holds exactly one new tile; works in a running lesson, not
+/// only after a question. `None` when no lesson runs or its dot shows no block yet.
+pub fn erinnerung(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: &mut Vec<Map<String, Value>>,
+) -> Result<Option<Map<String, Value>>> {
+    let neu = ereignisse
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("brett_lege"))
+        .count();
+    if neu != 1 {
+        return Err(abgelehnt("Erinnerung: genau eine Kachel."));
+    }
+    lege_neben(vault, brett, ereignisse, "erinnerung", "sand")
+}
+
+/// Puts the one new tile of `ereignisse` beside the main tile of the current dot (see
+/// [`nebenkachel`]) and gives back its `wb_nebenkachel` of this `sorte`.
+fn lege_neben(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: &mut Vec<Map<String, Value>>,
+    sorte: &str,
+    farbe: &str,
+) -> Result<Option<Map<String, Value>>> {
+    let ist_lege =
+        |e: &Map<String, Value>| e.get("art").and_then(Value::as_str) == Some("brett_lege");
     let (Some(l), log) = (
         laufend(vault, brett)?,
         protokoll::lesen(vault, Some(brett))?,
     ) else {
         return Ok(None);
     };
-    let Some((schritt, _)) = l.bei else {
+    let Some((schritt, teil)) = l.bei else {
         return Ok(None);
     };
-    // The main tile of the way (KW1: its Erklärkachel, else the first of its first block).
-    let weg = stand(vault, brett)?
-        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    // The main tile of the way (KW1: its Erklärkachel, else the first of its first block); in a
+    // chapter (KW5) that of the section.
+    let weg = stand(vault, brett)?.and_then(|st| {
+        let s = st.schritte.get(schritt)?;
+        let p = teil
+            .and_then(|t| s.teile.get(t))
+            .and_then(|t| t.weg.as_ref())
+            .or(s.weg.as_ref())?;
+        p.hauptkachel.clone()
+    });
     let Some(haupt) = weg.or_else(|| hauptkachel(&log)) else {
         return Ok(None);
     };
     let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
-    let nummer = neben_nummer(&log, &l.plan, schritt);
-    let text = log
+    // KW5c: in a lesson on chapters the number is the section's, chapter and part (2.1a); else the
+    // dot's (2a). The letters count the side tiles that already carry this number.
+    let basis = if l
+        .skizze
+        .as_ref()
+        .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen))
+        && !l.schritte[schritt].teile.is_empty()
+    {
+        format!("{}.{}", schritt + 1, teil.unwrap_or(0) + 1)
+    } else {
+        (schritt + 1).to_string()
+    };
+    let schon = log
         .iter()
-        .rev()
-        .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
-        .find(|e| art(e, "wb_unterbrochen"))
-        .and_then(|e| e.get("text").and_then(Value::as_str))
-        .map(str::to_string);
+        .filter(|e| {
+            art(e, "wb_nebenkachel")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+                && e.get("nummer")
+                    .and_then(Value::as_str)
+                    .and_then(|n| n.strip_prefix(basis.as_str()))
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_lowercase()))
+        })
+        .count();
+    // 26 side tiles at one dot are more than a board shows; past `z` the letters go on in pairs.
+    let nummer = super::spalten::frage_nummer(&basis, schon);
+    // Only his own question stands over a tile; a fetched one has none. KW6: a build lays the tile
+    // for the question it was ordered for, not for a later one.
+    let text = (sorte == "frage")
+        .then(|| {
+            super::bau::frage_des_laufenden(&log).or_else(|| {
+                log.iter()
+                    .rev()
+                    .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
+                    .find(|e| art(e, "wb_unterbrochen"))
+                    .and_then(|e| e.get("text").and_then(Value::as_str))
+                    .map(str::to_string)
+            })
+        })
+        .flatten();
     let lege = ereignisse
         .iter_mut()
         .find(|e| ist_lege(e))
@@ -2642,7 +2776,7 @@ pub fn nebenkachel(
         el.remove(k);
     }
     el.insert("neben".into(), haupt.clone().into());
-    el.insert("farbe".into(), "blau".into());
+    el.insert("farbe".into(), farbe.into());
     let kachel = el
         .get("id")
         .and_then(Value::as_str)
@@ -2653,7 +2787,7 @@ pub fn nebenkachel(
     linie.insert("id".into(), Id::new().to_string().into());
     linie.insert("von".into(), haupt.clone().into());
     linie.insert("nach".into(), kachel.clone().into());
-    linie.insert("farbe".into(), "blau".into());
+    linie.insert("farbe".into(), farbe.into());
     linie.insert("wer".into(), "tutor".into());
     ereignisse.push(linie);
     let mut e = Map::new();
@@ -2662,7 +2796,7 @@ pub fn nebenkachel(
     e.insert("plan".into(), l.plan.into());
     e.insert("schritt".into(), schritt.into());
     e.insert("kachel".into(), kachel.into());
-    e.insert("sorte".into(), "frage".into());
+    e.insert("sorte".into(), sorte.into());
     e.insert("nummer".into(), nummer.into());
     e.insert("an".into(), haupt.into());
     if let Some(t) = text {
@@ -2844,6 +2978,15 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         .and_then(|k| k.rollen.get(s))
         .map(String::as_str)
         .unwrap_or_default();
+    // KW5c: chapters carry no `probe` step, so the last section of the last chapter asks the probe
+    // of the sketch; else `ziel_stand` would stay empty for such a lesson.
+    let letzter_abschnitt =
+        s + 1 == l.schritte.len() && t.is_none_or(|t| t + 1 == schritt.teile.len());
+    let rolle = if rolle == super::spalten::KAPITEL && letzter_abschnitt {
+        "probe"
+    } else {
+        rolle
+    };
     let (erklaere, schluss_satz) = match (&l.skizze, rolle) {
         (None, _) => (erklaere.to_string(), "dann halte an: Weiter drückt er."),
         (Some(_), "beispiel") => (
@@ -3039,9 +3182,17 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             &l.plan,
             l.bei.map(|(s, _)| s),
             fertig,
+            l.skizze
+                .as_ref()
+                .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen)),
             &mut schritte,
         )?;
     }
+    let theorie = if l.ablauf == "uebung" {
+        super::uebung::theorie_weg(vault, brett)?
+    } else {
+        Vec::new()
+    };
     let ziel = l.skizze.as_ref().map(|k| k.ziel.clone());
     let ziel_stand = ziel_stand(vault, brett)?.map(str::to_string);
     let abspiel = protokoll::lesen(vault, Some(brett))?
@@ -3067,6 +3218,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         ziel_stand,
         abschnitte,
         abspiel_bis,
+        theorie,
     }))
 }
 

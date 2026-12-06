@@ -46,6 +46,9 @@ enum F {
     Eigen,
 }
 
+/// The art of an observation of the tutor about a topic (KW11).
+pub const ART_BEOBACHTUNG: &str = "wb_beobachtung";
+
 type Felder = &'static [(&'static str, F)];
 
 const BRETT: (&str, F) = ("brett", F::Id);
@@ -401,7 +404,14 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("sorte", F::Wahl(NEBEN_SORTEN)),
             ("nummer", F::Text(12)),
         ],
-        &[("text", F::Text(MAX_FRAGE)), ("an", F::Id)],
+        // KW9b: a fetched tile (`erinnerung`) names its origin and the day the old tile was laid.
+        &[
+            ("text", F::Text(MAX_FRAGE)),
+            ("an", F::Id),
+            ("von_brett", F::Id),
+            ("von_kachel", F::Id),
+            ("am", F::Text(10)),
+        ],
     ),
     ("wb_gezeigt", &[BRETT, WER, ("stelle", F::Eigen)], &[]),
     ("wb_pdf_geoeffnet", &[], &[]),
@@ -434,6 +444,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
     ),
     ("wb_feedback_gemerkt", &[BRETT, TEXT], &[]),
+    // KW11: what the tutor saw about a topic; only an observation, never a level or a card.
+    (ART_BEOBACHTUNG, &[("thema", F::Id), TEXT], &[KACHEL]),
     ("wb_feedback_zurueck", &[BRETT], &[TEXT]),
     // 0.7, for the brain of 0.8 (`docs/versionen/v0.7.md`, „Übergänge zu 0.8“).
     (
@@ -508,7 +520,13 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_frage_bewertet",
         &[BRETT, ("frage", F::Id), ("urteil", F::Wahl(URTEILE))],
-        &[("punkt", F::Index), ("versuch", F::Seite), TEXT],
+        // KW14: the evening round names the topic its old tile is about; it counts as a review.
+        &[
+            ("punkt", F::Index),
+            ("versuch", F::Seite),
+            TEXT,
+            ("thema", F::Id),
+        ],
     ),
     (
         "wb_teilaufgabe",
@@ -541,10 +559,12 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("offen", F::Texte),
         ],
         // LK3: how he did the probe of the sketch, computed by the core (`plan::ziel_stand`).
+        // KW9b: `kachel` is the tile the probe was about, so „Wirkt“ counts a probe done alone.
         &[
             ("gedankenbild", F::Text(MAX_TEXT)),
             PLAN,
             ("ziel", F::Wahl(&["allein", "mit_hilfe", "offen"])),
+            KACHEL,
         ],
     ),
     (
@@ -766,6 +786,33 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[],
     ),
+    // KW6: the tutor ordered a tile; a second call builds it. `kachel` is the tile to redraw, `an` the
+    // main tile a new one lies beside, `text` his question.
+    (
+        "wb_bau_auftrag",
+        &[BRETT, ("bau", F::Id), ("was", F::Text(800))],
+        &[
+            KACHEL,
+            ("an", F::Id),
+            ("schritt", F::Index),
+            ("text", F::Text(MAX_FRAGE)),
+        ],
+    ),
+    ("wb_bau_start", &[BRETT, ("bau", F::Id)], &[]),
+    // `kachel`: the first tile the build laid.
+    ("wb_bau_ende", &[BRETT, ("bau", F::Id)], &[KACHEL]),
+    (
+        "wb_bau_fehler",
+        &[BRETT, ("bau", F::Id), ("grund", F::Text(300))],
+        &[],
+    ),
+    // WB1b: a move he can take back (all its events in `zurueck`), and its taking back.
+    (
+        "wb_zug",
+        &[BRETT, ("zug", F::Id), ("zurueck", F::Eigen)],
+        &[("ersetzt", F::Eigen)],
+    ),
+    ("wb_zug_zurueck", &[BRETT, ("zug", F::Id)], &[]),
 ];
 
 /// Where the lesson window opens after a start in the chat: at Go („mit diesen Quellen“) or at
@@ -1061,6 +1108,7 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
         }
     }
     crate::erklaer::pruefe_form(art, e)?;
+    super::zuege::pruefe_form(art, e)?;
     super::abschluss::merken::pruefe_form(art, e)?;
     if art == "wb_lektion_start" {
         serde_json::from_value::<Vec<Id>>(e["dateien"].clone())
@@ -1402,7 +1450,7 @@ pub fn schreibe(vault: &Vault, e: Event, jetzt: DateTime<FixedOffset>) -> Result
 }
 
 /// [`schreibe`] without writing: every check, gives the line as it would be appended.
-pub(crate) fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) -> Result<Event> {
+pub fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) -> Result<Event> {
     let art = e
         .get("art")
         .and_then(Value::as_str)
@@ -2127,6 +2175,7 @@ mod tests {
             json!({"art": "wb_feedback", "brett": brett, "kachel": kachel, "text": "Achsen größer",
                 "block": block, "betrifft": "darstellung", "gut": false}),
             json!({"art": "wb_feedback_gemerkt", "brett": brett, "text": "Achsenbeschriftung größer"}),
+            json!({"art": "wb_beobachtung", "thema": Id::new().to_string(), "text": "Verwechselt Feder- und Fadenpendel."}),
             json!({"art": "wb_feedback_zurueck", "brett": brett}),
             json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "lektion",
                 "schritte": [{"titel": "Fluss", "teile": ["Skizze", "Formel"]}, {"titel": "Gauß"}],
@@ -2200,6 +2249,14 @@ mod tests {
                     "warum": "Folgt aus der Symmetrie."}]}),
             json!({"art": "wb_abschluss_entschieden", "brett": brett, "plan": plan,
                 "merken": [], "karten": [], "formeln": [{"formel": "$E = 0$", "marke": "auswendig"}]}),
+            json!({"art": "wb_bau_auftrag", "brett": brett, "bau": kachel, "was": "Ein Bild dazu",
+                "an": kachel, "schritt": 1, "text": "Warum?"}),
+            json!({"art": "wb_bau_start", "brett": brett, "bau": kachel}),
+            json!({"art": "wb_bau_ende", "brett": brett, "bau": kachel, "kachel": kachel}),
+            json!({"art": "wb_bau_fehler", "brett": brett, "bau": kachel, "grund": "abgebrochen"}),
+            json!({"art": "wb_zug", "brett": brett, "zug": plan,
+                "zurueck": [{"art": "brett_weg", "wer": "ich", "id": "K1"}]}),
+            json!({"art": "wb_zug_zurueck", "brett": brett, "zug": plan}),
         ];
         // The mark of the topic (0.7, K7): every event but the PDF ones takes a `quelle`.
         let stelle = json!({"datei": DATEI, "seite": 12, "abschnitt": "2.3 Gauß"});
@@ -2229,7 +2286,7 @@ mod tests {
             "Die Fläche ist die der Kugel."
         );
         // Events without a whiteboard (PDF, a source read before Go, wb_thema) are not this board's.
-        assert_eq!(lesen(&v, Some(&brett)).unwrap().len(), alle.len() - 10);
+        assert_eq!(lesen(&v, Some(&brett)).unwrap().len(), alle.len() - 11);
         // One line per event, keys sorted (rule 8).
         let text = std::fs::read_to_string(v.path(ORDNER).join("pc-2026-11.jsonl")).unwrap();
         assert!(text

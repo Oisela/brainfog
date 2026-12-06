@@ -97,6 +97,38 @@ impl Werkzeuge {
         }))
     }
 
+    /// PP4: the tutor's verdict on a follow-up to a mistake of a mock exam; the core writes it.
+    pub fn nachuebung_bewerten(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let probe: lern_core::Id = e["probe"]
+            .as_str()
+            .and_then(|p| p.parse().ok())
+            .ok_or("Fehler: `probe` fehlt oder ist keine Kennung.")?;
+        let nr = e["nr"].as_str().ok_or("Fehler: `nr` fehlt.")?;
+        let urteil = e["urteil"]
+            .as_str()
+            .filter(|u| ["allein", "nachfrage", "korrigiert"].contains(u))
+            .ok_or("Fehler: `urteil` ist `allein`, `nachfrage` oder `korrigiert`.")?;
+        self.schreiben_frei(w)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        lern_core::nachuebung::bewerten(
+            &self.vault,
+            chrono::Local::now().fixed_offset(),
+            probe,
+            nr,
+            urteil,
+            e["brett"].as_str(),
+            e["satz"].as_str(),
+        )
+        .map_err(fehler)?;
+        pretty(&json!({
+            "gespeichert": true,
+            "hinweis": "Bestätige es in einem Satz, ohne Frage; sag ihm bei `korrigiert` kurz, wie es richtig geht.",
+        }))
+    }
+
     /// Without `seite` only the sources found, for his choice; with it (and not dry) the line for
     /// the app. „frei ohne Quellen“ calls nothing.
     pub fn lektion_starten(&self, e: &Value, w: &Wunsch) -> ToolResult {

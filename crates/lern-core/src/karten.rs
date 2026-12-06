@@ -53,6 +53,7 @@ pub const ART_VARIANTE: &str = "variante";
 pub const KARTE_SCHLECHT: &str = "karte_schlecht";
 /// `form` of a `review` line when a formula card came as cloze (one side of the equation hidden).
 pub const FORM_LUECKE: &str = "luecke";
+pub const FORM_EINTIPPEN: &str = "eintippen";
 
 /// What a variant changes in its task: `aenderung` in the frontmatter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +158,10 @@ pub struct Karte {
     /// The equation with one side hidden, as `$$…$$`: today the card comes as cloze. It stands
     /// under the question; the back stays the same.
     pub luecke: Option<String>,
+    /// The topic the card stands under, for „Verstehe ich nicht“ (its learning path).
+    pub thema: Option<String>,
+    /// Today the card asks for the answer typed in; the core compares it (`eintippen_bewerten`).
+    pub eintippen: bool,
 }
 
 /// Is recognizing enough, or does the learner have to produce it? `tiefe` in the frontmatter of
@@ -272,6 +277,8 @@ pub(crate) struct TiefenStand {
     serie: u32,
     /// Past the cloze: a cloze with Good or a plain question with Hard or better.
     luecke: bool,
+    /// Past the plain question: it came with Good, so a marked card is typed in now.
+    tippen: bool,
 }
 
 /// The form a card comes in today.
@@ -280,15 +287,35 @@ enum Form {
     Mc,
     Luecke,
     Normal,
+    Eintippen,
+}
+
+/// What a card file or node offers besides the plain question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Formen {
+    mc: bool,
+    luecke: bool,
+    eintippen: bool,
+}
+
+fn formen_von(doc: &Document) -> Formen {
+    Formen {
+        mc: mc_fassung(doc).is_some(),
+        luecke: luecke_von(doc).is_some(),
+        eintippen: !eintippen_von(doc).is_empty(),
+    }
 }
 
 /// Multiple choice first (for `erkennen` always), then the cloze if the formula has one, then
-/// the plain question (`docs/format/karten.md`, "Lückentext").
-fn faellige_form(hat_mc: bool, tiefe: Tiefe, s: TiefenStand, hat_luecke: bool) -> Form {
-    if hat_mc && (tiefe == Tiefe::Erkennen || !s.frei) {
+/// the plain question, last typing it in for a marked card (`docs/format/karten.md`,
+/// "Lückentext" and "Eintippen").
+fn faellige_form(f: Formen, tiefe: Tiefe, s: TiefenStand) -> Form {
+    if f.mc && (tiefe == Tiefe::Erkennen || !s.frei) {
         Form::Mc
-    } else if hat_luecke && tiefe == Tiefe::Koennen && !s.luecke {
+    } else if f.luecke && tiefe == Tiefe::Koennen && !s.luecke {
         Form::Luecke
+    } else if f.eintippen && s.tippen {
+        Form::Eintippen
     } else {
         Form::Normal
     }
@@ -323,7 +350,9 @@ fn review_von(e: &Event) -> Option<(&str, u8, NaiveDate)> {
 ///   ich nicht" is less. At `noetig` in a row the card is free.
 /// - Cloze (`form: luecke`): Good is past it, anything less stays there.
 /// - Plain question: "Wusste ich nicht" goes back to the start. Anything else shows the
-///   answer was there, also for a card that only got its multiple choice form later on.
+///   answer was there, also for a card that only got its multiple choice form later on. Good
+///   opens typing it in.
+/// - Typed in (`form: eintippen`): wrong goes back one stage, to the plain question.
 pub(crate) fn tiefen_stand(events: &[Event], noetig: u32) -> BTreeMap<String, TiefenStand> {
     let mut stand: BTreeMap<String, TiefenStand> = BTreeMap::new();
     for e in events {
@@ -331,8 +360,13 @@ pub(crate) fn tiefen_stand(events: &[Event], noetig: u32) -> BTreeMap<String, Ti
             continue;
         };
         let mc = e.contains_key("gewaehlt") || e.contains_key("richtig");
-        let luecke = e.get("form").and_then(Value::as_str) == Some(FORM_LUECKE);
+        let form = e.get("form").and_then(Value::as_str);
+        let luecke = form == Some(FORM_LUECKE);
         let s = stand.entry(karte.to_string()).or_default();
+        if form == Some(FORM_EINTIPPEN) && !mc {
+            s.tippen = note >= GOOD;
+            continue;
+        }
         match (mc, luecke, note >= GOOD, note == AGAIN) {
             (true, _, true, _) => {
                 s.serie += 1;
@@ -343,10 +377,11 @@ pub(crate) fn tiefen_stand(events: &[Event], noetig: u32) -> BTreeMap<String, Ti
                 s.serie = 0;
                 s.luecke |= gut;
             }
-            (false, false, _, false) => {
+            (false, false, gut, false) => {
                 s.frei = true;
                 s.serie = 0;
                 s.luecke = true;
+                s.tippen = gut;
             }
             _ => *s = TiefenStand::default(),
         }
@@ -593,6 +628,8 @@ struct Umfeld {
     wichtigkeiten: stufen::Wichtigkeiten,
     /// Paused subjects (0.8.20, D2): their cards rest and come spread after resuming.
     pausen: BTreeMap<Id, Vec<pause::Pause>>,
+    /// The round on the way: only multiple choice, without own keywords first.
+    nur_mc: bool,
 }
 
 impl Umfeld {
@@ -664,11 +701,20 @@ impl Umfeld {
         let mc = mc_fassung(doc);
         let luecke = luecke_von(doc);
         let stand = self.tiefe.get(&karte.id).copied().unwrap_or_default();
-        let form = faellige_form(mc.is_some(), tiefe(doc), stand, luecke.is_some());
+        // On the way (`nur_mc`) every card with a multiple choice form comes as one.
+        let form = if self.nur_mc && mc.is_some() {
+            Form::Mc
+        } else {
+            faellige_form(formen_von(doc), tiefe(doc), stand)
+        };
         let mc = match (form, mc) {
             (Form::Mc, Some(mc)) => mc,
             (Form::Luecke, _) => {
                 karte.luecke = luecke;
+                return karte;
+            }
+            (Form::Eintippen, _) => {
+                karte.eintippen = true;
                 return karte;
             }
             (_, mc) => {
@@ -685,8 +731,10 @@ impl Umfeld {
             })
             .collect();
         karte.richtig = mc.richtig;
-        karte.stichworte_zuerst = true;
-        karte.auftrag = AUFTRAG_MC.to_string();
+        if !self.nur_mc {
+            karte.stichworte_zuerst = true;
+            karte.auftrag = AUFTRAG_MC.to_string();
+        }
         if !mc.frage.is_empty() {
             karte.frage = mc.frage;
         }
@@ -789,6 +837,8 @@ fn knoten_eintraege(knoten: &[Objekt], u: &Umfeld, heute: NaiveDate) -> Vec<Eint
             thema_titel: lage.titel,
             quelle: None,
             luecke: None,
+            thema: thema.map(str::to_string),
+            eintippen: false,
         };
         out.push(Eintrag {
             karte: u.in_form(karte, doc, heute),
@@ -851,6 +901,8 @@ fn verwechslung_eintraege(knoten: &[Objekt], u: &Umfeld) -> Vec<Eintrag> {
                 thema_titel: lage.titel,
                 quelle: None,
                 luecke: None,
+                thema: thema.map(str::to_string),
+                eintippen: false,
             },
             fach: text(&oa.doc, "fach"),
             klasse: 1,
@@ -908,6 +960,8 @@ fn datei_eintrag(o: &Objekt, inhalt: DateiInhalt, u: &Umfeld, heute: NaiveDate) 
         thema_titel: lage.titel,
         quelle: text(&o.doc, "quelle"),
         luecke: None,
+        thema: thema.clone(),
+        eintippen: false,
     };
     let schwach = thema.as_ref().is_some_and(|t| u.schwach.contains(t));
     Some(Eintrag {
@@ -988,9 +1042,13 @@ pub(crate) fn bearbeitet(doc: &Document) -> bool {
 
 /// All cards of the vault with the state of their topics.
 fn alle_eintraege(vault: &Vault, heute: NaiveDate) -> Result<(Vec<Eintrag>, Umfeld)> {
+    eintraege_in(vault, heute, false)
+}
+
+fn eintraege_in(vault: &Vault, heute: NaiveDate, nur_mc: bool) -> Result<(Vec<Eintrag>, Umfeld)> {
     // An extra signal: if it cannot be computed, the cards simply keep their plain order.
     let schwach = steuerung::schwache_themen(vault, heute).unwrap_or_default();
-    eintraege_mit(vault, heute, schwach)
+    eintraege_mit(vault, heute, schwach, nur_mc)
 }
 
 /// [`alle_eintraege`] for a caller that knows the weak topics already.
@@ -998,8 +1056,10 @@ fn eintraege_mit(
     vault: &Vault,
     heute: NaiveDate,
     schwach: BTreeSet<String>,
+    nur_mc: bool,
 ) -> Result<(Vec<Eintrag>, Umfeld)> {
     let mut u = Umfeld::laden(vault, heute)?;
+    u.nur_mc = nur_mc;
     let protokoll = reviews(vault)?;
     // Replayed on every read, so a changed setting acts at once.
     u.tiefe = tiefen_stand(
@@ -1313,7 +1373,7 @@ pub(crate) fn schwache_faellig(
     fach: Option<&str>,
     schwach: BTreeSet<String>,
 ) -> Result<bool> {
-    let (eintraege, umfeld) = eintraege_mit(vault, heute, schwach)?;
+    let (eintraege, umfeld) = eintraege_mit(vault, heute, schwach, false)?;
     Ok(faellige(eintraege, &umfeld, &stand(vault)?, heute)
         .iter()
         .any(|f| {
@@ -1407,8 +1467,21 @@ fn runde(
 /// counts as learning time. At the limit or with more due than fits, no new cards come and the
 /// backlog spreads over the next days.
 pub fn wiederholen_heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Wiederholen> {
+    runde_mit(vault, jetzt, false)
+}
+
+/// The round on the way („nur MC“): only the due cards with a multiple choice form, each as one,
+/// without own keywords first (`docs/format/karten.md`, "Nur MC").
+pub fn wiederholen_unterwegs(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Wiederholen> {
+    runde_mit(vault, jetzt, true)
+}
+
+fn runde_mit(vault: &Vault, jetzt: DateTime<FixedOffset>, nur_mc: bool) -> Result<Wiederholen> {
     let heute = jetzt.date_naive();
-    let (eintraege, umfeld) = alle_eintraege(vault, heute)?;
+    let (mut eintraege, umfeld) = eintraege_in(vault, heute, nur_mc)?;
+    if nur_mc {
+        eintraege.retain(|e| !e.karte.optionen.is_empty());
+    }
     let wartet_auf_stufe = eintraege.iter().any(|e| e.gesperrt);
     let stand = stand(vault)?;
     let faellig = faellige(eintraege, &umfeld, &stand, heute);
@@ -1474,9 +1547,7 @@ pub fn bewerten(
         .parse()
         .ok()
         .and_then(|id| objekte::find(vault, id).ok()?);
-    let formen = objekt
-        .as_ref()
-        .map(|o| (mc_fassung(&o.doc).is_some(), luecke_von(&o.doc).is_some()));
+    let formen = objekt.as_ref().map(|o| formen_von(&o.doc));
     let mut event = json!({
         "art": "review",
         "karte": karte,
@@ -1485,19 +1556,19 @@ pub fn bewerten(
         "hinweise": 0,
         "sitzung": sitzung,
     });
-    if let (Some(o), Some((mc, true))) = (&objekt, formen) {
+    if let (Some(o), Some(f @ Formen { luecke: true, .. })) = (&objekt, formen) {
         let stand = tiefen_stand(
             &reviews(vault)?.events,
             lernzeit::karten_grenzen(vault).mc_richtig,
         );
         let s = stand.get(karte).copied().unwrap_or_default();
-        if faellige_form(mc, tiefe(&o.doc), s, true) == Form::Luecke {
+        if faellige_form(f, tiefe(&o.doc), s) == Form::Luecke {
             event["form"] = FORM_LUECKE.into();
         }
     }
     anhaengen(vault, jetzt, event)?;
     // Reading every card is not for every failed one: most have no second form.
-    if note != AGAIN || formen.is_none_or(|f| f == (false, false)) {
+    if note != AGAIN || formen.is_none_or(|f| !f.mc && !f.luecke) {
         return Ok(None);
     }
     let (eintraege, _) = alle_eintraege(vault, jetzt.date_naive())?;
@@ -1505,6 +1576,97 @@ pub fn bewerten(
         .into_iter()
         .map(|e| e.karte)
         .find(|k| k.id == karte && (k.stichworte_zuerst || k.luecke.is_some())))
+}
+
+/// The answers a marked card takes typed in: `eintippen` in the frontmatter, one text or a list.
+fn eintippen_von(doc: &Document) -> Vec<String> {
+    match text(doc, "eintippen") {
+        Some(t) => vec![t],
+        None => liste(doc, "eintippen"),
+    }
+}
+
+/// What does not count when comparing a typed answer (`docs/format/karten.md`, "Eintippen"):
+/// case, every space, `$`, a full stop at the end; a comma is a decimal point.
+fn getippt_normal(t: &str) -> String {
+    let t: String = t
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '$')
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == ',' { '.' } else { c })
+        .collect();
+    t.strip_suffix('.').unwrap_or(&t).to_string()
+}
+
+/// Is the typed answer one of the answers of the card?
+pub(crate) fn getippt_richtig(erwartet: &[String], eingabe: &str) -> bool {
+    let e = getippt_normal(eingabe);
+    !e.is_empty() && erwartet.iter().any(|a| getippt_normal(a) == e)
+}
+
+/// The result of a typed answer: right or wrong from the code, and what was expected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Getippt.ts"))]
+pub struct Getippt {
+    pub richtig: bool,
+    pub note: u8,
+    /// The first answer of the card, to show beside his.
+    pub erwartet: String,
+}
+
+/// Compares a typed answer with `eintippen` of the card and appends the review: right is Good,
+/// wrong is Again and goes back one stage (`tiefen_stand`).
+pub fn eintippen_bewerten(
+    vault: &Vault,
+    sitzung: &str,
+    karte: &str,
+    eingabe: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Getippt> {
+    let objekt = karte
+        .parse()
+        .ok()
+        .and_then(|id| objekte::find(vault, id).ok()?)
+        .ok_or_else(|| Error::Rejected(format!("no card with id {karte}")))?;
+    let erwartet = eintippen_von(&objekt.doc);
+    let Some(erste) = erwartet.first() else {
+        return Err(Error::Rejected(format!(
+            "card {karte} is not to be typed in"
+        )));
+    };
+    // A typed answer counts as a review, so it only may when the stage asks for typing today.
+    let stand = tiefen_stand(
+        &reviews(vault)?.events,
+        lernzeit::karten_grenzen(vault).mc_richtig,
+    );
+    let s = stand.get(karte).copied().unwrap_or_default();
+    if faellige_form(formen_von(&objekt.doc), tiefe(&objekt.doc), s) != Form::Eintippen {
+        return Err(Error::Rejected(format!(
+            "card {karte} is not to be typed in today"
+        )));
+    }
+    let richtig = getippt_richtig(&erwartet, eingabe);
+    let note = if richtig { GOOD } else { AGAIN };
+    anhaengen(
+        vault,
+        jetzt,
+        json!({
+            "art": "review",
+            "karte": karte,
+            "note": note,
+            "quelle": "karte",
+            "hinweise": 0,
+            "sitzung": sitzung,
+            "form": FORM_EINTIPPEN,
+            "getippt": eingabe.trim(),
+        }),
+    )?;
+    Ok(Getippt {
+        richtig,
+        note,
+        erwartet: erste.clone(),
+    })
 }
 
 /// The learner's answer to a multiple choice card.

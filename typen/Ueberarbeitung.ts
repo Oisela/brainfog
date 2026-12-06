@@ -11,4 +11,9 @@ in_arbeit: Array<string>,
 /**
  * The tile just redrawn: it offers „Von hier weiter“ until the lesson goes on.
  */
-fertig?: string, };
+fertig?: string, 
+/**
+ * Of `in_arbeit` the ones a second call builds (KW6): the tutor's answer in words does not
+ * free them, and a round that ends without a block does not either; the build does.
+ */
+im_bau: Array<string>, };

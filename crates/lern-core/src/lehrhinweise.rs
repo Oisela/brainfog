@@ -92,14 +92,22 @@ pub fn pruefung_zeile(
 /// questions that became side tiles (`wb_nebenkachel`, `sorte: frage`, with the number of the tile
 /// and the date) and tiles he had redrawn (`wb_ueberarbeite`, as the point of the lesson it lay
 /// on). The most recent first, at most [`MAX_HAKTE`]; `None` if nothing caught on this topic.
-/// The point is the `schritt` of the last `wb_schritt` of that board, 0 before the first.
 pub fn hakte_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
+    hakte_alle(vault).remove(thema_id)
+}
+
+/// [`hakte_zeile`] for every topic in one pass over the logs (KW8b, the list of the Cortex shows
+/// all topics of a subject at once). The point is the `schritt` of the last `wb_schritt` of that
+/// board, 0 before the first; a board belongs to the topic of its latest `wb_plan`.
+pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
     use serde_json::Value;
     use std::collections::HashMap;
-    let ereignisse = protokoll::lesen(vault, None).ok()?;
+    let Ok(ereignisse) = protokoll::lesen(vault, None) else {
+        return HashMap::new();
+    };
     // Per whiteboard: the topic of its latest plan and the point it is at.
-    let mut stand: HashMap<String, (bool, u64)> = HashMap::new();
-    let mut gefunden: Vec<(String, String)> = Vec::new();
+    let mut stand: HashMap<String, (Option<String>, u64)> = HashMap::new();
+    let mut gefunden: HashMap<String, Vec<String>> = HashMap::new();
     let tag = |e: &crate::log::Event| {
         let t = e.get("t").and_then(Value::as_str)?;
         let t = DateTime::parse_from_rfc3339(t).ok()?;
@@ -112,35 +120,41 @@ pub fn hakte_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
         let art = e.get("art").and_then(Value::as_str).unwrap_or_default();
         let zeit = tag(e).unwrap_or_default();
         let eintrag = stand.entry(brett.to_string()).or_default();
-        match art {
+        let was = match art {
             "wb_plan" => {
-                *eintrag = (e.get("thema").and_then(Value::as_str) == Some(thema_id), 0);
+                *eintrag = (
+                    e.get("thema").and_then(Value::as_str).map(str::to_string),
+                    0,
+                );
+                continue;
             }
-            "wb_schritt" => eintrag.1 = e.get("schritt").and_then(Value::as_u64).unwrap_or(0),
-            "wb_nebenkachel"
-                if eintrag.0 && e.get("sorte").and_then(Value::as_str) == Some("frage") =>
-            {
+            "wb_schritt" => {
+                eintrag.1 = e.get("schritt").and_then(Value::as_u64).unwrap_or(0);
+                continue;
+            }
+            "wb_nebenkachel" if e.get("sorte").and_then(Value::as_str) == Some("frage") => {
                 let nummer = e.get("nummer").and_then(Value::as_str).unwrap_or("?");
                 let frage = e.get("text").and_then(Value::as_str).unwrap_or_default();
                 let frage: String = frage.chars().take(MAX_FRAGE_ZEICHEN).collect();
-                gefunden.push((zeit, format!("Frage {nummer}: „{}“", frage.trim())));
+                format!("Frage {nummer}: „{}“", frage.trim())
             }
-            "wb_ueberarbeite" if eintrag.0 => {
-                gefunden.push((zeit, format!("Punkt {} neu gezeichnet", eintrag.1 + 1)));
-            }
-            _ => {}
+            "wb_ueberarbeite" => format!("Punkt {} neu gezeichnet", eintrag.1 + 1),
+            _ => continue,
+        };
+        if let Some(thema) = &eintrag.0 {
+            gefunden
+                .entry(thema.clone())
+                .or_default()
+                .push(format!("{was} ({zeit})"));
         }
     }
-    if gefunden.is_empty() {
-        return None;
-    }
-    let text: Vec<String> = gefunden
-        .iter()
-        .rev()
-        .take(MAX_HAKTE)
-        .map(|(zeit, was)| format!("{was} ({zeit})"))
-        .collect();
-    Some(text.join("; "))
+    gefunden
+        .into_iter()
+        .map(|(thema, liste)| {
+            let neueste: Vec<String> = liste.into_iter().rev().take(MAX_HAKTE).collect();
+            (thema, neueste.join("; "))
+        })
+        .collect()
 }
 
 /// At most this many entries in the line „Hakte“.
@@ -160,15 +174,39 @@ pub fn vorwissen(
     let ThemaTreffer::Eindeutig(t) = protokoll::thema_aufloesen(&themen, was) else {
         return None;
     };
-    let id: Id = t.id.parse().ok()?;
-    let tab = gehirn::tabelle(vault, jetzt, id, Some(t.titel.clone())).ok()?;
-    let mut text = format!("Thema: {}\n", t.titel);
+    let fach = protokoll::fach_des_cortex(vault, cortex?).ok().flatten();
+    let text = zettel(vault, jetzt, &t.id, &t.titel, fach)?;
+    let oft = if text.contains("[prüfungsrelevant]") {
+        " Das Thema wird oft geprüft („Prüfung“): gib dem, was geprüft wird, die eigene Kachel \
+         und die Probe."
+    } else {
+        ""
+    };
+    Some(format!(
+        "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
+         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
+        datenblock("vorwissen", text.trim_end())
+    ))
+}
+
+/// KW11: the Zettel of one topic, the same text for the preparation of a lesson and for the tool
+/// the tutor asks in the lesson (`cortex_zettel`): what he can (`lernstand`), where it caught,
+/// what works, how often it is asked, what the week plans and what the tutor saw earlier. All
+/// of it computed from the logs and the plan, nothing stored. At most [`MAX_ZETTEL`] bytes, cut
+/// at a line, so one call stays cheap. `None` if the table cannot be read.
+pub fn zettel(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    thema_id: &str,
+    titel: &str,
+    fach: Option<Id>,
+) -> Option<String> {
+    let id: Id = thema_id.parse().ok()?;
+    let tab = gehirn::tabelle(vault, jetzt, id, Some(titel.to_string())).ok()?;
+    let mut text = format!("Thema: {titel}\n");
     // KW10: how often it was asked, so the tutor gives what is asked its own tile and the probe.
-    let pruefung = protokoll::fach_des_cortex(vault, cortex?)
-        .ok()
-        .flatten()
-        .and_then(|f| pruefung_zeile(vault, f, &t.id, &t.titel));
-    for z in &tab.zeilen {
+    let pruefung = fach.and_then(|f| pruefung_zeile(vault, f, thema_id, titel));
+    for z in tab.zeilen.iter().take(MAX_ZEILEN) {
         let status = serde_json::to_value(z.status).ok()?;
         let vor = if z.voraussetzung {
             " (Voraussetzung)"
@@ -193,20 +231,153 @@ pub fn vorwissen(
     if let Some(h) = &tab.hakte {
         text.push_str(&format!("Hakte: {h}\n"));
     }
-    let oft = if pruefung
-        .as_deref()
-        .is_some_and(|p| p.ends_with("[prüfungsrelevant]"))
-    {
-        " Das Thema wird oft geprüft („Prüfung“): gib dem, was geprüft wird, die eigene Kachel \
-         und die Probe."
-    } else {
-        ""
+    // KW9: what solved something before, and the tiles to fetch; the tutor reads no logs for it.
+    if let Some(w) = &tab.wirkt_kacheln {
+        text.push_str(&format!("Wirkt (Kacheln): {w}\n"));
+    }
+    if let Some(h) = &tab.holen {
+        text.push_str(&format!("Kacheln zum Holen: {h}\n"));
+    }
+    // KW13: along `folgt_aus` the earliest premise that does not sit, where it caught.
+    if let Some(u) = &tab.ursache {
+        text.push_str(&format!("Ursache vermutlich: {u}\n"));
+    }
+    if let Some(g) = geplant_zeile(vault, jetzt.date_naive(), id) {
+        text.push_str(&format!("Geplant: {g}\n"));
+    }
+    if let Some(b) = beobachtet_zeile(vault, thema_id) {
+        text.push_str(&format!("Beobachtet: {b}\n"));
+    }
+    Some(schneide(text, MAX_ZETTEL))
+}
+
+/// A topic by its ID or title (the rule of `lernstand`), among those of `fach` if given, with its
+/// subject; the error is a sentence for the tutor.
+pub fn thema_finden(
+    vault: &Vault,
+    eingabe: &str,
+    fach: Option<Id>,
+) -> std::result::Result<(String, String, Option<Id>), String> {
+    use crate::objekte::{list, Typ};
+    let (themen, _) = list(vault, Typ::Thema).map_err(|e| format!("Fehler: {e}"))?;
+    let fach_von = |t: &crate::objekte::Objekt| t.doc.get_str("fach").and_then(|f| f.parse().ok());
+    let kandidaten: Vec<protokoll::CortexThema> = themen
+        .iter()
+        .filter(|t| fach.is_none_or(|f| fach_von(t) == Some(f)))
+        .filter_map(|t| {
+            Some(protokoll::CortexThema {
+                id: t.id()?.to_string(),
+                titel: t.titel().to_string(),
+            })
+        })
+        .collect();
+    let eingabe = eingabe.trim();
+    let t = match protokoll::thema_aufloesen(&kandidaten, eingabe) {
+        ThemaTreffer::Eindeutig(t) => t,
+        ThemaTreffer::NichtGefunden => kandidaten
+            .iter()
+            .find(|t| t.id == eingabe)
+            .cloned()
+            .ok_or_else(|| {
+                format!("Fehler: Kein Thema mit der ID oder dem Titel `{eingabe}`. `faecher` listet alle.")
+            })?,
+        ThemaTreffer::Mehrdeutig(m) => {
+            let namen: Vec<String> = m
+                .iter()
+                .take(5)
+                .map(|t| format!("{} ({})", t.titel, t.id))
+                .collect();
+            return Err(format!(
+                "Fehler: Mehrere Themen passen zu `{eingabe}`: {}. Nenn die ID oder den vollen Titel.",
+                namen.join(", ")
+            ));
+        }
     };
-    Some(format!(
-        "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
-         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
-        datenblock("vorwissen", text.trim_end())
-    ))
+    let fach = themen
+        .iter()
+        .find(|o| o.id().map(|i| i.to_string()) == Some(t.id.clone()))
+        .and_then(fach_von);
+    Ok((t.id, t.titel, fach))
+}
+
+/// A Zettel stays under this many bytes (about 600 tokens).
+pub const MAX_ZETTEL: usize = 2048;
+/// At most this many rows of the table are kept, the first are the weakest.
+const MAX_ZEILEN: usize = 8;
+/// At most this many observations are kept in the Zettel, the latest first.
+pub const MAX_BEOBACHTET: usize = 3;
+/// An observation is cut to this many characters in the Zettel.
+const MAX_BEOBACHTUNG_ZEICHEN: usize = 160;
+
+/// `text` without the lines past `max` bytes.
+fn schneide(text: String, max: usize) -> String {
+    if text.len() <= max {
+        return text;
+    }
+    let mut aus = String::new();
+    for zeile in text.lines() {
+        if aus.len() + zeile.len() + 1 > max {
+            break;
+        }
+        aus.push_str(zeile);
+        aus.push('\n');
+    }
+    aus
+}
+
+/// The posten of the plan of `heute` that name this topic and are not ticked off by hand, the
+/// next three by week, as `ab 7. 12.: Text`; `None` if there are none. Weeks before this one
+/// are over and do not count.
+fn geplant_zeile(vault: &Vault, heute: chrono::NaiveDate, thema: Id) -> Option<String> {
+    let plan = crate::plan::gilt_am(vault, heute).ok()??;
+    let journal = crate::log::read_all(&vault.path("journal")).ok()?.events;
+    let erledigt = crate::plan::abgehakte_posten(&journal);
+    let mut aus: Vec<String> = Vec::new();
+    for w in plan
+        .wochen
+        .iter()
+        .filter(|w| w.ab + chrono::Duration::days(7) > heute)
+    {
+        for p in w.faecher.iter().flat_map(|f| &f.posten) {
+            if p.thema != Some(thema) || erledigt.contains(&p.id) {
+                continue;
+            }
+            let was = match (&p.text, &p.nr) {
+                (Some(t), _) => t.clone(),
+                (None, Some(nr)) => format!("Aufgabe {nr}"),
+                _ => "Posten".to_string(),
+            };
+            aus.push(format!("ab {}: {was}", w.ab.format("%-d. %-m.")));
+        }
+    }
+    aus.truncate(3);
+    (!aus.is_empty()).then(|| aus.join("; "))
+}
+
+/// What the tutor saw about the topic (`tutor_beobachtung`), the latest [`MAX_BEOBACHTET`], as
+/// `Text (7. 12.)`; `None` if it saw nothing.
+fn beobachtet_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
+    use serde_json::Value;
+    let ereignisse = protokoll::lesen(vault, None).ok()?;
+    let gesehen: Vec<String> = ereignisse
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some(protokoll::ART_BEOBACHTUNG))
+        .filter(|e| e.get("thema").and_then(Value::as_str) == Some(thema_id))
+        .rev()
+        .take(MAX_BEOBACHTET)
+        .map(|e| {
+            let text = e.get("text").and_then(Value::as_str).unwrap_or_default();
+            let text: String = text.trim().chars().take(MAX_BEOBACHTUNG_ZEICHEN).collect();
+            let tag = e
+                .get("t")
+                .and_then(Value::as_str)
+                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| format!(" ({})", t.format("%-d. %-m.")))
+                .unwrap_or_default();
+            format!("{text}{tag}")
+        })
+        .collect();
+    (!gesehen.is_empty()).then(|| gesehen.join("; "))
 }
 
 /// `profil` without the parts under `## <name>` for each of `namen`.
@@ -418,6 +589,10 @@ mod tests {
             "Punkt 2 neu gezeichnet (2. 12.); Frage 2a: „Warum ist der Fluss null?“ (1. 12.)"
         );
         assert_eq!(hakte_zeile(&v, "T3"), None);
+        // KW8b: all topics in one pass, each with its own.
+        let alle = hakte_alle(&v);
+        assert_eq!(alle.len(), 2);
+        assert_eq!(alle["T2"], "Frage 1a: „anderes Thema“ (3. 12.)");
         // More than three: only the three newest.
         for i in 0..3 {
             schreibe(
@@ -454,5 +629,57 @@ mod tests {
         }
         let mit = vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
         assert!(mit.contains("Hakte: Frage 1a: „Warum diskret?“"), "{mit}");
+    }
+
+    /// KW13: where the topic caught and a chain of three statements lies under it, the slip names
+    /// the earliest premise that does not sit; without the catch, or without a chain, no line.
+    #[test]
+    fn the_slip_names_the_likely_cause_along_the_chain_where_the_topic_caught() {
+        let (_d, v) = vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let cortex = fach_mit_themen(&v, &["Fock-Zustände", "Kohärente Zustände"]);
+        let themen = protokoll::themen_des_cortex(&v, &cortex).unwrap();
+        let fock = themen.iter().find(|t| t.titel == "Fock-Zustände").unwrap();
+        let (a, b, c) = (Id::new(), Id::new(), Id::new());
+        let koh = themen
+            .iter()
+            .find(|t| t.titel == "Kohärente Zustände")
+            .unwrap();
+        let knoten = |id: Id, titel: &str, thema: &str, folgt: Option<Id>| {
+            let folgt = folgt.map_or(String::new(), |f| format!("folgt_aus: [[{f}]]\n"));
+            fs::create_dir_all(v.root().join("knoten")).unwrap();
+            fs::write(
+                v.root().join(format!("knoten/{id}.md")),
+                format!(
+                    "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {titel}\nart: begriff\nthemen: [{}]\n{folgt}---\n",
+                    thema
+                ),
+            )
+            .unwrap();
+        };
+        // The two premises belong to another topic: only the last statement is the topic's own.
+        knoten(a, "Grundgesetz", &koh.id, None);
+        knoten(b, "Zwischenschritt", &koh.id, Some(a));
+        knoten(c, "Folgerung", &fock.id, Some(b));
+        let hint = || vorwissen(&v, jetzt, Some(&cortex), "Fock-Zustände").unwrap();
+        // The chain alone, no catch: no line.
+        assert!(!hint().contains("Ursache vermutlich"), "{}", hint());
+        for (art, extra) in [
+            ("wb_plan", json!({"thema": fock.id})),
+            (
+                "wb_nebenkachel",
+                json!({"sorte": "frage", "nummer": "1a", "text": "Warum?"}),
+            ),
+        ] {
+            let mut m = extra.as_object().unwrap().clone();
+            m.insert("art".into(), art.into());
+            m.insert("brett".into(), "b1".into());
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        }
+        let mit = hint();
+        assert!(
+            mit.contains("Ursache vermutlich: Grundgesetz (noch kein Beleg)"),
+            "{mit}"
+        );
     }
 }

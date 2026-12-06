@@ -143,6 +143,29 @@ describe("Prüfungsbereich", () => {
     expect(w.textContent).toContain("bleibt ungeprüft");
   });
 
+  it("PP2: difficulty, topics and the script go with the call; the exam area keeps its order", async () => {
+    bereite([echt], bereit);
+    vi.mocked(api.kiProbeErzeugen).mockResolvedValue({ pruefung: "P2", titel: "KI-Probeprüfung 1", kosten_usd: 0.3, warnungen: [] });
+    const w = await zeige(<Altpruefungen fachId="F" onProbe={() => {}} version={0} />);
+    await klick(w, "Probeprüfung erzeugen");
+    const wahl = w.querySelector<HTMLSelectElement>(".ki-kasten select")!;
+    await act(async () => {
+      wahl.value = "schwerer";
+      wahl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const skript = [...w.querySelectorAll<HTMLInputElement>(".ki-kasten input[type=checkbox]")].find((c) =>
+      c.parentElement?.textContent?.includes("Skriptum"),
+    )!;
+    await act(async () => skript.click());
+    await klick(w, "Jetzt erzeugen");
+    expect(api.kiProbeErzeugen).toHaveBeenCalledWith("F", undefined, { schwierigkeit: "schwerer", themen: [], skriptum: true });
+    // Mock exams, then generated ones, then the facts.
+    const kopf = [...w.querySelectorAll("h2, h3")].map((h) => h.textContent ?? "");
+    const ort = (t: string) => kopf.findIndex((k) => k.includes(t));
+    expect(ort("Altprüfungen")).toBeLessThan(ort("KI-Probeprüfungen"));
+    expect(ort("KI-Probeprüfungen")).toBeLessThan(ort("Was kommen könnte"));
+  });
+
   it("says when the budget does not reach, without a button", async () => {
     bereite([echt], { ...bereit, bereit: false, grund: "Das KI-Budget reicht für diese Prüfung nicht." });
     const w = await zeige(<Altpruefungen fachId="F" onProbe={() => {}} version={0} />);

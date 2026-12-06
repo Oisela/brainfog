@@ -17,3 +17,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* KW9b: a fetched old tile is sand-coloured, like the tile and the line the core gives it. */
+.nebenkachel-kopf.erinnerung {
+  color: var(--sk-sand);
+}

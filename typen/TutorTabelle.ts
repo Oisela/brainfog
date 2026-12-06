@@ -27,4 +27,19 @@ was_wirkt: string | null,
  * from the logs of the whiteboards, at most three, newest first. Set by [`tabelle`], not by
  * [`tabelle_aus`], which has no vault.
  */
-hakte: string | null, };
+hakte: string | null, 
+/**
+ * KW9: tiles of earlier lessons on this topic that solved something (a check question about
+ * them answered right, a good feedback), from the logs of the whiteboards. Set by [`tabelle`].
+ */
+wirkt_kacheln: string | null, 
+/**
+ * KW9: up to three of them as the call of `kachel_hole` that lays one beside the current tile.
+ */
+holen: string | null, 
+/**
+ * KW13: when the topic caught (`hakte`), the earliest statement along `folgt_aus` that does
+ * not sit yet, with the tile to fetch for its topic if one solved something. Set by
+ * [`tabelle`]. No chain, no line.
+ */
+ursache: string | null, };

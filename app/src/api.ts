@@ -9,6 +9,7 @@ import type { Kaputt } from "../../typen/Kaputt";
 import type { Notiz as PdfNotiz } from "../../typen/PdfNotiz";
 import type { Uebersicht } from "../../typen/Uebersicht";
 import type { Wirkung } from "../../typen/Wirkung";
+import type { Bereich as PdfBereich } from "../../typen/PdfBereich";
 import type { FeedbackArt } from "../../typen/FeedbackArt";
 import type { FeedbackMarkierung } from "../../typen/FeedbackMarkierung";
 import type { FeedbackSprache } from "../../typen/FeedbackSprache";
@@ -436,6 +437,8 @@ export interface Teilaufgabe {
   kapitel?: string[];
   titel?: string | null;
   link?: string | null;
+  /** Where the task stands on the page of `link`, in shares of the page (PP1); the mock exam shows only that. */
+  ausschnitt?: PdfBereich | null;
   /** Linked past exam task lessons (`rolle: altaufgabe`). */
   lektionen?: string[];
   /** Task text and solution of those lessons, derived by the core. */
@@ -505,6 +508,26 @@ export interface Heatmap {
   ohne_familie_teilaufgaben: number;
 }
 
+/** PP3: mirrors `ProfZeile` in lern-core `altpruefung.rs`. */
+export interface ProfZeile {
+  prof: string;
+  /** The subject names them as its examiner now. */
+  aktuell: boolean;
+  pruefungen: number;
+  /** Kept back for the mock exam: counted with points only. */
+  zurueckgehalten: number;
+  punkte: number;
+  heatmap: Heatmap;
+  zuletzt: string | null;
+}
+
+/** PP3: mirrors `JeProf` in lern-core `altpruefung.rs`. */
+export interface JeProf {
+  profs: ProfZeile[];
+  naechster: string | null;
+  ohne_prof: number;
+}
+
 export interface Vorschlag {
   pruefung: string;
   antritte: number;
@@ -517,6 +540,8 @@ export interface Altpruefungen {
   kaputt: Kaputt[];
   /** Examiner, aids and further dates of the subject, if it states any. */
   angaben?: FachAngaben | null;
+  /** PP3: the exams by examiner; missing in an older shell. */
+  je_prof?: JeProf;
 }
 
 export function altpruefungen(fachId: string): Promise<Altpruefungen> {
@@ -543,8 +568,17 @@ export interface KiProbeStand {
   plan: ProbePlan | null;
 }
 
-export function kiProbeStand(fachId: string, dauerMin?: number): Promise<KiProbeStand> {
-  return invoke<KiProbeStand>("ki_probe_stand", { fachId, dauerMin: dauerMin ?? null });
+/** PP2: what the learner chose beside the duration; mirrors `kiprobe::Optionen`. */
+export interface KiProbeOptionen {
+  schwierigkeit: "leichter" | "wie_echt" | "schwerer";
+  /** IDs of topics of the plan; empty means all. */
+  themen: string[];
+  /** The script of the subject as a second source. */
+  skriptum: boolean;
+}
+
+export function kiProbeStand(fachId: string, dauerMin?: number, optionen?: KiProbeOptionen): Promise<KiProbeStand> {
+  return invoke<KiProbeStand>("ki_probe_stand", { fachId, dauerMin: dauerMin ?? null, optionen: optionen ?? null });
 }
 
 export interface ProbeErzeugt {
@@ -554,8 +588,8 @@ export interface ProbeErzeugt {
   warnungen: string[];
 }
 
-export function kiProbeErzeugen(fachId: string, dauerMin?: number): Promise<ProbeErzeugt> {
-  return invoke<ProbeErzeugt>("ki_probe_erzeugen", { fachId, dauerMin: dauerMin ?? null });
+export function kiProbeErzeugen(fachId: string, dauerMin?: number, optionen?: KiProbeOptionen): Promise<ProbeErzeugt> {
+  return invoke<ProbeErzeugt>("ki_probe_erzeugen", { fachId, dauerMin: dauerMin ?? null, optionen: optionen ?? null });
 }
 
 export function kiProbeBestaetigen(pruefungId: string): Promise<"nutzer" | "rechnung"> {

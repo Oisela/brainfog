@@ -11,7 +11,8 @@ use serde_json::{Map, Value};
 use super::super::block::Quelle;
 use super::super::platz::{self, Kiste};
 use super::super::protokoll;
-use super::PlanPunkt;
+use super::super::spalten;
+use super::{PlanPunkt, TutorPlanStand};
 use crate::{Result, Vault};
 
 /// Where a step is on the way. Unlike the dots of the bar, a step the plan already passed but now
@@ -32,8 +33,9 @@ pub enum WegZustand {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "WegPunkt.ts"))]
 pub struct WegPunkt {
-    /// From 1, as he says it („von der Zwei weiter“).
-    pub nummer: usize,
+    /// From 1, as he says it („von der Zwei weiter“); in a chapter its sections are „2.1“, „2.2“
+    /// (KW5, `bretter::spalten`).
+    pub nummer: String,
     /// The ID of the main tile on the board; none before the step laid one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -62,13 +64,16 @@ const KACHEL: [f64; 2] = [96.0, 54.0];
 /// Between two main tiles of the column, in board units (as between two chapters in the app).
 const ABSTAND: f64 = 4.0;
 
-/// Sets `weg` on each step of the lesson `plan` on `brett`; `bei` is the step it is at.
+/// Sets `weg` on each step of the lesson `plan` on `brett`; `bei` is the step it is at. With
+/// `kapitel` (the plan's steps are chapters, KW5) the sections of a chapter, its parts, get their
+/// own `weg`, and the chapters stand as columns side by side.
 pub(super) fn setze(
     vault: &Vault,
     brett: &str,
     plan: &str,
     bei: Option<usize>,
     fertig: bool,
+    kapitel: bool,
     schritte: &mut [PlanPunkt],
 ) -> Result<()> {
     let log = protokoll::lesen(vault, Some(brett))?;
@@ -90,6 +95,19 @@ pub(super) fn setze(
             crate::tafeln::lesen(vault, &t).is_ok_and(|i| i.tafel.geruest.is_some())
         })
     };
+    if kapitel {
+        let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
+        setze_kapitel(
+            &liegt,
+            &erklaer,
+            (weitest, fertig),
+            relevant,
+            &mut quellen,
+            (&log, plan),
+            schritte,
+        );
+        return Ok(());
+    }
     let haupt: Vec<Option<String>> = schritte
         .iter()
         .enumerate()
@@ -106,7 +124,7 @@ pub(super) fn setze(
     let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
     for (i, s) in schritte.iter_mut().enumerate() {
         s.weg = Some(WegPunkt {
-            nummer: i + 1,
+            nummer: (i + 1).to_string(),
             hauptkachel: haupt[i].clone(),
             zustand: zustand(i, bei, weitest, fertig),
             nebenkacheln: neben(&log, plan, i),
@@ -116,6 +134,127 @@ pub(super) fn setze(
         });
     }
     Ok(())
+}
+
+/// KW5: the way of a lesson on chapters. The tiles laid while a chapter ran that are explainer
+/// tiles are its sections' main tiles, in order: the first is section 1, and so on; a section
+/// without one yet keeps its room. A chapter is a column, its sections lie below each other.
+fn setze_kapitel(
+    liegt: &BTreeMap<String, platz::Liegt>,
+    erklaer: &dyn Fn(&str) -> bool,
+    (weitest, fertig): (Option<usize>, bool),
+    relevant: bool,
+    quellen: &mut BTreeMap<usize, Quelle>,
+    (log, plan): (&[Map<String, Value>], &str),
+    schritte: &mut [PlanPunkt],
+) {
+    let zahlen: Vec<usize> = schritte.iter().map(|s| s.teile.len()).collect();
+    let raster = spalten::weg_aus_zahlen(&zahlen, true);
+    // The main tile of every cell of the grid, then its box.
+    let haupt: Vec<Option<String>> = raster
+        .iter()
+        .map(|k| {
+            let s = &schritte[k.schritt];
+            let nr = k.teil.unwrap_or(0);
+            s.kacheln
+                .iter()
+                .filter(|id| erklaer(id))
+                .nth(nr)
+                .cloned()
+                .filter(|id| liegt.contains_key(id))
+        })
+        .collect();
+    let kiste = |i: usize| {
+        haupt[i]
+            .as_ref()
+            .and_then(|k| liegt.get(k))
+            .map(|l| l.kiste)
+    };
+    let (b, h) = (KACHEL[0] + ABSTAND, KACHEL[1] + ABSTAND);
+    // The grid hangs on the first tile that lies; none, right of all that lies.
+    let (x0, y0) = match (0..raster.len()).find_map(|i| kiste(i).map(|k| (i, k))) {
+        Some((i, k)) => (
+            k[0] - raster[i].spalte as f64 * b,
+            k[1] - raster[i].zeile as f64 * h,
+        ),
+        None => (
+            liegt
+                .values()
+                .map(|l| l.kiste[0] + l.kiste[2] + ABSTAND)
+                .fold(0.0, f64::max),
+            0.0,
+        ),
+    };
+    let platz = |i: usize| {
+        kiste(i).unwrap_or([
+            x0 + raster[i].spalte as f64 * b,
+            y0 + raster[i].zeile as f64 * h,
+            KACHEL[0],
+            KACHEL[1],
+        ])
+    };
+    let zustand_von = |stand: TutorPlanStand, i: usize| match stand {
+        _ if fertig => WegZustand::Fertig,
+        TutorPlanStand::Besucht => WegZustand::Fertig,
+        TutorPlanStand::Aktuell => WegZustand::Aktuell,
+        TutorPlanStand::Kommend if weitest.is_some_and(|w| i <= w) => WegZustand::WarDran,
+        TutorPlanStand::Kommend => WegZustand::Kommt,
+    };
+    for (i, k) in raster.iter().enumerate() {
+        let punkt = WegPunkt {
+            nummer: k.nummer.clone(),
+            hauptkachel: haupt[i].clone(),
+            zustand: zustand_von(
+                match k.teil {
+                    Some(t) => schritte[k.schritt].teile[t].stand,
+                    None => schritte[k.schritt].stand,
+                },
+                k.schritt,
+            ),
+            // KW5c: the side tiles of a section carry its number (2.1a, 2.1b).
+            nebenkacheln: match k.teil {
+                Some(_) => neben_in_abschnitt(log, plan, &k.nummer),
+                None => Vec::new(),
+            },
+            platz: platz(i),
+            quelle: None,
+            pruefungsrelevant: relevant,
+        };
+        match k.teil {
+            Some(t) => schritte[k.schritt].teile[t].weg = Some(punkt),
+            None => schritte[k.schritt].weg = Some(punkt),
+        }
+    }
+    // A chapter with sections: the step itself is the chapter, numbered „2“, at its first section.
+    for (s, schritt) in schritte.iter_mut().enumerate() {
+        if let Some(erste) = raster
+            .iter()
+            .position(|k| k.schritt == s && k.teil == Some(0))
+        {
+            let mut p = schritt.teile[0].weg.clone().expect("set above");
+            p.nummer = (s + 1).to_string();
+            p.zustand = zustand_von(schritt.stand, s);
+            p.platz = platz(erste);
+            p.quelle = quellen.remove(&s);
+            schritt.weg = Some(p);
+        }
+    }
+}
+
+/// The side tiles of the section `nummer` (`2.1`) of a lesson on chapters: those whose own number
+/// is that of the section and letters, as `2.1a` (KW5c).
+fn neben_in_abschnitt(log: &[Map<String, Value>], plan: &str, nummer: &str) -> Vec<String> {
+    log.iter()
+        .filter(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel")
+                && e.get("plan").and_then(Value::as_str) == Some(plan)
+                && e.get("nummer")
+                    .and_then(Value::as_str)
+                    .and_then(|n| n.strip_prefix(nummer))
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_lowercase()))
+        })
+        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
+        .collect()
 }
 
 /// The side tiles of step `i` of `plan` (KW4), in log order.

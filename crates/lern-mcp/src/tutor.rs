@@ -908,7 +908,9 @@ impl TutorKasten {
         match name {
             "brett_lege" => w.brett_lege(e, &wunsch),
             "brett_block" => w.brett_block(e, &wunsch),
+            "kachel_hole" => w.kachel_hole(e, &wunsch),
             "kachel_bauen" => w.kachel_bauen(e, &wunsch),
+            "kachel_auftrag" => w.kachel_auftrag(e, &wunsch),
             "whiteboard_umbenennen" => w.whiteboard_umbenennen(e, &wunsch),
             "frage_stellen" => w.frage_stellen(e, &wunsch),
             "frage_offen" => w.frage_offen(e, &wunsch),
@@ -929,6 +931,7 @@ impl TutorKasten {
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
             "kette_bewerten" => w.kette_bewerten(e, &wunsch),
+            "nachuebung_bewerten" => w.nachuebung_bewerten(e, &wunsch),
             "lektion_starten" => w.lektion_starten(e, &wunsch),
             "pdf_notiz" => w.pdf_notiz(e, &wunsch),
             "zettel_eintrag" | "zettel_aendern" | "zettel_abhaken" | "zettel_zeigen" => {
@@ -941,6 +944,12 @@ impl TutorKasten {
             "plan_vorschlagen" => w.plan_vorschlagen(e, &wunsch),
             "aufsparen_vorschlagen" => w.aufsparen_vorschlagen(e, &wunsch),
             "zuruecksetzen_vorschlagen" => w.zuruecksetzen_vorschlagen(e, &wunsch),
+            "tutor_beobachtung" => w.tutor_beobachtung(
+                s("thema").ok_or("Fehler: `thema` fehlt.")?,
+                s("text").ok_or("Fehler: `text` fehlt.")?,
+                s("kachel"),
+                &wunsch,
+            ),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1012,6 +1021,9 @@ impl TutorKasten {
             "suche" => self.suche(e),
             "lies" => self.lies(e),
             "lernstand" => self.lernstand(e),
+            "cortex_zettel" => self
+                .w
+                .cortex_zettel(s("thema").ok_or("Fehler: `thema` fehlt.")?, s("fach")),
             "dateien_ordner" => self.w.dateien_ordner(s("ordner")),
             "datei_finden" => self
                 .w
@@ -1043,12 +1055,15 @@ impl TutorKasten {
                 .w
                 .brett_finden(s("text").ok_or("Fehler: `text` fehlt.")?),
             "kachel_vorlagen" => self.w.kachel_vorlagen(e),
+            "vergessen" => self.w.vergessen(e),
             "erklaer_vorlagen" => self.w.erklaer_vorlagen(e),
             "uebung_teilaufgaben" => self.w.uebung_teilaufgaben(e),
             "rechnen" => self.w.rechnen(e),
             "brett_lege"
             | "brett_block"
+            | "kachel_hole"
             | "kachel_bauen"
+            | "kachel_auftrag"
             | "whiteboard_umbenennen"
             | "frage_stellen"
             | "frage_offen"
@@ -1060,6 +1075,7 @@ impl TutorKasten {
             | "drehbuch_schreiben"
             | "erklaer_befehl"
             | "pdf_notiz"
+            | "tutor_beobachtung"
             | "anleitung_aendern"
             | "anleitung_zurueck"
             | "beleg_melden"
@@ -1079,6 +1095,7 @@ impl TutorKasten {
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"
             | "kette_bewerten"
+            | "nachuebung_bewerten"
             | "lektion_starten"
             | "tutor_sitzung_eintragen"
             | "zettel_eintrag"

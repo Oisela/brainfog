@@ -527,6 +527,7 @@ fn teil(nr: &str) -> Teilaufgabe {
         titel: None,
         quelle: None,
         link: None,
+        ausschnitt: None,
         kapitel: Vec::new(),
         lektionen: Vec::new(),
         altaufgaben: Vec::new(),
@@ -1737,4 +1738,61 @@ fn the_checkpoint_compares_fsrs_with_45_days_from_the_second_review_of_a_topic()
     assert_eq!(p.brier_fsrs, Some(brier(f1, f2)));
     assert_eq!(p.brier_45_tage, Some(brier(a1, a2)));
     assert_eq!(p.naeher_fsrs + p.naeher_45_tage, 2);
+}
+
+#[test]
+fn an_answer_of_the_evening_round_counts_for_the_topic_it_names() {
+    // KW14b: `wb_frage_bewertet` with `thema` needs no plan; a named topic wins over the plan's.
+    let ohne_plan = [wb(
+        10,
+        json!({"art": "wb_frage_bewertet", "frage": FRAGE2, "urteil": "allein", "thema": THEMA, "t": "2026-10-10T12:02:00+01:00"}),
+    )];
+    assert!(s(&stand(&ohne_plan, 10), 1) > 0.0);
+    let anderes = [
+        wb(
+            10,
+            json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "lektion", "thema": THEMA2, "schritte": [{"titel": "S1"}]}),
+        ),
+        wb(
+            10,
+            json!({"art": "wb_frage_offen", "frage": FRAGE2, "plan": PLAN1, "form": "feynman", "text": "Warum?"}),
+        ),
+        wb(
+            10,
+            json!({"art": "wb_frage_bewertet", "frage": FRAGE2, "urteil": "allein", "thema": THEMA, "t": "2026-10-10T12:02:00+01:00"}),
+        ),
+    ];
+    assert!(s(&stand(&anderes, 10), 1) > 0.0);
+    // Without the line's own topic the plan's topic counts, as before.
+    let ohne = [
+        anderes[0].clone(),
+        anderes[1].clone(),
+        wb(
+            10,
+            json!({"art": "wb_frage_bewertet", "frage": FRAGE2, "urteil": "allein", "t": "2026-10-10T12:02:00+01:00"}),
+        ),
+    ];
+    assert_eq!(s(&stand(&ohne, 10), 1), 0.0);
+}
+
+#[test]
+fn a_follow_up_after_the_exam_counts_as_new_evidence_for_the_same_nodes() {
+    let mut t = teil("1");
+    t.hauptknoten = Some(id(3));
+    let p = pruefung(vec![t]);
+    let mut e = probe_events(&[("1", 0.0, None)]);
+    let vorher = s(&mit_probe(std::slice::from_ref(&p), &e), 3);
+    let nach = |urteil: &str, t: &str| {
+        ev(json!({"art": "probe_nachuebung", "probe": PROBE, "nr": "1", "urteil": urteil, "t": t}))
+    };
+    e.push(nach("allein", "2026-10-10T13:00:00+01:00"));
+    let danach = s(&mit_probe(std::slice::from_ref(&p), &e), 3);
+    assert!(danach > vorher, "{danach} > {vorher}");
+    // A part the exam does not have, or a verdict the code does not know, adds nothing.
+    let mut e2 = probe_events(&[("1", 0.0, None)]);
+    e2.push(ev(
+        json!({"art": "probe_nachuebung", "probe": PROBE, "nr": "9", "urteil": "allein", "t": "2026-10-10T13:00:00+01:00"}),
+    ));
+    e2.push(nach("super", "2026-10-10T13:01:00+01:00"));
+    nah(s(&mit_probe(std::slice::from_ref(&p), &e2), 3), vorher);
 }

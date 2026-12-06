@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 mod abruf;
 mod anbieter;
+mod bau;
 mod blatt;
 mod chatgpt_anmeldung;
 mod einordnen;
@@ -35,6 +36,7 @@ mod sse;
 
 pub use abruf::{hole, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, zug_aus, Anbieter};
+pub use bau::{arbeite_ab, Ausgang};
 pub use blatt::{
     blatt_bitte, blatt_lesen, BlattGelesen, BlattQuelle, BLATT_MAX_TOKENS, MAX_BLATT_FOTOS,
     MAX_BLATT_ZEICHEN,

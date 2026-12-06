@@ -322,6 +322,22 @@ pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_app_tutor_is_offered_the_cortex_note_and_the_observation() {
+        // A tool reaches the app tutor only if a skill names it in `werkzeuge:`.
+        let namen = |skills: &[&str]| -> Vec<&'static str> {
+            werkzeuge_von(&waehle(skills))
+                .iter()
+                .map(|w| w.name)
+                .collect()
+        };
+        for skill in ["frei", "lernstunde"] {
+            let n = namen(&[skill]);
+            assert!(n.contains(&"cortex_zettel"), "{skill}: {n:?}");
+            assert!(n.contains(&"tutor_beobachtung"), "{skill}: {n:?}");
+        }
+    }
+
     use super::brett::{FARBEN, GROESSEN};
     use super::*;
     use crate::bretter::kacheln::ZEICHEN;
@@ -525,7 +541,9 @@ mod tests {
                     [
                         "brett_lege",
                         "brett_block",
+                        "kachel_hole",
                         "kachel_bauen",
+                        "kachel_auftrag",
                         "whiteboard_umbenennen",
                         "frage_stellen",
                         "frage_offen",
@@ -535,6 +553,7 @@ mod tests {
                         "abschluss_vorschlagen",
                         "erklaer_befehl",
                         "pdf_notiz",
+                        "tutor_beobachtung",
                         "anleitung_aendern",
                         "anleitung_zurueck",
                         "beleg_melden",
@@ -547,6 +566,7 @@ mod tests {
                         "uebung_starten",
                         "ansatz_bewerten",
                         "kette_bewerten",
+                        "nachuebung_bewerten",
                         "loesungsblatt_schreiben",
                         "zeile_angesagt",
                         "uebung_hilfe",
@@ -746,7 +766,8 @@ mod tests {
         // FG1: circles rare, related terms in one, formulas explained together in one tile (7290).
         // LA1: big blocks that go on by themselves (+123 on top of FG1, both wanted: 7413).
         // LK5: the plan starts with its goal and follows the arc of teaching (+110: 7523).
-        assert!(t.chars().count() <= 7540, "{}", t.chars().count());
+        // KW6: a redraw goes to `kachel_auftrag` and a second call (+60: 7590).
+        assert!(t.chars().count() <= 7600, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
@@ -966,7 +987,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 40);
+        assert_eq!(waehle(&["frei"])[0].version, 41);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1039,14 +1060,17 @@ mod tests {
         // guide, P2 `pdf_notiz`, 0.7 K3 the open questions, K5 the close, K7 the start, K6b
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
-        // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`.
-        assert_eq!(skill.version, 19);
+        // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`.
+        // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`.
+        assert_eq!(skill.version, 23);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
             [
                 "wo_bin_ich",
                 "tutor_anleitung",
+                "cortex_zettel",
+                "tutor_beobachtung",
                 "zeige_pdf",
                 "zeige_lektion",
                 "zeige_applet",
@@ -1057,7 +1081,10 @@ mod tests {
                 "brett_lege",
                 "brett_block",
                 "kachel_vorlagen",
+                "kachel_hole",
+                "vergessen",
                 "kachel_bauen",
+                "kachel_auftrag",
                 "whiteboard_umbenennen",
                 "frage_stellen",
                 "frage_offen",

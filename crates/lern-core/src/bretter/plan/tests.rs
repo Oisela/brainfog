@@ -3059,6 +3059,62 @@ fn the_goal_is_computed_from_the_probe_in_the_log() {
     assert!(!ende.contains("Ziel der Lektion „"), "{ende}");
 }
 
+/// KW9b: the tile a probe question points to is found for the close (`wb_abschluss.kachel`): from
+/// `nachsehen.kachel` of a probe question, from `kachel` of an open one; none for another form
+/// of question, and none without a sketch.
+#[test]
+fn the_probe_names_the_tile_it_was_about() {
+    let plan_text = "Ziel: Er berechnet das Feld einer Linienladung.\n\
+        Probe: Das Feld einer Ebene allein berechnen\n\
+        Titel: Gauß\n1. Fluss";
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let (_d, _dr, v, _vid) = vault();
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    assert_eq!(probe_kachel(&v, &brett).unwrap(), None);
+    // Raw lines: this is about reading the log, not about what the core lets a tutor write.
+    let roh = |e: Value| {
+        crate::log::append(
+            &v.path(protokoll::ORDNER),
+            "test",
+            e.as_object().cloned().unwrap(),
+        )
+        .unwrap();
+    };
+    roh(
+        json!({"art": "wb_frage", "brett": brett, "frage": "f1", "form": "kontrollfrage",
+        "plan": b.plan, "nachsehen": {"kachel": "K-FALSCH"}}),
+    );
+    assert_eq!(probe_kachel(&v, &brett).unwrap(), None);
+    roh(
+        json!({"art": "wb_frage", "brett": brett, "frage": "f2", "form": "probe",
+        "plan": b.plan, "nachsehen": {"kachel": "K-PROBE"}}),
+    );
+    assert_eq!(
+        probe_kachel(&v, &brett).unwrap().as_deref(),
+        Some("K-PROBE")
+    );
+    roh(
+        json!({"art": "wb_frage_offen", "brett": brett, "frage": "f3", "form": "feynman",
+        "probe": true, "plan": b.plan, "kachel": "K-OFFEN"}),
+    );
+    assert_eq!(
+        probe_kachel(&v, &brett).unwrap().as_deref(),
+        Some("K-OFFEN")
+    );
+    // No sketch, no probe.
+    let (_d2, _dr2, v2, _) = vault();
+    let b2 = beginne(&v2, &w, &plan_aus("Titel: Gauß\n1. Fluss").unwrap(), um()).unwrap();
+    assert_eq!(probe_kachel(&v2, &b2.kopf.id).unwrap(), None);
+}
+
 /// KW1: each step of a lesson is a big tile on the way: its number, its main tile (the
 /// Erklärkachel laid while it ran, else the first tile of its first block), its state from the
 /// log in all four forms, and its place in one column with room kept for the steps to come.
@@ -3108,7 +3164,7 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
 
     // Before the first „Weiter“: three steps to come, each with room in one column.
     assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
-    assert_eq!((weg(0).nummer, weg(2).nummer), (1, 3));
+    assert_eq!((weg(0).nummer.as_str(), weg(2).nummer.as_str()), ("1", "3"));
     assert_eq!(weg(0).hauptkachel, None);
     assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
     assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
@@ -3265,7 +3321,7 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
 }
 
 /// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
-/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+/// „von der Zwei weiter“ starts at tile two, „mach die Drei nochmal“ gives the order of three again.
 #[test]
 fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
     use ab::{ab_punkt, befehl, WegBefehl};
@@ -3293,6 +3349,7 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         WegBefehl {
             nummer: 1,
             nochmal: false,
+            abschnitt: None,
         },
         um(),
     )
@@ -3322,7 +3379,8 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         n,
         Some(WegBefehl {
             nummer: 3,
-            nochmal: true
+            nochmal: true,
+            abschnitt: None
         })
     );
     let a = nochmal(&v, &brett).unwrap();
@@ -3338,4 +3396,555 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
         .unwrap()
         .unwrap()
         .contains("an Kachel 3"));
+}
+
+/// KW5: a plan on several chapters carries the role `kapitel`, reads back with it, and its
+/// sections stand as columns; a plan without chapters is one column.
+#[test]
+fn a_plan_with_chapters_keeps_its_role_and_gets_columns() {
+    use super::super::spalten::{hat_kapitel, weg};
+    let mit = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n   - Gauß\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let rollen = mit.skizze.as_ref().unwrap().rollen.clone();
+    assert_eq!(rollen, ["kapitel", "kapitel"]);
+    assert!(hat_kapitel(&rollen));
+    let w = weg(&mit.schritte, &rollen);
+    assert_eq!(w.len(), 5);
+    assert_eq!(
+        (w[3].nummer.as_str(), w[3].spalte, w[3].zeile),
+        ("2.1", 1, 0)
+    );
+    // The role passes the check of the log event.
+    pruefe(&mit, &[], None).unwrap();
+
+    let ohne = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n1. [einstieg] a\n   - x\n2. [kern] b\n3. [probe] c",
+    )
+    .unwrap();
+    let rollen = ohne.skizze.as_ref().unwrap().rollen.clone();
+    assert!(!hat_kapitel(&rollen));
+    assert!(weg(&ohne.schritte, &rollen).iter().all(|k| k.spalte == 0));
+}
+
+/// KW5: the order asks for few large sections and says what to do with several chapters.
+#[test]
+fn the_order_asks_for_large_sections_and_chapters_as_columns() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("drei bis fünf, jeder ein ganzer Abschnitt"),
+        "{a}"
+    );
+    assert!(a.contains("auch das Applet und das Beispiel"));
+    assert!(a.contains("nennst du nur die Stelle"));
+    assert!(a.contains("jedes Kapitel ein Schritt mit der Rolle `kapitel`"));
+    assert!(!a.contains("Höchstens 7 Schritte"));
+}
+
+/// KW5b: a lesson on two chapters: each chapter is a column, its sections lie below each other,
+/// numbered 2.1, 2.2; the main tile of a section is the explainer tile of its turn.
+#[test]
+fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let kachel = |min: i64, id: &str, x: i32, y: i32| {
+        let n = crate::tafeln::neu(
+            &v,
+            "Abschnitt",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+        let el = json!({"art": "tafel", "id": id, "ziel": tafel, "x": x, "y": y, "b": 96, "h": 54});
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+    };
+    let st = || stand(&v, &brett).unwrap().unwrap();
+    let nr = |st: &PlanStand| -> Vec<(String, [f64; 2])> {
+        let mut aus = Vec::new();
+        for s in &st.schritte {
+            aus.push((s.weg.as_ref().unwrap().nummer.clone(), {
+                let p = s.weg.as_ref().unwrap().platz;
+                [p[0], p[1]]
+            }));
+            for t in &s.teile {
+                let p = t.weg.as_ref().unwrap();
+                aus.push((p.nummer.clone(), [p.platz[0], p.platz[1]]));
+            }
+        }
+        aus
+    };
+
+    // Nothing laid yet: two columns side by side, rows below each other, all to come.
+    let vor = nr(&st());
+    let namen: Vec<&str> = vor.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(namen, ["1", "1.1", "1.2", "2", "2.1", "2.2"]);
+    let (a, b2, c) = (vor[1].1, vor[2].1, vor[4].1);
+    assert_eq!(a[0], b2[0], "one column for a chapter");
+    assert_eq!(b2[1], a[1] + 54.0 + 4.0, "sections below each other");
+    assert_eq!(c[0], a[0] + 96.0 + 4.0, "the next chapter beside it");
+    assert_eq!(vor[3].1, c, "a chapter lies where its first section does");
+
+    // The first section's tile lies: it is the main tile of 1.1 and keeps its place.
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    let id = Id::new().to_string();
+    kachel(2, &id, 30, 20);
+    let s = st();
+    let erste = s.schritte[0].teile[0].weg.as_ref().unwrap();
+    assert_eq!(erste.hauptkachel.as_deref(), Some(id.as_str()));
+    assert_eq!(erste.platz, [30.0, 20.0, 96.0, 54.0]);
+    assert_eq!(s.schritte[0].weg.as_ref().unwrap().nummer, "1");
+    // The grid hangs on it: the other chapter's column stands one column to the right.
+    assert_eq!(s.schritte[1].teile[0].weg.as_ref().unwrap().platz[0], 130.0);
+    // A section whose tile is not laid yet has none.
+    assert!(s.schritte[0].teile[1]
+        .weg
+        .as_ref()
+        .unwrap()
+        .hauptkachel
+        .is_none());
+}
+
+/// KW5c: a lesson on chapters has no `probe` step, so the last section of the last chapter asks
+/// the probe of the sketch (and only that one), else `ziel_stand` stays empty.
+#[test]
+fn the_last_section_of_the_last_chapter_asks_the_probe() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Felder berechnen\nProbe: Feld einer Kugel\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let mut auftraege = Vec::new();
+    for min in 1..=4 {
+        auftraege.push(weiter(&v, &brett, um() + chrono::Duration::minutes(min)).unwrap());
+    }
+    let probe = |a: &str| a.contains("Stell die Probe der Skizze");
+    assert_eq!(
+        auftraege.iter().map(|a| probe(a)).collect::<Vec<_>>(),
+        [false, false, false, true],
+        "{auftraege:#?}"
+    );
+}
+
+/// KW5c: a side tile in a lesson on chapters carries the number of the section, chapter and part
+/// (2.1a, 2.1b); in a lesson without chapters it stays the dot's (2a).
+#[test]
+fn a_side_tile_in_a_chapter_is_numbered_by_chapter_and_section() {
+    let nummern = |text: &str, weiter_bis: usize| -> Vec<String> {
+        let (_d, _dr, v, _vid) = vault();
+        let w = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: Some("T3".into()),
+            quellen: Vec::new(),
+            was: "Kapitel 1 und 2".into(),
+            stil: stil(),
+        };
+        let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+        let brett = b.kopf.id.clone();
+        for min in 1..=weiter_bis {
+            weiter(&v, &brett, um() + chrono::Duration::minutes(min as i64)).unwrap();
+        }
+        let spaet = um() + chrono::Duration::minutes(30);
+        let schreibe = |e: Value| {
+            protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaet).unwrap();
+        };
+        let haupt = Id::new().to_string();
+        let lege = json!({"art": "brett_lege", "wer": "tutor",
+            "element": {"art": "text", "id": haupt, "x": 0, "y": 0, "text": "Haupt"}});
+        crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), spaet).unwrap();
+        schreibe(
+            json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [haupt], "schritte": [{"kachel": haupt, "satz": "Los."}]}),
+        );
+        let mut aus = Vec::new();
+        for i in 0..2 {
+            schreibe(
+                json!({"art": "wb_unterbrochen", "brett": brett, "text": format!("Frage {i}")}),
+            );
+            let neu = Id::new().to_string();
+            let mut ereignisse = vec![json!({"art": "brett_lege", "wer": "tutor",
+                "element": {"art": "text", "id": neu, "x": 0, "y": 0, "text": "Antwort"}})
+            .as_object()
+            .cloned()
+            .unwrap()];
+            let e = nebenkachel(&v, &brett, &mut ereignisse).unwrap().unwrap();
+            aus.push(e["nummer"].as_str().unwrap().to_string());
+            protokoll::schreibe(&v, e, spaet).unwrap();
+        }
+        aus
+    };
+    // Chapters: at the second section of the first chapter (dots 1.1, 1.2).
+    assert_eq!(
+        nummern(
+            "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n2. [kapitel] B\n   - z",
+            2
+        ),
+        ["1.2a", "1.2b"]
+    );
+    // No chapters: the dot's number, as before.
+    assert_eq!(
+        nummern("Ziel: Z\nTitel: T\n1. [einstieg] A\n   - x\n2. [kern] B", 1),
+        ["1a", "1b"]
+    );
+}
+
+/// KW5c: in a lesson on chapters the side tiles stand at their section on the way, and „Von hier
+/// weiter“ at a section goes on after that section, not after the chapter.
+#[test]
+fn side_tiles_stand_at_their_section_and_von_hier_weiter_jumps_to_the_section() {
+    use super::ab::{ab_punkt, WegBefehl};
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n   - w\n2. [kapitel] B\n   - z",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    // At the second section of chapter 1.
+    for min in 1..=2 {
+        weiter(&v, &brett, um() + chrono::Duration::minutes(min)).unwrap();
+    }
+    let spaet = um() + chrono::Duration::minutes(30);
+    let haupt = Id::new().to_string();
+    let lege = json!({"art": "brett_lege", "wer": "tutor",
+        "element": {"art": "text", "id": haupt, "x": 0, "y": 0, "text": "Haupt"}});
+    crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), spaet).unwrap();
+    for e in [
+        json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [haupt], "schritte": [{"kachel": haupt, "satz": "Los."}]}),
+        json!({"art": "wb_unterbrochen", "brett": brett, "text": "Warum?"}),
+    ] {
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaet).unwrap();
+    }
+    let neu = Id::new().to_string();
+    let mut ereignisse = vec![json!({"art": "brett_lege", "wer": "tutor",
+        "element": {"art": "text", "id": neu, "x": 0, "y": 0, "text": "Antwort"}})
+    .as_object()
+    .cloned()
+    .unwrap()];
+    let e = nebenkachel(&v, &brett, &mut ereignisse).unwrap().unwrap();
+    assert_eq!(e["nummer"], "1.2a");
+    protokoll::schreibe(&v, e, spaet).unwrap();
+    let st = stand(&v, &brett).unwrap().unwrap();
+    let neben = |t: usize| {
+        st.schritte[0].teile[t]
+            .weg
+            .as_ref()
+            .unwrap()
+            .nebenkacheln
+            .clone()
+    };
+    assert_eq!(neben(1), [neu]);
+    assert!(neben(0).is_empty() && neben(2).is_empty());
+
+    // „Von hier weiter“ at section 1.1: the next Weiter is section 1.2, still chapter 1.
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+            abschnitt: Some(1),
+        },
+        spaet + chrono::Duration::minutes(1),
+    )
+    .unwrap();
+    let a = weiter(&v, &brett, spaet + chrono::Duration::minutes(2)).unwrap();
+    assert!(a.starts_with("Schritt 1 von 2"), "{a}");
+    assert!(a.contains("Teil 2 von 3"), "{a}");
+    // KW3b: said „von 2.2 weiter“ (here chapter 1: „von 1.2 weiter“) starts AT section two, its
+    // own order comes again; „von der Eins weiter“ starts at the chapter.
+    use ab::befehl;
+    let n = befehl(
+        &v,
+        &brett,
+        "von 1.2 weiter",
+        spaet + chrono::Duration::minutes(4),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((n.nummer, n.nochmal, n.abschnitt), (1, true, Some(2)));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 2 von 3"), "{a}");
+    let n = befehl(
+        &v,
+        &brett,
+        "von der Eins weiter",
+        spaet + chrono::Duration::minutes(5),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((n.nummer, n.abschnitt), (1, None));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 1 von 3"), "{a}");
+    // A section the chapter does not have is refused.
+    let f = ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 1,
+            nochmal: false,
+            abschnitt: Some(4),
+        },
+        spaet + chrono::Duration::minutes(3),
+    )
+    .unwrap_err();
+    assert!(f.to_string().contains("3 Abschnitte"), "{f}");
+}
+
+/// TE8: a lesson of 30 points and 300 tiles, the time of one `stand` call. The bar of the app asks
+/// for it on every change of the board, so it must stay fast (the limit in release: 5 ms).
+#[test]
+fn stand_of_a_long_lesson_is_fast_enough() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "lang".into(),
+        stil: stil(),
+    };
+    let mut text = String::from("Ziel: Alles\nTitel: T\n");
+    for i in 1..=30 {
+        text.push_str(&format!("{i}. Punkt {i}\n   - Teil a\n   - Teil b\n"));
+    }
+    let b = beginne(&v, &w, &plan_aus(&text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    for i in 0..300 {
+        super::super::anhaengen(
+            &v,
+            &brett,
+            serde_json::json!({"art": "brett_lege", "wer": "tutor", "element":
+                {"art": "text", "id": Id::new().to_string(), "x": (i % 10) * 20, "y": (i / 10) * 20,
+                 "text": format!("Kachel {i}")}})
+            .as_object()
+            .unwrap()
+            .clone(),
+            um(),
+        )
+        .unwrap();
+    }
+    for _ in 0..40 {
+        weiter(&v, &brett, um()).unwrap();
+    }
+    stand(&v, &brett).unwrap().unwrap();
+    let n = 20;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        stand(&v, &brett).unwrap().unwrap();
+    }
+    let je = t.elapsed() / n;
+    eprintln!("TE8 stand: {je:?} je Aufruf");
+    // Measured 2.4 ms in release (this size, 20 calls): under the 5 ms the card sets, so `stand`
+    // is not cached. Debug builds are slower and say nothing, so only release is held to it.
+    if !cfg!(debug_assertions) {
+        assert!(je < std::time::Duration::from_millis(5), "{je:?}");
+    }
+}
+
+// ---- KW6: the tutor talks, a second call builds ----
+
+/// A lesson at its first dot with a main tile and his question „Warum?“ open: the state in which
+/// the tutor may order a tile. Gives the board, its head and the main tile.
+fn mit_frage() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Vault,
+    BrettKopf,
+    String,
+) {
+    let (d, dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    weiter(&v, &b.kopf.id, um()).unwrap();
+    ein_block(&v, &b.kopf.id);
+    let haupt = hauptkachel(&protokoll::lesen(&v, Some(&b.kopf.id)).unwrap()).unwrap();
+    protokoll::unterbrochen(&v, &b.kopf, Some("Warum?"), um()).unwrap();
+    (d, dr, v, b.kopf, haupt)
+}
+
+/// The order stands at once with its place and his words, a second one waits behind it, and only
+/// one build runs at a time: the next comes when the first has ended.
+#[test]
+fn orders_wait_in_line_and_only_one_builds_at_a_time() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, kopf, haupt) = mit_frage();
+    let brett = &kopf.id;
+    let a = bau::auftrag(&v, brett, "Eine Skizze der Feldlinien", None, um()).unwrap();
+    assert_eq!(a.an.as_deref(), Some(haupt.as_str()));
+    assert_eq!(a.frage.as_deref(), Some("Warum?"));
+    protokoll::unterbrochen(&v, &kopf, Some("Und wenn doppelt?"), um()).unwrap();
+    let b = bau::auftrag(&v, brett, "Dasselbe mit doppelter Ladung", None, um()).unwrap();
+    assert_eq!(bau::offene(&v, brett, um()).unwrap().len(), 2);
+    assert_eq!(bau::naechster(&v, brett, um()).unwrap().unwrap().id, a.id);
+    bau::beginnen(&v, brett, &a, um()).unwrap();
+    assert!(
+        bau::naechster(&v, brett, um()).unwrap().is_none(),
+        "one at a time"
+    );
+    assert!(bau::offene(&v, brett, um()).unwrap()[0].laeuft);
+    bau::fertig(&v, brett, &a, None, um()).unwrap();
+    assert_eq!(bau::naechster(&v, brett, um()).unwrap().unwrap().id, b.id);
+    bau::beginnen(&v, brett, &b, um()).unwrap();
+    bau::fertig(&v, brett, &b, None, um()).unwrap();
+    assert!(bau::offene(&v, brett, um()).unwrap().is_empty());
+    assert!(bau::naechster(&v, brett, um()).unwrap().is_none());
+}
+
+/// A build that fails or is cut off gives the line for the app log, takes its placeholder away
+/// and lets the next one run; a redrawn tile is free again and keeps its old look.
+#[test]
+fn a_failed_build_frees_the_line_and_the_tile_in_work() {
+    use crate::bretter::{bau, ueberarbeiten};
+    let (_d, _dr, v, kopf, haupt) = mit_frage();
+    let brett = &kopf.id;
+    let redraw = bau::auftrag(&v, brett, "Achsen größer", Some(&haupt), um()).unwrap();
+    let neben = bau::auftrag(&v, brett, "Ein Bild dazu", None, um()).unwrap();
+    let u = ueberarbeiten::stand(&v, brett).unwrap();
+    assert_eq!(
+        (u.in_arbeit.clone(), u.im_bau.clone()),
+        (vec![haupt.clone()], vec![haupt.clone()])
+    );
+    // The tutor's answer in words points at what lies: that block does not free a tile in a build.
+    ein_block(&v, brett);
+    assert_eq!(
+        ueberarbeiten::stand(&v, brett).unwrap().in_arbeit,
+        vec![haupt.clone()]
+    );
+    bau::beginnen(&v, brett, &redraw, um()).unwrap();
+    let zeile = bau::gescheitert(&v, brett, &redraw, "abgebrochen", um()).unwrap();
+    assert!(zeile.contains("abgebrochen") && zeile.contains(&redraw.id));
+    let u = ueberarbeiten::stand(&v, brett).unwrap();
+    assert!(u.in_arbeit.is_empty() && u.im_bau.is_empty() && u.fertig.is_none());
+    assert_eq!(
+        bau::naechster(&v, brett, um()).unwrap().unwrap().id,
+        neben.id
+    );
+    assert!(bau::fehlersatz(&redraw).contains("neu zeichnen"));
+    assert!(bau::fehlersatz(&neben).contains("ließ sich nicht bauen"));
+}
+
+/// A redrawn tile is done with the build, not with the tutor's words, and offers „Von hier weiter“.
+#[test]
+fn a_redrawn_tile_is_done_when_its_build_ends() {
+    use crate::bretter::{bau, ueberarbeiten};
+    let (_d, _dr, v, kopf, haupt) = mit_frage();
+    let brett = &kopf.id;
+    let a = bau::auftrag(&v, brett, "Achsen größer", Some(&haupt), um()).unwrap();
+    bau::beginnen(&v, brett, &a, um()).unwrap();
+    bau::fertig(&v, brett, &a, None, um()).unwrap();
+    let u = ueberarbeiten::stand(&v, brett).unwrap();
+    assert!(u.in_arbeit.is_empty());
+    assert_eq!(u.fertig.as_deref(), Some(haupt.as_str()));
+}
+
+/// A build that started and wrote nothing for ten minutes died with the app: its placeholder goes
+/// when the board is tidied, and the next order runs.
+#[test]
+fn a_dead_build_is_closed_and_the_next_one_runs() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, kopf, _haupt) = mit_frage();
+    let brett = &kopf.id;
+    let a = bau::auftrag(&v, brett, "Eine Skizze", None, um()).unwrap();
+    protokoll::unterbrochen(&v, &kopf, Some("Noch eine?"), um()).unwrap();
+    let b = bau::auftrag(&v, brett, "Noch eine Skizze", None, um()).unwrap();
+    bau::beginnen(&v, brett, &a, um()).unwrap();
+    let spaeter = um() + chrono::Duration::minutes(bau::BAU_FRIST_MIN + 1);
+    assert!(bau::naechster(&v, brett, um()).unwrap().is_none());
+    assert_eq!(
+        bau::offene(&v, brett, spaeter).unwrap().len(),
+        1,
+        "the dead one is not shown"
+    );
+    let zeilen = bau::aufraeumen(&v, brett, spaeter).unwrap();
+    assert_eq!(zeilen.len(), 1);
+    assert_eq!(
+        bau::naechster(&v, brett, spaeter).unwrap().unwrap().id,
+        b.id
+    );
+    assert!(bau::aufraeumen(&v, brett, spaeter).unwrap().is_empty());
+}
+
+/// The order has to fit: a new tile only to his question, at most [`bau::MAX_OFFEN`] at once, and
+/// a lesson that went on makes an order void.
+#[test]
+fn an_order_needs_his_question_and_goes_void_when_the_lesson_goes_on() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, kopf, _haupt) = mit_frage();
+    let brett = &kopf.id;
+    assert!(bau::auftrag(&v, brett, " ", None, um()).is_err());
+    assert!(bau::auftrag(
+        &v,
+        brett,
+        "Ein Bild",
+        Some("01M61H2CE45YKR6N0PCTWSMM3C"),
+        um()
+    )
+    .is_err());
+    let a = bau::auftrag(&v, brett, "Ein Bild", None, um()).unwrap();
+    assert!(bau::gueltig(&v, brett, &a).unwrap().is_ok());
+    for _ in 1..bau::MAX_OFFEN {
+        bau::auftrag(&v, brett, "Mehr", None, um()).unwrap();
+    }
+    assert!(bau::auftrag(&v, brett, "Zu viel", None, um()).is_err());
+    weiter(&v, brett, um()).unwrap();
+    assert!(bau::gueltig(&v, brett, &a).unwrap().is_err());
+    assert!(
+        bau::auftrag(&v, brett, "Ein Bild", None, um()).is_err(),
+        "no question open any more"
+    );
 }

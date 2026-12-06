@@ -207,6 +207,29 @@ describe("Rückgängig", () => {
   });
 });
 
+describe("Eigene Zeile im Verlauf", () => {
+  beforeEach(() => werkzeug.leere());
+
+  it("takes the mark of his own line back when the line is refused, so a real message is not swallowed (KB5)", async () => {
+    protokoll.mockImplementation(async (befehl: string) => {
+      if (befehl === "wb_protokoll") throw new Error("abgelehnt");
+      return null;
+    });
+    try {
+      werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "EIGEN" }] });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(werkzeug.eigeneZeile()).toBe(false);
+    } finally {
+      protokoll.mockImplementation(async () => null);
+    }
+    // Written: the log growing for it is no news, once.
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "EIGEN" }] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(werkzeug.eigeneZeile()).toBe(true);
+    expect(werkzeug.eigeneZeile()).toBe(false);
+  });
+});
+
 describe("Zeigen", () => {
   const r = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
   const kachel = { id: "R", art: "rechnung" };
@@ -404,6 +427,18 @@ describe("Werkzeuge auf dem Brett", () => {
     const oben: [number, number] = [Number(kreis.getAttribute("cx")), Number(kreis.getAttribute("cy"))];
     await zeiger(stueck("EIGEN"), "pointerup", ...bildschirm(oben));
     expect(aendern.mock.calls).toEqual([[{ art: "brett_verbinde", wer: "ich", id: expect.any(String), von: TITEL.id, nach: "EIGEN", seite: expect.stringMatching(/^(oben|rechts|unten|links)$/) }]]);
+  });
+
+  it("keeps the point of the start tile an arrow is drawn from (VA2)", async () => {
+    await act(async () => root.render(<BrettFlaeche stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
+    await zeiger(stueck(EIGEN.id), "pointerover", 10);
+    const griffe = [...box.querySelectorAll(`[data-verbinde-von="${EIGEN.id}"]`)];
+    expect(griffe.map((g) => g.getAttribute("data-seite"))).toEqual(["oben", "rechts", "unten", "links"]);
+    await zeiger(griffe[1], "pointerdown", 10);
+    await zeiger(stueck(TITEL.id), "pointerup", 10);
+    expect(aendern).toHaveBeenLastCalledWith(
+      expect.objectContaining({ art: "brett_verbinde", von: EIGEN.id, nach: TITEL.id, von_seite: "rechts" }),
+    );
   });
 
   it("creates a connected note when a handle is released on the empty board", async () => {
@@ -788,5 +823,41 @@ describe("Whiteboard leeren (WB1)", () => {
 
   it("does nothing on an empty board", () => {
     expect(leeren({ ...stand, elemente: [], verbindungen: [] }, neueId)).toBeNull();
+  });
+});
+
+describe("Rückgängig über die Sitzung hinaus (WB1b)", () => {
+  const weg = (id: string) => ({ art: "brett_weg", wer: "ich", id });
+  const zeilen = (art: string) => protokoll.mock.calls.filter((c) => c[0] === "wb_protokoll" && (c[1] as { ereignis: { art: string } }).ereignis.art === art).map((c) => (c[1] as { ereignis: Record<string, unknown> }).ereignis);
+
+  beforeEach(() => {
+    werkzeug.leere();
+    protokoll.mockReset().mockImplementation(async () => null);
+  });
+
+  it("writes a move with all its tiles as one line, and its taking back as one line", async () => {
+    werkzeug.merke("B1", { zurueck: [weg("A"), weg("B"), weg("C")] });
+    await vi.waitFor(() => expect(zeilen("wb_zug")).toHaveLength(1));
+    const z = zeilen("wb_zug")[0];
+    expect(z).toMatchObject({ brett: "B1", zurueck: [weg("A"), weg("B"), weg("C")] });
+    const schreiben = vi.fn(async () => null);
+    await werkzeug.zurueck("B1", schreiben);
+    expect(schreiben).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(zeilen("wb_zug_zurueck")).toEqual([{ art: "wb_zug_zurueck", brett: "B1", zug: z.zug }]));
+  });
+
+  it("reads the saved moves of an earlier session once and puts them before the new ones", async () => {
+    protokoll.mockImplementation(async (befehl: string) =>
+      befehl === "wb_zuege" ? [{ zug: "Z1", zurueck: [weg("A")], ersetzt: [["OLD", "NEW"]] }] : null,
+    );
+    expect(werkzeug.tiefe("B2")).toBe(0);
+    await werkzeug.lade("B2");
+    await werkzeug.lade("B2");
+    expect(protokoll.mock.calls.filter((c) => c[0] === "wb_zuege")).toHaveLength(1);
+    expect(werkzeug.tiefe("B2")).toBe(1);
+    const schreiben = vi.fn(async () => null);
+    await werkzeug.zurueck("B2", schreiben);
+    expect(schreiben).toHaveBeenCalledWith(weg("A"));
+    expect(werkzeug.tiefe("B2")).toBe(0);
   });
 });

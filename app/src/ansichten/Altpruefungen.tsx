@@ -29,6 +29,7 @@ import {
   erlaubtText,
   heatmapHinweis,
   kiStandText,
+  profZeileText,
   pruefungName,
   punkteText,
   vorschlagText,
@@ -52,26 +53,57 @@ function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
     <div className="stapel heat-block">
       <h3 id="heatmap-titel">Wo die Punkte liegen</h3>
       {hinweis && <p className="gedaempft klein">{hinweis}</p>}
-      <ul className="heatmap" aria-labelledby="heatmap-titel">
-        {zeilen.map((z) => (
-          <li
-            key={`${z.kapitel ? "k" : "f"}-${z.name}`}
-            className={z.ohneFamilie ? "heat-zeile ohne" : "heat-zeile"}
-          >
-            <span className="heat-name">{z.name}</span>
-            <span
-              className="heat-balken"
-              role="img"
-              aria-label={`${punkteText(z.punkte)}${
-                z.anteilProzent !== null ? `, ${Math.round(z.anteilProzent)} Prozent` : ""
-              }`}
-            >
-              <span className="heat-fuellung" style={{ width: `${z.breite}%` }} />
-            </span>
-            <span className="gedaempft heat-zahlen">
-              {punkteText(z.punkte)}
-              {z.antritte !== null && ` · ${antrittText(z.antritte)}`}
-            </span>
+      {/* PP2: one compact table, the bar is the symbol, „ohne Zuordnung“ the status. */}
+      <table className="ausblick-tabelle heatmap" aria-labelledby="heatmap-titel">
+        <thead>
+          <tr>
+            <th scope="col">Thema</th>
+            <th scope="col">Anteil</th>
+            <th scope="col">Punkte</th>
+            <th scope="col">Antritte</th>
+          </tr>
+        </thead>
+        <tbody>
+          {zeilen.map((z) => (
+            <tr key={`${z.kapitel ? "k" : "f"}-${z.name}`} className={z.ohneFamilie ? "heat-zeile ohne" : "heat-zeile"}>
+              <td className="heat-name">{z.name}</td>
+              <td>
+                <span
+                  className="heat-balken"
+                  role="img"
+                  aria-label={`${punkteText(z.punkte)}${
+                    z.anteilProzent !== null ? `, ${Math.round(z.anteilProzent)} Prozent` : ""
+                  }`}
+                >
+                  <span className="heat-fuellung" style={{ width: `${z.breite}%` }} />
+                </span>
+              </td>
+              <td className="zahl">{punkteText(z.punkte)}</td>
+              <td className="zahl">{z.antritte !== null ? antrittText(z.antritte) : z.ohneFamilie ? "ohne Zuordnung" : "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** PP3: who set the past exams and what they asked; the examiner of the next exam first. */
+function JeProfBlock({ daten }: { daten: AltpruefungenDaten }) {
+  const j = daten.je_prof;
+  if (!j || j.profs.length === 0) return null;
+  return (
+    <div className="stapel" data-testid="je-prof">
+      <h3 id="je-prof-titel">Wer prüft was</h3>
+      <p className="gedaempft klein">
+        {j.naechster ? `Die nächste Prüfung stellt ${j.naechster}.` : "Wer die nächste Prüfung stellt, steht nicht im Fach."}
+        {j.ohne_prof > 0 && ` ${j.ohne_prof === 1 ? "Eine Prüfung nennt" : `${j.ohne_prof} Prüfungen nennen`} keinen Prüfer.`}
+      </p>
+      <ul className="home-liste" aria-labelledby="je-prof-titel">
+        {j.profs.map((z) => (
+          <li key={z.prof}>
+            <b>{z.prof}</b>
+            {z.aktuell && " (prüft jetzt)"} <span className="gedaempft klein">{profZeileText(z)}</span>
           </li>
         ))}
       </ul>
@@ -374,8 +406,8 @@ export function Altpruefungen({
 
       <section className="stapel ki-proben" aria-labelledby={`ki-${fachId}`}>
         <h3 id={`ki-${fachId}`}>
-          <Hilfe name="KI-Prüfungen" text="Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.">
-            KI-Prüfungen
+          <Hilfe name="KI-Probeprüfungen" text="Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.">
+            KI-Probeprüfungen
           </Hilfe>
         </h3>
         {kiProben.length > 0 && (
@@ -393,6 +425,7 @@ export function Altpruefungen({
       {bereich?.ausblick && <AusblickBlock ausblick={bereich.ausblick} />}
 
       <Heatmap daten={daten} />
+      <JeProfBlock daten={daten} />
 
       {daten.kaputt.length > 0 && (
         <details className="gedaempft kaputt">

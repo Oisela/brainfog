@@ -207,6 +207,30 @@ fn schema_kachel_vorlagen() -> Value {
     })
 }
 
+fn schema_kachel_hole() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "von_brett": {"type": "string", "description": "Whiteboard der alten Kachel"},
+            "kachel": {"type": "string", "description": "alte Kachel"},
+            "brett": {"type": "string", "description": "Ziel; ohne: das offene"},
+            "runde": {"type": "boolean", "description": "Abendrunde (`vergessen`)"},
+            "trocken": trocken(),
+        },
+        "required": ["von_brett", "kachel"],
+    })
+}
+
+fn schema_vergessen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "fach": {"type": "string", "description": "ID des Fachs; ohne: das Programm wählt es"},
+        },
+        "required": [],
+    })
+}
+
 fn schema_kachel_bauen() -> Value {
     let lege = schema_brett_lege();
     let zahl = || json!({"type": "number"});
@@ -224,6 +248,19 @@ fn schema_kachel_bauen() -> Value {
             "trocken": trocken(),
         },
         "required": ["titel", "html", "b", "h"],
+    })
+}
+
+fn schema_kachel_auftrag() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "was": {"type": "string", "description": "was die Kachel zeigen soll, 1–800 Zeichen; so, dass jemand ohne dein Gespräch sie bauen kann"},
+            "kachel": {"type": "string", "description": "ID der Kachel, die neu gezeichnet werden soll; ohne: eine neue Kachel neben der Hauptkachel (nur zu seiner Zwischenfrage)"},
+            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "trocken": trocken(),
+        },
+        "required": ["was"],
     })
 }
 
@@ -334,6 +371,32 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         schema: schema_kachel_vorlagen,
     },
     Werkzeug {
+        name: "kachel_hole",
+        klasse: Klasse::Stunde,
+        beschreibung: "Holt eine alte Kachel zurück, die schon einmal etwas gelöst hat: Der Zettel \
+                       vor der Lektion nennt bis zu drei unter „Kacheln zum Holen“, je mit \
+                       `von_brett` und `kachel`. Das Programm legt eine Kopie neben die Hauptkachel \
+                       des Punkts, sandfarben, verbunden und mit Nummer; die alte bleibt, wie sie \
+                       ist. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts, außer \
+                       mit `runde: true`. Zeig \
+                       danach auf sie und sag in einem Satz, woran sie ihn erinnern soll. Lies dafür \
+                       keine Logs.",
+        schema: schema_kachel_hole,
+    },
+    Werkzeug {
+        name: "vergessen",
+        klasse: Klasse::Lesen,
+        beschreibung: "Abends, für die Runde „5 Minuten“: höchstens drei Themen eines Fachs, die \
+                       prüfungsrelevant sind und lange nicht dran waren, je mit der besten alten \
+                       Kachel (`von_brett`, `kachel`). Das Fach wählt das Programm (die meisten \
+                       Themen, bei Gleichstand die nächste Prüfung), es steht im Ergebnis; nenn \
+                       nur dann `fach`, wenn er eines will. Das rechnet das Programm. Zeig je Thema die \
+                       Kachel mit `kachel_hole` und `runde: true`, stell eine Frage dazu \
+                       (`frage_offen`) und halte seine Antwort mit `frage_bewerten` und `thema` fest. \
+                       Bau nichts neu.",
+        schema: schema_vergessen,
+    },
+    Werkzeug {
         name: "kachel_bauen",
         klasse: Klasse::Stunde,
         beschreibung: "Nur wenn `kachel_vorlagen` nichts Passendes hat, etwa für eine Skizze oder Simulation: \
@@ -342,6 +405,17 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        im Cortex des Whiteboards, und `kachel_vorlagen` findet sie beim nächsten \
                        Mal.",
         schema: schema_kachel_bauen,
+    },
+    Werkzeug {
+        name: "kachel_auftrag",
+        klasse: Klasse::Stunde,
+        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du schon \
+                       antwortest: zu seiner Zwischenfrage in der Lektion eine neue neben der \
+                       Hauptkachel, oder mit `kachel` eine Kachel neu zeichnen. Der Auftrag \
+                       kommt sofort zurück; sag ihm in einem Satz, dass sie kommt, und zeig auf \
+                       das, was schon liegt (`brett_block` ohne `elemente`). Warte nicht darauf \
+                       und leg die Kachel nicht selbst.",
+        schema: schema_kachel_auftrag,
     },
     Werkzeug {
         name: "whiteboard_umbenennen",

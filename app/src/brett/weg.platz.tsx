@@ -14,10 +14,15 @@ import "./weg.css";
 // KW2: a lesson of big tiles shows as a way. The core (KW1, `plan::stand`) says per step its
 // number, main tile, state and place; here it is only drawn: number and line from tile to tile,
 // a dashed placeholder for a step to come, a paler tile that was there before, and the mark
-// „prüfungsrelevant“ when the core counts the topic as often asked (KW10).
+// „prüfungsrelevant“ when the core counts the topic as often asked (KW10). KW7b: in an exercise
+// the theory of the part (`plan.theorie`, one or two tiles beside the sheet) shows the same way,
+// without the menu; a laid tile already wears its number (a1) above it (`nebenkachel.platz`).
 
 type Punkt = {
-  nummer: number;
+  /** „2“, or in a chapter „2.1“ (KW5b). */
+  nummer: string;
+  /** The step (chapter) it belongs to: the line only runs inside one. */
+  kapitel: number;
   titel: string;
   zustand: string;
   kiste: Kiste;
@@ -32,23 +37,32 @@ export function wegPunkte(
   schritte: PlanPunkt[],
   kisten: Map<string, Kiste>,
 ): Punkt[] {
-  return schritte.flatMap((s) => {
-    const w = s.weg;
-    if (!w) return [];
-    const gemessen = w.hauptkachel ? kisten.get(w.hauptkachel) : undefined;
-    const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
-    return [
-      {
-        nummer: w.nummer,
-        titel: s.titel,
-        zustand: w.zustand,
-        kiste: gemessen ?? { x, y, b, h },
-        liegt: !!gemessen,
-        quelle: w.quelle,
-        relevant: !!w.pruefungsrelevant,
-        hauptkachel: w.hauptkachel,
-      },
-    ];
+  return schritte.flatMap((s, kapitel) => {
+    // A chapter (KW5b): its sections are the tiles, one column; else the step is the tile.
+    const abschnitte = s.teile.filter((t) => t.weg);
+    const liste = abschnitte.length ? abschnitte : [s];
+    return liste.flatMap((p, i) => {
+      const w = p.weg;
+      if (!w) return [];
+      const gemessen = w.hauptkachel ? kisten.get(w.hauptkachel) : undefined;
+      const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
+      // What the core says of the whole chapter belongs to its first section.
+      const kopf = i === 0 ? s.weg : undefined;
+      return [
+        {
+          nummer: w.nummer,
+          // Without chapters all tiles are one column.
+          kapitel: abschnitte.length ? kapitel : -1,
+          titel: p.titel,
+          zustand: w.zustand,
+          kiste: gemessen ?? { x, y, b, h },
+          liegt: !!gemessen,
+          quelle: w.quelle ?? kopf?.quelle,
+          relevant: !!(w.pruefungsrelevant || kopf?.pruefungsrelevant),
+          hauptkachel: w.hauptkachel,
+        },
+      ];
+    });
   });
 }
 
@@ -62,19 +76,22 @@ export const skriptZeile = (q: Quelle): string | null =>
 
 export function Weg({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);
-  const [fehler, setFehler] = useState<{ nummer: number; text: string } | null>(null);
-  if (plan?.ablauf !== "lektion") return null;
+  const [fehler, setFehler] = useState<{ nummer: string; text: string } | null>(null);
+  const uebung = plan?.ablauf === "uebung";
+  if (!plan || (plan.ablauf !== "lektion" && !uebung)) return null;
   // KW3: every big tile, at any time, also once the lesson ended. The core moves the lesson.
-  const tu = (nummer: number, f: () => Promise<void>) => () => {
+  const tu = (nummer: string, f: () => Promise<void>) => () => {
     setFehler(null);
     f().catch((e) => setFehler({ nummer, text: String(e) }));
   };
+  // The step the core moves: „2.1“ is section 1 of chapter 2, and the lesson goes on after it.
   const menue = (p: Punkt) => {
+    const [n, abschnitt] = p.nummer.split(".").map((z) => Number.parseInt(z, 10));
     const el = stand.elemente.find((e) => e.id === p.hauptkachel);
-    const rest = !!plan.abschnitte && (plan.abspiel_bis == null || p.nummer - 1 < plan.abspiel_bis);
+    const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
-        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, p.nummer, false))}>
+        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true, undefined, abschnitt))}>
           Von hier weiter
         </button>
         <button
@@ -93,7 +110,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
           </button>
         )}
         {rest && (
-          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, p.nummer))}>
+          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, n))}>
             Rest neu bauen
           </button>
         )}
@@ -101,12 +118,14 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
       </div>
     );
   };
-  const punkte = wegPunkte(plan.schritte, kisten);
+  const punkte = wegPunkte(uebung ? (plan.theorie ?? []) : plan.schritte, kisten);
   if (!punkte.length) return null;
   return (
     <>
       <svg className="weg-linien" aria-hidden="true">
         {punkte.slice(1).map((p, i) => {
+          // The columns of chapters stand side by side: no line from one to the next.
+          if (punkte[i].kapitel !== p.kapitel) return null;
           const a = punkte[i].kiste;
           return (
             <line
@@ -139,14 +158,16 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 style={{ left: x, top: y, width: b, height: h }}
               />
             )}
-            <span
-              className="weg-nummer"
-              data-zustand={p.zustand}
-              style={{ left: x, top: y }}
-              aria-label={`Punkt ${p.nummer}`}
-            >
-              {p.nummer}
-            </span>
+            {!(uebung && p.liegt) && (
+              <span
+                className="weg-nummer"
+                data-zustand={p.zustand}
+                style={{ left: x, top: y }}
+                aria-label={`Punkt ${p.nummer}`}
+              >
+                {p.nummer}
+              </span>
+            )}
             {p.liegt && p.zustand === "war_dran" && (
               <span className="weg-marke" style={{ left: x + b, top: y }}>
                 war schon dran
@@ -157,7 +178,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 prüfungsrelevant
               </span>
             )}
-            {p.liegt && menue(p)}
+            {p.liegt && !uebung && menue(p)}
             {p.liegt && zeile && (
               <button
                 type="button"
