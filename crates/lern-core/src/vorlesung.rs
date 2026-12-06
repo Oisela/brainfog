@@ -297,6 +297,29 @@ pub fn liste(vault: &Vault, fach: &str) -> Result<Vec<Vorlesung>> {
     Ok(out)
 }
 
+/// The `datum` of a lecture file from its frontmatter alone, without reading the transcript
+/// below it. `None` when the file or its head cannot be read.
+fn kopf_datum(pfad: &Path) -> Option<NaiveDate> {
+    use std::io::BufRead;
+    let mut zeilen = std::io::BufReader::new(std::fs::File::open(pfad).ok()?).lines();
+    let erste = zeilen.next()?.ok()?;
+    if erste.trim_start_matches('\u{feff}').trim_end() != "---" {
+        return None;
+    }
+    let mut kopf = format!("{erste}\n");
+    for z in zeilen {
+        let z = z.ok()?;
+        kopf.push_str(&z);
+        kopf.push('\n');
+        if z.trim_end() == "---" {
+            return text(&frontmatter::parse(&kopf).ok()?, "datum")?
+                .parse()
+                .ok();
+        }
+    }
+    None
+}
+
 /// All readable lectures held on `datum`, over every subject (VL12: what was on today).
 pub fn vom_tag(vault: &Vault, datum: NaiveDate) -> Result<Vec<Vorlesung>> {
     let mut out = Vec::new();
@@ -312,6 +335,9 @@ pub fn vom_tag(vault: &Vault, datum: NaiveDate) -> Result<Vec<Vorlesung>> {
         out.extend(
             dateien(&dir)?
                 .iter()
+                // PA13: Home asks this on every visit, and late in the term there are many long
+                // transcripts. Only the head says the day; the whole file only for that day.
+                .filter(|d| kopf_datum(d) == Some(datum))
                 .filter_map(|d| frontmatter::read(d).ok())
                 .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
                 .filter(|v| v.datum == datum),
