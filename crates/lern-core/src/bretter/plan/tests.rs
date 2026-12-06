@@ -3512,7 +3512,11 @@ fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
     let (a, b2, c) = (vor[1].1, vor[2].1, vor[4].1);
     assert_eq!(a[0], b2[0], "one column for a chapter");
     assert_eq!(b2[1], a[1] + 54.0 + 4.0, "sections below each other");
-    assert_eq!(c[0], a[0] + 96.0 + 4.0, "the next chapter beside it");
+    assert_eq!(
+        c[0],
+        a[0] + 96.0 + 4.0 + 40.0,
+        "the next chapter beside it, with a lane for side tiles"
+    );
     assert_eq!(vor[3].1, c, "a chapter lies where its first section does");
 
     // The first section's tile lies: it is the main tile of 1.1 and keeps its place.
@@ -3525,7 +3529,7 @@ fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
     assert_eq!(erste.platz, [30.0, 20.0, 96.0, 54.0]);
     assert_eq!(s.schritte[0].weg.as_ref().unwrap().nummer, "1");
     // The grid hangs on it: the other chapter's column stands one column to the right.
-    assert_eq!(s.schritte[1].teile[0].weg.as_ref().unwrap().platz[0], 130.0);
+    assert_eq!(s.schritte[1].teile[0].weg.as_ref().unwrap().platz[0], 170.0);
     // A section whose tile is not laid yet has none.
     assert!(s.schritte[0].teile[1]
         .weg
@@ -3947,4 +3951,249 @@ fn an_order_needs_his_question_and_goes_void_when_the_lesson_goes_on() {
         bau::auftrag(&v, brett, "Ein Bild", None, um()).is_err(),
         "no question open any more"
     );
+}
+
+/// A lesson of `text` with a helper that lays an explainer tile on its board at a minute, and one
+/// that writes a log event at a minute.
+struct Lektion {
+    v: Vault,
+    brett: String,
+    _d: (tempfile::TempDir, tempfile::TempDir),
+}
+
+impl Lektion {
+    fn neu(text: &str) -> Lektion {
+        let (d1, d2, v, _vid) = vault();
+        let w = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: Some("T3".into()),
+            quellen: Vec::new(),
+            was: "Kapitel 1".into(),
+            stil: stil(),
+        };
+        let b = beginne(&v, &w, &plan_aus(text).unwrap(), um()).unwrap();
+        Lektion {
+            v,
+            brett: b.kopf.id.clone(),
+            _d: (d1, d2),
+        }
+    }
+
+    fn min(min: i64) -> DateTime<FixedOffset> {
+        um() + chrono::Duration::minutes(min)
+    }
+
+    /// The next „Weiter“ at minute `min`.
+    fn weiter(&self, min: i64) {
+        weiter(&self.v, &self.brett, Self::min(min)).unwrap();
+    }
+
+    /// An explainer tile (a tile of the way) laid at minute `min`.
+    fn erklaerkachel(&self, min: i64) -> String {
+        let n = crate::tafeln::neu(
+            &self.v,
+            "Abschnitt",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&self.v, &n).unwrap().id;
+        let id = Id::new().to_string();
+        let el =
+            json!({"art": "tafel", "id": id, "ziel": tafel, "x": 10, "y": 10, "b": 96, "h": 54});
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        crate::bretter::anhaengen(
+            &self.v,
+            &self.brett,
+            e.as_object().cloned().unwrap(),
+            Self::min(min),
+        )
+        .unwrap();
+        id
+    }
+
+    fn schreibe(&self, min: i64, e: Value) {
+        protokoll::schreibe(&self.v, e.as_object().cloned().unwrap(), Self::min(min)).unwrap();
+    }
+
+    fn plan(&self) -> String {
+        laufender_plan(&self.v, &self.brett).unwrap().unwrap()
+    }
+
+    /// „Rest neu bauen“ at step `bis` (from 0), in a chapter from its part `teil`.
+    fn neu_bauen(&self, min: i64, bis: usize, teil: Option<usize>) {
+        let mut e = json!({"art": "wb_abspiel", "brett": self.brett, "plan": self.plan(),
+            "abschnitte": Id::new().to_string(), "bis": bis});
+        if let Some(t) = teil {
+            e["teil"] = t.into();
+        }
+        self.schreibe(min, e);
+    }
+
+    /// The main tiles of the way, one per step (or per section of a chapter).
+    fn haupt(&self) -> Vec<Option<String>> {
+        let st = stand(&self.v, &self.brett).unwrap().unwrap();
+        st.schritte
+            .iter()
+            .flat_map(|s| {
+                if s.teile.is_empty() || s.teile.iter().any(|t| t.weg.is_none()) {
+                    vec![s.weg.as_ref().unwrap().hauptkachel.clone()]
+                } else {
+                    s.teile
+                        .iter()
+                        .map(|t| t.weg.as_ref().unwrap().hauptkachel.clone())
+                        .collect()
+                }
+            })
+            .collect()
+    }
+}
+
+/// B4: after „Rest neu bauen“ at a tile the old explainer tiles of it and the later steps no
+/// longer count as main tiles; the way points to the new ones, and the earlier steps keep theirs.
+#[test]
+fn after_rest_neu_bauen_the_way_points_to_the_new_tiles() {
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: T\n1. [einstieg] A\n   - x\n2. [kern] B\n   - y\n3. [kern] C\n   - z",
+    );
+    l.weiter(1);
+    let a1 = l.erklaerkachel(2);
+    l.weiter(3);
+    let a2 = l.erklaerkachel(4);
+    l.weiter(5);
+    let a3 = l.erklaerkachel(6);
+    assert_eq!(
+        l.haupt(),
+        [Some(a1.clone()), Some(a2.clone()), Some(a3.clone())]
+    );
+    // „Rest neu bauen“ at tile 2: the lesson goes back to it, and the model builds anew.
+    l.neu_bauen(10, 1, None);
+    assert_eq!(l.haupt(), [Some(a1.clone()), None, None]);
+    l.schreibe(
+        11,
+        json!({"art": "wb_schritt", "brett": l.brett, "plan": l.plan(), "schritt": 1}),
+    );
+    let n2 = l.erklaerkachel(12);
+    assert_eq!(l.haupt(), [Some(a1.clone()), Some(n2.clone()), None]);
+    l.weiter(13);
+    let n3 = l.erklaerkachel(14);
+    assert_eq!(l.haupt(), [Some(a1), Some(n2), Some(n3)]);
+}
+
+/// B4: in a chapter the restart counts from its part: the parts before keep their tiles, the
+/// old tiles of it and the later parts go, the new ones take their places in order.
+#[test]
+fn rest_neu_bauen_in_a_chapter_starts_at_the_part() {
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n   - w\n2. [kapitel] B\n   - z",
+    );
+    let mut alt = Vec::new();
+    for (i, min) in [(0, 1), (1, 3), (2, 5)] {
+        l.weiter(min);
+        alt.push(l.erklaerkachel(min + 1));
+        let _ = i;
+    }
+    assert_eq!(
+        l.haupt()[..3],
+        [
+            Some(alt[0].clone()),
+            Some(alt[1].clone()),
+            Some(alt[2].clone())
+        ]
+    );
+    // At part 1.2.
+    l.neu_bauen(10, 0, Some(1));
+    assert_eq!(l.haupt()[..3], [Some(alt[0].clone()), None, None]);
+    l.schreibe(
+        11,
+        json!({"art": "wb_schritt", "brett": l.brett, "plan": l.plan(), "schritt": 0, "teil": 1}),
+    );
+    let n = l.erklaerkachel(12);
+    assert_eq!(l.haupt()[..3], [Some(alt[0].clone()), Some(n), None]);
+}
+
+/// B10: a fetched explainer tile is a side tile; it never becomes the main tile of the next
+/// section, in a chapter or in a lesson without chapters.
+#[test]
+fn a_fetched_tile_does_not_take_the_place_of_a_section() {
+    let l =
+        Lektion::neu("Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n2. [kapitel] B\n   - z");
+    l.weiter(1);
+    let s1 = l.erklaerkachel(2);
+    let geholt = l.erklaerkachel(3);
+    l.schreibe(
+        3,
+        json!({"art": "wb_nebenkachel", "brett": l.brett, "plan": l.plan(), "schritt": 0,
+            "kachel": geholt, "sorte": "vertiefung", "nummer": "1.1a"}),
+    );
+    l.weiter(4);
+    let s2 = l.erklaerkachel(5);
+    assert_eq!(l.haupt()[..2], [Some(s1), Some(s2)]);
+
+    let l = Lektion::neu("Ziel: Z\nTitel: T\n1. [einstieg] A\n   - x\n2. [kern] B\n   - y");
+    l.weiter(1);
+    let geholt = l.erklaerkachel(2);
+    l.schreibe(
+        2,
+        json!({"art": "wb_nebenkachel", "brett": l.brett, "plan": l.plan(), "schritt": 0,
+            "kachel": geholt, "sorte": "vertiefung", "nummer": "1a"}),
+    );
+    // No explainer tile of its own: the fetched one is no main tile.
+    assert_eq!(l.haupt(), [None, None]);
+}
+
+/// B10: the parts of the running chapter that were not begun are `kommt`, not `war_dran`; a part
+/// the lesson was at before, or any part of an earlier chapter, is `war_dran`.
+#[test]
+fn parts_to_come_in_the_running_chapter_are_not_war_dran() {
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n   - w\n2. [kapitel] B\n   - z",
+    );
+    let zustaende = |l: &Lektion| -> Vec<super::weg::WegZustand> {
+        let st = stand(&l.v, &l.brett).unwrap().unwrap();
+        st.schritte[0]
+            .teile
+            .iter()
+            .map(|t| t.weg.as_ref().unwrap().zustand)
+            .collect()
+    };
+    use super::weg::WegZustand::*;
+    l.weiter(1);
+    assert_eq!(zustaende(&l), [Aktuell, Kommt, Kommt]);
+    l.weiter(2);
+    assert_eq!(zustaende(&l), [Fertig, Aktuell, Kommt]);
+    // Back at the first part: the second was there before, the third was not.
+    ab_zurueck(&l, 3, 0);
+    assert_eq!(zustaende(&l), [Aktuell, WarDran, Kommt]);
+}
+
+fn ab_zurueck(l: &Lektion, min: i64, teil: usize) {
+    l.schreibe(
+        min,
+        json!({"art": "wb_schritt", "brett": l.brett, "plan": l.plan(), "schritt": 0, "teil": teil}),
+    );
+}
+
+/// B10: the order and the line for a tutor that did not walk the lesson name the section in a
+/// chapter („2.1“), and a control card is numbered like the other side tiles (2.1a, not 2a).
+#[test]
+fn in_a_chapter_the_tile_is_named_by_its_section_and_the_card_is_numbered_so() {
+    let l =
+        Lektion::neu("Ziel: Z\nTitel: T\n1. [kapitel] A\n   - x\n   - y\n2. [kapitel] B\n   - z");
+    l.weiter(1);
+    l.weiter(2);
+    let z = stand_zeile(&l.v, &l.brett).unwrap().unwrap();
+    assert!(z.contains("an Kachel 1.2"), "{z}");
+    let a = nochmal(&l.v, &l.brett).unwrap();
+    assert!(a.contains("Er ist an Kachel 1.2."), "{a}");
+    // A control card beside the tile of the section.
+    let haupt = l.erklaerkachel(3);
+    let frage = json!({"form": "kontrollfrage", "kachel": haupt, "frage": Id::new().to_string(),
+        "text": "Warum?", "optionen": ["a", "b"], "richtig": 0});
+    let (_, neben) = kontrollkarte(&l.v, &l.brett, frage.as_object().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(neben["nummer"], "1.2a");
 }
