@@ -28,6 +28,7 @@ mod tafeln;
 pub mod tutor;
 mod uebung;
 mod vorlagen;
+mod vorlesungen;
 mod vorschlaege;
 mod werkzeuge;
 mod zettel;

@@ -34,13 +34,13 @@ const HTML = renderToStaticMarkup(<BlattInhalt blatt={beispiel()} oeffne={() => 
 
 // From a file, so the page may load the fonts from disk. Laid as on the board: in a plane moved and
 // zoomed by a transform (BrettFlaeche), and fitted by the tile's own code once the fonts are there.
-async function zeige(page: Page, breite: number, zoom = 1) {
+async function zeige(page: Page, breite: number, zoom = 1, html = HTML) {
   const datei = join(ORDNER, `blatt-${breite}.html`);
   writeFileSync(
     datei,
     `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body style="margin:0;background:var(--paper)">` +
       `<div class="ebene" style="position:relative;transform-origin:0 0;transform:translate(0,0) scale(${zoom})">` +
-      `<div class="brett-el brett-loesungsblatt" style="position:absolute;left:0;top:0;width:${breite}px">${HTML}</div></div></body></html>`,
+      `<div class="brett-el brett-loesungsblatt" style="position:absolute;left:0;top:0;width:${breite}px">${html}</div></div></body></html>`,
   );
   await page.goto(pathToFileURL(datei).href);
   await page.evaluate(() => document.fonts.ready);
@@ -135,6 +135,19 @@ describe.skipIf(!chromium)("Lösungsblatt im Browser", () => {
       if (process.env.LB_BILDER && zoom === 1) await page.locator(".brett-loesungsblatt").screenshot({ path: `${process.env.LB_BILDER}/loesungsblatt-schmal.png` });
     });
   }
+
+  it("UI4: the tutor's hint at a numbered formula ends before the number", async () => {
+    const b = beispiel();
+    const nummeriert = b.abschnitte.flatMap((a) => a.zeilen).find((z) => z.art === "formel" && z.nr)!;
+    const mitHinweis = { ...b, hinweise: [...(b.hinweise ?? []), { id: "01M61H2D000000000000000H99", anker: { zeile: nummeriert.id }, text: "Das Vorzeichen gilt, wenn sich die Quelle auf dich zu bewegt." }] };
+    await zeige(page, 640, 1, renderToStaticMarkup(<BlattInhalt blatt={mitHinweis} oeffne={() => {}} />));
+    const ueber = await page.evaluate(() => {
+      const nr = document.querySelector(".lb-nr")!.getBoundingClientRect();
+      return [...document.querySelectorAll(".lb-hinweis")].filter((h) => [...h.getClientRects()].some((r) => r.left < nr.right - 1 && nr.left < r.right - 1 && r.top < nr.bottom - 1 && nr.top < r.bottom - 1)).length;
+    });
+    if (process.env.LB_BILDER) await page.locator(".brett-loesungsblatt").screenshot({ path: `${process.env.LB_BILDER}/loesungsblatt-hinweis.png` });
+    expect(ueber).toBe(0);
+  });
 
   it("very narrow: a formula shrinks to half its size at most, then its line scrolls", async () => {
     await zeige(page, 180);

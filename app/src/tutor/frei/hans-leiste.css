@@ -542,6 +542,13 @@
   background: none;
   color: var(--muted);
 }
+/* A key with a word keeps the width of its word: at 28 px „Zeitdruck“ and „Von vorn“ lay on each other (UI4). */
+.hans-feld > button.hans-knopf-leise {
+  width: auto;
+  padding: 0 var(--s1);
+  font-size: var(--t-s);
+  white-space: nowrap;
+}
 .hans-feld > .diktat-knopf[data-phase="hoert"],
 .hans-feld > .diktat > .diktat-knopf[data-phase="hoert"] {
   color: var(--accent);
@@ -671,8 +678,10 @@
 
 /* Hans in the bottom corner of the window, as tall as the bar, outside it; only the sign is his bubble
    (3. 12.). Left; with the tutor column on the left he moves to the right corner. */
-.hans-ecke {
+.hans-unten {
   --hans-h: clamp(90px, var(--leiste-unten, 120px), 150px);
+}
+.hans-ecke {
   position: fixed;
   left: var(--s3);
   bottom: var(--s3);
