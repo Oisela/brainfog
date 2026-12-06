@@ -84,6 +84,31 @@
   }
 }
 
+/* KW12: today's lecture on Home in the evening. */
+.heute-vorlesung {
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.heute-vorlesung p {
+  margin: 0 0 var(--s2);
+  font-weight: 600;
+}
+.heute-vorlesung ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--s2);
+}
+.heute-vorlesung li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
 /* UI3: "Vergessenes holen" and "Schluss für heute" as one group on the right. */
 .heute-kopf-knoepfe {
   display: flex;

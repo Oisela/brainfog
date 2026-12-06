@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { hoereBildAbwurf } from "../api";
+import { gemerkterTextWeg, vorlesungText } from "./text";
+
+/**
+ * A sound or video file as the source of a lecture (VL8): chosen in the file dialog or dropped on
+ * the subject. The shell reads its length and only remembers where it lies, the file is neither
+ * copied nor changed; then the text is written the way he chose, like after a recording.
+ */
+
+export const ENDUNGEN = ["mp3", "m4a", "mp4", "wav", "ogg"] as const;
+
+export const keineTonDatei = `Das ist keine Ton- oder Videodatei (${ENDUNGEN.join(", ")}).`;
+
+export const istTonDatei = (pfad: string) =>
+  ENDUNGEN.some((e) => pfad.toLowerCase().endsWith(`.${e}`));
+
+export interface AusDatei {
+  id: string;
+  titel: string;
+  dauer: number;
+}
+
+export interface DateiApi {
+  waehlen(): Promise<string | null>;
+  anlegen(fach: string, pfad: string): Promise<AusDatei>;
+  /** Paths dropped on the window. Gives the undo. */
+  beiAblage(f: (pfade: string[]) => void): () => void;
+  startText(id: string): Promise<unknown>;
+}
+
+export const tauriDateiApi: DateiApi = {
+  waehlen: async () => {
+    const p = await open({
+      multiple: false,
+      title: "Ton- oder Videodatei der Vorlesung wählen",
+      filters: [{ name: "Ton oder Video", extensions: [...ENDUNGEN] }],
+    });
+    return typeof p === "string" ? p : null;
+  },
+  anlegen: (fach, pfad) => invoke("vorlesung_aus_datei", { fach, pfad }),
+  beiAblage: (f) =>
+    hoereBildAbwurf((a) => {
+      if (a.art === "da") f(a.pfade);
+    }),
+  startText: (id) => vorlesungText.start(id, gemerkterTextWeg()),
+};
+
+const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export interface DateiStand {
+  laeuft: boolean;
+  meldung: { text: string; fehler: boolean } | null;
+}
+
+/** The file of a subject: chosen with `waehle` or dropped anywhere in the window while it is shown. */
+export function useVorlesungAusDatei(
+  fachId: string,
+  api: DateiApi = tauriDateiApi,
+): DateiStand & { waehle: () => Promise<void> } {
+  const [laeuft, setLaeuft] = useState(false);
+  const [meldung, setMeldung] = useState<{
+    text: string;
+    fehler: boolean;
+  } | null>(null);
+  // One file at a time: a second drop while the first is read would make two lectures of it.
+  const beschaeftigt = useRef(false);
+
+  async function uebernehme(pfad: string) {
+    if (beschaeftigt.current) return;
+    if (!istTonDatei(pfad)) {
+      setMeldung({ text: keineTonDatei, fehler: true });
+      return;
+    }
+    beschaeftigt.current = true;
+    setLaeuft(true);
+    setMeldung(null);
+    try {
+      const v = await api.anlegen(fachId, pfad);
+      setMeldung({
+        text: `„${v.titel}“ ist angelegt, der Text wird geschrieben.`,
+        fehler: false,
+      });
+      await api.startText(v.id);
+    } catch (e) {
+      setMeldung({ text: text(e), fehler: true });
+    } finally {
+      beschaeftigt.current = false;
+      setLaeuft(false);
+    }
+  }
+
+  async function waehle() {
+    try {
+      const pfad = await api.waehlen();
+      if (pfad) await uebernehme(pfad);
+    } catch (e) {
+      setMeldung({ text: text(e), fehler: true });
+    }
+  }
+
+  const neueste = useRef(uebernehme);
+  neueste.current = uebernehme;
+  useEffect(
+    () =>
+      api.beiAblage((pfade) => {
+        // Pictures go to the feedback, not here: only what is sound or video counts.
+        const datei = pfade.find(istTonDatei);
+        if (datei) void neueste.current(datei);
+      }),
+    [api],
+  );
+
+  return { laeuft, meldung, waehle };
+}
+
+export function DateiKnopf({
+  stand,
+  onWaehlen,
+}: {
+  stand: DateiStand;
+  onWaehlen: () => void;
+}) {
+  return (
+    <button
+      className="fach-reiter-neu klein"
+      data-testid="vorlesung-aus-datei"
+      disabled={stand.laeuft}
+      title="Eine Ton- oder Videodatei wählen oder hierher ziehen. Die Datei wird nicht kopiert und nicht verändert."
+      onClick={onWaehlen}
+    >
+      {stand.laeuft ? "Länge wird gelesen …" : "Vorlesung aus Datei"}
+    </button>
+  );
+}
+
+export function DateiMeldung({ stand }: { stand: DateiStand }) {
+  const m = stand.meldung;
+  if (!m) return null;
+  return (
+    <p
+      className={m.fehler ? "fehler klein" : "gedaempft klein"}
+      role={m.fehler ? "alert" : "status"}
+    >
+      {m.text}
+    </p>
+  );
+}

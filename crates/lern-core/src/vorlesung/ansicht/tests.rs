@@ -1,0 +1,161 @@
+//! The page "Vorlesungen" against a made-up lecture and a made-up sound file.
+
+use super::*;
+use crate::objekte::{self, Typ};
+use crate::vorlesung::{self, marker_setzen, Abschnitt, Quelle, Stueck, Was};
+
+struct Fix {
+    _dir: tempfile::TempDir,
+    ton: tempfile::TempDir,
+    v: Vault,
+    vo: Vorlesung,
+}
+
+fn fix() -> Fix {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+    let vo = Vorlesung {
+        id: Id::new(),
+        fach: fach.id().unwrap().to_string(),
+        titel: "VO 03 · 14.10.".into(),
+        nummer: 3,
+        datum: "2026-10-14".parse().unwrap(),
+        dauer: 3600,
+        quelle: Quelle::Mikro,
+        modell: Some("test".into()),
+        stuecke: [
+            (0, "Heute geht es um dünne Linsen."),
+            (400, "Die Linsengleichung gilt nur achsennah."),
+            (1300, "Zur Prüfung: die LINSENGLEICHUNG kommt sicher dran."),
+            (3000, "Bis nächste Woche Blatt 3."),
+        ]
+        .map(|(sekunde, text)| Stueck {
+            sekunde,
+            text: text.into(),
+        })
+        .to_vec(),
+        abschnitte: vec![
+            Abschnitt {
+                sekunde: 0,
+                titel: Some("Einstieg".into()),
+                themen: vec![],
+            },
+            Abschnitt {
+                sekunde: 1200,
+                titel: None,
+                themen: vec![],
+            },
+        ],
+        kandidaten: vec![],
+        text_bis: None,
+    };
+    vorlesung::schreiben(&v, &vo).unwrap();
+    Fix {
+        _dir: dir,
+        ton: tempfile::tempdir().unwrap(),
+        v,
+        vo,
+    }
+}
+
+#[test]
+fn the_text_stands_in_sections_and_a_marker_in_the_one_it_was_set_in() {
+    let f = fix();
+    marker_setzen(&f.v, f.vo.id, Was::NichtVerstanden, 500, "Warum achsennah?").unwrap();
+    marker_setzen(&f.v, f.vo.id, Was::Todo, 3100, "Blatt 3").unwrap();
+    let a = ansicht(&f.v, f.vo.id, f.ton.path()).unwrap();
+    let titel: Vec<&str> = a.abschnitte.iter().map(|x| x.titel.as_str()).collect();
+    assert_eq!(titel, ["Einstieg", "Abschnitt 2"]);
+    let stuecke: Vec<usize> = a.abschnitte.iter().map(|x| x.stuecke.len()).collect();
+    assert_eq!(stuecke, [2, 2]);
+    assert_eq!(a.abschnitte[0].marker[0].was, "nicht_verstanden");
+    assert_eq!(a.abschnitte[1].marker[0].text, "Blatt 3");
+    assert_eq!(a.zeile.marker_offen, 2);
+    // Not cut yet: one section with everything.
+    let mut roh = f.vo.clone();
+    roh.abschnitte.clear();
+    vorlesung::schreiben(&f.v, &roh).unwrap();
+    let a = ansicht(&f.v, f.vo.id, f.ton.path()).unwrap();
+    assert_eq!((a.abschnitte.len(), a.abschnitte[0].stuecke.len()), (1, 4));
+}
+
+#[test]
+fn the_search_finds_every_case_and_names_the_section() {
+    let f = fix();
+    let t = suche(&f.v, f.vo.id, " linsengleichung ").unwrap();
+    assert_eq!(
+        t.iter()
+            .map(|x| (x.sekunde, x.abschnitt))
+            .collect::<Vec<_>>(),
+        [(400, 1), (1300, 2)]
+    );
+    assert!(t[1].auszug.to_lowercase().contains("linsengleichung"));
+    assert!(suche(&f.v, f.vo.id, "  ").unwrap().is_empty());
+    assert!(suche(&f.v, f.vo.id, "Spiegel").unwrap().is_empty());
+}
+
+#[test]
+fn a_place_plays_thirty_seconds_before_and_a_minute_after() {
+    let f = fix();
+    assert_eq!(stelle(&f.vo, 1300), (1270, 1360));
+    assert_eq!(stelle(&f.vo, 10), (0, 70));
+    assert_eq!(stelle(&f.vo, 3590), (3560, 3600), "not past the end");
+}
+
+#[test]
+fn the_sound_goes_alone_or_with_the_lecture_and_the_text_stays_without_it() {
+    let f = fix();
+    let ton = ton::fertig_pfad(f.ton.path(), f.vo.id);
+    std::fs::write(&ton, b"fLaC").unwrap();
+    let z = zeilen(&f.v, &f.vo.fach, f.ton.path()).unwrap();
+    assert_eq!((z.len(), z[0].ton, z[0].text), (1, true, true));
+    assert!(ton_loeschen(f.ton.path(), f.vo.id).unwrap());
+    assert!(
+        !ton_loeschen(f.ton.path(), f.vo.id).unwrap(),
+        "nothing left to delete"
+    );
+    let z = zeilen(&f.v, &f.vo.fach, f.ton.path()).unwrap();
+    assert_eq!((z[0].ton, z[0].text), (false, true));
+    std::fs::write(&ton, b"fLaC").unwrap();
+    loeschen(&f.v, f.ton.path(), f.vo.id).unwrap();
+    assert!(!ton.exists());
+    assert!(zeilen(&f.v, &f.vo.fach, f.ton.path()).unwrap().is_empty());
+    assert!(ansicht(&f.v, f.vo.id, f.ton.path()).is_err());
+}
+
+#[test]
+fn the_list_has_the_newest_lecture_first() {
+    let f = fix();
+    let mut neu = f.vo.clone();
+    neu.id = Id::new();
+    neu.nummer = 4;
+    neu.titel = "VO 04 · 21.10.".into();
+    neu.datum = "2026-10-21".parse().unwrap();
+    vorlesung::schreiben(&f.v, &neu).unwrap();
+    let z = zeilen(&f.v, &f.vo.fach, f.ton.path()).unwrap();
+    assert_eq!(z.iter().map(|x| x.nummer).collect::<Vec<_>>(), [4, 3]);
+}
+
+/// VL8: a lecture made from a file has its sound as long as the file lies there; deleting the sound
+/// forgets the place and never touches the file.
+#[test]
+fn the_file_of_a_lecture_counts_as_its_sound_and_is_never_deleted() {
+    let f = fix();
+    let datei_pfad = f.ton.path().join("Vorlesung.mp3");
+    std::fs::write(&datei_pfad, b"kein echter Ton").unwrap();
+    datei::quelle_merken(f.ton.path(), f.vo.id, &datei_pfad).unwrap();
+    assert!(ton_da(f.ton.path(), f.vo.id));
+    assert_eq!(
+        datei::abspielpfad(f.ton.path(), f.vo.id),
+        Some(datei_pfad.clone())
+    );
+    assert!(ton_loeschen(f.ton.path(), f.vo.id).unwrap());
+    assert!(!ton_da(f.ton.path(), f.vo.id));
+    assert_eq!(std::fs::read(&datei_pfad).unwrap(), b"kein echter Ton");
+    // Moved away: no sound, no error.
+    datei::quelle_merken(f.ton.path(), f.vo.id, &datei_pfad).unwrap();
+    std::fs::remove_file(&datei_pfad).unwrap();
+    assert!(!ton_da(f.ton.path(), f.vo.id));
+}

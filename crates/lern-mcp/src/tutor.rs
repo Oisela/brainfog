@@ -958,6 +958,7 @@ impl TutorKasten {
                 s("kachel"),
                 &wunsch,
             ),
+            "vorlesung_heute" => w.vorlesung_heute(e, &wunsch),
             "marker_erledigen" => w.marker_erledigen(
                 s("vorlesung").ok_or("Fehler: `vorlesung` fehlt.")?,
                 s("marker").ok_or("Fehler: `marker` fehlt.")?,
@@ -1133,6 +1134,7 @@ impl TutorKasten {
             | "erklaer_befehl"
             | "pdf_notiz"
             | "tutor_beobachtung"
+            | "vorlesung_heute"
             | "marker_erledigen"
             | "vorlesung_karte"
             | "anleitung_aendern"

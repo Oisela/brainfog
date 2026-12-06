@@ -3,6 +3,7 @@ import {
   schreibenAuftragSpeichern,
   schreibenAuftragTexte,
   schreibenAuftragUebernehmen,
+  schreibenGeuebt,
   schreibenPunkteVorschlagen,
   schreibenUeben,
   type SchreibAuftragInhalt,
@@ -258,9 +259,20 @@ export function malText(w: SchreibUebWort): string {
 }
 
 /** „Wörter zum Üben“ at the margin: computed from the log, never stored. */
-export function UebenListe({ liste }: { liste: SchreibUebWort[] | null }) {
+export function UebenListe({ liste, onGeuebt }: { liste: SchreibUebWort[] | null; onGeuebt?: () => void }) {
   const [abfrage, setAbfrage] = useState(false);
-  if (abfrage && liste?.length) return <UebenAbfrage woerter={liste.map((w) => w.richtig)} onEnde={() => setAbfrage(false)} />;
+  if (abfrage && liste?.length) {
+    return (
+      <UebenAbfrage
+        woerter={liste.map((w) => w.richtig)}
+        onEnde={() => {
+          setAbfrage(false);
+          // The list is computed anew from the log: practised words move back or leave (UI5b).
+          onGeuebt?.();
+        }}
+      />
+    );
+  }
   return (
     <section className="schreiben-rand-inhalt" data-testid="ueben">
       <h2>Wörter zum Üben</h2>
@@ -280,6 +292,7 @@ export function UebenListe({ liste }: { liste: SchreibUebWort[] | null }) {
           <div key={`${w.falsch}→${w.richtig}`} data-testid="ueben-wort">
             {w.falsch} → {w.richtig}
             <small>{malText(w)}</small>
+            {w.geuebt > 0 && <small>{w.geuebt} mal richtig geübt</small>}
           </div>
         ))}
       </div>
@@ -289,9 +302,11 @@ export function UebenListe({ liste }: { liste: SchreibUebWort[] | null }) {
 
 /**
  * UI5: one word at a time, look, cover, write from memory, check. Only the right spelling is shown,
- * never his old one, so the wrong picture is not practised. Nothing is logged yet.
+ * never his old one, so the wrong picture is not practised. Every check goes into the log (UI5b);
+ * the words are fixed at the start, so the list changing meanwhile never moves the round.
  */
-export function UebenAbfrage({ woerter, onEnde }: { woerter: string[]; onEnde: () => void }) {
+export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; onEnde: () => void }) {
+  const [woerter] = useState(start);
   const [nr, setNr] = useState(0);
   const [phase, setPhase] = useState<"sehen" | "schreiben" | "geprueft">("sehen");
   const [eingabe, setEingabe] = useState("");
@@ -303,6 +318,8 @@ export function UebenAbfrage({ woerter, onEnde }: { woerter: string[]; onEnde: (
     e.preventDefault();
     if (stimmt) setGewusst((g) => g + 1);
     setPhase("geprueft");
+    // A lost line only costs this word its place in the order; practising goes on.
+    schreibenGeuebt(wort, stimmt).catch(() => {});
   }
 
   function weiter() {

@@ -51,6 +51,7 @@ fn vo(fach: &str, nummer: u32) -> Vorlesung {
         ],
         abschnitte: Vec::new(),
         kandidaten: Vec::new(),
+        text_bis: None,
     }
 }
 
@@ -329,4 +330,197 @@ fn a_section_runs_to_the_next_one_and_the_last_to_the_end() {
     assert_eq!(abschnitt_grenzen(&v, 0), Some((0, 600)));
     assert_eq!(abschnitt_grenzen(&v, 2), Some((1800, 5400)));
     assert_eq!(abschnitt_grenzen(&v, 3), None);
+}
+
+fn st(sekunde: u32, text: &str) -> Stueck {
+    Stueck {
+        sekunde,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn text_waechst_stueck_fuer_stueck_und_laesst_sich_fortsetzen() {
+    let f = fix();
+    let mut v = aufnahme_beginnen(&f.v, &f.fach, Quelle::Mikro, tag("2026-12-07")).unwrap();
+    v = aufnahme_beenden(&f.v, v.id, 300).unwrap();
+    assert!(text_weiter(&f.v, v.id, vec![st(0, "a")], 10).is_err());
+
+    let v = text_beginnen(&f.v, v.id, "parakeet-v3").unwrap();
+    assert_eq!(
+        (v.text_bis, v.modell.as_deref()),
+        (Some(0), Some("parakeet-v3"))
+    );
+    let v = text_weiter(
+        &f.v,
+        v.id,
+        vec![st(0, "Guten Morgen."), st(31, "Linsen")],
+        120,
+    )
+    .unwrap();
+    assert_eq!(v.text_bis, Some(120));
+    assert_eq!(text_offen(&f.v).unwrap().len(), 1);
+    // A crash before the last window was saved: it comes again and nothing is doubled.
+    let v = text_weiter(
+        &f.v,
+        v.id,
+        vec![st(31, "Linsen"), st(130, "Spiegel"), st(170, " ")],
+        240,
+    )
+    .unwrap();
+    assert_eq!(
+        v.stuecke.iter().map(|s| s.sekunde).collect::<Vec<_>>(),
+        [0, 31, 130]
+    );
+    let v = text_weiter(&f.v, v.id, vec![st(250, "Ende.")], 300).unwrap();
+    assert_eq!(v.text_bis, None);
+    assert!(text_offen(&f.v).unwrap().is_empty());
+    let gelesen = finden(&f.v, v.id).unwrap().unwrap().1;
+    assert_eq!(gelesen, v);
+    let (_, befunde) = pruefe(&f.v).unwrap();
+    assert!(befunde.is_empty(), "{befunde:?}");
+
+    // Writing anew with another model starts from nothing.
+    let neu = text_beginnen(&f.v, v.id, "scribe_v2").unwrap();
+    assert!(neu.stuecke.is_empty());
+    assert_eq!(neu.text_bis, Some(0));
+}
+
+#[test]
+fn text_bis_wird_geprueft() {
+    let mut v = vo("x", 1);
+    v.text_bis = Some(9000);
+    assert!(pruefe_vorlesung(&v)
+        .iter()
+        .any(|f| f.contains("nach dem Ende")));
+}
+
+fn w(start: f64, text: &str) -> Wort {
+    Wort {
+        start,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn woerter_werden_zu_stuecken_von_einer_halben_minute() {
+    let mut woerter = vec![w(0.4, "Guten"), w(0.8, " "), w(1.0, "Morgen.")];
+    woerter.extend([
+        w(29.0, " "),
+        w(29.5, "Linse"),
+        w(30.5, " "),
+        w(31.2, "ist"),
+        w(31.8, " "),
+        w(32.0, "dünn."),
+        w(32.5, " "),
+        w(33.0, "Gut."),
+    ]);
+    // 70 s without a full stop: cut at 60 s anyway.
+    for i in 0..40 {
+        woerter.push(w(40.0 + i as f64 * 2.0, " wort"));
+    }
+    let s = stuecke_aus_woertern(&woerter);
+    assert_eq!(s[0], st(0, "Guten Morgen. Linse ist dünn."));
+    assert_eq!(s[1].sekunde, 33);
+    assert!(s[1].text.starts_with("Gut. wort"));
+    assert_eq!(s[2].sekunde, 94);
+    assert!(s
+        .iter()
+        .all(|s| !s.text.starts_with(' ') && !s.text.ends_with(' ')));
+    assert!(stuecke_aus_woertern(&[]).is_empty());
+}
+
+/// VL8: a file makes a lecture of its own length, remembered by place, never copied.
+#[test]
+fn a_file_makes_a_lecture_with_its_length_and_a_file_that_is_no_sound_makes_none() {
+    let f = fix();
+    let ton = f._dir.path().join("ton");
+    fs::create_dir_all(&ton).unwrap();
+    let datei = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/vorlesung/datei/testdaten/ton.mp3");
+    let v = aus_datei(&f.v, &ton, &f.fach, &datei, tag("2026-12-07")).unwrap();
+    assert_eq!((v.quelle, v.dauer, v.nummer), (Quelle::Datei, 4, 1));
+    let (_, gelesen) = finden(&f.v, v.id).unwrap().unwrap();
+    assert_eq!(gelesen.quelle, Quelle::Datei);
+    assert_eq!(datei::quelle_lesen(&ton, v.id), Some(datei));
+    // Not a sound: no lecture, and nothing left in the subject.
+    let text = f._dir.path().join("brief.mp3");
+    fs::write(&text, "kein Ton").unwrap();
+    assert!(aus_datei(&f.v, &ton, &f.fach, &text, tag("2026-12-07")).is_err());
+    assert_eq!(liste(&f.v, &f.fach).unwrap().len(), 1);
+}
+
+/// VL8: a marker can be set at a place of a lecture that is there already; only the log grows.
+#[test]
+fn a_marker_is_set_at_a_place_of_a_finished_lecture_and_only_the_log_grows() {
+    let f = fix();
+    let mut v = vo(&f.fach, 1);
+    v.dauer = 600;
+    v.stuecke = vec![Stueck {
+        sekunde: 0,
+        text: "Hallo".into(),
+    }];
+    let pfad = schreiben(&f.v, &v).unwrap();
+    let vorher = fs::read(&pfad).unwrap();
+    let m = marker_an_stelle(&f.v, v.id, Was::NichtVerstanden, 125, " Warum? ").unwrap();
+    assert_eq!(
+        (m.sekunde, m.text.as_str(), m.erledigt),
+        (125, "Warum?", false)
+    );
+    let alle = marker(&f.v, v.id).unwrap();
+    assert_eq!(alle.len(), 1);
+    assert_eq!((alle[0].was, alle[0].sekunde), (Was::NichtVerstanden, 125));
+    assert_eq!(
+        fs::read(&pfad).unwrap(),
+        vorher,
+        "the lecture file is not touched"
+    );
+    // The end itself is a place, past it is not; a lecture that is not there takes no marker.
+    marker_an_stelle(&f.v, v.id, Was::Merken, 600, "").unwrap();
+    assert!(marker_an_stelle(&f.v, v.id, Was::Merken, 601, "").is_err());
+    assert!(marker_an_stelle(&f.v, Id::new(), Was::Merken, 5, "").is_err());
+    assert_eq!(marker(&f.v, v.id).unwrap().len(), 2);
+}
+
+/// PA13: Home asks for today's lectures on every visit. Late in the term there are many, each
+/// with a long transcript; only the heads are read, the whole file only for the day asked.
+#[test]
+fn vom_tag_reads_only_the_heads_of_many_long_lectures() {
+    let f = fix();
+    let lang: Vec<Stueck> = (0..2000)
+        .map(|i| Stueck {
+            sekunde: i * 2,
+            text: "Die Linsengleichung gilt achsennah, solange die Winkel klein bleiben.".into(),
+        })
+        .collect();
+    let heute = tag("2026-12-06");
+    let mut erwartet = Vec::new();
+    for n in 1..=120 {
+        let mut v = vo(&f.fach, n);
+        v.datum = heute - chrono::Days::new(u64::from(n % 60));
+        v.stuecke = lang.clone();
+        schreiben(&f.v, &v).unwrap();
+        if v.datum == heute {
+            erwartet.push(v);
+        }
+    }
+    // A file that is no lecture, and one without a closed head: neither stops the others.
+    let ordner = f.ordner.join(ORDNER);
+    fs::write(ordner.join("kaputt.md"), "---\ndatum: 2026-12-06\n").unwrap();
+    fs::write(ordner.join("ohne.md"), "nur Text\n").unwrap();
+    erwartet.sort_by_key(|v| (v.nummer, v.id));
+    assert_eq!(erwartet.len(), 2);
+    assert_eq!(vom_tag(&f.v, heute).unwrap(), erwartet);
+    assert!(vom_tag(&f.v, tag("2027-01-01")).unwrap().is_empty());
+    // Measured in release: 31.5 ms reading every file whole, 1.9 ms reading heads. The bound
+    // fails the old way and leaves room for a busy runner; release only, debug parses far slower.
+    if !cfg!(debug_assertions) {
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            vom_tag(&f.v, heute).unwrap();
+        }
+        let je = t.elapsed() / 5;
+        println!("vom_tag over 120 lectures: {je:.2?}");
+        assert!(je < std::time::Duration::from_millis(15), "{je:?}");
+    }
 }

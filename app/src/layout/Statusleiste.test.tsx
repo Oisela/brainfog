@@ -13,6 +13,7 @@ import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { liveModus } from "../sprache/live";
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
+import { vorlesungText, type TextStand } from "../vorlesung/text";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
 
@@ -78,7 +79,7 @@ describe("Statusleiste", () => {
     const retten = vi.spyOn(vorlesungAufnahme, "retten").mockResolvedValue();
     const pruefe = vi.spyOn(vorlesungAufnahme, "pruefe").mockResolvedValue();
     const stand = { id: "A", titel: "VO 03 · 07.12.", sekunden: 3723, pausiert: false, abgebrochen: false };
-    const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ stand, angefangene: [], meldung: null });
+    const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ stand, angefangene: [], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
     expect(pruefe).toHaveBeenCalled();
     const chip = el.querySelector('[data-testid="status-vorlesung"]')!;
@@ -90,13 +91,13 @@ describe("Statusleiste", () => {
     act(() => s.click());
     expect(stopp).toHaveBeenCalled();
 
-    zustand.mockReturnValue({ stand: { ...stand, pausiert: true }, angefangene: [], meldung: null });
+    zustand.mockReturnValue({ stand: { ...stand, pausiert: true }, angefangene: [], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="pause" />));
     const weiter = el.querySelector<HTMLButtonElement>('[data-testid="status-vorlesung"] button')!;
     expect(weiter.textContent).toBe("Weiter");
     expect(el.querySelector('[data-testid="status-vorlesung"]')!.textContent).toContain("Pause");
 
-    zustand.mockReturnValue({ stand: null, angefangene: [{ id: "B", titel: "VO 02 · 30.11." }], meldung: null });
+    zustand.mockReturnValue({ stand: null, angefangene: [{ id: "B", titel: "VO 02 · 30.11." }], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="retten" />));
     expect(el.querySelector('[data-testid="status-vorlesung"]')).toBeNull();
     const r = el.querySelector<HTMLButtonElement>('[data-testid="status-vorlesung-retten"]')!;
@@ -104,6 +105,55 @@ describe("Statusleiste", () => {
     act(() => r.click());
     expect(retten).toHaveBeenCalledWith("B");
     for (const m of [pause, stopp, retten, pruefe, zustand]) m.mockRestore();
+  });
+
+  it("shows how far the text of a lecture is, and offers Scribe with its price once it is done (VL4)", async () => {
+    const abbrechen = vi.spyOn(vorlesungText, "abbrechen").mockResolvedValue();
+    const start = vi.spyOn(vorlesungText, "start").mockResolvedValue();
+    const frag = vi.spyOn(vorlesungText, "fragScribe").mockResolvedValue();
+    const pruefe = vi.spyOn(vorlesungText, "pruefe").mockResolvedValue();
+    const s: TextStand = { id: "A", titel: "VO 03 · 07.12.", weg: "lokal", bis: 2700, dauer: 5400, fertig: false, abgebrochen: false, fehler: null };
+    const leer = { stand: null, offen: [], frage: null, meldung: null };
+    const zustand = vi.spyOn(vorlesungText, "zustand").mockReturnValue({ ...leer, stand: s });
+    const zeige = async (key: string) => act(async () => root.render(<Statusleiste onWaehle={() => {}} key={key} />));
+    const chip = () => el.querySelector('[data-testid="status-text"]')!;
+    const knopf = (t: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t)!;
+
+    await zeige("laeuft");
+    expect(chip().textContent).toContain("VO 03 · 07.12.: Text 50 %");
+    act(() => knopf("Abbrechen").click());
+    expect(abbrechen).toHaveBeenCalled();
+
+    zustand.mockReturnValue({ ...leer, stand: { ...s, fertig: true, abgebrochen: true } });
+    await zeige("halb");
+    expect(chip().textContent).toContain("Text angehalten bei 50 %");
+    act(() => knopf("Weiter").click());
+    expect(start).toHaveBeenCalledWith("A", "lokal");
+
+    zustand.mockReturnValue({ ...leer, stand: { ...s, bis: 5400, fertig: true } });
+    await zeige("fertig");
+    expect(chip().textContent).toContain("Text fertig");
+    act(() => knopf("Mit Scribe neu schreiben").click());
+    expect(frag).toHaveBeenCalledWith("A");
+
+    zustand.mockReturnValue({ ...leer, frage: { id: "A", preis: { usd: 0.375, fachwoerter: 3, ausgegeben_usd: 1, grenze_usd: 5 } } });
+    await zeige("frage");
+    expect(el.querySelector('[data-testid="status-text-scribe"]')!.textContent).toContain("Mit Scribe schreiben für 0,38 $ (mit 3 Fachwörtern)?");
+    act(() => knopf("Ja").click());
+    expect(start).toHaveBeenCalledWith("A", "scribe");
+
+    zustand.mockReturnValue({ ...leer, frage: { id: "A", preis: { usd: 0.375, fachwoerter: 0, ausgegeben_usd: 4.9, grenze_usd: 5 } } });
+    await zeige("grenze");
+    expect(el.querySelector('[data-testid="status-text-scribe"]')!.textContent).toContain("Monatslimit");
+    expect(knopf("Ja")).toBeUndefined();
+
+    zustand.mockReturnValue({ ...leer, offen: [{ id: "B", titel: "VO 02 · 30.11.", bis: 540, dauer: 5400 }] });
+    await zeige("offen");
+    const offen = el.querySelector<HTMLButtonElement>('[data-testid="status-text-offen"]')!;
+    expect(offen.textContent).toBe("VO 02 · 30.11.: Text weiterschreiben (10 %)");
+    act(() => offen.click());
+    expect(start).toHaveBeenCalledWith("B", "lokal");
+    for (const m of [abbrechen, start, frag, pruefe, zustand]) m.mockRestore();
   });
 
   it("shows the open lesson or exercise with its step on every page; a click goes to Tutor", async () => {

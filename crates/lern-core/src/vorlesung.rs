@@ -21,6 +21,7 @@ use crate::lektion::Befund;
 use crate::log::{self, Event};
 use crate::{uebersicht, Id, Vault};
 
+pub mod datei;
 pub mod ton;
 
 /// Value of `typ` in the frontmatter.
@@ -86,6 +87,9 @@ pub struct Vorlesung {
     pub abschnitte: Vec<Abschnitt>,
     /// VL9: candidates for exam notes and to-dos the model found; the learner confirms them.
     pub kandidaten: Vec<Kandidat>,
+    /// VL4: while the text is being written, the second it reaches; `None` once it is whole (or
+    /// there is none yet). Lets an interrupted run go on where it stopped.
+    pub text_bis: Option<u32>,
 }
 
 fn zahl(doc: &Document, key: &str) -> std::result::Result<u32, String> {
@@ -120,6 +124,10 @@ impl Vorlesung {
             stuecke: text_lesen(&doc.body)?,
             abschnitte: liste_lesen(doc, "abschnitte")?,
             kandidaten: liste_lesen(doc, "kandidaten")?,
+            text_bis: match doc.meta.get("text_bis") {
+                None => None,
+                Some(_) => Some(zahl(doc, "text_bis")?),
+            },
         })
     }
 
@@ -132,6 +140,9 @@ impl Vorlesung {
         doc.set("quelle", self.quelle.wort());
         if let Some(m) = &self.modell {
             doc.set("modell", m.as_str());
+        }
+        if let Some(bis) = self.text_bis {
+            doc.set("text_bis", u64::from(bis));
         }
         for (k, v) in [
             ("abschnitte", serde_yaml::to_value(&self.abschnitte)),
@@ -215,6 +226,18 @@ pub fn pruefe_vorlesung(v: &Vorlesung) -> Vec<String> {
     if v.nummer == 0 {
         f.push("`nummer` beginnt bei 1.".into());
     }
+    if let Some(bis) = v.text_bis {
+        if bis > v.dauer {
+            f.push(format!(
+                "`text_bis` ({}) liegt nach dem Ende ({}).",
+                zeit(bis),
+                zeit(v.dauer)
+            ));
+        }
+        if v.modell.is_none() {
+            f.push("`text_bis` ohne `modell`: Welches Modell schreibt den Text?".into());
+        }
+    }
     if !v.stuecke.is_empty() && v.modell.is_none() {
         f.push("Text ohne `modell`: Welches Modell hat ihn geschrieben?".into());
     }
@@ -271,6 +294,56 @@ pub fn liste(vault: &Vault, fach: &str) -> Result<Vec<Vorlesung>> {
         .filter_map(|d| frontmatter::read(d).ok())
         .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
         .collect();
+    out.sort_by_key(|v| (v.nummer, v.id));
+    Ok(out)
+}
+
+/// The `datum` of a lecture file from its frontmatter alone, without reading the transcript
+/// below it. `None` when the file or its head cannot be read.
+fn kopf_datum(pfad: &Path) -> Option<NaiveDate> {
+    use std::io::BufRead;
+    let mut zeilen = std::io::BufReader::new(std::fs::File::open(pfad).ok()?).lines();
+    let erste = zeilen.next()?.ok()?;
+    if erste.trim_start_matches('\u{feff}').trim_end() != "---" {
+        return None;
+    }
+    let mut kopf = format!("{erste}\n");
+    for z in zeilen {
+        let z = z.ok()?;
+        kopf.push_str(&z);
+        kopf.push('\n');
+        if z.trim_end() == "---" {
+            return text(&frontmatter::parse(&kopf).ok()?, "datum")?
+                .parse()
+                .ok();
+        }
+    }
+    None
+}
+
+/// All readable lectures held on `datum`, over every subject (VL12: what was on today).
+pub fn vom_tag(vault: &Vault, datum: NaiveDate) -> Result<Vec<Vorlesung>> {
+    let mut out = Vec::new();
+    let Ok(faecher) = std::fs::read_dir(vault.path("faecher")) else {
+        return Ok(out);
+    };
+    let mut ordner: Vec<PathBuf> = faecher
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    ordner.sort();
+    for dir in ordner {
+        out.extend(
+            dateien(&dir)?
+                .iter()
+                // PA13: Home asks this on every visit, and late in the term there are many long
+                // transcripts. Only the head says the day; the whole file only for that day.
+                .filter(|d| kopf_datum(d) == Some(datum))
+                .filter_map(|d| frontmatter::read(d).ok())
+                .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
+                .filter(|v| v.datum == datum),
+        );
+    }
     out.sort_by_key(|v| (v.nummer, v.id));
     Ok(out)
 }
@@ -352,6 +425,7 @@ pub fn aufnahme_beginnen(
         stuecke: Vec::new(),
         abschnitte: Vec::new(),
         kandidaten: Vec::new(),
+        text_bis: None,
     };
     schreiben(vault, &v)?;
     Ok(v)
@@ -364,6 +438,28 @@ pub fn aufnahme_beenden(vault: &Vault, id: Id, dauer: u32) -> Result<Vorlesung> 
     v.dauer = v.dauer.max(dauer);
     schreiben(vault, &v)?;
     Ok(v)
+}
+
+/// A lecture made from a sound or video file (VL8): its length is read first, so a file that is
+/// no sound makes no lecture. The file stays where it is; only its place is remembered on this
+/// device, for as long as the sound of a lecture is kept.
+pub fn aus_datei(
+    vault: &Vault,
+    ton: &Path,
+    fach: &str,
+    datei: &Path,
+    datum: NaiveDate,
+) -> Result<Vorlesung> {
+    let dauer = datei::dauer(datei)?;
+    let v = aufnahme_beginnen(vault, fach, Quelle::Datei, datum)?;
+    if let Err(e) = datei::quelle_merken(ton, v.id, datei) {
+        // Without the place the text could never be written: no half lecture stays behind.
+        if let Some((pfad, _)) = finden(vault, v.id)? {
+            let _ = std::fs::remove_file(pfad);
+        }
+        return Err(e);
+    }
+    aufnahme_beenden(vault, v.id, dauer)
 }
 
 /// Folder of the lecture sound inside the app's data folder (never inside the vault).
@@ -399,6 +495,115 @@ pub fn aufnahme_retten(
         return Ok(None);
     }
     aufnahme_abschliessen(vault, ton, id, sekunden, jetzt).map(Some)
+}
+
+/// Starts (or restarts) the text of a lecture with `modell`: the old text goes, the new one
+/// grows with [`text_weiter`]. Sections cut from the old text (VL9) no longer fit and go too.
+pub fn text_beginnen(vault: &Vault, id: Id, modell: &str) -> Result<Vorlesung> {
+    let (_, mut v) =
+        finden(vault, id)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht mehr."))?;
+    v.modell = Some(modell.to_string());
+    v.stuecke.clear();
+    v.abschnitte.clear();
+    v.kandidaten.clear();
+    v.text_bis = Some(0);
+    schreiben(vault, &v)?;
+    Ok(v)
+}
+
+/// Appends what was written up to second `bis`. Pieces before the point reached are dropped, so
+/// a run that repeats its last window writes nothing twice. At the end of the recording the text
+/// is whole and `text_bis` goes.
+pub fn text_weiter(vault: &Vault, id: Id, neue: Vec<Stueck>, bis: u32) -> Result<Vorlesung> {
+    let (_, mut v) =
+        finden(vault, id)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht mehr."))?;
+    let ab = v
+        .text_bis
+        .ok_or_else(|| abgelehnt("Für diese Vorlesung wird gerade kein Text geschrieben."))?;
+    let letzte = v.stuecke.last().map(|s| s.sekunde);
+    v.stuecke.extend(
+        neue.into_iter()
+            .filter(|s| s.sekunde >= ab && letzte.is_none_or(|l| s.sekunde > l))
+            .filter(|s| !s.text.trim().is_empty()),
+    );
+    v.text_bis = (bis < v.dauer).then_some(bis.max(ab));
+    schreiben(vault, &v)?;
+    Ok(v)
+}
+
+/// Lectures of the vault whose text stopped half way, oldest first: they can go on.
+pub fn text_offen(vault: &Vault) -> Result<Vec<Vorlesung>> {
+    let mut out = Vec::new();
+    let faecher = vault.path("faecher");
+    let eintraege = match std::fs::read_dir(&faecher) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(io(&faecher)(e)),
+    };
+    for fach_dir in eintraege
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+    {
+        for datei in dateien(&fach_dir)? {
+            if let Some(v) = frontmatter::read(&datei)
+                .ok()
+                .and_then(|d| Vorlesung::aus_dokument(&d).ok())
+                .filter(|v| v.text_bis.is_some())
+            {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by_key(|v| v.id);
+    Ok(out)
+}
+
+/// A word with its start in seconds, as Scribe gives it (spaces are words of their own there).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wort {
+    pub start: f64,
+    pub text: String,
+}
+
+/// Pieces of about half a minute from timed words: a new piece begins at the first sentence end
+/// after 30 s, and after 60 s in any case, so a speaker without full stops still gets pieces.
+pub fn stuecke_aus_woertern(woerter: &[Wort]) -> Vec<Stueck> {
+    let mut out: Vec<Stueck> = Vec::new();
+    let mut satzende = true;
+    for w in woerter {
+        let sekunde = w.start.max(0.0).floor() as u32;
+        let neu = match out.last() {
+            None => true,
+            Some(s) => {
+                let lang = sekunde.saturating_sub(s.sekunde);
+                !w.text.trim().is_empty()
+                    && sekunde > s.sekunde
+                    && ((lang >= 30 && satzende) || lang >= 60)
+            }
+        };
+        if neu && w.text.trim().is_empty() {
+            continue;
+        }
+        if neu {
+            if let Some(s) = out.last_mut() {
+                s.text = s.text.trim().to_string();
+            }
+            out.push(Stueck {
+                sekunde,
+                text: String::new(),
+            });
+        }
+        let s = out.last_mut().expect("a piece was just pushed");
+        s.text.push_str(&w.text);
+        if !w.text.trim().is_empty() {
+            satzende = w.text.trim_end().ends_with(['.', '?', '!']);
+        }
+    }
+    if let Some(s) = out.last_mut() {
+        s.text = s.text.trim().to_string();
+    }
+    out.retain(|s| !s.text.is_empty());
+    out
 }
 
 /// What a marker says.
@@ -477,6 +682,24 @@ pub fn marker_setzen(
     };
     anhaengen(vault, &m)?;
     Ok(m)
+}
+
+/// Sets a marker at a place of a lecture that is already there (VL8: a text made from a file has
+/// no live recording to set markers in). Only a line is appended to the log; the lecture file is
+/// not touched. The place must lie inside the lecture.
+pub fn marker_an_stelle(
+    vault: &Vault,
+    vorlesung: Id,
+    was: Was,
+    sekunde: u32,
+    text: &str,
+) -> Result<Marker> {
+    let (_, v) =
+        finden(vault, vorlesung)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht."))?;
+    if sekunde > v.dauer {
+        return Err(abgelehnt("Diese Stelle liegt nach dem Ende der Vorlesung."));
+    }
+    marker_setzen(vault, vorlesung, was, sekunde, text)
 }
 
 /// Ticks a marker off (or back on) by appending its line again.
@@ -639,6 +862,7 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
 }
 
 pub mod abschnitte;
+pub mod ansicht;
 pub mod aufarbeiten;
 
 #[cfg(test)]

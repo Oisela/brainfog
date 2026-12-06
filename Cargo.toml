@@ -41,6 +41,15 @@ debug = false
 # Two hours of lecture sound must encode faster than they are recorded, also in `tauri dev`.
 [profile.dev.package.flacenc]
 opt-level = 3
+# Decoding a file of two hours (VL8) must also run faster than real time in `tauri dev`.
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 3
 
 [profile.dev.package.candle-core]
 opt-level = 3

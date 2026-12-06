@@ -1,0 +1,44 @@
+/* VL6: the lectures of a subject. */
+.vorlesungen {
+  display: grid;
+  gap: var(--s3);
+}
+.vorlesungen-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--s2);
+}
+.vorlesungen-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  width: 100%;
+  text-align: left;
+}
+.vorlesungen-kopf,
+.vorlesungen-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.vorlesungen-abschnitt {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s2);
+}
+.vorlesungen-marker {
+  margin: 0 0 var(--s2);
+}
+.vorlesungen-stueck {
+  margin: 0 0 var(--s2);
+}
+
+.vorlesungen-marker-neu {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: var(--s2);
+}

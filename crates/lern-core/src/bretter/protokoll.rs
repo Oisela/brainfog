@@ -49,6 +49,9 @@ enum F {
 /// The art of an observation of the tutor about a topic (KW11).
 pub const ART_BEOBACHTUNG: &str = "wb_beobachtung";
 
+/// The art of his answer to „Was war heute in der Vorlesung dran?“ (KW12).
+pub const ART_VORLESUNG: &str = "wb_vorlesung";
+
 type Felder = &'static [(&'static str, F)];
 
 const BRETT: (&str, F) = ("brett", F::Id);
@@ -446,6 +449,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     ("wb_feedback_gemerkt", &[BRETT, TEXT], &[]),
     // KW11: what the tutor saw about a topic; only an observation, never a level or a card.
     (ART_BEOBACHTUNG, &[("thema", F::Id), TEXT], &[KACHEL]),
+    // KW12: what was on in today's lecture, as he said it (until a recording says it).
+    (ART_VORLESUNG, &[("themen", F::Ids)], &[TEXT]),
     ("wb_feedback_zurueck", &[BRETT], &[TEXT]),
     // 0.7, for the brain of 0.8 (`docs/versionen/v0.7.md`, „Übergänge zu 0.8“).
     (
@@ -2199,6 +2204,7 @@ mod tests {
                 "block": block, "betrifft": "darstellung", "gut": false}),
             json!({"art": "wb_feedback_gemerkt", "brett": brett, "text": "Achsenbeschriftung größer"}),
             json!({"art": "wb_beobachtung", "thema": Id::new().to_string(), "text": "Verwechselt Feder- und Fadenpendel."}),
+            json!({"art": "wb_vorlesung", "themen": [Id::new().to_string()], "text": "Optik, Linsen."}),
             json!({"art": "wb_feedback_zurueck", "brett": brett}),
             json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "lektion",
                 "schritte": [{"titel": "Fluss", "teile": ["Skizze", "Formel"]}, {"titel": "Gauß"}],
@@ -2309,7 +2315,7 @@ mod tests {
             "Die Fläche ist die der Kugel."
         );
         // Events without a whiteboard (PDF, a source read before Go, wb_thema) are not this board's.
-        assert_eq!(lesen(&v, Some(&brett)).unwrap().len(), alle.len() - 11);
+        assert_eq!(lesen(&v, Some(&brett)).unwrap().len(), alle.len() - 12);
         // One line per event, keys sorted (rule 8).
         let text = std::fs::read_to_string(v.path(ORDNER).join("pc-2026-11.jsonl")).unwrap();
         assert!(text

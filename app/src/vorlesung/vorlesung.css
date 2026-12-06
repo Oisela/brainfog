@@ -1,0 +1,178 @@
+/* Recording a lecture (VL5): the button in the subject, the start window and the window of the
+   running recording with its four large buttons. */
+.vl-knopf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  align-self: flex-start;
+}
+.vl-punkt {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--due);
+}
+.vl-fenster {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 2 * var(--s4)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.vl-fenster > * {
+  margin: 0;
+}
+.vl-titel {
+  font: 700 var(--t-xl) var(--serif);
+}
+.vl-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+.vl-quellen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.vl-quellen > legend {
+  padding: 0;
+  margin-bottom: var(--s1);
+}
+.vl-quelle {
+  flex: 1 1 8em;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.vl-quelle > span {
+  display: flex;
+  flex-direction: column;
+}
+.vl-quelle:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.vl-quelle[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* The running recording: wider, the clock large in the middle. */
+.vl-aufnahme {
+  width: min(560px, calc(100vw - 2 * var(--s4)));
+}
+.vl-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.vl-kopf-titel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-weight: 600;
+}
+.vl-kopf-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.vl-kopf-knoepfe button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+.vl-uhr {
+  font: 700 var(--t-titel) var(--sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.vl-pause {
+  font: 400 var(--t-m) var(--sans);
+  color: var(--muted);
+}
+.vl-pegel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 1em;
+}
+/* Four large buttons, two by two, so a tap without looking hits (picture 2). */
+.vl-vier {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+}
+.vl-marker-knopf {
+  min-height: calc(1.6 * var(--knopf-h));
+  font-size: var(--t-l);
+  font-weight: 600;
+  white-space: normal;
+  border-left: 4px solid var(--vl-farbe, var(--rule));
+}
+[data-was="nicht_verstanden"] {
+  --vl-farbe: var(--bad);
+}
+[data-was="nachdenken"] {
+  --vl-farbe: var(--x1);
+}
+[data-was="spaeter_pruefen"] {
+  --vl-farbe: var(--x3);
+}
+[data-was="merken"] {
+  --vl-farbe: var(--x2);
+}
+.vl-zeile {
+  display: flex;
+  gap: var(--s2);
+}
+.vl-zeile > input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .vl-zeile {
+    flex-wrap: wrap;
+  }
+  .vl-zeile > input {
+    flex-basis: 100%;
+    order: -1;
+  }
+}
+.vl-liste {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  max-height: 12em;
+  overflow: auto;
+}
+.vl-liste > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  padding-left: var(--s2);
+  border-left: 3px solid var(--vl-farbe, var(--rule));
+}
+.vl-minute {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.vl-was {
+  font-weight: 600;
+}

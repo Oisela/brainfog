@@ -28,6 +28,7 @@ import {
   type ThemaZeile,
   type Uebersicht,
   type Wirkung,
+  vorlesungenListe,
 } from "../api";
 import { Anlegen } from "../anlegen/Anlegen";
 import type { AnlegeArt } from "../anlegen/ablauf";
@@ -47,11 +48,13 @@ import { Aufgaben } from "./Aufgaben";
 import { Blaetter, BlattNeu, FachSchalter } from "./Blaetter";
 import { JetztZeile } from "./JetztZeile";
 import { LeseplanListe } from "./Leseplan";
+import { Vorlesungen } from "./Vorlesungen";
 import type { LektionKurz } from "../lernen/typen";
 import { Bearbeitfeld } from "./Bearbeiten";
 import { AppletBuehne } from "../lernen/AppletBuehne";
 import { tauriLernApi } from "../lernen/api";
 import { Probepruefung } from "./Probepruefung";
+import { DateiKnopf, DateiMeldung, useVorlesungAusDatei } from "../vorlesung/DateiQuelle";
 import { AngabenZeile, Pruefungsangaben } from "./Pruefungsangaben";
 import { kartenListe, type KartenZeile } from "../wiederholen/api";
 import { KapitelOptionen, kapitelWahl, ThemaNeu } from "./ThemaNeu";
@@ -74,6 +77,7 @@ import {
   themaNummer,
   wirkungSatz,
 } from "./faecher-darstellung";
+import { VorlesungAufnehmen } from "../vorlesung/VorlesungAufnehmen";
 import "./faecher.css";
 
 /** The "what moved" section looks back one week. */
@@ -192,6 +196,8 @@ export function FachAnsicht({
   const [teilZiel, setTeilZiel] = useState<string | null>(start.nr ?? null);
   const [blattNeu, setBlattNeu] = useState(false);
   const [plan, setPlan] = useState<Leseplan | null>(null);
+  // VL6: how many lectures the subject has; the tab shows only with some.
+  const [vorlesungen, setVorlesungen] = useState(0);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
   const [leseStand, setLeseStand] = useState(0);
   const [bloecke, setBloecke] = useState<ThemenBlock[] | null>(null);
@@ -364,6 +370,10 @@ export function FachAnsicht({
       (b) => lebt && setBlaetter(b),
       () => {},
     );
+    vorlesungenListe(fach.id).then(
+      (l) => lebt && setVorlesungen(l.length),
+      () => {},
+    );
     return () => {
       lebt = false;
     };
@@ -428,10 +438,12 @@ export function FachAnsicht({
     karten: karten.length > 0,
     applets: appletListe.length > 0,
     lesen: (plan?.abschnitte.length ?? 0) > 0 || planFehler !== null,
+    vorlesungen: vorlesungen > 0,
   };
   const sichtbar = FACH_REITER.filter((r) => belegt[r.id]);
   const zeigeReiter = belegt[fachReiter] ? fachReiter : "themen";
   const imMehr = MEHR_REITER.some((r) => r.id === zeigeReiter);
+  const datei = useVorlesungAusDatei(fach.id);
   const sichtbarSchluessel = sichtbar.map((r) => r.id).join(" ");
 
   // The sidebar shows the tabs of the open subject.
@@ -539,6 +551,8 @@ export function FachAnsicht({
         )}
       </nav>
 
+      {!bearbeiten && !fach.gebiet && <VorlesungAufnehmen fach={fach.id} fachTitel={fach.titel} />}
+
       {bearbeiten ? (
         <div className="fach-bearbeiten">
           <label>
@@ -625,7 +639,9 @@ export function FachAnsicht({
             Blatt anlegen
           </button>
         )}
+        {!bearbeiten && <DateiKnopf stand={datei} onWaehlen={() => void datei.waehle()} />}
       </div>
+      <DateiMeldung stand={datei} />
 
       {!bearbeiten && (
         <JetztZeile
@@ -699,6 +715,8 @@ export function FachAnsicht({
           )}
           {plan && <LeseplanListe plan={plan} onThema={zeigeThema} onGeaendert={() => setLeseStand((n) => n + 1)} />}
         </div>
+      ) : zeigeReiter === "vorlesungen" ? (
+        <Vorlesungen fachId={fach.id} />
       ) : zeigeReiter === "aufgaben" ? (
         <div role="tabpanel" aria-label="Aufgaben" className="stapel">
           {!fach.gebiet && (

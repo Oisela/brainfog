@@ -66,7 +66,9 @@ mod live;
 #[cfg(feature = "sprache")]
 mod mikrofon;
 mod sprache;
+mod vorlesung_ansicht;
 mod vorlesung_aufnahme;
+mod vorlesung_text;
 
 mod einstufung;
 mod erklaer;
@@ -1806,6 +1808,7 @@ pub fn run() {
         .manage(bauen::BauState::default())
         .manage(sprache::SpracheState::default())
         .manage(vorlesung_aufnahme::VorlesungState::default())
+        .manage(vorlesung_text::TextState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
@@ -1906,6 +1909,7 @@ pub fn run() {
             brett::wb_ab_kachel,
             brett::wb_ab_punkt,
             brett::wb_weg_befehl,
+            brett::vorlesung_heute,
             brett::whiteboards_liste,
             brett::whiteboard_umbenennen,
             einsortieren::whiteboard_einsortieren,
@@ -2122,6 +2126,7 @@ pub fn run() {
             schreiben_auftrag::schreiben_auftrag_texte,
             schreiben_auftrag::schreiben_ueben,
             schreiben_auftrag::schreiben_fehler,
+            schreiben_auftrag::schreiben_geuebt,
             schreiben_auftrag::schreiben_wort_vorschlag,
             schreiben_auftrag::schreiben_schnell_an,
             schreiben_auftrag::schreiben_punkte_vorschlagen,
@@ -2158,6 +2163,24 @@ pub fn run() {
             vorlesung_aufnahme::vorlesung_aufnahme_stopp,
             vorlesung_aufnahme::vorlesung_angefangene,
             vorlesung_aufnahme::vorlesung_retten,
+            vorlesung_text::vorlesung_aus_datei,
+            vorlesung_aufnahme::vorlesung_marker_setzen,
+            vorlesung_aufnahme::vorlesung_marker_laufend,
+            vorlesung_aufnahme::vorlesung_vorschlag,
+            vorlesung_ansicht::vorlesungen_liste,
+            vorlesung_ansicht::vorlesung_ansicht,
+            vorlesung_ansicht::vorlesung_suche,
+            vorlesung_ansicht::vorlesung_loeschen,
+            vorlesung_ansicht::vorlesung_ton_loeschen,
+            vorlesung_ansicht::vorlesung_stelle,
+            vorlesung_ansicht::vorlesung_marker_an_stelle,
+            vorlesung_ansicht::vorlesung_gliedern,
+            vorlesung_text::vorlesung_text_start,
+            vorlesung_text::vorlesung_text_stand,
+            vorlesung_text::vorlesung_text_abbrechen,
+            vorlesung_text::vorlesung_text_quittieren,
+            vorlesung_text::vorlesung_text_offen,
+            vorlesung_text::vorlesung_scribe_preis,
             sprache::sprachfeedback_start,
             sprache::sprachfeedback_schnitt,
             sprache::sprachfeedback_stopp,

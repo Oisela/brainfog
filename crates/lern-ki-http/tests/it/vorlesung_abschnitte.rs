@@ -94,6 +94,7 @@ fn aufbau() -> (tempfile::TempDir, Vault, Id, String) {
         ],
         abschnitte: Vec::new(),
         kandidaten: Vec::new(),
+        text_bis: None,
     };
     vorlesung::schreiben(&v, &vo).unwrap();
     (g, v, id, thema.id().unwrap().to_string())
