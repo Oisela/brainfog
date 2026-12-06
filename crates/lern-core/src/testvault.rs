@@ -135,6 +135,7 @@ pub fn erzeuge(vorlage: &Path, ziel: &Path, jetzt: DateTime<FixedOffset>) -> Res
     .map_err(|e| Error::Rejected(e.to_string()))?;
     v06::erzeuge(&vault, jetzt)?;
     v0820::erzeuge(&vault, jetzt)?;
+    v0830::erzeuge(&vault)?;
     Ok(vault)
 }
 
@@ -680,6 +681,7 @@ fn pdf_aus(objekte: &[Vec<u8>]) -> Vec<u8> {
 mod v06;
 mod v07;
 mod v0820;
+mod v0830;
 pub use v06::kaputte_formel;
 pub use v07::{AUFTRAEGE, BLATT_5, QM_SKRIPT};
 
