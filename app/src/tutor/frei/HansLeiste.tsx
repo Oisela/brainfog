@@ -2,7 +2,8 @@ import { schreibtZeile } from "../woerter";
 import { HansBild, type HansPose } from "../../design/HansPose";
 import { useZiehBreite } from "../../layout/ziehbreite";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { useKartenPlatz } from "../../brett/kontrollkarte";
 import { chat, type ChatStand } from "../../brett/chat";
 import { Text } from "../../brett/karten";
 import { planDran, wegBefehl } from "../../brett/lektion";
@@ -185,6 +186,8 @@ export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
 export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach: string | null; blatt: string | null }) {
   const z = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const c = useSyncExternalStore(chat.abonniere, chat.zustand, chat.zustand);
+  // KW4, point 6: a check question that lies as a card on the board is answered there.
+  const kartenPlatz = useKartenPlatz(c.frage?.frage);
   const pausiert = () => leiste.zustand().pausiert;
   const stimmePausiert = useSyncExternalStore(leiste.abonniere, pausiert, pausiert);
   const neueStriche = useSyncExternalStore(abonniereStift, hatNeueStriche, hatNeueStriche);
@@ -496,6 +499,36 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const nurStimme = (c.stimme === "spricht" || stimmePausiert) && !laeuft && (c.angehalten || !c.satz);
   const zeigtWeiter = nurStimme ? stimmePausiert : c.angehalten;
 
+  const frageFeld = c.frage && (
+    <ChatFrage
+      frage={c.frage}
+      onBeantwortet={(antwortText, richtig, erklaerung) => {
+        const meldung = `${richtig ? "Richtig." : "Falsch."}${erklaerung ? ` ${erklaerung}` : ""}`;
+        window.clearTimeout(antwortTimer.current);
+        window.clearTimeout(weiterTimer.current);
+        setHinweis(meldung);
+        antwortTimer.current = window.setTimeout(
+          () => setHinweis((jetzt) => (jetzt === meldung ? null : jetzt)),
+          4000,
+        );
+        // In a plan, a right check question advances automatically after the short feedback
+        // via Weiter so the plan dots stay in sync (0.7, Z5-A). Other questions (K7 entry
+        // questions) need his reply directly.
+        const imPlan = c.frage!.form === "kontrollfrage" && planDran(c.frage!.brett) === "plan";
+        if (!imPlan) {
+          void sendeFrei(`Meine Antwort auf die Frage: „${antwortText}“ (${richtig ? "richtig" : "falsch"}).`);
+        } else if (richtig) {
+          weiterTimer.current = window.setTimeout(() => {
+            chat.zustand().weiter?.los();
+          }, 1200);
+        }
+      }}
+      onFehler={(meldung) => {
+        window.clearTimeout(antwortTimer.current);
+        setHinweis(meldung);
+      }}
+    />
+  );
   return (
     <div className={`hans-unten${seite ? " hans-seite" : ""}${stellung === "links" ? " hans-links" : ""}${dateienSpalteZu ? " hans-spalte-zu" : ""}${mitHans ? "" : " hans-ohne"}`} ref={wurzel}>
       {spalte && <div className="hans-spalte-griff" aria-label="Breite des Tutors anpassen" title="Ziehen, Doppelklick: wie vorher" {...spaltenGriff} />}
@@ -609,36 +642,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         <div className="hans-rechts">
           {/* Dictation and voice notices on top: the bar grows upwards, so no line or button under it moves (test 29. 11.). */}
           <div className="hans-meldung" ref={setMeldungsPlatz} />
-          {c.frage && (
-            <ChatFrage
-              frage={c.frage}
-              onBeantwortet={(antwortText, richtig, erklaerung) => {
-                const meldung = `${richtig ? "Richtig." : "Falsch."}${erklaerung ? ` ${erklaerung}` : ""}`;
-                window.clearTimeout(antwortTimer.current);
-                window.clearTimeout(weiterTimer.current);
-                setHinweis(meldung);
-                antwortTimer.current = window.setTimeout(
-                  () => setHinweis((jetzt) => (jetzt === meldung ? null : jetzt)),
-                  4000,
-                );
-                // In a plan, a right check question advances automatically after the short feedback
-                // via Weiter so the plan dots stay in sync (0.7, Z5-A). Other questions (K7 entry
-                // questions) need his reply directly.
-                const imPlan = c.frage!.form === "kontrollfrage" && planDran(c.frage!.brett) === "plan";
-                if (!imPlan) {
-                  void sendeFrei(`Meine Antwort auf die Frage: „${antwortText}“ (${richtig ? "richtig" : "falsch"}).`);
-                } else if (richtig) {
-                  weiterTimer.current = window.setTimeout(() => {
-                    chat.zustand().weiter?.los();
-                  }, 1200);
-                }
-              }}
-              onFehler={(meldung) => {
-                window.clearTimeout(antwortTimer.current);
-                setHinweis(meldung);
-              }}
-            />
-          )}
+          {frageFeld && (kartenPlatz ? createPortal(frageFeld, kartenPlatz) : frageFeld)}
           <Steckplatz platz="inhalt" ansicht={ansicht} />
           {/* Hans in the corner with only the sign as his bubble; the line and its keys stay in the bar (3. 12.). */}
           {/* Hans lives on the whiteboard only (3. 12.); walking around it is a feature for later. */}

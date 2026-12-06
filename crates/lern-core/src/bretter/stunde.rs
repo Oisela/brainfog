@@ -411,6 +411,9 @@ pub fn kurz(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Value {
             if let Some(seite) = v.seite {
                 e["seite"] = json!(seite);
             }
+            if let Some(seite) = v.von_seite {
+                e["von_seite"] = json!(seite);
+            }
             e
         }).collect::<Vec<_>>(),
     });

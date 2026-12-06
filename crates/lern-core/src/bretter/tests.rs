@@ -2791,6 +2791,44 @@ fn a_connection_into_empty_space_lays_the_note_and_edge_together() {
     );
     aendere(json!({"farbe": null, "seite": null})).unwrap();
     assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].seite, None);
+    // VA2: the side of the start tile, beside the target's.
+    aendere(json!({"von_seite": "rechts", "seite": "links"})).unwrap();
+    let st = lesen(&v, &wb.id).unwrap();
+    assert_eq!(
+        (st.verbindungen[0].von_seite, st.verbindungen[0].seite),
+        (Some(Seite::Rechts), Some(Seite::Links))
+    );
+    assert_eq!(
+        kurz(&st, &BTreeMap::new())["verbindungen"][0]["von_seite"],
+        "rechts"
+    );
+    assert!(aendere(json!({"von_seite": "mitte", "seite": null})).is_err());
+    assert_eq!(
+        lesen(&v, &wb.id).unwrap().verbindungen[0].seite,
+        Some(Seite::Links),
+        "a refused change changes nothing"
+    );
+    aendere(json!({"von_seite": null})).unwrap();
+    assert_eq!(lesen(&v, &wb.id).unwrap().verbindungen[0].von_seite, None);
+    // Laid with both sides; the way back is its own connection.
+    anhaengen(
+        &v,
+        &wb.id,
+        ev(
+            json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": neu.kachel,
+            "nach": von.kachel, "von_seite": "unten", "seite": "oben", "wer": "ich"}),
+        ),
+        jetzt(),
+    )
+    .unwrap();
+    let zurueck = &lesen(&v, &wb.id).unwrap().verbindungen[1];
+    assert_eq!(
+        (zurueck.von_seite, zurueck.seite),
+        (Some(Seite::Unten), Some(Seite::Oben))
+    );
+    let falsch = json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": von.kachel,
+        "nach": neu.kachel, "von_seite": "innen", "wer": "ich"});
+    assert!(anhaengen(&v, &wb.id, ev(falsch), jetzt()).is_err());
     assert!(aendere(json!({"richtung": "falsch", "text": null})).is_err());
     assert_eq!(
         lesen(&v, &wb.id).unwrap().verbindungen[0].text.as_deref(),

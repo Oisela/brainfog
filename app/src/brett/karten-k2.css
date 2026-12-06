@@ -183,3 +183,17 @@
 .brett-el.brett-ausschnitt:has(canvas:not([hidden])) {
   height: auto !important;
 }
+
+/* KW4, point 6: a check question of the tutor beside its tile; its result stays in the list. */
+.brett-kontrolle-kopf {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+}
+.brett-kontrolle .brett-frage-optionen li.richtig {
+  color: var(--ok);
+}
+.brett-kontrolle .brett-frage-optionen li.falsch {
+  color: var(--bad);
+  text-decoration: line-through;
+}

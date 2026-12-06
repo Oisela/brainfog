@@ -207,6 +207,29 @@ describe("Rückgängig", () => {
   });
 });
 
+describe("Eigene Zeile im Verlauf", () => {
+  beforeEach(() => werkzeug.leere());
+
+  it("takes the mark of his own line back when the line is refused, so a real message is not swallowed (KB5)", async () => {
+    protokoll.mockImplementation(async (befehl: string) => {
+      if (befehl === "wb_protokoll") throw new Error("abgelehnt");
+      return null;
+    });
+    try {
+      werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "EIGEN" }] });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(werkzeug.eigeneZeile()).toBe(false);
+    } finally {
+      protokoll.mockImplementation(async () => null);
+    }
+    // Written: the log growing for it is no news, once.
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "EIGEN" }] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(werkzeug.eigeneZeile()).toBe(true);
+    expect(werkzeug.eigeneZeile()).toBe(false);
+  });
+});
+
 describe("Zeigen", () => {
   const r = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
   const kachel = { id: "R", art: "rechnung" };
@@ -404,6 +427,18 @@ describe("Werkzeuge auf dem Brett", () => {
     const oben: [number, number] = [Number(kreis.getAttribute("cx")), Number(kreis.getAttribute("cy"))];
     await zeiger(stueck("EIGEN"), "pointerup", ...bildschirm(oben));
     expect(aendern.mock.calls).toEqual([[{ art: "brett_verbinde", wer: "ich", id: expect.any(String), von: TITEL.id, nach: "EIGEN", seite: expect.stringMatching(/^(oben|rechts|unten|links)$/) }]]);
+  });
+
+  it("keeps the point of the start tile an arrow is drawn from (VA2)", async () => {
+    await act(async () => root.render(<BrettFlaeche stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
+    await zeiger(stueck(EIGEN.id), "pointerover", 10);
+    const griffe = [...box.querySelectorAll(`[data-verbinde-von="${EIGEN.id}"]`)];
+    expect(griffe.map((g) => g.getAttribute("data-seite"))).toEqual(["oben", "rechts", "unten", "links"]);
+    await zeiger(griffe[1], "pointerdown", 10);
+    await zeiger(stueck(TITEL.id), "pointerup", 10);
+    expect(aendern).toHaveBeenLastCalledWith(
+      expect.objectContaining({ art: "brett_verbinde", von: EIGEN.id, nach: TITEL.id, von_seite: "rechts" }),
+    );
   });
 
   it("creates a connected note when a handle is released on the empty board", async () => {

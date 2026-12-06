@@ -1180,6 +1180,7 @@ mod tests {
             text: Some("S -> T".into()),
             richtung: None,
             seite: None,
+            von_seite: None,
             farbe: None,
             wer: super::super::Wer::Tutor,
         });
