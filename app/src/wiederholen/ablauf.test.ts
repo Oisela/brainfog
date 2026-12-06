@@ -118,7 +118,7 @@ describe("rundenTaste", () => {
 
 describe("wirkungSatz", () => {
   it("speaks of the effect in plain time", () => {
-    const satz = (haelt_tage: number) => wirkungSatz({ karten: 5, haelt_tage });
+    const satz = (haelt_tage: number) => wirkungSatz({ karten: 5, haelt_tage, gewusst: 5, muehe: 0, nicht_gewusst: 0, hakte: [] });
     expect(satz(0)).toBe("Das hält bis morgen.");
     expect(satz(1)).toBe("Das hält bis morgen.");
     expect(satz(4)).toBe("Das hält jetzt rund 4 Tage.");
