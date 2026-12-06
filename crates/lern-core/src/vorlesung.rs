@@ -350,6 +350,8 @@ pub fn aufnahme_beginnen(
         quelle,
         modell: None,
         stuecke: Vec::new(),
+        abschnitte: Vec::new(),
+        kandidaten: Vec::new(),
     };
     schreiben(vault, &v)?;
     Ok(v)
