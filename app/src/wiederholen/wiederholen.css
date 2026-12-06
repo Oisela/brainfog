@@ -55,6 +55,9 @@
   color: var(--muted);
 }
 .wiederholen-kopf-knoepfe {
+  /* The title with the level may run long; the buttons keep their words on one line. */
+  flex: none;
+  white-space: nowrap;
   display: flex;
   align-items: baseline;
   gap: var(--s4);
