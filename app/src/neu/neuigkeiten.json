@@ -1,4 +1,46 @@
 {
+  "0.8.25": [
+    {
+      "id": "lektion-weg",
+      "titel": "Der Weg der Lektion",
+      "satz": "Eine Lektion besteht aus wenigen großen Kacheln mit Nummern; der Weg steht auf dem Whiteboard, und an jeder Kachel geht es mit „Von hier weiter“."
+    },
+    {
+      "id": "neben-kacheln",
+      "titel": "Fragen und Theorie als Neben-Kacheln",
+      "satz": "Deine Zwischenfragen und die kurze Theorie in der Übung liegen als Neben-Kacheln neben der Hauptkachel."
+    },
+    {
+      "id": "tutor-baut",
+      "titel": "Tutor redet, ein zweiter Aufruf baut",
+      "satz": "Der Tutor antwortet sofort, die Kachel baut ein zweiter Aufruf im Hintergrund."
+    },
+    {
+      "id": "cortex-schichten",
+      "titel": "Cortex: Hakte, Wirkt, Ursache",
+      "satz": "Der Cortex zeigt, wo es gehakt hat, was wirkt, und vermutet Ursachen entlang der Verbindungen; der Tutor liest ihn in einem Zug."
+    },
+    {
+      "id": "vergessenes",
+      "titel": "Vergessenes abends holen",
+      "satz": "Auf Heute holt ein Knopf in 5 Minuten zurück, was du zu vergessen drohst, im Fach mit dem meisten Bedarf."
+    },
+    {
+      "id": "probe-pruefung",
+      "titel": "Probeprüfung ausgebaut",
+      "satz": "Aufgaben als Ausschnitt aus dem PDF, KI-Probe mit Schwierigkeit und Themen, Auswertung der Altprüfungen und Nachübung zu deinen Fehlern."
+    },
+    {
+      "id": "karten-stufen",
+      "titel": "Karten-Stufen",
+      "satz": "Bei Karten gibt es „Verstehe ich nicht“, einen reinen MC-Modus und Eintippen."
+    },
+    {
+      "id": "tempo",
+      "titel": "Schneller",
+      "satz": "Ansichten laden erst bei Bedarf, und der Tutor startet mit einem Aufruf statt vieler."
+    }
+  ],
   "0.8.24": [
     {
       "id": "windows-applets",
