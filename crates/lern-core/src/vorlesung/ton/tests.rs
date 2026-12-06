@@ -140,3 +140,35 @@ fn pause_wird_nicht_aufgenommen_und_stopp_beendet() {
     assert_eq!(st.sekunden(), 4);
     assert_eq!(lies(&pfad).len(), 4 * RATE as usize);
 }
+
+#[test]
+fn leser_gibt_den_ton_in_fenstern_zurueck() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let mut s = TonSchreiber::neu(dir.path(), id).unwrap();
+    let probe = ton(0, 70 * RATE as usize + 10);
+    s.schreibe(&probe).unwrap();
+    let (pfad, _) = s.beende().unwrap();
+
+    let mut l = Leser::oeffnen(&pfad).unwrap();
+    let mut alle = Vec::new();
+    let mut starts = Vec::new();
+    while let Some((start, stueck)) = l.fenster(30).unwrap() {
+        starts.push(start);
+        alle.extend(stueck);
+    }
+    // Windows end at whole blocks, so each is a little over 30 s.
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[0], 0);
+    assert_eq!(alle.len(), probe.len());
+    for (a, b) in probe.iter().zip(&alle) {
+        assert!((a - b).abs() < 1e-4);
+    }
+
+    // From the middle on: starts at the block the second falls in.
+    let mut l = Leser::oeffnen(&pfad).unwrap();
+    l.ab(40).unwrap();
+    let (start, _) = l.fenster(5).unwrap().unwrap();
+    assert!(start <= 40 * RATE as usize && start + BLOCK > 40 * RATE as usize);
+    assert!(Leser::oeffnen(&dir.path().join("fehlt.flac")).is_err());
+}

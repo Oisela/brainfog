@@ -9,6 +9,11 @@ export type VorlesungPunkt = { thema: string, titel: string,
  */
 fach: string | null, 
 /**
+ * The Cortex folder of that subject on this device, which the lesson window wants: its
+ * offer matches files by this folder, not by the subject ID. `None` when none or two fit.
+ */
+cortex: string | null, 
+/**
  * „neu“, „hängt an X, das hakte“, „prüfungsrelevant“, joined by „, “.
  */
 zeile: string, };

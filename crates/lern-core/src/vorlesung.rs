@@ -86,6 +86,9 @@ pub struct Vorlesung {
     pub abschnitte: Vec<Abschnitt>,
     /// VL9: candidates for exam notes and to-dos the model found; the learner confirms them.
     pub kandidaten: Vec<Kandidat>,
+    /// VL4: while the text is being written, the second it reaches; `None` once it is whole (or
+    /// there is none yet). Lets an interrupted run go on where it stopped.
+    pub text_bis: Option<u32>,
 }
 
 fn zahl(doc: &Document, key: &str) -> std::result::Result<u32, String> {
@@ -120,6 +123,10 @@ impl Vorlesung {
             stuecke: text_lesen(&doc.body)?,
             abschnitte: liste_lesen(doc, "abschnitte")?,
             kandidaten: liste_lesen(doc, "kandidaten")?,
+            text_bis: match doc.meta.get("text_bis") {
+                None => None,
+                Some(_) => Some(zahl(doc, "text_bis")?),
+            },
         })
     }
 
@@ -132,6 +139,9 @@ impl Vorlesung {
         doc.set("quelle", self.quelle.wort());
         if let Some(m) = &self.modell {
             doc.set("modell", m.as_str());
+        }
+        if let Some(bis) = self.text_bis {
+            doc.set("text_bis", u64::from(bis));
         }
         for (k, v) in [
             ("abschnitte", serde_yaml::to_value(&self.abschnitte)),
@@ -215,6 +225,18 @@ pub fn pruefe_vorlesung(v: &Vorlesung) -> Vec<String> {
     if v.nummer == 0 {
         f.push("`nummer` beginnt bei 1.".into());
     }
+    if let Some(bis) = v.text_bis {
+        if bis > v.dauer {
+            f.push(format!(
+                "`text_bis` ({}) liegt nach dem Ende ({}).",
+                zeit(bis),
+                zeit(v.dauer)
+            ));
+        }
+        if v.modell.is_none() {
+            f.push("`text_bis` ohne `modell`: Welches Modell schreibt den Text?".into());
+        }
+    }
     if !v.stuecke.is_empty() && v.modell.is_none() {
         f.push("Text ohne `modell`: Welches Modell hat ihn geschrieben?".into());
     }
@@ -271,6 +293,30 @@ pub fn liste(vault: &Vault, fach: &str) -> Result<Vec<Vorlesung>> {
         .filter_map(|d| frontmatter::read(d).ok())
         .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
         .collect();
+    out.sort_by_key(|v| (v.nummer, v.id));
+    Ok(out)
+}
+
+/// All readable lectures held on `datum`, over every subject (VL12: what was on today).
+pub fn vom_tag(vault: &Vault, datum: NaiveDate) -> Result<Vec<Vorlesung>> {
+    let mut out = Vec::new();
+    let Ok(faecher) = std::fs::read_dir(vault.path("faecher")) else {
+        return Ok(out);
+    };
+    let mut ordner: Vec<PathBuf> = faecher
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    ordner.sort();
+    for dir in ordner {
+        out.extend(
+            dateien(&dir)?
+                .iter()
+                .filter_map(|d| frontmatter::read(d).ok())
+                .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
+                .filter(|v| v.datum == datum),
+        );
+    }
     out.sort_by_key(|v| (v.nummer, v.id));
     Ok(out)
 }
@@ -352,6 +398,7 @@ pub fn aufnahme_beginnen(
         stuecke: Vec::new(),
         abschnitte: Vec::new(),
         kandidaten: Vec::new(),
+        text_bis: None,
     };
     schreiben(vault, &v)?;
     Ok(v)
@@ -399,6 +446,115 @@ pub fn aufnahme_retten(
         return Ok(None);
     }
     aufnahme_abschliessen(vault, ton, id, sekunden, jetzt).map(Some)
+}
+
+/// Starts (or restarts) the text of a lecture with `modell`: the old text goes, the new one
+/// grows with [`text_weiter`]. Sections cut from the old text (VL9) no longer fit and go too.
+pub fn text_beginnen(vault: &Vault, id: Id, modell: &str) -> Result<Vorlesung> {
+    let (_, mut v) =
+        finden(vault, id)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht mehr."))?;
+    v.modell = Some(modell.to_string());
+    v.stuecke.clear();
+    v.abschnitte.clear();
+    v.kandidaten.clear();
+    v.text_bis = Some(0);
+    schreiben(vault, &v)?;
+    Ok(v)
+}
+
+/// Appends what was written up to second `bis`. Pieces before the point reached are dropped, so
+/// a run that repeats its last window writes nothing twice. At the end of the recording the text
+/// is whole and `text_bis` goes.
+pub fn text_weiter(vault: &Vault, id: Id, neue: Vec<Stueck>, bis: u32) -> Result<Vorlesung> {
+    let (_, mut v) =
+        finden(vault, id)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht mehr."))?;
+    let ab = v
+        .text_bis
+        .ok_or_else(|| abgelehnt("Für diese Vorlesung wird gerade kein Text geschrieben."))?;
+    let letzte = v.stuecke.last().map(|s| s.sekunde);
+    v.stuecke.extend(
+        neue.into_iter()
+            .filter(|s| s.sekunde >= ab && letzte.is_none_or(|l| s.sekunde > l))
+            .filter(|s| !s.text.trim().is_empty()),
+    );
+    v.text_bis = (bis < v.dauer).then_some(bis.max(ab));
+    schreiben(vault, &v)?;
+    Ok(v)
+}
+
+/// Lectures of the vault whose text stopped half way, oldest first: they can go on.
+pub fn text_offen(vault: &Vault) -> Result<Vec<Vorlesung>> {
+    let mut out = Vec::new();
+    let faecher = vault.path("faecher");
+    let eintraege = match std::fs::read_dir(&faecher) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(io(&faecher)(e)),
+    };
+    for fach_dir in eintraege
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+    {
+        for datei in dateien(&fach_dir)? {
+            if let Some(v) = frontmatter::read(&datei)
+                .ok()
+                .and_then(|d| Vorlesung::aus_dokument(&d).ok())
+                .filter(|v| v.text_bis.is_some())
+            {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by_key(|v| v.id);
+    Ok(out)
+}
+
+/// A word with its start in seconds, as Scribe gives it (spaces are words of their own there).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wort {
+    pub start: f64,
+    pub text: String,
+}
+
+/// Pieces of about half a minute from timed words: a new piece begins at the first sentence end
+/// after 30 s, and after 60 s in any case, so a speaker without full stops still gets pieces.
+pub fn stuecke_aus_woertern(woerter: &[Wort]) -> Vec<Stueck> {
+    let mut out: Vec<Stueck> = Vec::new();
+    let mut satzende = true;
+    for w in woerter {
+        let sekunde = w.start.max(0.0).floor() as u32;
+        let neu = match out.last() {
+            None => true,
+            Some(s) => {
+                let lang = sekunde.saturating_sub(s.sekunde);
+                !w.text.trim().is_empty()
+                    && sekunde > s.sekunde
+                    && ((lang >= 30 && satzende) || lang >= 60)
+            }
+        };
+        if neu && w.text.trim().is_empty() {
+            continue;
+        }
+        if neu {
+            if let Some(s) = out.last_mut() {
+                s.text = s.text.trim().to_string();
+            }
+            out.push(Stueck {
+                sekunde,
+                text: String::new(),
+            });
+        }
+        let s = out.last_mut().expect("a piece was just pushed");
+        s.text.push_str(&w.text);
+        if !w.text.trim().is_empty() {
+            satzende = w.text.trim_end().ends_with(['.', '?', '!']);
+        }
+    }
+    if let Some(s) = out.last_mut() {
+        s.text = s.text.trim().to_string();
+    }
+    out.retain(|s| !s.text.is_empty());
+    out
 }
 
 /// What a marker says.

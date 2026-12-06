@@ -117,14 +117,14 @@ impl Werkzeuge {
         let h = lern_core::bretter::vorlesung::heute(&self.vault, jetzt.date_naive())
             .map_err(|f| format!("Fehler: {f}"))?;
         let hinweis = if !h.gesagt {
-            "Er hat noch nicht gesagt, was heute in der Vorlesung dran war: Frag ihn in einem Satz und gib die Themen mit `themen` zurück. Rate nicht."
+            "Es gibt heute keine Aufnahme mit Themen und er hat nicht gesagt, was dran war: Frag ihn in einem Satz („Was war heute dran?“) und gib die Themen mit `themen` zurück. Rate nicht."
         } else if h.punkte.is_empty() {
             "Zu den genannten Themen gibt es nichts Besonderes: Sag ihm das in einem Satz."
         } else {
-            "Je Punkt eine Zeile; die Lektion dazu startet er mit einem Klick auf Heute."
+            "Je Punkt eine Zeile; `quelle` sagt, woher die Themen kommen (`aufnahme` oder seine `antwort`), sag es ihm. Die Lektion dazu startet er mit einem Klick auf Heute."
         };
         pretty(
-            &json!({ "gespeichert": gespeichert, "gesagt": h.gesagt, "punkte": h.punkte, "hinweis": hinweis }),
+            &json!({ "gespeichert": gespeichert, "gesagt": h.gesagt, "quelle": h.quelle, "offene_marker": h.offene_marker, "punkte": h.punkte, "hinweis": hinweis }),
         )
     }
 }

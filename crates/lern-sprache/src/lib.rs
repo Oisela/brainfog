@@ -68,11 +68,26 @@ pub fn aufschreiben(
     pcm: &[f32],
     fortschritt: &mut dyn FnMut(usize, usize),
 ) -> Result<String, Fehler> {
+    let teile: Vec<String> = stuecke(erkenner, pcm, fortschritt)?
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    Ok(teile.join(" "))
+}
+
+/// Like [`aufschreiben`], but each piece on its own with its first sample in `pcm`: a lecture keeps
+/// where in the recording each piece was said (VL4). Silent and empty pieces are left out.
+pub fn stuecke(
+    erkenner: &mut dyn Erkenner,
+    pcm: &[f32],
+    fortschritt: &mut dyn FnMut(usize, usize),
+) -> Result<Vec<(usize, String)>, Fehler> {
     let mut teile = Vec::new();
     let abschnitte = audio::abschnitte(pcm);
     let gesamt = abschnitte.len();
     for (fertig, abschnitt) in abschnitte.into_iter().enumerate() {
         fortschritt(fertig, gesamt);
+        let start = abschnitt.start;
         let stueck = &pcm[abschnitt];
         if audio::still(stueck) {
             continue;
@@ -80,10 +95,10 @@ pub fn aufschreiben(
         let text = erkenner.erkenne(stueck)?;
         let text = text.trim();
         if !text.is_empty() {
-            teile.push(text.to_string());
+            teile.push((start, text.to_string()));
         }
     }
-    Ok(teile.join(" "))
+    Ok(teile)
 }
 
 #[cfg(test)]
@@ -107,6 +122,21 @@ mod tests {
         (0..sekunden * audio::RATE as usize)
             .map(|i| 0.3 * (i as f32 * 0.2).sin())
             .collect()
+    }
+
+    #[test]
+    fn pieces_keep_where_they_start() {
+        let mut pcm = ton(70);
+        // The middle is silent: no piece, no call.
+        for p in &mut pcm[31 * audio::RATE as usize..59 * audio::RATE as usize] {
+            *p = 0.0;
+        }
+        let mut e = Attrappe::default();
+        let teile = stuecke(&mut e, &pcm, &mut |_, _| {}).unwrap();
+        assert_eq!(teile.len(), e.laengen.len());
+        assert_eq!(teile[0], (0, "Stück 1".to_string()));
+        assert!(teile.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(teile.last().unwrap().0 >= 30 * audio::RATE as usize);
     }
 
     #[test]
