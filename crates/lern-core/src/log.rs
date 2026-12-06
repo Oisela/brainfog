@@ -219,14 +219,16 @@ fn read_at(dir: &Path, gelesen: std::time::SystemTime) -> Result<Arc<LogRead>> {
 
 // Events without a valid time sort last instead of being dropped. Cached key: parsing the time
 // in every comparison cost more than reading the files.
+fn zeitschluessel(e: &Event) -> (bool, Option<DateTime<FixedOffset>>) {
+    let t = e
+        .get("t")
+        .and_then(Value::as_str)
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+    (t.is_none(), t)
+}
+
 fn sort_by_time(events: &mut [Event]) {
-    events.sort_by_cached_key(|e| {
-        let t = e
-            .get("t")
-            .and_then(Value::as_str)
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
-        (t.is_none(), t)
-    });
+    events.sort_by_cached_key(zeitschluessel);
 }
 
 /// The events of one file and its unparsable lines (1-based).
@@ -241,12 +243,20 @@ fn parse_file(path: &Path) -> Result<Datei> {
 }
 
 fn parse_bytes(bytes: &[u8]) -> Datei {
+    let mut out = Datei::default();
+    parse_into(&mut out, bytes, 0);
+    out
+}
+
+/// Parses `bytes` and appends what it finds to `out`. `davor` is the number of lines that came
+/// before `bytes` in the file, so that skipped lines keep their number.
+fn parse_into(out: &mut Datei, bytes: &[u8], davor: usize) {
     // Line by line in bytes: a crash can cut a line inside a multi-byte character, and
     // that one line must not cost the whole file (FORMAT.md rule 6).
-    let mut out = Datei::default();
     for (i, line) in bytes.split(|b| *b == b'\n').enumerate() {
+        let nr = davor + i + 1;
         let Ok(line) = std::str::from_utf8(line) else {
-            out.skipped.push(i + 1);
+            out.skipped.push(nr);
             continue;
         };
         if line.trim().is_empty() {
@@ -254,10 +264,9 @@ fn parse_bytes(bytes: &[u8]) -> Datei {
         }
         match serde_json::from_str::<Value>(line) {
             Ok(Value::Object(event)) => out.events.push(event),
-            _ => out.skipped.push(i + 1),
+            _ => out.skipped.push(nr),
         }
     }
-    out
 }
 
 /// Parsed log files in memory, so that a year of logs is not parsed again on every read (one
@@ -271,19 +280,30 @@ fn parse_bytes(bytes: &[u8]) -> Datei {
 /// `objekte::lesepuffer` a stamp younger than [`UNSICHER`] proves nothing: such a file (the
 /// current month right after an event) is read again every time and its bytes compared with
 /// what was parsed. A folder is kept merged as long as each of its files is.
+///
+/// A log only grows at its end (PA4): the buffer keeps the bytes it parsed, and when the file
+/// now starts with exactly those bytes, only the new ones are parsed. If the new events also
+/// sort after everything already merged, they are appended to the merged folder instead of
+/// merging and sorting it all again. Both are only shortcuts to the same result as a full read.
 mod puffer {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
     use std::time::{Duration, SystemTime};
 
-    use super::{parse_bytes, parse_file, sort_by_time, Datei, LogRead};
+    use super::{
+        parse_bytes, parse_file, parse_into, sort_by_time, zeitschluessel, Datei, LogRead,
+    };
     use crate::error::{io, Result};
 
     /// Longer than the coarsest file system clock in use, see above.
     const UNSICHER: Duration = Duration::from_secs(3);
     /// Devices times months times log folders stay far below; old entries are only memory.
     const MAX_EINTRAEGE: usize = 10_000;
+    /// A file larger than this is not kept as bytes (unless it is young), so it is parsed whole
+    /// again when it changes.
+    const MAX_ROH: usize = 64 << 20;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(super) struct Stempel {
@@ -321,13 +341,31 @@ mod puffer {
     struct Eintrag {
         stempel: Stempel,
         datei: Arc<Datei>,
-        /// The bytes behind `datei` while its stamp was too young to prove anything.
+        /// The bytes behind `datei`: to compare while the stamp is too young to prove anything,
+        /// and to see that a file only grew.
         roh: Option<Vec<u8>>,
+        /// The stamp is too young to prove anything.
+        jung: bool,
+        /// Changes whenever `datei` does; the merged folder remembers which one it was built from.
+        gen: u64,
+    }
+
+    /// A parsed file with the number of its state.
+    pub(super) struct Gelesen {
+        pub datei: Arc<Datei>,
+        gen: u64,
+        /// Set if this read only added events to the state `.0`, which had `.1` events.
+        wuchs: Option<(u64, usize)>,
     }
 
     struct Ordner {
-        dateien: Vec<(PathBuf, Arc<Datei>)>,
+        dateien: Vec<(PathBuf, u64)>,
         read: Arc<LogRead>,
+    }
+
+    fn neue_gen() -> u64 {
+        static NAECHSTE: AtomicU64 = AtomicU64::new(1);
+        NAECHSTE.fetch_add(1, Ordering::Relaxed)
     }
 
     fn lock<T>(m: &'static OnceLock<Mutex<T>>) -> MutexGuard<'static, T>
@@ -350,62 +388,143 @@ mod puffer {
     ) -> Result<Arc<LogRead>> {
         let dateien = stempel
             .into_iter()
-            .map(|(s, p)| lies(&p, s, gelesen).map(|d| (p, d)))
+            .map(|(s, p)| lies_gen(&p, s, gelesen).map(|d| (p, d)))
             .collect::<Result<Vec<_>>>()?;
-        if let Some(o) = lock(&ORDNER).get(dir) {
-            let gleich = |a: &[(PathBuf, Arc<Datei>)]| {
-                a.len() == dateien.len()
-                    && a.iter()
-                        .zip(&dateien)
-                        .all(|(x, y)| x.0 == y.0 && Arc::ptr_eq(&x.1, &y.1))
-            };
-            if gleich(&o.dateien) {
-                return Ok(Arc::clone(&o.read));
+        let gens: Vec<(PathBuf, u64)> = dateien.iter().map(|(p, d)| (p.clone(), d.gen)).collect();
+        // Taken out while it is worked on: it is then the only holder of its events, which can
+        // be appended to without copying them.
+        let alt = lock(&ORDNER).remove(dir);
+        let mut bisher = None;
+        if let Some(o) = alt {
+            if o.dateien == gens {
+                let read = Arc::clone(&o.read);
+                lock(&ORDNER).insert(dir.to_path_buf(), o);
+                return Ok(read);
+            }
+            bisher = Some(o);
+        }
+        let skipped = || {
+            dateien
+                .iter()
+                .flat_map(|(p, d)| d.datei.skipped.iter().map(move |&n| (p.clone(), n)))
+                .collect::<Vec<_>>()
+        };
+        let mut read = None;
+        if let Some(o) = bisher {
+            if let Some(neu) = angehaengt(&o, &dateien) {
+                // Only if nobody else still holds the merged events: a copy would cost as much
+                // as merging again.
+                if let Ok(mut lr) = Arc::try_unwrap(o.read) {
+                    lr.events.extend(neu);
+                    lr.skipped = skipped();
+                    read = Some(lr);
+                }
             }
         }
-        let mut out = LogRead::default();
-        for (path, datei) in &dateien {
-            out.events.extend(datei.events.iter().cloned());
-            out.skipped
-                .extend(datei.skipped.iter().map(|&n| (path.clone(), n)));
-        }
-        sort_by_time(&mut out.events);
+        let out = read.unwrap_or_else(|| {
+            let mut out = LogRead::default();
+            for (_, datei) in &dateien {
+                out.events.extend(datei.datei.events.iter().cloned());
+            }
+            sort_by_time(&mut out.events);
+            out.skipped = skipped();
+            out
+        });
         let read = Arc::new(out);
         let mut p = lock(&ORDNER);
         if p.len() >= MAX_EINTRAEGE {
             p.clear();
         }
-        let o = Ordner {
-            dateien,
-            read: Arc::clone(&read),
-        };
-        p.insert(dir.to_path_buf(), o);
+        p.insert(
+            dir.to_path_buf(),
+            Ordner {
+                dateien: gens,
+                read: Arc::clone(&read),
+            },
+        );
         Ok(read)
+    }
+
+    /// The events that came since `o` was merged, if that is all that changed and each of them
+    /// sorts strictly after everything merged (an equal time could belong before an event of a
+    /// file that comes later in the folder). In the order a full merge would give them.
+    fn angehaengt(o: &Ordner, jetzt: &[(PathBuf, Gelesen)]) -> Option<Vec<super::Event>> {
+        if o.dateien.len() != jetzt.len() {
+            return None;
+        }
+        let mut neu = Vec::new();
+        for ((p0, g0), (p1, d)) in o.dateien.iter().zip(jetzt) {
+            if p0 != p1 {
+                return None;
+            }
+            if *g0 == d.gen {
+                continue;
+            }
+            let (von, n) = d.wuchs?;
+            if von != *g0 {
+                return None;
+            }
+            neu.extend(d.datei.events[n..].iter().cloned());
+        }
+        sort_by_time(&mut neu);
+        let letzte = o.read.events.last().map(zeitschluessel);
+        match (letzte, neu.first()) {
+            (Some(l), Some(e)) if zeitschluessel(e) <= l => None,
+            _ => Some(neu),
+        }
     }
 
     /// The parsed file, the same `Arc` as long as the file is unchanged. `gelesen` is the time
     /// of the read, taken before the stamp: a change in between leaves a stamp that the next
     /// look no longer shows. No stamp (unknown time) means no buffer.
-    pub(super) fn lies(
+    pub(super) fn lies_gen(
         path: &Path,
         stempel: Option<Stempel>,
         gelesen: SystemTime,
-    ) -> Result<Arc<Datei>> {
+    ) -> Result<Gelesen> {
         let Some(s) = stempel else {
-            return parse_file(path).map(Arc::new);
+            return Ok(Gelesen {
+                datei: Arc::new(parse_file(path)?),
+                gen: neue_gen(),
+                wuchs: None,
+            });
         };
         if let Some(e) = lock(&DATEIEN).get(path) {
-            if e.roh.is_none() && e.stempel == s {
-                return Ok(Arc::clone(&e.datei));
+            if !e.jung && e.stempel == s {
+                return Ok(Gelesen {
+                    datei: Arc::clone(&e.datei),
+                    gen: e.gen,
+                    wuchs: None,
+                });
             }
         }
         let bytes = std::fs::read(path).map_err(io(path))?;
-        let gleich = lock(&DATEIEN)
-            .get(path)
-            .filter(|e| e.roh.as_ref() == Some(&bytes))
-            .map(|e| Arc::clone(&e.datei));
-        let datei = gleich.unwrap_or_else(|| Arc::new(parse_bytes(&bytes)));
+        let alt = lock(&DATEIEN).remove(path);
         let sicher = s.zuletzt + UNSICHER <= gelesen;
+        let mut wuchs = None;
+        let (datei, gen) = match alt {
+            Some(e) if e.roh.as_ref() == Some(&bytes) => (e.datei, e.gen),
+            Some(Eintrag {
+                datei,
+                roh: Some(r),
+                gen: von,
+                ..
+            }) if r.ends_with(b"\n") && bytes.len() > r.len() && bytes.starts_with(&r) => {
+                let n = datei.events.len();
+                let neue = neue_gen();
+                // Only the new bytes, if this is the one holder of the old state.
+                match Arc::try_unwrap(datei) {
+                    Ok(mut d) => {
+                        let zeilen = r.iter().filter(|b| **b == b'\n').count();
+                        parse_into(&mut d, &bytes[r.len()..], zeilen);
+                        wuchs = Some((von, n));
+                        (Arc::new(d), neue)
+                    }
+                    Err(_) => (Arc::new(parse_bytes(&bytes)), neue),
+                }
+            }
+            _ => (Arc::new(parse_bytes(&bytes)), neue_gen()),
+        };
         let mut p = lock(&DATEIEN);
         if p.len() >= MAX_EINTRAEGE {
             p.clear();
@@ -413,10 +532,12 @@ mod puffer {
         let eintrag = Eintrag {
             stempel: s,
             datei: Arc::clone(&datei),
-            roh: (!sicher).then_some(bytes),
+            jung: !sicher,
+            roh: (!sicher || bytes.len() <= MAX_ROH).then_some(bytes),
+            gen,
         };
         p.insert(path.to_path_buf(), eintrag);
-        Ok(datei)
+        Ok(Gelesen { datei, gen, wuchs })
     }
 }
 
@@ -619,7 +740,7 @@ mod tests {
     fn vertraut(path: &Path) -> std::sync::Arc<Datei> {
         let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
         let s = puffer::stempel(&std::fs::metadata(path).unwrap());
-        puffer::lies(path, s, spaeter).unwrap()
+        puffer::lies_gen(path, s, spaeter).unwrap().datei
     }
 
     fn arts(d: &Datei) -> Vec<&str> {
@@ -731,6 +852,85 @@ mod tests {
         assert_eq!(read_all(d).unwrap().skipped, vec![(p.clone(), 2)]);
         std::fs::remove_file(&p).unwrap();
         gleich_wie_ohne_puffer(d);
+    }
+
+    /// PA4: a file that only grew is parsed from its new bytes and merged by appending; every
+    /// step must give what a full read gives, also with equal and earlier times, a bad line in
+    /// the new part and a torn last line that is completed later.
+    #[test]
+    fn growth_gives_what_a_full_read_gives() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let ev = |art: &str, t: &str| event(json!({"art": art, "t": t}));
+        let pc = d.join("pc-2026-11.jsonl");
+        let anhaengen = |text: &str| {
+            let mut f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&pc)
+                .unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+        };
+        append(d, "pc", ev("a", "2026-11-14T09:00:00+01:00")).unwrap();
+        gleich_wie_ohne_puffer(d);
+        append(d, "pc", ev("b", "2026-11-14T10:00:00+01:00")).unwrap();
+        gleich_wie_ohne_puffer(d);
+        // Later, equal and earlier than what is merged, from the same and from another device.
+        append(d, "pc", ev("c", "2026-11-14T10:00:00+01:00")).unwrap();
+        gleich_wie_ohne_puffer(d);
+        append(d, "laptop", ev("d", "2026-11-14T10:00:00+01:00")).unwrap();
+        gleich_wie_ohne_puffer(d);
+        append(d, "pc", ev("e", "2026-11-14T08:00:00+01:00")).unwrap();
+        gleich_wie_ohne_puffer(d);
+        // A bad line in the new part keeps its number.
+        anhaengen("kaputt\n");
+        append(d, "pc", ev("f", "2026-11-14T12:00:00+01:00")).unwrap();
+        gleich_wie_ohne_puffer(d);
+        assert_eq!(read_all(d).unwrap().skipped, vec![(pc.clone(), 5)]);
+        // A torn last line, then its completion.
+        anhaengen("{\"art\":\"g\",\"t\":\"2026-11-14T13:00:00+01:00\"");
+        gleich_wie_ohne_puffer(d);
+        anhaengen("}\n{\"art\":\"h\",\"t\":\"2026-11-14T14:00:00+01:00\"}\n");
+        gleich_wie_ohne_puffer(d);
+        assert_eq!(read_all(d).unwrap().events.last().unwrap()["art"], "h");
+    }
+
+    /// PA4, measured: the cost of a read after one appended event. Run with
+    /// `cargo test -p lern-core --release log::tests::read_after_append_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures time"]
+    fn read_after_append_time() {
+        for n in [2_000_usize, 20_000, 100_000] {
+            let dir = tempfile::tempdir().unwrap();
+            let d = dir.path();
+            let evs: Vec<Event> = (0..n)
+                .map(|i| {
+                    event(json!({"art": "review", "karte": format!("K{i}"), "note": 3,
+                        "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00",
+                            1 + i / 3000 % 28, i / 120 % 24, i / 2 % 60, i % 60)}))
+                })
+                .collect();
+            append_many(d, "pc", evs).unwrap();
+            let t0 = std::time::Instant::now();
+            drop(read_shared(d).unwrap());
+            let erst = t0.elapsed();
+            let mut summe = std::time::Duration::ZERO;
+            for i in 0..20 {
+                append(
+                    d,
+                    "pc",
+                    event(json!({"art": "review", "t": format!("2026-12-01T10:00:{i:02}+01:00")})),
+                )
+                .unwrap();
+                let t = std::time::Instant::now();
+                drop(read_shared(d).unwrap());
+                summe += t.elapsed();
+            }
+            println!(
+                "{n} events: first read {erst:?}, read after an append {:?} (mean of 20)",
+                summe / 20
+            );
+        }
     }
 
     #[test]

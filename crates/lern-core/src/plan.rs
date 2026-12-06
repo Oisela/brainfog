@@ -363,8 +363,9 @@ pub fn posten_abhaken(vault: &Vault, plan: Id, posten: Id) -> Result<()> {
             "Diesen Posten gibt es im Plan nicht.".into(),
         ));
     }
-    let events = log::read_all(&vault.path("journal"))?.events;
-    if abgehakte_posten(&events).contains(&posten) {
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
+    if abgehakte_posten(events).contains(&posten) {
         return Ok(());
     }
     let mut e = Event::new();
@@ -604,8 +605,9 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
         }
     }
     let journal = vault.path("journal");
-    let events = log::read_all(&journal)?.events;
-    for e in &events {
+    let events_log = log::read_shared(&journal)?;
+    let events = &events_log.events;
+    for e in events {
         if let Some(t) = journal_fehler(e) {
             let wann = e.get("t").and_then(Value::as_str).unwrap_or("ohne Zeit");
             let art = e.get("art").and_then(Value::as_str).unwrap_or_default();

@@ -258,23 +258,26 @@ pub(crate) struct Belege {
 
 impl Belege {
     pub(crate) fn laden(vault: &Vault) -> Result<Self> {
-        let journal = log::read_all(&vault.path("journal"))?.events;
-        let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
-        let fort_events = log::read_all(&vault.path("fortschritt"))?.events;
+        let journal_log = log::read_shared(&vault.path("journal"))?;
+        let journal = &journal_log.events;
+        let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+        let sitzungen = &sitzungen_log.events;
+        let fort_events_log = log::read_shared(&vault.path("fortschritt"))?;
+        let fort_events = &fort_events_log.events;
 
-        let abgehakt = super::abgehakte_posten(&journal);
-        let pausen = pause::pausen_aus(&journal);
+        let abgehakt = super::abgehakte_posten(journal);
+        let pausen = pause::pausen_aus(journal);
 
-        let antworten = blatt::antworten(&sitzungen);
+        let antworten = blatt::antworten(sitzungen);
         let blatt_nach_hilfe = blatt::nach_hilfe(&antworten);
         let blatt_letzte: BTreeMap<(Id, String), TeilStand> = antworten
             .into_iter()
             .map(|a| ((a.blatt, a.nr), a.stand))
             .collect();
 
-        let stufen = fortschritt::stand(&fort_events, fortschritt::standard_abstand);
-        let abgeschlossene_lektionen = heute::abgeschlossene(&sitzungen);
-        let versuche = versuche(&sitzungen);
+        let stufen = fortschritt::stand(fort_events, fortschritt::standard_abstand);
+        let abgeschlossene_lektionen = heute::abgeschlossene(sitzungen);
+        let versuche = versuche(sitzungen);
 
         let mut pruefungen = HashMap::new();
         let mut lektionen_zweck = HashMap::new();
@@ -319,15 +322,15 @@ impl Belege {
             }
         }
 
-        let (wb_thema, wb_aufgabe) = wb_auswerten(&sitzungen);
+        let (wb_thema, wb_aufgabe) = wb_auswerten(sitzungen);
         let uebung = uebungsstand::verlauf(
-            &sitzungen,
+            sitzungen,
             &pruefungen.values().map(|(p, _)| p).collect::<Vec<_>>(),
         );
-        let (probe_abgegeben, probe_teile) = proben_auswerten(&sitzungen, &pruefungen);
+        let (probe_abgegeben, probe_teile) = proben_auswerten(sitzungen, &pruefungen);
 
         Ok(Self {
-            journal,
+            journal: journal.to_vec(),
             abgehakt,
             pausen,
             blatt_letzte,
