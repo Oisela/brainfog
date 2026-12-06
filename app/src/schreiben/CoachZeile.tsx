@@ -54,8 +54,16 @@ export function CoachZeile({
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
+  // UI5: one message per cause. Without a key both rounds fail for the same reason; it stands once.
+  const kiFehler = an ? (ki?.fehler ?? null) : null;
+  const woerter = woerterText(zaehlung);
+  const verlangtText = verlangt && zaehlung ? `, verlangt: ${verlangt}` : "";
+  const ueberFehler = ueber?.fehler && ueber.fehler !== kiFehler ? ueber.fehler : null;
   return (
     <div className="coach-zeile" role="toolbar" aria-label="Coach" data-testid="coach-zeile">
+      {/* UI5: two parts that never wrap inside, so the line keeps its height while messages come and
+          go (one row when wide, two below 1100 px); messages shrink to an ellipsis instead. */}
+      <span className="coach-teil">
       <span className="coach-name">Coach</span>
       <span className="auswahl" role="group" aria-label="Stufe">
         {STUFEN.map((s) => (
@@ -75,10 +83,14 @@ export function CoachZeile({
         </button>
       )}
       {an && wort && onWortStimmt && (
-        <button type="button" onClick={onWortStimmt} data-testid="coach-wort-stimmt">
+        <button type="button" className="coach-wort" onClick={onWortStimmt} data-testid="coach-wort-stimmt">
           Das Wort „{wort}“ stimmt
         </button>
       )}
+      {diktat}
+      </span>
+      <span className="coach-teil coach-stand">
+      <span className="coach-meldung">
       {an && (
         <span className="coach-legende" data-testid="coach-legende">
           <span>
@@ -107,14 +119,14 @@ export function CoachZeile({
           {marken.fehler && ` (${marken.fehler})`}
         </span>
       )}
-      {an && ki?.fehler && (
-        <span className="klein gedaempft" role="status" data-testid="coach-ki">
-          KI: {ki.fehler}
+      {kiFehler && (
+        <span className="klein gedaempft" role="status" title={kiFehler} data-testid="coach-ki">
+          KI: {kiFehler}
         </span>
       )}
-      {ueber?.fehler && (
-        <span className="klein gedaempft" role="status" data-testid="coach-ueber-fehler">
-          Überdenken: {ueber.fehler}
+      {ueberFehler && (
+        <span className="klein gedaempft" role="status" title={ueberFehler} data-testid="coach-ueber-fehler">
+          Überdenken: {ueberFehler}
         </span>
       )}
       {!!ueber && !ueber.laeuft && !ueber.fehler && (ueber.anmerkungen > 0 || ueber.vorschlaege > 0) && (
@@ -124,11 +136,11 @@ export function CoachZeile({
           {ueber.vorschlaege > 0 && `${ueber.vorschlaege} ${ueber.vorschlaege === 1 ? "Satz" : "Sätze"} zum Verschieben`}
         </span>
       )}
-      {diktat}
-      <span className="schreiben-frei" />
-      <span data-testid="coach-woerter">
-        {woerterText(zaehlung)}
-        {verlangt && zaehlung ? `, verlangt: ${verlangt}` : ""}
+      </span>
+      <span className="coach-woerter" title={woerter + verlangtText} data-testid="coach-woerter">
+        {/* The count itself is never cut; only what the assignment asks gives way. */}
+        <span>{woerter}</span>
+        {verlangtText && <span className="coach-verlangt">{verlangtText}</span>}
       </span>
       {anzahl && (
         <span data-testid="coach-marken">
@@ -140,6 +152,7 @@ export function CoachZeile({
           Üben{uebenAnzahl ? ` (${uebenAnzahl})` : ""}
         </button>
       )}
+      </span>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
 import { auswahlAktionenFuer } from "./auswahl-aktionen";
-import { FEEDBACK_UI, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
+import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
 import { beobachteTutorAnfragen, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
 
 /** Holding the button this long starts marking (touch has no right click). */
@@ -22,6 +22,8 @@ export function auswahlZiel(sel: Selection | null): { text: string; rahmen: Rahm
   const um = knoten instanceof Element ? knoten : knoten.parentElement;
   if (!um || um.closest(`[${FEEDBACK_UI}]`)) return null;
   if (!um.closest(".cm-content") && um.closest("input, textarea, [contenteditable]")) return null;
+  // The selection may start or end just outside such an element, so ask the range, not `um`.
+  for (const ohne of document.querySelectorAll(`[${OHNE_AUSWAHL_LEISTE}]`)) if (range.intersectsNode(ohne)) return null;
   const r = range.getBoundingClientRect();
   return { text, rahmen: rahmenAus(r), um };
 }
