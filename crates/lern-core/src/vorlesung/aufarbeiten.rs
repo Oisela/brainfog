@@ -10,7 +10,8 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{abgelehnt, marker, zeit, Marker, Vorlesung, LOG_DIR};
+use super::abschnitte::KandidatArt;
+use super::{abgelehnt, marker, zeit, Kandidat, Marker, Vorlesung, Was, LOG_DIR};
 use crate::bretter::plan::{plan_aus, LektionPlan};
 use crate::karten::{self, NeueKarte};
 use crate::log::{self, Event};
@@ -111,6 +112,75 @@ pub fn stand(vault: &Vault, v: &Vorlesung, tag: NaiveDate) -> Result<Stand> {
         noch_heute: MAX_KARTEN_TAG.saturating_sub(heute),
         offen,
         erledigt,
+    })
+}
+
+/// What the start tile says: the head of the lecture, its sections and what he set or the model
+/// found. The code reckons it; the tutor only lays it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Startkachel {
+    pub nummer: u32,
+    pub titel: String,
+    pub datum: NaiveDate,
+    /// `h:mm:ss`.
+    pub dauer: String,
+    /// Section titles in order; one without a title is named by its place.
+    pub abschnitte: Vec<String>,
+    /// Open markers that are neither a to-do nor an idea.
+    pub marker: Vec<Marker>,
+    pub todos: Vec<Marker>,
+    pub ideen: Vec<Marker>,
+    /// What the lecturer said about the exam (candidates of VL9; he confirms them).
+    pub pruefungsinfos: Vec<Kandidat>,
+    /// To-dos the model heard in the text, beside his own markers.
+    pub todo_kandidaten: Vec<Kandidat>,
+}
+
+/// The content of the start tile, the first tile of the lesson.
+pub fn startkachel(vault: &Vault, v: &Vorlesung) -> Result<Startkachel> {
+    let offen: Vec<Marker> = marker(vault, v.id)?
+        .into_iter()
+        .filter(|m| !m.erledigt)
+        .collect();
+    let art = |m: &Marker, was: Was| m.was == was;
+    let kandidaten = |art: KandidatArt| -> Vec<Kandidat> {
+        v.kandidaten
+            .iter()
+            .filter(|k| k.art == art)
+            .cloned()
+            .collect()
+    };
+    Ok(Startkachel {
+        nummer: v.nummer,
+        titel: v.titel.clone(),
+        datum: v.datum,
+        dauer: zeit(v.dauer),
+        abschnitte: v
+            .abschnitte
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                a.titel
+                    .clone()
+                    .unwrap_or_else(|| format!("Abschnitt {} ab {}", i + 1, zeit(a.sekunde)))
+            })
+            .collect(),
+        todos: offen
+            .iter()
+            .filter(|m| art(m, Was::Todo))
+            .cloned()
+            .collect(),
+        ideen: offen
+            .iter()
+            .filter(|m| art(m, Was::Idee))
+            .cloned()
+            .collect(),
+        marker: offen
+            .into_iter()
+            .filter(|m| !matches!(m.was, Was::Todo | Was::Idee))
+            .collect(),
+        pruefungsinfos: kandidaten(KandidatArt::Pruefungsinfo),
+        todo_kandidaten: kandidaten(KandidatArt::Todo),
     })
 }
 

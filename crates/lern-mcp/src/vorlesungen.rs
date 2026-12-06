@@ -220,6 +220,7 @@ impl Werkzeuge {
             "vorlesung": v.id.to_string(),
             "titel": v.titel,
             "noch_heute": st.noch_heute,
+            "start": aufarbeiten::startkachel(&self.vault, &v).map_err(fehler("Startkachel"))?,
             "erledigt": st.erledigt,
             "offen": offen,
             "hinweis": "Der erste offene Marker ist der nächste. Hake ihn erst mit `marker_erledigen` ab, wenn er zufrieden ist; hört er auf, bleibt er offen und morgen steht er hier wieder oben.",

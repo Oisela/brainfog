@@ -182,3 +182,40 @@ fn a_card_that_exists_is_not_made_again_and_a_ticked_marker_takes_none() {
     .unwrap_err();
     assert!(zu.to_string().contains("abgehakt"), "{zu}");
 }
+
+#[test]
+fn the_start_tile_has_head_sections_markers_to_dos_ideas_and_exam_notes() {
+    use crate::vorlesung::{Kandidat, KandidatArt};
+    let mut f = fix();
+    f.vo.kandidaten = vec![
+        Kandidat {
+            art: KandidatArt::Pruefungsinfo,
+            sekunde: 3000,
+            text: "Linsengleichung kommt dran.".into(),
+        },
+        Kandidat {
+            art: KandidatArt::Todo,
+            sekunde: 4800,
+            text: "Blatt 3 abgeben".into(),
+        },
+    ];
+    vorlesung::schreiben(&f.v, &f.vo).unwrap();
+    marker_setzen(&f.v, f.vo.id, Was::NichtVerstanden, 100, "Brennweite").unwrap();
+    marker_setzen(&f.v, f.vo.id, Was::Todo, 200, "Blatt lesen").unwrap();
+    marker_setzen(&f.v, f.vo.id, Was::Idee, 300, "Linse bauen").unwrap();
+    let fertig = marker_setzen(&f.v, f.vo.id, Was::Merken, 400, "").unwrap();
+    marker_erledigen(&f.v, f.vo.id, fertig.id, true).unwrap();
+    let k = startkachel(&f.v, &vorlesung::abschnitte::lesen(&f.v, f.vo.id).unwrap()).unwrap();
+    assert_eq!((k.nummer, k.dauer.as_str()), (3, "1:30:00"));
+    assert_eq!(
+        k.abschnitte,
+        ["Einstieg", "Abschnitt 2 ab 0:20:00", "Schluss"]
+    );
+    assert_eq!(
+        k.marker.len(),
+        1,
+        "a ticked marker and the to-do and idea are not in it"
+    );
+    assert_eq!((k.todos.len(), k.ideen.len()), (1, 1));
+    assert_eq!((k.pruefungsinfos.len(), k.todo_kandidaten.len()), (1, 1));
+}

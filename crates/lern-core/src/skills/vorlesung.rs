@@ -41,7 +41,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "vorlesung_stand",
         klasse: Klasse::Lesen,
-        beschreibung: "Wo er in einer Vorlesung steht: offene Marker in der Reihenfolge, je mit Abschnitt und Karten, dazu „noch N heute“ (neue Karten). Aus dem Log, auch am nächsten Tag.",
+        beschreibung: "Wo er in einer Vorlesung steht: offene Marker in der Reihenfolge, je mit Abschnitt und Karten, dazu „noch N heute“ (neue Karten) und der Inhalt der Startkachel unter `start`. Aus dem Log, auch am nächsten Tag.",
         schema: schema_vorlesung_stand,
     },
     Werkzeug {
