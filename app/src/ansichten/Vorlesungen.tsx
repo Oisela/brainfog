@@ -5,6 +5,7 @@ import {
   vorlesungenListe,
   vorlesungGliedern,
   vorlesungLoeschen,
+  vorlesungMarkerSetzen,
   vorlesungStelle,
   vorlesungSuche,
   vorlesungTonLoeschen,
@@ -137,6 +138,10 @@ function Eine({
   const [treffer, setTreffer] = useState<VorlesungTreffer[]>([]);
   const [sicher, setSicher] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
+  // VL8: the place of the text a marker is being set at, and what it will say.
+  const [markerBei, setMarkerBei] = useState<number | null>(null);
+  const [markerArt, setMarkerArt] = useState("nicht_verstanden");
+  const [markerText, setMarkerText] = useState("");
   const lauf = useRef<Lauf | null>(null);
   const laden = useCallback(() => {
     void vorlesungAnsicht(id).then(setA, (e) => setFehler(String(e)));
@@ -153,6 +158,22 @@ function Eine({
     }
     setMeldung(null);
     lauf.current = spieleStelle(convertFileSrc(s.pfad), s.von, s.bis, spieler);
+  }
+
+  async function markerSetzen() {
+    if (markerBei === null) return;
+    try {
+      await vorlesungMarkerSetzen(id, markerArt, markerBei, markerText);
+      setMeldung(
+        `${MARKER_NAMEN[markerArt] ?? markerArt} bei ${minute(markerBei)} gesetzt.`,
+      );
+      setMarkerBei(null);
+      setMarkerText("");
+      setFehler(null);
+      laden();
+    } catch (e) {
+      setFehler(String(e));
+    }
   }
 
   async function suchen(text: string) {
@@ -324,7 +345,44 @@ function Eine({
               >
                 {minute(s.sekunde)}
               </button>{" "}
-              {s.text}
+              {s.text}{" "}
+              <button
+                type="button"
+                className="klein"
+                aria-pressed={markerBei === s.sekunde}
+                onClick={() =>
+                  setMarkerBei((b) => (b === s.sekunde ? null : s.sekunde))
+                }
+              >
+                Marker hier
+              </button>
+              {markerBei === s.sekunde && (
+                <span className="vorlesungen-marker-neu" role="group" aria-label="Marker setzen">
+                  <select
+                    aria-label="Art des Markers"
+                    value={markerArt}
+                    onChange={(e) => setMarkerArt(e.target.value)}
+                  >
+                    {Object.entries(MARKER_NAMEN).map(([w, n]) => (
+                      <option key={w} value={w}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Text des Markers"
+                    placeholder="Kurz, was war hier?"
+                    value={markerText}
+                    onChange={(e) => setMarkerText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void markerSetzen();
+                    }}
+                  />
+                  <button type="button" onClick={() => void markerSetzen()}>
+                    Marker setzen
+                  </button>
+                </span>
+              )}
             </p>
           ))}
         </section>

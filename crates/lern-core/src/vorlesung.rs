@@ -658,6 +658,24 @@ pub fn marker_setzen(
     Ok(m)
 }
 
+/// Sets a marker at a place of a lecture that is already there (VL8: a text made from a file has
+/// no live recording to set markers in). Only a line is appended to the log; the lecture file is
+/// not touched. The place must lie inside the lecture.
+pub fn marker_an_stelle(
+    vault: &Vault,
+    vorlesung: Id,
+    was: Was,
+    sekunde: u32,
+    text: &str,
+) -> Result<Marker> {
+    let (_, v) =
+        finden(vault, vorlesung)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht."))?;
+    if sekunde > v.dauer {
+        return Err(abgelehnt("Diese Stelle liegt nach dem Ende der Vorlesung."));
+    }
+    marker_setzen(vault, vorlesung, was, sekunde, text)
+}
+
 /// Ticks a marker off (or back on) by appending its line again.
 pub fn marker_erledigen(
     vault: &Vault,

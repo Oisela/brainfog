@@ -2169,6 +2169,7 @@ pub fn run() {
             vorlesung_ansicht::vorlesung_loeschen,
             vorlesung_ansicht::vorlesung_ton_loeschen,
             vorlesung_ansicht::vorlesung_stelle,
+            vorlesung_ansicht::vorlesung_marker_setzen,
             vorlesung_ansicht::vorlesung_gliedern,
             vorlesung_text::vorlesung_text_start,
             vorlesung_text::vorlesung_text_stand,

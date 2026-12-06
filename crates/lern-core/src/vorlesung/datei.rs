@@ -291,6 +291,16 @@ impl Klang {
     }
 }
 
+/// The file that plays a place of the text: the recording, or the file the lecture was made from.
+pub fn abspielpfad(ordner: &Path, id: Id) -> Option<PathBuf> {
+    let aufnahme = ton::fertig_pfad(ordner, id);
+    if aufnahme.is_file() {
+        Some(aufnahme)
+    } else {
+        quelle_lesen(ordner, id)
+    }
+}
+
 /// Where the sound of lecture `id` can be read from on this device: its recording, else its file.
 pub fn klang_da(ordner: &Path, id: Id) -> bool {
     ton::fertig_pfad(ordner, id).exists() || quelle_lesen(ordner, id).is_some()
