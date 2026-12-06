@@ -86,13 +86,13 @@
 
 /* KW12: today's lecture on Home in the evening. */
 .heute-vorlesung {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--rand, rgba(128, 128, 128, 0.3));
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
   border-radius: 8px;
 }
 .heute-vorlesung p {
-  margin: 0 0 6px;
+  margin: 0 0 var(--s2);
   font-weight: 600;
 }
 .heute-vorlesung ul {
@@ -100,11 +100,11 @@
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 6px;
+  gap: var(--s2);
 }
 .heute-vorlesung li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
