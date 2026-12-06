@@ -301,6 +301,8 @@ pub struct TutorKasten {
     vorhaben: Vec<Vorhaben>,
     anmerkungen: usize,
     runde: Runde,
+    /// Skills fetched in this turn, for the chat to keep (PA6).
+    geholt: Vec<String>,
 }
 
 impl TutorKasten {
@@ -319,6 +321,7 @@ impl TutorKasten {
             karten: Vec::new(),
             vorhaben: Vec::new(),
             anmerkungen: 0,
+            geholt: Vec::new(),
             runde: Runde {
                 seit_ms: Some(jetzt.timestamp_millis()),
                 ..Runde::default()
@@ -333,6 +336,11 @@ impl TutorKasten {
         self.runde.art = arten::aus_auftrag(frage).map(|e| e.art);
         self.runde.genauigkeit = arten::genauigkeit_aus_auftrag(frage);
         self
+    }
+
+    /// The skills fetched in this turn (`faehigkeit_holen`), for the next turns of the chat.
+    pub fn geholt(&self) -> &[String] {
+        &self.geholt
     }
 
     /// Goes on with an answer begun in another kasten.
@@ -1006,6 +1014,9 @@ impl TutorKasten {
         self.werkzeuge = skills::werkzeuge()
             .filter(|w| da.contains(&w.name))
             .collect();
+        if !self.geholt.iter().any(|g| g == name) {
+            self.geholt.push(name.to_string());
+        }
         pretty(&json!({"faehigkeit": name, "anleitung": text, "werkzeuge": neu}))
     }
 

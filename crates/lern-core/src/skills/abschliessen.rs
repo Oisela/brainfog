@@ -8,14 +8,14 @@ use super::{Klasse, Werkzeug};
 
 fn liste(was: &str) -> Value {
     json!({"type": "array", "items": {"type": "string"},
-           "description": format!("{was}, je ein kurzer Punkt (1–300 Zeichen), höchstens 50, auch leer")})
+           "description": format!("{was}, je ein kurzer Punkt")})
 }
 
 fn schema_abschluss_festhalten() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "brett": {"type": "string", "description": "ID des Whiteboards"},
             "allein": liste("was er allein konnte"),
             "mit_hilfe": liste("was er mit Hilfe konnte"),
             "offen": liste("was offen blieb oder falsch verstanden war"),
@@ -29,15 +29,15 @@ fn schema_abschluss_vorschlagen() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "brett": {"type": "string", "description": "ID des Whiteboards"},
             "merken": liste("was er sich merken soll"),
             "karten": {"type": "array", "description": "höchstens 5 Karten, die du vorschlägst",
                 "items": {"type": "object", "properties": {
                     "art": {"type": "string", "enum": ["formel", "mc"],
-                        "description": "`formel` (Name oder Frage in `frage`, Formel in `loesung`) oder `mc` (Frage und Optionen `- [ ]` / `- [x]` in `frage`, Erklärung in `loesung`)"},
+                        "description": "`formel`: Formel in `loesung`; `mc`: Erklärung in `loesung`"},
                     "thema": {"type": "string", "description": "ID des Themas"},
-                    "frage": {"type": "string", "description": "Vorderseite; bei `mc` mit Optionen als `- [ ]` und `- [x]`"},
-                    "loesung": {"type": "string", "description": "Rückseite: bei `formel` die Formel, bei `mc` die Erklärung"},
+                    "frage": {"type": "string", "description": "Vorderseite; bei `mc` Optionen als `- [ ]` und `- [x]`"},
+                    "loesung": {"type": "string", "description": "Rückseite"},
                     "warum": {"type": "string", "description": "warum diese Karte, ein Satz (1–300 Zeichen)"},
                 }, "required": ["art", "thema", "frage", "loesung", "warum"]}},
             "formeln": {"type": "array", "description": "jede Formel der Abschnitte genau einmal, wörtlich",
@@ -67,11 +67,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "abschluss_festhalten",
         klasse: Klasse::Stunde,
-        beschreibung: "Hält am Schluss fest, was hängen blieb: drei Listen (allein, mit Hilfe, \
-                   offen) und das Gedankenbild, das geholfen hat. Nach einer Lektion oder \
-                   Übung rechnet das Programm die Listen aus seinen Antworten; deine zählen \
-                   dann nicht. Nur im Verlauf des Whiteboards, nichts auf dem Brett; das \
-                   Zusammenfassen zeigst du davor mit `brett_block`.",
+        beschreibung: "Hält am Schluss fest, was hängen blieb: allein, mit Hilfe, offen, und das Gedankenbild, das geholfen hat. Nach Lektion oder Übung rechnet das Programm die Listen selbst. Nur im Verlauf; das Zusammenfassen zeigst du davor mit `brett_block`.",
         schema: schema_abschluss_festhalten,
     },
 ];

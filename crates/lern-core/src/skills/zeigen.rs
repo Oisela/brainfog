@@ -17,7 +17,7 @@ fn spalte() -> Value {
     json!({
         "type": "string",
         "enum": ["links", "rechts"],
-        "description": "Bei „Nebeneinander“: `links` statt der Ansicht, sonst rechts",
+        "description": "`links` bei „Nebeneinander“",
     })
 }
 
@@ -25,11 +25,11 @@ fn schema_zeige_pdf() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "quelle": {"type": "string", "description": "Pfad unter einem PDF-Ordner, wie `suche` ihn nennt, ein eindeutiger Dateiname oder die ID einer Quelle"},
+            "quelle": {"type": "string", "description": "Pfad wie aus `suche`, eindeutiger Dateiname oder ID einer Quelle"},
             "seite": {"type": "integer", "minimum": 1},
             "markiere": {
                 "type": "object",
-                "description": "`text` (wörtlich von der Seite, 1–300 Zeichen) hebt hervor, `bereich` zeichnet einen Rahmen",
+                "description": "`text` (wörtlich) hebt hervor, `bereich` rahmt",
                 "properties": {
                     "text": {"type": "string"},
                     "bereich": {
@@ -104,13 +104,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "wo_bin_ich",
         klasse: Klasse::Lesen,
-        beschreibung: "Dasselbe wie für Claude über die Brücke: wo er in der App ist (`app`), die \
-                       laufende Lektion mit Schritt, `tutor_sicht` und seinen Eingaben (`laufend`), \
-                       was das Tutor-Fenster zeigt (`app.buehne`) und die Werte eines Applets oder der Regler einer \
-                       Erklärkachel: Lies sie, bevor du etwas über das Bild behauptest. \
-                       `weiter` heißt nicht, dass er gerade lernt. `buehne_wartet: null` bei \
-                       `app.t` ab dem `t` deines Befehls heißt: gezeigt oder verworfen, nicht \
-                       erneut senden.",
+        beschreibung: "Wo er in der App ist (`app`), die laufende Lektion mit Schritt und seinen Eingaben (`laufend`), was das Tutor-Fenster zeigt (`app.buehne`) und die Werte von Applet oder Reglern: lies sie, bevor du etwas über das Bild behauptest. `weiter` heißt nicht, dass er gerade lernt. `buehne_wartet: null` ab dem `t` deines Befehls: gezeigt oder verworfen, nicht erneut senden.",
         schema: leer,
     },
     Werkzeug {
@@ -123,17 +117,13 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "zeige_pdf",
         klasse: Klasse::Zeigen,
-        beschreibung: "Zeigt im Tutor-Fenster ein PDF an einer Seite, mit `markiere` eine Stelle. \
-                       Ein unbekannter Name liefert die passenden. Ob es ankam, sagt `wo_bin_ich`, \
-                       erst wenn dort `app.t` nicht vor dem `t` der Antwort liegt.",
+        beschreibung: "Zeigt im Tutor-Fenster ein PDF an einer Seite, mit `markiere` eine Stelle. Ein unbekannter Name liefert die passenden.",
         schema: schema_zeige_pdf,
     },
     Werkzeug {
         name: "zeige_lektion",
         klasse: Klasse::Zeigen,
-        beschreibung: "Zeigt im Tutor-Fenster eine Lektion, mit `schritt` an diesem Schritt, nur \
-                       wenn gerade keine läuft. Läuft diese schon, zeigt die App ihren Spieler, \
-                       läuft eine andere, fragt sie ihn. Zurückgehaltenes wird abgelehnt.",
+        beschreibung: "Zeigt im Tutor-Fenster eine Lektion, mit `schritt` an diesem Schritt. Läuft eine andere, fragt die App ihn.",
         schema: schema_zeige_lektion,
     },
     Werkzeug {

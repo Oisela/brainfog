@@ -122,6 +122,14 @@ pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
         .collect()
 }
 
+/// The skills of the place with those fetched earlier in the chat (PA6), in the order of [`FREI`].
+pub fn mit_geholten(namen: &[&str], geholt: &[String]) -> Vec<&'static str> {
+    FREI.iter()
+        .copied()
+        .filter(|n| namen.contains(n) || geholt.iter().any(|g| g == n))
+        .collect()
+}
+
 /// [`Lage`] from the vault: an exercise begun and still running counts like an open sheet.
 pub fn lage<'a>(vault: &crate::Vault, ansicht: &'a str, blatt: bool) -> Lage<'a> {
     let laeuft = || {
@@ -238,8 +246,9 @@ fn leer() -> Value {
     json!({"type": "object", "properties": {}})
 }
 
+/// What it means stands once in `grundsatz.md` (PA6), not in every schema.
 fn trocken() -> Value {
-    json!({"type": "boolean", "description": "nur prüfen, nichts schreiben"})
+    json!({"type": "boolean"})
 }
 
 mod abschliessen;
@@ -975,7 +984,14 @@ mod tests {
     #[test]
     fn the_whiteboard_names_the_kind_follows_its_order_and_stops_when_all_is_shown() {
         let t = WHITEBOARD;
-        assert!(t.contains("Erklär-Art `art` (`frei` nur, wenn keine passt)"));
+        // PA6: the rule for `frei` stands once, at the kind in the schema of `brett_block`.
+        let art = werkzeug("brett_block").unwrap().def().schema["properties"]["block"]
+            ["properties"]["art"]["description"]
+            .clone();
+        assert!(art
+            .as_str()
+            .unwrap()
+            .contains("`frei` ohne `teil`, nur wenn keine passt"));
         assert!(t.contains("`elemente`: die der Teile seiner `art`, bei `frei` Skizze"));
         assert!(t.contains("Ist alles gezeigt, nur ein Satz, dass es das war, kein neuer Block."));
         // Z1b: Abo, Flash and Flash-Lite asked back first („dazu steht nichts in deinem Vault“),
@@ -999,7 +1015,8 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(arten.last().unwrap(), crate::bretter::block::FREI);
-        assert!(block["description"]
+        // PA6: the example comes with a refusal (`block::BEISPIEL`), not before every turn.
+        assert!(!block["description"]
             .as_str()
             .unwrap()
             .contains(crate::bretter::block::BEISPIEL));
@@ -1374,7 +1391,9 @@ mod tests {
         assert!(block.unwrap().1 < 3_000, "{block:?}");
     }
 
-    const GRENZE_BRETT: usize = 21_000;
+    /// PA6 cut the tool texts from 20 300 to about 17 100 tokens; the rest is the structure of the
+    /// schemas and the rules of the hour and the board.
+    const GRENZE_BRETT: usize = 17_500;
 
     #[test]
     fn a_place_leaves_out_only_what_can_be_fetched() {

@@ -1354,7 +1354,17 @@ async fn api_frage<A: Anbieter + Sync>(
     zweck: Zweck,
 ) -> Result<FreiErgebnis, String> {
     let bauen = zweck == Zweck::Bauen;
-    let wahl = skills::waehle(&skill_namen(vault, kontext, zweck));
+    // PA6: what the chat fetched before stays for the rest of it.
+    let geholt = tutor
+        .frei
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .geholt()
+        .to_vec();
+    let wahl = skills::waehle(&skills::mit_geholten(
+        &skill_namen(vault, kontext, zweck),
+        &geholt,
+    ));
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
         innen: TutorKasten::neu(vault.clone(), &wahl, jetzt)?.mit_auftrag(auftrag),
@@ -1401,6 +1411,13 @@ async fn api_frage<A: Anbieter + Sync>(
         &mut senden,
     );
     let mut a = bis_abbruch(abbruch, async { zug.await.map_err(|e| e.to_string()) }).await?;
+    if !bauen && tutor.frei_stand.load(Ordering::SeqCst) == stand {
+        tutor
+            .frei
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .merke_geholt(kasten.innen.geholt());
+    }
     let mut messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
     messung.erste_kachel_ms = erste_kachel
         .lock()
