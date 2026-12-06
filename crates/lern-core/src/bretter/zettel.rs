@@ -800,6 +800,7 @@ mod tests {
             hakte: None,
             wirkt_kacheln: None,
             holen: None,
+            ursache: None,
         };
         // Without a title there is nothing to show (with one, see `plan::tests`, N1).
         let ohne_titel = TutorTabelle {
@@ -940,6 +941,7 @@ mod tests {
             hakte: None,
             wirkt_kacheln: None,
             holen: None,
+            ursache: None,
         };
         let ids = vorwissen_aus_tabelle(&v, &b, &tab, jetzt()).unwrap();
         let s = stand(&v, &b).unwrap().unwrap();
