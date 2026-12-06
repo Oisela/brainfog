@@ -477,10 +477,27 @@ pub async fn tutor_frei_vorbereiten(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     vorbereitung: Option<String>,
+    offen: State<'_, TutorState>,
 ) -> Result<FreiErgebnis, String> {
     let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    let id = vorbereitung.clone();
     let tutor = lauf_tutor(vorbereitung.as_deref());
+    // The talk he has open gets the announcement now and the answer later, so both stay in it and
+    // the tutor knows them on his next turn (a reload of the chat shows the same).
+    let stand = offen.frei_stand.load(std::sync::atomic::Ordering::SeqCst);
+    let seit = Local::now().fixed_offset();
+    crate::tutor_frei::merke(
+        &offen,
+        &vault,
+        stand,
+        seit,
+        &frage,
+        vorbereitung::HINTERGRUND_ANSAGE,
+        "kern",
+        "-",
+        None,
+    )?;
     let lauf = Lauf::beginnt(
         &vault,
         vorbereitung,
@@ -491,7 +508,7 @@ pub async fn tutor_frei_vorbereiten(
         app,
         state,
         &tutor,
-        frage,
+        frage.clone(),
         kontext,
         kanal,
         true,
@@ -499,6 +516,23 @@ pub async fn tutor_frei_vorbereiten(
     );
     let r = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await;
     lauf.ende(&vault, &r);
+    if let Ok(a) = &r {
+        crate::tutor_frei::merke(
+            &offen,
+            &vault,
+            stand,
+            seit,
+            &format!("Fertig: {frage}"),
+            &a.text,
+            &a.meldung.gewaehlt,
+            &a.meldung.aufwand,
+            None,
+        )?;
+    }
+    // The answer is in his talk now; nothing reads the run's own state any more.
+    if let Some(id) = id {
+        lauf_beenden(&id);
+    }
     r
 }
 

@@ -190,9 +190,12 @@ export class FreiSteuerung {
         zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
         hinweis: !a.abgelehnt,
       });
+      // The shell wrote announcement and answer into the open chat: it is the one the next turn loads.
+      await this.lade();
       return true;
     } catch (e) {
       this.setze({ zeile: text(e) });
+      await this.lade();
       return false;
     } finally {
       halten.hintergrundEnde(id);

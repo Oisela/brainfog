@@ -48,14 +48,23 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
   it("a bigger free question without a board runs in the background and the tutor stays free to talk (BG2)", async () => {
     let fertig: (v: Awaited<ReturnType<FreiApi["frage"]>>) => void = () => {};
     const aufrufe: string[] = [];
+    // The saved chat, as the shell keeps it: it is what `lade()` shows after every turn.
+    const gespeichert: { frage: string; antwort: string }[] = [];
     const api = {
-      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),
+      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [...gespeichert], laeuft: false }),
       hintergrundAnsage: async (f: string) => (/theorie/i.test(f) ? "Da brauche ich länger." : null),
       vorbereiten: (_id: string, f: string) => {
         aufrufe.push(f);
-        return new Promise((ja) => (fertig = ja));
+        gespeichert.push({ frage: f, antwort: "Da brauche ich länger." });
+        return new Promise((ja) => (fertig = (v) => {
+          gespeichert.push({ frage: `Fertig: ${f}`, antwort: (v as { text: string }).text });
+          ja(v);
+        }));
       },
-      frage: async () => ({ text: "Ja.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+      frage: async (f: string) => {
+        gespeichert.push({ frage: f, antwort: "Ja." });
+        return { text: "Ja.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] };
+      },
       abbrechen: async () => {},
     } as unknown as FreiApi;
     const s = new FreiSteuerung(api);
@@ -78,6 +87,14 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     await act(async () => void (await gross));
     expect(halten.zustand()).toBeNull();
     expect(s.zustand().stand?.verlauf.at(-1)).toEqual({ frage: "Fertig: Erklär mir die Theorie dazu", antwort: "Hier die Theorie." });
+    // The next ordinary question loads the saved chat again: announcement and answer are still in it.
+    await act(async () => void (await s.frage("Danke, und weiter?", k)));
+    expect(s.zustand().stand?.verlauf.map((a) => a.frage)).toEqual([
+      "Erklär mir die Theorie dazu",
+      "Und was ist Impuls?",
+      "Fertig: Erklär mir die Theorie dazu",
+      "Danke, und weiter?",
+    ]);
     expect(aufrufe).toEqual(["Erklär mir die Theorie dazu"]);
   });
 
