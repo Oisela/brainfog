@@ -1763,4 +1763,33 @@ mod tests {
         korrigiere_at(&vault, probe, &p, "2b", 4.0, None, None, t).unwrap();
         korrigiere_at(&vault, probe, &p, "2b", 0.5, None, None, t).unwrap();
     }
+
+    /// FX3b: setting a frame is a plain edit of the exam file. It must never create a mock exam
+    /// (an attempt in the log), or the evaluation would count a try that was never written.
+    #[test]
+    fn setting_a_frame_leaves_no_attempt_in_the_log() {
+        let (_dir, vault) = vault();
+        let datei = vault.path("faecher").join("f").join("p.md");
+        std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+        std::fs::write(
+            &datei,
+            format!(
+                "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: P\nart: pruefung\nlink: alt.pdf#page=2\nteilaufgaben:\n  - nr: '1'\n    punkte: 5\nmax: 5\n---\nText\n",
+                Id::new()
+            ),
+        )
+        .unwrap();
+        let rahmen = crate::buehne::Bereich {
+            x: 0.1,
+            y: 0.2,
+            b: 0.5,
+            h: 0.3,
+        };
+        crate::altpruefung::setze_ausschnitt(&datei, "1", 3, rahmen).unwrap();
+        assert!(events_of(&vault).is_empty());
+        assert!(probe_ids(&events_of(&vault)).is_empty());
+        // The same read does see an attempt once one is started.
+        starte_at(&vault, &exam(), None, at("10:00:00")).unwrap();
+        assert_eq!(probe_ids(&events_of(&vault)).len(), 1);
+    }
 }

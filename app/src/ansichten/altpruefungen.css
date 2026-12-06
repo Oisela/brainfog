@@ -193,6 +193,11 @@
   justify-content: space-between;
   gap: var(--s3);
 }
+.pruefung-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
 .marke {
   font-family: var(--mono);
   font-size: var(--t-xs);
