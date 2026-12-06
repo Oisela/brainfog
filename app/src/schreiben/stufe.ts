@@ -1,13 +1,23 @@
 import { lies, schreib } from "../einstellungen/speicher";
 
-/** How much the coach does (feature 2 and 4); "Aus" shows no marks and asks no AI. */
-export type Stufe = "aus" | "woerter" | "saetze";
+/**
+ * How much the coach does (feature 2 and 4); "Aus" shows no marks and asks no AI. "Schnell"
+ * (SW2): like "Sätze", and the coach puts its solutions in itself.
+ */
+export type Stufe = "aus" | "woerter" | "saetze" | "schnell";
 
+/** The stages a text may open with: "Schnell" never, it is switched on on purpose (SW2). */
 export const STUFEN: readonly { id: Stufe; titel: string }[] = [
   { id: "aus", titel: "Aus" },
   { id: "woerter", titel: "Wörter" },
   { id: "saetze", titel: "Sätze" },
 ];
+
+/** The stages of the coach line. */
+export const COACH_STUFEN: readonly { id: Stufe; titel: string }[] = [...STUFEN, { id: "schnell", titel: "Schnell" }];
+
+/** Whether the coach checks sentences: in "Sätze" and in "Schnell". */
+export const mitSaetzen = (s: Stufe) => s === "saetze" || s === "schnell";
 
 const STUFE_KEY = "lern.schreiben.stufe";
 
