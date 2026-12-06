@@ -12,7 +12,7 @@ const kontext = (fach: string | null) => ({ ansicht: "heute" as const, fach, bla
 
 /**
  * KW12, evening on Home: today's lecture as the core ordered it, at most three points with one
- * line each. A click opens the lesson window on it (start page, his Fach and the topic as wish),
+ * line each. A click opens the lesson window on it (start page, the Cortex folder of his Fach and the topic as wish),
  * so the lesson starts at once instead of a sentence to the tutor; without his answer the card only asks. Shows
  * nothing when the core has nothing to say (no answer needed that day, or an error).
  */
@@ -44,7 +44,7 @@ export function VorlesungHeute() {
             <span>
               <strong>{p.titel}</strong>: {p.zeile}
             </span>
-            <button type="button" className="heute-schluss-knopf" onClick={() => lektionFenster.oeffne({ cortex: p.fach, was: p.titel, seite: "start" })}>
+            <button type="button" className="heute-schluss-knopf" onClick={() => lektionFenster.oeffne({ cortex: p.cortex, was: p.titel, seite: "start" })}>
               Lektion starten
             </button>
           </li>

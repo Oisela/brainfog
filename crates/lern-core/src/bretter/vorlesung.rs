@@ -27,6 +27,9 @@ pub struct VorlesungPunkt {
     pub titel: String,
     /// The subject of the topic, to start its lesson.
     pub fach: Option<String>,
+    /// The Cortex folder of that subject on this device, which the lesson window wants: its
+    /// offer matches files by this folder, not by the subject ID. `None` when none or two fit.
+    pub cortex: Option<String>,
     /// „neu“, „hängt an X, das hakte“, „prüfungsrelevant“, joined by „, “.
     pub zeile: String,
 }
@@ -144,12 +147,14 @@ pub fn heute(vault: &Vault, heute: NaiveDate) -> Result<VorlesungHeute> {
         if zeilen.is_empty() {
             continue;
         }
+        let cortex = super::whiteboards::cortex_des_themas(vault, &id)?;
         punkte.push((
             zeilen.len(),
             VorlesungPunkt {
                 thema: id,
                 titel,
                 fach: fach.map(|f| f.to_string()),
+                cortex,
                 zeile: zeilen.join(", "),
             },
         ));
@@ -183,9 +188,11 @@ mod tests {
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("pc").unwrap();
         let fach = Id::new();
-        fs::create_dir_all(v.root().join("faecher/optik/themen")).unwrap();
+        // Named as the vault names them (`{id}-slug`): `objekte::find` looks there first.
+        let ordner = v.root().join(format!("faecher/{fach}-optik"));
+        fs::create_dir_all(ordner.join("themen")).unwrap();
         fs::write(
-            v.root().join("faecher/optik/fach.md"),
+            ordner.join("fach.md"),
             format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\ncortex: 19-Optik\n---\n"),
         )
         .unwrap();
@@ -195,7 +202,7 @@ mod tests {
             .map(|(i, t)| {
                 let id = Id::new();
                 fs::write(
-                    v.root().join(format!("faecher/optik/themen/t{i}.md")),
+                    ordner.join(format!("themen/{id}-t{i}.md")),
                     format!(
                         "---\nid: {id}\ntyp: thema\nschema: 1\ntitel: {t}\nfach: {fach}\n---\n"
                     ),
@@ -287,6 +294,21 @@ mod tests {
             ]
         );
         assert!(h.punkte[0].fach.is_some());
+        // The lesson window needs the Cortex folder of the subject, not its ID (KB8).
+        assert_eq!(h.punkte[0].cortex, None);
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir(drive.path().join("19-Optik")).unwrap();
+        let vid = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::schalter_setzen(
+            &v,
+            vid,
+            "19-Optik",
+            crate::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        let h = super::heute(&v, heute).unwrap();
+        assert_eq!(h.punkte[0].cortex.as_deref(), Some("19-Optik"));
         // More than three: only three.
         let (_d2, v2, t2) = vault(&["A", "B", "C", "D", "E"]);
         gehoert(&v2, &t2, None, jetzt("2026-12-06T17:00:00+01:00")).unwrap();

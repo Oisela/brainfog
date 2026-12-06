@@ -53,8 +53,8 @@ describe("KW12: Heute in der Vorlesung", () => {
     await zeige({
       gesagt: true,
       punkte: [
-        { thema: "T1", titel: "Linsen", fach: "F1", zeile: "neu, prüfungsrelevant" },
-        { thema: "T2", titel: "Beugung", fach: null, zeile: "neu" },
+        { thema: "T1", titel: "Linsen", fach: "F1", cortex: "19-Optik", zeile: "neu, prüfungsrelevant" },
+        { thema: "T2", titel: "Beugung", fach: null, cortex: null, zeile: "neu" },
       ],
     });
     const zeilen = [...wurzel.querySelectorAll("li")].map((l) => l.textContent);
@@ -63,7 +63,7 @@ describe("KW12: Heute in der Vorlesung", () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     const oeffne = vi.spyOn(lektionFenster, "oeffne").mockReturnValue("f1");
     await act(async () => wurzel.querySelectorAll("button")[0].click());
-    expect(oeffne).toHaveBeenCalledWith({ cortex: "F1", was: "Linsen", seite: "start" });
+    expect(oeffne).toHaveBeenCalledWith({ cortex: "19-Optik", was: "Linsen", seite: "start" });
     expect(frage).not.toHaveBeenCalled();
   });
 
