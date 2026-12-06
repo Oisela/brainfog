@@ -38,3 +38,6 @@ unicode-normalization = "0.1.26"
 # and a file cut off mid-frame still decodes up to the cut. Pure Rust (Android later), Apache-2.0.
 # `decode` parses frames to rescue a recording after a crash.
 flacenc = { version = "0.5.1", default-features = false, features = ["decode"] }
+# The parser of flacenc, named to tell a block cut off by the read buffer from a broken one (VL4).
+# Already in the tree through flacenc; MIT.
+nom = "7.1.3"

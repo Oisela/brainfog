@@ -1,6 +1,6 @@
-//! „Heute in der Vorlesung“ (KW12): what was new on a university day, ordered by the core. Until a
-//! recording tells it (VL12) the app asks him once, in a short question, which topics the lecture
-//! had; his answer is one line in the log (`wb_vorlesung`). The core then gives each topic one
+//! „Heute in der Vorlesung“ (KW12): what was new on a university day, ordered by the core. The first
+//! source is today's recording (VL12: sections with topics from VL9, open markers). Without one the
+//! app asks him once, in a short question, which topics the lecture had; his answer is one line in the log (`wb_vorlesung`). The core then gives each topic one
 //! line: new, tied to something that caught (KW8), relevant for the exam (KW10), at most three
 //! points. Without his answer the core says so and the model guesses nothing. Nothing is stored
 //! but his answer.
@@ -34,6 +34,20 @@ pub struct VorlesungPunkt {
     pub zeile: String,
 }
 
+/// Where the topics of today come from; the answer of the tutor says it, never hides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "VorlesungQuelle.ts"))]
+pub enum VorlesungQuelle {
+    /// A recording of today, cut into sections with topics (VL9).
+    Aufnahme,
+    /// Only his own answer to the question.
+    Antwort,
+    /// Neither: the tutor asks.
+    Keine,
+}
+
 /// What the core knows of today's lecture.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -41,6 +55,10 @@ pub struct VorlesungPunkt {
 pub struct VorlesungHeute {
     /// `false`: he has not said yet what was on today; the app or the tutor asks him.
     pub gesagt: bool,
+    /// Where the topics come from; with a recording and his answer: the recording.
+    pub quelle: VorlesungQuelle,
+    /// Markers of today's recordings not ticked off yet (not understood, to think over, …).
+    pub offene_marker: u32,
     /// At most [`MAX_PUNKTE`], the ones with most to say first.
     pub punkte: Vec<VorlesungPunkt>,
 }
@@ -87,6 +105,26 @@ fn genannt(vault: &Vault, heute: NaiveDate) -> Result<Vec<String>> {
     Ok(aus)
 }
 
+/// The topics of today's recordings (sections of VL9, in lecture order, each once) and how many
+/// of their markers are still open. No Leseplan: without a recording or his answer nothing is
+/// guessed.
+fn aufnahmen(vault: &Vault, heute: NaiveDate) -> Result<(Vec<String>, u32)> {
+    let mut themen: Vec<String> = Vec::new();
+    let mut offen = 0;
+    for v in crate::vorlesung::vom_tag(vault, heute)? {
+        for t in v.abschnitte.iter().flat_map(|a| a.themen.iter()) {
+            if !themen.contains(t) {
+                themen.push(t.clone());
+            }
+        }
+        offen += crate::vorlesung::marker(vault, v.id)?
+            .iter()
+            .filter(|m| !m.erledigt)
+            .count() as u32;
+    }
+    Ok((themen, offen))
+}
+
 /// The topics a topic stands on: the topics of the premises (`folgt_aus`) of its statements,
 /// other than itself.
 fn grundlagen(g: &crate::gehirn::Gehirn, thema: Id) -> BTreeSet<Id> {
@@ -102,10 +140,22 @@ fn grundlagen(g: &crate::gehirn::Gehirn, thema: Id) -> BTreeSet<Id> {
 
 /// Today's lecture, ordered (see the module).
 pub fn heute(vault: &Vault, heute: NaiveDate) -> Result<VorlesungHeute> {
-    let genannt = genannt(vault, heute)?;
+    let (mut genannt, offene_marker) = aufnahmen(vault, heute)?;
+    let quelle = if genannt.is_empty() {
+        VorlesungQuelle::Antwort
+    } else {
+        VorlesungQuelle::Aufnahme
+    };
+    for t in self::genannt(vault, heute)? {
+        if !genannt.contains(&t) {
+            genannt.push(t);
+        }
+    }
     if genannt.is_empty() {
         return Ok(VorlesungHeute {
             gesagt: false,
+            quelle: VorlesungQuelle::Keine,
+            offene_marker,
             punkte: Vec::new(),
         });
     }
@@ -163,6 +213,8 @@ pub fn heute(vault: &Vault, heute: NaiveDate) -> Result<VorlesungHeute> {
     punkte.sort_by_key(|p| std::cmp::Reverse(p.0));
     Ok(VorlesungHeute {
         gesagt: true,
+        quelle,
+        offene_marker,
         punkte: punkte
             .into_iter()
             .take(MAX_PUNKTE)
@@ -313,5 +365,83 @@ mod tests {
         let (_d2, v2, t2) = vault(&["A", "B", "C", "D", "E"]);
         gehoert(&v2, &t2, None, jetzt("2026-12-06T17:00:00+01:00")).unwrap();
         assert_eq!(super::heute(&v2, heute).unwrap().punkte.len(), MAX_PUNKTE);
+    }
+
+    /// VL12: a recording of today with topics is the first source and says so; his answer only
+    /// adds; yesterday's recording and a recording without topics tell nothing.
+    #[test]
+    fn a_recording_of_today_is_the_first_source_and_the_answer_only_adds() {
+        use crate::objekte::{self, Typ};
+        use crate::vorlesung::{self, abschnitte::Abschnitt, Quelle, Vorlesung};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+        let fid = fach.id().unwrap();
+        let linsen = objekte::create(&v, Typ::Thema, "Linsen", Some(fid)).unwrap();
+        let beugung = objekte::create(&v, Typ::Thema, "Beugung", Some(fid)).unwrap();
+        let (linsen, beugung) = (
+            linsen.id().unwrap().to_string(),
+            beugung.id().unwrap().to_string(),
+        );
+        let heute: NaiveDate = "2026-12-06".parse().unwrap();
+        let aufnahme = |nummer: u32, datum: &str, themen: Vec<String>| {
+            let id = Id::new();
+            vorlesung::schreiben(
+                &v,
+                &Vorlesung {
+                    id,
+                    fach: fid.to_string(),
+                    titel: format!("VO {nummer:02}"),
+                    nummer,
+                    datum: datum.parse().unwrap(),
+                    dauer: 600,
+                    quelle: Quelle::Datei,
+                    modell: Some("test".into()),
+                    stuecke: Vec::new(),
+                    abschnitte: vec![Abschnitt {
+                        sekunde: 0,
+                        titel: None,
+                        themen,
+                    }],
+                    kandidaten: Vec::new(),
+                },
+            )
+            .unwrap();
+            id
+        };
+        // Yesterday's recording and one of today without topics: nothing to go by, the tutor asks.
+        aufnahme(1, "2026-12-05", vec![linsen.clone()]);
+        let leer = aufnahme(2, "2026-12-06", Vec::new());
+        let h = super::heute(&v, heute).unwrap();
+        assert!(!h.gesagt && h.quelle == VorlesungQuelle::Keine && h.punkte.is_empty());
+        // Today's recording with a topic: the topic comes without any answer of his.
+        let id = aufnahme(3, "2026-12-06", vec![linsen.clone()]);
+        vorlesung::marker_setzen(&v, id, vorlesung::Was::NichtVerstanden, 5, "Brennweite").unwrap();
+        let m = vorlesung::marker_setzen(&v, leer, vorlesung::Was::Merken, 1, "x").unwrap();
+        vorlesung::marker_erledigen(&v, leer, m.id, true).unwrap();
+        let h = super::heute(&v, heute).unwrap();
+        assert!(h.gesagt);
+        assert_eq!(h.quelle, VorlesungQuelle::Aufnahme);
+        assert_eq!(h.offene_marker, 1);
+        assert_eq!(h.punkte.len(), 1);
+        assert_eq!(h.punkte[0].thema, linsen);
+        // His answer adds a topic the recording lacks; the source stays the recording.
+        gehoert(
+            &v,
+            std::slice::from_ref(&beugung),
+            None,
+            jetzt("2026-12-06T17:00:00+01:00"),
+        )
+        .unwrap();
+        let h = super::heute(&v, heute).unwrap();
+        assert_eq!(h.quelle, VorlesungQuelle::Aufnahme);
+        assert_eq!(
+            h.punkte
+                .iter()
+                .map(|p| p.thema.as_str())
+                .collect::<Vec<_>>(),
+            [linsen.as_str(), beugung.as_str()]
+        );
     }
 }

@@ -40,9 +40,15 @@ import { budgetAusEingabe } from "../tutor/BudgetEinstellung";
 import { GeraeteWahl, TAURI_GERAETE, type GeraeteApi } from "./GeraeteWahl";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
 import { fehlerText } from "./meldungen";
+import { gemerkterTextWeg, merkeTextWeg, type TextWeg } from "../vorlesung/text";
 
 /** While another mount of this page downloads, the page has no channel and looks now and then. */
 const NACHSEHEN_MS = 3000;
+
+const TEXT_WEGE: readonly { id: TextWeg; titel: string }[] = [
+  { id: "lokal", titel: "Auf dem Gerät" },
+  { id: "scribe", titel: "ElevenLabs (Scribe)" },
+];
 
 const HOEREN_WEGE: readonly { id: HoerenWeg; titel: string }[] = [
   { id: "lokal", titel: "Lokal" },
@@ -154,6 +160,7 @@ export function SeiteSprache({
   const [stand, setStand] = useState<SpracheStand | null>(null);
   const [gespraech, setGespraech] = useState(gemerkterGespraechsweg);
   const [weg, setWeg] = useState<HoerenWeg>(() => gemerkterHoerenWeg());
+  const [textWeg, setTextWeg] = useState<TextWeg>(() => gemerkterTextWeg());
   const [fachwoerter, setFachwoerter] = useState(() => gemerkteFachwoerter());
   const [fortschritt, setFortschritt] = useState<{ bytes: number; gesamt: number } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -367,6 +374,34 @@ export function SeiteSprache({
                     melde("hoeren-weg");
                   }}
                   data-testid={`sprache-weg-${w.id}`}
+                >
+                  {w.titel}
+                </button>
+              ))}
+            </span>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <span className="einstellung-name">Vorlesungen aufschreiben</span>
+            <span className="einstellung-beschreibung">
+              Nach der Aufnahme schreibt die App den Text im Hintergrund. Auf dem Gerät kostet nichts, Scribe rund 0,20 $ pro Stunde (mit Fachwörtern 0,25 $); den Preis siehst du vorher.
+            </span>
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="text-weg" />
+            <span className="auswahl" role="group" aria-label="Vorlesungen aufschreiben" data-testid="vorlesung-weg-wahl">
+              {TEXT_WEGE.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  aria-pressed={textWeg === w.id}
+                  onClick={() => {
+                    setTextWeg(w.id);
+                    merkeTextWeg(w.id);
+                    melde("text-weg");
+                  }}
+                  data-testid={`vorlesung-weg-${w.id}`}
                 >
                   {w.titel}
                 </button>

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACHWOERTER_KEY, gemerkteFachwoerter, gemerkteKetteStimmen, HOEREN_WEG_KEY, KETTE_STIMMEN_KEY, type SpracheStand } from "../sprache/api";
 import { GESPRAECHSWEG_KEY, gemerkteRegeln, LIVE_REGELN_KEY, quittungAn } from "../sprache/live";
 import { SeiteSprache, type StimmeApi } from "./SeiteSprache";
+import { VORLESUNG_WEG_KEY } from "../vorlesung/text";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -351,6 +352,18 @@ describe("SeiteSprache", () => {
     await klick(lokal);
     expect(lokal.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("lokal");
+  });
+
+  it("lets the learner choose how lectures are written down, the device by default (VL4)", async () => {
+    const api = modellApi(VOXTRAL_DA);
+    const stimme = stimmeAttrappe();
+    await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
+    const lokal = ziel.querySelector<HTMLButtonElement>('[data-testid="vorlesung-weg-lokal"]')!;
+    const scribe = ziel.querySelector<HTMLButtonElement>('[data-testid="vorlesung-weg-scribe"]')!;
+    expect(lokal.getAttribute("aria-pressed")).toBe("true");
+    await klick(scribe);
+    expect(scribe.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(VORLESUNG_WEG_KEY)).toBe("scribe");
   });
 
   it("lets the learner choose the live conversation path with chain as default (GL5)", async () => {
