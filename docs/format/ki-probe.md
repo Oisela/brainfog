@@ -137,7 +137,7 @@ Bei offenen Fragen ist die Selbstkorrektur befangen, gefragt ist, was der Profes
 Beim Erzeugen wählt er neben der Dauer (`kiprobe::Optionen`, alles optional, ohne Angabe wie bisher):
 - **Schwierigkeit:** `leichter`, `wie_echt` oder `schwerer`. Sie steht als Zeile im Plan des Auftrags; das Modell hält sich an Länge und Schritte der Rechnung.
 - **Themen:** einzelne oder alle (leer = alle) aus dem Plan. Die Punkte der abgewählten Themen gehen an die gewählten, die Summe bleibt die Höchstpunktzahl. Ein Thema, das nicht im Plan steht, wird abgewiesen, bevor etwas bezahlt ist.
-- **Skriptum als zweite Quelle:** Die Abschnitte des Leseplans, zu deren Themen keine Teilaufgabe einer Prüfung gehört (`abdeckung`; Übungsblätter und zurückgehaltene Prüfungen zählen nicht als gefragt), stehen im Auftrag unter „Skriptum: Kapitel, die in keiner Altprüfung gefragt wurden“, mit Nummer, Titel, Quelle und Seiten. Ohne Leseplan entfällt der Abschnitt.
+- **Skriptum als zweite Quelle:** Die Abschnitte des Leseplans, zu deren Themen keine Teilaufgabe einer Prüfung gehört (`abdeckung`; Übungsblätter und zurückgehaltene Prüfungen zählen nicht als gefragt), stehen im Auftrag unter „Skriptum: Kapitel, die in keiner Altprüfung gefragt wurden“, mit Nummer, Titel, Quelle und Seiten, dazu (KB7, K4) ein Auszug von höchstens 500 Zeichen vom Anfang der ersten Seite, wenn die Quelle ein gelesenes PDF-Objekt ist (Titel oder Dateiname wie im Leseplan), insgesamt höchstens rund 6 000 Zeichen. Die Seitenzahl des Leseplans wird als PDF-Seite gelesen. Ohne Leseplan entfällt der Abschnitt.
 
 Eine zurückgehaltene Prüfung (`unberuehrt`) fließt bei keiner dieser Wahlen in den Auftrag ein; ein Test spielt alle Schwierigkeiten und Themenwahlen durch.
 

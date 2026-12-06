@@ -2245,6 +2245,7 @@ pub fn run() {
             wiederholen::karte_bewerten,
             wiederholen::karte_mc_bewerten,
             wiederholen::karte_eintippen,
+            wiederholen::karte_eintippen_korrigieren,
             wiederholen::karten_stimme_naechste,
             wiederholen::karten_stimme_bewerten,
             wiederholen::karten_stimme_wort,
