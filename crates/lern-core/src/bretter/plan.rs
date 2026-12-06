@@ -2550,17 +2550,29 @@ pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
 pub(super) fn haupt_des_punkts(
     vault: &Vault,
     brett: &str,
-    schritt: usize,
+    (schritt, teil): (usize, Option<usize>),
     log: &[Map<String, Value>],
 ) -> Result<Option<String>> {
-    let weg = stand(vault, brett)?
-        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    // In a chapter (KW5) the main tile is that of the section, not of the chapter.
+    let weg = stand(vault, brett)?.and_then(|st| {
+        let s = st.schritte.get(schritt)?;
+        teil.and_then(|t| s.teile.get(t))
+            .and_then(|t| t.weg.as_ref())
+            .or(s.weg.as_ref())?
+            .hauptkachel
+            .clone()
+    });
     Ok(weg.or_else(|| hauptkachel(log)))
 }
 
 /// KW6: the step of the running lesson the board is at, `None` without one.
 pub(super) fn schritt_jetzt(vault: &Vault, brett: &str) -> Result<Option<usize>> {
-    Ok(laufend(vault, brett)?.and_then(|l| l.bei.map(|(s, _)| s)))
+    Ok(bei_jetzt(vault, brett)?.map(|(s, _)| s))
+}
+
+/// KW14c: step and section (in a chapter) the board is at.
+pub(super) fn bei_jetzt(vault: &Vault, brett: &str) -> Result<Option<(usize, Option<usize>)>> {
+    Ok(laufend(vault, brett)?.and_then(|l| l.bei))
 }
 
 /// KW4: the tile of the current dot everything else lies beside: the first tile of its first block.

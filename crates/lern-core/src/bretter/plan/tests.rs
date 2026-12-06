@@ -3845,6 +3845,62 @@ fn orders_wait_in_line_and_only_one_builds_at_a_time() {
     assert!(bau::naechster(&v, brett, um()).unwrap().is_none());
 }
 
+/// KW14c: in a lesson on chapters an order hangs on the main tile of the section the board is at,
+/// not on the chapter's (its first section's).
+#[test]
+fn an_order_in_a_chapter_hangs_on_the_tile_of_the_section() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let plan = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let kachel = |min: i64, x: i32| {
+        let n = crate::tafeln::neu(
+            &v,
+            "Abschnitt",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+        let id = Id::new().to_string();
+        let el =
+            json!({"art": "tafel", "id": id, "ziel": tafel, "x": x, "y": 20, "b": 96, "h": 54});
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+        id
+    };
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    let erste = kachel(2, 30);
+    weiter(&v, &brett, spaeter(3)).unwrap();
+    let zweite = kachel(4, 30);
+    ein_block(&v, &brett);
+    protokoll::unterbrochen(&v, &b.kopf, Some("Warum?"), spaeter(5)).unwrap();
+    let a = bau::auftrag(&v, &brett, "Eine Skizze", None, spaeter(6)).unwrap();
+    assert_ne!(
+        a.an.as_deref(),
+        Some(erste.as_str()),
+        "not the chapter's tile"
+    );
+    assert_eq!(a.an.as_deref(), Some(zweite.as_str()));
+}
+
 /// A build that fails or is cut off gives the line for the app log, takes its placeholder away
 /// and lets the next one run; a redrawn tile is free again and keeps its old look.
 #[test]

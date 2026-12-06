@@ -190,8 +190,8 @@ pub fn auftrag(
                      Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
                 ));
             }
-            let Some(haupt) = plan::schritt_jetzt(vault, brett)?
-                .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
+            let Some(haupt) = plan::bei_jetzt(vault, brett)?
+                .map(|bei| plan::haupt_des_punkts(vault, brett, bei, &log))
                 .transpose()?
                 .flatten()
             else {
