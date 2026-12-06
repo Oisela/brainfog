@@ -48,6 +48,39 @@ pub fn stimme_fuer(sprache: Option<&str>) -> &'static str {
     }
 }
 
+/// The voice for the language: his choice from Einstellungen › Sprache (#1331), spoken by its
+/// stored ID and rate, or else the name of the default voice; with the language code ElevenLabs gets.
+pub fn stimme_gewaehlt<'a>(
+    sprache: Option<&str>,
+    de: Option<&'a Stimme>,
+    en: Option<&'a Stimme>,
+) -> (Result<&'a Stimme, &'static str>, &'static str) {
+    let standard = stimme_fuer(sprache);
+    let (wahl, code) = if standard == STIMME_ENGLISCH {
+        (en, "en")
+    } else {
+        (de, "de")
+    };
+    let wahl = wahl.filter(|s| !s.id.trim().is_empty());
+    (wahl.ok_or(standard), code)
+}
+
+/// The voices of an answer of `/v1/shared-voices`, in its order.
+fn stimmen_aus(wert: &Value) -> Vec<Stimme> {
+    wert["voices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            Some(Stimme {
+                id: v["voice_id"].as_str()?.to_string(),
+                name: v["name"].as_str()?.to_string(),
+                faktor: v["rate"].as_f64().unwrap_or(1.0),
+            })
+        })
+        .collect()
+}
+
 /// What `sekunden` of audio cost at Scribe.
 pub fn scribe_kosten_usd(sekunden: f64) -> f64 {
     sekunden / 3600.0 * SCRIBE_USD_JE_STUNDE
@@ -98,7 +131,7 @@ impl std::fmt::Debug for ElevenLabs {
 }
 
 /// A voice of the library, ready to speak.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stimme {
     pub id: String,
     pub name: String,
@@ -153,11 +186,42 @@ impl ElevenLabs {
     /// Finds a voice of the library by its name, with the multiplier it costs. The caller keeps
     /// the result; the ID does not change.
     pub async fn stimme_suchen(&self, name: &str) -> Result<Stimme, HttpFehler> {
-        let url = reqwest::Url::parse_with_params(
-            &self.url("/v1/shared-voices"),
-            &[("search", name), ("page_size", "10")],
-        )
-        .map_err(|e| HttpFehler::Einrichtung(e.to_string()))?;
+        let wert = self
+            .bibliothek(&[("search", name), ("page_size", "10")])
+            .await?;
+        let gesucht = name.to_lowercase();
+        let stimmen = stimmen_aus(&wert);
+        // Names repeat in the shared library: an exact match before one that only contains it.
+        let genau = stimmen
+            .iter()
+            .position(|v| v.name.to_lowercase() == gesucht);
+        let teil = || {
+            stimmen
+                .iter()
+                .position(|v| v.name.to_lowercase().contains(&gesucht))
+        };
+        genau
+            .or_else(teil)
+            .map(|i| stimmen[i].clone())
+            .ok_or_else(|| HttpFehler::Anfrage {
+                status: 404,
+                meldung: format!(
+                    "Die Stimme „{name}“ gibt es in der Bibliothek von ElevenLabs nicht."
+                ),
+            })
+    }
+
+    /// Voices of the library for a language (ISO 639-1), to choose from (#1331).
+    pub async fn stimmen_liste(&self, sprache: &str) -> Result<Vec<Stimme>, HttpFehler> {
+        let wert = self
+            .bibliothek(&[("language", sprache), ("page_size", "30")])
+            .await?;
+        Ok(stimmen_aus(&wert))
+    }
+
+    async fn bibliothek(&self, abfrage: &[(&str, &str)]) -> Result<Value, HttpFehler> {
+        let url = reqwest::Url::parse_with_params(&self.url("/v1/shared-voices"), abfrage)
+            .map_err(|e| HttpFehler::Einrichtung(e.to_string()))?;
         let antwort = self
             .http
             .get(url)
@@ -171,30 +235,7 @@ impl ElevenLabs {
             .text()
             .await
             .map_err(|e| HttpFehler::Netz(e.without_url().to_string()))?;
-        let wert: Value = serde_json::from_str(&text).unwrap_or_default();
-        let gesucht = name.to_lowercase();
-        wert["voices"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|v| {
-                v["name"]
-                    .as_str()
-                    .is_some_and(|n| n.to_lowercase().contains(&gesucht))
-            })
-            .and_then(|v| {
-                Some(Stimme {
-                    id: v["voice_id"].as_str()?.to_string(),
-                    name: v["name"].as_str()?.to_string(),
-                    faktor: v["rate"].as_f64().unwrap_or(1.0),
-                })
-            })
-            .ok_or_else(|| HttpFehler::Anfrage {
-                status: 404,
-                meldung: format!(
-                    "Die Stimme „{name}“ gibt es in der Bibliothek von ElevenLabs nicht."
-                ),
-            })
+        Ok(serde_json::from_str(&text).unwrap_or_default())
     }
 
     async fn verbinde(&self, pfad: &str) -> Result<(WsSenke, WsQuelle), HttpFehler> {
@@ -532,6 +573,79 @@ pub(crate) fn ws_netz(e: WsError) -> HttpFehler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stimme(id: &str, name: &str) -> Stimme {
+        Stimme {
+            id: id.into(),
+            name: name.into(),
+            faktor: 2.0,
+        }
+    }
+
+    #[test]
+    fn his_choice_is_spoken_by_its_stored_id_and_an_empty_one_is_the_default() {
+        let anna = stimme("id-anna", "Anna");
+        let tom = stimme("id-tom", "Tom");
+        let leer = stimme(" ", "Tom");
+        assert_eq!(
+            stimme_gewaehlt(None, Some(&anna), Some(&tom)),
+            (Ok(&anna), "de")
+        );
+        assert_eq!(
+            stimme_gewaehlt(Some("eng"), Some(&anna), Some(&tom)),
+            (Ok(&tom), "en")
+        );
+        assert_eq!(
+            stimme_gewaehlt(Some("en"), None, Some(&leer)),
+            (Err(STIMME_ENGLISCH), "en")
+        );
+        assert_eq!(
+            stimme_gewaehlt(Some("de"), None, Some(&tom)),
+            (Err(STIMME_DEUTSCH), "de")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_finds_its_exact_voice_before_one_that_only_contains_it() {
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut l, _) = hoerer.accept().await.unwrap();
+            let mut puffer = [0u8; 4096];
+            let _ = l.read(&mut puffer).await.unwrap();
+            let body = r#"{"voices":[{"voice_id":"x","name":"Annabelle","rate":3.0},{"voice_id":"a","name":"Anna","rate":1.5}]}"#;
+            let antwort = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            l.write_all(antwort.as_bytes()).await.unwrap();
+        });
+        let konfig = ElevenLabsKonfig {
+            basis_url: format!("http://{adresse}"),
+        };
+        let client = ElevenLabs::neu("k", konfig).unwrap();
+        let s = client.stimme_suchen("Anna").await.unwrap();
+        assert_eq!((s.id.as_str(), s.faktor), ("a", 1.5));
+    }
+
+    #[test]
+    fn the_list_keeps_the_order_and_skips_voices_without_id_or_name() {
+        let wert = serde_json::json!({"voices": [
+            {"voice_id": "a", "name": "Anna", "rate": 2.0},
+            {"name": "ohne Kennung"},
+            {"voice_id": "b", "name": "Bert"},
+        ]});
+        let namen: Vec<_> = stimmen_aus(&wert)
+            .into_iter()
+            .map(|s| (s.name, s.faktor))
+            .collect();
+        assert_eq!(
+            namen,
+            [("Anna".to_string(), 2.0), ("Bert".to_string(), 1.0)]
+        );
+        assert!(stimmen_aus(&serde_json::json!({})).is_empty());
+    }
     use tokio::net::TcpListener;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 

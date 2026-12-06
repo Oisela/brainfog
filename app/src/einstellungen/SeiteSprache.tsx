@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
   gemerkteFachwoerter,
+  gemerkteKetteStimmen,
   gemerkterHoerenWeg,
   merkeFachwoerter,
+  merkeKetteStimmen,
   merkeHoerenWeg,
   modellAbbruch,
   modellLaden,
@@ -12,7 +14,10 @@ import {
   stimmeGrenzeSetzen,
   stimmeKosten,
   stimmeProbe,
+  stimmenListe,
+  type BibliothekStimme,
   type HoerenWeg,
+  type KetteStimmen,
   type SpracheStand,
   type StimmeKosten,
 } from "../sprache/api";
@@ -64,12 +69,14 @@ const UNTERBRECHEN_WAHL: readonly { id: Unterbrechen; titel: string }[] = [
 const STIMME_PROBEN = [
   {
     sprache: "de" as const,
-    zeile: "Deutsch: Helmut Stieglbauer",
+    zeile: "Deutsch",
+    standard: "Helmut Stieglbauer",
     satz: "Hallo, ich bin deine Lernstimme auf Deutsch.",
   },
   {
     sprache: "en" as const,
-    zeile: "Englisch: Michael C. Vincent",
+    zeile: "Englisch",
+    standard: "Michael C. Vincent",
     satz: "Hello, I am your study voice in English.",
   },
 ];
@@ -119,6 +126,8 @@ export interface StimmeApi {
   probe: typeof stimmeProbe;
   kosten: typeof stimmeKosten;
   grenzeSetzen: typeof stimmeGrenzeSetzen;
+  /** Voices of the ElevenLabs library to choose from; without it only the default is offered. */
+  liste?: typeof stimmenListe;
 }
 
 const TAURI: Api = { stand: spracheStand, laden: modellLaden, abbruch: modellAbbruch, waehlen: modellWaehlen };
@@ -127,6 +136,7 @@ const TAURI_STIMME: StimmeApi = {
   probe: stimmeProbe,
   kosten: stimmeKosten,
   grenzeSetzen: stimmeGrenzeSetzen,
+  liste: stimmenListe,
 };
 
 /** Local speech recognition, voices with sample, live mode rules, and voice monthly limits. */
@@ -150,6 +160,8 @@ export function SeiteSprache({
 
   const [probeLaeuft, setProbeLaeuft] = useState<"de" | "en" | null>(null);
   const [probeFehler, setProbeFehler] = useState<Partial<Record<"de" | "en", string>>>({});
+  const [ketteStimmen, setKetteStimmen] = useState<KetteStimmen>(() => gemerkteKetteStimmen());
+  const [angebot, setAngebot] = useState<Partial<Record<"de" | "en", BibliothekStimme[]>>>({});
 
   const [anfang] = useState(() => gemerkteRegeln());
   const [geduld, setGeduld] = useState<Geduld>(anfang?.geduld ?? STANDARD_REGELN.geduld);
@@ -208,6 +220,28 @@ export function SeiteSprache({
       lebt = false;
     };
   }, [stimme]);
+
+  // The library is asked once per visit; without a key or network only the default stays.
+  useEffect(() => {
+    let lebt = true;
+    for (const sprache of ["de", "en"] as const) {
+      stimme.liste?.(sprache).then(
+        (namen) => lebt && setAngebot((a) => ({ ...a, [sprache]: namen })),
+        () => {},
+      );
+    }
+    return () => {
+      lebt = false;
+    };
+  }, [stimme]);
+
+  function waehleStimme(sprache: "de" | "en", id: string) {
+    const liste = [...(ketteStimmen[sprache] ? [ketteStimmen[sprache]] : []), ...(angebot[sprache] ?? [])];
+    const neu = { ...ketteStimmen, [sprache]: liste.find((s) => s.id === id) };
+    setKetteStimmen(neu);
+    merkeKetteStimmen(neu);
+    melde(`kette-stimme-${sprache}`);
+  }
 
   async function waehle(variante: string) {
     setFehler(null);
@@ -469,6 +503,24 @@ export function SeiteSprache({
               )}
             </div>
             <div className="einstellung-wert">
+              <GespeichertMarke zeile={`kette-stimme-${p.sprache}`} />
+              <select
+                aria-label={`Stimme ${p.zeile}`}
+                value={ketteStimmen[p.sprache]?.id ?? ""}
+                onChange={(e) => waehleStimme(p.sprache, e.target.value)}
+                data-testid={`sprache-stimme-${p.sprache}`}
+              >
+                <option value="">{p.standard}</option>
+                {/* A chosen voice stays in the list even when the library does not send it this time. */}
+                {[...(ketteStimmen[p.sprache] ? [ketteStimmen[p.sprache]!] : []), ...(angebot[p.sprache] ?? [])]
+                  .filter((s, i, alle) => s.name !== p.standard && alle.findIndex((t) => t.id === s.id) === i)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {/* A library voice can cost more than the default. */}
+                      {s.faktor !== 1 ? `${s.name} (×${String(s.faktor).replace(".", ",")})` : s.name}
+                    </option>
+                  ))}
+              </select>
               <button
                 type="button"
                 disabled={probeLaeuft === p.sprache}
@@ -546,7 +598,7 @@ export function SeiteSprache({
               Stimme (Gemini Live)
             </label>
             <span className="einstellung-beschreibung">
-              Gilt beim nächsten Live-Gespräch mit Gemini. Die Kette hat je Sprache nur eine Stimme (oben).
+              Gilt beim nächsten Live-Gespräch mit Gemini. Die Stimmen der Kette wählst du oben.
             </span>
           </div>
           <div className="einstellung-wert">
