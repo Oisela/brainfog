@@ -228,6 +228,108 @@ pub fn aufnehmen(
     }
 }
 
+/// Reads the sound back for the text (VL4), a window at a time: two hours as numbers would take
+/// half a gigabyte, so the file is read in pieces of a megabyte and decoded block by block.
+pub struct Leser {
+    datei: File,
+    pfad: PathBuf,
+    puffer: Vec<u8>,
+    info: StreamInfo,
+    /// Samples read so far, from the start of the file.
+    position: usize,
+    ende: bool,
+}
+
+const LESEN: usize = 1 << 20;
+
+impl Leser {
+    pub fn oeffnen(pfad: &Path) -> Result<Self> {
+        let datei = File::open(pfad).map_err(io(pfad))?;
+        let mut l = Leser {
+            datei,
+            pfad: pfad.to_path_buf(),
+            puffer: Vec::new(),
+            info: stream_info(0)?,
+            position: 0,
+            ende: false,
+        };
+        let kopf_len = kopf(0)?.len();
+        while l.puffer.len() < kopf_len && l.nachladen()? {}
+        if l.puffer.get(..4) != Some(b"fLaC") {
+            return Err(fehler("Die Datei ist kein FLAC dieser App."));
+        }
+        l.puffer.drain(..kopf_len.min(l.puffer.len()));
+        Ok(l)
+    }
+
+    fn nachladen(&mut self) -> Result<bool> {
+        use std::io::Read;
+        if self.ende {
+            return Ok(false);
+        }
+        let alt = self.puffer.len();
+        self.puffer.resize(alt + LESEN, 0);
+        let n = self
+            .datei
+            .read(&mut self.puffer[alt..])
+            .map_err(io(&self.pfad))?;
+        self.puffer.truncate(alt + n);
+        self.ende = n == 0;
+        Ok(n > 0)
+    }
+
+    /// The next block, or `None` at the end (or where a crash cut the file).
+    fn block(&mut self) -> Result<Option<Frame>> {
+        loop {
+            let ergebnis = match parser::frame::<()>(&self.info, true)(&self.puffer) {
+                Ok((rest, frame)) => Ok((self.puffer.len() - rest.len(), frame)),
+                Err(nom::Err::Incomplete(_)) => Err(true),
+                Err(_) => Err(false),
+            };
+            match ergebnis {
+                Ok((gelesen, frame)) => {
+                    self.puffer.drain(..gelesen);
+                    self.position += frame.block_size();
+                    return Ok(Some(frame));
+                }
+                Err(true) if self.nachladen()? => {}
+                Err(_) => return Ok(None),
+            }
+        }
+    }
+
+    /// Skips to `sekunde` without decoding (to the block it falls into).
+    pub fn ab(&mut self, sekunde: u32) -> Result<()> {
+        let ziel = sekunde as usize * RATE as usize;
+        while self.position + BLOCK <= ziel {
+            if self.block()?.is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Up to `sekunden` of sound from where the reader stands, with its first sample counted
+    /// from the start of the recording. `None` at the end.
+    pub fn fenster(&mut self, sekunden: u32) -> Result<Option<(usize, Vec<f32>)>> {
+        use flacenc::component::Decode;
+        let start = self.position;
+        let max = sekunden as usize * RATE as usize;
+        let mut proben = Vec::with_capacity(max.min(1 << 22));
+        while proben.len() < max {
+            match self.block()? {
+                Some(f) => proben.extend(
+                    f.decode()
+                        .into_iter()
+                        .map(|p| p as f32 / f32::from(i16::MAX)),
+                ),
+                None => break,
+            }
+        }
+        Ok((!proben.is_empty()).then_some((start, proben)))
+    }
+}
+
 /// Recordings a crash left behind: IDs of `<id>.flac.teil` in `ordner`, oldest first.
 pub fn angefangene(ordner: &Path) -> Result<Vec<Id>> {
     let eintraege = match std::fs::read_dir(ordner) {

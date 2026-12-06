@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { gemerkterTextWeg, vorlesungText } from "./text";
 
 /**
  * Recording a lecture (VL3). The recording itself runs in the shell, written to disk while it
@@ -45,7 +46,8 @@ export interface VorlesungApi {
   start(fach: string): Promise<AufnahmeStand>;
   stand(): Promise<AufnahmeStand | null>;
   pause(an: boolean): Promise<AufnahmeStand>;
-  stopp(): Promise<unknown>;
+  /** Gives the lecture: its ID starts the text. */
+  stopp(): Promise<{ id: string } | null>;
   angefangene(): Promise<Angefangen[]>;
   retten(id: string): Promise<unknown>;
   marker(was: MarkerWas, text?: string): Promise<Marker>;
@@ -86,7 +88,10 @@ export function uhr(sekunden: number): string {
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000) {
+/** After a stop the text is written right away, the way he chose (VL4). */
+const textStarten = (id: string) => vorlesungText.start(id, gemerkterTextWeg());
+
+export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: (id: string) => unknown = textStarten) {
   let z: VorlesungZustand = { stand: null, angefangene: [], meldung: null, marker: [], fenster: false };
   const hoerer = new Set<() => void>();
   let uhrId: ReturnType<typeof setInterval> | null = null;
@@ -152,8 +157,9 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000) {
     async stopp() {
       stoppeUhr();
       try {
-        await api.stopp();
+        const v = await api.stopp();
         setze({ stand: null, meldung: null, marker: [], fenster: false });
+        if (v?.id) void nachStopp(v.id);
       } catch (e) {
         setze({ stand: null, meldung: text(e), marker: [], fenster: false });
       }

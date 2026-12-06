@@ -11,7 +11,7 @@ function api() {
     start: vi.fn(async (_fach: string) => stand()),
     stand: vi.fn(async (): Promise<AufnahmeStand | null> => stand({ sekunden: a.sek })),
     pause: vi.fn(async (an: boolean) => stand({ sekunden: a.sek, pausiert: an })),
-    stopp: vi.fn(async (): Promise<unknown> => ({})),
+    stopp: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "01M6" })),
     angefangene: vi.fn(async () => [{ id: "01M5", titel: "VO 02 · 30.11." }]),
     retten: vi.fn(async (_id: string): Promise<unknown> => ({})),
     marker: vi.fn(async (was: MarkerWas, text?: string): Promise<Marker> => ({ id: `M${a.sek}`, was, sekunde: a.sek, text: text ?? "" })),
@@ -33,7 +33,8 @@ describe("vorlesungAufnahme", () => {
 
   it("follows the running recording every second, pauses and stops", async () => {
     const a = api();
-    const v = bauVorlesungAufnahme(a);
+    const nach = vi.fn();
+    const v = bauVorlesungAufnahme(a, 1000, nach);
     await v.start("F1");
     expect(a.start).toHaveBeenCalledWith("F1");
     a.sek = 2;
@@ -45,6 +46,8 @@ describe("vorlesungAufnahme", () => {
     await v.stopp();
     expect(a.stopp).toHaveBeenCalled();
     expect(v.zustand().stand).toBeNull();
+    // VL4: the text is started for the lecture right after the stop.
+    expect(nach).toHaveBeenCalledWith("01M6");
     const vorher = a.stand.mock.calls.length;
     await vi.advanceTimersByTimeAsync(3000);
     expect(a.stand.mock.calls.length).toBe(vorher);
@@ -90,7 +93,7 @@ describe("vorlesungAufnahme", () => {
     const a = api();
     a.stand.mockResolvedValue(stand({ abgebrochen: true }));
     a.stopp.mockRejectedValue("Kein Platz mehr auf der Platte.");
-    const v = bauVorlesungAufnahme(a);
+    const v = bauVorlesungAufnahme(a, 1000, vi.fn());
     await v.pruefe();
     await vi.waitFor(() => expect(v.zustand().meldung).toBe("Kein Platz mehr auf der Platte."));
     expect(v.zustand().stand).toBeNull();

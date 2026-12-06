@@ -11,6 +11,7 @@ import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { AufnahmeFenster } from "../vorlesung/VorlesungAufnehmen";
+import { dollar, prozent, vorlesungText } from "../vorlesung/text";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
 
@@ -183,6 +184,106 @@ function Vorlesung() {
   );
 }
 
+/**
+ * The text of a lecture (VL4): how far it is, stop; stopped half way, go on; done on the device,
+ * Scribe with its price asked first. Seen from every page like the recording.
+ */
+function VorlesungText() {
+  const z = useSyncExternalStore(vorlesungText.abonniere, vorlesungText.zustand);
+  useEffect(() => void vorlesungText.pruefe(), []);
+  const s = z.stand;
+  if (z.frage) {
+    const p = z.frage.preis;
+    const ueber = p.ausgegeben_usd + p.usd > p.grenze_usd;
+    return (
+      <span className="kopf-lauf" role="group" aria-label="Mit Scribe schreiben" data-testid="status-text-scribe">
+        <span role="status">
+          {ueber
+            ? `Scribe kostet ${dollar(p.usd)}, das Monatslimit (${dollar(p.grenze_usd)}) reicht nicht.`
+            : `Mit Scribe schreiben für ${dollar(p.usd)}${p.fachwoerter > 0 ? ` (mit ${p.fachwoerter} Fachwörtern)` : ""}?`}
+        </span>
+        {!ueber && (
+          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.start(z.frage!.id, "scribe")}>
+            Ja
+          </button>
+        )}
+        <button type="button" className="kopf-aufnahme-stopp" onClick={() => vorlesungText.verwirf()}>
+          {ueber ? "Schließen" : "Nein"}
+        </button>
+      </span>
+    );
+  }
+  if (z.meldung) {
+    return (
+      <button type="button" className="kopf-lauf" data-art="wartet" title="Schließen" onClick={() => vorlesungText.verwirf()}>
+        <span role="alert">{z.meldung}</span>
+      </button>
+    );
+  }
+  if (s) {
+    const halb = s.fertig && s.bis < s.dauer;
+    const wo = s.fehler
+      ? s.fehler
+      : !s.fertig
+        ? s.weg === "scribe"
+          ? "Scribe schreibt den Text …"
+          : `Text ${prozent(s.bis, s.dauer)} %`
+        : halb
+          ? `Text angehalten bei ${prozent(s.bis, s.dauer)} %`
+          : "Text fertig";
+    return (
+      <span className="kopf-lauf" role="group" aria-label="Text der Vorlesung" data-testid="status-text" data-art={s.fertig && !halb && !s.fehler ? "bereit" : undefined}>
+        {!s.fertig && <span className="dreht" aria-hidden="true" />}
+        <span role="status">
+          {s.titel}: {wo}
+        </span>
+        {!s.fertig && (
+          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.abbrechen()}>
+            Abbrechen
+          </button>
+        )}
+        {s.fertig && halb && s.weg === "lokal" && !s.fehler && (
+          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.start(s.id, "lokal")}>
+            Weiter
+          </button>
+        )}
+        {s.fertig && !halb && !s.fehler && s.weg === "lokal" && (
+          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.fragScribe(s.id)}>
+            Mit Scribe neu schreiben
+          </button>
+        )}
+        {s.fertig && (
+          <button type="button" className="kopf-aufnahme-stopp" title="Aus der Leiste nehmen" onClick={() => void vorlesungText.schliessen()}>
+            OK
+          </button>
+        )}
+      </span>
+    );
+  }
+  return (
+    <>
+      {z.offen.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          className="kopf-lauf"
+          data-art="wartet"
+          data-testid="status-text-offen"
+          title="Der Text wird dort weitergeschrieben, wo er stehen geblieben ist."
+          onClick={(e) => {
+            void vorlesungText.start(o.id, "lokal");
+            loseFokus(e);
+          }}
+        >
+          <span role="status">
+            {o.titel}: Text weiterschreiben ({prozent(o.bis, o.dauer)} %)
+          </span>
+        </button>
+      ))}
+    </>
+  );
+}
+
 /** Live mode on (LI1): seen from every page, and a click ends it. */
 function Live() {
   const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
@@ -220,6 +321,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
       <Live />
       <Aufnahme />
       <Vorlesung />
+      <VorlesungText />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { vorlesungHeute } from "../api";
+import { lektionFenster } from "../brett/lektion";
 import type { VorlesungHeute as Daten } from "../../../typen/VorlesungHeute";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { useNachVerlauf } from "./nachVerlauf";
@@ -11,7 +12,8 @@ const kontext = (fach: string | null) => ({ ansicht: "heute" as const, fach, bla
 
 /**
  * KW12, evening on Home: today's lecture as the core ordered it, at most three points with one
- * line each. A click starts the lesson on it; without his answer the card only asks. Shows
+ * line each. A click opens the lesson window on it (start page, the Cortex folder of his Fach and the topic as wish),
+ * so the lesson starts at once instead of a sentence to the tutor; without his answer the card only asks. Shows
  * nothing when the core has nothing to say (no answer needed that day, or an error).
  */
 export function VorlesungHeute() {
@@ -35,14 +37,18 @@ export function VorlesungHeute() {
   if (daten.punkte.length === 0) return null;
   return (
     <div className="heute-vorlesung" data-testid="vorlesung-heute">
-      <p>Heute in der Vorlesung</p>
+      <p>
+        Heute in der Vorlesung
+        <small data-testid="vorlesung-quelle"> ({daten.quelle === "aufnahme" ? "aus der Aufnahme" : "nach deiner Angabe"}
+        {daten.offene_marker > 0 ? `, ${daten.offene_marker} Marker offen` : ""})</small>
+      </p>
       <ul>
         {daten.punkte.map((p) => (
           <li key={p.thema}>
             <span>
               <strong>{p.titel}</strong>: {p.zeile}
             </span>
-            <button type="button" className="heute-schluss-knopf" onClick={() => void freiSteuerung.frage(`Starte die Lektion zu „${p.titel}“.`, kontext(p.fach))}>
+            <button type="button" className="heute-schluss-knopf" onClick={() => lektionFenster.oeffne({ cortex: p.cortex, was: p.titel, seite: "start" })}>
               Lektion starten
             </button>
           </li>

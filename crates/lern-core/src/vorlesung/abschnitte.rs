@@ -139,6 +139,9 @@ pub fn auftrag(vault: &Vault, id: Id, heute: NaiveDate) -> ki::Result<Auftrag> {
     if vorlesung.stuecke.is_empty() {
         return Err(abgelehnt("Die Vorlesung hat noch keinen Text.").into());
     }
+    if vorlesung.text_bis.is_some() {
+        return Err(abgelehnt("Der Text der Vorlesung ist noch nicht fertig geschrieben.").into());
+    }
     let themen: Vec<(String, String)> = stufen::themen(vault, heute, &vorlesung.fach)?
         .into_iter()
         .map(|t| (t.thema, t.titel))
