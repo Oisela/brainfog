@@ -184,6 +184,7 @@ export function PdfFenster({
   cortex,
   brett,
   onAusschnitt,
+  behalten,
   kopf,
   melden = true,
 }: {
@@ -213,6 +214,11 @@ export function PdfFenster({
    * pixels; `null` when he clicked the frame or took the keyboard.
    */
   onAusschnitt?: (stelle: PdfAusschnitt, punkt: { x: number; y: number } | null) => void;
+  /**
+   * Offers "Ausschnitt" to keep a frame instead of dragging it out (FX3, the cut-out of an exam
+   * task): a click on the frame, which reads `name`, hands over its page and place.
+   */
+  behalten?: { name: string; onRahmen: (seite: number, bereich: Bereich) => void };
   /** More switches at the end of the bar, so it stays one row (the sidebar's, F46). */
   kopf?: ReactNode;
   /** False when embedded in a whiteboard tile so it does not overwrite `wo_bin_ich`. */
@@ -432,6 +438,12 @@ export function PdfFenster({
   // A frame goes over once: the click that follows a drag may come while its text is still read.
   const abgegeben = useRef(false);
   const gewaehlt = schneiden ? auswahl : null;
+  // FX3: a part picked to frame turns the tool on, so he draws right away; done, it goes off again.
+  const behaltenName = behalten?.name;
+  useEffect(() => {
+    setSchneiden(behaltenName !== undefined);
+    setAuswahl(null);
+  }, [behaltenName]);
   // In shares of the page the plane lies on, which is the page under the pointer.
   const anteil = (e: PointerEvent): [number, number] => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -774,9 +786,9 @@ export function PdfFenster({
             <Schalter name="Stift" symbol="stift" an={werkzeug === "stift"} onClick={() => waehleWerkzeug("stift")} />
           </>
         )}
-        {onAusschnitt && (
+        {(onAusschnitt || behalten) && (
           <Schalter
-            name="Ausschnitt: eine Stelle einrahmen und aufs Whiteboard ziehen"
+            name={behalten ? "Ausschnitt: die Aufgabe einrahmen, dann auf den Rahmen klicken" : "Ausschnitt: eine Stelle einrahmen und aufs Whiteboard ziehen"}
             symbol="ausschnitt"
             an={schneiden}
             onClick={() => {
@@ -880,7 +892,20 @@ export function PdfFenster({
                       }}
                     />
                   )}
-                  {gewaehlt?.seite === n && (
+                  {gewaehlt?.seite === n && behalten && (
+                    <button
+                      type="button"
+                      className="pdf-auswahl"
+                      style={{ ...lage(gewaehlt.bereich), cursor: "pointer" }}
+                      onClick={() => {
+                        behalten.onRahmen(n, gewaehlt.bereich);
+                        setAuswahl(null);
+                      }}
+                    >
+                      {behalten.name}
+                    </button>
+                  )}
+                  {gewaehlt?.seite === n && !behalten && (
                     <button
                       type="button"
                       className="pdf-auswahl"

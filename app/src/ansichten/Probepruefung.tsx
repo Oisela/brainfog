@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog } from "../design/Dialog";
 import { useTutorBelegen } from "../tutor/frei/belegt";
 import {
+  ausschnittSetzen,
   korrekturKeyDa,
   korrekturVorschlaege,
   pdfStand,
@@ -170,10 +171,15 @@ function TeileNebenPdf({
   teile,
   seiten,
   onSeite,
+  rahmenNr,
+  onRahmenNr,
 }: {
   teile: Teilaufgabe[] | null;
   seiten: ReadonlyMap<string, TeilOrt>;
   onSeite: (seite: number) => void;
+  /** FX3: the part the next frame in the PDF is kept for; without `onRahmenNr` no frame can be set. */
+  rahmenNr?: string | null;
+  onRahmenNr?: (nr: string) => void;
 }) {
   if (!teile || teile.length === 0) return null;
   return (
@@ -187,6 +193,11 @@ function TeileNebenPdf({
             {seite !== undefined && (
               <button className="verweis klein" onClick={() => onSeite(seite)}>
                 Seite {seite}
+              </button>
+            )}
+            {onRahmenNr && (
+              <button className="verweis klein" aria-pressed={rahmenNr === t.nr} onClick={() => onRahmenNr(t.nr)}>
+                {t.ausschnitt ? "Rahmen ändern" : "Rahmen setzen"}
               </button>
             )}
           </li>
@@ -562,7 +573,28 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
       aktuell = false;
     };
   }, [verborgen, probe, phase]);
-  const teile = verborgen ? probeTeile : (pruefung?.teilaufgaben ?? null);
+  const rohTeile = verborgen ? probeTeile : (pruefung?.teilaufgaben ?? null);
+  // FX3: the frames he set in this sitting lie over the parts as they were read.
+  const [gesetzt, setGesetzt] = useState<ReadonlyMap<string, Pick<Teilaufgabe, "link" | "ausschnitt">>>(new Map());
+  const teile = useMemo(() => rohTeile?.map((t) => ({ ...t, ...gesetzt.get(t.nr) })) ?? null, [rohTeile, gesetzt]);
+  const [rahmenNr, setRahmenNr] = useState<string | null>(null);
+  // Never for an exam kept back: the core refuses it too.
+  const kannRahmen = pruefung !== null && !pruefung.unberuehrt && !verborgen;
+  async function setzeRahmen(seite: number, bereich: NonNullable<Teilaufgabe["ausschnitt"]>) {
+    if (!pruefung || !rahmenNr) return;
+    try {
+      const link = await ausschnittSetzen(pruefung.id, rahmenNr, seite, bereich);
+      setGesetzt((g) => new Map(g).set(rahmenNr, { link, ausschnitt: bereich }));
+      // The first frame would flip the view to the cut-outs, away from the PDF he is framing in.
+      setGanz(true);
+      // On to the next part without a frame, so a whole sheet goes in one pass.
+      const i = teile?.findIndex((t) => t.nr === rahmenNr) ?? -1;
+      setRahmenNr(teile?.slice(i + 1).find((t) => !t.ausschnitt)?.nr ?? null);
+      setFehler(null);
+    } catch (e) {
+      meldeFehler(e);
+    }
+  }
   const blattLink = pruefung?.link ?? teile?.find((t) => t.link)?.link ?? null;
 
   // Only a help: without an answer the exam runs on its task texts, as it always did.
@@ -879,8 +911,16 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                   teile={teile}
                   seiten={teilSeiten}
                   onSeite={(seite) => setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }))}
+                  rahmenNr={rahmenNr}
+                  onRahmenNr={kannRahmen ? (nr) => setRahmenNr((r) => (r === nr ? null : nr)) : undefined}
                 />
-                <PdfFenster datei={pdf.datei} seite={pdf.seite ?? 1} sprung={sprung} onFehler={setPdfFehler} />
+                <PdfFenster
+                  datei={pdf.datei}
+                  seite={pdf.seite ?? 1}
+                  sprung={sprung}
+                  onFehler={setPdfFehler}
+                  behalten={kannRahmen && rahmenNr ? { name: `als Aufgabe ${rahmenNr} speichern`, onRahmen: (seite, bereich) => void setzeRahmen(seite, bereich) } : undefined}
+                />
               </div>
             ) : (
               <Aufgabenliste pruefung={pruefung} teile={teile} />
