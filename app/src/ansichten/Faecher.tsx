@@ -657,29 +657,30 @@ export function FachAnsicht({
       )}
       {zeigeReiter === "stufen" && mitStufen && <StufenBalken themen={fach.themen} />}
 
-      {zeigeReiter === "themen" && (
-        <LektionenArchiv fach={fach.id} themen={bloecke ?? []} onGeaendert={() => setBlattStand((n) => n + 1)} />
-      )}
       {zeigeReiter === "themen" ? (
         bloecke ? (
-          <FachThemen
-            bloecke={bloecke}
-            start={start.thema}
-            onLernpfad={onLernpfad}
-            onAufgabe={(pruefung) => {
-              // shortcut: opens the sheet, not its part `nr`.
-              setBlattOffen(pruefung);
-              setTeilZiel(null);
-              setFachReiter("aufgaben");
-            }}
-            onBlatt={(pruefung) => {
-              setBlattOffen(pruefung);
-              setTeilZiel(null);
-              setFachReiter("aufgaben");
-            }}
-            onLesen={() => setFachReiter("lesen")}
-            onKarten={() => setFachReiter("karten")}
-          />
+          <>
+            <FachThemen
+              bloecke={bloecke}
+              start={start.thema}
+              onLernpfad={onLernpfad}
+              onAufgabe={(pruefung) => {
+                // shortcut: opens the sheet, not its part `nr`.
+                setBlattOffen(pruefung);
+                setTeilZiel(null);
+                setFachReiter("aufgaben");
+              }}
+              onBlatt={(pruefung) => {
+                setBlattOffen(pruefung);
+                setTeilZiel(null);
+                setFachReiter("aufgaben");
+              }}
+              onLesen={() => setFachReiter("lesen")}
+              onKarten={() => setFachReiter("karten")}
+            />
+            {/* UI3: the archive is the rarest step, so it comes after the topics. */}
+            <LektionenArchiv fach={fach.id} themen={bloecke} onGeaendert={() => setBlattStand((n) => n + 1)} />
+          </>
         ) : bloeckeFehler ? (
           <p className="klein fehler" role="alert">
             Die Themen konnten nicht gelesen werden: {bloeckeFehler}

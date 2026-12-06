@@ -90,6 +90,14 @@ pub enum Ereignis {
         richtig: String,
         versuche: u32,
         loesung_gezeigt: bool,
+        /// Put in by the coach in the stage „Schnell“ (SW2), not by his own hand: „Üben“ counts it
+        /// apart. Missing in older lines.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        schnell: bool,
+    },
+    /// He switched the stage „Schnell“ on for this text (SW2): from here the coach corrects itself.
+    SchnellAn {
+        notiz: Id,
     },
     Ueberdacht {
         notiz: Id,
@@ -155,7 +163,7 @@ fn pruefe(e: &Ereignis) -> Result<()> {
                 return fehler("the word is empty");
             }
         }
-        Ereignis::Sitzung { .. } | Ereignis::Ueberdacht { .. } => {}
+        Ereignis::Sitzung { .. } | Ereignis::Ueberdacht { .. } | Ereignis::SchnellAn { .. } => {}
     }
     Ok(())
 }
@@ -242,35 +250,43 @@ pub struct UebWort {
     pub richtig: String,
     pub mal: u32,
     pub mit_loesung: u32,
+    /// How often the coach put it right itself in the stage „Schnell“; not in `mal` (SW2).
+    pub schnell: u32,
 }
 
 fn ueben_aus(ereignisse: &[Ereignis]) -> Vec<UebWort> {
-    let mut je: HashMap<(String, String), (u32, u32)> = HashMap::new();
+    let mut je: HashMap<(String, String), (u32, u32, u32)> = HashMap::new();
     for e in ereignisse {
         if let Ereignis::Schreibfehler {
             falsch,
             richtig,
             loesung_gezeigt,
+            schnell,
             ..
         } = e
         {
             let z = je.entry((normal(falsch), normal(richtig))).or_default();
-            z.0 += 1;
-            z.1 += u32::from(*loesung_gezeigt);
+            if *schnell {
+                z.2 += 1;
+            } else {
+                z.0 += 1;
+                z.1 += u32::from(*loesung_gezeigt);
+            }
         }
     }
     let mut out: Vec<UebWort> = je
         .into_iter()
-        .map(|((falsch, richtig), (mal, mit_loesung))| UebWort {
+        .map(|((falsch, richtig), (mal, mit_loesung, schnell))| UebWort {
             falsch,
             richtig,
             mal,
             mit_loesung,
+            schnell,
         })
         .collect();
     out.sort_by(|a, b| {
-        (b.mal, b.mit_loesung)
-            .cmp(&(a.mal, a.mit_loesung))
+        (b.mal, b.mit_loesung, b.schnell)
+            .cmp(&(a.mal, a.mit_loesung, a.schnell))
             .then_with(|| a.falsch.cmp(&b.falsch))
             .then_with(|| a.richtig.cmp(&b.richtig))
     });
@@ -317,6 +333,7 @@ mod tests {
             richtig: richtig.into(),
             versuche: 1,
             loesung_gezeigt: loesung,
+            schnell: false,
         }
     }
 
@@ -457,16 +474,39 @@ mod tests {
                     falsch: "Rythmus".into(),
                     richtig: "Rhythmus".into(),
                     mal: 2,
-                    mit_loesung: 1
+                    mit_loesung: 1,
+                    schnell: 0
                 },
                 UebWort {
                     falsch: "Stopuhr".into(),
                     richtig: "Stoppuhr".into(),
                     mal: 1,
-                    mit_loesung: 0
+                    mit_loesung: 0,
+                    schnell: 0
                 },
             ]
         );
+    }
+
+    /// SW2: a word the coach put right in the stage „Schnell“ is counted apart, not as his own
+    /// mistake; the switch itself is logged, and older lines without `schnell` still read.
+    #[test]
+    fn words_put_right_in_the_fast_stage_count_apart() {
+        let (_d, v) = vault();
+        let notiz = Id::new();
+        eintragen(&v, &Ereignis::SchnellAn { notiz }).unwrap();
+        eintragen(&v, &fehler("Stopuhr", "Stoppuhr", false)).unwrap();
+        let mut schnell = fehler("Stopuhr", "Stoppuhr", true);
+        if let Ereignis::Schreibfehler { schnell: s, .. } = &mut schnell {
+            *s = true;
+        }
+        eintragen(&v, &schnell).unwrap();
+        let z = zeilen(&v);
+        assert_eq!(z[0]["art"], "schnell_an");
+        assert!(!z[1].contains_key("schnell"), "only set when true");
+        assert_eq!(z[2]["schnell"], true);
+        let u = ueben(&v).unwrap();
+        assert_eq!((u[0].mal, u[0].mit_loesung, u[0].schnell), (1, 0, 1));
     }
 
     #[test]

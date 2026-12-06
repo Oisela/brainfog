@@ -242,3 +242,11 @@
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* UI3: the choice of a learning resource stands apart from its name. */
+.lernmittel-liste li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}

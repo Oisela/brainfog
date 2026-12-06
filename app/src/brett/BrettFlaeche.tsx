@@ -21,7 +21,7 @@ import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
-import { beobachteWeg, istFern } from "./fern";
+import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
@@ -181,7 +181,7 @@ export function BrettFlaeche({
 
   const zeige = useCallback(
     (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
-      const auswahl = ids ? [...ids].map((id) => k.get(id)).filter((x): x is Kiste => !!x) : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : [])];
+      const auswahl = ids ? [...ids].map((id) => k.get(id)).filter((x): x is Kiste => !!x) : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : []), ...wegPlaetze(welt.current)];
       const ziel = huelle(auswahl) ?? huelle(k.values());
       const frei = groesse();
       const neu = ziel && kamera(ziel, frei.b, frei.h);
@@ -1296,8 +1296,9 @@ export function BrettFlaeche({
         />
         <div
           ref={welt}
-          className={`brett-welt${gleitet ? " gleitet" : ""}${istFern(kam.k) ? " fern" : ""}`}
-          style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})` }}
+          className={`brett-welt${gleitet ? " gleitet" : ""}${istFern(kam.k) ? " fern" : ""}${istUeberblick(kam.k) ? " ueberblick" : ""}`}
+          // --kam-k: labels of the lesson's way grow against the zoom in the overview (weg.css, UI1).
+          style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})`, ["--kam-k" as string]: kam.k }}
         >
           {/* Under the tiles, measured like the connections: a sketch's frame takes what lies at it. */}
           {skizzenRahmen.map(({ id, kiste }) => {

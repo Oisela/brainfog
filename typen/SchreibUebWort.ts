@@ -4,4 +4,8 @@
  * A word to practise: how it was written, how it is right, how often, and how often only with
  * the solution shown.
  */
-export type SchreibUebWort = { falsch: string, richtig: string, mal: number, mit_loesung: number, };
+export type SchreibUebWort = { falsch: string, richtig: string, mal: number, mit_loesung: number, 
+/**
+ * How often the coach put it right itself in the stage „Schnell“; not in `mal` (SW2).
+ */
+schnell: number, };

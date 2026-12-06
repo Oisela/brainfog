@@ -947,7 +947,7 @@ pub struct JeProf {
     pub ohne_prof: usize,
 }
 
-/// The names of an examiner field („Pichler, Sepiol“, „Pichler und Sepiol“), as written.
+/// The names of an examiner field („Beispiel, Muster“, „Beispiel und Muster“), as written.
 fn prof_namen(feld: &str) -> Vec<String> {
     feld.split([',', ';', '/', '&'])
         .flat_map(|t| t.split(" und "))
@@ -1699,35 +1699,35 @@ Text
             p
         };
         let a = mit(
-            "Pichler",
+            "Beispiel",
             "2023-01-10",
             vec![teil("1", 20.0, Some("Grenzwerte"))],
         );
         let b = mit(
-            "Pichler, Sepiol",
+            "Beispiel, Muster",
             "2024-01-10",
             vec![teil("1", 10.0, Some("Reihen"))],
         );
         let mut c = mit(
-            "sepiol",
+            "muster",
             "2025-01-10",
             vec![teil("1", 40.0, Some("Geheim"))],
         );
         (c.unberuehrt, c.max) = (true, Some(50.0));
-        let mut ki = mit("Pichler", "2025-02-01", vec![teil("1", 99.0, Some("KI"))]);
+        let mut ki = mit("Beispiel", "2025-02-01", vec![teil("1", 99.0, Some("KI"))]);
         ki.art = Art::KiProbe;
         let ohne = pr(
             Art::Pruefung,
             Some("2022-01-10"),
             vec![teil("1", 5.0, None)],
         );
-        let j = je_prof(&[a, b, c, ki, ohne], Some("Sepiol"));
-        assert_eq!(j.naechster.as_deref(), Some("Sepiol"));
+        let j = je_prof(&[a, b, c, ki, ohne], Some("Muster"));
+        assert_eq!(j.naechster.as_deref(), Some("Muster"));
         assert_eq!(j.ohne_prof, 1);
         let namen: Vec<_> = j.profs.iter().map(|p| p.prof.as_str()).collect();
         assert_eq!(
             namen,
-            ["Sepiol", "Pichler"],
+            ["Muster", "Beispiel"],
             "the examiner now first, as first spelt"
         );
         let (s, p) = (&j.profs[0], &j.profs[1]);
@@ -2037,18 +2037,18 @@ Text mit --- im Körper
     #[test]
     fn reads_titel_quelle_link_and_prof() {
         let p = Pruefung::from_document(&with(
-            "art: pruefung\nprof: Pichler\nquelle: Echte Prüfung\nlink: alt.pdf#page=47\n\
+            "art: pruefung\nprof: Beispiel\nquelle: Echte Prüfung\nlink: alt.pdf#page=47\n\
              teilaufgaben:\n  - nr: I\n    punkte: 10\n    titel: Fermigas\n    link: alt.pdf#page=48",
         ))
         .unwrap();
-        assert_eq!(p.prof.as_deref(), Some("Pichler"));
+        assert_eq!(p.prof.as_deref(), Some("Beispiel"));
         assert_eq!(p.quelle.as_deref(), Some("Echte Prüfung"));
         assert_eq!(p.link.as_deref(), Some("alt.pdf#page=47"));
         let t = &p.teilaufgaben[0];
         assert_eq!(t.titel.as_deref(), Some("Fermigas"));
         assert_eq!(t.link.as_deref(), Some("alt.pdf#page=48"));
         assert_eq!(t.quelle, None);
-        assert_eq!(PruefungKurz::from(&p).prof.as_deref(), Some("Pichler"));
+        assert_eq!(PruefungKurz::from(&p).prof.as_deref(), Some("Beispiel"));
         assert_eq!(p.hilfsmittel, None);
     }
 
@@ -2087,10 +2087,10 @@ Text mit --- im Körper
     #[test]
     fn display_fields_never_break_a_hand_written_exam() {
         let p = Pruefung::from_document(&with(
-            "art: pruefung\nprof: [Pichler, Sepiol]\nlink: {a: 1}\nquelle: 2019",
+            "art: pruefung\nprof: [Beispiel, Muster]\nlink: {a: 1}\nquelle: 2019",
         ))
         .unwrap();
-        assert_eq!(p.prof.as_deref(), Some("Pichler, Sepiol"));
+        assert_eq!(p.prof.as_deref(), Some("Beispiel, Muster"));
         assert_eq!(p.link, None);
         assert_eq!(p.quelle.as_deref(), Some("2019"));
     }

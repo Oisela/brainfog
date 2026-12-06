@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Checkin } from "./Checkin";
-import { FAECHER, fakeApi, punkt } from "./testhilfe";
+import { FAECHER, fakeApi, punkt, WOCHE } from "./testhilfe";
 
 let root: Root | null = null;
 let wurzel: HTMLElement;
@@ -44,6 +44,14 @@ describe("Check-in (0.8.20, S1)", () => {
     expect(wurzel.textContent).toContain("Blatt 9 abgeben · 2 von 4 Aufgaben fertig");
     expect(wurzel.textContent).not.toContain("Längst vorbei");
     expect(wurzel.querySelector('[data-testid="checkin-notiz"]')!.textContent).toContain("Kommutator noch einmal ansehen.");
+  });
+
+  it("writes half learning days with a comma, as on Home (UI3)", async () => {
+    const { api } = fakeApi();
+    api.woche = async () => ({ ...WOCHE, verfuegbar_lerntage: 5.5 });
+    await zeige(api);
+    expect(wurzel.textContent).toContain("5,5 Lerntage");
+    expect(wurzel.textContent).not.toContain("5.5");
   });
 
   it("pre-ticks yesterday's plan, lets the choice change and writes exactly that (Testpunkt 3)", async () => {
