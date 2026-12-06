@@ -275,6 +275,30 @@ pub fn liste(vault: &Vault, fach: &str) -> Result<Vec<Vorlesung>> {
     Ok(out)
 }
 
+/// All readable lectures held on `datum`, over every subject (VL12: what was on today).
+pub fn vom_tag(vault: &Vault, datum: NaiveDate) -> Result<Vec<Vorlesung>> {
+    let mut out = Vec::new();
+    let Ok(faecher) = std::fs::read_dir(vault.path("faecher")) else {
+        return Ok(out);
+    };
+    let mut ordner: Vec<PathBuf> = faecher
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    ordner.sort();
+    for dir in ordner {
+        out.extend(
+            dateien(&dir)?
+                .iter()
+                .filter_map(|d| frontmatter::read(d).ok())
+                .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
+                .filter(|v| v.datum == datum),
+        );
+    }
+    out.sort_by_key(|v| (v.nummer, v.id));
+    Ok(out)
+}
+
 /// Next number and title for a lecture on `datum`: one past the highest of the subject.
 pub fn vorschlag(vault: &Vault, fach: &str, datum: NaiveDate) -> Result<(u32, String)> {
     let nummer = liste(vault, fach)?

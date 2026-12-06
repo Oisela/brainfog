@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe("KW12: Heute in der Vorlesung", () => {
   it("asks first when he has not said what was on, and asks the tutor, never guesses", async () => {
-    await zeige({ gesagt: false, punkte: [] });
+    await zeige({ gesagt: false, quelle: "keine", offene_marker: 0, punkte: [] });
     expect(wurzel.textContent).toContain("Was war heute in der Vorlesung dran?");
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     await act(async () => wurzel.querySelector("button")!.click());
@@ -51,6 +51,8 @@ describe("KW12: Heute in der Vorlesung", () => {
   it("shows the points with their line and starts the lesson on a click", async () => {
     await zeige({
       gesagt: true,
+      quelle: "aufnahme",
+      offene_marker: 2,
       punkte: [
         { thema: "T1", titel: "Linsen", fach: "F1", zeile: "neu, prüfungsrelevant" },
         { thema: "T2", titel: "Beugung", fach: null, zeile: "neu" },
@@ -59,6 +61,8 @@ describe("KW12: Heute in der Vorlesung", () => {
     const zeilen = [...wurzel.querySelectorAll("li")].map((l) => l.textContent);
     expect(zeilen[0]).toContain("Linsen: neu, prüfungsrelevant");
     expect(zeilen).toHaveLength(2);
+    // VL12: the card says where the topics come from and how many markers are open.
+    expect(wurzel.querySelector("[data-testid=vorlesung-quelle]")!.textContent).toContain("aus der Aufnahme, 2 Marker offen");
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     await act(async () => wurzel.querySelectorAll("button")[0].click());
     expect(frage.mock.calls[0][0]).toBe("Starte die Lektion zu „Linsen“.");
@@ -66,7 +70,7 @@ describe("KW12: Heute in der Vorlesung", () => {
   });
 
   it("shows nothing when there is nothing to say or the core cannot answer", async () => {
-    await zeige({ gesagt: true, punkte: [] });
+    await zeige({ gesagt: true, quelle: "antwort", offene_marker: 0, punkte: [] });
     expect(wurzel.innerHTML).toBe("");
     act(() => root.unmount());
     wurzel.remove();
