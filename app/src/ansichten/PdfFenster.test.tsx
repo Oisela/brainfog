@@ -253,6 +253,26 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
     expect(abgabe).toHaveBeenCalledWith(expect.objectContaining({ seite: 2, bereich: { x: 0.1, y: 0.1, b: 0.4, h: 0.4 } }), null);
   });
 
+  it("hands a frame over by a click when it is kept for an exam task (FX3)", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+    const onRahmen = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="Skript.pdf" seite={1} onFehler={() => {}} behalten={{ name: "als Aufgabe 2 speichern", onRahmen }} />));
+    await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+    // The tool is on without a click: a part was picked for the frame.
+    const schnitt = blatt(2).querySelector(".pdf-schnitt")!;
+    const zeiger = (art: string, x: number, y: number) => act(async () => void schnitt.dispatchEvent(new MouseEvent(art, { bubbles: true, button: 0, clientX: x, clientY: y })));
+    await zeiger("pointerdown", 60, 90);
+    await zeiger("pointerup", 300, 450);
+    const rahmen = blatt(2).querySelector<HTMLElement>(".pdf-auswahl")!;
+    expect(rahmen.textContent).toBe("als Aufgabe 2 speichern");
+    await act(async () => rahmen.click());
+    expect(onRahmen).toHaveBeenCalledWith(2, { x: 0.1, y: 0.1, b: 0.4, h: 0.4 });
+    expect(wurzel.querySelector(".pdf-auswahl")).toBeNull();
+  });
+
   it("keeps a note begun on a page while he scrolls away from it (Prüfer, Runde 2, Kann 2)", async () => {
     wurzel = document.createElement("div");
     document.body.append(wurzel);

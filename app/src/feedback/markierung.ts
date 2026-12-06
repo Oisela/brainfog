@@ -15,6 +15,10 @@ export type MarkierungsZiel = Omit<Markierung, "nr" | "text">;
 /** Every element of the feedback UI carries this, so the screenshot and hit tests skip it. */
 export const FEEDBACK_UI = "data-feedback-ui";
 
+/** A selection touching an element with this gets no floating toolbar, e.g. the word the writing
+ *  coach is having repaired: the toolbar would cover the next line while he types (UI5). */
+export const OHNE_AUSWAHL_LEISTE = "data-ohne-auswahl-leiste";
+
 export const BESCHRIFTUNG_MAX = 80;
 /** Same limit as `lern_core::feedback::MARKIERUNGEN_MAX`: more would be drawn but not stored. */
 export const MARKIERUNGEN_MAX = 30;

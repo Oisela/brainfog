@@ -50,8 +50,9 @@ export function schreibenKi(
   idle: boolean,
   saetze: boolean,
   woerter: boolean,
+  schnell = false,
 ): Promise<KiStand> {
-  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter });
+  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter, schnell });
 }
 
 /** The own words of this vault, sorted. */
@@ -162,8 +163,14 @@ export function schreibenFehler(
   richtig: string,
   versuche: number,
   loesungGezeigt: boolean,
+  schnell = false,
 ): Promise<void> {
-  return invoke<void>("schreiben_fehler", { notiz, falsch, richtig, versuche, loesungGezeigt });
+  return invoke<void>("schreiben_fehler", { notiz, falsch, richtig, versuche, loesungGezeigt, schnell });
+}
+
+/** He switched the stage „Schnell“ on for this text (`schnell_an` in the log, SW2). */
+export function schreibenSchnellAn(notiz: string): Promise<void> {
+  return invoke<void>("schreiben_schnell_an", { notiz });
 }
 
 

@@ -20,7 +20,7 @@ export function mitAusschnitt(teile: Teilaufgabe[] | null, orte: ReadonlyMap<str
 }
 
 /** The task on its page, cut to `bereich`, drawn once through the app's one PDF path. */
-function AusschnittBild({ ort, bereich, nr }: { ort: TeilOrt; bereich: Bereich; nr: string }) {
+export function AusschnittBild({ ort, bereich, nr }: { ort: TeilOrt; bereich: Bereich; nr: string }) {
   const leinwand = useRef<HTMLCanvasElement>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const { x, y, b, h } = bereich;

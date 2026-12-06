@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub use abschnitte::{Abschnitt, Kandidat, KandidatArt};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::json;
@@ -79,6 +80,10 @@ pub struct Vorlesung {
     /// The model that wrote the text; none while there is no text yet.
     pub modell: Option<String>,
     pub stuecke: Vec<Stueck>,
+    /// VL9: the lecture cut into sections, empty until [`abschnitte`] has run.
+    pub abschnitte: Vec<Abschnitt>,
+    /// VL9: candidates for exam notes and to-dos the model found; the learner confirms them.
+    pub kandidaten: Vec<Kandidat>,
 }
 
 fn zahl(doc: &Document, key: &str) -> std::result::Result<u32, String> {
@@ -111,6 +116,8 @@ impl Vorlesung {
             })?,
             modell: text(doc, "modell"),
             stuecke: text_lesen(&doc.body)?,
+            abschnitte: liste_lesen(doc, "abschnitte")?,
+            kandidaten: liste_lesen(doc, "kandidaten")?,
         })
     }
 
@@ -124,8 +131,28 @@ impl Vorlesung {
         if let Some(m) = &self.modell {
             doc.set("modell", m.as_str());
         }
+        for (k, v) in [
+            ("abschnitte", serde_yaml::to_value(&self.abschnitte)),
+            ("kandidaten", serde_yaml::to_value(&self.kandidaten)),
+        ] {
+            if let Ok(v @ Value::Sequence(_)) = v {
+                if v.as_sequence().is_some_and(|l| !l.is_empty()) {
+                    doc.set(k, v);
+                }
+            }
+        }
         doc.body = text_schreiben(&self.stuecke);
         doc
+    }
+}
+
+fn liste_lesen<T: serde::de::DeserializeOwned>(
+    doc: &Document,
+    key: &str,
+) -> std::result::Result<Vec<T>, String> {
+    match doc.meta.get(key) {
+        None => Ok(Vec::new()),
+        Some(v) => serde_yaml::from_value(v.clone()).map_err(|e| format!("`{key}`: {e}")),
     }
 }
 
@@ -140,7 +167,7 @@ fn zeit_lesen(s: &str) -> Option<u32> {
     (m < 60 && sek < 60).then(|| h * 3600 + m * 60 + sek)
 }
 
-fn zeit(s: u32) -> String {
+pub fn zeit(s: u32) -> String {
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
@@ -205,6 +232,7 @@ pub fn pruefe_vorlesung(v: &Vorlesung) -> Vec<String> {
             zeit(v.dauer)
         ));
     }
+    f.extend(abschnitte::pruefe(v));
     f
 }
 
@@ -394,6 +422,36 @@ fn marker_aus(events: &[Event], vorlesung: Id) -> Vec<Marker> {
     out
 }
 
+/// The pieces that are spoken within `halb` seconds around `mitte`.
+pub fn fenster(v: &Vorlesung, mitte: u32, halb: u32) -> Vec<Stueck> {
+    bereich(v, mitte.saturating_sub(halb), mitte.saturating_add(halb))
+}
+
+/// The pieces spoken between the seconds `von` and `bis` (both included). A piece lasts from its
+/// start to the start of the next one (the last to the end), so a long piece that began earlier
+/// still counts when the range lies inside it.
+pub fn bereich(v: &Vorlesung, von: u32, bis: u32) -> Vec<Stueck> {
+    v.stuecke
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| {
+            let ende = v
+                .stuecke
+                .get(i + 1)
+                .map_or(v.dauer.max(s.sekunde), |n| n.sekunde);
+            s.sekunde <= bis && ende > von
+        })
+        .map(|(_, s)| s.clone())
+        .collect()
+}
+
+/// Start and end second of section `index`: it runs to the next one's start, the last to the end.
+pub fn abschnitt_grenzen(v: &Vorlesung, index: usize) -> Option<(u32, u32)> {
+    let a = v.abschnitte.get(index)?;
+    let ende = v.abschnitte.get(index + 1).map_or(v.dauer, |n| n.sekunde);
+    Some((a.sekunde, ende))
+}
+
 /// Path of the sound of a lecture in the app's data folder.
 pub fn ton_pfad(ordner: &Path, vorlesung: Id, endung: &str) -> PathBuf {
     ordner.join(format!("{vorlesung}.{endung}"))
@@ -486,6 +544,8 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
     }
     Ok((gelesen, befunde))
 }
+
+pub mod abschnitte;
 
 #[cfg(test)]
 mod tests;

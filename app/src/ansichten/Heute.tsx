@@ -157,20 +157,25 @@ export function Heute() {
             <p className="heute-tag gedaempft">{heuteText(uhr)}</p>
             <h1>{grussText(uhrStunde)}</h1>
           </div>
-          {zeigeVergessenKnopf && (
-            <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
-              Vergessenes holen ({vergessen} {vergessen === 1 ? "Thema" : "Themen"})
-            </button>
-          )}
-          {zeigeSchlussKnopf && (
-            <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
-              <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
-                <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
-                <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
-              </svg>
-              Schluss für heute
-            </button>
+          {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
+          {(zeigeVergessenKnopf || zeigeSchlussKnopf) && (
+            <div className="heute-kopf-knoepfe">
+              {zeigeVergessenKnopf && (
+                <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
+                  Vergessenes holen ({vergessen} {vergessen === 1 ? "Thema" : "Themen"})
+                </button>
+              )}
+              {zeigeSchlussKnopf && (
+                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
+                  <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
+                    <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
+                    <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
+                  </svg>
+                  Schluss für heute
+                </button>
+              )}
+            </div>
           )}
         </div>
         <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">

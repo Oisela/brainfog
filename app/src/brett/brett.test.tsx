@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
-import { FERN_AB } from "./fern";
+import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
 import { sichtbar } from "./stand";
@@ -369,6 +369,25 @@ describe("BrettFlaeche", () => {
     expect(zumTutor()).toBe(true);
   });
 
+  it("UI4: a board with a solution sheet opens at the sheet in reading size, not framed whole", async () => {
+    const leer: BrettStand = { id: "UI4", titel: "Übung", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    const blatt = { art: "loesungsblatt", id: "LB", ziel: "01M61H2D000000000000000X01", x: 0, y: 0, b: 40, h: 60, wer: "tutor" } as unknown as BrettLiegend;
+    const text: BrettLiegend = { art: "text", id: "K1", text: "Angabe", wer: "tutor", x: 60, y: 0 };
+    const zoom = () => box.querySelector(".brett-welt")!.getAttribute("style") ?? "";
+    // happy-dom lays nothing out: an A4 page far taller than the view of 800 × 600, as in the app.
+    const breit = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(700);
+    const hoch = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(2000);
+    try {
+      await zeige({ ...leer, id: "OHNE", elemente: [text] });
+      expect(zoom()).toMatch(/scale\(0\.\d+\)/);
+      await zeige({ ...leer, elemente: [text, blatt] });
+      expect(zoom()).toContain("scale(1)");
+    } finally {
+      breit.mockRestore();
+      hoch.mockRestore();
+    }
+  });
+
   it("draws formulas explained together as rows of one tile, each a place a pointer can find (FG1)", async () => {
     const f = { art: "formel", id: "F", x: 0, y: 0, wer: "tutor", zeilen: [
       { formel: "$[a,b]=1$", text: "Kommutator", herkunft: "hergeleitet" },
@@ -517,6 +536,18 @@ describe("BrettFlaeche", () => {
     expect(welt.classList.contains("fern")).toBe(true);
     while (k() < FERN_AB) await act(async () => knopf("Vergrößern").click());
     expect(welt.classList.contains("fern")).toBe(false);
+  });
+
+  it("is an overview below UEBERBLICK_AB and tells the stylesheet the zoom (UI1)", async () => {
+    await zeige(BEISPIEL);
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const k = () => Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1]);
+    const knopf = (name: string) => box.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    while (k() >= UEBERBLICK_AB) await act(async () => knopf("Verkleinern").click());
+    expect(welt.classList.contains("ueberblick")).toBe(true);
+    expect(Number(welt.style.getPropertyValue("--kam-k"))).toBeCloseTo(k());
+    while (k() < UEBERBLICK_AB) await act(async () => knopf("Vergrößern").click());
+    expect(welt.classList.contains("ueberblick")).toBe(false);
   });
 
   it("measures once per state and again with the current elements when fonts arrive (audit 0.6, finding 15)", async () => {

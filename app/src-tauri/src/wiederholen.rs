@@ -185,6 +185,17 @@ pub async fn karte_eintippen(
         .map_err(|e| e.to_string())
 }
 
+/// „War doch richtig“ after a typed answer that counted as wrong (K3): the core appends a Good.
+#[tauri::command]
+pub async fn karte_eintippen_korrigieren(
+    state: State<'_, AppState>,
+    sitzung: String,
+    karte: String,
+) -> Result<Getippt, String> {
+    let vault = aktueller_vault(&state)?;
+    karten::eintippen_korrigieren(&vault, &sitzung, &karte, jetzt()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn wiederholen_beenden(
     state: State<'_, AppState>,

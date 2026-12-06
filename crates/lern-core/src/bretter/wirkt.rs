@@ -71,7 +71,7 @@ fn inhalt(vault: &Vault, element: &serde_json::Map<String, Value>) -> String {
 /// most [`MAX_HOLEN`], one entry per tile. Boards belong to a topic by the `thema` of their
 /// latest `wb_plan`.
 pub fn kacheln(vault: &Vault, thema_id: &str) -> Result<Vec<Holen>> {
-    let ereignisse = protokoll::lesen(vault, None)?;
+    let ereignisse = protokoll::lesen_ref(vault, None)?;
     let art = |e: &Event| {
         e.get("art")
             .and_then(Value::as_str)
@@ -83,7 +83,7 @@ pub fn kacheln(vault: &Vault, thema_id: &str) -> Result<Vec<Holen>> {
     let mut gehoert: HashMap<String, bool> = HashMap::new();
     let mut fragen: HashMap<String, String> = HashMap::new();
     let mut beweise: Vec<(String, String, &'static str, String)> = Vec::new();
-    for e in &ereignisse {
+    for e in ereignisse.iter() {
         let Some(b) = brett(e) else { continue };
         match art(e).as_str() {
             "wb_plan" => {

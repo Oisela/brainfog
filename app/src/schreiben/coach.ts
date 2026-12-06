@@ -6,6 +6,7 @@
 // Answers come back after more typing may have happened: every answer belongs to the text it was
 // asked for and is dropped if the text has changed since (a new check is on its way then).
 
+import { isolateHistory } from "@codemirror/commands";
 import { Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
@@ -49,7 +50,8 @@ import {
   woerterKi,
   type Reparatur,
 } from "./reparatur";
-import type { Stufe } from "./stufe";
+import { mitSaetzen, type Stufe } from "./stufe";
+import { OHNE_AUSWAHL_LEISTE } from "../feedback/markierung";
 import {
   anmerkungFeld,
   anmerkungMarke,
@@ -87,6 +89,57 @@ interface Tipp {
 const setzeMarken = StateEffect.define<readonly SchreibMarke[]>();
 const setzeTipp = StateEffect.define<Tipp | null>();
 const setzeGruen = StateEffect.define<{ from: number; to: number } | null>();
+const merkeSchnell = StateEffect.define<{ from: number; to: number }>();
+const leereSchnell = StateEffect.define<null>();
+
+/**
+ * What the coach put in itself in the stage „Schnell“ (SW2): faintly marked, and never changed a
+ * second time. The ranges follow the text as it changes.
+ */
+const schnellFeld = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(set, tr) {
+    let s = set.map(tr.changes);
+    for (const e of tr.effects) {
+      if (e.is(merkeSchnell) && e.value.to > e.value.from) {
+        s = s.update({ add: [Decoration.mark({ class: "schreib-schnell" }).range(e.value.from, e.value.to)] });
+      }
+      if (e.is(leereSchnell)) s = Decoration.none;
+    }
+    return s;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/**
+ * The marks the coach puts in itself in the stage „Schnell“, last first so the earlier places stay
+ * where they are: a solution that differs from the spot, no word move (that stays a proposal), not
+ * at the cursor, not where the coach changed something already, and not a change it made once
+ * (Strg+Z brings it back as a plain mark).
+ */
+export function einzusetzen(
+  marken: readonly SchreibMarke[],
+  text: string,
+  cursor: number | null,
+  geaendert: readonly { from: number; to: number }[],
+  gemacht: ReadonlySet<string>,
+): SchreibMarke[] {
+  return marken
+    .filter(
+      (m) =>
+        m.nach == null &&
+        m.right.trim() !== "" &&
+        m.end > m.start &&
+        text.slice(m.start, m.end) !== m.right &&
+        !(cursor != null && m.start <= cursor && cursor <= m.end) &&
+        !geaendert.some((g) => m.start < g.to && g.from < m.end) &&
+        !gemacht.has(schnellSchluessel(m)),
+    )
+    .sort((a, b) => b.start - a.start)
+    .filter((m, i, l) => i === 0 || m.end <= l[i - 1].start);
+}
+
+export const schnellSchluessel = (m: SchreibMarke) => `${m.word}\u0000${m.right}`;
 
 const markenFeld = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -180,7 +233,7 @@ export function coach(
   meldeKi: (k: KiStand | null) => void = () => {},
   meldeUeber: (u: UeberStand) => void = () => {},
   /** A spelling that was repaired (feeds „Üben“): wrong, right, tries, whether the solution was shown. */
-  meldeFehler: (falsch: string, richtig: string, versuche: number, loesung: boolean) => void = () => {},
+  meldeFehler: (falsch: string, richtig: string, versuche: number, loesung: boolean, schnell?: boolean) => void = () => {},
   /** The misspelling selected for repair, or `null`: the line offers „Das Wort stimmt“ then. */
   meldeWort: (wort: string | null) => void = () => {},
   /** His Ja or Nein to a word move (SW1), for the log, in every stage. */
@@ -212,6 +265,8 @@ export function coach(
     kiFehlerBei: string | null = null;
     /** Word moves he said no to: not offered again while this text is open (word and reason). */
     wortNein = new Set<string>();
+    /** What the stage „Schnell“ put in once (word and solution): never put in again (SW2). */
+    schnellGemacht = new Set<string>();
 
     constructor(readonly view: EditorView) {
       aktiv = this;
@@ -233,7 +288,7 @@ export function coach(
       const r = this.rep;
       if (!r) return Decoration.none;
       const bis = stelleEnde(r, this.view.state.doc.length);
-      return bis > r.start ? Decoration.set([Decoration.mark({ class: "schreib-dran" }).range(r.start, bis)]) : Decoration.none;
+      return bis > r.start ? Decoration.set([Decoration.mark({ class: "schreib-dran", attributes: { [OHNE_AUSWAHL_LEISTE]: "" } }).range(r.start, bis)]) : Decoration.none;
     }
 
     get text() {
@@ -273,10 +328,11 @@ export function coach(
       const text = this.text;
       const sel = this.view.state.selection.main;
       try {
-        const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs(), stufe === "saetze");
+        const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs(), mitSaetzen(stufe));
         if (nr !== this.nr || aktiv !== this || this.text !== text || aus()) return;
         this.view.dispatch({ effects: this.marken(m.marken, text) });
         melde(m);
+        if (this.idle && this.setzeEin(m.marken, text)) return;
         if (this.idle) void this.kiRunden(text);
       } catch {
         // Without an answer the marks stay as they were; writing goes on.
@@ -290,13 +346,13 @@ export function coach(
      */
     async kiRunden(text: string) {
       const woerter = woerterKi();
-      const saetze = stufe === "saetze";
+      const saetze = mitSaetzen(stufe);
       if (this.kiLaeuft || this.rep || aus() || (!woerter && !saetze) || this.kiFehlerBei === text) return;
       this.kiLaeuft = true;
       try {
         for (let i = 0; i < KI_RUNDEN; i++) {
           const sel = this.view.state.selection.main;
-          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter);
+          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter, stufe === "schnell");
           if (aktiv !== this || this.text !== text || aus()) return;
           if (k.fehler) this.kiFehlerBei = text;
           meldeKi(k);
@@ -305,12 +361,36 @@ export function coach(
           if (aktiv !== this || this.text !== text || aus() || this.rep) return;
           this.view.dispatch({ effects: this.marken(m.marken, text) });
           melde(m);
+          if (this.setzeEin(m.marken, text)) return;
         }
       } catch {
         this.kiFehlerBei = text;
       } finally {
         this.kiLaeuft = false;
       }
+    }
+
+    /**
+     * The stage „Schnell“ (SW2): the coach puts its solutions in itself, each as its own step for
+     * Strg+Z. Whether it changed anything; the changed text is checked anew after the next pause.
+     */
+    setzeEin(marken: readonly SchreibMarke[], text: string): boolean {
+      if (stufe !== "schnell" || this.rep || this.text !== text) return false;
+      const sel = this.view.state.selection.main;
+      const geaendert: { from: number; to: number }[] = [];
+      this.view.state.field(schnellFeld).between(0, text.length, (from, to) => void geaendert.push({ from, to }));
+      const liste = einzusetzen(marken, text, sel.empty ? sel.head : null, geaendert, this.schnellGemacht);
+      for (const m of liste) {
+        this.schnellGemacht.add(schnellSchluessel(m));
+        this.eigenDispatch({
+          changes: { from: m.start, to: m.end, insert: m.right },
+          effects: merkeSchnell.of({ from: m.start, to: m.start + m.right.length }),
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.schnell",
+        });
+        if (m.art === "wort") meldeFehler(m.word, m.right, 1, true, true);
+      }
+      return liste.length > 0;
     }
 
     /** Tells the line which word may be declared right: only a selected misspelling not yet typed over. */
@@ -370,7 +450,7 @@ export function coach(
         const sel = this.view.state.selection.main;
         const rep = this.rep;
         const cursor = nochmal || !sel.empty ? null : sel.head;
-        const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), stufe === "saetze");
+        const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), mitSaetzen(stufe));
         if (this.text !== text || aktiv !== this) return;
         const marken = antwort.marken.filter((m) => m.nach == null);
         // The word moves join the proposals first, so the key can go to them.
@@ -413,7 +493,7 @@ export function coach(
       if (!typed.trim()) return;
       this.beschaeftigt = true;
       try {
-        const antwort = await schreibenMarken(text, null, true, schweizerSs(), stufe === "saetze");
+        const antwort = await schreibenMarken(text, null, true, schweizerSs(), mitSaetzen(stufe));
         const marken = antwort.marken.filter((m) => m.nach == null);
         // Typing meanwhile wins: this result is about a text that is gone.
         if (this.rep !== r || this.text !== text) return;
@@ -678,6 +758,7 @@ export function coach(
     erweiterung: [
       markenFeld,
       gruenFeld,
+      schnellFeld,
       tippFeld,
       anmerkungFeld,
       vorschlagFeld,
@@ -700,7 +781,7 @@ export function coach(
       if (!c) return;
       c.rep = null;
       c.kiFehlerBei = null;
-      c.view.dispatch({ effects: setzeTipp.of(null) });
+      c.view.dispatch({ effects: s === "schnell" ? setzeTipp.of(null) : [setzeTipp.of(null), leereSchnell.of(null)] });
       c.plane(true);
       c.ruheStart();
     },
