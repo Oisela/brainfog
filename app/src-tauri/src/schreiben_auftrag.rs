@@ -88,6 +88,7 @@ pub fn schreiben_fehler(
     richtig: String,
     versuche: u32,
     loesung_gezeigt: bool,
+    schnell: Option<bool>,
 ) -> Result<(), String> {
     let vault = aktueller_vault(&app_state)?;
     let e = Ereignis::Schreibfehler {
@@ -96,6 +97,17 @@ pub fn schreiben_fehler(
         richtig,
         versuche: versuche.max(1),
         loesung_gezeigt,
+        schnell: schnell.unwrap_or(false),
+    };
+    schreiben::eintragen(&vault, &e).map_err(fehler)
+}
+
+/// He switched the stage „Schnell“ on for this text (`schnell_an` in the log, SW2).
+#[tauri::command]
+pub fn schreiben_schnell_an(app_state: State<'_, AppState>, notiz: String) -> Result<(), String> {
+    let vault = aktueller_vault(&app_state)?;
+    let e = Ereignis::SchnellAn {
+        notiz: id_von(&notiz)?,
     };
     schreiben::eintragen(&vault, &e).map_err(fehler)
 }

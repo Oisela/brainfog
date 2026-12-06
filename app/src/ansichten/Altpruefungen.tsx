@@ -202,8 +202,8 @@ function PruefungZeile({
         <span className="pruefung-titel">
           {ki ? p.titel : `${pruefungName(p)} · ${artText(p.art)}`}
           <span className="gedaempft"> · {punkteText(p.max)}</span>
-          {p.unberuehrt && <span className="marke"> unberührt</span>}
-          {ki && <span className="marke"> {p.ki === "geprueft" ? "geprüft" : "ungeprüft"}</span>}
+          {p.unberuehrt && <span className="marke">unberührt</span>}
+          {ki && <span className="marke">{p.ki === "geprueft" ? "geprüft" : "ungeprüft"}</span>}
         </span>
         <button className="mit-symbol" onClick={() => onStart(p)}>
           <SymbolBild name="uhr" />
@@ -224,7 +224,9 @@ function PruefungZeile({
       {/* The untouched exam shows no parts, so nothing about it is given away. */}
       {p.teilaufgaben && p.teilaufgaben.length > 0 && (
         <details className="gedaempft pruefung-teile">
-          <summary>{p.teilaufgaben.length} Teilaufgaben</summary>
+          <summary>
+            {p.teilaufgaben.length} {p.teilaufgaben.length === 1 ? "Teilaufgabe" : "Teilaufgaben"}
+          </summary>
           <ul>
             {p.teilaufgaben.map((t) => (
               <li key={t.nr} className="mono">
@@ -312,6 +314,7 @@ export function Altpruefungen({
     : undefined;
   // Sheets have their place under "Aufgaben".
   const echte = daten.pruefungen.filter((p) => p.art !== "ki_probe" && p.art !== "uebung");
+  const unberuehrte = daten.pruefungen.filter((p) => p.unberuehrt);
   const kiProben = daten.pruefungen.filter((p) => p.art === "ki_probe");
   const starte = (x: PruefungKurz) => onProbe({ art: "neu", pruefung: x, erlaubt: erlaubtText(daten.angaben, x) });
 
@@ -391,16 +394,17 @@ export function Altpruefungen({
         </ul>
       )}
 
-      {daten.pruefungen.some((p) => p.unberuehrt) && (
+      {unberuehrte.length > 0 && (
         <p className="gedaempft hinweis">
-          Die unberührte Prüfung bleibt für die Probeprüfung zurückgehalten.{" "}
-          {daten.pruefungen
-            .filter((p) => p.unberuehrt)
-            .map((p) => (
-              <button key={p.id} onClick={() => void setzeUnberuehrt(p.id, false)}>
-                Doch üben
-              </button>
-            ))}
+          {unberuehrte.length === 1
+            ? "Die unberührte Prüfung bleibt für die Probeprüfung zurückgehalten."
+            : "Die unberührten Prüfungen bleiben für die Probeprüfung zurückgehalten."}{" "}
+          {/* UI3: one button per exam, named by its date once there is more than one. */}
+          {unberuehrte.map((p) => (
+            <button key={p.id} onClick={() => void setzeUnberuehrt(p.id, false)}>
+              {unberuehrte.length === 1 ? "Doch üben" : `${pruefungName(p)} doch üben`}
+            </button>
+          ))}
         </p>
       )}
 

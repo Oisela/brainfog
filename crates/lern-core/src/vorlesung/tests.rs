@@ -49,6 +49,8 @@ fn vo(fach: &str, nummer: u32) -> Vorlesung {
                 text: "Die Linsengleichung\ngilt achsennah.".into(),
             },
         ],
+        abschnitte: Vec::new(),
+        kandidaten: Vec::new(),
     }
 }
 

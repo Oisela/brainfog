@@ -266,6 +266,7 @@ async fn arbeit<T: Transport>(
     saetze: bool,
     woerter: bool,
     liste: bool,
+    schnell: bool,
 ) -> KiStand {
     let mut stand = KiStand::default();
     if woerter {
@@ -323,7 +324,12 @@ async fn arbeit<T: Transport>(
             schreiben::sentences_to_ask(text, &u.1, &f, cursor, idle, liste)
         };
         for s in zu.into_iter().take(SAETZE_JE_RUNDE) {
-            let ergebnis = match SatzPruefung::neu(vault, &s.text, &s.prev) {
+            let pruefung = if schnell {
+                SatzPruefung::schnell(vault, &s.text, &s.prev)
+            } else {
+                SatzPruefung::neu(vault, &s.text, &s.prev)
+            };
+            let ergebnis = match pruefung {
                 Ok(a) => schreiben_satz(t, vault, &a).await,
                 // Too long or empty: nothing to ask, and not worth asking again.
                 Err(_) => {
@@ -426,7 +432,9 @@ pub async fn schreiben_ki(
     idle: bool,
     saetze: bool,
     woerter: bool,
+    schnell: Option<bool>,
 ) -> Result<KiStand, String> {
+    let schnell = schnell.unwrap_or(false);
     let fehler = |m: String| KiStand {
         fehler: Some(m),
         ..KiStand::default()
@@ -446,13 +454,13 @@ pub async fn schreiben_ki(
         #[cfg(feature = "abo-motor")]
         Weg::Abo(t) => {
             arbeit(
-                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
             )
             .await
         }
         Weg::Api(t) => {
             arbeit(
-                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste,
+                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
             )
             .await
         }
@@ -873,8 +881,9 @@ mod tests {
                 serde_json::json!({"befunde": [{"stelle": "glaube das", "art": "komma", "frage": "Fehlt etwas?", "richtig": "glaube, das"}]}),
             ),
         ]));
-        let stand =
-            tauri::async_runtime::block_on(arbeit(&f, &v, &st, t, None, true, true, true, true));
+        let stand = tauri::async_runtime::block_on(arbeit(
+            &f, &v, &st, t, None, true, true, true, true, false,
+        ));
         assert_eq!(stand.fehler, None);
         // One word and both sentences: the first only after the AI freed its word.
         assert_eq!(stand.gefragt, 3);
@@ -888,8 +897,9 @@ mod tests {
         assert!(f2["Die Schrödingergleichung gilt."].is_empty());
         drop(f2);
         // Nothing is left to ask; the scripted model has no answer for another call.
-        let nochmal =
-            tauri::async_runtime::block_on(arbeit(&f, &v, &st, t, None, true, true, true, true));
+        let nochmal = tauri::async_runtime::block_on(arbeit(
+            &f, &v, &st, t, None, true, true, true, true, false,
+        ));
         assert_eq!(nochmal.gefragt, 0);
         // The coach's words are in `ausgaben/` under their own purposes.
         let mut log = String::new();

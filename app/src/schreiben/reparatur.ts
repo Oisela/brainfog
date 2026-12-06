@@ -17,6 +17,7 @@ export const KLASSE: Record<SchreibArt, SchreibKlasse> = {
   gross: "grammatik",
   grammatik: "grammatik",
   satz: "grammatik",
+  klar: "grammatik",
   anmerkung: "anmerkung",
 };
 
@@ -84,6 +85,7 @@ const GENAU: Record<SchreibArt, string> = {
   gross: "Groß oder klein",
   grammatik: "Grammatik",
   satz: "Kein ganzer Satz",
+  klar: "Klarer sagen",
   anmerkung: "Anmerkung",
 };
 const GROB: Record<SchreibKlasse, string> = {

@@ -156,7 +156,8 @@ pub(super) fn setze(
             nebenkacheln: neben(&log, plan, i),
             platz: plaetze[i],
             quelle: quellen.remove(&i),
-            pruefungsrelevant: relevant,
+            // One mark at the start of the lesson, not on every tile (K2).
+            pruefungsrelevant: relevant && i == 0,
         });
     }
     Ok(())
@@ -251,7 +252,7 @@ fn setze_kapitel(
             },
             platz: platz(i),
             quelle: None,
-            pruefungsrelevant: relevant,
+            pruefungsrelevant: relevant && i == 0,
         };
         match k.teil {
             Some(t) => schritte[k.schritt].teile[t].weg = Some(punkt),

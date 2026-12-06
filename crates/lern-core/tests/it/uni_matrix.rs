@@ -79,7 +79,7 @@ fn kopf(gesetzt: &[&str]) -> String {
     let mut k = String::new();
     for (feld, zeile) in [
         ("termin", "datum: 2026-12-01\n"),
-        ("pruefer", "prof: Pichler\n"),
+        ("pruefer", "prof: Beispiel\n"),
         ("ects", "ects: 6\n"),
         ("uni", "uni: true\n"),
     ] {
