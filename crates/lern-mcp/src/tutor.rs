@@ -992,9 +992,27 @@ impl TutorKasten {
         }
     }
 
+    /// PA3: a skill the place of the turn left out. Its tools are offered from the next round of
+    /// the model on, its text comes back now.
+    fn holen(&mut self, name: &str) -> ToolResult {
+        let (skill, text) = skills::geholt(name)
+            .ok_or_else(|| format!("Fehler: `{name}` lässt sich nicht holen."))?;
+        let neu: Vec<&str> = skills::werkzeuge_von(std::slice::from_ref(&skill))
+            .iter()
+            .map(|w| w.name)
+            .collect();
+        let mut da: Vec<&str> = self.werkzeuge.iter().map(|w| w.name).collect();
+        da.extend(&neu);
+        self.werkzeuge = skills::werkzeuge()
+            .filter(|w| da.contains(&w.name))
+            .collect();
+        pretty(&json!({"faehigkeit": name, "anleitung": text, "werkzeuge": neu}))
+    }
+
     fn fuehre_aus(&mut self, name: &str, e: &Value) -> ToolResult {
         let s = |k: &str| e[k].as_str();
         match name {
+            "faehigkeit_holen" => self.holen(s("name").ok_or("Fehler: `name` fehlt.")?),
             "wo_bin_ich" => self.w.wo_bin_ich(),
             "tutor_anleitung" => self.w.tutor_anleitung(s("modus")),
             "zeige_pdf" => self.zeige_pdf(e),

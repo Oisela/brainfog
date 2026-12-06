@@ -4662,3 +4662,35 @@ fn kachel_auftrag_logs_the_order_and_lays_nothing() {
     assert_eq!(offen[0].an.as_deref(), Some(haupt.as_str()));
     assert_eq!(offen[0].frage.as_deref(), Some("Warum die Gruppe?"));
 }
+
+/// PA3: a skill the place left out comes with `faehigkeit_holen`: its text now, its tools for the
+/// next round. Only skills that may be left out, and a tool not yet fetched stays refused.
+#[test]
+fn a_fetched_skill_brings_its_tools() {
+    let (_d, w) = beispiel();
+    let mut k = kasten(&w, &["frei", "lernstunde"]);
+    let namen =
+        |k: &TutorKasten| -> Vec<String> { k.werkzeuge().into_iter().map(|w| w.name).collect() };
+    assert!(!namen(&k).contains(&"loesungsblatt_schreiben".to_string()));
+    let e = rufe(&mut k, "uebung_hilfe", json!({}));
+    assert_eq!(e.text, ZU);
+    let e = rufe(&mut k, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert!(!e.fehler, "{}", e.text);
+    let v = parse(&e.text);
+    assert!(v["anleitung"]
+        .as_str()
+        .unwrap()
+        .contains(skills::UEBUNGSBLATT.trim()));
+    let da = namen(&k);
+    assert!(
+        da.contains(&"loesungsblatt_schreiben".to_string()),
+        "{da:?}"
+    );
+    assert!(da.contains(&"brett_block".to_string()), "kept: {da:?}");
+    let vorher = da.len();
+    // Twice is the same.
+    rufe(&mut k, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert_eq!(namen(&k).len(), vorher);
+    let e = rufe(&mut k, "faehigkeit_holen", json!({"name": "lernstunde"}));
+    assert!(e.fehler, "{}", e.text);
+}
