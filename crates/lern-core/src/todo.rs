@@ -93,9 +93,7 @@ pub fn frist_anlegen(
 /// Changes text, day or subject of a to-do. An unknown to-do, an empty change, an empty or too
 /// long text and an unknown subject are refused.
 pub fn aendern(vault: &Vault, id: Id, a: &Aenderung) -> Result<()> {
-    let events_log = log::read_shared(&vault.path("journal"))?;
-    let events = &events_log.events;
-    if !lesen(events).0.iter().any(|t| t.id == id) {
+    if !stand(vault)?.0.iter().any(|t| t.id == id) {
         return Err(Error::Rejected("Dieses To-do gibt es nicht.".into()));
     }
     if *a == Aenderung::default() {
@@ -144,9 +142,7 @@ fn fach_pruefen(vault: &Vault, fach: Id) -> Result<()> {
 
 /// Ticks a to-do off. Ticking one off twice writes nothing more; an unknown one is refused.
 pub fn abhaken(vault: &Vault, id: Id) -> Result<()> {
-    let events_log = log::read_shared(&vault.path("journal"))?;
-    let events = &events_log.events;
-    let (alle, erledigt) = lesen(events);
+    let (alle, erledigt) = stand(vault)?;
     if !alle.iter().any(|t| t.id == id) {
         return Err(Error::Rejected("Dieses To-do gibt es nicht.".into()));
     }
@@ -163,9 +159,7 @@ pub fn abhaken(vault: &Vault, id: Id) -> Result<()> {
 /// The open to-dos as Home shows them: those with `bis` first, earliest first, then the others,
 /// oldest first.
 pub fn offene(vault: &Vault) -> Result<Vec<Todo>> {
-    let events_log = log::read_shared(&vault.path("journal"))?;
-    let events = &events_log.events;
-    let (alle, erledigt) = lesen(events);
+    let (alle, erledigt) = stand(vault)?;
     let mut offen: Vec<Todo> = alle
         .into_iter()
         .filter(|t| !erledigt.contains(&t.id))
@@ -208,34 +202,56 @@ pub(crate) fn aenderung_lesen(e: &Event) -> Option<(Id, Aenderung)> {
 /// Every readable to-do in log order (first line per ID wins) with its changes applied, and the
 /// IDs ticked off.
 pub(crate) fn lesen(events: &[Event]) -> (Vec<Todo>, HashSet<Id>) {
-    let text = |e: &Event, k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
-    let id = |e: &Event| text(e, "todo").and_then(|s| s.parse::<Id>().ok());
-    let mut alle: Vec<Todo> = Vec::new();
-    let mut erledigt = HashSet::new();
-    for e in events {
+    let mut s = Stand::default();
+    events.iter().for_each(|e| s.ein(e));
+    (s.alle, s.erledigt)
+}
+
+/// [`lesen`] over the journal of the vault, folded again only for the events that came since the
+/// last call (PA8, see [`log::Faltung`]).
+pub(crate) fn stand(vault: &Vault) -> Result<(Vec<Todo>, HashSet<Id>)> {
+    static FALTUNG: log::Faltung<Stand> = log::Faltung::new();
+    let dir = vault.path("journal");
+    let read = log::read_shared(&dir)?;
+    Ok(FALTUNG.mit(&dir, &read, Stand::default, Stand::ein, |s| {
+        (s.alle.clone(), s.erledigt.clone())
+    }))
+}
+
+#[derive(Default)]
+struct Stand {
+    alle: Vec<Todo>,
+    erledigt: HashSet<Id>,
+}
+
+impl Stand {
+    /// One event, in log order; it depends on nothing but the state and the event.
+    fn ein(&mut self, e: &Event) {
+        let text = |e: &Event, k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+        let id = |e: &Event| text(e, "todo").and_then(|s| s.parse::<Id>().ok());
         match e.get("art").and_then(Value::as_str) {
-            Some(ART_TODO_ERLEDIGT) => erledigt.extend(id(e)),
+            Some(ART_TODO_ERLEDIGT) => self.erledigt.extend(id(e)),
             Some(ART_TODO) => {
-                let Some(id) = id(e) else { continue };
+                let Some(id) = id(e) else { return };
                 let Some(t) = text(e, "text").map(|t| t.trim().to_string()) else {
-                    continue;
+                    return;
                 };
                 let bis = match e.get("bis") {
                     None | Some(Value::Null) => None,
                     Some(b) => match b.as_str().and_then(|b| b.parse::<NaiveDate>().ok()) {
                         Some(d) => Some(d),
-                        None => continue,
+                        None => return,
                     },
                 };
                 if t.is_empty()
                     || t.chars().count() > MAX_TEXT_ZEICHEN
-                    || alle.iter().any(|x| x.id == id)
+                    || self.alle.iter().any(|x| x.id == id)
                 {
-                    continue;
+                    return;
                 }
                 // An unreadable subject drops only the subject, not the deadline.
                 let fach = text(e, "fach").and_then(|f| f.parse().ok());
-                alle.push(Todo {
+                self.alle.push(Todo {
                     id,
                     text: t,
                     bis,
@@ -246,10 +262,10 @@ pub(crate) fn lesen(events: &[Event]) -> (Vec<Todo>, HashSet<Id>) {
             Some(ART_TODO_GEAENDERT) => {
                 // Changes count in log order; one before its to-do (another clock) is lost.
                 let Some((id, a)) = aenderung_lesen(e) else {
-                    continue;
+                    return;
                 };
-                let Some(t) = alle.iter_mut().find(|t| t.id == id) else {
-                    continue;
+                let Some(t) = self.alle.iter_mut().find(|t| t.id == id) else {
+                    return;
                 };
                 if let Some(text) = a.text {
                     t.text = text;
@@ -264,7 +280,6 @@ pub(crate) fn lesen(events: &[Event]) -> (Vec<Todo>, HashSet<Id>) {
             _ => {}
         }
     }
-    (alle, erledigt)
 }
 
 #[cfg(test)]
@@ -288,49 +303,83 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// PA7, measured: `offene` after one more event in a journal of `n` events, against the copy
-    /// `read_all` makes. Run with
-    /// `cargo test -p lern-core --release todo::tests::offene_time -- --ignored --nocapture`.
+    /// PA8: the buffered state is what folding all events gives, after every kind of change.
     #[test]
-    #[ignore = "measures time"]
-    fn offene_time() {
-        for n in [20_000_usize, 100_000] {
-            let (_d, v) = vault();
-            let evs: Vec<Event> = (0..n)
-                .map(|i| {
-                    let Value::Object(m) = json!({"art": "review", "karte": format!("K{i}"),
-                        "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00",
-                            1 + i / 3000 % 28, i / 120 % 24, i / 2 % 60, i % 60)})
-                    else {
-                        panic!()
-                    };
-                    m
-                })
-                .collect();
-            log::append_many(&v.path("journal"), "pc", evs).unwrap();
-            anlegen(&v, "Blatt", None, false).unwrap();
-            let (mut neu, mut alt) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
-            for i in 0..20 {
-                logge(
-                    &v,
-                    json!({"art": "x", "t": format!("2026-12-01T10:00:{i:02}+01:00")}),
-                );
-                let t = std::time::Instant::now();
-                offene(&v).unwrap();
-                neu += t.elapsed();
-                logge(
-                    &v,
-                    json!({"art": "x", "t": format!("2026-12-01T11:00:{i:02}+01:00")}),
-                );
-                let t = std::time::Instant::now();
-                drop(log::read_all(&v.path("journal")).unwrap());
-                alt += t.elapsed();
-            }
-            println!(
-                "{n} events: offene {:?}, read_all alone {:?} (mean of 20)",
-                neu / 20,
-                alt / 20
+    fn buffered_state_equals_a_fresh_fold() {
+        let (_d, v) = vault();
+        let frisch = |v: &Vault| {
+            let alle = log::read_all(&v.path("journal")).unwrap().events;
+            let (t, e) = lesen(&alle);
+            (format!("{t:?}"), e)
+        };
+        let gepuffert = |v: &Vault| {
+            let (t, e) = stand(v).unwrap();
+            (format!("{t:?}"), e)
+        };
+        assert_eq!(gepuffert(&v), frisch(&v));
+        let a = anlegen(&v, "Blatt", Some(tag("2026-11-27")), false).unwrap();
+        assert_eq!(gepuffert(&v), frisch(&v));
+        let b = anlegen(&v, "Zweites", None, true).unwrap();
+        assert_eq!(gepuffert(&v), frisch(&v));
+        aendern(
+            &v,
+            a.id,
+            &Aenderung {
+                text: Some("Blatt 7".into()),
+                ..Aenderung::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(gepuffert(&v), frisch(&v));
+        abhaken(&v, b.id).unwrap();
+        assert_eq!(gepuffert(&v), frisch(&v));
+        // An event of a later device that sorts before the others: the buffer folds again.
+        let Value::Object(m) = json!({"art": ART_TODO, "todo": Id::new().to_string(),
+            "text": "Früh", "t": "2000-01-01T00:00:00+01:00"})
+        else {
+            panic!()
+        };
+        log::append(&v.path("journal"), "laptop", m).unwrap();
+        assert_eq!(gepuffert(&v), frisch(&v));
+        assert_eq!(gepuffert(&v).0.matches("Früh").count(), 1);
+    }
+
+    /// PA8: the list of open to-dos after one more event in a journal of 100 000 events (20 000
+    /// in a debug build, which says nothing about time) takes the new event only, not all of them.
+    /// Before: 108 ms at 100 000 events (PA7), of which the fold was most.
+    #[test]
+    fn open_todos_after_an_append_do_not_fold_everything_again() {
+        let release = !cfg!(debug_assertions);
+        let n = if release { 100_000_usize } else { 20_000 };
+        let (_d, v) = vault();
+        let evs: Vec<Event> = (0..n)
+            .map(|i| {
+                let Value::Object(m) = json!({"art": "review", "karte": format!("K{i}"),
+                    "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00",
+                        1 + i / 3000 % 28, i / 120 % 24, i / 2 % 60, i % 60)})
+                else {
+                    panic!()
+                };
+                m
+            })
+            .collect();
+        log::append_many(&v.path("journal"), "pc", evs).unwrap();
+        anlegen(&v, "Blatt", None, false).unwrap();
+        offene(&v).unwrap();
+        let mut summe = std::time::Duration::ZERO;
+        for i in 0..20 {
+            logge(
+                &v,
+                json!({"art": "x", "t": format!("2099-01-01T10:00:{i:02}+01:00")}),
             );
+            let t = std::time::Instant::now();
+            assert_eq!(offene(&v).unwrap().len(), 1);
+            summe += t.elapsed();
+        }
+        let mittel = summe / 20;
+        println!("{n} events: offene after an append {mittel:?}");
+        if release {
+            assert!(mittel < std::time::Duration::from_millis(30), "{mittel:?}");
         }
     }
 

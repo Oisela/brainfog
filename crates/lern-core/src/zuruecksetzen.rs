@@ -389,6 +389,7 @@ fn weglassen(gelesen: &LogRead, resets: &[Reset], z: &Zuordnung) -> Arc<LogRead>
             .map(|(e, _)| e.clone())
             .collect(),
         skipped: gelesen.skipped.clone(),
+        ..LogRead::default()
     })
 }
 

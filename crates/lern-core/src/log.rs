@@ -173,10 +173,80 @@ pub struct LogRead {
     pub events: Vec<Event>,
     /// Lines that could not be parsed (file, 1-based line number). Reported, not fatal.
     pub skipped: Vec<(PathBuf, usize)>,
+    /// Number of this state of the folder, 0 for one the buffer did not make (see [`Faltung`]).
+    pub(crate) id: u64,
+    /// Set if this state only added events at the end of the state `.0`, which had `.1` events.
+    pub(crate) von: Option<(u64, usize)>,
 }
 
 pub fn read_all(dir: &Path) -> Result<LogRead> {
-    read_shared(dir).map(|r| (*r).clone())
+    // A copy is no state of the buffer: it must not be taken for one.
+    read_shared(dir).map(|r| LogRead {
+        id: 0,
+        von: None,
+        ..(*r).clone()
+    })
+}
+
+/// What is computed from the events of one folder, kept in memory (PA8). Nothing of it is
+/// stored: it is the same as folding all events, which is what happens whenever the folder is
+/// not the state it was computed from, or not that state plus events at the end (`LogRead::von`).
+/// So a to-do list over a hundred thousand events costs the new events only, not all of them.
+pub struct Faltung<S> {
+    stand: std::sync::OnceLock<std::sync::Mutex<FaltungStand<S>>>,
+}
+
+/// Per folder: the state of the folder it was folded from, how many events that had, the result.
+type FaltungStand<S> = std::collections::HashMap<PathBuf, (u64, usize, S)>;
+
+impl<S> Faltung<S> {
+    pub const fn new() -> Self {
+        Self {
+            stand: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// `nutze` on the state folded from all events of `read` (of folder `dir`), by `neu` and
+    /// `ein` (one event at a time, in order). `ein` must depend on nothing but its state and
+    /// the event, or the shortcut gives something else than the full fold.
+    pub fn mit<R>(
+        &self,
+        dir: &Path,
+        read: &LogRead,
+        neu: impl Fn() -> S,
+        ein: impl Fn(&mut S, &Event),
+        nutze: impl FnOnce(&S) -> R,
+    ) -> R {
+        if read.id == 0 {
+            let mut s = neu();
+            read.events.iter().for_each(|e| ein(&mut s, e));
+            return nutze(&s);
+        }
+        let mut m = self
+            .stand
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bisher = m.remove(dir);
+        let (mut s, ab) = match bisher {
+            Some((id, n, s)) if id == read.id => (s, n),
+            Some((id, n, s)) if read.von == Some((id, n)) => (s, n),
+            _ => (neu(), 0),
+        };
+        read.events[ab..].iter().for_each(|e| ein(&mut s, e));
+        let r = nutze(&s);
+        if m.len() >= 1_000 {
+            m.clear();
+        }
+        m.insert(dir.to_path_buf(), (read.id, read.events.len(), s));
+        r
+    }
+}
+
+impl<S> Default for Faltung<S> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// [`read_all`] without copying the events, for callers that only look at them: a year of
@@ -415,6 +485,8 @@ mod puffer {
                 // Only if nobody else still holds the merged events: a copy would cost as much
                 // as merging again.
                 if let Ok(mut lr) = Arc::try_unwrap(o.read) {
+                    lr.von = Some((lr.id, lr.events.len()));
+                    lr.id = neue_gen();
                     lr.events.extend(neu);
                     lr.skipped = skipped();
                     read = Some(lr);
@@ -428,6 +500,7 @@ mod puffer {
             }
             sort_by_time(&mut out.events);
             out.skipped = skipped();
+            out.id = neue_gen();
             out
         });
         let read = Arc::new(out);
@@ -893,6 +966,42 @@ mod tests {
         anhaengen("}\n{\"art\":\"h\",\"t\":\"2026-11-14T14:00:00+01:00\"}\n");
         gleich_wie_ohne_puffer(d);
         assert_eq!(read_all(d).unwrap().events.last().unwrap()["art"], "h");
+    }
+
+    /// PA8: after an append only the new event is folded; after anything else everything is.
+    #[test]
+    fn a_fold_takes_only_the_new_events_after_an_append() {
+        static F: Faltung<usize> = Faltung::new();
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let ev = |art: &str, t: &str| event(json!({"art": art, "t": t}));
+        let gefaltet = std::cell::Cell::new(0_usize);
+        let anzahl = || {
+            gefaltet.set(0);
+            let read = read_shared(d).unwrap();
+            let n = F.mit(
+                d,
+                &read,
+                || 0,
+                |s, _| {
+                    *s += 1;
+                    gefaltet.set(gefaltet.get() + 1);
+                },
+                |s| *s,
+            );
+            (n, gefaltet.get())
+        };
+        append(d, "pc", ev("a", "2026-11-14T09:00:00+01:00")).unwrap();
+        assert_eq!(anzahl(), (1, 1));
+        assert_eq!(anzahl(), (1, 0));
+        append(d, "pc", ev("b", "2026-11-14T10:00:00+01:00")).unwrap();
+        assert_eq!(anzahl(), (2, 1));
+        // Earlier than what is merged: not an extension at the end, folded again as a whole.
+        append(d, "laptop", ev("c", "2026-11-14T08:00:00+01:00")).unwrap();
+        assert_eq!(anzahl(), (3, 3));
+        // A copy of the buffer's state is no state of it: always folded whole.
+        let kopie = read_all(d).unwrap();
+        assert_eq!(kopie.id, 0);
     }
 
     /// PA4, measured: the cost of a read after one appended event. Run with
