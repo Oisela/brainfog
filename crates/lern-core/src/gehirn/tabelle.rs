@@ -11,10 +11,10 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::Serialize;
 
 use super::handlung::{self, Handlung};
-use super::lernstand::{Gewissheit, KnotenStand, Lernstand};
+use super::lernstand::{Gelesen, Gewissheit, KnotenStand, Lernstand};
 use super::Gehirn;
 use crate::error::Result;
-use crate::steuerung::{self, Hakt};
+use crate::steuerung;
 use crate::{Id, Vault};
 
 /// At most this many rows in the tutor's pre-lesson table.
@@ -296,13 +296,9 @@ pub fn tabelle(
     thema_titel: Option<String>,
 ) -> Result<TutorTabelle> {
     let g = Gehirn::laden(vault)?;
-    let stand = g.lernstand_laden(vault, jetzt)?;
-    let verstaendnis: BTreeSet<Id> = steuerung::lage(vault, jetzt, None)?
-        .schwaechen
-        .into_iter()
-        .filter(|s| s.hakt == Hakt::Verstaendnis)
-        .map(|s| s.thema)
-        .collect();
+    let gelesen = Gelesen::laden(vault)?;
+    let stand = g.lernstand_aus(&gelesen.eingaben(), jetzt);
+    let verstaendnis = steuerung::verstaendnis_themen(vault, jetzt, &g, &gelesen)?;
     let mut tab = tabelle_aus(
         &g,
         &stand,

@@ -419,9 +419,18 @@ fn fehler_rat(typ: Fehlertyp) -> String {
 
 impl Bild {
     fn aufbauen(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Bild> {
+        Self::aufbauen_mit(vault, jetzt, Gehirn::laden(vault)?, &Gelesen::laden(vault)?)
+    }
+
+    /// [`Bild::aufbauen`] with the brain and the logs a caller already holds: both are read from
+    /// disk, and reading them twice per call cost 38 of 120 ms on a vault of 150 lessons (PA2).
+    fn aufbauen_mit(
+        vault: &Vault,
+        jetzt: DateTime<FixedOffset>,
+        gehirn: Gehirn,
+        gelesen: &Gelesen,
+    ) -> Result<Bild> {
         let heute = jetzt.date_naive();
-        let gehirn = Gehirn::laden(vault)?;
-        let gelesen = Gelesen::laden(vault)?;
         let mut themen = BTreeMap::new();
         let mut rang = 0;
         let faecher = uebersicht::faecher(vault, heute)?.faecher;
@@ -485,9 +494,9 @@ impl Bild {
         };
         let vorfaelle = bild.gehirn.vorfaelle(&gelesen.eingaben());
         bild.vorfaelle_lesen(&vorfaelle);
-        bild.blatt_lesen(&gelesen, &fachformat::zwecke_der_blaetter(vault)?);
+        bild.blatt_lesen(gelesen, &fachformat::zwecke_der_blaetter(vault)?);
         bild.versuche_lesen();
-        bild.proben_lesen(&gelesen);
+        bild.proben_lesen(gelesen);
         bild.fehler_lesen(&gelesen.sitzungen.events, jetzt);
         Ok(bild)
     }
@@ -1455,6 +1464,25 @@ pub fn ist_zurueckgehalten(vault: &Vault, lektion: Id) -> Result<bool> {
 pub fn lage(vault: &Vault, jetzt: DateTime<FixedOffset>, fach: Option<&str>) -> Result<SteuerLage> {
     let umfang = fach.map_or(Umfang::Alles, Umfang::Fach);
     Bild::aufbauen(vault, jetzt)?.lage(vault, umfang)
+}
+
+/// The topics of [`lage`] for everything whose open weakness is a gap in understanding. The
+/// pre-lesson table asks for exactly this set on every call, so it skips what `lage` adds for
+/// the learner (tasks, next steps, reasons), and takes the brain and the logs the table has read.
+pub(crate) fn verstaendnis_themen(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    gehirn: &Gehirn,
+    gelesen: &Gelesen,
+) -> Result<BTreeSet<Id>> {
+    let bild = Bild::aufbauen_mit(vault, jetzt, gehirn.clone(), gelesen)?;
+    Ok(bild
+        .befunde()
+        .iter()
+        .filter(|b| bild.im_umfang(b.thema, Umfang::Alles))
+        .filter(|b| bild.hakt(b.thema) == Hakt::Verstaendnis)
+        .map(|b| b.thema)
+        .collect())
 }
 
 /// What one mock exam found: only the topics of its parts that stumbled.

@@ -1573,3 +1573,76 @@ fn a_part_from_the_whiteboard_comes_back_unless_it_is_to_understand() {
     .unwrap();
     assert_eq!(ansatz(&kette_am(&f, f.thema, "2026-11-10")), None);
 }
+
+/// PA2: the table of a topic asks only for the topics with a gap of understanding; that set is
+/// the one `lage` names, without its tasks and next steps.
+#[test]
+fn the_understanding_topics_are_those_of_the_lage() {
+    fn aus_tabelle(f: &Fix, jetzt: DateTime<FixedOffset>) -> std::collections::BTreeSet<Id> {
+        let g = Gehirn::laden(&f.v).unwrap();
+        let gelesen = crate::gehirn::lernstand::Gelesen::laden(&f.v).unwrap();
+        verstaendnis_themen(&f.v, jetzt, &g, &gelesen).unwrap()
+    }
+    let f = fix();
+    let a = f.aufgabe("Griff", f.thema);
+    let jetzt = um("2026-11-02");
+    assert!(aus_tabelle(&f, jetzt).is_empty());
+
+    f.versuch("S1", a, "2026-11-01", "falsch", Some("konzept"));
+    let aus_lage = |j| -> std::collections::BTreeSet<Id> {
+        lage(&f.v, j, None)
+            .unwrap()
+            .schwaechen
+            .into_iter()
+            .filter(|s| s.hakt == Hakt::Verstaendnis)
+            .map(|s| s.thema)
+            .collect()
+    };
+    let hier = aus_tabelle(&f, jetzt);
+    assert_eq!(hier, std::iter::once(f.thema).collect());
+    assert_eq!(hier, aus_lage(jetzt));
+
+    // Next to university the field stands back, in both.
+    let mut uni = objekte::create(&f.v, Typ::Fach, "E4", None).unwrap();
+    uni.doc.set("datum", "2026-11-13");
+    crate::frontmatter::write(&uni.path, &uni.doc).unwrap();
+    assert!(aus_tabelle(&f, jetzt).is_empty());
+    assert!(aus_lage(jetzt).is_empty());
+}
+
+/// PA2: the table of a topic on a vault of 150 lessons of 25 KB and 300 nodes. Measured in
+/// release: 120 ms before (brain and logs read twice), 73 ms now; most of the rest is the walk
+/// over the vault that every object listing does (about 9 ms each, eight of them).
+/// Debug builds are slower and say nothing, so only release is held to the limit.
+#[test]
+fn the_table_of_a_topic_stays_fast_on_a_big_vault() {
+    let f = fix();
+    let fuellung = "Eine Zeile Text, damit die Lektion so groß ist wie eine echte.\n".repeat(400);
+    for i in 0..150 {
+        let l = f.lektion(&format!("L{i}"), f.thema, "", "1");
+        let pfad = std::fs::read_dir(f.pfad.join("lektionen"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().contains(&l.to_string()))
+            .unwrap();
+        let mut text = std::fs::read_to_string(&pfad).unwrap();
+        text.push_str(&fuellung);
+        std::fs::write(pfad, text).unwrap();
+    }
+    for i in 0..300 {
+        f.knoten(&format!("K{i}"), f.thema);
+    }
+    let jetzt = um("2026-11-02");
+    let tabelle = || crate::gehirn::tabelle::tabelle(&f.v, jetzt, f.thema, None).unwrap();
+    assert!(!tabelle().zeilen.is_empty());
+    let n = 5;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        tabelle();
+    }
+    let je = t.elapsed() / n;
+    eprintln!("PA2 tabelle: {je:?} je Aufruf");
+    if !cfg!(debug_assertions) {
+        assert!(je < std::time::Duration::from_millis(150), "{je:?}");
+    }
+}
