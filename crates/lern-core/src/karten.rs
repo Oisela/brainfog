@@ -1635,6 +1635,17 @@ pub fn eintippen_bewerten(
             "card {karte} is not to be typed in"
         )));
     };
+    // A typed answer counts as a review, so it only may when the stage asks for typing today.
+    let stand = tiefen_stand(
+        &reviews(vault)?.events,
+        lernzeit::karten_grenzen(vault).mc_richtig,
+    );
+    let s = stand.get(karte).copied().unwrap_or_default();
+    if faellige_form(formen_von(&objekt.doc), tiefe(&objekt.doc), s) != Form::Eintippen {
+        return Err(Error::Rejected(format!(
+            "card {karte} is not to be typed in today"
+        )));
+    }
     let richtig = getippt_richtig(&erwartet, eingabe);
     let note = if richtig { GOOD } else { AGAIN };
     anhaengen(
