@@ -249,3 +249,19 @@ fn the_window_holds_the_pieces_spoken_around_a_second() {
     assert_eq!(sek(5000, 120), [900]);
     assert_eq!(sek(500, 2000), [0, 60, 300, 900]);
 }
+
+#[test]
+fn a_section_runs_to_the_next_one_and_the_last_to_the_end() {
+    let mut v = vo("x", 1);
+    v.abschnitte = [0, 600, 1800]
+        .iter()
+        .map(|&sekunde| Abschnitt {
+            sekunde,
+            titel: None,
+            themen: vec![],
+        })
+        .collect();
+    assert_eq!(abschnitt_grenzen(&v, 0), Some((0, 600)));
+    assert_eq!(abschnitt_grenzen(&v, 2), Some((1800, 5400)));
+    assert_eq!(abschnitt_grenzen(&v, 3), None);
+}

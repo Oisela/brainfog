@@ -96,6 +96,7 @@ fn schema_vorlesung_lesen() -> Value {
         "properties": {
             "vorlesung": {"type": "string", "description": "ID oder Titel"},
             "fach": {"type": "string"},
+            "abschnitt": {"type": "string", "description": "Nummer oder Titel"},
             "marker": {"type": "string", "description": "ID oder Nummer aus der Übersicht"},
             "sekunde": {"type": "string", "description": "h:mm:ss oder Sekunden"},
         },
@@ -240,7 +241,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "vorlesung_lesen",
         klasse: Klasse::Lesen,
-        beschreibung: "Übersicht einer Vorlesung mit Markern; mit `marker` oder `sekunde` der Text zwei Minuten davor und danach. Nie alles lesen.",
+        beschreibung: "Übersicht einer Vorlesung mit Abschnitten und Markern; mit `abschnitt` der Text des Abschnitts, mit `marker` oder `sekunde` zwei Minuten davor und danach. Nie alles lesen.",
         schema: schema_vorlesung_lesen,
     },
     Werkzeug {

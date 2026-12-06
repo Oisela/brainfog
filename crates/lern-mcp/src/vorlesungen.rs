@@ -146,12 +146,29 @@ impl Werkzeuge {
             (None, None, None) => {
                 let mut o = kurz(&v, &markers);
                 o["marker"] = markers.iter().take(MAX_MARKER).map(marker_json).collect();
-                o["abschnitte"] = json!([]);
-                o["hinweis"] = json!("Abschnitte gibt es noch nicht. Den Text liest du mit `marker` (ID oder Nummer aus der Liste) oder `sekunde` (z. B. 1:02:30): zwei Minuten davor und danach.");
+                o["abschnitte"] = v
+                    .abschnitte
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        json!({
+                            "nr": i + 1,
+                            "bei": zeit(a.sekunde),
+                            "titel": a.titel,
+                            "themen": a.themen,
+                        })
+                    })
+                    .collect();
+                o["hinweis"] = json!("Den Text liest du mit `abschnitt` (Nummer oder Titel), `marker` (ID oder Nummer aus der Liste) oder `sekunde` (z. B. 1:02:30): bei Marker und Sekunde zwei Minuten davor und danach.");
                 return pretty(&o);
             }
-            (Some(_), _, _) => {
-                return Err("Fehler: Diese Vorlesung hat noch keine Abschnitte. Lies mit `marker` oder `sekunde`.".into());
+            (Some(a), _, _) => {
+                let index = abschnitt_finden(&v, a)?;
+                let (von, bis) =
+                    vorlesung::abschnitt_grenzen(&v, index).ok_or("Fehler: Abschnitt fehlt.")?;
+                let titel = v.abschnitte[index].titel.clone();
+                // The section from its start to the next one, cut like every answer.
+                return antwort(&v, von, bis, json!({ "nr": index + 1, "titel": titel }));
             }
             (None, Some(m), _) => {
                 let m = marker_finden(&markers, m)?;
@@ -169,22 +186,12 @@ impl Werkzeuge {
                 (s, Value::Null)
             }
         };
-        let stuecke = vorlesung::fenster(&v, mitte, FENSTER_HALB);
-        let mut text = vorlesung::text_schreiben(&stuecke);
-        let gekuerzt = text.chars().count() > MAX_ZEICHEN;
-        if gekuerzt {
-            text = text.chars().take(MAX_ZEICHEN).collect();
-        }
-        pretty(&json!({
-            "vorlesung": v.id.to_string(),
-            "titel": v.titel,
-            "marker": ort,
-            "von": zeit(mitte.saturating_sub(FENSTER_HALB)),
-            "bis": zeit((mitte + FENSTER_HALB).min(v.dauer)),
-            "text": text.trim_end(),
-            "gekuerzt": gekuerzt,
-            "hinweis": if v.stuecke.is_empty() { "Zu dieser Vorlesung gibt es noch keinen Text." } else { "Mit `sekunde` liest du weiter davor oder danach." },
-        }))
+        antwort(
+            &v,
+            mitte.saturating_sub(FENSTER_HALB),
+            mitte.saturating_add(FENSTER_HALB),
+            ort,
+        )
     }
 
     /// Ticks a marker off (or back on): one log line, nothing else changes.
@@ -224,6 +231,53 @@ impl Werkzeuge {
             "hinweis": "Nur der Haken am Marker. Der Lernstand ändert sich dadurch nicht.",
         }))
     }
+}
+
+/// The text between two seconds, cut at [`MAX_ZEICHEN`].
+fn antwort(v: &Vorlesung, von: u32, bis: u32, ort: Value) -> ToolResult {
+    let mut text = vorlesung::text_schreiben(&vorlesung::bereich(v, von, bis));
+    let gekuerzt = text.chars().count() > MAX_ZEICHEN;
+    if gekuerzt {
+        text = text.chars().take(MAX_ZEICHEN).collect();
+    }
+    pretty(&json!({
+        "vorlesung": v.id.to_string(),
+        "titel": v.titel,
+        "ort": ort,
+        "von": zeit(von),
+        "bis": zeit(bis.min(v.dauer)),
+        "text": text.trim_end(),
+        "gekuerzt": gekuerzt,
+        "hinweis": if v.stuecke.is_empty() { "Zu dieser Vorlesung gibt es noch keinen Text." } else { "Mit `sekunde` liest du weiter davor oder danach." },
+    }))
+}
+
+/// A section by its number in the overview or a part of its title.
+fn abschnitt_finden(v: &Vorlesung, eingabe: &str) -> ToolResult<usize> {
+    if v.abschnitte.is_empty() {
+        return Err(
+            "Fehler: Diese Vorlesung hat noch keine Abschnitte. Lies mit `marker` oder `sekunde`."
+                .into(),
+        );
+    }
+    let e = eingabe.trim().to_lowercase();
+    let nach_nummer = e
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .filter(|i| *i < v.abschnitte.len());
+    nach_nummer
+        .or_else(|| {
+            v.abschnitte.iter().position(|a| {
+                !e.is_empty() && a.titel.as_ref().is_some_and(|t| t.to_lowercase().contains(&e))
+            })
+        })
+        .ok_or_else(|| {
+            format!(
+                "Fehler: Abschnitt `{}` gibt es nicht. `vorlesung_lesen` ohne `abschnitt` listet sie.",
+                eingabe.trim()
+            )
+        })
 }
 
 /// A marker by its ID, or by its place in the list of the overview (1, 2, …).
@@ -273,6 +327,8 @@ mod tests {
                     text: format!("Satz {i}"),
                 })
                 .collect(),
+            abschnitte: vec![],
+            kandidaten: vec![],
         };
         w.vault.set_device("pc").unwrap();
         vorlesung::schreiben(&w.vault, &v).unwrap();
@@ -309,7 +365,7 @@ mod tests {
             !text.contains("Satz 3") && !text.contains("Satz 8"),
             "{text}"
         );
-        assert_eq!(r["marker"]["was"], "nicht_verstanden");
+        assert_eq!(r["ort"]["was"], "nicht_verstanden");
         let r = parse(
             &w.vorlesung_lesen(&id, None, None, None, Some("1:30:00"))
                 .unwrap(),
@@ -322,13 +378,50 @@ mod tests {
     }
 
     #[test]
-    fn sections_do_not_exist_yet_and_say_so() {
+    fn a_section_reads_up_to_the_next_one() {
+        use lern_core::vorlesung::Abschnitt;
         let (_d, w) = beispiel();
-        let (v, _) = mit_vorlesung(&w);
+        let (mut v, _) = mit_vorlesung(&w);
+        let id = v.id.to_string();
+        // Without sections the answer says so.
         let e = w
-            .vorlesung_lesen(&v.id.to_string(), None, Some("Linsen"), None, None)
+            .vorlesung_lesen(&id, None, Some("Linsen"), None, None)
             .unwrap_err();
         assert!(e.contains("keine Abschnitte"), "{e}");
+        v.abschnitte = [
+            (0, "Begrüßung"),
+            (600, "Linsengleichung"),
+            (1800, "Blenden"),
+        ]
+        .into_iter()
+        .map(|(sekunde, t)| Abschnitt {
+            sekunde,
+            titel: Some(t.into()),
+            themen: vec![],
+        })
+        .collect();
+        vorlesung::schreiben(&w.vault, &v).unwrap();
+        let o = parse(&w.vorlesung_lesen(&id, None, None, None, None).unwrap());
+        assert_eq!(o["abschnitte"].as_array().unwrap().len(), 3);
+        assert_eq!(o["abschnitte"][1]["titel"], "Linsengleichung");
+        assert_eq!(o["abschnitte"][1]["bei"], "0:10:00");
+        // Section 2 runs from 10:00 to 30:00: the pieces at 600, 900 and 1200, 1500 and the one
+        // from 1500 that still runs; not the one at 1800.
+        let r = parse(&w.vorlesung_lesen(&id, None, Some("2"), None, None).unwrap());
+        let text = r["text"].as_str().unwrap();
+        assert!(text.contains("Satz 2") && text.contains("Satz 5"), "{text}");
+        assert!(
+            !text.contains("Satz 1\n") && !text.contains("Satz 7"),
+            "{text}"
+        );
+        assert_eq!(r["ort"]["titel"], "Linsengleichung");
+        // By title, and the last one runs to the end.
+        let r = parse(
+            &w.vorlesung_lesen(&id, None, Some("blenden"), None, None)
+                .unwrap(),
+        );
+        assert!(r["text"].as_str().unwrap().contains("Satz 17"));
+        assert!(w.vorlesung_lesen(&id, None, Some("9"), None, None).is_err());
     }
 
     #[test]

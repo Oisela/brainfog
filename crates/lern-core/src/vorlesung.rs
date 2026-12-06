@@ -422,12 +422,15 @@ fn marker_aus(events: &[Event], vorlesung: Id) -> Vec<Marker> {
     out
 }
 
-/// The pieces that are spoken within `halb` seconds around `mitte`. A piece lasts from its start
-/// to the start of the next one (the last to the end), so a long piece that began earlier still
-/// counts when the window lies inside it.
+/// The pieces that are spoken within `halb` seconds around `mitte`.
 pub fn fenster(v: &Vorlesung, mitte: u32, halb: u32) -> Vec<Stueck> {
-    let von = mitte.saturating_sub(halb);
-    let bis = mitte.saturating_add(halb);
+    bereich(v, mitte.saturating_sub(halb), mitte.saturating_add(halb))
+}
+
+/// The pieces spoken between the seconds `von` and `bis` (both included). A piece lasts from its
+/// start to the start of the next one (the last to the end), so a long piece that began earlier
+/// still counts when the range lies inside it.
+pub fn bereich(v: &Vorlesung, von: u32, bis: u32) -> Vec<Stueck> {
     v.stuecke
         .iter()
         .enumerate()
@@ -440,6 +443,13 @@ pub fn fenster(v: &Vorlesung, mitte: u32, halb: u32) -> Vec<Stueck> {
         })
         .map(|(_, s)| s.clone())
         .collect()
+}
+
+/// Start and end second of section `index`: it runs to the next one's start, the last to the end.
+pub fn abschnitt_grenzen(v: &Vorlesung, index: usize) -> Option<(u32, u32)> {
+    let a = v.abschnitte.get(index)?;
+    let ende = v.abschnitte.get(index + 1).map_or(v.dauer, |n| n.sekunde);
+    Some((a.sekunde, ende))
 }
 
 /// Path of the sound of a lecture in the app's data folder.
