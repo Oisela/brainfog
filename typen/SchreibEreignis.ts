@@ -7,4 +7,9 @@ import type { SchreibStufe } from "./SchreibStufe";
  * One event of the log, as the app hands it over. `t` and `geraet` are added on writing; the
  * counts of `auftrag_geprueft` are computed from `punkte`.
  */
-export type SchreibEreignis = { "art": "schreib_sitzung", notiz: Id, dauer_s: number, woerter_vorher: number, woerter_nachher: number, stufe: SchreibStufe, } | { "art": "schreibfehler", notiz: Id, falsch: string, richtig: string, versuche: number, loesung_gezeigt: boolean, } | { "art": "ueberdacht", notiz: Id, anmerkungen: number, vorschlaege: number, angenommen: number, abgelehnt: number, selbst_geloest: number, } | { "art": "auftrag_geprueft", notiz: Id, auftrag: Id, punkte: Array<SchreibPunktUrteil>, stand?: string, } | { "art": "wort_vorschlag", notiz: Id, wort: string, angenommen: boolean, } | { "art": "eigenes_wort", wort: string, } | { "art": "eigenes_wort_weg", wort: string, };
+export type SchreibEreignis = { "art": "schreib_sitzung", notiz: Id, dauer_s: number, woerter_vorher: number, woerter_nachher: number, stufe: SchreibStufe, } | { "art": "schreibfehler", notiz: Id, falsch: string, richtig: string, versuche: number, loesung_gezeigt: boolean, 
+/**
+ * Put in by the coach in the stage „Schnell“ (SW2), not by his own hand: „Üben“ counts it
+ * apart. Missing in older lines.
+ */
+schnell?: boolean, } | { "art": "schnell_an", notiz: Id, } | { "art": "ueberdacht", notiz: Id, anmerkungen: number, vorschlaege: number, angenommen: number, abgelehnt: number, selbst_geloest: number, } | { "art": "auftrag_geprueft", notiz: Id, auftrag: Id, punkte: Array<SchreibPunktUrteil>, stand?: string, } | { "art": "wort_vorschlag", notiz: Id, wort: string, angenommen: boolean, } | { "art": "eigenes_wort", wort: string, } | { "art": "eigenes_wort_weg", wort: string, };

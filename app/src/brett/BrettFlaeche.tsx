@@ -21,7 +21,7 @@ import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
-import { beobachteWeg, istFern } from "./fern";
+import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
@@ -181,7 +181,7 @@ export function BrettFlaeche({
 
   const zeige = useCallback(
     (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
-      const auswahl = ids ? [...ids].map((id) => k.get(id)).filter((x): x is Kiste => !!x) : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : [])];
+      const auswahl = ids ? [...ids].map((id) => k.get(id)).filter((x): x is Kiste => !!x) : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : []), ...wegPlaetze(welt.current)];
       const ziel = huelle(auswahl) ?? huelle(k.values());
       const frei = groesse();
       const neu = ziel && kamera(ziel, frei.b, frei.h);
@@ -393,7 +393,11 @@ export function BrettFlaeche({
       if (gerahmt.current !== bild && m.size > 0) {
         gerahmt.current = bild;
         gefahren.current = schritt;
-        zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+        // An exercise opens at its solution sheet in reading size, its last line in view: framed whole,
+        // the A4 page stood at 58 to 60 % and its text at 8 px (UI4). "Ganzes Brett" (`0`) still shows all.
+        const blatt = !alsKarte && [...elemente].reverse().find((e) => (e.art as string) === "loesungsblatt" && m.has(e.id));
+        if (blatt) zeige([blatt.id], false, m, fahreUnten);
+        else zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
       } else if (gefahren.current !== schritt) {
         // Another step: the view glides to it, never below 100 % (BRETT-ZOOM). Framing all up to
         // it shrank the text with every step; "Ganzes Brett" (`0`) still shows all.
@@ -1296,8 +1300,9 @@ export function BrettFlaeche({
         />
         <div
           ref={welt}
-          className={`brett-welt${gleitet ? " gleitet" : ""}${istFern(kam.k) ? " fern" : ""}`}
-          style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})` }}
+          className={`brett-welt${gleitet ? " gleitet" : ""}${istFern(kam.k) ? " fern" : ""}${istUeberblick(kam.k) ? " ueberblick" : ""}`}
+          // --kam-k: labels of the lesson's way grow against the zoom in the overview (weg.css, UI1).
+          style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})`, ["--kam-k" as string]: kam.k }}
         >
           {/* Under the tiles, measured like the connections: a sketch's frame takes what lies at it. */}
           {skizzenRahmen.map(({ id, kiste }) => {

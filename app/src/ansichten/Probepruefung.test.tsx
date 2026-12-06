@@ -138,6 +138,13 @@ describe("Probepruefung", () => {
     await act(async () => knopf(w, "Abgeben")!.click());
     expect(w.textContent).toContain("Lösung ansehen");
     expect(w.textContent).toContain("Geheime Lösung");
+    // UI2: the correction itself shows the task, open, above the folded solution.
+    const zeile = w.querySelector(".korrektur-zeile")!;
+    const angabe = zeile.querySelector<HTMLDetailsElement>("details.korrektur-angabe");
+    expect(angabe?.open).toBe(true);
+    expect(angabe?.textContent).toContain("Leite die Dispersion her.");
+    expect(angabe?.textContent).not.toContain("Geheime Lösung");
+    expect(zeile.querySelector("details.korrektur-loesung")?.textContent).toContain("Geheime Lösung");
     expect(w.textContent).toContain("Note 4 · 1 Punkt bis zur 3");
     expect(w.textContent).not.toContain("Min. pro Punkt");
   });

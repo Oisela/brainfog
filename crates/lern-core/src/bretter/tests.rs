@@ -3302,8 +3302,9 @@ fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
 /// 8.2 ms per call when each call copied the events, 2.0 ms looking at them in place; this test
 /// (5000 events only) takes 0.45 ms in release, about 1 ms in debug. The lookup is compared with
 /// copying the events in the same run (at least three times faster, so a machine's speed does not
-/// matter) and held to the limit of the card (5 ms per call), so a fall back to
-/// copying the log shows up in a plain `cargo test` too.
+/// matter), so a fall back to copying the log shows up in a plain `cargo test` too. The limit of
+/// the card (5 ms per call) holds in release only: a debug build on a shared CI runner can miss
+/// it with the whole suite running, as PA9 did (KB8).
 #[test]
 fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
     let (d, v) = beispiel();
@@ -3345,13 +3346,16 @@ fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
         je * 3 < kopie,
         "looking up {je:?} is not far below copying {kopie:?}"
     );
-    assert!(je < std::time::Duration::from_millis(5), "{je:?}");
+    if !cfg!(debug_assertions) {
+        assert!(je < std::time::Duration::from_millis(5), "{je:?}");
+    }
 }
 
 /// PA9: one change of a board with 150 tiles: the append and the state it gives back, and the
 /// state alone. Measured in release (150 tiles, nothing else in the log): 0.8 ms to read,
 /// 1.2 ms to append and read, 18 KB of JSON to the surface (debug: 2.5 and 3.3 ms). The card
-/// allows 10 ms, so nothing is cached; the same 10 ms hold in debug (2.5 and 3.3 ms there).
+/// allows 10 ms, so nothing is cached; that limit holds in release. A debug build on a shared CI
+/// runner measured 6.9 and 12.7 ms, so debug only guards against a gross fall (40 ms).
 #[test]
 fn a_change_of_a_board_with_150_tiles_is_fast() {
     let (_d, v) = beispiel();

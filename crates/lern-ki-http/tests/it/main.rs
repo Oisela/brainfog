@@ -14,6 +14,7 @@ mod probe;
 mod schreiben;
 mod server;
 mod smoke;
+mod vorlesung_abschnitte;
 
 /// An address that refuses connections: the socket is bound but never listens,
 /// so Linux and Windows answer with "refused", and while it lives no other

@@ -56,3 +56,22 @@ describe("light boxes for tiles far out or out of view (#580)", () => {
     expect(welt.querySelector("[data-weg]")).toBeNull();
   });
 });
+
+describe("Überblick (UI1)", () => {
+  it("is an overview below UEBERBLICK_AB, where the small board font is too small to read", async () => {
+    const { istUeberblick, UEBERBLICK_AB } = await import("./fern");
+    expect(istUeberblick(UEBERBLICK_AB - 0.01)).toBe(true);
+    expect(istUeberblick(UEBERBLICK_AB)).toBe(false);
+    expect(istUeberblick(1)).toBe(false);
+  });
+
+  it("reads the rooms a lesson keeps for tiles to come from their inline place", async () => {
+    const { wegPlaetze } = await import("./fern");
+    const welt = document.createElement("div");
+    welt.innerHTML =
+      '<div class="weg-platzhalter" style="left: 1000px; top: 580px; width: 960px; height: 540px"></div>' +
+      '<div class="weg-platzhalter"></div><div class="brett-el" style="left: 0px; top: 0px; width: 10px; height: 10px"></div>';
+    expect(wegPlaetze(welt)).toEqual([{ x: 1000, y: 580, b: 960, h: 540 }]);
+    expect(wegPlaetze(null)).toEqual([]);
+  });
+});

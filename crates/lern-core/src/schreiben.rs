@@ -41,6 +41,8 @@ pub enum Art {
     Gross,
     Grammatik,
     Satz,
+    /// A clearer wording of a holprig part (stage „Schnell“, SW2); the app puts it in itself.
+    Klar,
     /// A remark of „Überdenken“ (feature 5). The core never produces it; the app adds the
     /// remarks to the marks it hands to the jump, so one place decides where the key goes.
     Anmerkung,
@@ -66,7 +68,7 @@ impl Art {
         match self {
             Art::Wort => Klasse::Falsch,
             Art::Komma | Art::Zeichen => Klasse::Zeichen,
-            Art::Gross | Art::Grammatik | Art::Satz => Klasse::Grammatik,
+            Art::Gross | Art::Grammatik | Art::Satz | Art::Klar => Klasse::Grammatik,
             Art::Anmerkung => Klasse::Anmerkung,
         }
     }
