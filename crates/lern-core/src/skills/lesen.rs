@@ -81,6 +81,29 @@ fn schema_cortex_zettel() -> Value {
     })
 }
 
+fn schema_vorlesungen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "fach": {"type": "string", "description": "Fach; ohne: alle"},
+        },
+    })
+}
+
+fn schema_vorlesung_lesen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "vorlesung": {"type": "string", "description": "ID oder Titel"},
+            "fach": {"type": "string"},
+            "abschnitt": {"type": "string", "description": "Nummer oder Titel"},
+            "marker": {"type": "string", "description": "ID oder Nummer aus der Übersicht"},
+            "sekunde": {"type": "string", "description": "h:mm:ss oder Sekunden"},
+        },
+        "required": ["vorlesung"],
+    })
+}
+
 fn schema_verlauf() -> Value {
     json!({
         "type": "object",
@@ -208,6 +231,18 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Der Zettel des Cortex zu einem Thema, aus Logs und Plan gerechnet: was er kann, wo es hakte, was wirkt, was die Woche plant, was du beobachtet hast. Beim Themenwechsel holen, nicht jede Runde.",
         schema: schema_cortex_zettel,
+    },
+    Werkzeug {
+        name: "vorlesungen",
+        klasse: Klasse::Lesen,
+        beschreibung: "Aufgenommene Vorlesungen mit offenen Markern.",
+        schema: schema_vorlesungen,
+    },
+    Werkzeug {
+        name: "vorlesung_lesen",
+        klasse: Klasse::Lesen,
+        beschreibung: "Übersicht einer Vorlesung mit Abschnitten und Markern; mit `abschnitt` der Text des Abschnitts, mit `marker` oder `sekunde` zwei Minuten davor und danach. Nie alles lesen.",
+        schema: schema_vorlesung_lesen,
     },
     Werkzeug {
         name: "verlauf",
