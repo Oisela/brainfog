@@ -3296,3 +3296,52 @@ fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
         );
     }
 }
+
+/// PA9: one change of a board with 150 tiles: the append and the state it gives back, and the
+/// state alone. Measured in release (150 tiles, 5000 other session events): 0.8 ms to read,
+/// 1.2 ms to append and read, 18 KB of JSON to the surface. The card allows 10 ms, so nothing
+/// is cached; debug builds are slower and say nothing, so only release is held to the limit.
+#[test]
+fn a_change_of_a_board_with_150_tiles_is_fast() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Viele", None, None, None).unwrap();
+    for i in 0..150u32 {
+        let el = json!({"art": "text", "id": Id::new().to_string(), "text": format!("Kachel {i}"),
+                        "x": (i % 10) * 20, "y": (i / 10) * 20});
+        anhaengen(
+            &v,
+            &b.id,
+            ev(json!({"art": "brett_lege", "element": el, "wer": "tutor"})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    assert_eq!(lesen(&v, &b.id).unwrap().elemente.len(), 150);
+    let n = 20;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        lesen(&v, &b.id).unwrap();
+    }
+    let lesen_je = t.elapsed() / n;
+    let t = std::time::Instant::now();
+    for i in 0..n {
+        let el = json!({"art": "text", "id": Id::new().to_string(), "text": format!("neu {i}"),
+                        "x": 1, "y": 1});
+        anhaengen_und_lesen(
+            &v,
+            &b.id,
+            ev(json!({"art": "brett_lege", "element": el, "wer": "ich"})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    let anhaengen_je = t.elapsed() / n;
+    eprintln!("PA9 150 Kacheln: lesen {lesen_je:?}, anhängen und lesen {anhaengen_je:?}");
+    if !cfg!(debug_assertions) {
+        let grenze = std::time::Duration::from_millis(10);
+        assert!(
+            lesen_je < grenze && anhaengen_je < grenze,
+            "{lesen_je:?} {anhaengen_je:?}"
+        );
+    }
+}
