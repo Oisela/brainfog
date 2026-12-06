@@ -48,7 +48,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   const [wort, setWort] = useState<string | null>(null);
   const [rand, setRand] = useState<Rand>(null);
   const [auftrag, setAuftrag] = useState<SchreibAuftragStand | null>(null);
-  // Counts the repaired words, so the list „Üben“ is read again after each one.
+  // Counts the repaired and practised words, so the list „Üben“ is read again after each one.
   const [fehlerZahl, setFehlerZahl] = useState(0);
   const [steuerung] = useState(() =>
     coach(
@@ -158,7 +158,7 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
       {rand && (
         <aside className="schreiben-rand" aria-label={rand === "ueben" ? "Wörter zum Üben" : "Auftrag"}>
           {rand === "ueben" ? (
-            <UebenListe liste={ueben} />
+            <UebenListe liste={ueben} onGeuebt={() => setFehlerZahl((n) => n + 1)} />
           ) : rand === "anlegen" ? (
             <AuftragAnlegen
               key={auftrag?.auftrag.stand ?? "neu"}

@@ -115,7 +115,7 @@ pub fn vorlesung_stelle(
 
 /// Sets a marker at a place of a lecture that is finished (VL8). Only a line is appended to the log.
 #[tauri::command]
-pub fn vorlesung_marker_setzen(
+pub fn vorlesung_marker_an_stelle(
     state: State<'_, AppState>,
     id: String,
     was: vorlesung::Was,

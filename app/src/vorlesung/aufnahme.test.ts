@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bauVorlesungAufnahme, uhr, type AufnahmeStand } from "./aufnahme";
+import { bauVorlesungAufnahme, uhr, type AufnahmeStand, type Marker, type MarkerWas } from "./aufnahme";
 
 const stand = (s: Partial<AufnahmeStand> = {}): AufnahmeStand => ({
   id: "01M6", titel: "VO 03 · 07.12.", sekunden: 0, pausiert: false, abgebrochen: false, ...s,
@@ -14,6 +14,9 @@ function api() {
     stopp: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "01M6" })),
     angefangene: vi.fn(async () => [{ id: "01M5", titel: "VO 02 · 30.11." }]),
     retten: vi.fn(async (_id: string): Promise<unknown> => ({})),
+    marker: vi.fn(async (was: MarkerWas, text?: string): Promise<Marker> => ({ id: `M${a.sek}`, was, sekunde: a.sek, text: text ?? "" })),
+    markerListe: vi.fn(async (): Promise<Marker[]> => [{ id: "M1", was: "merken", sekunde: 5, text: "" }]),
+    vorschlag: vi.fn(async (_fach: string) => "VO 03 · 07.12."),
   };
   return a;
 }
@@ -50,6 +53,30 @@ describe("vorlesungAufnahme", () => {
     expect(a.stand.mock.calls.length).toBe(vorher);
   });
 
+  it("VL5: a tap sets a marker at once, the list is by second; the window opens at the start and closes at the stop", async () => {
+    const a = api();
+    const v = bauVorlesungAufnahme(a);
+    await v.start("F1");
+    expect(v.zustand().fenster).toBe(true);
+    a.sek = 90;
+    await v.marker("idee", "Maxwell-Relation");
+    a.sek = 30;
+    await v.marker("merken");
+    expect(a.marker).toHaveBeenLastCalledWith("merken", undefined);
+    expect(v.zustand().marker.map((m) => [m.sekunde, m.was, m.text])).toEqual([[30, "merken", ""], [90, "idee", "Maxwell-Relation"]]);
+    v.zeige(false);
+    expect(v.zustand().fenster).toBe(false);
+    expect(v.zustand().stand).not.toBeNull();
+    await v.stopp();
+    expect(v.zustand().marker).toEqual([]);
+  });
+
+  it("VL5: after a reload the markers set so far are back", async () => {
+    const v = bauVorlesungAufnahme(api());
+    await v.pruefe();
+    expect(v.zustand().marker).toHaveLength(1);
+  });
+
   it("picks up a recording after a reload and offers what a crash left", async () => {
     const a = api();
     a.sek = 600;
@@ -77,6 +104,6 @@ describe("vorlesungAufnahme", () => {
     a.stand.mockRejectedValue(new Error("no tauri"));
     const v = bauVorlesungAufnahme(a);
     await v.pruefe();
-    expect(v.zustand()).toEqual({ stand: null, angefangene: [], meldung: null });
+    expect(v.zustand()).toEqual({ stand: null, angefangene: [], meldung: null, marker: [], fenster: false });
   });
 });

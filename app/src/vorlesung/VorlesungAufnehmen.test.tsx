@@ -1,0 +1,109 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loesche } from "../einstellungen/speicher";
+import { vorlesungAufnahme, type VorlesungZustand } from "./aufnahme";
+import { AufnahmeFenster, EINVERSTAENDNIS_KEY, VorlesungAufnehmen } from "./VorlesungAufnehmen";
+
+vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const leer: VorlesungZustand = { stand: null, angefangene: [], meldung: null, marker: [], fenster: false };
+const q = <T extends HTMLElement>(sel: string) => document.body.querySelector<T>(sel);
+const knopf = (wort: string) => [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === wort)!;
+
+describe("Vorlesung aufnehmen (VL5)", () => {
+  let el: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    loesche(EINVERSTAENDNIS_KEY);
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    vi.spyOn(vorlesungAufnahme, "vorschlag").mockResolvedValue("VO 14 · 06.12.");
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    el.remove();
+    vi.restoreAllMocks();
+  });
+  const klick = (b: HTMLElement) => act(async () => b.click());
+
+  it("shows the notice about the lecturer's consent the very first time only, then source and title, and starts", async () => {
+    const start = vi.spyOn(vorlesungAufnahme, "start").mockResolvedValue();
+    await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="T4" />));
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    expect(q('[data-testid="vorlesung-einverstaendnis"]')!.textContent).toBe("Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung Uni Wien, § 6 Abs. 2).");
+    expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
+    await klick(knopf("Verstanden"));
+    expect(q('[data-testid="vorlesung-einverstaendnis"]')).toBeNull();
+    expect(document.body.textContent).toContain("T4 · VO 14 · 06.12.");
+    // Only the microphone can be chosen so far.
+    const quellen = [...document.body.querySelectorAll<HTMLInputElement>('input[name="vl-quelle"]')];
+    expect(quellen.map((r) => r.disabled)).toEqual([false, true, true]);
+    await klick(knopf("Abbrechen"));
+    // The second time the notice does not come again, in a fresh mount either.
+    await act(async () => root.render(<VorlesungAufnehmen key="neu" fach="F1" fachTitel="T4" />));
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    expect(q('[data-testid="vorlesung-einverstaendnis"]')).toBeNull();
+    await klick(q('[data-testid="vorlesung-starten"]')!);
+    expect(start).toHaveBeenCalledWith("F1");
+    expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
+  });
+
+  it("leads back to the running recording instead of starting a second", async () => {
+    vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ ...leer, stand: { id: "A", titel: "VO 14 · 06.12.", sekunden: 5, pausiert: false, abgebrochen: false } });
+    const zeige = vi.spyOn(vorlesungAufnahme, "zeige").mockImplementation(() => {});
+    await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="T4" />));
+    expect(q('[data-testid="vorlesung-aufnehmen"]')!.textContent).toBe("Zur Aufnahme");
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    expect(zeige).toHaveBeenCalledWith(true);
+  });
+
+  it("the window of the recording: clock, four buttons that set a marker with one tap, a line for note, todo or idea, the list with the minute", async () => {
+    const stand = { id: "A", titel: "VO 14 · 06.12.", sekunden: 2832, pausiert: false, abgebrochen: false };
+    const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({
+      ...leer,
+      stand,
+      fenster: true,
+      marker: [
+        { id: "M1", was: "merken", sekunde: 760, text: "" },
+        { id: "M2", was: "idee", sekunde: 2690, text: "Maxwell-Relation" },
+      ],
+    });
+    const marker = vi.spyOn(vorlesungAufnahme, "marker").mockResolvedValue();
+    const zeige = vi.spyOn(vorlesungAufnahme, "zeige").mockImplementation(() => {});
+    await act(async () => root.render(<AufnahmeFenster />));
+    expect(q('[data-testid="vorlesung-uhr"]')!.textContent).toBe("47:12");
+    expect([...document.body.querySelectorAll(".vl-marker-knopf")].map((b) => b.textContent)).toEqual(["Nicht verstanden", "Mehr nachdenken", "Später prüfen", "Merken"]);
+    await klick(knopf("Später prüfen"));
+    expect(marker).toHaveBeenCalledWith("spaeter_pruefen");
+    // The youngest marker on top, each with its minute.
+    expect([...document.body.querySelectorAll('[data-testid="vorlesung-marker"] li')].map((li) => li.textContent)).toEqual(["44:50IdeeMaxwell-Relation", "12:40Merken"]);
+
+    // The line: nothing without a word; with one, the kind chosen goes along and the line empties.
+    expect(knopf("Setzen").disabled).toBe(true);
+    const feld = q<HTMLInputElement>('input[aria-label="Notiz, Todo oder Idee"]')!;
+    const wahl = q<HTMLSelectElement>('select[aria-label="Art der Zeile"]')!;
+    const setze = (n: HTMLInputElement | HTMLSelectElement, wert: string) =>
+      act(async () => {
+        const proto = n instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(n, wert);
+        n.dispatchEvent(new Event(n instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+      });
+    await setze(wahl, "todo");
+    await setze(feld, " Blatt 5 abgeben ");
+    await klick(knopf("Setzen"));
+    expect(marker).toHaveBeenLastCalledWith("todo", "Blatt 5 abgeben");
+    expect(feld.value).toBe("");
+
+    // Closing leaves the recording running; without the window nothing is drawn.
+    await klick(knopf("Schließen"));
+    expect(zeige).toHaveBeenCalledWith(false);
+    zustand.mockReturnValue({ ...leer, stand });
+    await act(async () => root.render(<AufnahmeFenster key="zu" />));
+    expect(q(".vl-aufnahme")).toBeNull();
+  });
+});

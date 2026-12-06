@@ -59,6 +59,7 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 | `ueberdacht` | `notiz`, `anmerkungen`, `vorschlaege`, `angenommen`, `abgelehnt`, `selbst_geloest` | nach einem Durchgang „Überdenken“, wenn der Text geschlossen oder neu überdacht wird. Alles ganze Zahlen ≥ 0. |
 | `auftrag_geprueft` | `notiz`, `auftrag`, `erfuellt`, `offen`, `unklar`, `punkte`, `stand` | nach „Überdenken“ mit Auftrag. `auftrag` ist die ID der Auftrag-Datei, die drei Zahlen zählen die Punkte in `punkte` (nur die inhaltlichen; Wörter und Termin zählt die App, nie die KI). `punkte` ist eine Liste `{punkt, stand, frage?}`: `punkt` der Text des Punkts, `stand` `erfuellt`, `offen` oder `unklar`, `frage` die kurze Frage des Coachs. `stand` ist der Stand des Texts, den die KI gelesen hat (wie ihn `notizen` beim Lesen liefert): Ein Urteil gehört zu einer Fassung des Texts. |
 | `wort_vorschlag` | `notiz`, `wort`, `angenommen` | Ja (`true`) oder Nein (`false`) zu einem Wort, das die Stufe „Sätze“ an einen anderen Platz im Satz schieben würde (seit 0.8.31), in jeder Stufe, nicht nur in „Überdenken“. |
+| `wort_geuebt` | `richtig`, `gewusst` | ein Wort in „Üben“ abgefragt (seit UI5b): `richtig` wie es gezeigt wurde, `gewusst` ist `true`, wenn er es aus dem Kopf richtig geschrieben hat. Ohne `notiz`, es gehört zu keinem Text. |
 | `eigenes_wort` | `wort` | der Nutzer sagt „Das Wort stimmt“. |
 | `eigenes_wort_weg` | `wort` | er nimmt es in den Einstellungen wieder heraus. |
 
@@ -70,7 +71,7 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 ### Nur gerechnet (Regel 7)
 Wörter und Punkttexte werden verglichen, nachdem sie getrimmt und in Unicode-NFC gebracht sind (wie die Wortliste). Haben zwei Ereignisse dasselbe `t`, gilt die spätere Zeile im Log.
 - **Eigene Wörter:** je `wort` (verglichen wie oben) gilt das jüngste Ereignis nach `t`; ist es `eigenes_wort`, ist das Wort eigenes. Als Log statt als Datei, damit zwei Geräte beim Sync nie dieselbe Datei ändern.
-- **Wörter zum Üben:** je Paar `falsch` → `richtig` die Zahl der `schreibfehler` und wie viele davon mit `loesung_gezeigt`. Zeilen mit `schnell: true` zählen getrennt (`schnell`), nicht in dieser Zahl.
+- **Wörter zum Üben:** je Paar `falsch` → `richtig` die Zahl der `schreibfehler` und wie viele davon mit `loesung_gezeigt`. Zeilen mit `schnell: true` zählen getrennt (`schnell`), nicht in dieser Zahl. Dazu je `richtig` `geuebt`: wie oft `wort_geuebt` mit `gewusst: true` in Folge seit dem letzten `schreibfehler` dieses Worts; `gewusst: false` und ein neuer `schreibfehler` setzen sie auf 0. Geübte Wörter stehen hinten, ab 2 (`GEUEBT_RAUS`) fällt das Wort aus der Liste, bis es wieder falsch geschrieben wird.
 - **Stand des Auftrags:** je Punkt das jüngste `auftrag_geprueft` desselben `auftrag`, in dem der Punkt mit genau diesem Text vorkommt. Ein Punkt ohne solches Ereignis ist ungeprüft. Ist der Text seit dem Urteil geändert (anderer `stand`), bleibt das Urteil stehen, gilt aber als veraltet, bis neu überdacht wird. Der Punkt mit den Wörtern kommt immer aus dem Zählen, nie aus dem Log.
 - **Zuletzt geöffnet:** die Texte der jüngsten `schreib_sitzung`, neueste zuerst.
 

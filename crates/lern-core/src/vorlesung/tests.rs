@@ -481,3 +481,46 @@ fn a_marker_is_set_at_a_place_of_a_finished_lecture_and_only_the_log_grows() {
     assert!(marker_an_stelle(&f.v, Id::new(), Was::Merken, 5, "").is_err());
     assert_eq!(marker(&f.v, v.id).unwrap().len(), 2);
 }
+
+/// PA13: Home asks for today's lectures on every visit. Late in the term there are many, each
+/// with a long transcript; only the heads are read, the whole file only for the day asked.
+#[test]
+fn vom_tag_reads_only_the_heads_of_many_long_lectures() {
+    let f = fix();
+    let lang: Vec<Stueck> = (0..2000)
+        .map(|i| Stueck {
+            sekunde: i * 2,
+            text: "Die Linsengleichung gilt achsennah, solange die Winkel klein bleiben.".into(),
+        })
+        .collect();
+    let heute = tag("2026-12-06");
+    let mut erwartet = Vec::new();
+    for n in 1..=120 {
+        let mut v = vo(&f.fach, n);
+        v.datum = heute - chrono::Days::new(u64::from(n % 60));
+        v.stuecke = lang.clone();
+        schreiben(&f.v, &v).unwrap();
+        if v.datum == heute {
+            erwartet.push(v);
+        }
+    }
+    // A file that is no lecture, and one without a closed head: neither stops the others.
+    let ordner = f.ordner.join(ORDNER);
+    fs::write(ordner.join("kaputt.md"), "---\ndatum: 2026-12-06\n").unwrap();
+    fs::write(ordner.join("ohne.md"), "nur Text\n").unwrap();
+    erwartet.sort_by_key(|v| (v.nummer, v.id));
+    assert_eq!(erwartet.len(), 2);
+    assert_eq!(vom_tag(&f.v, heute).unwrap(), erwartet);
+    assert!(vom_tag(&f.v, tag("2027-01-01")).unwrap().is_empty());
+    // Measured in release: 31.5 ms reading every file whole, 1.9 ms reading heads. The bound
+    // fails the old way and leaves room for a busy runner; release only, debug parses far slower.
+    if !cfg!(debug_assertions) {
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            vom_tag(&f.v, heute).unwrap();
+        }
+        let je = t.elapsed() / 5;
+        println!("vom_tag over 120 lectures: {je:.2?}");
+        assert!(je < std::time::Duration::from_millis(15), "{je:?}");
+    }
+}

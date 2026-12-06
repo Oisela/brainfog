@@ -79,7 +79,7 @@ describe("Statusleiste", () => {
     const retten = vi.spyOn(vorlesungAufnahme, "retten").mockResolvedValue();
     const pruefe = vi.spyOn(vorlesungAufnahme, "pruefe").mockResolvedValue();
     const stand = { id: "A", titel: "VO 03 · 07.12.", sekunden: 3723, pausiert: false, abgebrochen: false };
-    const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ stand, angefangene: [], meldung: null });
+    const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ stand, angefangene: [], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
     expect(pruefe).toHaveBeenCalled();
     const chip = el.querySelector('[data-testid="status-vorlesung"]')!;
@@ -91,13 +91,13 @@ describe("Statusleiste", () => {
     act(() => s.click());
     expect(stopp).toHaveBeenCalled();
 
-    zustand.mockReturnValue({ stand: { ...stand, pausiert: true }, angefangene: [], meldung: null });
+    zustand.mockReturnValue({ stand: { ...stand, pausiert: true }, angefangene: [], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="pause" />));
     const weiter = el.querySelector<HTMLButtonElement>('[data-testid="status-vorlesung"] button')!;
     expect(weiter.textContent).toBe("Weiter");
     expect(el.querySelector('[data-testid="status-vorlesung"]')!.textContent).toContain("Pause");
 
-    zustand.mockReturnValue({ stand: null, angefangene: [{ id: "B", titel: "VO 02 · 30.11." }], meldung: null });
+    zustand.mockReturnValue({ stand: null, angefangene: [{ id: "B", titel: "VO 02 · 30.11." }], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="retten" />));
     expect(el.querySelector('[data-testid="status-vorlesung"]')).toBeNull();
     const r = el.querySelector<HTMLButtonElement>('[data-testid="status-vorlesung-retten"]')!;

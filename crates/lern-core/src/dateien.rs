@@ -1749,23 +1749,25 @@ mod tests {
             &root,
             &["remote", "add", "origin", remote.to_str().unwrap()],
         );
-        // The commit of the memory step takes 1 s, and so does Drive.
+        // The commit of the memory step takes 3 s, and so does Drive. Side by side that is 3 s
+        // plus the rest of the sync, one after the other at least 6 s. With 1 s each the gap was
+        // too small: a busy CI runner measured 2.2 and 2.5 s for the parallel run.
         let hook = root.join(".git/hooks/pre-commit");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, "#!/bin/sh\nsleep 1\n").unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 3\n").unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        drive_befehl_setzen(&v, &["sleep".into(), "1".into()]).unwrap();
+        drive_befehl_setzen(&v, &["sleep".into(), "3".into()]).unwrap();
         let t = std::time::Instant::now();
         let a = abgleichen(&v, None);
         let dauer = t.elapsed();
         assert!(a.fehler.is_empty(), "{:?}", a.fehler);
         assert!(
-            dauer < std::time::Duration::from_millis(1900),
-            "side by side, not 2 s: {dauer:?}"
+            dauer < std::time::Duration::from_millis(5000),
+            "side by side, not 6 s: {dauer:?}"
         );
         let ms = |n: &str| a.zeiten.iter().find(|z| z.schritt == n).unwrap().ms;
         assert!(
-            ms("drive") >= 1000 && ms("gedaechtnis") >= 1000,
+            ms("drive") >= 3000 && ms("gedaechtnis") >= 3000,
             "{:?}",
             a.zeiten
         );

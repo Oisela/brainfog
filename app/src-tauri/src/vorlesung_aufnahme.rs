@@ -150,6 +150,47 @@ pub fn vorlesung_aufnahme_pause(
     Ok(l.stand())
 }
 
+/// A marker at the second the running recording stands at (VL5). A tap sets it at once; `text`
+/// is the line of a note, a todo or an idea and stays empty for the four buttons.
+#[tauri::command]
+pub fn vorlesung_marker_setzen(
+    app_state: State<'_, AppState>,
+    state: State<'_, VorlesungState>,
+    was: vorlesung::Was,
+    text: Option<String>,
+) -> Result<vorlesung::Marker, String> {
+    let (id, sekunde) = {
+        let laufend = sperre(&state.laufend);
+        let l = laufend.as_ref().ok_or(KEINE)?;
+        (l.vorlesung.id, l.steuerung.sekunden())
+    };
+    let vault = aktueller_vault(&app_state)?;
+    vorlesung::marker_setzen(&vault, id, was, sekunde, text.as_deref().unwrap_or(""))
+        .map_err(|e| e.to_string())
+}
+
+/// The markers of the running recording, by second; none without a recording.
+#[tauri::command]
+pub fn vorlesung_marker_laufend(
+    app_state: State<'_, AppState>,
+    state: State<'_, VorlesungState>,
+) -> Result<Vec<vorlesung::Marker>, String> {
+    let Some(id) = sperre(&state.laufend).as_ref().map(|l| l.vorlesung.id) else {
+        return Ok(Vec::new());
+    };
+    let vault = aktueller_vault(&app_state)?;
+    vorlesung::marker(&vault, id).map_err(|e| e.to_string())
+}
+
+/// The title the next recording of `fach` gets (`VO 03 · 14.10.`), shown before it starts.
+#[tauri::command]
+pub fn vorlesung_vorschlag(app_state: State<'_, AppState>, fach: String) -> Result<String, String> {
+    let vault = aktueller_vault(&app_state)?;
+    vorlesung::vorschlag(&vault, &fach, chrono::Local::now().date_naive())
+        .map(|(_, titel)| titel)
+        .map_err(|e| e.to_string())
+}
+
 /// Ends the recording: the sound is finished, its length goes into the lecture, old sound goes.
 #[tauri::command]
 pub async fn vorlesung_aufnahme_stopp(

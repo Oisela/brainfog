@@ -22,6 +22,26 @@ export interface Angefangen {
   titel: string | null;
 }
 
+/** What a marker says: the four buttons, and the line for a note, a todo or an idea (VL5). */
+export type MarkerWas = "nicht_verstanden" | "nachdenken" | "spaeter_pruefen" | "merken" | "notiz" | "todo" | "idee";
+
+export const MARKER_WORT: Record<MarkerWas, string> = {
+  nicht_verstanden: "Nicht verstanden",
+  nachdenken: "Mehr nachdenken",
+  spaeter_pruefen: "Später prüfen",
+  merken: "Merken",
+  notiz: "Notiz",
+  todo: "Todo",
+  idee: "Idee",
+};
+
+export interface Marker {
+  id: string;
+  was: MarkerWas;
+  sekunde: number;
+  text: string;
+}
+
 export interface VorlesungApi {
   start(fach: string): Promise<AufnahmeStand>;
   stand(): Promise<AufnahmeStand | null>;
@@ -30,6 +50,9 @@ export interface VorlesungApi {
   stopp(): Promise<{ id: string } | null>;
   angefangene(): Promise<Angefangen[]>;
   retten(id: string): Promise<unknown>;
+  marker(was: MarkerWas, text?: string): Promise<Marker>;
+  markerListe(): Promise<Marker[]>;
+  vorschlag(fach: string): Promise<string>;
 }
 
 export const tauriVorlesungApi: VorlesungApi = {
@@ -39,12 +62,19 @@ export const tauriVorlesungApi: VorlesungApi = {
   stopp: () => invoke("vorlesung_aufnahme_stopp"),
   angefangene: () => invoke("vorlesung_angefangene"),
   retten: (id) => invoke("vorlesung_retten", { id }),
+  marker: (was, text) => invoke("vorlesung_marker_setzen", { was, text: text ?? null }),
+  markerListe: () => invoke("vorlesung_marker_laufend"),
+  vorschlag: (fach) => invoke("vorlesung_vorschlag", { fach }),
 };
 
 export interface VorlesungZustand {
   stand: AufnahmeStand | null;
   angefangene: Angefangen[];
   meldung: string | null;
+  /** The markers of the running recording, by second. */
+  marker: Marker[];
+  /** The window with the four buttons is open; the recording runs on without it. */
+  fenster: boolean;
 }
 
 /** `1:02:03`, under an hour `12:34`: a lecture runs past the hour. */
@@ -62,7 +92,7 @@ const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const textStarten = (id: string) => vorlesungText.start(id, gemerkterTextWeg());
 
 export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: (id: string) => unknown = textStarten) {
-  let z: VorlesungZustand = { stand: null, angefangene: [], meldung: null };
+  let z: VorlesungZustand = { stand: null, angefangene: [], meldung: null, marker: [], fenster: false };
   const hoerer = new Set<() => void>();
   let uhrId: ReturnType<typeof setInterval> | null = null;
 
@@ -98,7 +128,10 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
     /** What runs now and what a crash left behind. Quiet without a shell (tests, a browser). */
     async pruefe() {
       try {
-        mitStand((await api.stand()) ?? null);
+        const stand = (await api.stand()) ?? null;
+        mitStand(stand);
+        // After a reload of the window the markers set so far are back in the list.
+        if (stand) setze({ marker: (await api.markerListe()) ?? [] });
         const angefangene = await api.angefangene();
         setze({ angefangene: Array.isArray(angefangene) ? angefangene : [] });
       } catch {
@@ -107,8 +140,9 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
     },
     async start(fach: string) {
       try {
-        setze({ meldung: null });
+        setze({ meldung: null, marker: [] });
         mitStand(await api.start(fach));
+        setze({ fenster: true });
       } catch (e) {
         setze({ meldung: text(e) });
       }
@@ -124,12 +158,26 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
       stoppeUhr();
       try {
         const v = await api.stopp();
-        setze({ stand: null, meldung: null });
+        setze({ stand: null, meldung: null, marker: [], fenster: false });
         if (v?.id) void nachStopp(v.id);
       } catch (e) {
-        setze({ stand: null, meldung: text(e) });
+        setze({ stand: null, meldung: text(e), marker: [], fenster: false });
       }
     },
+    /** One tap sets the marker at the second the recording stands at. */
+    async marker(was: MarkerWas, wort?: string) {
+      try {
+        const m = await api.marker(was, wort);
+        setze({ marker: [...z.marker, m].sort((x, y) => x.sekunde - y.sekunde), meldung: null });
+      } catch (e) {
+        setze({ meldung: text(e) });
+      }
+    },
+    /** Opens or closes the window of the running recording. */
+    zeige(fenster: boolean) {
+      setze({ fenster });
+    },
+    vorschlag: (fach: string) => api.vorschlag(fach),
     /** Puts the message away. */
     vergiss() {
       setze({ meldung: null });
