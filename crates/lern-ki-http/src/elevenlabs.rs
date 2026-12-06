@@ -31,6 +31,15 @@ pub const SCRIBE_USD_JE_STUNDE: f64 = 0.22;
 /// Surcharge while key terms are set: 20 % of the base price (ElevenLabs docs, read 5. 12.).
 pub const SCRIBE_KEYTERMS_ANTEIL: f64 = 0.2;
 pub const STIMME_USD_JE_1000_ZEICHEN: f64 = 0.04;
+/// Scribe on a whole file (VL4): a lecture after the recording. Prices from the API price list,
+/// read 6. 12.: 0.20 $ an hour, key terms 0.05 $ an hour on top.
+pub const SCRIBE_DATEI_MODELL: &str = "scribe_v2";
+pub const SCRIBE_DATEI_USD_JE_STUNDE: f64 = 0.20;
+pub const SCRIBE_DATEI_KEYTERMS_USD_JE_STUNDE: f64 = 0.05;
+/// More than 100 key terms bill each request for at least 20 s; and 1000 is the API's limit.
+const SCRIBE_MAX_KEYTERMS: usize = 100;
+/// A lecture of two hours is uploaded and written down in one request: the answer takes minutes.
+const SCRIBE_DATEI_WARTEN: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Voice library names (14. 11.); their IDs come from [`ElevenLabs::stimme_suchen`].
 pub const STIMME_DEUTSCH: &str = "Helmut Stieglbauer";
 pub const STIMME_ENGLISCH: &str = "Michael C. Vincent";
@@ -84,6 +93,51 @@ fn stimmen_aus(wert: &Value) -> Vec<Stimme> {
 /// What `sekunden` of audio cost at Scribe.
 pub fn scribe_kosten_usd(sekunden: f64) -> f64 {
     sekunden / 3600.0 * SCRIBE_USD_JE_STUNDE
+}
+
+/// What Scribe costs for a file of `sekunden`, with or without key terms: shown before the
+/// request and booked after it.
+pub fn scribe_datei_kosten_usd(sekunden: f64, keyterms: bool) -> f64 {
+    let je_stunde = SCRIBE_DATEI_USD_JE_STUNDE
+        + if keyterms {
+            SCRIBE_DATEI_KEYTERMS_USD_JE_STUNDE
+        } else {
+            0.0
+        };
+    sekunden / 3600.0 * je_stunde
+}
+
+/// The key terms Scribe takes: within its rules for length and characters, at most
+/// [`SCRIBE_MAX_KEYTERMS`]. A subject word that breaks them is left out, not sent broken.
+pub fn scribe_keyterms(woerter: &[String]) -> Vec<String> {
+    woerter
+        .iter()
+        .map(|w| w.trim())
+        .filter(|w| {
+            !w.is_empty()
+                && w.chars().count() <= 50
+                && w.split_whitespace().count() <= 5
+                && !w.contains(['<', '>', '{', '}', '[', ']', '\\'])
+        })
+        .take(SCRIBE_MAX_KEYTERMS)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The timed words of an answer of `/v1/speech-to-text`; sounds like laughter are left out.
+fn woerter_aus(wert: &Value) -> Vec<lern_core::vorlesung::Wort> {
+    wert["words"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["type"].as_str() != Some("audio_event"))
+        .filter_map(|w| {
+            Some(lern_core::vorlesung::Wort {
+                start: w["start"].as_f64()?,
+                text: w["text"].as_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// What speaking `text` costs; `faktor` is the credit multiplier of a library voice. Also the
@@ -236,6 +290,66 @@ impl ElevenLabs {
             .await
             .map_err(|e| HttpFehler::Netz(e.without_url().to_string()))?;
         Ok(serde_json::from_str(&text).unwrap_or_default())
+    }
+
+    /// Writes down a whole recording with Scribe (VL4): the file is sent once, the words come back
+    /// with their start. The language is left to Scribe, a lecture may be English. The caller
+    /// checks the monthly limit before and books [`scribe_datei_kosten_usd`] after.
+    pub async fn scribe_datei(
+        &self,
+        ton: Vec<u8>,
+        dateiname: &str,
+        keyterms: &[String],
+    ) -> Result<Vec<lern_core::vorlesung::Wort>, HttpFehler> {
+        let grenze = format!("lern-{}", lern_core::Id::new());
+        let feld = |body: &mut Vec<u8>, name: &str, wert: &str| {
+            body.extend_from_slice(
+                format!(
+                    "--{grenze}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{wert}\r\n"
+                )
+                .as_bytes(),
+            );
+        };
+        let mut body = Vec::with_capacity(ton.len() + 4096);
+        feld(&mut body, "model_id", SCRIBE_DATEI_MODELL);
+        feld(&mut body, "timestamps_granularity", "word");
+        feld(&mut body, "tag_audio_events", "false");
+        for k in keyterms {
+            feld(&mut body, "keyterms", k);
+        }
+        let name: String = dateiname
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect();
+        body.extend_from_slice(
+            format!(
+                "--{grenze}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(&ton);
+        body.extend_from_slice(format!("\r\n--{grenze}--\r\n").as_bytes());
+        let antwort = crate::http_client_mit(SCRIBE_DATEI_WARTEN)?
+            .post(self.url("/v1/speech-to-text"))
+            .header("xi-api-key", geheime_kopfzeile(&self.api_key)?)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={grenze}"),
+            )
+            .body(body)
+            .send()
+            .await
+            .map_err(netzfehler)?;
+        let text = nur_ok(antwort)
+            .await?
+            .text()
+            .await
+            .map_err(|e| HttpFehler::Netz(e.without_url().to_string()))?;
+        let wert: Value = serde_json::from_str(&text).map_err(|e| HttpFehler::Anfrage {
+            status: 200,
+            meldung: format!("Scribe gab keine lesbare Antwort: {e}"),
+        })?;
+        Ok(woerter_aus(&wert))
     }
 
     async fn verbinde(&self, pfad: &str) -> Result<(WsSenke, WsQuelle), HttpFehler> {
@@ -975,6 +1089,75 @@ mod tests {
         .unwrap();
         assert!(matches!(el.scribe().await, Err(HttpFehler::Unberechtigt)));
         assert!(!format!("{el:?}").contains("xi-falsch"));
+    }
+
+    #[test]
+    fn a_file_costs_by_the_hour_and_key_terms_follow_the_rules() {
+        assert!((scribe_datei_kosten_usd(5400.0, false) - 0.30).abs() < 1e-9);
+        assert!((scribe_datei_kosten_usd(5400.0, true) - 0.375).abs() < 1e-9);
+        let woerter: Vec<String> = ["Brennweite", " ", "a<b", "eins zwei drei vier fünf sechs"]
+            .iter()
+            .map(|s| s.to_string())
+            .chain((0..200).map(|i| format!("w{i}")))
+            .collect();
+        let k = scribe_keyterms(&woerter);
+        assert_eq!(k[0], "Brennweite");
+        assert_eq!(k[1], "w0");
+        assert_eq!(k.len(), SCRIBE_MAX_KEYTERMS);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_sent_whole_and_comes_back_as_timed_words() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (mut s, _) = hoerer.accept().await.unwrap();
+            let mut anfrage = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Read until the closing boundary has arrived.
+            while !String::from_utf8_lossy(&anfrage).trim_end().ends_with("--") {
+                let n = s.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                anfrage.extend_from_slice(&buf[..n]);
+            }
+            let body = r#"{"text":"Hallo Welt","words":[{"text":"Hallo","start":0.5,"end":0.9,"type":"word"},{"text":" ","start":0.9,"end":1.0,"type":"spacing"},{"text":"(lacht)","start":1.0,"end":1.5,"type":"audio_event"},{"text":"Welt","start":1.6,"end":2.0,"type":"word"}]}"#;
+            let antwort = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(antwort.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&anfrage).to_string()
+        });
+        let el = ElevenLabs::neu(
+            "xi-test",
+            ElevenLabsKonfig {
+                basis_url: format!("http://{adresse}"),
+            },
+        )
+        .unwrap();
+        let woerter = el
+            .scribe_datei(b"fLaC-ton".to_vec(), "01M6.flac", &["Brennweite".into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            woerter.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            ["Hallo", " ", "Welt"]
+        );
+        assert_eq!(woerter[2].start, 1.6);
+        let anfrage = dienst.await.unwrap();
+        assert!(anfrage.starts_with("POST /v1/speech-to-text "));
+        for teil in [
+            "name=\"model_id\"\r\n\r\nscribe_v2\r\n",
+            "name=\"keyterms\"\r\n\r\nBrennweite\r\n",
+            "name=\"timestamps_granularity\"\r\n\r\nword\r\n",
+            "filename=\"01M6.flac\"",
+            "fLaC-ton",
+        ] {
+            assert!(anfrage.contains(teil), "{teil} fehlt in {anfrage}");
+        }
     }
 
     #[tokio::test]

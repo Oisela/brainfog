@@ -394,6 +394,7 @@ mod tests {
                 .collect(),
             abschnitte: vec![],
             kandidaten: vec![],
+            text_bis: None,
         };
         w.vault.set_device("pc").unwrap();
         vorlesung::schreiben(&w.vault, &v).unwrap();

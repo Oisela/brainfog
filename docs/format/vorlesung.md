@@ -41,6 +41,14 @@ Nummer und Titel schlägt Code vor (`vorlesung::vorschlag`): die höchste Nummer
 ## Text
 Der Rumpf ist der Text in Stücken. Ein Stück beginnt mit seiner Startsekunde als `[h:mm:ss]` am Zeilenanfang; Folgezeilen ohne Zeit gehören zum Stück davor. Die Startsekunden steigen streng und liegen höchstens bei `dauer`. Ein leerer Rumpf heißt: noch kein Text.
 
+### Text schreiben (VL4)
+Nach der Aufnahme schreibt die App den Text im Hintergrund, auf dem Weg, den er unter Einstellungen › Sprache gewählt hat (Standard: auf dem Gerät).
+
+- **Auf dem Gerät:** mit dem aktiven Sprachmodell, je eine Minute Ton nach der anderen; das Modell bekommt darin Stücke bis 30 s, stille Stücke nicht. Nach jeder Minute stehen die neuen Stücke mit ihrer Startsekunde in der Datei und `text_bis` (ganze Sekunden) sagt, wie weit der Text reicht. Abbrechen oder ein Absturz kostet höchstens diese Minute; „Weiter“ macht dort weiter, solange dasselbe Modell schreibt. Ist der Text ganz, fällt `text_bis` weg. `modell` ist der Name des Sprachmodells.
+- **Mit Scribe neu schreiben:** die ganze Tondatei in einer Anfrage an ElevenLabs (`scribe_v2`, Sprache erkennt Scribe), mit den Fachwörtern des Fachs als `keyterms` (höchstens 100, nach den Regeln von Scribe). Der Preis (0,20 $ pro Stunde, mit Fachwörtern 0,25 $) steht vorher da, die Monatsgrenze der Stimme gilt, gebucht wird nach der Antwort (`zweck: "vorlesung"`). Der alte Text bleibt, bis die Antwort da ist. Aus den Wörtern mit Zeit werden Stücke von etwa einer halben Minute: Ein neues Stück beginnt am ersten Satzende nach 30 s, spätestens nach 60 s. `modell: scribe_v2`.
+- Ein neuer Text löscht die Abschnitte und Kandidaten (VL9), sie passen nicht mehr. Solange `text_bis` steht, schneidet VL9 nicht.
+- `text_bis` (optional, ganze Zahl ≥ 0, höchstens `dauer`) braucht `modell`. `lern pruefe` prüft beides.
+
 ## Abschnitte (VL9)
 Nach dem Text teilt ein günstiges Modell die Vorlesung einmal in Abschnitte. Das Ergebnis steht im Kopf der Datei, Code prüft es (`vorlesung::abschnitte`):
 

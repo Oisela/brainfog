@@ -67,6 +67,7 @@ mod live;
 mod mikrofon;
 mod sprache;
 mod vorlesung_aufnahme;
+mod vorlesung_text;
 
 mod einstufung;
 mod erklaer;
@@ -1806,6 +1807,7 @@ pub fn run() {
         .manage(bauen::BauState::default())
         .manage(sprache::SpracheState::default())
         .manage(vorlesung_aufnahme::VorlesungState::default())
+        .manage(vorlesung_text::TextState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
@@ -2157,6 +2159,12 @@ pub fn run() {
             vorlesung_aufnahme::vorlesung_aufnahme_stopp,
             vorlesung_aufnahme::vorlesung_angefangene,
             vorlesung_aufnahme::vorlesung_retten,
+            vorlesung_text::vorlesung_text_start,
+            vorlesung_text::vorlesung_text_stand,
+            vorlesung_text::vorlesung_text_abbrechen,
+            vorlesung_text::vorlesung_text_quittieren,
+            vorlesung_text::vorlesung_text_offen,
+            vorlesung_text::vorlesung_scribe_preis,
             sprache::sprachfeedback_start,
             sprache::sprachfeedback_schnitt,
             sprache::sprachfeedback_stopp,
