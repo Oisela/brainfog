@@ -795,6 +795,7 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
 }
 
 pub mod abschnitte;
+pub mod ansicht;
 pub mod aufarbeiten;
 
 #[cfg(test)]

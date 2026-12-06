@@ -36,7 +36,8 @@ describe("app CSP", () => {
   it("limits the asset protocol to the code of applets and tafels in the vault", () => {
     expect(konfig.app.security.assetProtocol).toEqual({
       enable: true,
-      scope: ["**/applets/*/applet.js", "**/tafeln/*/tafel.js"],
+      // The flac files are read by the lecture view ("Stelle anhören").
+      scope: ["**/applets/*/applet.js", "**/tafeln/*/tafel.js", "**/vorlesungen/*.flac"],
     });
   });
 

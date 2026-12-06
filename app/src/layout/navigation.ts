@@ -14,7 +14,7 @@ export interface LernZiel {
 }
 
 /** Tabs of a subject: the four on top and the parts behind "Mehr" (0.8.20, S4). */
-export type FachReiter = "themen" | "probe" | "karten" | "stufen" | "aufgaben" | "applets" | "lesen";
+export type FachReiter = "themen" | "probe" | "karten" | "stufen" | "aufgaben" | "applets" | "lesen" | "vorlesungen";
 
 /**
  * The four tabs in their fixed order (Themen, Prüfung, Karten, Mehr). An empty one stays hidden and
@@ -34,6 +34,7 @@ export const MEHR_REITER: readonly { id: FachReiter; titel: string }[] = [
   { id: "aufgaben", titel: "Aufgaben" },
   { id: "applets", titel: "Applets" },
   { id: "lesen", titel: "Lesen" },
+  { id: "vorlesungen", titel: "Vorlesungen" },
 ];
 
 /** A subject to show in "Cortex", optionally at a chapter and a topic (a grid cell). */
