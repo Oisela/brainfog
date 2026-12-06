@@ -31,7 +31,9 @@ use crate::lektion::Befund;
 use crate::log::{self, Event};
 use crate::objekte::{self, Objekt, Typ};
 use crate::zuruecksetzen::{self, Sicht};
-use crate::{frage, lernzeit, pause, slug, steuerung, stufen, uebersicht, Id, Vault};
+use crate::{
+    frage, lernzeit, pause, slug, stand as gemeinsam, steuerung, stufen, uebersicht, Id, Vault,
+};
 
 pub mod bearbeiten;
 pub mod liste;
@@ -1478,26 +1480,44 @@ pub fn wiederholen_unterwegs(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Res
 
 fn runde_mit(vault: &Vault, jetzt: DateTime<FixedOffset>, nur_mc: bool) -> Result<Wiederholen> {
     let heute = jetzt.date_naive();
+    // What is due depends on the logs, the objects and the day, not on the time of day: kept
+    // for as long as none of them changes (PA12). The learning time below grows with the clock.
+    let name = if nur_mc { "faellig-mc" } else { "faellig" };
+    let fh = gemeinsam::gemerkt(vault, name, heute, || faellig_heute(vault, heute, nur_mc))?;
+    let zeit = lernzeit::lernzeit_heute(vault, jetzt)?;
+    let rest_min = zeit.grenze_min.map(|g| g.saturating_sub(zeit.minuten));
+    let grenzen = lernzeit::karten_grenzen(vault);
+    let budget_min = rest_min.map_or(grenzen.minuten, |r| r.min(grenzen.minuten));
+    Ok(Wiederholen {
+        wartet_auf_stufe: fh.wartet_auf_stufe,
+        ..runde(
+            fh.faellig.clone(),
+            budget_min * 60,
+            zeit.erreicht,
+            (grenzen.neue as usize).saturating_sub(fh.neu_heute),
+        )
+    })
+}
+
+/// What [`runde_mit`] keeps between calls.
+struct FaelligHeute {
+    faellig: Vec<Faellig>,
+    wartet_auf_stufe: bool,
+    neu_heute: usize,
+}
+
+fn faellig_heute(vault: &Vault, heute: NaiveDate, nur_mc: bool) -> Result<FaelligHeute> {
     let (mut eintraege, umfeld) = eintraege_in(vault, heute, nur_mc)?;
     if nur_mc {
         eintraege.retain(|e| !e.karte.optionen.is_empty());
     }
     let wartet_auf_stufe = eintraege.iter().any(|e| e.gesperrt);
     let stand = stand(vault)?;
-    let faellig = faellige(eintraege, &umfeld, &stand, heute);
-    let zeit = lernzeit::lernzeit_heute(vault, jetzt)?;
-    let rest_min = zeit.grenze_min.map(|g| g.saturating_sub(zeit.minuten));
-    let grenzen = lernzeit::karten_grenzen(vault);
-    let budget_min = rest_min.map_or(grenzen.minuten, |r| r.min(grenzen.minuten));
     let neu_heute = stand.values().filter(|s| s.erste == heute).count();
-    Ok(Wiederholen {
+    Ok(FaelligHeute {
+        faellig: faellige(eintraege, &umfeld, &stand, heute),
         wartet_auf_stufe,
-        ..runde(
-            faellig,
-            budget_min * 60,
-            zeit.erreicht,
-            (grenzen.neue as usize).saturating_sub(neu_heute),
-        )
+        neu_heute,
     })
 }
 

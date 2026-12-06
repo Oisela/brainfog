@@ -289,6 +289,11 @@ pub struct Wichtigkeiten {
 /// Reads choices, outlooks, exams and rates. A subject without exam (field) proposes
 /// `behalten` everywhere, so it needs no outlook.
 pub fn laden(vault: &Vault, heute: NaiveDate) -> Result<Wichtigkeiten> {
+    let w = crate::stand::gemerkt(vault, "wichtigkeiten", heute, || berechnen(vault, heute))?;
+    Ok((*w).clone())
+}
+
+fn berechnen(vault: &Vault, heute: NaiveDate) -> Result<Wichtigkeiten> {
     let mut w = Wichtigkeiten {
         raten: behaltensraten(vault),
         gewaehlt: gewaehlt(&log::read_shared(&vault.path(LOG_DIR))?.events),
