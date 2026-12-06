@@ -895,10 +895,10 @@ mod tests {
         assert_eq!(read_all(d).unwrap().events.last().unwrap()["art"], "h");
     }
 
-    /// PA4: the cost of a read after one appended event, on a log of 20 000 events. Measured:
-    /// 2.7 ms in debug (release is faster), 15 ms at 100 000 events. Release is held to 10 ms,
-    /// debug to 50 ms, so reading the whole file again after each append shows up in a plain
-    /// `cargo test`.
+    /// PA4: a read after one appended event, on a log of 20 000 events, against reading every
+    /// file again (`ohne_puffer`) in the same run: at least three times faster, so a machine's
+    /// speed does not matter and reading everything again after each append turns this red.
+    /// Release is also held to 10 ms.
     #[test]
     fn read_after_append_is_fast() {
         let dir = tempfile::tempdir().unwrap();
@@ -913,6 +913,7 @@ mod tests {
         append_many(d, "pc", evs).unwrap();
         drop(read_shared(d).unwrap());
         let mut summe = std::time::Duration::ZERO;
+        let mut neu = std::time::Duration::ZERO;
         for i in 0..20 {
             append(
                 d,
@@ -923,10 +924,19 @@ mod tests {
             let t = std::time::Instant::now();
             drop(read_shared(d).unwrap());
             summe += t.elapsed();
+            let t = std::time::Instant::now();
+            drop(ohne_puffer(d));
+            neu += t.elapsed();
         }
-        let je = summe / 20;
-        let grenze = std::time::Duration::from_millis(if cfg!(debug_assertions) { 50 } else { 10 });
-        assert!(je < grenze, "{je:?}");
+        let (je, voll) = (summe / 20, neu / 20);
+        eprintln!("PA4 nach Anhängen: {je:?}, alles neu lesen: {voll:?}");
+        assert!(
+            je * 3 < voll,
+            "{je:?} is not far below reading all again {voll:?}"
+        );
+        if !cfg!(debug_assertions) {
+            assert!(je < std::time::Duration::from_millis(10), "{je:?}");
+        }
     }
 
     #[test]
