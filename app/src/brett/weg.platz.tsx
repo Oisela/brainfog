@@ -158,24 +158,20 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 style={{ left: x, top: y, width: b, height: h }}
               />
             )}
-            {!(uebung && p.liegt) && (
-              <span
-                className="weg-nummer"
-                data-zustand={p.zustand}
-                style={{ left: x, top: y }}
-                aria-label={`Punkt ${p.nummer}`}
-              >
-                {p.nummer}
-              </span>
-            )}
+            {/* UI1: number, title and exam mark in one row above the tile, so no mark lies on
+                another or on the tile's corner; in the overview the row grows against the zoom. */}
+            <div className="weg-kopf" style={{ left: x, top: y, ["--weg-b" as string]: `${b}px` }}>
+              {!(uebung && p.liegt) && (
+                <span className="weg-nummer" data-zustand={p.zustand} aria-label={`Punkt ${p.nummer}`}>
+                  {p.nummer}
+                </span>
+              )}
+              {p.liegt && !uebung && <span className="weg-titel">{p.titel}</span>}
+              {p.liegt && p.relevant && <span className="weg-pruefung">prüfungsrelevant</span>}
+            </div>
             {p.liegt && p.zustand === "war_dran" && (
               <span className="weg-marke" style={{ left: x + b, top: y }}>
                 war schon dran
-              </span>
-            )}
-            {p.liegt && p.relevant && (
-              <span className="weg-pruefung" style={{ left: x + 20, top: y }}>
-                prüfungsrelevant
               </span>
             )}
             {p.liegt && !uebung && menue(p)}
