@@ -1122,8 +1122,10 @@
   font-size: var(--t-xs);
 }
 /* When the whiteboard gets narrow (small window, PDF sidebar or side tutor open), wrap the tools
-   cleanly onto a centered second row so nothing squishes or collides (4. 12.). */
-@container wb (max-width: 780px) {
+   cleanly onto a centered second row so nothing squishes or collides (4. 12.). 920 px: with the
+   view controls of a lesson („Zum Tutor“) the three groups need about 900 px; at 800 px the
+   tools lay over the zoom (UI1). */
+@container wb (max-width: 920px) {
   .tutor-whiteboard > .wb-kopf,
   .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
   .tutor-whiteboard.pdf-offen > .wb-kopf {
