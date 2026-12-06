@@ -62,6 +62,7 @@ const DATEIEN: &[&str] = &[
     include_str!("skills/erklaerung.md"),
     include_str!("skills/uebung-skill.md"),
     include_str!("skills/probepruefung-skill.md"),
+    include_str!("skills/kachel-vorlagen.md"),
 ];
 
 /// In front of where the learner is, the one part of the system text that changes from question
@@ -83,12 +84,15 @@ pub const FREI: &[&str] = &[
     "erklaerung",
     "uebung",
     "probepruefung",
+    "kachel-vorlagen",
 ];
 
 /// Skills a turn of the conversation gets only where it is (PA3): every tool is text the model
 /// reads before the first word, about 29 000 tokens with all of [`FREI`]. The tutor fetches one
 /// with `faehigkeit_holen` if the place did not bring it.
 pub const NACHLADBAR: &[&str] = &[
+    "kachel-vorlagen",
+    "app-hilfe",
     "uebung",
     "probepruefung",
     "plan",
@@ -115,8 +119,9 @@ pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
         .copied()
         .filter(|n| match *n {
             "uebung" => lage.uebung,
-            "probepruefung" | "erklaerung" => false,
-            "plan" | "schreiben-helfen" | "entwurf" => !auf_brett,
+            "probepruefung" | "erklaerung" | "kachel-vorlagen" => false,
+            // PA10: on the board he rarely asks how the app works.
+            "plan" | "schreiben-helfen" | "entwurf" | "app-hilfe" => !auf_brett,
             _ => true,
         })
         .collect()
@@ -184,6 +189,16 @@ pub fn umfang(skills: &[Skill]) -> Umfang {
     }
 }
 
+/// The shipped templates as the system text and `faehigkeit_holen` carry them.
+fn vorlagen_text() -> String {
+    let mut t = String::from("\n\n# Kachel-Vorlagen\n");
+    for v in crate::bretter::vorlagen::alle() {
+        t.push('\n');
+        t.push_str(&serde_json::to_string(&v).expect("a template is JSON"));
+    }
+    t
+}
+
 /// What `faehigkeit_holen` brings: the skill and its text as the system text would carry it.
 /// Only skills a place may leave out ([`NACHLADBAR`]).
 pub fn geholt(name: &str) -> Option<(Skill, String)> {
@@ -193,13 +208,14 @@ pub fn geholt(name: &str) -> Option<(Skill, String)> {
     let s = waehle(&[name]).pop()?;
     let mut text = format!("# {}\n\n{}", s.titel, s.text);
     let dazu = match name {
-        "uebung" => UEBUNGSBLATT,
-        "probepruefung" => PROBEPRUEFUNG,
-        _ => "",
+        "uebung" => UEBUNGSBLATT.trim().to_string(),
+        "probepruefung" => PROBEPRUEFUNG.trim().to_string(),
+        "kachel-vorlagen" => vorlagen_text().trim().to_string(),
+        _ => String::new(),
     };
     if !dazu.is_empty() {
         text.push_str("\n\n");
-        text.push_str(dazu.trim());
+        text.push_str(&dazu);
     }
     Some((s, text))
 }
@@ -428,10 +444,9 @@ pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> S
         t.push_str("\n\n# Whiteboard\n\n");
         t.push_str(WHITEBOARD.trim());
         // In the cached part, so a graph needs no round of `kachel_vorlagen` first (0.8.9, N2).
-        t.push_str("\n\n# Kachel-Vorlagen\n");
-        for v in crate::bretter::vorlagen::alle() {
-            t.push('\n');
-            t.push_str(&serde_json::to_string(&v).expect("a template is JSON"));
+        // PA10: only once fetched; the chat keeps them from then on.
+        if skills.iter().any(|s| s.name == "kachel-vorlagen") {
+            t.push_str(&vorlagen_text());
         }
         if !gemerkt.is_empty() {
             t.push_str(GEMERKT);
@@ -812,6 +827,8 @@ mod tests {
             "keine Standardausgabe: höchstens drei",
             // Paket 6: worked steps go onto the board as lines of one calculation.
             "jede Umformung eine `zeile` derselben `rechnung`",
+            // Without it the tutor may pose tasks as prose: no `sitzung`, help goes unrecorded.
+            "stellst du jede Aufgabe damit",
         ] {
             assert!(t.contains(wort), "{wort} fehlt");
         }
@@ -1133,7 +1150,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 42);
+        assert_eq!(waehle(&["frei"])[0].version, 43);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1391,9 +1408,10 @@ mod tests {
         assert!(block.unwrap().1 < 3_000, "{block:?}");
     }
 
-    /// PA6 cut the tool texts from 20 300 to about 17 100 tokens; the rest is the structure of the
-    /// schemas and the rules of the hour and the board.
-    const GRENZE_BRETT: usize = 17_500;
+    /// PA6 cut the tool texts from 20 300 to about 17 100 tokens, PA10 the templates (fetched once
+    /// per chat) and the lesson hour and `app-hilfe` on the board to about 16 300; the rest is the structure of the schemas and
+    /// the rules of the hour and the board.
+    const GRENZE_BRETT: usize = 16_500;
 
     #[test]
     fn a_place_leaves_out_only_what_can_be_fetched() {
@@ -1454,6 +1472,34 @@ mod tests {
         let brett = system_text(&waehle(&["frei", "lernstunde"]), "");
         assert!(!brett.contains(UEBUNGSBLATT.trim()));
         assert!(!brett.contains(PROBEPRUEFUNG.trim()));
+    }
+
+    /// PA10: the templates come once fetched, and then for the rest of the chat.
+    #[test]
+    fn the_templates_come_when_fetched() {
+        let brett = system_text(
+            &waehle(&fuer_lage(Lage {
+                ansicht: "tutor",
+                uebung: false,
+            })),
+            "",
+        );
+        assert!(!brett.contains("# Kachel-Vorlagen"));
+        let (_, t) = geholt("kachel-vorlagen").unwrap();
+        let mit = system_text(
+            &waehle(&mit_geholten(
+                &fuer_lage(Lage {
+                    ansicht: "tutor",
+                    uebung: false,
+                }),
+                &["kachel-vorlagen".to_string()],
+            )),
+            "",
+        );
+        for v in crate::bretter::vorlagen::alle() {
+            let zeile = serde_json::to_string(&v).unwrap();
+            assert!(t.contains(&zeile) && mit.contains(&zeile), "{}", v.key);
+        }
     }
 
     /// `brett_block` says its elements are those of `brett_lege`: that one must be there too.

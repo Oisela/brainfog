@@ -147,7 +147,7 @@ fn schema_faehigkeit_holen() -> Value {
 /// The description lists what can be fetched, so the model knows it without a call.
 const HOLEN: &str =
     "Holt eine Fähigkeit, die hier fehlt: ihre Anleitung kommt zurück, ihre Werkzeuge hast du ab \
-     dem nächsten Schritt. uebung: laufende Übung rechnen (Lösungsblatt, Hilfe, Zeitdruck); \
+     dem nächsten Schritt. kachel-vorlagen: Vorlagen für Skizze, Graph, Bild, einmal je Chat; app-hilfe: Bedienung und Kürzel der App; uebung: laufende Übung rechnen (Lösungsblatt, Hilfe, Zeitdruck); \
      probepruefung: er will eine Probeprüfung; plan: Plan, Woche, Fristen, To-dos; \
      schreiben-helfen: an einer Notiz oder einem Text schreiben; entwurf: etwas für den \
      Eingang entwerfen; erklaerung: Erklär-Kacheln bauen.";
