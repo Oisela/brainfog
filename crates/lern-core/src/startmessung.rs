@@ -118,6 +118,28 @@ fn start_costs_with_large_review_logs() {
     messe("karten::wiederholen_heute", || {
         karten::wiederholen_heute(&v, jetzt).unwrap()
     });
+    // PA12: the second call finds the shared state (the files are old enough by now). The
+    // target of the card is under 50 ms; the bound is loose against a busy machine.
+    if !cfg!(debug_assertions) {
+        karten::wiederholen_heute(&v, jetzt).unwrap();
+        let t = Instant::now();
+        for _ in 0..5 {
+            karten::wiederholen_heute(&v, jetzt).unwrap();
+        }
+        let je = t.elapsed() / 5;
+        println!("wiederholen_heute with shared state: {je:.2?}");
+        assert!(je.as_millis() < 50, "wiederholen_heute took {je:?}");
+        // The calls that share their inputs with it, now that the state is there.
+        messe("laden (shared)", || {
+            stufen::laden(&v, jetzt.date_naive()).unwrap()
+        });
+        messe("schwache_themen (shared)", || {
+            crate::steuerung::schwache_themen(&v, jetzt.date_naive()).unwrap()
+        });
+        messe("bereit_alle (shared)", || {
+            stufen::bereit_alle(&v, jetzt).unwrap()
+        });
+    }
     messe("eingang::knoten::liste", || {
         eingang::knoten::liste(&v).unwrap()
     });

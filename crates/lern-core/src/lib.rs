@@ -92,6 +92,7 @@ pub mod redemenge;
 pub mod schreiben;
 pub mod skills;
 pub mod slug;
+mod stand;
 #[cfg(test)]
 mod startmessung;
 pub mod startpaket;

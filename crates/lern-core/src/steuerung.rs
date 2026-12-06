@@ -1493,8 +1493,11 @@ pub fn nach_probe(vault: &Vault, jetzt: DateTime<FixedOffset>, probe: Id) -> Res
 /// Topics with an open weakness, written as the overview writes them. The cards ask for this on
 /// every read, so it takes a day: the calculation looks at nothing finer anyway.
 pub fn schwache_themen(vault: &Vault, heute: NaiveDate) -> Result<BTreeSet<String>> {
-    let mittag = heute.and_hms_opt(12, 0, 0).unwrap_or_default();
-    Ok(Bild::aufbauen(vault, mittag.and_utc().fixed_offset())?.schwache())
+    let schwach = crate::stand::gemerkt(vault, "schwache-themen", heute, || {
+        let mittag = heute.and_hms_opt(12, 0, 0).unwrap_or_default();
+        Ok(Bild::aufbauen(vault, mittag.and_utc().fixed_offset())?.schwache())
+    })?;
+    Ok((*schwach).clone())
 }
 
 #[cfg(test)]
