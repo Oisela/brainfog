@@ -43,7 +43,9 @@ export type ProbeZiel =
   /** `erlaubt` says what may be used, as far as the subject or the exam knows it. */
   | { art: "neu"; pruefung: PruefungKurz; erlaubt?: string | null }
   /** `pruefung` is missing when the exam is no longer in the list. */
-  | { art: "weiter"; probe: string; titel: string; pruefung?: PruefungKurz };
+  | { art: "weiter"; probe: string; titel: string; pruefung?: PruefungKurz }
+  /** FX3b: only the PDF and its tasks to set the frames; no clock and no attempt is made. */
+  | { art: "rahmen"; pruefung: PruefungKurz };
 
 function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
   const zeilen = balkenZeilen(daten.heatmap);
@@ -188,10 +190,12 @@ export function zustandText(p: PruefungKurz): string | null {
 function PruefungZeile({
   p,
   onStart,
+  onRahmen,
   onBestaetigen,
 }: {
   p: PruefungKurz;
   onStart: (p: PruefungKurz) => void;
+  onRahmen: (p: PruefungKurz) => void;
   onBestaetigen?: (p: PruefungKurz) => void;
 }) {
   const ki = p.art === "ki_probe";
@@ -205,10 +209,16 @@ function PruefungZeile({
           {p.unberuehrt && <span className="marke">unberührt</span>}
           {ki && <span className="marke">{p.ki === "geprueft" ? "geprüft" : "ungeprüft"}</span>}
         </span>
-        <button className="mit-symbol" onClick={() => onStart(p)}>
-          <SymbolBild name="uhr" />
-          {p.zustand === "aufgespart" ? "Jetzt schreiben" : "Probeprüfung starten"}
-        </button>
+        <span className="pruefung-knoepfe">
+          <button className="mit-symbol" onClick={() => onStart(p)}>
+            <SymbolBild name="uhr" />
+            {p.zustand === "aufgespart" ? "Jetzt schreiben" : "Probeprüfung starten"}
+          </button>
+          {/* Without the clock: setting a frame is no attempt. Never for an exam kept back. */}
+          {!ki && !p.unberuehrt && p.teilaufgaben && p.teilaufgaben.length > 0 && (
+            <button onClick={() => onRahmen(p)}>Rahmen setzen</button>
+          )}
+        </span>
       </div>
       <p className="gedaempft klein pruefung-einschaetzung">{ki ? kiStandText(p) : einschaetzungText(p)}</p>
       {zustand && (
@@ -317,6 +327,7 @@ export function Altpruefungen({
   const unberuehrte = daten.pruefungen.filter((p) => p.unberuehrt);
   const kiProben = daten.pruefungen.filter((p) => p.art === "ki_probe");
   const starte = (x: PruefungKurz) => onProbe({ art: "neu", pruefung: x, erlaubt: erlaubtText(daten.angaben, x) });
+  const rahmen = (x: PruefungKurz) => onProbe({ art: "rahmen", pruefung: x });
 
   return (
     <section className="altpruefungen stapel" aria-labelledby={`alt-${fachId}`}>
@@ -389,7 +400,7 @@ export function Altpruefungen({
       {echte.length > 0 && (
         <ul className="pruefungen">
           {echte.map((p) => (
-            <PruefungZeile key={p.id} p={p} onStart={starte} />
+            <PruefungZeile key={p.id} p={p} onStart={starte} onRahmen={rahmen} />
           ))}
         </ul>
       )}
@@ -417,7 +428,7 @@ export function Altpruefungen({
         {kiProben.length > 0 && (
           <ul className="pruefungen">
             {kiProben.map((p) => (
-              <PruefungZeile key={p.id} p={p} onStart={starte} onBestaetigen={(x) => void bestaetigen(x)} />
+              <PruefungZeile key={p.id} p={p} onStart={starte} onRahmen={rahmen} onBestaetigen={(x) => void bestaetigen(x)} />
             ))}
           </ul>
         )}

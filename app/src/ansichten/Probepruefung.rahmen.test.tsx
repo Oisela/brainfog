@@ -52,4 +52,19 @@ describe("Probepruefung: the cut-out of a task (FX3)", () => {
     expect(w.textContent).toContain("PDF");
     expect(knopf(w, "Rahmen setzen")).toBeUndefined();
   });
+
+  it("sets a frame from the exam list without the clock: no attempt is started (FX3b)", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.mocked(api.probeStarten).mockClear();
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    await act(async () => createRoot(w).render(<Probepruefung ziel={{ art: "rahmen", pruefung }} onEnde={() => {}} />));
+    expect(knopf(w, "Uhr starten")).toBeUndefined();
+    await act(async () => knopf(w, "Rahmen setzen")!.click());
+    await act(async () => knopf(w, "als Aufgabe 1 speichern")!.click());
+    expect(api.ausschnittSetzen).toHaveBeenCalledWith("P1", "1", 3, { x: 0.1, y: 0.2, b: 0.5, h: 0.3 });
+    expect(knopf(w, "als Aufgabe 2 speichern")).toBeDefined();
+    expect(api.probeStarten).not.toHaveBeenCalled();
+    expect(api.probeUhr).not.toHaveBeenCalled();
+  });
 });

@@ -62,7 +62,7 @@ import {
 } from "./pruefungen-darstellung";
 import "./probepruefung.css";
 
-type Phase = "start" | "rechnen" | "nach";
+type Phase = "start" | "rechnen" | "nach" | "rahmen";
 
 /** Text or PDF: the last choice stays, it is a matter of habit. */
 const ANSICHT_SCHLUESSEL = "probe-aufgaben-als";
@@ -458,12 +458,12 @@ function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
 
 export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () => void }) {
   const titelId = useId();
-  const titel = ziel.art === "neu" ? ziel.pruefung.titel : ziel.titel;
+  const titel = ziel.art === "weiter" ? ziel.titel : ziel.pruefung.titel;
   const pruefung = ziel.pruefung ?? null;
   // The list hides the parts of an untouched exam; a started mock exam fetches them itself.
   const verborgen = pruefung !== null && pruefung.teilaufgaben === null;
   const [probeTeile, setProbeTeile] = useState<Teilaufgabe[] | null>(null);
-  const [phase, setPhase] = useState<Phase>(ziel.art === "neu" ? "start" : "rechnen");
+  const [phase, setPhase] = useState<Phase>(ziel.art === "neu" ? "start" : ziel.art === "rahmen" ? "rahmen" : "rechnen");
   // While the clock runs nothing may help, so the panel is gone from the whole app.
   useTutorBelegen(phase === "rechnen");
   const [probe, setProbe] = useState<string | null>(ziel.art === "weiter" ? ziel.probe : null);
@@ -481,7 +481,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const [teilSeiten, setTeilSeiten] = useState<ReadonlyMap<string, TeilOrt>>(new Map());
   // With cut-outs the parts show only their tasks; the whole PDF is one click away (PP1).
-  const [ganz, setGanz] = useState(false);
+  const [ganz, setGanz] = useState(ziel.art === "rahmen");
   const wurzel = useRef<HTMLDivElement>(null);
   const punkteFelder = useRef<(HTMLInputElement | null)[]>([]);
   const erwartungFeld = useRef<HTMLInputElement>(null);
@@ -650,7 +650,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
 
   const hatText = teile?.some((t) => (t.altaufgaben ?? []).length > 0) ?? false;
   const pdfDa = pdf?.vorhanden === true && pdfFehler === null;
-  const zeigePdf = pdf !== null && pdfDa && (als === "pdf" || !hatText);
+  const zeigePdf = pdf !== null && pdfDa && (als === "pdf" || !hatText || phase === "rahmen");
 
   useEffect(() => {
     if (phase === "nach" && auswertung && brauchtErwartung(auswertung)) {
@@ -779,13 +779,59 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     };
   }, []);
 
+  // The PDF with the parts beside it: shared by the running exam and the plain frame view (FX3b).
+  const pdfBereich = (
+    <>
+        {pdf && !pdfDa && (
+          <PdfHinweis pdf={pdf} fehler={pdfFehler} onOrdner={() => setPdfStandNr((n) => n + 1)} />
+        )}
+        {zeigePdf && teile && !ganz && mitAusschnitt(teile, teilSeiten) ? (
+          <div className="stapel">
+            <ProbeAusschnitte
+              teile={teile}
+              orte={teilSeiten}
+              kopf={(t) => (
+                <>
+                  <TeilKopf nr={t.nr} titel={t.titel} />
+                  <span className="probe-punkte">{punkteText(t.punkte)}</span>
+                </>
+              )}
+              onSeite={(seite) => {
+                setGanz(true);
+                setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }));
+              }}
+            />
+          </div>
+        ) : zeigePdf ? (
+          <div className="probe-pdf">
+            <TeileNebenPdf
+              teile={teile}
+              seiten={teilSeiten}
+              onSeite={(seite) => setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }))}
+              rahmenNr={rahmenNr}
+              onRahmenNr={kannRahmen ? (nr) => setRahmenNr((r) => (r === nr ? null : nr)) : undefined}
+            />
+            <PdfFenster
+              datei={pdf.datei}
+              seite={pdf.seite ?? 1}
+              sprung={sprung}
+              onFehler={setPdfFehler}
+              behalten={kannRahmen && rahmenNr ? { name: `als Aufgabe ${rahmenNr} speichern`, onRahmen: (seite, bereich) => void setzeRahmen(seite, bereich) } : undefined}
+            />
+          </div>
+        ) : (
+          <Aufgabenliste pruefung={pruefung} teile={teile} />
+        )}
+    </>
+  );
+
   const zeitUm = uhr !== null && !uhr.abgegeben && uhr.rest_s === 0;
   const pausiert = uhr !== null && !uhr.abgegeben && !uhr.laeuft;
 
   return (
     <Dialog
       schleier={false}
-      className={zeigePdf && phase === "rechnen" ? "probe probe-mit-pdf" : "probe"}
+      className={zeigePdf && (phase === "rechnen" || phase === "rahmen") ? "probe probe-mit-pdf" : "probe"}
       aria-labelledby={titelId}
       ref={wurzel}
       fokusAuf={wurzel}
@@ -797,7 +843,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           <div className="probe-kopf-titel">
             <h1 id={titelId}>{titel}</h1>
             <span className="gedaempft klein">
-              <kbd>Esc</kbd> verlassen · die Probeprüfung bleibt erhalten
+              <kbd>Esc</kbd> verlassen · {phase === "rahmen" ? "gesetzte Rahmen sind schon gespeichert" : "die Probeprüfung bleibt erhalten"}
             </span>
           </div>
           {phase === "rechnen" && (
@@ -854,6 +900,13 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           </div>
         )}
 
+        {phase === "rahmen" && (
+          <div className="probe-rechnen">
+            <p className="gedaempft klein">Wähle eine Aufgabe, ziehe ihren Rahmen im PDF und speichere ihn. Eine Probeprüfung wird dabei nicht gestartet.</p>
+            {pdfBereich}
+          </div>
+        )}
+
         {phase === "rechnen" && (
           <div className="probe-rechnen">
             {zeitUm && uhr && (
@@ -885,46 +938,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                 </button>
               )}
             </div>
-            {pdf && !pdfDa && (
-              <PdfHinweis pdf={pdf} fehler={pdfFehler} onOrdner={() => setPdfStandNr((n) => n + 1)} />
-            )}
-            {zeigePdf && teile && !ganz && mitAusschnitt(teile, teilSeiten) ? (
-              <div className="stapel">
-                <ProbeAusschnitte
-                  teile={teile}
-                  orte={teilSeiten}
-                  kopf={(t) => (
-                    <>
-                      <TeilKopf nr={t.nr} titel={t.titel} />
-                      <span className="probe-punkte">{punkteText(t.punkte)}</span>
-                    </>
-                  )}
-                  onSeite={(seite) => {
-                    setGanz(true);
-                    setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }));
-                  }}
-                />
-              </div>
-            ) : zeigePdf ? (
-              <div className="probe-pdf">
-                <TeileNebenPdf
-                  teile={teile}
-                  seiten={teilSeiten}
-                  onSeite={(seite) => setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }))}
-                  rahmenNr={rahmenNr}
-                  onRahmenNr={kannRahmen ? (nr) => setRahmenNr((r) => (r === nr ? null : nr)) : undefined}
-                />
-                <PdfFenster
-                  datei={pdf.datei}
-                  seite={pdf.seite ?? 1}
-                  sprung={sprung}
-                  onFehler={setPdfFehler}
-                  behalten={kannRahmen && rahmenNr ? { name: `als Aufgabe ${rahmenNr} speichern`, onRahmen: (seite, bereich) => void setzeRahmen(seite, bereich) } : undefined}
-                />
-              </div>
-            ) : (
-              <Aufgabenliste pruefung={pruefung} teile={teile} />
-            )}
+            {pdfBereich}
           </div>
         )}
 
