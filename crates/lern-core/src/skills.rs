@@ -92,6 +92,7 @@ pub const FREI: &[&str] = &[
 /// with `faehigkeit_holen` if the place did not bring it.
 pub const NACHLADBAR: &[&str] = &[
     "kachel-vorlagen",
+    "app-hilfe",
     "uebung",
     "probepruefung",
     "plan",
@@ -119,7 +120,8 @@ pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
         .filter(|n| match *n {
             "uebung" => lage.uebung,
             "probepruefung" | "erklaerung" | "kachel-vorlagen" => false,
-            "plan" | "schreiben-helfen" | "entwurf" => !auf_brett,
+            // PA10: on the board he rarely asks how the app works.
+            "plan" | "schreiben-helfen" | "entwurf" | "app-hilfe" => !auf_brett,
             _ => true,
         })
         .collect()
@@ -1405,9 +1407,9 @@ mod tests {
     }
 
     /// PA6 cut the tool texts from 20 300 to about 17 100 tokens, PA10 the templates (fetched once
-    /// per chat) and the lesson hour to about 16 400; the rest is the structure of the schemas and
+    /// per chat) and the lesson hour and `app-hilfe` on the board to about 16 300; the rest is the structure of the schemas and
     /// the rules of the hour and the board.
-    const GRENZE_BRETT: usize = 16_800;
+    const GRENZE_BRETT: usize = 16_500;
 
     #[test]
     fn a_place_leaves_out_only_what_can_be_fetched() {
