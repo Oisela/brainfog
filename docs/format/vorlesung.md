@@ -77,3 +77,10 @@ Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Ger�
 
 ## Prüfen
 `lern pruefe` liest alle Vorlesungen: Pflichtfelder, `quelle`, Fach passt zum Ordner, Nummer je Fach einmal, ID einmal, Stücke mit steigender Startsekunde bis `dauer`, `modell` sobald Text da ist, Abschnitte (siehe oben).
+
+## Aufarbeiten (VL11)
+Der Tutor arbeitet eine Vorlesung mit ihm durch (Skill `vorlesung-aufarbeiten`, per `faehigkeit_holen`). Der Code hält, was nicht vom Modell abhängen darf (`vorlesung::aufarbeiten`):
+
+- **Plan:** ein Schritt je Abschnitt (`plan`, `plan_text`), also eine große Kachel je Abschnitt auf dem Weg, die kommenden gestrichelt. Ohne Abschnitte ein Schritt.
+- **Stand:** aus den Markern und dem Log, nichts gespeichert. Ein Marker bleibt offen, bis er mit `marker_erledigen` abgehakt wird; am nächsten Tag steht der erste offene oben. Ein Marker hängt im Abschnitt, in dem seine Sekunde liegt.
+- **Karten:** höchstens 5 neue am Tag über alle Vorlesungen, höchstens 2 je Marker, keine, die es unter dem Thema schon gibt. Jede Karte schreibt eine Zeile `{art:"vo_karte", vorlesung, marker, karte, tag}` in `sitzungen/`; daraus zählt der Code. Der Tutor hört nur „noch N heute“.

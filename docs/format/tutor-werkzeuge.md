@@ -68,6 +68,8 @@ Seit 0.7 (G1) steht jedes Werkzeug mit seinem Schema in der Datei seiner Gruppe 
 | `lernstand` | lesen | wie die Brücke, ohne einzelne Knoten |
 | `cortex_zettel` | lesen | wie die Brücke (KW11): der Zettel zu einem Thema unter 2 KB |
 | `tutor_beobachtung` | stunde | wie die Brücke (KW11): ein Satz zu einem Thema als `wb_beobachtung`, nie eine Stufe |
+| `vorlesung_stand` | lesen | VL11: wo er in einer Vorlesung steht, aus dem Log: offene Marker in der Reihenfolge, je mit Abschnitt und Karten, dazu `noch_heute` (neue Karten). Am nächsten Tag steht dort der Marker, bei dem er aufgehört hat. Nur im Skill `vorlesung-aufarbeiten` |
+| `vorlesung_karte` | stunde | VL11: eine Karte (`formel` oder `mc`) zu einem offenen Marker. Der Code lehnt ab, wenn heute schon 5 neue Karten aus Vorlesungen angelegt sind, der Marker schon 2 hat, er abgehakt ist oder die Frage in dem Thema schon steht (80 % der Wörter der kürzeren Frage kommen in der anderen vor). Jede Karte schreibt `vo_karte` in `sitzungen/`; aus diesen Zeilen zählt der Code. Nur im Skill `vorlesung-aufarbeiten` |
 | `vorlesungen` | lesen | wie die Brücke (VL10): die aufgenommenen Vorlesungen mit offenen Markern |
 | `vorlesung_lesen` | lesen | wie die Brücke (VL10): Übersicht mit Abschnitten und Markern, oder der Text eines Abschnitts, zwei Minuten um einen Marker oder eine Sekunde |
 | `marker_erledigen` | stunde | wie die Brücke (VL10): Haken am Marker als weitere Zeile `vo_marker`, sonst nichts |
