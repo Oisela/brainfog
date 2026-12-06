@@ -970,7 +970,9 @@
   gap: var(--s-fein);
   font-size: var(--t-s);
 }
-.wb-zuletzt-eintrag .wb-kachel-titel {
+/* UI3: the overview's row rule (`flex: 1 1 0`) would squash the title to no height in this column. */
+.wb-uebersicht .wb-zuletzt-eintrag .wb-kachel-titel {
+  flex: none;
   width: 100%;
   font-weight: 600;
 }

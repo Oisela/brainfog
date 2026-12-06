@@ -3,6 +3,7 @@ import type { FachZeile } from "../api";
 import { todoBisText } from "../ansichten/heute-karten";
 import { Haken, Skizze } from "../design/Tinte";
 import { tauriTagApi, type CheckinVorschau, type TagApi, type WocheStand } from "./api";
+import { zahl } from "./PlanTutor";
 import { Blatt, PunktText, restText, umschalten, Wahl, WocheBalken, fachVon } from "./teile";
 
 const SCHRITTE = ["Überblick", "Heute wählen", "Dein Tag"] as const;
@@ -198,7 +199,7 @@ export function Checkin({
               <div className="tag-karte">
                 <div className="tag-karte-kopf">
                   <h2>Diese Woche</h2>
-                  {woche && <span className="klein gedaempft">{woche.verfuegbar_lerntage} Lerntage</span>}
+                  {woche && <span className="klein gedaempft">{zahl(woche.verfuegbar_lerntage)} {woche.verfuegbar_lerntage === 1 ? "Lerntag" : "Lerntage"}</span>}
                 </div>
                 {woche && woche.faecher.length > 0 ? (
                   <WocheBalken woche={woche} faecher={faecher} />
