@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { halten, istGross, lang, LANG_AB_MS } from "./halten";
+import { halten, lang, LANG_AB_MS } from "./halten";
 import { vorschau, type Vorschau } from "./vorschau";
 import { theorieKommt, type AnsatzStand } from "./uebung";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -43,6 +43,84 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     expect(LANG_AB_MS).toBe(10_000);
     expect(lang(LANG_AB_MS - 1)).toBe(false);
     expect(lang(LANG_AB_MS)).toBe(true);
+  });
+
+  it("a bigger free question without a board runs in the background and the tutor stays free to talk (BG2)", async () => {
+    let fertig: (v: Awaited<ReturnType<FreiApi["frage"]>>) => void = () => {};
+    const aufrufe: string[] = [];
+    // The saved chat, as the shell keeps it: it is what `lade()` shows after every turn.
+    const gespeichert: { frage: string; antwort: string }[] = [];
+    const api = {
+      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [...gespeichert], laeuft: false }),
+      hintergrundAnsage: async (f: string) => (/theorie/i.test(f) ? "Da brauche ich länger." : null),
+      vorbereiten: (_id: string, f: string) => {
+        aufrufe.push(f);
+        gespeichert.push({ frage: f, antwort: "Da brauche ich länger." });
+        return new Promise((ja) => (fertig = (v) => {
+          gespeichert.push({ frage: `Fertig: ${f}`, antwort: (v as { text: string }).text });
+          ja(v);
+        }));
+      },
+      frage: async (f: string) => {
+        gespeichert.push({ frage: f, antwort: "Ja." });
+        return { text: "Ja.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] };
+      },
+      abbrechen: async () => {},
+    } as unknown as FreiApi;
+    const s = new FreiSteuerung(api);
+    await s.lade();
+    const k = { ansicht: "tutor", fach: null, blatt: null };
+    const gross = s.frage("Erklär mir die Theorie dazu", k);
+    await act(async () => {
+      await vor(0);
+    });
+    // At once: his line, the tutor's announcement, the hint; the input is not taken.
+    expect(s.zustand().frage).toBeNull();
+    expect(s.zustand().stand?.verlauf).toEqual([{ frage: "Erklär mir die Theorie dazu", antwort: "Da brauche ich länger." }]);
+    expect(halten.zustand()).toMatchObject({ brett: "", art: "laeuft" });
+    expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("tutor_halt_beginne", expect.anything());
+    // He talks on meanwhile.
+    expect(await act(async () => s.frage("Und was ist Impuls?", k))).toBe(true);
+    expect(halten.zustand()).toMatchObject({ brett: "", art: "laeuft" });
+    // The answer comes: it joins the talk, the hint goes.
+    fertig({ text: "Hier die Theorie.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await act(async () => void (await gross));
+    expect(halten.zustand()).toBeNull();
+    expect(s.zustand().stand?.verlauf.at(-1)).toEqual({ frage: "Fertig: Erklär mir die Theorie dazu", antwort: "Hier die Theorie." });
+    // The next ordinary question loads the saved chat again: announcement and answer are still in it.
+    await act(async () => void (await s.frage("Danke, und weiter?", k)));
+    expect(s.zustand().stand?.verlauf.map((a) => a.frage)).toEqual([
+      "Erklär mir die Theorie dazu",
+      "Und was ist Impuls?",
+      "Fertig: Erklär mir die Theorie dazu",
+      "Danke, und weiter?",
+    ]);
+    expect(aufrufe).toEqual(["Erklär mir die Theorie dazu"]);
+  });
+
+  it("a failed background question says why and the hint goes (BG2)", async () => {
+    const api = {
+      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),
+      hintergrundAnsage: async () => "Da brauche ich länger.",
+      vorbereiten: async () => {
+        throw new Error("Kein Netz.");
+      },
+      abbrechen: async () => {},
+    } as unknown as FreiApi;
+    const s = new FreiSteuerung(api);
+    await s.lade();
+    expect(await act(async () => s.frage("Eine Simulation bitte", { ansicht: "tutor", fach: null, blatt: null }))).toBe(false);
+    expect(s.zustand().zeile).toContain("Kein Netz.");
+    expect(halten.zustand()).toBeNull();
+  });
+
+  it("a background run does not disturb a round that prepares on a board (BG2)", async () => {
+    gross(1, "B1");
+    await vor(LANG_AB_MS);
+    halten.hintergrundEnde("fremd");
+    expect(halten.zustand()).toMatchObject({ brett: "B1", art: "laeuft" });
+    halten.ende(1);
+    expect(halten.zustand()?.art).toBe("fertig");
   });
 
   it("a round that shows nothing for ten seconds runs in the background, then waits for „Start“", async () => {
@@ -92,7 +170,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
   it("a question in between keeps the frame for the round that replaces it", async () => {
     gross(1, "B1");
     await vor(LANG_AB_MS);
-    halten.beginne(2, "B1", () => {}, "Was heißt das?");
+    halten.beginne(2, "B1", () => {}, false);
     halten.ende(1);
     expect(halten.zustand()?.art).toBe("laeuft");
     halten.ende(2);
@@ -103,6 +181,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     let fertig: (v: Awaited<ReturnType<FreiApi["frage"]>>) => void = () => {};
     const api = {
       stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),
+      hintergrundAnsage: async () => null,
       frage: () => new Promise((ja) => (fertig = ja)),
       abbrechen: async () => {},
     } as unknown as FreiApi;
@@ -117,7 +196,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     await act(async () => void (await runde));
     expect(halten.zustand()?.art).toBe("fertig");
     halten.start();
-    const s2 = new FreiSteuerung({ ...api, frage: () => new Promise((_ja, nein) => setTimeout(() => nein(new Error("Kein Netz.")), LANG_AB_MS + 10)) } as FreiApi);
+    const s2 = new FreiSteuerung({ ...api, hintergrundAnsage: async () => "Da brauche ich länger.", frage: () => new Promise((_ja, nein) => setTimeout(() => nein(new Error("Kein Netz.")), LANG_AB_MS + 10)) } as FreiApi);
     await s2.lade();
     // His own question asks for theory: bigger by its words.
     const r2 = s2.frage("Erklär mir die Theorie dazu", k);
@@ -128,24 +207,21 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
   });
 
   it("an ordinary long round on the board plays through: no frame, no „Start“ (LA1)", async () => {
-    halten.beginne(1, "B1", () => {}, null);
+    halten.beginne(1, "B1", () => {}, false);
     await vor(LANG_AB_MS * 3);
     expect(halten.zustand()).toBeNull();
     halten.ende(1);
     expect(halten.zustand()).toBeNull();
-    halten.beginne(2, "B1", () => {}, "Was ist hier gemeint?");
+    halten.beginne(2, "B1", () => {}, false);
     await vor(LANG_AB_MS);
     expect(halten.zustand()).toBeNull();
-    expect(istGross("Mach mir eine Mini-Lektion")).toBe(true);
-    expect(istGross("Zeig das als Tafel")).toBe(true);
-    expect(istGross("Weiter")).toBe(false);
   });
 
   it("a round without a board leaves a frame that waits for „Start“ alone", async () => {
     gross(1, "B1");
     await vor(LANG_AB_MS);
     halten.ende(1);
-    halten.beginne(2, null, () => {}, "Wie spät ist es?");
+    halten.beginne(2, null, () => {}, false);
     expect(halten.zustand()?.art).toBe("fertig");
   });
 

@@ -20,10 +20,6 @@ export const LANG_AB_MS = 10_000;
 /** As the core's `bretter::vorbereitung::lang`. */
 export const lang = (dauerMs: number) => dauerMs >= LANG_AB_MS;
 
-/** A free question that asks for something bigger: theory, a (small) lesson, a tile („Tafel“). */
-const GROSS = /theorie|lektion|tafel/i;
-export const istGross = (frage: string) => GROSS.test(frage);
-
 export type Halt = {
   /** The run's ID in the log. */
   id: string;
@@ -76,17 +72,28 @@ export const halten = {
       hoerer.delete(fn);
     };
   },
+  /**
+   * BG2: a bigger free question runs in the background run `id`, the tutor stays free to talk.
+   * The hint stands until the run ends; there is no frame and no „Start“, the tile or the answer
+   * shows by itself.
+   */
+  hintergrund(id: string) {
+    setze({ id, brett: "", art: "laeuft", seit: Date.now() });
+  },
+  hintergrundEnde(id: string) {
+    if (jetzt?.id === id) setze(null);
+  },
   /** The next round on `brett` prepares something bigger: Theorie, Go of a lesson or an exercise. */
   gross(brett: string) {
     gross = brett;
   },
   /**
-   * Round `n` on `brett` begins (`FreiSteuerung.frage`); `frei`: his own question, bigger by its
-   * words. A round without a board (a question on another page) leaves the frame alone.
+   * Round `n` on `brett` begins (`FreiSteuerung.frage`); `frei`: the core found his own question
+   * bigger by its words (`tutor_hintergrund_ansage`). A round without a board leaves the frame alone.
    */
-  beginne(n: number, brett: string | null, nochmal: () => void, frei: string | null = null) {
+  beginne(n: number, brett: string | null, nochmal: () => void, frei = false) {
     if (!brett) return;
-    const istGrossNun = gross === brett || (frei !== null && istGross(frei));
+    const istGrossNun = gross === brett || frei;
     if (gross === brett) gross = null;
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
@@ -117,7 +124,8 @@ export const halten = {
     if (lauf?.n !== n) return;
     if (lauf.uhr) clearTimeout(lauf.uhr);
     lauf = null;
-    if (jetzt?.art !== "laeuft") return;
+    // The hint of a background run (BG2) belongs to that run; only its end takes it away.
+    if (jetzt?.art !== "laeuft" || jetzt.brett === "") return;
     schreibe("tutor_halt_ende", { id: jetzt.id, fehler: fehler ?? null });
     setze(fehler ? { ...jetzt, art: "fehler", fehler } : { ...jetzt, art: "fertig" });
   },

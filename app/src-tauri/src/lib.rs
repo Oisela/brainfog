@@ -2021,6 +2021,8 @@ pub fn run() {
             tutor_lektion::tutor_lektion_gliederung,
             tutor_lektion::tutor_lektion_gliederung_erkennen,
             tutor_lektion::tutor_lektion_vorbereiten,
+            tutor_lektion::tutor_hintergrund_ansage,
+            tutor_lektion::tutor_frei_vorbereiten,
             tutor_lektion::tutor_lektion_go,
             tutor_lektion::tutor_lektion_weiter,
             tutor_lektion::tutor_lektion_stand,

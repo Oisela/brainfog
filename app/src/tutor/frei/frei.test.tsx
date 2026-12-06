@@ -19,6 +19,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), Channel: class {} }));
 
+/** The core is asked once before a question goes out (BG2): one tick. */
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
 const STAND = { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
 const KONTEXT = { ansicht: "heute", fach: null, blatt: null };
 
@@ -26,6 +29,8 @@ function api(teil: Partial<FreiApi> = {}): FreiApi {
   return {
     stand: async () => STAND,
     frage: async () => ({ text: "Ja.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+    hintergrundAnsage: async () => null,
+    vorbereiten: async () => ({ text: "Ja.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
     leeren: async () => {},
     oeffnen: async () => {},
     loeschen: async () => {},
@@ -138,8 +143,10 @@ describe("Frei fragen", () => {
     );
     await s.lade();
     const erste = s.frage("Zeig mir Gauß", KONTEXT);
+    await tick();
     expect(s.zustand().live).toBe("Zuerst ");
     const zweite = s.frage("Wieso 4π?", KONTEXT);
+    await tick();
     expect(chat.zustand().angehalten).toBe(true);
     expect(s.zustand().frage).toBe("Wieso 4π?");
     // The one cut off is not a failure: no line, and its text does not come back into the field.
@@ -186,6 +193,7 @@ describe("Frei fragen", () => {
     s = new FreiSteuerung(api({ frage: (_f, _k, stueck) => new Promise((_ja, nein) => (stueck("Ein"), (breche = nein))), abbrechen: async () => breche(new Error("Abgebrochen.")) }));
     await s.lade();
     const lauf = s.frage("Weiter", KONTEXT);
+    await tick();
     expect(s.zustand().live).toBe("Ein");
     s.abbrechen();
     expect(await lauf).toBe(false);
@@ -208,6 +216,7 @@ describe("Frei fragen", () => {
     );
     await s.lade();
     const frage = s.frage("Was ist epsilon null?", KONTEXT);
+    await tick();
     expect(chat.zustand().angehalten).toBe(true);
     expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_unterbrochen", brett: "B1", block: "BL1", kachel: "R1" } });
     vi.useFakeTimers();
@@ -292,6 +301,7 @@ describe("Frei fragen", () => {
     await s.frage("x", KONTEXT);
     expect(s.zustand().meldung).toEqual(meldung);
     const zweite = s.frage("y", KONTEXT);
+    await tick();
     expect(s.zustand().meldung).toBeNull();
     weiter();
     await zweite;
@@ -353,6 +363,7 @@ describe("Frühere Chats", () => {
     );
     await s.lade();
     const laufend = s.frage("x", KONTEXT);
+    await tick();
     expect(await s.oeffnen("C1")).toBe(false);
     await s.loeschen("C1");
     await s.leeren();
@@ -410,6 +421,7 @@ describe("Abbrechen", () => {
     s.abbrechen();
     expect(abbrechen).not.toHaveBeenCalled();
     const laufend = s.frage("Was ist dran?", KONTEXT);
+    await tick();
     s.abbrechen();
     expect(abbrechen).toHaveBeenCalledOnce();
     fertig("Abgebrochen.");

@@ -3,4 +3,4 @@
 /**
  * What is being prepared.
  */
-export type VorbereitungWas = "lektion" | "uebung";
+export type VorbereitungWas = "lektion" | "uebung" | "frage";

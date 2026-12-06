@@ -27,6 +27,43 @@ const HOECHSTENS_ALT_STUNDEN: i64 = 12;
 /// (`app/src/brett/halten.ts`, a test there reads this line).
 pub const LANG_AB_MS: u64 = 10_000;
 
+/// Words of a free question that ask for something bigger than one tile: theory, a lesson, a
+/// tile to draw, an applet, several tiles at once (BG2). Whole words, with the usual endings
+/// („Tafeln“), so „Tafelwerk“ does not count; the phrases are matched as they stand.
+const GROSS_WOERTE: &[&str] = &[
+    "theorie",
+    "lektion",
+    "tafel",
+    "applet",
+    "simulation",
+    "herleitung",
+    "mindmap",
+    "ausführlich",
+];
+const GROSS_PHRASEN: &[&str] = &["mehrere kacheln", "schritt für schritt"];
+
+/// What the tutor says when he takes a bigger question into the background (BG2): the same
+/// sentence for every such question, so the app writes none.
+pub const HINTERGRUND_ANSAGE: &str =
+    "Da brauche ich länger. Mach kurz etwas anderes, ich melde mich, sobald es fertig ist.";
+
+/// Whether a free question asks for something bigger by its words.
+pub fn gross_gefragt(frage: &str) -> bool {
+    let klein = frage.to_lowercase();
+    GROSS_PHRASEN.iter().any(|p| klein.contains(p))
+        || klein.split(|c: char| !c.is_alphabetic()).any(|w| {
+            GROSS_WOERTE
+                .iter()
+                .any(|g| w.starts_with(g) && w.len() <= g.len() + 3)
+        })
+}
+
+/// The tutor's announcement for a free question that goes to the background, `None` for one that
+/// stays in the conversation. The app only reads this answer (code before AI, BG2).
+pub fn hintergrund_ansage(frage: &str) -> Option<&'static str> {
+    gross_gefragt(frage).then_some(HINTERGRUND_ANSAGE)
+}
+
 /// Whether a round that ran `dauer_ms` without showing anything counts as a bigger preparation.
 pub fn lang(dauer_ms: u64) -> bool {
     dauer_ms >= LANG_AB_MS
@@ -43,6 +80,8 @@ pub fn lang(dauer_ms: u64) -> bool {
 pub enum Was {
     Lektion,
     Uebung,
+    /// A free question the tutor answers in the background (BG2).
+    Frage,
 }
 
 /// The fixed steps, in order. An exercise has no scripts to write.
@@ -68,6 +107,7 @@ impl Was {
         match self {
             Was::Lektion => &[Schritt::Lesen, Schritt::Planen, Schritt::Schreiben],
             Was::Uebung => &[Schritt::Lesen, Schritt::Planen],
+            Was::Frage => &[Schritt::Schreiben],
         }
     }
 }
@@ -327,17 +367,19 @@ fn text(
         (Schritt::Lesen, _) if fertig && !gelesen.is_empty() => {
             format!("Gelesen: {}", gelesen.join(", "))
         }
-        (Schritt::Lesen, Was::Lektion) if fertig => "Quellen gelesen".into(),
+        (Schritt::Lesen, Was::Lektion | Was::Frage) if fertig => "Quellen gelesen".into(),
         (Schritt::Lesen, Was::Uebung) if fertig => "Blatt gelesen".into(),
-        (Schritt::Lesen, Was::Lektion) if !gelesen.is_empty() => {
+        (Schritt::Lesen, Was::Lektion | Was::Frage) if !gelesen.is_empty() => {
             format!("Quellen lesen: {} gelesen", gelesen.len())
         }
-        (Schritt::Lesen, Was::Lektion) => "Quellen lesen".into(),
+        (Schritt::Lesen, Was::Lektion | Was::Frage) => "Quellen lesen".into(),
         (Schritt::Lesen, Was::Uebung) => "Blatt lesen".into(),
-        (Schritt::Planen, Was::Lektion) if fertig => "Gliederung geplant".into(),
+        (Schritt::Planen, Was::Lektion | Was::Frage) if fertig => "Gliederung geplant".into(),
         (Schritt::Planen, Was::Uebung) if fertig => "Aufgaben geplant".into(),
-        (Schritt::Planen, Was::Lektion) => "Gliederung planen".into(),
+        (Schritt::Planen, Was::Lektion | Was::Frage) => "Gliederung planen".into(),
         (Schritt::Planen, Was::Uebung) => "Aufgaben planen".into(),
+        (Schritt::Schreiben, Was::Frage) if fertig => "Antwort fertig".into(),
+        (Schritt::Schreiben, Was::Frage) => "Antwort vorbereiten".into(),
         (Schritt::Schreiben, _) if fertig => "Schritte geschrieben".into(),
         (Schritt::Schreiben, _) if gebaut > 0 => format!("Schritte schreiben: {gebaut} fertig"),
         (Schritt::Schreiben, _) => "Schritte schreiben".into(),
@@ -417,6 +459,43 @@ pub fn offene(
 mod tests {
     use super::*;
     use crate::Vault;
+
+    #[test]
+    fn a_free_question_is_bigger_by_its_words() {
+        for f in [
+            "Erklär mir die Theorie dazu",
+            "Mach mir eine Mini-Lektion",
+            "Zeig das als TAFEL",
+            "Bau ein Applet dazu",
+            "Mach das bitte ausführlich",
+            "Rechne es Schritt für Schritt vor",
+        ] {
+            assert!(gross_gefragt(f), "{f}");
+        }
+        for f in [
+            "Weiter",
+            "Was ist hier gemeint?",
+            "Wie spät ist es?",
+            "Such das im Tafelwerk",
+        ] {
+            assert!(!gross_gefragt(f), "{f}");
+        }
+        assert!(gross_gefragt("Zeig mir die Tafeln dazu"));
+        assert_eq!(
+            hintergrund_ansage("Erklär die Theorie"),
+            Some(HINTERGRUND_ANSAGE)
+        );
+        assert_eq!(hintergrund_ansage("Weiter"), None);
+    }
+
+    #[test]
+    fn a_free_question_in_the_background_has_one_step() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Frage, json!({"frage": "Erklär die Theorie"}), "p1");
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen.len(), 1);
+        assert_eq!(st.zeilen[0].text, "Antwort vorbereiten");
+    }
 
     fn vault() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();

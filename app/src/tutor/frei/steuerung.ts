@@ -1,4 +1,4 @@
-import { protokolliere } from "../../brett/api";
+import { neueId, protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
 import { tempo } from "../../brett/tempo";
@@ -111,13 +111,23 @@ export class FreiSteuerung {
     if (dazwischen) chat.setze({ angehalten: true });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
     const lauf = ++this.lauf;
-    // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
-    // His own question is bigger by its words; Theorie and Go mark their round themselves (`halten.gross`).
-    halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf), eigenerRuf ? null : frage);
     let fehler: string | null = null;
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
     this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
+    // BG2: the core decides by the words whether this is bigger than one tile; the app only reads it.
+    const ansage = eigenerRuf ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
+    // Cut off by a newer question while asking: that one owns the state now.
+    if (this.lauf !== lauf) return true;
+    if (ansage && !kontext.brett) {
+      // Without a board the tutor takes it to the background and stays free to talk.
+      this.setze({ frage: null, live: null });
+      if (dazwischen) chat.setze({ angehalten: false });
+      return this.hintergrund(frage, ansage, kontext);
+    }
+    // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
+    // His own question is bigger by its words (the core said so); Theorie and Go mark their round themselves (`halten.gross`).
+    halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf), !!ansage);
     try {
       const a = await ruf(frage, kontext, (t) => {
         if (this.lauf === lauf) this.setze({ live: (this.z.live ?? "") + t });
@@ -157,6 +167,38 @@ export class FreiSteuerung {
       const weiter = () => this.lauf === lauf && chat.setze({ angehalten: false });
       if (dazwischen && antwort) setTimeout(weiter, lesezeit(antwort, tempo.wert()));
       else if (dazwischen) weiter();
+    }
+  }
+
+  /**
+   * BG2: a bigger question without a board runs in a run of its own. The tutor's announcement
+   * stands in the talk at once and the input stays free; „bereitet vor“ stands in the status bar
+   * until the answer comes, and the answer is added to the talk (its tiles come by themselves).
+   */
+  private async hintergrund(frage: string, ansage: string, kontext: FreiKontext): Promise<boolean> {
+    const id = neueId();
+    const dazu = (f: string, antwort: string) =>
+      this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage: f, antwort }] };
+    this.setze({ stand: dazu(frage, ansage), zeile: null, meldung: null });
+    halten.hintergrund(id);
+    try {
+      const a = await this.api.vorbereiten(id, frage, kontext);
+      this.setze({
+        stand: dazu(`Fertig: ${frage}`, a.text),
+        karten: a.karten,
+        vorhaben: [...this.z.vorhaben, ...a.vorhaben],
+        zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
+        hinweis: !a.abgelehnt,
+      });
+      // The shell wrote announcement and answer into the open chat: it is the one the next turn loads.
+      await this.lade();
+      return true;
+    } catch (e) {
+      this.setze({ zeile: text(e) });
+      await this.lade();
+      return false;
+    } finally {
+      halten.hintergrundEnde(id);
     }
   }
 
