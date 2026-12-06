@@ -708,7 +708,7 @@ mod tests {
             .collect();
         let rest = format!(
             "Kacheln zum Holen: {}\nGeplant: ab 7. 12.: Blatt\nBeobachtet: hakte\n",
-            "k".repeat(900)
+            "k".repeat(1300)
         );
         let text = zettel_aus("Thema: T\n", &zeilen, &rest);
         assert!(text.len() <= MAX_ZETTEL, "{}", text.len());
