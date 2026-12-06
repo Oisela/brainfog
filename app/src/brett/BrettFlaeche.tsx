@@ -5,6 +5,7 @@ import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type Bre
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
@@ -41,8 +42,9 @@ const FRAGE = ".hans-rechts > .chat-frage, .hans-rechts > .frage-offen:not(.frag
 const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.";
 
 /** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
-type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; ziel?: string; rand?: boolean; fertig?: boolean };
-const ANSCHLUSS_SEITEN = ["oben", "rechts", "unten", "links"];
+// `vonSeite`: the point of the start tile the arrow was drawn from (VA2), kept in the log as `von_seite`.
+type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; vonSeite?: Seite; ziel?: string; rand?: boolean; fertig?: boolean };
+const ANSCHLUSS_SEITEN: Seite[] = ["oben", "rechts", "unten", "links"];
 /** Screen pixels around a docking point within which letting go docks the arrow there. */
 const DOCK_RADIUS = 28;
 const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett"]);
@@ -718,7 +720,8 @@ export function BrettFlaeche({
       raum.current?.setPointerCapture?.(e.pointerId);
       setWahl(null);
       const p: [number, number] = [Number(griff.getAttribute("cx")), Number(griff.getAttribute("cy"))];
-      return male({ art: "verbinden", zeiger: e.pointerId, punkte: [p, p], von: griff.dataset.verbindeVon, rand: true });
+      const vonSeite = ANSCHLUSS_SEITEN.find((s) => s === griff.dataset.seite);
+      return male({ art: "verbinden", zeiger: e.pointerId, punkte: [p, p], von: griff.dataset.verbindeVon, vonSeite, rand: true });
     }
     const seite = getroffen.closest<HTMLElement>("[data-ziehe]")?.dataset.ziehe;
     const gross = seite && wz === "schieben" && aendern ? elemente.find((x) => x.id === wahl) : undefined;
@@ -885,7 +888,15 @@ export function BrettFlaeche({
         if (nach) {
           const box = kistenJetzt.get(nach);
           const seite = box && naechsteSeite(box, inWelt(e.clientX, e.clientY), DOCK_RADIUS / kam.k);
-          return schreibe({ art: "brett_verbinde", wer: "ich", id: neueId(), von: s.von, nach, ...(seite ? { seite } : {}) });
+          return schreibe({
+            art: "brett_verbinde",
+            wer: "ich",
+            id: neueId(),
+            von: s.von,
+            nach,
+            ...(seite ? { seite } : {}),
+            ...(s.vonSeite ? { von_seite: s.vonSeite } : {}),
+          });
         }
         if (s.rand && stand.cortex && (ziel === welt.current || ziel === raum.current)) {
           const [x, y] = inWelt(e.clientX, e.clientY);
@@ -1176,7 +1187,7 @@ export function BrettFlaeche({
     return verbindungen.flatMap((v) => {
       const a = kistenJetzt.get(v.von), b = kistenJetzt.get(v.nach);
       if (!a || !b) return [];
-      const weg = umweg(a, b, boxen.filter((k) => k !== a && k !== b), EINHEIT, v.seite);
+      const weg = umweg(a, b, boxen.filter((k) => k !== a && k !== b), EINHEIT, v.seite, v.von_seite);
       const i = Math.floor((weg.length - 2) / 2);
       const [p, q] = [weg[i], weg[i + 1]];
       const kurve = v.wer === "ich" ? verbindungsPfad(weg, a, b) : null;
@@ -1416,7 +1427,7 @@ export function BrettFlaeche({
           {randBei && randKiste && (
             <svg className="brett-verbindungen" aria-hidden="true" style={{ pointerEvents: "none" }}>
               {anschluesse(randKiste).map(([cx, cy], i) => (
-                <circle key={i} data-verbinde-von={randBei} cx={cx} cy={cy} r={5 / kam.k} fill="var(--accent)"
+                <circle key={i} data-verbinde-von={randBei} data-seite={ANSCHLUSS_SEITEN[i]} cx={cx} cy={cy} r={5 / kam.k} fill="var(--accent)"
                   stroke="var(--paper)" strokeWidth={2 / kam.k} style={{ pointerEvents: "all", cursor: "crosshair" }}>
                   <title>{`Verbindung ${ANSCHLUSS_SEITEN[i]} ziehen`}</title>
                 </circle>

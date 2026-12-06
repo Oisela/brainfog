@@ -225,9 +225,9 @@ fn schema_vergessen() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "fach": {"type": "string", "description": "ID des Fachs"},
+            "fach": {"type": "string", "description": "ID des Fachs; ohne: das Programm wählt es"},
         },
-        "required": ["fach"],
+        "required": [],
     })
 }
 
@@ -386,9 +386,11 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "vergessen",
         klasse: Klasse::Lesen,
-        beschreibung: "Abends, für die Runde „5 Minuten“: höchstens drei Themen des Fachs, die \
+        beschreibung: "Abends, für die Runde „5 Minuten“: höchstens drei Themen eines Fachs, die \
                        prüfungsrelevant sind und lange nicht dran waren, je mit der besten alten \
-                       Kachel (`von_brett`, `kachel`). Das rechnet das Programm. Zeig je Thema die \
+                       Kachel (`von_brett`, `kachel`). Das Fach wählt das Programm (die meisten \
+                       Themen, bei Gleichstand die nächste Prüfung), es steht im Ergebnis; nenn \
+                       nur dann `fach`, wenn er eines will. Das rechnet das Programm. Zeig je Thema die \
                        Kachel mit `kachel_hole` und `runde: true`, stell eine Frage dazu \
                        (`frage_offen`) und halte seine Antwort mit `frage_bewerten` und `thema` fest. \
                        Bau nichts neu.",

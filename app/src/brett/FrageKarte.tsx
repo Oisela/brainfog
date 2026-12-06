@@ -1,8 +1,10 @@
-import { useContext, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useContext, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { BrettAntwort } from "../../../typen/BrettAntwort";
 import type { BrettElement } from "../../../typen/BrettElement";
-import { tauriBrettApi } from "./api";
+import { tauriBrettApi, useVerlauf } from "./api";
+import { falscheAntworten, offeneFrage } from "./block";
 import { BrettKontext, Text } from "./karten";
+import { setzePlatz } from "./kontrollkarte";
 import "./karten-k2.css";
 
 type Frage = Extract<BrettElement, { art: "frage" }>;
@@ -14,6 +16,47 @@ type Frage = Extract<BrettElement, { art: "frage" }>;
  * question keeps its keys to itself no more, so Enter goes on to the next step (B6).
  */
 export function FrageKarte({ el, style }: { el: Frage; style: CSSProperties }) {
+  return el.frage ? <Kontrollkarte el={el} frage={el.frage} style={style} /> : <BrettFrage el={el} style={style} />;
+}
+
+/**
+ * KW4, point 6: the card of a check question of the tutor (`wb_frage`). While it is open the tutor
+ * bar answers inside it (`kontrollkarte.ts`); after that it stays with its result from the log:
+ * the wrong tries struck out, the right answer marked.
+ */
+function Kontrollkarte({ el, frage, style }: { el: Frage; frage: string; style: CSSProperties }) {
+  const brett = useContext(BrettKontext);
+  const verlauf = useVerlauf(brett?.id ?? null);
+  const offen = offeneFrage(verlauf)?.frage === frage;
+  const falsch = falscheAntworten(verlauf, frage);
+  const richtig = verlauf.some((e) => e.art === "wb_frage_beantwortet" && e.frage === frage && e.richtig === true);
+  const platz = useCallback((k: HTMLDivElement | null) => setzePlatz(frage, k), [frage]);
+  const zeichen = (i: number) => (falsch.includes(i) ? "falsch" : richtig && el.richtig.includes(i) ? "richtig" : undefined);
+  return (
+    <div className="brett-el brett-frage brett-kontrolle" data-id={el.id} data-offen={offen || undefined} style={style} role="group" aria-label="Kontrollfrage">
+      <p className="brett-kontrolle-kopf">Kontrollfrage</p>
+      {offen ? (
+        <div ref={platz} />
+      ) : (
+        <>
+          <p className="brett-frage-text">
+            <Text text={el.text} />
+          </p>
+          <ol className="brett-frage-optionen">
+            {el.optionen.map((o, i) => (
+              <li key={i} className={zeichen(i)}>
+                <Text text={o.text} />
+                {zeichen(i) === "falsch" ? " ✗" : zeichen(i) === "richtig" ? " ✓" : null}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
+function BrettFrage({ el, style }: { el: Frage; style: CSSProperties }) {
   const brett = useContext(BrettKontext);
   const [eigene, setEigene] = useState<BrettAntwort | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
