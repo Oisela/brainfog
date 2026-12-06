@@ -204,3 +204,25 @@
   font-size: var(--t-s);
   margin-top: var(--s1);
 }
+
+/* UI3: a mark stands apart from the points before it; buttons in the hint line do not touch. */
+.pruefung-titel .marke {
+  margin-left: var(--s2);
+}
+.hinweis button + button {
+  margin-left: var(--s2);
+}
+
+/* UI3: the topic boxes stand apart from each other, in the quiet frame of the rest. */
+.ki-themen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.ki-themen legend {
+  padding: 0 var(--s1);
+}

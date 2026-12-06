@@ -173,6 +173,17 @@ describe("Prüfungsbereich", () => {
     expect(w.textContent).toContain("reicht für diese Prüfung nicht");
   });
 
+  it("UI3: one part is „1 Teilaufgabe“; two untouched exams get a button each, named by date", async () => {
+    const a = { ...echt, id: "U1", datum: "2026-01-30", unberuehrt: true, teilaufgaben: null };
+    const b = { ...echt, id: "U2", datum: "2026-05-20", unberuehrt: true, teilaufgaben: null };
+    bereite([echt, a, b], null);
+    const w = await zeige(<Altpruefungen fachId="F" onProbe={() => {}} version={0} />);
+    expect(w.querySelector(".pruefung-teile summary")!.textContent).toBe("1 Teilaufgabe");
+    const doch = [...w.querySelectorAll(".hinweis button")].map((x) => x.textContent);
+    expect(doch).toEqual(["30.01.2026 doch üben", "20.05.2026 doch üben"]);
+    expect([...w.querySelectorAll(".marke")].map((m) => m.textContent)).toContain("unberührt");
+  });
+
   it("keeps generated exams apart, marked, and open to confirmation", async () => {
     bereite([echt, ki], null);
     const start = vi.fn();
