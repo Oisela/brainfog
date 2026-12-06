@@ -215,7 +215,7 @@ FSRS-6 mit den veröffentlichten Standardparametern (`lern_core::fsrs`; die Test
 - **Überlast** heißt: die Grenze ist erreicht, oder die fälligen Karten passen nicht ins Budget. Dann kommen keine neuen Karten, und von den fälligen so viele, wie passen, mindestens ein Sechstel. Der Rest wartet (PLAN: Rückstand über 5 bis 7 Tage verteilt). Blockiert wird nichts.
 - **Neue Karten:** höchstens 15 pro Tag.
 - **Gebiete stehen hinten** (31. 10.): Neben einem Fach mit Prüfung bekommen Karten eines [Gebiets](gebiete.md) nur, was von Budget und neuen Karten übrig bleibt, die fälligen zuerst. Sie zählen nicht zur Überlast und nicht als Rückstand. Bei Überlast kommen gar keine.
-- Die Runde kennt nur `rueckstand` als Ja/Nein: Die App zeigt nie eine Überfällig-Zahl, keine Streaks, keine Punkte. Nach der Runde steht ein Satz zur Wirkung (`haelt_tage`, Median der Intervalle), nie „gelernt“.
+- Die Runde kennt nur `rueckstand` als Ja/Nein: Die App zeigt nie eine Überfällig-Zahl, keine Streaks, keine Punkte. Nach der Runde steht ein Satz zur Wirkung (`haelt_tage`, Median der Intervalle), nie „gelernt“. Dazu (UI6) drei Zahlen der Runde nach der letzten Note je Karte, `gewusst` (3 und 4), `muehe` (2), `nicht_gewusst` (1), und `hakte`: die Themen der nicht gewussten Karten, je einmal, höchstens drei („Hakte bei: …“). Keine Punkte, keine Serie. Die Karte nennt ihre Stufe in der Kopfzeile (Multiple Choice, erst Stichworte, Lückentext, Eintippen). „Verstehe ich nicht“ sagt erst, was geschieht (die Runde wird verlassen, die Karte bleibt fällig), und bietet „Zurück zu den Karten“.
 
 Eine Runde zählt als Lernzeit: `lernzeit_heute` liest `reviews/` zusätzlich zu `sitzungen/`, nach denselben Regeln (siehe „Tagesobergrenze“ in `FORMAT.md`).
 

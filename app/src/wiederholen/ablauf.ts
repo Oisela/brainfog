@@ -89,7 +89,23 @@ function dauer(tage: number): string {
   return `${Math.round(tage / 30)} Monate`;
 }
 
-/** The one sentence after a round: an effect, never „gelernt“, no count, no score. */
+/**
+ * UI6: how the round went in words, three counts and no points: „5 gewusst · 2 mit Mühe · 1 nicht
+ * gewusst“, and what caught („Hakte bei: Drude, Hall“) or `null` when nothing did.
+ */
+export function rundeZahlen(w: SitzungsWirkung): { zahlen: string; hakte: string | null } {
+  const teile = [
+    w.gewusst > 0 ? `${w.gewusst} gewusst` : null,
+    w.muehe > 0 ? `${w.muehe} mit Mühe` : null,
+    w.nicht_gewusst > 0 ? `${w.nicht_gewusst} nicht gewusst` : null,
+  ].filter((t): t is string => t !== null);
+  return {
+    zahlen: teile.join(" · "),
+    hakte: w.hakte.length > 0 ? `Hakte bei: ${w.hakte.join(", ")}` : null,
+  };
+}
+
+/** The one sentence after a round: an effect, never „gelernt“, no score. */
 export function wirkungSatz(w: SitzungsWirkung): string {
   return w.haelt_tage <= 1 ? "Das hält bis morgen." : `Das hält jetzt rund ${dauer(w.haelt_tage)}.`;
 }

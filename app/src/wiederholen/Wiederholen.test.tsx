@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VaultSummary } from "../api";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { VaultContext } from "../vault";
-import type { Karte, KartenEntwurf, McAntwort, Wiederholen as Heute, WiederholenApi } from "./api";
+import type { Karte, KartenEntwurf, McAntwort, SitzungsWirkung, Wiederholen as Heute, WiederholenApi } from "./api";
 import { Wiederholen } from "./Wiederholen";
 import { WiederholenZeile } from "./WiederholenZeile";
 
@@ -77,7 +77,9 @@ function runde(karten: Karte[], mehr: Partial<Heute> = {}): Heute {
   return { karten, minuten: 1, neue_pausiert: false, rueckstand: false, wartet_auf_stufe: false, ...mehr };
 }
 
-function api(heute: Heute, wirkung: { karten: number; haelt_tage: number } | null = { karten: 1, haelt_tage: 21 }) {
+const WIRKUNG: SitzungsWirkung = { karten: 1, haelt_tage: 21, gewusst: 1, muehe: 0, nicht_gewusst: 0, hakte: [] };
+
+function api(heute: Heute, wirkung: SitzungsWirkung | null = WIRKUNG) {
   return {
     heute: vi.fn(async () => heute),
     starten: vi.fn(async () => "S"),
@@ -151,12 +153,20 @@ describe("Wiederholen", () => {
     const a = api(runde([SCHNELL, { ...SCHNELL, id: "K9", thema: null }]));
     await zeige(<Wiederholen api={a} />);
     expect(lernpfad).not.toHaveBeenCalled();
+    // UI6: the first click only says what happens; the card stays, and the way back is there.
     await act(async () => knopf("Verstehe ich nicht").click());
+    expect(lernpfad).not.toHaveBeenCalled();
+    expect(wurzel.querySelector('[data-testid="verstehe"]')?.textContent).toContain("Wir schauen uns „Drude“ an");
+    await act(async () => knopf("Zurück zu den Karten").click());
+    expect(wurzel.querySelector('[data-testid="verstehe"]')).toBeNull();
+    await act(async () => knopf("Verstehe ich nicht").click());
+    await act(async () => knopf("Zum Lernpfad").click());
     expect(lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Drude" });
     expect(a.bewerten).not.toHaveBeenCalled();
     await taste(" ");
     await taste("3");
     await act(async () => knopf("Verstehe ich nicht").click());
+    await act(async () => knopf("Zum Tutor").click());
     expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 
@@ -213,7 +223,19 @@ describe("Wiederholen", () => {
     expect(a.bewerten).toHaveBeenCalledWith("S", "K1", 3);
   });
 
-  it("ends a finished round with one sentence about the effect, without numbers of cards", async () => {
+  it("ends a round with three counts and what caught, and the card shows its stage (UI6)", async () => {
+    const wirkung: SitzungsWirkung = { karten: 4, haelt_tage: 21, gewusst: 2, muehe: 1, nicht_gewusst: 1, hakte: ["Drude", "Hall"] };
+    const a = api(runde([{ ...MC, stichworte_zuerst: true }]), wirkung);
+    await zeige(<Wiederholen api={a} />);
+    expect(text()).toContain("Multiple Choice");
+    expect(text()).toContain("erst Stichworte");
+    await act(async () => knopf("Beenden").click());
+    expect(wurzel.querySelector('[data-testid="zahlen"]')?.textContent).toBe("2 gewusst · 1 mit Mühe · 1 nicht gewusst");
+    expect(wurzel.querySelector('[data-testid="hakte"]')?.textContent).toBe("Hakte bei: Drude, Hall");
+    expect(text()).not.toMatch(/Punkte|Serie|überfällig/i);
+  });
+
+  it("ends a finished round with one sentence about the effect, without points or streaks", async () => {
     const a = api(runde([SCHNELL], { rueckstand: true }));
     await zeige(<Wiederholen api={a} />);
     await taste(" ");
