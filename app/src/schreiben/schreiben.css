@@ -127,19 +127,70 @@
 .coach-zeile {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s4);
   padding: var(--s2) var(--s4);
   border-top: 1px solid var(--rule);
   background: var(--paper);
 }
+/* UI5: the controls and the state, each one row that never wraps; what does not fit ends in an
+   ellipsis (full text in the title), so the page above never moves when a message comes or goes. */
+.coach-teil {
+  display: flex;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  min-width: 0;
+  white-space: nowrap;
+}
+.coach-stand {
+  flex: 1;
+}
+.coach-meldung {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  min-width: 0;
+  overflow: hidden;
+}
+.coach-legende {
+  flex: none;
+}
+/* `display: contents`: count and demand are items of the line, so only the demand gives way and
+   the count never runs into "Marken". */
+.coach-woerter {
+  display: contents;
+}
+.coach-meldung > *,
+.coach-verlangt,
+.coach-wort {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.coach-meldung > * {
+  flex: 0 1 auto;
+}
+.coach-verlangt {
+  margin-left: calc(var(--s2) - var(--s4));
+}
+@media (max-width: 1099px) {
+  .coach-zeile {
+    flex-wrap: wrap;
+  }
+  .coach-teil {
+    width: 100%;
+  }
+  /* Narrow: the word itself stays readable, the words around it go. */
+  .coach-wort-vor {
+    display: none;
+  }
+}
 .coach-name {
   font-weight: 600;
 }
 .coach-legende {
   display: inline-flex;
-  flex-wrap: wrap;
   gap: var(--s1) var(--s3);
   color: var(--muted);
   font-size: var(--t-s);
@@ -214,6 +265,12 @@
   border-radius: var(--r-xs);
 }
 
+/* UI5: the solution after a miss is the word he types off; it stands in reading size, not as a label. */
+.cm-tooltip.schreib-tipp:not(.frage) {
+  padding: var(--s1) var(--s3);
+  font: 600 var(--t-xl) / var(--lh-xl) var(--sans);
+}
+
 /* ---- The margin (A5): the assignment and the words to practise, beside the page ---- */
 .schreiben-rand {
   flex: none;
@@ -262,6 +319,10 @@
 .auftrag-grenzen input {
   width: 6ch;
 }
+/* UI5: the date field shows the whole date, not "12/". */
+.auftrag-grenzen input[type="date"] {
+  width: auto;
+}
 .auftrag-punkt-zeile {
   display: flex;
   gap: var(--s2);
@@ -287,4 +348,15 @@
 .auftrag-liste small {
   display: block;
   color: var(--muted);
+}
+
+/* UI5: the word to practise in reading size, as on the page after a miss. */
+.ueben-wort {
+  margin: 0;
+  font: 600 var(--t-xl) / var(--lh-xl) var(--sans);
+}
+.ueben-eingabe {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xl);
 }
