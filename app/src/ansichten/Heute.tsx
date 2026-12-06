@@ -44,7 +44,7 @@ function heuteText(d: Date): string {
 /** The evening button shows from this hour (KW14b). */
 const ABEND_AB = 18;
 /** What the button asks the tutor: the same as `/vergessen`; he picks the subject by what is due. */
-export const VERGESSEN_FRAGE = "5 Minuten: Hol mir Vergessenes zurück. Nimm das Fach, in dem am meisten ansteht.";
+export const VERGESSEN_FRAGE = "5 Minuten: Hol mir Vergessenes zurück.";
 
 /**
  * Home, tab "Heute" (0.8.20, S2): check-in while due, then Dein Tag, deadlines, this week and all
