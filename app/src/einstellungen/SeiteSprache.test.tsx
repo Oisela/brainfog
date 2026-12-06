@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FACHWOERTER_KEY, gemerkteFachwoerter, HOEREN_WEG_KEY, type SpracheStand } from "../sprache/api";
+import { FACHWOERTER_KEY, gemerkteFachwoerter, gemerkteKetteStimmen, HOEREN_WEG_KEY, KETTE_STIMMEN_KEY, type SpracheStand } from "../sprache/api";
 import { GESPRAECHSWEG_KEY, gemerkteRegeln, LIVE_REGELN_KEY, quittungAn } from "../sprache/live";
 import { SeiteSprache, type StimmeApi } from "./SeiteSprache";
 
@@ -147,8 +147,8 @@ describe("SeiteSprache", () => {
     await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
 
     const stimmeAbschnitt = ziel.querySelector("#e-sprache-stimme")!;
-    expect(stimmeAbschnitt.textContent).toContain("Deutsch: Helmut Stieglbauer");
-    expect(stimmeAbschnitt.textContent).toContain("Englisch: Michael C. Vincent");
+    expect(stimmeAbschnitt.textContent).toContain("Helmut Stieglbauer");
+    expect(stimmeAbschnitt.textContent).toContain("Michael C. Vincent");
     expect(stimmeAbschnitt.textContent).toContain("Das Tempo richtet sich nach dem Tempo des Whiteboards.");
 
     await klick(ziel.querySelector<HTMLElement>('[data-testid="sprache-probe-de"]')!);
@@ -224,6 +224,35 @@ describe("SeiteSprache", () => {
     await tippe(minuten, "0");
     expect(ziel.querySelector("#e-sprache-live")!.textContent).toContain("1 bis 60");
     expect(JSON.parse(localStorage.getItem(LIVE_REGELN_KEY)!).aus_nach_s).toBe(60);
+  });
+
+  it("offers the library voices of the chain per language and stores the choice at once (#1331)", async () => {
+    const stimme = { ...stimmeAttrappe(), liste: vi.fn(async (s: "de" | "en") => (s === "de" ? ["Anna", "Helmut Stieglbauer"] : ["Tom"])) };
+    await act(async () => root.render(<SeiteSprache api={modellApi(VOXTRAL_DA)} stimme={stimme} />));
+    const de = ziel.querySelector<HTMLSelectElement>('[data-testid="sprache-stimme-de"]')!;
+    const en = ziel.querySelector<HTMLSelectElement>('[data-testid="sprache-stimme-en"]')!;
+    // The default comes first and only once.
+    expect([...de.options].map((o) => o.textContent)).toEqual(["Helmut Stieglbauer", "Anna"]);
+    expect([...en.options].map((o) => o.textContent)).toEqual(["Michael C. Vincent", "Tom"]);
+    const setze = async (wahl: HTMLSelectElement, wert: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(wahl, wert);
+        wahl.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await setze(de, "Anna");
+    expect(JSON.parse(localStorage.getItem(KETTE_STIMMEN_KEY)!)).toEqual({ de: "Anna" });
+    // Read on every sentence, so the next one and the sample already use it.
+    expect(gemerkteKetteStimmen()).toEqual({ de: "Anna" });
+    await setze(en, "Tom");
+    await setze(de, "");
+    expect(gemerkteKetteStimmen()).toEqual({ en: "Tom" });
+  });
+
+  it("keeps the default voice alone when the library cannot be asked (#1331)", async () => {
+    const stimme = { ...stimmeAttrappe(), liste: vi.fn(async () => Promise.reject("Für die Stimme fehlt eine Verbindung zu ElevenLabs.")) };
+    await act(async () => root.render(<SeiteSprache api={modellApi(VOXTRAL_DA)} stimme={stimme} />));
+    const de = ziel.querySelector<HTMLSelectElement>('[data-testid="sprache-stimme-de"]')!;
+    expect([...de.options].map((o) => o.textContent)).toEqual(["Helmut Stieglbauer"]);
   });
 
   it("stores the chosen Gemini Live voice, and none means Google's default (voice choice)", async () => {

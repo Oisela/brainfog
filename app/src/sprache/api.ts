@@ -27,6 +27,36 @@ export function merkeFachwoerter(an: boolean): void {
   else loesche(FACHWOERTER_KEY);
 }
 
+export const KETTE_STIMMEN_KEY = "lern.ketteStimmen";
+
+/** Voices of the chain per language (#1331), as names of the ElevenLabs library; missing: the default. */
+export interface KetteStimmen {
+  de?: string;
+  en?: string;
+}
+
+export function gemerkteKetteStimmen(): KetteStimmen {
+  try {
+    const w: unknown = JSON.parse(lies(KETTE_STIMMEN_KEY) ?? "{}");
+    const o = w && typeof w === "object" ? (w as Record<string, unknown>) : {};
+    const s: KetteStimmen = {};
+    if (typeof o.de === "string" && o.de) s.de = o.de;
+    if (typeof o.en === "string" && o.en) s.en = o.en;
+    return s;
+  } catch {
+    return {};
+  }
+}
+
+export function merkeKetteStimmen(s: KetteStimmen): void {
+  schreib(KETTE_STIMMEN_KEY, JSON.stringify(s));
+}
+
+/** Names of the library voices for a language, to choose from (#1331). */
+export function stimmenListe(sprache: "de" | "en"): Promise<string[]> {
+  return invoke<string[]>("stimmen_liste", { sprache });
+}
+
 /** Messages arriving while dictating (`DiktatMeldung` in src-tauri/src/sprache.rs). */
 export type DiktatMeldung = { art: "teil"; text: string } | { art: "hinweis"; text: string };
 
@@ -93,7 +123,7 @@ export function modellLoeschen(variante: string): Promise<SpracheStand> {
 }
 
 export function stimmeProbe(satz: string, sprache: "de" | "en"): Promise<void> {
-  return invoke("stimme_sprich", { satz, sprache });
+  return invoke("stimme_sprich", { satz, sprache, stimmen: gemerkteKetteStimmen() });
 }
 
 export interface StimmeStand {
