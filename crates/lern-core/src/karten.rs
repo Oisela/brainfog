@@ -1261,6 +1261,25 @@ pub(crate) fn reviews(vault: &Vault) -> Result<std::sync::Arc<log::LogRead>> {
     zuruecksetzen::lesen(vault, LOG_DIR, Sicht::Lernstand)
 }
 
+/// Per topic (its ID) the last day any card of it was reviewed: the cards the app shows under the
+/// topic, with the day of their last review (FX1, B5: a topic drilled with cards is not forgotten).
+pub(crate) fn letzte_wiederholung_je_thema(
+    vault: &Vault,
+    heute: NaiveDate,
+) -> Result<BTreeMap<String, NaiveDate>> {
+    let stand = stand(vault)?;
+    let (eintraege, _) = alle_eintraege(vault, heute)?;
+    let mut je_thema: BTreeMap<String, NaiveDate> = BTreeMap::new();
+    for e in eintraege {
+        let (Some(thema), Some(s)) = (e.karte.thema, stand.get(&e.karte.id)) else {
+            continue;
+        };
+        let d = je_thema.entry(thema).or_insert(s.letzte);
+        *d = (*d).max(s.letzte);
+    }
+    Ok(je_thema)
+}
+
 /// The state of every reviewed card, computed from `reviews/`.
 pub fn stand(vault: &Vault) -> Result<BTreeMap<String, KartenStand>> {
     Ok(stand_berechnen(&reviews(vault)?.events))

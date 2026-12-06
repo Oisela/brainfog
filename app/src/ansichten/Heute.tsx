@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  vergessenAnzahl,
   faecherBereit,
   faecherUebersicht,
   heuteLaden,
@@ -133,7 +134,16 @@ export function Heute() {
 
   // From six in the evening: five minutes of what was forgotten (KW14b). The tutor runs the way
   // `vergessen` gives him; the core chooses the topics and tiles.
-  const zeigeVergessenKnopf = uhrStunde >= ABEND_AB && Boolean(daten) && !fehler && !inRuhe && !abendOffen;
+  const abend = uhrStunde >= ABEND_AB;
+  const [vergessen, setVergessen] = useState(0);
+  // The core says whether it has anything and how much; asked in the evening only, it reads the logs.
+  useNachVerlauf(() => {
+    if (abend) vergessenAnzahl().then(setVergessen, () => setVergessen(0));
+  });
+  useEffect(() => {
+    if (abend) vergessenAnzahl().then(setVergessen, () => setVergessen(0));
+  }, [abend, vault.root]);
+  const zeigeVergessenKnopf = abend && vergessen > 0 && Boolean(daten) && !fehler && !inRuhe && !abendOffen;
   const holeVergessenes = () =>
     void freiSteuerung.frage(VERGESSEN_FRAGE, { ansicht: "heute", fach: null, blatt: null, brett: null, datei: null, stift: null });
 
@@ -152,7 +162,7 @@ export function Heute() {
             <div className="heute-kopf-knoepfe">
               {zeigeVergessenKnopf && (
                 <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
-                  Vergessenes holen (5 Min)
+                  Vergessenes holen ({vergessen} {vergessen === 1 ? "Thema" : "Themen"})
                 </button>
               )}
               {zeigeSchlussKnopf && (

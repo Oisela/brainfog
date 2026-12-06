@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{protokoll, wirkt};
 use crate::error::Result;
+use crate::gehirn::lernstand::{lernstand, Lernstand, ThemaStand};
 use crate::{Id, Vault};
 
 /// At most this many topics per subject: a round of five minutes.
@@ -97,8 +98,55 @@ pub(crate) fn zuletzt(vault: &Vault) -> Result<HashMap<String, NaiveDate>> {
     Ok(aus)
 }
 
+/// The last day a topic was practised anywhere but on a whiteboard: a card review, a worked
+/// exercise, a starting approach (FX1, B5). A topic he drilled with cards yesterday is not forgotten.
+fn letzter_lernort(st: &ThemaStand) -> Option<NaiveDate> {
+    [
+        st.wiederholung.as_ref().map(|w| w.letzter),
+        st.anfang.zuletzt,
+        st.durchgerechnet.zuletzt,
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+}
+
+/// The newer of the two days.
+fn juenger(a: Option<NaiveDate>, b: Option<NaiveDate>) -> Option<NaiveDate> {
+    a.into_iter().chain(b).max()
+}
+
+/// The state of the brain as of the end of `heute`, for [`liste_mit`].
+fn stand_von(vault: &Vault, heute: NaiveDate) -> Result<Lernstand> {
+    let ende = heute
+        .and_hms_opt(23, 59, 59)
+        .map(|t| t.and_utc().fixed_offset())
+        .unwrap_or_default();
+    lernstand(vault, ende)
+}
+
 /// The topics of `fach` to bring back today (see [`waehle`]).
 pub fn liste(vault: &Vault, fach: &str, heute: NaiveDate) -> Result<Vec<Vergessen>> {
+    liste_mit(vault, fach, heute, &Orte::laden(vault, heute)?)
+}
+
+/// What the learning places other than whiteboards know (exercises and starting approaches in
+/// the state of the brain, card reviews), read once for all subjects.
+struct Orte {
+    stand: Lernstand,
+    karten: std::collections::BTreeMap<String, NaiveDate>,
+}
+
+impl Orte {
+    fn laden(vault: &Vault, heute: NaiveDate) -> Result<Orte> {
+        Ok(Orte {
+            stand: stand_von(vault, heute)?,
+            karten: crate::karten::letzte_wiederholung_je_thema(vault, heute)?,
+        })
+    }
+}
+
+fn liste_mit(vault: &Vault, fach: &str, heute: NaiveDate, orte: &Orte) -> Result<Vec<Vergessen>> {
     let fach_id: Option<Id> = fach.parse().ok();
     let zuletzt = zuletzt(vault)?;
     let mut kandidaten = Vec::new();
@@ -106,17 +154,27 @@ pub fn liste(vault: &Vault, fach: &str, heute: NaiveDate) -> Result<Vec<Vergesse
         let relevant = fach_id
             .and_then(|f| crate::lehrhinweise::relevanz(vault, f, &t.thema, &t.titel))
             .is_some_and(|r| r.pruefungsrelevant());
+        // The newest day of any learning place: boards, cards, exercises.
+        let zuletzt = juenger(
+            zuletzt.get(&t.thema).copied(),
+            juenger(
+                t.thema
+                    .parse::<Id>()
+                    .ok()
+                    .and_then(|i| orte.stand.themen.get(&i))
+                    .and_then(letzter_lernort),
+                orte.karten.get(&t.thema).copied(),
+            ),
+        );
         // Only what can be chosen costs a pass over the logs for its tiles.
-        let lange = zuletzt
-            .get(&t.thema)
-            .is_some_and(|d| (heute - *d).num_days() >= LANGE_TAGE);
+        let lange = zuletzt.is_some_and(|d| (heute - d).num_days() >= LANGE_TAGE);
         let holen = if relevant && lange {
             wirkt::kacheln(vault, &t.thema)?.into_iter().next()
         } else {
             None
         };
         kandidaten.push(Kandidat {
-            zuletzt: zuletzt.get(&t.thema).copied(),
+            zuletzt,
             thema: t.thema,
             titel: t.titel,
             pruefungsrelevant: relevant,
@@ -153,6 +211,7 @@ pub(crate) fn waehle_fach(
 /// (KW14c): every subject that is not paused is counted by [`liste`], then [`waehle_fach`].
 pub fn fach_waehlen(vault: &Vault, heute: NaiveDate) -> Result<Option<(String, Vec<Vergessen>)>> {
     let pausen = crate::pause::pausen(vault)?;
+    let orte = Orte::laden(vault, heute)?;
     let mut kandidaten = Vec::new();
     for f in crate::uebersicht::faecher(vault, heute)?.faecher {
         if f.id
@@ -162,7 +221,7 @@ pub fn fach_waehlen(vault: &Vault, heute: NaiveDate) -> Result<Option<(String, V
             continue;
         }
         let termin = f.termin.filter(|d| *d >= heute);
-        kandidaten.push((f.id.clone(), liste(vault, &f.id, heute)?, termin));
+        kandidaten.push((f.id.clone(), liste_mit(vault, &f.id, heute, &orte)?, termin));
     }
     Ok(waehle_fach(kandidaten))
 }
@@ -256,6 +315,134 @@ mod tests {
         assert_eq!(f, "A");
         assert_eq!(waehle_fach(vec![("A".into(), v(0), d("2026-12-20"))]), None);
         assert_eq!(waehle_fach(vec![]), None);
+    }
+
+    /// FX1, B5, through the whole way (`liste`): a topic whose last whiteboard is a month old but
+    /// that had a card review yesterday is not „lange nicht dran“.
+    #[test]
+    fn a_card_review_yesterday_keeps_a_topic_off_the_list() {
+        use crate::bearbeiten::{thema_anlegen, KapitelZiel};
+        use crate::karten::{self, NeueKarte};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = crate::anlegen::fach_anlegen(&v, "Optik", true).unwrap();
+        let thema = thema_anlegen(&v, &fach, "Linsen", KapitelZiel::Ohne)
+            .unwrap()
+            .id
+            .to_string();
+        // Two sittings with the topic: relevant for the exam.
+        let ordner = crate::objekte::find(&v, fach.parse().unwrap())
+            .unwrap()
+            .unwrap()
+            .path
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        std::fs::create_dir_all(ordner.join("pruefungen")).unwrap();
+        for n in ["a", "b"] {
+            std::fs::write(
+                ordner.join(format!("pruefungen/{n}.md")),
+                format!(
+                    "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: {n}\nart: pruefung\nteilaufgaben:\n  - {{nr: 1, punkte: 5, themen: [Linsen]}}\n---\n",
+                    Id::new()
+                ),
+            )
+            .unwrap();
+        }
+        // A board of the topic a month ago, with a tile that solved something.
+        let jetzt = chrono::Local::now().fixed_offset();
+        let heute = jetzt.date_naive();
+        let vor_30 = jetzt - chrono::Duration::days(30);
+        let brett = super::super::anlegen(&v, "Linsen", None, None, None)
+            .unwrap()
+            .id;
+        let kachel = Id::new().to_string();
+        super::super::anhaengen(
+            &v,
+            &brett,
+            json!({"art": "brett_lege", "wer": "tutor", "element":
+                {"art": "text", "id": kachel, "x": 0, "y": 0, "text": "Abbildung"}})
+            .as_object()
+            .unwrap()
+            .clone(),
+            vor_30,
+        )
+        .unwrap();
+        for e in [
+            json!({"art": "wb_plan", "brett": brett, "thema": thema, "t": vor_30.to_rfc3339()}),
+            json!({"art": "wb_abschluss", "brett": brett, "ziel": "allein", "kachel": kachel,
+                "t": vor_30.to_rfc3339()}),
+        ] {
+            let Value::Object(m) = e else { panic!() };
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        }
+        let l = liste(&v, &fach, heute).unwrap();
+        assert_eq!(l.len(), 1, "a month without anything: forgotten, {l:?}");
+        assert_eq!(l[0].thema, thema);
+        // A card of the topic is answered yesterday.
+        let karte = karten::anlegen(
+            &v,
+            &NeueKarte {
+                art: "formel".into(),
+                thema: thema.clone(),
+                frage: "Linsengleichung?".into(),
+                loesung: Some("$1/f = 1/g + 1/b$".into()),
+                ansatz: None,
+                bezug: None,
+                aenderung: None,
+                niveau: None,
+            },
+            None,
+        )
+        .unwrap()
+        .to_string();
+        karten::bewerten(&v, "S", &karte, 3, jetzt - chrono::Duration::days(1)).unwrap();
+        assert!(liste(&v, &fach, heute).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_topic_drilled_with_cards_lately_is_not_forgotten() {
+        use crate::gehirn::lernstand::{ThemaStand, ThemaWert};
+        let stand = |wiederholung: Option<&str>, anfang: Option<&str>| ThemaStand {
+            thema: Id::new(),
+            staerke: 0.0,
+            vertrauen: 0.0,
+            knoten: 0,
+            kaum: 0,
+            wackelig: 0,
+            sitzt: 0,
+            schwaechste: Vec::new(),
+            anfang: ThemaWert {
+                zuletzt: anfang.map(tag),
+                ..ThemaWert::default()
+            },
+            durchgerechnet: ThemaWert::default(),
+            wirkt: Default::default(),
+            wiederholung: wiederholung.map(|d| crate::fsrs::Stand::neu(tag(d), 3)),
+        };
+        assert_eq!(letzter_lernort(&stand(None, None)), None);
+        assert_eq!(
+            letzter_lernort(&stand(Some("2026-12-04"), Some("2026-11-01"))),
+            Some(tag("2026-12-04"))
+        );
+        assert_eq!(
+            letzter_lernort(&stand(None, Some("2026-11-01"))),
+            Some(tag("2026-11-01"))
+        );
+        // The newer of board and learning place decides.
+        assert_eq!(
+            juenger(Some(tag("2026-11-03")), Some(tag("2026-12-04"))),
+            Some(tag("2026-12-04"))
+        );
+        assert_eq!(
+            juenger(None, Some(tag("2026-12-04"))),
+            Some(tag("2026-12-04"))
+        );
+        assert_eq!(
+            juenger(Some(tag("2026-11-03")), None),
+            Some(tag("2026-11-03"))
+        );
     }
 
     #[test]
