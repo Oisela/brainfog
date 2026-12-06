@@ -275,7 +275,7 @@ pub struct LektionStelle {
 
 impl Bereich {
     /// Whether the frame lies on the page: shares 0..1 from top left, width and height above 0.
-    pub(crate) fn auf_seite(&self) -> bool {
+    pub fn auf_seite(&self) -> bool {
         let teile = [self.x, self.y, self.b, self.h];
         // A hair over 1 from rounding the model's arithmetic is still on the page.
         teile.iter().all(|v| v.is_finite() && *v >= 0.0)

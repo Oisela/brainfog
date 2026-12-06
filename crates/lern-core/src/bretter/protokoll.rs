@@ -401,7 +401,14 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("sorte", F::Wahl(NEBEN_SORTEN)),
             ("nummer", F::Text(12)),
         ],
-        &[("text", F::Text(MAX_FRAGE)), ("an", F::Id)],
+        // KW9b: a fetched tile (`erinnerung`) names its origin and the day the old tile was laid.
+        &[
+            ("text", F::Text(MAX_FRAGE)),
+            ("an", F::Id),
+            ("von_brett", F::Id),
+            ("von_kachel", F::Id),
+            ("am", F::Text(10)),
+        ],
     ),
     ("wb_gezeigt", &[BRETT, WER, ("stelle", F::Eigen)], &[]),
     ("wb_pdf_geoeffnet", &[], &[]),
@@ -547,10 +554,12 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("offen", F::Texte),
         ],
         // LK3: how he did the probe of the sketch, computed by the core (`plan::ziel_stand`).
+        // KW9b: `kachel` is the tile the probe was about, so „Wirkt“ counts a probe done alone.
         &[
             ("gedankenbild", F::Text(MAX_TEXT)),
             PLAN,
             ("ziel", F::Wahl(&["allein", "mit_hilfe", "offen"])),
+            KACHEL,
         ],
     ),
     (

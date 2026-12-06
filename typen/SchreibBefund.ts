@@ -5,4 +5,9 @@ import type { SchreibArt } from "./SchreibArt";
  * An accepted finding of the sentence check, kept per sentence text. `at` and `len` count in
  * the sentence, so the finding holds while text before it changes.
  */
-export type SchreibBefund = { at: number, len: number, word: string, art: SchreibArt, frage: string, right: string, };
+export type SchreibBefund = { at: number, len: number, word: string, art: SchreibArt, frage: string, right: string, 
+/**
+ * A word in the wrong place (0.8.31, SW1): UTF-16 in the sentence, the end of the word it
+ * goes behind. Only the app moves it, and only on his yes.
+ */
+nach?: number, };

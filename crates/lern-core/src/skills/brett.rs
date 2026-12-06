@@ -211,10 +211,10 @@ fn schema_kachel_hole() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "von_brett": {"type": "string", "description": "ID des Whiteboards, auf dem die alte Kachel liegt (steht im Zettel bei „Kacheln zum Holen“)"},
-            "kachel": {"type": "string", "description": "ID der alten Kachel"},
-            "brett": {"type": "string", "description": "Das Whiteboard, auf das sie kommt; ohne: das in der App offene"},
-            "runde": {"type": "boolean", "description": "true nur in der Abendrunde (`vergessen`): dann auch ohne laufende Lektion, die Kopie liegt frei auf dem Whiteboard"},
+            "von_brett": {"type": "string", "description": "Whiteboard der alten Kachel"},
+            "kachel": {"type": "string", "description": "alte Kachel"},
+            "brett": {"type": "string", "description": "Ziel; ohne: das offene"},
+            "runde": {"type": "boolean", "description": "Abendrunde (`vergessen`)"},
             "trocken": trocken(),
         },
         "required": ["von_brett", "kachel"],
@@ -365,7 +365,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        `von_brett` und `kachel`. Das Programm legt eine Kopie neben die Hauptkachel \
                        des Punkts, sandfarben, verbunden und mit Nummer; die alte bleibt, wie sie \
                        ist. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts, außer \
-                       in der Abendrunde (`vergessen`, mit `runde: true`). Zeig \
+                       mit `runde: true`. Zeig \
                        danach auf sie und sag in einem Satz, woran sie ihn erinnern soll. Lies dafür \
                        keine Logs.",
         schema: schema_kachel_hole,

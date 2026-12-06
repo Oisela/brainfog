@@ -57,6 +57,7 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 | `schreibfehler` | `notiz`, `falsch`, `richtig`, `versuche`, `loesung_gezeigt` | wenn eine Marke der Rechtschreibung gelöst ist. `versuche` ≥ 1 zählt die Bestätigungen bis zur richtigen Schreibung, `loesung_gezeigt` ist `true`, wenn die Lösung dastand. |
 | `ueberdacht` | `notiz`, `anmerkungen`, `vorschlaege`, `angenommen`, `abgelehnt`, `selbst_geloest` | nach einem Durchgang „Überdenken“, wenn der Text geschlossen oder neu überdacht wird. Alles ganze Zahlen ≥ 0. |
 | `auftrag_geprueft` | `notiz`, `auftrag`, `erfuellt`, `offen`, `unklar`, `punkte`, `stand` | nach „Überdenken“ mit Auftrag. `auftrag` ist die ID der Auftrag-Datei, die drei Zahlen zählen die Punkte in `punkte` (nur die inhaltlichen; Wörter und Termin zählt die App, nie die KI). `punkte` ist eine Liste `{punkt, stand, frage?}`: `punkt` der Text des Punkts, `stand` `erfuellt`, `offen` oder `unklar`, `frage` die kurze Frage des Coachs. `stand` ist der Stand des Texts, den die KI gelesen hat (wie ihn `notizen` beim Lesen liefert): Ein Urteil gehört zu einer Fassung des Texts. |
+| `wort_vorschlag` | `notiz`, `wort`, `angenommen` | Ja (`true`) oder Nein (`false`) zu einem Wort, das die Stufe „Sätze“ an einen anderen Platz im Satz schieben würde (seit 0.8.31), in jeder Stufe, nicht nur in „Überdenken“. |
 | `eigenes_wort` | `wort` | der Nutzer sagt „Das Wort stimmt“. |
 | `eigenes_wort_weg` | `wort` | er nimmt es in den Einstellungen wieder heraus. |
 

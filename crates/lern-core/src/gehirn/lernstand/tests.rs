@@ -527,6 +527,7 @@ fn teil(nr: &str) -> Teilaufgabe {
         titel: None,
         quelle: None,
         link: None,
+        ausschnitt: None,
         kapitel: Vec::new(),
         lektionen: Vec::new(),
         altaufgaben: Vec::new(),
@@ -1772,4 +1773,26 @@ fn an_answer_of_the_evening_round_counts_for_the_topic_it_names() {
         ),
     ];
     assert_eq!(s(&stand(&ohne, 10), 1), 0.0);
+}
+
+#[test]
+fn a_follow_up_after_the_exam_counts_as_new_evidence_for_the_same_nodes() {
+    let mut t = teil("1");
+    t.hauptknoten = Some(id(3));
+    let p = pruefung(vec![t]);
+    let mut e = probe_events(&[("1", 0.0, None)]);
+    let vorher = s(&mit_probe(std::slice::from_ref(&p), &e), 3);
+    let nach = |urteil: &str, t: &str| {
+        ev(json!({"art": "probe_nachuebung", "probe": PROBE, "nr": "1", "urteil": urteil, "t": t}))
+    };
+    e.push(nach("allein", "2026-10-10T13:00:00+01:00"));
+    let danach = s(&mit_probe(std::slice::from_ref(&p), &e), 3);
+    assert!(danach > vorher, "{danach} > {vorher}");
+    // A part the exam does not have, or a verdict the code does not know, adds nothing.
+    let mut e2 = probe_events(&[("1", 0.0, None)]);
+    e2.push(ev(
+        json!({"art": "probe_nachuebung", "probe": PROBE, "nr": "9", "urteil": "allein", "t": "2026-10-10T13:00:00+01:00"}),
+    ));
+    e2.push(nach("super", "2026-10-10T13:01:00+01:00"));
+    nah(s(&mit_probe(std::slice::from_ref(&p), &e2), 3), vorher);
 }

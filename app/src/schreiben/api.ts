@@ -166,3 +166,8 @@ export function schreibenFehler(
   return invoke<void>("schreiben_fehler", { notiz, falsch, richtig, versuche, loesungGezeigt });
 }
 
+
+/** His Ja or Nein to a word the coach would move (`wort_vorschlag` in the log). */
+export function schreibenWortVorschlag(notiz: string, wort: string, angenommen: boolean): Promise<void> {
+  return invoke<void>("schreiben_wort_vorschlag", { notiz, wort, angenommen });
+}
