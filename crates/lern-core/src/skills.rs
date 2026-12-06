@@ -827,6 +827,8 @@ mod tests {
             "keine Standardausgabe: höchstens drei",
             // Paket 6: worked steps go onto the board as lines of one calculation.
             "jede Umformung eine `zeile` derselben `rechnung`",
+            // Without it the tutor may pose tasks as prose: no `sitzung`, help goes unrecorded.
+            "stellst du jede Aufgabe damit",
         ] {
             assert!(t.contains(wort), "{wort} fehlt");
         }
