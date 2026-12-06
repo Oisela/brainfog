@@ -46,7 +46,7 @@ const ansicht = (ton: boolean): VorlesungAnsicht => ({
     {
       nr: 2,
       sekunde: 1200,
-      titel: "Abschnitt 2 ab 0:20:00",
+      titel: "Abschnitt 2",
       stuecke: [{ sekunde: 1300, text: "Die Linsengleichung." }],
       marker: [],
     },

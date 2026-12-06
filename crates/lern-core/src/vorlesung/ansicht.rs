@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{abgelehnt, abschnitte, aufarbeiten, ton, zeit, Vorlesung, ORDNER};
+use super::{abgelehnt, abschnitte, aufarbeiten, ton, Vorlesung, ORDNER};
 use crate::{uebersicht, Id, Result, Vault};
 
 /// Seconds played before and after a place (Alessio, 6. 12.).
@@ -129,7 +129,7 @@ pub fn ansicht(vault: &Vault, id: Id, ton_ordner: &Path) -> Result<VorlesungAnsi
                 let titel = a
                     .titel
                     .clone()
-                    .unwrap_or_else(|| format!("Abschnitt {} ab {}", i + 1, zeit(a.sekunde)));
+                    .unwrap_or_else(|| format!("Abschnitt {}", i + 1));
                 (a.sekunde, titel)
             })
             .collect()

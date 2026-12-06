@@ -66,7 +66,7 @@ fn the_text_stands_in_sections_and_a_marker_in_the_one_it_was_set_in() {
     marker_setzen(&f.v, f.vo.id, Was::Todo, 3100, "Blatt 3").unwrap();
     let a = ansicht(&f.v, f.vo.id, f.ton.path()).unwrap();
     let titel: Vec<&str> = a.abschnitte.iter().map(|x| x.titel.as_str()).collect();
-    assert_eq!(titel, ["Einstieg", "Abschnitt 2 ab 0:20:00"]);
+    assert_eq!(titel, ["Einstieg", "Abschnitt 2"]);
     let stuecke: Vec<usize> = a.abschnitte.iter().map(|x| x.stuecke.len()).collect();
     assert_eq!(stuecke, [2, 2]);
     assert_eq!(a.abschnitte[0].marker[0].was, "nicht_verstanden");
