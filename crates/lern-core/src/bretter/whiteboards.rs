@@ -409,7 +409,7 @@ pub fn oeffnen(vault: &Vault, id: &str, jetzt: DateTime<FixedOffset>) -> Result<
 pub fn liste(vault: &Vault) -> Result<Vec<Whiteboard>> {
     let mut zuletzt: HashMap<String, DateTime<FixedOffset>> = HashMap::new();
     let mut angelegt = HashSet::new();
-    for e in super::protokoll::lesen(vault, None)? {
+    for e in super::protokoll::lesen_ref(vault, None)?.iter() {
         let brett = e.get("brett").and_then(Value::as_str);
         if e.get("art").and_then(Value::as_str) == Some("wb_angelegt") {
             angelegt.extend(brett.map(str::to_string));

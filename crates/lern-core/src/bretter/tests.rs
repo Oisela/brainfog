@@ -3296,3 +3296,43 @@ fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
         );
     }
 }
+
+/// PA11: a block of the tutor asks the log of the board eight times, most of them for the last
+/// event of a kind. Measured in release on a log of 5000 board events and 20000 other lines:
+/// 8.2 ms per call when each call copied the events, 2.0 ms looking at them in place; this test
+/// (5000 events only) takes 0.45 ms. Debug builds say nothing, so only release is held to the
+/// limit (5 ms per call, the limit of the card).
+#[test]
+fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
+    let (d, v) = beispiel();
+    let b = anlegen(&v, "Lang", None, None, None).unwrap();
+    let ordner = d.path().join("sitzungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    let ereignisse: Vec<Event> = (0..5000)
+        .map(|i| {
+            ev(json!({"art": "wb_block", "brett": b.id, "block": i,
+                "t": format!("2026-11-11T{:02}:{:02}:{:02}+01:00", (i / 3600) % 24, (i / 60) % 60, i % 60),
+                "schritte": [{"kachel": "x", "satz": "Ein Satz, der zu diesem Schritt gehört."}]}))
+        })
+        .collect();
+    // A day old, as in a real vault: the buffer does not trust a younger file.
+    for p in crate::log::append_many(&ordner, "pc", ereignisse).unwrap() {
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86400)),
+        )
+        .unwrap();
+    }
+    assert!(plan::lauf(&v, &b.id).unwrap().is_none());
+    let n = 20;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        plan::lauf(&v, &b.id).unwrap();
+    }
+    let je = t.elapsed() / n;
+    eprintln!("PA11 lauf bei 5000 Ereignissen: {je:?} je Aufruf");
+    if !cfg!(debug_assertions) {
+        assert!(je < std::time::Duration::from_millis(5), "{je:?}");
+    }
+}

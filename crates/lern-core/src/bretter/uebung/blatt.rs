@@ -181,10 +181,16 @@ pub struct OffeneUebung {
 
 /// The exercise begun last, if it is still running.
 pub fn offene(vault: &Vault) -> Result<Option<OffeneUebung>> {
-    let Some(start) = protokoll::lesen(vault, None)?.into_iter().rev().find(|e| {
-        e.get("art").and_then(Value::as_str) == Some("wb_plan")
-            && e.get("ablauf") == Some(&json!("uebung"))
-    }) else {
+    let log = protokoll::lesen_ref(vault, None)?;
+    let Some(start) = log
+        .iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_plan")
+                && e.get("ablauf") == Some(&json!("uebung"))
+        })
+        .cloned()
+    else {
         return Ok(None);
     };
     let text = |k: &str| start.get(k).and_then(Value::as_str).map(str::to_string);
