@@ -10,6 +10,7 @@ import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
 import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
+import { AufnahmeFenster } from "../vorlesung/VorlesungAufnehmen";
 import { dollar, prozent, vorlesungText } from "../vorlesung/text";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
@@ -151,8 +152,12 @@ function Vorlesung() {
           <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungAufnahme.stopp()}>
             Stopp
           </button>
+          <button type="button" className="kopf-aufnahme-stopp" title="Marker setzen, Notiz, Todo oder Idee" onClick={() => vorlesungAufnahme.zeige(true)}>
+            Marker
+          </button>
         </span>
       )}
+      <AufnahmeFenster />
       {!s &&
         z.angefangene.map((a) => (
           <button

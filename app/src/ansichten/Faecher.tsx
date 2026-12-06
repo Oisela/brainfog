@@ -76,6 +76,7 @@ import {
   themaNummer,
   wirkungSatz,
 } from "./faecher-darstellung";
+import { VorlesungAufnehmen } from "../vorlesung/VorlesungAufnehmen";
 import "./faecher.css";
 
 /** The "what moved" section looks back one week. */
@@ -547,6 +548,8 @@ export function FachAnsicht({
           </button>
         )}
       </nav>
+
+      {!bearbeiten && !fach.gebiet && <VorlesungAufnehmen fach={fach.id} fachTitel={fach.titel} />}
 
       {bearbeiten ? (
         <div className="fach-bearbeiten">
