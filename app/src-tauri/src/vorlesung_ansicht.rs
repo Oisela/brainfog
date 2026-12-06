@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use lern_core::verbindungen::{Tutor, ART_ABO};
 use lern_core::vorlesung::abschnitte;
 use lern_core::vorlesung::ansicht::{self, VorlesungAnsicht, VorlesungTreffer, VorlesungZeile};
-use lern_core::vorlesung::{self, ton};
+use lern_core::vorlesung::{self, datei, ton};
 use lern_core::Id;
 use lern_ki_http::{
     abschnitte_erstellen, Client, Gegliedert, Konfig, ABSCHNITTE_MAX_TOKENS, OHNE_KEY,
@@ -94,11 +94,39 @@ pub fn vorlesung_stelle(
     }
     let v = abschnitte::lesen(&vault, id).map_err(|e| e.to_string())?;
     let (von, bis) = ansicht::stelle(&v, sekunde);
+    // The recording, or the file the lecture was made from (VL8): both play where they lie.
+    let Some(pfad) = datei::abspielpfad(&ordner, id) else {
+        return Ok(None);
+    };
+    // The recordings are inside the asset scope of the config; a file he chose lies anywhere, so
+    // that one file is let in now, only for the place he asked to hear.
+    if pfad != ton::fertig_pfad(&ordner, id) {
+        use tauri::Manager;
+        app.asset_protocol_scope()
+            .allow_file(&pfad)
+            .map_err(|e| e.to_string())?;
+    }
     Ok(Some(Stelle {
-        pfad: ton::fertig_pfad(&ordner, id).to_string_lossy().into_owned(),
+        pfad: pfad.to_string_lossy().into_owned(),
         von,
         bis,
     }))
+}
+
+/// Sets a marker at a place of a lecture that is finished (VL8). Only a line is appended to the log.
+#[tauri::command]
+pub fn vorlesung_marker_an_stelle(
+    state: State<'_, AppState>,
+    id: String,
+    was: vorlesung::Was,
+    sekunde: u32,
+    text: String,
+) -> Result<(), String> {
+    let id = id_von(&id)?;
+    let vault = aktueller_vault(&state)?;
+    vorlesung::marker_an_stelle(&vault, id, was, sekunde, &text)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Cuts a lecture into sections: one call of the fast model of the guided tutor, on its slot so

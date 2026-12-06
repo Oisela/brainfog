@@ -49,6 +49,14 @@ Nach der Aufnahme schreibt die App den Text im Hintergrund, auf dem Weg, den er 
 - Ein neuer Text löscht die Abschnitte und Kandidaten (VL9), sie passen nicht mehr. Solange `text_bis` steht, schneidet VL9 nicht.
 - `text_bis` (optional, ganze Zahl ≥ 0, höchstens `dauer`) braucht `modell`. `lern pruefe` prüft beides.
 
+### Aus einer Datei (VL8)
+Statt einer Aufnahme kann eine Ton- oder Videodatei die Quelle sein (`quelle: datei`): mp3, m4a, mp4 (AAC), wav, ogg (Vorbis) oder FLAC, gewählt im Fach („Vorlesung aus Datei“) oder auf das Fach gezogen. Code: `vorlesung::datei`.
+
+- Gelesen wird nur die Tonspur, in reinem Rust (`symphonia`, MPL-2.0, unverändert): Block für Block dekodiert, auf Mono und 16 kHz gebracht, in Fenstern von einer Minute dem Sprachmodell gegeben, also schneller als in Echtzeit. Der Text entsteht wie nach einer Aufnahme (siehe oben), auch Abbrechen und „Weiter“ und Scribe. Zum Weitermachen wird die Datei bis zur Stelle dekodiert und verworfen, kein Container muss suchen können.
+- `dauer` ist die Länge der Tonspur in ganzen Sekunden (gerundet). Eine Datei ohne Ton oder in einem Format, das die App nicht kennt, macht keine Vorlesung, die Meldung sagt warum.
+- **Die Datei wird nie kopiert, nie verändert, nie gelöscht.** Im Vault steht ihr Pfad nicht (er gilt nur auf diesem Gerät). Auf dem Gerät merkt sich `<app-daten>/vorlesungen/<id>.quelle` den Pfad; die Notiz geht mit den sieben Tagen wie der Ton einer Aufnahme. Ist die Datei verschoben oder weg, sagt die App das, der Text bleibt.
+- Scribe bekommt die Originaldatei (auch ein Video), ohne dass die App sie vorher umwandelt.
+
 ## Abschnitte (VL9)
 Nach dem Text teilt ein günstiges Modell die Vorlesung einmal in Abschnitte. Das Ergebnis steht im Kopf der Datei, Code prüft es (`vorlesung::abschnitte`):
 
@@ -80,6 +88,8 @@ Marker stehen nicht in der Datei, sondern als Zeilen im Log `sitzungen/`, nur an
 
 Abhaken heißt: dieselbe Zeile noch einmal anhängen, mit `erledigt: true`. Es zählt die jüngste Zeile je `marker`. Ohne `sitzung`, wie beim Leseplan.
 
+**Nachträglich setzen (VL8):** In der Ansicht „Vorlesungen“ hat jedes Stück Text den Knopf „Marker hier“: Art wählen, ein paar Worte, „Marker setzen“. Das hängt nur eine Zeile `vo_marker` mit der Sekunde des Stücks an (`vorlesung::marker_an_stelle`, die Stelle muss in der Vorlesung liegen); die Datei der Vorlesung bleibt, wie sie ist. So geht es auch bei einem Text aus einer Datei, wo es keine Live-Aufnahme gab.
+
 ## Ton
 Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Gerät, in `vorlesungen/`, als `<id der Vorlesung>.flac`, und synchronisiert sich nie. Code löscht ihn 7 Tage nach der Aufnahme, beim Start der App und nach jeder Aufnahme; die Zeit der Aufnahme ist die Zeit in der ID (ULID). Dateien, deren Name keine ID ist, bleiben liegen.
 
@@ -96,4 +106,4 @@ Der Tutor arbeitet eine Vorlesung mit ihm durch (Skill `vorlesung-aufarbeiten`, 
 - **Karten:** höchstens 5 neue am Tag über alle Vorlesungen, höchstens 2 je Marker, keine, die es unter dem Thema schon gibt. Jede Karte schreibt eine Zeile `{art:"vo_karte", vorlesung, marker, karte, tag}` in `sitzungen/`; daraus zählt der Code. Der Tutor hört nur „noch N heute“.
 
 ## Ansicht (VL6)
-Die Ansicht „Vorlesungen“ im Fach zeigt die Liste, den Text in Abschnitten mit der Minute, die Marker an ihrem Platz und eine Textsuche. „Stelle anhören“ spielt von 30 Sekunden vor bis 60 Sekunden nach dem Marker oder Treffer, solange der Ton noch da ist; sonst steht dort, dass der Ton gelöscht ist. Der Ton lässt sich sofort löschen, die ganze Vorlesung samt Ton mit zwei Klicks. „Mit dem Tutor aufarbeiten“ startet das Gespräch zu dieser Vorlesung, „In Abschnitte teilen“ ruft `abschnitte_erstellen`. Die Rechnung (Stelle, Suche, Löschen) steht in `lern_core::vorlesung::ansicht`. Die App liest die FLAC-Dateien über das Asset-Protokoll (Bereich `**/vorlesungen/*.flac`, `media-src` in der CSP).
+Die Ansicht „Vorlesungen“ im Fach zeigt die Liste, den Text in Abschnitten mit der Minute, die Marker an ihrem Platz und eine Textsuche. „Stelle anhören“ spielt von 30 Sekunden vor bis 60 Sekunden nach dem Marker oder Treffer, solange der Ton noch da ist; sonst steht dort, dass der Ton gelöscht ist. Der Ton lässt sich sofort löschen, die ganze Vorlesung samt Ton mit zwei Klicks. „Mit dem Tutor aufarbeiten“ startet das Gespräch zu dieser Vorlesung, „In Abschnitte teilen“ ruft `abschnitte_erstellen`. Die Rechnung (Stelle, Suche, Löschen) steht in `lern_core::vorlesung::ansicht`. Die App liest die FLAC-Dateien über das Asset-Protokoll (Bereich `**/vorlesungen/*.flac`, `media-src` in der CSP). Bei einer Vorlesung aus einer Datei (VL8) spielt „Stelle anhören“ die Datei selbst, die dafür erst auf Anfrage in den Bereich aufgenommen wird; „Ton jetzt löschen“ vergisst dort nur den Pfad, die Datei bleibt.

@@ -430,6 +430,58 @@ fn woerter_werden_zu_stuecken_von_einer_halben_minute() {
     assert!(stuecke_aus_woertern(&[]).is_empty());
 }
 
+/// VL8: a file makes a lecture of its own length, remembered by place, never copied.
+#[test]
+fn a_file_makes_a_lecture_with_its_length_and_a_file_that_is_no_sound_makes_none() {
+    let f = fix();
+    let ton = f._dir.path().join("ton");
+    fs::create_dir_all(&ton).unwrap();
+    let datei = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/vorlesung/datei/testdaten/ton.mp3");
+    let v = aus_datei(&f.v, &ton, &f.fach, &datei, tag("2026-12-07")).unwrap();
+    assert_eq!((v.quelle, v.dauer, v.nummer), (Quelle::Datei, 4, 1));
+    let (_, gelesen) = finden(&f.v, v.id).unwrap().unwrap();
+    assert_eq!(gelesen.quelle, Quelle::Datei);
+    assert_eq!(datei::quelle_lesen(&ton, v.id), Some(datei));
+    // Not a sound: no lecture, and nothing left in the subject.
+    let text = f._dir.path().join("brief.mp3");
+    fs::write(&text, "kein Ton").unwrap();
+    assert!(aus_datei(&f.v, &ton, &f.fach, &text, tag("2026-12-07")).is_err());
+    assert_eq!(liste(&f.v, &f.fach).unwrap().len(), 1);
+}
+
+/// VL8: a marker can be set at a place of a lecture that is there already; only the log grows.
+#[test]
+fn a_marker_is_set_at_a_place_of_a_finished_lecture_and_only_the_log_grows() {
+    let f = fix();
+    let mut v = vo(&f.fach, 1);
+    v.dauer = 600;
+    v.stuecke = vec![Stueck {
+        sekunde: 0,
+        text: "Hallo".into(),
+    }];
+    let pfad = schreiben(&f.v, &v).unwrap();
+    let vorher = fs::read(&pfad).unwrap();
+    let m = marker_an_stelle(&f.v, v.id, Was::NichtVerstanden, 125, " Warum? ").unwrap();
+    assert_eq!(
+        (m.sekunde, m.text.as_str(), m.erledigt),
+        (125, "Warum?", false)
+    );
+    let alle = marker(&f.v, v.id).unwrap();
+    assert_eq!(alle.len(), 1);
+    assert_eq!((alle[0].was, alle[0].sekunde), (Was::NichtVerstanden, 125));
+    assert_eq!(
+        fs::read(&pfad).unwrap(),
+        vorher,
+        "the lecture file is not touched"
+    );
+    // The end itself is a place, past it is not; a lecture that is not there takes no marker.
+    marker_an_stelle(&f.v, v.id, Was::Merken, 600, "").unwrap();
+    assert!(marker_an_stelle(&f.v, v.id, Was::Merken, 601, "").is_err());
+    assert!(marker_an_stelle(&f.v, Id::new(), Was::Merken, 5, "").is_err());
+    assert_eq!(marker(&f.v, v.id).unwrap().len(), 2);
+}
+
 /// PA13: Home asks for today's lectures on every visit. Late in the term there are many, each
 /// with a long transcript; only the heads are read, the whole file only for the day asked.
 #[test]

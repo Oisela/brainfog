@@ -41,3 +41,7 @@ flacenc = { version = "0.5.1", default-features = false, features = ["decode"] }
 # The parser of flacenc, named to tell a block cut off by the read buffer from a broken one (VL4).
 # Already in the tree through flacenc; MIT.
 nom = "7.1.3"
+# A file as the source of a lecture (VL8): mp3, m4a/mp4 (AAC), wav, ogg (Vorbis) and FLAC are
+# decoded in pure Rust (Android later); only the sound track is read. MPL-2.0, unchanged, as
+# allowed for Tauri; no simd features, they are not needed for speech.
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "wav", "pcm", "flac"] }

@@ -6,6 +6,7 @@ import type { VorlesungAnsicht } from "../../../typen/VorlesungAnsicht";
 import type { VorlesungZeile } from "../../../typen/VorlesungZeile";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { Spieler } from "../vorlesung/stelle";
+import * as api from "../api";
 import { AUFARBEITEN_FRAGE, Vorlesungen } from "./Vorlesungen";
 
 const z = vi.hoisted(() => ({
@@ -70,6 +71,7 @@ vi.mock("../api", async (original) => ({
       : null,
   ),
   vorlesungLoeschen: vi.fn(async (id: string) => void z.geloescht.push(id)),
+  vorlesungMarkerSetzen: vi.fn(async () => {}),
   vorlesungTonLoeschen: vi.fn(async () => {
     z.tonGeloescht += 1;
     z.ton = false;
@@ -196,5 +198,31 @@ describe("VL6: Vorlesungen", () => {
     expect(z.geloescht).toEqual([]);
     await act(async () => knopf("Wirklich löschen")!.click());
     expect(z.geloescht).toEqual(["V1"]);
+  });
+
+  it("sets a marker at the place of a piece of text, of the kind and with the words he gave (VL8)", async () => {
+    await zeige();
+    const stelle = [...wurzel.querySelectorAll("button")].filter((b) =>
+      b.textContent?.includes("Marker hier"),
+    );
+    // One button for every piece of text; the second belongs to „Die Linsengleichung.“ at 1300 s.
+    expect(stelle).toHaveLength(2);
+    await act(async () => stelle[1].click());
+    const art = wurzel.querySelector<HTMLSelectElement>("select[aria-label='Art des Markers']")!;
+    const text = wurzel.querySelector<HTMLInputElement>("input[aria-label='Text des Markers']")!;
+    await act(async () => {
+      const setze = (el: HTMLElement, wert: string, proto: object) => {
+        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, wert);
+        el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+      };
+      setze(art, "spaeter_pruefen", HTMLSelectElement.prototype);
+      setze(text, "Gilt das auch dick?", HTMLInputElement.prototype);
+    });
+    await act(async () => knopf("Marker setzen")!.click());
+    expect(api.vorlesungMarkerSetzen).toHaveBeenCalledWith("V1", "spaeter_pruefen", 1300, "Gilt das auch dick?");
+    expect(wurzel.textContent).toContain("später prüfen bei 0:21:40 gesetzt.");
+    // The form is gone again and the page was read anew, so the marker shows where it belongs.
+    expect(wurzel.querySelector("select[aria-label='Art des Markers']")).toBeNull();
+    expect(api.vorlesungAnsicht).toHaveBeenCalledTimes(2);
   });
 });

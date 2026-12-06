@@ -137,3 +137,25 @@ fn the_list_has_the_newest_lecture_first() {
     let z = zeilen(&f.v, &f.vo.fach, f.ton.path()).unwrap();
     assert_eq!(z.iter().map(|x| x.nummer).collect::<Vec<_>>(), [4, 3]);
 }
+
+/// VL8: a lecture made from a file has its sound as long as the file lies there; deleting the sound
+/// forgets the place and never touches the file.
+#[test]
+fn the_file_of_a_lecture_counts_as_its_sound_and_is_never_deleted() {
+    let f = fix();
+    let datei_pfad = f.ton.path().join("Vorlesung.mp3");
+    std::fs::write(&datei_pfad, b"kein echter Ton").unwrap();
+    datei::quelle_merken(f.ton.path(), f.vo.id, &datei_pfad).unwrap();
+    assert!(ton_da(f.ton.path(), f.vo.id));
+    assert_eq!(
+        datei::abspielpfad(f.ton.path(), f.vo.id),
+        Some(datei_pfad.clone())
+    );
+    assert!(ton_loeschen(f.ton.path(), f.vo.id).unwrap());
+    assert!(!ton_da(f.ton.path(), f.vo.id));
+    assert_eq!(std::fs::read(&datei_pfad).unwrap(), b"kein echter Ton");
+    // Moved away: no sound, no error.
+    datei::quelle_merken(f.ton.path(), f.vo.id, &datei_pfad).unwrap();
+    std::fs::remove_file(&datei_pfad).unwrap();
+    assert!(!ton_da(f.ton.path(), f.vo.id));
+}

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{abgelehnt, abschnitte, aufarbeiten, ton, Vorlesung, ORDNER};
+use super::{abgelehnt, abschnitte, aufarbeiten, datei, ton, Vorlesung, ORDNER};
 use crate::{uebersicht, Id, Result, Vault};
 
 /// Seconds played before and after a place (Alessio, 6. 12.).
@@ -85,9 +85,10 @@ pub struct VorlesungTreffer {
     pub auszug: String,
 }
 
-/// Whether the sound of the lecture is still there.
+/// Whether the sound of the lecture is still there: its recording, or the file it was made from
+/// (VL8) as long as that lies where it was.
 pub fn ton_da(ton_ordner: &Path, id: Id) -> bool {
-    ton::fertig_pfad(ton_ordner, id).is_file()
+    ton::fertig_pfad(ton_ordner, id).is_file() || datei::quelle_lesen(ton_ordner, id).is_some()
 }
 
 fn zeile(vault: &Vault, v: &Vorlesung, ton_ordner: &Path) -> Result<VorlesungZeile> {
@@ -215,14 +216,21 @@ pub fn stelle(v: &Vorlesung, sekunde: u32) -> (u32, u32) {
     )
 }
 
-/// Deletes the sound of a lecture now, true if there was any. The text stays.
+/// Deletes the sound of a lecture now, true if there was any. The text stays. Of a lecture made
+/// from a file (VL8) only the note of where it lies goes: the file itself is never touched.
 pub fn ton_loeschen(ton_ordner: &Path, id: Id) -> Result<bool> {
-    let pfad = ton::fertig_pfad(ton_ordner, id);
-    match std::fs::remove_file(&pfad) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(crate::error::io(&pfad)(e)),
+    let mut weg = false;
+    for pfad in [
+        ton::fertig_pfad(ton_ordner, id),
+        datei::quelle_pfad(ton_ordner, id),
+    ] {
+        match std::fs::remove_file(&pfad) {
+            Ok(()) => weg = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(crate::error::io(&pfad)(e)),
+        }
     }
+    Ok(weg)
 }
 
 /// Deletes a lecture with its sound. The markers stay as lines of the log.

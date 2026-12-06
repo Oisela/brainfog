@@ -54,6 +54,7 @@ import { Bearbeitfeld } from "./Bearbeiten";
 import { AppletBuehne } from "../lernen/AppletBuehne";
 import { tauriLernApi } from "../lernen/api";
 import { Probepruefung } from "./Probepruefung";
+import { DateiKnopf, DateiMeldung, useVorlesungAusDatei } from "../vorlesung/DateiQuelle";
 import { AngabenZeile, Pruefungsangaben } from "./Pruefungsangaben";
 import { kartenListe, type KartenZeile } from "../wiederholen/api";
 import { KapitelOptionen, kapitelWahl, ThemaNeu } from "./ThemaNeu";
@@ -442,6 +443,7 @@ export function FachAnsicht({
   const sichtbar = FACH_REITER.filter((r) => belegt[r.id]);
   const zeigeReiter = belegt[fachReiter] ? fachReiter : "themen";
   const imMehr = MEHR_REITER.some((r) => r.id === zeigeReiter);
+  const datei = useVorlesungAusDatei(fach.id);
   const sichtbarSchluessel = sichtbar.map((r) => r.id).join(" ");
 
   // The sidebar shows the tabs of the open subject.
@@ -637,7 +639,9 @@ export function FachAnsicht({
             Blatt anlegen
           </button>
         )}
+        {!bearbeiten && <DateiKnopf stand={datei} onWaehlen={() => void datei.waehle()} />}
       </div>
+      <DateiMeldung stand={datei} />
 
       {!bearbeiten && (
         <JetztZeile

@@ -34,3 +34,11 @@
 .vorlesungen-stueck {
   margin: 0 0 var(--s2);
 }
+
+.vorlesungen-marker-neu {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: var(--s2);
+}

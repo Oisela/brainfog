@@ -434,6 +434,10 @@ button.griff:active:not(:disabled) {
   margin-left: auto;
   font-weight: 400;
 }
+/* Two such buttons in the row: only the first one pushes to the right. */
+.fach-reiter > button.fach-reiter-neu + button.fach-reiter-neu {
+  margin-left: var(--s3);
+}
 .jetzt-zeile {
   display: flex;
   flex-wrap: wrap;
