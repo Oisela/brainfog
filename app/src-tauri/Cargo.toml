@@ -80,6 +80,9 @@ debug = "line-tables-only"
 
 # Tensor code without optimization takes minutes per sentence, which makes `tauri dev` useless
 # for speech; the rest stays quick to build.
+# Two hours of lecture sound must encode faster than they are recorded (VL3).
+[profile.dev.package.flacenc]
+opt-level = 3
 [profile.dev.package.candle-core]
 opt-level = 3
 [profile.dev.package.candle-nn]

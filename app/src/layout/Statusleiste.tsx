@@ -9,6 +9,7 @@ import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
 import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
+import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
 
@@ -125,6 +126,58 @@ function Aufnahme() {
   );
 }
 
+/**
+ * A lecture that records (VL3), seen from every page: its title, the clock without pauses, pause or
+ * go on, stop. Without a recording, what a crash left behind, to be rescued with a click.
+ */
+function Vorlesung() {
+  const z = useSyncExternalStore(vorlesungAufnahme.abonniere, vorlesungAufnahme.zustand);
+  useEffect(() => void vorlesungAufnahme.pruefe(), []);
+  const s = z.stand;
+  return (
+    <>
+      {s && (
+        <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Vorlesungsaufnahme" data-testid="status-vorlesung">
+          {!s.pausiert && <span className="sprach-feedback-punkt" aria-hidden="true" />}
+          <span role="status">
+            {s.titel}
+            {s.pausiert ? " Pause" : ""} <span className="sprach-feedback-zeit">{uhr(s.sekunden)}</span>
+          </span>
+          {!s.pausiert && <MikrofonPegel />}
+          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungAufnahme.pause(!s.pausiert)}>
+            {s.pausiert ? "Weiter" : "Pause"}
+          </button>
+          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungAufnahme.stopp()}>
+            Stopp
+          </button>
+        </span>
+      )}
+      {!s &&
+        z.angefangene.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            className="kopf-lauf"
+            data-art="wartet"
+            data-testid="status-vorlesung-retten"
+            title="Die Aufnahme wurde nicht beendet. Retten behält alles bis zum Abbruch."
+            onClick={(e) => {
+              void vorlesungAufnahme.retten(a.id);
+              loseFokus(e);
+            }}
+          >
+            <span role="status">Aufnahme {a.titel ?? "ohne Vorlesung"} retten</span>
+          </button>
+        ))}
+      {z.meldung && (
+        <button type="button" className="kopf-lauf" data-art="wartet" title="Schließen" onClick={() => vorlesungAufnahme.vergiss()}>
+          <span role="alert">{z.meldung}</span>
+        </button>
+      )}
+    </>
+  );
+}
+
 /** Live mode on (LI1): seen from every page, and a click ends it. */
 function Live() {
   const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
@@ -149,8 +202,8 @@ function Live() {
 /**
  * The status bar in the middle of the main header (SL1), between the places and the version: what
  * runs or waits now, each as a chip you can click. Preparations of lessons and exercises, the
- * chip of the open exercise (it comes from the page Tutor through `statusPlatz`) and a running voice
- * feedback with its level. Nothing runs: nothing shows.
+ * chip of the open exercise (it comes from the page Tutor through `statusPlatz`), a running voice
+ * feedback with its level and a lecture that records. Nothing runs: nothing shows.
  */
 export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   return (
@@ -161,6 +214,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
       <span className="kopf-marken" ref={statusPlatz.setze} />
       <Live />
       <Aufnahme />
+      <Vorlesung />
     </div>
   );
 }

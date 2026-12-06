@@ -1,0 +1,142 @@
+use std::time::Instant;
+
+use flacenc::component::Decode;
+
+use super::*;
+
+/// A tone with a little noise, like a voice: FLAC cannot shrink it to nothing.
+fn ton(start: usize, n: usize) -> Vec<f32> {
+    (start..start + n)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            0.3 * (t * 440.0 * std::f32::consts::TAU).sin()
+                + 0.01 * (((i * 7919) % 1000) as f32 / 500.0 - 1.0)
+        })
+        .collect()
+}
+
+/// The samples of a finished file, decoded again.
+fn lies(pfad: &Path) -> Vec<i32> {
+    let daten = std::fs::read(pfad).unwrap();
+    assert_eq!(&daten[..4], b"fLaC");
+    let mut proben = Vec::new();
+    let laenge = ganze_bloecke(&daten, |f| proben.extend(f.decode())).unwrap();
+    assert_eq!(laenge, daten.len(), "Rest nach dem letzten Block");
+    proben
+}
+
+#[test]
+fn schreiben_und_wieder_lesen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let mut s = TonSchreiber::neu(dir.path(), id).unwrap();
+    assert!(teil_pfad(dir.path(), id).exists());
+    let probe = ton(0, 3 * RATE as usize + 123);
+    for stueck in probe.chunks(1000) {
+        s.schreibe(stueck).unwrap();
+    }
+    assert_eq!(s.sekunden(), 3);
+    let (pfad, sekunden) = s.beende().unwrap();
+    assert_eq!((pfad.clone(), sekunden), (fertig_pfad(dir.path(), id), 3));
+    assert!(!teil_pfad(dir.path(), id).exists());
+    let zurueck = lies(&pfad);
+    assert_eq!(zurueck.len(), probe.len());
+    for (a, b) in probe.iter().zip(&zurueck) {
+        assert_eq!((a * f32::from(i16::MAX)).round() as i32, *b);
+    }
+    // The same lecture cannot record twice over its sound.
+    assert!(TonSchreiber::neu(dir.path(), id).is_err());
+}
+
+#[test]
+fn nach_absturz_bleibt_alles_bis_zum_letzten_ganzen_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let mut s = TonSchreiber::neu(dir.path(), id).unwrap();
+    s.schreibe(&ton(0, 10 * BLOCK + 50)).unwrap();
+    // A crash: the writer is gone without `beende`, and the last block was half written.
+    drop(s);
+    let teil = teil_pfad(dir.path(), id);
+    let laenge = std::fs::metadata(&teil).unwrap().len();
+    let datei = OpenOptions::new().append(true).open(&teil).unwrap();
+    let mut halber = std::fs::read(&teil).unwrap()[kopf(0).unwrap().len()..][..300].to_vec();
+    halber[0] = 0xff;
+    (&datei).write_all(&halber).unwrap();
+    assert!(std::fs::metadata(&teil).unwrap().len() > laenge);
+
+    assert_eq!(angefangene(dir.path()).unwrap(), vec![id]);
+    let (pfad, _) = retten(dir.path(), id).unwrap();
+    assert!(angefangene(dir.path()).unwrap().is_empty());
+    assert_eq!(std::fs::metadata(&pfad).unwrap().len(), laenge);
+    assert_eq!(lies(&pfad).len(), 10 * BLOCK);
+}
+
+#[test]
+fn absturz_vor_dem_ersten_block_gibt_leeren_ton() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    drop(TonSchreiber::neu(dir.path(), id).unwrap());
+    let (pfad, sekunden) = retten(dir.path(), id).unwrap();
+    assert_eq!(sekunden, 0);
+    assert!(lies(&pfad).is_empty());
+}
+
+/// Two hours of made-up sound in the pieces the app hands over: memory holds one block at most,
+/// the file grows the whole time, and it encodes faster than real time.
+#[test]
+fn zwei_stunden_speicher_bleibt_flach() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let mut s = TonSchreiber::neu(dir.path(), id).unwrap();
+    let stueck = RATE as usize / 2;
+    let probe = ton(0, stueck);
+    let teil = teil_pfad(dir.path(), id);
+    let start = Instant::now();
+    let mut groesse = 0;
+    for i in 0..(2 * 3600 * 2) {
+        s.schreibe(&probe).unwrap();
+        assert!(
+            s.im_speicher() <= BLOCK,
+            "Puffer wächst: {}",
+            s.im_speicher()
+        );
+        if i % 1200 == 1199 {
+            let jetzt = std::fs::metadata(&teil).unwrap().len();
+            assert!(jetzt > groesse, "Datei wächst nicht mit");
+            groesse = jetzt;
+        }
+    }
+    let (pfad, sekunden) = s.beende().unwrap();
+    assert_eq!(sekunden, 2 * 3600);
+    let dauer = start.elapsed();
+    assert!(dauer.as_secs() < 2 * 3600 / 4, "zu langsam: {dauer:?}");
+    let bytes = std::fs::metadata(&pfad).unwrap().len();
+    let roh = 2 * 3600 * RATE as u64 * 2;
+    assert!(bytes < roh, "nicht komprimiert: {bytes} von {roh}");
+}
+
+#[test]
+fn pause_wird_nicht_aufgenommen_und_stopp_beendet() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let s = TonSchreiber::neu(dir.path(), id).unwrap();
+    let st = Steuerung::default();
+    let mut runde = 0;
+    let sekunde = ton(0, RATE as usize);
+    let (pfad, sekunden) = aufnehmen(s, &st, Duration::ZERO, || {
+        runde += 1;
+        // Rounds 1-2 record, 3-4 are paused, 5-6 record again, then stop.
+        match runde {
+            3 => st.pause(true),
+            5 => st.pause(false),
+            6 => st.stopp(),
+            _ => {}
+        }
+        sekunde.clone()
+    })
+    .unwrap();
+    assert_eq!(runde, 6);
+    assert_eq!(sekunden, 4);
+    assert_eq!(st.sekunden(), 4);
+    assert_eq!(lies(&pfad).len(), 4 * RATE as usize);
+}
