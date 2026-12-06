@@ -275,6 +275,31 @@
     max-width: 900px;
   }
 }
+/* Hans stands in the window's bottom corner: the floating bar ends before him, or he covered its
+   first button („Ich erkläre sie“, UI4). His poses are at most 0.97 as wide as tall. Beside the
+   PDF on his side he stands on the PDF, and in a small window he is small, so the bar keeps its field. */
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne) {
+  --hans-platz: calc(var(--s3) + 0.97 * var(--hans-h) + var(--s2));
+}
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-links) > .hans-unten:not(.hans-links),
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten.hans-links {
+  --hans-platz: 0px;
+}
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten :is(.hans-leiste, .hans-karte) {
+  max-width: min(900px, 100% - 2 * var(--hans-platz, 0px));
+}
+@media (max-width: 960px) {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten {
+    --hans-h: 64px;
+  }
+  /* Room on his side only: kept free on both sides, the field's placeholder was cut at 800 px. */
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) {
+    left: var(--hans-platz);
+  }
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte) {
+    max-width: 900px;
+  }
+}
 /* The whole sentence, the bar grows with it up to two lines, then it scrolls (findings F4, F5; Z1:
    three lines moved the window up to the tiles): the line clamp cut it off, and its clamped lines
    are the likely source of the old line left painted under the new one in WebKitGTK. */
@@ -681,8 +706,9 @@
 }
 /* The PDF's bar in the sidebar, plain like a browser's PDF view: one slim grey row of small
    symbols without boxes; the one in use is tinted. */
+/* Narrow, the symbols take a second row instead of running out of the PDF (UI4: cut at 388 px). */
 .wb-pdf .pdf-leiste {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--s-fein);
   padding: 3px var(--s2);
   background: var(--faint);
