@@ -35,7 +35,11 @@ export function VorlesungHeute() {
   if (daten.punkte.length === 0) return null;
   return (
     <div className="heute-vorlesung" data-testid="vorlesung-heute">
-      <p>Heute in der Vorlesung</p>
+      <p>
+        Heute in der Vorlesung
+        <small data-testid="vorlesung-quelle"> ({daten.quelle === "aufnahme" ? "aus der Aufnahme" : "nach deiner Angabe"}
+        {daten.offene_marker > 0 ? `, ${daten.offene_marker} Marker offen` : ""})</small>
+      </p>
       <ul>
         {daten.punkte.map((p) => (
           <li key={p.thema}>
