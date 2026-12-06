@@ -1,4 +1,36 @@
 {
+  "0.8.27": [
+    {
+      "id": "heute-vorlesung",
+      "titel": "Heute in der Vorlesung",
+      "satz": "Der Tutor fragt, was heute in der Vorlesung dran war, und baut die Lektion darauf auf."
+    },
+    {
+      "id": "schreib-schnell",
+      "titel": "Schreib-Coach: Stufe „Schnell“",
+      "satz": "Bei Zeitdruck verbessert der Coach selbst, mit KI, und die App merkt sich die geübten Wörter."
+    },
+    {
+      "id": "uebung-frage",
+      "titel": "Frage in der Übung neben dem Lösungsblatt",
+      "satz": "Deine Frage in der Übung wird eine kleine Kachel neben dem Lösungsblatt."
+    },
+    {
+      "id": "probe-rahmen",
+      "titel": "Ausschnitt einer Prüfungsaufgabe setzen",
+      "satz": "In der Altprüfungs-Liste setzt du den Ausschnitt einer Aufgabe selbst, ohne eine Probe zu starten."
+    },
+    {
+      "id": "lesbarer",
+      "titel": "Lesbarer: Lektion, Übung, Schreib-Coach, Karten",
+      "satz": "Knöpfe in einer Zeile, Lösungsblatt größer, Coach-Zeile ruhig; die Karten-Runde zeigt am Ende, wie es lief, und jede Karte ihre Stufe."
+    },
+    {
+      "id": "selbstkorrektur",
+      "titel": "Selbstkorrektur zeigt die Aufgabe",
+      "satz": "Bei der Probeprüfung siehst du beim Korrigieren Angabe und Lösung nebeneinander."
+    }
+  ],
   "0.8.26": [
     {
       "id": "app-schneller",

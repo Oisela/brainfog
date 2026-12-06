@@ -10,6 +10,9 @@ import type { Notiz as PdfNotiz } from "../../typen/PdfNotiz";
 import type { Uebersicht } from "../../typen/Uebersicht";
 import type { Wirkung } from "../../typen/Wirkung";
 import type { Bereich as PdfBereich } from "../../typen/PdfBereich";
+import type { VorlesungAnsicht } from "../../typen/VorlesungAnsicht";
+import type { VorlesungTreffer } from "../../typen/VorlesungTreffer";
+import type { VorlesungZeile } from "../../typen/VorlesungZeile";
 import type { FeedbackArt } from "../../typen/FeedbackArt";
 import type { FeedbackMarkierung } from "../../typen/FeedbackMarkierung";
 import type { FeedbackSprache } from "../../typen/FeedbackSprache";
@@ -1196,4 +1199,51 @@ export function chatgptAnmelden(): Promise<ChatGptStand> {
 
 export function chatgptAbmelden(): Promise<void> {
   return invoke<void>("chatgpt_abmelden");
+}
+
+// VL6: the page "Vorlesungen" of a subject.
+
+/** The sections the model found, or why the lecture got one every ten minutes (VL9). */
+export interface Gegliedert {
+  abschnitte: { sekunde: number; titel?: string; themen?: string[] }[];
+  kandidaten: { art: "pruefungsinfo" | "todo"; sekunde: number; text: string }[];
+  ausweichen: string | null;
+  kosten_usd: number;
+}
+
+/** The sound file of a place and the seconds to play; none when the sound is gone. */
+export interface Stelle {
+  pfad: string;
+  von: number;
+  bis: number;
+}
+
+export function vorlesungenListe(fach: string): Promise<VorlesungZeile[]> {
+  return invoke<VorlesungZeile[]>("vorlesungen_liste", { fach });
+}
+
+export function vorlesungAnsicht(id: string): Promise<VorlesungAnsicht> {
+  return invoke<VorlesungAnsicht>("vorlesung_ansicht", { id });
+}
+
+export function vorlesungSuche(id: string, text: string): Promise<VorlesungTreffer[]> {
+  return invoke<VorlesungTreffer[]>("vorlesung_suche", { id, text });
+}
+
+export function vorlesungLoeschen(id: string): Promise<void> {
+  return invoke<void>("vorlesung_loeschen", { id });
+}
+
+/** True if there was sound to delete. */
+export function vorlesungTonLoeschen(id: string): Promise<boolean> {
+  return invoke<boolean>("vorlesung_ton_loeschen", { id });
+}
+
+export function vorlesungStelle(id: string, sekunde: number): Promise<Stelle | null> {
+  return invoke<Stelle | null>("vorlesung_stelle", { id, sekunde });
+}
+
+/** One call of the model, only on a click. */
+export function vorlesungGliedern(id: string): Promise<Gegliedert> {
+  return invoke<Gegliedert>("vorlesung_gliedern", { id });
 }

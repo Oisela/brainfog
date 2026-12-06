@@ -28,6 +28,7 @@ import {
   type ThemaZeile,
   type Uebersicht,
   type Wirkung,
+  vorlesungenListe,
 } from "../api";
 import { Anlegen } from "../anlegen/Anlegen";
 import type { AnlegeArt } from "../anlegen/ablauf";
@@ -47,6 +48,7 @@ import { Aufgaben } from "./Aufgaben";
 import { Blaetter, BlattNeu, FachSchalter } from "./Blaetter";
 import { JetztZeile } from "./JetztZeile";
 import { LeseplanListe } from "./Leseplan";
+import { Vorlesungen } from "./Vorlesungen";
 import type { LektionKurz } from "../lernen/typen";
 import { Bearbeitfeld } from "./Bearbeiten";
 import { AppletBuehne } from "../lernen/AppletBuehne";
@@ -192,6 +194,8 @@ export function FachAnsicht({
   const [teilZiel, setTeilZiel] = useState<string | null>(start.nr ?? null);
   const [blattNeu, setBlattNeu] = useState(false);
   const [plan, setPlan] = useState<Leseplan | null>(null);
+  // VL6: how many lectures the subject has; the tab shows only with some.
+  const [vorlesungen, setVorlesungen] = useState(0);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
   const [leseStand, setLeseStand] = useState(0);
   const [bloecke, setBloecke] = useState<ThemenBlock[] | null>(null);
@@ -364,6 +368,10 @@ export function FachAnsicht({
       (b) => lebt && setBlaetter(b),
       () => {},
     );
+    vorlesungenListe(fach.id).then(
+      (l) => lebt && setVorlesungen(l.length),
+      () => {},
+    );
     return () => {
       lebt = false;
     };
@@ -428,6 +436,7 @@ export function FachAnsicht({
     karten: karten.length > 0,
     applets: appletListe.length > 0,
     lesen: (plan?.abschnitte.length ?? 0) > 0 || planFehler !== null,
+    vorlesungen: vorlesungen > 0,
   };
   const sichtbar = FACH_REITER.filter((r) => belegt[r.id]);
   const zeigeReiter = belegt[fachReiter] ? fachReiter : "themen";
@@ -699,6 +708,8 @@ export function FachAnsicht({
           )}
           {plan && <LeseplanListe plan={plan} onThema={zeigeThema} onGeaendert={() => setLeseStand((n) => n + 1)} />}
         </div>
+      ) : zeigeReiter === "vorlesungen" ? (
+        <Vorlesungen fachId={fach.id} />
       ) : zeigeReiter === "aufgaben" ? (
         <div role="tabpanel" aria-label="Aufgaben" className="stapel">
           {!fach.gebiet && (
