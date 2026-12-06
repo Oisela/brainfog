@@ -92,6 +92,10 @@ export interface BlattEingetragen {
 export interface FreiApi {
   stand(): Promise<FreiStand>;
   frage(frage: string, kontext: FreiKontext, stueck: (text: string) => void): Promise<FreiErgebnis>;
+  /** BG2: what the tutor says when the core takes this question to the background, else `null`. */
+  hintergrundAnsage(frage: string): Promise<string | null>;
+  /** BG2: the question in a run of its own, logged as `id`; the free tutor stays free. */
+  vorbereiten(id: string, frage: string, kontext: FreiKontext): Promise<FreiErgebnis>;
   /** A new chat; the old one stays in the log. */
   leeren(): Promise<void>;
   /** Goes on with an earlier chat. Reads only, the next `stand` shows it. */
@@ -113,6 +117,9 @@ export const tauriFreiApi: FreiApi = {
     kanal.onmessage = (m) => stueckOderVorschau(m, stueck);
     return invoke<FreiErgebnis>("tutor_frei_frage", { frage, kontext, kanal });
   },
+  hintergrundAnsage: (frage) => invoke<string | null>("tutor_hintergrund_ansage", { frage }),
+  vorbereiten: (id, frage, kontext) =>
+    invoke<FreiErgebnis>("tutor_frei_vorbereiten", { frage, kontext, kanal: new Channel(), vorbereitung: id }),
   leeren: () => invoke<void>("tutor_frei_leeren"),
   oeffnen: (id) => invoke<void>("tutor_frei_oeffnen", { id }),
   loeschen: (id) => invoke<void>("tutor_frei_loeschen", { id }),

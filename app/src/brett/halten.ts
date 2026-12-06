@@ -20,16 +20,6 @@ export const LANG_AB_MS = 10_000;
 /** As the core's `bretter::vorbereitung::lang`. */
 export const lang = (dauerMs: number) => dauerMs >= LANG_AB_MS;
 
-/**
- * A free question that asks for something bigger: theory, a (small) lesson, a tile („Tafel“), an
- * applet, several tiles. As the core's `bretter::vorbereitung::GROSS_WOERTE` (a test reads that list).
- */
-export const GROSS_WOERTE = ["theorie", "lektion", "tafel", "applet", "simulation", "herleitung", "mindmap", "mehrere kacheln", "ausführlich", "schritt für schritt"];
-export const istGross = (frage: string) => {
-  const klein = frage.toLowerCase();
-  return GROSS_WOERTE.some((w) => klein.includes(w));
-};
-
 export type Halt = {
   /** The run's ID in the log. */
   id: string;
@@ -82,36 +72,28 @@ export const halten = {
       hoerer.delete(fn);
     };
   },
+  /**
+   * BG2: a bigger free question runs in the background run `id`, the tutor stays free to talk.
+   * The hint stands until the run ends; there is no frame and no „Start“, the tile or the answer
+   * shows by itself.
+   */
+  hintergrund(id: string) {
+    setze({ id, brett: "", art: "laeuft", seit: Date.now() });
+  },
+  hintergrundEnde(id: string) {
+    if (jetzt?.id === id) setze(null);
+  },
   /** The next round on `brett` prepares something bigger: Theorie, Go of a lesson or an exercise. */
   gross(brett: string) {
     gross = brett;
   },
   /**
-   * Round `n` on `brett` begins (`FreiSteuerung.frage`); `frei`: his own question, bigger by its
-   * words. A round without a board (a question on another page) leaves a frame alone; a bigger one
-   * shows only the hint in the status bar (BG2).
+   * Round `n` on `brett` begins (`FreiSteuerung.frage`); `frei`: the core found his own question
+   * bigger by its words (`tutor_hintergrund_ansage`). A round without a board leaves the frame alone.
    */
-  beginne(n: number, brett: string | null, nochmal: () => void, frei: string | null = null) {
-    if (!brett) {
-      // BG2: the free tutor without a board (a new whiteboard is yet to come) prepares in the same
-      // way: after `LANG_AB_MS` the status bar says so, and the hint goes with the round's end.
-      // There is no board to hold the answer or to carry a frame, so no „Start“ and no log line.
-      if (jetzt?.brett === "") setze(null);
-      if (frei === null || !istGross(frei) || (jetzt && jetzt.brett !== "") || (lauf && lauf.brett !== "")) return;
-      if (lauf?.uhr) clearTimeout(lauf.uhr);
-      const seit = Date.now();
-      lauf = {
-        n,
-        brett: "",
-        seit,
-        uhr: setTimeout(() => {
-          if (lauf?.n !== n || spieltSchon("")) return;
-          setze({ id: neueId(), brett: "", art: "laeuft", seit, nochmal });
-        }, LANG_AB_MS),
-      };
-      return;
-    }
-    const istGrossNun = gross === brett || (frei !== null && istGross(frei));
+  beginne(n: number, brett: string | null, nochmal: () => void, frei = false) {
+    if (!brett) return;
+    const istGrossNun = gross === brett || frei;
     if (gross === brett) gross = null;
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
@@ -142,9 +124,8 @@ export const halten = {
     if (lauf?.n !== n) return;
     if (lauf.uhr) clearTimeout(lauf.uhr);
     lauf = null;
-    if (jetzt?.art !== "laeuft") return;
-    // A round without a board leaves no frame: the hint goes, the tile or the error is on screen.
-    if (jetzt.brett === "") return setze(null);
+    // The hint of a background run (BG2) belongs to that run; only its end takes it away.
+    if (jetzt?.art !== "laeuft" || jetzt.brett === "") return;
     schreibe("tutor_halt_ende", { id: jetzt.id, fehler: fehler ?? null });
     setze(fehler ? { ...jetzt, art: "fehler", fehler } : { ...jetzt, art: "fertig" });
   },

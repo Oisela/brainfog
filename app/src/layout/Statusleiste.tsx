@@ -66,7 +66,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
       className="kopf-lauf"
       data-art={h.art === "fertig" ? "bereit" : undefined}
       data-testid="status-halten"
-      title={h.art === "laeuft" ? "Du kannst weggehen, ich sage Bescheid" : "Zum Rahmen auf dem Whiteboard"}
+      title={h.brett === "" ? "Der Tutor antwortet im Hintergrund, du kannst weiterreden" : h.art === "laeuft" ? "Du kannst weggehen, ich sage Bescheid" : "Zum Rahmen auf dem Whiteboard"}
       onClick={(e) => {
         halten.zeige();
         onWaehle("tutor");

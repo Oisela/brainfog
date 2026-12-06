@@ -322,7 +322,7 @@ impl Lauf {
         }
     }
 
-    pub(crate) fn ende(&self, vault: &Vault, r: &Result<LektionVorbereitet, String>) {
+    pub(crate) fn ende<T: Serialize>(&self, vault: &Vault, r: &Result<T, String>) {
         let Some(id) = &self.0 else { return };
         let ergebnis = match r {
             Ok(v) => serde_json::to_value(v).map_err(|e| e.to_string()),
@@ -456,6 +456,50 @@ async fn bis_frist<T>(
             ))
         }
     }
+}
+
+/// BG2: what the tutor says when a free question goes to the background, or nothing when the
+/// question stays in the conversation. The core decides by the words; the app only reads it.
+#[tauri::command]
+pub fn tutor_hintergrund_ansage(frage: String) -> Option<String> {
+    vorbereitung::hintergrund_ansage(&frage).map(str::to_string)
+}
+
+/// BG2: a bigger free question, answered in a run of its own (own chat, own slot, as a lesson's
+/// preparation), so the free tutor stays free to talk. The run is logged like any preparation
+/// (`vb_*`), so the header's list shows „bereitet vor“ and it outlives a reload. What he builds
+/// lands as tiles through the tutor's tools, the answer comes back here.
+#[tauri::command]
+pub async fn tutor_frei_vorbereiten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    frage: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+    vorbereitung: Option<String>,
+) -> Result<FreiErgebnis, String> {
+    let _laeuft = Vorbereitung::beginnt();
+    let vault = aktueller_vault(&state)?;
+    let tutor = lauf_tutor(vorbereitung.as_deref());
+    let lauf = Lauf::beginnt(
+        &vault,
+        vorbereitung,
+        Was::Frage,
+        &serde_json::json!({ "frage": frage }),
+    )?;
+    let runde = frage_runde(
+        app,
+        state,
+        &tutor,
+        frage,
+        kontext,
+        kanal,
+        true,
+        Zweck::Vorbereiten,
+    );
+    let r = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await;
+    lauf.ende(&vault, &r);
+    r
 }
 
 pub(crate) fn vorbereitungs_chat(tutor: &TutorState) -> Option<String> {
