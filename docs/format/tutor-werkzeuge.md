@@ -68,6 +68,9 @@ Seit 0.7 (G1) steht jedes Werkzeug mit seinem Schema in der Datei seiner Gruppe 
 | `lernstand` | lesen | wie die Brücke, ohne einzelne Knoten |
 | `cortex_zettel` | lesen | wie die Brücke (KW11): der Zettel zu einem Thema unter 2 KB |
 | `tutor_beobachtung` | stunde | wie die Brücke (KW11): ein Satz zu einem Thema als `wb_beobachtung`, nie eine Stufe |
+| `vorlesungen` | lesen | wie die Brücke (VL10): die aufgenommenen Vorlesungen mit offenen Markern |
+| `vorlesung_lesen` | lesen | wie die Brücke (VL10): Übersicht mit Markern, oder der Text zwei Minuten um einen Marker oder eine Sekunde |
+| `marker_erledigen` | stunde | wie die Brücke (VL10): Haken am Marker als weitere Zeile `vo_marker`, sonst nichts |
 | `dateien_ordner`, `datei_finden`, `datei_lesen` | lesen | wie die Brücke: seine eigenen Dateien in den Datei-Vaults (0.5, D8), durch `lern_core::dateien::tutor`; ein Ordner mit `lesen` aus fehlt ganz |
 | `verlauf` | lesen | eigene Versuche und Ansätze, nur Arten und Felder von einer Erlaubnisliste |
 | `was_ist_dran` | lesen | `steuerung`, nichts vom Modell |

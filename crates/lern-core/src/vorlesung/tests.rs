@@ -226,3 +226,24 @@ fn pruefe_findet_fehler() {
     );
     assert_eq!(befunde.len(), 3, "{texte:?}");
 }
+
+#[test]
+fn the_window_holds_the_pieces_spoken_around_a_second() {
+    let mut v = vo("x", 1);
+    v.stuecke = [0, 60, 300, 900]
+        .iter()
+        .map(|&s| Stueck {
+            sekunde: s,
+            text: format!("t{s}"),
+        })
+        .collect();
+    let sek =
+        |mitte, halb| -> Vec<u32> { fenster(&v, mitte, halb).iter().map(|s| s.sekunde).collect() };
+    // The piece from 60 to 300 is running at 200, though it began before the window.
+    assert_eq!(sek(200, 10), [60]);
+    assert_eq!(sek(300, 10), [60, 300]);
+    // Before the start the window is cut at 0; after the end the last piece still runs.
+    assert_eq!(sek(0, 30), [0]);
+    assert_eq!(sek(5000, 120), [900]);
+    assert_eq!(sek(500, 2000), [0, 60, 300, 900]);
+}

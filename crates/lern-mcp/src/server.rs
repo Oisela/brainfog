@@ -512,6 +512,43 @@ pub struct CortexZettelParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct VorlesungenParams {
+    #[schemars(description = "ID oder Kürzel des Fachs; ohne: alle Fächer.")]
+    pub fach: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct VorlesungLesenParams {
+    #[schemars(description = "ID, Titel (Teil genügt) oder mit `fach` die Nummer.")]
+    pub vorlesung: String,
+    #[schemars(description = "ID oder Kürzel des Fachs, wenn Titel oder Nummer mehrdeutig sind.")]
+    pub fach: Option<String>,
+    #[schemars(description = "Titel eines Abschnitts (Abschnitte gibt es noch nicht).")]
+    pub abschnitt: Option<String>,
+    #[schemars(
+        description = "ID oder Nummer eines Markers aus der Übersicht: Text zwei Minuten davor und danach."
+    )]
+    pub marker: Option<String>,
+    #[schemars(description = "h:mm:ss, m:ss oder Sekunden: Text zwei Minuten davor und danach.")]
+    pub sekunde: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct MarkerErledigenParams {
+    #[schemars(description = "ID oder Titel der Vorlesung.")]
+    pub vorlesung: String,
+    #[schemars(description = "ID oder Nummer des Markers aus `vorlesung_lesen`.")]
+    pub marker: String,
+    #[schemars(description = "false nimmt den Haken weg; ohne: true.")]
+    pub erledigt: Option<bool>,
+    #[schemars(description = "true prüft nur und schreibt nichts.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct TutorBeobachtungParams {
     #[schemars(description = "ID oder Titel des Themas.")]
     pub thema: String,
@@ -2589,6 +2626,72 @@ impl LernServer {
         Parameters(p): Parameters<CortexZettelParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.cortex_zettel(&p.thema, None)).await
+    }
+
+    #[tool(
+        name = "vorlesungen",
+        description = "Aufgenommene Vorlesungen, neueste zuerst, mit Dauer und offenen Markern (`fach` engt ein).",
+        annotations(
+            title = "Vorlesungen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn vorlesungen(
+        &self,
+        Parameters(p): Parameters<VorlesungenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.vorlesungen(p.fach.as_deref())).await
+    }
+
+    #[tool(
+        name = "vorlesung_lesen",
+        description = "Eine Vorlesung: Übersicht mit allen Markern, oder mit `marker` / `sekunde` der gesprochene Text zwei Minuten davor und danach (höchstens 6000 Zeichen). Nie die ganze Vorlesung lesen. Abschnitte gibt es noch nicht.",
+        annotations(
+            title = "Vorlesung lesen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn vorlesung_lesen(
+        &self,
+        Parameters(p): Parameters<VorlesungLesenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            w.vorlesung_lesen(
+                &p.vorlesung,
+                p.fach.as_deref(),
+                p.abschnitt.as_deref(),
+                p.marker.as_deref(),
+                p.sekunde.as_deref(),
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        name = "marker_erledigen",
+        description = "Hakt einen Marker einer Vorlesung ab (`erledigt: false` nimmt den Haken weg). Nur der Haken, nie Stufe, Karte oder Datei. Braucht die Freigabe; `trocken: true` prüft nur.",
+        annotations(
+            title = "Marker abhaken",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn marker_erledigen(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<MarkerErledigenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.marker_erledigen(&p.vorlesung, &p.marker, p.erledigt, &wunsch))
+            .await
     }
 
     #[tool(

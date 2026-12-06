@@ -140,7 +140,7 @@ fn zeit_lesen(s: &str) -> Option<u32> {
     (m < 60 && sek < 60).then(|| h * 3600 + m * 60 + sek)
 }
 
-fn zeit(s: u32) -> String {
+pub fn zeit(s: u32) -> String {
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
@@ -392,6 +392,26 @@ fn marker_aus(events: &[Event], vorlesung: Id) -> Vec<Marker> {
     let mut out: Vec<Marker> = stand.into_values().collect();
     out.sort_by_key(|m| (m.sekunde, m.id));
     out
+}
+
+/// The pieces that are spoken within `halb` seconds around `mitte`. A piece lasts from its start
+/// to the start of the next one (the last to the end), so a long piece that began earlier still
+/// counts when the window lies inside it.
+pub fn fenster(v: &Vorlesung, mitte: u32, halb: u32) -> Vec<Stueck> {
+    let von = mitte.saturating_sub(halb);
+    let bis = mitte.saturating_add(halb);
+    v.stuecke
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| {
+            let ende = v
+                .stuecke
+                .get(i + 1)
+                .map_or(v.dauer.max(s.sekunde), |n| n.sekunde);
+            s.sekunde <= bis && ende > von
+        })
+        .map(|(_, s)| s.clone())
+        .collect()
 }
 
 /// Path of the sound of a lecture in the app's data folder.
