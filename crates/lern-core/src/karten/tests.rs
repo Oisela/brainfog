@@ -1571,6 +1571,20 @@ fn a_card_without_the_mark_is_never_typed_in() {
     assert!(nein.is_err());
 }
 
+/// KB4: a typed answer counts as a review, so before the stage asks for it, it is refused and
+/// nothing is logged.
+#[test]
+fn a_marked_card_is_not_typed_in_before_its_stage() {
+    let f = fix(None);
+    let id = f.knoten("Hall", "formel", "eintippen: b\n", "$$a = b$$");
+    assert!(!f.karte(id).eintippen, "the plain question comes first");
+    let nein = eintippen_bewerten(&f.v, "S", &id.to_string(), "b", um("2026-11-10", "10:00"));
+    assert!(nein.is_err());
+    assert!(log::read_all(&f.v.path("reviews"))
+        .map(|p| p.events.is_empty())
+        .unwrap_or(true));
+}
+
 #[test]
 fn a_typed_answer_is_compared_without_case_spaces_dollars_or_a_full_stop() {
     let erwartet = vec!["1/n".to_string(), "2,5 eV".to_string()];

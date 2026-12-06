@@ -12,6 +12,13 @@ describe("Formeln", () => {
     }
   });
 
+  it("sets <=> as the arrow both ways, not ≤ and > (KB4)", () => {
+    const html = renderFormel("A <=> B", false);
+    expect(html).toContain("⇔");
+    expect(html).not.toContain("≤");
+    expect(html).not.toContain("&gt;");
+  });
+
   it("renders inline math", () => {
     const html = renderMarkdown("Die Masse $m = 1\\,\\mathrm{kg}$ hängt dran.");
     expect(html).toContain('class="katex"');
