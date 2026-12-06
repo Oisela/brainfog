@@ -472,6 +472,45 @@ fn nur_themen(plan: &mut ProbePlan, gewaehlt: &[String]) -> Result<(), KiProbeFe
     Ok(())
 }
 
+/// Characters of the script block, excerpts included: the prompt is sent with every attempt.
+const MAX_SKRIPT_ZEICHEN: usize = 6000;
+/// Characters of the excerpt of one section.
+const MAX_AUSZUG_ZEICHEN: usize = 500;
+
+/// The source a reading plan names (by title or file name, as the plan wrote it).
+fn quelle_id(quellen: &[(Id, String, String)], name: &str) -> Option<Id> {
+    let name = name.trim();
+    quellen
+        .iter()
+        .find(|(_, titel, datei)| titel == name || (!datei.is_empty() && datei == name))
+        .map(|(id, _, _)| *id)
+}
+
+/// The first page of `seiten` („17–25“, „17“) in the text of the source, in one line and cut to
+/// [`MAX_AUSZUG_ZEICHEN`]; `None` if the pages are not there. The plan counts pages as the script
+/// does, the text as the PDF: a script with front matter shows a few pages off, which the model
+/// can see from the heading it is told to match.
+fn auszug(text: &[crate::quelltext::SeitenText], seiten: &str) -> Option<String> {
+    let erste: u32 = seiten
+        .trim()
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    let s = text.iter().find(|s| s.seite == erste)?;
+    let eine_zeile = s.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if eine_zeile.is_empty() {
+        return None;
+    }
+    let mut aus: String = eine_zeile.chars().take(MAX_AUSZUG_ZEICHEN).collect();
+    if eine_zeile.chars().count() > MAX_AUSZUG_ZEICHEN {
+        aus.push('…');
+    }
+    Some(aus)
+}
+
 /// The sections of the script (reading plan) that no part of a past exam asks about, for the
 /// topics chosen (none chosen: all). Empty without a reading plan. Exams kept back do not count
 /// as asked: they would give away what they ask (`abdeckung` leaves them out).
@@ -493,6 +532,17 @@ fn skriptum_abschnitte(
         .map(|v| v.id.as_str())
         .collect();
     let mut t = String::new();
+    let quellen: Vec<(Id, String, String)> = objekte::list(vault, Typ::Quelle)?
+        .0
+        .iter()
+        .filter_map(|o| {
+            Some((
+                o.id()?,
+                o.titel().to_string(),
+                o.doc.get_str("datei").unwrap_or_default().to_string(),
+            ))
+        })
+        .collect();
     for ab in a.abschnitte.iter().filter(|ab| {
         !ab.themen.is_empty()
             && ab.themen.iter().all(|v| !gefragt.contains(v.id.as_str()))
@@ -510,6 +560,15 @@ fn skriptum_abschnitte(
             ab.titel,
             themen.join(", ")
         ));
+        // K4: a few lines of the text, so the model sees what the chapter is about and not only
+        // its title. Within a budget for the whole block; a source without text adds nothing.
+        if t.len() < MAX_SKRIPT_ZEICHEN {
+            let q = ab.quelle.as_deref().and_then(|q| quelle_id(&quellen, q));
+            let seiten = q.and_then(|id| crate::quelltext::seiten(vault, id).ok());
+            if let Some(a) = seiten.and_then(|s| auszug(&s, ab.seiten.as_deref()?)) {
+                t.push_str(&format!("  Auszug: {a}\n"));
+            }
+        }
     }
     if t.is_empty() {
         return Ok(t);
@@ -1340,5 +1399,35 @@ mod tests {
             k.contains("Form: schriftlich, 90 Minuten, 40 Punkte, fünf Rechenaufgaben"),
             "{k}"
         );
+    }
+
+    /// K4: the model gets the first lines of a section's page, not only its title.
+    #[test]
+    fn a_section_of_the_script_comes_with_the_start_of_its_page() {
+        use crate::quelltext::SeitenText;
+        let text = vec![
+            SeitenText {
+                seite: 17,
+                text: "Das elektrische Feld\n  einer Punktladung ".repeat(40),
+            },
+            SeitenText {
+                seite: 18,
+                text: "zweite Seite".into(),
+            },
+        ];
+        let a = auszug(&text, "17–25").unwrap();
+        assert!(
+            a.starts_with("Das elektrische Feld einer Punktladung"),
+            "{a}"
+        );
+        assert!(a.ends_with('…') && a.chars().count() <= MAX_AUSZUG_ZEICHEN + 1);
+        assert_eq!(auszug(&text, "S. 18").unwrap(), "zweite Seite");
+        assert_eq!(auszug(&text, "99"), None);
+        assert_eq!(auszug(&text, "ohne Zahl"), None);
+        let id = Id::new();
+        let q = vec![(id, "Skriptum".to_string(), "skript.pdf".to_string())];
+        assert_eq!(quelle_id(&q, " Skriptum "), Some(id));
+        assert_eq!(quelle_id(&q, "skript.pdf"), Some(id));
+        assert_eq!(quelle_id(&q, "andere"), None);
     }
 }
