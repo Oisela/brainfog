@@ -1139,6 +1139,8 @@ pub(crate) async fn elevenlabs(app: &tauri::AppHandle) -> Result<ElevenLabs, Str
 /// sentence ended in the live mode; the time to the first sound then goes to the log (LF1).
 #[cfg(feature = "sprache")]
 #[tauri::command]
+// A Tauri command takes its parameters one by one from the call.
+#[allow(clippy::too_many_arguments)]
 pub async fn stimme_sprich(
     app: tauri::AppHandle,
     app_state: State<'_, AppState>,
