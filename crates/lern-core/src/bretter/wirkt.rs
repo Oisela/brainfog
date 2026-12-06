@@ -42,15 +42,24 @@ fn tag(e: &Event) -> String {
         .unwrap_or_default()
 }
 
-/// What an element shows in a few words: its kind and its first title or text.
-fn inhalt(element: &serde_json::Map<String, Value>) -> String {
+/// What an element shows in a few words: its kind and its first title or text. An Erklärkachel
+/// (`art: tafel`, `ziel`) has no text of its own: it is named by the title of its tafel.
+fn inhalt(vault: &Vault, element: &serde_json::Map<String, Value>) -> String {
     let art = element
         .get("art")
         .and_then(Value::as_str)
         .unwrap_or("Kachel");
+    let tafel_titel = || {
+        let ziel = element.get("ziel").and_then(Value::as_str)?;
+        crate::tafeln::lesen(vault, ziel)
+            .ok()
+            .map(|i| i.tafel.titel)
+    };
     let text = ["titel", "text", "satz", "formel"]
         .iter()
         .find_map(|k| element.get(*k).and_then(Value::as_str))
+        .map(str::to_string)
+        .or_else(|| (art == "tafel").then(tafel_titel).flatten())
         .map(|t| t.chars().take(40).collect::<String>());
     match text {
         Some(t) => format!("{art} „{}“", t.trim()),
@@ -138,7 +147,7 @@ pub fn kacheln(vault: &Vault, thema_id: &str) -> Result<Vec<Holen>> {
             continue;
         };
         aus.push(Holen {
-            inhalt: inhalt(&l.element),
+            inhalt: inhalt(vault, &l.element),
             brett: b,
             kachel: k,
             grund,
@@ -331,6 +340,48 @@ mod tests {
             chrono::Local::now().format("%Y-%m-%d").to_string()
         );
         assert_eq!(angelegt_am(&v, &b1, "gibt-es-nicht"), None);
+    }
+
+    /// FX1, B6: an Erklärkachel is `{art: "tafel", ziel}` without a text of its own; the slip
+    /// names it by the title of its tafel, not just „tafel“.
+    #[test]
+    fn the_slip_names_an_erklaerkachel_by_the_title_of_its_tafel() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let neu = crate::tafeln::neu(
+            &v,
+            "Linienladung",
+            crate::tafeln::Quelle::Html("<p>Hallo</p>"),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&v, &neu).unwrap().id;
+        let brett = bretter::anlegen(&v, "Linsen", None, None, None).unwrap().id;
+        let kachel = Id::new().to_string();
+        bretter::anhaengen(
+            &v,
+            &brett,
+            json!({"art": "brett_lege", "wer": "tutor", "element":
+                {"art": "tafel", "id": kachel, "x": 0, "y": 0, "b": 300, "h": 200, "ziel": tafel}})
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+        log(&v, json!({"art": "wb_plan", "brett": brett, "thema": "T1"}));
+        log(
+            &v,
+            json!({"art": "wb_abschluss", "brett": brett, "ziel": "allein", "kachel": kachel,
+            "t": "2026-12-04T10:00:00+01:00"}),
+        );
+        let h = kacheln(&v, "T1").unwrap();
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert!(h[0].inhalt.contains("Linienladung"), "{}", h[0].inhalt);
     }
 
     #[test]

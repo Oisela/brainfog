@@ -24,6 +24,17 @@ pub struct BrettState {
     wache: Mutex<Option<(Wache, Option<AenderungsWache>)>>,
 }
 
+/// KW14, FX1 B5: how many forgotten topics the core has for tonight (the subject it chooses). The
+/// evening button shows only for more than none, and names the number.
+#[tauri::command]
+pub fn vergessen_anzahl(state: State<'_, AppState>) -> Result<usize, String> {
+    let vault = aktueller_vault(&state)?;
+    let heute = chrono::Local::now().date_naive();
+    bretter::vergessen::fach_waehlen(&vault, heute)
+        .map(|w| w.map_or(0, |(_, liste)| liste.len()))
+        .map_err(|e| e.to_string())
+}
+
 pub fn liste_von(state: &AppState) -> Result<Vec<BrettKopf>, String> {
     bretter::liste(&aktueller_vault(state)?).map_err(|e| e.to_string())
 }
@@ -400,6 +411,15 @@ pub async fn wb_ab_punkt(
         chrono::Local::now().fixed_offset(),
     )
     .map_err(|e| e.to_string())
+}
+
+/// KW12: what was on in today's lecture, ordered by the core (his answer, if he gave one).
+#[tauri::command]
+pub async fn vorlesung_heute(
+    state: State<'_, AppState>,
+) -> Result<bretter::vorlesung::VorlesungHeute, String> {
+    bretter::vorlesung::heute(&aktueller_vault(&state)?, chrono::Local::now().date_naive())
+        .map_err(|e| e.to_string())
 }
 
 /// KW3: his words on a board with a lesson. A command on the way („von der Zwei weiter“) moves the

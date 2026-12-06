@@ -6,7 +6,7 @@ import { Denkfeld } from "../lernen/Denkfeld";
 import { Markdown } from "../markdown/Markdown";
 import { useLernt } from "../pomodoro/lernt";
 import { useVault } from "../vault";
-import { nachNote, neueRunde, rundenTaste, waehle, wirkungSatz, type Runde } from "./ablauf";
+import { nachNote, neueRunde, rundeZahlen, rundenTaste, waehle, wirkungSatz, type Runde } from "./ablauf";
 import {
   kartenListe,
   tauriWiederholenApi,
@@ -27,7 +27,7 @@ type Lage =
   | { art: "leer"; heute: Heute }
   | { art: "fehler"; text: string }
   | { art: "laeuft"; heute: Heute }
-  | { art: "fertig"; satz: string; heute: Heute };
+  | { art: "fertig"; satz: string; zahlen: string; hakte: string | null; heute: Heute };
 
 interface Props {
   api?: WiederholenApi;
@@ -106,6 +106,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const [fehler, setFehler] = useState<string | null>(null);
   // The card is open for editing: the keys of the round rest, nothing about the round changes.
   const [bearbeite, setBearbeite] = useState(false);
+  /** UI6: „Verstehe ich nicht“ first says what it does; the way out is a second click, the way back one too. */
+  const [verstehe, setVerstehe] = useState(false);
   const [gespeichert, setGespeichert] = useState<Gespeichert | null>(null);
   // "Zum Verbessern": the open sentence (`null` closed) and the card already marked.
   const [grund, setGrund] = useState<string | null>(null);
@@ -179,6 +181,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
   useEffect(() => {
     if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
+    setVerstehe(false);
     setGespeichert(null);
     // After a long answer the next card must not start scrolled down.
     if (flaeche.current) flaeche.current.scrollTop = 0;
@@ -197,7 +200,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     }
     try {
       const wirkung = await api.beenden(id);
-      if (wirkung) setLage({ art: "fertig", satz: wirkungSatz(wirkung), heute: lage.heute });
+      if (wirkung) setLage({ art: "fertig", satz: wirkungSatz(wirkung), ...rundeZahlen(wirkung), heute: lage.heute });
       else geheZu("heute");
     } catch {
       // The reviews are in the log already; only the sentence is missing.
@@ -363,6 +366,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     else geheZu("tutor");
   }
 
+
   function weiter() {
     if (runde.phase === "frage") setRunde((r) => ({ ...r, phase: "antwort" }));
     else if (runde.phase === "optionen") pruefe();
@@ -512,6 +516,12 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           <p className="karte-frage" data-testid="wirkung">
             {lage.satz}
           </p>
+          {lage.zahlen && <p data-testid="zahlen">{lage.zahlen}</p>}
+          {lage.hakte && (
+            <p className="gedaempft" data-testid="hakte">
+              {lage.hakte}
+            </p>
+          )}
           {lage.heute.rueckstand && (
             <p className="gedaempft klein">Der Rest verteilt sich auf die nächsten Tage.</p>
           )}
@@ -538,6 +548,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           <span className="etikett">
             {karte.thema_titel ? `${karte.thema_titel} · ` : ""}
             {ARTEN[karte.art]}
+            {karte.optionen.length > 0 && !karte.luecke && !karte.eintippen ? " · Multiple Choice" : ""}
+            {karte.stichworte_zuerst ? " · erst Stichworte" : ""}
             {karte.luecke ? " · Lückentext" : ""}
             {karte.eintippen ? " · Eintippen" : ""}
           </span>
@@ -546,7 +558,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
               <button
                 className="verweis klein"
                 title={karte.thema ? "Zum Lernpfad des Themas" : "Zum Tutor"}
-                onClick={nichtVerstanden}
+                onClick={() => setVerstehe(true)}
               >
                 Verstehe ich nicht
               </button>
@@ -560,6 +572,21 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           )}
         </header>
 
+        {verstehe && !bearbeite && (
+          <div className="karte-gespeichert klein" role="status" data-testid="verstehe">
+            <span>
+              {karte.thema
+                ? `Wir schauen uns „${karte.thema_titel ?? "das Thema"}“ an. Du verlässt die Runde, die Karte bleibt für die nächste fällig.`
+                : "Wir gehen zum Tutor. Du verlässt die Runde, die Karte bleibt für die nächste fällig."}
+            </span>
+            <button className="primaer" onClick={nichtVerstanden}>
+              {karte.thema ? "Zum Lernpfad" : "Zum Tutor"}
+            </button>
+            <button className="verweis" onClick={() => setVerstehe(false)}>
+              Zurück zu den Karten
+            </button>
+          </div>
+        )}
         {bearbeite && (
           <KartenEditor api={api} karte={karte.id} onGespeichert={nachSpeichern} onSchliessen={schliesseEditor} />
         )}

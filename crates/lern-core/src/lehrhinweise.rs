@@ -108,6 +108,8 @@ pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
     // Per whiteboard: the topic of its latest plan and the point it is at.
     let mut stand: HashMap<String, (Option<String>, u64)> = HashMap::new();
     let mut gefunden: HashMap<String, Vec<String>> = HashMap::new();
+    // Per board and tile: the point it first lay at.
+    let mut punkt_von: HashMap<(String, String), u64> = HashMap::new();
     let tag = |e: &crate::log::Event| {
         let t = e.get("t").and_then(Value::as_str)?;
         let t = DateTime::parse_from_rfc3339(t).ok()?;
@@ -138,7 +140,27 @@ pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
                 let frage: String = frage.chars().take(MAX_FRAGE_ZEICHEN).collect();
                 format!("Frage {nummer}: „{}“", frage.trim())
             }
-            "wb_ueberarbeite" => format!("Punkt {} neu gezeichnet", eintrag.1 + 1),
+            "wb_block" => {
+                // The point a tile first lay at: he can redraw any tile, not only the latest.
+                if let Some(id) = e
+                    .get("kacheln")
+                    .and_then(|k| k.get(0))
+                    .and_then(Value::as_str)
+                {
+                    punkt_von
+                        .entry((brett.to_string(), id.to_string()))
+                        .or_insert(eintrag.1);
+                }
+                continue;
+            }
+            "wb_ueberarbeite" => {
+                let kachel = e.get("kachel").and_then(Value::as_str).unwrap_or_default();
+                let punkt = punkt_von
+                    .get(&(brett.to_string(), kachel.to_string()))
+                    .copied()
+                    .unwrap_or(eintrag.1);
+                format!("Punkt {} neu gezeichnet", punkt + 1)
+            }
             _ => continue,
         };
         if let Some(thema) = &eintrag.0 {
@@ -620,6 +642,38 @@ mod tests {
         let z = hakte_zeile(&v, "T1").unwrap();
         assert_eq!(z.matches("Punkt 2").count(), 3, "{z}");
         assert!(!z.contains("Frage"), "{z}");
+    }
+
+    /// FX1, B7: a redrawn tile is named by the point it lay at, not the point the lesson is at now.
+    #[test]
+    fn a_redrawn_tile_is_named_by_its_own_point() {
+        let (_d, v) = vault();
+        let schreibe = |e: serde_json::Value| {
+            let serde_json::Value::Object(m) = e else {
+                panic!()
+            };
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        };
+        schreibe(
+            json!({"art": "wb_plan", "brett": "b1", "thema": "T1", "t": "2026-12-01T10:00:00+01:00"}),
+        );
+        schreibe(
+            json!({"art": "wb_schritt", "brett": "b1", "schritt": 1, "t": "2026-12-01T10:01:00+01:00"}),
+        );
+        schreibe(
+            json!({"art": "wb_block", "brett": "b1", "kacheln": ["k2"], "schritte": [], "t": "2026-12-01T10:02:00+01:00"}),
+        );
+        // The lesson went on to point 4; tile k2 (point 2) is redrawn now.
+        schreibe(
+            json!({"art": "wb_schritt", "brett": "b1", "schritt": 3, "t": "2026-12-01T10:03:00+01:00"}),
+        );
+        schreibe(
+            json!({"art": "wb_ueberarbeite", "brett": "b1", "kachel": "k2", "t": "2026-12-02T10:00:00+01:00"}),
+        );
+        assert_eq!(
+            hakte_zeile(&v, "T1").unwrap(),
+            "Punkt 2 neu gezeichnet (2. 12.)"
+        );
     }
 
     /// KW8: the line „Hakte“ rides in the pre-lesson hints of a topic that has caught before.

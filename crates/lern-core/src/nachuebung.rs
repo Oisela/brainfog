@@ -145,11 +145,13 @@ struct Wahl {
     ansatz: bool,
 }
 
-/// The topic of a part: a `themen` entry, else the topic of its first lesson.
-fn thema_von(vault: &Vault, t: &Teilaufgabe) -> Option<Id> {
+/// The topic of a part: a `themen` entry (its ID, or its title in the subject of the exam, as
+/// `docs/format/abdeckung.md` allows), else the topic of its first lesson.
+fn thema_von(vault: &Vault, fach: Option<Id>, t: &Teilaufgabe) -> Option<Id> {
     t.themen
         .iter()
         .find_map(|x| x.trim().parse::<Id>().ok())
+        .or_else(|| thema_nach_titel(vault, fach, &t.themen))
         .or_else(|| {
             t.lektionen.iter().find_map(|l| {
                 let o = objekte::find(vault, l.parse().ok()?).ok()??;
@@ -158,7 +160,30 @@ fn thema_von(vault: &Vault, t: &Teilaufgabe) -> Option<Id> {
         })
 }
 
-fn waehle(vault: &Vault, jetzt: DateTime<FixedOffset>, t: &Teilaufgabe) -> Result<Wahl> {
+/// The first `themen` entry that is the title of a topic of the subject (any subject if the exam
+/// names none), compared without regard to case.
+fn thema_nach_titel(vault: &Vault, fach: Option<Id>, titel: &[String]) -> Option<Id> {
+    let heute = chrono::Local::now().date_naive();
+    let u = uebersicht::faecher(vault, heute).ok()?;
+    let fach = fach.map(|f| f.to_string());
+    u.faecher
+        .iter()
+        .filter(|f| fach.as_ref().is_none_or(|g| *g == f.id))
+        .flat_map(|f| f.themen.iter())
+        .find(|th| {
+            titel
+                .iter()
+                .any(|x| x.trim().eq_ignore_ascii_case(th.titel.trim()))
+        })
+        .and_then(|th| th.id.parse().ok())
+}
+
+fn waehle(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    fach: Option<Id>,
+    t: &Teilaufgabe,
+) -> Result<Wahl> {
     let nichts = || {
         Error::Rejected(
             "In der Karten-Kette ist zu dieser Aufgabenart gerade nichts dran: keine Variante \
@@ -166,7 +191,7 @@ fn waehle(vault: &Vault, jetzt: DateTime<FixedOffset>, t: &Teilaufgabe) -> Resul
                 .into(),
         )
     };
-    let thema = thema_von(vault, t).ok_or_else(|| {
+    let thema = thema_von(vault, fach, t).ok_or_else(|| {
         Error::Rejected("Zu dieser Teilaufgabe ist kein Thema hinterlegt.".into())
     })?;
     let kette = steuerung::kette(vault, jetzt, thema)?;
@@ -253,7 +278,7 @@ fn auftrag_aus(
     let (wahl, brett) = match offener_auftrag(events, probe, nr) {
         Some(offen) => offen,
         None => {
-            let wahl = waehle(vault, jetzt, teil_von(p, nr)?)?;
+            let wahl = waehle(vault, jetzt, p.fach, teil_von(p, nr)?)?;
             let brett = if wahl.ansatz {
                 Some(bretter::anlegen(vault, "Nachübung", None, None, None)?.id)
             } else {
@@ -338,7 +363,7 @@ fn bewerten_aus(
     }
     let wahl = match offener_auftrag(events, probe, nr) {
         Some((wahl, _)) => wahl,
-        None => waehle(vault, jetzt, teil_von(p, nr)?)?,
+        None => waehle(vault, jetzt, p.fach, teil_von(p, nr)?)?,
     };
     steuerung::kette_urteil(
         vault,

@@ -1261,6 +1261,25 @@ pub(crate) fn reviews(vault: &Vault) -> Result<std::sync::Arc<log::LogRead>> {
     zuruecksetzen::lesen(vault, LOG_DIR, Sicht::Lernstand)
 }
 
+/// Per topic (its ID) the last day any card of it was reviewed: the cards the app shows under the
+/// topic, with the day of their last review (FX1, B5: a topic drilled with cards is not forgotten).
+pub(crate) fn letzte_wiederholung_je_thema(
+    vault: &Vault,
+    heute: NaiveDate,
+) -> Result<BTreeMap<String, NaiveDate>> {
+    let stand = stand(vault)?;
+    let (eintraege, _) = alle_eintraege(vault, heute)?;
+    let mut je_thema: BTreeMap<String, NaiveDate> = BTreeMap::new();
+    for e in eintraege {
+        let (Some(thema), Some(s)) = (e.karte.thema, stand.get(&e.karte.id)) else {
+            continue;
+        };
+        let d = je_thema.entry(thema).or_insert(s.letzte);
+        *d = (*d).max(s.letzte);
+    }
+    Ok(je_thema)
+}
+
 /// The state of every reviewed card, computed from `reviews/`.
 pub fn stand(vault: &Vault) -> Result<BTreeMap<String, KartenStand>> {
     Ok(stand_berechnen(&reviews(vault)?.events))
@@ -1893,7 +1912,16 @@ pub struct SitzungsWirkung {
     pub karten: u32,
     /// Median of the days the cards hold now, at their target retention.
     pub haelt_tage: u32,
+    /// UI6: how the round went, by the last grade of each card in it: 3 or 4, 2, 1.
+    pub gewusst: u32,
+    pub muehe: u32,
+    pub nicht_gewusst: u32,
+    /// The topics of the cards that were not known, each once, at most [`MAX_HAKTE`].
+    pub hakte: Vec<String>,
 }
+
+/// Topics named at the end of a round as „what caught“.
+const MAX_HAKTE: usize = 3;
 
 /// Closes a round. `None` if no card was reviewed.
 pub fn sitzung_beenden(
@@ -1919,6 +1947,20 @@ pub fn sitzung_beenden(
     if karten.is_empty() {
         return Ok(None);
     }
+    // The last grade of each card in this round (a „war doch richtig“ after a typed answer counts).
+    let mut letzte: BTreeMap<&str, u64> = BTreeMap::new();
+    for e in &events.events {
+        if e.get("art").and_then(Value::as_str) == Some("review")
+            && e.get("sitzung").and_then(Value::as_str) == Some(sitzung)
+        {
+            if let (Some(k), Some(n)) = (
+                e.get("karte").and_then(Value::as_str),
+                e.get("note").and_then(Value::as_u64),
+            ) {
+                letzte.insert(k, n);
+            }
+        }
+    }
     let stand = stand_berechnen(&events.events);
     let (eintraege, umfeld) = alle_eintraege(vault, jetzt.date_naive())?;
     let nach_id: BTreeMap<&str, &Eintrag> =
@@ -1938,9 +1980,24 @@ pub fn sitzung_beenden(
         })
         .collect();
     tage.sort_unstable();
+    let zaehle = |ok: fn(u64) -> bool| {
+        u32::try_from(letzte.values().filter(|n| ok(**n)).count()).unwrap_or(u32::MAX)
+    };
+    let mut hakte: Vec<String> = Vec::new();
+    for (k, _) in letzte.iter().filter(|(_, n)| **n == 1) {
+        let titel = nach_id.get(k).and_then(|e| e.karte.thema_titel.clone());
+        if let Some(t) = titel.filter(|t| !hakte.contains(t)) {
+            hakte.push(t);
+        }
+    }
+    hakte.truncate(MAX_HAKTE);
     Ok(Some(SitzungsWirkung {
         karten: u32::try_from(karten.len()).unwrap_or(u32::MAX),
         haelt_tage: tage.get(tage.len() / 2).copied().unwrap_or(0),
+        gewusst: zaehle(|n| n >= 3),
+        muehe: zaehle(|n| n == 2),
+        nicht_gewusst: zaehle(|n| n == 1),
+        hakte,
     }))
 }
 

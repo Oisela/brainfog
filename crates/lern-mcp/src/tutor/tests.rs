@@ -2845,6 +2845,17 @@ fn a_tile_for_his_question_lies_beside_the_main_tile_with_number_colour_and_line
 /// and numbered; it is the `wb_frage`'s card (`frage`), so it is answered and judged as one.
 #[test]
 fn a_check_question_in_a_lesson_lies_as_a_card_beside_its_tile() {
+    check_question_lies_as_a_card(true);
+}
+
+/// FX1, B1: the tutor is told to name the tile only in `nachsehen`, so a question without its own
+/// `kachel` lies as a card too, beside the tile `nachsehen` names.
+#[test]
+fn a_check_question_without_kachel_takes_it_from_nachsehen() {
+    check_question_lies_as_a_card(false);
+}
+
+fn check_question_lies_as_a_card(mit_kachel: bool) {
     let (_d, w) = beispiel();
     w.vault().set_device("pc").unwrap();
     let v = w.vault();
@@ -2869,13 +2880,15 @@ fn a_check_question_in_a_lesson_lies_as_a_card_beside_its_tile() {
     );
     assert!(!e.fehler, "{}", e.text);
     let haupt = parse(&e.text)["elemente"][0].as_str().unwrap().to_string();
-    let e = rufe(
-        &mut k,
-        "frage_stellen",
-        json!({"brett": brett, "text": "Was läuft mit $v_p$?", "form": "kontrollfrage", "kachel": haupt,
-            "optionen": [{"text": "die Phase"}, {"text": "das Paket"}], "richtig": 0,
-            "nachsehen": {"kachel": haupt}}),
-    );
+    let e = rufe(&mut k, "frage_stellen", {
+        let mut a = json!({"brett": brett, "text": "Was läuft mit $v_p$?", "form": "kontrollfrage",
+                "optionen": [{"text": "die Phase"}, {"text": "das Paket"}], "richtig": 0,
+                "nachsehen": {"kachel": haupt}});
+        if mit_kachel {
+            a["kachel"] = json!(haupt);
+        }
+        a
+    });
     assert!(!e.fehler, "{}", e.text);
     assert!(parse(&e.text)["hinweis"]
         .as_str()

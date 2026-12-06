@@ -2492,6 +2492,7 @@ pub mod vergessen;
 pub mod vorab;
 pub mod vorbereitung;
 pub mod vorlagen;
+pub mod vorlesung;
 pub mod whiteboards;
 pub mod wirkt;
 pub mod zettel;

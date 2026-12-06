@@ -1,0 +1,53 @@
+import { useEffect, useState } from "react";
+import { vorlesungHeute } from "../api";
+import type { VorlesungHeute as Daten } from "../../../typen/VorlesungHeute";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import { useNachVerlauf } from "./nachVerlauf";
+
+/** KW12: what the button asks the tutor when he has not been told yet; he asks, he does not guess. */
+export const VORLESUNG_FRAGE = "Was war heute in der Vorlesung dran? Frag mich kurz, welche Themen, und ordne es mit `vorlesung_heute` ein.";
+
+const kontext = (fach: string | null) => ({ ansicht: "heute" as const, fach, blatt: null, brett: null, datei: null, stift: null });
+
+/**
+ * KW12, evening on Home: today's lecture as the core ordered it, at most three points with one
+ * line each. A click starts the lesson on it; without his answer the card only asks. Shows
+ * nothing when the core has nothing to say (no answer needed that day, or an error).
+ */
+export function VorlesungHeute() {
+  const [daten, setDaten] = useState<Daten | null>(null);
+  const laden = () => {
+    void (async () => vorlesungHeute())().then(setDaten, () => setDaten(null));
+  };
+  useEffect(laden, []);
+  useNachVerlauf(laden);
+  if (!daten) return null;
+  if (!daten.gesagt) {
+    return (
+      <div className="heute-vorlesung" data-testid="vorlesung-heute">
+        <p>Was war heute in der Vorlesung dran?</p>
+        <button type="button" className="heute-schluss-knopf" onClick={() => void freiSteuerung.frage(VORLESUNG_FRAGE, kontext(null))}>
+          Dem Tutor sagen
+        </button>
+      </div>
+    );
+  }
+  if (daten.punkte.length === 0) return null;
+  return (
+    <div className="heute-vorlesung" data-testid="vorlesung-heute">
+      <p>Heute in der Vorlesung</p>
+      <ul>
+        {daten.punkte.map((p) => (
+          <li key={p.thema}>
+            <span>
+              <strong>{p.titel}</strong>: {p.zeile}
+            </span>
+            <button type="button" className="heute-schluss-knopf" onClick={() => void freiSteuerung.frage(`Starte die Lektion zu „${p.titel}“.`, kontext(p.fach))}>
+              Lektion starten
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
