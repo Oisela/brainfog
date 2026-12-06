@@ -25,7 +25,7 @@ fn every_state_is_there() {
     // Lessons: one finished, one halfway (where "Heute" goes on), one never begun.
     let sitzungen = log::read_all(&v.path("sitzungen")).unwrap().events;
     let lektionen = objekte::list(&v, Typ::Lektion).unwrap().0;
-    assert_eq!(lektionen.len(), 5);
+    assert_eq!(lektionen.len(), 7);
     let kurz = lektionen
         .iter()
         .find(|l| l.titel().contains("Skript-Auszug"))
@@ -43,7 +43,7 @@ fn every_state_is_there() {
             .iter()
             .filter(|l| !begonnen(l.id().unwrap().to_string()))
             .count(),
-        3
+        5
     );
     let weiter = heute::heute(&v, jetzt).unwrap().weiter.unwrap();
     assert!(weiter.nummer > 1 && weiter.nummer < weiter.schritte);
@@ -704,6 +704,35 @@ fn states_of_0820() {
             .count(),
         2
     );
+    // UI2: one past exam is like a real one: a PDF with two tasks, each with its cut-out and a
+    // linked task lesson that carries task text and solution, so the self-correction has both.
+    let qm_ordner = crate::uebersicht::fach_verzeichnis(&v, &qm_fach.unwrap().to_string())
+        .unwrap()
+        .unwrap();
+    let geladen = crate::altpruefung::lade_fach(&qm_ordner).unwrap().0;
+    let echt = geladen
+        .iter()
+        .find(|p| p.titel.contains("vor drei Jahren"))
+        .unwrap();
+    assert_eq!(echt.teilaufgaben.len(), 2);
+    for t in &echt.teilaufgaben {
+        assert!(
+            t.ausschnitt.is_some(),
+            "Teilaufgabe {} hat keinen Ausschnitt",
+            t.nr
+        );
+        assert!(t
+            .link
+            .as_deref()
+            .is_some_and(|l| l.starts_with("qm-klausur-test.pdf")));
+        assert_eq!(t.altaufgaben.len(), 1);
+        assert!(!t.altaufgaben[0].aufgabe.is_empty());
+        assert!(t.altaufgaben[0]
+            .loesung
+            .as_deref()
+            .is_some_and(|l| !l.is_empty()));
+    }
+    assert!(v.path("quellen/dateien/qm-klausur-test.pdf").is_file());
     assert!(alt
         .iter()
         .any(|p| p.prof.as_deref() == Some("Testprüfer Anders")));

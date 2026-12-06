@@ -54,7 +54,8 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 | `art` | Felder | Wann |
 |---|---|---|
 | `schreib_sitzung` | `notiz`, `dauer_s`, `woerter_vorher`, `woerter_nachher`, `stufe` | beim Schließen eines Texts. `stufe` ist `aus`, `woerter` oder `saetze`, die zuletzt eingestellte. |
-| `schreibfehler` | `notiz`, `falsch`, `richtig`, `versuche`, `loesung_gezeigt` | wenn eine Marke der Rechtschreibung gelöst ist. `versuche` ≥ 1 zählt die Bestätigungen bis zur richtigen Schreibung, `loesung_gezeigt` ist `true`, wenn die Lösung dastand. |
+| `schreibfehler` | `notiz`, `falsch`, `richtig`, `versuche`, `loesung_gezeigt`, `schnell`? | wenn eine Marke der Rechtschreibung gelöst ist. `versuche` ≥ 1 zählt die Bestätigungen bis zur richtigen Schreibung, `loesung_gezeigt` ist `true`, wenn die Lösung dastand. `schnell: true` (seit 0.8.31): Der Coach hat das Wort in der Stufe „Schnell“ selbst verbessert; fehlt es, war es seine Hand. |
+| `schnell_an` | `notiz` | er hat die Stufe „Schnell“ für diesen Text eingeschaltet (seit 0.8.31): Ab hier setzt der Coach seine Lösungen selbst ein. |
 | `ueberdacht` | `notiz`, `anmerkungen`, `vorschlaege`, `angenommen`, `abgelehnt`, `selbst_geloest` | nach einem Durchgang „Überdenken“, wenn der Text geschlossen oder neu überdacht wird. Alles ganze Zahlen ≥ 0. |
 | `auftrag_geprueft` | `notiz`, `auftrag`, `erfuellt`, `offen`, `unklar`, `punkte`, `stand` | nach „Überdenken“ mit Auftrag. `auftrag` ist die ID der Auftrag-Datei, die drei Zahlen zählen die Punkte in `punkte` (nur die inhaltlichen; Wörter und Termin zählt die App, nie die KI). `punkte` ist eine Liste `{punkt, stand, frage?}`: `punkt` der Text des Punkts, `stand` `erfuellt`, `offen` oder `unklar`, `frage` die kurze Frage des Coachs. `stand` ist der Stand des Texts, den die KI gelesen hat (wie ihn `notizen` beim Lesen liefert): Ein Urteil gehört zu einer Fassung des Texts. |
 | `wort_vorschlag` | `notiz`, `wort`, `angenommen` | Ja (`true`) oder Nein (`false`) zu einem Wort, das die Stufe „Sätze“ an einen anderen Platz im Satz schieben würde (seit 0.8.31), in jeder Stufe, nicht nur in „Überdenken“. |
@@ -69,7 +70,7 @@ Logs nach Regel 6: `schreiben/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüss
 ### Nur gerechnet (Regel 7)
 Wörter und Punkttexte werden verglichen, nachdem sie getrimmt und in Unicode-NFC gebracht sind (wie die Wortliste). Haben zwei Ereignisse dasselbe `t`, gilt die spätere Zeile im Log.
 - **Eigene Wörter:** je `wort` (verglichen wie oben) gilt das jüngste Ereignis nach `t`; ist es `eigenes_wort`, ist das Wort eigenes. Als Log statt als Datei, damit zwei Geräte beim Sync nie dieselbe Datei ändern.
-- **Wörter zum Üben:** je Paar `falsch` → `richtig` die Zahl der `schreibfehler` und wie viele davon mit `loesung_gezeigt`.
+- **Wörter zum Üben:** je Paar `falsch` → `richtig` die Zahl der `schreibfehler` und wie viele davon mit `loesung_gezeigt`. Zeilen mit `schnell: true` zählen getrennt (`schnell`), nicht in dieser Zahl.
 - **Stand des Auftrags:** je Punkt das jüngste `auftrag_geprueft` desselben `auftrag`, in dem der Punkt mit genau diesem Text vorkommt. Ein Punkt ohne solches Ereignis ist ungeprüft. Ist der Text seit dem Urteil geändert (anderer `stand`), bleibt das Urteil stehen, gilt aber als veraltet, bis neu überdacht wird. Der Punkt mit den Wörtern kommt immer aus dem Zählen, nie aus dem Log.
 - **Zuletzt geöffnet:** die Texte der jüngsten `schreib_sitzung`, neueste zuerst.
 
@@ -78,14 +79,17 @@ Unbekannte Felder und Arten werden übergangen. Eine kaputte Zeile kostet nur si
 ## KI-Aufrufe
 Wie jeder bezahlte Aufruf in `ausgaben/` (`art: "ki"`, siehe `docs/FORMAT.md`), mit eigenem `zweck` je Aufrufart:
 - `schreiben_woerter`: unbekannte Wörter freigeben oder richtig schreiben.
-- `schreiben_satz`: ein fertiger Satz in der Stufe „Sätze“.
+- `schreiben_satz`: ein fertiger Satz in der Stufe „Sätze“; in der Stufe „Schnell“ mit eigener Anweisung (`schreiben-schnell.md`), die zusätzlich `klar` kennt: eine klarere Fassung einer holprigen Stelle in seinen Worten. Der Kern nimmt sie nur, wenn sie nicht die Stelle selbst ist und höchstens etwa doppelt so lang (wie die Fassung bei „Überdenken“).
 - `schreiben_ueberdenken`: „Überdenken“, der ganze Text mit Auftrag.
 - `schreiben_punkte`: „Punkte vorschlagen“ aus dem Aufgabentext.
 
-Gebaut in `lern_core::schreiben::aufrufe` (was das Modell sieht, Prüfung der Antwort) und `lern-ki-http` (`schreiben.rs`, Aufruf und Kosten). Die Anweisungen liegen als Dateien in `crates/lern-core/src/ki/` (`schreiben-woerter.md`, `-satz.md`, `-ueberdenken.md`, `-punkte.md`); eine Datei `prompts/tutor/<name>.md` im Vault ersetzt sie. Je Aufruf ein Werkzeug mit fester Antwortform, `tool_choice: auto`.
+Gebaut in `lern_core::schreiben::aufrufe` (was das Modell sieht, Prüfung der Antwort) und `lern-ki-http` (`schreiben.rs`, Aufruf und Kosten). Die Anweisungen liegen als Dateien in `crates/lern-core/src/ki/` (`schreiben-woerter.md`, `-satz.md`, `-schnell.md`, `-ueberdenken.md`, `-punkte.md`); eine Datei `prompts/tutor/<name>.md` im Vault ersetzt sie. Je Aufruf ein Werkzeug mit fester Antwortform, `tool_choice: auto`.
 - **Code vor KI:** Das Modell nennt nur Textstellen und Worte. Die Stelle (UTF-16 im Satz oder im Text), das Zählen, die Menge und die Form prüft der Kern. Was sich nicht im Text finden lässt (Stelle, Satz, Punkt des Auftrags), wird verworfen; eine Stelle muss im Satz oder Text genau einmal stehen, sonst weiß der Kern nicht, welche gemeint ist, nicht die Antwort. Ein Urteil über einen Punkt kommt nur für Punkte, die der Auftrag hat; ein erfüllter Punkt hat nie eine Frage. Die Wortzahl zählt der Kern, nie die KI.
 - **Grenzen je Aufruf:** höchstens 60 Wörter, 6 Funde je Satz, 20 Anmerkungen, 5 Verschiebungen (zwei verschiedene ganze Sätze, die die Reihenfolge wirklich ändern), 10 Punkte, ein Text bis 60 000 Zeichen.
 - Passt die Antwort nicht, ist der Aufruf trotzdem bezahlt und die Meldung nennt die Kosten. Es gibt keinen zweiten Versuch von allein; ob ein Satz noch einmal gefragt wird, entscheidet die App (ein unveränderter Satz nie).
+
+## Stufe „Schnell“ (0.8.31, SW2)
+Die vierte Taste der Coach-Zeile, nur per Klick für den offenen Text, nie Stufe beim Öffnen. Der Coach prüft wie in „Sätze“ (dazu `klar`) und setzt nach einer Pause von 2 s jede Marke mit Lösung selbst ein, jede als eigener Schritt für Strg+Z. Nicht eingesetzt werden: die Stelle am Cursor, Wortverschiebungen (sie bleiben Ja/Nein), was der Coach schon geändert hat, und eine Änderung, die er schon einmal gemacht hat (nach Strg+Z bleibt sie eine gewöhnliche Marke). Eingesetztes ist fein unterpunktet. Die Sätze, die eine Stufe schon gefragt hat, gelten für beide Stufen; ein Satz wird nicht neu gefragt, weil die Stufe wechselt.
 
 ## Einstellungen
 Sprungtaste, Hinweis beim Sprung, Stufe beim Öffnen, „Unbekannte Wörter an die KI“ und ß oder ss gelten je Gerät und liegen im Speicher der App, nicht im Vault. Nur die eigenen Wörter liegen im Vault (oben), damit sie auf jedem Gerät gelten.

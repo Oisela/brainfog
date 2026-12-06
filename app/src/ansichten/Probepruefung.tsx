@@ -33,7 +33,7 @@ import type { ProbeZiel } from "./Altpruefungen";
 import { KorrekturTutor } from "./KorrekturTutor";
 import { Nachuebung } from "./Nachuebung";
 import { PdfFenster, type PdfSprung } from "./PdfFenster";
-import { mitAusschnitt, ProbeAusschnitte, type TeilOrt } from "./ProbeAusschnitt";
+import { AusschnittBild, mitAusschnitt, ProbeAusschnitte, type TeilOrt } from "./ProbeAusschnitt";
 import { Ablauf, Erlaubt, merkeAblaufGesehen, PdfHinweis } from "./ProbeStart";
 import {
   brauchtErwartung,
@@ -196,6 +196,36 @@ function TeileNebenPdf({
   );
 }
 
+/**
+ * The task of a part for the self-correction (UI2): its cut-out of the exam PDF where there is
+ * one, else the task text of its linked lessons, else where the sheet is. Open, because the
+ * correction reads the task next to the points.
+ */
+function Angabe({ teil, ort, blatt }: { teil: Teilaufgabe | undefined; ort: TeilOrt | undefined; blatt: string | null }) {
+  if (!teil) return null;
+  const texte = teil.altaufgaben ?? [];
+  const bild = ort && teil.ausschnitt ? <AusschnittBild ort={ort} bereich={teil.ausschnitt} nr={teil.nr} /> : null;
+  if (!bild && texte.length === 0 && !(teil.link ?? blatt)) return null;
+  return (
+    <details className="probe-text korrektur-angabe" open>
+      <summary>Aufgabe</summary>
+      <div className="probe-text-inhalt">
+        {bild}
+        {!bild &&
+          texte.map((a) => (
+            <div key={a.lektion} className="stapel">
+              {a.bilder?.map((b, i) => (
+                <Abbildung key={i} pfad={b.pfad} text={b.text} />
+              ))}
+              <Markdown text={a.aufgabe} />
+            </div>
+          ))}
+        {!bild && texte.length === 0 && <p className="gedaempft klein">Aufgabenblatt: {teil.link ?? blatt}</p>}
+      </div>
+    </details>
+  );
+}
+
 /** The solutions of a part's linked lessons, folded, for the self-correction. */
 function Loesungen({ teil }: { teil: Teilaufgabe | undefined }) {
   const texte = (teil?.altaufgaben ?? []).filter((a) => a.loesung);
@@ -227,11 +257,17 @@ function KorrekturZeile({
   onGespeichert,
   mitTutor,
   vorschlag,
+  ort,
+  blatt,
 }: {
   probe: string;
   teil: TeilErgebnis;
-  /** The part as the exam list knows it: title and linked solutions. */
+  /** The part as the exam list knows it: title, task and linked solutions. */
   daten: Teilaufgabe | undefined;
+  /** Where the part's PDF lies on this device, for its cut-out. */
+  ort?: TeilOrt;
+  /** The exam's own sheet link, when the part has none. */
+  blatt: string | null;
   eingabe: (el: HTMLInputElement | null) => void;
   onGespeichert: () => void;
   /** A key is there: the part can go to the tutor. */
@@ -358,6 +394,7 @@ function KorrekturZeile({
           {teil.tutor_punkte != null ? `Vom Tutor vorgeschlagen: ${zahlText(teil.tutor_punkte)}` : "Nach einem Vorschlag des Tutors"}
         </span>
       )}
+      <Angabe teil={daten} ort={ort} blatt={blatt} />
       <Loesungen teil={daten} />
       {mitTutor && <KorrekturTutor probe={probe} nr={teil.nr} start={vorschlag} onUebernehmen={uebernehme} />}
     </li>
@@ -932,6 +969,8 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                         probe={auswertung.probe}
                         teil={t}
                         daten={teile?.find((x) => x.nr === t.nr)}
+                        ort={teilSeiten.get(t.nr)}
+                        blatt={blattLink}
                         mitTutor={mitTutor}
                         vorschlag={vorschlaege.find((v) => v.nr === t.nr) ?? null}
                         eingabe={(el) => {

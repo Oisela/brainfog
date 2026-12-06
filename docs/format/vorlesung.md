@@ -41,6 +41,26 @@ Nummer und Titel schlägt Code vor (`vorlesung::vorschlag`): die höchste Nummer
 ## Text
 Der Rumpf ist der Text in Stücken. Ein Stück beginnt mit seiner Startsekunde als `[h:mm:ss]` am Zeilenanfang; Folgezeilen ohne Zeit gehören zum Stück davor. Die Startsekunden steigen streng und liegen höchstens bei `dauer`. Ein leerer Rumpf heißt: noch kein Text.
 
+## Abschnitte (VL9)
+Nach dem Text teilt ein günstiges Modell die Vorlesung einmal in Abschnitte. Das Ergebnis steht im Kopf der Datei, Code prüft es (`vorlesung::abschnitte`):
+
+```yaml
+abschnitte:
+- sekunde: 0
+  titel: Einstieg
+  themen: [01M6…]
+- sekunde: 600
+kandidaten:
+- art: pruefungsinfo
+  sekunde: 3000
+  text: Linsengleichung kommt dran.
+```
+
+- `abschnitte`: höchstens 15, Startsekunden steigen streng, der erste beginnt bei 0, keine liegt nach `dauer`. `titel` fehlt bei Abschnitten ohne Modell. `themen`: IDs von Themen desselben Fachs; was es nicht gibt, verwirft Code.
+- `kandidaten`: Vorschläge für Prüfungsinfos (`pruefungsinfo`) und Todos (`todo`) mit Stelle und einem Satz. Erst Alessio bestätigt sie.
+- Ohne Modell, ohne Budget oder ohne brauchbare Antwort gibt es Abschnitte alle 10 Minuten ohne Titel (bei langen Vorlesungen so, dass es nicht mehr als 15 werden). Der Aufruf wird gebucht (`zweck: vorlesung_abschnitte`).
+- Ein neuer Lauf ersetzt beides.
+
 ## Marker
 Marker stehen nicht in der Datei, sondern als Zeilen im Log `sitzungen/`, nur angehängt:
 
@@ -58,4 +78,4 @@ Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Ger�
 Aufnahme (VL3): Die ID und die Datei der Vorlesung entstehen beim Start der Aufnahme, mit `dauer: 0`; beim Stopp kommt die Länge dazu. Der Ton ist FLAC, 16 kHz, mono, 16 Bit (verlustfrei, damit die Spracherkennung hört, was das Mikrofon gehört hat). Jeder Block von 4096 Proben (0,26 s) geht sofort in die Datei, die während der Aufnahme `<id>.flac.teil` heißt. Bleibt nach einem Absturz eine solche Datei liegen, bietet die App sie zum Retten an: Code behält alle ganzen Blöcke, schneidet den halben ab und benennt sie um.
 
 ## Prüfen
-`lern pruefe` liest alle Vorlesungen: Pflichtfelder, `quelle`, Fach passt zum Ordner, Nummer je Fach einmal, ID einmal, Stücke mit steigender Startsekunde bis `dauer`, `modell` sobald Text da ist.
+`lern pruefe` liest alle Vorlesungen: Pflichtfelder, `quelle`, Fach passt zum Ordner, Nummer je Fach einmal, ID einmal, Stücke mit steigender Startsekunde bis `dauer`, `modell` sobald Text da ist, Abschnitte (siehe oben).
