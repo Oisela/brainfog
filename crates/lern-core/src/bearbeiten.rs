@@ -818,10 +818,10 @@ mod tests {
     fn the_examiner_is_set_and_removed_in_its_line() {
         let f = fixture();
         let p = fach_datei_mit(&f, "");
-        setze_pruefer(&f.vault, "F1", " Pichler ").unwrap();
-        assert!(lies(&p).contains("titel: E4 # Kurz\nprof: Pichler\n---\nText\n"));
-        setze_pruefer(&f.vault, "F1", "Sepiol: Teil 2").unwrap();
-        assert_eq!(angaben(&p).prof.as_deref(), Some("Sepiol: Teil 2"));
+        setze_pruefer(&f.vault, "F1", " Beispiel ").unwrap();
+        assert!(lies(&p).contains("titel: E4 # Kurz\nprof: Beispiel\n---\nText\n"));
+        setze_pruefer(&f.vault, "F1", "Muster: Teil 2").unwrap();
+        assert_eq!(angaben(&p).prof.as_deref(), Some("Muster: Teil 2"));
         setze_pruefer(&f.vault, "F1", "").unwrap();
         assert!(!lies(&p).contains("prof"));
         assert!(setze_pruefer(&f.vault, "F1", "a\nb").is_err());

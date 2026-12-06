@@ -577,7 +577,7 @@ mod tests {
         unberuehrt: bool,
     ) -> Pruefung {
         let mut text = format!(
-            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: P\nart: {art}\nprof: Pichler\nunberuehrt: {unberuehrt}\n",
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: P\nart: {art}\nprof: Beispiel\nunberuehrt: {unberuehrt}\n",
             Id::new()
         );
         if let Some(d) = datum {
@@ -596,7 +596,7 @@ mod tests {
 
     fn massstab() -> Massstab {
         let doc = frontmatter::parse(
-            "---\nid: F\ntyp: fach\ntitel: X\nprof: Pichler\ndatum: 2026-11-13\n---\n",
+            "---\nid: F\ntyp: fach\ntitel: X\nprof: Beispiel\ndatum: 2026-11-13\n---\n",
         )
         .unwrap();
         Massstab::aus_fach(&doc, "2026-01-01".parse().unwrap())
