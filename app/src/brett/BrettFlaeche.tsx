@@ -393,7 +393,11 @@ export function BrettFlaeche({
       if (gerahmt.current !== bild && m.size > 0) {
         gerahmt.current = bild;
         gefahren.current = schritt;
-        zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+        // An exercise opens at its solution sheet in reading size, its last line in view: framed whole,
+        // the A4 page stood at 58 to 60 % and its text at 8 px (UI4). "Ganzes Brett" (`0`) still shows all.
+        const blatt = !alsKarte && [...elemente].reverse().find((e) => (e.art as string) === "loesungsblatt" && m.has(e.id));
+        if (blatt) zeige([blatt.id], false, m, fahreUnten);
+        else zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
       } else if (gefahren.current !== schritt) {
         // Another step: the view glides to it, never below 100 % (BRETT-ZOOM). Framing all up to
         // it shrank the text with every step; "Ganzes Brett" (`0`) still shows all.
