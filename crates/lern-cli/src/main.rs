@@ -948,6 +948,16 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
         if zahl > 0 {
             println!("{zahl} Plan/Pläne geprüft.");
         }
+        let (dateien, befunde) = lern_core::vorlesung::pruefe(v)?;
+        for (datei, b) in &befunde {
+            if let Some(datei) = anzeige(datei) {
+                melde(&datei, b, &mut fehler, &mut warnungen);
+            }
+        }
+        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
+        if zahl > 0 {
+            println!("{zahl} Vorlesung(en) geprüft.");
+        }
         for (datei, b) in &lern_core::fachformat::pruefe(v)? {
             if let Some(datei) = anzeige(datei) {
                 melde(&datei, b, &mut fehler, &mut warnungen);
