@@ -1849,6 +1849,7 @@ pub fn run() {
             abschliessen::loesung_speichern,
             abschliessen::loesung_pdf_speichern,
             brett::bretter_liste,
+            brett::vergessen_anzahl,
             brett::brett_lesen,
             brett::brett_anlegen,
             brett::brett_anhaengen,

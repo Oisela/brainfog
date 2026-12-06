@@ -202,6 +202,18 @@ fn a_verdict_goes_to_the_chain_and_to_the_family() {
     assert_eq!(wert("nachfrage"), Some(0.6));
 }
 
+/// FX1, B9: `themen` of a part may hold the title of the topic (docs/format/abdeckung.md), not
+/// only its ID; the follow-up finds the topic by it.
+#[test]
+fn a_part_whose_topic_stands_as_a_title_has_a_follow_up() {
+    let (_d, v, mut p, _) = mit_kette();
+    p.teilaufgaben[0].themen = vec!["linsen".into()];
+    let probe = probe_mit(&v, &p, 4.0);
+    let t = Local::now().fixed_offset();
+    let a = auftrag_aus(&v, t, &events(&v), probe, &p, "1").unwrap();
+    assert!(a.contains("Gegeben b und g, gesucht f."), "{a}");
+}
+
 #[test]
 fn a_part_without_lost_points_or_without_a_topic_has_no_follow_up() {
     let (_d, v, p, _) = mit_kette();

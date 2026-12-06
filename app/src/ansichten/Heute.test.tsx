@@ -44,6 +44,7 @@ const zustand = vi.hoisted(() => ({
   angelegt: [] as [string, string | null, string | null][],
   abgehakt: [] as string[],
   geladen: 0,
+  vergessen: 3,
 }));
 
 vi.mock("../api", async (original) => ({
@@ -57,6 +58,7 @@ vi.mock("../api", async (original) => ({
     return structuredClone(zustand.heute!);
   }),
   faecherBereit: vi.fn(async () => zustand.bereit),
+  vergessenAnzahl: vi.fn(async () => zustand.vergessen),
   todoAnlegen: vi.fn(async (text: string, bis: string | null, fach: string | null): Promise<Todo> => {
     zustand.angelegt.push([text, bis, fach]);
     zustand.heute!.fristen.push(frist(`T-${zustand.angelegt.length}`, "todo", text, bis!, 30));
@@ -132,6 +134,7 @@ beforeAll(() => {
 });
 
 function basisZustand() {
+  zustand.vergessen = 3;
   zustand.faecher = [T3, OPTIK, T4, VORBEI, OHNE];
   zustand.fehler = null;
   zustand.heute = {
@@ -541,12 +544,23 @@ describe("Heute: Vergessenes holen am Abend (KW14b)", () => {
     um(19);
     basisZustand();
     await zeige();
-    expect(knopf()?.textContent).toBe("Vergessenes holen (5 Min)");
+    expect(knopf()?.textContent).toBe("Vergessenes holen (3 Themen)");
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     await act(async () => knopf()!.click());
     expect(frage).toHaveBeenCalledTimes(1);
     expect(frage.mock.calls[0][0]).toBe(VERGESSEN_FRAGE);
     frage.mockRestore();
+  });
+
+  it("names the count the core gives, and is not there when it has nothing (FX1, B5)", async () => {
+    um(19);
+    basisZustand();
+    await zeige();
+    expect(knopf()?.textContent).toBe("Vergessenes holen (3 Themen)");
+    act(() => root!.unmount());
+    zustand.vergessen = 0;
+    await zeige();
+    expect(knopf()).toBeNull();
   });
 
   it("is not there before 18 o'clock", async () => {
