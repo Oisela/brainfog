@@ -172,10 +172,11 @@ pub fn vorschlagen(vault: &Vault, eingabe: &VorschlagEingabe) -> Result<PlanVors
 pub fn vorschlaege(vault: &Vault) -> Result<Vec<PlanVorschlag>> {
     let (plaene, kaputt) = super::alle(vault)?;
     let aktuell: HashMap<Id, Plan> = plaene.into_iter().map(|(_, p)| (p.id, p)).collect();
-    let events = log::read_all(&vault.path("journal"))?.events;
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
 
     let mut roh: BTreeMap<Id, RohVorschlag> = BTreeMap::new();
-    for e in &events {
+    for e in events {
         if let Some(r) = vorschlag_aus_event(e) {
             roh.entry(r.id).or_insert(r);
         }

@@ -98,19 +98,20 @@ fn versuche_lesen(sitzungen: &[Event]) -> BTreeSet<(String, String)> {
 
 impl Lage {
     pub fn laden(vault: &Vault, heute: NaiveDate) -> Result<Lage> {
-        let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+        let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+        let sitzungen = &sitzungen_log.events;
         let mut abgegeben = BTreeSet::new();
         let mut laufend = BTreeSet::new();
-        for (probe, pruefung, _) in probepruefung::probe_ids(&sitzungen) {
-            match probepruefung::stand(&sitzungen, probe, None).map(|s| s.phase) {
+        for (probe, pruefung, _) in probepruefung::probe_ids(sitzungen) {
+            match probepruefung::stand(sitzungen, probe, None).map(|s| s.phase) {
                 Some(probepruefung::Phase::Abgegeben) => abgegeben.insert(pruefung),
                 Some(_) => laufend.insert(pruefung),
                 None => false,
             };
         }
         Ok(Lage {
-            versucht: versuche_lesen(&sitzungen),
-            beantwortet: blatt::antworten(&sitzungen)
+            versucht: versuche_lesen(sitzungen),
+            beantwortet: blatt::antworten(sitzungen)
                 .into_iter()
                 .map(|a| (a.blatt.to_string(), a.nr))
                 .collect(),
@@ -312,7 +313,8 @@ const VERLAUF_FELDER: &[&str] = &[
 
 /// The learner's own attempts and approaches, the newest last. `lektion` narrows it to one lesson.
 pub fn eigener_verlauf(vault: &Vault, lektion: Option<Id>, anzahl: usize) -> Result<Vec<Value>> {
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
     let lektion = lektion.map(|l| l.to_string());
     // One pass for the sessions of this lesson: the log only grows.
     let eigene: Option<HashSet<&str>> = lektion.as_deref().map(|l| {

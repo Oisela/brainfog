@@ -166,9 +166,10 @@ fn text<'a>(e: &'a Event, key: &str) -> Option<&'a str> {
 
 pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
     // Events are sorted by time, so "last" means youngest.
-    let journal = log::read_all(&vault.path("journal"))?.events;
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
     let heute_tag = lerntag(jetzt);
-    let (ruhe, startfrage) = checkout_stand(&journal, heute_tag);
+    let (ruhe, startfrage) = checkout_stand(journal, heute_tag);
     let fortsetzung = journal
         .iter()
         .rev()
@@ -189,8 +190,9 @@ pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
                 .map(str::to_string),
         });
 
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
-    let letzter_start = letzter_lernstart(&sitzungen, None);
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
+    let letzter_start = letzter_lernstart(sitzungen, None);
     let mut zuletzt_aktiv = None;
     let (letzte_sitzung, tage) = match letzter_start {
         Some(start) => {
@@ -199,7 +201,7 @@ pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
                 eigene,
                 schritte,
                 ende,
-            } = lauf(&sitzungen, start);
+            } = lauf(sitzungen, start);
             let erreicht: BTreeSet<&str> = schritte.iter().copied().collect();
             let t = zeit(start).expect("filtered above");
             zuletzt_aktiv = eigene.iter().filter_map(|e| zeit(e)).max().or(Some(t));
@@ -255,9 +257,7 @@ pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
             let k = position(&ids, schritt.as_deref());
             fortsetzen_bei = Some((titel.clone(), nummer(k), ids.len()));
             let start = match k {
-                Some(k) if sicherer_einstieg => {
-                    Some(sicherer_schritt(&sitzungen, lektion, &ids, k))
-                }
+                Some(k) if sicherer_einstieg => Some(sicherer_schritt(sitzungen, lektion, &ids, k)),
                 k => k,
             };
             weiter = Some(Einstieg {
@@ -349,7 +349,7 @@ pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
         lerntag: heute_tag,
         whiteboard,
         todos: {
-            let pausen = crate::pause::pausen_aus(&journal);
+            let pausen = crate::pause::pausen_aus(journal);
             todo::offene(vault)?
                 .into_iter()
                 .filter(|t| {
@@ -360,9 +360,9 @@ pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
         },
         ruhe,
         startfrage,
-        checkin_faellig: tag::checkin_faellig_aus(&journal, heute_tag),
-        dein_tag: tag::dein_tag_aus(vault, &journal, heute_tag)?,
-        fristen: tag::fristen_aus(vault, &journal, heute_tag, None)?,
+        checkin_faellig: tag::checkin_faellig_aus(journal, heute_tag),
+        dein_tag: tag::dein_tag_aus(vault, journal, heute_tag)?,
+        fristen: tag::fristen_aus(vault, journal, heute_tag, None)?,
     })
 }
 
