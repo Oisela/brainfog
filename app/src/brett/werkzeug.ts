@@ -24,8 +24,18 @@ let eigene: number[] = [];
 const EIGENE_FRIST_MS = 3000;
 // The boards whose saved moves are read already.
 const geladen = new Set<string>();
-// Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only.
-const still = (f: () => Promise<unknown> | unknown) => void Promise.resolve().then(f).catch(() => {});
+// Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only. Its mark
+// goes again then, or a real message within three seconds (a block of the tutor) would be swallowed (KB5).
+const eigeneZeile = (e: BrettEreignis) => {
+  const marke = Date.now();
+  eigene.push(marke);
+  void Promise.resolve()
+    .then(() => protokolliere(e))
+    .catch(() => {
+      const i = eigene.indexOf(marke);
+      if (i >= 0) eigene.splice(i, 1);
+    });
+};
 // IDs are never used twice (bretter.md): an element laid again has a new one, older entries follow it.
 const ersetzt = new Map<string, string>();
 const lauscher = new Set<() => void>();
@@ -58,8 +68,7 @@ export const werkzeug = {
     const zug = neueZugId();
     stapel = [...stapel, { brett, g, zug }].slice(-100);
     melde();
-    eigene.push(Date.now());
-    still(() => protokolliere({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) }));
+    eigeneZeile({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) });
   },
   /** Whether the log just grew by a line of his own (`wb_zug`): true once per such line, within three seconds. */
   eigeneZeile(): boolean {
@@ -74,8 +83,7 @@ export const werkzeug = {
     if (i < 0) return;
     const [{ g, zug }] = stapel.splice(i, 1);
     melde();
-    eigene.push(Date.now());
-    still(() => protokolliere({ art: "wb_zug_zurueck", brett, zug }));
+    eigeneZeile({ art: "wb_zug_zurueck", brett, zug });
     for (const e of g.zurueck) {
       const jetzt = { ...e };
       for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);

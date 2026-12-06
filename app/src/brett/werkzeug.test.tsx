@@ -207,6 +207,29 @@ describe("Rückgängig", () => {
   });
 });
 
+describe("Eigene Zeile im Verlauf", () => {
+  beforeEach(() => werkzeug.leere());
+
+  it("takes the mark of his own line back when the line is refused, so a real message is not swallowed (KB5)", async () => {
+    protokoll.mockImplementation(async (befehl: string) => {
+      if (befehl === "wb_protokoll") throw new Error("abgelehnt");
+      return null;
+    });
+    try {
+      werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "EIGEN" }] });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(werkzeug.eigeneZeile()).toBe(false);
+    } finally {
+      protokoll.mockImplementation(async () => null);
+    }
+    // Written: the log growing for it is no news, once.
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "EIGEN" }] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(werkzeug.eigeneZeile()).toBe(true);
+    expect(werkzeug.eigeneZeile()).toBe(false);
+  });
+});
+
 describe("Zeigen", () => {
   const r = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
   const kachel = { id: "R", art: "rechnung" };
