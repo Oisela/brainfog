@@ -67,6 +67,7 @@ mod live;
 mod mikrofon;
 mod sprache;
 mod vorlesung_aufnahme;
+mod vorlesung_ansicht;
 
 mod einstufung;
 mod erklaer;
@@ -2159,6 +2160,13 @@ pub fn run() {
             vorlesung_aufnahme::vorlesung_aufnahme_stopp,
             vorlesung_aufnahme::vorlesung_angefangene,
             vorlesung_aufnahme::vorlesung_retten,
+            vorlesung_ansicht::vorlesungen_liste,
+            vorlesung_ansicht::vorlesung_ansicht,
+            vorlesung_ansicht::vorlesung_suche,
+            vorlesung_ansicht::vorlesung_loeschen,
+            vorlesung_ansicht::vorlesung_ton_loeschen,
+            vorlesung_ansicht::vorlesung_stelle,
+            vorlesung_ansicht::vorlesung_gliedern,
             sprache::sprachfeedback_start,
             sprache::sprachfeedback_schnitt,
             sprache::sprachfeedback_stopp,

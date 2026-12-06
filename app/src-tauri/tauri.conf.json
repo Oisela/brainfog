@@ -22,10 +22,10 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' asset: http://asset.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' asset: http://asset.localhost; connect-src ipc: http://ipc.localhost https://api.github.com",
+      "csp": "default-src 'self'; script-src 'self' asset: http://asset.localhost; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' asset: http://asset.localhost; media-src 'self' asset: http://asset.localhost; connect-src ipc: http://ipc.localhost https://api.github.com",
       "assetProtocol": {
         "enable": true,
-        "scope": ["**/applets/*/applet.js", "**/tafeln/*/tafel.js"]
+        "scope": ["**/applets/*/applet.js", "**/tafeln/*/tafel.js", "**/vorlesungen/*.flac"]
       }
     }
   },
