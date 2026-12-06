@@ -11,6 +11,7 @@ import { tauriEingangApi } from "../eingang/api";
 import { useUhr } from "../heute-himmel/bewegung";
 import { grussText, stundeVon } from "../heute-himmel/szene";
 import { TESTVAULT_TAG_EVENT, TESTVAULT_TAG_KEY } from "../layout/TestvaultRahmen";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import { useVault } from "../vault";
 import { tauriWiederholenApi } from "../wiederholen/api";
 import { BisMorgen, Checkout } from "../tag/Checkout";
@@ -39,6 +40,11 @@ const MONATE = [
 function heuteText(d: Date): string {
   return `${TAGE[d.getDay()]}, ${d.getDate()}. ${MONATE[d.getMonth()]}`;
 }
+
+/** The evening button shows from this hour (KW14b). */
+const ABEND_AB = 18;
+/** What the button asks the tutor: the same as `/vergessen`; he picks the subject by what is due. */
+export const VERGESSEN_FRAGE = "5 Minuten: Hol mir Vergessenes zurück.";
 
 /**
  * Home, tab "Heute" (0.8.20, S2): check-in while due, then Dein Tag, deadlines, this week and all
@@ -125,6 +131,12 @@ export function Heute() {
     tauriWiederholenApi.heute().then((r) => setKarten(r.karten.length), () => {});
   });
 
+  // From six in the evening: five minutes of what was forgotten (KW14b). The tutor runs the way
+  // `vergessen` gives him; the core chooses the topics and tiles.
+  const zeigeVergessenKnopf = uhrStunde >= ABEND_AB && Boolean(daten) && !fehler && !inRuhe && !abendOffen;
+  const holeVergessenes = () =>
+    void freiSteuerung.frage(VERGESSEN_FRAGE, { ansicht: "heute", fach: null, blatt: null, brett: null, datei: null, stift: null });
+
   const zeigeSchlussKnopf = Boolean(daten) && !fehler && !inRuhe && !abendOffen;
 
   const seite = (inhalt: ReactNode) => (
@@ -135,6 +147,11 @@ export function Heute() {
             <p className="heute-tag gedaempft">{heuteText(uhr)}</p>
             <h1>{grussText(uhrStunde)}</h1>
           </div>
+          {zeigeVergessenKnopf && (
+            <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
+              Vergessenes holen (5 Min)
+            </button>
+          )}
           {zeigeSchlussKnopf && (
             <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
               <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

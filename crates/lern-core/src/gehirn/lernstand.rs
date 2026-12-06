@@ -1239,22 +1239,27 @@ impl<'a> Zuordnung<'a> {
                 _ => {}
             }
         }
-        let frage_vorfall = |frage: &str, tag: NaiveDate, wert: f64, gewicht: f64| {
-            let thema = frage_plan
-                .get(frage)
-                .and_then(|p| ctx.plaene.get(p))
-                .and_then(|p| p.thema);
-            let ziele = ziele_fuer(thema);
-            (!ziele.is_empty()).then(|| Vorfall {
-                gruppe: format!("wb:frage:{frage}"),
-                tag,
-                art: BelegArt::Tutor,
-                titel: "Whiteboard: Frage".to_string(),
-                wert,
-                gewicht,
-                ziele,
-            })
-        };
+        // `eigen`: the topic the line names itself (the evening round, KW14, `wb_frage_bewertet`
+        // with `thema`), which wins over the topic of the plan the question belongs to.
+        let frage_vorfall =
+            |frage: &str, tag: NaiveDate, wert: f64, gewicht: f64, eigen: Option<Id>| {
+                let thema = eigen.or_else(|| {
+                    frage_plan
+                        .get(frage)
+                        .and_then(|p| ctx.plaene.get(p))
+                        .and_then(|p| p.thema)
+                });
+                let ziele = ziele_fuer(thema);
+                (!ziele.is_empty()).then(|| Vorfall {
+                    gruppe: format!("wb:frage:{frage}"),
+                    tag,
+                    art: BelegArt::Tutor,
+                    titel: "Whiteboard: Frage".to_string(),
+                    wert,
+                    gewicht,
+                    ziele,
+                })
+            };
         for (i, e) in events.iter().enumerate() {
             match text(e, "art") {
                 Some("wb_ansatz") => {
@@ -1310,7 +1315,8 @@ impl<'a> Zuordnung<'a> {
                         Some("korrigiert") => WERT_BELEG_VORGERECHNET,
                         _ => continue,
                     };
-                    out.extend(frage_vorfall(frage, tag, wert, GEWICHT_TUTOR));
+                    let eigen = text(e, "thema").and_then(|t| t.parse::<Id>().ok());
+                    out.extend(frage_vorfall(frage, tag, wert, GEWICHT_TUTOR, eigen));
                 }
                 Some("wb_frage_uebergangen")
                     if e.get("weiss_nicht").and_then(Value::as_bool) == Some(true) =>
@@ -1321,7 +1327,7 @@ impl<'a> Zuordnung<'a> {
                     if mc_antworten.contains_key(frage) {
                         continue;
                     }
-                    out.extend(frage_vorfall(frage, tag, WERT_TUTOR_FALSCH, 1.0));
+                    out.extend(frage_vorfall(frage, tag, WERT_TUTOR_FALSCH, 1.0, None));
                 }
                 _ => {}
             }
@@ -1338,7 +1344,7 @@ impl<'a> Zuordnung<'a> {
             } else {
                 (WERT_NOCHMAL, antworten.last().unwrap().0.date_naive())
             };
-            out.extend(frage_vorfall(frage, tag, wert, 1.0));
+            out.extend(frage_vorfall(frage, tag, wert, 1.0, None));
         }
     }
 
