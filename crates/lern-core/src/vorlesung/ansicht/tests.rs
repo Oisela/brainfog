@@ -49,6 +49,7 @@ fn fix() -> Fix {
             },
         ],
         kandidaten: vec![],
+        text_bis: None,
     };
     vorlesung::schreiben(&v, &vo).unwrap();
     Fix {
