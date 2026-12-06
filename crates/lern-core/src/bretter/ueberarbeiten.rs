@@ -22,6 +22,9 @@ pub struct Ueberarbeitung {
     /// The tile just redrawn: it offers „Von hier weiter“ until the lesson goes on.
     #[cfg_attr(feature = "ts", ts(optional))]
     pub fertig: Option<String>,
+    /// Of `in_arbeit` the ones a second call builds (KW6): the tutor's answer in words does not
+    /// free them, and a round that ends without a block does not either; the build does.
+    pub im_bau: Vec<String>,
 }
 
 fn art(e: &Map<String, Value>) -> &str {
@@ -45,8 +48,45 @@ fn nennt(e: &Event, kachel: &str) -> bool {
 /// Reads [`Ueberarbeitung`] from the lines of one board, in log order.
 pub fn aus_log(log: &[Event], liegt: &dyn Fn(&str) -> bool) -> Ueberarbeitung {
     let mut u = Ueberarbeitung::default();
+    // KW6: orders to redraw a tile that no `wb_bau_ende` or `wb_bau_fehler` closed yet, and the
+    // first tile of the block laid since (the one that ends the order).
+    let mut im_bau: Vec<(String, String)> = Vec::new();
+    let mut letzte: Option<String> = None;
     for e in log {
         match art(e) {
+            "wb_bau_auftrag" => {
+                if let Some(k) = e.get("kachel").and_then(Value::as_str) {
+                    im_bau.push((
+                        e.get("bau")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .into(),
+                        k.into(),
+                    ));
+                }
+            }
+            "wb_bau_ende" | "wb_bau_fehler" => {
+                let id = e.get("bau").and_then(Value::as_str).unwrap_or_default();
+                let Some(i) = im_bau.iter().position(|(b, _)| b == id) else {
+                    continue;
+                };
+                let (_, alt) = im_bau.remove(i);
+                if !im_bau.iter().any(|(_, k)| *k == alt) {
+                    u.in_arbeit.retain(|k| *k != alt);
+                }
+                if art(e) == "wb_bau_ende" {
+                    let neu = e
+                        .get("kachel")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                        .or_else(|| letzte.take());
+                    u.fertig = if liegt(&alt) {
+                        Some(alt)
+                    } else {
+                        neu.filter(|k| liegt(k))
+                    };
+                }
+            }
             "wb_ueberarbeite" => {
                 let k = e.get("kachel").and_then(Value::as_str).unwrap_or_default();
                 if !u.in_arbeit.iter().any(|i| i == k) {
@@ -56,13 +96,22 @@ pub fn aus_log(log: &[Event], liegt: &dyn Fn(&str) -> bool) -> Ueberarbeitung {
             }
             // The tutor's next block is his answer: the tile, or the first of the block where he
             // drew a new one in its place.
-            "wb_block" if !u.in_arbeit.is_empty() => {
-                let alt = std::mem::take(&mut u.in_arbeit).swap_remove(0);
+            "wb_block" => {
                 let erste = e
                     .get("kacheln")
                     .and_then(|k| k.get(0))
                     .and_then(Value::as_str)
                     .map(String::from);
+                // KW6: a tile in the hands of a build is no answer's: only the build frees it.
+                let frei = u
+                    .in_arbeit
+                    .iter()
+                    .position(|k| !im_bau.iter().any(|(_, b)| b == k));
+                if !im_bau.is_empty() {
+                    letzte = erste.clone();
+                }
+                let Some(i) = frei else { continue };
+                let alt = u.in_arbeit.remove(i);
                 u.fertig = if liegt(&alt) {
                     Some(alt)
                 } else {
@@ -78,6 +127,12 @@ pub fn aus_log(log: &[Event], liegt: &dyn Fn(&str) -> bool) -> Ueberarbeitung {
             _ => {}
         }
     }
+    u.im_bau = u
+        .in_arbeit
+        .iter()
+        .filter(|k| im_bau.iter().any(|(_, b)| b == *k))
+        .cloned()
+        .collect();
     u
 }
 

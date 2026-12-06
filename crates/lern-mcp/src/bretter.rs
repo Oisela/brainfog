@@ -839,6 +839,31 @@ impl Werkzeuge {
     }
 
     /// „Nenn es Gauß“ (K1): renames a whiteboard, its title and its file in `Whiteboards/`.
+    pub fn kachel_auftrag(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let was = e["was"].as_str().ok_or("Fehler: `was` fehlt.")?;
+        self.schreiben_frei(w)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wahl = self.brett_wahl(e, jetzt)?;
+        let Some(id) = wahl.id() else {
+            return Err(
+                "Fehler: Es gibt noch kein Whiteboard; leg die Kachel mit `brett_block`.".into(),
+            );
+        };
+        self.nur_das_offene(id, w, jetzt)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        let bau = bretter::bau::auftrag(&self.vault, id, was, e["kachel"].as_str(), jetzt)
+            .map_err(fehler)?;
+        pretty(&json!({
+            "bestellt": true,
+            "auftrag": bau.id,
+            "hinweis": "Die Kachel baut ein zweiter Aufruf, sie kommt gleich. Antworte jetzt in \
+                        Worten und zeig auf das, was schon liegt; leg selbst keine Kachel dazu."
+        }))
+    }
+
     pub fn whiteboard_umbenennen(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let id = e["brett"].as_str().ok_or("Fehler: `brett` fehlt.")?;
         let titel = e["titel"].as_str().ok_or("Fehler: `titel` fehlt.")?;

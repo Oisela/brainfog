@@ -786,6 +786,26 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[],
     ),
+    // KW6: the tutor ordered a tile; a second call builds it. `kachel` is the tile to redraw, `an` the
+    // main tile a new one lies beside, `text` his question.
+    (
+        "wb_bau_auftrag",
+        &[BRETT, ("bau", F::Id), ("was", F::Text(800))],
+        &[
+            KACHEL,
+            ("an", F::Id),
+            ("schritt", F::Index),
+            ("text", F::Text(MAX_FRAGE)),
+        ],
+    ),
+    ("wb_bau_start", &[BRETT, ("bau", F::Id)], &[]),
+    // `kachel`: the first tile the build laid.
+    ("wb_bau_ende", &[BRETT, ("bau", F::Id)], &[KACHEL]),
+    (
+        "wb_bau_fehler",
+        &[BRETT, ("bau", F::Id), ("grund", F::Text(300))],
+        &[],
+    ),
     // WB1b: a move he can take back (all its events in `zurueck`), and its taking back.
     (
         "wb_zug",
@@ -2229,6 +2249,11 @@ mod tests {
                     "warum": "Folgt aus der Symmetrie."}]}),
             json!({"art": "wb_abschluss_entschieden", "brett": brett, "plan": plan,
                 "merken": [], "karten": [], "formeln": [{"formel": "$E = 0$", "marke": "auswendig"}]}),
+            json!({"art": "wb_bau_auftrag", "brett": brett, "bau": kachel, "was": "Ein Bild dazu",
+                "an": kachel, "schritt": 1, "text": "Warum?"}),
+            json!({"art": "wb_bau_start", "brett": brett, "bau": kachel}),
+            json!({"art": "wb_bau_ende", "brett": brett, "bau": kachel, "kachel": kachel}),
+            json!({"art": "wb_bau_fehler", "brett": brett, "bau": kachel, "grund": "abgebrochen"}),
             json!({"art": "wb_zug", "brett": brett, "zug": plan,
                 "zurueck": [{"art": "brett_weg", "wer": "ich", "id": "K1"}]}),
             json!({"art": "wb_zug_zurueck", "brett": brett, "zug": plan}),

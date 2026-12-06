@@ -40,15 +40,28 @@ const zeige = async (u: Ueberarbeitung, ablauf = "lektion") => {
 
 describe("Kachel überarbeiten (KU1)", () => {
   it("veils a tile in work over its whole box", async () => {
-    await zeige({ in_arbeit: ["K"] });
+    await zeige({ in_arbeit: ["K"], im_bau: [] });
     const s = box.querySelector<HTMLElement>(".ueberarbeiten-schleier");
     expect(s?.style.width).toBe("300px");
     expect(s?.textContent).toContain("neu gezeichnet");
     expect(box.textContent).not.toContain("Von hier weiter");
   });
 
+  it("lets a tile a build draws be cut off from its veil (KW6)", async () => {
+    await zeige({ in_arbeit: ["K"], im_bau: ["K"] });
+    const knopf = [...box.querySelectorAll("button")].find((b) => b.textContent === "Abbrechen");
+    expect(knopf).toBeDefined();
+    await act(async () => knopf!.click());
+    expect(invoke).toHaveBeenCalledWith("bau_abbrechen", { brett: "B" });
+  });
+
+  it("has no „Abbrechen“ on a tile the tutor himself redraws", async () => {
+    await zeige({ in_arbeit: ["K"], im_bau: [] });
+    expect([...box.querySelectorAll("button")].some((b) => b.textContent === "Abbrechen")).toBe(false);
+  });
+
   it("offers „Von hier weiter“ under a redrawn tile in a lesson, and sets the lesson back to it", async () => {
-    await zeige({ in_arbeit: [], fertig: "K" });
+    await zeige({ in_arbeit: [], im_bau: [], fertig: "K" });
     const knopf = [...box.querySelectorAll("button")].find((b) => b.textContent === "Von hier weiter");
     expect(knopf).toBeDefined();
     await act(async () => knopf!.click());
@@ -56,7 +69,7 @@ describe("Kachel überarbeiten (KU1)", () => {
   });
 
   it("has no „Von hier weiter“ outside a lesson", async () => {
-    await zeige({ in_arbeit: [], fertig: "K" }, "uebung");
+    await zeige({ in_arbeit: [], im_bau: [], fertig: "K" }, "uebung");
     expect(box.textContent).not.toContain("Von hier weiter");
   });
 
@@ -65,7 +78,7 @@ describe("Kachel überarbeiten (KU1)", () => {
     const hoerer = new Set<() => void>();
     vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => laeuft);
     vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => (hoerer.add(l), () => hoerer.delete(l)));
-    await zeige({ in_arbeit: ["K"] });
+    await zeige({ in_arbeit: ["K"], im_bau: [] });
     expect(invoke).not.toHaveBeenCalledWith("wb_protokoll", expect.anything());
     laeuft = false;
     await act(async () => hoerer.forEach((l) => l()));

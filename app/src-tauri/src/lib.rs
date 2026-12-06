@@ -33,6 +33,7 @@ use crate::selbsttest::{Nachweis, Selbsttest};
 mod ablage;
 mod anlegen;
 mod aussen;
+mod bauen;
 mod baustand;
 mod blatt;
 mod cortex;
@@ -1781,6 +1782,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
         .manage(tutor::TutorState::default())
+        .manage(bauen::BauState::default())
         .manage(sprache::SpracheState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
@@ -2068,6 +2070,8 @@ pub fn run() {
             verbindungen::chatgpt_abmelden,
             verbindungen::chatgpt_stand,
             tutor_frei::tutor_frei_abbrechen,
+            bauen::bau_abbrechen,
+            bauen::bau_offen,
             tutor::korrektur_key_da,
             tutor::korrektur_stand,
             tutor::korrektur_vorschlag_holen,

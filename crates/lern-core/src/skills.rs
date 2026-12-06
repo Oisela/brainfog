@@ -543,6 +543,7 @@ mod tests {
                         "brett_block",
                         "kachel_hole",
                         "kachel_bauen",
+                        "kachel_auftrag",
                         "whiteboard_umbenennen",
                         "frage_stellen",
                         "frage_offen",
@@ -765,7 +766,8 @@ mod tests {
         // FG1: circles rare, related terms in one, formulas explained together in one tile (7290).
         // LA1: big blocks that go on by themselves (+123 on top of FG1, both wanted: 7413).
         // LK5: the plan starts with its goal and follows the arc of teaching (+110: 7523).
-        assert!(t.chars().count() <= 7540, "{}", t.chars().count());
+        // KW6: a redraw goes to `kachel_auftrag` and a second call (+60: 7590).
+        assert!(t.chars().count() <= 7600, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
@@ -1059,8 +1061,8 @@ mod tests {
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`.
-        // KW11 added `cortex_zettel` and `tutor_beobachtung`.
-        assert_eq!(skill.version, 22);
+        // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`.
+        assert_eq!(skill.version, 23);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1082,6 +1084,7 @@ mod tests {
                 "kachel_hole",
                 "vergessen",
                 "kachel_bauen",
+                "kachel_auftrag",
                 "whiteboard_umbenennen",
                 "frage_stellen",
                 "frage_offen",

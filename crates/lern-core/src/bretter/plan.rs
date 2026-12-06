@@ -2504,13 +2504,16 @@ pub fn ergaenze_block(vault: &Vault, brett: &str, b: &mut Block) -> Result<()> {
 }
 
 /// What the tutor reads with a question in between in a lesson (test point 8).
-pub const ZWISCHENFRAGE: &str = "Zwischenfrage mitten in der Lektion: Antworte kurz im Chat. \
+pub const ZWISCHENFRAGE: &str =
+    "Zwischenfrage mitten in der Lektion: Antworte sofort kurz im Chat. \
      Reicht ein Satz, zeig nur auf das, was liegt (`brett_block` ohne `elemente`, Schritte mit \
-     `kachel` und `zeiger`). Braucht die Antwort mehr, leg genau eine neue Kachel: Das Programm \
-     legt sie neben die Hauptkachel, blau, verbunden und mit Nummer, seine Frage steht darüber. \
-     Keine Kontrollfrage. Ein Satz aus dem Skriptum oder eine Aufgabe, die er erklärt, kommt nie \
-     daneben, sondern in die Lektion. Bittet er, eine Kachel anders zu zeichnen: `brett_block` \
-     mit `feedback`. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
+     `kachel` und `zeiger`). Braucht die Antwort mehr, bestell genau eine neue Kachel mit \
+     `kachel_auftrag`: Ein zweiter Aufruf baut sie, das Programm legt sie neben die Hauptkachel, \
+     blau, verbunden und mit Nummer, seine Frage steht darüber. Du wartest nicht darauf, \
+     antwortest in Worten und zeigst auf Vorhandenes. Keine Kontrollfrage. Ein Satz aus dem \
+     Skriptum oder eine Aufgabe, die er erklärt, kommt nie daneben, sondern in die Lektion. \
+     Bittet er, eine Kachel anders zu zeichnen: `kachel_auftrag` mit `kachel`, ebenfalls ohne zu \
+     warten. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
 
 /// A question he types while a lesson runs is one in between (test point 8). Not in an exercise
 /// (the theory he asks for there is a block, test point 35) and not while an open question waits
@@ -2542,8 +2545,25 @@ pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// The main tile of dot `schritt` (KW1: its Erklärkachel, else the first of its first block).
+pub(super) fn haupt_des_punkts(
+    vault: &Vault,
+    brett: &str,
+    schritt: usize,
+    log: &[Map<String, Value>],
+) -> Result<Option<String>> {
+    let weg = stand(vault, brett)?
+        .and_then(|st| st.schritte.get(schritt)?.weg.as_ref()?.hauptkachel.clone());
+    Ok(weg.or_else(|| hauptkachel(log)))
+}
+
+/// KW6: the step of the running lesson the board is at, `None` without one.
+pub(super) fn schritt_jetzt(vault: &Vault, brett: &str) -> Result<Option<usize>> {
+    Ok(laufend(vault, brett)?.and_then(|l| l.bei.map(|(s, _)| s)))
+}
+
 /// KW4: the tile of the current dot everything else lies beside: the first tile of its first block.
-fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
+pub(super) fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
     let seit = log.iter().rposition(|e| {
         matches!(
             e.get("art").and_then(Value::as_str),
@@ -2731,15 +2751,18 @@ fn lege_neben(
         .count();
     // 26 side tiles at one dot are more than a board shows; past `z` the letters go on in pairs.
     let nummer = super::spalten::frage_nummer(&basis, schon);
-    // Only his own question stands over a tile; a fetched one has none.
+    // Only his own question stands over a tile; a fetched one has none. KW6: a build lays the tile
+    // for the question it was ordered for, not for a later one.
     let text = (sorte == "frage")
         .then(|| {
-            log.iter()
-                .rev()
-                .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
-                .find(|e| art(e, "wb_unterbrochen"))
-                .and_then(|e| e.get("text").and_then(Value::as_str))
-                .map(str::to_string)
+            super::bau::frage_des_laufenden(&log).or_else(|| {
+                log.iter()
+                    .rev()
+                    .take_while(|e| !art(e, "wb_schritt") && !art(e, "wb_plan"))
+                    .find(|e| art(e, "wb_unterbrochen"))
+                    .and_then(|e| e.get("text").and_then(Value::as_str))
+                    .map(str::to_string)
+            })
         })
         .flatten();
     let lege = ereignisse
