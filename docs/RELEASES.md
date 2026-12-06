@@ -24,6 +24,17 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.28 (6. Dezember 2026)
+
+Alles, was seit 0.8.27 auf `main` gemergt ist (Linux und Windows). Großer Teil: Oberfläche von „Vorlesung aufnehmen“ (Build-Anything 1511–1523).
+
+- Vorlesung aufnehmen im Fach, mit Markern und einmaligem Hinweis zur Zustimmung (VL5, brainfog#240).
+- Vorlesung ansehen: Abschnitte mit Minute, Marker, Stelle anhören, Suche, Löschen, „Mit dem Tutor aufarbeiten“ (VL6, #241).
+- Datei als Quelle (mp3, m4a, mp4, wav, ogg), Marker an einer Stelle setzen (VL8, #244; Dekoder symphonia, MPL-2.0, unverändert).
+- Schreib-Coach: „Üben“ schreibt ins Log, die Liste rechnet daraus (UI5b, #235).
+- Im Hintergrund: „Heute in der Vorlesung“ liest nur die Köpfe der Vorlesungen, 120 Vorlesungen 31,5 auf 1,9 ms; wackliger Drive-Zeittest repariert (PA13, #243).
+- Noch offen: PC-Ton als Quelle (VL7, braucht VL1 am PC), Modellvergleich (VL0, braucht eine echte Aufnahme).
+
 ## v0.8.27 (6. Dezember 2026)
 
 Alles, was seit 0.8.26 auf `main` gemergt ist (Linux und Windows). Großer Teil: Fehler und Kann-Punkte aus dem Gutachten der Nachtwelle FG2 (Build-Anything 1508) und der UI-Bewertungen UB1/UB2 (Build-Anything 1509, 1536), dazu der Kern von „Vorlesung aufnehmen“.
