@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use serde_yaml::{Mapping, Value as Yaml};
 
+use crate::abdeckung;
 use crate::altpruefung::{self, Art, KiBeleg, Pruefung};
 use crate::atomic::write_atomic_new;
 use crate::ausblick::{self, ProbePlan};
@@ -234,6 +235,43 @@ pub enum KiProbeFehler {
     Kern(#[from] Error),
 }
 
+/// How hard the exam is meant to be, against the real ones.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "KiSchwierigkeit.ts"))]
+pub enum Schwierigkeit {
+    Leichter,
+    #[default]
+    WieEcht,
+    Schwerer,
+}
+
+impl Schwierigkeit {
+    fn text(self) -> &'static str {
+        match self {
+            Schwierigkeit::Leichter => {
+                "leichter als die echten Prüfungen: kürzere Rechnungen, ein Schritt weniger je Teilaufgabe, nur bekannte Muster"
+            }
+            Schwierigkeit::WieEcht => "wie die echten Prüfungen",
+            Schwierigkeit::Schwerer => {
+                "schwerer als die echten Prüfungen: längere Rechnungen, ein Schritt mehr je Teilaufgabe, ein Muster in neuer Verkleidung"
+            }
+        }
+    }
+}
+
+/// What the learner chose beside the duration (PP2). The default is what the button did before.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct Optionen {
+    pub schwierigkeit: Schwierigkeit,
+    /// IDs of the topics of the plan to ask about; empty means all of them.
+    pub themen: Vec<String>,
+    /// The script of the subject as a second source: its sections no past exam asks about.
+    pub skriptum: bool,
+}
+
 /// What a generated exam is written from. Shown before anything is paid.
 #[derive(Debug, Clone)]
 pub struct Auftrag {
@@ -325,12 +363,15 @@ fn kontext(
     fach: &Document,
     plan: &ProbePlan,
     pruefungen: &[Pruefung],
+    opt: &Optionen,
+    skript: &str,
 ) -> crate::Result<String> {
     let mut t = format!(
-        "# Fach\n\n{}\n\n# Plan\n\nDauer: {} Minuten, Höchstpunktzahl: {}.\n\n",
+        "# Fach\n\n{}\n\n# Plan\n\nDauer: {} Minuten, Höchstpunktzahl: {}.\nSchwierigkeit: {}.\n\n",
         fach.get_str("titel").unwrap_or_default(),
         plan.dauer_min,
-        plan.max
+        plan.max,
+        opt.schwierigkeit.text()
     );
     // What the tab "Prüfung" says about the coming exam (0.8.20, F2).
     let a = angaben::lies(fach).unwrap_or_default();
@@ -362,6 +403,9 @@ fn kontext(
     }
     t.push_str("\n# Was der Vault dazu weiß\n\n## Stoff\n\n");
     t.push_str(&stoff(vault, plan)?);
+    if !skript.is_empty() {
+        t.push_str(skript);
+    }
     let proben = beispiele(pruefungen);
     if !proben.is_empty() {
         t.push_str("## Beispiele echter Prüfungen\n\n");
@@ -390,16 +434,115 @@ pub fn auftrag(
     heute: NaiveDate,
     dauer_min: Option<u32>,
 ) -> Result<Auftrag, KiProbeFehler> {
+    auftrag_mit(vault, fach_id, heute, dauer_min, &Optionen::default())
+}
+
+/// Keeps the topics of `plan` that `gewaehlt` names (none named: all) and gives the points of the
+/// others to those, so the sum stays the maximum. The ones left keep their order.
+fn nur_themen(plan: &mut ProbePlan, gewaehlt: &[String]) -> Result<(), KiProbeFehler> {
+    if gewaehlt.is_empty() {
+        return Ok(());
+    }
+    plan.themen.retain(|t| gewaehlt.contains(&t.thema));
+    if plan.themen.is_empty() {
+        return Err(Error::Rejected(
+            "Keines der gewählten Themen gehört zum Plan dieser Prüfung.".into(),
+        )
+        .into());
+    }
+    let summe: u32 = plan.themen.iter().map(|t| t.punkte).sum();
+    if summe == 0 {
+        let n = plan.themen.len() as u32;
+        for (i, t) in plan.themen.iter_mut().enumerate() {
+            t.punkte = plan.max / n + u32::from((i as u32) < plan.max % n);
+        }
+        return Ok(());
+    }
+    let mut vergeben = 0;
+    for t in &mut plan.themen {
+        t.punkte = (f64::from(t.punkte) * f64::from(plan.max) / f64::from(summe)).floor() as u32;
+        vergeben += t.punkte;
+    }
+    // What the rounding left over goes to the first topics, one point each.
+    let rest = plan.max.saturating_sub(vergeben) as usize;
+    let n = plan.themen.len();
+    for i in 0..rest {
+        plan.themen[i % n].punkte += 1;
+    }
+    Ok(())
+}
+
+/// The sections of the script (reading plan) that no part of a past exam asks about, for the
+/// topics chosen (none chosen: all). Empty without a reading plan. Exams kept back do not count
+/// as asked: they would give away what they ask (`abdeckung` leaves them out).
+fn skriptum_abschnitte(
+    vault: &Vault,
+    fach_id: &str,
+    heute: NaiveDate,
+    gewaehlt: &[String],
+) -> crate::Result<String> {
+    let a = abdeckung::abdeckung(vault, fach_id, heute)?;
+    if !a.leseplan {
+        return Ok(String::new());
+    }
+    let gefragt: BTreeSet<&str> = a
+        .teilaufgaben
+        .iter()
+        .filter(|t| !t.uebung)
+        .flat_map(|t| &t.themen)
+        .map(|v| v.id.as_str())
+        .collect();
+    let mut t = String::new();
+    for ab in a.abschnitte.iter().filter(|ab| {
+        !ab.themen.is_empty()
+            && ab.themen.iter().all(|v| !gefragt.contains(v.id.as_str()))
+            && (gewaehlt.is_empty() || ab.themen.iter().any(|v| gewaehlt.contains(&v.id)))
+    }) {
+        let wo = match (&ab.quelle, &ab.seiten) {
+            (Some(q), Some(s)) => format!(" ({q}, Seiten {s})"),
+            (Some(q), None) => format!(" ({q})"),
+            _ => String::new(),
+        };
+        let themen: Vec<&str> = ab.themen.iter().map(|v| v.titel.as_str()).collect();
+        t.push_str(&format!(
+            "- {} {}{wo}: {}\n",
+            ab.nr,
+            ab.titel,
+            themen.join(", ")
+        ));
+    }
+    if t.is_empty() {
+        return Ok(t);
+    }
+    Ok(format!(
+        "## Skriptum: Kapitel, die in keiner Altprüfung gefragt wurden\n\nGib diesen Kapiteln eine eigene Teilaufgabe, soweit der Stoff oben sie trägt; nenne das Kapitel im Titel.\n\n{t}\n"
+    ))
+}
+
+/// [`auftrag`] with what the learner chose: difficulty, topics and the script as a source.
+pub fn auftrag_mit(
+    vault: &Vault,
+    fach_id: &str,
+    heute: NaiveDate,
+    dauer_min: Option<u32>,
+    opt: &Optionen,
+) -> Result<Auftrag, KiProbeFehler> {
     let ordner = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
-    let plan = ausblick::lage(vault, fach_id, heute, dauer_min)?
+    let mut plan = ausblick::lage(vault, fach_id, heute, dauer_min)?
         .plan
         .ok_or(KiProbeFehler::OhneThemen)?;
+    nur_themen(&mut plan, &opt.themen)?;
     let (pruefungen, _) = altpruefung::lade_fach(&ordner)?;
     let doc = frontmatter::read(&ordner.join("fach.md"))?;
+    let skript = if opt.skriptum {
+        skriptum_abschnitte(vault, fach_id, heute, &opt.themen)?
+    } else {
+        String::new()
+    };
     Ok(Auftrag {
         fach: fach_id.to_string(),
-        kontext: kontext(vault, &doc, &plan, &pruefungen)?,
+        kontext: kontext(vault, &doc, &plan, &pruefungen, opt, &skript)?,
         prompt: ki::lade_prompt_mit(vault, PROMPT_NAME, STANDARD_PROMPT)?,
         nummer: pruefungen.iter().filter(|p| !p.art.ist_echt()).count() + 1,
         heute,
@@ -865,6 +1008,151 @@ mod tests {
         let aus = lage.ausblick.unwrap();
         assert_eq!((aus.pruefungen, aus.uebungen), (1, 0));
         assert_eq!(aus.themen[0].thema, a.themen[0]);
+    }
+
+    fn leseplan_datei(a: &Aufbau, abschnitte: &str) {
+        std::fs::write(
+            a.ordner.join("leseplan.md"),
+            format!(
+                "---\nid: {}\ntyp: leseplan\nschema: 1\ntitel: Skript\nfach: {}\nabschnitte:\n{abschnitte}---\n",
+                Id::new(),
+                a.fach
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_learner_chooses_difficulty_topics_and_the_script() {
+        let a = aufbau();
+        // Phononen is asked in a past exam, Bloch only stands in the script.
+        pruefung_datei(
+            &a,
+            "alt",
+            "art: pruefung\ndatum: 2025-01-01\n",
+            &format!(
+                "- nr: '1'\n  punkte: 10\n  titel: Gefragt\n  themen: [{}]\n",
+                a.themen[1]
+            ),
+            "Text\n",
+        );
+        leseplan_datei(
+            &a,
+            &format!(
+                "- nr: '3.1'\n  titel: Bloch-Theorem\n  quelle: Skript\n  seiten: 40-50\n  themen: [{}]\n- nr: '2.1'\n  titel: Gitterschwingungen\n  themen: [{}]\n",
+                a.themen[2], a.themen[1]
+            ),
+        );
+        let leicht = auftrag_mit(
+            &a.vault,
+            &a.fach,
+            heute(),
+            None,
+            &Optionen {
+                schwierigkeit: Schwierigkeit::Leichter,
+                ..Optionen::default()
+            },
+        )
+        .unwrap();
+        assert!(leicht.kontext.contains("Schwierigkeit: leichter"));
+        assert!(!leicht.kontext.contains("Skriptum"));
+        let standard = auftrag(&a.vault, &a.fach, heute(), None).unwrap();
+        assert!(standard.kontext.contains("Schwierigkeit: wie die echten"));
+
+        let mit = auftrag_mit(
+            &a.vault,
+            &a.fach,
+            heute(),
+            None,
+            &Optionen {
+                skriptum: true,
+                ..Optionen::default()
+            },
+        )
+        .unwrap();
+        // Only the section no past exam asks about is named.
+        assert!(mit
+            .kontext
+            .contains("3.1 Bloch-Theorem (Skript, Seiten 40-50)"));
+        assert!(
+            !mit.kontext.contains("Gitterschwingungen"),
+            "{}",
+            mit.kontext
+        );
+
+        // One topic only: it gets all the points, the others are not in the plan.
+        let eins = auftrag_mit(
+            &a.vault,
+            &a.fach,
+            heute(),
+            None,
+            &Optionen {
+                themen: vec![a.themen[0].clone(), a.themen[2].clone()],
+                ..Optionen::default()
+            },
+        )
+        .unwrap();
+        let ids: BTreeSet<&str> = eins.plan.themen.iter().map(|t| t.thema.as_str()).collect();
+        assert_eq!(
+            ids,
+            BTreeSet::from([a.themen[0].as_str(), a.themen[2].as_str()])
+        );
+        assert!(!ids.contains(&a.themen[1].as_str()));
+        assert_eq!(
+            eins.plan.themen.iter().map(|t| t.punkte).sum::<u32>(),
+            eins.plan.max
+        );
+        // A choice that is not in the plan is refused, nothing is paid.
+        let falsch = auftrag_mit(
+            &a.vault,
+            &a.fach,
+            heute(),
+            None,
+            &Optionen {
+                themen: vec!["erfunden".into()],
+                ..Optionen::default()
+            },
+        );
+        assert!(falsch.unwrap_err().to_string().contains("gewählten Themen"));
+    }
+
+    #[test]
+    fn no_choice_lets_an_exam_kept_back_reach_the_model() {
+        let a = aufbau();
+        pruefung_datei(
+            &a,
+            "verdeckt",
+            "art: pruefung\ndatum: 2026-01-01\nunberuehrt: true\n",
+            &format!(
+                "- nr: '1'\n  punkte: 90\n  titel: GEHEIMTITEL\n  themen: [{}]\n",
+                a.themen[2]
+            ),
+            "GEHEIMTEXT\n",
+        );
+        leseplan_datei(
+            &a,
+            &format!(
+                "- nr: '3.1'\n  titel: Bloch-Theorem\n  themen: [{}]\n",
+                a.themen[2]
+            ),
+        );
+        for schwierigkeit in [
+            Schwierigkeit::Leichter,
+            Schwierigkeit::WieEcht,
+            Schwierigkeit::Schwerer,
+        ] {
+            for themen in [Vec::new(), a.themen.clone(), vec![a.themen[2].clone()]] {
+                let opt = Optionen {
+                    schwierigkeit,
+                    themen,
+                    skriptum: true,
+                };
+                let auftrag = auftrag_mit(&a.vault, &a.fach, heute(), None, &opt).unwrap();
+                assert!(!auftrag.kontext.contains("GEHEIM"), "{}", auftrag.kontext);
+                // The kept-back exam does not count as asked: the section is still offered.
+                assert!(auftrag.kontext.contains("3.1 Bloch-Theorem"));
+            }
+        }
     }
 
     #[test]

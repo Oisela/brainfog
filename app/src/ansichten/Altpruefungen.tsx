@@ -53,29 +53,37 @@ function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
     <div className="stapel heat-block">
       <h3 id="heatmap-titel">Wo die Punkte liegen</h3>
       {hinweis && <p className="gedaempft klein">{hinweis}</p>}
-      <ul className="heatmap" aria-labelledby="heatmap-titel">
-        {zeilen.map((z) => (
-          <li
-            key={`${z.kapitel ? "k" : "f"}-${z.name}`}
-            className={z.ohneFamilie ? "heat-zeile ohne" : "heat-zeile"}
-          >
-            <span className="heat-name">{z.name}</span>
-            <span
-              className="heat-balken"
-              role="img"
-              aria-label={`${punkteText(z.punkte)}${
-                z.anteilProzent !== null ? `, ${Math.round(z.anteilProzent)} Prozent` : ""
-              }`}
-            >
-              <span className="heat-fuellung" style={{ width: `${z.breite}%` }} />
-            </span>
-            <span className="gedaempft heat-zahlen">
-              {punkteText(z.punkte)}
-              {z.antritte !== null && ` · ${antrittText(z.antritte)}`}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {/* PP2: one compact table, the bar is the symbol, „ohne Zuordnung“ the status. */}
+      <table className="ausblick-tabelle heatmap" aria-labelledby="heatmap-titel">
+        <thead>
+          <tr>
+            <th scope="col">Thema</th>
+            <th scope="col">Anteil</th>
+            <th scope="col">Punkte</th>
+            <th scope="col">Antritte</th>
+          </tr>
+        </thead>
+        <tbody>
+          {zeilen.map((z) => (
+            <tr key={`${z.kapitel ? "k" : "f"}-${z.name}`} className={z.ohneFamilie ? "heat-zeile ohne" : "heat-zeile"}>
+              <td className="heat-name">{z.name}</td>
+              <td>
+                <span
+                  className="heat-balken"
+                  role="img"
+                  aria-label={`${punkteText(z.punkte)}${
+                    z.anteilProzent !== null ? `, ${Math.round(z.anteilProzent)} Prozent` : ""
+                  }`}
+                >
+                  <span className="heat-fuellung" style={{ width: `${z.breite}%` }} />
+                </span>
+              </td>
+              <td className="zahl">{punkteText(z.punkte)}</td>
+              <td className="zahl">{z.antritte !== null ? antrittText(z.antritte) : z.ohneFamilie ? "ohne Zuordnung" : "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -398,8 +406,8 @@ export function Altpruefungen({
 
       <section className="stapel ki-proben" aria-labelledby={`ki-${fachId}`}>
         <h3 id={`ki-${fachId}`}>
-          <Hilfe name="KI-Prüfungen" text="Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.">
-            KI-Prüfungen
+          <Hilfe name="KI-Probeprüfungen" text="Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.">
+            KI-Probeprüfungen
           </Hilfe>
         </h3>
         {kiProben.length > 0 && (
