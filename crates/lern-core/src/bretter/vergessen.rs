@@ -127,15 +127,26 @@ fn stand_von(vault: &Vault, heute: NaiveDate) -> Result<Lernstand> {
 
 /// The topics of `fach` to bring back today (see [`waehle`]).
 pub fn liste(vault: &Vault, fach: &str, heute: NaiveDate) -> Result<Vec<Vergessen>> {
-    liste_mit(vault, fach, heute, &stand_von(vault, heute)?)
+    liste_mit(vault, fach, heute, &Orte::laden(vault, heute)?)
 }
 
-fn liste_mit(
-    vault: &Vault,
-    fach: &str,
-    heute: NaiveDate,
-    stand: &Lernstand,
-) -> Result<Vec<Vergessen>> {
+/// What the learning places other than whiteboards know (exercises and starting approaches in
+/// the state of the brain, card reviews), read once for all subjects.
+struct Orte {
+    stand: Lernstand,
+    karten: std::collections::BTreeMap<String, NaiveDate>,
+}
+
+impl Orte {
+    fn laden(vault: &Vault, heute: NaiveDate) -> Result<Orte> {
+        Ok(Orte {
+            stand: stand_von(vault, heute)?,
+            karten: crate::karten::letzte_wiederholung_je_thema(vault, heute)?,
+        })
+    }
+}
+
+fn liste_mit(vault: &Vault, fach: &str, heute: NaiveDate, orte: &Orte) -> Result<Vec<Vergessen>> {
     let fach_id: Option<Id> = fach.parse().ok();
     let zuletzt = zuletzt(vault)?;
     let mut kandidaten = Vec::new();
@@ -146,11 +157,14 @@ fn liste_mit(
         // The newest day of any learning place: boards, cards, exercises.
         let zuletzt = juenger(
             zuletzt.get(&t.thema).copied(),
-            t.thema
-                .parse::<Id>()
-                .ok()
-                .and_then(|i| stand.themen.get(&i))
-                .and_then(letzter_lernort),
+            juenger(
+                t.thema
+                    .parse::<Id>()
+                    .ok()
+                    .and_then(|i| orte.stand.themen.get(&i))
+                    .and_then(letzter_lernort),
+                orte.karten.get(&t.thema).copied(),
+            ),
         );
         // Only what can be chosen costs a pass over the logs for its tiles.
         let lange = zuletzt.is_some_and(|d| (heute - d).num_days() >= LANGE_TAGE);
@@ -197,7 +211,7 @@ pub(crate) fn waehle_fach(
 /// (KW14c): every subject that is not paused is counted by [`liste`], then [`waehle_fach`].
 pub fn fach_waehlen(vault: &Vault, heute: NaiveDate) -> Result<Option<(String, Vec<Vergessen>)>> {
     let pausen = crate::pause::pausen(vault)?;
-    let stand = stand_von(vault, heute)?;
+    let orte = Orte::laden(vault, heute)?;
     let mut kandidaten = Vec::new();
     for f in crate::uebersicht::faecher(vault, heute)?.faecher {
         if f.id
@@ -207,11 +221,7 @@ pub fn fach_waehlen(vault: &Vault, heute: NaiveDate) -> Result<Option<(String, V
             continue;
         }
         let termin = f.termin.filter(|d| *d >= heute);
-        kandidaten.push((
-            f.id.clone(),
-            liste_mit(vault, &f.id, heute, &stand)?,
-            termin,
-        ));
+        kandidaten.push((f.id.clone(), liste_mit(vault, &f.id, heute, &orte)?, termin));
     }
     Ok(waehle_fach(kandidaten))
 }
@@ -305,6 +315,90 @@ mod tests {
         assert_eq!(f, "A");
         assert_eq!(waehle_fach(vec![("A".into(), v(0), d("2026-12-20"))]), None);
         assert_eq!(waehle_fach(vec![]), None);
+    }
+
+    /// FX1, B5, through the whole way (`liste`): a topic whose last whiteboard is a month old but
+    /// that had a card review yesterday is not „lange nicht dran“.
+    #[test]
+    fn a_card_review_yesterday_keeps_a_topic_off_the_list() {
+        use crate::bearbeiten::{thema_anlegen, KapitelZiel};
+        use crate::karten::{self, NeueKarte};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = crate::anlegen::fach_anlegen(&v, "Optik", true).unwrap();
+        let thema = thema_anlegen(&v, &fach, "Linsen", KapitelZiel::Ohne)
+            .unwrap()
+            .id
+            .to_string();
+        // Two sittings with the topic: relevant for the exam.
+        let ordner = crate::objekte::find(&v, fach.parse().unwrap())
+            .unwrap()
+            .unwrap()
+            .path
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        std::fs::create_dir_all(ordner.join("pruefungen")).unwrap();
+        for n in ["a", "b"] {
+            std::fs::write(
+                ordner.join(format!("pruefungen/{n}.md")),
+                format!(
+                    "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: {n}\nart: pruefung\nteilaufgaben:\n  - {{nr: 1, punkte: 5, themen: [Linsen]}}\n---\n",
+                    Id::new()
+                ),
+            )
+            .unwrap();
+        }
+        // A board of the topic a month ago, with a tile that solved something.
+        let jetzt = chrono::Local::now().fixed_offset();
+        let heute = jetzt.date_naive();
+        let vor_30 = jetzt - chrono::Duration::days(30);
+        let brett = super::super::anlegen(&v, "Linsen", None, None, None)
+            .unwrap()
+            .id;
+        let kachel = Id::new().to_string();
+        super::super::anhaengen(
+            &v,
+            &brett,
+            json!({"art": "brett_lege", "wer": "tutor", "element":
+                {"art": "text", "id": kachel, "x": 0, "y": 0, "text": "Abbildung"}})
+            .as_object()
+            .unwrap()
+            .clone(),
+            vor_30,
+        )
+        .unwrap();
+        for e in [
+            json!({"art": "wb_plan", "brett": brett, "thema": thema, "t": vor_30.to_rfc3339()}),
+            json!({"art": "wb_abschluss", "brett": brett, "ziel": "allein", "kachel": kachel,
+                "t": vor_30.to_rfc3339()}),
+        ] {
+            let Value::Object(m) = e else { panic!() };
+            crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+        }
+        let l = liste(&v, &fach, heute).unwrap();
+        assert_eq!(l.len(), 1, "a month without anything: forgotten, {l:?}");
+        assert_eq!(l[0].thema, thema);
+        // A card of the topic is answered yesterday.
+        let karte = karten::anlegen(
+            &v,
+            &NeueKarte {
+                art: "formel".into(),
+                thema: thema.clone(),
+                frage: "Linsengleichung?".into(),
+                loesung: Some("$1/f = 1/g + 1/b$".into()),
+                ansatz: None,
+                bezug: None,
+                aenderung: None,
+                niveau: None,
+            },
+            None,
+        )
+        .unwrap()
+        .to_string();
+        karten::bewerten(&v, "S", &karte, 3, jetzt - chrono::Duration::days(1)).unwrap();
+        assert!(liste(&v, &fach, heute).unwrap().is_empty());
     }
 
     #[test]
