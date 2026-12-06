@@ -1,0 +1,59 @@
+# Vorlesung
+
+Additiv seit 6. 12., keine Versionserhöhung. Code: `lern_core::vorlesung`. Ein Fach ohne Vorlesungen sieht aus wie bisher.
+
+Eine Vorlesung ist eine Aufnahme aus dem Hörsaal, vom Ton des PCs oder aus einer Datei, mit ihrem Text. Der Text liegt im Vault und synchronisiert sich. Der Ton nicht (siehe unten).
+
+## Datei
+`faecher/<fach>/vorlesungen/<id>.md`, Typ `vorlesung`, eine Datei je Vorlesung.
+
+```markdown
+---
+id: 01M6…
+typ: vorlesung
+schema: 1
+titel: VO 03 · 14.10.
+fach: 01M6…
+nummer: 3
+datum: 2026-10-14
+dauer: 5400
+quelle: mikro
+modell: parakeet-v3
+---
+[0:00:00] Guten Morgen, heute geht es um dünne Linsen.
+[0:00:31] Die Linsengleichung lautet …
+und gilt nur für achsennahe Strahlen.
+[1:29:40] Nächste Woche: Interferenz.
+```
+
+| Feld | | |
+|---|---|---|
+| `fach` | Pflicht | ID des Fachs. Muss zum Ordner passen. |
+| `nummer` | Pflicht | Ganze Zahl ab 1, je Fach höchstens einmal. |
+| `datum` | Pflicht | Tag der Vorlesung, `JJJJ-MM-TT`. |
+| `dauer` | Pflicht | Länge der Aufnahme in ganzen Sekunden. |
+| `quelle` | Pflicht | `mikro` (Hörsaal), `pc` (Ton des PCs) oder `datei`. |
+| `modell` | wenn Text da ist | Welches Modell den Text geschrieben hat, z. B. `parakeet-v3` oder `scribe`. |
+| `titel` | Pflicht | Vorschlag von Code: `VO NN · TT.MM.`, frei änderbar. |
+
+Nummer und Titel schlägt Code vor (`vorlesung::vorschlag`): die höchste Nummer des Fachs plus 1 und das Datum, also `VO 03 · 14.10.`.
+
+## Text
+Der Rumpf ist der Text in Stücken. Ein Stück beginnt mit seiner Startsekunde als `[h:mm:ss]` am Zeilenanfang; Folgezeilen ohne Zeit gehören zum Stück davor. Die Startsekunden steigen streng und liegen höchstens bei `dauer`. Ein leerer Rumpf heißt: noch kein Text.
+
+## Marker
+Marker stehen nicht in der Datei, sondern als Zeilen im Log `sitzungen/`, nur angehängt:
+
+`{art:"vo_marker", vorlesung, marker, was, sekunde, text, erledigt}`
+
+- `vorlesung`: ID der Vorlesung. `marker`: ID des Markers (ULID).
+- `was`: `nicht_verstanden`, `nachdenken`, `spaeter_pruefen`, `merken`, `notiz`, `todo` oder `idee`.
+- `sekunde`: Stelle in der Aufnahme. `text`: frei, darf leer sein. `erledigt`: `true` oder `false`.
+
+Abhaken heißt: dieselbe Zeile noch einmal anhängen, mit `erledigt: true`. Es zählt die jüngste Zeile je `marker`. Ohne `sitzung`, wie beim Leseplan.
+
+## Ton
+Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Gerät, als `<id der Vorlesung>.<endung>`, und synchronisiert sich nie. Code löscht ihn 7 Tage nach der Aufnahme; die Zeit der Aufnahme ist die Zeit in der ID (ULID). Dateien, deren Name keine ID ist, bleiben liegen.
+
+## Prüfen
+`lern pruefe` liest alle Vorlesungen: Pflichtfelder, `quelle`, Fach passt zum Ordner, Nummer je Fach einmal, ID einmal, Stücke mit steigender Startsekunde bis `dauer`, `modell` sobald Text da ist.

@@ -115,6 +115,7 @@ pub mod vault;
 pub mod vault_stand;
 pub mod verbindungen;
 pub mod verwaist;
+pub mod vorlesung;
 pub mod watch;
 pub mod wobinich;
 pub mod zeitplan;
