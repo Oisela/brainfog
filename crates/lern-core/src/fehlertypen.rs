@@ -181,7 +181,7 @@ pub fn im_fenster(events: &[Event], jetzt: DateTime<FixedOffset>, tage: i64) -> 
 
 /// The relevant events of `sitzungen/` in the window of [`FENSTER_TAGE`] days.
 pub fn fenster_im_vault(vault: &Vault, jetzt: DateTime<FixedOffset>) -> crate::Result<Vec<Event>> {
-    let gelesen = log::read_all(&vault.path("sitzungen"))?;
+    let gelesen = log::read_shared(&vault.path("sitzungen"))?;
     Ok(im_fenster(&gelesen.events, jetzt, FENSTER_TAGE))
 }
 

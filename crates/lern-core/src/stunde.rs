@@ -191,11 +191,12 @@ pub fn start(vault: &Vault, jetzt: DateTime<FixedOffset>, fach: Option<&str>) ->
         .flat_map(|s| s.knoten.iter().cloned())
         .take(UEBEN_KNOTEN)
         .collect();
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
     let mut wege = Vec::new();
     if let Some(e) = &h.weiter {
         wege.push(Weg::Weiter {
-            dauer_min: schrittdauer(&sitzungen).and_then(|s| minuten(e, s)),
+            dauer_min: schrittdauer(sitzungen).and_then(|s| minuten(e, s)),
         });
     }
     // No log times a sheet's task or a practised node: no number rather than an invented one.

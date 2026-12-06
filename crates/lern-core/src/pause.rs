@@ -66,7 +66,9 @@ fn schreiben(
 
 /// Every pause per subject, oldest first.
 pub fn pausen(vault: &Vault) -> Result<BTreeMap<Id, Vec<Pause>>> {
-    Ok(pausen_aus(&log::read_all(&vault.path("journal"))?.events))
+    Ok(pausen_aus(
+        &log::read_shared(&vault.path("journal"))?.events,
+    ))
 }
 
 /// Is `fach` paused on `tag`? The day of resuming counts as not paused.

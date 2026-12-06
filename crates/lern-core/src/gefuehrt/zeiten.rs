@@ -57,7 +57,7 @@ fn zahl(e: &Map<String, Value>, k: &str) -> Option<u64> {
 
 /// Evaluates the last `letzte` measured answers of the tutor in the log.
 pub fn auswerten(vault: &Vault, letzte: usize) -> Result<Zeiten> {
-    let gelesen = log::read_all(&vault.path(ORDNER))?;
+    let gelesen = log::read_shared(&vault.path(ORDNER))?;
     let mut zuege: Vec<&Map<String, Value>> = gelesen
         .events
         .iter()
@@ -75,7 +75,7 @@ pub fn auswerten(vault: &Vault, letzte: usize) -> Result<Zeiten> {
 /// the bridge: the reasons of the newest `letzte` refusals, each cut at its first sentence, with
 /// how often it came, most frequent first. Reads only.
 pub fn ablehnungen(vault: &Vault, letzte: usize) -> Result<Vec<(String, usize)>> {
-    let gelesen = log::read_all(&vault.path(crate::bruecke::SPUR_ORDNER))?;
+    let gelesen = log::read_shared(&vault.path(crate::bruecke::SPUR_ORDNER))?;
     let mut nein: Vec<&Map<String, Value>> = gelesen
         .events
         .iter()

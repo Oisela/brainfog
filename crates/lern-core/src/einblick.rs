@@ -173,7 +173,7 @@ fn relativ(root: &Path, pfad: &Path) -> String {
 fn logs(vault: &Vault, fehler: &mut BTreeSet<EinblickFehler>) -> Result<Vec<EinblickLog>> {
     let mut out = Vec::new();
     for ordner in LOGS {
-        let gelesen = log::read_all(&vault.path(ordner))?;
+        let gelesen = log::read_shared(&vault.path(ordner))?;
         for (datei, zeile) in &gelesen.skipped {
             fehler.insert(EinblickFehler {
                 ort: relativ(vault.root(), datei),
@@ -229,7 +229,8 @@ struct KiAufruf {
 }
 
 fn ki_stand(vault: &Vault, fehler: &mut BTreeSet<EinblickFehler>) -> Result<EinblickKi> {
-    let events = log::read_all(&vault.path(ki::ORDNER_AUSGABEN))?.events;
+    let events_log = log::read_shared(&vault.path(ki::ORDNER_AUSGABEN))?;
+    let events = &events_log.events;
     let mut aufrufe: BTreeMap<String, KiAufruf> = BTreeMap::new();
     for e in events {
         if e.get("art").and_then(Value::as_str) != Some("ki") {
@@ -240,7 +241,7 @@ fn ki_stand(vault: &Vault, fehler: &mut BTreeSet<EinblickFehler>) -> Result<Einb
             continue;
         };
         let a = aufrufe.entry(id.to_string()).or_default();
-        let kosten = ki::kosten_aus_ereignis(&e);
+        let kosten = ki::kosten_aus_ereignis(e);
         a.zweck = feld("zweck").unwrap_or_default().to_string();
         a.modell = feld("modell").unwrap_or_default().to_string();
         // Events come ordered by time: the end of a call is its last line.

@@ -531,7 +531,7 @@ pub struct Bewertung {
 /// `nochmal_rechnen`. Only computed; what follows is decided elsewhere.
 pub fn bewerten(vault: &Vault, heute: NaiveDate) -> Result<Vec<Bewertung>> {
     // `super::ORDNER` is `sitzungen/`, where `blatt_stand` lands.
-    let antworten = blatt::antworten(&log::read_all(&vault.path(super::ORDNER))?.events);
+    let antworten = blatt::antworten(&log::read_shared(&vault.path(super::ORDNER))?.events);
     let offen = blatt::nach_hilfe(&antworten);
     // Oldest first per part, so the last help stays, as in `nach_hilfe`.
     let mut hilfe = BTreeMap::new();

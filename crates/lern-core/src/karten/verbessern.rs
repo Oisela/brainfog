@@ -31,7 +31,7 @@ pub struct ZumVerbessern {
 
 fn markiert(vault: &Vault) -> Result<Vec<fachformat::Verbessern>> {
     Ok(fachformat::zum_verbessern(
-        &log::read_all(&vault.path("reviews"))?.events,
+        &log::read_shared(&vault.path("reviews"))?.events,
     ))
 }
 

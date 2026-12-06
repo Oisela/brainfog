@@ -284,7 +284,7 @@ pub fn wo_bin_ich(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<WoBinIc
 
 /// Only the open lesson, without the work of "Heute" when there is none.
 pub fn laufend(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Option<Laufend>> {
-    let sitzungen = &log::read_all(&vault.path("sitzungen"))?.events;
+    let sitzungen = &log::read_shared(&vault.path("sitzungen"))?.events;
     let Some(start) = heute::letzter_lernstart(sitzungen, None) else {
         return Ok(None);
     };

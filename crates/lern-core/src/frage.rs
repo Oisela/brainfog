@@ -597,8 +597,9 @@ fn gestellt_event(sitzung: &str, frage: &Frage, angezeigt: &[usize]) -> Result<E
 pub fn stelle(vault: &Vault, sitzung: &str, frage: &Frage) -> Result<Vec<usize>> {
     frage.pruefe()?;
     let (dir, device) = sitzungen_dir_and_device(vault)?;
-    let events = log::read_all(&dir)?.events;
-    if gestellt(&events, sitzung, &frage.id).is_some() {
+    let events_log = log::read_shared(&dir)?;
+    let events = &events_log.events;
+    if gestellt(events, sitzung, &frage.id).is_some() {
         return Err(invalid(format!(
             "question {} was already asked in this session",
             frage.id
@@ -683,8 +684,9 @@ pub fn beantworte(
     antwort: &Antwort,
 ) -> Result<Bewertung> {
     let (dir, device) = sitzungen_dir_and_device(vault)?;
-    let events = log::read_all(&dir)?.events;
-    let asked = gestellt(&events, sitzung, &frage.id).ok_or_else(|| {
+    let events_log = log::read_shared(&dir)?;
+    let events = &events_log.events;
+    let asked = gestellt(events, sitzung, &frage.id).ok_or_else(|| {
         invalid(format!(
             "question {} was not asked in this session",
             frage.id
@@ -696,7 +698,7 @@ pub fn beantworte(
             frage.id
         )));
     }
-    if ist_beantwortet(&events, sitzung, &frage.id) {
+    if ist_beantwortet(events, sitzung, &frage.id) {
         return Err(invalid(format!(
             "question {} is already answered",
             frage.id
@@ -721,10 +723,11 @@ pub fn bewerte_nachtraeglich(
         return Err(invalid("a follow-up grade must be richtig or falsch"));
     }
     let (dir, device) = sitzungen_dir_and_device(vault)?;
-    let events = log::read_all(&dir)?.events;
+    let events_log = log::read_shared(&dir)?;
+    let events = &events_log.events;
     // The pending state is read from the log, so a settled answer of another
     // kind (e.g. a multiple-choice one) cannot be regraded by mistake.
-    if !is_pending(&events, sitzung, frage_id) {
+    if !is_pending(events, sitzung, frage_id) {
         return Err(invalid(format!(
             "question {frage_id} has no pending answer in this session"
         )));

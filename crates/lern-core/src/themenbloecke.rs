@@ -101,7 +101,8 @@ pub fn themen_bloecke(vault: &Vault, fach: Id, tag: NaiveDate) -> Result<Vec<The
     let dir = uebersicht::fach_verzeichnis(vault, &fid)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
     let belege = Belege::laden(vault)?;
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
     let fach_doc = objekte::find(vault, fach)?.map(|o| o.doc);
 
     // Parts of sheets and past exams, with the kind of each part. Kept-back exams stay hidden,
@@ -110,7 +111,7 @@ pub fn themen_bloecke(vault: &Vault, fach: Id, tag: NaiveDate) -> Result<Vec<The
     let mut texte_der_teile = BTreeSet::new();
     for (p, datei) in altpruefung::lade_fach_mit_pfaden(&dir)?.0 {
         texte_der_teile.extend(p.teilaufgaben.iter().flat_map(|t| t.lektionen.clone()));
-        if p.art == Art::KiProbe || fachformat::zustand(&p, &sitzungen) == Zustand::Aufgespart {
+        if p.art == Art::KiProbe || fachformat::zustand(&p, sitzungen) == Zustand::Aufgespart {
             continue;
         }
         let zwecke =
@@ -321,8 +322,9 @@ pub fn aufgabe_ziel(vault: &Vault, pruefung: Id, nr: Option<&str>) -> Result<Opt
         return Ok(None);
     };
     let p = g.pruefung;
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
-    if fachformat::zustand(&p, &sitzungen) == Zustand::Aufgespart {
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
+    if fachformat::zustand(&p, sitzungen) == Zustand::Aufgespart {
         return Ok(None);
     }
     let teil = match nr {

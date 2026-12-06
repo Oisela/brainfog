@@ -211,7 +211,8 @@ fn sitzung_von(vault: &Vault, aufgabe: &str) -> Result<TutorSitzung> {
             "Diese Aufgabe gibt es nicht. Nimm `aufgabe` aus der Antwort von `aufgabe_stellen`.",
         )
     };
-    let events = log::read_all(&vault.path(ORDNER))?.events;
+    let events_log = log::read_shared(&vault.path(ORDNER))?;
+    let events = &events_log.events;
     let Some(sitzung) = events
         .iter()
         .find(|e| {

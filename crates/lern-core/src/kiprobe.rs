@@ -821,12 +821,13 @@ pub fn bestaetigen(vault: &Vault, pruefung: Id) -> crate::Result<KiBeleg> {
     if g.pruefung.art != Art::KiProbe {
         return Err(Error::Rejected("Das ist keine KI-Probeprüfung.".into()));
     }
-    let events = log::read_all(&vault.path("sitzungen"))?.events;
-    let durchgerechnet = probepruefung::probe_ids(&events)
+    let events_log = log::read_shared(&vault.path("sitzungen"))?;
+    let events = &events_log.events;
+    let durchgerechnet = probepruefung::probe_ids(events)
         .iter()
         .filter(|(_, p, _)| *p == pruefung)
         .any(|(probe, _, _)| {
-            probepruefung::stand(&events, *probe, Some(&g.pruefung)).is_some_and(|s| s.vollstaendig)
+            probepruefung::stand(events, *probe, Some(&g.pruefung)).is_some_and(|s| s.vollstaendig)
         });
     let beleg = if durchgerechnet {
         KiBeleg::Rechnung

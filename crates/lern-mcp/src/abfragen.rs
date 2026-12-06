@@ -730,7 +730,8 @@ impl Werkzeuge {
             .clamp(1, MAX_EREIGNISSE);
         let lektion = lektion.map(parse_id).transpose()?.map(|i| i.to_string());
         let sitzung = sitzung.map(parse_id).transpose()?.map(|i| i.to_string());
-        let gelesen = log::read_all(&self.vault.path("sitzungen")).map_err(fehler("Sitzungen"))?;
+        let gelesen =
+            log::read_shared(&self.vault.path("sitzungen")).map_err(fehler("Sitzungen"))?;
         let feld = |e: &log::Event, k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
         let passend: Vec<&log::Event> = gelesen
             .events

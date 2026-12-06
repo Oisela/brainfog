@@ -150,14 +150,15 @@ fn letzte_antwort(events: &[Event], probe: Id, nr: &str) -> Option<String> {
 
 /// What the view needs for one part; reads only.
 pub fn lage(vault: &Vault, probe: Id, pruefung: &Pruefung, nr: &str) -> ki::Result<KorrekturLage> {
-    let events = log::read_all(&vault.path(ORDNER))?.events;
-    let teile = teile(&events, probe, pruefung)?;
+    let events_log = log::read_shared(&vault.path(ORDNER))?;
+    let events = &events_log.events;
+    let teile = teile(events, probe, pruefung)?;
     let t = teil_von(&teile, nr)?;
     Ok(KorrekturLage {
         hat_aufgabe: !aufgabe_text(t).is_empty(),
         hat_loesung: !loesung_text(t).is_empty(),
         prof: pruefung.prof.clone(),
-        antwort: letzte_antwort(&events, probe, nr),
+        antwort: letzte_antwort(events, probe, nr),
     })
 }
 
@@ -195,8 +196,9 @@ pub fn auftrag(
     text: Option<&str>,
     foto: Option<Foto>,
 ) -> ki::Result<Auftrag> {
-    let events = log::read_all(&vault.path(ORDNER))?.events;
-    let teile = teile(&events, probe, pruefung)?;
+    let events_log = log::read_shared(&vault.path(ORDNER))?;
+    let events = &events_log.events;
+    let teile = teile(events, probe, pruefung)?;
     let t = teil_von(&teile, nr)?;
     let aufgabe = aufgabe_text(t);
     if aufgabe.is_empty() {
@@ -407,7 +409,8 @@ fn aus_ereignis(e: &Event) -> Option<KorrekturVorschlag> {
 /// The newest proposal per part of a mock exam. Older ones stay in the log.
 pub fn vorschlaege(vault: &Vault, probe: Id) -> Result<Vec<KorrekturVorschlag>> {
     let kennung = probe.to_string();
-    let events = log::read_all(&vault.path(ORDNER))?.events;
+    let events_log = log::read_shared(&vault.path(ORDNER))?;
+    let events = &events_log.events;
     let mut out: Vec<KorrekturVorschlag> = Vec::new();
     for e in events
         .iter()

@@ -64,8 +64,9 @@ fn letztes_urteil(events: &[Event], probe: Id, nr: &str) -> Option<String> {
 }
 
 fn laden(vault: &Vault, probe: Id) -> Result<(Vec<Event>, Pruefung)> {
-    let events = log::read_all(&vault.path("sitzungen"))?.events;
-    let (_, pruefung, _) = probepruefung::probe_ids(&events)
+    let events_log = log::read_shared(&vault.path("sitzungen"))?;
+    let events = &events_log.events;
+    let (_, pruefung, _) = probepruefung::probe_ids(events)
         .into_iter()
         .find(|(p, _, _)| *p == probe)
         .ok_or_else(|| Error::Rejected("Diese Probeprüfung gibt es nicht.".into()))?;
@@ -73,7 +74,7 @@ fn laden(vault: &Vault, probe: Id) -> Result<(Vec<Event>, Pruefung)> {
         .ok_or_else(|| Error::Rejected("Die Prüfung dieser Probeprüfung gibt es nicht.".into()))?
         .pruefung;
     freigegeben(&p)?;
-    Ok((events, p))
+    Ok((events.clone(), p))
 }
 
 /// Kept back means kept back: not even the follow-up may bring its tasks to light.
