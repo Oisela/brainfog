@@ -73,7 +73,7 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
         "gruppe" => &["x", "y", "b", "h", "titel"],
         "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
         "bild" => &["x", "y", "b", "h", "pfad", "text"],
-        "frage" => &["x", "y", "b", "h", "text", "optionen", "richtig"],
+        "frage" => &["x", "y", "b", "h", "text", "optionen", "richtig", "frage"],
         "rechnung" => &["x", "y", "b", "titel", "zeilen"],
         "graph" => &[
             "x",
@@ -312,11 +312,14 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// Multiple choice: `richtig` holds the index of the right answer, in the order of
-    /// `optionen`, as in `auswahl`.
+    /// `optionen`, as in `auswahl`. KW4: a check question of the tutor (`wb_frage`) lies as such a
+    /// card beside its tile; `frage` is its ID, and it is answered and judged as `wb_frage`.
     Frage {
         text: String,
         optionen: Vec<BrettOption>,
         richtig: Vec<usize>,
+        #[cfg_attr(feature = "ts", ts(optional))]
+        frage: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -1148,6 +1151,7 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             optionen,
             richtig,
             rahmen: r,
+            ..
         } => {
             rahmen(r)?;
             laenge("text", text, 1, MAX_FRAGE)?;

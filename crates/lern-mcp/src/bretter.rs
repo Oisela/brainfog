@@ -549,24 +549,31 @@ impl Werkzeuge {
         let gerichtet = self.aufs_offene(e, w, jetzt);
         let e = gerichtet.as_ref().unwrap_or(e);
         let wahl = self.brett_wahl(e, jetzt)?;
-        let mut neben = None;
+        let mut neben = Vec::new();
         if let Some(id) = wahl.id() {
             self.nur_das_offene(id, w, jetzt)?;
             // KW4: a new tile in between lies beside the main tile, placed and numbered by the
             // core; „Mach das anders“ (`feedback`) redraws one in the lesson (test points 42, 51).
             if let Some(extra) = &erinnerung {
-                neben =
-                    bretter::plan::erinnerung(&self.vault, id, &mut ereignisse).map_err(fehler)?;
-                match &mut neben {
-                    Some(n) => n.extend(extra.clone()),
+                match bretter::plan::erinnerung(&self.vault, id, &mut ereignisse).map_err(fehler)? {
+                    Some(mut n) => {
+                        n.extend(extra.clone());
+                        neben.push(n);
+                    }
                     None if e["runde"].as_bool() == Some(true) => {}
                     None => {
                         return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
                     }
                 }
             } else if e["feedback"].is_null() {
-                neben =
-                    bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?;
+                neben.extend(
+                    bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?,
+                );
+                // KW7: the theory of a part of an exercise lies beside its solution sheet.
+                neben.extend(
+                    bretter::uebung::nebenkacheln(&self.vault, id, &mut ereignisse)
+                        .map_err(fehler)?,
+                );
             }
             if let Some(b) = &mut block {
                 bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
@@ -724,7 +731,7 @@ impl Werkzeuge {
             return Err(format!("Fehler (Spur): {e} Es wurde nichts gelegt."));
         }
         bretter::anhaengen_alle(&self.vault, &kopf.id, ereignisse, jetzt).map_err(fehler)?;
-        if let Some(n) = neben {
+        for n in neben {
             bretter::protokoll::schreibe(&self.vault, n, jetzt)
                 .map_err(|f| format!("Fehler: {f} Die Kachel liegt, ohne Nummer."))?;
         }
@@ -888,13 +895,46 @@ impl Werkzeuge {
             ("plan", &json!(plan)),
         ]);
         let _sperre = self.sperre(w)?;
-        bretter::protokoll::schreibe(&self.vault, ev, chrono::Local::now().fixed_offset())
-            .map_err(fehler)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        bretter::protokoll::schreibe(&self.vault, ev.clone(), jetzt).map_err(fehler)?;
+        // The question stands; a card that cannot be laid leaves it in the tutor window only.
+        let karte = self.kontrollkarte(&kopf.id, &ev, jetzt).unwrap_or(false);
+        let wo = if karte {
+            "Die Frage liegt als Karte neben ihrer Kachel; er antwortet dort."
+        } else {
+            "Die Frage steht im Tutor-Fenster."
+        };
         pretty(&json!({
             "gestellt": true,
             "frage": frage,
-            "hinweis": "Die Frage steht im Tutor-Fenster. Gib jetzt ab; seine Antwort oder sein „weiter“ kommt mit der nächsten Nachricht.",
+            "hinweis": format!("{wo} Gib jetzt ab; seine Antwort oder sein „weiter“ kommt mit der nächsten Nachricht."),
         }))
+    }
+
+    /// KW4, point 6: lays the check question as a card beside its tile, placed against the board
+    /// like every tile, and numbers it. `false` when it is no card (see `plan::kontrollkarte`).
+    fn kontrollkarte(
+        &self,
+        brett: &str,
+        frage: &Event,
+        jetzt: DateTime<FixedOffset>,
+    ) -> ToolResult<bool> {
+        let Some((mut ereignisse, neben)) =
+            bretter::plan::kontrollkarte(&self.vault, brett, frage).map_err(fehler)?
+        else {
+            return Ok(false);
+        };
+        let st = bretter::lesen(&self.vault, brett).map_err(fehler)?;
+        let liegt = platz::liegt(&st, &bretter::gezeigt(&self.vault, brett, jetzt));
+        let neue = ereignisse
+            .iter_mut()
+            .filter(|e| e["art"] == "brett_lege")
+            .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
+            .collect();
+        platz::lege(liegt, neue)?;
+        bretter::anhaengen_alle(&self.vault, brett, ereignisse, jetzt).map_err(fehler)?;
+        bretter::protokoll::schreibe(&self.vault, neben, jetzt).map_err(fehler)?;
+        Ok(true)
     }
 
     /// A note in a PDF (P2): a new one on a page, or with `notiz` the tutor's answer in a note that

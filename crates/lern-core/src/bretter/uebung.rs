@@ -1040,6 +1040,95 @@ fn hilfe_auftrag(l: &Lauf, s: usize, t: Option<usize>, stufe: u64) -> String {
     )
 }
 
+/// KW7: the theory of a part is on now (the button „Theorie“ or the short lesson „Theorie
+/// zuerst“), until a line, „Zeitdruck“, his start or its end.
+fn in_theorie(seit: &[Event]) -> bool {
+    let letzte = seit
+        .iter()
+        .rev()
+        .find(|e| tat(e).is_some() || e.get("art").and_then(Value::as_str) == Some("wb_ansatz"));
+    matches!(letzte.and_then(tat), Some("theorie" | "theorie_lektion"))
+}
+
+/// Main tiles the theory of one part may have (KW7, as the way of a lesson in KW1, small).
+pub const THEORIE_KACHELN: usize = 2;
+
+/// KW7: the tiles the tutor lays for the theory of a part are side tiles of the solution sheet,
+/// not the exercise: at most [`THEORIE_KACHELN`] per part, the first beside the sheet's tile and
+/// joined to it, the second under the first, blue, numbered by the part's letter (a1, a2).
+/// Changes `ereignisse` and gives back the `wb_nebenkachel` lines to write after them; none
+/// outside the theory, without a sheet on the board or without a new tile.
+pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> Result<Vec<Event>> {
+    let Ok((l, seit)) = laufende(vault, brett) else {
+        return Ok(Vec::new());
+    };
+    let ist_lege = |e: &Event| e.get("art").and_then(Value::as_str) == Some("brett_lege");
+    let neu = ereignisse.iter().filter(|e| ist_lege(e)).count();
+    let Some((s, t)) = l.bei.filter(|_| neu > 0 && in_theorie(&seit)) else {
+        return Ok(Vec::new());
+    };
+    let st = super::lesen(vault, brett)?;
+    let Some(blatt) = st
+        .elemente
+        .iter()
+        .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+        .find_map(|e| e.element.get("id")?.as_str().map(str::to_string))
+    else {
+        return Ok(Vec::new());
+    };
+    let schon: Vec<String> = seit
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel"))
+        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
+        .collect();
+    if schon.len() + neu > THEORIE_KACHELN {
+        return Err(abgelehnt(format!(
+            "Die Theorie zu einer Teilaufgabe hat höchstens {THEORIE_KACHELN} Kacheln, hier liegen \
+             schon {}. Zeig mit `zeiger` auf das, was liegt, oder ergänze eine Kachel mit `aendere`.",
+            schon.len()
+        )));
+    }
+    let buchstabe = t
+        .and_then(|t| l.schritte[s].teile.get(t))
+        .and_then(|titel| teil_buchstabe(titel).map(|(c, _)| c.to_string()))
+        .or_else(|| t.map(|t| ((b'a' + (t % 26) as u8) as char).to_string()))
+        .unwrap_or_else(|| (s + 1).to_string());
+    let mut vorige = schon.last().cloned();
+    let mut linien = Vec::new();
+    let mut aus = Vec::new();
+    for e in ereignisse.iter_mut().filter(|e| ist_lege(e)) {
+        let Some(Value::Object(el)) = e.get_mut("element") else {
+            continue;
+        };
+        for k in ["neben", "unter", "an"] {
+            el.remove(k);
+        }
+        let kachel = el
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        match &vorige {
+            Some(v) => el.insert("unter".into(), v.as_str().into()),
+            None => {
+                linien.push(
+                    json!({"art": "brett_verbinde", "id": crate::Id::new().to_string(),
+                    "von": blatt, "nach": kachel, "farbe": "blau", "wer": "tutor"}),
+                );
+                el.insert("neben".into(), blatt.as_str().into())
+            }
+        };
+        el.insert("farbe".into(), "blau".into());
+        let n = json!({"art": "wb_nebenkachel", "brett": brett, "plan": l.plan, "schritt": s,
+            "kachel": kachel, "sorte": "vertiefung",
+            "nummer": format!("{buchstabe}{}", schon.len() + aus.len() + 1), "an": blatt});
+        aus.push(n.as_object().cloned().unwrap_or_default());
+        vorige = Some(kachel);
+    }
+    ereignisse.extend(linien.into_iter().filter_map(|v| v.as_object().cloned()));
+    Ok(aus)
+}
+
 /// „Theorie“ (the button, or his word in the chat, UE5): switches into the short lesson on the
 /// theory of the task, one step per Weiter, then back to the same part. Pressed again during it,
 /// the order of the step he is at, logging nothing.
@@ -1141,7 +1230,9 @@ fn theorie_lektion_auftrag(
          `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Gleichungen stehen als Zeilen \
          einer Kachel, nicht jede für sich. Jeder Schritt zeigt mit `zeiger` genau auf die \
          Zeile oder `marke`, von der sein `satz` spricht, höchstens zwei, nie zwei Kreise \
-         übereinander. Aus dem Skriptum in seiner Schreibweise, neben dem Lösungsblatt, nicht darauf. \
+         übereinander. Aus dem Skriptum in seiner Schreibweise. Höchstens zwei Kacheln für die ganze \
+         Theorie: das Programm legt sie neben das Lösungsblatt; danach zeig auf sie oder \
+         ergänze sie mit `aendere`. \
          Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
          {was}{weiter}"
     ))
@@ -1177,7 +1268,7 @@ fn theorie_auftrag(l: &Lauf, s: usize, t: Option<usize>) -> String {
     format!(
         "Er braucht doch die Theorie zu {punkt}. Erkläre sie mit einem Block der passenden Art \
          aus dem Skriptum (die Stelle mit `suche`: Sie liefert die beste als `fundstelle` und öffnet sie \
-         selbst rechts; sonst `datei_lesen` und `zeige_pdf`), unter der Aufgabe, nicht in der Rechnung; die Kontrollfrage (`frage_stellen`) im \
+         selbst rechts; sonst `datei_lesen` und `zeige_pdf`), in höchstens zwei Kacheln, die das Programm neben das Lösungsblatt legt; die Kontrollfrage (`frage_stellen`) im \
          selben Zug wie den Block, sonst reichen die Runden nicht (Z2b-K, Testpunkt 35). Sag \
          zum Schluss in einem Satz, dass es bei dieser Teilaufgabe weitergeht, und halte an; \
          Weiter zeigt dann ihre nächste Zeile."
