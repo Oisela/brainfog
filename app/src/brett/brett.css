@@ -578,3 +578,17 @@
 .brett-steuerung .symbol {
   display: none;
 }
+
+/* #580: far out (`fern`, fern.ts) or out of view (`data-weg`) a tile is a light box. Its content is
+   only hidden, not removed, so measured boxes and connections stay where they are. Applet frames
+   have their own placeholder; a tile with the focus stays drawn. */
+.brett-welt.fern .brett-el:not(.brett-karte):not(:focus-within),
+.brett-el[data-weg]:not(.brett-karte):not(:focus-within) {
+  background: var(--faint);
+  border-radius: 12px;
+  color: transparent;
+}
+.brett-welt.fern .brett-el:not(.brett-karte):not(:focus-within) > *,
+.brett-el[data-weg]:not(.brett-karte):not(:focus-within) > * {
+  visibility: hidden;
+}
