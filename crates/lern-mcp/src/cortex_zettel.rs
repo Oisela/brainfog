@@ -84,6 +84,51 @@ impl Werkzeuge {
     }
 }
 
+impl Werkzeuge {
+    /// KW12: today's lecture ordered by the core. With `themen` (his answer, IDs or titles) the
+    /// answer goes into the log first; without them and without an earlier answer today the
+    /// result says `gesagt: false`, so the tutor asks him instead of guessing.
+    pub fn vorlesung_heute(&self, e: &serde_json::Value, w: &Wunsch) -> ToolResult {
+        let jetzt = chrono::Local::now().fixed_offset();
+        let namen: Vec<&str> = e["themen"]
+            .as_array()
+            .map(|l| l.iter().filter_map(|t| t.as_str()).collect())
+            .unwrap_or_default();
+        let mut gespeichert = false;
+        if !namen.is_empty() {
+            let mut ids = Vec::new();
+            for n in &namen {
+                let (id, _, _) = lehrhinweise::thema_finden(&self.vault, n, None)?;
+                ids.push(id);
+            }
+            self.schreiben_frei(w)?;
+            let _sperre = self.sperre(w)?;
+            if !w.trocken {
+                lern_core::bretter::vorlesung::gehoert(
+                    &self.vault,
+                    &ids,
+                    e["text"].as_str(),
+                    jetzt,
+                )
+                .map_err(|f| format!("Fehler: {f}"))?;
+                gespeichert = true;
+            }
+        }
+        let h = lern_core::bretter::vorlesung::heute(&self.vault, jetzt.date_naive())
+            .map_err(|f| format!("Fehler: {f}"))?;
+        let hinweis = if !h.gesagt {
+            "Er hat noch nicht gesagt, was heute in der Vorlesung dran war: Frag ihn in einem Satz und gib die Themen mit `themen` zurück. Rate nicht."
+        } else if h.punkte.is_empty() {
+            "Zu den genannten Themen gibt es nichts Besonderes: Sag ihm das in einem Satz."
+        } else {
+            "Je Punkt eine Zeile; die Lektion dazu startet er mit einem Klick auf Heute."
+        };
+        pretty(
+            &json!({ "gespeichert": gespeichert, "gesagt": h.gesagt, "punkte": h.punkte, "hinweis": hinweis }),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +222,39 @@ mod tests {
         }
         let z = json(&w.cortex_zettel(THEMA, None).unwrap());
         assert!(z["zettel"].as_str().unwrap().len() <= lehrhinweise::MAX_ZETTEL);
+    }
+
+    /// KW12: without his answer the tool says so; a dry run writes nothing, a real one is read back.
+    #[test]
+    fn today_in_the_lecture_asks_first_and_then_orders() {
+        let (_d, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        let ruf = |e: serde_json::Value, trocken: bool| {
+            json(&w.vorlesung_heute(&e, &wunsch(trocken)).unwrap())
+        };
+        let leer = ruf(serde_json::json!({}), false);
+        assert_eq!(leer["gesagt"], false, "{leer}");
+        let trocken = ruf(serde_json::json!({"themen": [THEMA]}), true);
+        assert_eq!(
+            (trocken["gespeichert"].clone(), trocken["gesagt"].clone()),
+            (false.into(), false.into())
+        );
+        let echt = ruf(
+            serde_json::json!({"themen": [THEMA], "text": "Optik"}),
+            false,
+        );
+        assert_eq!(
+            (echt["gespeichert"].clone(), echt["gesagt"].clone()),
+            (true.into(), true.into())
+        );
+        let danach = ruf(serde_json::json!({}), false);
+        assert_eq!(danach["gesagt"], true, "{danach}");
+        // An unknown topic is refused and nothing is written.
+        assert!(w
+            .vorlesung_heute(
+                &serde_json::json!({"themen": ["gibt es nicht"]}),
+                &wunsch(false)
+            )
+            .is_err());
     }
 }

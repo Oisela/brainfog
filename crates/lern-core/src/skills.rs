@@ -707,6 +707,7 @@ mod tests {
                         "erklaer_befehl",
                         "pdf_notiz",
                         "tutor_beobachtung",
+                        "vorlesung_heute",
                         "anleitung_aendern",
                         "anleitung_zurueck",
                         "beleg_melden",
@@ -1223,10 +1224,10 @@ mod tests {
         // guide, P2 `pdf_notiz`, 0.7 K3 the open questions, K5 the close, K7 the start, K6b
         // `uebung_starten`, Z2b-K `lektion_starten`, 0.8 K2 `ansatz_bewerten`; a changed skill
         // carries a new version.
-        // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`.
+        // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`.
         // PA3 moved the tools of a running exercise to the skill `uebung`.
-        assert_eq!(skill.version, 24);
+        assert_eq!(skill.version, 25);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1247,6 +1248,7 @@ mod tests {
                 "kachel_vorlagen",
                 "kachel_hole",
                 "vergessen",
+                "vorlesung_heute",
                 "kachel_bauen",
                 "kachel_auftrag",
                 "whiteboard_umbenennen",

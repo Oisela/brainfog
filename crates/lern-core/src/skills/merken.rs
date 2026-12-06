@@ -42,7 +42,28 @@ fn schema_tutor_beobachtung() -> Value {
     })
 }
 
+fn schema_vorlesung_heute() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "themen": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "nur wenn er es gesagt hat: IDs oder Titel der Themen, die heute in der Vorlesung dran waren; ohne: nur lesen"
+            },
+            "text": {"type": "string", "description": "seine Worte dazu, kurz"},
+            "trocken": trocken(),
+        },
+    })
+}
+
 pub(super) const WERKZEUGE: &[Werkzeug] = &[
+    Werkzeug {
+        name: "vorlesung_heute",
+        klasse: Klasse::Stunde,
+        beschreibung: "Was heute in der Vorlesung dran war, vom Programm eingeordnet: je Thema eine Zeile (neu, hängt an etwas, das hakte, prüfungsrelevant), höchstens drei. Ohne `gesagt` frag ihn in einem Satz, welche Themen heute dran waren, und gib sie mit `themen` zurück; rate nicht. Danach siehst du die Einordnung.",
+        schema: schema_vorlesung_heute,
+    },
     Werkzeug {
         name: "tutor_beobachtung",
         klasse: Klasse::Stunde,

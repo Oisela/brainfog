@@ -20,6 +20,7 @@ import type { AppletZeile } from "../../typen/AppletZeile";
 import type { AussenStand } from "../../typen/AussenStand";
 import type { HeuteLage } from "../../typen/HeuteLage";
 import type { AbendCheckout } from "../../typen/AbendCheckout";
+import type { VorlesungHeute } from "../../typen/VorlesungHeute";
 import type { Frist } from "../../typen/Frist";
 import type { TagesPunkt } from "../../typen/TagesPunkt";
 import type { Dazugekommen } from "../../typen/Dazugekommen";
@@ -197,6 +198,11 @@ export interface Heute {
 
 export function heuteLaden(): Promise<Heute> {
   return invoke<Heute>("heute_laden");
+}
+
+/** KW12: what was on in today's lecture, ordered by the core. */
+export function vorlesungHeute(): Promise<VorlesungHeute> {
+  return invoke<VorlesungHeute>("vorlesung_heute");
 }
 
 export function abendVorschau(): Promise<AbendCheckout> {

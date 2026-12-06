@@ -19,6 +19,7 @@ import { Checkin } from "../tag/Checkin";
 import { HomeHeute } from "../tag/Home";
 import { PlanSeite } from "../tag/Plan";
 import { useNachVerlauf } from "./nachVerlauf";
+import { VorlesungHeute } from "./VorlesungHeute";
 import "./heute.css";
 
 const TAGE = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
@@ -171,6 +172,7 @@ export function Heute() {
           ))}
         </div>
       </header>
+      {uhrStunde >= ABEND_AB && !inRuhe && <VorlesungHeute />}
       {inhalt}
     </section>
   );

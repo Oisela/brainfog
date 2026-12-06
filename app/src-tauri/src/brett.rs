@@ -402,6 +402,15 @@ pub async fn wb_ab_punkt(
     .map_err(|e| e.to_string())
 }
 
+/// KW12: what was on in today's lecture, ordered by the core (his answer, if he gave one).
+#[tauri::command]
+pub async fn vorlesung_heute(
+    state: State<'_, AppState>,
+) -> Result<bretter::vorlesung::VorlesungHeute, String> {
+    bretter::vorlesung::heute(&aktueller_vault(&state)?, chrono::Local::now().date_naive())
+        .map_err(|e| e.to_string())
+}
+
 /// KW3: his words on a board with a lesson. A command on the way („von der Zwei weiter“) moves the
 /// lesson and comes back; anything else is `None` and goes to the tutor.
 #[tauri::command]

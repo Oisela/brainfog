@@ -1873,6 +1873,7 @@ pub fn run() {
             brett::wb_ab_kachel,
             brett::wb_ab_punkt,
             brett::wb_weg_befehl,
+            brett::vorlesung_heute,
             brett::whiteboards_liste,
             brett::whiteboard_umbenennen,
             einsortieren::whiteboard_einsortieren,

@@ -958,6 +958,7 @@ impl TutorKasten {
                 s("kachel"),
                 &wunsch,
             ),
+            "vorlesung_heute" => w.vorlesung_heute(e, &wunsch),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1105,6 +1106,7 @@ impl TutorKasten {
             | "erklaer_befehl"
             | "pdf_notiz"
             | "tutor_beobachtung"
+            | "vorlesung_heute"
             | "anleitung_aendern"
             | "anleitung_zurueck"
             | "beleg_melden"

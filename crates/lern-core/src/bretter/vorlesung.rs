@@ -1,0 +1,295 @@
+//! „Heute in der Vorlesung“ (KW12): what was new on a university day, ordered by the core. Until a
+//! recording tells it (VL12) the app asks him once, in a short question, which topics the lecture
+//! had; his answer is one line in the log (`wb_vorlesung`). The core then gives each topic one
+//! line: new, tied to something that caught (KW8), relevant for the exam (KW10), at most three
+//! points. Without his answer the core says so and the model guesses nothing. Nothing is stored
+//! but his answer.
+
+use std::collections::{BTreeSet, HashMap};
+
+use chrono::{DateTime, FixedOffset, NaiveDate};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use super::{protokoll, vergessen};
+use crate::error::Result;
+use crate::{lehrhinweise, Id, Vault};
+
+/// At most this many points: a look of one minute in the evening.
+pub const MAX_PUNKTE: usize = 3;
+
+/// One topic of today's lecture with the one line about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "VorlesungPunkt.ts"))]
+pub struct VorlesungPunkt {
+    pub thema: String,
+    pub titel: String,
+    /// The subject of the topic, to start its lesson.
+    pub fach: Option<String>,
+    /// „neu“, „hängt an X, das hakte“, „prüfungsrelevant“, joined by „, “.
+    pub zeile: String,
+}
+
+/// What the core knows of today's lecture.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "VorlesungHeute.ts"))]
+pub struct VorlesungHeute {
+    /// `false`: he has not said yet what was on today; the app or the tutor asks him.
+    pub gesagt: bool,
+    /// At most [`MAX_PUNKTE`], the ones with most to say first.
+    pub punkte: Vec<VorlesungPunkt>,
+}
+
+/// His answer: the topics (IDs) the lecture had on the day of `jetzt`, optionally in his words.
+pub fn gehoert(
+    vault: &Vault,
+    themen: &[String],
+    text: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let mut e = crate::log::Event::new();
+    e.insert("art".into(), protokoll::ART_VORLESUNG.into());
+    e.insert("themen".into(), json!(themen));
+    if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) {
+        e.insert("text".into(), t.into());
+    }
+    protokoll::schreibe(vault, e, jetzt)?;
+    Ok(())
+}
+
+/// The topics he named for the day `heute`, in the order he named them, each once.
+fn genannt(vault: &Vault, heute: NaiveDate) -> Result<Vec<String>> {
+    let mut aus: Vec<String> = Vec::new();
+    for e in protokoll::lesen(vault, None)? {
+        let von_heute = e
+            .get("t")
+            .and_then(Value::as_str)
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .is_some_and(|t| t.date_naive() == heute);
+        if von_heute && e.get("art").and_then(Value::as_str) == Some(protokoll::ART_VORLESUNG) {
+            for t in e
+                .get("themen")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(t) = t.as_str().filter(|t| !aus.iter().any(|a| a == t)) {
+                    aus.push(t.to_string());
+                }
+            }
+        }
+    }
+    Ok(aus)
+}
+
+/// The topics a topic stands on: the topics of the premises (`folgt_aus`) of its statements,
+/// other than itself.
+fn grundlagen(g: &crate::gehirn::Gehirn, thema: Id) -> BTreeSet<Id> {
+    g.knoten
+        .values()
+        .filter(|k| k.themen.contains(&thema))
+        .flat_map(|k| k.folgt_aus.iter().flatten())
+        .filter_map(|p| g.knoten.get(p))
+        .flat_map(|p| p.themen.iter().copied())
+        .filter(|t| *t != thema)
+        .collect()
+}
+
+/// Today's lecture, ordered (see the module).
+pub fn heute(vault: &Vault, heute: NaiveDate) -> Result<VorlesungHeute> {
+    let genannt = genannt(vault, heute)?;
+    if genannt.is_empty() {
+        return Ok(VorlesungHeute {
+            gesagt: false,
+            punkte: Vec::new(),
+        });
+    }
+    let gehirn = crate::gehirn::Gehirn::laden(vault)?;
+    let zuletzt = vergessen::zuletzt(vault)?;
+    let hakte: HashMap<String, String> = lehrhinweise::hakte_alle(vault);
+    let mut punkte: Vec<(usize, VorlesungPunkt)> = Vec::new();
+    for id in genannt {
+        let Ok((id, titel, fach)) = lehrhinweise::thema_finden(vault, &id, None) else {
+            continue;
+        };
+        let mut zeilen: Vec<String> = Vec::new();
+        // New: no whiteboard of it before today (the answer itself is no whiteboard).
+        if zuletzt.get(&id).is_none_or(|d| *d >= heute) {
+            zeilen.push("neu".into());
+        }
+        // Tied to something that caught: it caught itself, or a topic it stands on did.
+        if hakte.contains_key(&id) {
+            zeilen.push("hakte schon einmal".into());
+        } else if let Some(grund) = id.parse::<Id>().ok().and_then(|t| {
+            grundlagen(&gehirn, t)
+                .into_iter()
+                .filter(|g| hakte.contains_key(&g.to_string()))
+                .find_map(|g| {
+                    lehrhinweise::thema_finden(vault, &g.to_string(), None)
+                        .ok()
+                        .map(|(_, titel, _)| titel)
+                })
+        }) {
+            zeilen.push(format!("hängt an „{grund}“, das hakte"));
+        }
+        let relevant = fach
+            .and_then(|f| lehrhinweise::relevanz(vault, f, &id, &titel))
+            .is_some_and(|r| r.pruefungsrelevant());
+        if relevant {
+            zeilen.push("prüfungsrelevant".into());
+        }
+        // Without any of the three there is nothing to say about it.
+        if zeilen.is_empty() {
+            continue;
+        }
+        punkte.push((
+            zeilen.len(),
+            VorlesungPunkt {
+                thema: id,
+                titel,
+                fach: fach.map(|f| f.to_string()),
+                zeile: zeilen.join(", "),
+            },
+        ));
+    }
+    // Stable: among equal weight the order he named them stays.
+    punkte.sort_by_key(|p| std::cmp::Reverse(p.0));
+    Ok(VorlesungHeute {
+        gesagt: true,
+        punkte: punkte
+            .into_iter()
+            .take(MAX_PUNKTE)
+            .map(|(_, p)| p)
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const T0: &str = "2026-12-05T10:00:00+01:00";
+
+    fn jetzt(s: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(s).unwrap()
+    }
+
+    /// A subject with the topics `titel`; their IDs in the same order.
+    fn vault(titel: &[&str]) -> (tempfile::TempDir, Vault, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = Id::new();
+        fs::create_dir_all(v.root().join("faecher/optik/themen")).unwrap();
+        fs::write(
+            v.root().join("faecher/optik/fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\ncortex: 19-Optik\n---\n"),
+        )
+        .unwrap();
+        let ids: Vec<String> = titel
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let id = Id::new();
+                fs::write(
+                    v.root().join(format!("faecher/optik/themen/t{i}.md")),
+                    format!(
+                        "---\nid: {id}\ntyp: thema\nschema: 1\ntitel: {t}\nfach: {fach}\n---\n"
+                    ),
+                )
+                .unwrap();
+                id.to_string()
+            })
+            .collect();
+        (dir, v, ids)
+    }
+
+    fn knoten(v: &Vault, titel: &str, thema: &str, folgt: Option<&str>) -> String {
+        let id = Id::new();
+        let folgt = folgt.map_or(String::new(), |f| format!("folgt_aus: [[{f}]]\n"));
+        fs::create_dir_all(v.root().join("knoten")).unwrap();
+        fs::write(
+            v.root().join(format!("knoten/{id}.md")),
+            format!("---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {titel}\nart: begriff\nthemen: [{thema}]\n{folgt}---\n"),
+        )
+        .unwrap();
+        id.to_string()
+    }
+
+    fn log(v: &Vault, e: Value) {
+        let Value::Object(m) = e else { panic!() };
+        crate::log::append(&v.path(protokoll::ORDNER), "test", m).unwrap();
+    }
+
+    #[test]
+    fn without_his_answer_the_core_says_so_and_with_it_orders_at_most_three_points() {
+        let (_d, v, t) = vault(&["Linsen", "Strahlen", "Wellen", "Beugung"]);
+        let heute = jetzt("2026-12-06T18:00:00+01:00").date_naive();
+        let h = super::heute(&v, heute).unwrap();
+        assert!(!h.gesagt && h.punkte.is_empty());
+
+        // Linsen stand on Strahlen, and Strahlen caught on a board before.
+        let basis = knoten(&v, "Brechung", &t[1], None);
+        knoten(&v, "Linsengleichung", &t[0], Some(&basis));
+        log(
+            &v,
+            json!({"art": "wb_plan", "brett": "b1", "thema": t[1], "t": T0}),
+        );
+        log(
+            &v,
+            json!({"art": "wb_nebenkachel", "brett": "b1", "sorte": "frage", "nummer": "1a",
+            "text": "Warum bricht es?", "t": "2026-12-05T10:05:00+01:00"}),
+        );
+        // Wellen was on a board long ago and never caught; Beugung is new.
+        log(
+            &v,
+            json!({"art": "wb_plan", "brett": "b2", "thema": t[2], "t": "2026-10-01T10:00:00+02:00"}),
+        );
+        // His answer of yesterday does not count today; today's does, a topic named twice once.
+        gehoert(
+            &v,
+            &[t[3].clone()],
+            None,
+            jetzt("2026-12-05T20:00:00+01:00"),
+        )
+        .unwrap();
+        assert!(!super::heute(&v, heute).unwrap().gesagt);
+        gehoert(
+            &v,
+            &[t[0].clone(), t[2].clone(), t[3].clone()],
+            Some("Linsen und Beugung"),
+            jetzt("2026-12-06T17:00:00+01:00"),
+        )
+        .unwrap();
+        gehoert(
+            &v,
+            &[t[0].clone()],
+            None,
+            jetzt("2026-12-06T17:30:00+01:00"),
+        )
+        .unwrap();
+        let h = super::heute(&v, heute).unwrap();
+        assert!(h.gesagt);
+        let zeilen: Vec<(&str, &str)> = h
+            .punkte
+            .iter()
+            .map(|p| (p.titel.as_str(), p.zeile.as_str()))
+            .collect();
+        // Linsen: new and tied to Strahlen (most to say); Beugung: new; Wellen: seen, nothing.
+        assert_eq!(
+            zeilen,
+            [
+                ("Linsen", "neu, hängt an „Strahlen“, das hakte"),
+                ("Beugung", "neu"),
+            ]
+        );
+        assert!(h.punkte[0].fach.is_some());
+        // More than three: only three.
+        let (_d2, v2, t2) = vault(&["A", "B", "C", "D", "E"]);
+        gehoert(&v2, &t2, None, jetzt("2026-12-06T17:00:00+01:00")).unwrap();
+        assert_eq!(super::heute(&v2, heute).unwrap().punkte.len(), MAX_PUNKTE);
+    }
+}
