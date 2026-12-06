@@ -149,7 +149,7 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
       return new Promise((ja) => (fertig = ja));
     };
     befehle.erklaer_proben_offen = () => [{ plan: PLAN, tafel: TAFEL, t: "t1" }];
-    const abschnitt = (punkt: number, bereit: boolean) => ({ punkt, tafel: TAFEL, fragen: 1, probe: bereit ? "bestanden" : "befunde", befunde: bereit ? [] : [{ schritt: 2, text: "„λ“ überdeckt „E“." }], drehbuch: [], bereit });
+    const abschnitt = (punkt: number, bereit: boolean) => ({ punkt, tafel: TAFEL, fragen: 1, probe: bereit ? "bestanden" : "befunde", befunde: bereit ? [] : [{ schritt: 2, text: "„λ“ überdeckt „E“." }], drehbuch: [], bereit, spielbar: bereit });
     let bereit = 1;
     befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit, abschnitte: [abschnitt(0, true), abschnitt(1, bereit > 1)] });
     await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Gauß" }} />));
@@ -297,7 +297,7 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
       ],
     });
     befehle.erklaer_abschnitte = () => abschnitte;
-    befehle.erklaer_stand = () => ({ plan: PLAN, geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true })) });
+    befehle.erklaer_stand = () => ({ plan: PLAN, geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true, spielbar: true })) });
     befehle.wb_ab_punkt = () => null;
     naechster = [1];
     // „Von hier weiter“ at tile 1: on with tile 2, played.

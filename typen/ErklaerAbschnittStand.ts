@@ -10,4 +10,10 @@ befunde: Array<ErklaerProbeBefund>,
 /**
  * What is wrong with the script against the newest probe; empty without one.
  */
-drehbuch: Array<string>, bereit: boolean, };
+drehbuch: Array<string>, bereit: boolean, 
+/**
+ * Built through and fits its probe, only the probe still has findings (an overlap, say). After
+ * the start it plays all the same: a small flaw costs less than the model building the tile
+ * anew while he waits (test 6. 12., T6g). The bar still counts only `bereit`.
+ */
+spielbar: boolean, };
