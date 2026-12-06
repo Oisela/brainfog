@@ -6,7 +6,7 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate};
 use serde_json::{json, Value};
 
-use super::{pdf, zeit, GERAET};
+use super::{pdf, pdf_mit_zeilen, zeit, GERAET};
 use crate::atomic::write_atomic;
 use crate::fachformat::{self, Entscheidung, Lernmittel};
 use crate::plan::{
@@ -84,6 +84,98 @@ fn pruefung(
         text.as_bytes(),
     )?;
     Ok(id)
+}
+
+/// Turns a past exam of the subject into one like a real one for the mock exam's self-correction
+/// (UI2): a two-task PDF made here, each task with its cut-out (`ausschnitt`) on the page, and
+/// each with a linked task lesson (`rolle: altaufgabe`) that carries task text and solution.
+/// Nothing in it is real exam content.
+fn echte_aufgaben(vault: &Vault, f: &Fach, id: Id, titel: &str, heute: NaiveDate) -> Result<()> {
+    let name = "qm-klausur-test.pdf";
+    // Two blocks on one A4 page: task 1 near the top, task 2 in the middle. The cut-outs below
+    // are the shares of the page (from the top left) that these blocks occupy.
+    write_atomic(
+        &vault.path("quellen/dateien").join(name),
+        &pdf_mit_zeilen(&[vec![
+            (50.0, 790.0, 14.0, "Aufgabe 1 - Spin im Magnetfeld"),
+            (
+                50.0,
+                765.0,
+                11.0,
+                "Ein Spin 1/2 ist im Zustand up in z. Mit welcher Wahrscheinlichkeit",
+            ),
+            (
+                50.0,
+                750.0,
+                11.0,
+                "misst man danach S_x = + h/2? Begruenden Sie kurz.",
+            ),
+            (50.0, 560.0, 14.0, "Aufgabe 2 - Teilchen im Kasten"),
+            (
+                50.0,
+                535.0,
+                11.0,
+                "Geben Sie die Energie des Grundzustands eines Teilchens der Masse m",
+            ),
+            (
+                50.0,
+                520.0,
+                11.0,
+                "in einem eindimensionalen Kasten der Breite L an.",
+            ),
+        ]]),
+    )?;
+    let aufgaben = [
+        (
+            "1",
+            "Spin im Magnetfeld",
+            "Ein Spin 1/2 ist im Zustand $|+z\\rangle$. Mit welcher Wahrscheinlichkeit misst man danach $S_x = +\\hbar/2$? Begründen Sie kurz.",
+            "$|\\langle +x|+z\\rangle|^2 = 1/2$, denn $|+z\\rangle$ ist eine gleichgewichtete Überlagerung von $|+x\\rangle$ und $|-x\\rangle$.",
+            "x: 0.05\n    y: 0.04\n    b: 0.9\n    h: 0.1",
+        ),
+        (
+            "2",
+            "Teilchen im Kasten",
+            "Geben Sie die Energie des Grundzustands eines Teilchens der Masse $m$ in einem eindimensionalen Kasten der Breite $L$ an.",
+            "$E_1 = \\dfrac{\\pi^2 \\hbar^2}{2 m L^2}$.",
+            "x: 0.05\n    y: 0.3\n    b: 0.9\n    h: 0.1",
+        ),
+    ];
+    let mut teile = String::new();
+    for (nr, kurz, frage, loesung, bereich) in aufgaben {
+        let lektion = Id::new();
+        let titel_l = format!("{nr}. {kurz} (Altaufgabe, Test)");
+        let text = format!(
+            "---\nid: {lektion}\ntyp: lektion\nschema: 1\ntitel: {titel_l}\nfach: {}\nthema: {}\n\
+             rolle: altaufgabe\nki: geprueft\n---\n## Aufgabe {{#s-aufgabe verdeckt_ab=C}}\n\n\
+             :::frage\n{frage}\n:::\n\n:::loesung\n{loesung}\n:::\n",
+            f.id, f.themen[0]
+        );
+        write_atomic(
+            &f.ordner
+                .join("lektionen")
+                .join(slug::file_name(&lektion, &titel_l)),
+            text.as_bytes(),
+        )?;
+        teile.push_str(&format!(
+            "- nr: '{nr}'\n  punkte: 8\n  titel: Aufgabe {nr}\n  themen:\n  - {}\n  link: {name}#page=1\n  \
+             ausschnitt:\n    {bereich}\n  lektionen:\n  - {lektion}\n",
+            f.themen[0]
+        ));
+    }
+    let text = format!(
+        "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: {titel}\nfach: {}\nart: pruefung\n\
+         datum: {}\nprof: Testprüferin Berg\ndauer: 90\nmax: 16\nunberuehrt: false\nlink: {name}\n\
+         teilaufgaben:\n{teile}---\nSynthetisch, keine echte Aufgabe.\n",
+        f.id,
+        heute - Duration::days(1100),
+    );
+    write_atomic(
+        &f.ordner
+            .join("pruefungen")
+            .join(slug::file_name(&id, titel)),
+        text.as_bytes(),
+    )
 }
 
 fn karte(f: &Fach, titel: &str, kopf: &str, body: &str) -> Result<Id> {
@@ -263,11 +355,18 @@ pub(super) fn erzeuge(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<()>
         "Testprüferin Berg",
         false,
     )?;
-    alt(
+    let alt_4 = alt(
         "QM Prüfung vor drei Jahren (Test)",
         1100,
         "Testprüferin Berg",
         false,
+    )?;
+    echte_aufgaben(
+        vault,
+        &qm,
+        alt_4,
+        "QM Prüfung vor drei Jahren (Test)",
+        heute,
     )?;
     let alt_5 = alt(
         "QM Prüfung eines anderen Prüfers (Test)",

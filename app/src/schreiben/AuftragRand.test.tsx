@@ -162,5 +162,37 @@ describe("Auftrag und Üben am Rand", () => {
     ]);
     await zeige(<UebenListe liste={[]} />);
     expect(ziel.textContent).toContain("Noch keine");
+    expect(knopf("Jetzt üben")).toBeUndefined();
+  });
+
+  it("asks the words one by one: look, cover, write, check (UI5)", async () => {
+    await zeige(
+      <UebenListe
+        liste={[
+          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0 },
+          { falsch: "stopuhr", richtig: "Stoppuhr", mal: 1, mit_loesung: 0, schnell: 0 },
+        ]}
+      />,
+    );
+    await klick(knopf("Jetzt üben"));
+    const per = (id: string) => ziel.querySelector(`[data-testid="${id}"]`);
+    expect(per("ueben-zeige")!.textContent).toBe("dann");
+    // Only the right spelling is ever shown, not his old one.
+    expect(ziel.textContent).not.toContain("dan →");
+    await klick(knopf("Abdecken"));
+    expect(per("ueben-zeige")).toBeNull();
+    await setze(ziel.querySelector("input")!, "dann");
+    await act(async () => ziel.querySelector("form")!.requestSubmit());
+    expect(per("ueben-urteil")!.textContent).toBe("Richtig.");
+    await klick(knopf("Nächstes Wort"));
+    await klick(knopf("Abdecken"));
+    await setze(ziel.querySelector("input")!, "stoppuhr");
+    await act(async () => ziel.querySelector("form")!.requestSubmit());
+    expect(per("ueben-urteil")!.textContent).toBe("Noch nicht. So schreibt man es:");
+    expect(ziel.textContent).toContain("Stoppuhr");
+    await klick(knopf("Fertig"));
+    expect(per("ueben-ende")!.textContent).toBe("1 von 2 richtig geschrieben.");
+    await klick(knopf("Zur Liste"));
+    expect(ziel.querySelectorAll('[data-testid="ueben-wort"]')).toHaveLength(2);
   });
 });

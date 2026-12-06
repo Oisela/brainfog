@@ -959,6 +959,12 @@ impl TutorKasten {
                 &wunsch,
             ),
             "vorlesung_heute" => w.vorlesung_heute(e, &wunsch),
+            "marker_erledigen" => w.marker_erledigen(
+                s("vorlesung").ok_or("Fehler: `vorlesung` fehlt.")?,
+                s("marker").ok_or("Fehler: `marker` fehlt.")?,
+                e["erledigt"].as_bool(),
+                &wunsch,
+            ),
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1054,6 +1060,20 @@ impl TutorKasten {
             "cortex_zettel" => self
                 .w
                 .cortex_zettel(s("thema").ok_or("Fehler: `thema` fehlt.")?, s("fach")),
+            "vorlesungen" => self.w.vorlesungen(s("fach")),
+            "vorlesung_lesen" => {
+                // A client may send the second as a number.
+                let sekunde = s("sekunde")
+                    .map(str::to_string)
+                    .or_else(|| e["sekunde"].as_u64().map(|n| n.to_string()));
+                self.w.vorlesung_lesen(
+                    s("vorlesung").ok_or("Fehler: `vorlesung` fehlt.")?,
+                    s("fach"),
+                    s("abschnitt"),
+                    s("marker"),
+                    sekunde.as_deref(),
+                )
+            }
             "dateien_ordner" => self.w.dateien_ordner(s("ordner")),
             "datei_finden" => self
                 .w
@@ -1107,6 +1127,7 @@ impl TutorKasten {
             | "pdf_notiz"
             | "tutor_beobachtung"
             | "vorlesung_heute"
+            | "marker_erledigen"
             | "anleitung_aendern"
             | "anleitung_zurueck"
             | "beleg_melden"

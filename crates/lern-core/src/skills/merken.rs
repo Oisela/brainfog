@@ -57,6 +57,19 @@ fn schema_vorlesung_heute() -> Value {
     })
 }
 
+fn schema_marker_erledigen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "vorlesung": {"type": "string", "description": "ID oder Titel"},
+            "marker": {"type": "string", "description": "ID oder Nummer"},
+            "erledigt": {"type": "boolean", "description": "false: Haken weg"},
+            "trocken": trocken(),
+        },
+        "required": ["vorlesung", "marker"],
+    })
+}
+
 pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "vorlesung_heute",
@@ -69,6 +82,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Stunde,
         beschreibung: "Gibt dem Cortex eine Beobachtung zu einem Thema zurück, ein Satz (z. B. „verwechselt Feder- und Fadenpendel“). Nur Beobachtungen, der Lernstand bleibt. `cortex_zettel` zeigt sie unter „Beobachtet“.",
         schema: schema_tutor_beobachtung,
+    },
+    Werkzeug {
+        name: "marker_erledigen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Hakt einen geklärten Marker einer Vorlesung ab. Nur der Haken, der Lernstand bleibt.",
+        schema: schema_marker_erledigen,
     },
     Werkzeug {
         name: "anleitung_aendern",

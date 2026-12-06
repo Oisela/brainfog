@@ -476,6 +476,11 @@ mod tests {
                 .map(|w| w.name)
                 .collect()
         };
+        // VL10: the lecture tools reach the free tutor, not the lesson hour.
+        let n = namen(&["frei"]);
+        for w in ["vorlesungen", "vorlesung_lesen", "marker_erledigen"] {
+            assert!(n.contains(&w), "{w}: {n:?}");
+        }
         for skill in ["frei", "lernstunde"] {
             let n = namen(&[skill]);
             assert!(n.contains(&"cortex_zettel"), "{skill}: {n:?}");
@@ -708,6 +713,7 @@ mod tests {
                         "pdf_notiz",
                         "tutor_beobachtung",
                         "vorlesung_heute",
+                        "marker_erledigen",
                         "anleitung_aendern",
                         "anleitung_zurueck",
                         "beleg_melden",
@@ -1151,7 +1157,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 43);
+        assert_eq!(waehle(&["frei"])[0].version, 44);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1413,7 +1419,9 @@ mod tests {
     /// PA6 cut the tool texts from 20 300 to about 17 100 tokens, PA10 the templates (fetched once
     /// per chat) and the lesson hour and `app-hilfe` on the board to about 16 300; the rest is the structure of the schemas and
     /// the rules of the hour and the board.
-    const GRENZE_BRETT: usize = 16_500;
+    /// VL10 added `vorlesungen`, `vorlesung_lesen` and `marker_erledigen` (about 130 tokens).
+    /// KW12 added `vorlesung_heute` (about 130 tokens).
+    const GRENZE_BRETT: usize = 16_800;
 
     #[test]
     fn a_place_leaves_out_only_what_can_be_fetched() {

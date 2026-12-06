@@ -635,6 +635,11 @@ export function appletsListe(fachId: string): Promise<AppletZeile[]> {
   return invoke<AppletZeile[]>("applets_liste", { fachId });
 }
 
+/** FX3: the frame he drew on page `seite` of the exam's PDF becomes the cut-out of part `nr`; resolves to the part's new `link`. */
+export function ausschnittSetzen(pruefungId: string, nr: string, seite: number, bereich: PdfBereich): Promise<string> {
+  return invoke<string>("ausschnitt_setzen", { pruefungId, nr, seite, bereich });
+}
+
 export function unberuehrtSetzen(pruefungId: string, wert: boolean): Promise<void> {
   return invoke<void>("unberuehrt_setzen", { pruefungId, wert });
 }

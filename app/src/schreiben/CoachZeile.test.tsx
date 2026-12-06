@@ -46,6 +46,23 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     expect(el.querySelector('[data-testid="coach-ueber-fehler"]')!.textContent).toBe(`Überdenken: ${OHNE_VERBINDUNG}`);
   });
 
+  it("the same cause stands once, not as KI and Überdenken (UI5)", async () => {
+    await act(async () =>
+      root.render(
+        <CoachZeile
+          stufe="saetze"
+          onStufe={() => {}}
+          zaehlung={ZAEHLUNG}
+          marken={null}
+          ki={{ gefragt: 0, kosten_usd: 0, fehler: OHNE_VERBINDUNG }}
+          ueber={{ laeuft: false, anmerkungen: 0, vorschlaege: 0, fehler: OHNE_VERBINDUNG }}
+        />,
+      ),
+    );
+    expect(el.querySelector('[data-testid="coach-ki"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="coach-ueber-fehler"]')).toBeNull();
+  });
+
   it("Wörter without errors stays quiet", async () => {
     await act(async () =>
       root.render(<CoachZeile stufe="woerter" onStufe={() => {}} zaehlung={ZAEHLUNG} marken={null} ki={null} />),

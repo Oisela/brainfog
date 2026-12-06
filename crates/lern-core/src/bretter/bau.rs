@@ -231,8 +231,8 @@ pub fn auftrag(
             }
             let haupt = match blatt {
                 Some(b) => Some(b),
-                None => plan::schritt_jetzt(vault, brett)?
-                    .map(|s| plan::haupt_des_punkts(vault, brett, s, &log))
+                None => plan::bei_jetzt(vault, brett)?
+                    .map(|bei| plan::haupt_des_punkts(vault, brett, bei, &log))
                     .transpose()?
                     .flatten(),
             };

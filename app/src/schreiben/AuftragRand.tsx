@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   schreibenAuftragSpeichern,
   schreibenAuftragTexte,
@@ -259,10 +259,22 @@ export function malText(w: SchreibUebWort): string {
 
 /** „Wörter zum Üben“ at the margin: computed from the log, never stored. */
 export function UebenListe({ liste }: { liste: SchreibUebWort[] | null }) {
+  const [abfrage, setAbfrage] = useState(false);
+  if (abfrage && liste?.length) return <UebenAbfrage woerter={liste.map((w) => w.richtig)} onEnde={() => setAbfrage(false)} />;
   return (
     <section className="schreiben-rand-inhalt" data-testid="ueben">
       <h2>Wörter zum Üben</h2>
       {liste?.length === 0 && <p className="leise klein">Noch keine. Ein repariertes Wort steht danach hier.</p>}
+      {!!liste?.length && (
+        <>
+          <p className="klein">Jedes Wort einzeln: ansehen, abdecken, aus dem Kopf schreiben.</p>
+          <div>
+            <button type="button" className="primaer" onClick={() => setAbfrage(true)}>
+              Jetzt üben
+            </button>
+          </div>
+        </>
+      )}
       <div className="auftrag-liste">
         {(liste ?? []).map((w) => (
           <div key={`${w.falsch}→${w.richtig}`} data-testid="ueben-wort">
@@ -270,6 +282,102 @@ export function UebenListe({ liste }: { liste: SchreibUebWort[] | null }) {
             <small>{malText(w)}</small>
           </div>
         ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * UI5: one word at a time, look, cover, write from memory, check. Only the right spelling is shown,
+ * never his old one, so the wrong picture is not practised. Nothing is logged yet.
+ */
+export function UebenAbfrage({ woerter, onEnde }: { woerter: string[]; onEnde: () => void }) {
+  const [nr, setNr] = useState(0);
+  const [phase, setPhase] = useState<"sehen" | "schreiben" | "geprueft">("sehen");
+  const [eingabe, setEingabe] = useState("");
+  const [gewusst, setGewusst] = useState(0);
+  const wort = woerter[nr];
+  const stimmt = eingabe.trim() === wort;
+
+  function pruefe(e: FormEvent) {
+    e.preventDefault();
+    if (stimmt) setGewusst((g) => g + 1);
+    setPhase("geprueft");
+  }
+
+  function weiter() {
+    setNr((n) => n + 1);
+    setEingabe("");
+    setPhase("sehen");
+  }
+
+  if (wort === undefined) {
+    return (
+      <section className="schreiben-rand-inhalt" data-testid="ueben-abfrage">
+        <h2>Fertig</h2>
+        <p data-testid="ueben-ende">
+          {gewusst} von {woerter.length} richtig geschrieben.
+        </p>
+        <div>
+          <button type="button" className="primaer" autoFocus onClick={onEnde}>
+            Zur Liste
+          </button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="schreiben-rand-inhalt" data-testid="ueben-abfrage">
+      <h2>Wörter zum Üben</h2>
+      <p className="leise klein">
+        Wort {nr + 1} von {woerter.length}
+      </p>
+      {phase === "sehen" && (
+        <>
+          <p className="ueben-wort" data-testid="ueben-zeige">
+            {wort}
+          </p>
+          <div className="auftrag-knoepfe">
+            <button type="button" className="primaer" autoFocus onClick={() => setPhase("schreiben")}>
+              Abdecken
+            </button>
+          </div>
+        </>
+      )}
+      {phase === "schreiben" && (
+        <form className="auftrag-knoepfe" onSubmit={pruefe}>
+          <input
+            className="ueben-eingabe"
+            aria-label="Das Wort aus dem Kopf"
+            autoFocus
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="off"
+            value={eingabe}
+            onChange={(e) => setEingabe(e.target.value)}
+          />
+          <button type="submit" className="primaer">
+            Prüfen
+          </button>
+        </form>
+      )}
+      {phase === "geprueft" && (
+        <>
+          <p role="status" data-testid="ueben-urteil">
+            {stimmt ? "Richtig." : "Noch nicht. So schreibt man es:"}
+          </p>
+          {!stimmt && <p className="ueben-wort">{wort}</p>}
+          <div className="auftrag-knoepfe">
+            <button type="button" className="primaer" autoFocus onClick={weiter}>
+              {nr + 1 < woerter.length ? "Nächstes Wort" : "Fertig"}
+            </button>
+          </div>
+        </>
+      )}
+      <div>
+        <button type="button" className="verweis" onClick={onEnde}>
+          Aufhören
+        </button>
       </div>
     </section>
   );

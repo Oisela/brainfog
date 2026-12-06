@@ -146,6 +146,10 @@
   position: static;
   padding-right: var(--s8);
 }
+/* The margin's comments end before the number: the tutor's hint lay over „(1)“ (UI4). */
+.lb-zeile:has(.lb-nr) > .lb-rand {
+  padding-right: var(--s8);
+}
 .lb-nr {
   position: absolute;
   right: 0;

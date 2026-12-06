@@ -51,6 +51,7 @@ import {
   type Reparatur,
 } from "./reparatur";
 import { mitSaetzen, type Stufe } from "./stufe";
+import { OHNE_AUSWAHL_LEISTE } from "../feedback/markierung";
 import {
   anmerkungFeld,
   anmerkungMarke,
@@ -287,7 +288,7 @@ export function coach(
       const r = this.rep;
       if (!r) return Decoration.none;
       const bis = stelleEnde(r, this.view.state.doc.length);
-      return bis > r.start ? Decoration.set([Decoration.mark({ class: "schreib-dran" }).range(r.start, bis)]) : Decoration.none;
+      return bis > r.start ? Decoration.set([Decoration.mark({ class: "schreib-dran", attributes: { [OHNE_AUSWAHL_LEISTE]: "" } }).range(r.start, bis)]) : Decoration.none;
     }
 
     get text() {
