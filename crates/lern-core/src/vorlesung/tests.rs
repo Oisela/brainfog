@@ -1,0 +1,228 @@
+use std::fs;
+
+use chrono::TimeZone;
+
+use super::*;
+use crate::objekte::{self, Typ};
+
+struct Fix {
+    _dir: tempfile::TempDir,
+    v: Vault,
+    fach: String,
+    ordner: PathBuf,
+}
+
+fn fix() -> Fix {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let f = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+    Fix {
+        fach: f.id().unwrap().to_string(),
+        ordner: f.path.parent().unwrap().to_path_buf(),
+        _dir: dir,
+        v,
+    }
+}
+
+fn tag(s: &str) -> NaiveDate {
+    s.parse().unwrap()
+}
+
+fn vo(fach: &str, nummer: u32) -> Vorlesung {
+    Vorlesung {
+        id: Id::new(),
+        fach: fach.into(),
+        titel: titel(nummer, tag("2026-10-14")),
+        nummer,
+        datum: tag("2026-10-14"),
+        dauer: 5400,
+        quelle: Quelle::Mikro,
+        modell: Some("parakeet-v3".into()),
+        stuecke: vec![
+            Stueck {
+                sekunde: 0,
+                text: "Guten Morgen.".into(),
+            },
+            Stueck {
+                sekunde: 3725,
+                text: "Die Linsengleichung\ngilt achsennah.".into(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn schreiben_und_lesen_ergibt_dasselbe() {
+    let f = fix();
+    let v = vo(&f.fach, 3);
+    let pfad = schreiben(&f.v, &v).unwrap();
+    assert_eq!(pfad, f.ordner.join(ORDNER).join(format!("{}.md", v.id)));
+    let text = fs::read_to_string(&pfad).unwrap();
+    assert!(text.contains("schema: 1"), "{text}");
+    assert!(text.contains("quelle: mikro"), "{text}");
+    assert!(
+        text.contains("[1:02:05] Die Linsengleichung\ngilt achsennah.\n"),
+        "{text}"
+    );
+    assert_eq!(liste(&f.v, &f.fach).unwrap(), vec![v]);
+}
+
+#[test]
+fn text_mit_zeiten_lesen() {
+    let s = text_lesen("[0:00:00] a\n\n[0:01:30]  b\nc\n").unwrap();
+    assert_eq!(
+        s,
+        vec![
+            Stueck {
+                sekunde: 0,
+                text: "a".into()
+            },
+            Stueck {
+                sekunde: 90,
+                text: "b\nc".into()
+            }
+        ]
+    );
+    assert!(text_lesen("vorher\n[0:00:01] a").is_err());
+    // A bracket that is no time is part of the text.
+    assert_eq!(
+        text_lesen("[0:00:01] a\n[siehe Skript]").unwrap()[0].text,
+        "a\n[siehe Skript]"
+    );
+    assert_eq!(text_lesen("").unwrap(), vec![]);
+}
+
+#[test]
+fn vorschlag_zaehlt_weiter_und_baut_den_titel() {
+    let f = fix();
+    assert_eq!(
+        vorschlag(&f.v, &f.fach, tag("2026-10-07")).unwrap(),
+        (1, "VO 01 · 07.10.".to_string())
+    );
+    schreiben(&f.v, &vo(&f.fach, 1)).unwrap();
+    schreiben(&f.v, &vo(&f.fach, 4)).unwrap();
+    assert_eq!(
+        vorschlag(&f.v, &f.fach, tag("2026-11-02")).unwrap(),
+        (5, "VO 05 · 02.11.".to_string())
+    );
+    assert!(vorschlag(&f.v, "01M61H2CE45YKR6N0PCTWSMM3D", tag("2026-11-02")).is_err());
+}
+
+#[test]
+fn schreiben_lehnt_falsches_ab() {
+    let f = fix();
+    let erste = vo(&f.fach, 2);
+    schreiben(&f.v, &erste).unwrap();
+    // Same number, other lecture.
+    assert!(schreiben(&f.v, &vo(&f.fach, 2)).is_err());
+    // The same lecture may be written again.
+    schreiben(&f.v, &erste).unwrap();
+    let mut v = vo(&f.fach, 5);
+    v.modell = None;
+    assert!(schreiben(&f.v, &v).is_err());
+    let mut v = vo(&f.fach, 5);
+    v.stuecke[1].sekunde = 9000;
+    assert!(schreiben(&f.v, &v).is_err());
+    let mut v = vo(&f.fach, 5);
+    v.stuecke.reverse();
+    assert!(schreiben(&f.v, &v).is_err());
+    // Without text there is no model yet.
+    let mut v = vo(&f.fach, 5);
+    v.modell = None;
+    v.stuecke.clear();
+    schreiben(&f.v, &v).unwrap();
+}
+
+#[test]
+fn marker_nur_anhaengen_juengste_zeile_zaehlt() {
+    let f = fix();
+    let vid = Id::new();
+    let a = marker_setzen(&f.v, vid, Was::NichtVerstanden, 600, " Brennweite? ").unwrap();
+    let b = marker_setzen(&f.v, vid, Was::Merken, 120, "").unwrap();
+    marker_setzen(&f.v, Id::new(), Was::Todo, 5, "anderswo").unwrap();
+    assert_eq!(a.text, "Brennweite?");
+    marker_erledigen(&f.v, vid, a.id, true).unwrap();
+    let stand = marker(&f.v, vid).unwrap();
+    assert_eq!(stand.len(), 2);
+    assert_eq!(stand[0], b);
+    assert!(stand[1].erledigt && stand[1].id == a.id);
+    assert!(marker_erledigen(&f.v, vid, Id::new(), true).is_err());
+
+    // Three lines in the log, nothing rewritten.
+    let log = fs::read_dir(f.v.path("sitzungen"))
+        .unwrap()
+        .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert_eq!(log.matches("\"art\":\"vo_marker\"").count(), 4);
+    assert!(log.contains("\"was\":\"nicht_verstanden\""), "{log}");
+}
+
+#[test]
+fn ton_wird_nach_sieben_tagen_geloescht() {
+    let dir = tempfile::tempdir().unwrap();
+    let aufnahme = Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap();
+    let ms = aufnahme.timestamp_millis() as u64;
+    let id = Id::from_parts(ms, 1);
+    let ton = ton_pfad(dir.path(), id, "ogg");
+    let teil = ton_pfad(dir.path(), id, "ogg.teil");
+    let fremd = dir.path().join("notiz.ogg");
+    for p in [&ton, &teil, &fremd] {
+        fs::write(p, b"x").unwrap();
+    }
+
+    let fast = aufnahme + chrono::Duration::days(TON_TAGE) - chrono::Duration::seconds(1);
+    assert!(ton_aufraeumen(dir.path(), fast).unwrap().is_empty());
+    assert!(ton.exists());
+
+    let danach = aufnahme + chrono::Duration::days(TON_TAGE);
+    let mut weg = vec![ton.clone(), teil.clone()];
+    weg.sort();
+    assert_eq!(ton_aufraeumen(dir.path(), danach).unwrap(), weg);
+    assert!(!ton.exists() && !teil.exists() && fremd.exists());
+    // A missing folder is not an error: nothing was recorded yet.
+    assert!(ton_aufraeumen(&dir.path().join("fehlt"), danach)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn pruefe_findet_fehler() {
+    let f = fix();
+    let gut = vo(&f.fach, 1);
+    schreiben(&f.v, &gut).unwrap();
+    let ordner = f.ordner.join(ORDNER);
+    // Same number by hand, wrong subject, unknown source, unreadable.
+    let mut doppelt = vo(&f.fach, 1);
+    doppelt.fach = "01M61H2CE45YKR6N0PCTWSMM3D".into();
+    frontmatter::write(
+        &ordner.join(format!("{}.md", doppelt.id)),
+        &doppelt.dokument(),
+    )
+    .unwrap();
+    fs::write(
+        ordner.join("quelle.md"),
+        format!(
+            "---\nid: {}\ntyp: vorlesung\nschema: 1\ntitel: VO 02\nfach: {}\nnummer: 2\ndatum: 2026-10-21\ndauer: 60\nquelle: handy\n---\n",
+            Id::new(),
+            f.fach
+        ),
+    )
+    .unwrap();
+    let (gelesen, befunde) = pruefe(&f.v).unwrap();
+    assert_eq!(gelesen.len(), 3);
+    let texte: Vec<&str> = befunde.iter().map(|(_, b)| b.text.as_str()).collect();
+    assert!(
+        texte.iter().any(|t| t.contains("anderen Fach")),
+        "{texte:?}"
+    );
+    assert!(
+        texte.iter().any(|t| t.contains("Nummer 1 gibt es schon")),
+        "{texte:?}"
+    );
+    assert!(
+        texte.iter().any(|t| t.contains("`quelle` ist `handy`")),
+        "{texte:?}"
+    );
+    assert_eq!(befunde.len(), 3, "{texte:?}");
+}

@@ -110,7 +110,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
           </button>
         )}
         {rest && (
-          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, n))}>
+          <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, n, abschnitt))}>
             Rest neu bauen
           </button>
         )}
