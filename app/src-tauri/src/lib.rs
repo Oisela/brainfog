@@ -333,16 +333,7 @@ pub fn faecher_bereit_am(
     state: &AppState,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<std::collections::BTreeMap<String, lern_core::stufen::Bereit>, String> {
-    with_vault(state, |v| {
-        let u = uebersicht::faecher(v, jetzt.date_naive())?;
-        let mut out = std::collections::BTreeMap::new();
-        for f in u.faecher {
-            if f.datum.is_some() {
-                out.insert(f.id.clone(), lern_core::stufen::bereit(v, jetzt, &f.id)?);
-            }
-        }
-        Ok(out)
-    })
+    with_vault(state, |v| lern_core::stufen::bereit_alle(v, jetzt))
 }
 
 /// Learning days of the current week on which the learner solved something alone (0.8.7 A2).
