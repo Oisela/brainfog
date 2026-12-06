@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VorlesungHeute as Daten } from "../../../typen/VorlesungHeute";
+import { lektionFenster } from "../brett/lektion";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { VORLESUNG_FRAGE, VorlesungHeute } from "./VorlesungHeute";
 
@@ -48,14 +49,14 @@ describe("KW12: Heute in der Vorlesung", () => {
     expect(frage.mock.calls[0][0]).toBe(VORLESUNG_FRAGE);
   });
 
-  it("shows the points with their line and starts the lesson on a click", async () => {
+  it("shows the points with their line and opens the lesson window on a click, no sentence to the tutor", async () => {
     await zeige({
       gesagt: true,
       quelle: "aufnahme",
       offene_marker: 2,
       punkte: [
-        { thema: "T1", titel: "Linsen", fach: "F1", zeile: "neu, prüfungsrelevant" },
-        { thema: "T2", titel: "Beugung", fach: null, zeile: "neu" },
+        { thema: "T1", titel: "Linsen", fach: "F1", cortex: "19-Optik", zeile: "neu, prüfungsrelevant" },
+        { thema: "T2", titel: "Beugung", fach: null, cortex: null, zeile: "neu" },
       ],
     });
     const zeilen = [...wurzel.querySelectorAll("li")].map((l) => l.textContent);
@@ -64,9 +65,10 @@ describe("KW12: Heute in der Vorlesung", () => {
     // VL12: the card says where the topics come from and how many markers are open.
     expect(wurzel.querySelector("[data-testid=vorlesung-quelle]")!.textContent).toContain("aus der Aufnahme, 2 Marker offen");
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const oeffne = vi.spyOn(lektionFenster, "oeffne").mockReturnValue("f1");
     await act(async () => wurzel.querySelectorAll("button")[0].click());
-    expect(frage.mock.calls[0][0]).toBe("Starte die Lektion zu „Linsen“.");
-    expect(frage.mock.calls[0][1]).toMatchObject({ fach: "F1" });
+    expect(oeffne).toHaveBeenCalledWith({ cortex: "19-Optik", was: "Linsen", seite: "start" });
+    expect(frage).not.toHaveBeenCalled();
   });
 
   it("shows nothing when there is nothing to say or the core cannot answer", async () => {
