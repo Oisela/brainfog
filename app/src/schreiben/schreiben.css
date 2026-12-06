@@ -146,16 +146,20 @@
   flex: 1;
 }
 .coach-meldung {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   gap: var(--s4);
   min-width: 0;
   overflow: hidden;
 }
+.coach-legende {
+  flex: none;
+}
+/* `display: contents`: count and demand are items of the line, so only the demand gives way and
+   the count never runs into "Marken". */
 .coach-woerter {
-  display: flex;
-  min-width: 0;
+  display: contents;
 }
 .coach-meldung > *,
 .coach-verlangt,
@@ -167,9 +171,8 @@
 .coach-meldung > * {
   flex: 0 1 auto;
 }
-/* The legend explains the colors on the page: messages give way first. */
-.coach-meldung > .coach-legende {
-  flex: none;
+.coach-verlangt {
+  margin-left: calc(var(--s2) - var(--s4));
 }
 @media (max-width: 1099px) {
   .coach-zeile {
@@ -177,6 +180,10 @@
   }
   .coach-teil {
     width: 100%;
+  }
+  /* Narrow: the word itself stays readable, the words around it go. */
+  .coach-wort-vor {
+    display: none;
   }
 }
 .coach-name {

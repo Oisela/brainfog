@@ -57,7 +57,7 @@ export function CoachZeile({
   // UI5: one message per cause. Without a key both rounds fail for the same reason; it stands once.
   const kiFehler = an ? (ki?.fehler ?? null) : null;
   const woerter = woerterText(zaehlung);
-  const verlangtText = verlangt && zaehlung ? `, verlangt: ${verlangt}` : "";
+  const verlangtText = verlangt && zaehlung ? `verlangt: ${verlangt}` : "";
   const ueberFehler = ueber?.fehler && ueber.fehler !== kiFehler ? ueber.fehler : null;
   return (
     <div className="coach-zeile" role="toolbar" aria-label="Coach" data-testid="coach-zeile">
@@ -89,13 +89,12 @@ export function CoachZeile({
       )}
       {an && wort && onWortStimmt && (
         <button type="button" className="coach-wort" onClick={onWortStimmt} data-testid="coach-wort-stimmt">
-          Das Wort „{wort}“ stimmt
+          <span className="coach-wort-vor">Das Wort </span>„{wort}“ stimmt
         </button>
       )}
       {diktat}
       </span>
       <span className="coach-teil coach-stand">
-      <span className="coach-meldung">
       {an && (
         <span className="coach-legende" data-testid="coach-legende">
           <span>
@@ -118,6 +117,8 @@ export function CoachZeile({
           )}
         </span>
       )}
+      {/* Messages only get the room that is left, so they never push the count or the legend. */}
+      <span className="coach-meldung">
       {an && marken && !marken.wortliste && (
         <span className="klein gedaempft" data-testid="coach-ohne-liste">
           Ohne Wortliste nur Satzzeichen und Satzanfang. Liste bauen: <code>scripts/wortliste/laden.sh</code>
@@ -142,9 +143,12 @@ export function CoachZeile({
         </span>
       )}
       </span>
-      <span className="coach-woerter" title={woerter + verlangtText} data-testid="coach-woerter">
+      <span className="coach-woerter" title={verlangtText ? `${woerter}, ${verlangtText}` : woerter} data-testid="coach-woerter">
         {/* The count itself is never cut; only what the assignment asks gives way. */}
-        <span>{woerter}</span>
+        <span>
+          {woerter}
+          {verlangtText && ", "}
+        </span>
         {verlangtText && <span className="coach-verlangt">{verlangtText}</span>}
       </span>
       {anzahl && (

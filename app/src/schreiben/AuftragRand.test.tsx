@@ -169,8 +169,8 @@ describe("Auftrag und Üben am Rand", () => {
     await zeige(
       <UebenListe
         liste={[
-          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1 },
-          { falsch: "stopuhr", richtig: "Stoppuhr", mal: 1, mit_loesung: 0 },
+          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0 },
+          { falsch: "stopuhr", richtig: "Stoppuhr", mal: 1, mit_loesung: 0, schnell: 0 },
         ]}
       />,
     );
