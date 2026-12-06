@@ -24,6 +24,19 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.26 (6. Dezember 2026)
+
+Alles, was seit 0.8.25 auf `main` gemergt ist (Linux und Windows). Großer Teil: Tempo-Runde aus dem Code-Audit PA1 (Build-Anything 1493).
+
+- Tutor-Kontext 28 700 auf etwa 16 300 Token: Werkzeuge je Lage, Rest auf Abruf, geholte Fähigkeit bleibt für die Sitzung (PA3, brainfog#197; PA6, #199; PA10, #201).
+- Logs nach dem Anhängen nur am Ende lesen, 100 000 Ereignisse 260 auf 9 ms (PA4, #198); restliche Leser ohne Kopie (PA7, #202; PA11, #203).
+- Home: Ring „bereit“ 645 auf 108 ms (PA8, #207), `wiederholen_heute` 250 auf 22 ms (PA12, #209); Themen-Tabelle ohne volle Lage (PA2, #196).
+- Brett: Kacheln außer Sicht als leichte Kästen, Schieben bei 300 Kacheln 110 auf 33 ms (#204); Messtest Brett (PA9, #200).
+- Freier Tutor nimmt größere Fragen in den Hintergrund, Hinweis „bereitet vor“ (TV1-Rest, #205).
+- Vorlese-Stimme der Kette je Sprache wählbar (#206).
+- Im Hintergrund: Messtests halten ihre Grenze auch im Debug-Build (KB6, #208).
+- Nachtrag zu 0.8.25: Schreib-Coach „Wort per Taste verschieben“ (SW1, #171) stand dort nicht unter „Was ist neu“; TE3 war brainfog#151, TE4 #152.
+
 ## v0.8.25 (6. Dezember 2026)
 
 Alles, was seit 0.8.24 auf `main` gemergt ist (Linux und Windows). Großer Teil: Lektion aus großen Kacheln und Cortex (KW1–KW14).
