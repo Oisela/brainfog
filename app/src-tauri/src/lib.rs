@@ -66,8 +66,8 @@ mod live;
 #[cfg(feature = "sprache")]
 mod mikrofon;
 mod sprache;
-mod vorlesung_aufnahme;
 mod vorlesung_ansicht;
+mod vorlesung_aufnahme;
 mod vorlesung_text;
 
 mod einstufung;

@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use lern_core::verbindungen::{Tutor, ART_ABO};
 use lern_core::vorlesung::abschnitte;
-use lern_core::vorlesung::ansicht::{
-    self, VorlesungAnsicht, VorlesungTreffer, VorlesungZeile,
-};
+use lern_core::vorlesung::ansicht::{self, VorlesungAnsicht, VorlesungTreffer, VorlesungZeile};
 use lern_core::vorlesung::{self, ton};
 use lern_core::Id;
-use lern_ki_http::{abschnitte_erstellen, Client, Gegliedert, Konfig, ABSCHNITTE_MAX_TOKENS, OHNE_KEY};
+use lern_ki_http::{
+    abschnitte_erstellen, Client, Gegliedert, Konfig, ABSCHNITTE_MAX_TOKENS, OHNE_KEY,
+};
 use serde::Serialize;
 use tauri::State;
 
