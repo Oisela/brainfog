@@ -1220,7 +1220,7 @@ async fn runde_frei(
             beginn,
             live_state.as_deref(),
             &erste_kachel,
-            bauen,
+            zweck,
         )
         .await;
     }
@@ -1252,7 +1252,7 @@ async fn runde_frei(
             beginn,
             live_state.as_deref(),
             &erste_kachel,
-            bauen,
+            zweck,
         )
         .await;
     }
@@ -1283,7 +1283,7 @@ async fn runde_frei(
             beginn,
             live_state.as_deref(),
             &erste_kachel,
-            bauen,
+            zweck,
         )
         .await;
     }
@@ -1318,9 +1318,18 @@ async fn runde_frei(
         beginn,
         live_state.as_deref(),
         &erste_kachel,
-        bauen,
+        zweck,
     )
     .await
+}
+
+/// PA3: a turn of the conversation takes the skills of where he is (`skills::fuer_lage`), the
+/// rest it can fetch; preparing and building keep all.
+fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str> {
+    if zweck != Zweck::Gespraech {
+        return skills::FREI.to_vec();
+    }
+    skills::fuer_lage(skills::lage(vault, &k.ansicht, k.blatt.is_some()))
 }
 
 /// Runs one free-tutor turn on any API provider, updates the in-memory chat log and collects
@@ -1342,9 +1351,20 @@ async fn api_frage<A: Anbieter + Sync>(
     beginn: Instant,
     live: Option<&crate::live::LiveState>,
     erste_kachel: &ErsteKachel,
-    bauen: bool,
+    zweck: Zweck,
 ) -> Result<FreiErgebnis, String> {
-    let wahl = skills::waehle(skills::FREI);
+    let bauen = zweck == Zweck::Bauen;
+    // PA6: what the chat fetched before stays for the rest of it.
+    let geholt = tutor
+        .frei
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .geholt()
+        .to_vec();
+    let wahl = skills::waehle(&skills::mit_geholten(
+        &skill_namen(vault, kontext, zweck),
+        &geholt,
+    ));
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
         innen: TutorKasten::neu(vault.clone(), &wahl, jetzt)?.mit_auftrag(auftrag),
@@ -1391,6 +1411,13 @@ async fn api_frage<A: Anbieter + Sync>(
         &mut senden,
     );
     let mut a = bis_abbruch(abbruch, async { zug.await.map_err(|e| e.to_string()) }).await?;
+    if !bauen && tutor.frei_stand.load(Ordering::SeqCst) == stand {
+        tutor
+            .frei
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .merke_geholt(kasten.innen.geholt());
+    }
     let mut messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
     messung.erste_kachel_ms = erste_kachel
         .lock()

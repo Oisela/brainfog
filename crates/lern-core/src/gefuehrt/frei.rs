@@ -337,6 +337,9 @@ pub struct FreiChat {
     verlauf: Vec<ChatAustausch>,
     /// Exchanges of `verlauf` that are in the log.
     gesichert: usize,
+    /// Skills the tutor fetched in this chat (`faehigkeit_holen`, PA6): they stay for its next
+    /// turns, so he need not fetch them again. Only here: a chat opened again starts without.
+    geholt: Vec<String>,
 }
 
 impl FreiChat {
@@ -352,6 +355,7 @@ impl FreiChat {
             brett: None,
             gesichert: verlauf.len(),
             verlauf,
+            geholt: Vec::new(),
         })
     }
 
@@ -437,6 +441,20 @@ impl FreiChat {
     /// All exchanges, oldest first. How many of them go to the model is the caller's limit.
     pub fn verlauf(&self) -> &[ChatAustausch] {
         &self.verlauf
+    }
+
+    /// The skills fetched in this chat so far.
+    pub fn geholt(&self) -> &[String] {
+        &self.geholt
+    }
+
+    /// Keeps what a turn fetched, each once.
+    pub fn merke_geholt(&mut self, namen: &[String]) {
+        for n in namen {
+            if !self.geholt.contains(n) {
+                self.geholt.push(n.clone());
+            }
+        }
     }
 
     /// Takes a finished exchange and saves it at once. The answer stays in the chat if that fails.

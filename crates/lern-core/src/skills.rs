@@ -60,6 +60,8 @@ const DATEIEN: &[&str] = &[
     include_str!("skills/plan.md"),
     include_str!("skills/kacheln.md"),
     include_str!("skills/erklaerung.md"),
+    include_str!("skills/uebung-skill.md"),
+    include_str!("skills/probepruefung-skill.md"),
 ];
 
 /// In front of where the learner is, the one part of the system text that changes from question
@@ -79,7 +81,129 @@ pub const FREI: &[&str] = &[
     "plan",
     "kacheln",
     "erklaerung",
+    "uebung",
+    "probepruefung",
 ];
+
+/// Skills a turn of the conversation gets only where it is (PA3): every tool is text the model
+/// reads before the first word, about 29 000 tokens with all of [`FREI`]. The tutor fetches one
+/// with `faehigkeit_holen` if the place did not bring it.
+pub const NACHLADBAR: &[&str] = &[
+    "uebung",
+    "probepruefung",
+    "plan",
+    "schreiben-helfen",
+    "entwurf",
+    "erklaerung",
+];
+
+/// Where a turn of the free conversation stands, to pick its skills ([`fuer_lage`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lage<'a> {
+    /// The view of the app (`tutor`, `heute`, …).
+    pub ansicht: &'a str,
+    /// An exercise runs or a sheet is open.
+    pub uebung: bool,
+}
+
+/// The skills of a turn of the conversation, by where he is (code before AI, PA3). Preparing and
+/// building keep all of [`FREI`]. What a place leaves out, the tutor can fetch
+/// (`faehigkeit_holen`).
+pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
+    let auf_brett = lage.ansicht == "tutor";
+    FREI.iter()
+        .copied()
+        .filter(|n| match *n {
+            "uebung" => lage.uebung,
+            "probepruefung" | "erklaerung" => false,
+            "plan" | "schreiben-helfen" | "entwurf" => !auf_brett,
+            _ => true,
+        })
+        .collect()
+}
+
+/// The skills of the place with those fetched earlier in the chat (PA6), in the order of [`FREI`].
+pub fn mit_geholten(namen: &[&str], geholt: &[String]) -> Vec<&'static str> {
+    FREI.iter()
+        .copied()
+        .filter(|n| namen.contains(n) || geholt.iter().any(|g| g == n))
+        .collect()
+}
+
+/// [`Lage`] from the vault: an exercise begun and still running counts like an open sheet.
+pub fn lage<'a>(vault: &crate::Vault, ansicht: &'a str, blatt: bool) -> Lage<'a> {
+    let laeuft = || {
+        crate::bretter::uebung::blatt::offene(vault)
+            .ok()
+            .flatten()
+            .is_some()
+    };
+    Lage {
+        ansicht,
+        uebung: blatt || laeuft(),
+    }
+}
+/// What a turn reads before the first word, in tokens (characters ÷ 4, as PA1 measured): each
+/// tool with its name, description and schema, each skill with its text and the tools it names,
+/// and the whole system text without where he is (PA3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Umfang {
+    pub werkzeuge: Vec<(&'static str, usize)>,
+    pub skills: Vec<(String, usize)>,
+    pub system: usize,
+    pub gesamt: usize,
+}
+
+fn zeichen(w: &Werkzeug) -> usize {
+    let d = w.def();
+    d.name.len() + d.beschreibung.len() + d.schema.to_string().len()
+}
+
+pub fn umfang(skills: &[Skill]) -> Umfang {
+    let werkzeuge: Vec<(&'static str, usize)> = werkzeuge_von(skills)
+        .into_iter()
+        .map(|w| (w.name, zeichen(w) / 4))
+        .collect();
+    let skills_t = skills
+        .iter()
+        .map(|s| {
+            let z: usize = werkzeuge_von(std::slice::from_ref(s))
+                .into_iter()
+                .map(zeichen)
+                .sum();
+            (s.name.clone(), (s.text.len() + z) / 4)
+        })
+        .collect();
+    let system = system_text(skills, "").len() / 4;
+    let gesamt = system + werkzeuge.iter().map(|(_, t)| t).sum::<usize>();
+    Umfang {
+        werkzeuge,
+        skills: skills_t,
+        system,
+        gesamt,
+    }
+}
+
+/// What `faehigkeit_holen` brings: the skill and its text as the system text would carry it.
+/// Only skills a place may leave out ([`NACHLADBAR`]).
+pub fn geholt(name: &str) -> Option<(Skill, String)> {
+    if !NACHLADBAR.contains(&name) {
+        return None;
+    }
+    let s = waehle(&[name]).pop()?;
+    let mut text = format!("# {}\n\n{}", s.titel, s.text);
+    let dazu = match name {
+        "uebung" => UEBUNGSBLATT,
+        "probepruefung" => PROBEPRUEFUNG,
+        _ => "",
+    };
+    if !dazu.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(dazu.trim());
+    }
+    Some((s, text))
+}
+
 /// The skills of a sheet: this one call reads nothing and writes nothing.
 pub const BLATT: &[&str] = &["blatt-einlesen"];
 
@@ -122,8 +246,9 @@ fn leer() -> Value {
     json!({"type": "object", "properties": {}})
 }
 
+/// What it means stands once in `grundsatz.md` (PA6), not in every schema.
 fn trocken() -> Value {
-    json!({"type": "boolean", "description": "nur prüfen, nichts schreiben"})
+    json!({"type": "boolean"})
 }
 
 mod abschliessen;
@@ -291,10 +416,15 @@ pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> S
     if skills.iter().any(|s| s.name == "frei") {
         t.push_str("\n\n# Lernstunde\n\n");
         t.push_str(LERNSTUNDE.trim());
-        t.push_str("\n\n# Übungsblatt\n\n");
-        t.push_str(UEBUNGSBLATT.trim());
-        t.push_str("\n\n# Probeprüfung\n\n");
-        t.push_str(PROBEPRUEFUNG.trim());
+        // PA3: only where they apply; `faehigkeit_holen` brings them otherwise.
+        if skills.iter().any(|s| s.name == "uebung") {
+            t.push_str("\n\n# Übungsblatt\n\n");
+            t.push_str(UEBUNGSBLATT.trim());
+        }
+        if skills.iter().any(|s| s.name == "probepruefung") {
+            t.push_str("\n\n# Probeprüfung\n\n");
+            t.push_str(PROBEPRUEFUNG.trim());
+        }
         t.push_str("\n\n# Whiteboard\n\n");
         t.push_str(WHITEBOARD.trim());
         // In the cached part, so a graph needs no round of `kachel_vorlagen` first (0.8.9, N2).
@@ -378,7 +508,13 @@ mod tests {
         let schema = werkzeug("brett_block").unwrap().def().schema;
         let schritt = &schema["properties"]["block"]["properties"]["schritte"]["items"];
         // 0.8.9, N1: the steps after the first, written after `elemente`, are steps like it.
-        assert_eq!(&schema["properties"]["weitere_schritte"]["items"], schritt);
+        // PA3: said once; a later step is described as one of `block.schritte`.
+        let weitere = &schema["properties"]["weitere_schritte"];
+        assert_eq!(weitere["items"]["type"], "object");
+        assert!(weitere["description"]
+            .as_str()
+            .unwrap()
+            .contains("`block.schritte`"));
         let stelle = Stelle {
             kachel: "1".into(),
             zeile: Some(0),
@@ -465,7 +601,9 @@ mod tests {
             serde_json::from_value::<Groesse>(g).unwrap();
         }
         assert_eq!((FARBEN.len(), GROESSEN.len()), (18, 3));
-        let text = schema["properties"]["elemente"]["description"]
+        // PA3: the elements are described once, at `brett_lege`.
+        let lege = werkzeug("brett_lege").unwrap().def().schema;
+        let text = lege["properties"]["elemente"]["description"]
             .as_str()
             .unwrap();
         for z in ZEICHEN {
@@ -846,7 +984,14 @@ mod tests {
     #[test]
     fn the_whiteboard_names_the_kind_follows_its_order_and_stops_when_all_is_shown() {
         let t = WHITEBOARD;
-        assert!(t.contains("Erklär-Art `art` (`frei` nur, wenn keine passt)"));
+        // PA6: the rule for `frei` stands once, at the kind in the schema of `brett_block`.
+        let art = werkzeug("brett_block").unwrap().def().schema["properties"]["block"]
+            ["properties"]["art"]["description"]
+            .clone();
+        assert!(art
+            .as_str()
+            .unwrap()
+            .contains("`frei` ohne `teil`, nur wenn keine passt"));
         assert!(t.contains("`elemente`: die der Teile seiner `art`, bei `frei` Skizze"));
         assert!(t.contains("Ist alles gezeigt, nur ein Satz, dass es das war, kein neuer Block."));
         // Z1b: Abo, Flash and Flash-Lite asked back first („dazu steht nichts in deinem Vault“),
@@ -870,7 +1015,8 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(arten.last().unwrap(), crate::bretter::block::FREI);
-        assert!(block["description"]
+        // PA6: the example comes with a refusal (`block::BEISPIEL`), not before every turn.
+        assert!(!block["description"]
             .as_str()
             .unwrap()
             .contains(crate::bretter::block::BEISPIEL));
@@ -987,7 +1133,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 41);
+        assert_eq!(waehle(&["frei"])[0].version, 42);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1062,7 +1208,8 @@ mod tests {
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`.
-        assert_eq!(skill.version, 23);
+        // PA3 moved the tools of a running exercise to the skill `uebung`.
+        assert_eq!(skill.version, 24);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1102,16 +1249,7 @@ mod tests {
                 "loesung_zeigen",
                 "blatt_stand",
                 "uebung_starten",
-                "ansatz_bewerten",
-                "loesungsblatt_schreiben",
-                "zeile_angesagt",
-                "uebung_hilfe",
-                "uebung_theorie",
-                "uebung_zeitdruck",
-                "uebung_erklaeren",
-                "uebung_teilaufgaben",
                 "rechnen",
-                "loesungsblatt_hinweis",
                 "lektion_starten",
                 "tutor_sitzung_eintragen"
             ]
@@ -1144,7 +1282,13 @@ mod tests {
             .nth(1)
             .and_then(|t| t.split("_ => return None").next())
             .unwrap();
-        for name in ["brett_lege", "brett_block"] {
+        // PA3: `brett_block` points to the description of `brett_lege`.
+        let block = werkzeug("brett_block").unwrap().def().schema;
+        assert_eq!(
+            block["properties"]["elemente"]["description"],
+            "wie bei `brett_lege`"
+        );
+        for name in ["brett_lege"] {
             let schema = werkzeug(name).unwrap().def().schema;
             let text = schema["properties"]["elemente"]["description"]
                 .as_str()
@@ -1191,7 +1335,10 @@ mod tests {
             el["items"]["properties"]["titel"]["maxLength"],
             MAX_KASTEN_TITEL
         );
-        let text = el["description"].as_str().unwrap();
+        let lege = werkzeug("brett_lege").unwrap().def().schema;
+        let text = lege["properties"]["elemente"]["description"]
+            .as_str()
+            .unwrap();
         assert!(
             text.contains(&FEST.join(" ")) && text.contains("kein min"),
             "{text}"
@@ -1212,5 +1359,110 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(kachel.contains("`brett_lesen`"), "{kachel}");
+    }
+
+    /// PA3: the turn on the whiteboard reads less than half of all tools and texts before the
+    /// first word. `cargo test -p lern-core umfang -- --nocapture` shows the table.
+    #[test]
+    fn umfang_a_turn_on_the_board_stays_under_its_bound() {
+        let alle = umfang(&waehle(FREI));
+        let brett = umfang(&waehle(&fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        })));
+        let mut liste = brett.werkzeuge.clone();
+        liste.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+        for (n, t) in &liste {
+            println!("{t:6} {n}");
+        }
+        for (n, t) in &alle.skills {
+            println!("skill {n}: {t}");
+        }
+        println!(
+            "alle: {} Werkzeuge, {} Token; Brett: {} Werkzeuge, {} Token (System {})",
+            alle.werkzeuge.len(),
+            alle.gesamt,
+            brett.werkzeuge.len(),
+            brett.gesamt,
+            brett.system
+        );
+        assert!(brett.gesamt < GRENZE_BRETT, "{}", brett.gesamt);
+        let block = alle.werkzeuge.iter().find(|(n, _)| *n == "brett_block");
+        assert!(block.unwrap().1 < 3_000, "{block:?}");
+    }
+
+    /// PA6 cut the tool texts from 20 300 to about 17 100 tokens; the rest is the structure of the
+    /// schemas and the rules of the hour and the board.
+    const GRENZE_BRETT: usize = 17_500;
+
+    #[test]
+    fn a_place_leaves_out_only_what_can_be_fetched() {
+        let alle: Vec<Skill> = alle();
+        for ansicht in ["tutor", "heute", "faecher", "schreiben"] {
+            for uebung in [false, true] {
+                let da = fuer_lage(Lage { ansicht, uebung });
+                for n in FREI.iter().filter(|n| !da.contains(n)) {
+                    assert!(NACHLADBAR.contains(n), "{ansicht}: {n}");
+                }
+                assert!(da.iter().all(|n| FREI.contains(n)));
+                assert!(da.contains(&"frei"), "the tool to fetch is always there");
+                assert_eq!(da.contains(&"uebung"), uebung);
+            }
+        }
+        let brett = fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        });
+        for n in [
+            "plan",
+            "schreiben-helfen",
+            "entwurf",
+            "erklaerung",
+            "probepruefung",
+        ] {
+            assert!(!brett.contains(&n), "{n}");
+        }
+        assert!(fuer_lage(Lage {
+            ansicht: "heute",
+            uebung: false
+        })
+        .contains(&"plan"));
+        // Every skill that can be fetched exists, and the tool names each.
+        let holen = werkzeug("faehigkeit_holen").unwrap().beschreibung;
+        for n in NACHLADBAR {
+            assert!(alle.iter().any(|s| s.name == *n), "{n}");
+            assert!(holen.contains(&format!("{n}:")), "{n}");
+        }
+        assert!(werkzeuge_von(&waehle(&["frei"]))
+            .iter()
+            .any(|w| w.name == "faehigkeit_holen"));
+    }
+
+    #[test]
+    fn fetching_brings_the_skill_and_the_text_it_stood_with() {
+        let (s, t) = geholt("uebung").unwrap();
+        assert!(s.werkzeuge.contains(&"loesungsblatt_schreiben".to_string()));
+        assert!(t.contains(UEBUNGSBLATT.trim()));
+        assert!(geholt("probepruefung")
+            .unwrap()
+            .1
+            .contains(PROBEPRUEFUNG.trim()));
+        assert!(geholt("plan").unwrap().1.contains("plan_vorschlagen"));
+        assert_eq!(geholt("frei"), None);
+        assert_eq!(geholt("gibt-es-nicht"), None);
+        // Without the skill the system text leaves out its long text.
+        let brett = system_text(&waehle(&["frei", "lernstunde"]), "");
+        assert!(!brett.contains(UEBUNGSBLATT.trim()));
+        assert!(!brett.contains(PROBEPRUEFUNG.trim()));
+    }
+
+    /// `brett_block` says its elements are those of `brett_lege`: that one must be there too.
+    #[test]
+    fn every_skill_with_the_block_has_the_tiles_too() {
+        for s in alle() {
+            if s.werkzeuge.iter().any(|w| w == "brett_block") {
+                assert!(s.werkzeuge.iter().any(|w| w == "brett_lege"), "{}", s.name);
+            }
+        }
     }
 }

@@ -2956,7 +2956,7 @@ impl LernServer {
 
     #[tool(
         name = "aufgabe_stellen",
-        description = "Stellt eine Aufgabe zum Üben: aus einer Lektion (`lektion`, `schritt`) oder als `text`. Antwort: `aufgabe` und `sitzung`, ohne Lösung und Hinweise. Hilfe dazu nur über `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Stellt eine Aufgabe zum Üben, aus einer Lektion oder als `text`. Antwort: `aufgabe` und `sitzung`. Hilfe nur über `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("aufgabe_stellen"),
         annotations(
             title = "Aufgabe stellen",
@@ -3008,7 +3008,7 @@ impl LernServer {
 
     #[tool(
         name = "schritt_vorrechnen",
-        description = "Hält fest, dass du ihm einen Schritt vorrechnest (`text`), erst nach seinem Versuch und solange die Lösung zu ist. Führt sein Ansatz zum Ziel, rechne auf seinem Weg weiter statt nach einer Musterlösung. Zählt als Hilfe. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Hält fest, dass du einen Schritt vorrechnest (`text`), erst nach seinem Versuch und solange die Lösung zu ist. Führt sein Ansatz zum Ziel, rechne auf seinem Weg weiter. Zählt als Hilfe. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("schritt_vorrechnen"),
         annotations(
             title = "Schritt vorrechnen",

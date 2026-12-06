@@ -301,6 +301,8 @@ pub struct TutorKasten {
     vorhaben: Vec<Vorhaben>,
     anmerkungen: usize,
     runde: Runde,
+    /// Skills fetched in this turn, for the chat to keep (PA6).
+    geholt: Vec<String>,
 }
 
 impl TutorKasten {
@@ -319,6 +321,7 @@ impl TutorKasten {
             karten: Vec::new(),
             vorhaben: Vec::new(),
             anmerkungen: 0,
+            geholt: Vec::new(),
             runde: Runde {
                 seit_ms: Some(jetzt.timestamp_millis()),
                 ..Runde::default()
@@ -333,6 +336,11 @@ impl TutorKasten {
         self.runde.art = arten::aus_auftrag(frage).map(|e| e.art);
         self.runde.genauigkeit = arten::genauigkeit_aus_auftrag(frage);
         self
+    }
+
+    /// The skills fetched in this turn (`faehigkeit_holen`), for the next turns of the chat.
+    pub fn geholt(&self) -> &[String] {
+        &self.geholt
     }
 
     /// Goes on with an answer begun in another kasten.
@@ -992,9 +1000,30 @@ impl TutorKasten {
         }
     }
 
+    /// PA3: a skill the place of the turn left out. Its tools are offered from the next round of
+    /// the model on, its text comes back now.
+    fn holen(&mut self, name: &str) -> ToolResult {
+        let (skill, text) = skills::geholt(name)
+            .ok_or_else(|| format!("Fehler: `{name}` lässt sich nicht holen."))?;
+        let neu: Vec<&str> = skills::werkzeuge_von(std::slice::from_ref(&skill))
+            .iter()
+            .map(|w| w.name)
+            .collect();
+        let mut da: Vec<&str> = self.werkzeuge.iter().map(|w| w.name).collect();
+        da.extend(&neu);
+        self.werkzeuge = skills::werkzeuge()
+            .filter(|w| da.contains(&w.name))
+            .collect();
+        if !self.geholt.iter().any(|g| g == name) {
+            self.geholt.push(name.to_string());
+        }
+        pretty(&json!({"faehigkeit": name, "anleitung": text, "werkzeuge": neu}))
+    }
+
     fn fuehre_aus(&mut self, name: &str, e: &Value) -> ToolResult {
         let s = |k: &str| e[k].as_str();
         match name {
+            "faehigkeit_holen" => self.holen(s("name").ok_or("Fehler: `name` fehlt.")?),
             "wo_bin_ich" => self.w.wo_bin_ich(),
             "tutor_anleitung" => self.w.tutor_anleitung(s("modus")),
             "zeige_pdf" => self.zeige_pdf(e),

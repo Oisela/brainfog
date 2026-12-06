@@ -13,8 +13,8 @@ fn schema_beleg() -> Value {
             "hilfe": {"description": "0 bis 3 (Stufe des Hinweises) oder \"vorgerechnet\""},
             "form": {"type": "string", "enum": ["frage", "schritt", "erklaeren"]},
             "fehler": {"type": "string", "enum": ["verstaendnis", "fluechtig"]},
-            "sitzung": {"type": "string", "description": "aus der Antwort des ersten `beleg_melden`; beim ersten weglassen"},
-            "aufgabe": {"type": "string", "description": "ID, `aufgabe.id` aus `aufgabe_stellen`, wenn es um diese Aufgabe ging; `hilfe` setzt dann das Programm mindestens auf das, was sie schon bekam"},
+            "sitzung": {"type": "string", "description": "aus dem ersten `beleg_melden`; beim ersten weglassen"},
+            "aufgabe": {"type": "string", "description": "`aufgabe.id` aus `aufgabe_stellen`, wenn es um sie ging"},
             "trocken": trocken(),
         },
         "required": ["knoten", "ergebnis"],
@@ -25,10 +25,10 @@ fn schema_aufgabe_stellen() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "lektion": {"type": "string", "description": "ID einer Lektion; ihre Aufgabe samt Lösung und Hinweisen"},
-            "schritt": {"type": "string", "description": "ID des Schritts; ohne: die nächste Aufgabe der Lektion"},
+            "lektion": {"type": "string", "description": "ID einer Lektion"},
+            "schritt": {"type": "string", "description": "ID des Schritts; ohne: die nächste"},
             "text": {"type": "string", "description": "statt `lektion`: die Aufgabe als Text"},
-            "loesung": {"type": "string", "description": "zu `text`, falls es eine gibt; er sieht sie erst nach dem Versuch"},
+            "loesung": {"type": "string", "description": "zu `text`, falls es eine gibt"},
             "vom_tutor": {"type": "boolean", "description": "`text` ist von dir, nicht mitgebracht"},
             "thema": {"type": "string", "description": "eine Zeile, für eine neue Sitzung"},
             "sitzung": {"type": "string", "description": "aus einer früheren Antwort; ohne: neue Sitzung"},
@@ -41,9 +41,9 @@ fn schema_hilfe(stufe: bool) -> Value {
     let mut s = json!({
         "type": "object",
         "properties": {
-            "aufgabe": {"type": "string", "description": "ID, `aufgabe.id` aus der Antwort von `aufgabe_stellen`"},
-            "versuch": {"type": "string", "description": "sein Versuch seit dem letzten Aufruf, knapp in seinen Worten"},
-            "weiss_nicht": {"type": "boolean", "description": "er kommt nicht weiter, zählt als Versuch"},
+            "aufgabe": {"type": "string", "description": "`aufgabe.id` aus `aufgabe_stellen`"},
+            "versuch": {"type": "string", "description": "sein Versuch seither, knapp"},
+            "weiss_nicht": {"type": "boolean", "description": "kommt nicht weiter (zählt als Versuch)"},
             "text": {"type": "string", "description": "dein Text, wo die Aufgabe keinen fertigen hat"},
             "trocken": trocken(),
         },
@@ -99,8 +99,8 @@ fn schema_uebung_starten() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "text": {"type": "string", "description": "seine Worte, z. B. „ich will Blatt 5 rechnen“, oder der genaue Pfad aus der Rückfrage"},
-            "theorie_zuerst": {"type": "boolean", "description": "er will zuerst die Theorie („zuerst Theorie“): das Fenster wählt „Erst die Theorie“"},
+            "text": {"type": "string", "description": "seine Worte oder der Pfad aus der Rückfrage"},
+            "theorie_zuerst": {"type": "boolean", "description": "er will zuerst die Theorie"},
             "cortex": {"type": "string", "description": "Cortex aus dem Kontext; ohne: alle"},
             "trocken": trocken(),
         },
@@ -155,10 +155,10 @@ fn schema_lektion_starten() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "was": {"type": "string", "description": "das Thema aus seinem Satz, eine Zeile, z. B. „Gaußsches Gesetz“"},
+            "was": {"type": "string", "description": "das Thema aus seinem Satz, eine Zeile"},
             "cortex": {"type": "string", "description": "Cortex aus dem Kontext; ohne: alle"},
-            "seite": {"type": "string", "enum": ["start", "quellen"], "description": "erst nach seiner Wahl: `start` = mit diesen Quellen, `quellen` = anpassen; ohne: nur suchen"},
-            "quellen": {"type": "array", "items": {"type": "string"}, "description": "nur wenn er eine Auswahl nennt (z. B. „nur das Skriptum“): Pfade oder Kennungen aus der ersten Antwort; ohne: alle gefundenen"},
+            "seite": {"type": "string", "enum": ["start", "quellen"], "description": "nach seiner Wahl: `start` mit diesen Quellen, `quellen` anpassen; ohne: nur suchen"},
+            "quellen": {"type": "array", "items": {"type": "string"}, "description": "nur bei seiner Auswahl: Pfade oder Kennungen aus der ersten Antwort"},
             "trocken": trocken(),
         },
         "required": ["was"],
@@ -168,7 +168,7 @@ fn schema_lektion_starten() -> Value {
 fn schema_sitzung() -> Value {
     let punkte = json!({
         "type": "array",
-        "description": "je Frage oder Aufgabe `{text, knoten?, hilfe?}`",
+        "description": "je Frage oder Aufgabe",
         "items": {"type": "object", "properties": {"text": {"type": "string"}, "knoten": {"type": "string"}, "hilfe": {"type": "boolean"}}, "required": ["text"]},
     });
     json!({
@@ -295,8 +295,8 @@ fn schema_rechnen() -> Value {
             "werte": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Symbol → Zahl mit Einheit, z. B. {\"m\": \"2 kg\", \"g\": \"9.81 m/s^2\"}"},
             "ziel": {"type": "string", "description": "Einheit des Ergebnisses, z. B. `kJ`; ohne: SI-Basiseinheiten"},
             "variable": {"type": "string", "description": "nur für ein Integral: die Integrationsvariable; ohne: einsetzen"},
-            "von": {"type": "string", "description": "untere Grenze (Zahl mit Einheit oder Ausdruck wie `0`, `L/2`); mit `variable`"},
-            "bis": {"type": "string", "description": "obere Grenze; mit `variable`"},
+            "von": {"type": "string", "description": "untere Grenze, mit `variable`"},
+            "bis": {"type": "string", "description": "obere Grenze"},
         },
         "required": ["ausdruck"],
     })
@@ -347,9 +347,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "aufgabe_stellen",
         klasse: Klasse::Stunde,
         beschreibung:
-            "Stellt eine Aufgabe zum Üben: aus einer Lektion (`lektion`, `schritt`) oder als \
-                       `text`. Antwort: `aufgabe` und `sitzung`, ohne Lösung und Hinweise. Hilfe \
-                       dazu nur über `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`.",
+            "Stellt eine Aufgabe zum Üben, aus einer Lektion oder als `text`. Antwort: `aufgabe` und `sitzung`. Hilfe nur über `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`.",
         schema: schema_aufgabe_stellen,
     },
     Werkzeug {
@@ -365,9 +363,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "schritt_vorrechnen",
         klasse: Klasse::Stunde,
         beschreibung:
-            "Hält fest, dass du ihm einen Schritt vorrechnest (`text`), erst nach seinem \
-                       Versuch und solange die Lösung zu ist. Führt sein Ansatz zum Ziel, rechne \
-                       auf seinem Weg weiter statt nach einer Musterlösung. Zählt als Hilfe.",
+            "Hält fest, dass du einen Schritt vorrechnest (`text`), erst nach seinem Versuch und solange die Lösung zu ist. Führt sein Ansatz zum Ziel, rechne auf seinem Weg weiter. Zählt als Hilfe.",
         schema: schema_vorrechnen,
     },
     Werkzeug {
@@ -389,9 +385,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "uebung_starten",
         klasse: Klasse::Stunde,
         beschreibung:
-            "Will er ein Blatt rechnen („ich will Blatt 5 rechnen“): `text` seine Worte. \
-                       Das Programm sucht das Blatt, die App öffnet damit das Fenster der Übung, \
-                       dort wählt er Aufgaben und Theorie. Passt keines oder mehrere, frag nach.",
+            "Will er ein Blatt rechnen: `text` seine Worte. Das Programm sucht das Blatt, die App öffnet das Fenster der Übung. Passt keines oder mehrere, frag nach.",
         schema: schema_uebung_starten,
     },
     Werkzeug {
@@ -405,28 +399,20 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "kette_bewerten",
         klasse: Klasse::Stunde,
-        beschreibung: "Nur in der Karten-Kette, wenn der Auftrag es sagt: dein Urteil über seine \
-                       Antwort auf einen Schritt, `allein`, `nachfrage` oder `korrigiert`. Das \
-                       Programm zählt es; die App stellt den nächsten Schritt.",
+        beschreibung: "Nur in der Karten-Kette, wenn der Auftrag es sagt: dein Urteil über seine Antwort auf einen Schritt. Das Programm zählt es; die App stellt den nächsten.",
         schema: schema_kette_bewerten,
     },
     Werkzeug {
         name: "nachuebung_bewerten",
         klasse: Klasse::Stunde,
-        beschreibung: "Nur bei einer Nachübung zu einem Fehler der Probeprüfung, wenn der Auftrag \
-                       es sagt: dein Urteil über seine Antwort auf deine kurze Variante, \
-                       `allein`, `nachfrage` oder `korrigiert`. Das Programm bucht es in die \
-                       Karten-Kette und in den Lernstand der Aufgabenfamilie.",
+        beschreibung: "Nur bei einer Nachübung zu einem Fehler der Probeprüfung, wenn der Auftrag es sagt: dein Urteil über seine Antwort auf deine Variante. Das Programm bucht es.",
         schema: schema_nachuebung_bewerten,
     },
     Werkzeug {
         name: "lektion_starten",
         klasse: Klasse::Stunde,
         beschreibung:
-            "Will er eine Lektion („mach mir eine Lektion über …“): zuerst ohne `seite`, \
-                       das Programm sucht die Quellen im Cortex. Nenn sie und frag: mit diesen \
-                       Quellen, frei ohne Quellen, oder anpassen. Dann mit `seite` `start` oder \
-                       `quellen`, die App öffnet das Lektion-Fenster; frei: plane wie sonst.",
+            "Will er eine Lektion: zuerst ohne `seite`, das Programm sucht die Quellen im Cortex. Nenn sie und frag: mit diesen, frei ohne Quellen, oder anpassen. Dann mit `seite`; die App öffnet das Lektion-Fenster. Frei: plane wie sonst.",
         schema: schema_lektion_starten,
     },
     Werkzeug {

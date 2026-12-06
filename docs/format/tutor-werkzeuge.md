@@ -39,16 +39,20 @@ Was dran ist, rechnet das Programm. …
 
 | Skill | Wann | Werkzeuge |
 |---|---|---|
-| `frei` | freie Frage | `faecher`, `suche`, `lies`, `lernstand`, `verlauf`, `dateien_ordner`, `datei_finden`, `datei_lesen` |
+| `frei` | freie Frage | `faehigkeit_holen`, `faecher`, `suche`, `lies`, `lernstand`, `verlauf`, `dateien_ordner`, `datei_finden`, `datei_lesen` |
 | `jetzt` | freie Frage | `was_ist_dran`, `karte_zeigen` |
-| `entwurf` | freie Frage | `eingang_vorschlag`, `entwurf_schreiben` |
-| `schreiben-helfen` | freie Frage | `lies`, `suche`, `bauanleitung`, `notiz_vorschlaege`, `notiz_vorschlagen`, `notiz_kommentieren` |
+| `entwurf` | freie Frage, nicht auf dem Whiteboard | `eingang_vorschlag`, `entwurf_schreiben` |
+| `schreiben-helfen` | freie Frage, nicht auf dem Whiteboard | `lies`, `suche`, `bauanleitung`, `notiz_vorschlaege`, `notiz_vorschlagen`, `notiz_kommentieren` |
 | `lernstunde` | freie Frage | `wo_bin_ich`, `tutor_anleitung`, `zeige_pdf`, `zeige_lektion`, `zeige_applet`, `zeige_link`, `zeige_tafel`, `tafeln`, `brett_lesen`, `brett_lege`, `brett_block`, `kachel_vorlagen`, `kachel_hole`, `vergessen`, `kachel_bauen`, `kachel_auftrag`, `whiteboard_umbenennen`, `frage_stellen`, `frage_offen`, `frage_bewerten`, `einstieg_festhalten`, `abschluss_festhalten`, `pdf_notiz`, `anleitung_aendern`, `anleitung_zurueck`, `beleg_melden`, `tutor_beleg_zurueck`, `aufgabe_stellen`, `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`, `blatt_stand`, `uebung_starten`, `ansatz_bewerten`, `loesungsblatt_schreiben`, `zeile_angesagt`, `uebung_hilfe`, `uebung_theorie`, `uebung_zeitdruck`, `uebung_erklaeren`, `uebung_teilaufgaben`, `rechnen`, `loesungsblatt_hinweis`, `lektion_starten`, `tutor_sitzung_eintragen` |
 | `kacheln` | freie Frage | `datei_finden`, `datei_lesen`, `brett_finden`, `brett_lesen`, `brett_lege` |
 | `karten` | freie Frage | `wichtigkeiten`, `wichtigkeit_setzen`, `karte_anlegen`, `variante_anlegen`, `kette_bewerten`, `nachuebung_bewerten` |
-| `plan` | freie Frage | `todo_anlegen`, `plan_lesen`, `plan_vorschlagen`, `aufsparen_vorschlagen`, `zuruecksetzen_vorschlagen` |
-| `erklaerung` | freie Frage | `erklaer_vorlagen`, `erklaer_bauen`, `drehbuch_schreiben`, `erklaer_befehl` |
+| `plan` | freie Frage, nicht auf dem Whiteboard | `todo_anlegen`, `plan_lesen`, `plan_vorschlagen`, `aufsparen_vorschlagen`, `zuruecksetzen_vorschlagen` |
+| `erklaerung` | Vorbereiten und Bauen | `erklaer_vorlagen`, `erklaer_bauen`, `drehbuch_schreiben`, `erklaer_befehl` |
+| `uebung` | eine Übung läuft oder ein Blatt ist offen | `ansatz_bewerten`, `loesungsblatt_schreiben`, `zeile_angesagt`, `uebung_hilfe`, `uebung_theorie`, `uebung_zeitdruck`, `uebung_erklaeren`, `uebung_teilaufgaben`, `loesungsblatt_hinweis`; dazu der Text `uebungsblatt.md` |
+| `probepruefung` | nur geholt | `suche`, `lies`; dazu der Text `probepruefung.md` |
 | `blatt-einlesen` | ein Blatt kommt | `blatt_vorschlagen` |
+
+**Je Lage (PA3).** Jedes Werkzeug ist Text, den das Modell vor dem ersten Wort liest; mit allen Skills von `FREI` waren das rund 28 700 Token (Zeichen ÷ 4). Ein Zug des Gesprächs nimmt darum nur die Skills seiner Lage (`skills::fuer_lage`): `uebung` nur, wenn eine Übung läuft (`bretter::uebung::blatt::offene`) oder ein Blatt offen ist, `plan`, `schreiben-helfen` und `entwurf` nicht auf der Seite „Tutor“, `erklaerung` und `probepruefung` nie von selbst. Vorbereiten und Bauen, Live und der Abo-Motor behalten `FREI`. Was fehlt, holt der Tutor mit `faehigkeit_holen` (`skills::NACHLADBAR`): die Anleitung kommt als Antwort, die Werkzeuge hat er ab der nächsten Runde (`frei_zug` liest sie je Runde neu). `skills::umfang` zählt Token je Werkzeug, je Skill und gesamt; der Test `umfang_a_turn_on_the_board_stays_under_its_bound` zeigt die Tabelle (`--nocapture`) und hält den Zug auf dem Whiteboard unter 17 500 Token (PA6: kurze Beschreibungen, `trocken` einmal im Grundsatz erklärt, der Katalog der Erklär-Arten mit `*` für Pflicht und `!` für Pflicht bei streng). Eine geholte Fähigkeit bleibt für den Rest des Chats (`FreiChat::geholt`, `skills::mit_geholten`); ein neu geöffneter Chat beginnt ohne. `brett_block` verweist für `elemente` auf `brett_lege` und beschreibt `weitere_schritte` als Schritte wie in `block.schritte`; der Kern nimmt dieselben Aufrufe wie vorher.
 
 Beim Blatt gibt es nur dieses eine Werkzeug: Der Aufruf kann nichts lesen und nichts schreiben, gleich was auf dem Blatt steht.
 

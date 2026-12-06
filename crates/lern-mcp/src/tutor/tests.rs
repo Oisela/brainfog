@@ -4662,3 +4662,69 @@ fn kachel_auftrag_logs_the_order_and_lays_nothing() {
     assert_eq!(offen[0].an.as_deref(), Some(haupt.as_str()));
     assert_eq!(offen[0].frage.as_deref(), Some("Warum die Gruppe?"));
 }
+
+/// PA3: a skill the place left out comes with `faehigkeit_holen`: its text now, its tools for the
+/// next round. Only skills that may be left out, and a tool not yet fetched stays refused.
+#[test]
+fn a_fetched_skill_brings_its_tools() {
+    let (_d, w) = beispiel();
+    let mut k = kasten(&w, &["frei", "lernstunde"]);
+    let namen =
+        |k: &TutorKasten| -> Vec<String> { k.werkzeuge().into_iter().map(|w| w.name).collect() };
+    assert!(!namen(&k).contains(&"loesungsblatt_schreiben".to_string()));
+    let e = rufe(&mut k, "uebung_hilfe", json!({}));
+    assert_eq!(e.text, ZU);
+    let e = rufe(&mut k, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert!(!e.fehler, "{}", e.text);
+    let v = parse(&e.text);
+    assert!(v["anleitung"]
+        .as_str()
+        .unwrap()
+        .contains(skills::UEBUNGSBLATT.trim()));
+    let da = namen(&k);
+    assert!(
+        da.contains(&"loesungsblatt_schreiben".to_string()),
+        "{da:?}"
+    );
+    assert!(da.contains(&"brett_block".to_string()), "kept: {da:?}");
+    let vorher = da.len();
+    // Twice is the same.
+    rufe(&mut k, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert_eq!(namen(&k).len(), vorher);
+    let e = rufe(&mut k, "faehigkeit_holen", json!({"name": "lernstunde"}));
+    assert!(e.fehler, "{}", e.text);
+}
+
+/// PA6: a fetched skill stays for the rest of the chat. The chat keeps what a turn fetched, and
+/// the next turn of the same place starts with its tools.
+#[test]
+fn a_fetched_skill_stays_for_the_next_turn() {
+    use lern_core::gefuehrt::FreiChat;
+    let (_d, w) = beispiel();
+    let lage = skills::fuer_lage(skills::Lage {
+        ansicht: "tutor",
+        uebung: false,
+    });
+    let mut chat = FreiChat::default();
+    let zug = |chat: &FreiChat| {
+        TutorKasten::neu(
+            w.vault().clone(),
+            &skills::waehle(&skills::mit_geholten(&lage, chat.geholt())),
+            jetzt(),
+        )
+        .unwrap()
+    };
+    let namen =
+        |k: &TutorKasten| -> Vec<String> { k.werkzeuge().into_iter().map(|w| w.name).collect() };
+    let mut erster = zug(&chat);
+    assert!(!namen(&erster).contains(&"plan_vorschlagen".to_string()));
+    let e = rufe(&mut erster, "faehigkeit_holen", json!({"name": "plan"}));
+    assert!(!e.fehler, "{}", e.text);
+    chat.merke_geholt(erster.geholt());
+    chat.merke_geholt(erster.geholt());
+    assert_eq!(chat.geholt(), ["plan".to_string()]);
+    let zweiter = zug(&chat);
+    assert!(namen(&zweiter).contains(&"plan_vorschlagen".to_string()));
+    // A new chat starts without.
+    assert!(!namen(&zug(&FreiChat::default())).contains(&"plan_vorschlagen".to_string()));
+}
