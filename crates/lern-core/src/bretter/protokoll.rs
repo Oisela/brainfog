@@ -588,7 +588,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_abspiel",
         &[BRETT, PLAN, ("abschnitte", F::Id)],
-        &[("bis", F::Index)],
+        // B4: with `bis` a „Rest neu bauen“; in a chapter `teil` is the part it began at.
+        &[("bis", F::Index), ("teil", F::Index)],
     ),
     // 0.7, K6b: „selbst / nur zeigen“ changed during the exercise.
     ("wb_selbst", &[BRETT, PLAN, ("selbst", F::Bool)], &[]),
