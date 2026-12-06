@@ -2709,6 +2709,25 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     // Read, before the theory: an ordinary tile.
     assert!(nebenkacheln(&v, brett, &mut neu("A")).unwrap().is_empty());
     weiter(&v, brett, um()).unwrap();
+    // KW7b: in the theory, before a tile, the way keeps room for a1 right beside the sheet.
+    let blatt_kiste = crate::bretter::platz::liegt(
+        &crate::bretter::lesen(&v, brett).unwrap(),
+        &Default::default(),
+    )
+    .into_iter()
+    .find(|l| l.id == blatt_kachel)
+    .unwrap()
+    .kiste;
+    let w = theorie_weg(&v, brett).unwrap();
+    assert_eq!(w.len(), 1);
+    let p = w[0].weg.as_ref().unwrap();
+    assert_eq!(
+        (w[0].titel.as_str(), p.zustand),
+        ("a1", plan::WegZustand::Kommt)
+    );
+    assert!(p.hauptkachel.is_none());
+    assert_eq!(p.platz[1], blatt_kiste[1]);
+    assert!(p.platz[0] > blatt_kiste[0] + blatt_kiste[2]);
     let mut nummern = Vec::new();
     let mut kacheln: Vec<String> = Vec::new();
     for t in ["Idee", "Gleichung"] {
@@ -2744,8 +2763,36 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
         nummern.push(n[0]["nummer"].as_str().unwrap().to_string());
         assert_eq!(n[0]["sorte"], "vertiefung");
         protokoll::schreibe(&v, n[0].clone(), um()).unwrap();
+        if kacheln.len() == 1 {
+            let block = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+                "kacheln": [kacheln[0]], "quelle": {"pdf": "skript.pdf", "seite": 41},
+                "schritte": [{"kachel": kacheln[0], "satz": "So."}]});
+            protokoll::schreibe(&v, block.as_object().cloned().unwrap(), um()).unwrap();
+            // One laid and current, with its script place; a2 to come under it, dashed.
+            let w = theorie_weg(&v, brett).unwrap();
+            let titel: Vec<&str> = w.iter().map(|p| p.titel.as_str()).collect();
+            assert_eq!(titel, ["a1", "a2"]);
+            let (a1, a2) = (w[0].weg.as_ref().unwrap(), w[1].weg.as_ref().unwrap());
+            assert_eq!(a1.hauptkachel.as_deref(), Some(kacheln[0].as_str()));
+            assert_eq!(a1.zustand, plan::WegZustand::Aktuell);
+            assert_eq!(a1.quelle.as_ref().and_then(|q| q.seite), Some(41));
+            assert_eq!(a2.zustand, plan::WegZustand::Kommt);
+            assert!(a2.platz[1] >= a1.platz[1] + a1.platz[3], "under the first");
+        }
     }
     assert_eq!(nummern, ["a1", "a2"]);
+    let w = theorie_weg(&v, brett).unwrap();
+    let zustaende: Vec<_> = w.iter().map(|p| p.weg.as_ref().unwrap().zustand).collect();
+    assert_eq!(
+        zustaende,
+        [plan::WegZustand::Fertig, plan::WegZustand::Aktuell]
+    );
+    assert!(w
+        .iter()
+        .all(|p| p.weg.as_ref().unwrap().hauptkachel.is_some()));
+    // The plan of the exercise carries it for the app.
+    let st = plan::stand(&v, brett).unwrap().unwrap();
+    assert_eq!(st.theorie, w);
     let e = nebenkacheln(&v, brett, &mut neu("Zu viel")).unwrap_err();
     assert!(e.to_string().contains("höchstens 2 Kacheln"), "{e}");
 }
