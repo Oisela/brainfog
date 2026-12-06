@@ -1314,7 +1314,8 @@ pub fn gleicher_block(
     if neu.iter().all(|(_, satz)| satz.is_none()) {
         return Ok(None);
     }
-    Ok(lesen(vault, Some(&stand.id))?
+    let log = lesen_ref(vault, Some(&stand.id))?;
+    let gefunden = log
         .iter()
         .filter(|e| e.get("art").and_then(Value::as_str) == Some("wb_block"))
         .find(|e| {
@@ -1329,7 +1330,8 @@ pub fn gleicher_block(
                 .collect();
             alt == neu
         })
-        .and_then(|e| e.get("block").and_then(Value::as_str).map(str::to_string)))
+        .and_then(|e| e.get("block").and_then(Value::as_str).map(str::to_string));
+    Ok(gefunden)
 }
 
 /// The event of this `art` written last on this whiteboard with the same value under `key`.
@@ -1916,20 +1918,40 @@ pub fn bloecke_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
     )))
 }
 
-/// The `wb_…` events in log order, of one whiteboard or of all.
-pub fn lesen(vault: &Vault, brett: Option<&str>) -> Result<Vec<Event>> {
-    let alle = log::read_shared(&vault.path(ORDNER))?;
-    Ok(alle
-        .events
-        .iter()
-        .filter(|e| {
+/// The `wb_…` events in log order, of one whiteboard or of all, still in the buffer of the log.
+/// A call that only looks (the last event of a kind, a yes or no) reads them here instead of
+/// through [`lesen`], which copies every event: 8 ms per call at 5000 events, and a block of the
+/// tutor makes eight such calls (PA11).
+pub struct Ereignisse {
+    alle: std::sync::Arc<log::LogRead>,
+    brett: Option<String>,
+}
+
+impl Ereignisse {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Event> + '_ {
+        self.alle.events.iter().filter(move |e| {
             e.get("art")
                 .and_then(Value::as_str)
                 .is_some_and(|a| a.starts_with(PRAEFIX))
-                && brett.is_none_or(|b| e.get("brett").and_then(Value::as_str) == Some(b))
+                && self
+                    .brett
+                    .as_deref()
+                    .is_none_or(|b| e.get("brett").and_then(Value::as_str) == Some(b))
         })
-        .cloned()
-        .collect())
+    }
+}
+
+/// [`lesen`] without the copy.
+pub fn lesen_ref(vault: &Vault, brett: Option<&str>) -> Result<Ereignisse> {
+    Ok(Ereignisse {
+        alle: log::read_shared(&vault.path(ORDNER))?,
+        brett: brett.map(str::to_string),
+    })
+}
+
+/// The `wb_…` events in log order, of one whiteboard or of all.
+pub fn lesen(vault: &Vault, brett: Option<&str>) -> Result<Vec<Event>> {
+    Ok(lesen_ref(vault, brett)?.iter().cloned().collect())
 }
 
 /// A question into a running round (0.6, K3): appends `wb_unterbrochen` with the block shown last

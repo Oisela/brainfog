@@ -1801,7 +1801,7 @@ pub(super) struct Lauf {
 }
 
 /// The sketch the tutor wrote for `plan`, from the newest `wb_skizze` of it; `None` without one.
-fn skizze_aus_log(log: &[Map<String, Value>], plan: &Value) -> Option<Lehrskizze> {
+fn skizze_aus_log(log: &protokoll::Ereignisse, plan: &Value) -> Option<Lehrskizze> {
     let e = log.iter().rev().find(|e| {
         e.get("art").and_then(Value::as_str) == Some("wb_skizze") && e.get("plan") == Some(plan)
     })?;
@@ -1826,7 +1826,7 @@ fn skizze_aus_log(log: &[Map<String, Value>], plan: &Value) -> Option<Lehrskizze
 }
 
 pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
-    let log = protokoll::lesen(vault, Some(brett))?;
+    let log = protokoll::lesen_ref(vault, Some(brett))?;
     let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
     let Some(p) = log.iter().rev().find(|e| art(e, "wb_plan")) else {
         return Ok(None);
@@ -1854,7 +1854,7 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
                 e.get("teil").and_then(Value::as_u64).map(|t| t as usize),
             )
         });
-    Ok(Some(Lauf {
+    let lauf = Lauf {
         plan: plan.as_str().unwrap_or_default().to_string(),
         ablauf: lies("ablauf").as_str().unwrap_or_default().to_string(),
         schritte,
@@ -1877,7 +1877,8 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         theorie_zuerst: lies("theorie_zuerst").as_bool().unwrap_or(false),
         sitzen: serde_json::from_value(lies("sitzen")).unwrap_or_default(),
         skizze: skizze_aus_log(&log, &plan),
-    }))
+    };
+    Ok(Some(lauf))
 }
 
 pub(super) fn laufend(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
