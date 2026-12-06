@@ -388,15 +388,24 @@ impl Werkzeuge {
 
     /// KW14: the topics of a subject to bring back in the evening, each with its tile to fetch.
     pub fn vergessen(&self, e: &Value) -> ToolResult {
-        let fach = e["fach"].as_str().ok_or("Fehler: `fach` fehlt.")?;
         let heute = chrono::Local::now().date_naive();
-        let liste = bretter::vergessen::liste(&self.vault, fach, heute).map_err(fehler)?;
+        // KW14c: without `fach` the core chooses it (most topics, then the nearest exam).
+        let (fach, liste) = match e["fach"].as_str() {
+            Some(f) => (
+                Some(f.to_string()),
+                bretter::vergessen::liste(&self.vault, f, heute).map_err(fehler)?,
+            ),
+            None => match bretter::vergessen::fach_waehlen(&self.vault, heute).map_err(fehler)? {
+                Some((f, l)) => (Some(f), l),
+                None => (None, Vec::new()),
+            },
+        };
         let hinweis = if liste.is_empty() {
-            "Nichts Vergessenes in diesem Fach: Sag ihm das in einem Satz."
+            "Nichts Vergessenes: Sag ihm das in einem Satz."
         } else {
             "Je Thema: `kachel_hole` mit `von_brett`, `kachel` und `runde: true`, dann eine Frage mit `frage_offen`, seine Antwort mit `frage_bewerten` und `thema`. Nichts neu bauen."
         };
-        pretty(&json!({ "themen": liste, "hinweis": hinweis }))
+        pretty(&json!({ "fach": fach, "themen": liste, "hinweis": hinweis }))
     }
 
     fn kachel_ziel(&self, art: &str, ziel: &str) -> ToolResult<(&'static str, String)> {

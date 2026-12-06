@@ -126,6 +126,47 @@ pub fn liste(vault: &Vault, fach: &str, heute: NaiveDate) -> Result<Vec<Vergesse
     Ok(waehle(kandidaten, heute))
 }
 
+/// KW14c, the choice of the subject: the one with the most topics to bring back; on a tie the
+/// one whose exam comes first (a subject without a date after one with a date), then by ID. A
+/// subject with nothing to bring back is out. `None` if no subject has anything.
+pub(crate) fn waehle_fach(
+    kandidaten: Vec<(String, Vec<Vergessen>, Option<NaiveDate>)>,
+) -> Option<(String, Vec<Vergessen>)> {
+    kandidaten
+        .into_iter()
+        .filter(|(_, v, _)| !v.is_empty())
+        .min_by(|(fa, va, da), (fb, vb, db)| {
+            vb.len()
+                .cmp(&va.len())
+                .then_with(|| match (da, db) {
+                    (Some(a), Some(b)) => a.cmp(b),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                })
+                .then_with(|| fa.cmp(fb))
+        })
+        .map(|(f, v, _)| (f, v))
+}
+
+/// The subject to bring back today and its topics, chosen by the core so the tutor does not
+/// (KW14c): every subject that is not paused is counted by [`liste`], then [`waehle_fach`].
+pub fn fach_waehlen(vault: &Vault, heute: NaiveDate) -> Result<Option<(String, Vec<Vergessen>)>> {
+    let pausen = crate::pause::pausen(vault)?;
+    let mut kandidaten = Vec::new();
+    for f in crate::uebersicht::faecher(vault, heute)?.faecher {
+        if f.id
+            .parse::<Id>()
+            .is_ok_and(|id| crate::pause::pausiert(&pausen, id, heute))
+        {
+            continue;
+        }
+        let termin = f.termin.filter(|d| *d >= heute);
+        kandidaten.push((f.id.clone(), liste(vault, &f.id, heute)?, termin));
+    }
+    Ok(waehle_fach(kandidaten))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +222,40 @@ mod tests {
             waehle(vec![k("B", true, Some("2026-11-21"), true)], heute).len(),
             1
         );
+    }
+
+    #[test]
+    fn the_core_picks_the_subject_with_most_topics_then_the_nearest_exam() {
+        let v = |n: usize| -> Vec<Vergessen> {
+            waehle(
+                (0..n)
+                    .map(|i| k(&format!("T{i}"), true, Some("2026-10-01"), true))
+                    .collect(),
+                tag("2026-12-05"),
+            )
+        };
+        let d = |s: &str| Some(tag(s));
+        // The most topics win, whatever the exam.
+        let (f, l) = waehle_fach(vec![
+            ("A".into(), v(1), d("2026-12-10")),
+            ("B".into(), v(3), d("2027-02-01")),
+            ("C".into(), v(2), d("2026-12-08")),
+        ])
+        .unwrap();
+        assert_eq!((f.as_str(), l.len()), ("B", 3));
+        // A tie: the nearer exam; a subject without a date comes after one with a date.
+        let (f, _) = waehle_fach(vec![
+            ("A".into(), v(2), None),
+            ("B".into(), v(2), d("2027-02-01")),
+            ("C".into(), v(2), d("2026-12-20")),
+        ])
+        .unwrap();
+        assert_eq!(f, "C");
+        // Same count, no dates: by ID, always the same. Nothing to bring back: none.
+        let (f, _) = waehle_fach(vec![("B".into(), v(1), None), ("A".into(), v(1), None)]).unwrap();
+        assert_eq!(f, "A");
+        assert_eq!(waehle_fach(vec![("A".into(), v(0), d("2026-12-20"))]), None);
+        assert_eq!(waehle_fach(vec![]), None);
     }
 
     #[test]
