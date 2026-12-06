@@ -790,3 +790,39 @@ describe("Whiteboard leeren (WB1)", () => {
     expect(leeren({ ...stand, elemente: [], verbindungen: [] }, neueId)).toBeNull();
   });
 });
+
+describe("Rückgängig über die Sitzung hinaus (WB1b)", () => {
+  const weg = (id: string) => ({ art: "brett_weg", wer: "ich", id });
+  const zeilen = (art: string) => protokoll.mock.calls.filter((c) => c[0] === "wb_protokoll" && (c[1] as { ereignis: { art: string } }).ereignis.art === art).map((c) => (c[1] as { ereignis: Record<string, unknown> }).ereignis);
+
+  beforeEach(() => {
+    werkzeug.leere();
+    protokoll.mockReset().mockImplementation(async () => null);
+  });
+
+  it("writes a move with all its tiles as one line, and its taking back as one line", async () => {
+    werkzeug.merke("B1", { zurueck: [weg("A"), weg("B"), weg("C")] });
+    await vi.waitFor(() => expect(zeilen("wb_zug")).toHaveLength(1));
+    const z = zeilen("wb_zug")[0];
+    expect(z).toMatchObject({ brett: "B1", zurueck: [weg("A"), weg("B"), weg("C")] });
+    const schreiben = vi.fn(async () => null);
+    await werkzeug.zurueck("B1", schreiben);
+    expect(schreiben).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(zeilen("wb_zug_zurueck")).toEqual([{ art: "wb_zug_zurueck", brett: "B1", zug: z.zug }]));
+  });
+
+  it("reads the saved moves of an earlier session once and puts them before the new ones", async () => {
+    protokoll.mockImplementation(async (befehl: string) =>
+      befehl === "wb_zuege" ? [{ zug: "Z1", zurueck: [weg("A")], ersetzt: [["OLD", "NEW"]] }] : null,
+    );
+    expect(werkzeug.tiefe("B2")).toBe(0);
+    await werkzeug.lade("B2");
+    await werkzeug.lade("B2");
+    expect(protokoll.mock.calls.filter((c) => c[0] === "wb_zuege")).toHaveLength(1);
+    expect(werkzeug.tiefe("B2")).toBe(1);
+    const schreiben = vi.fn(async () => null);
+    await werkzeug.zurueck("B2", schreiben);
+    expect(schreiben).toHaveBeenCalledWith(weg("A"));
+    expect(werkzeug.tiefe("B2")).toBe(0);
+  });
+});

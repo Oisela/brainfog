@@ -781,6 +781,13 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[],
     ),
+    // WB1b: a move he can take back (all its events in `zurueck`), and its taking back.
+    (
+        "wb_zug",
+        &[BRETT, ("zug", F::Id), ("zurueck", F::Eigen)],
+        &[("ersetzt", F::Eigen)],
+    ),
+    ("wb_zug_zurueck", &[BRETT, ("zug", F::Id)], &[]),
 ];
 
 /// Where the lesson window opens after a start in the chat: at Go („mit diesen Quellen“) or at
@@ -1076,6 +1083,7 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
         }
     }
     crate::erklaer::pruefe_form(art, e)?;
+    super::zuege::pruefe_form(art, e)?;
     super::abschluss::merken::pruefe_form(art, e)?;
     if art == "wb_lektion_start" {
         serde_json::from_value::<Vec<Id>>(e["dateien"].clone())
@@ -2215,6 +2223,9 @@ mod tests {
                     "warum": "Folgt aus der Symmetrie."}]}),
             json!({"art": "wb_abschluss_entschieden", "brett": brett, "plan": plan,
                 "merken": [], "karten": [], "formeln": [{"formel": "$E = 0$", "marke": "auswendig"}]}),
+            json!({"art": "wb_zug", "brett": brett, "zug": plan,
+                "zurueck": [{"art": "brett_weg", "wer": "ich", "id": "K1"}]}),
+            json!({"art": "wb_zug_zurueck", "brett": brett, "zug": plan}),
         ];
         // The mark of the topic (0.7, K7): every event but the PDF ones takes a `quelle`.
         let stelle = json!({"datei": DATEI, "seite": 12, "abschnitt": "2.3 Gauß"});
