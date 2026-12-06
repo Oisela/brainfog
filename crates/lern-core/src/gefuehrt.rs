@@ -580,7 +580,7 @@ impl TutorSitzung {
 
     fn lies(vault: &Vault, id: Id) -> Result<Self> {
         let kennung = id.to_string();
-        let gelesen = log::read_all(&vault.path(ORDNER))?;
+        let gelesen = log::read_shared(&vault.path(ORDNER))?;
         let mut s = Self::leer(vault, id);
         let mut gefunden = false;
         for e in gelesen
@@ -1291,7 +1291,7 @@ impl TutorKern for TutorSitzung {
 }
 
 fn sitzungen(vault: &Vault) -> Result<Vec<TutorSitzung>> {
-    let gelesen = log::read_all(&vault.path(ORDNER))?;
+    let gelesen = log::read_shared(&vault.path(ORDNER))?;
     let mut je: BTreeMap<String, TutorSitzung> = BTreeMap::new();
     for e in &gelesen.events {
         let Some(s) = e.get("sitzung").and_then(Value::as_str) else {

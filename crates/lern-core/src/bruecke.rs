@@ -705,12 +705,12 @@ pub fn tutor_spur_mit(
 
 /// The newest `anzahl` lines of all devices. A broken line is skipped like in every log.
 pub fn spur_lesen(vault: &Vault, anzahl: usize) -> Result<Vec<SpurEintrag>> {
-    let gelesen = log::read_all(&vault.path(SPUR_ORDNER))?;
+    let gelesen = log::read_shared(&vault.path(SPUR_ORDNER))?;
     let mut liste: Vec<SpurEintrag> = gelesen
         .events
-        .into_iter()
+        .iter()
         .filter(|e| e.get("art").and_then(Value::as_str) == Some(SPUR_ART))
-        .filter_map(|e| serde_json::from_value(Value::Object(e)).ok())
+        .filter_map(|e| serde_json::from_value(Value::Object(e.clone())).ok())
         .collect();
     liste.reverse();
     liste.truncate(anzahl);

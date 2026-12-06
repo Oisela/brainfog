@@ -160,7 +160,8 @@ pub fn zurueck_pruefe(vault: &Vault, beleg: &str) -> Result<Id> {
         gesperrt("`beleg` ist keine gültige ID; nimm die aus der Antwort von `beleg_melden`.")
     })?;
     let id_text = id.to_string();
-    let events = log::read_all(&vault.path(ORDNER))?.events;
+    let events_log = log::read_shared(&vault.path(ORDNER))?;
+    let events = &events_log.events;
     let von = |art: &str, feld: &str| {
         events.iter().any(|e| {
             e.get("art").and_then(Value::as_str) == Some(art)

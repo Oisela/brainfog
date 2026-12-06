@@ -288,6 +288,52 @@ mod tests {
         s.parse().unwrap()
     }
 
+    /// PA7, measured: `offene` after one more event in a journal of `n` events, against the copy
+    /// `read_all` makes. Run with
+    /// `cargo test -p lern-core --release todo::tests::offene_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures time"]
+    fn offene_time() {
+        for n in [20_000_usize, 100_000] {
+            let (_d, v) = vault();
+            let evs: Vec<Event> = (0..n)
+                .map(|i| {
+                    let Value::Object(m) = json!({"art": "review", "karte": format!("K{i}"),
+                        "t": format!("2026-11-{:02}T{:02}:{:02}:{:02}+01:00",
+                            1 + i / 3000 % 28, i / 120 % 24, i / 2 % 60, i % 60)})
+                    else {
+                        panic!()
+                    };
+                    m
+                })
+                .collect();
+            log::append_many(&v.path("journal"), "pc", evs).unwrap();
+            anlegen(&v, "Blatt", None, false).unwrap();
+            let (mut neu, mut alt) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+            for i in 0..20 {
+                logge(
+                    &v,
+                    json!({"art": "x", "t": format!("2026-12-01T10:00:{i:02}+01:00")}),
+                );
+                let t = std::time::Instant::now();
+                offene(&v).unwrap();
+                neu += t.elapsed();
+                logge(
+                    &v,
+                    json!({"art": "x", "t": format!("2026-12-01T11:00:{i:02}+01:00")}),
+                );
+                let t = std::time::Instant::now();
+                drop(log::read_all(&v.path("journal")).unwrap());
+                alt += t.elapsed();
+            }
+            println!(
+                "{n} events: offene {:?}, read_all alone {:?} (mean of 20)",
+                neu / 20,
+                alt / 20
+            );
+        }
+    }
+
     /// Testpunkt 4: "Blatt 6 abgeben bis Freitag" stands with its date, and is gone once ticked.
     #[test]
     fn dictated_todo_with_date_stands_until_ticked_off() {

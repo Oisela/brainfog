@@ -446,7 +446,7 @@ pub fn ausgegeben_usd(vault: &Vault) -> Result<f64> {
 /// Second: the same per connection; lines without `verbindung` (all before 12. 11., and unreadable
 /// ones) count only to the total.
 fn ausgegeben_ab(vault: &Vault, ab: Option<NaiveDate>) -> Result<(f64, BTreeMap<String, f64>)> {
-    let gelesen = log::read_all(&vault.path(ORDNER_AUSGABEN))?;
+    let gelesen = log::read_shared(&vault.path(ORDNER_AUSGABEN))?;
     let unlesbar = gelesen.skipped.len() as f64 * UNLESBAR_USD;
     let ereignisse: Vec<&Event> = gelesen
         .events
@@ -479,7 +479,7 @@ fn im_zeitraum(e: &Event, ab: Option<NaiveDate>) -> bool {
 /// Cost per session, read like [`ausgegeben_usd`]; calls without a session
 /// (the panel outside a lesson) are left out.
 pub fn kosten_je_sitzung(vault: &Vault) -> Result<BTreeMap<String, f64>> {
-    let gelesen = log::read_all(&vault.path(ORDNER_AUSGABEN))?;
+    let gelesen = log::read_shared(&vault.path(ORDNER_AUSGABEN))?;
     let mut je: BTreeMap<String, Vec<&Event>> = BTreeMap::new();
     for e in &gelesen.events {
         if let Some(s) = e.get("sitzung").and_then(Value::as_str) {

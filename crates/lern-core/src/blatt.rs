@@ -776,19 +776,20 @@ fn hat_offenes(b: &Blatt) -> bool {
 pub fn blaetter(vault: &Vault, fach: &str, heute: NaiveDate) -> Result<Vec<Blatt>> {
     let dir = uebersicht::fach_verzeichnis(vault, fach)?
         .ok_or_else(|| abgelehnt("Dieses Fach gibt es nicht."))?;
-    let sitzungen = log::read_all(&vault.path(LOG_DIR))?.events;
-    let antworten = antworten(&sitzungen);
+    let sitzungen_log = log::read_shared(&vault.path(LOG_DIR))?;
+    let sitzungen = &sitzungen_log.events;
+    let antworten = antworten(sitzungen);
     let nach_hilfe = nach_hilfe(&antworten);
     let letzte: BTreeMap<(Id, String), Antwort> = antworten
         .into_iter()
         .map(|a| ((a.blatt, a.nr.clone()), a))
         .collect();
-    let ansatz = ansaetze(&sitzungen);
+    let ansatz = ansaetze(sitzungen);
     let notizen = notizen(vault)?;
     let fach_doc = frontmatter::read(&dir.join("fach.md")).ok();
     let pruefungen = crate::altpruefung::lade_fach_mit_pfaden(&dir)?.0;
     let uebung = uebungsstand::verlauf(
-        &sitzungen,
+        sitzungen,
         &pruefungen.iter().map(|(p, _)| p).collect::<Vec<_>>(),
     );
     let mut out = Vec::new();
@@ -907,7 +908,7 @@ pub struct NochmalRechnen {
 /// The parts to work out again, the earliest `ab` first. Seen or followed never counts as known,
 /// only an answer `allein` on or after `ab`.
 pub fn nochmal_rechnen(vault: &Vault, heute: NaiveDate) -> Result<Vec<NochmalRechnen>> {
-    let offen = nach_hilfe(&antworten(&log::read_all(&vault.path(LOG_DIR))?.events));
+    let offen = nach_hilfe(&antworten(&log::read_shared(&vault.path(LOG_DIR))?.events));
     let mut out = Vec::new();
     for (fach_titel, b) in alle_blaetter(vault, heute)? {
         let Ok(id) = b.id.parse::<Id>() else {

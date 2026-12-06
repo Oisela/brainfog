@@ -330,8 +330,9 @@ fn schneide(text: String, max: usize) -> String {
 /// are over and do not count.
 fn geplant_zeile(vault: &Vault, heute: chrono::NaiveDate, thema: Id) -> Option<String> {
     let plan = crate::plan::gilt_am(vault, heute).ok()??;
-    let journal = crate::log::read_all(&vault.path("journal")).ok()?.events;
-    let erledigt = crate::plan::abgehakte_posten(&journal);
+    let journal_log = crate::log::read_shared(&vault.path("journal")).ok()?;
+    let journal = &journal_log.events;
+    let erledigt = crate::plan::abgehakte_posten(journal);
     let mut aus: Vec<String> = Vec::new();
     for w in plan
         .wochen

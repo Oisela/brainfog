@@ -500,7 +500,7 @@ fn stand(sitzungen: &[Event]) -> BTreeMap<(String, String), NaiveDate> {
 }
 
 fn gelesen_stand(vault: &Vault) -> Result<BTreeMap<(String, String), NaiveDate>> {
-    Ok(stand(&log::read_all(&vault.path(LOG_DIR))?.events))
+    Ok(stand(&log::read_shared(&vault.path(LOG_DIR))?.events))
 }
 
 /// Topics stay within the subject; anything else in `themen` has nothing to link to.

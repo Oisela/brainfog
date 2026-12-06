@@ -582,11 +582,12 @@ fn id_von(v: &Map<String, Value>, key: &str) -> Option<Id> {
 
 /// The events of one note, in time order, and how many lines of the log could not be read.
 fn ereignisse(vault: &Vault, notiz: Id) -> Result<(Vec<Event>, u32)> {
-    let gelesen = log::read_all(&vault.path(ORDNER))?;
+    let gelesen = log::read_shared(&vault.path(ORDNER))?;
     let eigene = gelesen
         .events
-        .into_iter()
+        .iter()
         .filter(|e| id_von(e, "notiz") == Some(notiz))
+        .cloned()
         .collect();
     Ok((eigene, gelesen.skipped.len() as u32))
 }

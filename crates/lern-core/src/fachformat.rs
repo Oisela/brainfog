@@ -568,8 +568,9 @@ pub fn entscheiden(vault: &Vault, l: &Lernmittel, quelle: Option<&str>) -> Resul
 
 /// The decisions of a subject, the latest per file, in the order the files first came.
 pub fn lernmittel(vault: &Vault, fach: Id) -> Result<Vec<Lernmittel>> {
-    let events = log::read_all(&vault.path("journal"))?.events;
-    Ok(lernmittel_aus(&events)
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
+    Ok(lernmittel_aus(events)
         .into_iter()
         .filter(|l| l.fach == fach)
         .collect())
@@ -723,7 +724,8 @@ pub fn altpruefungen(
     heute: NaiveDate,
 ) -> Result<Vec<PruefungKurz>> {
     let massstab = Massstab::aus_fach(fach, heute);
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
     let plan = plan::gilt_am(vault, heute)?;
     Ok(pruefungen
         .iter()
@@ -741,7 +743,7 @@ pub fn altpruefungen(
                 .collect();
             PruefungKurz {
                 einschaetzung: p.art.ist_echt().then(|| massstab.einschaetzen(p)),
-                zustand: Some(zustand(p, &sitzungen)),
+                zustand: Some(zustand(p, sitzungen)),
                 im_plan,
                 link: p.link.clone(),
                 quelle: p.quelle.clone(),
@@ -798,12 +800,13 @@ pub fn aufsparen_pruefen(
     let dir = uebersicht::fach_verzeichnis(vault, &fach.to_string())?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
     let (vorhanden, _) = altpruefung::lade_fach(&dir)?;
-    let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = &sitzungen_log.events;
     for id in &ids {
         let p = vorhanden.iter().find(|p| p.id == *id).ok_or_else(|| {
             Error::Rejected(format!("Prüfung {id} gibt es in diesem Fach nicht."))
         })?;
-        match zustand(p, &sitzungen) {
+        match zustand(p, sitzungen) {
             Zustand::ZumUeben => {}
             Zustand::Aufgespart => {
                 return Err(Error::Rejected(format!(
@@ -849,8 +852,9 @@ pub fn aufsparen_vorschlagen(
 
 /// Proposals not yet confirmed or left, oldest first.
 pub fn aufsparen_offen(vault: &Vault) -> Result<Vec<Aufsparen>> {
-    let events = log::read_all(&vault.path("journal"))?.events;
-    Ok(aufsparen_offen_aus(&events))
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
+    Ok(aufsparen_offen_aus(events))
 }
 
 /// [`aufsparen_offen`] from `journal/` events in log order.
@@ -968,8 +972,9 @@ pub fn karte_markieren(
 
 /// Ends the mark: the new version was taken (`uebernommen`) or left. A card not marked is refused.
 pub fn karte_verbessert(vault: &Vault, karte: &str, uebernommen: bool) -> Result<()> {
-    let events = log::read_all(&vault.path("reviews"))?.events;
-    if !zum_verbessern(&events).iter().any(|v| v.karte == karte) {
+    let events_log = log::read_shared(&vault.path("reviews"))?;
+    let events = &events_log.events;
+    if !zum_verbessern(events).iter().any(|v| v.karte == karte) {
         return Err(Error::Rejected(
             "Diese Karte steht nicht unter „zum Verbessern“.".into(),
         ));
