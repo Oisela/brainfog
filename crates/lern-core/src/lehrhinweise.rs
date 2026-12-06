@@ -203,9 +203,9 @@ pub fn zettel(
 ) -> Option<String> {
     let id: Id = thema_id.parse().ok()?;
     let tab = gehirn::tabelle(vault, jetzt, id, Some(titel.to_string())).ok()?;
-    let mut text = format!("Thema: {titel}\n");
     // KW10: how often it was asked, so the tutor gives what is asked its own tile and the probe.
     let pruefung = fach.and_then(|f| pruefung_zeile(vault, f, thema_id, titel));
+    let mut zeilen = Vec::new();
     for z in tab.zeilen.iter().take(MAX_ZEILEN) {
         let status = serde_json::to_value(z.status).ok()?;
         let vor = if z.voraussetzung {
@@ -213,41 +213,43 @@ pub fn zettel(
         } else {
             ""
         };
-        text.push_str(&format!(
+        zeilen.push(format!(
             "- {}{vor}: {} ({})\n",
             z.titel,
             status.as_str()?,
             z.grund
         ));
     }
-    text.push_str(&format!("{}\n", tab.anfang_text));
+    let mut rest = String::new();
+    rest.push_str(&format!("{}\n", tab.anfang_text));
     if let Some(w) = &tab.was_wirkt {
-        text.push_str(&format!("Was wirkt: {w}\n"));
+        rest.push_str(&format!("Was wirkt: {w}\n"));
     }
     if let Some(p) = &pruefung {
-        text.push_str(&format!("Prüfung: {p}\n"));
+        rest.push_str(&format!("Prüfung: {p}\n"));
     }
     // KW8: where it caught before, so the tutor takes these places slowly this time.
     if let Some(h) = &tab.hakte {
-        text.push_str(&format!("Hakte: {h}\n"));
+        rest.push_str(&format!("Hakte: {h}\n"));
     }
     // KW9: what solved something before, and the tiles to fetch; the tutor reads no logs for it.
     if let Some(w) = &tab.wirkt_kacheln {
-        text.push_str(&format!("Wirkt (Kacheln): {w}\n"));
+        rest.push_str(&format!("Wirkt (Kacheln): {w}\n"));
     }
     if let Some(h) = &tab.holen {
-        text.push_str(&format!("Kacheln zum Holen: {h}\n"));
+        rest.push_str(&format!("Kacheln zum Holen: {h}\n"));
     }
     // KW13: along `folgt_aus` the earliest premise that does not sit, where it caught.
     if let Some(u) = &tab.ursache {
-        text.push_str(&format!("Ursache vermutlich: {u}\n"));
+        rest.push_str(&format!("Ursache vermutlich: {u}\n"));
     }
     if let Some(g) = geplant_zeile(vault, jetzt.date_naive(), id) {
-        text.push_str(&format!("Geplant: {g}\n"));
+        rest.push_str(&format!("Geplant: {g}\n"));
     }
     if let Some(b) = beobachtet_zeile(vault, thema_id) {
-        text.push_str(&format!("Beobachtet: {b}\n"));
+        rest.push_str(&format!("Beobachtet: {b}\n"));
     }
+    let text = zettel_aus(&format!("Thema: {titel}\n"), &zeilen, &rest);
     Some(schneide(text, MAX_ZETTEL))
 }
 
@@ -308,6 +310,20 @@ const MAX_ZEILEN: usize = 8;
 pub const MAX_BEOBACHTET: usize = 3;
 /// An observation is cut to this many characters in the Zettel.
 const MAX_BEOBACHTUNG_ZEICHEN: usize = 160;
+
+/// The Zettel from its head, the rows of the table and the rest. Over [`MAX_ZETTEL`] the table
+/// gives way, row by row from the end (the weakest are first), so that the lines at the end
+/// („Geplant“, „Beobachtet“) are not cut off (K1).
+fn zettel_aus(kopf: &str, zeilen: &[String], rest: &str) -> String {
+    let mut n = zeilen.len();
+    loop {
+        let text = format!("{kopf}{}{rest}", zeilen[..n].concat());
+        if text.len() <= MAX_ZETTEL || n == 0 {
+            return text;
+        }
+        n -= 1;
+    }
+}
 
 /// `text` without the lines past `max` bytes.
 fn schneide(text: String, max: usize) -> String {
@@ -682,5 +698,25 @@ mod tests {
             mit.contains("Ursache vermutlich: Grundgesetz (noch kein Beleg)"),
             "{mit}"
         );
+    }
+
+    /// K1: a long Zettel loses rows of the table, not the lines at its end.
+    #[test]
+    fn a_long_zettel_shortens_its_table_and_keeps_the_end() {
+        let zeilen: Vec<String> = (0..8)
+            .map(|i| format!("- Aussage {i}: offen ({})\n", "x".repeat(100)))
+            .collect();
+        let rest = format!(
+            "Kacheln zum Holen: {}\nGeplant: ab 7. 12.: Blatt\nBeobachtet: hakte\n",
+            "k".repeat(900)
+        );
+        let text = zettel_aus("Thema: T\n", &zeilen, &rest);
+        assert!(text.len() <= MAX_ZETTEL, "{}", text.len());
+        assert!(text.ends_with("Beobachtet: hakte\n"), "{text}");
+        assert!(text.contains("Aussage 0"), "the first rows stay");
+        assert!(!text.contains("Aussage 7"), "the last rows go first");
+        // Short enough: nothing goes.
+        let kurz = zettel_aus("Thema: T\n", &zeilen[..2], "Geplant: x\n");
+        assert!(kurz.contains("Aussage 1") && kurz.ends_with("Geplant: x\n"));
     }
 }

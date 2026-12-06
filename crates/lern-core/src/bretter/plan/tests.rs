@@ -3317,7 +3317,8 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
         )
         .unwrap();
     }
-    assert_eq!(relevant(), [true; 3]);
+    // One mark, at the first tile of the lesson (K2).
+    assert_eq!(relevant(), [true, false, false]);
 }
 
 /// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;

@@ -4,6 +4,8 @@
 //! shows as a placeholder, and the rule „one build at a time per board“ is read from the log, so
 //! it holds across processes too. Everything from the session log, nothing stored.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -15,6 +17,10 @@ use crate::{Id, Vault};
 
 /// A build that started and wrote nothing for this long died with the app: its placeholder goes.
 pub const BAU_FRIST_MIN: i64 = 10;
+/// An order that no build began in this time is dead as well (K5): the app was closed between the
+/// order and the build, and its placeholder would stay until the next round on this board. Longer
+/// than a build, because an order may wait behind others.
+pub const BESTELL_FRIST_MIN: i64 = 30;
 /// Orders open on one board at most; a tutor that asks for more is talking too much about tiles.
 pub const MAX_OFFEN: usize = 4;
 /// Longest order text.
@@ -60,21 +66,27 @@ fn text(e: &Map<String, Value>, k: &str) -> Option<String> {
 pub fn aus_log(log: &[Map<String, Value>], jetzt: DateTime<FixedOffset>) -> (Vec<Bau>, Vec<Bau>) {
     let mut offen: Vec<Bau> = Vec::new();
     let mut tot = Vec::new();
+    let mut bestellt: BTreeMap<String, DateTime<FixedOffset>> = BTreeMap::new();
     let bei = |offen: &mut Vec<Bau>, e: &Map<String, Value>| {
         let id = text(e, "bau").unwrap_or_default();
         offen.iter().position(|b| b.id == id)
     };
     for e in log {
         match art(e) {
-            "wb_bau_auftrag" => offen.push(Bau {
-                id: text(e, "bau").unwrap_or_default(),
-                was: text(e, "was").unwrap_or_default(),
-                kachel: text(e, "kachel"),
-                an: text(e, "an"),
-                schritt: e.get("schritt").and_then(Value::as_u64).map(|s| s as usize),
-                frage: text(e, "text"),
-                laeuft: false,
-            }),
+            "wb_bau_auftrag" => {
+                if let Some(t) = text(e, "t").and_then(|t| DateTime::parse_from_rfc3339(&t).ok()) {
+                    bestellt.insert(text(e, "bau").unwrap_or_default(), t);
+                }
+                offen.push(Bau {
+                    id: text(e, "bau").unwrap_or_default(),
+                    was: text(e, "was").unwrap_or_default(),
+                    kachel: text(e, "kachel"),
+                    an: text(e, "an"),
+                    schritt: e.get("schritt").and_then(Value::as_u64).map(|s| s as usize),
+                    frage: text(e, "text"),
+                    laeuft: false,
+                });
+            }
             "wb_bau_start" => {
                 if let Some(i) = bei(&mut offen, e) {
                     // Remembered with the time, to tell a build that died from one that works.
@@ -94,6 +106,15 @@ pub fn aus_log(log: &[Map<String, Value>], jetzt: DateTime<FixedOffset>) -> (Vec
                 }
             }
             _ => {}
+        }
+    }
+    // An order nobody began in time (K5).
+    for b in offen.iter().filter(|b| !b.laeuft) {
+        let alt = bestellt
+            .get(&b.id)
+            .is_some_and(|t| jetzt - *t > Duration::minutes(BESTELL_FRIST_MIN));
+        if alt {
+            tot.push(b.clone());
         }
     }
     offen.retain(|b| !tot.iter().any(|t| t.id == b.id));
@@ -390,5 +411,46 @@ pub fn fehlersatz(b: &Bau) -> String {
         "Die Kachel zu seiner Frage ließ sich nicht bauen. Sag es ihm in einem Satz, die \
          Antwort in Worten gilt, und biete an, es noch einmal zu versuchen."
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn e(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn zeit(min: i64) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-12-06T10:00:00+01:00").unwrap() + Duration::minutes(min)
+    }
+
+    /// K5: an order that was never begun dies after the longer time, one that waits behind a
+    /// running build does not die before; a begun order keeps its own time.
+    #[test]
+    fn an_order_nobody_began_dies_too() {
+        let auftrag = |bau: &str, min: i64| {
+            e(json!({"art": "wb_bau_auftrag", "bau": bau, "was": "x", "t": zeit(min).to_rfc3339()}))
+        };
+        let log = vec![auftrag("a", 0), auftrag("b", 1)];
+        let (offen, tot) = aus_log(&log, zeit(BESTELL_FRIST_MIN - 1));
+        assert_eq!((offen.len(), tot.len()), (2, 0));
+        let (offen, tot) = aus_log(&log, zeit(BESTELL_FRIST_MIN + 1));
+        assert_eq!(
+            (
+                offen.len(),
+                tot.iter().map(|b| b.id.as_str()).collect::<Vec<_>>()
+            ),
+            (1, vec!["a"])
+        );
+        // One that was begun lives by the build time.
+        let mut log = log;
+        log.push(e(
+            json!({"art": "wb_bau_start", "bau": "b", "t": zeit(BESTELL_FRIST_MIN).to_rfc3339()}),
+        ));
+        let (offen, tot) = aus_log(&log, zeit(BESTELL_FRIST_MIN + 1));
+        assert_eq!((offen.len(), tot.len()), (1, 1));
     }
 }
