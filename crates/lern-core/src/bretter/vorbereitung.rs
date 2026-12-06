@@ -27,6 +27,29 @@ const HOECHSTENS_ALT_STUNDEN: i64 = 12;
 /// (`app/src/brett/halten.ts`, a test there reads this line).
 pub const LANG_AB_MS: u64 = 10_000;
 
+/// Words of a free question that ask for something bigger than one tile: theory, a lesson, a
+/// tile to draw, an applet, several tiles at once (BG2). Only a candidate: the round counts as a
+/// preparation once it has run [`LANG_AB_MS`] without showing anything. The app mirrors the list
+/// (`app/src/brett/halten.ts`, a test there reads these lines).
+pub const GROSS_WOERTE: &[&str] = &[
+    "theorie",
+    "lektion",
+    "tafel",
+    "applet",
+    "simulation",
+    "herleitung",
+    "mindmap",
+    "mehrere kacheln",
+    "ausführlich",
+    "schritt für schritt",
+];
+
+/// Whether a free question asks for something bigger by its words.
+pub fn gross_gefragt(frage: &str) -> bool {
+    let klein = frage.to_lowercase();
+    GROSS_WOERTE.iter().any(|w| klein.contains(w))
+}
+
 /// Whether a round that ran `dauer_ms` without showing anything counts as a bigger preparation.
 pub fn lang(dauer_ms: u64) -> bool {
     dauer_ms >= LANG_AB_MS
@@ -417,6 +440,23 @@ pub fn offene(
 mod tests {
     use super::*;
     use crate::Vault;
+
+    #[test]
+    fn a_free_question_is_bigger_by_its_words() {
+        for f in [
+            "Erklär mir die Theorie dazu",
+            "Mach mir eine Mini-Lektion",
+            "Zeig das als TAFEL",
+            "Bau ein Applet dazu",
+            "Mach das bitte ausführlich",
+            "Rechne es Schritt für Schritt vor",
+        ] {
+            assert!(gross_gefragt(f), "{f}");
+        }
+        for f in ["Weiter", "Was ist hier gemeint?", "Wie spät ist es?"] {
+            assert!(!gross_gefragt(f), "{f}");
+        }
+    }
 
     fn vault() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();

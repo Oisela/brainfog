@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { halten, istGross, lang, LANG_AB_MS } from "./halten";
+import { GROSS_WOERTE, halten, istGross, lang, LANG_AB_MS } from "./halten";
 import { vorschau, type Vorschau } from "./vorschau";
 import { theorieKommt, type AnsatzStand } from "./uebung";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -43,6 +43,47 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     expect(LANG_AB_MS).toBe(10_000);
     expect(lang(LANG_AB_MS - 1)).toBe(false);
     expect(lang(LANG_AB_MS)).toBe(true);
+  });
+
+  it("has the core's words for a bigger question (BG2)", () => {
+    const kern = fs.readFileSync(path.resolve(__dirname, "../../../crates/lern-core/src/bretter/vorbereitung.rs"), "utf-8");
+    const liste = /pub const GROSS_WOERTE: &\[&str\] = &\[([^\]]*)\];/.exec(kern)?.[1] ?? "";
+    const woerter = [...liste.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(woerter.length).toBeGreaterThan(5);
+    expect(GROSS_WOERTE).toEqual(woerter);
+    expect(istGross("Bau mir ein Applet dazu")).toBe(true);
+  });
+
+  it("the free tutor without a board says „bereitet vor“ after ten seconds and drops it with the round (BG2)", async () => {
+    halten.beginne(1, null, () => {}, "Bau mir ein Applet zur Schwingung");
+    await vor(LANG_AB_MS - 1);
+    expect(halten.zustand()).toBeNull();
+    await vor(1);
+    expect(halten.zustand()).toMatchObject({ brett: "", art: "laeuft" });
+    // No board holds the answer, and nothing is written to the log of a frame.
+    expect(halten.haelt("B1")).toBe(false);
+    expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("tutor_halt_beginne", expect.anything());
+    halten.ende(1);
+    expect(halten.zustand()).toBeNull();
+    // A short round or an ordinary question leaves no hint.
+    halten.beginne(2, null, () => {}, "Bau mir ein Applet");
+    halten.ende(2);
+    await vor(LANG_AB_MS * 2);
+    expect(halten.zustand()).toBeNull();
+    halten.beginne(3, null, () => {}, "Wie spät ist es?");
+    await vor(LANG_AB_MS * 2);
+    expect(halten.zustand()).toBeNull();
+  });
+
+  it("a bigger question without a board does not disturb a round that prepares on a board (BG2)", async () => {
+    gross(1, "B1");
+    await vor(LANG_AB_MS);
+    expect(halten.zustand()).toMatchObject({ brett: "B1", art: "laeuft" });
+    halten.beginne(2, null, () => {}, "Bau mir ein Applet");
+    await vor(LANG_AB_MS * 2);
+    expect(halten.zustand()).toMatchObject({ brett: "B1", art: "laeuft" });
+    halten.ende(1);
+    expect(halten.zustand()?.art).toBe("fertig");
   });
 
   it("a round that shows nothing for ten seconds runs in the background, then waits for „Start“", async () => {
