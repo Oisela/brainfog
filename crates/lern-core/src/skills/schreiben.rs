@@ -30,11 +30,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "schreib_marken",
         klasse: Klasse::Lesen,
-        beschreibung: "Die Marken eines Textes, wie sie der Schreib-Coach zeigt (Stufe „Wörter“, \
-                       ohne KI): je Marke `start`, `end`, `word`, `art`, `frage` und `right`, dazu \
-                       die Wörter und `wortliste` (false: nur feste Regeln). Für „Hausübung 4“: \
-                       erst hier nachsehen, dann mit ihm über seine Stellen sprechen, ohne für \
-                       ihn zu schreiben. Liest nur.",
+        beschreibung: "Die Marken eines Textes, wie der Schreib-Coach sie zeigt (ohne KI): je Marke `start`, `end`, `word`, `art`, `frage`, `right`. Für „Hausübung 4“: erst hier nachsehen, dann über seine Stellen sprechen, ohne für ihn zu schreiben.",
         schema: schema_marken,
     },
     Werkzeug {

@@ -263,7 +263,10 @@ pub fn eintrag(art: ErklaerArt) -> &'static Eintrag {
         .expect("every kind stands in the catalogue (test)")
 }
 
-/// The catalogue as the tutor reads it in the schema of `brett_block`: one line per kind.
+/// The catalogue as the tutor reads it in the schema of `brett_block`: one line per kind, `*` a
+/// part every block of its kind needs, `!` one `streng` needs (the core refuses without them).
+/// What a part is stands only where its name does not say it already (PA6: every word is read
+/// before the first one he hears).
 pub fn fuer_tutor() -> String {
     KATALOG
         .iter()
@@ -273,11 +276,15 @@ pub fn fuer_tutor() -> String {
                 .iter()
                 .map(|t| {
                     let pflicht = match (t.streng, t.immer) {
-                        (_, true) => ", Pflicht",
-                        (true, _) => ", bei streng Pflicht",
+                        (_, true) => "*",
+                        (true, _) => "!",
                         _ => "",
                     };
-                    format!("{} ({}{pflicht})", t.key, t.was)
+                    if t.was.chars().count() < KURZ_GENUG {
+                        format!("{}{pflicht}", t.key)
+                    } else {
+                        format!("{}{pflicht} ({})", t.key, t.was)
+                    }
                 })
                 .collect();
             format!("{} – {}: {}", e.key, e.wann, teile.join(", "))
@@ -285,6 +292,9 @@ pub fn fuer_tutor() -> String {
         .collect::<Vec<_>>()
         .join("; ")
 }
+
+/// A description this short says no more than the name of its part.
+const KURZ_GENUG: usize = 20;
 
 /// Words of a request that name its kind, matched on whole words of [`woerter`]: a leading space
 /// marks a word start, a trailing one a word end, `.` any punctuation. The kind is forced only when
@@ -589,7 +599,12 @@ mod tests {
         }
         let text = fuer_tutor();
         assert!(text.contains("rechnen – exakt umformen"), "{text}");
-        assert!(text.contains("gilt (wann gilt das, bei streng Pflicht)"));
+        assert!(text.contains("gilt!"), "{text}");
+        assert!(text.contains("ergebnis (das Ergebnis, gerahmt)"), "{text}");
+        assert!(
+            text.contains("teile, skizze"),
+            "short ones are only named: {text}"
+        );
     }
 
     #[test]
@@ -837,11 +852,8 @@ mod tests {
         assert!(f.contains("`falsch`"), "{f}");
         let f = pruefe_teile(z, None, &teile(&["formeln", "weg"])).unwrap_err();
         assert!(f.contains("zu spät"), "{f}");
-        assert!(fuer_tutor().contains(
-            "weg (der Weg als eine Zeile `A → B → C`, die Sackgasse mit ✗ davor, Pflicht)"
-        ));
-        assert!(
-            fuer_tutor().contains("falsch (was falsch lief oder falsch verstanden war, Pflicht)")
-        );
+        assert!(fuer_tutor()
+            .contains("weg* (der Weg als eine Zeile `A → B → C`, die Sackgasse mit ✗ davor)"));
+        assert!(fuer_tutor().contains("falsch* (was falsch lief oder falsch verstanden war)"));
     }
 }

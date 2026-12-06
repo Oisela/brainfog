@@ -63,7 +63,7 @@ fn schema_lernstand() -> Value {
             "fach": {"type": "string", "description": "ID oder Kürzel"},
             "thema": {
                 "type": "string",
-                "description": "ID oder Titel des Themas, das er lernen will: liefert die Tabelle (höchstens 8 Zeilen: `kann_er`, `nachfragen`, `weiss_er_nicht`), „Anfang allein x von y“ und `was_wirkt` (Hinweis, kein Beweis)."
+                "description": "ID oder Titel des Themas: Tabelle `kann_er`, `nachfragen`, `weiss_er_nicht`, `was_wirkt`"
             },
             "anzahl": {"type": "integer", "minimum": 1, "maximum": 30},
         },
@@ -181,9 +181,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "dateien_ordner",
         klasse: Klasse::Lesen,
-        beschreibung: "Was in einem Ordner seiner eigenen Dateien liegt (Skripte, Blätter, Notizen, \
-                       z. B. in Google Drive), für „Was liegt im Ordner T3?“: Unterordner und \
-                       Dateien mit `kennung`, Art und Cortex. Ohne `ordner` die oberste Ebene.",
+        beschreibung: "Was in einem Ordner seiner eigenen Dateien liegt („Was liegt im Ordner T3?“): Unterordner und Dateien mit `kennung`. Ohne `ordner` die oberste Ebene.",
         schema: schema_dateien_ordner,
     },
     Werkzeug {
@@ -196,21 +194,19 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "datei_lesen",
         klasse: Klasse::Lesen,
-        beschreibung: "Liest eine seiner eigenen Dateien über die `kennung`: jede Textdatei ganz \
-                       (`.md`, `.tex`, `.txt`, `.py`, `.csv` und mehr), ein PDF seitenweise aus \
-                       dem Text, den die App gelesen hat. Verschieben kann der Tutor nichts.",
+        beschreibung: "Liest eine seiner Dateien über die `kennung`: Textdateien ganz, ein PDF seitenweise aus dem gelesenen Text.",
         schema: schema_datei_lesen,
     },
     Werkzeug {
         name: "lernstand",
         klasse: Klasse::Lesen,
-        beschreibung: "Holt vor dem Start einer Lektion die Tabelle zum Thema (`thema`: ID oder Titel; höchstens 8 Zeilen `kann_er` / `nachfragen` / `weiss_er_nicht`, „Anfang allein x von y“ und `was_wirkt` als Hinweis, kein Beweis). Ohne `thema` die Übersicht je Fach. Aus den Logs gerechnet; lies dafür keine Logs oder Dateien.",
+        beschreibung: "Vor einer Lektion die Tabelle zum `thema` (`kann_er`, `nachfragen`, `weiss_er_nicht`, „Anfang allein x von y“, `was_wirkt` als Hinweis); ohne `thema` die Übersicht je Fach. Aus den Logs gerechnet; lies keine Logs.",
         schema: schema_lernstand,
     },
     Werkzeug {
         name: "cortex_zettel",
         klasse: Klasse::Lesen,
-        beschreibung: "Der Zettel des Cortex zu einem Thema, unter 2 KB, aus Logs und Plan gerechnet: was er kann, wo es hakte, was wirkt, wie oft es geprüft wird, was die Woche plant, was du früher beobachtet hast. Hol ihn beim Themenwechsel, nicht in jeder Runde.",
+        beschreibung: "Der Zettel des Cortex zu einem Thema, aus Logs und Plan gerechnet: was er kann, wo es hakte, was wirkt, was die Woche plant, was du beobachtet hast. Beim Themenwechsel holen, nicht jede Runde.",
         schema: schema_cortex_zettel,
     },
     Werkzeug {

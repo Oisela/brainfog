@@ -31,7 +31,7 @@ pub(super) const GROESSEN: &[&str] = &["klein", "normal", "gross"];
 
 fn schema_brett_lege() -> Value {
     let elemente = [
-            "Ohne `id` (vergibt das Programm) und ohne Koordinaten (`x`, `y` zählen nicht): den Platz bestimmt das Programm, nichts überlappt. Ohne Angabe liegt das erste Element unter allem, was da ist, jedes weitere rechts neben dem davor (voll bei rund 100 Einheiten: neue Reihe). Sonst genau eines von: `neben` (rechts neben diesem Element; mit `zeile` auf Höhe dieser Zeile einer rechnung: Nebenrechnung), `unter` (darunter), `an` (an einer Zeichnung, also pfad, kasten oder bild: Beschriftung oder weiterer Teil der Skizze; `punkt`: [x, y] in ihrem Feld 0–100, ein pfad, kasten oder bild sitzt mit seiner Mitte darauf, alles andere mit seiner linken oberen Ecke; ohne: rechts daneben), je ID oder Nummer eines früheren Elements dieses Aufrufs (1 = erstes). Größen `b`, `h` in Brett-Einheiten (1 Einheit = 10 Pixel, zu sehen sind rund 100 × 50). Arten: text {text,groesse?,b?} (Merksatz, höchstens 80 Zeichen ohne Formeln), formel {formel (genau eine $…$),herkunft,marke?} oder {zeilen:[{formel,text? (zwei, drei Wörter),herkunft,marke?}] 2–8} (Formeln, die zusammen erklärt werden, in einer Kachel; mehrere formel hintereinander in einem Block fasst das Programm so zusammen), zeile {rechnung (Kürzel aus a-z, 0-9 und -, gleich für alle Zeilen einer Rechnung),formel,warum?,herkunft,marke?}, kasten {b,h,titel?}, pfeil {an,von:[x,y],nach:[x,y] (im Feld 0–100 der Zeichnung `an`),text?}, pfad {b,h,d (SVG-Pfad im Feld 0–100, gestreckt auf b × h; Kreis mit b = h: M 50 2 A 48 48 0 1 1 49.9 2 Z),gestrichelt?,fuellen?}, tafel, applet, lektion {b,h,ziel (ID aus suche/lies)}, notiz, pdf {b,h,ziel (feste Kennung einer .md- bzw. .pdf-Datei aus datei_finden)}, brett {b,h,ziel (ID eines anderen Whiteboards)}, loesungsblatt {b,h,ziel (ID eines Lösungsblatts)}, gruppe {b,h,titel?} (Rahmen), ausschnitt {b,h,quelle (ID unter quellen/ oder PDF-Pfad),seite,bereich:{x,y,b,h} in Anteilen der Seite,text (Ersatz)}, bild {b,h,pfad (Bild unter anhang/ im Vault: png, jpg, webp, svg),text? (was es zeigt)}, frage {b,h,text,optionen:[{text,erklaerung?}] 2–5,richtig:[Index ab 0]}, rechnung {zeilen:[{links,rechts,zeichen? (eines von ",
+            "Ohne `id` und ohne Koordinaten: den Platz bestimmt das Programm. Ohne Angabe liegt das erste unter allem, jedes weitere rechts daneben (ab rund 100 Einheiten neue Reihe). Sonst genau eines von: `neben` (rechts neben diesem Element; mit `zeile` auf Höhe dieser Zeile einer rechnung: Nebenrechnung), `unter` (darunter), `an` (an einer Zeichnung, also pfad, kasten oder bild: Beschriftung oder weiterer Teil der Skizze; `punkt`: [x, y] in ihrem Feld 0–100, ein pfad, kasten oder bild sitzt mit seiner Mitte darauf, alles andere mit seiner linken oberen Ecke; ohne: rechts daneben), je ID oder Nummer eines früheren Elements dieses Aufrufs (1 = erstes). `b`, `h` in Brett-Einheiten (zu sehen rund 100 × 50). Arten: text {text,groesse?,b?} (Merksatz, höchstens 80 Zeichen ohne Formeln), formel {formel (genau eine $…$),herkunft,marke?} oder {zeilen:[{formel,text? (zwei, drei Wörter),herkunft,marke?}] 2–8} (zusammen erklärte Formeln in einer Kachel), zeile {rechnung (Kürzel aus a-z, 0-9 und -, gleich für alle Zeilen einer Rechnung),formel,warum?,herkunft,marke?}, kasten {b,h,titel?}, pfeil {an,von:[x,y],nach:[x,y] (im Feld 0–100 der Zeichnung `an`),text?}, pfad {b,h,d (SVG-Pfad im Feld 0–100, gestreckt auf b × h; Kreis mit b = h: M 50 2 A 48 48 0 1 1 49.9 2 Z),gestrichelt?,fuellen?}, tafel, applet, lektion {b,h,ziel (ID aus suche/lies)}, notiz, pdf {b,h,ziel (Kennung aus datei_finden)}, brett {b,h,ziel (ID eines anderen Whiteboards)}, loesungsblatt {b,h,ziel (ID eines Lösungsblatts)}, gruppe {b,h,titel?} (Rahmen), ausschnitt {b,h,quelle (ID unter quellen/ oder PDF-Pfad),seite,bereich:{x,y,b,h} in Anteilen der Seite,text (Ersatz)}, bild {b,h,pfad (Bild unter anhang/ im Vault: png, jpg, webp, svg),text? (was es zeigt)}, frage {b,h,text,optionen:[{text,erklaerung?}] 2–5,richtig:[Index ab 0]}, rechnung {zeilen:[{links,rechts,zeichen? (eines von ",
             &ZEICHEN.join(" "),
             "; ohne: =),warum? (zwei, drei Wörter),herkunft,marke?}] (links und rechts je genau ein $…$, neue Zeile = aendere mit der ganzen Liste),titel?,b?}, ", "graph {b,h,funktionen:[{ausdruck (Rechenausdruck aus `variable`, `regler`-Namen, Zahlen, + - * / ^ ( ) und nur ",
             &FEST.join(" "),
@@ -41,11 +41,11 @@ fn schema_brett_lege() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "brett": {"type": "string", "description": "ID eines Bretts; ohne (und ohne `lektion`, `thema`) wie in der Beschreibung, mit `lektion` deren Brett. Zeigt die App ein Whiteboard, nur dieses"},
+            "brett": {"type": "string", "description": "ID; ohne: wie in der Beschreibung, mit `lektion` deren Brett"},
             "lektion": {"type": "string", "description": "ID; ohne: die in der App offene"},
-            "thema": {"type": "string", "description": "ID, für ein Brett ohne Lektion; in der App immer ein neues Whiteboard zu diesem Thema"},
-            "schritt": {"type": "integer", "minimum": 1, "description": "Nummer des Schritts für alle `elemente`; die nächste nach `schritte` aus `brett_lesen`"},
-            "satz": {"type": "string", "description": "Untertitel des Schritts, nur mit `schritt`: eine Zeile, sprechbar, ohne LaTeX und ohne $ \\ ^ _ { }, höchstens 300 Zeichen; die Formel steht auf der Kachel"},
+            "thema": {"type": "string", "description": "ID, für ein neues Whiteboard ohne Lektion"},
+            "schritt": {"type": "integer", "minimum": 1, "description": "für alle `elemente`: die nächste nach `schritte`"},
+            "satz": {"type": "string", "maxLength": MAX_SATZ, "description": "Untertitel, nur mit `schritt`: sprechbar, ohne LaTeX und $ \\ ^ _ { }"},
             "elemente": {
                 "type": "array",
                 "description": elemente,
@@ -62,12 +62,12 @@ fn schema_brett_lege() -> Value {
             },
             "verbinde": {
                 "type": "array",
-                "description": "`von`, `nach`: ID oder Nummer eines Elements dieses Aufrufs (1 = erstes); `text` optional",
+                "description": "`von`, `nach`: ID oder Nummer (1 = erstes)",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "von": {"description": "ID oder Nummer"},
-                        "nach": {"description": "ID oder Nummer"},
+                        "von": {},
+                        "nach": {},
                         "text": {"type": "string"},
                     },
                     "required": ["von", "nach"],
@@ -81,7 +81,7 @@ fn schema_brett_lege() -> Value {
                     "required": ["id", "felder"],
                 },
             },
-            "weg": {"type": "array", "items": {"type": "string"}, "description": "IDs, die weg sollen"},
+            "weg": {"type": "array", "items": {"type": "string"}, "description": "IDs"},
             "trocken": trocken(),
         },
     })
@@ -91,12 +91,12 @@ fn schema_brett_lege() -> Value {
 pub(super) fn stelle() -> Value {
     json!({
         "type": "object",
-        "description": "ohne zeile, marke und punkt die ganze Kachel",
+        "description": "ohne zeile, marke, punkt: die ganze Kachel",
         "properties": {
             "kachel": {"description": "ID oder Nummer"},
-            "zeile": {"type": "integer", "minimum": 0, "description": "Zeile einer rechnung, tabelle oder formel mit zeilen, ab 0"},
-            "marke": {"type": "string", "description": "t-<name>, in der Formel dieser Zeile mit \\htmlClass{t-<name>}{…} gesetzt"},
-            "punkt": {"type": "array", "items": {"type": "number"}, "description": "graph: [x, y] in den Achsen; dreid: [x, y, z]; sonst [x, y] als Anteil der Kachel von links oben, 0–1"},
+            "zeile": {"type": "integer", "minimum": 0, "description": "ab 0, in rechnung, tabelle, formel mit zeilen"},
+            "marke": {"type": "string", "description": "t-<name>, in der Formel gesetzt mit \\htmlClass{t-<name>}{…}"},
+            "punkt": {"type": "array", "items": {"type": "number"}, "description": "graph: [x, y] in den Achsen; dreid: [x, y, z]; sonst Anteil der Kachel von links oben, 0–1"},
         },
         "required": ["kachel"],
     })
@@ -106,12 +106,12 @@ pub(super) fn stelle() -> Value {
 pub(super) fn quelle() -> Value {
     json!({
         "type": "object",
-        "description": "woher der Inhalt stammt, wenn aus einer Datei: `datei` oder `pdf`, dazu die Stelle",
+        "description": "woher, wenn aus einer Datei: `datei` oder `pdf` und die Stelle",
         "properties": {
-            "datei": {"type": "string", "description": "feste Kennung aus `datei_finden`"},
-            "pdf": {"type": "string", "description": "ID einer Quelle oder PDF-Pfad wie bei `zeige_pdf`"},
+            "datei": {"type": "string", "description": "Kennung aus `datei_finden`"},
+            "pdf": {"type": "string", "description": "wie bei `zeige_pdf`"},
             "seite": {"type": "integer", "minimum": 1},
-            "abschnitt": {"type": "string", "description": "die Stelle in Worten, eine Zeile, etwa „Kapitel 2, Gaußsches Gesetz“"},
+            "abschnitt": {"type": "string", "description": "die Stelle in Worten, eine Zeile"},
         },
     })
 }
@@ -121,7 +121,7 @@ fn schema_brett_block() -> Value {
     let mut arten: Vec<&str> = arten::KATALOG.iter().map(|e| e.key).collect();
     arten.push(block::FREI);
     let wann = format!(
-        "Pflicht: die Erklär-Art. Jeder Schritt nennt dann seinen `teil`, und die Teile kommen in dieser Reihenfolge, auch die Kacheln in `elemente` (auslassen und zurückkommen geht). `{}` nur, wenn keine passt oder du nur änderst: Dann zeichnest du frei, ohne `teil`. {}",
+        "Jeder Schritt nennt seinen `teil`, in dieser Reihenfolge, auch die Kacheln (auslassen und zurückkommen geht; * Pflicht, ! bei streng Pflicht). `{}` ohne `teil`, nur wenn keine passt oder du nur änderst. {}",
         block::FREI,
         arten::fuer_tutor()
     );
@@ -133,34 +133,34 @@ fn schema_brett_block() -> Value {
         "block".into(),
         json!({
             "type": "object",
-            "description": format!("Was die App nacheinander zeigt. `id` und `kacheln` (die neuen und geänderten Elemente) setzt das Programm. Ein richtiger Aufruf: {}", block::BEISPIEL),
+            "description": "Was die App nacheinander zeigt; `id` und `kacheln` setzt das Programm.",
             "properties": {
-                "thema": {"type": "string", "description": "worum es geht, eine Zeile; hier, nicht außen (dort nur eine ID)"},
-                "ersetzt": {"type": "boolean", "description": "true nur, wenn er die laufende Erklärung abbricht und etwas anderes will („nein, zeig mir …“): Dieser Block ersetzt sie, die alte spielt danach nicht weiter. Ohne: eine Frage dazwischen, danach geht die alte weiter. Schreib es vor `schritte`"},
+                "thema": {"type": "string", "description": "worum es geht, eine Zeile (außen nur eine ID)"},
+                "ersetzt": {"type": "boolean", "description": "true nur, wenn er die laufende Erklärung abbricht („nein, zeig mir …“); ohne geht sie nach dieser Frage weiter. Vor `schritte`"},
                 "art": {"type": "string", "enum": arten, "description": wann},
-                "genauigkeit": {"type": "string", "enum": ["kurz", "normal", "streng"], "description": format!("wie genau: kurz höchstens {} Schritte, `schritte` und `weitere_schritte` zusammen (sonst normal); nur streng sagt mit dem Teil `gilt`, wann es gilt", arten::MAX_KURZ)},
+                "genauigkeit": {"type": "string", "enum": ["kurz", "normal", "streng"], "description": format!("kurz: höchstens {} Schritte mit `weitere_schritte`; streng: mit Teil `gilt`", arten::MAX_KURZ)},
                 "quelle": quelle(),
                 "schritte": {
                     "type": "array",
-                    "description": "Schreib hier zuerst nur den ersten Schritt. Die übrigen folgen in `weitere_schritte` nach `elemente`. Zusammen 1–50 Schritte, je einer, in dem eine Kachel erscheint oder eine Zeile dazukommt",
+                    "description": "nur der erste Schritt, die übrigen in `weitere_schritte`; zusammen 1–50, je eine neue Kachel oder Zeile",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "kachel": {"description": "ID oder Nummer eines Elements dieses Aufrufs, 1 = erstes"},
-                            "zeile": {"type": "integer", "minimum": 0, "description": "nur an einer rechnung oder tabelle: ihre Zeile ab 0, erscheint einzeln; an jeder anderen Kachel weglassen"},
-                            "satz": {"type": "string", "maxLength": MAX_SATZ, "description": "was du dazu sagst: eine Zeile, sprechbar, ohne LaTeX und ohne $ \\ ^ _ { }, höchstens 300 Zeichen"},
-                            "teil": {"type": "string", "description": "nur mit `block.art`, dort Pflicht: welcher Teil der Art dieser Schritt ist"},
+                            "kachel": {"description": "ID oder Nummer in `elemente`, 1 = erstes"},
+                            "zeile": {"type": "integer", "minimum": 0, "description": "Zeile ab 0, nur an rechnung oder tabelle, sonst weglassen"},
+                            "satz": {"type": "string", "maxLength": MAX_SATZ, "description": "was du sagst: sprechbar, ohne LaTeX und $ \\ ^ _ { }"},
+                            "teil": {"type": "string", "description": "Teil der `block.art`"},
                             "zeiger": {
                                 "type": "array",
                                 "maxItems": 5,
-                                "description": "flüchtige Zeichen, die mit dem Schritt vergehen (nur `streichen` bleibt: durchgestrichen, was gekürzt wird); ein Pfeil, der bleibt, ist `verbinde`. `pfeil` geht von `stelle` nach `nach` und braucht `nach` (sonst abgelehnt); eine Zeile zeigst du mit `farbe` und `zeile` (orange); `kreis` nur um eine `zeile`, `marke` oder einen `punkt`, höchstens einer je Schritt, nie um die ganze Kachel",
+                                "description": "vergehen mit dem Schritt, nur `streichen` bleibt; ein bleibender Pfeil ist `verbinde`. `pfeil` von `stelle` nach `nach`; eine Zeile zeigst du mit `farbe` und `zeile`; `kreis` um `zeile`, `marke` oder `punkt`, einer je Schritt",
                                 "items": {
                                     "type": "object",
                                     "properties": {
                                         "art": {"type": "string", "enum": ["kreis", "pfeil", "farbe", "streichen"]},
                                         "stelle": stelle(),
                                         "nach": stelle(),
-                                        "farbe": {"type": "string", "enum": FARBEN, "description": "gilt nur ohne `block.art` oder bei `art: farbe`; mit `block.art` färbt die App `streichen` orange, `kreis` und `pfeil` accent"},
+                                        "farbe": {"type": "string", "enum": FARBEN, "description": "nur ohne `block.art` oder bei `art: farbe`"},
                                     },
                                     "required": ["art", "stelle"],
                                 },
@@ -180,21 +180,21 @@ fn schema_brett_block() -> Value {
         "weitere_schritte".into(),
         json!({
             "type": "array",
-            "description": "Nach `elemente`: die Schritte ab dem zweiten in ihrer Reihenfolge, je wie ein Schritt in `block.schritte`. Bei nur einem Schritt weglassen.",
+            "description": "nach `elemente`: die Schritte ab dem zweiten, je wie in `block.schritte`",
             "items": {"type": "object"},
         }),
     );
     p.insert(
         "feedback".into(),
-        json!({"type": "string", "description": "Nur wenn du auf sein „mach das anders“ eine Kachel änderst: seine Worte, 1–2000 Zeichen"}),
+        json!({"type": "string", "description": "nur bei „mach das anders“ zu einer Kachel: seine Worte"}),
     );
     p.insert(
         "neues_whiteboard".into(),
-        json!({"type": "boolean", "description": "true: ein neues Thema, dieser Block kommt auf ein neues Whiteboard statt aufs offene; nur beim ersten Block des Themas, danach ohne. Schreib es als erstes Feld, vor `block`: Die App spielt den Block schon, während du schreibst"}),
+        json!({"type": "boolean", "description": "true: neues Thema, auf ein neues Whiteboard; nur beim ersten Block, als erstes Feld"}),
     );
     p.insert(
         "vorlage".into(),
-        json!({"type": "string", "description": "Key einer Kachel-Vorlage, wenn das erste der `elemente` aus dieser Vorlage stammt"}),
+        json!({"type": "string", "description": "Key der Kachel-Vorlage des ersten Elements"}),
     );
     s["required"] = json!(["block"]);
     s
@@ -239,9 +239,9 @@ fn schema_kachel_bauen() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "titel": {"type": "string", "description": "was es zeigt, 1–200 Zeichen; damit findest du es wieder"},
-            "html": {"type": "string", "description": "die Seite wie bei einer Tafel: HTML mit <style> und <script>, kein Netz, nichts nachladen, höchstens 512 KB"},
-            "cortex": {"type": "string", "description": "Ordner der obersten Ebene, in dessen `Applets/` es liegen soll; ohne: der des Whiteboards, hat es keinen (so jedes, das du anlegst), wird nichts abgelegt"},
+            "titel": {"type": "string", "description": "was es zeigt; damit findest du es wieder"},
+            "html": {"type": "string", "description": "HTML mit <style> und <script> wie bei einer Tafel, kein Netz"},
+            "cortex": {"type": "string", "description": "Ordner der obersten Ebene für `Applets/`; ohne: der des Whiteboards"},
             "b": zahl(), "h": zahl(),
             "satz": {"type": "string", "description": "was du dazu sagst, sprechbar, ohne LaTeX"},
             "brett": lege["properties"]["brett"],
@@ -257,9 +257,9 @@ fn schema_kachel_auftrag() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "was": {"type": "string", "description": "was die Kachel zeigen soll, 1–800 Zeichen; so, dass jemand ohne dein Gespräch sie bauen kann"},
-            "kachel": {"type": "string", "description": "ID der Kachel, die neu gezeichnet werden soll; ohne: eine neue Kachel neben der Hauptkachel (nur zu seiner Zwischenfrage)"},
-            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "was": {"type": "string", "description": "was sie zeigen soll, verständlich ohne dein Gespräch"},
+            "kachel": {"type": "string", "description": "Kachel zum Neuzeichnen; ohne: eine neue neben der Hauptkachel"},
+            "brett": {"type": "string", "description": "ID des Whiteboards"},
             "trocken": trocken(),
         },
         "required": ["was"],
@@ -270,7 +270,7 @@ fn schema_whiteboard_umbenennen() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "brett": {"type": "string", "description": "ID des Whiteboards"},
             "titel": {"type": "string", "description": "der neue Name, eine Zeile, 1–200 Zeichen"},
             "trocken": trocken(),
         },
@@ -283,11 +283,11 @@ fn schema_pdf_notiz() -> Value {
         "type": "object",
         "properties": {
             "quelle": {"type": "string", "description": "das PDF, wie bei `zeige_pdf`"},
-            "seite": {"type": "integer", "minimum": 1, "description": "Seite der neuen Notiz; entfällt mit `notiz`"},
-            "text": {"type": "string", "description": "reiner Text ohne LaTeX und Markdown, 1–2000 Zeichen"},
-            "x": {"type": "number", "description": "Stelle der neuen Notiz als Anteil der Seitenbreite von links, 0–1 (nur mit `y`)"},
-            "y": {"type": "number", "description": "Anteil der Seitenhöhe von oben, 0–1; ohne `x` und `y` am rechten Rand"},
-            "notiz": {"type": "string", "description": "Kennung einer Notiz, in der du antwortest, statt eine neue zu setzen"},
+            "seite": {"type": "integer", "minimum": 1, "description": "Seite; nicht mit `notiz`"},
+            "text": {"type": "string", "description": "reiner Text ohne LaTeX und Markdown"},
+            "x": {"type": "number", "description": "Anteil der Seitenbreite, 0–1"},
+            "y": {"type": "number", "description": "Anteil der Seitenhöhe, 0–1; ohne: am rechten Rand"},
+            "notiz": {"type": "string", "description": "Notiz, in der du antwortest"},
             "trocken": trocken(),
         },
         "required": ["quelle", "text"],
@@ -309,7 +309,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "brett_finden",
         klasse: Klasse::Lesen,
-        beschreibung: "Sucht Whiteboards nach Wörtern aus ihrem Titel. Gibt bis zu 20 Whiteboards mit +                       `id`, `titel`, `cortex` und letzter Benutzung zurück. Die `id` ist `ziel` +                       für eine Kachel der Art `brett` oder `brett` für `brett_lesen`.",
+        beschreibung: "Sucht Whiteboards nach Wörtern aus dem Titel: bis zu 20 mit `id`, `titel`, `cortex` und letzter Benutzung. Die `id` ist `ziel` einer Kachel `brett` oder `brett` für `brett_lesen`.",
         schema: || json!({
             "type": "object",
             "properties": {
@@ -321,102 +321,59 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "brett_lesen",
         klasse: Klasse::Lesen,
-        beschreibung: "Was auf dem Brett liegt (ohne `brett` das in der App offene, sonst das der Stunde): Elemente mit `id`, `art`, `lage` \
-                       [x, y, b, h] (wie gezeigt, sonst geschätzt), Kurztext, Schritt, `wer: ich`, \
-                       wenn er es selbst gelegt hat; dazu `schritte` und `farben` (wofür jede \
-                       Farbe hier schon steht); von `rechnung` und `tabelle` die \
-                       `zeilen`, von `graph` und `dreid` `funktionen`, `variable`, `regler`, \
-                       `feld`; bei Notiz-, PDF- und Whiteboard-Kacheln das lesbare `ziel` mit `pfad` \
-                       bzw. `titel`. Dateiinhalt mit `datei_lesen` (`datei: ziel`), Whiteboard mit \
-                       `brett_lesen` (`brett: ziel`). Seine Stiftstriche als ein Eintrag mit `anzahl` und `lage` (sie kommen \
-                       als Bild an seiner Nachricht). Vor `brett_lege` und `brett_block`, \
-                       wenn die Lage nicht schon im Kontext steht („Lage auf dem Brett“) oder du \
-                       Zeilen, Funktionen oder Regler brauchst.",
+        beschreibung: "Was auf dem Brett liegt (ohne `brett` das offene, sonst das der Stunde): Elemente mit `id`, `art`, `lage` [x, y, b, h], Kurztext, Schritt, `wer: ich` für seine; dazu `schritte` und `farben`; Zeilen, Funktionen und Regler; bei Notiz-, PDF- und Whiteboard-Kacheln das `ziel` (lies es mit `datei_lesen` oder `brett_lesen`). Seine Stiftstriche kommen als Bild. Nur, wenn die Lage nicht schon im Kontext steht oder du Zeilen, Funktionen oder Regler brauchst.",
         schema: schema_brett_lesen,
     },
     Werkzeug {
         name: "brett_lege",
         klasse: Klasse::Stunde,
-        beschreibung: "Schreibt einen ganzen Schritt aufs Brett, alles oder nichts: `elemente` mit \
-                       gemeinsamem `schritt` und `satz`, dazu `verbinde`, `aendere`, `weg`. Um Notizen, PDFs \
-                       oder Whiteboards als Kacheln zu legen, sende die `elemente` ohne `schritt` und `satz`. \
-                       `ziel` ist die `kennung` aus `datei_finden` oder die `id` aus `brett_finden`. Ohne \
-                       `brett` das in der App offene, sonst das Brett der Stunde (eins je Lektion, \
-                       sonst je Thema und Tag; zeigt die App keines, ein neues Whiteboard, ohne App das freie von heute); angelegt, wenn es fehlt. Ein Fehler nennt Ereignis, Feld und Grenze; nichts \
-                       ist dann geschrieben. Die App zeigt es im Tutor-Fenster ab Schritt 1; der \
-                       Lernende geht mit „Weiter“ zum nächsten; bis wohin er sieht, sagt `wo_bin_ich` \
-                       (`app.brett.schritt`).",
+        beschreibung: "Legt einen Schritt aufs Brett, alles oder nichts: `elemente` mit \
+                       gemeinsamem `schritt` und `satz`, dazu `verbinde`, `aendere`, `weg`. Notizen, \
+                       PDFs oder Whiteboards als Kacheln ohne `schritt` und `satz`, `ziel` aus \
+                       `datei_finden` oder `brett_finden`. Ohne `brett` das offene, sonst das der \
+                       Stunde (eins je Lektion, sonst je Thema und Tag; zeigt die App keines, ein \
+                       neues), angelegt, wenn es fehlt.",
         schema: schema_brett_lege,
     },
     Werkzeug {
         name: "brett_block",
         klasse: Klasse::Stunde,
-        beschreibung: "Bereitet einen ganzen Block aufs Whiteboard vor, alles oder nichts: die \
-                       Kacheln wie bei `brett_lege` (`elemente`, `aendere`, `weg`, `verbinde`) und \
-                       `block` mit den Schritten, in denen die App sie im Tempo zeigt, je Schritt \
-                       was du sagst und worauf du zeigst. Danach wartet die App auf „weiter“. \
-                       Schreib zuerst das Ziel, falls angegeben (etwa `neues_whiteboard`), dann `block` \
-                       mit nur dem ersten Schritt in `schritte`, dann `elemente` mit seiner Kachel zuerst, \
-                       danach `weitere_schritte` neben `block`. So spielt die App schon, während du den \
-                       Rest schreibst. Bei Änderungen schreibe `aendere`, `weg`, `verbinde` oder `feedback` \
-                       vor `block`. Formeln, die sich nicht setzen lassen, und Sätze mit LaTeX kommen als \
-                       Fehler mit Kachel und Feld zurück; dann ist nichts geschrieben.",
+        beschreibung: "Legt einen ganzen Block aufs Whiteboard, alles oder nichts: Kacheln wie \
+                       bei `brett_lege` und `block` mit den Schritten, je Satz und Zeiger. \
+                       Reihenfolge: Ziel (`neues_whiteboard`), Änderungen (`aendere`, `weg`, \
+                       `verbinde`, `feedback`), `block` mit nur dem ersten Schritt, `elemente` mit \
+                       dessen Kachel zuerst, `weitere_schritte`. So spielt die App schon beim \
+                       Schreiben.",
         schema: schema_brett_block,
     },
     Werkzeug {
         name: "kachel_vorlagen",
         klasse: Klasse::Lesen,
-        beschreibung: "Nur wenn keine der Kachel-Vorlagen im Systemtext passt, vor `kachel_bauen`: \
-                       was schon gebaut ist (`gebaut`, je `ziel` einer Tafel), dazu noch einmal die \
-                       mitgelieferten Vorlagen (je `key` und `element` zum Anpassen). Passt etwas, \
-                       nimm es; das geht schnell.",
+        beschreibung: "Nur wenn keine Vorlage im Systemtext passt, vor `kachel_bauen`: was schon gebaut ist (`gebaut`) und die mitgelieferten Vorlagen.",
         schema: schema_kachel_vorlagen,
     },
     Werkzeug {
         name: "kachel_hole",
         klasse: Klasse::Stunde,
-        beschreibung: "Holt eine alte Kachel zurück, die schon einmal etwas gelöst hat: Der Zettel \
-                       vor der Lektion nennt bis zu drei unter „Kacheln zum Holen“, je mit \
-                       `von_brett` und `kachel`. Das Programm legt eine Kopie neben die Hauptkachel \
-                       des Punkts, sandfarben, verbunden und mit Nummer; die alte bleibt, wie sie \
-                       ist. Nur in einer laufenden Lektion, nach dem ersten Block des Punkts, außer \
-                       mit `runde: true`. Zeig \
-                       danach auf sie und sag in einem Satz, woran sie ihn erinnern soll. Lies dafür \
-                       keine Logs.",
+        beschreibung: "Holt eine alte Kachel zurück, die schon einmal etwas gelöst hat (der Zettel vor der Lektion nennt bis zu drei unter „Kacheln zum Holen“). Das Programm legt eine Kopie neben die Hauptkachel des Punkts. Nur in einer laufenden Lektion nach dem ersten Block des Punkts, außer mit `runde: true`. Zeig danach auf sie und sag in einem Satz, woran sie erinnert.",
         schema: schema_kachel_hole,
     },
     Werkzeug {
         name: "vergessen",
         klasse: Klasse::Lesen,
-        beschreibung: "Abends, für die Runde „5 Minuten“: höchstens drei Themen eines Fachs, die \
-                       prüfungsrelevant sind und lange nicht dran waren, je mit der besten alten \
-                       Kachel (`von_brett`, `kachel`). Das Fach wählt das Programm (die meisten \
-                       Themen, bei Gleichstand die nächste Prüfung), es steht im Ergebnis; nenn \
-                       nur dann `fach`, wenn er eines will. Das rechnet das Programm. Zeig je Thema die \
-                       Kachel mit `kachel_hole` und `runde: true`, stell eine Frage dazu \
-                       (`frage_offen`) und halte seine Antwort mit `frage_bewerten` und `thema` fest. \
-                       Bau nichts neu.",
+        beschreibung: "Abends, für die Runde „5 Minuten“: höchstens drei prüfungsrelevante Themen eines Fachs, die lange nicht dran waren, je mit der besten alten Kachel. Das Fach wählt das Programm; `fach` nur, wenn er eines will. Je Thema: `kachel_hole` mit `runde: true`, eine Frage mit `frage_offen`, seine Antwort mit `frage_bewerten` und `thema`. Bau nichts neu.",
         schema: schema_vergessen,
     },
     Werkzeug {
         name: "kachel_bauen",
         klasse: Klasse::Stunde,
-        beschreibung: "Nur wenn `kachel_vorlagen` nichts Passendes hat, etwa für eine Skizze oder Simulation: \
-                       sag zuerst „ich baue kurz“, dann baust du die Seite (`html` wie bei einer \
-                       Tafel). Sie liegt sofort als Kachel auf dem Whiteboard und unter `Applets/` \
-                       im Cortex des Whiteboards, und `kachel_vorlagen` findet sie beim nächsten \
-                       Mal.",
+        beschreibung: "Nur wenn keine Vorlage passt, etwa für eine Skizze oder Simulation: sag zuerst „ich baue kurz“, dann baust du die Seite (`html` wie bei einer Tafel). Sie liegt sofort als Kachel auf dem Whiteboard und unter `Applets/`; `kachel_vorlagen` findet sie wieder.",
         schema: schema_kachel_bauen,
     },
     Werkzeug {
         name: "kachel_auftrag",
         klasse: Klasse::Stunde,
-        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du schon \
-                       antwortest: zu seiner Zwischenfrage in der Lektion eine neue neben der \
-                       Hauptkachel, oder mit `kachel` eine Kachel neu zeichnen. Der Auftrag \
-                       kommt sofort zurück; sag ihm in einem Satz, dass sie kommt, und zeig auf \
-                       das, was schon liegt (`brett_block` ohne `elemente`). Warte nicht darauf \
-                       und leg die Kachel nicht selbst.",
+        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du antwortest: zu seiner Zwischenfrage in der Lektion eine neue neben der Hauptkachel, oder mit `kachel` eine neu gezeichnete. Sag in einem Satz, dass sie kommt, und zeig auf das, was liegt (`brett_block` ohne `elemente`). Leg sie nicht selbst.",
         schema: schema_kachel_auftrag,
     },
     Werkzeug {
@@ -429,11 +386,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "pdf_notiz",
         klasse: Klasse::Stunde,
-        beschreibung: "Setzt eine Notiz an eine Stelle im PDF („setz auf Seite 42 eine Notiz, was \
-                       hier wichtig ist“) oder antwortet mit `notiz` in einer Notiz, in der er \
-                       dich mit `@Tutor` gefragt hat: Dein Text steht dann darunter, an derselben \
-                       Stelle. Eine echte PDF-Notiz in der Datei, auch in Okular zu sehen; das \
-                       Original ist gesichert. Kurz und in reinem Text.",
+        beschreibung: "Setzt eine Notiz an eine Stelle im PDF oder antwortet mit `notiz` in einer Notiz, in der er dich mit `@Tutor` gefragt hat. Eine echte PDF-Notiz in der Datei; das Original ist gesichert. Kurz und in reinem Text.",
         schema: schema_pdf_notiz,
     },
 ];
