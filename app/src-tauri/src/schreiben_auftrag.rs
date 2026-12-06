@@ -104,7 +104,11 @@ pub fn schreiben_fehler(
 
 /// One word asked in „Üben“ (`wort_geuebt` in the log, UI5b): right from memory or not.
 #[tauri::command]
-pub fn schreiben_geuebt(app_state: State<'_, AppState>, richtig: String, gewusst: bool) -> Result<(), String> {
+pub fn schreiben_geuebt(
+    app_state: State<'_, AppState>,
+    richtig: String,
+    gewusst: bool,
+) -> Result<(), String> {
     let vault = aktueller_vault(&app_state)?;
     schreiben::eintragen(&vault, &Ereignis::WortGeuebt { richtig, gewusst }).map_err(fehler)
 }
