@@ -140,8 +140,9 @@ pub struct CheckoutVorschau {
 /// per subject (`datum` and `termine` on `fach.md`), sorted by date ascending, without paused
 /// subjects. Pass `fach` to filter to one subject (then shown even while paused).
 pub fn fristen(vault: &Vault, heute_tag: NaiveDate, fach: Option<Id>) -> Result<Vec<Frist>> {
-    let journal = log::read_all(&vault.path("journal"))?.events;
-    fristen_aus(vault, &journal, heute_tag, fach)
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
+    fristen_aus(vault, journal, heute_tag, fach)
 }
 
 pub(crate) fn fristen_aus(
@@ -266,8 +267,9 @@ pub(crate) fn fristen_aus(
 /// Whether the morning check-in is due on the learning day of `jetzt`: true until either a
 /// check-in or a check-out has been recorded for this learning day.
 pub fn checkin_faellig(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<bool> {
-    let journal = log::read_all(&vault.path("journal"))?.events;
-    Ok(checkin_faellig_aus(&journal, lerntag(jetzt)))
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
+    Ok(checkin_faellig_aus(journal, lerntag(jetzt)))
 }
 
 pub(crate) fn checkin_faellig_aus(journal: &[Event], heute_tag: NaiveDate) -> bool {
@@ -277,8 +279,9 @@ pub(crate) fn checkin_faellig_aus(journal: &[Event], heute_tag: NaiveDate) -> bo
 
 /// The points chosen for "Dein Tag" on the learning day of `jetzt` (youngest check-in wins).
 pub fn dein_tag(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<TagesPunkt>> {
-    let journal = log::read_all(&vault.path("journal"))?.events;
-    dein_tag_aus(vault, &journal, lerntag(jetzt))
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
+    dein_tag_aus(vault, journal, lerntag(jetzt))
 }
 
 pub(crate) fn dein_tag_aus(
@@ -301,15 +304,16 @@ pub(crate) fn dein_tag_aus(
 /// Preview of the morning check-in: note and pre-selected points from the youngest earlier
 /// check-out, selectable points of this week, and deadlines. Reads only.
 pub fn checkin_vorschau(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<CheckinVorschau> {
-    let journal = log::read_all(&vault.path("journal"))?.events;
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
     let heute_tag = lerntag(jetzt);
-    let erledigt = !checkin_faellig_aus(&journal, heute_tag);
-    let (_, checkouts) = checkin::lesen(&journal);
+    let erledigt = !checkin_faellig_aus(journal, heute_tag);
+    let (_, checkouts) = checkin::lesen(journal);
     let letzter = juengster_checkout_vor(&checkouts, heute_tag);
     let notiz = letzter.and_then(|c| c.notiz.clone());
     let vorgewaehlt = letzter.map(|c| c.morgen.clone()).unwrap_or_default();
 
-    let k = Kontext::laden(vault, &journal, heute_tag)?;
+    let k = Kontext::laden(vault, journal, heute_tag)?;
     let mut auswahl = k.auswahl_fuer_tag(heute_tag);
     let mut gesehen: HashSet<Id> = auswahl.iter().map(|p| p.id).collect();
     for &id in &vorgewaehlt {
@@ -326,7 +330,7 @@ pub fn checkin_vorschau(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<C
         notiz,
         vorgewaehlt,
         auswahl,
-        fristen: fristen_aus(vault, &journal, heute_tag, None)?,
+        fristen: fristen_aus(vault, journal, heute_tag, None)?,
     })
 }
 
@@ -351,16 +355,17 @@ pub fn checkin_abschliessen(
 /// Preview of the evening check-out (0.8.20): points accomplished today, counts added today,
 /// and open points available for tomorrow with K2's suggestion for it. Reads only.
 pub fn checkout_vorschau(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<CheckoutVorschau> {
-    let journal = log::read_all(&vault.path("journal"))?.events;
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
     let heute_tag = lerntag(jetzt);
     let morgen_tag = heute_tag + Duration::days(1);
-    let k = Kontext::laden(vault, &journal, heute_tag)?;
+    let k = Kontext::laden(vault, journal, heute_tag)?;
 
-    let vorher = VorherStand::laden(vault, &journal, heute_tag)?;
+    let vorher = VorherStand::laden(vault, journal, heute_tag)?;
     // Accomplishments: only points finished on this learning day, not already done earlier.
     let mut geschafft = Vec::new();
     let mut gesehen = HashSet::new();
-    let (checkins, _) = checkin::lesen(&journal);
+    let (checkins, _) = checkin::lesen(journal);
     if let Some(c) = checkins.iter().rev().find(|c| c.tag == heute_tag) {
         for &id in &c.punkte {
             if vorher.ist_erledigt(&k, id) {
@@ -373,7 +378,7 @@ pub fn checkout_vorschau(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<
             }
         }
     }
-    for e in &journal {
+    for e in journal {
         if !zeit(e).is_some_and(|t| lerntag(t) == heute_tag && t <= jetzt) {
             continue;
         }
@@ -391,7 +396,7 @@ pub fn checkout_vorschau(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<
         }
     }
 
-    let k_morgen = Kontext::laden(vault, &journal, morgen_tag)?;
+    let k_morgen = Kontext::laden(vault, journal, morgen_tag)?;
     let mut morgen_auswahl = k_morgen.auswahl_fuer_tag(morgen_tag);
     let plan_morgen = plan::gilt_am(vault, morgen_tag)?;
     let mut morgen_vorschlag = Vec::new();
@@ -452,8 +457,9 @@ pub fn punkt_abhaken(vault: &Vault, id: Id) -> Result<()> {
     {
         return plan::posten_abhaken(vault, p.id, id);
     }
-    let journal = log::read_all(&vault.path("journal"))?.events;
-    if todo::lesen(&journal).0.iter().any(|t| t.id == id) {
+    let journal_log = log::read_shared(&vault.path("journal"))?;
+    let journal = &journal_log.events;
+    if todo::lesen(journal).0.iter().any(|t| t.id == id) {
         return todo::abhaken(vault, id);
     }
     Err(Error::Rejected(
@@ -682,7 +688,8 @@ impl VorherStand {
         let posten = plan::abgehakte_posten(&j_vorher);
         let (_, todos) = todo::lesen(&j_vorher);
 
-        let sitzungen = log::read_all(&vault.path("sitzungen"))?.events;
+        let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+        let sitzungen = &sitzungen_log.events;
         let s_vorher: Vec<Event> = sitzungen.iter().filter(vor_heute).cloned().collect();
         let blatt_teile = blatt::antworten(&s_vorher)
             .into_iter()

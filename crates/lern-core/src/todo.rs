@@ -93,8 +93,9 @@ pub fn frist_anlegen(
 /// Changes text, day or subject of a to-do. An unknown to-do, an empty change, an empty or too
 /// long text and an unknown subject are refused.
 pub fn aendern(vault: &Vault, id: Id, a: &Aenderung) -> Result<()> {
-    let events = log::read_all(&vault.path("journal"))?.events;
-    if !lesen(&events).0.iter().any(|t| t.id == id) {
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
+    if !lesen(events).0.iter().any(|t| t.id == id) {
         return Err(Error::Rejected("Dieses To-do gibt es nicht.".into()));
     }
     if *a == Aenderung::default() {
@@ -143,8 +144,9 @@ fn fach_pruefen(vault: &Vault, fach: Id) -> Result<()> {
 
 /// Ticks a to-do off. Ticking one off twice writes nothing more; an unknown one is refused.
 pub fn abhaken(vault: &Vault, id: Id) -> Result<()> {
-    let events = log::read_all(&vault.path("journal"))?.events;
-    let (alle, erledigt) = lesen(&events);
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
+    let (alle, erledigt) = lesen(events);
     if !alle.iter().any(|t| t.id == id) {
         return Err(Error::Rejected("Dieses To-do gibt es nicht.".into()));
     }
@@ -161,8 +163,9 @@ pub fn abhaken(vault: &Vault, id: Id) -> Result<()> {
 /// The open to-dos as Home shows them: those with `bis` first, earliest first, then the others,
 /// oldest first.
 pub fn offene(vault: &Vault) -> Result<Vec<Todo>> {
-    let events = log::read_all(&vault.path("journal"))?.events;
-    let (alle, erledigt) = lesen(&events);
+    let events_log = log::read_shared(&vault.path("journal"))?;
+    let events = &events_log.events;
+    let (alle, erledigt) = lesen(events);
     let mut offen: Vec<Todo> = alle
         .into_iter()
         .filter(|t| !erledigt.contains(&t.id))
