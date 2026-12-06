@@ -678,7 +678,7 @@ mod tests {
                 .clone()
         };
         assert_eq!(angaben(), None);
-        pruefer_setzen_von(&state, "F1", "Pichler").unwrap();
+        pruefer_setzen_von(&state, "F1", "Beispiel").unwrap();
         hilfsmittel_setzen_von(
             &state,
             "F1",
@@ -692,7 +692,7 @@ mod tests {
         };
         termine_setzen_von(&state, "F1", std::slice::from_ref(&termin)).unwrap();
         let a = angaben().unwrap();
-        assert_eq!(a.prof.as_deref(), Some("Pichler"));
+        assert_eq!(a.prof.as_deref(), Some("Beispiel"));
         assert_eq!(a.termine.len(), 1);
         assert_eq!(a.hilfsmittel.unwrap().modus.as_deref(), Some("eigene"));
 

@@ -93,6 +93,7 @@ function api(heute: Heute, wirkung: SitzungsWirkung | null = WIRKUNG) {
       note: e === "ne" ? 3 : 1,
       erwartet: "ne",
     })),
+    eintippenKorrigieren: vi.fn(async () => ({ richtig: true, note: 3, erwartet: "ne" })),
     beenden: vi.fn(async () => wirkung),
     schlecht: vi.fn(async () => {}),
     markieren: vi.fn(async () => {}),
@@ -198,6 +199,26 @@ describe("Wiederholen", () => {
     expect(a.eintippen).toHaveBeenCalledWith("S", "K1", "n");
     expect(wurzel.querySelector('[data-testid="getippt"]')?.textContent).toBe("Nicht ganz. Erwartet: ne");
     expect(text()).toContain("freie Elektronen");
+    await taste(" ");
+    expect(a.bewerten).not.toHaveBeenCalled();
+  });
+
+  it("„War doch richtig“ after a wrong typed answer asks the core for a Good and goes on with it", async () => {
+    const a = api(runde([{ ...SCHNELL, eintippen: true }]));
+    await zeige(<Wiederholen api={a} />);
+    expect(knopf("War doch richtig")).toBeUndefined();
+    const feld = wurzel.querySelector('input[aria-label="Deine Antwort"]') as HTMLInputElement;
+    await act(async () => {
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setze.call(feld, "n");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Prüfen").click());
+    await act(async () => knopf("War doch richtig").click());
+    expect(a.eintippenKorrigieren).toHaveBeenCalledWith("S", "K1");
+    expect(wurzel.querySelector('[data-testid="getippt"]')?.textContent).toBe("Richtig.");
+    // The button is gone, the round goes on with a Good.
+    expect(knopf("War doch richtig")).toBeUndefined();
     await taste(" ");
     expect(a.bewerten).not.toHaveBeenCalled();
   });

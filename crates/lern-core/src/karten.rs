@@ -1607,15 +1607,60 @@ fn eintippen_von(doc: &Document) -> Vec<String> {
 }
 
 /// What does not count when comparing a typed answer (`docs/format/karten.md`, "Eintippen"):
-/// case, every space, `$`, a full stop at the end; a comma is a decimal point.
+/// case, every space, `$`, a full stop at the end; a comma is a decimal point. And how a formula
+/// is written (K3): `\frac{1}{2}` and `\frac12` are `1/2`, `\cdot` and `·` are `*`, braces,
+/// `\left`, `\right`, thin spaces and the backslash of a command (`\pi`) do not count.
 fn getippt_normal(t: &str) -> String {
+    let t = latex_schlicht(t);
     let t: String = t
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '$')
         .flat_map(char::to_lowercase)
-        .map(|c| if c == ',' { '.' } else { c })
+        .map(|c| match c {
+            ',' => '.',
+            '·' | '⋅' => '*',
+            c => c,
+        })
         .collect();
     t.strip_suffix('.').unwrap_or(&t).to_string()
+}
+
+/// The text with LaTeX writing made plain: `\frac{a}{b}` and `\frac12` as `a/b`, `\cdot` as `*`,
+/// no braces, no `\left`, `\right`, no thin space, no backslash before a command.
+fn latex_schlicht(t: &str) -> String {
+    let mut t = t.replace("\\left", "").replace("\\right", "");
+    for duenn in ["\\,", "\\;", "\\!", "\\:"] {
+        t = t.replace(duenn, "");
+    }
+    t = t.replace("\\cdot", "*");
+    // `\frac{a}{b}` (one level of braces, as it stands in a short answer) and `\frac12`.
+    while let Some(i) = t.find("\\frac") {
+        let rest = &t[i + 5..];
+        let (zaehler, nenner, laenge) = if let Some(r) = rest.strip_prefix('{') {
+            let Some(e1) = r.find('}') else { break };
+            let Some(r2) = r[e1 + 1..].strip_prefix('{') else {
+                break;
+            };
+            let Some(e2) = r2.find('}') else { break };
+            (
+                r[..e1].to_string(),
+                r2[..e2].to_string(),
+                1 + e1 + 1 + 1 + e2 + 1,
+            )
+        } else {
+            let mut z = rest.chars();
+            match (z.next(), z.next()) {
+                (Some(a), Some(b)) if a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric() => {
+                    (a.to_string(), b.to_string(), 2)
+                }
+                _ => break,
+            }
+        };
+        t = format!("{}{zaehler}/{nenner}{}", &t[..i], &t[i + 5 + laenge..]);
+    }
+    t.chars()
+        .filter(|c| !matches!(c, '{' | '}' | '\\'))
+        .collect()
 }
 
 /// Is the typed answer one of the answers of the card?
@@ -1686,6 +1731,64 @@ pub fn eintippen_bewerten(
         richtig,
         note,
         erwartet: erste.clone(),
+    })
+}
+
+/// „War doch richtig“ (K3): the learner says a typed answer that counted as wrong was right (another
+/// way of writing it, a slip of the key). The core only appends: a second review `Good` with
+/// `korrektur: true` after the wrong one, which stays in the log. Allowed only while the last
+/// review of this card in this round is a typed wrong one that no correction followed.
+pub fn eintippen_korrigieren(
+    vault: &Vault,
+    sitzung: &str,
+    karte: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Getippt> {
+    let protokoll = reviews(vault)?;
+    let letzte = protokoll
+        .events
+        .iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("review")
+                && e.get("karte").and_then(Value::as_str) == Some(karte)
+                && e.get("sitzung").and_then(Value::as_str) == Some(sitzung)
+        })
+        .filter(|e| {
+            e.get("form").and_then(Value::as_str) == Some(FORM_EINTIPPEN)
+                && e.get("note").and_then(Value::as_u64) == Some(u64::from(AGAIN))
+                && !e.contains_key("korrektur")
+        })
+        .ok_or_else(|| {
+            Error::Rejected(format!("card {karte} has no typed wrong answer to correct"))
+        })?;
+    let getippt = letzte.get("getippt").cloned().unwrap_or_default();
+    let erwartet = karte
+        .parse()
+        .ok()
+        .and_then(|id| objekte::find(vault, id).ok()?)
+        .map(|o| eintippen_von(&o.doc))
+        .and_then(|e| e.first().cloned())
+        .unwrap_or_default();
+    anhaengen(
+        vault,
+        jetzt,
+        json!({
+            "art": "review",
+            "karte": karte,
+            "note": GOOD,
+            "quelle": "karte",
+            "hinweise": 0,
+            "sitzung": sitzung,
+            "form": FORM_EINTIPPEN,
+            "getippt": getippt,
+            "korrektur": true,
+        }),
+    )?;
+    Ok(Getippt {
+        richtig: true,
+        note: GOOD,
+        erwartet,
     })
 }
 

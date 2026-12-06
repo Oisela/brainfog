@@ -4,7 +4,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
-import { coach, GRUEN_MS, MARKEN_MS, RUHE_MS, type CoachSteuerung } from "./coach";
+import { history, undo } from "@codemirror/commands";
+import { coach, einzusetzen, GRUEN_MS, MARKEN_MS, RUHE_MS, type CoachSteuerung } from "./coach";
 import type { SchreibMarken } from "./api";
 
 // A stand-in for the core: two wrong words, the word at the cursor waits (as `lern_core::schreiben`).
@@ -215,8 +216,8 @@ describe("coach in the editor", () => {
     expect(kiAufrufe()).toHaveLength(0);
     await zeit(RUHE_MS);
     expect(kiAufrufe().map((c) => c[1])).toEqual([
-      { text: "Wir dan gehen.", cursor: 14, idle: true, saetze: true, woerter: true },
-      { text: "Wir dan gehen.", cursor: 14, idle: true, saetze: true, woerter: true },
+      { text: "Wir dan gehen.", cursor: 14, idle: true, saetze: true, woerter: true, schnell: false },
+      { text: "Wir dan gehen.", cursor: 14, idle: true, saetze: true, woerter: true, schnell: false },
     ]);
     const markenAnfragen = vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_marken");
     expect(markenAnfragen.at(-1)![1]).toMatchObject({ saetze: true });
@@ -276,4 +277,75 @@ describe("coach in the editor", () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "dan", an: true });
   });
 
+});
+
+describe("stage „Schnell“ (SW2)", () => {
+  let view: EditorView;
+  let fehler: unknown[][];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(standardKern);
+  });
+  afterEach(() => {
+    view.destroy();
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+  });
+
+  function oeffne(text: string) {
+    fehler = [];
+    const st = coach("schnell", () => {}, undefined, undefined, (...a) => void fehler.push(a));
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: [history(), st.erweiterung] }),
+    });
+  }
+  const text = () => view.state.doc.toString();
+
+  it("puts the solutions in itself after a pause, each one its own step for Strg+Z, never twice", async () => {
+    oeffne("Die Zeit haben wir dan mit der Stopuhr gemessen.");
+    await vi.advanceTimersByTimeAsync(MARKEN_MS);
+    expect(text()).toBe("Die Zeit haben wir dan mit der Stopuhr gemessen.");
+    await vi.advanceTimersByTimeAsync(RUHE_MS);
+    expect(text()).toBe("Die Zeit haben wir dann mit der Stoppuhr gemessen.");
+    expect([...view.contentDOM.querySelectorAll(".schreib-schnell")].map((e) => e.textContent)).toEqual(["dann", "Stoppuhr"]);
+    // Logged as put in by the coach: „Üben“ counts these apart.
+    expect(fehler).toEqual([
+      ["Stopuhr", "Stoppuhr", 1, true, true],
+      ["dan", "dann", 1, true, true],
+    ]);
+    undo(view);
+    expect(text()).toBe("Die Zeit haben wir dan mit der Stoppuhr gemessen.");
+    // Taken back stays taken back: a plain mark now, not put in again.
+    await vi.advanceTimersByTimeAsync(RUHE_MS + MARKEN_MS);
+    expect(text()).toBe("Die Zeit haben wir dan mit der Stoppuhr gemessen.");
+    expect([...view.contentDOM.querySelectorAll(".schreib-falsch")].map((e) => e.textContent)).toEqual(["dan"]);
+    // Nothing left to put in: the AI of this stage is asked, with its own prompt.
+    expect(vi.mocked(invoke).mock.calls.some((c) => c[0] === "schreiben_ki" && (c[1] as { schnell: boolean }).schnell)).toBe(true);
+  });
+
+  it("leaves the cursor's spot, word moves, spots it changed and what it did once", () => {
+    const m = (start: number, end: number, right: string, x: Partial<SchreibMarke> = {}): SchreibMarke => ({
+      start,
+      end,
+      word: "abcdefghij".slice(start, end),
+      art: "grammatik",
+      frage: "",
+      right,
+      ...x,
+    });
+    const t = "abcdefghij";
+    const alle = [m(0, 2, "AB"), m(3, 4, "D"), m(5, 6, "F", { nach: 9 }), m(7, 8, "H"), m(8, 9, "i"), m(9, 10, "")];
+    expect(einzusetzen(alle, t, null, [], new Set()).map((x) => x.right)).toEqual(["H", "D", "AB"]);
+    // The cursor in „d“, „h“ already changed by the coach, „AB“ once put in and taken back.
+    const gemacht = new Set([`ab\u0000AB`]);
+    expect(einzusetzen(alle, t, 3, [{ from: 7, to: 8 }], gemacht).map((x) => x.right)).toEqual([]);
+    // Two marks on the same spot: only one goes in.
+    expect(einzusetzen([m(0, 3, "X"), m(1, 2, "Y")], t, null, [], new Set())).toHaveLength(1);
+  });
 });

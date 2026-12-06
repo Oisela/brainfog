@@ -118,6 +118,16 @@ describe("Weg der Lektion (KW2)", () => {
     expect(linien[1].hasAttribute("data-kommt")).toBe(true);
   });
 
+  it("puts number and title of a laid tile in one row above it, a tile to come only its number (UI1)", async () => {
+    await zeige(PLAN);
+    const koepfe = [...box.querySelectorAll<HTMLElement>(".weg-kopf")];
+    expect(koepfe.map((k) => k.textContent)).toEqual(["1Fluss", "2Gesetz", "3"]);
+    // Anchored at the tile's top left corner; the stylesheet lifts the row above it.
+    expect(koepfe[1].style.left).toBe("100px");
+    expect(koepfe[1].style.top).toBe("580px");
+    expect(koepfe[0].querySelector(".weg-nummer")).not.toBeNull();
+  });
+
   it("shows a step to come as a dashed placeholder with its title at the room the core keeps", async () => {
     await zeige(PLAN);
     const h = box.querySelectorAll<HTMLElement>(".weg-platzhalter");

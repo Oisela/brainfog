@@ -23,6 +23,7 @@ pub const ZWECK_PUNKTE: &str = "schreiben_punkte";
 
 const PROMPT_WOERTER: &str = include_str!("../ki/schreiben-woerter.md");
 const PROMPT_SATZ: &str = include_str!("../ki/schreiben-satz.md");
+const PROMPT_SCHNELL: &str = include_str!("../ki/schreiben-schnell.md");
 const PROMPT_UEBERDENKEN: &str = include_str!("../ki/schreiben-ueberdenken.md");
 const PROMPT_PUNKTE: &str = include_str!("../ki/schreiben-punkte.md");
 
@@ -187,19 +188,39 @@ impl Woerter {
 pub struct SatzPruefung {
     pub rufen: Rufen,
     satz: String,
+    /// The stage „Schnell“ (SW2): the AI may also bring a clearer wording (`klar`).
+    schnell: bool,
 }
 
 impl SatzPruefung {
     pub fn neu(vault: &Vault, satz: &str, davor: &str) -> crate::ki::Result<Self> {
+        Self::bauen(vault, satz, davor, false)
+    }
+
+    /// The check of the stage „Schnell“ (SW2): its own prompt, and a holprig or unclear part may
+    /// come back as `klar` with a clearer wording in his words, which the app puts in.
+    pub fn schnell(vault: &Vault, satz: &str, davor: &str) -> crate::ki::Result<Self> {
+        Self::bauen(vault, satz, davor, true)
+    }
+
+    fn bauen(vault: &Vault, satz: &str, davor: &str, schnell: bool) -> crate::ki::Result<Self> {
         let satz = satz.trim();
         if satz.is_empty() || satz.chars().count() > 2000 {
             return Err(abgelehnt("Der Satz ist leer oder zu lang.").into());
         }
         let davor: String = davor.trim().chars().take(2000).collect();
+        let mut arten = vec!["komma", "zeichen", "gross", "grammatik", "satz"];
+        if schnell {
+            arten.push("klar");
+        }
         Ok(SatzPruefung {
             rufen: Rufen {
                 zweck: ZWECK_SATZ,
-                prompt: ki::lade_prompt_mit(vault, "schreiben-satz", PROMPT_SATZ)?,
+                prompt: if schnell {
+                    ki::lade_prompt_mit(vault, "schreiben-schnell", PROMPT_SCHNELL)?
+                } else {
+                    ki::lade_prompt_mit(vault, "schreiben-satz", PROMPT_SATZ)?
+                },
                 kontext: format!(
                     "Satz davor (nur Zusammenhang):\n{davor}\n\nZu prüfender Satz:\n{satz}"
                 ),
@@ -214,7 +235,7 @@ impl SatzPruefung {
                         "required": ["stelle", "art", "frage", "richtig"],
                         "properties": {
                             "stelle": {"type": "string", "description": "genau wie im Satz"},
-                            "art": {"type": "string", "enum": ["komma", "zeichen", "gross", "grammatik", "satz"]},
+                            "art": {"type": "string", "enum": arten},
                             "frage": {"type": "string"},
                             "richtig": {"type": "string"},
                             "hinter": {"type": "string", "description": "nur wenn genau ein Wort an einen anderen Platz im Satz gehört: das Wort, hinter das es gehört"},
@@ -224,6 +245,7 @@ impl SatzPruefung {
                 ),
             },
             satz: satz.to_string(),
+            schnell,
         })
     }
 
@@ -241,7 +263,7 @@ impl SatzPruefung {
                 .and_then(|a| serde_json::from_value(json!(a)).ok());
             let (Some(stelle), Some(art), Some(frage), Some(richtig)) = (
                 zeile(&e["stelle"], MAX_ZEILE),
-                art.filter(|a| *a != Art::Wort),
+                art.filter(|a| *a != Art::Wort && (self.schnell || *a != Art::Klar)),
                 zeile(&e["frage"], MAX_ZEILE),
                 zeile(&e["richtig"], MAX_ZEILE),
             ) else {
@@ -250,6 +272,10 @@ impl SatzPruefung {
             let Some((at, len)) = finde(&self.satz, &stelle) else {
                 continue;
             };
+            // A clearer wording goes in without his look: of about the spot's size, or not at all.
+            if art == Art::Klar && fassung_von(&json!(richtig), &stelle).is_empty() {
+                continue;
+            }
             if out
                 .iter()
                 .any(|f| f.at == at && f.len == len && f.art == art)
@@ -642,6 +668,33 @@ mod tests {
         // A fine sentence is an empty list, no list is an error.
         assert!(p.annehmen(&json!({"befunde": []})).unwrap().is_empty());
         assert!(p.annehmen(&json!({"x": 1})).is_err());
+    }
+
+    /// SW2: only the fast check may bring `klar`, and only a wording of about the spot's size that
+    /// is not the spot itself; it has its own prompt.
+    #[test]
+    fn a_clearer_wording_comes_only_in_the_fast_stage_and_of_its_size() {
+        let (_d, v) = vault();
+        let t = "Das Ding, was die Welle macht, ist die Frequenz davon.";
+        let eingabe = json!({"befunde": [
+            {"stelle": "die Frequenz davon", "art": "klar", "frage": "klarer", "richtig": "ihre Frequenz"},
+            {"stelle": "Das Ding", "art": "klar", "frage": "gleich", "richtig": "das ding"},
+            {"stelle": "was die Welle macht", "art": "klar", "frage": "zu lang", "richtig": "x".repeat(200)},
+        ]});
+        let normal = SatzPruefung::neu(&v, t, "").unwrap();
+        assert!(normal.annehmen(&eingabe).unwrap().is_empty());
+        assert!(!normal.rufen.werkzeug.to_string().contains("klar"));
+        let schnell = SatzPruefung::schnell(&v, t, "").unwrap();
+        assert_eq!(
+            schnell.rufen.prompt.titel,
+            "Schreib-Coach, ein Satz im Schnell-Modus"
+        );
+        let f = schnell.annehmen(&eingabe).unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!(
+            (f[0].art, f[0].right.as_str()),
+            (Art::Klar, "ihre Frequenz")
+        );
     }
 
     #[test]

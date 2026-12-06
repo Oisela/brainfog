@@ -1589,7 +1589,15 @@ fn a_marked_card_is_not_typed_in_before_its_stage() {
 #[test]
 fn a_typed_answer_is_compared_without_case_spaces_dollars_or_a_full_stop() {
     let erwartet = vec!["1/n".to_string(), "2,5 eV".to_string()];
-    for gut in ["1/n", " 1 / N ", "$1/n$", "2.5eV.", "2,5 ev"] {
+    for gut in [
+        "1/n",
+        " 1 / N ",
+        "$1/n$",
+        "2.5eV.",
+        "2,5 ev",
+        "\\frac{1}{n}",
+        "$\\frac1n$",
+    ] {
         assert!(getippt_richtig(&erwartet, gut), "{gut}");
     }
     for falsch in ["", " ", "n", "1/n^2", "25 eV"] {
@@ -1633,4 +1641,53 @@ fn a_card_knows_its_topic_for_not_understanding_it() {
         f.karte(id.parse().unwrap()).thema,
         Some(f.thema.to_string())
     );
+}
+
+/// K3: another way of writing a formula is the same answer.
+#[test]
+fn a_formula_typed_in_another_way_counts_the_same() {
+    let erwartet = vec!["\\frac{1}{2} m v^2".to_string()];
+    for gut in [
+        "1/2 m v^2",
+        "$\\frac12 m v^2$",
+        "\\frac{1}{2}\\,m\\,v^2",
+        "1/2mv^2",
+    ] {
+        assert!(getippt_richtig(&erwartet, gut), "{gut}");
+    }
+    let erwartet = vec!["a \\cdot b".to_string(), "\\pi r^2".to_string()];
+    assert!(getippt_richtig(&erwartet, "a·b"));
+    assert!(getippt_richtig(&erwartet, "a*b"));
+    assert!(getippt_richtig(&erwartet, "pi r^2"));
+    assert!(!getippt_richtig(&erwartet, "a+b"));
+    assert!(!getippt_richtig(&["1/2".into()], "1/3"));
+}
+
+/// K3: „war doch richtig“ appends a Good after the wrong typed answer, never changes the line,
+/// works once and only for a typed wrong answer of this round.
+#[test]
+fn a_wrong_typed_answer_can_be_corrected_by_a_later_good() {
+    let f = fix(None);
+    let id = f.knoten("Hall", "formel", "eintippen: b\n", "$$a = b$$");
+    f.review(&id.to_string(), 3, um("2026-11-02", "10:00"));
+    f.review(&id.to_string(), 3, um("2026-11-05", "10:00"));
+    assert!(f.karte(id).eintippen);
+    let k = id.to_string();
+    // Nothing typed yet: nothing to correct.
+    assert!(eintippen_korrigieren(&f.v, "S", &k, um("2026-11-10", "10:00")).is_err());
+    let g = eintippen_bewerten(&f.v, "S", &k, "ein Tippfehler", um("2026-11-10", "10:00")).unwrap();
+    assert!(!g.richtig);
+    // Another round may not correct it.
+    assert!(eintippen_korrigieren(&f.v, "T", &k, um("2026-11-10", "10:01")).is_err());
+    let g = eintippen_korrigieren(&f.v, "S", &k, um("2026-11-10", "10:01")).unwrap();
+    assert_eq!((g.richtig, g.note, g.erwartet.as_str()), (true, 3, "b"));
+    let zeilen = log::read_all(&f.v.path("reviews")).unwrap().events;
+    let n = zeilen.len();
+    assert_eq!(zeilen[n - 2]["note"], 1, "the wrong line stays as it was");
+    assert!(!zeilen[n - 2].contains_key("korrektur"));
+    assert_eq!(zeilen[n - 1]["note"], 3);
+    assert_eq!(zeilen[n - 1]["korrektur"], true);
+    assert_eq!(zeilen[n - 1]["getippt"], "ein Tippfehler");
+    // Once only.
+    assert!(eintippen_korrigieren(&f.v, "S", &k, um("2026-11-10", "10:02")).is_err());
 }

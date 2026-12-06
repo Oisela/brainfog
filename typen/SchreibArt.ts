@@ -4,4 +4,4 @@
  * What a mark says. `wort` is spelling (from the word list or the AI), the rest punctuation and
  * grammar (from the fixed rules or the sentence check).
  */
-export type SchreibArt = "wort" | "komma" | "zeichen" | "gross" | "grammatik" | "satz" | "anmerkung";
+export type SchreibArt = "wort" | "komma" | "zeichen" | "gross" | "grammatik" | "satz" | "klar" | "anmerkung";

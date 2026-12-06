@@ -350,6 +350,16 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     });
   }
 
+  /** „War doch richtig“ (K3): the core adds a Good to the log, the wrong line stays. */
+  function warRichtig() {
+    if (!karte) return;
+    void schreibend(async (id) => {
+      const g = await api.eintippenKorrigieren(id, karte.id);
+      setGetippt(g);
+      setErgebnis({ richtig: g.richtig, note: g.note });
+    });
+  }
+
   /** „Verstehe ich nicht“ (PP6): only on his click, to the learning path of the topic, else the tutor. */
   function nichtVerstanden() {
     if (karte?.thema) lernpfad({ thema: karte.thema, titel: karte.thema_titel ?? "" });
@@ -644,6 +654,11 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           <p className={getippt.richtig ? "status status-geloest" : "status status-fehler"} data-testid="getippt">
             {getippt.richtig ? "Richtig." : `Nicht ganz. Erwartet: ${getippt.erwartet}`}
           </p>
+        )}
+        {istErgebnis && getippt && !getippt.richtig && (
+          <div className="wiederholen-knoepfe">
+            <button onClick={warRichtig}>War doch richtig</button>
+          </div>
         )}
 
         {runde.phase === "stichworte" && (

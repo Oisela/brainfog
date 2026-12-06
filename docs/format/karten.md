@@ -130,8 +130,9 @@ eintippen: [1/n, n^-1]
 ```
 
 - **Wann:** nach allen anderen Stufen. Hat die normale Abfrage Note 3 oder besser bekommen, kommt die Karte ab dann mit einem Eingabefeld. Gerechnet aus `reviews/` wie die anderen Stufen (`tiefen_stand`), nie gespeichert. `tiefe: erkennen` mit MC-Fassung bleibt bei Multiple Choice.
-- **Vergleich im Kern** (`karten::eintippen_bewerten`), nicht durch die KI: Groß- und Kleinschreibung, alle Leerzeichen, `$` und ein Punkt am Ende zählen nicht, ein Komma gilt als Dezimalpunkt. Stimmt die Eingabe mit einer der Antworten überein, ist sie richtig.
+- **Vergleich im Kern** (`karten::eintippen_bewerten`), nicht durch die KI: Groß- und Kleinschreibung, alle Leerzeichen, `$` und ein Punkt am Ende zählen nicht, ein Komma gilt als Dezimalpunkt. Dazu (KB7, K3) die Schreibweise einer Formel: `\frac{1}{2}` und `\frac12` sind `1/2`, `\cdot` und `·` sind `*`, geschweifte Klammern, `\left`, `\right`, dünne Leerzeichen (`\,`) und der Backslash vor einem Befehl (`\pi`) zählen nicht. Stimmt die Eingabe mit einer der Antworten überein, ist sie richtig.
 - **Note:** richtig 3, falsch 1. Falsch fällt nur eine Stufe zurück, auf die normale Abfrage, nicht an den Anfang.
+- **„War doch richtig“ (KB7, K3):** Nach einer falschen Eingabe bietet die Karte den Knopf an (`karten::eintippen_korrigieren`). Er hängt eine zweite `review`-Zeile an: Note 3, `form: "eintippen"`, dieselbe `getippt`, dazu `korrektur: true`. Die falsche Zeile bleibt, wie sie war. Nur einmal, nur für die letzte Wiederholung der Karte in derselben Runde, und nur wenn sie eine falsche Eingabe war.
 - **Log:** die `review`-Zeile mit `form: "eintippen"` und `getippt` (seine Eingabe). Ob sie stimmte, sagt die Note; ein Feld `richtig` gibt es hier nicht, denn das markiert eine MC-Antwort.
 
 **Nur MC** (unterwegs) ist ein eigener Modus der Runde (`karten::wiederholen_unterwegs`): nur die fälligen Karten mit MC-Fassung, alle als Multiple Choice, auch wenn sie schon weiter sind, und ohne Stichworte vor den Optionen. Die Antwort ist eine MC-Zeile wie sonst, zählt also für die Stufe mit. Karten ohne MC-Fassung warten auf die nächste normale Runde.
