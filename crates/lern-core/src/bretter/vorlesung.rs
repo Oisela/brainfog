@@ -398,6 +398,7 @@ mod tests {
                     dauer: 600,
                     quelle: Quelle::Datei,
                     modell: Some("test".into()),
+                    text_bis: None,
                     stuecke: Vec::new(),
                     abschnitte: vec![Abschnitt {
                         sekunde: 0,
