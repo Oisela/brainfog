@@ -865,6 +865,31 @@ impl Werkzeuge {
         }))
     }
 
+    /// LK5: puts a step of his own after a step of the running lesson; he draws its tile next.
+    pub fn schritt_einfuegen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let nach = e["nach"].as_u64().ok_or("Fehler: `nach` fehlt.")? as usize;
+        let titel = e["titel"].as_str().ok_or("Fehler: `titel` fehlt.")?;
+        self.schreiben_frei(w)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wahl = self.brett_wahl(e, jetzt)?;
+        let Some(id) = wahl.id() else {
+            return Err("Fehler: Es gibt noch kein Whiteboard.".into());
+        };
+        self.nur_das_offene(id, w, jetzt)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        let z = bretter::plan::zwischen::einfuegen(&self.vault, id, nach, titel, jetzt)
+            .map_err(fehler)?;
+        pretty(&json!({
+            "eingefuegt": true,
+            "nummer": z.weg.nummer,
+            "hinweis": "Sag es in einem Satz („da fehlt ein Schritt, ich setze ihn dazwischen“) und \
+                        zeichne die Kachel jetzt gleich mit `brett_block`; sie liegt an dem freien Platz."
+        }))
+    }
+
     /// „Nenn es Gauß“ (K1): renames a whiteboard, its title and its file in `Whiteboards/`.
     pub fn whiteboard_umbenennen(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let id = e["brett"].as_str().ok_or("Fehler: `brett` fehlt.")?;

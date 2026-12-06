@@ -13,6 +13,7 @@ use super::super::block::Quelle;
 use super::super::platz::{self, Kiste};
 use super::super::protokoll;
 use super::super::spalten;
+use super::zwischen::{self, Zwischenschritt};
 use super::{PlanPunkt, TutorPlanStand};
 use crate::{Result, Vault};
 
@@ -61,13 +62,13 @@ pub struct WegPunkt {
 
 /// The size a section's tile is laid at, in board units: the size its probe ran at (960 × 540
 /// px, `app/src/brett/lektion.ts`, `KACHEL`). A step to come keeps this much room.
-const KACHEL: [f64; 2] = [96.0, 54.0];
+pub(super) const KACHEL: [f64; 2] = [96.0, 54.0];
 /// Between two main tiles of the column, in board units (as between two chapters in the app).
-const ABSTAND: f64 = 4.0;
+pub(super) const ABSTAND: f64 = 4.0;
 /// The lane between two chapter columns for the side tiles of the first one (his questions, control
 /// cards, fetched tiles lie right of their main tile, 36 wide, KW4): without it the next column
 /// stands where they land (UB1).
-const NEBEN_SPUR: f64 = 40.0;
+pub(super) const NEBEN_SPUR: f64 = 40.0;
 
 /// Sets `weg` on each step of the lesson `plan` on `brett`; `bei` is the step it is at. With
 /// `kapitel` (the plan's steps are chapters, KW5) the sections of a chapter, its parts, get their
@@ -80,14 +81,21 @@ pub(super) fn setze(
     fertig: bool,
     kapitel: bool,
     schritte: &mut [PlanPunkt],
-) -> Result<()> {
+) -> Result<Vec<Zwischenschritt>> {
     let log = protokoll::lesen(vault, Some(brett))?;
     let st = super::super::lesen(vault, brett)?;
     let liegt: BTreeMap<String, platz::Liegt> = platz::liegt(&st, &BTreeMap::new())
         .into_iter()
         .map(|l| (l.id.clone(), l))
         .collect();
-    let (weitest, erste, mut quellen) = aus_log(&log, plan);
+    let zeiten: BTreeMap<String, DateTime<FixedOffset>> = super::gelegt(vault, brett)?
+        .into_iter()
+        .map(|(t, id)| (id, t))
+        .collect();
+    // LK5: the tiles of inserted steps are not tiles of the steps that ran when they were laid.
+    let zw = zwischen::lesen(&log, plan, &zeiten);
+    let zw_kacheln: BTreeSet<String> = zw.iter().filter_map(|z| z.kachel.clone()).collect();
+    let (weitest, erste, mut quellen) = aus_log(&log, plan, &zw_kacheln);
     let ziel = |id: &str| {
         st.elemente
             .iter()
@@ -103,17 +111,13 @@ pub(super) fn setze(
     // The explainer tiles of a step that count as its main tiles, in the order they were laid:
     // not a fetched one (a side tile of the step, B10), and none an earlier „Rest neu bauen“ made
     // old (B4). A tile of the lesson only.
-    let zeiten: BTreeMap<String, DateTime<FixedOffset>> = super::gelegt(vault, brett)?
-        .into_iter()
-        .map(|(t, id)| (id, t))
-        .collect();
     let neu = neubauten(&log, plan);
     let beigelegt = neben_kacheln(&log, plan);
     let lebende = |i: usize, s: &PlanPunkt| -> Vec<String> {
         let ids = s
             .kacheln
             .iter()
-            .filter(|k| !beigelegt.contains(*k) && erklaer(k))
+            .filter(|k| !beigelegt.contains(*k) && !zw_kacheln.contains(*k) && erklaer(k))
             .cloned()
             .collect();
         lebendig(ids, i, &zeiten, &neu)
@@ -129,7 +133,7 @@ pub(super) fn setze(
             (&log, plan),
             schritte,
         );
-        return Ok(());
+        return Ok(Vec::new());
     }
     let haupt: Vec<Option<String>> = schritte
         .iter()
@@ -146,21 +150,70 @@ pub(super) fn setze(
                 .filter(|k| liegt.contains_key(k))
         })
         .collect();
-    let plaetze = spalte(&haupt, &liegt);
-    let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
-    for (i, s) in schritte.iter_mut().enumerate() {
-        s.weg = Some(WegPunkt {
-            nummer: (i + 1).to_string(),
-            hauptkachel: haupt[i].clone(),
-            zustand: zustand(i, bei, weitest, fertig),
-            nebenkacheln: neben(&log, plan, i),
-            platz: plaetze[i],
-            quelle: quellen.remove(&i),
-            // One mark at the start of the lesson, not on every tile (K2).
-            pruefungsrelevant: relevant && i == 0,
-        });
+    // LK5: the inserted steps stand in the column after the step they follow.
+    let mut folge: Vec<Folge> = Vec::new();
+    for i in 0..schritte.len() {
+        folge.push(Folge::Schritt(i));
+        for (k, _) in zw.iter().enumerate().filter(|(_, z)| z.nach == i + 1) {
+            folge.push(Folge::Zwischen(k));
+        }
     }
-    Ok(())
+    let haupt_folge: Vec<Option<String>> = folge
+        .iter()
+        .map(|f| match f {
+            Folge::Schritt(i) => haupt[*i].clone(),
+            Folge::Zwischen(k) => zw[*k].kachel.clone().filter(|k| liegt.contains_key(k)),
+        })
+        .collect();
+    let plaetze = spalte(&haupt_folge, &liegt);
+    let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
+    let mut aus = Vec::new();
+    for (j, f) in folge.iter().enumerate() {
+        match *f {
+            Folge::Schritt(i) => {
+                schritte[i].weg = Some(WegPunkt {
+                    nummer: (i + 1).to_string(),
+                    hauptkachel: haupt[i].clone(),
+                    zustand: zustand(i, bei, weitest, fertig),
+                    nebenkacheln: neben(&log, plan, i),
+                    platz: plaetze[j],
+                    quelle: quellen.remove(&i),
+                    // One mark at the start of the lesson, not on every tile (K2).
+                    pruefungsrelevant: relevant && i == 0,
+                });
+            }
+            Folge::Zwischen(k) => {
+                let z = &zw[k];
+                let liegt_schon = haupt_folge[j].is_some();
+                aus.push(Zwischenschritt {
+                    nach: z.nach,
+                    titel: z.titel.clone(),
+                    weg: WegPunkt {
+                        nummer: zwischen::nummer(
+                            z.nach,
+                            zw[..=k].iter().filter(|x| x.nach == z.nach).count(),
+                        ),
+                        hauptkachel: haupt_folge[j].clone(),
+                        zustand: if fertig || liegt_schon {
+                            WegZustand::Fertig
+                        } else {
+                            WegZustand::Kommt
+                        },
+                        nebenkacheln: Vec::new(),
+                        platz: plaetze[j],
+                        quelle: None,
+                        pruefungsrelevant: false,
+                    },
+                });
+            }
+        }
+    }
+    Ok(aus)
+}
+
+enum Folge {
+    Schritt(usize),
+    Zwischen(usize),
 }
 
 /// KW5: the way of a lesson on chapters. The tiles laid while a chapter ran that are explainer
@@ -429,7 +482,7 @@ type AusLog = (
 
 /// From the log of the board: the farthest step of `plan` ever begun, per step the first tile of
 /// its first block that named one, and per step its first place in the script.
-fn aus_log(log: &[Map<String, Value>], plan: &str) -> AusLog {
+fn aus_log(log: &[Map<String, Value>], plan: &str, zw: &BTreeSet<String>) -> AusLog {
     let mut weitest: Option<usize> = None;
     let mut bei: Option<usize> = None;
     let mut erste = BTreeMap::new();
@@ -452,7 +505,7 @@ fn aus_log(log: &[Map<String, Value>], plan: &str) -> AusLog {
                     .get("kacheln")
                     .and_then(|k| k.get(0))
                     .and_then(Value::as_str);
-                if let (Some(s), Some(k)) = (bei, k) {
+                if let (Some(s), Some(k)) = (bei, k.filter(|k| !zw.contains(*k))) {
                     erste.entry(s).or_insert_with(|| k.to_string());
                 }
             }
@@ -505,6 +558,7 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
         .schritte
         .iter()
         .filter_map(|s| s.weg.as_ref())
+        .chain(st.zwischen.iter().map(|z| &z.weg))
         .filter(|w| w.hauptkachel.is_none())
         .map(|w| platz::Liegt {
             id: String::new(),

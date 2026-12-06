@@ -117,6 +117,15 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* LK5: a step the tutor put in between two steps of the plan. */
+.weg-eingefuegt {
+  flex: none;
+  padding: 0 var(--s1);
+  border-radius: 4px;
+  border: 1px solid var(--rule-stark);
+  background: var(--paper);
+  color: var(--muted);
+}
 /* KW3: the menu of a big tile, under its bottom right corner. */
 .weg-menue {
   position: absolute;

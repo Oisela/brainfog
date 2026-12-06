@@ -346,6 +346,7 @@ pub struct PlanPunkt {
 }
 
 pub use weg::{freigehalten, WegPunkt, WegZustand};
+pub use zwischen::Zwischenschritt;
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -382,6 +383,10 @@ pub struct PlanStand {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PlanPunkt>>", optional))]
     pub theorie: Vec<PlanPunkt>,
+    /// LK5: steps the tutor put between two steps of a lesson, in the order he put them in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Zwischenschritt>>", optional))]
+    pub zwischen: Vec<Zwischenschritt>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -3188,8 +3193,9 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             }
         })
         .collect();
+    let mut zwischen = Vec::new();
     if l.ablauf == "lektion" {
-        weg::setze(
+        zwischen = weg::setze(
             vault,
             brett,
             &l.plan,
@@ -3232,6 +3238,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         abschnitte,
         abspiel_bis,
         theorie,
+        zwischen,
     }))
 }
 
@@ -3350,6 +3357,7 @@ mod gliederung;
 pub mod gliederung_modell;
 mod seiten;
 mod weg;
+pub mod zwischen;
 
 #[cfg(test)]
 mod tests;

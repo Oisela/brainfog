@@ -266,6 +266,19 @@ fn schema_kachel_auftrag() -> Value {
     })
 }
 
+fn schema_schritt_einfuegen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "nach": {"type": "integer", "minimum": 1, "description": "Nummer des Punkts davor"},
+            "titel": {"type": "string", "description": "was der Schritt klärt, bis 80 Zeichen"},
+            "brett": {"type": "string", "description": "ID des Whiteboards"},
+            "trocken": trocken(),
+        },
+        "required": ["nach", "titel"],
+    })
+}
+
 fn schema_whiteboard_umbenennen() -> Value {
     json!({
         "type": "object",
@@ -375,6 +388,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Stunde,
         beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du antwortest: zu seiner Zwischenfrage in der Lektion oder Übung eine neue neben der Hauptkachel (in der Übung das Lösungsblatt), oder mit `kachel` eine neu gezeichnete. Sag in einem Satz, dass sie kommt, und zeig auf das, was liegt (`brett_block` ohne `elemente`). Leg sie nicht selbst.",
         schema: schema_kachel_auftrag,
+    },
+    Werkzeug {
+        name: "schritt_einfuegen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Nur wenn zwischen zwei Kacheln ein Rechen- oder Denkschritt fehlt: sag in einem Satz „da fehlt ein Schritt, ich setze ihn dazwischen“, ruf das hier (`nach` der Punkt davor) und zeichne die Kachel gleich mit `brett_block`; sie liegt am freien Platz, die Kacheln darunter rutschen nach unten. Höchstens fünf je Lektion, nicht in einer mit Kapiteln.",
+        schema: schema_schritt_einfuegen,
     },
     Werkzeug {
         name: "whiteboard_umbenennen",

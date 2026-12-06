@@ -518,7 +518,7 @@ fn zahl(x: f64) -> Value {
 
 /// `felder` of the `brett_aendere` that moves `el` by `[dx, dy]`: an arrow and a stroke have
 /// points, everything else a corner.
-fn verschoben(el: &Map<String, Value>, [dx, dy]: [f64; 2]) -> Value {
+pub(super) fn verschoben(el: &Map<String, Value>, [dx, dy]: [f64; 2]) -> Value {
     let punkt = |k: &str| {
         let p = |i: usize| el.get(k).and_then(|p| p.get(i)).and_then(Value::as_f64);
         json!([
