@@ -46,6 +46,7 @@ fn fix() -> Fix {
         .to_vec(),
         abschnitte: Vec::new(),
         kandidaten: Vec::new(),
+        text_bis: None,
     };
     vorlesung::schreiben(&v, &vo).unwrap();
     Fix {
