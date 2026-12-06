@@ -34,4 +34,8 @@ abschnitte?: string,
 /**
  * KW3: from this step on (from 0) the sections no longer play („Rest neu bauen“).
  */
-abspiel_bis?: number, };
+abspiel_bis?: number, 
+/**
+ * KW7b: of an exercise, the theory of the part he is at as a small way (`uebung::theorie_weg`).
+ */
+theorie?: Array<PlanPunkt>, };

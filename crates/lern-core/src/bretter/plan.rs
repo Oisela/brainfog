@@ -378,6 +378,10 @@ pub struct PlanStand {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub abspiel_bis: Option<usize>,
+    /// KW7b: of an exercise, the theory of the part he is at as a small way (`uebung::theorie_weg`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PlanPunkt>>", optional))]
+    pub theorie: Vec<PlanPunkt>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -3161,6 +3165,11 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             &mut schritte,
         )?;
     }
+    let theorie = if l.ablauf == "uebung" {
+        super::uebung::theorie_weg(vault, brett)?
+    } else {
+        Vec::new()
+    };
     let ziel = l.skizze.as_ref().map(|k| k.ziel.clone());
     let ziel_stand = ziel_stand(vault, brett)?.map(str::to_string);
     let abspiel = protokoll::lesen(vault, Some(brett))?
@@ -3186,6 +3195,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         ziel_stand,
         abschnitte,
         abspiel_bis,
+        theorie,
     }))
 }
 

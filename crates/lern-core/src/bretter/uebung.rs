@@ -1088,11 +1088,7 @@ pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> 
             schon.len()
         )));
     }
-    let buchstabe = t
-        .and_then(|t| l.schritte[s].teile.get(t))
-        .and_then(|titel| teil_buchstabe(titel).map(|(c, _)| c.to_string()))
-        .or_else(|| t.map(|t| ((b'a' + (t % 26) as u8) as char).to_string()))
-        .unwrap_or_else(|| (s + 1).to_string());
+    let buchstabe = theorie_buchstabe(&l, s, t);
     let mut vorige = schon.last().cloned();
     let mut linien = Vec::new();
     let mut aus = Vec::new();
@@ -1127,6 +1123,141 @@ pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> 
     }
     ereignisse.extend(linien.into_iter().filter_map(|v| v.as_object().cloned()));
     Ok(aus)
+}
+
+/// The letter of the part the theory tiles are numbered by (a1, a2); a task without parts by its
+/// number.
+fn theorie_buchstabe(l: &Lauf, s: usize, t: Option<usize>) -> String {
+    t.and_then(|t| l.schritte[s].teile.get(t))
+        .and_then(|titel| teil_buchstabe(titel).map(|(c, _)| c.to_string()))
+        .or_else(|| t.map(|t| ((b'a' + (t % 26) as u8) as char).to_string()))
+        .unwrap_or_else(|| (s + 1).to_string())
+}
+
+/// KW7b: the theory of the part he is at as a small way, like the lesson's (KW1/KW2): a point
+/// per tile laid, numbered as the side tile (a1, a2) in `titel`, with its place, its state and the
+/// script place of the block that laid it; while the theory is on and room is left, the next
+/// tile to come with the room the core keeps for it (beside the sheet, else under the one
+/// before). Empty outside an exercise, without a sheet on the board or without theory.
+pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
+    let Ok((l, seit)) = laufende(vault, brett) else {
+        return Ok(Vec::new());
+    };
+    let Some((s, t)) = l.bei else {
+        return Ok(Vec::new());
+    };
+    let st = super::lesen(vault, brett)?;
+    let liegt: std::collections::BTreeMap<String, super::platz::Kiste> =
+        super::platz::liegt(&st, &Default::default())
+            .into_iter()
+            .map(|l| (l.id, l.kiste))
+            .collect();
+    let Some(blatt) = st
+        .elemente
+        .iter()
+        .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+        .find_map(|e| liegt.get(e.element.get("id")?.as_str()?).copied())
+    else {
+        return Ok(Vec::new());
+    };
+    let ist = |e: &Event, art: &str| e.get("art").and_then(Value::as_str) == Some(art);
+    let kacheln: Vec<(String, String)> = seit
+        .iter()
+        .filter(|e| ist(e, "wb_nebenkachel"))
+        .filter_map(|e| {
+            Some((
+                e.get("kachel")?.as_str()?.to_string(),
+                e.get("nummer")?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    let quelle = |kachel: &str| -> Option<Quelle> {
+        seit.iter()
+            .filter(|e| ist(e, "wb_block"))
+            .find(|e| {
+                e.get("kacheln")
+                    .and_then(Value::as_array)
+                    .is_some_and(|k| k.iter().any(|k| k.as_str() == Some(kachel)))
+            })
+            .and_then(|e| serde_json::from_value(e.get("quelle")?.clone()).ok())
+    };
+    let laeuft = in_theorie(&seit);
+    let mut punkte = Vec::new();
+    let mut vorige: Kiste = [blatt[0] + blatt[2] + WEG_ABSTAND, blatt[1], 0.0, 0.0];
+    for (i, (kachel, nummer)) in kacheln.iter().enumerate() {
+        let platz = liegt.get(kachel).copied().unwrap_or([
+            vorige[0],
+            vorige[1] + vorige[3] + if i == 0 { 0.0 } else { WEG_ABSTAND },
+            THEORIE_KACHEL[0],
+            THEORIE_KACHEL[1],
+        ]);
+        let zustand = if laeuft && i + 1 == kacheln.len() {
+            plan::WegZustand::Aktuell
+        } else {
+            plan::WegZustand::Fertig
+        };
+        punkte.push(theorie_punkt(
+            nummer,
+            Some(kachel.clone()),
+            zustand,
+            platz,
+            quelle(kachel),
+        ));
+        vorige = platz;
+    }
+    if laeuft && kacheln.len() < THEORIE_KACHELN {
+        let i = kacheln.len();
+        let nummer = format!("{}{}", theorie_buchstabe(&l, s, t), i + 1);
+        let y = if i == 0 {
+            vorige[1]
+        } else {
+            vorige[1] + vorige[3] + WEG_ABSTAND
+        };
+        let platz = [vorige[0], y, THEORIE_KACHEL[0], THEORIE_KACHEL[1]];
+        punkte.push(theorie_punkt(
+            &nummer,
+            None,
+            plan::WegZustand::Kommt,
+            platz,
+            None,
+        ));
+    }
+    Ok(punkte)
+}
+
+type Kiste = super::platz::Kiste;
+
+/// The room kept for a theory tile to come, in board units (as a lesson's big tile, KW1).
+const THEORIE_KACHEL: [f64; 2] = [96.0, 54.0];
+/// Between the sheet and the theory and between its tiles, in board units.
+const WEG_ABSTAND: f64 = 4.0;
+
+fn theorie_punkt(
+    nummer: &str,
+    hauptkachel: Option<String>,
+    zustand: plan::WegZustand,
+    platz: Kiste,
+    quelle: Option<Quelle>,
+) -> plan::PlanPunkt {
+    plan::PlanPunkt {
+        titel: nummer.to_string(),
+        stand: match zustand {
+            plan::WegZustand::Aktuell => crate::gefuehrt::TutorPlanStand::Aktuell,
+            plan::WegZustand::Kommt => crate::gefuehrt::TutorPlanStand::Kommend,
+            _ => crate::gefuehrt::TutorPlanStand::Besucht,
+        },
+        teile: Vec::new(),
+        kacheln: hauptkachel.iter().cloned().collect(),
+        weg: Some(plan::WegPunkt {
+            nummer: nummer.to_string(),
+            hauptkachel,
+            zustand,
+            nebenkacheln: Vec::new(),
+            platz,
+            quelle,
+            pruefungsrelevant: false,
+        }),
+    }
 }
 
 /// „Theorie“ (the button, or his word in the chat, UE5): switches into the short lesson on the
