@@ -947,7 +947,7 @@ pub struct JeProf {
     pub ohne_prof: usize,
 }
 
-/// The names of an examiner field („Pichler, Sepiol“, „Pichler und Sepiol“), as written.
+/// The names of an examiner field („Beispiel, Muster“, „Beispiel und Muster“), as written.
 fn prof_namen(feld: &str) -> Vec<String> {
     feld.split([',', ';', '/', '&'])
         .flat_map(|t| t.split(" und "))
@@ -1042,6 +1042,73 @@ pub fn unberuehrt_vorschlag(pruefungen: &[Pruefung]) -> Option<Vorschlag> {
         pruefung: juengste.id,
         antritte: antritte.len(),
     })
+}
+
+/// Sets the cut-out of part `nr` (FX3): the frame he drew on page `seite` of the exam's PDF, and
+/// the part's `link` to that page, so the mock exam shows only this (PP1). The part's own file
+/// stays, else the exam's. Only `teilaufgaben` is rewritten (as a block list), every other byte
+/// of the file stays. Gives back the part's new `link`. An exam kept back is refused: nothing of
+/// it may show before its mock exam.
+pub fn setze_ausschnitt(path: &Path, nr: &str, seite: u32, bereich: Bereich) -> Result<String> {
+    let abgelehnt = |m: &str| Error::Rejected(m.to_string());
+    let text = std::fs::read_to_string(path).map_err(io(path))?;
+    let doc = frontmatter::parse(&text).map_err(|message| Error::Frontmatter {
+        path: path.to_path_buf(),
+        message,
+    })?;
+    let pruefung = Pruefung::from_document(&doc)?;
+    if pruefung.unberuehrt {
+        return Err(abgelehnt(
+            "Diese Prüfung ist zurückgehalten; ihre Aufgaben bleiben bis zur Probeprüfung zu.",
+        ));
+    }
+    if seite == 0 || !bereich.auf_seite() {
+        return Err(abgelehnt("Der Rahmen liegt nicht auf der Seite."));
+    }
+    let Some(teil) = pruefung.teilaufgaben.iter().find(|t| t.nr == nr) else {
+        return Err(abgelehnt("Diese Teilaufgabe gibt es nicht."));
+    };
+    let datei = [teil.link.as_deref(), pruefung.link.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.split('#').next())
+        .map(str::trim)
+        .find(|d| !d.is_empty());
+    let Some(datei) = datei else {
+        return Err(abgelehnt(
+            "Die Prüfung hat keinen `link` auf ein PDF, auf dessen Seite der Rahmen läge.",
+        ));
+    };
+    let Some(Value::Sequence(mut teile)) = doc.meta.get("teilaufgaben").cloned() else {
+        return Err(abgelehnt("Diese Teilaufgabe gibt es nicht."));
+    };
+    let ist = |v: &Value| match v.get("nr") {
+        Some(Value::String(s)) => s.trim() == nr,
+        Some(Value::Number(n)) => n.to_string() == nr,
+        _ => false,
+    };
+    let Some(Value::Mapping(m)) = teile.iter_mut().find(|v| ist(v)) else {
+        return Err(abgelehnt("Diese Teilaufgabe gibt es nicht."));
+    };
+    // Three decimals are a tenth of a millimetre on a page; more is noise in the file.
+    let r = |v: f64| Value::from((v * 1000.0).round() / 1000.0);
+    let mut a = serde_yaml::Mapping::new();
+    for (k, v) in [
+        ("x", bereich.x),
+        ("y", bereich.y),
+        ("b", bereich.b),
+        ("h", bereich.h),
+    ] {
+        a.insert(k.into(), r(v));
+    }
+    let link = format!("{datei}#page={seite}");
+    m.insert("link".into(), link.as_str().into());
+    m.insert("ausschnitt".into(), Value::Mapping(a));
+    let wert = Value::Sequence(teile);
+    let yaml = serde_yaml::to_string(&wert).map_err(|e| invalid(e.to_string()))?;
+    let yaml = format!("\n{}", yaml.trim_end());
+    crate::bearbeiten::setze_zeilen(path, &[("teilaufgaben", Some((yaml, wert)))], false, true)?;
+    Ok(link)
 }
 
 /// Sets the `unberuehrt` flag in the file. Only the top-level `unberuehrt:`
@@ -1699,35 +1766,35 @@ Text
             p
         };
         let a = mit(
-            "Pichler",
+            "Beispiel",
             "2023-01-10",
             vec![teil("1", 20.0, Some("Grenzwerte"))],
         );
         let b = mit(
-            "Pichler, Sepiol",
+            "Beispiel, Muster",
             "2024-01-10",
             vec![teil("1", 10.0, Some("Reihen"))],
         );
         let mut c = mit(
-            "sepiol",
+            "muster",
             "2025-01-10",
             vec![teil("1", 40.0, Some("Geheim"))],
         );
         (c.unberuehrt, c.max) = (true, Some(50.0));
-        let mut ki = mit("Pichler", "2025-02-01", vec![teil("1", 99.0, Some("KI"))]);
+        let mut ki = mit("Beispiel", "2025-02-01", vec![teil("1", 99.0, Some("KI"))]);
         ki.art = Art::KiProbe;
         let ohne = pr(
             Art::Pruefung,
             Some("2022-01-10"),
             vec![teil("1", 5.0, None)],
         );
-        let j = je_prof(&[a, b, c, ki, ohne], Some("Sepiol"));
-        assert_eq!(j.naechster.as_deref(), Some("Sepiol"));
+        let j = je_prof(&[a, b, c, ki, ohne], Some("Muster"));
+        assert_eq!(j.naechster.as_deref(), Some("Muster"));
         assert_eq!(j.ohne_prof, 1);
         let namen: Vec<_> = j.profs.iter().map(|p| p.prof.as_str()).collect();
         assert_eq!(
             namen,
-            ["Sepiol", "Pichler"],
+            ["Muster", "Beispiel"],
             "the examiner now first, as first spelt"
         );
         let (s, p) = (&j.profs[0], &j.profs[1]);
@@ -2037,19 +2104,72 @@ Text mit --- im Körper
     #[test]
     fn reads_titel_quelle_link_and_prof() {
         let p = Pruefung::from_document(&with(
-            "art: pruefung\nprof: Pichler\nquelle: Echte Prüfung\nlink: alt.pdf#page=47\n\
+            "art: pruefung\nprof: Beispiel\nquelle: Echte Prüfung\nlink: alt.pdf#page=47\n\
              teilaufgaben:\n  - nr: I\n    punkte: 10\n    titel: Fermigas\n    link: alt.pdf#page=48",
         ))
         .unwrap();
-        assert_eq!(p.prof.as_deref(), Some("Pichler"));
+        assert_eq!(p.prof.as_deref(), Some("Beispiel"));
         assert_eq!(p.quelle.as_deref(), Some("Echte Prüfung"));
         assert_eq!(p.link.as_deref(), Some("alt.pdf#page=47"));
         let t = &p.teilaufgaben[0];
         assert_eq!(t.titel.as_deref(), Some("Fermigas"));
         assert_eq!(t.link.as_deref(), Some("alt.pdf#page=48"));
         assert_eq!(t.quelle, None);
-        assert_eq!(PruefungKurz::from(&p).prof.as_deref(), Some("Pichler"));
+        assert_eq!(PruefungKurz::from(&p).prof.as_deref(), Some("Beispiel"));
         assert_eq!(p.hilfsmittel, None);
+    }
+
+    /// FX3: the app sets the cut-out of a part; the rest of the file stays, and an exam kept
+    /// back, a frame off the page or a part that is not there change nothing.
+    #[test]
+    fn the_cut_out_of_a_part_is_set_in_the_file_and_never_for_an_exam_kept_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("p.md");
+        let datei = |extra: &str| {
+            format!(
+                "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: P # Kurz\nart: pruefung\n{extra}link: alt.pdf#page=2\nteilaufgaben:\n  - nr: '1'\n    punkte: 5\n    themen: [Linsen]\n  - nr: 2\n    punkte: 3\n    link: teil.pdf#page=9\nmax: 8\n---\nText\n",
+                Id::new()
+            )
+        };
+        std::fs::write(&p, datei("")).unwrap();
+        let rahmen = Bereich {
+            x: 0.1004,
+            y: 0.2,
+            b: 0.8,
+            h: 0.3,
+        };
+        assert_eq!(
+            setze_ausschnitt(&p, "1", 4, rahmen).unwrap(),
+            "alt.pdf#page=4"
+        );
+        setze_ausschnitt(&p, "2", 7, rahmen).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            text.contains("titel: P # Kurz\n") && text.ends_with("max: 8\n---\nText\n"),
+            "{text}"
+        );
+        let gelesen = Pruefung::from_document(&frontmatter::parse(&text).unwrap()).unwrap();
+        let (a, b) = (&gelesen.teilaufgaben[0], &gelesen.teilaufgaben[1]);
+        assert_eq!(a.link.as_deref(), Some("alt.pdf#page=4"));
+        assert_eq!(a.ausschnitt, Some(Bereich { x: 0.1, ..rahmen }));
+        assert_eq!(
+            (a.punkte, a.themen.as_slice()),
+            (5.0, &["Linsen".to_string()][..])
+        );
+        // A part with its own file keeps that file.
+        assert_eq!(b.link.as_deref(), Some("teil.pdf#page=7"));
+        assert_eq!(b.nr, "2");
+        // Refused, and the file stays byte for byte.
+        let schief = Bereich { b: 1.5, ..rahmen };
+        assert!(setze_ausschnitt(&p, "1", 4, schief).is_err());
+        assert!(setze_ausschnitt(&p, "1", 0, rahmen).is_err());
+        assert!(setze_ausschnitt(&p, "9", 4, rahmen).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+        let zu = datei("unberuehrt: true\n");
+        std::fs::write(&p, &zu).unwrap();
+        let f = setze_ausschnitt(&p, "1", 4, rahmen).unwrap_err();
+        assert!(f.to_string().contains("zurückgehalten"), "{f}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), zu);
     }
 
     #[test]
@@ -2087,10 +2207,10 @@ Text mit --- im Körper
     #[test]
     fn display_fields_never_break_a_hand_written_exam() {
         let p = Pruefung::from_document(&with(
-            "art: pruefung\nprof: [Pichler, Sepiol]\nlink: {a: 1}\nquelle: 2019",
+            "art: pruefung\nprof: [Beispiel, Muster]\nlink: {a: 1}\nquelle: 2019",
         ))
         .unwrap();
-        assert_eq!(p.prof.as_deref(), Some("Pichler, Sepiol"));
+        assert_eq!(p.prof.as_deref(), Some("Beispiel, Muster"));
         assert_eq!(p.link, None);
         assert_eq!(p.quelle.as_deref(), Some("2019"));
     }

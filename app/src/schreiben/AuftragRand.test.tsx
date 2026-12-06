@@ -71,8 +71,10 @@ describe("Auftrag und Üben am Rand", () => {
     expect(grenzenText(300, null)).toBe("mindestens 300 Wörter ohne Literaturverzeichnis");
     expect(grenzenText(null, null)).toBeNull();
     expect(faelligWort("2027-01-25")).toBe("25. 1. 2027");
-    expect(malText({ falsch: "a", richtig: "b", mal: 2, mit_loesung: 1 })).toBe("2 mal, 1 mal mit Lösung");
-    expect(malText({ falsch: "a", richtig: "b", mal: 3, mit_loesung: 0 })).toBe("3 mal");
+    expect(malText({ falsch: "a", richtig: "b", mal: 2, mit_loesung: 1, schnell: 0 })).toBe("2 mal, 1 mal mit Lösung");
+    expect(malText({ falsch: "a", richtig: "b", mal: 1, mit_loesung: 0, schnell: 2 })).toBe("1 mal, 2 mal im Schnell-Modus");
+    expect(malText({ falsch: "a", richtig: "b", mal: 0, mit_loesung: 0, schnell: 1 })).toBe("1 mal im Schnell-Modus");
+    expect(malText({ falsch: "a", richtig: "b", mal: 3, mit_loesung: 0, schnell: 0 })).toBe("3 mal");
   });
 
   it("shows every point with where it stands, and the count of the app for the limits", async () => {
@@ -149,8 +151,8 @@ describe("Auftrag und Üben am Rand", () => {
     await zeige(
       <UebenListe
         liste={[
-          { falsch: "stopuhr", richtig: "stoppuhr", mal: 3, mit_loesung: 0 },
-          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1 },
+          { falsch: "stopuhr", richtig: "stoppuhr", mal: 3, mit_loesung: 0, schnell: 0 },
+          { falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 1, schnell: 0 },
         ]}
       />,
     );

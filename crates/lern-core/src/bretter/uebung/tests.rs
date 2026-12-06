@@ -2796,3 +2796,87 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     let e = nebenkacheln(&v, brett, &mut neu("Zu viel")).unwrap_err();
     assert!(e.to_string().contains("höchstens 2 Kacheln"), "{e}");
 }
+
+/// FX4: his question in an exercise becomes a side tile like in a lesson (KW4): the order is taken
+/// with the sheet as main tile, the build's tile lies beside it, blue, joined, numbered by the
+/// part and apart from the theory, his words over it; the theory keeps its own two.
+#[test]
+fn his_question_in_an_exercise_becomes_a_numbered_side_tile_beside_the_sheet() {
+    use crate::bretter::bau;
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, true, true));
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    // No sheet yet: nothing to lie beside.
+    assert!(frage_blatt(&v, brett).unwrap().is_none());
+    assert!(bau::auftrag(&v, brett, "Skizze", None, um()).is_err());
+    let bl = kern::anlegen(
+        &v,
+        "Blatt",
+        brett.parse().unwrap(),
+        crate::loesungsblatt::Sprache::De,
+        None,
+        None,
+    )
+    .unwrap();
+    super::blatt::kachel_legen(&v, brett, bl.id, um()).unwrap();
+    let sheet = frage_blatt(&v, brett).unwrap().unwrap();
+    // Without a question of his the order is still refused.
+    assert!(bau::auftrag(&v, brett, "Skizze", None, um()).is_err());
+    let kopf = crate::bretter::fuer_tutor(&v, brett).unwrap();
+    protokoll::unterbrochen(&v, &kopf, Some("Warum ist T hier fest?"), um()).unwrap();
+    let auftrag = bau::auftrag(&v, brett, "Isotherme im p-V-Bild", None, um()).unwrap();
+    assert_eq!(auftrag.an.as_deref(), Some(sheet.as_str()));
+    assert_eq!(auftrag.frage.as_deref(), Some("Warum ist T hier fest?"));
+    assert_eq!(bau::gueltig(&v, brett, &auftrag).unwrap(), Ok(()));
+
+    let neu = |text: &str| -> Vec<Event> {
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "text",
+            "id": Id::new().to_string(), "text": text, "unter": sheet}});
+        vec![e.as_object().cloned().unwrap()]
+    };
+    // Ordered but not building: a tile the tutor lays himself is no side tile.
+    assert!(nebenkacheln(&v, brett, &mut neu("A")).unwrap().is_empty());
+    bau::beginnen(&v, brett, &auftrag, um()).unwrap();
+    let mut zwei = neu("A");
+    zwei.extend(neu("B"));
+    assert!(nebenkacheln(&v, brett, &mut zwei).is_err(), "one tile only");
+    let mut ev = neu("Isotherme");
+    let n = nebenkacheln(&v, brett, &mut ev).unwrap();
+    assert_eq!(n.len(), 1);
+    let el = &ev[0]["element"];
+    assert_eq!(el["neben"].as_str(), Some(sheet.as_str()));
+    assert!(el.get("unter").is_none());
+    assert_eq!(el["farbe"], "blau");
+    assert_eq!(
+        (ev[1]["art"].as_str(), ev[1]["von"].as_str()),
+        (Some("brett_verbinde"), Some(sheet.as_str()))
+    );
+    assert_eq!(n[0]["sorte"], "frage");
+    assert_eq!(n[0]["nummer"], "a?1");
+    assert_eq!(n[0]["an"].as_str(), Some(sheet.as_str()));
+    assert_eq!(n[0]["text"], "Warum ist T hier fest?");
+    protokoll::schreibe(&v, n[0].clone(), um()).unwrap();
+    let log = protokoll::lesen(&v, Some(brett)).unwrap();
+    assert_eq!(bau::gelegt(&log, &auftrag).as_deref(), el["id"].as_str());
+    bau::fertig(&v, brett, &auftrag, el["id"].as_str(), um()).unwrap();
+
+    // The sheet is still the one main tile, and the theory counts only its own tiles (a1, a2).
+    assert_eq!(
+        frage_blatt(&v, brett).unwrap().as_deref(),
+        Some(sheet.as_str())
+    );
+    weiter(&v, brett, um()).unwrap();
+    for nummer in ["a1", "a2"] {
+        let n = nebenkacheln(&v, brett, &mut neu("Theorie")).unwrap();
+        assert_eq!((n.len(), n[0]["nummer"].as_str()), (1, Some(nummer)));
+        assert_eq!(n[0]["sorte"], "vertiefung");
+        protokoll::schreibe(&v, n[0].clone(), um()).unwrap();
+    }
+    let titel: Vec<String> = theorie_weg(&v, brett)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.titel)
+        .collect();
+    assert_eq!(titel, ["a1", "a2"]);
+}

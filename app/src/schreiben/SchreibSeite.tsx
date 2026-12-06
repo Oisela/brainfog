@@ -6,6 +6,7 @@ import { DiktatKnopf } from "../sprache/DiktatKnopf";
 import {
   schreibenAuftrag,
   schreibenFehler,
+  schreibenSchnellAn,
   schreibenWortVorschlag,
   schreibenZaehlen,
   type KiStand,
@@ -55,9 +56,9 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
       setMarken,
       setKi,
       setUeber,
-      (falsch, richtig, versuche, loesung) => {
+      (falsch, richtig, versuche, loesung, schnell) => {
         // A failed log line only costs this word its place in the list; writing goes on.
-        schreibenFehler(id, falsch, richtig, versuche, loesung).then(
+        schreibenFehler(id, falsch, richtig, versuche, loesung, schnell).then(
           () => setFehlerZahl((n) => n + 1),
           () => {},
         );
@@ -110,6 +111,8 @@ export function SchreibSeite({ id, onZurueck, onOeffne }: Props) {
   }
 
   function waehleStufe(s: Stufe) {
+    // Only a log line (SW2); a failed one costs nothing on the page.
+    if (s === "schnell" && stufe !== "schnell") void schreibenSchnellAn(id).catch(() => {});
     setStufe(s);
     steuerung.setzeStufe(s);
   }

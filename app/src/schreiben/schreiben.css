@@ -241,6 +241,11 @@
   color: var(--ok);
   border-radius: var(--r-xs);
 }
+/* Put in by the coach itself in the stage „Schnell“ (SW2): a faint line under it, so he sees what is not his. */
+.schreib-schnell {
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 3px;
+}
 /* What the coach says above the spot: a plain note, not a button; he types the solution himself. */
 .cm-tooltip.schreib-tipp {
   pointer-events: none;

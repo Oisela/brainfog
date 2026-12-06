@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import type { UeberStand } from "./coach";
-import { STUFEN, markenText, woerterText, type Stufe } from "./stufe";
+import { COACH_STUFEN, markenText, mitSaetzen, woerterText, type Stufe } from "./stufe";
 
 interface Props {
   stufe: Stufe;
@@ -66,12 +66,17 @@ export function CoachZeile({
       <span className="coach-teil">
       <span className="coach-name">Coach</span>
       <span className="auswahl" role="group" aria-label="Stufe">
-        {STUFEN.map((s) => (
+        {COACH_STUFEN.map((s) => (
           <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)}>
             {s.titel}
           </button>
         ))}
       </span>
+      {stufe === "schnell" && (
+        <span className="klein" role="status" data-testid="coach-schnell">
+          Schnell: Der Coach verbessert selbst. <kbd>Strg</kbd>+<kbd>Z</kbd> nimmt jede Änderung zurück.
+        </span>
+      )}
       {onUeberdenken && (
         <button type="button" onClick={onUeberdenken} disabled={ueber?.laeuft} data-testid="coach-ueberdenken">
           {ueber?.laeuft ? "Überdenken …" : "Überdenken"}
@@ -96,12 +101,12 @@ export function CoachZeile({
           <span>
             <b className="schreib-falsch">abc</b> Rechtschreibung
           </span>
-          {(stufe === "saetze" || arten.has("zeichen")) && (
+          {(mitSaetzen(stufe) || arten.has("zeichen")) && (
             <span>
               <b className="schreib-zeichen">abc</b> Satzzeichen
             </span>
           )}
-          {(stufe === "saetze" || arten.has("grammatik")) && (
+          {(mitSaetzen(stufe) || arten.has("grammatik")) && (
             <span>
               <b className="schreib-grammatik">abc</b> Grammatik
             </span>

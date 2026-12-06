@@ -488,6 +488,24 @@ pub fn unberuehrt_setzen_von(
     })
 }
 
+/// FX3: sets the cut-out of part `nr` to the frame he drew on page `seite` of the exam's PDF;
+/// gives back the part's new `link`.
+pub fn ausschnitt_setzen_von(
+    state: &AppState,
+    pruefung_id: &str,
+    nr: &str,
+    seite: u32,
+    bereich: lern_core::buehne::Bereich,
+) -> Result<String, String> {
+    let id = parse_id(pruefung_id)?;
+    with_vault_text(state, |v| {
+        let g = uebersicht::finde_pruefung(v, id)
+            .map_err(core_err)?
+            .ok_or("Diese Prüfung gibt es nicht.")?;
+        altpruefung::setze_ausschnitt(&g.datei, nr, seite, bereich).map_err(core_err)
+    })
+}
+
 /// Sets or removes the exam date of a subject (ISO date, empty for none).
 pub fn pruefungsdatum_setzen_von(
     state: &AppState,
@@ -1251,6 +1269,17 @@ async fn unberuehrt_setzen(
 }
 
 #[tauri::command]
+async fn ausschnitt_setzen(
+    state: State<'_, AppState>,
+    pruefung_id: String,
+    nr: String,
+    seite: u32,
+    bereich: lern_core::buehne::Bereich,
+) -> Result<String, String> {
+    ausschnitt_setzen_von(&state, &pruefung_id, &nr, seite, bereich)
+}
+
+#[tauri::command]
 async fn pruefungsdatum_setzen(
     state: State<'_, AppState>,
     fach_id: String,
@@ -1956,6 +1985,7 @@ pub fn run() {
             wirkungen,
             altpruefungen,
             unberuehrt_setzen,
+            ausschnitt_setzen,
             pruefungsdatum_setzen,
             titel_setzen,
             notiz::notiz_lesen,
@@ -2089,6 +2119,7 @@ pub fn run() {
             schreiben_auftrag::schreiben_ueben,
             schreiben_auftrag::schreiben_fehler,
             schreiben_auftrag::schreiben_wort_vorschlag,
+            schreiben_auftrag::schreiben_schnell_an,
             schreiben_auftrag::schreiben_punkte_vorschlagen,
             notizen::notiz_seite_lesen,
             notizen::notiz_seite_anlegen,
@@ -2245,6 +2276,7 @@ pub fn run() {
             wiederholen::karte_bewerten,
             wiederholen::karte_mc_bewerten,
             wiederholen::karte_eintippen,
+            wiederholen::karte_eintippen_korrigieren,
             wiederholen::karten_stimme_naechste,
             wiederholen::karten_stimme_bewerten,
             wiederholen::karten_stimme_wort,
