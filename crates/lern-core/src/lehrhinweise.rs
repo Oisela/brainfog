@@ -102,7 +102,7 @@ pub fn hakte_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
 pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
     use serde_json::Value;
     use std::collections::HashMap;
-    let Ok(ereignisse) = protokoll::lesen(vault, None) else {
+    let Ok(ereignisse) = protokoll::lesen_ref(vault, None) else {
         return HashMap::new();
     };
     // Per whiteboard: the topic of its latest plan and the point it is at.
@@ -113,7 +113,7 @@ pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
         let t = DateTime::parse_from_rfc3339(t).ok()?;
         Some(t.format("%-d. %-m.").to_string())
     };
-    for e in &ereignisse {
+    for e in ereignisse.iter() {
         let Some(brett) = e.get("brett").and_then(Value::as_str) else {
             continue;
         };
@@ -375,7 +375,7 @@ fn geplant_zeile(vault: &Vault, heute: chrono::NaiveDate, thema: Id) -> Option<S
 /// `Text (7. 12.)`; `None` if it saw nothing.
 fn beobachtet_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
     use serde_json::Value;
-    let ereignisse = protokoll::lesen(vault, None).ok()?;
+    let ereignisse = protokoll::lesen_ref(vault, None).ok()?;
     let gesehen: Vec<String> = ereignisse
         .iter()
         .filter(|e| e.get("art").and_then(Value::as_str) == Some(protokoll::ART_BEOBACHTUNG))
