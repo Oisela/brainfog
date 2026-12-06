@@ -1,4 +1,31 @@
 {
+  "0.8.26": [
+    {
+      "id": "app-schneller",
+      "titel": "App und Tutor schneller",
+      "satz": "Home, Themen-Tabellen und Logs laden viel schneller, und der Tutor bekommt nur die Werkzeuge, die er gerade braucht."
+    },
+    {
+      "id": "tutor-hintergrund",
+      "titel": "Tutor bereitet im Hintergrund vor",
+      "satz": "Bei größeren Fragen redet der freie Tutor weiter, oben steht „bereitet vor“, bis die Kacheln da sind."
+    },
+    {
+      "id": "viele-kacheln",
+      "titel": "Viele Kacheln flüssig",
+      "satz": "Kacheln weit draußen oder außer Sicht werden zu leichten Kästen, das Brett bleibt auch mit 300 Kacheln flüssig."
+    },
+    {
+      "id": "stimme-kette",
+      "titel": "Stimme zum Vorlesen wählbar",
+      "satz": "Unter Einstellungen › Sprache wählst du die Vorlese-Stimme je Sprache, mit Probe."
+    },
+    {
+      "id": "schreib-taste",
+      "titel": "Schreib-Coach: Wort per Taste verschieben",
+      "satz": "Im Schreib-Coach springt ein Wort mit einer Taste an die richtige Stelle."
+    }
+  ],
   "0.8.25": [
     {
       "id": "lektion-weg",
