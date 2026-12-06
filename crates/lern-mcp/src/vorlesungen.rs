@@ -5,7 +5,7 @@
 //! Ticking a marker off is the one write: a log line, never a card, a level or a file.
 
 use lern_core::objekte::{self, Typ};
-use lern_core::vorlesung::{self, zeit, Marker, Vorlesung};
+use lern_core::vorlesung::{self, aufarbeiten, zeit, Marker, Vorlesung};
 use lern_core::{bruecke::SpurNeu, Id};
 use serde_json::{json, Value};
 
@@ -194,6 +194,71 @@ impl Werkzeuge {
         )
     }
 
+    /// VL11: where he stands in a lecture he works through: the open markers in order with their
+    /// section and cards, and how many new cards the day still allows.
+    pub fn vorlesung_stand(
+        &self,
+        vorlesung: &str,
+        fach: Option<&str>,
+        tag: chrono::NaiveDate,
+    ) -> ToolResult {
+        let v = self.vorlesung_finden(vorlesung, fach)?;
+        let st = aufarbeiten::stand(&self.vault, &v, tag).map_err(fehler("Stand"))?;
+        let offen: Vec<Value> = st
+            .offen
+            .iter()
+            .map(|o| {
+                let mut m = marker_json(&o.marker);
+                m["abschnitt"] = json!(o.abschnitt + 1);
+                m["abschnitt_titel"] =
+                    json!(v.abschnitte.get(o.abschnitt).and_then(|a| a.titel.clone()));
+                m["karten"] = json!(o.karten);
+                m
+            })
+            .collect();
+        pretty(&json!({
+            "vorlesung": v.id.to_string(),
+            "titel": v.titel,
+            "noch_heute": st.noch_heute,
+            "start": aufarbeiten::startkachel(&self.vault, &v).map_err(fehler("Startkachel"))?,
+            "erledigt": st.erledigt,
+            "offen": offen,
+            "hinweis": "Der erste offene Marker ist der nächste. Hake ihn erst mit `marker_erledigen` ab, wenn er zufrieden ist; hört er auf, bleibt er offen und morgen steht er hier wieder oben.",
+        }))
+    }
+
+    /// VL11: a card for an open marker. The code holds the limits and looks for doubles.
+    pub fn vorlesung_karte(&self, e: &Value, w: &Wunsch, tag: chrono::NaiveDate) -> ToolResult {
+        let text = |k: &str| e[k].as_str().ok_or(format!("Fehler: `{k}` fehlt."));
+        let art = text("art")?;
+        if !matches!(art, "formel" | "mc") {
+            return Err("Fehler: `art` ist `formel` oder `mc`.".into());
+        }
+        let v = self.vorlesung_finden(text("vorlesung")?, None)?;
+        let markers = vorlesung::marker(&self.vault, v.id).map_err(fehler("Marker"))?;
+        let m = marker_finden(&markers, text("marker")?)?;
+        let neu = lern_core::karten::NeueKarte {
+            art: art.to_string(),
+            thema: text("thema")?.to_string(),
+            frage: text("frage")?.to_string(),
+            loesung: Some(text("loesung")?.to_string()),
+            ..lern_core::karten::NeueKarte::default()
+        };
+        self.schreiben_frei(w)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        let a = aufarbeiten::karte_anlegen(&self.vault, &v, m.id, &neu, tag)
+            .map_err(|f| format!("Fehler: {f}"))?;
+        pretty(&json!({
+            "gespeichert": true,
+            "id": a.karte.to_string(),
+            "noch_heute": a.noch_heute,
+            "noch_am_marker": a.noch_am_marker,
+        }))
+    }
+
     /// Ticks a marker off (or back on): one log line, nothing else changes.
     pub fn marker_erledigen(
         &self,
@@ -336,6 +401,48 @@ mod tests {
             vorlesung::marker_setzen(&w.vault, v.id, Was::NichtVerstanden, 1810, "Warum?").unwrap();
         let b = vorlesung::marker_setzen(&w.vault, v.id, Was::Todo, 3000, "Blatt lesen").unwrap();
         (v, vec![a, b])
+    }
+
+    /// VL11: the stand names the open markers and the cards left today; a card for a marker is
+    /// written, counted and not made twice; a dry run writes nothing.
+    #[test]
+    fn working_a_lecture_through_counts_cards_and_keeps_the_stand() {
+        let (_d, w) = beispiel();
+        let (v, m) = mit_vorlesung(&w);
+        let tag: chrono::NaiveDate = "2026-12-06".parse().unwrap();
+        let st = parse(&w.vorlesung_stand("VO 01", None, tag).unwrap());
+        assert_eq!(
+            (
+                st["noch_heute"].clone(),
+                st["offen"].as_array().unwrap().len()
+            ),
+            (5.into(), 2)
+        );
+        assert_eq!(st["offen"][0]["id"], m[0].id.to_string());
+        let karte = |frage: &str, trocken: bool| {
+            w.vorlesung_karte(
+                &json!({
+                    "vorlesung": v.id.to_string(), "marker": m[0].id.to_string(), "art": "formel",
+                    "thema": crate::testhilfe::THEMA, "frage": frage, "loesung": "$a=b$",
+                }),
+                &wunsch(trocken),
+                tag,
+            )
+        };
+        let trocken = parse(&karte("Wie lautet die Bewegungsgleichung der Masse?", true).unwrap());
+        assert_eq!(trocken["gespeichert"], false);
+        let echt = parse(&karte("Wie lautet die Bewegungsgleichung der Masse?", false).unwrap());
+        assert_eq!(
+            (echt["noch_heute"].clone(), echt["noch_am_marker"].clone()),
+            (4.into(), 1.into())
+        );
+        let doppelt = karte("Bewegungsgleichung der Masse: wie lautet sie?", false).unwrap_err();
+        assert!(doppelt.contains("gibt es schon"), "{doppelt}");
+        let st = parse(&w.vorlesung_stand("VO 01", None, tag).unwrap());
+        assert_eq!(
+            (st["noch_heute"].clone(), st["offen"][0]["karten"].clone()),
+            (4.into(), 1.into())
+        );
     }
 
     #[test]

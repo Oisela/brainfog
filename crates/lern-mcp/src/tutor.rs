@@ -965,6 +965,9 @@ impl TutorKasten {
                 e["erledigt"].as_bool(),
                 &wunsch,
             ),
+            "vorlesung_karte" => {
+                w.vorlesung_karte(e, &wunsch, lern_core::heute::lerntag(self.jetzt))
+            }
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
             "beleg_melden" => {
@@ -1074,6 +1077,11 @@ impl TutorKasten {
                     sekunde.as_deref(),
                 )
             }
+            "vorlesung_stand" => self.w.vorlesung_stand(
+                s("vorlesung").ok_or("Fehler: `vorlesung` fehlt.")?,
+                s("fach"),
+                lern_core::heute::lerntag(self.jetzt),
+            ),
             "dateien_ordner" => self.w.dateien_ordner(s("ordner")),
             "datei_finden" => self
                 .w
@@ -1128,6 +1136,7 @@ impl TutorKasten {
             | "tutor_beobachtung"
             | "vorlesung_heute"
             | "marker_erledigen"
+            | "vorlesung_karte"
             | "anleitung_aendern"
             | "anleitung_zurueck"
             | "beleg_melden"

@@ -1,0 +1,245 @@
+//! Recording a lecture (VL3): as long as it takes, written to disk while it runs. A thread of its
+//! own takes the microphone's samples every half second and hands them to `lern_core`, which
+//! writes the FLAC file; so the recording goes on whatever page is open, and a crash costs a
+//! second at most. The lecture (and its ID) is made in the vault at the start, the sound lies in
+//! the app's data folder and goes after seven days. No text here: that is VL4.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+#[cfg(feature = "sprache")]
+use std::time::Duration;
+
+use chrono::Utc;
+use lern_core::vorlesung::{self, ton, Vorlesung};
+use lern_core::Id;
+use serde::Serialize;
+use tauri::State;
+
+use crate::sicherung::daten_ordner;
+use crate::{aktueller_vault, AppState};
+
+/// Half a second: the clock moves in seconds, and the microphone's buffer holds ten minutes, so a
+/// late round loses nothing.
+#[cfg(feature = "sprache")]
+const TAKT: Duration = Duration::from_millis(500);
+const KEINE: &str = "Es läuft keine Vorlesungsaufnahme.";
+
+type Ergebnis = lern_core::Result<(PathBuf, u32)>;
+
+struct Laufend {
+    vorlesung: Vorlesung,
+    steuerung: Arc<ton::Steuerung>,
+    faden: JoinHandle<Ergebnis>,
+}
+
+#[derive(Default)]
+pub struct VorlesungState {
+    laufend: Mutex<Option<Laufend>>,
+}
+
+fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the status bar shows.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AufnahmeStand {
+    pub id: String,
+    pub titel: String,
+    pub sekunden: u32,
+    pub pausiert: bool,
+    /// The thread ended on its own (a full disk, say): stopping says why.
+    pub abgebrochen: bool,
+}
+
+impl Laufend {
+    fn stand(&self) -> AufnahmeStand {
+        AufnahmeStand {
+            id: self.vorlesung.id.to_string(),
+            titel: self.vorlesung.titel.clone(),
+            sekunden: self.steuerung.sekunden(),
+            pausiert: self.steuerung.pausiert(),
+            abgebrochen: self.faden.is_finished(),
+        }
+    }
+}
+
+fn ton_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(vorlesung::ton_ordner(&daten_ordner(app)?))
+}
+
+/// Deletes sound older than seven days below `app_daten`.
+pub fn aufraeumen_in(app_daten: &Path, jetzt: chrono::DateTime<Utc>) -> Result<(), String> {
+    vorlesung::ton_aufraeumen(&vorlesung::ton_ordner(app_daten), jetzt)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// At the start of the app: old sound goes even if nothing is recorded for weeks.
+pub fn beim_start(app: &tauri::AppHandle) {
+    if let Ok(daten) = daten_ordner(app) {
+        if let Err(e) = aufraeumen_in(&daten, Utc::now()) {
+            eprintln!("Vorlesungston aufräumen: {e}");
+        }
+    }
+}
+
+/// Starts recording a lecture of `fach` from the microphone.
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn vorlesung_aufnahme_start(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    sprache: State<'_, crate::sprache::SpracheState>,
+    state: State<'_, VorlesungState>,
+    fach: String,
+) -> Result<AufnahmeStand, String> {
+    let vault = aktueller_vault(&app_state)?;
+    let ordner = ton_ordner(&app)?;
+    let mut laufend = sperre(&state.laufend);
+    if laufend.is_some() {
+        return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
+    }
+    // The microphone first: if it fails, nothing is left in the vault.
+    let mut aufnahme = sprache.mikrofon.starte()?;
+    let heute = chrono::Local::now().date_naive();
+    let v = vorlesung::aufnahme_beginnen(&vault, &fach, vorlesung::Quelle::Mikro, heute)
+        .map_err(|e| e.to_string())?;
+    let schreiber = ton::TonSchreiber::neu(&ordner, v.id).map_err(|e| e.to_string())?;
+    let steuerung = Arc::new(ton::Steuerung::default());
+    let faden = std::thread::spawn({
+        let steuerung = Arc::clone(&steuerung);
+        move || {
+            ton::aufnehmen(schreiber, &steuerung, TAKT, || {
+                let a = aufnahme.nimm();
+                lern_sprache::audio::auf_16k(&a.mono, a.rate)
+            })
+        }
+    });
+    let l = Laufend {
+        vorlesung: v,
+        steuerung,
+        faden,
+    };
+    let stand = l.stand();
+    *laufend = Some(l);
+    Ok(stand)
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn vorlesung_aufnahme_start(_fach: String) -> Result<AufnahmeStand, String> {
+    Err(crate::sprache::NICHT_EINGEBAUT.to_string())
+}
+
+#[tauri::command]
+pub fn vorlesung_aufnahme_stand(state: State<'_, VorlesungState>) -> Option<AufnahmeStand> {
+    sperre(&state.laufend).as_ref().map(Laufend::stand)
+}
+
+/// Pause (`an: true`) or go on. What is said during a pause is not recorded.
+#[tauri::command]
+pub fn vorlesung_aufnahme_pause(
+    state: State<'_, VorlesungState>,
+    an: bool,
+) -> Result<AufnahmeStand, String> {
+    let laufend = sperre(&state.laufend);
+    let l = laufend.as_ref().ok_or(KEINE)?;
+    l.steuerung.pause(an);
+    Ok(l.stand())
+}
+
+/// Ends the recording: the sound is finished, its length goes into the lecture, old sound goes.
+#[tauri::command]
+pub async fn vorlesung_aufnahme_stopp(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    state: State<'_, VorlesungState>,
+) -> Result<Vorlesung, String> {
+    let l = sperre(&state.laufend).take().ok_or(KEINE)?;
+    l.steuerung.stopp();
+    let (_, sekunden) = tauri::async_runtime::spawn_blocking(move || l.faden.join())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "Die Aufnahme ist abgestürzt. Beim nächsten Start lässt sie sich retten.")?
+        .map_err(|e| e.to_string())?;
+    let vault = aktueller_vault(&app_state)?;
+    vorlesung::aufnahme_abschliessen(
+        &vault,
+        &ton_ordner(&app)?,
+        l.vorlesung.id,
+        sekunden,
+        Utc::now(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// A recording a crash left behind.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Angefangen {
+    pub id: String,
+    /// The lecture's title, if it is still in this vault.
+    pub titel: Option<String>,
+}
+
+/// The recordings a crash left behind, without the one running now.
+#[tauri::command]
+pub fn vorlesung_angefangene(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    state: State<'_, VorlesungState>,
+) -> Result<Vec<Angefangen>, String> {
+    let laeuft = sperre(&state.laufend).as_ref().map(|l| l.vorlesung.id);
+    let vault = aktueller_vault(&app_state)?;
+    let mut out = Vec::new();
+    for id in ton::angefangene(&ton_ordner(&app)?).map_err(|e| e.to_string())? {
+        if Some(id) == laeuft {
+            continue;
+        }
+        let titel = vorlesung::finden(&vault, id)
+            .map_err(|e| e.to_string())?
+            .map(|(_, v)| v.titel);
+        out.push(Angefangen {
+            id: id.to_string(),
+            titel,
+        });
+    }
+    Ok(out)
+}
+
+/// Keeps what a crashed recording wrote and closes its lecture.
+#[tauri::command]
+pub fn vorlesung_retten(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    state: State<'_, VorlesungState>,
+    id: String,
+) -> Result<Option<Vorlesung>, String> {
+    let id: Id = id.parse().map_err(|_| "Keine gültige ID.".to_string())?;
+    if sperre(&state.laufend).as_ref().map(|l| l.vorlesung.id) == Some(id) {
+        return Err("Diese Aufnahme läuft noch.".into());
+    }
+    let vault = aktueller_vault(&app_state)?;
+    vorlesung::aufnahme_retten(&vault, &ton_ordner(&app)?, id, Utc::now())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beim_start_geht_alter_ton() {
+        let daten = tempfile::tempdir().unwrap();
+        let ordner = vorlesung::ton_ordner(daten.path());
+        std::fs::create_dir_all(&ordner).unwrap();
+        let jetzt = Utc::now();
+        let alt = vorlesung::ton_pfad(&ordner, Id::from_parts(1, 1), "flac");
+        let neu = vorlesung::ton_pfad(&ordner, Id::new(), "flac");
+        std::fs::write(&alt, b"x").unwrap();
+        std::fs::write(&neu, b"x").unwrap();
+        aufraeumen_in(daten.path(), jetzt).unwrap();
+        assert!(!alt.exists() && neu.exists());
+    }
+}

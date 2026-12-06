@@ -640,6 +640,10 @@ export async function planWeiter(brett: string, api: BrettApi = tauriBrettApi): 
     }
     let gerufen = false;
     let nochmal = wieder.has(brett);
+    // A restart loses the playing in memory; the plan still knows its sections, so take them up
+    // again as „Von hier weiter“ does, instead of asking the model for what is ready (FX1, B2).
+    const st = plan.stand(brett);
+    if (st?.abschnitte && !abspiele.has(brett)) await ladeAbspiel(brett, st.abschnitte, st.schritte.length, st.abspiel_bis);
     if (abspiele.has(brett) && !nochmal) {
       const r = await abspielWeiter(brett, api);
       if (r === "gespielt") return;

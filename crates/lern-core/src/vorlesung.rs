@@ -21,6 +21,8 @@ use crate::lektion::Befund;
 use crate::log::{self, Event};
 use crate::{uebersicht, Id, Vault};
 
+pub mod ton;
+
 /// Value of `typ` in the frontmatter.
 pub const TYP: &str = "vorlesung";
 /// Folder below the subject's folder.
@@ -308,6 +310,97 @@ pub fn schreiben(vault: &Vault, v: &Vorlesung) -> Result<PathBuf> {
     Ok(pfad)
 }
 
+/// Finds a lecture by ID in any subject.
+pub fn finden(vault: &Vault, id: Id) -> Result<Option<(PathBuf, Vorlesung)>> {
+    let faecher = vault.path("faecher");
+    let eintraege = match std::fs::read_dir(&faecher) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(&faecher)(e)),
+    };
+    for fach_dir in eintraege.filter_map(|e| e.ok().map(|e| e.path())) {
+        let datei = fach_dir.join(ORDNER).join(format!("{id}.md"));
+        if let Ok(v) = frontmatter::read(&datei)
+            .map_err(|e| e.to_string())
+            .and_then(|d| Vorlesung::aus_dokument(&d))
+        {
+            return Ok(Some((datei, v)));
+        }
+    }
+    Ok(None)
+}
+
+/// The lecture of a recording that starts now: its ID is made here, so the seven days of the
+/// sound count from the start, and markers set during the recording already have their lecture.
+/// Number and title are the suggestion; the length follows with [`aufnahme_beenden`].
+pub fn aufnahme_beginnen(
+    vault: &Vault,
+    fach: &str,
+    quelle: Quelle,
+    datum: NaiveDate,
+) -> Result<Vorlesung> {
+    let (nummer, titel) = vorschlag(vault, fach, datum)?;
+    let v = Vorlesung {
+        id: Id::new(),
+        fach: fach.to_string(),
+        titel,
+        nummer,
+        datum,
+        dauer: 0,
+        quelle,
+        modell: None,
+        stuecke: Vec::new(),
+        abschnitte: Vec::new(),
+        kandidaten: Vec::new(),
+    };
+    schreiben(vault, &v)?;
+    Ok(v)
+}
+
+/// Puts the length of the finished (or rescued) recording into its lecture.
+pub fn aufnahme_beenden(vault: &Vault, id: Id, dauer: u32) -> Result<Vorlesung> {
+    let (_, mut v) =
+        finden(vault, id)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht mehr."))?;
+    v.dauer = v.dauer.max(dauer);
+    schreiben(vault, &v)?;
+    Ok(v)
+}
+
+/// Folder of the lecture sound inside the app's data folder (never inside the vault).
+pub fn ton_ordner(app_daten: &Path) -> PathBuf {
+    app_daten.join(ORDNER)
+}
+
+/// After a recording stopped: its length goes into the lecture, and sound older than
+/// [`TON_TAGE`] goes, so the folder is tidied after every recording, not only at the start.
+pub fn aufnahme_abschliessen(
+    vault: &Vault,
+    ton: &Path,
+    id: Id,
+    sekunden: u32,
+    jetzt: DateTime<Utc>,
+) -> Result<Vorlesung> {
+    let v = aufnahme_beenden(vault, id, sekunden)?;
+    ton_aufraeumen(ton, jetzt)?;
+    Ok(v)
+}
+
+/// Finishes the sound a crash left behind and closes its lecture like [`aufnahme_abschliessen`].
+/// A lecture deleted meanwhile leaves just the sound, which goes with the seven days.
+pub fn aufnahme_retten(
+    vault: &Vault,
+    ton: &Path,
+    id: Id,
+    jetzt: DateTime<Utc>,
+) -> Result<Option<Vorlesung>> {
+    let (_, sekunden) = ton::retten(ton, id)?;
+    if finden(vault, id)?.is_none() {
+        ton_aufraeumen(ton, jetzt)?;
+        return Ok(None);
+    }
+    aufnahme_abschliessen(vault, ton, id, sekunden, jetzt).map(Some)
+}
+
 /// What a marker says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -546,6 +639,7 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
 }
 
 pub mod abschnitte;
+pub mod aufarbeiten;
 
 #[cfg(test)]
 mod tests;

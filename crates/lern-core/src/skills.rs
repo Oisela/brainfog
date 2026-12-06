@@ -25,6 +25,9 @@ pub const UEBUNGSBLATT: &str = include_str!("skills/uebungsblatt.md");
 /// How the tutor leads through a mock exam (Paket 8): exam mode alone, then going through it.
 /// Only exams that are not kept back. Sent like [`UEBUNGSBLATT`]; a change bumps `frei` too.
 pub const PROBEPRUEFUNG: &str = include_str!("skills/probepruefung.md");
+/// How the tutor works a lecture through (VL11): sections as tiles, markers by kind, cards with
+/// the limits the code holds. Sent like [`PROBEPRUEFUNG`]; a change bumps `frei` too.
+pub const VORLESUNG_ABLAUF: &str = include_str!("skills/vorlesung-ablauf.md");
 /// How the tutor works on the whiteboard of the page „Tutor“ (0.6, K5): blocks, „zeig mir das
 /// schnell“, questions in between, „soll ich mir das merken?“. Only for the app's tutor, the
 /// bridge has no `brett_block`; a change here bumps `version` of `skills/frei.md` as well.
@@ -63,6 +66,7 @@ const DATEIEN: &[&str] = &[
     include_str!("skills/uebung-skill.md"),
     include_str!("skills/probepruefung-skill.md"),
     include_str!("skills/kachel-vorlagen.md"),
+    include_str!("skills/vorlesung-aufarbeiten.md"),
 ];
 
 /// In front of where the learner is, the one part of the system text that changes from question
@@ -85,6 +89,7 @@ pub const FREI: &[&str] = &[
     "uebung",
     "probepruefung",
     "kachel-vorlagen",
+    "vorlesung-aufarbeiten",
 ];
 
 /// Skills a turn of the conversation gets only where it is (PA3): every tool is text the model
@@ -92,6 +97,7 @@ pub const FREI: &[&str] = &[
 /// with `faehigkeit_holen` if the place did not bring it.
 pub const NACHLADBAR: &[&str] = &[
     "kachel-vorlagen",
+    "vorlesung-aufarbeiten",
     "app-hilfe",
     "uebung",
     "probepruefung",
@@ -119,7 +125,7 @@ pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
         .copied()
         .filter(|n| match *n {
             "uebung" => lage.uebung,
-            "probepruefung" | "erklaerung" | "kachel-vorlagen" => false,
+            "probepruefung" | "erklaerung" | "kachel-vorlagen" | "vorlesung-aufarbeiten" => false,
             // PA10: on the board he rarely asks how the app works.
             "plan" | "schreiben-helfen" | "entwurf" | "app-hilfe" => !auf_brett,
             _ => true,
@@ -210,6 +216,7 @@ pub fn geholt(name: &str) -> Option<(Skill, String)> {
     let dazu = match name {
         "uebung" => UEBUNGSBLATT.trim().to_string(),
         "probepruefung" => PROBEPRUEFUNG.trim().to_string(),
+        "vorlesung-aufarbeiten" => VORLESUNG_ABLAUF.trim().to_string(),
         "kachel-vorlagen" => vorlagen_text().trim().to_string(),
         _ => String::new(),
     };
@@ -279,6 +286,7 @@ mod merken;
 mod plan;
 mod schreiben;
 mod uebung;
+mod vorlesung;
 mod vorschlagen;
 mod zeigen;
 mod zettel;
@@ -296,6 +304,7 @@ const GRUPPEN: &[&[Werkzeug]] = &[
     lektion::WERKZEUGE,
     merken::WERKZEUGE,
     uebung::WERKZEUGE,
+    vorlesung::WERKZEUGE,
     abschliessen::WERKZEUGE,
     vorschlagen::WERKZEUGE,
     zettel::WERKZEUGE,
@@ -436,6 +445,10 @@ pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> S
         if skills.iter().any(|s| s.name == "uebung") {
             t.push_str("\n\n# Übungsblatt\n\n");
             t.push_str(UEBUNGSBLATT.trim());
+        }
+        if skills.iter().any(|s| s.name == "vorlesung-aufarbeiten") {
+            t.push_str("\n\n# Vorlesung aufarbeiten\n\n");
+            t.push_str(VORLESUNG_ABLAUF.trim());
         }
         if skills.iter().any(|s| s.name == "probepruefung") {
             t.push_str("\n\n# Probeprüfung\n\n");
@@ -714,6 +727,7 @@ mod tests {
                         "tutor_beobachtung",
                         "vorlesung_heute",
                         "marker_erledigen",
+                        "vorlesung_karte",
                         "anleitung_aendern",
                         "anleitung_zurueck",
                         "beleg_melden",
@@ -1157,7 +1171,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 44);
+        assert_eq!(waehle(&["frei"])[0].version, 45);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
@@ -1422,6 +1436,22 @@ mod tests {
     /// VL10 added `vorlesungen`, `vorlesung_lesen` and `marker_erledigen` (about 130 tokens).
     /// KW12 added `vorlesung_heute` (about 130 tokens).
     const GRENZE_BRETT: usize = 16_800;
+
+    /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
+    /// tools of the code's limits come with it.
+    #[test]
+    fn the_lecture_flow_is_fetched_with_its_text_and_tools() {
+        let (_, text) = geholt("vorlesung-aufarbeiten").unwrap();
+        assert!(text.contains("noch N heute") && text.contains("Auswendig-Paket"));
+        let n: Vec<&str> = werkzeuge_von(&waehle(&["vorlesung-aufarbeiten"]))
+            .iter()
+            .map(|w| w.name)
+            .collect();
+        for w in ["vorlesung_stand", "vorlesung_karte", "marker_erledigen"] {
+            assert!(n.contains(&w), "{w}: {n:?}");
+        }
+        assert!(!system_text(&waehle(&["frei"]), "").contains("Auswendig-Paket"));
+    }
 
     #[test]
     fn a_place_leaves_out_only_what_can_be_fetched() {

@@ -205,6 +205,11 @@ export function vorlesungHeute(): Promise<VorlesungHeute> {
   return invoke<VorlesungHeute>("vorlesung_heute");
 }
 
+/** How many forgotten topics the core has for tonight, 0 for none (KW14, FX1 B5). */
+export function vergessenAnzahl(): Promise<number> {
+  return invoke<number>("vergessen_anzahl");
+}
+
 export function abendVorschau(): Promise<AbendCheckout> {
   return invoke<AbendCheckout>("abend_vorschau");
 }

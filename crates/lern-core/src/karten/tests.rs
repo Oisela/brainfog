@@ -955,11 +955,12 @@ fn the_end_of_a_round_says_how_long_the_cards_hold() {
     let w = sitzung_beenden(&f.v, &s, um("2026-10-30", "10:02"))
         .unwrap()
         .unwrap();
-    let erwartet = SitzungsWirkung {
-        karten: 3,
-        haelt_tage: 2,
-    };
-    assert_eq!(w, erwartet);
+    // UI6: two known, one not; the topic of that one is what caught.
+    assert_eq!(
+        (w.karten, w.haelt_tage, w.gewusst, w.muehe, w.nicht_gewusst),
+        (3, 2, 2, 0, 1)
+    );
+    assert_eq!(w.hakte.len(), 1, "{:?}", w.hakte);
 
     let leer = sitzung_starten(&f.v, um("2026-10-30", "11:00")).unwrap();
     let w = sitzung_beenden(&f.v, &leer, um("2026-10-30", "11:00")).unwrap();

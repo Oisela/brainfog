@@ -33,7 +33,7 @@ function kern(karten: StimmeKarte[]) {
   const api: KartenStimmeApi = {
     wort: vi.fn(async (text) => woerter[text.toLowerCase()] ?? { art: "unklar" }),
     naechste: vi.fn(async (_s, beenden) =>
-      beenden ? runde(null, { wirkung: { karten: bewertet.length, haelt_tage: 21 } }) : runde(offen.shift() ?? null),
+      beenden ? runde(null, { wirkung: { karten: bewertet.length, haelt_tage: 21, gewusst: bewertet.length, muehe: 0, nicht_gewusst: 0, hakte: [] } }) : runde(offen.shift() ?? null),
     ),
     bewerten: vi.fn(async (_s, k, note) => {
       bewertet.push([k, note]);

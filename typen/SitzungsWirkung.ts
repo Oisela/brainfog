@@ -7,4 +7,12 @@ export type SitzungsWirkung = { karten: number,
 /**
  * Median of the days the cards hold now, at their target retention.
  */
-haelt_tage: number, };
+haelt_tage: number, 
+/**
+ * UI6: how the round went, by the last grade of each card in it: 3 or 4, 2, 1.
+ */
+gewusst: number, muehe: number, nicht_gewusst: number, 
+/**
+ * The topics of the cards that were not known, each once, at most [`MAX_HAKTE`].
+ */
+hakte: Array<string>, };

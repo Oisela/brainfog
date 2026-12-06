@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readFileSync } from "node:fs";
 import {
+  abspiel,
   istVorschlag,
   lektionFenster,
   plan,
@@ -101,6 +102,7 @@ beforeEach(() => {
     return a ? a((args ?? {}) as Record<string, unknown>) : undefined;
   });
   plan.leere();
+  abspiel.leere();
   tutorBrett.setze(null);
   lektionFenster.schliesse();
 });
@@ -1030,6 +1032,24 @@ describe("Weiter in einem Plan (0.7, A5)", () => {
     expect(aufrufe("tutor_lektion_weiter")[2].nochmal).toBe(false);
     fertig(ergebnis("Weiter."));
     await dritter;
+  });
+
+  it("after a restart „Weiter“ plays the ready sections again instead of asking the model (FX1, B2)", async () => {
+    // The plan remembers its sections; the playing in memory is gone, as after a restart.
+    befehle.tutor_lektion_stand = () => ({ ...planStand(), abschnitte: "AB1" });
+    const drehbuch = [{ satz: "Die Gaußsche Glocke.", befehle: [{ schritt: 1 }] }];
+    befehle.erklaer_abschnitte = () => [1, 2].map((punkt) => ({ punkt, tafel: "TAFEL1", fragen: [], formeln: [], drehbuch }));
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 2, abschnitte: [1, 2].map((punkt) => ({ punkt, bereit: true })) });
+    befehle.tutor_lektion_abschnitt = () => 2;
+    befehle.zettel_stand = () => null;
+    befehle.brett_lesen = () => ({ elemente: [] });
+    befehle.brett_anhaengen = () => ({ elemente: [] });
+    befehle.tutor_lektion_weiter = () => ergebnis("Das Modell.");
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    await planWeiter("B1");
+    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
+    expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
   });
 
   it("the round of the end failed after the last Weiter: the next Weiter asks for it again (A8, #643)", async () => {

@@ -73,7 +73,16 @@ Marker stehen nicht in der Datei, sondern als Zeilen im Log `sitzungen/`, nur an
 Abhaken heißt: dieselbe Zeile noch einmal anhängen, mit `erledigt: true`. Es zählt die jüngste Zeile je `marker`. Ohne `sitzung`, wie beim Leseplan.
 
 ## Ton
-Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Gerät, als `<id der Vorlesung>.<endung>`, und synchronisiert sich nie. Code löscht ihn 7 Tage nach der Aufnahme; die Zeit der Aufnahme ist die Zeit in der ID (ULID). Dateien, deren Name keine ID ist, bleiben liegen.
+Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Gerät, in `vorlesungen/`, als `<id der Vorlesung>.flac`, und synchronisiert sich nie. Code löscht ihn 7 Tage nach der Aufnahme, beim Start der App und nach jeder Aufnahme; die Zeit der Aufnahme ist die Zeit in der ID (ULID). Dateien, deren Name keine ID ist, bleiben liegen.
+
+Aufnahme (VL3): Die ID und die Datei der Vorlesung entstehen beim Start der Aufnahme, mit `dauer: 0`; beim Stopp kommt die Länge dazu. Der Ton ist FLAC, 16 kHz, mono, 16 Bit (verlustfrei, damit die Spracherkennung hört, was das Mikrofon gehört hat). Jeder Block von 4096 Proben (0,26 s) geht sofort in die Datei, die während der Aufnahme `<id>.flac.teil` heißt. Bleibt nach einem Absturz eine solche Datei liegen, bietet die App sie zum Retten an: Code behält alle ganzen Blöcke, schneidet den halben ab und benennt sie um.
 
 ## Prüfen
 `lern pruefe` liest alle Vorlesungen: Pflichtfelder, `quelle`, Fach passt zum Ordner, Nummer je Fach einmal, ID einmal, Stücke mit steigender Startsekunde bis `dauer`, `modell` sobald Text da ist, Abschnitte (siehe oben).
+
+## Aufarbeiten (VL11)
+Der Tutor arbeitet eine Vorlesung mit ihm durch (Skill `vorlesung-aufarbeiten`, per `faehigkeit_holen`). Der Code hält, was nicht vom Modell abhängen darf (`vorlesung::aufarbeiten`):
+
+- **Plan:** ein Schritt je Abschnitt (`plan`, `plan_text`), also eine große Kachel je Abschnitt auf dem Weg, die kommenden gestrichelt. Ohne Abschnitte ein Schritt.
+- **Stand:** aus den Markern und dem Log, nichts gespeichert. Ein Marker bleibt offen, bis er mit `marker_erledigen` abgehakt wird; am nächsten Tag steht der erste offene oben. Ein Marker hängt im Abschnitt, in dem seine Sekunde liegt.
+- **Karten:** höchstens 5 neue am Tag über alle Vorlesungen, höchstens 2 je Marker, keine, die es unter dem Thema schon gibt. Jede Karte schreibt eine Zeile `{art:"vo_karte", vorlesung, marker, karte, tag}` in `sitzungen/`; daraus zählt der Code. Der Tutor hört nur „noch N heute“.

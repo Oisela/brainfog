@@ -2639,8 +2639,14 @@ pub fn kontrollkarte(
     frage: &Map<String, Value>,
 ) -> Result<Option<Karte>> {
     let feld = |k: &str| frage.get(k).and_then(Value::as_str);
-    let (Some("kontrollfrage"), Some(kachel), Some(id)) =
-        (feld("form"), feld("kachel"), feld("frage"))
+    // The tutor is told to name the tile in `nachsehen`, so that is where it usually stands.
+    let kachel = feld("kachel").or_else(|| {
+        frage
+            .get("nachsehen")
+            .and_then(|n| n.get("kachel"))
+            .and_then(Value::as_str)
+    });
+    let (Some("kontrollfrage"), Some(kachel), Some(id)) = (feld("form"), kachel, feld("frage"))
     else {
         return Ok(None);
     };
