@@ -2592,22 +2592,38 @@ pub(super) fn hauptkachel(log: &[Map<String, Value>]) -> Option<String> {
         .find_map(|s| s.get("kachel")?.as_str().map(str::to_string))
 }
 
-/// KW4: the number of the next side tile at step `schritt` of `plan`: the dot's number and a
-/// letter, counted over the side tiles of that step (2a, 2b); past `z` the letters go on in pairs.
-fn neben_nummer(log: &[Map<String, Value>], plan: &str, schritt: usize) -> String {
+/// The number a side tile at the dot (`schritt`, `teil`) carries as its base: the dot's („2“), in
+/// a lesson on chapters (KW5c) the section's, chapter and part („2.1“). Also what the lesson says
+/// he is at.
+fn kachel_nummer(l: &Lauf, schritt: usize, teil: Option<usize>) -> String {
+    let kapitel = l
+        .skizze
+        .as_ref()
+        .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen))
+        && l.schritte.get(schritt).is_some_and(|s| !s.teile.is_empty());
+    if kapitel {
+        format!("{}.{}", schritt + 1, teil.unwrap_or(0) + 1)
+    } else {
+        (schritt + 1).to_string()
+    }
+}
+
+/// KW4: the number of the next side tile under `basis` (see [`kachel_nummer`]) of `plan`: the base
+/// and a letter (2a, 2.1b), counted over the side tiles that already carry this base; past `z` the
+/// letters go on in pairs.
+fn neben_nummer(log: &[Map<String, Value>], plan: &str, basis: &str) -> String {
     let schon = log
         .iter()
         .filter(|e| {
             e.get("art").and_then(Value::as_str) == Some("wb_nebenkachel")
                 && e.get("plan").and_then(Value::as_str) == Some(plan)
-                && e.get("schritt").and_then(Value::as_u64) == Some(schritt as u64)
+                && e.get("nummer")
+                    .and_then(Value::as_str)
+                    .and_then(|n| n.strip_prefix(basis))
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_lowercase()))
         })
         .count();
-    let a = (b'a' + (schon % 26) as u8) as char;
-    match schon / 26 {
-        0 => format!("{}{a}", schritt + 1),
-        n => format!("{}{}{a}", schritt + 1, (b'a' + (n - 1) as u8) as char),
-    }
+    super::spalten::frage_nummer(basis, schon)
 }
 
 /// The events to lay a card and the `wb_nebenkachel` to write after them.
@@ -2631,7 +2647,7 @@ pub fn kontrollkarte(
     let Some(l) = laufend(vault, brett)?.filter(|l| l.ablauf != "uebung") else {
         return Ok(None);
     };
-    let Some((schritt, _)) = l.bei else {
+    let Some((schritt, teil)) = l.bei else {
         return Ok(None);
     };
     let stand = super::lesen(vault, brett)?;
@@ -2656,7 +2672,7 @@ pub fn kontrollkarte(
         "nach": karte, "farbe": "gruen", "wer": "tutor"});
     let log = protokoll::lesen(vault, Some(brett))?;
     let neben = json!({"art": "wb_nebenkachel", "brett": brett, "plan": l.plan, "schritt": schritt,
-        "kachel": karte, "sorte": "kontrollfrage", "nummer": neben_nummer(&log, &l.plan, schritt),
+        "kachel": karte, "sorte": "kontrollfrage", "nummer": neben_nummer(&log, &l.plan, &kachel_nummer(&l, schritt, teil)),
         "an": kachel});
     let objekt = |v: Value| v.as_object().cloned().unwrap_or_default();
     Ok(Some((vec![objekt(lege), objekt(linie)], objekt(neben))))
@@ -2741,29 +2757,7 @@ fn lege_neben(
     let art = |e: &Map<String, Value>, a: &str| e.get("art").and_then(Value::as_str) == Some(a);
     // KW5c: in a lesson on chapters the number is the section's, chapter and part (2.1a); else the
     // dot's (2a). The letters count the side tiles that already carry this number.
-    let basis = if l
-        .skizze
-        .as_ref()
-        .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen))
-        && !l.schritte[schritt].teile.is_empty()
-    {
-        format!("{}.{}", schritt + 1, teil.unwrap_or(0) + 1)
-    } else {
-        (schritt + 1).to_string()
-    };
-    let schon = log
-        .iter()
-        .filter(|e| {
-            art(e, "wb_nebenkachel")
-                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
-                && e.get("nummer")
-                    .and_then(Value::as_str)
-                    .and_then(|n| n.strip_prefix(basis.as_str()))
-                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_lowercase()))
-        })
-        .count();
-    // 26 side tiles at one dot are more than a board shows; past `z` the letters go on in pairs.
-    let nummer = super::spalten::frage_nummer(&basis, schon);
+    let nummer = neben_nummer(&log, &l.plan, &kachel_nummer(&l, schritt, teil));
     // Only his own question stands over a tile; a fetched one has none. KW6: a build lays the tile
     // for the question it was ordered for, not for a later one.
     let text = (sorte == "frage")
@@ -3021,7 +3015,7 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
     };
     // KW3: the number of the big tile he is at, as he says it („von der Zwei weiter“).
     let kachel = match l.ablauf.as_str() {
-        "lektion" => format!(" Er ist an Kachel {}.", s + 1),
+        "lektion" => format!(" Er ist an Kachel {}.", kachel_nummer(l, s, t)),
         _ => String::new(),
     };
     let mut auftrag = format!(
@@ -3267,7 +3261,13 @@ pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
             i + 1,
             st.schritte.len(),
             st.schritte[i].titel,
-            i + 1
+            // In a chapter the tile is the section's („2.1“), not the chapter's.
+            st.schritte[i]
+                .teile
+                .iter()
+                .find(|t| t.stand == TutorPlanStand::Aktuell)
+                .and_then(|t| t.weg.as_ref())
+                .map_or_else(|| (i + 1).to_string(), |w| w.nummer.clone())
         ),
         Some(i) => format!(
             "jetzt Schritt {} von {}: „{}“",
@@ -3306,20 +3306,7 @@ fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<
     if schritte.is_empty() {
         return Ok(aus);
     }
-    let (ordner, _) = super::finde(vault, brett)?;
-    let mut gelegt: Vec<(DateTime<FixedOffset>, String)> = super::log_zeilen(&ordner)?
-        .iter()
-        .filter_map(|z| serde_json::from_str::<Map<String, Value>>(&z.text).ok())
-        .filter(|e| e.get("art").and_then(Value::as_str) == Some("brett_lege"))
-        .filter_map(|e| {
-            Some((
-                zeit(&e)?,
-                e.get("element")?.get("id")?.as_str()?.to_string(),
-            ))
-        })
-        .collect();
-    gelegt.sort_by_key(|(t, _)| *t);
-    for (t, id) in gelegt {
+    for (t, id) in gelegt(vault, brett)? {
         // The step that ran when the tile was laid: the last begun at or before it.
         let Some(&(_, s)) = schritte.iter().rev().find(|(st, _)| *st <= t) else {
             continue;
@@ -3332,6 +3319,24 @@ fn kacheln_je_schritt(vault: &Vault, brett: &str, plan: &str) -> Result<Vec<Vec<
         }
     }
     Ok(aus)
+}
+
+/// Every tile laid on `brett` with the time it was laid, oldest first.
+fn gelegt(vault: &Vault, brett: &str) -> Result<Vec<(DateTime<FixedOffset>, String)>> {
+    let (ordner, _) = super::finde(vault, brett)?;
+    let mut gelegt: Vec<(DateTime<FixedOffset>, String)> = super::log_zeilen(&ordner)?
+        .iter()
+        .filter_map(|z| serde_json::from_str::<Map<String, Value>>(&z.text).ok())
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("brett_lege"))
+        .filter_map(|e| {
+            Some((
+                DateTime::parse_from_rfc3339(e.get("t")?.as_str()?).ok()?,
+                e.get("element")?.get("id")?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    gelegt.sort_by_key(|(t, _)| *t);
+    Ok(gelegt)
 }
 
 pub mod ab;

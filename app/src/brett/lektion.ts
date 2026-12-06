@@ -529,8 +529,10 @@ export async function ladeAbspiel(brett: string, abschnitte: string, geplant: nu
 }
 
 /** KW3: the log keeps which sections the lesson `plan` plays, so it plays them taken up again, days later too. */
-export const merkeAbspiel = (brett: string, plan: string, abschnitte: string, bis?: number) =>
-  invoke("wb_protokoll", { ereignis: { art: "wb_abspiel", brett, plan, abschnitte, ...(bis == null ? {} : { bis }) } }).catch(() => {});
+export const merkeAbspiel = (brett: string, plan: string, abschnitte: string, bis?: number, teil?: number) =>
+  invoke("wb_protokoll", {
+    ereignis: { art: "wb_abspiel", brett, plan, abschnitte, ...(bis == null ? {} : { bis }), ...(teil == null ? {} : { teil }) },
+  }).catch(() => {});
 
 /**
  * KW3: after the core moved the lesson to tile `b.nummer` (menu or his words): sections play again
@@ -570,17 +572,19 @@ export async function wegBefehl(brett: string, text: string): Promise<boolean> {
 }
 
 /**
- * KW3, „Rest neu bauen“ at tile `nummer`: its section and the later ones no longer play; the
- * model explains them anew, starting with this tile.
+ * KW3, „Rest neu bauen“ at tile `nummer` (in a chapter its section `abschnitt`, from 1): its section
+ * and the later ones no longer play; the model explains them anew, starting with this tile. The
+ * core takes the tiles laid so far from this tile on out of the way (B4), so the new ones are the
+ * main tiles and the way points to them.
  */
-export async function restNeu(brett: string, nummer: number): Promise<void> {
+export async function restNeu(brett: string, nummer: number, abschnitt?: number): Promise<void> {
   const st = plan.stand(brett);
   if (!st?.abschnitte) return;
   const bis = nummer - 1;
-  await merkeAbspiel(brett, st.plan, st.abschnitte, bis);
+  await merkeAbspiel(brett, st.plan, st.abschnitte, bis, abschnitt == null ? undefined : abschnitt - 1);
   const a = abspiele.get(brett);
   if (a) a.abschnitte = a.abschnitte.filter((x) => x.punkt < bis);
-  await abKachel(brett, nummer, true);
+  await abKachel(brett, nummer, true, undefined, abschnitt);
 }
 
 /**
