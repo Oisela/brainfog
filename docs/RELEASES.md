@@ -24,6 +24,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.25 (6. Dezember 2026)
+
+Alles, was seit 0.8.24 auf `main` gemergt ist (Linux und Windows). Großer Teil: Lektion aus großen Kacheln und Cortex (KW1–KW14).
+
+- Weg der Lektion vom Kern gerechnet und auf dem Whiteboard (KW1, brainfog#157; KW2, #159); wenige große Abschnitte, Kapitel als Spalten (KW5, #162; KW5c, #173); „Von hier weiter“ an jeder Kachel (KW3, #166; KW3b, #176).
+- Zwischenfragen als Neben-Kachel (KW4, #160); Theorie in der Übung als Neben-Kacheln mit Weg (KW7, #169; KW7b, #183).
+- Tutor redet, ein zweiter Aufruf baut die Kachel (KW6, #170).
+- Cortex: Schicht „Hakte“ (KW8, #164; KW8b, #167), Schicht „Wirkt“ und Erinnerungs-Kacheln (KW9, #165; KW9b, #168), Prüfungsrelevanz im Vorbereitungs-Auftrag (KW10, #156), Cortex-Zettel als Tutor-Werkzeug mit Rückweg Beobachtung (KW11, #180), Ursache entlang der Verbindungen (KW13, #178).
+- Vergessenes abends zurückholen, Knopf auf Heute, Fach wählt der Kern (KW14, #181; KW14b, #186; KW14c, #190).
+- Probeprüfung: Aufgabe als PDF-Ausschnitt (PP1, #174), KI-Probe mit Schwierigkeit und Themen (PP2, #194), Altprüfungen eines Fachs auswerten (PP3, #172), Nachübung zu den Fehlern (PP4, #175). Karten-Stufen (PP6, #177).
+- Tutor-Tempo: `start_paket` (TE1, #153), Werkzeugsatz „lernen“ unter 10 000 Token (TE2, #154; TE6, #158), Brücke spart Rechnen (TE3), Messreihen im App-Log (TE4, TE5 #155), Ansichten nachladen, Hauptpaket 2,07 auf 1,38 MB (TE7, #179).
+- Brett: Rückgängig über die Sitzung hinaus (WB1b, #184), Verbinder am gewählten Punkt (VA2, #189), ≤ und ≥ in Formeln (KB3, #147), 3-s-Marke verschwindet wieder (KB5, #191), Kann-Bündel 4 (KB4, #188).
+- Schreib-Coach: Wort per Taste verschieben (SW1, #171).
+- Im Hintergrund: fehlende Lehrskizze und Abgleich-Zeiten im App-Log (SY1, LK1, #150), CI auf ubuntu-24.04 (#192), zwei schwankende Tests repariert (FT1, #161; MT1, #193).
+
 ## v0.8.24 (5. Dezember 2026)
 
 Alles, was seit 0.8.23 auf `main` gemergt ist. **Wieder mit Windows:** Der Rahmen von Applets und Tafeln duldet nur unter Windows die bekannten Namen aus WebView2 (Weg B aus Build-Anything 1387).
