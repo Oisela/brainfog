@@ -181,7 +181,7 @@ describe("Schreiben", () => {
     expect(per("schreiben-datei")!.textContent).toBe("Protokoll Fadenpendel.md");
     expect(per("notiz-seite")!.closest(".schreiben")).not.toBeNull();
     const coach = per("coach-zeile")!;
-    expect([...coach.querySelectorAll(".auswahl > button")].map((b) => b.textContent)).toEqual(["Aus", "Wörter", "Sätze"]);
+    expect([...coach.querySelectorAll(".auswahl > button")].map((b) => b.textContent)).toEqual(["Aus", "Wörter", "Sätze", "Schnell"]);
     // Nothing in the line before it works: "Überdenken" is there with A4, "Auftrag" with A5.
     expect(knopf("Überdenken")).toBeDefined();
     expect(knopf("Auftrag")).toBeDefined();
@@ -193,6 +193,18 @@ describe("Schreiben", () => {
     expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_zaehlen")).toHaveLength(1);
     await zeit(ZAEHLEN_MS);
     expect(per("coach-woerter")!.textContent).toBe("8 Wörter");
+  });
+
+  it("„Schnell“ is switched on in the line only, says that the coach corrects itself, and is logged once (SW2)", async () => {
+    localStorage.setItem(ZULETZT_KEY, JSON.stringify(["N1"]));
+    await zeige();
+    await act(async () => per<HTMLButtonElement>("schreiben-zuletzt")!.click());
+    await zeit(0);
+    expect(per("coach-schnell")).toBeNull();
+    await act(async () => knopf("Schnell")!.click());
+    expect(per("coach-schnell")!.textContent).toContain("Der Coach verbessert selbst");
+    await act(async () => knopf("Schnell")!.click());
+    expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_schnell_an")).toEqual([["schreiben_schnell_an", { notiz: "N1" }]]);
   });
 
   it("shows the marks, the jump key and the legend in the coach line; Aus hides them", async () => {

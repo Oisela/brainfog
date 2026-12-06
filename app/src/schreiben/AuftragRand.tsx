@@ -248,9 +248,13 @@ export function AuftragAnlegen({ text, stand, titelVon, onFertig }: AnlegenProps
   );
 }
 
-/** "3 mal", "2 mal, 1 mal mit Lösung". */
+/** "3 mal", "2 mal, 1 mal mit Lösung", "1 mal im Schnell-Modus": what the coach put right counts apart (SW2). */
 export function malText(w: SchreibUebWort): string {
-  return w.mit_loesung > 0 ? `${w.mal} mal, ${w.mit_loesung} mal mit Lösung` : `${w.mal} mal`;
+  const teile = [];
+  if (w.mal > 0) teile.push(`${w.mal} mal`);
+  if (w.mit_loesung > 0) teile.push(`${w.mit_loesung} mal mit Lösung`);
+  if (w.schnell > 0) teile.push(`${w.schnell} mal im Schnell-Modus`);
+  return teile.join(", ");
 }
 
 /** „Wörter zum Üben“ at the margin: computed from the log, never stored. */
