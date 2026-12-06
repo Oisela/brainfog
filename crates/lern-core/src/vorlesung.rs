@@ -1,0 +1,491 @@
+//! A recorded lecture with its text (`docs/format/vorlesung.md`).
+//!
+//! The file holds what was said, in pieces with their start second. Markers set while listening
+//! live in `sitzungen/` and are only appended: ticking one off appends the line again, and the
+//! youngest line per marker counts. The sound never enters the vault, because it is large and
+//! would sync to every device; it lies in the app's data folder and [`ton_aufraeumen`] deletes it
+//! after [`TON_TAGE`].
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use serde::Serialize;
+use serde_json::json;
+use serde_yaml::Value;
+
+use crate::error::{io, Error, Result};
+use crate::frontmatter::{self, text, Document};
+use crate::lektion::Befund;
+use crate::log::{self, Event};
+use crate::{uebersicht, Id, Vault};
+
+/// Value of `typ` in the frontmatter.
+pub const TYP: &str = "vorlesung";
+/// Folder below the subject's folder.
+pub const ORDNER: &str = "vorlesungen";
+/// Markers belong to the time spent learning, like the ticks of a reading plan.
+const LOG_DIR: &str = "sitzungen";
+const ART_MARKER: &str = "vo_marker";
+/// Days the sound is kept, counted from the start of the recording (decision of 6. 12.).
+pub const TON_TAGE: i64 = 7;
+
+fn abgelehnt(text: impl Into<String>) -> Error {
+    Error::Rejected(text.into())
+}
+
+/// Where the sound came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quelle {
+    Mikro,
+    Pc,
+    Datei,
+}
+
+impl Quelle {
+    pub fn wort(self) -> &'static str {
+        match self {
+            Quelle::Mikro => "mikro",
+            Quelle::Pc => "pc",
+            Quelle::Datei => "datei",
+        }
+    }
+
+    fn aus(s: &str) -> Option<Self> {
+        [Quelle::Mikro, Quelle::Pc, Quelle::Datei]
+            .into_iter()
+            .find(|q| q.wort() == s)
+    }
+}
+
+/// A piece of the text with the second it starts at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stueck {
+    pub sekunde: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Vorlesung {
+    pub id: Id,
+    pub fach: String,
+    pub titel: String,
+    pub nummer: u32,
+    pub datum: NaiveDate,
+    /// Length of the recording in seconds.
+    pub dauer: u32,
+    pub quelle: Quelle,
+    /// The model that wrote the text; none while there is no text yet.
+    pub modell: Option<String>,
+    pub stuecke: Vec<Stueck>,
+}
+
+fn zahl(doc: &Document, key: &str) -> std::result::Result<u32, String> {
+    doc.meta
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| format!("`{key}` fehlt oder ist keine ganze Zahl ≥ 0."))
+}
+
+impl Vorlesung {
+    pub fn aus_dokument(doc: &Document) -> std::result::Result<Self, String> {
+        if doc.get_str("typ") != Some(TYP) {
+            return Err(format!("`typ` ist nicht `{TYP}`."));
+        }
+        let pflicht = |k: &str| text(doc, k).ok_or_else(|| format!("`{k}` fehlt."));
+        let quelle = pflicht("quelle")?;
+        let datum = pflicht("datum")?;
+        Ok(Vorlesung {
+            id: doc.id().ok_or("`id` fehlt oder ist keine ID.")?,
+            fach: pflicht("fach")?,
+            titel: pflicht("titel")?,
+            nummer: zahl(doc, "nummer")?,
+            datum: datum
+                .parse()
+                .map_err(|_| format!("`datum` ist kein Tag (JJJJ-MM-TT): {datum}"))?,
+            dauer: zahl(doc, "dauer")?,
+            quelle: Quelle::aus(&quelle).ok_or_else(|| {
+                format!("`quelle` ist `{quelle}`, erlaubt sind mikro, pc und datei.")
+            })?,
+            modell: text(doc, "modell"),
+            stuecke: text_lesen(&doc.body)?,
+        })
+    }
+
+    pub fn dokument(&self) -> Document {
+        let mut doc = Document::new(self.id, TYP, &self.titel);
+        doc.set("fach", self.fach.as_str());
+        doc.set("nummer", u64::from(self.nummer));
+        doc.set("datum", self.datum.to_string());
+        doc.set("dauer", u64::from(self.dauer));
+        doc.set("quelle", self.quelle.wort());
+        if let Some(m) = &self.modell {
+            doc.set("modell", m.as_str());
+        }
+        doc.body = text_schreiben(&self.stuecke);
+        doc
+    }
+}
+
+/// `h:mm:ss` as seconds.
+fn zeit_lesen(s: &str) -> Option<u32> {
+    let mut teile = s.split(':');
+    let (h, m, sek) = (teile.next()?, teile.next()?, teile.next()?);
+    if teile.next().is_some() || m.len() != 2 || sek.len() != 2 {
+        return None;
+    }
+    let (h, m, sek): (u32, u32, u32) = (h.parse().ok()?, m.parse().ok()?, sek.parse().ok()?);
+    (m < 60 && sek < 60).then(|| h * 3600 + m * 60 + sek)
+}
+
+fn zeit(s: u32) -> String {
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// The pieces of a body. Lines before the first time stamp are an error: their second is unknown.
+pub fn text_lesen(body: &str) -> std::result::Result<Vec<Stueck>, String> {
+    let mut stuecke: Vec<Stueck> = Vec::new();
+    for (nr, zeile) in body.lines().enumerate() {
+        let start = zeile
+            .strip_prefix('[')
+            .and_then(|r| r.split_once(']'))
+            .and_then(|(z, rest)| Some((zeit_lesen(z)?, rest.trim())));
+        match (start, stuecke.last_mut()) {
+            (Some((sekunde, rest)), _) => stuecke.push(Stueck {
+                sekunde,
+                text: rest.to_string(),
+            }),
+            (None, _) if zeile.trim().is_empty() => {}
+            (None, Some(s)) => {
+                s.text.push('\n');
+                s.text.push_str(zeile.trim());
+            }
+            (None, None) => {
+                return Err(format!(
+                    "Zeile {} des Textes steht vor der ersten Zeit `[h:mm:ss]`.",
+                    nr + 1
+                ))
+            }
+        }
+    }
+    Ok(stuecke)
+}
+
+pub fn text_schreiben(stuecke: &[Stueck]) -> String {
+    stuecke
+        .iter()
+        .map(|s| format!("[{}] {}\n", zeit(s.sekunde), s.text))
+        .collect()
+}
+
+/// Content rules that need no other file.
+pub fn pruefe_vorlesung(v: &Vorlesung) -> Vec<String> {
+    let mut f = Vec::new();
+    if v.nummer == 0 {
+        f.push("`nummer` beginnt bei 1.".into());
+    }
+    if !v.stuecke.is_empty() && v.modell.is_none() {
+        f.push("Text ohne `modell`: Welches Modell hat ihn geschrieben?".into());
+    }
+    for w in v.stuecke.windows(2) {
+        if w[1].sekunde <= w[0].sekunde {
+            f.push(format!(
+                "Stück [{}] steht nach [{}]: Startsekunden steigen.",
+                zeit(w[1].sekunde),
+                zeit(w[0].sekunde)
+            ));
+        }
+    }
+    if let Some(s) = v.stuecke.iter().find(|s| s.sekunde > v.dauer) {
+        f.push(format!(
+            "Stück [{}] liegt nach dem Ende ({}).",
+            zeit(s.sekunde),
+            zeit(v.dauer)
+        ));
+    }
+    f
+}
+
+/// The title code suggests: `VO 03 · 14.10.`.
+pub fn titel(nummer: u32, datum: NaiveDate) -> String {
+    format!("VO {nummer:02} · {:02}.{:02}.", datum.day(), datum.month())
+}
+
+fn fach_ordner(vault: &Vault, fach: &str) -> Result<PathBuf> {
+    uebersicht::fach_verzeichnis(vault, fach)?
+        .ok_or_else(|| abgelehnt(format!("Das Fach {fach} gibt es nicht.")))
+}
+
+/// The lecture files of a subject folder, sorted by name.
+fn dateien(fach_dir: &Path) -> Result<Vec<PathBuf>> {
+    let dir = fach_dir.join(ORDNER);
+    let eintraege = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(&dir)(e)),
+    };
+    let mut out: Vec<PathBuf> = eintraege
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// The readable lectures of a subject, by number. Unreadable files are left to [`pruefe`].
+pub fn liste(vault: &Vault, fach: &str) -> Result<Vec<Vorlesung>> {
+    let mut out: Vec<Vorlesung> = dateien(&fach_ordner(vault, fach)?)?
+        .iter()
+        .filter_map(|d| frontmatter::read(d).ok())
+        .filter_map(|d| Vorlesung::aus_dokument(&d).ok())
+        .collect();
+    out.sort_by_key(|v| (v.nummer, v.id));
+    Ok(out)
+}
+
+/// Next number and title for a lecture on `datum`: one past the highest of the subject.
+pub fn vorschlag(vault: &Vault, fach: &str, datum: NaiveDate) -> Result<(u32, String)> {
+    let nummer = liste(vault, fach)?
+        .iter()
+        .map(|v| v.nummer)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    Ok((nummer, titel(nummer, datum)))
+}
+
+/// Writes a lecture to `faecher/<fach>/vorlesungen/<id>.md`, new or replacing its own file.
+pub fn schreiben(vault: &Vault, v: &Vorlesung) -> Result<PathBuf> {
+    if let Some(f) = pruefe_vorlesung(v).into_iter().next() {
+        return Err(abgelehnt(f));
+    }
+    if v.titel.trim().is_empty() {
+        return Err(abgelehnt("Die Vorlesung braucht einen Titel."));
+    }
+    if let Some(andere) = liste(vault, &v.fach)?
+        .iter()
+        .find(|o| o.nummer == v.nummer && o.id != v.id)
+    {
+        return Err(abgelehnt(format!(
+            "Die Nummer {} hat schon „{}“.",
+            v.nummer, andere.titel
+        )));
+    }
+    let pfad = fach_ordner(vault, &v.fach)?
+        .join(ORDNER)
+        .join(format!("{}.md", v.id));
+    frontmatter::write(&pfad, &v.dokument())?;
+    Ok(pfad)
+}
+
+/// What a marker says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Was {
+    NichtVerstanden,
+    Nachdenken,
+    SpaeterPruefen,
+    Merken,
+    Notiz,
+    Todo,
+    Idee,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Marker {
+    pub id: Id,
+    pub vorlesung: Id,
+    pub was: Was,
+    pub sekunde: u32,
+    pub text: String,
+    pub erledigt: bool,
+}
+
+impl Marker {
+    fn event(&self) -> Event {
+        let mut e = Event::new();
+        e.insert("art".into(), ART_MARKER.into());
+        e.insert("vorlesung".into(), self.vorlesung.to_string().into());
+        e.insert("marker".into(), self.id.to_string().into());
+        e.insert("was".into(), json!(self.was));
+        e.insert("sekunde".into(), self.sekunde.into());
+        e.insert("text".into(), self.text.as_str().into());
+        e.insert("erledigt".into(), self.erledigt.into());
+        e
+    }
+
+    fn aus_event(e: &Event) -> Option<Self> {
+        if e.get("art")?.as_str()? != ART_MARKER {
+            return None;
+        }
+        let id = |k: &str| e.get(k)?.as_str()?.parse().ok();
+        Some(Marker {
+            id: id("marker")?,
+            vorlesung: id("vorlesung")?,
+            was: serde_json::from_value(e.get("was")?.clone()).ok()?,
+            sekunde: u32::try_from(e.get("sekunde")?.as_u64()?).ok()?,
+            text: e.get("text")?.as_str()?.to_string(),
+            erledigt: e.get("erledigt")?.as_bool()?,
+        })
+    }
+}
+
+fn anhaengen(vault: &Vault, m: &Marker) -> Result<()> {
+    let device = vault.device()?.ok_or(Error::NoDevice)?;
+    log::append(&vault.path(LOG_DIR), &device, m.event())?;
+    Ok(())
+}
+
+/// Sets a marker. It needs no lecture file yet: markers come while the recording still runs.
+pub fn marker_setzen(
+    vault: &Vault,
+    vorlesung: Id,
+    was: Was,
+    sekunde: u32,
+    text: &str,
+) -> Result<Marker> {
+    let m = Marker {
+        id: Id::new(),
+        vorlesung,
+        was,
+        sekunde,
+        text: text.trim().to_string(),
+        erledigt: false,
+    };
+    anhaengen(vault, &m)?;
+    Ok(m)
+}
+
+/// Ticks a marker off (or back on) by appending its line again.
+pub fn marker_erledigen(
+    vault: &Vault,
+    vorlesung: Id,
+    marker_id: Id,
+    erledigt: bool,
+) -> Result<Marker> {
+    let mut m = marker(vault, vorlesung)?
+        .into_iter()
+        .find(|m| m.id == marker_id)
+        .ok_or_else(|| abgelehnt("Diesen Marker gibt es nicht."))?;
+    m.erledigt = erledigt;
+    anhaengen(vault, &m)?;
+    Ok(m)
+}
+
+/// The markers of a lecture as they stand: the youngest line per marker, by second.
+pub fn marker(vault: &Vault, vorlesung: Id) -> Result<Vec<Marker>> {
+    Ok(marker_aus(
+        &log::read_shared(&vault.path(LOG_DIR))?.events,
+        vorlesung,
+    ))
+}
+
+fn marker_aus(events: &[Event], vorlesung: Id) -> Vec<Marker> {
+    let mut stand: HashMap<Id, Marker> = HashMap::new();
+    for m in events.iter().filter_map(Marker::aus_event) {
+        if m.vorlesung == vorlesung {
+            stand.insert(m.id, m);
+        }
+    }
+    let mut out: Vec<Marker> = stand.into_values().collect();
+    out.sort_by_key(|m| (m.sekunde, m.id));
+    out
+}
+
+/// Path of the sound of a lecture in the app's data folder.
+pub fn ton_pfad(ordner: &Path, vorlesung: Id, endung: &str) -> PathBuf {
+    ordner.join(format!("{vorlesung}.{endung}"))
+}
+
+/// Deletes sound files older than [`TON_TAGE`] from `ordner` and gives what it deleted. The age
+/// comes from the lecture ID in the name, so a copy or a late write does not extend it; files
+/// without an ID as name are not ours and stay.
+pub fn ton_aufraeumen(ordner: &Path, jetzt: DateTime<Utc>) -> Result<Vec<PathBuf>> {
+    let eintraege = match std::fs::read_dir(ordner) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(ordner)(e)),
+    };
+    let grenze = jetzt.timestamp_millis() - TON_TAGE * 24 * 3600 * 1000;
+    let mut weg = Vec::new();
+    for pfad in eintraege.filter_map(|e| e.ok().map(|e| e.path())) {
+        let id: Option<Id> = pfad
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.split('.').next())
+            .and_then(|s| s.parse().ok());
+        let alt = id.is_some_and(|id| i64::try_from(id.ms()).is_ok_and(|ms| ms <= grenze));
+        if alt && pfad.is_file() {
+            std::fs::remove_file(&pfad).map_err(io(&pfad))?;
+            weg.push(pfad);
+        }
+    }
+    weg.sort();
+    Ok(weg)
+}
+
+/// Checks every lecture of the vault for `lern pruefe`: gives the files read and what is wrong.
+pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, crate::karten::Befunde)> {
+    let mut gelesen = Vec::new();
+    let mut befunde: crate::karten::Befunde = Vec::new();
+    let mut ids: HashMap<Id, PathBuf> = HashMap::new();
+    let faecher = vault.path("faecher");
+    let mut fach_dirs: Vec<PathBuf> = match std::fs::read_dir(&faecher) {
+        Ok(e) => e
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(io(&faecher)(e)),
+    };
+    fach_dirs.sort();
+    for fach_dir in fach_dirs {
+        let fach_id = frontmatter::read(&fach_dir.join("fach.md"))
+            .ok()
+            .and_then(|d| text(&d, "id"));
+        let mut nummern: HashMap<u32, PathBuf> = HashMap::new();
+        for datei in dateien(&fach_dir)? {
+            gelesen.push(datei.clone());
+            let mut fehler = |t: String| befunde.push((datei.clone(), Befund::fehler(None, t)));
+            let v = match frontmatter::read(&datei)
+                .map_err(|e| e.to_string())
+                .and_then(|d| Vorlesung::aus_dokument(&d))
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    fehler(format!("Vorlesung nicht lesbar: {e}"));
+                    continue;
+                }
+            };
+            for f in pruefe_vorlesung(&v) {
+                fehler(f);
+            }
+            if fach_id.as_deref() != Some(v.fach.as_str()) {
+                fehler(format!(
+                    "`fach` ist {}, der Ordner gehört zu einem anderen Fach.",
+                    v.fach
+                ));
+            }
+            if let Some(erste) = nummern.insert(v.nummer, datei.clone()) {
+                fehler(format!(
+                    "Nummer {} gibt es schon in {}.",
+                    v.nummer,
+                    erste.display()
+                ));
+            }
+            if let Some(erste) = ids.insert(v.id, datei.clone()) {
+                fehler(format!(
+                    "Vorlesungs-ID {} gibt es schon in {}.",
+                    v.id,
+                    erste.display()
+                ));
+            }
+        }
+    }
+    Ok((gelesen, befunde))
+}
+
+#[cfg(test)]
+mod tests;
