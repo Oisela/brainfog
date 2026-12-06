@@ -2135,7 +2135,7 @@ mod tests {
         );
         schreibe(
             &ex.join("e4/probe/alt-2025.json"),
-            &json!({"art": "pruefung", "titel": "Altprüfung 2025", "prof": "Pichler", "max": 100,
+            &json!({"art": "pruefung", "titel": "Altprüfung 2025", "prof": "Beispiel", "max": 100,
                 "datum": "2025-03-07", "dauer": "A4-Zettel", "quelle": "Echte Prüfung", "link": "alt.pdf#page=47",
                 "linkText": "Lösungen im PDF", "nr": 2,
                 "aufgaben": [{"nr": "1", "punkte": 10, "themen": ["drude", "unbekannt"], "titel": "Fermigas"},
@@ -2632,7 +2632,7 @@ mod tests {
 
         let (pruefungen, _) = objekte::list(&v, Typ::Pruefung).unwrap();
         let p = &pruefungen[0].doc;
-        assert_eq!(p.get_str("prof"), Some("Pichler"));
+        assert_eq!(p.get_str("prof"), Some("Beispiel"));
         assert_eq!(p.get_str("link"), Some("alt.pdf#page=47"));
         let teile = p.meta.get("teilaufgaben").unwrap().as_sequence().unwrap();
         assert_eq!(teile[0].get("titel").unwrap().as_str(), Some("Fermigas"));
@@ -2644,7 +2644,7 @@ mod tests {
         let fach_dir = pruefungen[0].path.parent().unwrap().parent().unwrap();
         let (gelesen, kaputt) = crate::altpruefung::lade_fach(fach_dir).unwrap();
         assert!(kaputt.is_empty(), "{kaputt:?}");
-        assert_eq!(gelesen[0].prof.as_deref(), Some("Pichler"));
+        assert_eq!(gelesen[0].prof.as_deref(), Some("Beispiel"));
         assert_eq!(gelesen[0].link.as_deref(), Some("alt.pdf#page=47"));
         assert_eq!(gelesen[0].dauer_min, None);
         let titel = gelesen[0].teilaufgaben[0].titel.as_deref();

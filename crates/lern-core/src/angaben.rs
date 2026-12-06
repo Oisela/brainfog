@@ -226,7 +226,7 @@ pub struct Einschaetzung {
     pub gewicht: Option<f64>,
 }
 
-/// Names of an examiner field ("Pichler, Sepiol", "Pichler und Sepiol"), in lower case.
+/// Names of an examiner field ("Beispiel, Muster", "Beispiel und Muster"), in lower case.
 fn namen(feld: &str) -> Vec<String> {
     feld.split([',', ';', '/', '&'])
         .flat_map(|t| t.split(" und "))
@@ -361,10 +361,10 @@ mod tests {
     #[test]
     fn details_are_read_tolerantly_and_dates_sorted() {
         let a = lies(&fach(
-            "prof: Pichler\nformelsammlung: {modus: eigene, text: 'A4 handschriftlich, Taschenrechner'}\ntermine:\n- {datum: 2027-02-05, text: 3. Antritt}\n- 2027-01-20\n- kein Datum\n- {text: ohne}\n",
+            "prof: Beispiel\nformelsammlung: {modus: eigene, text: 'A4 handschriftlich, Taschenrechner'}\ntermine:\n- {datum: 2027-02-05, text: 3. Antritt}\n- 2027-01-20\n- kein Datum\n- {text: ohne}\n",
         ))
         .unwrap();
-        assert_eq!(a.prof.as_deref(), Some("Pichler"));
+        assert_eq!(a.prof.as_deref(), Some("Beispiel"));
         let h = a.hilfsmittel.unwrap();
         assert_eq!(h.modus.as_deref(), Some("eigene"));
         assert_eq!(
@@ -406,12 +406,12 @@ mod tests {
     #[test]
     fn an_exam_of_the_current_examiner_counts_fully_and_fades_with_age() {
         let m = Massstab::aus_fach(
-            &fach("prof: Pichler\ndatum: 2026-11-13\n"),
+            &fach("prof: Beispiel\ndatum: 2026-11-13\n"),
             tag("2026-01-01"),
         );
-        let e = m.einschaetzen(&pruefung("pruefung", Some("2024-11-13"), Some("Pichler")));
+        let e = m.einschaetzen(&pruefung("pruefung", Some("2024-11-13"), Some("Beispiel")));
         assert_eq!(e.prof, ProfStand::Aktuell);
-        assert_eq!(e.aktueller_prof.as_deref(), Some("Pichler"));
+        assert_eq!(e.aktueller_prof.as_deref(), Some("Beispiel"));
         assert!((e.alter_jahre.unwrap() - 2.0).abs() < 0.01);
         assert!((e.gewicht.unwrap() - 0.5).abs() < 0.01);
     }
@@ -427,10 +427,10 @@ mod tests {
 
     #[test]
     fn age_counts_from_today_without_an_exam_date_and_never_goes_negative() {
-        let m = Massstab::aus_fach(&fach("prof: Pichler\n"), tag("2026-03-07"));
-        let e = m.einschaetzen(&pruefung("pruefung", Some("2025-03-07"), Some("Pichler")));
+        let m = Massstab::aus_fach(&fach("prof: Beispiel\n"), tag("2026-03-07"));
+        let e = m.einschaetzen(&pruefung("pruefung", Some("2025-03-07"), Some("Beispiel")));
         assert!((e.alter_jahre.unwrap() - 1.0).abs() < 0.01);
-        let e = m.einschaetzen(&pruefung("pruefung", Some("2027-01-01"), Some("Pichler")));
+        let e = m.einschaetzen(&pruefung("pruefung", Some("2027-01-01"), Some("Beispiel")));
         assert_eq!(e.alter_jahre, Some(0.0));
         assert_eq!(e.gewicht, Some(1.0));
     }
@@ -451,15 +451,15 @@ mod tests {
 
     #[test]
     fn two_examiners_match_by_any_name_ignoring_case() {
-        let m = Massstab::aus_fach(&fach("prof: pichler\n"), tag("2026-01-01"));
-        let e = m.einschaetzen(&pruefung("pruefung", None, Some("Sepiol und Pichler")));
+        let m = Massstab::aus_fach(&fach("prof: beispiel\n"), tag("2026-01-01"));
+        let e = m.einschaetzen(&pruefung("pruefung", None, Some("Muster und Beispiel")));
         assert_eq!(e.prof, ProfStand::Aktuell);
     }
 
     #[test]
     fn a_missing_date_is_said_instead_of_guessed() {
-        let m = Massstab::aus_fach(&fach("prof: Pichler\n"), tag("2026-01-01"));
-        let e = m.einschaetzen(&pruefung("pruefung", None, Some("Pichler")));
+        let m = Massstab::aus_fach(&fach("prof: Beispiel\n"), tag("2026-01-01"));
+        let e = m.einschaetzen(&pruefung("pruefung", None, Some("Beispiel")));
         assert_eq!(e.prof, ProfStand::Aktuell);
         assert_eq!(e.alter_jahre, None);
         assert_eq!(e.gewicht, None);
@@ -468,7 +468,7 @@ mod tests {
     #[test]
     fn without_a_current_examiner_nothing_is_compared() {
         let m = Massstab::aus_fach(&fach(""), tag("2026-01-01"));
-        let e = m.einschaetzen(&pruefung("pruefung", Some("2025-01-01"), Some("Pichler")));
+        let e = m.einschaetzen(&pruefung("pruefung", Some("2025-01-01"), Some("Beispiel")));
         assert_eq!(e.prof, ProfStand::AktuellFehlt);
         assert_eq!(e.gewicht, None);
         let e = m.einschaetzen(&pruefung("pruefung", Some("2025-01-01"), None));
@@ -477,10 +477,10 @@ mod tests {
 
     #[test]
     fn a_number_for_sorting_says_when_it_rests_on_an_assumption() {
-        let m = Massstab::aus_fach(&fach("prof: Pichler\n"), tag("2026-01-01"));
+        let m = Massstab::aus_fach(&fach("prof: Beispiel\n"), tag("2026-01-01"));
         let (g, annahme) = m.gewicht_mit_annahme(&pruefung("uebung", None, None));
         assert_eq!((g, annahme), (0.5, false));
-        let (g, annahme) = m.gewicht_mit_annahme(&pruefung("pruefung", None, Some("Pichler")));
+        let (g, annahme) = m.gewicht_mit_annahme(&pruefung("pruefung", None, Some("Beispiel")));
         assert_eq!((g, annahme), (0.5, true));
 
         let ohne_prof = Massstab::aus_fach(&fach(""), tag("2026-01-01"));
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn exercise_sheets_have_their_flat_weight() {
-        let m = Massstab::aus_fach(&fach("prof: Pichler\n"), tag("2026-01-01"));
+        let m = Massstab::aus_fach(&fach("prof: Beispiel\n"), tag("2026-01-01"));
         let e = m.einschaetzen(&pruefung("uebung", None, None));
         assert_eq!(e.gewicht, Some(0.5));
     }

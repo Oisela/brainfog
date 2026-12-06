@@ -1383,7 +1383,7 @@ mod tests {
     #[test]
     fn the_context_names_examiner_form_and_aids_of_the_subject() {
         let a = aufbau();
-        crate::bearbeiten::setze_pruefer(&a.vault, &a.fach, "Pichler").unwrap();
+        crate::bearbeiten::setze_pruefer(&a.vault, &a.fach, "Beispiel").unwrap();
         crate::bearbeiten::setze_taschenrechner(&a.vault, &a.fach, Some(false)).unwrap();
         let form = crate::fachformat::Form {
             art: Some("schriftlich".into()),
@@ -1393,7 +1393,7 @@ mod tests {
         };
         crate::bearbeiten::setze_form(&a.vault, &a.fach, &form).unwrap();
         let k = auftrag(&a.vault, &a.fach, heute(), None).unwrap().kontext;
-        assert!(k.contains("Prüfer: Pichler"), "{k}");
+        assert!(k.contains("Prüfer: Beispiel"), "{k}");
         assert!(k.contains("Taschenrechner: nicht erlaubt"), "{k}");
         assert!(
             k.contains("Form: schriftlich, 90 Minuten, 40 Punkte, fünf Rechenaufgaben"),

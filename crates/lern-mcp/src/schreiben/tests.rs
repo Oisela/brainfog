@@ -1889,7 +1889,7 @@ fn what_the_app_writes_the_bridge_takes() {
     bearbeiten::setze_pruefungsdatum(&w.vault, &id, Some(tag("2027-01-20"))).unwrap();
     bearbeiten::setze_lernbeginn(&w.vault, &id, Some(tag("2026-10-01"))).unwrap();
     bearbeiten::setze_prio(&w.vault, &id, Some(uebersicht::Prio::Hoch)).unwrap();
-    bearbeiten::setze_pruefer(&w.vault, &id, "Pichler").unwrap();
+    bearbeiten::setze_pruefer(&w.vault, &id, "Beispiel").unwrap();
     let h = Hilfsmittel {
         modus: Some("eigene".into()),
         text: Some("A4, Taschenrechner".into()),
