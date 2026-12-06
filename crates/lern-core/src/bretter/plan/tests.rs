@@ -3321,7 +3321,7 @@ fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
 }
 
 /// KW3: a finished lesson is taken up again from any big tile, by the menu or by his words;
-/// „von der Zwei weiter“ goes on after it, „mach die Drei nochmal“ gives the order of three again.
+/// „von der Zwei weiter“ starts at tile two, „mach die Drei nochmal“ gives the order of three again.
 #[test]
 fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
     use ab::{ab_punkt, befehl, WegBefehl};
@@ -3700,6 +3700,31 @@ fn side_tiles_stand_at_their_section_and_von_hier_weiter_jumps_to_the_section() 
     let a = weiter(&v, &brett, spaet + chrono::Duration::minutes(2)).unwrap();
     assert!(a.starts_with("Schritt 1 von 2"), "{a}");
     assert!(a.contains("Teil 2 von 3"), "{a}");
+    // KW3b: said „von 2.2 weiter“ (here chapter 1: „von 1.2 weiter“) starts AT section two, its
+    // own order comes again; „von der Eins weiter“ starts at the chapter.
+    use ab::befehl;
+    let n = befehl(
+        &v,
+        &brett,
+        "von 1.2 weiter",
+        spaet + chrono::Duration::minutes(4),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((n.nummer, n.nochmal, n.abschnitt), (1, true, Some(2)));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 2 von 3"), "{a}");
+    let n = befehl(
+        &v,
+        &brett,
+        "von der Eins weiter",
+        spaet + chrono::Duration::minutes(5),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((n.nummer, n.abschnitt), (1, None));
+    let a = nochmal(&v, &brett).unwrap();
+    assert!(a.contains("Teil 1 von 3"), "{a}");
     // A section the chapter does not have is refused.
     let f = ab_punkt(
         &v,
@@ -3713,6 +3738,56 @@ fn side_tiles_stand_at_their_section_and_von_hier_weiter_jumps_to_the_section() 
     )
     .unwrap_err();
     assert!(f.to_string().contains("3 Abschnitte"), "{f}");
+}
+
+/// TE8: a lesson of 30 points and 300 tiles, the time of one `stand` call. The bar of the app asks
+/// for it on every change of the board, so it must stay fast (the limit in release: 5 ms).
+#[test]
+fn stand_of_a_long_lesson_is_fast_enough() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "lang".into(),
+        stil: stil(),
+    };
+    let mut text = String::from("Ziel: Alles\nTitel: T\n");
+    for i in 1..=30 {
+        text.push_str(&format!("{i}. Punkt {i}\n   - Teil a\n   - Teil b\n"));
+    }
+    let b = beginne(&v, &w, &plan_aus(&text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    for i in 0..300 {
+        super::super::anhaengen(
+            &v,
+            &brett,
+            serde_json::json!({"art": "brett_lege", "wer": "tutor", "element":
+                {"art": "text", "id": Id::new().to_string(), "x": (i % 10) * 20, "y": (i / 10) * 20,
+                 "text": format!("Kachel {i}")}})
+            .as_object()
+            .unwrap()
+            .clone(),
+            um(),
+        )
+        .unwrap();
+    }
+    for _ in 0..40 {
+        weiter(&v, &brett, um()).unwrap();
+    }
+    stand(&v, &brett).unwrap().unwrap();
+    let n = 20;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        stand(&v, &brett).unwrap().unwrap();
+    }
+    let je = t.elapsed() / n;
+    eprintln!("TE8 stand: {je:?} je Aufruf");
+    // Measured 2.4 ms in release (this size, 20 calls): under the 5 ms the card sets, so `stand`
+    // is not cached. Debug builds are slower and say nothing, so only release is held to it.
+    if !cfg!(debug_assertions) {
+        assert!(je < std::time::Duration::from_millis(5), "{je:?}");
+    }
 }
 
 // ---- KW6: the tutor talks, a second call builds ----

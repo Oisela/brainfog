@@ -1876,6 +1876,7 @@ pub fn run() {
             brett::loesungsblatt_notiz,
             brett::loesungsblatt_notiz_aendern,
             brett::wb_protokoll,
+            brett::wb_zuege,
             brett::wb_feedback_knopf,
             brett::wb_ueberarbeitung,
             brett::wb_ab_kachel,

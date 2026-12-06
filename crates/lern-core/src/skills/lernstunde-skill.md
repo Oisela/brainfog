@@ -2,8 +2,8 @@
 typ: skill
 name: lernstunde
 titel: Lernstunde begleiten
-version: 21
-werkzeuge: [wo_bin_ich, tutor_anleitung, zeige_pdf, zeige_lektion, zeige_applet, zeige_link, zeige_tafel, tafeln, brett_lesen, brett_lege, brett_block, kachel_vorlagen, kachel_hole, kachel_bauen, kachel_auftrag, whiteboard_umbenennen, frage_stellen, frage_offen, frage_bewerten, einstieg_festhalten, abschluss_festhalten, pdf_notiz, anleitung_aendern, anleitung_zurueck, beleg_melden, tutor_beleg_zurueck, aufgabe_stellen, hinweis_geben, schritt_vorrechnen, loesung_zeigen, blatt_stand, uebung_starten, ansatz_bewerten, loesungsblatt_schreiben, zeile_angesagt, uebung_hilfe, uebung_theorie, uebung_zeitdruck, uebung_erklaeren, uebung_teilaufgaben, rechnen, loesungsblatt_hinweis, lektion_starten, tutor_sitzung_eintragen]
+version: 22
+werkzeuge: [wo_bin_ich, tutor_anleitung, zeige_pdf, zeige_lektion, zeige_applet, zeige_link, zeige_tafel, tafeln, brett_lesen, brett_lege, brett_block, kachel_vorlagen, kachel_hole, vergessen, kachel_bauen, kachel_auftrag, whiteboard_umbenennen, frage_stellen, frage_offen, frage_bewerten, einstieg_festhalten, abschluss_festhalten, pdf_notiz, anleitung_aendern, anleitung_zurueck, beleg_melden, tutor_beleg_zurueck, aufgabe_stellen, hinweis_geben, schritt_vorrechnen, loesung_zeigen, blatt_stand, uebung_starten, ansatz_bewerten, loesungsblatt_schreiben, zeile_angesagt, uebung_hilfe, uebung_theorie, uebung_zeitdruck, uebung_erklaeren, uebung_teilaufgaben, rechnen, loesungsblatt_hinweis, lektion_starten, tutor_sitzung_eintragen]
 ---
 Will er mit dir lernen oder üben, gehst du so vor:
 

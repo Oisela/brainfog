@@ -79,8 +79,12 @@ export function formelFehler(quelle: string, anzeige: boolean): string | null {
   }
 }
 
-/** `<=` and `>=` as typed or spoken stand for ≤ and ≥; KaTeX would set two signs (KB3, WB2). */
-export const vergleiche = (quelle: string): string => quelle.replace(/<=/g, "\\le ").replace(/>=/g, "\\ge ");
+/**
+ * `<=` and `>=` as typed or spoken stand for ≤ and ≥; KaTeX would set two signs (KB3, WB2).
+ * `<=>` is the arrow both ways, not ≤ followed by > (KB4).
+ */
+export const vergleiche = (quelle: string): string =>
+  quelle.replace(/<=>/g, "\\Leftrightarrow ").replace(/<=/g, "\\le ").replace(/>=/g, "\\ge ");
 
 function renderFormelNeu(quelle: string, anzeige: boolean, vertrauen: Vertrauen): string {
   try {

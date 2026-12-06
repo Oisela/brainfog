@@ -1046,6 +1046,7 @@ impl TutorKasten {
                 .w
                 .brett_finden(s("text").ok_or("Fehler: `text` fehlt.")?),
             "kachel_vorlagen" => self.w.kachel_vorlagen(e),
+            "vergessen" => self.w.vergessen(e),
             "erklaer_vorlagen" => self.w.erklaer_vorlagen(e),
             "uebung_teilaufgaben" => self.w.uebung_teilaufgaben(e),
             "rechnen" => self.w.rechnen(e),

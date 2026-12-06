@@ -17,6 +17,9 @@ use crate::steuerung::{self, KettenSchritt, KettenVariante};
 use crate::{bretter, objekte, uebersicht, Id, Vault};
 
 pub(crate) const ART: &str = "probe_nachuebung";
+/// The order given for a part, until its verdict: a second click goes on with the same step and
+/// whiteboard, and the verdict is booked on the step that was asked (KB4).
+const ART_AUFTRAG: &str = "probe_nachuebung_auftrag";
 /// Parts per follow-up round: a short drill, not a second exam. The biggest losses come first.
 const MAX_TEILE: usize = 5;
 const URTEILE: [&str; 3] = ["allein", "nachfrage", "korrigiert"];
@@ -196,6 +199,25 @@ fn waehle(vault: &Vault, jetzt: DateTime<FixedOffset>, t: &Teilaufgabe) -> Resul
         .ok_or_else(nichts)
 }
 
+/// The order for part `nr` that has no verdict yet, as it was chosen, with its whiteboard.
+fn offener_auftrag(events: &[Event], probe: Id, nr: &str) -> Option<(Wahl, Option<String>)> {
+    let probe = probe.to_string();
+    let e = events
+        .iter()
+        .rev()
+        .filter(|e| text(e, "probe") == Some(&probe) && text(e, "nr") == Some(nr))
+        .find(|e| matches!(text(e, "art"), Some(ART | ART_AUFTRAG)))?;
+    if text(e, "art") != Some(ART_AUFTRAG) {
+        return None;
+    }
+    let wahl = Wahl {
+        thema: text(e, "thema")?.parse().ok()?,
+        schritt: text(e, "schritt")?.to_string(),
+        ansatz: e.get("ansatz").and_then(Value::as_bool).unwrap_or(false),
+    };
+    Some((wahl, text(e, "brett").map(str::to_string)))
+}
+
 fn teil_von<'a>(p: &'a Pruefung, nr: &str) -> Result<&'a Teilaufgabe> {
     p.teilaufgaben
         .iter()
@@ -227,11 +249,23 @@ fn auftrag_aus(
                 .into(),
         ));
     };
-    let wahl = waehle(vault, jetzt, teil_von(p, nr)?)?;
-    let brett = if wahl.ansatz {
-        Some(bretter::anlegen(vault, "Nachübung", None, None, None)?.id)
-    } else {
-        None
+    let (wahl, brett) = match offener_auftrag(events, probe, nr) {
+        Some(offen) => offen,
+        None => {
+            let wahl = waehle(vault, jetzt, teil_von(p, nr)?)?;
+            let brett = if wahl.ansatz {
+                Some(bretter::anlegen(vault, "Nachübung", None, None, None)?.id)
+            } else {
+                None
+            };
+            let mut e = json!({"probe": probe.to_string(), "nr": nr, "thema": wahl.thema.to_string(),
+                "schritt": wahl.schritt, "ansatz": wahl.ansatz});
+            if let Some(b) = &brett {
+                e["brett"] = b.as_str().into();
+            }
+            probepruefung::anhaengen(vault, jetzt, ART_AUFTRAG, e)?;
+            (wahl, brett)
+        }
     };
     let kette = steuerung::kette_auftrag(
         vault,
@@ -301,7 +335,10 @@ fn bewerten_aus(
             "Zu dieser Teilaufgabe gibt es keine Nachübung.".into(),
         ));
     }
-    let wahl = waehle(vault, jetzt, teil_von(p, nr)?)?;
+    let wahl = match offener_auftrag(events, probe, nr) {
+        Some((wahl, _)) => wahl,
+        None => waehle(vault, jetzt, teil_von(p, nr)?)?,
+    };
     steuerung::kette_urteil(
         vault,
         jetzt,

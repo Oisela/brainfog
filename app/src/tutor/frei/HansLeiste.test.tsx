@@ -269,7 +269,7 @@ describe("Hans' bar", () => {
   it("KW3: „von der Zwei weiter“ on a lesson board goes to the core, not to the tutor", async () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     vi.mocked(invoke).mockImplementation(async (befehl: string, a?: unknown) =>
-      befehl === "wb_weg_befehl" && (a as { text: string }).text === "von der Zwei weiter" ? { nummer: 2, nochmal: false } : null,
+      befehl === "wb_weg_befehl" && (a as { text: string }).text === "von der Zwei weiter" ? { nummer: 2, nochmal: true } : null,
     );
     meldeBuehne({ art: "brett", brett: "B1", titel: "Brett" });
     meldeBrett("B1", { id: "B1", schritt: 2, schritte: 2 });

@@ -96,6 +96,11 @@ fn a_round_is_short() {
 
 /// A vault with a topic that must be known, one variant of it and a part on that topic.
 fn mit_kette() -> (tempfile::TempDir, Vault, Pruefung, Id) {
+    kette_mit(true)
+}
+
+/// Without the variant the chain offers the start of the old task.
+fn kette_mit(variante: bool) -> (tempfile::TempDir, Vault, Pruefung, Id) {
     use crate::karten::{self, Aenderung, NeueKarte};
     use crate::objekte::{self, Typ};
     use crate::stufen::{self, Wer, Wichtigkeit};
@@ -119,6 +124,17 @@ fn mit_kette() -> (tempfile::TempDir, Vault, Pruefung, Id) {
     aufgabe.doc.set("rolle", "uebung");
     crate::frontmatter::write(&aufgabe.path, &aufgabe.doc).unwrap();
     let aid = aufgabe.id().unwrap().to_string();
+    let mut teil = teil("1", 10.0, Some("Linse"));
+    teil.themen = vec![tid.to_string()];
+    if !variante {
+        // An old start, long ago and shown: the task is due again.
+        let brett = bretter::anlegen(&v, "Früher", None, None, None).unwrap().id;
+        let e = serde_json::json!({"art": "wb_ansatz", "brett": brett, "aufgabe": aid,
+            "thema": tid.to_string(), "urteil": "gezeigt", "hilfe": 2});
+        let Value::Object(e) = e else { unreachable!() };
+        bretter::protokoll::schreibe(&v, e, t - chrono::Duration::days(40)).unwrap();
+        return (dir, v, pruefung(vec![teil]), tid);
+    }
     karten::anlegen(
         &v,
         &NeueKarte {
@@ -134,8 +150,6 @@ fn mit_kette() -> (tempfile::TempDir, Vault, Pruefung, Id) {
         None,
     )
     .unwrap();
-    let mut teil = teil("1", 10.0, Some("Linse"));
-    teil.themen = vec![tid.to_string()];
     (dir, v, pruefung(vec![teil]), tid)
 }
 
@@ -210,4 +224,46 @@ fn a_withheld_exam_is_refused() {
     assert!(freigegeben(&p).is_ok());
     p.unberuehrt = true;
     assert!(freigegeben(&p).is_err());
+}
+
+/// KB4: a second click on a start goes on with the same whiteboard, and the verdict is booked on
+/// the step that was asked, not on one chosen anew.
+#[test]
+fn a_second_click_goes_on_with_the_same_order_until_the_verdict() {
+    let (_d, v, p, _) = kette_mit(false);
+    let probe = probe_mit(&v, &p, 4.0);
+    let t = Local::now().fixed_offset();
+    let erster = auftrag_aus(&v, t, &events(&v), probe, &p, "1").unwrap();
+    let zweiter = auftrag_aus(&v, t, &events(&v), probe, &p, "1").unwrap();
+    assert_eq!(erster, zweiter, "same step, same whiteboard");
+    let auftraege = || {
+        events(&v)
+            .into_iter()
+            .filter(|e| text(e, "art") == Some(ART_AUFTRAG))
+            .collect::<Vec<_>>()
+    };
+    let a = auftraege();
+    assert_eq!(a.len(), 1);
+    assert!(a[0].get("brett").is_some() && a[0]["ansatz"] == true);
+    let (wahl, brett) = offener_auftrag(&events(&v), probe, "1").unwrap();
+    assert_eq!(brett.as_deref(), text(&a[0], "brett"));
+    bewerten_aus(
+        &v,
+        t,
+        &events(&v),
+        probe,
+        &p,
+        "1",
+        "allein",
+        brett.as_deref(),
+        Some("so"),
+    )
+    .unwrap();
+    let urteil = events(&v)
+        .into_iter()
+        .find(|e| text(e, "art") == Some(ART))
+        .unwrap();
+    assert_eq!(text(&urteil, "schritt"), Some(wahl.schritt.as_str()));
+    // After the verdict the order is closed; the next click chooses again.
+    assert!(offener_auftrag(&events(&v), probe, "1").is_none());
 }
