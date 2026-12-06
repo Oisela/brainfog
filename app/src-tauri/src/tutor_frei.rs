@@ -397,6 +397,30 @@ fn mitten_in_der_lektion(
     }
 }
 
+/// FX4: what he types while an exercise is at a part with its sheet is a question in between (his
+/// start and his lines go other ways, `tutor_uebung`). Logged as `wb_unterbrochen`, so a tile the
+/// tutor orders for it lies beside the sheet with his words (`bretter::uebung::frage_blatt`).
+fn mitten_in_der_uebung(
+    vault: &Vault,
+    k: &mut FreiKontext,
+    frage: &str,
+    jetzt: DateTime<FixedOffset>,
+) {
+    let Some(kopf) = k
+        .brett
+        .as_ref()
+        .and_then(|b| bretter::fuer_tutor(vault, &b.id).ok())
+    else {
+        return;
+    };
+    if !matches!(bretter::uebung::frage_blatt(vault, &kopf.id), Ok(Some(_))) {
+        return;
+    }
+    // A log line that cannot be written must not cost him his question.
+    let _ = bretter::protokoll::unterbrochen(vault, &kopf, Some(frage), jetzt);
+    k.zwischenfrage = Some(bretter::uebung::ZWISCHENFRAGE.into());
+}
+
 /// The blocks with at least one pointer in the log of `brett`, to see whether a round pointed
 /// (Z3-K, test point 8: a block without any `zeiger` leaves nothing pointed at).
 fn bloecke_mit_zeiger(vault: &Vault, brett: &str) -> usize {
@@ -998,6 +1022,8 @@ pub(crate) async fn frage_runde(
         );
     } else if lektion {
         mitten_in_der_lektion(&vault, &mut kontext, &frage, Local::now().fixed_offset());
+    } else if getippt {
+        mitten_in_der_uebung(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
     *runde = Some(frage.clone());
     // Cut off while it waited for its turn: the question after it takes this one along.
@@ -2271,6 +2297,61 @@ mod tests {
         assert!(
             text.contains("neben die Hauptkachel") && !text.contains("höchstens zwei Schritte")
         );
+    }
+
+    /// FX4: typed while an exercise is at a part with its sheet, his words are a question in
+    /// between: logged, and the tutor is told he may order one tile beside the sheet.
+    #[test]
+    fn a_typed_question_in_an_exercise_is_one_in_between() {
+        let (_d, v) = vault();
+        let jetzt = Local::now().fixed_offset();
+        let brett = bretter::anlegen(&v, "Blatt 3", None, None, None)
+            .unwrap()
+            .id;
+        let mut k = FreiKontext {
+            brett: Some(BrettSicht {
+                id: brett.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+        let plan = Id::new().to_string();
+        for e in [
+            serde_json::json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "uebung",
+                "schritte": [{"titel": "Aufgabe 1", "teile": ["a) Druck"]}]}),
+            serde_json::json!({"art": "wb_schritt", "brett": brett, "plan": plan, "schritt": 0, "teil": 0}),
+        ] {
+            bretter::protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt).unwrap();
+        }
+        // No sheet on the board: nothing a tile could lie beside, so nothing is written.
+        mitten_in_der_uebung(&v, &mut k, "Warum ist T fest?", jetzt);
+        assert!(k.zwischenfrage.is_none());
+        let blatt = lern_core::loesungsblatt::kern::anlegen(
+            &v,
+            "Blatt",
+            brett.parse().unwrap(),
+            lern_core::loesungsblatt::Sprache::De,
+            None,
+            None,
+        )
+        .unwrap();
+        let lege = serde_json::json!({"art": "brett_lege", "wer": "tutor", "element": {
+            "art": "loesungsblatt", "id": Id::new().to_string(), "ziel": blatt.id.to_string(),
+            "x": 0, "y": 0, "b": 60, "h": 85}});
+        bretter::anhaengen(&v, &brett, lege.as_object().unwrap().clone(), jetzt).unwrap();
+        mitten_in_der_uebung(&v, &mut k, "Warum ist T fest?", jetzt);
+        assert!(frage_kontext(&v, &k, jetzt).contains("neben das Lösungsblatt"));
+        let log = bretter::protokoll::lesen(&v, Some(&brett)).unwrap();
+        let fragen: Vec<_> = log
+            .iter()
+            .filter(|e| e["art"] == "wb_unterbrochen")
+            .map(|e| e["text"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(fragen, ["Warum ist T fest?"]);
+        let bau = bretter::bau::auftrag(&v, &brett, "Isotherme", None, jetzt).unwrap();
+        assert_eq!(bau.frage.as_deref(), Some("Warum ist T fest?"));
     }
 
     #[test]
