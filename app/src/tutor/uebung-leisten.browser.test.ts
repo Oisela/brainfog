@@ -70,6 +70,10 @@ const befunde = (page: Page): Promise<string[]> =>
     const hans = kiste(document.querySelector(".hans-pose")!);
     for (const t of tasten) if (trifft(hans, kiste(t))) out.push(`Hans verdeckt „${name(t)}“`);
     const feld = kiste(document.querySelector(".hans-feld > input")!);
+    // Beside the PDF the bar keeps most of the room: the app's field holds more keys than this one.
+    const leiste = kiste(document.querySelector(".hans-leiste")!);
+    const platz = kiste(document.querySelector(".tutor-whiteboard")!).width - kiste(document.querySelector(".wb-pdf")!).width - hans.right;
+    if (leiste.width < Math.min(900, platz) - 60) out.push(`Leiste nur ${Math.round(leiste.width)} px von ${Math.round(platz)}`);
     if (feld.width < 80) out.push(`Feld nur ${Math.round(feld.width)} px breit`);
     const pdf = kiste(document.querySelector(".pdf-leiste")!);
     for (const e of document.querySelectorAll(".pdf-leiste > *")) {
@@ -92,7 +96,7 @@ describe.skipIf(!chromium)("Leisten der Übung im Browser (UI4)", () => {
     await browser?.close();
   });
 
-  for (const breite of [1440, 1100, 800]) {
+  for (const breite of [1440, 1100, 1024, 800]) {
     it(`${breite} px beside the PDF: no key on another, Hans covers none, the PDF's bar stays inside`, async () => {
       await zeige(page, breite);
       if (process.env.LB_BILDER) await page.screenshot({ path: `${process.env.LB_BILDER}/leisten-${breite}.png` });

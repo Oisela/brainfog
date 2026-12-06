@@ -288,11 +288,20 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten :is(.hans-leiste, .hans-karte) {
   max-width: min(900px, 100% - 2 * var(--hans-platz, 0px));
 }
-@media (max-width: 960px) {
+/* Beside the PDF the room is his side's only: kept free on both sides, the field became narrower
+   than its placeholder (90 px at 1024 px). */
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) {
+  left: var(--hans-platz);
+}
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte) {
+  max-width: 900px;
+}
+@media (max-width: 1100px) {
   .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten {
     --hans-h: 64px;
   }
-  /* Room on his side only: kept free on both sides, the field's placeholder was cut at 800 px. */
+}
+@media (max-width: 960px) {
   .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) {
     left: var(--hans-platz);
   }
