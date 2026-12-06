@@ -70,6 +70,17 @@ fn schema_lernstand() -> Value {
     })
 }
 
+fn schema_cortex_zettel() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "thema": {"type": "string", "description": "ID oder Titel des Themas"},
+            "fach": {"type": "string", "description": "ID oder Kürzel, wenn der Titel mehrdeutig ist"},
+        },
+        "required": ["thema"],
+    })
+}
+
 fn schema_verlauf() -> Value {
     json!({
         "type": "object",
@@ -171,6 +182,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Holt vor dem Start einer Lektion die Tabelle zum Thema (`thema`: ID oder Titel; höchstens 8 Zeilen `kann_er` / `nachfragen` / `weiss_er_nicht`, „Anfang allein x von y“ und `was_wirkt` als Hinweis, kein Beweis). Ohne `thema` die Übersicht je Fach. Aus den Logs gerechnet; lies dafür keine Logs oder Dateien.",
         schema: schema_lernstand,
+    },
+    Werkzeug {
+        name: "cortex_zettel",
+        klasse: Klasse::Lesen,
+        beschreibung: "Der Zettel des Cortex zu einem Thema, unter 2 KB, aus Logs und Plan gerechnet: was er kann, wo es hakte, was wirkt, wie oft es geprüft wird, was die Woche plant, was du früher beobachtet hast. Hol ihn beim Themenwechsel, nicht in jeder Runde.",
+        schema: schema_cortex_zettel,
     },
     Werkzeug {
         name: "verlauf",

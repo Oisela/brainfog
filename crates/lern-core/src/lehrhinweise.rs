@@ -174,15 +174,39 @@ pub fn vorwissen(
     let ThemaTreffer::Eindeutig(t) = protokoll::thema_aufloesen(&themen, was) else {
         return None;
     };
-    let id: Id = t.id.parse().ok()?;
-    let tab = gehirn::tabelle(vault, jetzt, id, Some(t.titel.clone())).ok()?;
-    let mut text = format!("Thema: {}\n", t.titel);
+    let fach = protokoll::fach_des_cortex(vault, cortex?).ok().flatten();
+    let text = zettel(vault, jetzt, &t.id, &t.titel, fach)?;
+    let oft = if text.contains("[prüfungsrelevant]") {
+        " Das Thema wird oft geprüft („Prüfung“): gib dem, was geprüft wird, die eigene Kachel \
+         und die Probe."
+    } else {
+        ""
+    };
+    Some(format!(
+        "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
+         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
+        datenblock("vorwissen", text.trim_end())
+    ))
+}
+
+/// KW11: the Zettel of one topic, the same text for the preparation of a lesson and for the tool
+/// the tutor asks in the lesson (`cortex_zettel`): what he can (`lernstand`), where it caught,
+/// what works, how often it is asked, what the week plans and what the tutor saw earlier. All
+/// of it computed from the logs and the plan, nothing stored. At most [`MAX_ZETTEL`] bytes, cut
+/// at a line, so one call stays cheap. `None` if the table cannot be read.
+pub fn zettel(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    thema_id: &str,
+    titel: &str,
+    fach: Option<Id>,
+) -> Option<String> {
+    let id: Id = thema_id.parse().ok()?;
+    let tab = gehirn::tabelle(vault, jetzt, id, Some(titel.to_string())).ok()?;
+    let mut text = format!("Thema: {titel}\n");
     // KW10: how often it was asked, so the tutor gives what is asked its own tile and the probe.
-    let pruefung = protokoll::fach_des_cortex(vault, cortex?)
-        .ok()
-        .flatten()
-        .and_then(|f| pruefung_zeile(vault, f, &t.id, &t.titel));
-    for z in &tab.zeilen {
+    let pruefung = fach.and_then(|f| pruefung_zeile(vault, f, thema_id, titel));
+    for z in tab.zeilen.iter().take(MAX_ZEILEN) {
         let status = serde_json::to_value(z.status).ok()?;
         let vor = if z.voraussetzung {
             " (Voraussetzung)"
@@ -218,20 +242,142 @@ pub fn vorwissen(
     if let Some(u) = &tab.ursache {
         text.push_str(&format!("Ursache vermutlich: {u}\n"));
     }
-    let oft = if pruefung
-        .as_deref()
-        .is_some_and(|p| p.ends_with("[prüfungsrelevant]"))
-    {
-        " Das Thema wird oft geprüft („Prüfung“): gib dem, was geprüft wird, die eigene Kachel \
-         und die Probe."
-    } else {
-        ""
+    if let Some(g) = geplant_zeile(vault, jetzt.date_naive(), id) {
+        text.push_str(&format!("Geplant: {g}\n"));
+    }
+    if let Some(b) = beobachtet_zeile(vault, thema_id) {
+        text.push_str(&format!("Beobachtet: {b}\n"));
+    }
+    Some(schneide(text, MAX_ZETTEL))
+}
+
+/// A topic by its ID or title (the rule of `lernstand`), among those of `fach` if given, with its
+/// subject; the error is a sentence for the tutor.
+pub fn thema_finden(
+    vault: &Vault,
+    eingabe: &str,
+    fach: Option<Id>,
+) -> std::result::Result<(String, String, Option<Id>), String> {
+    use crate::objekte::{list, Typ};
+    let (themen, _) = list(vault, Typ::Thema).map_err(|e| format!("Fehler: {e}"))?;
+    let fach_von = |t: &crate::objekte::Objekt| t.doc.get_str("fach").and_then(|f| f.parse().ok());
+    let kandidaten: Vec<protokoll::CortexThema> = themen
+        .iter()
+        .filter(|t| fach.is_none_or(|f| fach_von(t) == Some(f)))
+        .filter_map(|t| {
+            Some(protokoll::CortexThema {
+                id: t.id()?.to_string(),
+                titel: t.titel().to_string(),
+            })
+        })
+        .collect();
+    let eingabe = eingabe.trim();
+    let t = match protokoll::thema_aufloesen(&kandidaten, eingabe) {
+        ThemaTreffer::Eindeutig(t) => t,
+        ThemaTreffer::NichtGefunden => kandidaten
+            .iter()
+            .find(|t| t.id == eingabe)
+            .cloned()
+            .ok_or_else(|| {
+                format!("Fehler: Kein Thema mit der ID oder dem Titel `{eingabe}`. `faecher` listet alle.")
+            })?,
+        ThemaTreffer::Mehrdeutig(m) => {
+            let namen: Vec<String> = m
+                .iter()
+                .take(5)
+                .map(|t| format!("{} ({})", t.titel, t.id))
+                .collect();
+            return Err(format!(
+                "Fehler: Mehrere Themen passen zu `{eingabe}`: {}. Nenn die ID oder den vollen Titel.",
+                namen.join(", ")
+            ));
+        }
     };
-    Some(format!(
-        "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
-         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
-        datenblock("vorwissen", text.trim_end())
-    ))
+    let fach = themen
+        .iter()
+        .find(|o| o.id().map(|i| i.to_string()) == Some(t.id.clone()))
+        .and_then(fach_von);
+    Ok((t.id, t.titel, fach))
+}
+
+/// A Zettel stays under this many bytes (about 600 tokens).
+pub const MAX_ZETTEL: usize = 2048;
+/// At most this many rows of the table are kept, the first are the weakest.
+const MAX_ZEILEN: usize = 8;
+/// At most this many observations are kept in the Zettel, the latest first.
+pub const MAX_BEOBACHTET: usize = 3;
+/// An observation is cut to this many characters in the Zettel.
+const MAX_BEOBACHTUNG_ZEICHEN: usize = 160;
+
+/// `text` without the lines past `max` bytes.
+fn schneide(text: String, max: usize) -> String {
+    if text.len() <= max {
+        return text;
+    }
+    let mut aus = String::new();
+    for zeile in text.lines() {
+        if aus.len() + zeile.len() + 1 > max {
+            break;
+        }
+        aus.push_str(zeile);
+        aus.push('\n');
+    }
+    aus
+}
+
+/// The posten of the plan of `heute` that name this topic and are not ticked off by hand, the
+/// next three by week, as `ab 7. 12.: Text`; `None` if there are none. Weeks before this one
+/// are over and do not count.
+fn geplant_zeile(vault: &Vault, heute: chrono::NaiveDate, thema: Id) -> Option<String> {
+    let plan = crate::plan::gilt_am(vault, heute).ok()??;
+    let journal = crate::log::read_all(&vault.path("journal")).ok()?.events;
+    let erledigt = crate::plan::abgehakte_posten(&journal);
+    let mut aus: Vec<String> = Vec::new();
+    for w in plan
+        .wochen
+        .iter()
+        .filter(|w| w.ab + chrono::Duration::days(7) > heute)
+    {
+        for p in w.faecher.iter().flat_map(|f| &f.posten) {
+            if p.thema != Some(thema) || erledigt.contains(&p.id) {
+                continue;
+            }
+            let was = match (&p.text, &p.nr) {
+                (Some(t), _) => t.clone(),
+                (None, Some(nr)) => format!("Aufgabe {nr}"),
+                _ => "Posten".to_string(),
+            };
+            aus.push(format!("ab {}: {was}", w.ab.format("%-d. %-m.")));
+        }
+    }
+    aus.truncate(3);
+    (!aus.is_empty()).then(|| aus.join("; "))
+}
+
+/// What the tutor saw about the topic (`tutor_beobachtung`), the latest [`MAX_BEOBACHTET`], as
+/// `Text (7. 12.)`; `None` if it saw nothing.
+fn beobachtet_zeile(vault: &Vault, thema_id: &str) -> Option<String> {
+    use serde_json::Value;
+    let ereignisse = protokoll::lesen(vault, None).ok()?;
+    let gesehen: Vec<String> = ereignisse
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some(protokoll::ART_BEOBACHTUNG))
+        .filter(|e| e.get("thema").and_then(Value::as_str) == Some(thema_id))
+        .rev()
+        .take(MAX_BEOBACHTET)
+        .map(|e| {
+            let text = e.get("text").and_then(Value::as_str).unwrap_or_default();
+            let text: String = text.trim().chars().take(MAX_BEOBACHTUNG_ZEICHEN).collect();
+            let tag = e
+                .get("t")
+                .and_then(Value::as_str)
+                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| format!(" ({})", t.format("%-d. %-m.")))
+                .unwrap_or_default();
+            format!("{text}{tag}")
+        })
+        .collect();
+    (!gesehen.is_empty()).then(|| gesehen.join("; "))
 }
 
 /// `profil` without the parts under `## <name>` for each of `namen`.
