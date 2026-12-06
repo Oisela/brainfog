@@ -483,6 +483,10 @@ pub struct Verbindung {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub seite: Option<Seite>,
+    /// VA2: the side of the start tile (`von`) the arrow leaves from; missing: as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub von_seite: Option<Seite>,
     pub wer: Wer,
 }
 
@@ -793,12 +797,11 @@ impl Zustand {
             return Ok(());
         }
         if let Some(&pos) = self.verbindung_pos.get(id) {
-            if let Some(k) = felder
-                .keys()
-                .find(|k| !["text", "richtung", "farbe", "seite"].contains(&k.as_str()))
-            {
+            if let Some(k) = felder.keys().find(|k| {
+                !["text", "richtung", "farbe", "seite", "von_seite"].contains(&k.as_str())
+            }) {
                 return Err(format!(
-                    "Bei einer Verbindung sind nur `text`, `richtung`, `farbe` und `seite` änderbar, nicht `{k}`."
+                    "Bei einer Verbindung sind nur `text`, `richtung`, `farbe`, `seite` und `von_seite` änderbar, nicht `{k}`."
                 ));
             }
             let v = self.verbindungen[pos].as_mut().expect("lying connection");
@@ -819,10 +822,15 @@ impl Zustand {
                 None => v.seite,
                 wert => wahl(wert, SEITE_FEHLER)?,
             };
+            let von_seite = match felder.get("von_seite") {
+                None => v.von_seite,
+                wert => wahl(wert, SEITE_FEHLER)?,
+            };
             v.text = text;
             v.richtung = richtung;
             v.farbe = farbe;
             v.seite = seite;
+            v.von_seite = von_seite;
             return Ok(());
         }
         Err(format!(
@@ -885,6 +893,7 @@ impl Zustand {
         let richtung = wahl(e.get("richtung"), RICHTUNG_FEHLER)?;
         let farbe = lesbare_farbe(e.get("farbe"));
         let seite = wahl(e.get("seite"), SEITE_FEHLER)?;
+        let von_seite = wahl(e.get("von_seite"), SEITE_FEHLER)?;
         self.vergeben.insert(id.to_string());
         self.verbindung_pos
             .insert(id.to_string(), self.verbindungen.len());
@@ -896,6 +905,7 @@ impl Zustand {
             richtung,
             farbe,
             seite,
+            von_seite,
             wer,
         }));
         Ok(())
