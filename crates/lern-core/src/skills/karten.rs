@@ -24,7 +24,7 @@ fn schema_wichtigkeit_setzen() -> Value {
             "wert": {
                 "type": "string",
                 "enum": ["muss", "behalten", "nicht_vergessen"],
-                "description": "`muss` (muss ich wirklich können, mit Karten-Kette), `behalten` (einfach behalten), `nicht_vergessen` (selten); weglassen setzt auf den Vorschlag zurück",
+                "description": "`muss`: mit Karten-Kette; `nicht_vergessen`: selten; ohne: zurück zum Vorschlag",
             },
             "trocken": trocken(),
         },
@@ -40,11 +40,11 @@ fn schema_karte_anlegen() -> Value {
             "art": {
                 "type": "string",
                 "enum": ["formel", "mc"],
-                "description": "`formel` (Name oder Frage in `frage`, Formel in `loesung`) oder `mc` (Frage und Optionen `- [ ]` / `- [x]` in `frage`, Erklärung in `loesung`)",
+                "description": "`formel`: Formel in `loesung`; `mc`: Erklärung in `loesung`",
             },
             "thema": {"type": "string", "description": "Themen-ID (aus `faecher` oder dem Kontext)"},
-            "frage": {"type": "string", "description": "Vorderseite; bei `mc` mit Optionen als `- [ ]` und `- [x]`"},
-            "loesung": {"type": "string", "description": "Rückseite: bei `formel` die Formel, bei `mc` die Erklärung"},
+            "frage": {"type": "string", "description": "Vorderseite; bei `mc` Optionen als `- [ ]` und `- [x]`"},
+            "loesung": {"type": "string", "description": "Rückseite"},
             "trocken": trocken(),
         },
         "required": ["brett", "art", "thema", "frage", "loesung"],
@@ -56,11 +56,11 @@ fn schema_variante_anlegen() -> Value {
         "type": "object",
         "properties": {
             "thema": {"type": "string", "description": "Themen-ID (aus `faecher` oder dem Kontext)"},
-            "bezug": {"type": "string", "description": "Aufgabe, aus der die Variante entstand: ID einer Aufgaben-Lektion oder `<prüfungs-id>#<nr>`"},
+            "bezug": {"type": "string", "description": "Ursprung: ID einer Aufgaben-Lektion oder `<prüfungs-id>#<nr>`"},
             "aenderung": {
                 "type": "string",
                 "enum": ["getauscht", "grenzfall", "dazu"],
-                "description": "Art der Änderung: gegeben/gesucht getauscht, Grenzfall oder etwas dazu",
+                "description": "gegeben/gesucht getauscht, Grenzfall oder etwas dazu",
             },
             "niveau": {"type": "integer", "minimum": 1, "maximum": 3, "description": "1 leichter als die Aufgabe, 2 wie sie (Standard), 3 schwerer"},
             "frage": {"type": "string", "description": "die veränderte Aufgabe"},
@@ -84,9 +84,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "wichtigkeit_setzen",
         klasse: Klasse::Stunde,
-        beschreibung: "Setzt im Gespräch die Stufe eines Themas oder Aufgabentyps (`muss`, \
-                       `behalten`, `nicht_vergessen`; ohne `wert`: zurück zum Vorschlag). Zählt \
-                       sofort für FSRS und die Karten-Kette.",
+        beschreibung: "Setzt die Stufe eines Themas oder Aufgabentyps; ohne `wert` zurück zum Vorschlag. Zählt sofort für FSRS und die Karten-Kette.",
         schema: schema_wichtigkeit_setzen,
     },
     Werkzeug {

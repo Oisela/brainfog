@@ -8,35 +8,33 @@ use super::{Klasse, Werkzeug};
 use crate::bretter::protokoll::{FRAGE_FORMEN, URTEILE};
 
 fn brett() -> Value {
-    json!({"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext), nie „neu“ oder „offen“"})
+    json!({"type": "string", "description": "ID des Whiteboards, nie „neu“ oder „offen“"})
 }
 
 fn schema_frage_stellen() -> Value {
     let mut nachsehen = super::brett::stelle();
-    nachsehen["description"] =
-        "wo die Antwort steht; bei falscher Antwort zeigt die App dort hin, du verrätst nichts"
-            .into();
+    nachsehen["description"] = "wo die Antwort steht; bei falscher zeigt die App dorthin".into();
     nachsehen["properties"]["kachel"] = json!({"type": "string", "description": "ID einer Kachel, die schon auf dem Whiteboard liegt (aus `brett_lesen` oder der Antwort von `brett_block`), keine Nummer"});
     json!({
         "type": "object",
         "properties": {
             "brett": brett(),
-            "text": {"type": "string", "description": "die Frage, 1–500 Zeichen, Formeln in $…$"},
+            "text": {"type": "string", "description": "die Frage, Formeln in $…$"},
             "optionen": {
                 "type": "array",
-                "description": "2–5 Antworten je {text, erklaerung?}; `erklaerung` sieht er nach seiner Antwort",
+                "description": "2–5; `erklaerung` sieht er nach seiner Antwort",
                 "items": {
                     "type": "object",
                     "properties": {"text": {"type": "string"}, "erklaerung": {"type": "string"}},
                     "required": ["text"],
                 },
             },
-            "richtig": {"type": "integer", "minimum": 0, "description": "Index der richtigen Antwort in `optionen`, ab 0"},
-            "kachel": {"type": "string", "description": "ID der Kachel, zu der die Frage gehört"},
+            "richtig": {"type": "integer", "minimum": 0, "description": "Index in `optionen`, ab 0"},
+            "kachel": {"type": "string", "description": "Kachel der Frage"},
             "form": {
                 "type": "string",
                 "enum": ["kontrollfrage", "einstieg", "probe"],
-                "description": "kontrollfrage: die eine Frage zum Kernpunkt nach einem Block, höchstens eine je Block; braucht `nachsehen`. einstieg: eine der Fragen am Anfang. probe: die Probe der Lehrskizze am Schluss",
+                "description": "kontrollfrage: die eine Frage zum Kernpunkt nach einem Block, braucht `nachsehen`; einstieg: Frage am Anfang; probe: Probe der Lehrskizze am Schluss",
             },
             "nachsehen": nachsehen,
         },
@@ -52,15 +50,15 @@ fn schema_frage_offen() -> Value {
             "form": {
                 "type": "string",
                 "enum": FRAGE_FORMEN,
-                "description": "eigene_worte: zu genau einer Formel oder einem Beweis; feynman: „aber wieso?“, wie jemand, der es nicht weiß; was_waere_wenn: du drehst etwas um, er sagt die Folge",
+                "description": "eigene_worte: zu einer Formel oder einem Beweis; feynman: „aber wieso?“; was_waere_wenn: du drehst etwas um",
             },
-            "text": {"type": "string", "description": "die Frage, 1–2000 Zeichen, Formeln in $…$"},
+            "text": {"type": "string", "description": "die Frage, Formeln in $…$"},
             "punkte": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "nur bei eigene_worte, dort Pflicht: was dazugehört, je ein kurzer Punkt (1–300 Zeichen); sie stehen leer da, bis er sie trifft",
+                "description": "bei eigene_worte Pflicht: was dazugehört, je ein kurzer Punkt",
             },
-            "kachel": {"type": "string", "description": "ID der Kachel, um die es geht (Formel, Beweis, das Umgedrehte)"},
+            "kachel": {"type": "string", "description": "Kachel, um die es geht"},
             "probe": {"type": "boolean", "description": "true bei der Probe der Lehrskizze am Schluss"},
         },
         "required": ["brett", "form", "text"],
@@ -72,15 +70,15 @@ fn schema_frage_bewerten() -> Value {
         "type": "object",
         "properties": {
             "brett": brett(),
-            "frage": {"type": "string", "description": "die ID, die `frage_offen` zurückgab; ohne: die offene Frage des Whiteboards (steht im Kontext)"},
+            "frage": {"type": "string", "description": "ID aus `frage_offen`; ohne: die offene des Whiteboards"},
             "urteil": {
                 "type": "string",
                 "enum": URTEILE,
-                "description": "allein: ohne Hilfe gewusst; nachfrage: erst, nachdem du nachgefragt hast; korrigiert: erst nach deiner Korrektur",
+                "description": "allein: ohne Hilfe; nachfrage: nach Nachfrage; korrigiert: nach Korrektur",
             },
-            "punkt": {"type": "integer", "minimum": 0, "description": "bei eigene_worte Pflicht: welcher Punkt, Index in `punkte` ab 0"},
-            "text": {"type": "string", "description": "was er sagte, in Kurzform; steht neben der Frage"},
-            "thema": {"type": "string", "description": "nur in der Abendrunde (`vergessen`): die ID des Themas, zu dem die alte Kachel gehört; dann zählt seine Antwort als Wiederholung dieses Themas"},
+            "punkt": {"type": "integer", "minimum": 0, "description": "bei eigene_worte Pflicht: Index in `punkte` ab 0"},
+            "text": {"type": "string", "description": "was er sagte, kurz"},
+            "thema": {"type": "string", "description": "nur in der Abendrunde (`vergessen`): Thema der alten Kachel; zählt als Wiederholung"},
         },
         "required": ["brett", "urteil"],
     })
@@ -90,11 +88,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "frage_stellen",
         klasse: Klasse::Stunde,
-        beschreibung: "Stellt auf dem Whiteboard eine Multiple-Choice-Frage, mit `form` \
-                       „kontrollfrage“ die eine Frage nach einem Block. Sie geht im \
-                       Tutor-Fenster auf und ist nach seiner Antwort weg; aufs Whiteboard kommt \
-                       nichts. Ob er richtig lag, rechnet das Programm. Danach gibst du ab und \
-                       wartest auf seine Antwort oder sein „weiter“.",
+        beschreibung: "Stellt im Tutor-Fenster eine Multiple-Choice-Frage, mit `form` „kontrollfrage“ die eine nach einem Block. Ob er richtig lag, rechnet das Programm. Danach wartest du auf seine Antwort oder sein „weiter“.",
         schema: schema_frage_stellen,
     },
     Werkzeug {

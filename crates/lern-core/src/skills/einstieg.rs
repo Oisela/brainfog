@@ -11,23 +11,23 @@ fn schema_einstieg_festhalten() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+            "brett": {"type": "string", "description": "ID des Whiteboards"},
             "fragen": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "die IDs der Fragen am Anfang, wie `frage_stellen` sie zurückgab, in ihrer Reihenfolge",
+                "description": "IDs der Fragen am Anfang aus `frage_stellen`",
             },
-            "uebersprungen": {"type": "boolean", "description": "`true`, wenn er „Überspringen“ sagte; dann ohne `fragen`"},
-            "satz": {"type": "string", "description": "sein eigener Satz zum Vorwissen am Anfang der Lektion"},
+            "uebersprungen": {"type": "boolean", "description": "er sagte „Überspringen“; ohne `fragen`"},
+            "satz": {"type": "string", "description": "sein Satz zum Vorwissen"},
             "abgefragt": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "kurze Zeilen: welche unsicheren Punkte am Anfang kurz abgefragt wurden",
+                "description": "kurz abgefragte unsichere Punkte",
             },
             "uebersprungene": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "kurze Zeilen: welche sitzenden Punkte übersprungen wurden",
+                "description": "übersprungene sitzende Punkte",
             },
             "quelle": super::brett::quelle(),
         },
@@ -38,10 +38,6 @@ fn schema_einstieg_festhalten() -> Value {
 pub(super) const WERKZEUGE: &[Werkzeug] = &[Werkzeug {
     name: "einstieg_festhalten",
     klasse: Klasse::Stunde,
-    beschreibung: "Hält den Einstieg am Anfang einer Lektion fest: entweder die gestellten \
-                   Einstiegsfragen (`fragen`) oder beim Vorwissen-Zettel seinen Satz (`satz`), \
-                   was kurz abgefragt (`abgefragt`) und was übersprungen wurde (`uebersprungene`), \
-                   oder mit `uebersprungen: true`, dass er übersprang. Nur im Verlauf des \
-                   Whiteboards, nichts auf dem Brett.",
+    beschreibung: "Hält den Einstieg einer Lektion fest: die Einstiegsfragen (`fragen`), beim Vorwissen-Zettel seinen `satz`, `abgefragt` und `uebersprungene`, oder `uebersprungen: true`. Nur im Verlauf, nichts auf dem Brett.",
     schema: schema_einstieg_festhalten,
 }];

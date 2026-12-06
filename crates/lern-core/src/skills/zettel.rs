@@ -9,7 +9,7 @@ use crate::bretter::protokoll::{VORWISSEN_STAENDE, ZETTEL_ARTEN};
 
 fn felder(mit: &[(&str, Value)]) -> Value {
     let mut p = json!({
-        "brett": {"type": "string", "description": "ID des Whiteboards (das offene steht im Kontext)"},
+        "brett": {"type": "string", "description": "ID des Whiteboards"},
         "trocken": trocken(),
     });
     for (k, v) in mit {
@@ -19,19 +19,19 @@ fn felder(mit: &[(&str, Value)]) -> Value {
 }
 
 fn eintrag() -> Value {
-    json!({"type": "string", "description": "`eintrag` aus der Antwort von `zettel_eintrag`"})
+    json!({"type": "string", "description": "aus `zettel_eintrag`"})
 }
 
 fn stand() -> Value {
-    json!({"type": "string", "enum": VORWISSEN_STAENDE, "description": "nur Vorwissen: sitzt (voller Kreis), unsicher (lange her oder mit Hilfe), neu (leer)"})
+    json!({"type": "string", "enum": VORWISSEN_STAENDE, "description": "nur Vorwissen; unsicher: lange her oder mit Hilfe"})
 }
 
 fn kachel() -> Value {
-    json!({"type": "string", "description": "ID der Kachel mit der Antwort; Antippen springt dorthin"})
+    json!({"type": "string", "description": "Kachel mit der Antwort"})
 }
 
 fn thema() -> Value {
-    json!({"type": "string", "description": "Themen-ID aus der Themenliste des Cortex oder `neu`"})
+    json!({"type": "string", "description": "Themen-ID oder `neu`"})
 }
 
 fn schema_eintrag() -> Value {
@@ -39,7 +39,7 @@ fn schema_eintrag() -> Value {
         "type": "object",
         "properties": felder(&[
             ("zettelart", json!({"type": "string", "enum": ZETTEL_ARTEN})),
-            ("text", json!({"type": "string", "description": "eine kurze Zeile: das Thema oder seine Frage in seinen Worten, keine Erklärung"})),
+            ("text", json!({"type": "string", "description": "kurze Zeile: Thema oder seine Frage, keine Erklärung"})),
             ("stand", stand()),
             ("thema", thema()),
             ("kachel", kachel()),
@@ -68,8 +68,8 @@ fn schema_abhaken() -> Value {
         "properties": felder(&[
             ("eintrag", eintrag()),
             ("kachel", kachel()),
-            ("text", json!({"type": "string", "description": "kurze Zeile für den Zettel, z. B. was er gezeigt hat"})),
-            ("uebersprungen", json!({"type": "boolean", "description": "sitzt schon oder er will nicht; eine Frage gilt dann als nicht geklärt"})),
+            ("text", json!({"type": "string", "description": "kurze Zeile, z. B. was er gezeigt hat"})),
+            ("uebersprungen", json!({"type": "boolean", "description": "sitzt schon oder er will nicht (Frage gilt als ungeklärt)"})),
         ]),
         "required": ["brett", "eintrag"],
     })
@@ -80,7 +80,7 @@ fn schema_zeigen() -> Value {
         "type": "object",
         "properties": felder(&[
             ("offen", json!({"type": "boolean", "description": "true: fährt aus, false: fährt ein"})),
-            ("zettelart", json!({"type": "string", "enum": ZETTEL_ARTEN, "description": "beim Ausfahren: ein leerer Zettel dieser Art, z. B. `frage` nach „hä?“"})),
+            ("zettelart", json!({"type": "string", "enum": ZETTEL_ARTEN, "description": "beim Ausfahren: leerer Zettel dieser Art"})),
         ]),
         "required": ["brett", "offen"],
     })

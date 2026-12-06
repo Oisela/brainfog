@@ -4694,3 +4694,37 @@ fn a_fetched_skill_brings_its_tools() {
     let e = rufe(&mut k, "faehigkeit_holen", json!({"name": "lernstunde"}));
     assert!(e.fehler, "{}", e.text);
 }
+
+/// PA6: a fetched skill stays for the rest of the chat. The chat keeps what a turn fetched, and
+/// the next turn of the same place starts with its tools.
+#[test]
+fn a_fetched_skill_stays_for_the_next_turn() {
+    use lern_core::gefuehrt::FreiChat;
+    let (_d, w) = beispiel();
+    let lage = skills::fuer_lage(skills::Lage {
+        ansicht: "tutor",
+        uebung: false,
+    });
+    let mut chat = FreiChat::default();
+    let zug = |chat: &FreiChat| {
+        TutorKasten::neu(
+            w.vault().clone(),
+            &skills::waehle(&skills::mit_geholten(&lage, chat.geholt())),
+            jetzt(),
+        )
+        .unwrap()
+    };
+    let namen =
+        |k: &TutorKasten| -> Vec<String> { k.werkzeuge().into_iter().map(|w| w.name).collect() };
+    let mut erster = zug(&chat);
+    assert!(!namen(&erster).contains(&"plan_vorschlagen".to_string()));
+    let e = rufe(&mut erster, "faehigkeit_holen", json!({"name": "plan"}));
+    assert!(!e.fehler, "{}", e.text);
+    chat.merke_geholt(erster.geholt());
+    chat.merke_geholt(erster.geholt());
+    assert_eq!(chat.geholt(), ["plan".to_string()]);
+    let zweiter = zug(&chat);
+    assert!(namen(&zweiter).contains(&"plan_vorschlagen".to_string()));
+    // A new chat starts without.
+    assert!(!namen(&zug(&FreiChat::default())).contains(&"plan_vorschlagen".to_string()));
+}
