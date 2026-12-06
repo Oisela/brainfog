@@ -21,6 +21,7 @@ use crate::lektion::Befund;
 use crate::log::{self, Event};
 use crate::{uebersicht, Id, Vault};
 
+pub mod datei;
 pub mod ton;
 
 /// Value of `typ` in the frontmatter.
@@ -411,6 +412,28 @@ pub fn aufnahme_beenden(vault: &Vault, id: Id, dauer: u32) -> Result<Vorlesung> 
     v.dauer = v.dauer.max(dauer);
     schreiben(vault, &v)?;
     Ok(v)
+}
+
+/// A lecture made from a sound or video file (VL8): its length is read first, so a file that is
+/// no sound makes no lecture. The file stays where it is; only its place is remembered on this
+/// device, for as long as the sound of a lecture is kept.
+pub fn aus_datei(
+    vault: &Vault,
+    ton: &Path,
+    fach: &str,
+    datei: &Path,
+    datum: NaiveDate,
+) -> Result<Vorlesung> {
+    let dauer = datei::dauer(datei)?;
+    let v = aufnahme_beginnen(vault, fach, Quelle::Datei, datum)?;
+    if let Err(e) = datei::quelle_merken(ton, v.id, datei) {
+        // Without the place the text could never be written: no half lecture stays behind.
+        if let Some((pfad, _)) = finden(vault, v.id)? {
+            let _ = std::fs::remove_file(pfad);
+        }
+        return Err(e);
+    }
+    aufnahme_beenden(vault, v.id, dauer)
 }
 
 /// Folder of the lecture sound inside the app's data folder (never inside the vault).

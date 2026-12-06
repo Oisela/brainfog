@@ -2161,6 +2161,7 @@ pub fn run() {
             vorlesung_aufnahme::vorlesung_aufnahme_stopp,
             vorlesung_aufnahme::vorlesung_angefangene,
             vorlesung_aufnahme::vorlesung_retten,
+            vorlesung_text::vorlesung_aus_datei,
             vorlesung_text::vorlesung_text_start,
             vorlesung_text::vorlesung_text_stand,
             vorlesung_text::vorlesung_text_abbrechen,

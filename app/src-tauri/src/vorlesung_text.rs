@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lern_core::vorlesung::{self, ton};
+use lern_core::vorlesung::{self, datei};
 use lern_core::Id;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -82,16 +82,30 @@ impl Lauf {
     }
 }
 
-fn ton_datei(app: &tauri::AppHandle, id: Id) -> Result<std::path::PathBuf, String> {
-    let pfad = ton::fertig_pfad(&vorlesung::ton_ordner(&daten_ordner(app)?), id);
-    if !pfad.exists() {
-        return Err(
-            "Der Ton dieser Vorlesung ist nicht auf diesem Gerät (oder nach 7 Tagen gelöscht)."
-                .into(),
-        );
-    }
-    Ok(pfad)
+fn ordner(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(vorlesung::ton_ordner(&daten_ordner(app)?))
 }
+
+/// What Scribe is sent: the recording, or the file the lecture was made from (as it is: Scribe
+/// takes video too, and nothing is decoded or copied here).
+#[cfg(feature = "sprache")]
+fn scribe_bytes(ordner: &std::path::Path, id: Id) -> Result<(Vec<u8>, String), String> {
+    let aufnahme = lern_core::vorlesung::ton::fertig_pfad(ordner, id);
+    let (pfad, name) = if aufnahme.exists() {
+        (aufnahme, format!("{id}.flac"))
+    } else {
+        let p = datei::quelle_lesen(ordner, id).ok_or(KEIN_TON)?;
+        let ende = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("mp3")
+            .to_string();
+        (p, format!("{id}.{ende}"))
+    };
+    Ok((std::fs::read(pfad).map_err(|e| e.to_string())?, name))
+}
+
+const KEIN_TON: &str = "Der Ton dieser Vorlesung ist nicht auf diesem Gerät (oder nach 7 Tagen gelöscht, oder die Datei ist weg).";
 
 /// The words of the subject for Scribe (ST1), within Scribe's rules.
 #[cfg(feature = "sprache")]
@@ -158,7 +172,10 @@ pub async fn vorlesung_text_start(
     let (_, v) = vorlesung::finden(&vault, id)
         .map_err(|e| e.to_string())?
         .ok_or("Diese Vorlesung gibt es nicht.")?;
-    let pfad = ton_datei(&app, id)?;
+    let ordner = ordner(&app)?;
+    if !datei::klang_da(&ordner, id) {
+        return Err(KEIN_TON.into());
+    }
     let fehler = Arc::new(Mutex::new(None));
     let fertig = Arc::new(AtomicBool::new(false));
     let abbruch = Arc::new(AtomicBool::new(false));
@@ -185,10 +202,12 @@ pub async fn vorlesung_text_start(
                 }
             };
             bis.store(ab, Ordering::Relaxed);
+            // Opened here, so a file that cannot be read says so at once, not in the status bar.
+            let klang = datei::klang_oeffnen(&ordner, id).map_err(|e| e.to_string())?;
             let (bis, abbruch) = (Arc::clone(&bis), Arc::clone(&abbruch));
             let dauer = v.dauer;
             std::thread::spawn(move || {
-                let r = lokal_schreiben(&vault, id, dauer, &pfad, ab, &bis, &abbruch, || {
+                let r = lokal_schreiben(&vault, id, dauer, klang, ab, &bis, &abbruch, || {
                     lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
                 });
                 melde(r.err());
@@ -205,9 +224,9 @@ pub async fn vorlesung_text_start(
             let bis = Arc::clone(&bis);
             Some(tauri::async_runtime::spawn(async move {
                 let r = async {
-                    let ton = std::fs::read(&pfad).map_err(|e| e.to_string())?;
+                    let (ton, name) = scribe_bytes(&ordner, id)?;
                     let woerter = client
-                        .scribe_datei(ton, &format!("{id}.flac"), &k)
+                        .scribe_datei(ton, &name, &k)
                         .await
                         .map_err(|e| e.to_string())?;
                     // Booked once the answer is there: a refused request costs nothing.
@@ -266,16 +285,15 @@ fn lokal_schreiben(
     vault: &lern_core::Vault,
     id: Id,
     dauer: u32,
-    pfad: &std::path::Path,
+    mut leser: datei::Klang,
     ab: u32,
     bis: &AtomicU32,
     abbruch: &AtomicBool,
     laden: impl FnOnce() -> Result<Box<dyn lern_sprache::Erkenner + Send>, String>,
 ) -> Result<(), String> {
     let mut erkenner = laden()?;
-    let mut leser = ton::Leser::oeffnen(pfad).map_err(|e| e.to_string())?;
     leser.ab(ab).map_err(|e| e.to_string())?;
-    let rate = ton::RATE as usize;
+    let rate = lern_core::vorlesung::ton::RATE as usize;
     loop {
         if abbruch.load(Ordering::Relaxed) {
             return Ok(());
@@ -302,6 +320,40 @@ fn lokal_schreiben(
             return Ok(());
         }
     }
+}
+
+/// The lecture made from a file (VL8).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AusDatei {
+    pub id: String,
+    pub titel: String,
+    pub dauer: u32,
+}
+
+/// Makes a lecture of `fach` from a sound or video file the learner chose or dropped. Reading the
+/// length takes a moment for a long file, so it runs off the window's thread. The text is
+/// started by the caller, the way he chose, like after a recording.
+#[tauri::command]
+pub async fn vorlesung_aus_datei(
+    app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
+    fach: String,
+    pfad: String,
+) -> Result<AusDatei, String> {
+    let vault = aktueller_vault(&app_state)?;
+    let ordner = ordner(&app)?;
+    let v = tauri::async_runtime::spawn_blocking(move || {
+        let heute = chrono::Local::now().date_naive();
+        vorlesung::aus_datei(&vault, &ordner, &fach, std::path::Path::new(&pfad), heute)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(AusDatei {
+        id: v.id.to_string(),
+        titel: v.titel,
+        dauer: v.dauer,
+    })
 }
 
 #[tauri::command]
@@ -349,6 +401,7 @@ pub fn vorlesung_text_offen(
     state: State<'_, TextState>,
 ) -> Result<Vec<TextOffen>, String> {
     let vault = aktueller_vault(&app_state)?;
+    let ordner = ordner(&app)?;
     let laeuft = sperre(&state.lauf)
         .as_ref()
         .filter(|l| l.laeuft())
@@ -356,7 +409,7 @@ pub fn vorlesung_text_offen(
     Ok(vorlesung::text_offen(&vault)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .filter(|v| Some(v.id) != laeuft && ton_datei(&app, v.id).is_ok())
+        .filter(|v| Some(v.id) != laeuft && datei::klang_da(&ordner, v.id))
         .map(|v| TextOffen {
             id: v.id.to_string(),
             titel: v.titel,
@@ -370,6 +423,7 @@ pub fn vorlesung_text_offen(
 mod tests {
     use super::*;
     use lern_core::objekte::{self, Typ};
+    use lern_core::vorlesung::ton;
     use lern_core::Vault;
 
     /// Says which second of the window each piece started at, so the test sees the times.
@@ -380,6 +434,10 @@ mod tests {
             self.0 += 1;
             Ok(format!("Stück {}", self.0))
         }
+    }
+
+    fn klang(pfad: &std::path::Path) -> datei::Klang {
+        datei::Klang::Aufnahme(ton::Leser::oeffnen(pfad).unwrap())
     }
 
     fn aufnahme(sekunden: usize) -> (tempfile::TempDir, Vault, Id, std::path::PathBuf) {
@@ -406,7 +464,7 @@ mod tests {
     fn the_device_writes_window_by_window_with_seconds() {
         let (_dir, vault, id, pfad) = aufnahme(150);
         let (bis, abbruch) = (AtomicU32::new(0), AtomicBool::new(false));
-        lokal_schreiben(&vault, id, 150, &pfad, 0, &bis, &abbruch, || {
+        lokal_schreiben(&vault, id, 150, klang(&pfad), 0, &bis, &abbruch, || {
             Ok(Box::new(Zaehler(0)))
         })
         .unwrap();
@@ -423,7 +481,7 @@ mod tests {
     fn a_stop_keeps_what_is_written_and_goes_on_there() {
         let (_dir, vault, id, pfad) = aufnahme(150);
         let (bis, abbruch) = (AtomicU32::new(0), AtomicBool::new(true));
-        lokal_schreiben(&vault, id, 150, &pfad, 0, &bis, &abbruch, || {
+        lokal_schreiben(&vault, id, 150, klang(&pfad), 0, &bis, &abbruch, || {
             Ok(Box::new(Zaehler(0)))
         })
         .unwrap();
@@ -434,12 +492,45 @@ mod tests {
         // Going on from the middle writes only what is missing.
         vorlesung::text_weiter(&vault, id, vec![], 60).unwrap();
         abbruch.store(false, Ordering::Relaxed);
-        lokal_schreiben(&vault, id, 150, &pfad, 60, &bis, &abbruch, || {
+        lokal_schreiben(&vault, id, 150, klang(&pfad), 60, &bis, &abbruch, || {
             Ok(Box::new(Zaehler(0)))
         })
         .unwrap();
         let v = vorlesung::finden(&vault, id).unwrap().unwrap().1;
         assert_eq!(v.text_bis, None);
         assert!(v.stuecke.iter().all(|s| s.sekunde >= 60));
+    }
+
+    /// VL8: the text of a lecture made from a file is written by the same loop, from the file.
+    #[test]
+    fn a_file_is_written_like_a_recording_and_is_not_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(&dir.path().join("vault")).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach = objekte::create(&vault, Typ::Fach, "Optik", None).unwrap();
+        let fach = fach.id().unwrap().to_string();
+        let quelle = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/lern-core/src/vorlesung/datei/testdaten/ton.mp4");
+        let datei_pfad = dir.path().join("Vorlesung.mp4");
+        std::fs::copy(&quelle, &datei_pfad).unwrap();
+        let vorher = std::fs::read(&datei_pfad).unwrap();
+        let ton_ordner = dir.path().join("ton");
+        std::fs::create_dir_all(&ton_ordner).unwrap();
+        let heute = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let v = vorlesung::aus_datei(&vault, &ton_ordner, &fach, &datei_pfad, heute).unwrap();
+        vorlesung::text_beginnen(&vault, v.id, "test").unwrap();
+        let (bis, abbruch) = (AtomicU32::new(0), AtomicBool::new(false));
+        let klang = datei::klang_oeffnen(&ton_ordner, v.id).unwrap();
+        lokal_schreiben(&vault, v.id, v.dauer, klang, 0, &bis, &abbruch, || {
+            Ok(Box::new(Zaehler(0)))
+        })
+        .unwrap();
+        let gelesen = vorlesung::finden(&vault, v.id).unwrap().unwrap().1;
+        assert_eq!(gelesen.text_bis, None);
+        assert!(!gelesen.stuecke.is_empty());
+        assert_eq!(bis.load(Ordering::Relaxed), v.dauer);
+        // The file is as it was, and nothing but the note was added to the app's folder.
+        assert_eq!(std::fs::read(&datei_pfad).unwrap(), vorher);
+        assert_eq!(std::fs::read_dir(&ton_ordner).unwrap().count(), 1);
     }
 }

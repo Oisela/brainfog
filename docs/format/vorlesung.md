@@ -49,6 +49,14 @@ Nach der Aufnahme schreibt die App den Text im Hintergrund, auf dem Weg, den er 
 - Ein neuer Text löscht die Abschnitte und Kandidaten (VL9), sie passen nicht mehr. Solange `text_bis` steht, schneidet VL9 nicht.
 - `text_bis` (optional, ganze Zahl ≥ 0, höchstens `dauer`) braucht `modell`. `lern pruefe` prüft beides.
 
+### Aus einer Datei (VL8)
+Statt einer Aufnahme kann eine Ton- oder Videodatei die Quelle sein (`quelle: datei`): mp3, m4a, mp4 (AAC), wav, ogg (Vorbis) oder FLAC, gewählt im Fach („Vorlesung aus Datei“) oder auf das Fach gezogen. Code: `vorlesung::datei`.
+
+- Gelesen wird nur die Tonspur, in reinem Rust (`symphonia`, MPL-2.0, unverändert): Block für Block dekodiert, auf Mono und 16 kHz gebracht, in Fenstern von einer Minute dem Sprachmodell gegeben, also schneller als in Echtzeit. Der Text entsteht wie nach einer Aufnahme (siehe oben), auch Abbrechen und „Weiter“ und Scribe. Zum Weitermachen wird die Datei bis zur Stelle dekodiert und verworfen, kein Container muss suchen können.
+- `dauer` ist die Länge der Tonspur in ganzen Sekunden (gerundet). Eine Datei ohne Ton oder in einem Format, das die App nicht kennt, macht keine Vorlesung, die Meldung sagt warum.
+- **Die Datei wird nie kopiert, nie verändert, nie gelöscht.** Im Vault steht ihr Pfad nicht (er gilt nur auf diesem Gerät). Auf dem Gerät merkt sich `<app-daten>/vorlesungen/<id>.quelle` den Pfad; die Notiz geht mit den sieben Tagen wie der Ton einer Aufnahme. Ist die Datei verschoben oder weg, sagt die App das, der Text bleibt.
+- Scribe bekommt die Originaldatei (auch ein Video), ohne dass die App sie vorher umwandelt.
+
 ## Abschnitte (VL9)
 Nach dem Text teilt ein günstiges Modell die Vorlesung einmal in Abschnitte. Das Ergebnis steht im Kopf der Datei, Code prüft es (`vorlesung::abschnitte`):
 
