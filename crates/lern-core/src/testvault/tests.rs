@@ -151,7 +151,8 @@ fn every_state_is_there() {
     let fb = feedback::feedback_liste(&v).unwrap();
     assert!(fb.len() == 1 && !fb[0].status.abgeschlossen());
     let notizen = notizen::liste(&v).unwrap().notizen;
-    assert_eq!(notizen.len(), 3);
+    // Three of the base vault and the four texts of the writing coach (0.8.30).
+    assert_eq!(notizen.len(), 7);
     let tp3_notiz = notizen.iter().find(|n| n.fach == Some(tp3_id)).unwrap();
     assert!(tp3_notiz.text.contains("[[") && tp3_notiz.text.contains("](anhang/"));
     let svg_rel = tp3_notiz
@@ -758,4 +759,42 @@ fn states_of_0820() {
             assert!(v.path("quellen/dateien").join(link).is_file(), "{link}");
         }
     }
+}
+
+#[test]
+fn the_texts_of_the_writing_coach_get_their_marks() {
+    use crate::schreiben::{self, Findings, Schreibung, Verdicts, Wortliste};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let jetzt = chrono::Local::now().fixed_offset();
+    let v = erzeuge(&beispiel(), &tmp.path().join("testvault"), jetzt).unwrap();
+    let notizen = notizen::liste(&v).unwrap().notizen;
+    let text = |titel: &str| {
+        let n = notizen.iter().find(|n| n.titel == titel);
+        n.unwrap_or_else(|| panic!("{titel}")).text.clone()
+    };
+    // The real list is not in the repo: a small one with every right word of both texts.
+    let woerter = "die zeit haben wir dann mit der stoppuhr gemessen periode ist und hängt nicht \
+                   von masse ab im skript steht mehr dazu unter fadenpendel";
+    let liste = Wortliste::aus_bytes(
+        Wortliste::bauen(woerter.split_whitespace().map(String::from)).unwrap(),
+    )
+    .unwrap();
+    let marken = |t: &str| {
+        let offen = schreiben::pending_words(t, &Verdicts::new(), None);
+        let urteile = liste.urteile(&offen, &Default::default(), Schreibung::Eszett);
+        schreiben::marks(t, &urteile, &Findings::new(), None, true)
+    };
+
+    let m = marken(&text(v0830::FADENPENDEL));
+    let falsch: Vec<&str> = m.iter().map(|m| m.word.as_str()).collect();
+    assert_eq!(falsch, ["dan", "Stopuhr", "gemesen"]);
+    assert_eq!(m[1].right, "Stoppuhr");
+    // Formula, code and the address of the link are never checked (test point 10).
+    let m = marken(&text(v0830::FORMELN));
+    assert!(m.is_empty(), "{m:?}");
+    assert!(notizen.iter().any(|n| n.text.contains("recieve")));
+    assert!(notizen
+        .iter()
+        .any(|n| n.text.contains("300 bis 800 Wörtern")));
 }
