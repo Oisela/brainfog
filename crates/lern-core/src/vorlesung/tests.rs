@@ -226,3 +226,68 @@ fn pruefe_findet_fehler() {
     );
     assert_eq!(befunde.len(), 3, "{texte:?}");
 }
+
+#[test]
+fn id_entsteht_beim_start_der_aufnahme() {
+    let f = fix();
+    schreiben(&f.v, &vo(&f.fach, 2)).unwrap();
+    let vorher = Utc::now().timestamp_millis() as u64;
+    let v = aufnahme_beginnen(&f.v, &f.fach, Quelle::Pc, tag("2026-12-07")).unwrap();
+    assert!(v.id.ms() >= vorher && v.id.ms() <= Utc::now().timestamp_millis() as u64);
+    assert_eq!(
+        (v.nummer, v.titel.as_str(), v.dauer),
+        (3, "VO 03 · 07.12.", 0)
+    );
+    assert_eq!(finden(&f.v, v.id).unwrap().unwrap().1, v);
+
+    let fertig = aufnahme_beenden(&f.v, v.id, 5400).unwrap();
+    assert_eq!((fertig.id, fertig.dauer), (v.id, 5400));
+    assert_eq!(finden(&f.v, v.id).unwrap().unwrap().1.dauer, 5400);
+    assert!(aufnahme_beenden(&f.v, Id::new(), 1).is_err());
+}
+
+#[test]
+fn nach_der_aufnahme_wird_alter_ton_geloescht() {
+    let f = fix();
+    let daten = tempfile::tempdir().unwrap();
+    let ordner = ton_ordner(daten.path());
+    let v = aufnahme_beginnen(&f.v, &f.fach, Quelle::Mikro, tag("2026-12-07")).unwrap();
+    let mut s = ton::TonSchreiber::neu(&ordner, v.id).unwrap();
+    s.schreibe(&vec![0.1; 3 * ton::RATE as usize]).unwrap();
+    let (neu, sekunden) = s.beende().unwrap();
+    let alt = ton_pfad(&ordner, Id::from_parts(1, 1), "flac");
+    fs::write(&alt, b"x").unwrap();
+
+    let jetzt = Utc::now();
+    let fertig = aufnahme_abschliessen(&f.v, &ordner, v.id, sekunden, jetzt).unwrap();
+    assert_eq!(fertig.dauer, 3);
+    assert!(neu.exists() && !alt.exists());
+    // Seven days later the new one goes too.
+    ton_aufraeumen(&ordner, jetzt + chrono::Duration::days(TON_TAGE)).unwrap();
+    assert!(!neu.exists());
+}
+
+#[test]
+fn angefangene_aufnahme_retten() {
+    let f = fix();
+    let daten = tempfile::tempdir().unwrap();
+    let ordner = ton_ordner(daten.path());
+    let v = aufnahme_beginnen(&f.v, &f.fach, Quelle::Mikro, tag("2026-12-07")).unwrap();
+    let mut s = ton::TonSchreiber::neu(&ordner, v.id).unwrap();
+    s.schreibe(&vec![0.1; 5 * ton::RATE as usize]).unwrap();
+    drop(s);
+    assert_eq!(ton::angefangene(&ordner).unwrap(), vec![v.id]);
+    let gerettet = aufnahme_retten(&f.v, &ordner, v.id, Utc::now())
+        .unwrap()
+        .unwrap();
+    assert_eq!(gerettet.dauer, 4);
+    assert!(ton::angefangene(&ordner).unwrap().is_empty());
+
+    // Sound whose lecture is gone is finished, but nothing is written to the vault.
+    let ohne = Id::new();
+    drop(ton::TonSchreiber::neu(&ordner, ohne).unwrap());
+    assert_eq!(
+        aufnahme_retten(&f.v, &ordner, ohne, Utc::now()).unwrap(),
+        None
+    );
+}

@@ -66,6 +66,7 @@ mod live;
 #[cfg(feature = "sprache")]
 mod mikrofon;
 mod sprache;
+mod vorlesung_aufnahme;
 
 mod einstufung;
 mod erklaer;
@@ -1775,6 +1776,7 @@ pub fn run() {
         .manage(tutor::TutorState::default())
         .manage(bauen::BauState::default())
         .manage(sprache::SpracheState::default())
+        .manage(vorlesung_aufnahme::VorlesungState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
@@ -1784,6 +1786,7 @@ pub fn run() {
         .setup(|app| {
             // Before the window: a start that crashes from here on counts (#1316).
             update::sicherer_start(app.handle());
+            vorlesung_aufnahme::beim_start(app.handle());
             // The window is created here, not by tauri.conf.json ("create": false), because only
             // a builder can change responses (schrift_fuer_rahmen) and apply the remembered scheme.
             let mut fenster = tauri::WebviewWindowBuilder::from_config(
@@ -2117,6 +2120,12 @@ pub fn run() {
             sprache::sprache_start,
             sprache::sprache_stopp,
             sprache::sprache_abbruch,
+            vorlesung_aufnahme::vorlesung_aufnahme_start,
+            vorlesung_aufnahme::vorlesung_aufnahme_stand,
+            vorlesung_aufnahme::vorlesung_aufnahme_pause,
+            vorlesung_aufnahme::vorlesung_aufnahme_stopp,
+            vorlesung_aufnahme::vorlesung_angefangene,
+            vorlesung_aufnahme::vorlesung_retten,
             sprache::sprachfeedback_start,
             sprache::sprachfeedback_schnitt,
             sprache::sprachfeedback_stopp,
