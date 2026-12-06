@@ -1,4 +1,26 @@
 {
+  "0.8.28": [
+    {
+      "id": "vorlesung-aufnehmen",
+      "titel": "Vorlesung aufnehmen",
+      "satz": "Im Fach nimmst du eine Vorlesung auf, setzt Marker, und die App schreibt den Text im Hintergrund, auf dem Gerät oder mit Scribe."
+    },
+    {
+      "id": "vorlesung-ansehen",
+      "titel": "Vorlesung ansehen und aufarbeiten",
+      "satz": "Eine Vorlesung zeigt den Text in Abschnitten mit Minute und Markern, „Stelle anhören“ spielt den Ton ab, und der Tutor arbeitet sie mit dir auf."
+    },
+    {
+      "id": "vorlesung-datei",
+      "titel": "Datei als Quelle einer Vorlesung",
+      "satz": "Eine Ton- oder Videodatei (mp3, m4a, mp4, wav, ogg) wird zur Vorlesung, die Datei selbst bleibt unverändert."
+    },
+    {
+      "id": "woerter-ueben",
+      "titel": "Schreib-Coach: Üben merkt sich die Wörter",
+      "satz": "Geübte Wörter rücken in der Liste nach hinten."
+    }
+  ],
   "0.8.27": [
     {
       "id": "heute-vorlesung",
