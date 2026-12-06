@@ -54,7 +54,8 @@ jobs:
       matrix:
         include:
           - art: linux
-            os: ubuntu-latest
+            # Pinned: ubuntu-latest moved to 26.04, which has no libwebkit2gtk-4.1-dev for Tauri.
+            os: ubuntu-24.04
             bundle: appimage
             datei: appimage/*_VERSION_*.AppImage
             schluessel: linux-x86_64,linux-x86_64-appimage
