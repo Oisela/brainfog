@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { FERN_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
 import { sichtbar } from "./stand";
@@ -505,6 +506,17 @@ describe("BrettFlaeche", () => {
     // The board itself paints no background that changes with the camera.
     expect(raum.style.backgroundPosition).toBe("");
     expect(box.querySelector(".brett-welt")!.className).toBe("brett-welt");
+  });
+
+  it("turns every tile into a light box below FERN_AB and back when zooming in (#580)", async () => {
+    await zeige(BEISPIEL);
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const k = () => Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1]);
+    const knopf = (name: string) => box.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    while (k() >= FERN_AB) await act(async () => knopf("Verkleinern").click());
+    expect(welt.classList.contains("fern")).toBe(true);
+    while (k() < FERN_AB) await act(async () => knopf("Vergrößern").click());
+    expect(welt.classList.contains("fern")).toBe(false);
   });
 
   it("measures once per state and again with the current elements when fonts arrive (audit 0.6, finding 15)", async () => {

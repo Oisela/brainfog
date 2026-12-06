@@ -21,6 +21,7 @@ import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
+import { beobachteWeg, istFern } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
@@ -1179,6 +1180,8 @@ export function BrettFlaeche({
       }),
     [elemente, versatz, schub],
   );
+  // Tiles out of view become light boxes (#580); watched again whenever the tiles are rendered anew.
+  useEffect(() => (welt.current && raum.current ? beobachteWeg(welt.current, raum.current) : undefined), [ebene]);
   const strecken = useMemo(() => {
     const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
     const boxen = kacheln.map((e) => kistenJetzt.get(e.id)!);
@@ -1293,7 +1296,7 @@ export function BrettFlaeche({
         />
         <div
           ref={welt}
-          className={`brett-welt${gleitet ? " gleitet" : ""}`}
+          className={`brett-welt${gleitet ? " gleitet" : ""}${istFern(kam.k) ? " fern" : ""}`}
           style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})` }}
         >
           {/* Under the tiles, measured like the connections: a sketch's frame takes what lies at it. */}
