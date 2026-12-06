@@ -72,6 +72,10 @@ pub struct TutorTabelle {
     pub wirkt_kacheln: Option<String>,
     /// KW9: up to three of them as the call of `kachel_hole` that lays one beside the current tile.
     pub holen: Option<String>,
+    /// KW13: when the topic caught (`hakte`), the earliest statement along `folgt_aus` that does
+    /// not sit yet, with the tile to fetch for its topic if one solved something. Set by
+    /// [`tabelle`]. No chain, no line.
+    pub ursache: Option<String>,
 }
 
 fn urteil(k: &KnotenStand, verstaendnis: bool) -> TutorUrteil {
@@ -115,24 +119,13 @@ fn grund_text(status: TutorUrteil, k: &KnotenStand, heute: NaiveDate) -> String 
     }
 }
 
-/// Computes the pre-lesson table for `thema` from an already loaded brain and state. Pure.
-pub fn tabelle_aus(
-    gehirn: &Gehirn,
-    stand: &Lernstand,
-    verstaendnis: &BTreeSet<Id>,
-    heute: NaiveDate,
-    thema: Id,
-    thema_titel: Option<String>,
-) -> TutorTabelle {
-    // 1. Direct knowledge statements of the topic.
-    let mut kandidaten: BTreeMap<Id, bool> = BTreeMap::new(); // id -> voraussetzung
-    for k in gehirn.knoten.values() {
-        if k.ist_wissen() && k.themen.contains(&thema) {
-            kandidaten.insert(k.id, false);
-        }
-    }
-
-    let status_von = |id: Id| -> TutorUrteil {
+/// The status of a statement for the tutor, from the state and the topics he does not understand.
+fn status_fn<'a>(
+    gehirn: &'a Gehirn,
+    stand: &'a Lernstand,
+    verstaendnis: &'a BTreeSet<Id>,
+) -> impl Fn(Id) -> TutorUrteil + 'a {
+    move |id| {
         let Some(ks) = stand.knoten(id) else {
             return TutorUrteil::WeissErNicht;
         };
@@ -141,10 +134,22 @@ pub fn tabelle_aus(
             .get(&id)
             .is_some_and(|k| k.themen.iter().any(|t| verstaendnis.contains(t)));
         urteil(ks, verst)
-    };
+    }
+}
 
-    // 2. Direct premises of the topic's statements, and transitively premises of any premise
-    // that does not sit yet (mirrors `handlung::nachpruefen_aus`).
+/// The statements of `thema` (`false`) and their premises (`true`), transitively through every
+/// premise that does not sit yet (mirrors `handlung::nachpruefen_aus`).
+fn kandidaten(
+    gehirn: &Gehirn,
+    status_von: &impl Fn(Id) -> TutorUrteil,
+    thema: Id,
+) -> BTreeMap<Id, bool> {
+    let mut kandidaten: BTreeMap<Id, bool> = BTreeMap::new();
+    for k in gehirn.knoten.values() {
+        if k.ist_wissen() && k.themen.contains(&thema) {
+            kandidaten.insert(k.id, false);
+        }
+    }
     let mut offen: Vec<Id> = kandidaten.keys().copied().collect();
     while let Some(id) = offen.pop() {
         let Some(k) = gehirn.knoten.get(&id) else {
@@ -162,6 +167,49 @@ pub fn tabelle_aus(
             }
         }
     }
+    kandidaten
+}
+
+/// KW13: the earliest premise of `thema` along `folgt_aus` that does not sit (lowest depth, then
+/// the weaker, then by id), as its id, title, reason and topics. `None` without such a chain.
+pub fn ursache_aus(
+    gehirn: &Gehirn,
+    stand: &Lernstand,
+    verstaendnis: &BTreeSet<Id>,
+    heute: NaiveDate,
+    thema: Id,
+) -> Option<(String, String, Vec<Id>)> {
+    let status_von = status_fn(gehirn, stand, verstaendnis);
+    let leer = KnotenStand::default();
+    let (id, status) = kandidaten(gehirn, &status_von, thema)
+        .into_iter()
+        .filter(|(_, vor)| *vor)
+        .map(|(id, _)| (id, status_von(id)))
+        .filter(|(_, u)| *u != TutorUrteil::KannEr)
+        .min_by(|(a, _), (b, _)| {
+            let tiefe = |i: &Id| gehirn.tiefe.get(i).copied().unwrap_or(0);
+            let staerke = |i: &Id| stand.knoten(*i).map_or(0.0, |k| k.staerke);
+            tiefe(a)
+                .cmp(&tiefe(b))
+                .then_with(|| staerke(a).total_cmp(&staerke(b)))
+                .then_with(|| a.cmp(b))
+        })?;
+    let k = gehirn.knoten.get(&id)?;
+    let grund = grund_text(status, stand.knoten(id).unwrap_or(&leer), heute);
+    Some((k.titel.clone(), grund, k.themen.to_vec()))
+}
+
+/// Computes the pre-lesson table for `thema` from an already loaded brain and state. Pure.
+pub fn tabelle_aus(
+    gehirn: &Gehirn,
+    stand: &Lernstand,
+    verstaendnis: &BTreeSet<Id>,
+    heute: NaiveDate,
+    thema: Id,
+    thema_titel: Option<String>,
+) -> TutorTabelle {
+    let status_von = status_fn(gehirn, stand, verstaendnis);
+    let kandidaten = kandidaten(gehirn, &status_von, thema);
 
     let gesamt_knoten = u32::try_from(kandidaten.len()).unwrap_or(u32::MAX);
     let leer = KnotenStand::default();
@@ -236,6 +284,7 @@ pub fn tabelle_aus(
         hakte: None,
         wirkt_kacheln: None,
         holen: None,
+        ursache: None,
     }
 }
 
@@ -263,6 +312,21 @@ pub fn tabelle(
         thema_titel,
     );
     tab.hakte = crate::lehrhinweise::hakte_zeile(vault, &thema.to_string());
+    // KW13: only where it caught, the earliest weak premise is the likely cause.
+    if tab.hakte.is_some() {
+        tab.ursache = ursache_aus(&g, &stand, &verstaendnis, jetzt.date_naive(), thema).map(
+            |(titel, grund, themen)| {
+                let holen = themen.iter().find_map(|t| {
+                    let (_, h) = crate::bretter::wirkt::zeilen(vault, &t.to_string())?;
+                    h.split("; ").next().map(str::to_string)
+                });
+                match holen {
+                    Some(h) => format!("{titel} ({grund}). Kachel zum Holen: {h}"),
+                    None => format!("{titel} ({grund})"),
+                }
+            },
+        );
+    }
     if let Some((wirkt, holen)) = crate::bretter::wirkt::zeilen(vault, &thema.to_string()) {
         tab.wirkt_kacheln = Some(wirkt);
         tab.holen = Some(holen);
@@ -281,6 +345,7 @@ mod tests {
 
     const T_VOR: &str = "01M61H2D000000000000000T01";
     const T_NEU: &str = "01M61H2D000000000000000T02";
+    const T_SOLO: &str = "01M61H2D000000000000000T03";
 
     fn kid(n: u8) -> Id {
         format!("01M61H2D00000000000000K{n:03}").parse().unwrap()
@@ -408,6 +473,63 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("Rechnen (1/1 allein)"));
+    }
+
+    /// KW13: along `folgt_aus` of three statements the earliest one that does not sit is the
+    /// likely cause; when it sits the next one up is; without a chain there is none.
+    #[test]
+    fn the_likely_cause_is_the_earliest_premise_that_does_not_sit() {
+        let (a, b, c, solo) = (kid(1), kid(2), kid(3), kid(4));
+        let g = Gehirn::aus_objekten(
+            &[
+                knoten_obj(a, "Grundgesetz", T_VOR, &[]),
+                knoten_obj(b, "Zwischenschritt", T_VOR, &[a]),
+                knoten_obj(c, "Folgerung", T_NEU, &[b]),
+                knoten_obj(solo, "Einzelaussage", T_SOLO, &[]),
+            ],
+            &[],
+        );
+        let sitzt = |k: Id| {
+            ["2026-11-18", "2026-11-19", "2026-11-20"].map(|d| {
+                ev(json!({"art": "review", "karte": k.to_string(), "note": 4,
+                    "t": format!("{d}T10:00:00+01:00")}))
+            })
+        };
+        let ursache = |reviews: &[crate::log::Event], thema: &str| {
+            let karten: BTreeMap<Id, KarteKurz> = BTreeMap::new();
+            let bestaetigt = BTreeMap::new();
+            let eingaben = Eingaben {
+                reviews,
+                sitzungen: &[],
+                fortschritt: &[],
+                pruefungen: &[],
+                karten: &karten,
+                bestaetigt: &bestaetigt,
+            };
+            let heute = jetzt("2026-11-20");
+            let stand = g.lernstand_aus(&eingaben, heute);
+            ursache_aus(
+                &g,
+                &stand,
+                &BTreeSet::new(),
+                heute.date_naive(),
+                thema.parse().unwrap(),
+            )
+        };
+        // Nothing sits: the foundation, two steps back.
+        let u = ursache(&[], T_NEU).unwrap();
+        assert_eq!(
+            (u.0.as_str(), u.1.as_str()),
+            ("Grundgesetz", "noch kein Beleg")
+        );
+        // The foundation sits: the step between is the cause.
+        let r: Vec<_> = sitzt(a).into();
+        assert_eq!(ursache(&r, T_NEU).unwrap().0, "Zwischenschritt");
+        // Both sit: no premise is open, so no line.
+        let r: Vec<_> = sitzt(a).into_iter().chain(sitzt(b)).collect();
+        assert_eq!(ursache(&r, T_NEU), None);
+        // A topic without premises has no chain.
+        assert_eq!(ursache(&[], T_SOLO), None);
     }
 
     #[test]

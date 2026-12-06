@@ -515,7 +515,13 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_frage_bewertet",
         &[BRETT, ("frage", F::Id), ("urteil", F::Wahl(URTEILE))],
-        &[("punkt", F::Index), ("versuch", F::Seite), TEXT],
+        // KW14: the evening round names the topic its old tile is about; it counts as a review.
+        &[
+            ("punkt", F::Index),
+            ("versuch", F::Seite),
+            TEXT,
+            ("thema", F::Id),
+        ],
     ),
     (
         "wb_teilaufgabe",

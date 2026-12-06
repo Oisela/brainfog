@@ -362,6 +362,10 @@ impl Werkzeuge {
         if let Some(b) = e["brett"].as_str() {
             aufruf["brett"] = json!(b);
         }
+        // KW14: the evening round shows the tile without a lesson; the copy lies free.
+        if e["runde"].as_bool() == Some(true) {
+            aufruf["runde"] = json!(true);
+        }
         let (ereignisse, elemente, verbindungen) = ereignisse(&aufruf)?;
         // Where it comes from and when the old tile was laid, for the label on the new one.
         let mut extra = Map::new();
@@ -380,6 +384,19 @@ impl Werkzeuge {
             None,
             Some(extra),
         )
+    }
+
+    /// KW14: the topics of a subject to bring back in the evening, each with its tile to fetch.
+    pub fn vergessen(&self, e: &Value) -> ToolResult {
+        let fach = e["fach"].as_str().ok_or("Fehler: `fach` fehlt.")?;
+        let heute = chrono::Local::now().date_naive();
+        let liste = bretter::vergessen::liste(&self.vault, fach, heute).map_err(fehler)?;
+        let hinweis = if liste.is_empty() {
+            "Nichts Vergessenes in diesem Fach: Sag ihm das in einem Satz."
+        } else {
+            "Je Thema: `kachel_hole` mit `von_brett`, `kachel` und `runde: true`, dann eine Frage mit `frage_offen`, seine Antwort mit `frage_bewerten` und `thema`. Nichts neu bauen."
+        };
+        pretty(&json!({ "themen": liste, "hinweis": hinweis }))
     }
 
     fn kachel_ziel(&self, art: &str, ziel: &str) -> ToolResult<(&'static str, String)> {
@@ -542,6 +559,7 @@ impl Werkzeuge {
                     bretter::plan::erinnerung(&self.vault, id, &mut ereignisse).map_err(fehler)?;
                 match &mut neben {
                     Some(n) => n.extend(extra.clone()),
+                    None if e["runde"].as_bool() == Some(true) => {}
                     None => {
                         return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
                     }
