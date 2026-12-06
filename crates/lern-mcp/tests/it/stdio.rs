@@ -1016,10 +1016,20 @@ fn the_bridge_practises_like_the_tutor() {
     let liste = lern_core::gefuehrt::liste(&vault).unwrap();
     assert!(liste.iter().any(|z| z.id == sitzung), "{liste:?}");
     let events = lern_core::log::read_shared(&vault.path("sitzungen")).unwrap();
-    let gleich = chrono::Local::now().fixed_offset() + chrono::Duration::minutes(3);
-    assert!(
-        lern_core::lernzeit::lernzeit_am(&events.events, gleich) >= chrono::Duration::minutes(2)
-    );
+    // Learning time counts per day: three minutes on may cross midnight, so the day before (to its
+    // last second) counts too, else the test fails between 23:57 and midnight (MT1).
+    let jetzt = chrono::Local::now().fixed_offset();
+    let gleich = jetzt + chrono::Duration::minutes(3);
+    let mut zeit = lern_core::lernzeit::lernzeit_am(&events.events, gleich);
+    if gleich.date_naive() != jetzt.date_naive() {
+        let tagesende = jetzt
+            .date_naive()
+            .and_hms_opt(23, 59, 59)
+            .and_then(|t| t.and_local_timezone(*jetzt.offset()).single())
+            .unwrap();
+        zeit += lern_core::lernzeit::lernzeit_am(&events.events, tagesende);
+    }
+    assert!(zeit >= chrono::Duration::minutes(2), "{zeit:?}");
 
     // A lesson of an exam kept back stays shut.
     let fach = "faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik";
