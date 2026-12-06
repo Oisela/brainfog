@@ -78,7 +78,7 @@ vi.mock("@tauri-apps/api/core", () => ({
             }
           : null;
       case "schreiben_ueben":
-        return [{ falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 0 }];
+        return [{ falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 0, schnell: 0, geuebt: 0 }];
       case "schreiben_zaehlen": {
         const n = String(args.text).split(/\s+/).filter(Boolean).length;
         return { words: n, without_references: n };

@@ -168,6 +168,11 @@ export function schreibenFehler(
   return invoke<void>("schreiben_fehler", { notiz, falsch, richtig, versuche, loesungGezeigt, schnell });
 }
 
+/** One word asked in „Üben“ (`wort_geuebt` in the log, UI5b); the list is computed from it. */
+export function schreibenGeuebt(richtig: string, gewusst: boolean): Promise<void> {
+  return invoke<void>("schreiben_geuebt", { richtig, gewusst });
+}
+
 /** He switched the stage „Schnell“ on for this text (`schnell_an` in the log, SW2). */
 export function schreibenSchnellAn(notiz: string): Promise<void> {
   return invoke<void>("schreiben_schnell_an", { notiz });
