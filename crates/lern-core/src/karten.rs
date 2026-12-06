@@ -1976,6 +1976,40 @@ pub fn anlegen(vault: &Vault, neu: &NeueKarte, plan: Option<&str>) -> Result<Id>
     Ok(id)
 }
 
+/// The words of a text that count for telling two questions apart: lower case, three letters or
+/// more.
+fn kernwoerter(t: &str) -> std::collections::BTreeSet<String> {
+    t.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// VL11: the title of a card under `thema` whose question says nearly the same as `frage` (at
+/// least four fifths of the shorter one's words are in the other), if there is one. The code
+/// looks before a card is proposed, so the tutor never has to compare.
+pub fn aehnliche_karte(vault: &Vault, thema: &str, frage: &str) -> Result<Option<String>> {
+    let neu = kernwoerter(frage);
+    if neu.len() < 2 {
+        return Ok(None);
+    }
+    let (karten, _) = objekte::list(vault, Typ::Karte)?;
+    for o in karten {
+        if o.doc.get_str("thema") != Some(thema.trim()) {
+            continue;
+        }
+        let Some(alt) = block(&o.doc.body, "frage") else {
+            continue;
+        };
+        let alt = kernwoerter(&alt);
+        let kleiner = alt.len().min(neu.len());
+        if kleiner >= 2 && alt.intersection(&neu).count() * 5 >= kleiner * 4 {
+            return Ok(Some(o.doc.get_str("titel").unwrap_or_default().to_string()));
+        }
+    }
+    Ok(None)
+}
+
 /// Everything `anlegen` checks, without writing: whoever writes several cards checks all first.
 pub(crate) fn bauen(
     vault: &Vault,
