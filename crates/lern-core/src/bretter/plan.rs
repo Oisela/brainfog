@@ -396,10 +396,7 @@ pub struct Begonnen {
     pub plan: String,
 }
 
-/// The window on a file of a Cortex (`datei`) or on a Cortex: its PDFs and notes, the file
-/// itself ticked. Neither gives an empty offer; the window's search list fills it then.
-pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Result<LektionAngebot> {
-    // Each file with the Cortex it lies in, found by folder as `protokoll` does for a PDF.
+fn dateien_mit_cortex(vault: &Vault) -> Result<Vec<(dateien::Datei, Option<String>)>> {
     let mut alle = Vec::new();
     for dv in dateien::vaults(vault)? {
         if dv.pfad.is_none() {
@@ -410,14 +407,38 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
             let c = cortexe
                 .iter()
                 .find(|c| d.pfad.starts_with(&format!("{c}/")))
+                .or_else(|| d.cortex.as_ref().filter(|c| cortexe.contains(c)))
                 .cloned();
             alle.push((d, c));
         }
     }
+    Ok(alle)
+}
+
+fn cortex_fuer_wunsch(vault: &Vault, w: &LektionWunsch) -> Result<Option<String>> {
+    if !w.quellen.is_empty() {
+        let alle = dateien_mit_cortex(vault)?;
+        // Selection order decides which source supplies the subject when files span subjects.
+        let quelle = w.quellen.iter().find_map(|id| {
+            alle.iter()
+                .find(|(d, _)| d.da && d.kennung.to_string() == *id)
+                .and_then(|(_, c)| c.clone())
+        });
+        if quelle.is_some() {
+            return Ok(quelle);
+        }
+    }
+    Ok(w.cortex.clone())
+}
+
+/// The window on a file of a Cortex (`datei`) or on a Cortex: its PDFs and notes, the file
+/// itself ticked. Neither gives an empty offer; the window's search list fills it then.
+pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Result<LektionAngebot> {
+    let alle = dateien_mit_cortex(vault)?;
     let gestartet = datei.and_then(|id| alle.iter().find(|(d, _)| d.kennung.to_string() == id));
-    let cortex = cortex
-        .map(str::to_string)
-        .or_else(|| gestartet.and_then(|(_, c)| c.clone()));
+    let cortex = gestartet
+        .and_then(|(_, c)| c.clone())
+        .or_else(|| cortex.map(str::to_string));
     let quellen = alle
         .iter()
         .filter(|(d, c)| {
@@ -633,9 +654,9 @@ pub(super) fn lesbar(pfad: &str) -> bool {
     p.ends_with(".pdf") || p.ends_with(".md")
 }
 
-/// Reads the chosen sources for the tutor: of a PDF the pages that fit `was` best (half its
-/// words, as `finde`), of a note its text, all within [`MAX_KONTEXT_ZEICHEN`]; he may read more
-/// with `datei_lesen`. A folder kept from the tutor stays closed. Checks the wish first, so a bad
+/// Reads the chosen sources for the tutor: explicit PDF pages in order, otherwise the pages
+/// matching `was` best (half its words, as `finde`) or note text within [`MAX_KONTEXT_ZEICHEN`].
+/// A folder kept from the tutor stays closed. Checks the wish first, so a bad
 /// one costs no call. Each source's line goes to `melde` and into the log (`wb_quelle_gelesen`)
 /// the moment it is read, so the window shows it while the tutor plans (K4b).
 pub fn vorbereiten(
@@ -659,6 +680,7 @@ pub fn vorbereiten(
     };
     pruefe(&probe, &quellen_von(w), Some(&w.stil)).map_err(abgelehnt)?;
     let budget = MAX_KONTEXT_ZEICHEN / w.quellen.len().max(1);
+    let cortex = cortex_fuer_wunsch(vault, w)?;
     let mut text = String::new();
     let mut gelesen = Vec::new();
     let darf = dateien::tutor_darf(vault)?;
@@ -679,15 +701,33 @@ pub fn vorbereiten(
             }
             // #1337: ticked chapters or pages of this file, the PDF's own numbers.
             let bereiche = bereiche_von(w, id);
+            let kapitel = seiten::kapitel(&w.was);
+            let bereich_im_wunsch = seiten::bereich(&w.was).is_some();
+            // The cache keeps the printed page labels. Reading an uncached PDF with a typed range
+            // or chapter first reads its headings and printed numbers so they can be resolved.
+            let lese_bereiche = if bereiche.is_empty() && (kapitel.is_some() || bereich_im_wunsch) {
+                &[(1, u32::MAX)][..]
+            } else {
+                &bereiche
+            };
             // shortcut: the quelle of a PDF in a Datei-Vault is its path there; a file of the same
             // path in an earlier PDF folder would win. Upgrade if two folders ever share paths.
             let gelesen_jetzt = match pdftext::aktuell(vault, &pfad)? {
                 Some(s) => Some(s),
-                // Not read by the app yet: the ticked pages are read now, so they still go along.
-                None if !bereiche.is_empty() => pdftext::seiten_jetzt(vault, &pfad, &bereiche)?,
+                None if !lese_bereiche.is_empty() => {
+                    pdftext::seiten_jetzt(vault, &pfad, lese_bereiche)?
+                }
                 None => None,
             };
+            let kein_text = || {
+                abgelehnt(format!(
+                    "Ich konnte auf den gewählten Seiten von „{name}“ keinen Text lesen. Wähle andere Seiten."
+                ))
+            };
             let Some(seiten) = gelesen_jetzt else {
+                if !bereiche.is_empty() || bereich_im_wunsch {
+                    return Err(kein_text());
+                }
                 text.push_str(&format!(
                     "\n## {pfad}\nDer Text ist noch nicht gelesen; plane aus dem Thema.\n"
                 ));
@@ -696,13 +736,14 @@ pub fn vorbereiten(
             // LZ1: a range in the wish wins, else the words, else from the start (`seiten`).
             let labels = pdftext::lesen(vault, &pfad)?.map_or_else(Vec::new, |(k, _)| k.labels);
             let wahl = if !bereiche.is_empty() {
-                seiten::in_bereichen(&seiten, &bereiche, budget)
-            } else if let Some((n, rest)) = seiten::kapitel(&w.was) {
-                // LE1: „Kapitel 1“ typed, not ticked: its pages by bookmark or heading, read
-                // together; not found, the rest of the wish, else from the start.
+                seiten::in_bereichen(&seiten, &bereiche, usize::MAX)
+            } else if bereich_im_wunsch {
+                seiten::waehle(&seiten, &labels, &w.was, usize::MAX)
+            } else if let Some((n, rest)) = kapitel {
+                // A chapter named in the wish is resolved by bookmark or heading.
                 match kapitel_von(vault, id, n).or_else(|| seiten::kapitel_seiten(&seiten, n)) {
                     Some(b) => {
-                        let mut wahl = seiten::in_bereichen(&seiten, &[b], budget);
+                        let mut wahl = seiten::in_bereichen(&seiten, &[b], usize::MAX);
                         wahl.meldung = wahl.meldung.replacen(
                             "gewählte Seiten",
                             &format!("Kapitel {n}, Seiten"),
@@ -718,14 +759,21 @@ pub fn vorbereiten(
             } else {
                 seiten::waehle(&seiten, &labels, &w.was, budget)
             };
-            text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
-            for s in &wahl.seiten {
-                text.push_str(&format!("[Seite {}]\n{}\n", s.seite, s.text));
+            if wahl.seiten.is_empty() && (!bereiche.is_empty() || bereich_im_wunsch) {
+                return Err(kein_text());
             }
-            format!("{name}: {}", wahl.meldung)
+            text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
+            let stuecke = seiten::lesestuecke(&wahl.seiten, &mut text);
+            let meldung = if stuecke > 1 {
+                wahl.meldung
+                    .replacen(" gelesen", &format!(" in {stuecke} Stücken gelesen"), 1)
+            } else {
+                wahl.meldung
+            };
+            format!("{name}: {meldung}")
         };
         let mut e = json!({"art": "wb_quelle_gelesen", "datei": id, "text": zeile});
-        if let Some(c) = &w.cortex {
+        if let Some(c) = &cortex {
             e["cortex"] = json!(c);
         }
         protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
@@ -733,7 +781,7 @@ pub fn vorbereiten(
         gelesen.push(zeile);
     }
     // N1: as in the exercise (F2), he picks the topic from the Cortex's list, never free text.
-    let themen = match &w.cortex {
+    let themen = match &cortex {
         Some(c) => protokoll::themen_des_cortex(vault, c)?,
         None => Vec::new(),
     };
@@ -754,21 +802,39 @@ pub fn vorbereiten(
     // plan first, so the window knows how many sections are planned, then a section per step.
     // The templates last, behind what changes from lesson to lesson.
     let plan = Id::new().to_string();
-    // LK4: what `lernstand` would bring for a clear topic goes along, saving a round of tools.
-    let was = thema_von(vault, w)?;
-    let vorwissen = match crate::lehrhinweise::vorwissen(vault, jetzt, w.cortex.as_deref(), &w.was)
-    {
-        Some(v) => v,
-        None => "Hol zuerst von selbst mit `lernstand` (`thema`) die Vorwissen-Tabelle zum Thema, \
-                 bevor du den Plan schreibst.\n"
-            .to_string(),
+    let quellenwahl = thema_aus_quellen(vault, w)?;
+    let was = if w.was.trim().is_empty() {
+        quellenwahl.as_str()
+    } else {
+        w.was.trim()
     };
+    let auswahl = if w.was.trim().is_empty() || quellenwahl.is_empty() {
+        String::new()
+    } else {
+        format!("Gewählte Quellen und Kapitel: {quellenwahl}\n")
+    };
+    let fach = cortex
+        .as_deref()
+        .map(|c| protokoll::fach_des_cortex(vault, c))
+        .transpose()?
+        .flatten();
+    let fachtext = cortex
+        .as_deref()
+        .map(|c| format!("Fach: {c}\n"))
+        .unwrap_or_default();
+    let vorwissen = crate::lehrhinweise::vorwissen(vault, jetzt, cortex.as_deref(), was)
+        .or_else(|| fach.map(|id| {
+            format!("Hol zuerst von selbst mit `lernstand` (`fach`: `{id}`, `thema`) die Vorwissen-Tabelle zum Thema.\n")
+        }))
+        .unwrap_or_default();
     let lernprofil = crate::lehrhinweise::block(vault);
     let auftrag = format!(
         "Bereite eine Lektion vor: Du baust sie jetzt ganz fertig, sie wird später nur noch \
          abgespielt. Aufs Whiteboard kommt jetzt nichts (kein `brett_block`, kein \
          `kachel_bauen`).\n\
-         Thema: {was}\nStil: {stil}\n\
+         {fachtext}Thema: {was}\n{auswahl}Stil: {stil}\n\
+         Nutze das vorgegebene Fach. Suche kein Fach nach Namen.\n\
+         Lies alle Lesestücke der gewählten Seiten, bevor du den Plan schreibst.\n\
          {vorwissen}{lernprofil}\
          Zuerst die Lehrskizze (LK1), sechs Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
          vor dem Plan: überleg, wie man das jemandem beibringt.\n\
@@ -808,8 +874,9 @@ pub fn vorbereiten(
          - `drehbuch_schreiben`: je Schritt der Kachel der Satz, den du sagst, und die Befehle \
          an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei Fragen mit \
          Rückmeldung je Antwort und alle Formeln des Abschnitts.\n\
-         Frag nicht zurück, er wartet nicht auf eine Antwort: Ist etwas unklar, triff eine \
-         sinnvolle Annahme und nenne sie in einem Satz über dem Plan.\n\
+         Frag nicht zurück. Der Nutzer hat Seiten, Kapitel und Stil vor dem Start gewählt; \
+         ändere diese Auswahl nicht. Ist sonst etwas unklar, triff eine sinnvolle Annahme und \
+         nenne sie in einem Satz über dem Plan.\n\
          Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und halt \
          jede Kachel klein und schlank (nur das Nötige an HTML/JS). Außer dem Plan schreibst du \
          keinen Text: keine Liste, keine Zusammenfassung.\n\
@@ -849,14 +916,8 @@ fn kapitel_von(vault: &Vault, id: &str, n: u32) -> Option<(u32, u32)> {
         .map(|k| (k.von, k.bis))
 }
 
-/// The topic for the order: his „Was daraus?“, or when he left it empty, what the code knows of
-/// the sources (LE1): file name, ticked pages, chapters within them. Else the tutor had to assume
-/// one and wrote that instead of the plan.
-fn thema_von(vault: &Vault, w: &LektionWunsch) -> Result<String> {
-    let was = w.was.trim();
-    if !was.is_empty() {
-        return Ok(was.to_string());
-    }
+/// The selected files, page ranges and chapter titles, independently of any typed topic.
+fn thema_aus_quellen(vault: &Vault, w: &LektionWunsch) -> Result<String> {
     let mut teile = Vec::new();
     for id in &w.quellen {
         let Some((pfad, _)) = datei_von(vault, id)? else {
@@ -869,17 +930,24 @@ fn thema_von(vault: &Vault, w: &LektionWunsch) -> Result<String> {
         if !bereiche.is_empty() {
             t.push_str(&format!(", {}", seiten::bereiche_text(&bereiche)));
         }
-        // An unreadable outline only costs the chapter names, never the preparation.
-        let kapitel: Vec<String> = pdf_gliederung(vault, id)
-            .ok()
-            .flatten()
-            .map(|g| g.kapitel)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|k| bereiche.iter().any(|(a, b)| k.von <= *b && k.bis >= *a))
-            .map(|k| k.titel)
-            .take(3)
-            .collect();
+        // A selected chapter keeps its name even when an adjacent range was merged for reading.
+        let mut kapitel = Vec::new();
+        if !bereiche.is_empty() {
+            if let Some(g) = pdf_gliederung(vault, id).ok().flatten() {
+                for b in w.bereiche.iter().filter(|b| b.datei == *id) {
+                    if let Some(k) = g
+                        .kapitel
+                        .iter()
+                        .filter(|k| k.von == b.von && k.bis == b.bis)
+                        .min_by_key(|k| k.ebene)
+                    {
+                        if !kapitel.contains(&k.titel) {
+                            kapitel.push(k.titel.clone());
+                        }
+                    }
+                }
+            }
+        }
         if !kapitel.is_empty() {
             t.push_str(&format!(" ({})", kapitel.join(", ")));
         }
@@ -954,19 +1022,20 @@ pub fn plan_der_vorbereitung(
     w: &LektionWunsch,
     abschnitte: Option<&str>,
 ) -> Result<(LektionPlan, Option<String>)> {
-    let fehler = match plan_zum_wunsch(text, w) {
-        Ok(p) => {
-            let hinweis = skizzen_hinweis(&p);
-            return Ok((p, hinweis));
-        }
-        Err(e) => e,
+    if let Ok(p) = plan_zum_wunsch(text, w) {
+        let hinweis = skizzen_hinweis(&p);
+        return Ok((p, hinweis));
+    }
+    let kein_plan = || {
+        crate::applog::schreibe(vault, "Lektion vorbereiten", &auszug(text));
+        abgelehnt("Der Tutor konnte keinen Lernweg vorbereiten.")
     };
     let gebaut = match abschnitte {
         Some(id) => crate::erklaer::abschnitte(vault, id)?,
         None => Vec::new(),
     };
     let Some(letzter) = gebaut.last().map(|a| a.punkt) else {
-        return Err(fehler);
+        return Err(kein_plan());
     };
     let zeilen: String = (0..=letzter)
         .map(|k| {
@@ -986,7 +1055,7 @@ pub fn plan_der_vorbereitung(
             format!("{}. {titel}\n", k + 1)
         })
         .collect();
-    let plan = plan_zum_wunsch(&zeilen, w).map_err(|_| fehler)?;
+    let plan = plan_zum_wunsch(&zeilen, w).map_err(|_| kein_plan())?;
     let hinweis = format!(
         "Lektion vorbereiten: kein Plan als Text, Plan aus {} gebauten Abschnitten gebildet.",
         gebaut.len()
@@ -1555,8 +1624,8 @@ pub fn beginne(
     // N1 (code before AI): his „Welcher Teil?“ first, then the tutor's `Thema:` (an ID or a
     // title of the Cortex's list, or `neu`), then the plan's title; same resolver as MCP
     // `lernstand`. Anything else stays „ohne Thema“.
-    let themen = w
-        .cortex
+    let cortex = cortex_fuer_wunsch(vault, w)?;
+    let themen = cortex
         .as_deref()
         .and_then(|c| protokoll::themen_des_cortex(vault, c).ok())
         .unwrap_or_default();
@@ -1584,22 +1653,16 @@ pub fn beginne(
             s.teile.clear();
         }
     }
-    let b = oeffne_plan(
-        vault,
-        w.cortex.as_deref(),
-        &plan.titel,
-        jetzt,
-        |brett, id| {
-            let mut e = plan_ereignis(brett, id, "lektion", &schritte, &quellen, Some(&w.stil));
-            if !sitzen.is_empty() {
-                e.insert("sitzen".into(), json!(sitzen));
-            }
-            if let Some(t) = &thema_feld {
-                e.insert("thema".into(), t.as_str().into());
-            }
-            e
-        },
-    )?;
+    let b = oeffne_plan(vault, cortex.as_deref(), &plan.titel, jetzt, |brett, id| {
+        let mut e = plan_ereignis(brett, id, "lektion", &schritte, &quellen, Some(&w.stil));
+        if !sitzen.is_empty() {
+            e.insert("sitzen".into(), json!(sitzen));
+        }
+        if let Some(t) = &thema_feld {
+            e.insert("thema".into(), t.as_str().into());
+        }
+        e
+    })?;
     // LK1: the sketch goes into the log of the new board. A line the log would refuse is logged;
     // never a reason to stop the lesson.
     if let Some(k) = plan.skizze.as_ref().filter(|k| !k.ziel.is_empty()) {

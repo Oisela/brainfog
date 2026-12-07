@@ -1897,6 +1897,14 @@ fn the_first_order_carries_the_answers_at_the_start_and_they_are_not_asked_again
 #[test]
 fn preparing_orders_a_section_per_step_and_names_the_plan_it_builds_for() {
     let (_d, _dr, v, vid) = vault();
+    let fid = Id::new();
+    let fach = v.path("faecher").join("t3");
+    std::fs::create_dir_all(&fach).unwrap();
+    std::fs::write(
+        fach.join("fach.md"),
+        format!("---\nid: {fid}\ntyp: fach\nschema: 1\ntitel: T3\nkurz: t3\n---\n"),
+    )
+    .unwrap();
     let w = LektionWunsch {
         bereiche: Vec::new(),
         cortex: Some("T3".into()),
@@ -2432,6 +2440,120 @@ fn ticked_chapters_of_a_pdf_are_all_the_tutor_reads_of_it() {
 }
 
 #[test]
+fn preparation_reads_every_selected_page_before_planning() {
+    let (_d, _dr, v, vid) = vault();
+    let pfad = "T3/Skriptum/Elektrostatik.pdf";
+    let datei = kennung(&v, vid, pfad);
+    let seiten: Vec<_> = (1..=40)
+        .map(|seite| SeitenText {
+            seite,
+            text: format!("Seiteninhalt {seite} {}", "Text ".repeat(600)),
+        })
+        .collect();
+    pdftext::ablegen(&v, pfad, &seiten).unwrap();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: vec![datei.clone()],
+        was: "Wellen".into(),
+        stil: stil(),
+        bereiche: vec![LektionBereich {
+            datei,
+            von: 7,
+            bis: 38,
+        }],
+    };
+
+    let mut gelesen = Vec::new();
+    let vb = vorbereiten(&v, &w, um(), |zeile| gelesen.push(zeile.to_string())).unwrap();
+    assert_eq!(gelesen, vb.gelesen);
+    assert_eq!(
+        gelesen,
+        ["Elektrostatik.pdf: gewählte Seiten 7–38 in 8 Stücken gelesen"]
+    );
+    assert!(vb.auftrag.contains("Fach: T3"));
+    assert!(vb.auftrag.contains("Thema: Wellen"));
+    assert!(vb.auftrag.contains("PDF-Seiten 7–38"));
+    for seite in 7..=38 {
+        assert!(
+            vb.auftrag
+                .contains(&format!("[Seite {seite}]\nSeiteninhalt {seite} ")),
+            "Seite {seite} fehlt"
+        );
+    }
+    for seite in [1, 6, 39, 40] {
+        assert!(!vb.auftrag.contains(&format!("[Seite {seite}]")));
+    }
+
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    assert_eq!(b.kopf.cortex.as_deref(), Some("T3"));
+}
+
+#[test]
+fn explicit_pdf_pages_without_text_do_not_start_a_lesson_about_something_else() {
+    let (_d, _dr, v, vid) = vault();
+    let datei = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        bereiche: vec![LektionBereich {
+            datei: datei.clone(),
+            von: 8,
+            bis: 9,
+        }],
+        cortex: None,
+        quellen: vec![datei],
+        was: String::new(),
+        stil: stil(),
+    };
+    let fehler = vorbereiten(&v, &w, um(), |_| {}).unwrap_err().to_string();
+    assert!(fehler.contains("gewählten Seiten") && fehler.contains("Wähle andere Seiten."));
+}
+
+#[test]
+fn a_ticked_chapter_is_named_even_with_written_topic() {
+    let (_d, dr, v, vid) = vault();
+    std::fs::write(dr.path().join("T3/Skript.pdf"), skript_mit_lesezeichen()).unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let datei = kennung(&v, vid, "T3/Skript.pdf");
+    let w = LektionWunsch {
+        cortex: Some("Anderes Fach".into()),
+        quellen: vec![datei.clone()],
+        was: "Bitte die Rechnung erklären".into(),
+        stil: stil(),
+        bereiche: vec![LektionBereich {
+            datei,
+            von: 1,
+            bis: 3,
+        }],
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(vb.auftrag.contains("Fach: T3"));
+    assert!(vb.auftrag.contains("Kapitel 1 Coulomb"));
+    assert!(!vb.auftrag.contains("Kapitel 2 Gauß"));
+    assert!(vb.auftrag.contains("Thema: Bitte die Rechnung erklären"));
+    assert!(vb.auftrag.contains("Frag nicht zurück"));
+}
+
+#[test]
+fn a_lesson_preparation_ends_with_a_plain_error_instead_of_a_question() {
+    let (_d, _dr, v, _) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Kapitel 1".into(),
+        stil: stil(),
+    };
+    let mut t = plan_der_vorbereitung(&v, "Soll ich Kapitel 1 vorbereiten?", &w, None)
+        .unwrap_err()
+        .to_string();
+    assert!(!t.contains(RUECKFRAGE), "{t}");
+    assert!(t.contains("keinen Lernweg vorbereiten"), "{t}");
+    t = plan_der_vorbereitung(&v, "Ich suche erst das Fach.", &w, None)
+        .unwrap_err()
+        .to_string();
+    assert!(t.contains("keinen Lernweg vorbereiten"), "{t}");
+}
+
+#[test]
 fn a_wish_without_ranges_still_reads_as_before() {
     let w: LektionWunsch = serde_json::from_value(json!({
         "cortex": null, "quellen": [], "was": "x",
@@ -2622,7 +2744,10 @@ fn a_typed_chapter_reads_its_pages_together() {
         ..w
     };
     let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
-    assert_eq!(vb.gelesen, ["Elektrostatik.pdf: Seiten 2–9 von 9 gelesen"]);
+    assert_eq!(
+        vb.gelesen,
+        ["Elektrostatik.pdf: Seiten 2–9 von 9 in 2 Stücken gelesen"]
+    );
 }
 
 #[test]
@@ -2924,7 +3049,7 @@ fn preparing_carries_the_learning_profile() {
         "{a}"
     );
     assert!(!a.contains("- kurz"), "{a}");
-    assert!(a.contains("Hol zuerst von selbst mit `lernstand`"), "{a}");
+    assert!(a.contains("Suche kein Fach nach Namen."), "{a}");
 }
 
 /// LK2: the roles `selbst` and `probe` hand the step to him: the Variante or the probe as a task,

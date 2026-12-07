@@ -365,6 +365,24 @@ pub(crate) fn in_bereichen<'a>(
     }
 }
 
+/// Group readable pages into short, ordered pieces without leaving later selected pages to the tutor.
+pub(super) fn lesestuecke(seiten: &[&SeitenText], text: &mut String) -> usize {
+    use std::fmt::Write as _;
+
+    const SEITEN_PRO_STUECK: usize = 4;
+    let stuecke = seiten.chunks(SEITEN_PRO_STUECK);
+    let anzahl = stuecke.len();
+    for (i, stueck) in stuecke.enumerate() {
+        if anzahl > 1 {
+            let _ = writeln!(text, "### Lesestück {} von {anzahl}", i + 1);
+        }
+        for s in stueck {
+            let _ = writeln!(text, "[Seite {}]\n{}", s.seite, s.text);
+        }
+    }
+    anzahl
+}
+
 /// „Kapitel 3“, „Kap. 3“, „Chapter 3“ in the wish (LE1): the chapter's number and the wish
 /// without those words, so the word search never picks scattered pages for „Kapitel“ and „3“.
 pub(crate) fn kapitel(was: &str) -> Option<(u32, String)> {

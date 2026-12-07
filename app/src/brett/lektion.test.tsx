@@ -354,7 +354,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(document.body.textContent).toContain("aus dem Inhaltsverzeichnis");
     await klick("Weiter");
     await klick("Weiter");
-    expect(document.body.textContent).toContain("Seiten 12–29");
+    expect(document.body.textContent).toContain("2 Gauß · Seiten 12–29");
     await klick("Los");
     expect((aufrufe("tutor_lektion_vorbereiten")[0].wunsch as LektionWunsch).bereiche).toEqual([
       { datei: "D1", von: 12, bis: 29 },
@@ -667,6 +667,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(zeilen()).toEqual(["Skriptum.pdf: Seiten 12, 13 gelesen"]);
     // LP1: the plan being written stands below what was read, without a tick yet.
     expect(document.querySelector(".lektion-schritt.laeuft")!.textContent).toBe("Gliederung: 1 Schritt …");
+    expect(document.body.textContent).toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
     expect(document.body.textContent).not.toContain("Bereit.");
 
     await act(async () =>
@@ -731,36 +732,26 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(aufrufe("tutor_frei_leeren")).toEqual([]);
   });
 
-  it("a question back instead of a plan is asked in the window, and his answer prepares again (LZ1, 9)", async () => {
+  it.each([
+    ["Rückfrage des Tutors: Soll ich entlang der Aufgaben aufbauen?", "Der Tutor konnte keinen Lernweg vorbereiten."],
+    ["context_length_exceeded", "Der gewählte Text ist für das Modell zu lang."],
+  ])("after Los, %s becomes a plain error without a new question", async (ursache, meldung) => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
-    let mal = 0;
     befehle.tutor_lektion_vorbereiten = () => {
-      mal += 1;
-      if (mal === 1) throw "Rückfrage des Tutors: Soll ich entlang der Aufgaben aufbauen?";
-      return new Promise(() => {});
+      throw ursache;
     };
     await zeigeImKopf();
-    await tippe(
-      document.querySelector<HTMLInputElement>("#lektion-was")!,
-      "ES01",
-    );
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "ES01");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
-    expect(document.body.textContent).toContain(
-      "Der Tutor fragt: Soll ich entlang der Aufgaben aufbauen?",
-    );
-    expect(document.body.textContent).not.toContain("Drück noch einmal Los");
-    expect(knopf("Antworten").disabled).toBe(true);
-    await klick("Mach einfach");
-    const zweiter = aufrufe("tutor_lektion_vorbereiten")[1];
-    expect(zweiter.rueckfrage).toEqual({
-      frage: "Soll ich entlang der Aufgaben aufbauen?",
-      antwort: "",
-    });
-    expect(document.body.textContent).not.toContain("Der Tutor fragt");
+
+    expect(document.querySelector('[role="alert"]')?.textContent)
+      .toContain(meldung);
+    expect(document.body.textContent).not.toContain(ursache);
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(1);
   });
 
   it("two honest bars, time, and put away the run goes on; an error brings it back (LP1)", async () => {
