@@ -8,13 +8,16 @@
 #
 # Safe on a public repo: it never checks out or runs PR code, only lists PRs through the API, and skips
 # drafts and forks. workflow_run runs main's file, so a PR cannot change what runs here.
+# Only PRs into the default branch (whose protection requires the statuses), and only the GraphQL
+# mutation enablePullRequestAutoMerge: `gh pr merge --auto` merges at once when a PR is already clean.
 # More repos (same token must reach them): repo variable AUTO_MERGE_WEITERE, e.g. "owner/repo".
 name: auto-merge
 
 on:
   schedule:
     - cron: '*/10 * * * *'
-  # Fires as soon as a PR's Namen run starts (opened, pushed, ready for review), like urteil-status.
+  # Fires as soon as a PR's Namen run starts (opened, pushed), like urteil-status. A PR marked ready later
+  # waits for the next scheduled run.
   workflow_run:
     workflows: [Namen]
     types: [requested]
@@ -42,17 +45,20 @@ jobs:
             exit 0
           fi
           for repo in $REPOS; do
-            if ! nummern=$(gh pr list --repo "$repo" --state open --limit 100 \
-                --json number,isDraft,autoMergeRequest,isCrossRepository \
-                --jq '.[] | select((.isDraft or .isCrossRepository or .autoMergeRequest != null) | not) | .number'); then
+            if ! ziel=$(gh api "repos/$repo" --jq .default_branch) ||
+               ! prs=$(gh pr list --repo "$repo" --state open --base "$ziel" --limit 100 \
+                --json id,number,isDraft,autoMergeRequest,isCrossRepository \
+                --jq '.[] | select((.isDraft or .isCrossRepository or .autoMergeRequest != null) | not) | "\(.number) \(.id)"'); then
               echo "::warning::$repo: PRs nicht lesbar (Token erreicht das Repo nicht?)"
               continue
             fi
-            for nr in $nummern; do
-              if gh pr merge "$nr" --repo "$repo" --auto --squash; then
+            while read -r nr id; do
+              [ -n "$nr" ] || continue
+              if gh api graphql -f id="$id" -f query='mutation($id: ID!) {
+                  enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }' >/dev/null; then
                 echo "$repo#$nr: Auto-Merge eingeschaltet"
               else
                 echo "::warning::$repo#$nr: Auto-Merge nicht eingeschaltet"
               fi
-            done
+            done <<<"$prs"
           done
