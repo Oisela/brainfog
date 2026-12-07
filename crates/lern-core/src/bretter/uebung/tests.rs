@@ -2409,7 +2409,11 @@ fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
             .map(|z| (z.verdeckt, z.id.to_string()))
             .collect()
     };
-    assert!(zeilen(&sheet).iter().all(|(zu, _)| *zu));
+    // T6d (7. 12.): „Gegeben“ is open from the start; every other line lies covered.
+    assert!(sheet.abschnitte.iter().all(|a| {
+        let zu = a.art != crate::loesungsblatt::AbschnittArt::Gegeben;
+        a.zeilen.iter().all(|z| z.verdeckt == zu)
+    }));
     // Its tile lies on the board from Go on.
     assert!(super::super::lesen(&v, brett)
         .unwrap()
@@ -2425,7 +2429,7 @@ fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
         .contains("Wie fängst du an?"));
     // The preview names what the click opens, and writes nothing.
     let vor = aufdecken_vorschau(&v, sheet.id).unwrap();
-    assert_eq!(vor.len(), 2);
+    assert_eq!(vor.len(), 1);
     let s = aufdecken(&v, sheet.id, um()).unwrap();
     assert!(vor.iter().all(|id| !s.zeile(*id).unwrap().verdeckt));
     let offen: Vec<bool> = zeilen(&s).iter().map(|(zu, _)| !zu).collect();
