@@ -239,24 +239,24 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     await warte();
     const chip = () => lektionFenster.laeufe()[0];
     expect(chip().art).toBe("bereit");
-    expect(chip().abschnitte).toEqual({ bereit: 0, geplant: 2 });
-    await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [] }));
+    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [{ punkt: 1, bereit: true }] }));
     await warte();
-    expect(chip().abschnitte).toEqual({ bereit: 1, geplant: 2 });
+    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [1] });
   });
 
   it("a count of another plan is not taken: the chip stays at „0 von 2 bereit“", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }, { titel: "Feld", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
     befehle.tutor_lektion_vorbereiten = () => v;
-    befehle.erklaer_stand = () => ({ plan: "01JF0000000000000000ANDERS", geplant: 2, bereit: 2, abschnitte: [] });
+    befehle.erklaer_stand = () => ({ plan: "01JF0000000000000000ANDERS", geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true })) });
     const wo = { seite: "start" as const, was: "Gauß" };
     const key = lektionFenster.oeffne(wo);
     await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ bereit: 0, geplant: 2 });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
   });
 
   it("a section count that cannot be read leaves the chip at „0 von 2 bereit“", async () => {
@@ -270,7 +270,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ bereit: 0, geplant: 2 });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
   });
 });
 
