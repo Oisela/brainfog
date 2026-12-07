@@ -28,7 +28,6 @@
 }
 .lk-licht {
   cursor: pointer;
-  outline: none;
 }
 .lk-birne {
   fill: var(--rule);
@@ -60,7 +59,7 @@
 }
 .lk-datum {
   fill: var(--muted);
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 /* What a point is, on a click: a small card under it, where he ticks it off. */
 .lk-karte {
@@ -96,7 +95,7 @@
   position: absolute;
   top: 0;
   right: 0;
-  z-index: 1;
+  z-index: var(--z-inhalt);
   width: 20px;
   height: 20px;
   min-width: 0;
@@ -106,7 +105,7 @@
   border-radius: 50%;
   background: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-style: italic;
   font-weight: 700;
   line-height: 1;
@@ -185,7 +184,7 @@
 }
 .lk-hier-wort {
   fill: var(--accent);
-  font-size: 13px;
+  font-size: var(--t-xs);
   font-weight: 700;
 }
 @keyframes lk-hier-atmet {
@@ -233,7 +232,7 @@
   }
 }
 .lk-marke {
-  font-size: 13px;
+  font-size: var(--t-xs);
   font-weight: 600;
 }
 .home-alle {

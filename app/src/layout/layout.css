@@ -127,7 +127,7 @@
   align-items: center;
   gap: var(--s2);
   max-width: 34%;
-  padding: 0 14px;
+  padding: 0 calc(var(--s3) + var(--s-fein));
   overflow: hidden;
 }
 .kopf-lauf {
@@ -481,7 +481,7 @@ body:has(.testvault-streifen) .live-marke {
 .kopf-kapitel {
   min-width: 20px;
   height: 20px;
-  padding: 0 4px;
+  padding: 0 var(--s1);
   border: 1px solid currentColor;
   border-radius: 4px;
   background: transparent;
@@ -498,7 +498,7 @@ body:has(.testvault-streifen) .live-marke {
   width: 26px;
   height: 26px;
   border-width: 2px;
-  font-size: 13px;
+  font-size: var(--t-xs);
 }
 .kopf-punkt[data-art="laeuft"] {
   position: relative;
@@ -512,7 +512,7 @@ body:has(.testvault-streifen) .live-marke {
 .kopf-punkt[data-art="laeuft"]::after {
   content: "";
   position: absolute;
-  inset: -2px;
+  inset: calc(-1 * var(--s-fein));
   z-index: -1;
   border: 2px solid var(--accent);
   border-radius: 50%;

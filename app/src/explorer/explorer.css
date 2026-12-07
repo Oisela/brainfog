@@ -695,14 +695,14 @@
 }
 .explorer-kontext hr {
   width: 100%;
-  margin: 2px 0;
+  margin: var(--s-fein) 0;
   border: 0;
   border-top: 1px solid var(--rule);
 }
 .explorer-kontext-titel {
-  padding: 2px var(--s2) 0;
+  padding: var(--s-fein) var(--s2) 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(var(--t-xs) - var(--s-fein));
 }
 .explorer-kontext-haken {
   width: 1em;
