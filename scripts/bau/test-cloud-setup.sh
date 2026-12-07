@@ -107,6 +107,7 @@ setup_fake_bin "$c3/bin"
 
 cat > "$c3/bin/apt-get" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$HOME/apt-calls.txt"
 for arg in "$@"; do
   case "$arg" in
     webkit2gtk-driver|webkitgtk-webdriver) exit 100 ;;
@@ -136,6 +137,7 @@ cat > "$c3/bin/gh" <<'EOF'
 exit 0
 EOF
 chmod +x "$c3/bin/apt-get" "$c3/bin/cargo" "$c3/bin/rustfmt" "$c3/bin/rustup" "$c3/bin/node" "$c3/bin/gh"
+ln -s "$c3/bin/cargo" "$c3/bin/ld.lld"
 
 out3="$(cd "$c3/work" && env -i HOME="$c3/home" PATH="$c3/bin" bash "$script" 2>&1)"
 assert_contains "$out3" "cargo: vorhanden" "case3 cargo"
@@ -145,6 +147,17 @@ assert_contains "$out3" "node: vorhanden" "case3 node"
 assert_contains "$out3" "gh: vorhanden" "case3 gh"
 assert_contains "$out3" "WebKitWebDriver" "case3 webdriver hint"
 assert_contains "$(cat "$c3/home/rustup-calls.txt")" "component add rustfmt clippy" "case3 rustup add"
+assert_contains "$(cat "$c3/home/apt-calls.txt")" "install -y lld xvfb libwebkit2gtk-4.1-dev libgtk-3-dev" "case3 apt packages"
+env -i HOME="$c3/home" PATH="$c3/bin" bash "$script" >/dev/null 2>&1
+env -i HOME="$c3/home" PATH="$c3/bin" bash -ec '
+  . "$HOME/.profile"
+  . "$HOME/.bashrc"
+  test "$CARGO_BUILD_JOBS:$CARGO_INCREMENTAL:$CARGO_PROFILE_DEV_DEBUG:$CARGO_PROFILE_TEST_DEBUG:$RUST_TEST_THREADS" = "1:0:0:0:2"
+  test "$RUSTFLAGS" = "-C link-arg=-fuse-ld=lld"
+' || fail "case3 build environment"
+for rc in "$c3/home/.profile" "$c3/home/.bashrc"; do
+  [ "$(grep -Fxc '# Brainfog cloud build settings' "$rc")" = 1 ] || fail "duplicate settings in $rc"
+done
 
 # --- Case 4: started with sudo (fake root via id/getent/chown, no real sudo) ---
 c4="$tmp/case4"
