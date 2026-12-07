@@ -8,7 +8,15 @@ export type Zwischenschritt = {
 /**
  * After this step of the plan, from 1.
  */
-nach: number, titel: string, 
+nach: number, 
+/**
+ * Section within the chapter, from 1.
+ */
+abschnitt?: number, 
+/**
+ * Stable identity returned to the caller for the next drawing.
+ */
+id?: string, titel: string, 
 /**
  * Number („3+1“), main tile, state and place like a step of the plan; `nebenkacheln` stays empty.
  */

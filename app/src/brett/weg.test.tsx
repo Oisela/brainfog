@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
-import { Weg, skriptZeile } from "./weg.platz";
+import { Weg, skriptZeile, wegPunkte } from "./weg.platz";
 import { plan } from "./lektion";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -363,6 +363,23 @@ describe("Eingefügter Schritt (LK5)", () => {
     expect(h[0].style.top).toBe("580px");
     // The plan's own numbers and lines are still there: four tiles, three lines.
     expect(box.querySelectorAll(".weg-linien line")).toHaveLength(3);
+  });
+
+  it("puts a chapter insertion immediately after its own section", () => {
+    const anker = MIT.zwischen![0];
+    const weg = (nummer: string) => ({ ...anker.weg, nummer });
+    const kapitel = {
+      ...PLAN.schritte[0],
+      teile: [
+        { titel: "Eins", stand: "aktuell" as const, teile: [], weg: weg("1.1") },
+        { titel: "Zwei", stand: "kommend" as const, teile: [], weg: weg("1.2") },
+      ],
+    };
+    const punkte = wegPunkte([kapitel], KISTEN, [
+      { ...anker, abschnitt: 1, weg: weg("1.1+1") },
+    ]);
+    expect(punkte.map((p) => p.nummer)).toEqual(["1.1", "1.1+1", "1.2"]);
+    expect(punkte.map((p) => p.kapitel)).toEqual([0, 0, 0]);
   });
 
   it("marks the laid tile as put in and offers no way to go on from it", async () => {

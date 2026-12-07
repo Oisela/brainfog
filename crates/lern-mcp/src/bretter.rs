@@ -558,6 +558,25 @@ impl Werkzeuge {
         let gerichtet = self.aufs_offene(e, w, jetzt);
         let e = gerichtet.as_ref().unwrap_or(e);
         let wahl = self.brett_wahl(e, jetzt)?;
+        let einschub = match &e["einschub"] {
+            Value::Null => None,
+            wert => Some(wert.as_str().ok_or("Fehler: `einschub` braucht eine ID.")?),
+        };
+        let anker = if let Some(einschub) = einschub {
+            let id = wahl
+                .id()
+                .ok_or("Fehler: Ein Einschub braucht das laufende Whiteboard.")?;
+            if block.is_none() || elemente.len() != 1 || ereignisse.len() != 1 {
+                return Err("Fehler: Zeichne genau eine neue Kachel für den Einschub.".into());
+            }
+            let platz = bretter::plan::zwischen::platz_zum_zeichnen(&self.vault, id, einschub)
+                .map_err(fehler)?;
+            let event = &mut ereignisse[0];
+            event.insert("einschub".into(), einschub.into());
+            Some(platz)
+        } else {
+            None
+        };
         let mut neben = Vec::new();
         if let Some(id) = wahl.id() {
             self.nur_das_offene(id, w, jetzt)?;
@@ -574,7 +593,7 @@ impl Werkzeuge {
                         return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
                     }
                 }
-            } else if e["feedback"].is_null() {
+            } else if einschub.is_none() && e["feedback"].is_null() {
                 neben.extend(
                     bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?,
                 );
@@ -586,8 +605,10 @@ impl Werkzeuge {
             }
             if let Some(b) = &mut block {
                 bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
-                bretter::plan::ersetze_falsch(&self.vault, id, b, &mut ereignisse)
-                    .map_err(fehler)?;
+                if einschub.is_none() {
+                    bretter::plan::ersetze_falsch(&self.vault, id, b, &mut ereignisse)
+                        .map_err(fehler)?;
+                }
             }
         }
         // Z3-K, test point 50: every block records its precision (default `normal` when neither
@@ -608,7 +629,12 @@ impl Werkzeuge {
         liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
         // KW2: the room a lesson keeps for its steps to come is taken too.
         if let Some(st) = &vorher {
-            liegt.extend(bretter::plan::freigehalten(&self.vault, &st.id).map_err(fehler)?);
+            liegt.extend(
+                bretter::plan::freigehalten(&self.vault, &st.id)
+                    .map_err(fehler)?
+                    .into_iter()
+                    .filter(|l| Some(l.kiste) != anker),
+            );
         }
         for a in liste(e, "aendere")? {
             let ist_text = liegt.iter().any(|l| a["id"] == l.id && l.art == "text");
@@ -630,7 +656,11 @@ impl Werkzeuge {
             .collect::<Vec<_>>();
         let neue_ref: Vec<&serde_json::Map<String, Value>> = neue.iter().map(|m| &**m).collect();
         block::pruefe_skizze(&neue_ref).map_err(|f| format!("Fehler: {f}"))?;
-        platz::lege(liegt, neue).map_err(|f| format!("Fehler: {f}"))?;
+        match anker {
+            Some(platz) => platz::lege_am(liegt, neue, platz),
+            None => platz::lege(liegt, neue),
+        }
+        .map_err(|f| format!("Fehler: {f}"))?;
         // K3: the mark of each formula as the subject's exam allows; the tutor's own mark stays.
         let modus = bretter::formel::formelsammlung(&self.vault, &wahl).map_err(fehler)?;
         bretter::formel::marken(modus.as_deref(), vorher.as_ref(), &mut ereignisse)
@@ -880,13 +910,22 @@ impl Werkzeuge {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
         }
         let _sperre = self.sperre(w)?;
-        let z = bretter::plan::zwischen::einfuegen(&self.vault, id, nach, titel, jetzt)
+        let abschnitt = match &e["abschnitt"] {
+            Value::Null => None,
+            wert => Some(
+                wert.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("Fehler: `abschnitt` braucht eine Abschnittsnummer.")?,
+            ),
+        };
+        let z = bretter::plan::zwischen::einfuegen(&self.vault, id, nach, abschnitt, titel, jetzt)
             .map_err(fehler)?;
         pretty(&json!({
             "eingefuegt": true,
             "nummer": z.weg.nummer,
+            "einschub": z.id,
             "hinweis": "Sag es in einem Satz („da fehlt ein Schritt, ich setze ihn dazwischen“) und \
-                        zeichne die Kachel jetzt gleich mit `brett_block`; sie liegt an dem freien Platz."
+                        zeichne genau eine Kachel mit `brett_block` und gib die ID im Feld `einschub` mit."
         }))
     }
 

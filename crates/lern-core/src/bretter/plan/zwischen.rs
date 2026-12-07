@@ -1,8 +1,4 @@
-//! LK5: a step the tutor puts between two steps of the lesson when the tiles leave something out
-//! (a calculation or a thought missing). It is one line in the log (`wb_zwischenschritt`), nothing
-//! else: the plan, its numbers and „Von hier weiter“ stay as they are. The way computes the number
-//! („3+1“ is the first one after step 3), the place in the column and the tile from the log; the
-//! tiles below move down once, when the step is put in, as ordinary `brett_aendere` lines.
+//! Inserted lesson tiles, with explicit identities and one board event for all affected tiles.
 
 use std::collections::BTreeMap;
 
@@ -10,19 +6,17 @@ use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use super::super::abschluss::verschoben;
 use super::super::platz;
-use super::super::protokoll;
 use super::weg::{ABSTAND, KACHEL, NEBEN_SPUR};
 use super::{abgelehnt, WegPunkt};
-use crate::{Result, Vault};
+use crate::{Id, Result, Vault};
 
 /// Steps one lesson takes at most; more means the plan was bad, not that one step is missing.
 pub const MAX: usize = 5;
 /// How far what lies below moves down: the room of a tile and its gap, plus the air the surface
 /// keeps between two tiles (`ABSTAND_MIN`) beyond the pitch of the way, so the new tile does not
 /// get pushed below the one that moved (it comes last in the log and gives way).
-const SCHUB: f64 = KACHEL[1] + ABSTAND + 6.0;
+pub(crate) const SCHUB: f64 = KACHEL[1] + ABSTAND + 6.0;
 /// Longest title.
 pub const MAX_TITEL: usize = 80;
 
@@ -33,6 +27,14 @@ pub const MAX_TITEL: usize = 80;
 pub struct Zwischenschritt {
     /// After this step of the plan, from 1.
     pub nach: usize,
+    /// Section within the chapter, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub abschnitt: Option<usize>,
+    /// Stable identity returned to the caller for the next drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub id: Option<String>,
     pub titel: String,
     /// Number („3+1“), main tile, state and place like a step of the plan; `nebenkacheln` stays empty.
     pub weg: WegPunkt,
@@ -41,14 +43,66 @@ pub struct Zwischenschritt {
 /// What the log says of one inserted step.
 pub(super) struct Roh {
     pub nach: usize,
+    /// Section within the chapter, from 1.
+    pub abschnitt: Option<usize>,
+    /// Stable identity returned to the caller for the next drawing.
+    pub id: Option<String>,
     pub titel: String,
-    /// The first tile of the first block written after the line that was laid after it: the
-    /// tutor draws the step right after he put it in. None until then.
     pub kachel: Option<String>,
 }
 
-/// The inserted steps of `plan` in the order they were put in. `gelegt`: when each tile was laid.
 pub(super) fn lesen(
+    vault: &Vault,
+    brett: &str,
+    plan: &str,
+    log: &[Map<String, Value>],
+    gelegt: &BTreeMap<String, DateTime<FixedOffset>>,
+) -> Result<Vec<Roh>> {
+    let (ordner, _) = super::super::finde(vault, brett)?;
+    let brett_log = crate::log::read_shared(&ordner)?;
+    // Legacy session-log entries keep the original association on existing boards.
+    let mut aus = alt(log, plan, gelegt);
+    aus.extend(
+        brett_log
+            .events
+            .iter()
+            .filter(|e| {
+                e.get("art").and_then(Value::as_str) == Some("brett_einschub")
+                    && e.get("plan").and_then(Value::as_str) == Some(plan)
+            })
+            .filter_map(|e| {
+                Some(Roh {
+                    nach: usize::try_from(e.get("nach")?.as_u64()?).ok()?,
+                    abschnitt: e
+                        .get("abschnitt")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| usize::try_from(n).ok()),
+                    id: e.get("id")?.as_str().map(str::to_string),
+                    titel: e.get("titel")?.as_str()?.to_string(),
+                    kachel: None,
+                })
+            }),
+    );
+    for e in brett_log
+        .events
+        .iter()
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("brett_lege"))
+    {
+        if let (Some(id), Some(kachel)) = (
+            e.get("einschub").and_then(Value::as_str),
+            e.get("element").and_then(|el| el["id"].as_str()),
+        ) {
+            if let Some(z) = aus.iter_mut().find(|z| z.id.as_deref() == Some(id)) {
+                if z.kachel.is_none() {
+                    z.kachel = Some(kachel.to_string());
+                }
+            }
+        }
+    }
+    Ok(aus)
+}
+
+fn alt(
     log: &[Map<String, Value>],
     plan: &str,
     gelegt: &BTreeMap<String, DateTime<FixedOffset>>,
@@ -72,6 +126,8 @@ pub(super) fn lesen(
                 aus.push((
                     Roh {
                         nach: nach as usize,
+                        abschnitt: None,
+                        id: None,
                         titel: titel.to_string(),
                         kachel: None,
                     },
@@ -110,13 +166,12 @@ pub(super) fn nummer(nach: usize, k: usize) -> String {
     format!("{nach}+{k}")
 }
 
-/// Puts a step after step `nach` (from 1) of the lesson on `brett`: moves what lies below the
-/// tile of the step before it down by the room of one tile, then writes the line. The tutor draws
-/// the tile afterwards, with the tools he has; it takes the place that is kept.
+/// Inserts a step and moves the affected tiles with a single board log entry.
 pub fn einfuegen(
     vault: &Vault,
     brett: &str,
     nach: usize,
+    abschnitt: Option<usize>,
     titel: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Zwischenschritt> {
@@ -128,21 +183,27 @@ pub fn einfuegen(
             "Einen Schritt fügst du nur in eine laufende Lektion ein.",
         ));
     }
-    if st
-        .schritte
-        .iter()
-        .any(|s| s.teile.iter().any(|t| t.weg.is_some()))
-    {
-        return Err(abgelehnt(
-            "In einer Lektion mit Kapiteln gibt es noch keine eingefügten Schritte; erklär es in der nächsten Kachel.",
-        ));
-    }
-    if nach == 0 || nach > st.schritte.len() {
-        return Err(abgelehnt(format!(
-            "`nach`: der Punkt, nach dem der Schritt kommt, von 1 bis {}.",
-            st.schritte.len()
-        )));
-    }
+    let punkt = nach
+        .checked_sub(1)
+        .and_then(|i| st.schritte.get(i))
+        .ok_or_else(|| abgelehnt(format!("`nach`: von 1 bis {}.", st.schritte.len())))?;
+    let abschnitte: Vec<_> = punkt.teile.iter().filter_map(|t| t.weg.as_ref()).collect();
+    let anker = match abschnitt {
+        Some(n) => Some(
+            n.checked_sub(1)
+                .and_then(|i| abschnitte.get(i))
+                .copied()
+                .ok_or_else(|| {
+                    abgelehnt("`abschnitt` ist die Nummer eines Abschnitts dieses Kapitels ab 1.")
+                })?,
+        ),
+        None if abschnitte.is_empty() => punkt.weg.as_ref(),
+        None => {
+            return Err(abgelehnt(
+                "Nenne den `abschnitt` im Kapitel, nach dem du einfügst.",
+            ))
+        }
+    };
     let titel = titel.trim();
     let n = titel.chars().count();
     if n == 0 || n > MAX_TITEL || titel.contains('\n') {
@@ -155,56 +216,61 @@ pub fn einfuegen(
             "Es sind schon {MAX} Schritte eingefügt; mehr trägt die Lektion nicht."
         )));
     }
-    if st.zwischen.iter().any(|z| z.weg.hauptkachel.is_none()) {
-        return Err(abgelehnt(
-            "Zeichne zuerst die Kachel des Schritts, den du zuletzt eingefügt hast.",
-        ));
+    if let Some(id) = st
+        .zwischen
+        .iter()
+        .find_map(|z| z.id.as_deref().filter(|_| z.weg.hauptkachel.is_none()))
+    {
+        return Err(abgelehnt(format!(
+            "Zeichne zuerst den offenen Einschub mit `brett_block` und `einschub: {id}`."
+        )));
     }
-    // The entry above the new one in the column: the last inserted after the same step, else the step.
     let davor = st
         .zwischen
         .iter()
-        .rfind(|z| z.nach == nach)
+        .rfind(|z| z.nach == nach && z.abschnitt == abschnitt)
         .map(|z| &z.weg)
-        .or(st.schritte[nach - 1].weg.as_ref());
-    let k = st.zwischen.iter().filter(|z| z.nach == nach).count() + 1;
+        .or(anker);
+    let id = Id::new().to_string();
     let brett_stand = super::super::lesen(vault, brett)?;
-    let mut ereignisse: Vec<Map<String, Value>> = Vec::new();
+    let mut kacheln = Vec::new();
     if let Some(oben) = davor.filter(|w| w.hauptkachel.is_some()) {
         let [x, y, _, h] = oben.platz;
         let (links, rechts) = (x - ABSTAND, x + KACHEL[0] + ABSTAND + NEBEN_SPUR);
-        let unten = y + h - 0.5;
         for l in platz::liegt(&brett_stand, &BTreeMap::new()) {
             let [lx, ly, lb, _] = l.kiste;
-            if ly >= unten && lx < rechts && lx + lb > links {
-                let Some(el) = brett_stand
-                    .elemente
-                    .iter()
-                    .find(|e| e.element.get("id").and_then(Value::as_str) == Some(&l.id))
-                else {
-                    continue;
-                };
-                let felder = verschoben(&el.element, [0.0, SCHUB]);
-                if let Some(e) =
-                    json!({"art": "brett_aendere", "id": l.id, "felder": felder, "wer": "tutor"})
-                        .as_object()
-                        .cloned()
-                {
-                    ereignisse.push(e);
-                }
+            if !l.ich && ly >= y + h - 0.5 && lx < rechts && lx + lb > links {
+                kacheln.push(l.id);
             }
         }
     }
-    if !ereignisse.is_empty() {
-        super::super::anhaengen_alle(vault, brett, ereignisse, jetzt)?;
-    }
     let e = json!({
-        "art": "wb_zwischenschritt", "brett": brett, "plan": st.plan,
-        "nach": nach, "titel": titel,
+        "art": "brett_einschub", "wer": "tutor", "plan": st.plan, "id": id,
+        "nach": nach, "abschnitt": abschnitt, "titel": titel, "kacheln": kacheln,
     });
-    protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
-    let neu = super::stand(vault, brett)?
-        .and_then(|s| s.zwischen.into_iter().filter(|z| z.nach == nach).nth(k - 1))
-        .ok_or_else(|| abgelehnt("Der Schritt steht nicht im Weg."))?;
-    Ok(neu)
+    super::super::anhaengen(
+        vault,
+        brett,
+        e.as_object().cloned().unwrap_or_default(),
+        jetzt,
+    )?;
+    super::stand(vault, brett)?
+        .and_then(|s| {
+            s.zwischen
+                .into_iter()
+                .find(|z| z.id.as_deref() == Some(&id))
+        })
+        .ok_or_else(|| abgelehnt("Der Schritt steht nicht im Weg."))
+}
+
+/// Resolve the tool's explicit drawing target on the current lesson.
+pub fn platz_zum_zeichnen(vault: &Vault, brett: &str, id: &str) -> Result<[f64; 4]> {
+    super::stand(vault, brett)?
+        .filter(|s| s.ablauf == "lektion" && !s.fertig)
+        .and_then(|s| s.zwischen.into_iter().find(|z| z.id.as_deref() == Some(id)))
+        .filter(|z| z.weg.hauptkachel.is_none())
+        .map(|z| z.weg.platz)
+        .ok_or_else(|| {
+            abgelehnt("Der Einschub fehlt auf diesem Brett oder seine Kachel liegt schon.")
+        })
 }

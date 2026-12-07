@@ -93,7 +93,7 @@ pub(super) fn setze(
         .map(|(t, id)| (id, t))
         .collect();
     // LK5: the tiles of inserted steps are not tiles of the steps that ran when they were laid.
-    let zw = zwischen::lesen(&log, plan, &zeiten);
+    let zw = zwischen::lesen(vault, brett, plan, &log, &zeiten)?;
     let zw_kacheln: BTreeSet<String> = zw.iter().filter_map(|z| z.kachel.clone()).collect();
     let (weitest, erste, mut quellen) = aus_log(&log, plan, &zw_kacheln);
     let ziel = |id: &str| {
@@ -133,7 +133,7 @@ pub(super) fn setze(
             (&log, plan),
             schritte,
         );
-        return Ok(Vec::new());
+        return Ok(setze_kapitel_einschuebe(schritte, &zw, &liegt, fertig));
     }
     let haupt: Vec<Option<String>> = schritte
         .iter()
@@ -187,6 +187,8 @@ pub(super) fn setze(
                 let liegt_schon = haupt_folge[j].is_some();
                 aus.push(Zwischenschritt {
                     nach: z.nach,
+                    abschnitt: z.abschnitt,
+                    id: z.id.clone(),
                     titel: z.titel.clone(),
                     weg: WegPunkt {
                         nummer: zwischen::nummer(
@@ -209,6 +211,57 @@ pub(super) fn setze(
         }
     }
     Ok(aus)
+}
+
+fn setze_kapitel_einschuebe(
+    schritte: &mut [PlanPunkt],
+    zw: &[zwischen::Roh],
+    liegt: &BTreeMap<String, platz::Liegt>,
+    fertig: bool,
+) -> Vec<Zwischenschritt> {
+    let mut aus = Vec::new();
+    for (kapitel, schritt) in schritte.iter_mut().enumerate() {
+        let mut schub = 0.0;
+        for (teil, abschnitt) in schritt.teile.iter_mut().enumerate() {
+            let Some(w) = &mut abschnitt.weg else {
+                continue;
+            };
+            if w.hauptkachel.is_none() {
+                w.platz[1] += schub;
+            }
+            let mut unten = w.platz[1] + w.platz[3] + ABSTAND;
+            for (k, z) in zw
+                .iter()
+                .filter(|z| z.nach == kapitel + 1 && z.abschnitt == Some(teil + 1))
+                .enumerate()
+            {
+                let kachel = z.kachel.as_ref().and_then(|id| liegt.get(id));
+                let platz = kachel.map_or([w.platz[0], unten, KACHEL[0], KACHEL[1]], |l| l.kiste);
+                aus.push(Zwischenschritt {
+                    nach: z.nach,
+                    abschnitt: z.abschnitt,
+                    id: z.id.clone(),
+                    titel: z.titel.clone(),
+                    weg: WegPunkt {
+                        nummer: format!("{}+{}", w.nummer, k + 1),
+                        hauptkachel: kachel.map(|l| l.id.clone()),
+                        zustand: if fertig || kachel.is_some() {
+                            WegZustand::Fertig
+                        } else {
+                            WegZustand::Kommt
+                        },
+                        nebenkacheln: Vec::new(),
+                        platz,
+                        quelle: None,
+                        pruefungsrelevant: false,
+                    },
+                });
+                unten = platz[1] + platz[3] + ABSTAND;
+                schub += zwischen::SCHUB;
+            }
+        }
+    }
+    aus
 }
 
 enum Folge {

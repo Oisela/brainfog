@@ -129,6 +129,9 @@ fn schema_brett_block() -> Value {
     // The block has its own sentences, one per step; the old step number has no place in it.
     p.remove("schritt");
     p.remove("satz");
+    p.insert("einschub".into(), json!({
+        "type": "string", "description": "ID von schritt_einfuegen, nur beim Zeichnen seiner einen Kachel"
+    }));
     p.insert(
         "block".into(),
         json!({
@@ -270,7 +273,8 @@ fn schema_schritt_einfuegen() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "nach": {"type": "integer", "minimum": 1, "description": "Nummer des Punkts davor"},
+            "nach": {"type": "integer", "minimum": 1, "description": "Nummer des Punkts oder Kapitels davor"},
+            "abschnitt": {"type": "integer", "minimum": 1, "description": "Bei einem Kapitel: Abschnitt darin, nach dem die Kachel folgt"},
             "titel": {"type": "string", "description": "was der Schritt klärt, bis 80 Zeichen"},
             "brett": {"type": "string", "description": "ID des Whiteboards"},
             "trocken": trocken(),
@@ -392,7 +396,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "schritt_einfuegen",
         klasse: Klasse::Stunde,
-        beschreibung: "Nur wenn zwischen zwei Kacheln ein Rechen- oder Denkschritt fehlt: sag in einem Satz „da fehlt ein Schritt, ich setze ihn dazwischen“, ruf das hier (`nach` der Punkt davor) und zeichne die Kachel gleich mit `brett_block`; sie liegt am freien Platz, die Kacheln darunter rutschen nach unten. Höchstens fünf je Lektion, nicht in einer mit Kapiteln.",
+        beschreibung: "Nur wenn zwischen zwei Kacheln ein Rechen- oder Denkschritt fehlt: sag in einem Satz „da fehlt ein Schritt, ich setze ihn dazwischen“, ruf das hier (`nach` der Punkt oder das Kapitel davor, bei Kapiteln mit `abschnitt`). Zeichne mit `brett_block` genau eine Kachel und gib die erhaltene ID als `einschub` mit. Die Kacheln darunter rutschen nach unten. Höchstens fünf je Lektion.",
         schema: schema_schritt_einfuegen,
     },
     Werkzeug {

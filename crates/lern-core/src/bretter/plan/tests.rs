@@ -3276,7 +3276,7 @@ fn the_room_for_steps_to_come_is_kept_free_when_the_core_places_a_tile() {
 /// follows, the tiles below it move down once, and the steps of the plan, their numbers, the place
 /// the lesson is at and the main tiles all stay as they were.
 #[test]
-fn a_step_put_in_between_takes_its_place_and_moves_the_tiles_below_it_down() {
+fn zwischen_moves_tiles_atomically_and_requires_an_explicit_drawing() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
         bereiche: Vec::new(),
@@ -3292,9 +3292,9 @@ fn a_step_put_in_between_takes_its_place_and_moves_the_tiles_below_it_down() {
         json!({"art": "rechnung", "id": id, "x": 10, "y": y,
             "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]})
     };
-    let lege = |min: i64, el: Value| {
+    let lege = |min: i64, el: Value, einschub: Option<&str>| {
         let id = el["id"].as_str().unwrap().to_string();
-        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el});
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el, "einschub": einschub});
         crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
             .unwrap();
         let e = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
@@ -3319,19 +3319,33 @@ fn a_step_put_in_between_takes_its_place_and_moves_the_tiles_below_it_down() {
         Id::new().to_string(),
     );
     weiter(&v, &brett, spaeter(1)).unwrap();
-    lege(2, rechnung(&a, 5));
+    lege(2, rechnung(&a, 5), None);
     weiter(&v, &brett, spaeter(3)).unwrap();
     weiter(&v, &brett, spaeter(4)).unwrap();
-    lege(5, rechnung(&bb, 63));
+    lege(5, rechnung(&bb, 63), None);
 
     let s_a_hoehe = st().schritte[0].weg.as_ref().unwrap().platz[3];
     // Nothing to put in: a step that does not exist, a title that is empty.
-    assert!(einfuegen(&v, &brett, 0, "Zwischenrechnung", spaeter(6)).is_err());
-    assert!(einfuegen(&v, &brett, 4, "Zwischenrechnung", spaeter(6)).is_err());
-    assert!(einfuegen(&v, &brett, 1, "  ", spaeter(6)).is_err());
+    assert!(einfuegen(&v, &brett, 0, None, "Zwischenrechnung", spaeter(6)).is_err());
+    assert!(einfuegen(&v, &brett, 4, None, "Zwischenrechnung", spaeter(6)).is_err());
+    assert!(einfuegen(&v, &brett, 1, None, "  ", spaeter(6)).is_err());
     assert!(st().zwischen.is_empty());
 
-    let neu = einfuegen(&v, &brett, 1, "  Zwischenrechnung ", spaeter(7)).unwrap();
+    let anzahl_vorher = st().zwischen.len();
+    let fehlt = Id::new().to_string();
+    let ungueltig = json!({"art": "brett_einschub", "wer": "tutor", "plan": b.plan,
+        "id": Id::new().to_string(), "nach": 1, "titel": "Fehlversuch", "kacheln": [bb, fehlt]});
+    assert!(crate::bretter::anhaengen(
+        &v,
+        &brett,
+        ungueltig.as_object().unwrap().clone(),
+        spaeter(7)
+    )
+    .is_err());
+    assert_eq!(st().zwischen.len(), anzahl_vorher);
+    assert_eq!(hoehe(&bb), 63.0);
+
+    let neu = einfuegen(&v, &brett, 1, None, "  Zwischenrechnung ", spaeter(7)).unwrap();
     assert_eq!((neu.nach, neu.titel.as_str()), (1, "Zwischenrechnung"));
     assert_eq!(neu.weg.nummer, "1+1");
     assert_eq!(neu.weg.hauptkachel, None);
@@ -3362,10 +3376,13 @@ fn a_step_put_in_between_takes_its_place_and_moves_the_tiles_below_it_down() {
     assert_eq!(s.schritte[2].stand, TutorPlanStand::Kommend);
     // The room of the step is kept like that of a step to come, and one waits for its tile.
     assert_eq!(freigehalten(&v, &brett).unwrap().len(), 2);
-    assert!(einfuegen(&v, &brett, 2, "Noch einer", spaeter(8)).is_err());
+    assert!(einfuegen(&v, &brett, 2, None, "Noch einer", spaeter(8)).is_err());
 
     // Its tile: the tutor draws it right after; it is not a tile of the step that ran then.
-    lege(9, rechnung(&z, 63));
+    let normal = Id::new().to_string();
+    lege(8, rechnung(&normal, 260), None);
+    assert!(st().zwischen[0].weg.hauptkachel.is_none());
+    lege(9, rechnung(&z, 63), neu.id.as_deref());
     let s = st();
     assert_eq!(s.zwischen.len(), 1);
     assert_eq!(s.zwischen[0].weg.hauptkachel.as_deref(), Some(z.as_str()));
@@ -3377,7 +3394,7 @@ fn a_step_put_in_between_takes_its_place_and_moves_the_tiles_below_it_down() {
     assert_eq!(freigehalten(&v, &brett).unwrap().len(), 1);
 
     // A second one after the same step is „1+2“; Weiter goes on after step 2, as before.
-    let zwei = einfuegen(&v, &brett, 1, "Und noch einer", spaeter(10)).unwrap();
+    let zwei = einfuegen(&v, &brett, 1, None, "Und noch einer", spaeter(10)).unwrap();
     assert_eq!(zwei.weg.nummer, "1+2");
     let hz = st().zwischen[0].weg.platz[3];
     assert_eq!(zwei.weg.platz[1], 63.0 + hz + 4.0);
@@ -3394,7 +3411,7 @@ fn a_step_put_in_between_takes_its_place_and_moves_the_tiles_below_it_down() {
         .zwischen
         .iter()
         .all(|z| z.weg.zustand == WegZustand::Fertig));
-    assert!(einfuegen(&v, &brett, 1, "Zu spät", spaeter(13)).is_err());
+    assert!(einfuegen(&v, &brett, 1, None, "Zu spät", spaeter(13)).is_err());
 }
 
 /// KW2 with KW10: a lesson on a topic often asked in past exams marks its main tiles.
@@ -3582,7 +3599,7 @@ fn the_order_asks_for_large_sections_and_chapters_as_columns() {
 /// KW5b: a lesson on two chapters: each chapter is a column, its sections lie below each other,
 /// numbered 2.1, 2.2; the main tile of a section is the explainer tile of its turn.
 #[test]
-fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
+fn zwischen_in_a_chapter_preserves_both_columns_and_the_section_numbers() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
         bereiche: Vec::new(),
@@ -3664,6 +3681,16 @@ fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
         .unwrap()
         .hauptkachel
         .is_none());
+    let einschub = einfuegen(&v, &brett, 1, Some(1), "Zwischenrechnung", spaeter(3)).unwrap();
+    assert_eq!(einschub.weg.nummer, "1.1+1");
+    assert_eq!(einschub.weg.platz, [30.0, 78.0, 96.0, 54.0]);
+    let s = st();
+    assert_eq!(s.schritte[0].teile[1].weg.as_ref().unwrap().nummer, "1.2");
+    assert!(s.schritte[0].teile[1].weg.as_ref().unwrap().platz[1] >= 132.0);
+    assert_eq!(
+        s.schritte[1].teile[0].weg.as_ref().unwrap().platz,
+        [170.0, 20.0, 96.0, 54.0]
+    );
 }
 
 /// KW5c: a lesson on chapters has no `probe` step, so the last section of the last chapter asks

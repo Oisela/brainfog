@@ -51,39 +51,35 @@ export function wegPunkte(
     // A chapter (KW5b): its sections are the tiles, one column; else the step is the tile.
     const abschnitte = s.teile.filter((t) => t.weg);
     const liste = abschnitte.length ? abschnitte : [s];
-    const punkte = liste.flatMap((p, i) => {
+    return liste.flatMap((p, i) => {
       const w = p.weg;
       if (!w) return [];
-      // What the core says of the whole chapter belongs to its first section.
       const kopf = i === 0 ? s.weg : undefined;
-      return [
-        {
-          nummer: w.nummer,
-          // Without chapters all tiles are one column.
-          kapitel: abschnitte.length ? kapitel : -1,
-          titel: p.titel,
-          zustand: w.zustand,
-          ...box(w),
-          quelle: w.quelle ?? kopf?.quelle,
-          relevant: !!(w.pruefungsrelevant || kopf?.pruefungsrelevant),
-          hauptkachel: w.hauptkachel,
-        },
-      ];
+      const spalte = abschnitte.length ? kapitel : -1;
+      const punkt = {
+        nummer: w.nummer,
+        kapitel: spalte,
+        titel: p.titel,
+        zustand: w.zustand,
+        ...box(w),
+        quelle: w.quelle ?? kopf?.quelle,
+        relevant: !!(w.pruefungsrelevant || kopf?.pruefungsrelevant),
+        hauptkachel: w.hauptkachel,
+      };
+      const dazwischen = zwischen
+        .filter((z) => z.nach === kapitel + 1 && z.abschnitt === (abschnitte.length ? i + 1 : undefined))
+        .map((z) => ({
+          nummer: z.weg.nummer,
+          kapitel: spalte,
+          titel: z.titel,
+          zustand: z.weg.zustand,
+          ...box(z.weg),
+          relevant: false,
+          hauptkachel: z.weg.hauptkachel,
+          eingefuegt: true,
+        }));
+      return [punkt, ...dazwischen];
     });
-    // LK5: the steps put in after this one stand below it, in the order they were put in.
-    const dazwischen = zwischen
-      .filter((z) => z.nach === kapitel + 1)
-      .map((z) => ({
-        nummer: z.weg.nummer,
-        kapitel: abschnitte.length ? kapitel : -1,
-        titel: z.titel,
-        zustand: z.weg.zustand,
-        ...box(z.weg),
-        relevant: false,
-        hauptkachel: z.weg.hauptkachel,
-        eingefuegt: true,
-      }));
-    return [...punkte, ...dazwischen];
   });
 }
 
