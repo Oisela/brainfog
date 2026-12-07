@@ -232,3 +232,10 @@
     stroke-dasharray: 0 2 0;
   }
 }
+.lk-marke {
+  font-size: 13px;
+  font-weight: 600;
+}
+.home-alle {
+  margin-top: var(--s4);
+}

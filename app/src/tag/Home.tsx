@@ -396,6 +396,34 @@ function WocheBlock({
   );
 }
 
+/** ISO calendar week of a day. */
+export function kwNr(tag: string): number {
+  const d = datum(tag);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+  const erster = new Date(d.getFullYear(), 0, 4);
+  return 1 + Math.round(((d.getTime() - erster.getTime()) / 86400000 - 3 + ((erster.getDay() + 6) % 7)) / 7);
+}
+
+/** All weeks of the plan as points of one line (7. 12.): size by study days, colour once every posten is done. */
+function kwLichter(wochen: readonly Woche[], seite: PlanSeiteDaten): Licht[] {
+  const tage = (w: Woche) => w.faecher.reduce((s, f) => s + f.lerntage, 0);
+  const summe = wochen.reduce((s, w) => s + tage(w), 0) || 1;
+  const kurz = (d: Date) => `${d.getDate()}. ${d.getMonth() + 1}.`;
+  return wochen.map((w) => {
+    const posten = seite.fortschritt?.wochen.find((x) => x.ab === w.ab)?.faecher.flatMap((f) => f.posten) ?? [];
+    const fertig = posten.filter((p) => p.stand === "allein" || p.abgehakt).length;
+    return {
+      id: w.ab,
+      titel: `KW ${kwNr(w.ab)} · ${kurz(datum(w.ab))} – ${kurz(plus(datum(w.ab), 6))}`,
+      marke: `KW ${kwNr(w.ab)}`,
+      farbe: "var(--ok)",
+      fertig: posten.length > 0 && fertig === posten.length,
+      gewicht: tage(w) / summe,
+      stand: `${fertig} von ${posten.length} geschafft`,
+    };
+  });
+}
+
 export function HomeHeute({
   heute,
   faecher,
@@ -428,6 +456,8 @@ export function HomeHeute({
   const [weiter, setWeiter] = useState<VorschlagPunkt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [fristTag, setFristTag] = useState<string | null>(null);
+  // The week he stepped into from the line of all weeks (7. 12.); null shows that line.
+  const [kw, setKw] = useState<string | null>(null);
 
   useEffect(() => {
     let aktuell = true;
@@ -516,7 +546,7 @@ export function HomeHeute({
     <WocheBlock
       key={w.ab}
       nurKette={nurKette}
-      dazu={nurKette ? ausserdem : undefined}
+      dazu={nurKette && w === kommend[0] ? ausserdem : undefined}
       hier={weiter?.ziel.art === "posten" ? weiter.ziel.posten : null}
       info={postenInfo}
       w={w}
@@ -593,16 +623,29 @@ export function HomeHeute({
                 <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>
               ) : ansicht === "woche" ? (
                 wocheBlock(kommend[0], 0, true)
+              ) : wochen.some((w) => w.ab === kw) ? (
+                <>
+                  <button type="button" className="verweis" onClick={() => setKw(null)}>
+                    ← Alle Wochen
+                  </button>
+                  {wocheBlock(wochen.find((w) => w.ab === kw)!, 0, true)}
+                </>
               ) : (
-                kommend.map((w, i) => wocheBlock(w, i))
-              )}
-              {ansicht === "monat" && frueher.length > 0 && (
-                <details className="home-frueher">
-                  <summary className="klein gedaempft">
-                    Frühere Wochen ({frueher.length})
-                  </summary>
-                  {[...frueher].reverse().map((w) => wocheBlock(w, -1))}
-                </details>
+                <>
+                  <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" />
+                  <details className="home-alle">
+                    <summary className="klein gedaempft">Als Liste</summary>
+                    {kommend.map((w, i) => wocheBlock(w, i))}
+                    {frueher.length > 0 && (
+                      <details className="home-frueher">
+                        <summary className="klein gedaempft">
+                          Frühere Wochen ({frueher.length})
+                        </summary>
+                        {[...frueher].reverse().map((w) => wocheBlock(w, -1))}
+                      </details>
+                    )}
+                  </details>
+                </>
               )}
             </div>
           )}

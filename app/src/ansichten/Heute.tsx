@@ -182,7 +182,7 @@ export function Heute() {
         <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
           {(["heute", "monat", "plan"] as const).map((r) => (
             <button key={r} type="button" role="tab" data-testid={`reiter-${r}`} aria-selected={reiter === r} onClick={() => setReiter(r)}>
-              {r === "heute" ? "Woche" : r === "monat" ? "Monat" : "Planungsinfo"}
+              {r === "heute" ? "Woche" : r === "monat" ? "Jahresplanung" : "Planungsinfo"}
             </button>
           ))}
         </div>

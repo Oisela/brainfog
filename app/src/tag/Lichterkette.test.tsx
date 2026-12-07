@@ -43,3 +43,10 @@ it("winds like a snake: the second row runs back from the right", () => {
   expect(ort(5).y).toBeGreaterThan(ort(4).y);
   expect(ort(6).x).toBeLessThan(ort(5).x);
 });
+
+it("gives the ISO calendar week of a day", async () => {
+  const { kwNr } = await import("./Home");
+  expect(kwNr("2026-12-07")).toBe(50);
+  expect(kwNr("2026-12-28")).toBe(53);
+  expect(kwNr("2027-01-04")).toBe(1);
+});

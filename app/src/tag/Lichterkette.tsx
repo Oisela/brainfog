@@ -15,6 +15,8 @@ export interface Licht {
   fest?: string;
   /** Where he stands with it, in words: "noch offen", "mit Hilfe geschafft". */
   stand?: string;
+  /** A short word under the point, e.g. "KW 50". */
+  marke?: string;
   /** Picked for today. */
   heute?: boolean;
 }
@@ -74,10 +76,14 @@ export function Lichterkette({
   onAbhaken,
   hier,
   info,
+  oeffnen = "Zur Aufgabe",
 }: {
   lichter: readonly Licht[];
   onOeffne: (id: string) => void;
-  onAbhaken: (id: string) => void;
+  /** Left out where a point cannot be ticked by hand (a whole week). */
+  onAbhaken?: (id: string) => void;
+  /** The word on the button that opens a point. */
+  oeffnen?: string;
   /** The point he was at last: it is marked, so he sees where to go on. */
   hier?: string | null;
   /** Reads what a point is about, for its card. */
@@ -199,6 +205,11 @@ export function Lichterkette({
                   )}
                   <circle className="lk-birne" cx={x} cy={y} r={r} />
                   <circle className="lk-kern" cx={x} cy={y} r={r * 0.36} />
+                  {l.marke && (
+                    <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
+                      {l.marke}
+                    </text>
+                  )}
                 </>
               )}
             </g>
@@ -240,7 +251,7 @@ export function Lichterkette({
             <div className="lk-karte-knoepfe">
               {g.fertig ? (
                 <span className="klein gedaempft">Geschafft</span>
-              ) : (
+              ) : !onAbhaken ? null : (
                 <button
                   type="button"
                   className="primaer"
@@ -253,7 +264,7 @@ export function Lichterkette({
                 </button>
               )}
               <button type="button" onClick={() => onOeffne(g.id)}>
-                Zur Aufgabe
+                {oeffnen}
               </button>
             </div>
           )}
