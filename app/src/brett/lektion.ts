@@ -171,13 +171,18 @@ interface Eintrag {
   vid: string | null;
   fertig: number;
   gesamt: number;
+  /** Sections of a lesson ready of those planned (H5): „fertig“ only when all are (T6f). */
+  abschnitte: Abschnitte | null;
 }
+
+type Abschnitte = { bereit: number; geplant: number };
 
 /** What the header shows per run (VH2). */
 export interface LaufAnzeige extends FensterLauf {
   key: string;
   fertig: number;
   gesamt: number;
+  abschnitte: Abschnitte | null;
 }
 
 let eintraege: Eintrag[] = [];
@@ -187,7 +192,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -228,7 +233,7 @@ export const lektionFenster = {
     const key = `fenster-${++fensterZaehler}`;
     eintraege = [
       ...eintraege.filter((e) => e.lauf || e.wo.wieder).map((e) => ({ ...e, klein: true })),
-      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0 },
+      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null },
     ];
     aktuell = key;
     liste();
@@ -262,6 +267,12 @@ export const lektionFenster = {
       e.lauf = lauf;
       if (fortschritt) Object.assign(e, fortschritt);
     });
+  },
+  /** How many sections of the window's lesson are ready (the window counts them, the header says it). */
+  meldeAbschnitte(a: Abschnitte | null, key?: string) {
+    const e = eintrag(key);
+    if (!e || (e.abschnitte?.bereit === a?.bereit && e.abschnitte?.geplant === a?.geplant)) return;
+    aenderung(key, (x) => (x.abschnitte = a));
   },
   /** For tests only. */
   leere() {

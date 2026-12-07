@@ -532,6 +532,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   // Also with none built yet: „0 von 7“, not a full bar.
   const abschnitte = vorbereitung;
   const unfertig = !!v && !!abschnitte && abschnitte.bereit < abschnitte.geplant;
+  // T6f: the header says „fertig“ only once every section is ready, else „3 von 4 bereit“. With a
+  // section plan whose count has not come yet (or could not be read) none counts as ready.
+  const kopf = abschnitte
+    ? { bereit: abschnitte.bereit, geplant: abschnitte.geplant }
+    : idDerAbschnitte && zahlGeplant
+      ? { bereit: 0, geplant: zahlGeplant }
+      : null;
+  useEffect(() => lektionFenster.meldeAbschnitte(kopf, schluessel), [kopf?.bereit, kopf?.geplant, schluessel]);
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const stilleSek =
     lauf?.art === "liest"

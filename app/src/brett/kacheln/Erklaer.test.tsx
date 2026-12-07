@@ -224,6 +224,42 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
   });
 });
 
+describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
+  it("while the section count has not come, and when it fails, the chip is not „fertig“", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }, { titel: "Feld", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    let antworte: (st: unknown) => void = () => {};
+    befehle.erklaer_stand = () => new Promise((ja) => (antworte = ja));
+    const wo = { seite: "start" as const, was: "Gauß" };
+    const key = lektionFenster.oeffne(wo);
+    await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+    const chip = () => lektionFenster.laeufe()[0];
+    expect(chip().art).toBe("bereit");
+    expect(chip().abschnitte).toEqual({ bereit: 0, geplant: 2 });
+    await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [] }));
+    await warte();
+    expect(chip().abschnitte).toEqual({ bereit: 1, geplant: 2 });
+  });
+
+  it("a section count that cannot be read leaves the chip at „0 von 2 bereit“", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }, { titel: "Feld", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    befehle.erklaer_stand = () => Promise.reject("weg");
+    const wo = { seite: "start" as const, was: "Gauß" };
+    const key = lektionFenster.oeffne(wo);
+    await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ bereit: 0, geplant: 2 });
+  });
+});
+
 describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
   const abschnitte: ErklaerAbschnitt[] = [
     {
