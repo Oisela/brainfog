@@ -69,7 +69,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
             <span role="status">{lauf.was}</span>
             {Array.from({ length: kapitel }, (_, k) => {
               const punkt = k + 1;
-              const bereit = lauf.abschnitte?.bereitePunkte.includes(punkt);
+              const bereit = lauf.abschnitte?.bereitePunkte.includes(k);
               return (
                 <button
                   key={punkt}

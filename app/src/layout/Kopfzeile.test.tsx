@@ -58,20 +58,21 @@ describe("Kopfzeile", () => {
     act(() => lektionFenster.melde({ was: "Übung", art: "bereit" }));
     expect(marke().getAttribute("aria-label")).toBe("Übung 1 ist fertig, öffnen");
     // T6f: with sections not all ready it is not „fertig“, it says how many are.
-    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [1, 2, 3] }));
+    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2] }));
     expect([marke().getAttribute("aria-label"), marke().dataset.art]).toEqual(["Übung 1 3 von 4 bereit", "laeuft"]);
-    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [1, 2, 3, 4] }));
+    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2, 3] }));
     expect(marke().getAttribute("aria-label")).toBe("Übung 1 ist fertig, öffnen");
     act(() => marke().click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(lektionFenster.klein()).toBe(false);
-    const mitLuecke = { geplant: 4, bereitePunkte: [2] };
+    // The core numbers its points from zero.
+    const mitLuecke = { geplant: 4, bereitePunkte: [1] };
     act(() => lektionFenster.meldeAbschnitte(mitLuecke));
     expect([...ziel.querySelectorAll(".kopf-kapitel[data-bereit]")].map((k) => k.textContent)).toEqual(["2"]);
-    const spaeter = { ...mitLuecke, bereitePunkte: [4] };
+    const spaeter = { ...mitLuecke, bereitePunkte: [3] };
     act(() => lektionFenster.meldeAbschnitte(spaeter));
     expect([...ziel.querySelectorAll(".kopf-kapitel[data-bereit]")].map((k) => k.textContent)).toEqual(["4"]);
-    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [1, 2, 3, 4] }));
+    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2, 3] }));
     // Shown and ready: its chapters, 1 to 4, all ready.
     expect([...ziel.querySelectorAll(".kopf-kapitel[data-bereit]")].map((k) => k.textContent)).toEqual(["1", "2", "3", "4"]);
     act(() => lektionFenster.leere());
