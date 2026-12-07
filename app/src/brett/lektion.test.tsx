@@ -1054,7 +1054,7 @@ describe("Weiter in einem Plan (0.7, A5)", () => {
   });
 
   it("a section built through whose probe only found a flaw plays too, no model builds it anew (T6g)", async () => {
-    // Test 6. 12.: step 1 had a finding („|z|“ overlaps a formula), so after the start the model rebuilt it.
+    // A section whose probe found an overlap was dropped, so the model rebuilt its tile.
     befehle.tutor_lektion_stand = () => ({ ...planStand(), abschnitte: "AB1" });
     const drehbuch = [{ satz: "Der Betrag.", befehle: [{ schritt: 1 }] }];
     befehle.erklaer_abschnitte = () => [{ punkt: 1, tafel: "TAFEL1", fragen: [], formeln: [], drehbuch }];

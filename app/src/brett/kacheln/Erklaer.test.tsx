@@ -224,6 +224,34 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
   });
 });
 
+describe("Start mit einem Abschnitt, dessen Probe nur einen Befund hat (T6g)", () => {
+  it("„Mit 0 von 1 starten“ plays the built section with a finding; no model call for it", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    const befund = { punkt: 0, tafel: TAFEL, fragen: 1, probe: "befunde", befunde: [{ schritt: 2, text: "„λ“ überdeckt „E“." }], drehbuch: [], bereit: false, spielbar: true };
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 0, abschnitte: [befund] });
+    await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Gauß" }} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+    // The bar stays honest: not ready, so not „Go“.
+    expect(knopf(/starten|Go/).textContent).toBe("Mit 0 von 1 starten");
+
+    befehle.erklaer_abschnitte = () => [{ punkt: 0, tafel: TAFEL, fragen: [], formeln: [], drehbuch: [{ satz: "Der Fluss.", befehle: [{ schritt: 1 }] }] }];
+    befehle.tutor_lektion_go = () => ({ kopf: { id: "B", titel: "Gauß" } });
+    befehle.zettel_stand = () => null;
+    befehle.brett_lesen = () => ({ elemente: [] });
+    befehle.brett_anhaengen = () => ({ elemente: [] });
+    befehle.tutor_lektion_abschnitt = () => 0;
+    befehle.tutor_lektion_weiter = () => ({ text: "Das Modell.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await act(async () => knopf(/starten/).click());
+    await warte();
+    expect(chat.zustand().satz).toBe("Der Fluss.");
+    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
+  });
+});
+
 describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
   const abschnitte: ErklaerAbschnitt[] = [
     {
