@@ -12,6 +12,7 @@ import type { PlanStand } from "../../../typen/PlanStand";
 import { FreiSteuerung } from "../tutor/frei/steuerung";
 import type { FreiApi } from "../tutor/frei/api";
 import { Statusleiste } from "../layout/Statusleiste";
+import { tutorBrett } from "./seite";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), Channel: class {} }));
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => null }));
@@ -268,6 +269,26 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     afterEach(() => {
       act(() => root.unmount());
       el.remove();
+    });
+
+    it("names the failed preparation's board after another board opens", async () => {
+      await act(async () => {
+        tutorBrett.setze({ art: "brett", brett: "B2", titel: "Optik" });
+        root.render(<Statusleiste onWaehle={() => {}} />);
+      });
+      // Restore a failed preparation after a reload; its board is not open.
+      vi.mocked(invoke).mockImplementation(async (befehl) => {
+        if (befehl === "tutor_halt_offen") return { id: "H1", brett: "B1", art: "fehler", seit: "" } as never;
+        if (befehl === "whiteboards_liste") return [{ id: "B1", titel: "Wellen" }] as never;
+        return null as never;
+      });
+      try {
+        await act(async () => halten.zurueck());
+        expect(el.querySelector('[data-testid="status-halten"] [role="status"]')?.textContent).toBe("Wellen: abgebrochen");
+      } finally {
+        vi.mocked(invoke).mockReset().mockResolvedValue(null);
+        await act(async () => tutorBrett.setze(null));
+      }
     });
 
     it("says that it runs and he may leave, then that it is ready; a click goes to the frame", async () => {

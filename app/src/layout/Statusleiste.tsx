@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { lektionFenster, plan, type LaufAnzeige } from "../brett/lektion";
 import { halten } from "../brett/halten";
+import { whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
 import { Haken } from "../design/Tinte";
@@ -17,7 +18,7 @@ import { statusPlatz } from "./statusPlatz";
 const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
 
 /** T6f: a lesson ready to start whose sections are not all ready is not „fertig“. */
-const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereit < l.abschnitte.geplant;
+const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
 
 /** A click with the mouse must not leave the focus on the chip (Space belongs to the view). */
 const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
@@ -41,7 +42,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
     <>
       {laeufe.map((lauf, i) => {
         const art = teilweise(lauf) ? "laeuft" : lauf.art;
-        const text = `${lauf.was} ${i + 1} ${teilweise(lauf) ? `${lauf.abschnitte!.bereit} von ${lauf.abschnitte!.geplant} bereit` : LAUF_TEXT[lauf.art]}${
+        const text = `${lauf.was} ${i + 1} ${teilweise(lauf) ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} bereit` : LAUF_TEXT[lauf.art]}${
           lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""
         }`;
         // While it prepares the window is up anyway: only the dot (7. 12.). Ready, it opens up with its tools.
@@ -66,18 +67,22 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               {i + 1}
             </span>
             <span role="status">{lauf.was}</span>
-            {Array.from({ length: kapitel }, (_, k) => (
-              <button
-                key={k}
-                type="button"
-                className="kopf-kapitel"
-                data-bereit={k < lauf.abschnitte!.bereit ? "" : undefined}
-                title={`Kapitel ${k + 1}${k < lauf.abschnitte!.bereit ? ", bereit" : ", wird vorbereitet"}`}
-                onClick={zeige(lauf.key)}
-              >
-                {k + 1}
-              </button>
-            ))}
+            {Array.from({ length: kapitel }, (_, k) => {
+              const punkt = k + 1;
+              const bereit = lauf.abschnitte?.bereitePunkte.includes(punkt);
+              return (
+                <button
+                  key={punkt}
+                  type="button"
+                  className="kopf-kapitel"
+                  data-bereit={bereit ? "" : undefined}
+                  title={`Kapitel ${punkt}${bereit ? ", bereit" : ", wird vorbereitet"}`}
+                  onClick={zeige(lauf.key)}
+                >
+                  {punkt}
+                </button>
+              );
+            })}
             <button type="button" className="kopf-aufnahme-stopp" title="Vorbereitung löschen" onClick={() => lektionFenster.schliesse(lauf.key)}>
               Löschen
             </button>
@@ -103,9 +108,20 @@ const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Tutor ist fertig: Sta
 function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const h = useSyncExternalStore(halten.abonniere, halten.zustand);
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
+  const offen = brett?.brett === h?.brett ? brett?.titel : undefined;
+  const fehlerBrett = h?.art === "fehler" && !offen ? h.brett : null;
+  const [gefunden, setGefunden] = useState<{ id: string; titel: string }>();
+  useEffect(() => {
+    if (!fehlerBrett) return;
+    let aus = false;
+    void whiteboardsListe().then((liste) => {
+      const eigenes = liste?.find((eintrag) => eintrag.id === fehlerBrett);
+      if (!aus) setGefunden(eigenes);
+    }, () => {});
+    return () => { aus = true; };
+  }, [fehlerBrett]);
   if (!h) return null;
-  // 7. 12.: an error names its board, not only „abgebrochen“, and can be put away.
-  const titel = brett?.brett === h.brett ? brett.titel : null;
+  const titel = offen ?? (gefunden?.id === h.brett ? gefunden.titel : undefined);
   if (h.art === "fehler")
     return (
       <span className="kopf-lauf" data-art="wartet" role="group" data-testid="status-halten" title={h.fehler}>
