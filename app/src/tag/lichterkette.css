@@ -209,29 +209,14 @@
     transform: scale(1.35);
   }
 }
-/* The whole week done: the points dance along the line, one after the other. */
+/* The whole week done: every point glows up once from its middle, then rests. */
 .lichterkette[data-alle] .lk-licht[data-an] .lk-birne {
-  animation: lk-tanz 1.4s ease-in-out infinite;
+  animation: lk-fertig 0.9s ease-out;
 }
-.lichterkette[data-alle] .lk-licht:nth-child(3n) .lk-birne {
-  animation-delay: 0.25s;
-}
-.lichterkette[data-alle] .lk-licht:nth-child(3n + 1) .lk-birne {
-  animation-delay: 0.5s;
-}
-.lichterkette[data-alle] .lk-kabel {
-  stroke-width: 5;
-  stroke-dasharray: 14 10;
-  animation: lk-lauf 1.2s linear infinite;
-}
-@keyframes lk-tanz {
-  50% {
-    transform: translateY(-9px) scale(1.12);
-  }
-}
-@keyframes lk-lauf {
-  to {
-    stroke-dashoffset: -24;
+@keyframes lk-fertig {
+  40% {
+    transform: scale(1.25);
+    filter: saturate(1.8) drop-shadow(0 0 18px currentColor);
   }
 }
 /* A coloured piece grows from both of its points and meets in the middle. */
