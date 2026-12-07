@@ -140,6 +140,10 @@ export const halten = {
     weg();
     (anders ?? h.nochmal)?.();
   },
+  /** The status bar's cross after an error (7. 12.): the frame and its run go away. */
+  verwirf() {
+    if (jetzt?.art === "fehler") weg();
+  },
   /** After a start or a reload: the frame that still waits comes back from the log. */
   async zurueck() {
     const h = await Promise.resolve(invoke<BrettHalt | null>("tutor_halt_offen")).catch(() => null);

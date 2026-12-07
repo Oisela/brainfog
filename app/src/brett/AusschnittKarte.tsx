@@ -22,6 +22,13 @@ type Lage = { art: "laedt"; datei?: string } | { art: "da"; datei: string } | { 
  * pdf.js), cut to `bereich`, with the source below and "Im PDF öffnen" (the PDF view, `PdfFenster`,
  * with the place framed; on the page "Tutor" the sidebar beside the board, A8). A PDF missing on this device or kept back shows the element's text.
  */
+/**
+ * The width of a whole page at which its text reads as big as the board's formulas (7. 12.): an A4
+ * page (595 pt) with body text of 10 pt at 1.6 px per pt. A wide tile no longer blows the text up.
+ * shortcut: assumes A4; a page of another size is a bit off, read its width from pdf.js if it matters.
+ */
+const SEITE_TEXTGROSS = 595 * 1.6;
+
 export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSProperties }) {
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [offen, setOffen] = useState(false);
@@ -51,7 +58,7 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
                 if (!aktuell) return;
                 if (el.seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${el.seite}.`;
                 // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
-                await d.zeichne(el.seite, leinwand.current!, Math.min(breite / b, HOECHSTENS_PX), { x, y, b, h });
+                await d.zeichne(el.seite, leinwand.current!, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
               } finally {
                 d.schliesse();
               }

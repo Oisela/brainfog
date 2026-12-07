@@ -252,7 +252,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       ref={flaeche}
       className="brett-el brett-loesungsblatt"
       data-id={el.id}
-      style={style}
+      // The sheet grows with its lines (7. 12.): the board's height is the least, never a cut.
+      style={{ ...style, height: "auto", minHeight: style.height }}
       role="group"
       aria-label={`Lösungsblatt: ${blatt.titel}`}
     >

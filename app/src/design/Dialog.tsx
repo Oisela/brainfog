@@ -139,6 +139,26 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     };
   }, []);
 
+  // T6m (7. 12.): a window he dragged bigger opens that big the next time. Dragging the corner
+  // (`resize: both`) writes the size into its inline style; only that is kept, per label, on this device.
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (!el || !label) return;
+    const key = `dialog-groesse:${label}`;
+    try {
+      const g = JSON.parse(localStorage.getItem(key) ?? "null") as { w: string; h: string } | null;
+      if (g) Object.assign(el.style, { width: g.w, height: g.h });
+    } catch {
+      // A broken entry only costs the remembered size.
+    }
+    if (typeof ResizeObserver === "undefined") return;
+    const beob = new ResizeObserver(() => {
+      if (el.style.width && el.style.height) localStorage.setItem(key, JSON.stringify({ w: el.style.width, h: el.style.height }));
+    });
+    beob.observe(el);
+    return () => beob.disconnect();
+  }, [label]);
+
   // Window key listener: capture phase prevents background handlers from consuming Esc or keys.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {

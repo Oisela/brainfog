@@ -239,6 +239,10 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
         <span data-platz="rechts">
           <Steckplatz platz="rechts" ansicht="tutor" />
         </span>
+        {/* WL1: Zeitdruck and Von vorn sit in the whiteboard's head. */}
+        <span data-platz="kopf">
+          <Steckplatz platz="kopf" brett="B1" />
+        </span>
       </>
     );
   }
@@ -260,7 +264,8 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
     expect(document.querySelector('[data-platz="feld"]')?.textContent).toBe("");
     expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("");
     expect(document.querySelector('[data-platz="loesung"]')?.textContent).toBe("HilfeTheorie");
-    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("ZeitdruckVon vorn");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("");
+    expect(document.querySelector('[data-platz="kopf"]')?.textContent).toContain("ZeitdruckVon vorn");
     await klick("Hilfe");
     expect(aufrufe("tutor_uebung_hilfe")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     await klick("Theorie");
@@ -580,6 +585,10 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
         <span data-platz="rechts">
           <Steckplatz platz="rechts" ansicht="tutor" />
         </span>
+        {/* WL1: Zeitdruck and Von vorn sit in the whiteboard's head. */}
+        <span data-platz="kopf">
+          <Steckplatz platz="kopf" brett="B1" />
+        </span>
       </>
     );
   }
@@ -697,7 +706,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     befehle.tutor_uebung_zeitdruck = () => ergebnis("Die ganze Lösung: …");
     await zeige([schritt(), gelesen]);
     const z = knopf("Zeitdruck");
-    expect(z.closest('[data-platz="rechts"]')).not.toBeNull();
+    expect(z.closest('[data-platz="kopf"]')).not.toBeNull();
     expect(z.className).toContain("hans-knopf-leise");
     await klick("Zeitdruck");
     expect(aufrufe("tutor_uebung_zeitdruck")).toEqual([expect.objectContaining({ brett: "B1", kontext: expect.objectContaining({ brett: expect.objectContaining({ id: "B1" }) }) })]);
@@ -938,7 +947,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   });
 });
 
-describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rechts", () => {
+describe("0.8.21, A2b: „Ich erkläre die Teilaufgabe“, zurück zum Blatt, das Blatt rechts", () => {
   const schritt = (teil = 0) => ({ art: "wb_schritt", plan: "P1", schritt: 0, teil });
   const fertig = (teil = 0) => ({ art: "wb_teilaufgabe", plan: "P1", schritt: 0, teil });
   const erklaert = (urteil: string, teil = 0) => ({ art: "wb_erklaeren", plan: "P1", schritt: 0, teil, urteil });
@@ -982,12 +991,12 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
     expect(zuErklaeren([{ ...fertig(), plan: "P0" }], s)).toBeNull();
   });
 
-  it("test point 14: after a part „Ich erkläre sie“ comes first, the next question waits; it is a round with the core's order", async () => {
+  it("test point 14: after a part „Ich erkläre die Teilaufgabe“ comes first, the next question waits; it is a round with the core's order", async () => {
     befehle.tutor_uebung_erklaeren = () => ergebnis("Erklär los, ich höre zu.");
     await zeige([schritt(), fertig(), schritt(1)]);
-    expect(knoepfe()).toEqual(["Ich erkläre sie", "Überspringen ›", "Theorie"]);
-    expect(knopf("Ich erkläre sie").className).toContain("primaer");
-    await klick("Ich erkläre sie");
+    expect(knoepfe()).toEqual(["Ich erkläre die Teilaufgabe", "Überspringen ›", "Theorie"]);
+    expect(knopf("Ich erkläre die Teilaufgabe").className).toContain("primaer");
+    await klick("Ich erkläre die Teilaufgabe");
     expect(aufrufe("tutor_uebung_erklaeren")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     // While he explains, the offer is gone and the next part's question is back.
     expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);

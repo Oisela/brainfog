@@ -81,7 +81,7 @@ export const UEBUNG_HILFE = "Hilfe zur nächsten Zeile.";
 export const UEBUNG_THEORIE = "Ich brauche doch die Theorie.";
 export const uebungZeileFrage = (zeile: number) => `Zeile ${zeile + 1} verstehe ich nicht.`;
 export const UEBUNG_ZEITDRUCK = "Zeitdruck.";
-export const UEBUNG_ERKLAEREN = "Ich erkläre sie.";
+export const UEBUNG_ERKLAEREN = "Ich erkläre die Teilaufgabe.";
 /** The stages of the help ladder he can pick at once (0.8.21, A2a), in the core's numbers. */
 export const HILFE_STUFEN = ["Stelle im Skriptum", "Theorie zur Aufgabe", "Leitfrage", "Erster Schritt"] as const;
 /** One of the above is in flight: the whiteboard says the tutor lays the next step. */

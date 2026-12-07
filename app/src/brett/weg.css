@@ -24,6 +24,8 @@
   box-sizing: border-box;
   border: 2px dashed var(--rule-stark);
   border-radius: 8px;
+  /* T6l: a tile still to come is grey underneath, not only a dashed line. */
+  background: color-mix(in srgb, var(--muted) 12%, var(--paper));
   color: var(--muted);
   font-size: var(--brett-schrift-klein);
   padding: var(--s2);
@@ -143,4 +145,12 @@
 /* In the overview only the way shows: no menus and script lines under tiles too small to read. */
 .brett-welt.ueberblick :is(.weg-menue, .weg-skript) {
   display: none;
+}
+/* The script's place in the menu row (T6l): a link, not a button among the buttons. */
+.weg-menue .weg-skript-knopf {
+  margin-right: auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
 }

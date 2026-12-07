@@ -179,6 +179,8 @@ type Abschnitte = { bereit: number; geplant: number };
 
 /** What the header shows per run (VH2). */
 export interface LaufAnzeige extends FensterLauf {
+  /** Put away: the header shows only its dot (7. 12.). */
+  klein: boolean;
   key: string;
   fertig: number;
   gesamt: number;
@@ -192,7 +194,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, klein: e.klein }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -246,6 +248,13 @@ export const lektionFenster = {
     if (aktuell === k) aktuell = eintraege.at(-1)?.key ?? null;
     liste();
     fensterMelde();
+  },
+  /** „Von vorn“ in the header (7. 12.): the run goes, a fresh window with the same wish opens. */
+  vonVorn(key: string) {
+    const wo = eintrag(key)?.wo;
+    if (!wo) return;
+    this.schliesse(key);
+    this.oeffne({ ...wo, wieder: undefined });
   },
   /** Put away while it prepares (4. 12.): it stays mounted and works on, the header brings it back. */
   klein: (key?: string): boolean => eintrag(key)?.klein ?? false,

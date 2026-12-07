@@ -152,7 +152,10 @@ export function Wahl<T extends string>({
             checked={w === wert}
             onChange={() => onWahl(w)}
           />
-          <Text text={text} />
+          {/* One span: in the chip's flex every text node would be an item and lose its spaces around formulas. */}
+          <span>
+            <Text text={text} />
+          </span>
         </label>
       ))}
     </fieldset>

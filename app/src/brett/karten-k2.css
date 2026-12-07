@@ -38,10 +38,12 @@
   font-size: var(--brett-schrift-notiz);
 }
 /* pdf-laden sets the canvas width in pixels; here it follows the card instead. */
+/* Its own width, at most the tile's (7. 12.): the text keeps its size, it is not stretched. */
 .brett-ausschnitt-bild > canvas:not([hidden]) {
   display: block;
-  width: 100% !important;
+  max-width: 100%;
   height: auto;
+  margin: 0 auto;
 }
 .brett-ausschnitt-quelle {
   flex: none;

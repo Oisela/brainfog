@@ -91,6 +91,12 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
+        {/* T6l (7. 12.): the place in the script in this row, so it never lies on the next tile's number. */}
+        {p.quelle && skriptZeile(p.quelle) && (
+          <button type="button" className="weg-skript-knopf" onClick={() => void zeigeBlockQuelle(p.quelle!)}>
+            {skriptZeile(p.quelle)}
+          </button>
+        )}
         <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true, undefined, abschnitt))}>
           Von hier weiter
         </button>
@@ -175,7 +181,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
               </span>
             )}
             {p.liegt && !uebung && menue(p)}
-            {p.liegt && zeile && (
+            {p.liegt && uebung && zeile && (
               <button
                 type="button"
                 className="weg-skript"

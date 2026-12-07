@@ -31,6 +31,18 @@ describe("Dialog", () => {
     return e;
   }
 
+  it("T6m: opens at the size he last dragged it to, per label", async () => {
+    localStorage.setItem("dialog-groesse:Lektion erstellen", JSON.stringify({ w: "700px", h: "500px" }));
+    await zeige(
+      <Dialog label="Lektion erstellen" schleier={false}>
+        <p>Inhalt</p>
+      </Dialog>,
+    );
+    const d = document.querySelector<HTMLElement>("[role='dialog']")!;
+    expect([d.style.width, d.style.height]).toEqual(["700px", "500px"]);
+    localStorage.removeItem("dialog-groesse:Lektion erstellen");
+  });
+
   it("renders with role='dialog', aria-modal='true', and aria-label", async () => {
     await zeige(
       <Dialog label="Bildvorschau" schleier={false}>

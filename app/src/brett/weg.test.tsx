@@ -146,9 +146,9 @@ describe("Weg der Lektion (KW2)", () => {
     expect(box.textContent).toContain("war schon dran");
   });
 
-  it("puts the place in the script under the tile and opens the PDF there on a click", async () => {
+  it("puts the place in the script in the row under the tile and opens the PDF there on a click (T6l)", async () => {
     await zeige(PLAN);
-    const knopf = box.querySelector<HTMLButtonElement>(".weg-skript")!;
+    const knopf = box.querySelector<HTMLButtonElement>(".weg-menue .weg-skript-knopf")!;
     expect(knopf.textContent).toBe("Skriptum S. 41");
     await act(async () => knopf.click());
     expect(zeigeBlockQuelle).toHaveBeenCalledWith({ datei: "D", seite: 41 });
@@ -188,7 +188,7 @@ describe("Weg der Lektion (KW2)", () => {
     await act(async () => root.render(<Weg stand={mitKachel} kisten={KISTEN} />));
     await act(async () => {});
     const [eins, zwei] = [...box.querySelectorAll(".weg-menue")].map((m) => [...m.querySelectorAll("button")].map((b) => b.textContent));
-    expect(eins).toEqual(["Von hier weiter", "Überarbeiten", "Frage dazu", "Rest neu bauen"]);
+    expect(eins).toEqual(["Skriptum S. 41", "Von hier weiter", "Überarbeiten", "Frage dazu", "Rest neu bauen"]);
     expect(zwei).toEqual(["Von hier weiter", "Überarbeiten"]);
   });
 
