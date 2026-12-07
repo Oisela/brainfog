@@ -530,7 +530,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   }, [idDerAbschnitte, zahlGeplant]);
   // Sections built under this preparation: the bar counts the ready ones, Go waits for all.
   // Also with none built yet: „0 von 7“, not a full bar.
-  const abschnitte = vorbereitung;
+  // Only the count of this plan: a run that brings another plan must not show the old one's count.
+  const abschnitte = vorbereitung?.plan === idDerAbschnitte && vorbereitung?.geplant === zahlGeplant ? vorbereitung : null;
   const unfertig = !!v && !!abschnitte && abschnitte.bereit < abschnitte.geplant;
   // T6f: the header says „fertig“ only once every section is ready, else „3 von 4 bereit“. With a
   // section plan whose count has not come yet (or could not be read) none counts as ready.
