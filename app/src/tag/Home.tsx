@@ -632,6 +632,10 @@ export function HomeHeute({
                 </>
               ) : (
                 <>
+                  <div className="home-jahr-kopf">
+                    <h2>Jahresplanung · Kalenderwochen</h2>
+                    <p className="klein gedaempft">Grobplanung über alle Wochen bis zu den Prüfungen: grau bis erledigt, danach farbig.</p>
+                  </div>
                   <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" />
                   <details className="home-alle">
                     <summary className="klein gedaempft">Als Liste</summary>

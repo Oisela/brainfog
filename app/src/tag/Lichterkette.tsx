@@ -89,7 +89,7 @@ export function Lichterkette({
   /** Reads what a point is about, for its card. */
   info?: (id: string) => Promise<LichtInfo | null>;
 }) {
-  const [offen, setOffen] = useState<string | null>(null);
+  const [offen, setOffen] = useState<string | null>(() => hier ?? null);
   const [gelesen, setGelesen] = useState<{ id: string; info: LichtInfo } | null>(null);
   useEffect(() => {
     if (!offen || !info || offen.startsWith("fest:")) return;
@@ -104,11 +104,10 @@ export function Lichterkette({
   }, [offen, info]);
   const [legende, setLegende] = useState(false);
   useEffect(() => {
-    if (!offen && !legende) return;
+    if (!legende) return;
     const zu = (e: Event) => {
       if (e.type === "keydown" && (e as KeyboardEvent).key !== "Escape") return;
-      if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".lk-karte, .lk-licht, .lk-info")) return;
-      setOffen(null);
+      if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".lk-info")) return;
       setLegende(false);
     };
     document.addEventListener("pointerdown", zu, true);
@@ -117,7 +116,7 @@ export function Lichterkette({
       document.removeEventListener("pointerdown", zu, true);
       document.removeEventListener("keydown", zu, true);
     };
-  }, [offen, legende]);
+  }, [legende]);
   if (lichter.length === 0) return null;
   const reihen = Math.ceil(lichter.length / JE_REIHE);
   const hoehe = OBEN + (reihen - 1) * REIHE + 60;
@@ -204,7 +203,11 @@ export function Lichterkette({
                     </>
                   )}
                   <circle className="lk-birne" cx={x} cy={y} r={r} />
-                  <circle className="lk-kern" cx={x} cy={y} r={r * 0.36} />
+                  {l.fertig ? (
+                    <polyline className="lk-haken" points={`${x - r * 0.4},${y} ${x - r * 0.1},${y + r * 0.3} ${x + r * 0.42},${y - r * 0.3}`} />
+                  ) : (
+                    <circle className="lk-kern" cx={x} cy={y} r={r * 0.3} />
+                  )}
                   {l.marke && (
                     <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
                       {l.marke}
@@ -221,7 +224,8 @@ export function Lichterkette({
           className="lk-karte"
           role="dialog"
           aria-label={g.titel}
-          style={{ left: `${(go.x / B) * 100}%`, top: `${((go.y + 34) / hoehe) * 100}%`, borderColor: g.farbe }}
+          key={g.id}
+          style={{ borderColor: g.farbe }}
         >
           <div className="lk-karte-kopf">
             {g.fach && (
@@ -264,7 +268,7 @@ export function Lichterkette({
                 </button>
               )}
               <button type="button" onClick={() => onOeffne(g.id)}>
-                {oeffnen}
+                {oeffnen} →
               </button>
             </div>
           )}
