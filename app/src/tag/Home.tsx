@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
 import { Balken } from "../design/Tinte";
@@ -9,6 +9,7 @@ import { besondereTage, datum, iso, KURZ, plus, wochenName } from "./Plan";
 import { zahl } from "./PlanTutor";
 import { UebungenWiederholen } from "./UebungenWiederholen";
 import { tauriPlanApi, type FachWoche, type PlanApi, type PlanSeiteDaten, type Woche } from "./planApi";
+import { Lichterkette, type Licht, type LichtInfo } from "./Lichterkette";
 import { fachVon, restText, wochenText } from "./teile";
 import "./home.css";
 
@@ -271,6 +272,9 @@ function WocheBlock({
   fristen,
   heuteIds,
   kopf,
+  nurKette = false,
+  hier,
+  info,
   onAbhaken,
   onOeffne,
   onPlan,
@@ -283,6 +287,11 @@ function WocheBlock({
   heuteIds: ReadonlySet<string>;
   /** Stands at the right of the head (this week: "Weiter"). */
   kopf?: ReactNode;
+  /** The tab „Woche“ (7. 12.): only the winding line of this week, no frame and no lists. */
+  nurKette?: boolean;
+  /** For the line: the posten he was at last, and what a posten is about. */
+  hier?: string | null;
+  info?: (id: string) => Promise<LichtInfo | null>;
   onAbhaken: (id: string) => void;
   onOeffne: (id: string) => void;
   onPlan: () => void;
@@ -299,10 +308,35 @@ function WocheBlock({
       .map((m) => ({ tag: m.tag, text: `${m.titel}${m.bedingung ? `: ${m.bedingung}` : ""}`, fach: null, ersatz: null, pruefung: false })),
   ].sort((a, b) => a.tag.localeCompare(b.tag));
   const besonders = besondereTage(w);
+  // 7. 12.: this week as a chain of lights. A subject's share of the week is split over its posten.
+  const summe = w.faecher.reduce((s, f) => s + f.lerntage, 0) || 1;
+  const stand = seite.fortschritt?.wochen.find((x) => x.ab === w.ab);
+  const lichter: Licht[] = [
+    ...w.faecher.flatMap((f) => {
+      const info = fachVon(faecher, f.fach);
+      const fs = stand?.faecher.find((x) => x.fach === f.fach);
+      const posten = f.posten ?? [];
+      return posten.map((p): Licht => {
+        const ps = fs?.posten.find((x) => x.id === p.id);
+        const fertig = Boolean(ps?.stand === "allein" || ps?.abgehakt);
+        return {
+          id: p.id,
+          titel: seite.titel[p.id] ?? p.text ?? "Posten",
+          fach: info?.name,
+          farbe: info?.farbe,
+          fertig,
+          gewicht: f.lerntage / summe / posten.length,
+          stand: fertig ? "geschafft" : ps?.stand === "mit_hilfe" ? "mit Hilfe geschafft, allein noch offen" : "noch offen",
+          heute: heuteIds.has(p.id),
+        };
+      });
+    }),
+    ...fest.map((t): Licht => ({ id: `fest:${t.tag}${t.text}`, titel: t.text, fach: fachVon(faecher, t.fach)?.name ?? t.ersatz ?? undefined, fertig: false, gewicht: 0, fest: wann(t.tag) })),
+  ];
   const rest = seite.rest?.woche === w.ab ? seite.rest : null;
   const name = w.titel ?? wochenName(w.ab, seite.tag);
   return (
-    <section className={`home-woche${jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
+    <section className={`home-woche${nurKette ? " home-woche-kette" : jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
       <header className="home-woche-kopf">
         <h2>{name}</h2>
         <span className="klein gedaempft">
@@ -311,7 +345,9 @@ function WocheBlock({
         </span>
         {kopf}
       </header>
-      {fest.length > 0 && (
+      {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={hier} info={info} />}
+      {nurKette && lichter.length === 0 && <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>}
+      {!nurKette && fest.length > 0 && (
         <ul className="home-fest klein">
           {fest.map((t) => (
             <li key={`${t.tag}${t.text}`} className={t.pruefung ? "pruefung" : undefined}>
@@ -321,7 +357,7 @@ function WocheBlock({
           ))}
         </ul>
       )}
-      {w.faecher.length > 0 ? (
+      {nurKette ? null : w.faecher.length > 0 ? (
         <div className="home-faecher" style={{ "--spalten": spalten.length } as CSSProperties}>
           {spalten.map((id) => {
             const f = w.faecher.find((x) => x.fach === id);
@@ -366,6 +402,7 @@ export function HomeHeute({
   onPlan,
   api = tauriTagApi,
   plan = tauriPlanApi,
+  ansicht = "woche",
 }: {
   heute: Heute;
   faecher: readonly FachZeile[];
@@ -376,6 +413,8 @@ export function HomeHeute({
   onGeaendert: () => Promise<void>;
   /** Opens the tab behind this one: why the plan is as it is. */
   onPlan: () => void;
+  /** „Woche“: only this week as its line. „Monat“: the weeks to come and those before, roughly. */
+  ansicht?: "woche" | "monat";
   api?: TagApi;
   plan?: PlanApi;
 }) {
@@ -425,6 +464,29 @@ export function HomeHeute({
     }
   }
 
+  // What a posten is about, for its card on the line: what to do, said from where it leads.
+  const postenInfo = useCallback(
+    async (id: string): Promise<LichtInfo | null> => {
+      const p = await api.ziel(id);
+      if (!p) return null;
+      const z = p.ziel;
+      const was =
+        z.art === "todo"
+          ? "Erledigen und abhaken."
+          : z.pruefung
+            ? `Das Blatt rechnen${z.nr ? `, Aufgabe ${z.nr}` : ""}.`
+            : z.art === "posten" && z.lektion
+              ? "Die Lektion durcharbeiten, bis du es allein kannst."
+              : z.art === "posten" && z.thema
+                ? "Das Thema lernen, bis du es allein kannst."
+                : z.art === "posten" && z.seite
+                  ? `Im Skriptum lesen, ab Seite ${z.seite}.`
+                  : "Durcharbeiten und abhaken.";
+      return { was, warum: p.erklaerung || undefined };
+    },
+    [api],
+  );
+
   const wochen = seite?.plan?.wochen ?? [];
   const endeVon = (w: Woche) => iso(plus(datum(w.ab), 6));
   const kommend = seite ? wochen.filter((w) => endeVon(w) >= seite.tag) : [];
@@ -446,16 +508,19 @@ export function HomeHeute({
       </button>
     </span>
   );
-  const wocheBlock = (w: Woche, i: number) => (
+  const wocheBlock = (w: Woche, i: number, nurKette = false) => (
     <WocheBlock
       key={w.ab}
+      nurKette={nurKette}
+      hier={weiter?.ziel.art === "posten" ? weiter.ziel.posten : null}
+      info={postenInfo}
       w={w}
       seite={seite!}
       faecher={faecher}
       spalten={spalten}
       fristen={heute.fristen}
       heuteIds={heuteIds}
-      kopf={i === 0 ? weiterKnopf : undefined}
+      kopf={i === 0 && !nurKette ? weiterKnopf : undefined}
       onAbhaken={(id) => void abhaken(id)}
       onOeffne={(id) => void oeffnePunkt(id)}
       onPlan={onPlan}
@@ -519,8 +584,14 @@ export function HomeHeute({
             </section>
           ) : (
             <div className="home-wochen" data-testid="home-woche">
-              {kommend.length > 0 ? kommend.map(wocheBlock) : <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>}
-              {frueher.length > 0 && (
+              {kommend.length === 0 ? (
+                <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>
+              ) : ansicht === "woche" ? (
+                wocheBlock(kommend[0], 0, true)
+              ) : (
+                kommend.map((w, i) => wocheBlock(w, i))
+              )}
+              {ansicht === "monat" && frueher.length > 0 && (
                 <details className="home-frueher">
                   <summary className="klein gedaempft">
                     Frühere Wochen ({frueher.length})

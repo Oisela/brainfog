@@ -472,3 +472,9 @@ button.home-kal-tag:hover {
   flex-direction: column;
   gap: var(--s1);
 }
+/* The tab „Woche“ (7. 12.): only the line of the week, no frame around it. */
+.home-woche-kette {
+  border: 0;
+  background: none;
+  padding: 0;
+}

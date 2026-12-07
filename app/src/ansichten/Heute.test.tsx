@@ -409,6 +409,8 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     basisZustand();
     mitPlan();
     await zeige();
+    // The list of all weeks stands in the tab „Monat“ (7. 12.); „Woche“ is the line of points alone.
+    await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="reiter-monat"]')!.click());
     const wochen = [...abschnitt("home-woche").querySelectorAll<HTMLElement>(":scope > .home-woche")];
     expect(wochen.map((w) => w.querySelector("h2")!.textContent)).toEqual(["Diese Woche", "Nächste Woche"]);
     const diese = wochen[0];

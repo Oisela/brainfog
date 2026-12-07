@@ -12,9 +12,8 @@ body,
 
 body {
   margin: 0;
-  /* The paper of the notebook (tokens.css); views with a surface of their own lie on top of it. */
-  background: var(--papier-bild), var(--paper);
-  background-size: var(--papier-mass), auto;
+  /* Plain (7. 12.): the dotted paper belongs to the whiteboard only, which draws its own (brett.css). */
+  background: var(--paper);
   color: var(--ink);
   font-family: var(--lesefont);
   font-size: var(--lesetext);
