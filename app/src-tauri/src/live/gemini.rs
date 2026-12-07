@@ -15,11 +15,13 @@ use lern_ki_http::{
 use lern_mcp::tutor::TutorKasten;
 use lern_sprache::audio;
 use lern_sprache::live::{EchoTor, Meldung, Regeln};
+use lern_sprache::strecken::Strecker;
 use tauri::ipc::Channel;
 use tauri::Manager;
 
 use super::{
-    beginne, halte_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG, STUMM_NACH,
+    beginne, halte_wach, sperre, sprech_tempo, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG,
+    STUMM_NACH,
 };
 use crate::lautsprecher::{aus_pcm16, umrechnen, Wiedergabe};
 use crate::sprache::{Aufnahme, SpracheState};
@@ -126,6 +128,7 @@ async fn gemini_loop<S, R, F, M, T, K>(
     ende: &AtomicBool,
     regeln: &Regeln,
     stand_ok: K,
+    tempo: impl Fn() -> f64,
     mut melde: M,
     mut runde_fertig: T,
 ) -> Result<(), GeminiEnde>
@@ -152,6 +155,7 @@ where
     let mut zug_beginn = Instant::now();
     let mut tor = EchoTor::neu(regeln);
     let mut stimme_bis = Instant::now();
+    let mut strecker = Strecker::neu(output.rate());
 
     let mut abschluss = |question: &mut String,
                          answer: &mut String,
@@ -225,7 +229,7 @@ where
                         activity = Instant::now();
                         let pcm = umrechnen(&aus_pcm16(&bytes), LIVE_AUS_RATE, output.rate());
                         stimme_bis = stimme_bis.max(Instant::now() + ECHO_NACHLAUF);
-                        output.gib(&pcm);
+                        output.gib(&strecker.schiebe(&pcm, tempo()));
                     }
                     Live::Gehoert(fragment) => {
                         activity = Instant::now();
@@ -265,12 +269,15 @@ where
                     Live::Unterbrochen => {
                         activity = Instant::now();
                         output.still();
+                        strecker = Strecker::neu(output.rate());
                         if !answer.is_empty() {
                             abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
                             melde(Meldung::Nichts);
                         }
                     }
                     Live::Fertig => {
+                        output.gib(&strecker.beende(tempo()));
+                        output.freigeben();
                         abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
                         melde(Meldung::Nichts);
                     }
@@ -354,6 +361,7 @@ async fn conversation(
         ende,
         regeln,
         || stand == tutor.frei_stand.load(Ordering::SeqCst),
+        sprech_tempo,
         |m| {
             let _ = kanal.send(m);
         },
@@ -816,6 +824,7 @@ mod tests {
             &ende,
             &Regeln::default(),
             || true,
+            || 1.0,
             |m| meldungen.push(m),
             |q, a, _, _, m| {
                 runden.push((q.to_string(), a.to_string()));
@@ -855,6 +864,69 @@ mod tests {
             (52_000, 90)
         );
         assert!(m.erstes_wort_ms.is_some());
+    }
+
+    #[test]
+    fn gemini_uses_the_new_speaker_tempo_in_the_same_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let samples = LIVE_AUS_RATE as usize;
+        let audio = [0x00, 0x40].repeat(samples);
+        let mut receiver = FakeLeser {
+            events: VecDeque::from([
+                Ok(Some(Live::Ton(audio.clone()))),
+                Ok(Some(Live::Gesagt("Eins.".into()))),
+                Ok(Some(Live::Fertig)),
+                Ok(Some(Live::Ton(audio))),
+                Ok(Some(Live::Gesagt("Zwei.".into()))),
+                Ok(Some(Live::Fertig)),
+                Ok(None),
+            ]),
+        };
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
+            ausgefuehrt: Arc::default(),
+            beantwortet: Default::default(),
+        };
+        let output = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
+        });
+        let tempo = std::cell::Cell::new(1.0);
+        let mut ends = Vec::new();
+        let result = warte_auf(gemini_loop(
+            mic,
+            Arc::clone(&output) as Arc<dyn Ausgabe>,
+            &mut sender,
+            &mut receiver,
+            tools,
+            |zeit| TutorKasten::neu(vault.clone(), &skills, zeit),
+            &AtomicBool::new(false),
+            &Regeln::default(),
+            || true,
+            || tempo.get(),
+            |_| {},
+            |_, _, _, _, _| {
+                ends.push(sperre(&output.gespielt).len());
+                tempo.set(2.0);
+                Ok(())
+            },
+        ));
+
+        assert_eq!(result, Err(GeminiEnde::Ausweichen));
+        assert_eq!(ends.len(), 2);
+        assert_eq!(ends[0], samples);
+        let fast = ends[1] - ends[0];
+        assert!(
+            (samples * 45 / 100..samples * 56 / 100).contains(&fast),
+            "{fast}"
+        );
     }
 
     #[test]
@@ -904,6 +976,7 @@ mod tests {
                     &ende_lauf,
                     &Regeln::default(),
                     || true,
+                    || 1.0,
                     |_| {},
                     |_, _, _, _, _| Ok(()),
                 )
@@ -978,6 +1051,7 @@ mod tests {
             &ende,
             regeln,
             || true,
+            || 1.0,
             |_| {},
             |_, _, _, _, _| {
                 runden += 1;
