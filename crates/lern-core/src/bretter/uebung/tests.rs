@@ -2880,3 +2880,27 @@ fn his_question_in_an_exercise_becomes_a_numbered_side_tile_beside_the_sheet() {
         .collect();
     assert_eq!(titel, ["a1", "a2"]);
 }
+
+#[test]
+fn task_start_orders_tool_note_not_given_data_or_empty_sheet_hint() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let vb = vorbereiten(&v, &w).unwrap();
+    assert!(vb.auftrag.contains("Hinweis vom Blatt"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("weglassen"), "{}", vb.auftrag);
+
+    let b = begonnen(&v, &w);
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        a.contains("Merksatz") && a.contains("Werkzeug"),
+        "expected tool note instruction, got: {a}"
+    );
+    assert!(
+        a.contains("nicht die Angaben"),
+        "must tell tutor not to repeat given data, got: {a}"
+    );
+    assert!(
+        a.contains("nur dann nennen, wenn auf dem Blatt wirklich einer steht"),
+        "must omit absent sheet hints, got: {a}"
+    );
+}
