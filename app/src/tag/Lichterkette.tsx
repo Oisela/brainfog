@@ -49,15 +49,16 @@ export function ort(i: number): { x: number; y: number } {
   return { x: RAND + (spalte * (B - 2 * RAND)) / (JE_REIHE - 1), y: OBEN + reihe * REIHE };
 }
 
-/** The line through all points: straight along a row, a half circle down to the next. */
+/** The piece of line that ends at point `i` (i > 0): straight along a row, a half circle down to the next. */
+function stueck(i: number): string {
+  const { x, y } = ort(i);
+  return i % JE_REIHE === 0 ? ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / JE_REIHE) % 2 ? 1 : 0} ${x} ${y}` : ` L ${x} ${y}`;
+}
+
+/** The line through all points. */
 function linie(n: number): string {
-  let d = "";
-  for (let i = 0; i < n; i++) {
-    const { x, y } = ort(i);
-    if (i === 0) d += `M ${x} ${y}`;
-    else if (i % JE_REIHE === 0) d += ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / JE_REIHE) % 2 ? 1 : 0} ${x} ${y}`;
-    else d += ` L ${x} ${y}`;
-  }
+  let d = `M ${ort(0).x} ${ort(0).y}`;
+  for (let i = 1; i < n; i++) d += stueck(i);
   return d;
 }
 
@@ -144,6 +145,22 @@ export function Lichterkette({
       <div className="lk-flaeche" style={{ width: `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
       <svg viewBox={`0 0 ${B} ${hoehe}`} role="list">
         <path className="lk-kabel" d={linie(lichter.length)} />
+        {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
+        {lichter.map((l, i) => {
+          const v = lichter[i - 1];
+          if (!v?.fertig || !l.fertig) return null;
+          const a = ort(i - 1);
+          const b = ort(i);
+          return (
+            <g key={`s${l.id}`}>
+              <linearGradient id={`lk-g-${i}`} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={b.x} y2={b.y || a.y + 0.01}>
+                <stop offset="0" style={{ stopColor: v.farbe ?? "var(--ok)" }} />
+                <stop offset="1" style={{ stopColor: l.farbe ?? "var(--ok)" }} />
+              </linearGradient>
+              <path className="lk-stueck" pathLength={2} stroke={`url(#lk-g-${i})`} d={`M ${a.x} ${a.y}${stueck(i)}`} />
+            </g>
+          );
+        })}
         {lichter.map((l, i) => {
           const { x, y } = ort(i);
           const r = l.fest ? 18 : radius(l.gewicht, zuTun);
@@ -236,7 +253,7 @@ export function Lichterkette({
                 </button>
               )}
               <button type="button" onClick={() => onOeffne(g.id)}>
-                Öffnen
+                Zur Aufgabe
               </button>
             </div>
           )}
