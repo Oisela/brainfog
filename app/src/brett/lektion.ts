@@ -171,13 +171,18 @@ interface Eintrag {
   vid: string | null;
   fertig: number;
   gesamt: number;
+  /** Sections of a lesson ready of those planned (H5): „fertig“ only when all are (T6f). */
+  abschnitte: Abschnitte | null;
 }
+
+type Abschnitte = { bereit: number; geplant: number };
 
 /** What the header shows per run (VH2). */
 export interface LaufAnzeige extends FensterLauf {
   key: string;
   fertig: number;
   gesamt: number;
+  abschnitte: Abschnitte | null;
 }
 
 let eintraege: Eintrag[] = [];
@@ -187,7 +192,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -228,7 +233,7 @@ export const lektionFenster = {
     const key = `fenster-${++fensterZaehler}`;
     eintraege = [
       ...eintraege.filter((e) => e.lauf || e.wo.wieder).map((e) => ({ ...e, klein: true })),
-      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0 },
+      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null },
     ];
     aktuell = key;
     liste();
@@ -262,6 +267,12 @@ export const lektionFenster = {
       e.lauf = lauf;
       if (fortschritt) Object.assign(e, fortschritt);
     });
+  },
+  /** How many sections of the window's lesson are ready (the window counts them, the header says it). */
+  meldeAbschnitte(a: Abschnitte | null, key?: string) {
+    const e = eintrag(key);
+    if (!e || (e.abschnitte?.bereit === a?.bereit && e.abschnitte?.geplant === a?.geplant)) return;
+    aenderung(key, (x) => (x.abschnitte = a));
   },
   /** For tests only. */
   leere() {
@@ -518,12 +529,13 @@ export const abspiel = {
 };
 
 /**
- * The ready sections of the preparation `abschnitte` play on `brett` (0.8.9, H5), those before step
- * `bis` only („Rest neu bauen“, KW3). Whether any play.
+ * The built sections of the preparation `abschnitte` play on `brett` (0.8.9, H5), those before step
+ * `bis` only („Rest neu bauen“, KW3). One whose probe only found a flaw plays too (`spielbar`, T6g):
+ * otherwise the model builds its tile anew while he waits. Whether any play.
  */
 export async function ladeAbspiel(brett: string, abschnitte: string, geplant: number, bis?: number | null): Promise<boolean> {
   const [alle, stand] = await Promise.all([lektionApi.abschnitte(abschnitte), lektionApi.vorbereitung(abschnitte, geplant)]);
-  const bereit = alle.filter((a) => (bis == null || a.punkt < bis) && stand.abschnitte.some((s) => s.punkt === a.punkt && s.bereit));
+  const bereit = alle.filter((a) => (bis == null || a.punkt < bis) && stand.abschnitte.some((s) => s.punkt === a.punkt && s.spielbar));
   if (bereit.length) abspiel.beginne(brett, bereit);
   return bereit.length > 0;
 }

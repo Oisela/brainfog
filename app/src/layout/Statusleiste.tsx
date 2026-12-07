@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { lektionFenster, plan } from "../brett/lektion";
+import { lektionFenster, plan, type LaufAnzeige } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
@@ -16,6 +16,9 @@ import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
 
 const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
+
+/** T6f: a lesson ready to start whose sections are not all ready is not „fertig“. */
+const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereit < l.abschnitte.geplant;
 
 /** A click with the mouse must not leave the focus on the chip (Space belongs to the view). */
 const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
@@ -43,9 +46,9 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
             loseFokus(e);
           }}
         >
-          {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" ? <Haken /> : <SymbolBild name="uhr" />}
+          {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" && !teilweise(lauf) ? <Haken /> : <SymbolBild name="uhr" />}
           <span role="status">
-            {lauf.was} {LAUF_TEXT[lauf.art]}
+            {lauf.was} {teilweise(lauf) ? `${lauf.abschnitte!.bereit} von ${lauf.abschnitte!.geplant} bereit, öffnen` : LAUF_TEXT[lauf.art]}
             {lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""}
           </span>
         </button>
