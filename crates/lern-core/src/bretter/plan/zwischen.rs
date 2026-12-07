@@ -234,7 +234,7 @@ pub fn einfuegen(
     let id = Id::new().to_string();
     let brett_stand = super::super::lesen(vault, brett)?;
     let mut kacheln = Vec::new();
-    if let Some(oben) = davor.filter(|w| w.hauptkachel.is_some()) {
+    if let Some(oben) = davor {
         let [x, y, _, h] = oben.platz;
         let (links, rechts) = (x - ABSTAND, x + KACHEL[0] + ABSTAND + NEBEN_SPUR);
         for l in platz::liegt(&brett_stand, &BTreeMap::new()) {
