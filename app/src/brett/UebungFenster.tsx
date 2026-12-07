@@ -8,6 +8,7 @@ import { Dialog } from "../design/Dialog";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
 import "./lektion.css";
+import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import "./uebung-kette.css";
 
 const SEITEN = ["Blatt", "Aufgaben", "Start"] as const;
@@ -29,8 +30,35 @@ const RECHNEN: ["ja" | "nein", string][] = [
 /** What the two kinds of exercise are, in a line under the head. */
 const ERKLAERT = {
   blatt: "Du rechnest die Aufgaben eines Blatts, der Tutor begleitet dich.",
-  kette: "Ohne Blatt: zu einem Thema erst die Formel, dann der Ansatz, dann eine neue Aufgabe.",
+  kette: "Ohne Blatt: Du übst ein Thema in drei Stufen, der Tutor stellt die Aufgaben.",
 };
+
+/** 7. 12.: the way of each kind as three small pictures with arrows, so it reads at a glance. */
+const WEG: Record<"blatt" | "kette", [SymbolName, string][]> = {
+  blatt: [
+    ["aufgaben", "Blatt wählen"],
+    ["stift", "Du rechnest"],
+    ["tutor", "Tutor hilft"],
+  ],
+  kette: [
+    ["formel", "1. Formel"],
+    ["ziel", "2. Ansatz"],
+    ["aufgaben", "3. Neue Aufgabe"],
+  ],
+};
+
+function Weg({ modus }: { modus: "blatt" | "kette" }) {
+  return (
+    <ol className="uebung-weg" aria-label="So läuft es">
+      {WEG[modus].map(([bild, text]) => (
+        <li key={text}>
+          <SymbolBild name={bild} groesse={26} />
+          <span>{text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 const anzahl = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
 
@@ -169,6 +197,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           ×
         </button>
       </header>
+      <Weg modus={modus} />
       <p className="lektion-erklaert">{ERKLAERT[modus]}</p>
       {modus === "kette" ? (
         <>
@@ -177,7 +206,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               <p className="lektion-titel">Deine Themen auf „muss ich wirklich können“</p>
               {kettenThemen === null && !fehler && <p className="gedaempft">Themen werden geladen …</p>}
               {kettenThemen !== null && kettenThemen.length === 0 && (
-                <p className="gedaempft">Kein Thema steht auf „muss ich wirklich können“.</p>
+                <p className="gedaempft">
+                  Noch kein Thema da. Stell im Cortex ein Thema auf „muss ich wirklich können“, dann kannst du es hier üben.
+                </p>
               )}
               <ul className="lektion-quellen">
                 {(kettenThemen ?? []).map((t) => (
@@ -237,28 +268,42 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         <div className="lektion-seite">
           {seite === 0 && (
             <>
+              {/* 7. 12.: first what is chosen, plain; changing it is optional and comes below. */}
+              {blatt && (
+                <div className="uebung-gewaehlt" aria-label="Ausgewählt">
+                  <p className="lektion-titel">Ausgewählt</p>
+                  <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? blatt}>
+                    {blattName ? name(blattName.pfad) : blatt}
+                    {blattName && <small> {art(blattName.pfad)}</small>}
+                  </p>
+                </div>
+              )}
+              <p className="lektion-titel">
+                {blatt ? "Anderes Blatt wählen (optional)" : cortex ? `Blatt wählen, in diesem Cortex: ${cortex}` : "Blatt wählen"}
+              </p>
               <input
                 type="search"
                 className="lektion-suche"
                 placeholder="⌕  Blatt suchen"
                 aria-label="Blatt suchen"
-                autoFocus
+                autoFocus={!blatt}
                 value={suche}
                 onChange={(e) => setSuche(e.target.value)}
               />
-              <p className="lektion-titel">{cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}</p>
               {liste === null && !fehler && <p className="gedaempft">Blätter werden gesucht …</p>}
               {liste !== null && sichtbar.length === 0 && <p className="gedaempft">{anfrage ? "Keine passende Datei." : "Kein Blatt gefunden."}</p>}
               <ul className="lektion-quellen">
-                {sichtbar.map((q) => (
-                  <li key={q.datei}>
-                    <label className={blatt === q.datei ? "lektion-quelle gewaehlt" : "lektion-quelle"}>
-                      <input type="radio" name="Blatt" checked={blatt === q.datei} onChange={() => setBlatt(q.datei)} />
-                      <span title={q.pfad}>{name(q.pfad)}</span>
-                      <small>{art(q.pfad)}</small>
-                    </label>
-                  </li>
-                ))}
+                {sichtbar
+                  .filter((q) => q.datei !== blatt)
+                  .map((q) => (
+                    <li key={q.datei}>
+                      <label className="lektion-quelle">
+                        <input type="radio" name="Blatt" checked={false} onChange={() => setBlatt(q.datei)} />
+                        <span title={q.pfad}>{name(q.pfad)}</span>
+                        <small>{art(q.pfad)}</small>
+                      </label>
+                    </li>
+                  ))}
               </ul>
             </>
           )}

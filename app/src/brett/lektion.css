@@ -574,3 +574,24 @@ button.plan-schritt:hover {
   color: var(--text);
   overflow-wrap: anywhere;
 }
+/* „Übung starten“ (7. 12.): the chosen sheet first, plain, on its own ground; the list below is optional. */
+.uebung-gewaehlt {
+  margin-bottom: var(--s3);
+}
+.uebung-gewaehlt-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s1) 0 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.uebung-gewaehlt-name small {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+}

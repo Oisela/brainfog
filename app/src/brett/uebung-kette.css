@@ -245,3 +245,35 @@
     margin-left: 0;
   }
 }
+/* „Übung starten“ (7. 12.): the way in three pictures with arrows between them. */
+.uebung-weg {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--s4);
+  margin: var(--s3) 0 var(--s2);
+  padding: 0;
+  list-style: none;
+}
+.uebung-weg li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s1);
+  width: 92px;
+  color: var(--accent);
+  font-size: var(--t-xs);
+  text-align: center;
+}
+.uebung-weg li span {
+  color: var(--ink);
+}
+.uebung-weg li + li::before {
+  content: "→";
+  position: absolute;
+  left: calc(-1 * var(--s4) - 6px);
+  top: 4px;
+  color: var(--muted);
+  font-size: 16px;
+}

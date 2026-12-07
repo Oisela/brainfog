@@ -107,7 +107,9 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
     expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Übung starten");
-    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false, true]);
+    // 7. 12.: the chosen sheet stands on top, the list below holds only the others.
+    expect(document.querySelector('[aria-label="Ausgewählt"]')?.textContent).toContain("Übungsblatt 5");
+    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false]);
 
     await klick("Weiter");
     // Page two: only tasks 1 and 3, the theory first, "nur zeigen".
@@ -394,7 +396,9 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ datei: "D5", cortex: "T3", uebung: true });
     expect([...document.querySelectorAll('[role="dialog"]')].map((d) => d.getAttribute("aria-label"))).toEqual(["Übung starten"]);
-    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false, true]);
+    // 7. 12.: the chosen sheet stands on top, the list below holds only the others.
+    expect(document.querySelector('[aria-label="Ausgewählt"]')?.textContent).toContain("Übungsblatt 5");
+    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false]);
 
     // Closed without Go: the same line does not open it again.
     await act(async () => knopf("×").click());
