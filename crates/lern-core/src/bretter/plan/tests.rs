@@ -4254,3 +4254,44 @@ fn in_a_chapter_the_tile_is_named_by_its_section_and_the_card_is_numbered_so() {
         .unwrap();
     assert_eq!(neben["nummer"], "1.2a");
 }
+
+/// T6g: after Go the lesson keeps the ID of its preparation (`wb_abspiel`), and a section built
+/// there whose probe only found a flaw counts as playable under that ID, so it is not rebuilt.
+#[test]
+fn a_started_lesson_finds_its_prepared_section_with_a_finding_as_playable() {
+    let l = Lektion::neu("Ziel: Z\nTitel: T\n1. [einstieg] A\n   - x");
+    let vorbereitung = Id::new().to_string();
+    let n = crate::tafeln::neu(
+        &l.v,
+        "Abschnitt",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&l.v, &n).unwrap().id;
+    l.schreibe(
+        1,
+        json!({"art": "wb_abschnitt", "plan": vorbereitung, "punkt": 0, "tafel": tafel,
+            "drehbuch": [{"satz": "A.", "befehle": [{"schritt": 1}]}],
+            "fragen": [{"text": "Was?", "optionen": [{"text": "a"}, {"text": "b"}], "richtig": [0]}],
+            "formeln": []}),
+    );
+    l.schreibe(
+        2,
+        json!({"art": "wb_probe", "plan": vorbereitung, "tafel": tafel, "schritte": 1,
+            "teile": [{"name": "a", "ab": 1}], "regler": [],
+            "befunde": [{"schritt": 1, "text": "„a“ ragt über den Rand (4 px)."}]}),
+    );
+    // Go: the app logs which preparation the lesson plays.
+    l.schreibe(
+        3,
+        json!({"art": "wb_abspiel", "brett": l.brett, "plan": l.plan(), "abschnitte": vorbereitung}),
+    );
+    let st = stand(&l.v, &l.brett).unwrap().unwrap();
+    assert_eq!(st.abschnitte.as_deref(), Some(vorbereitung.as_str()));
+    let v = crate::erklaer::stand(&l.v, &vorbereitung, st.schritte.len()).unwrap();
+    assert_eq!(v.bereit, 0);
+    assert!(v.abschnitte[0].spielbar && !v.abschnitte[0].bereit);
+}

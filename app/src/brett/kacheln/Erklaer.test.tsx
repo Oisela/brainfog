@@ -149,7 +149,7 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
       return new Promise((ja) => (fertig = ja));
     };
     befehle.erklaer_proben_offen = () => [{ plan: PLAN, tafel: TAFEL, t: "t1" }];
-    const abschnitt = (punkt: number, bereit: boolean) => ({ punkt, tafel: TAFEL, fragen: 1, probe: bereit ? "bestanden" : "befunde", befunde: bereit ? [] : [{ schritt: 2, text: "„λ“ überdeckt „E“." }], drehbuch: [], bereit });
+    const abschnitt = (punkt: number, bereit: boolean) => ({ punkt, tafel: TAFEL, fragen: 1, probe: bereit ? "bestanden" : "befunde", befunde: bereit ? [] : [{ schritt: 2, text: "„λ“ überdeckt „E“." }], drehbuch: [], bereit, spielbar: bereit });
     let bereit = 1;
     befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit, abschnitte: [abschnitt(0, true), abschnitt(1, bereit > 1)] });
     await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Gauß" }} />));
@@ -221,6 +221,34 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
     await warte();
     expect(aufrufe("tutor_lektion_abschnitt")).toEqual([]);
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
+  });
+});
+
+describe("Start mit einem Abschnitt, dessen Probe nur einen Befund hat (T6g)", () => {
+  it("„Mit 0 von 1 starten“ plays the built section with a finding; no model call for it", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    const befund = { punkt: 0, tafel: TAFEL, fragen: 1, probe: "befunde", befunde: [{ schritt: 2, text: "„λ“ überdeckt „E“." }], drehbuch: [], bereit: false, spielbar: true };
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 0, abschnitte: [befund] });
+    await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Gauß" }} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+    // The bar stays honest: not ready, so not „Go“.
+    expect(knopf(/starten|Go/).textContent).toBe("Mit 0 von 1 starten");
+
+    befehle.erklaer_abschnitte = () => [{ punkt: 0, tafel: TAFEL, fragen: [], formeln: [], drehbuch: [{ satz: "Der Fluss.", befehle: [{ schritt: 1 }] }] }];
+    befehle.tutor_lektion_go = () => ({ kopf: { id: "B", titel: "Gauß" } });
+    befehle.zettel_stand = () => null;
+    befehle.brett_lesen = () => ({ elemente: [] });
+    befehle.brett_anhaengen = () => ({ elemente: [] });
+    befehle.tutor_lektion_abschnitt = () => 0;
+    befehle.tutor_lektion_weiter = () => ({ text: "Das Modell.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await act(async () => knopf(/starten/).click());
+    await warte();
+    expect(chat.zustand().satz).toBe("Der Fluss.");
+    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
   });
 });
 
@@ -347,7 +375,7 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
       ],
     });
     befehle.erklaer_abschnitte = () => abschnitte;
-    befehle.erklaer_stand = () => ({ plan: PLAN, geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true })) });
+    befehle.erklaer_stand = () => ({ plan: PLAN, geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true, spielbar: true })) });
     befehle.wb_ab_punkt = () => null;
     naechster = [1];
     // „Von hier weiter“ at tile 1: on with tile 2, played.

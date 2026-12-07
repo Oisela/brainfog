@@ -372,7 +372,7 @@ fn the_bar_grows_only_with_sections_whose_probe_passed() {
     let st = stand(&v, &plan, 2).unwrap();
     assert_eq!(st.abschnitte[0].probe, ProbeStand::Keine);
     assert_eq!(st.abschnitte[0].fragen, 1);
-    assert!(!st.abschnitte[0].bereit);
+    assert!(!st.abschnitte[0].bereit && !st.abschnitte[0].spielbar);
 
     schreibe(
         &v,
@@ -393,6 +393,8 @@ fn the_bar_grows_only_with_sections_whose_probe_passed() {
         "„Linie“ ragt über den rechten Rand (8 px)."
     );
     assert_eq!(st.bereit, 0);
+    // T6g: built through with only a finding of the probe, it is not ready but plays after the start.
+    assert!(st.abschnitte[0].spielbar && !st.abschnitte[0].bereit);
 
     schreibe(&v, probe_ereignis(&plan, &a, json!([]))).unwrap();
     let st = stand(&v, &plan, 2).unwrap();
@@ -436,8 +438,21 @@ fn the_bar_grows_only_with_sections_whose_probe_passed() {
     schreibe(&v, ohne).unwrap();
     let st = stand(&v, &plan, 2).unwrap();
     assert_eq!(st.abschnitte[1].probe, ProbeStand::Bestanden);
-    assert!(!st.abschnitte[1].bereit);
+    assert!(!st.abschnitte[1].bereit && !st.abschnitte[1].spielbar);
     assert_eq!(st.bereit, 1);
+
+    // A tile that rendered no step does not play, finding or not.
+    let mut leer = probe_ereignis(
+        &plan,
+        &a,
+        json!([{"schritt": 0, "text": "Die Kachel zeigt nichts."}]),
+    );
+    leer["schritte"] = 0.into();
+    leer["teile"] = json!([]);
+    leer["regler"] = json!([]);
+    schreibe(&v, leer).unwrap();
+    let st = stand(&v, &plan, 2).unwrap();
+    assert!(!st.abschnitte[0].spielbar);
 }
 
 #[test]

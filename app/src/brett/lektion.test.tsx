@@ -28,6 +28,7 @@ import { PlanVorschlag } from "./lektion.platz";
 import { fuelle } from "../design/steckplatz";
 import { ChatFrage } from "../tutor/frei/ChatFrage";
 import type { PlanStand } from "../../../typen/PlanStand";
+import { chat } from "./chat";
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
@@ -1039,7 +1040,7 @@ describe("Weiter in einem Plan (0.7, A5)", () => {
     befehle.tutor_lektion_stand = () => ({ ...planStand(), abschnitte: "AB1" });
     const drehbuch = [{ satz: "Die Gaußsche Glocke.", befehle: [{ schritt: 1 }] }];
     befehle.erklaer_abschnitte = () => [1, 2].map((punkt) => ({ punkt, tafel: "TAFEL1", fragen: [], formeln: [], drehbuch }));
-    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 2, abschnitte: [1, 2].map((punkt) => ({ punkt, bereit: true })) });
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 2, abschnitte: [1, 2].map((punkt) => ({ punkt, bereit: true, spielbar: true })) });
     befehle.tutor_lektion_abschnitt = () => 2;
     befehle.zettel_stand = () => null;
     befehle.brett_lesen = () => ({ elemente: [] });
@@ -1050,6 +1051,24 @@ describe("Weiter in einem Plan (0.7, A5)", () => {
     await planWeiter("B1");
     expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
     expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
+  });
+
+  it("a section built through whose probe only found a flaw plays too, no model builds it anew (T6g)", async () => {
+    // A section whose probe found an overlap was dropped, so the model rebuilt its tile.
+    befehle.tutor_lektion_stand = () => ({ ...planStand(), abschnitte: "AB1" });
+    const drehbuch = [{ satz: "Der Betrag.", befehle: [{ schritt: 1 }] }];
+    befehle.erklaer_abschnitte = () => [{ punkt: 1, tafel: "TAFEL1", fragen: [], formeln: [], drehbuch }];
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 0, abschnitte: [{ punkt: 1, bereit: false, spielbar: true }] });
+    befehle.tutor_lektion_abschnitt = () => 1;
+    befehle.zettel_stand = () => null;
+    befehle.brett_lesen = () => ({ elemente: [] });
+    befehle.brett_anhaengen = () => ({ elemente: [] });
+    befehle.tutor_lektion_weiter = () => ergebnis("Das Modell.");
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    await planWeiter("B1");
+    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
+    expect(chat.zustand().satz).toBe("Der Betrag.");
   });
 
   it("the round of the end failed after the last Weiter: the next Weiter asks for it again (A8, #643)", async () => {
