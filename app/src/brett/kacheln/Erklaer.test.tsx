@@ -300,6 +300,69 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     await warte();
     expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ bereit: 0, geplant: 2 });
   });
+
+  it("renders LaTeX in „Probe mit Befund“ via KaTeX and replaces unrenderable LaTeX with words", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = {
+      plan: { titel: "Folgen $z_n$", schritte: [{ titel: "Realteil", teile: [] }, { titel: "Bruch", teile: [] }] },
+      gelesen: [],
+      antwort: { text: "" },
+      chat: null,
+      abschnitte: PLAN,
+    };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    befehle.erklaer_stand = (a) => ({
+      plan: a.plan,
+      geplant: a.geplant,
+      bereit: 0,
+      abschnitte: [
+        {
+          punkt: 0,
+          tafel: TAFEL,
+          fragen: 1,
+          probe: "befunde",
+          befunde: [{ schritt: 2, text: "Schritt 2: „\\operatorname{Re} z_n …“ überdeckt „\\frac{1}{…“." }],
+          drehbuch: [],
+          bereit: false,
+          spielbar: true,
+        },
+        {
+          punkt: 1,
+          tafel: TAFEL2,
+          fragen: 1,
+          probe: "befunde",
+          befunde: [{ schritt: 3, text: "Schritt 3: KaTeX-Fehler in „\\fraq{1}{2}“: Undefined control sequence: \\fraq." }],
+          drehbuch: [],
+          bereit: false,
+          spielbar: true,
+        },
+      ],
+    });
+    await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Folgen" }} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+
+    const hinweise = [...document.querySelectorAll(".lektion-fortschritt p.gedaempft")].filter((p) =>
+      p.textContent?.includes("Probe mit Befund"),
+    );
+    expect(hinweise).toHaveLength(2);
+    // First finding: valid bare LaTeX rendered via KaTeX, truncated invalid LaTeX shown in words.
+    expect(hinweise[0].querySelector(".katex")).not.toBeNull();
+    const sichtbar = (el: Element) => {
+      const klon = el.cloneNode(true) as Element;
+      klon.querySelectorAll(".katex-mathml").forEach((n) => n.remove());
+      return klon.textContent ?? "";
+    };
+    expect(sichtbar(hinweise[0])).not.toContain("\\operatorname");
+    expect(sichtbar(hinweise[0])).not.toContain("\\frac");
+    expect(sichtbar(hinweise[0])).toContain("„Formel“");
+    // Second finding: KaTeX parse error shown in German words without raw TeX.
+    expect(sichtbar(hinweise[1])).toContain("Formel lässt sich nicht setzen.");
+    expect(sichtbar(hinweise[1])).not.toContain("\\fraq");
+    // Plan title with formula also renders with KaTeX in the progress list.
+    expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
+  });
 });
 
 describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
