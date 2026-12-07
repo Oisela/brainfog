@@ -146,7 +146,7 @@ export function Lichterkette({
         <path className="lk-kabel" d={linie(lichter.length)} />
         {lichter.map((l, i) => {
           const { x, y } = ort(i);
-          const r = l.fest ? 15 : radius(l.gewicht, zuTun);
+          const r = l.fest ? 18 : radius(l.gewicht, zuTun);
           const name = `${l.fach ? `${l.fach}: ` : ""}${l.titel}${l.fest ? `, fix am ${l.fest}` : l.fertig ? ", geschafft" : ""}`;
           return (
             <g
@@ -165,10 +165,8 @@ export function Lichterkette({
             >
               {l.fest ? (
                 <>
-                  <circle className="lk-grund" cx={x} cy={y} r={r + 6} />
-                  <circle className="lk-ring" cx={x} cy={y} r={r + 6} />
                   <polygon className="lk-birne" points={stern(x, y, r)} />
-                  <text className="lk-datum" x={x} y={y - r - 12} textAnchor="middle">
+                  <text className="lk-datum" x={x} y={y + r + 16} textAnchor="middle">
                     {l.fest}
                   </text>
                 </>

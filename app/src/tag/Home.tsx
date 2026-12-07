@@ -273,6 +273,7 @@ function WocheBlock({
   heuteIds,
   kopf,
   nurKette = false,
+  dazu = [],
   hier,
   info,
   onAbhaken,
@@ -289,6 +290,7 @@ function WocheBlock({
   kopf?: ReactNode;
   /** The tab „Woche“ (7. 12.): only the winding line of this week, no frame and no lists. */
   nurKette?: boolean;
+  dazu?: readonly TagesPunkt[];
   /** For the line: the posten he was at last, and what a posten is about. */
   hier?: string | null;
   info?: (id: string) => Promise<LichtInfo | null>;
@@ -331,7 +333,9 @@ function WocheBlock({
         };
       });
     }),
-    ...fest.map((t): Licht => ({ id: `fest:${t.tag}${t.text}`, titel: t.text, fach: fachVon(faecher, t.fach)?.name ?? t.ersatz ?? undefined, fertig: false, gewicht: 0, fest: wann(t.tag) })),
+    ...fest.map((t): Licht => ({ id: `fest:${t.tag}${t.text}`, titel: t.text, fach: fachVon(faecher, t.fach)?.name ?? t.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(t.tag).toLocaleDateString("de-AT", { day: "numeric", month: "short" }) })),
+    // What he added for today outside the plan stands in the same line (7. 12.), not in a row of its own.
+    ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? "geschafft" : "noch offen", heute: true })),
   ];
   const rest = seite.rest?.woche === w.ab ? seite.rest : null;
   const name = w.titel ?? wochenName(w.ab, seite.tag);
@@ -512,6 +516,7 @@ export function HomeHeute({
     <WocheBlock
       key={w.ab}
       nurKette={nurKette}
+      dazu={nurKette ? ausserdem : undefined}
       hier={weiter?.ziel.art === "posten" ? weiter.ziel.posten : null}
       info={postenInfo}
       w={w}
@@ -542,7 +547,7 @@ export function HomeHeute({
               {fehler}
             </p>
           )}
-          {ausserdem.length > 0 && (
+          {!(ansicht === "woche" && kommend.length > 0) && ausserdem.length > 0 && (
             <section className="home-ausserdem" aria-label="Heute außerdem">
               <span className="klein gedaempft">Heute außerdem</span>
               <ul className="home-liste">

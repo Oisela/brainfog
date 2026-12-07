@@ -52,20 +52,15 @@
   stroke: var(--ink);
   stroke-width: 2;
 }
-/* A fixed date: grey like the rest, in a dashed red ring, its day above. */
-.lk-grund {
-  fill: var(--sheet);
-}
-.lk-ring {
-  fill: none;
+/* A fixed date: only the star, its edge dashed in red, the date small under it. */
+.lk-licht[data-fest] .lk-birne {
   stroke: var(--due);
-  stroke-width: 1.4;
+  stroke-width: 1.6;
   stroke-dasharray: 4 3;
 }
 .lk-datum {
-  fill: var(--due);
-  font-size: 13px;
-  font-weight: 700;
+  fill: var(--muted);
+  font-size: 10px;
 }
 /* What a point is, on a click: a small card under it, where he ticks it off. */
 .lk-karte {
