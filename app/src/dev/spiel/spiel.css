@@ -152,9 +152,6 @@
   flex-direction: column;
   gap: var(--s4);
 }
-.tutor-whiteboard:has(> .spiel-kacheln) > .wb-werkzeuge {
-  display: none;
-}
 .spiel-reihe {
   display: flex;
   gap: var(--s4);
@@ -388,9 +385,6 @@
 .spiel-kachel-rumpf {
   align-items: start;
 }
-.tutor-whiteboard:has(> .spiel-kacheln) .wb-werkzeuge {
-  display: none;
-}
 /* Below the board's own buttons in that corner. */
 .spiel-tafel-auf {
   top: calc(var(--knopf-h) + 2 * var(--s3) + var(--s2));
@@ -422,4 +416,58 @@
   width: auto;
   padding: var(--s4) var(--s5);
   border: 0;
+}
+
+/* 8. 12., second pass: the tiles lie in the plane of the real board (BrettFlaeche `dazu`), in world
+   pixels: one column, below the head and tools of the board. */
+.spiel-kacheln {
+  position: absolute;
+  inset: auto;
+  left: 48px;
+  top: 112px;
+  width: 1100px;
+  overflow: visible;
+  padding: 0;
+  right: auto;
+}
+.spiel-kachel:has(.spiel-bild) {
+  min-height: 460px;
+}
+.spiel-bild {
+  max-height: 340px;
+}
+.spiel-kachel-tafel {
+  height: auto;
+  padding: var(--s4);
+}
+/* The note to the step: small and round, a sign when folded. */
+.spiel-info {
+  width: min(420px, calc(100vw - 760px));
+  padding: var(--s2) var(--s3);
+  border-radius: 14px;
+  font-size: var(--t-xs);
+  line-height: 1.35;
+}
+.spiel-info[data-zu] {
+  padding: var(--s1) var(--s2);
+  border-radius: 999px;
+}
+.spiel-info details > summary {
+  cursor: pointer;
+}
+/* The check-in window: his pick lights up, the field has the microphone beside it. */
+.spiel-optionen button {
+  transition: background 0.25s ease, border-color 0.25s ease, transform 0.25s ease;
+}
+.spiel-optionen button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  transform: translateX(6px);
+}
+.spiel-antwort {
+  display: flex;
+  gap: var(--s2);
+}
+.spiel-antwort > input {
+  flex: 1;
 }

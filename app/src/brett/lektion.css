@@ -607,3 +607,14 @@ button.plan-schritt:hover {
 .lektion-seite:has(> .lektion-uebrige) > .lektion-quellen:only-of-type {
   flex: none;
 }
+
+/* Read-in progress right below the sources (8. 12.), not at the foot. */
+p.lektion-einlesen {
+  margin: var(--s1) 0 0;
+}
+/* A sign beside a title; its words show on hover and focus. */
+.lektion-info {
+  margin-left: var(--s1);
+  color: var(--muted);
+  cursor: help;
+}

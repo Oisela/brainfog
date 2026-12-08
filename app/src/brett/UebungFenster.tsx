@@ -340,7 +340,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               <Wahl titel={neu ? "Theorie davor?" : "Womit anfangen?"} werte={neu ? DAVOR_NEU : DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={neu ? RECHNEN_NEU : RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
               <fieldset className="lektion-wahl">
-                <legend>{neu ? "Übungsmodell" : "Modell"}</legend>
+                {!neu && <legend>Modell</legend>}
                 <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
               </fieldset>
             </>

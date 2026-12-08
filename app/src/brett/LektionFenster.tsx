@@ -135,7 +135,10 @@ export function Wahl<T extends string>({
   wert,
   onWahl,
   name = titel,
+  hilfe,
 }: {
+  /** Dev proposal (8. 12.): what the choices mean, behind a sign beside the title. */
+  hilfe?: string;
   titel: string;
   werte: [T, string][];
   wert: T;
@@ -146,6 +149,11 @@ export function Wahl<T extends string>({
     <fieldset className="lektion-wahl">
       <legend>
         <Text text={titel} />
+        {hilfe && (
+          <span className="lektion-info" title={hilfe} aria-label={hilfe} tabIndex={0}>
+            ⓘ
+          </span>
+        )}
       </legend>
       {werte.map(([w, text]) => (
         <label
@@ -851,8 +859,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   </ul>
                 </details>
               )}
+              {/* Played (dev variant only): reading a ticked source in, right below the sources; it counts what it finds. */}
+              {ohneTeil && gewaehltNamen.length > 0 && <Einlesen key={gewaehltNamen.join()} name={gewaehltNamen.at(-1)!} />}
               {/* With a PDF ticked the part is chosen on the next page (chapters, pages). */}
-              {(!ohneTeil || pdfs.length === 0) && (
+              {!ohneTeil && (
                 <>
               <label className="lektion-titel" htmlFor="lektion-was">
                 Welcher Teil? (leer = alles)
@@ -895,33 +905,28 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           {seite === 2 && (
             <>
               <Wahl
+                hilfe={ohneTeil ? "Einfach erklärt jedes Fachwort. Normal ist wie im Skriptum. Fachlich ist knapp und in Fachsprache." : undefined}
                 titel="Sprache"
                 werte={ohneTeil ? mitZeichen(SPRACHE, ["🙂", "📘", "🎓"]) : SPRACHE}
                 wert={stil.sprache}
                 onWahl={(sprache) => setStil({ ...stil, sprache })}
               />
               <Wahl
+                hilfe={ohneTeil ? "„Genau wie dort“ bleibt bei Reihenfolge und Zeichen des Skriptums. „Darüber hinaus“ nimmt Hintergründe und Beispiele dazu. „Übersicht“ zeigt nur den roten Faden." : undefined}
                 titel="Nähe zum Skriptum"
                 werte={ohneTeil ? mitZeichen(NAEHE, ["📄", "➕", "🗺"]) : NAEHE}
                 wert={stil.naehe}
                 onWahl={(naehe) => setStil({ ...stil, naehe })}
               />
               <Wahl
+                hilfe={ohneTeil ? "Kurz ist das Nötigste. Normal hat die Zwischenschritte. Streng führt jede Herleitung ganz aus." : undefined}
                 titel="Wie genau"
                 werte={ohneTeil ? mitZeichen(GENAU, ["⚡", "✔", "🔬"]) : GENAU}
                 wert={stil.genauigkeit}
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />
-              {ohneTeil && (
-                <details className="klein gedaempft lektion-stil-info">
-                  <summary>ⓘ Was heißt das?</summary>
-                  <p><strong>Sprache:</strong> Einfach erklärt jedes Fachwort. Normal ist wie im Skriptum. Fachlich ist knapp und in Fachsprache.</p>
-                  <p><strong>Nähe zum Skriptum:</strong> „Genau wie dort“ bleibt bei Reihenfolge und Zeichen des Skriptums. „Darüber hinaus“ nimmt Hintergründe und Beispiele dazu. „Übersicht“ zeigt nur den roten Faden.</p>
-                  <p><strong>Wie genau:</strong> Kurz ist das Nötigste. Normal hat die Zwischenschritte. Streng führt jede Herleitung ganz aus.</p>
-                </details>
-              )}
               <fieldset className="lektion-wahl">
-                <legend>{ohneTeil ? "Lektionsmodell" : "Modell"}</legend>
+                {!ohneTeil && <legend>Modell</legend>}
                 <LektionModellwahl wert={modell} onWahl={setModell} />
               </fieldset>
             </>
@@ -1139,13 +1144,6 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
         </div>
       </div>
       <footer className="lektion-fuss">
-        {/* Played (dev variant only): reading a ticked source in shows as progress, here at the foot. */}
-        {ohneTeil && gewaehltNamen.length > 0 && (
-          <span className="lektion-einlesen" key={gewaehltNamen.join()} role="status">
-            Liest ein: {gewaehltNamen.at(-1)}
-            <i aria-hidden="true" />
-          </span>
-        )}
         {/* The cross only puts the window away while he prepares; this stops it. */}
         {lauf && (
           <button
@@ -1175,6 +1173,22 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       </footer>
       </Dialog>
     </>
+  );
+}
+
+/** Played: a source being read in, with the chapters it finds counting up. */
+function Einlesen({ name }: { name: string }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (n >= 4) return;
+    const t = setTimeout(() => setN(n + 1), 700);
+    return () => clearTimeout(t);
+  }, [n]);
+  return (
+    <p className="lektion-einlesen" role="status">
+      {n < 4 ? `Liest ein: ${name} · ${n} Kapitel gefunden` : `✓ ${name} eingelesen · 4 Kapitel`}
+      {n < 4 && <i aria-hidden="true" />}
+    </p>
   );
 }
 

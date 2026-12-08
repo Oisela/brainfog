@@ -99,7 +99,14 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
   return (
     <div className="modellwahl">
       <span className="modellwahl-kopf" />
-      <span className="modellwahl-kopf">Modell</span>
+      <span className="modellwahl-kopf">
+        {neu ? `${was === "Lektion" ? "Lektionsmodell" : "Übungsmodell"} ` : "Modell"}
+        {neu && (
+          <span className="lektion-info" tabIndex={0} title="Ein stärkeres Modell und eine höhere Denkstufe arbeiten gründlicher, brauchen aber länger." aria-label="Ein stärkeres Modell und eine höhere Denkstufe arbeiten gründlicher, brauchen aber länger.">
+            ⓘ
+          </span>
+        )}
+      </span>
       <span className="modellwahl-kopf">Denkstufe</span>
       <span>{neu ? "" : `Diese ${was}`}</span>
       <ModellListe
@@ -114,14 +121,7 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
         onWahl={modell ? (a) => onWahl({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
         name={`Denkstufe für diese ${was}`}
       />
-      {neu ? (
-        <details className="klein gedaempft modellwahl-fehler">
-          <summary>ⓘ Was heißt das?</summary>
-          Ein stärkeres Modell und eine höhere Denkstufe arbeiten gründlicher, brauchen aber länger.
-        </details>
-      ) : (
-        <p className="klein gedaempft modellwahl-fehler">stärker = gründlicher, langsamer</p>
-      )}
+      {!neu && <p className="klein gedaempft modellwahl-fehler">stärker = gründlicher, langsamer</p>}
     </div>
   );
 }

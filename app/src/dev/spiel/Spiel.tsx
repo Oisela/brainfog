@@ -7,6 +7,7 @@ import { tafelReiter } from "../../buehne/tafelReiter";
 import { BrettFlaeche } from "../../brett/BrettFlaeche";
 import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../../brett/kacheln/Loesungsblatt";
 import { Dialog } from "../../design/Dialog";
+import { SymbolBild } from "../../design/SymbolBild";
 import { schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
 import { useStatusPlatz } from "../../layout/statusPlatz";
@@ -69,8 +70,8 @@ function SpielInfo() {
   if (!s || !schritt) return null;
   return (
     <aside className="spiel-info" data-zu={zu || undefined} aria-label="Zum Schritt">
-      <button type="button" className="spiel-info-kopf" aria-expanded={!zu} onClick={() => setZu(!zu)}>
-        {s.schritt + 1} · {schritt.name} {zu ? "▴" : "▾"}
+      <button type="button" className="spiel-info-kopf" aria-expanded={!zu} title={zu ? "Hinweis zeigen" : "Hinweis einklappen"} onClick={() => setZu(!zu)}>
+        ⓘ {!zu && `${s.schritt + 1} · ${schritt.name}`}
       </button>
       {!zu && (
         <>
@@ -79,11 +80,14 @@ function SpielInfo() {
             {schritt.wege && " Hier verzweigt es: Klick die Antwort in der App an."}
           </p>
           {schritt.dahinter && (
-            <ul>
-              {schritt.dahinter.map((d) => (
-                <li key={d}>{d}</li>
-              ))}
-            </ul>
+            <details>
+              <summary>⚙ Dahinter läuft ({schritt.dahinter.length})</summary>
+              <ul>
+                {schritt.dahinter.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            </details>
           )}
         </>
       )}
@@ -213,7 +217,13 @@ function EineKachel({ k }: { k: Kachel }) {
       {k.tafel ? (
         // The same board as everywhere, as a tile.
         <div className="spiel-kachel-tafel">
-          <BrettFlaeche stand={TAFEL_LEER} />
+          <svg viewBox="0 0 240 150" className="spiel-bild" aria-label="Skizze des Tutors">
+            <line x1="20" y1="110" x2="220" y2="110" className="spiel-lot" />
+            <line x1="120" y1="110" x2="200" y2="40" className="spiel-schwach" />
+            <line x1="120" y1="110" x2="170" y2="145" />
+            <path d="M134 98 l9 12 l-12 9" className="spiel-recht" />
+            <text x="150" y="100">90°</text>
+          </svg>
         </div>
       ) : k.blatt !== undefined ? (
         // The real solution sheet with played lines.
@@ -237,23 +247,24 @@ function EineKachel({ k }: { k: Kachel }) {
 export function SpielKacheln() {
   useSyncExternalStore(spiel.abonniere, spiel.zustand);
   const kacheln = spiel.schritt()?.brett?.kacheln ?? [];
-  const ende = useRef<HTMLDivElement>(null);
-  const zahl = kacheln.length;
-  useEffect(() => ende.current?.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "start" }), [zahl]);
   const reihen: Kachel[][] = [];
   for (const k of kacheln) k.neben && reihen.length ? reihen[reihen.length - 1].push(k) : reihen.push([k]);
+  // On the real board (8. 12.): the tiles lie in its plane, so he pans and zooms as everywhere.
   return (
-    <>
-    <div className="spiel-kacheln" ref={ende}>
-      {reihen.map((reihe) => (
-        <div className="spiel-reihe" key={reihe[0].titel}>
-          {reihe.map((k) => (
-            <EineKachel key={k.titel} k={k} />
+    <BrettFlaeche
+      stand={TAFEL_LEER}
+      dazu={() => (
+        <div className="spiel-kacheln">
+          {reihen.map((reihe) => (
+            <div className="spiel-reihe" key={reihe[0].titel}>
+              {reihe.map((k) => (
+                <EineKachel key={k.titel} k={k} />
+              ))}
+            </div>
           ))}
         </div>
-      ))}
-    </div>
-    </>
+      )}
+    />
   );
 }
 
@@ -297,7 +308,12 @@ function SpielFenster({ art }: { art: Fenster }) {
             </button>
           ))}
         </div>
-        <input type="text" placeholder="oder sagen, oder schreiben …" aria-label="Antwort in eigenen Worten" />
+        <div className="spiel-antwort">
+          <input type="text" placeholder="oder schreib hier …" aria-label="Antwort in eigenen Worten" />
+          <button type="button" className="mit-symbol" aria-label="Sprechen" title="Sprechen">
+            <SymbolBild name="mikrofon" />
+          </button>
+        </div>
       </>,
       "Abgeben",
     );
