@@ -120,9 +120,11 @@ jobs:
         run: scripts/namen-gross-klein.test.sh && scripts/namen-gross-klein.sh
       - name: System packages (Linux)
         working-directory: .
-        # CI1: apt hung 74 min once (8. 12.); stop it instead of holding the job.
-        timeout-minutes: 10
+        # CI1: apt hung 74 min once (8. 12.); the mirror is sometimes only slow
+        # (a few kB/s), so the limit is generous and only stops a real hang.
+        timeout-minutes: 60
         run: |
+          echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev xvfb webkit2gtk-driver
       - uses: actions/setup-node@v4
