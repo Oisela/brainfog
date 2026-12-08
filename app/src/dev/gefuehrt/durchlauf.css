@@ -456,3 +456,13 @@
 .gf .fu {
   margin-top: var(--s2);
 }
+
+/* The title stays at the top; the talk and the open question stand at the bottom above the field. */
+.gf-tu > :first-child:not(.fix),
+.gf-tu > .fix + * {
+  margin-top: 0;
+}
+.gf-tu > h4:first-child + *,
+.gf-tu > .fix + h4 + * {
+  margin-top: auto;
+}
