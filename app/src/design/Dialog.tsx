@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { lies, schreib } from "../einstellungen/speicher";
 
 const FOKUS_SELEKTOR = [
   "a[href]",
@@ -59,6 +60,8 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
   portal?: boolean;
   /** Out of sight but still mounted, so what runs inside goes on. Default: false. */
   versteckt?: boolean;
+  /** Remembers the size he drags the window to under `lern.fenster.<name>` (a setting, not vault content; T6m). */
+  groesseMerken?: string;
   /** Dialog content. */
   children?: ReactNode;
 }
@@ -82,6 +85,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     fangTasten = false,
     portal = false,
     versteckt = false,
+    groesseMerken,
     className,
     role = "dialog",
     children,
@@ -139,25 +143,31 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     };
   }, []);
 
-  // T6m (7. 12.): a window he dragged bigger opens that big the next time. Dragging the corner
-  // (`resize: both`) writes the size into its inline style; only that is kept, per label, on this device.
+  // The stored size goes on as inline style, which beats the CSS default but not min/max, so a smaller
+  // screen still clamps it. Only a size that differs from the one on opening is written, so opening
+  // alone never pins today's default.
   useEffect(() => {
-    const el = dialogRef.current;
-    if (!el || !label) return;
-    const key = `dialog-groesse:${label}`;
-    try {
-      const g = JSON.parse(localStorage.getItem(key) ?? "null") as { w: string; h: string } | null;
-      if (g) Object.assign(el.style, { width: g.w, height: g.h });
-    } catch {
-      // A broken entry only costs the remembered size.
+    const container = dialogRef.current;
+    if (!groesseMerken || !container) return;
+    const key = `lern.fenster.${groesseMerken}`;
+    const [w, h] = (lies(key) ?? "").split("x").map(Number);
+    if (w > 0 && h > 0) {
+      container.style.width = `${w}px`;
+      container.style.height = `${h}px`;
     }
     if (typeof ResizeObserver === "undefined") return;
-    const beob = new ResizeObserver(() => {
-      if (el.style.width && el.style.height) localStorage.setItem(key, JSON.stringify({ w: el.style.width, h: el.style.height }));
+    let zuletzt = "";
+    const beobachter = new ResizeObserver(() => {
+      const { offsetWidth: b, offsetHeight: hoehe } = container;
+      // Hidden (put away) measures 0 × 0: nothing he dragged.
+      if (b === 0 || hoehe === 0) return;
+      const jetzt = `${b}x${hoehe}`;
+      if (zuletzt && jetzt !== zuletzt) schreib(key, jetzt);
+      zuletzt = jetzt;
     });
-    beob.observe(el);
-    return () => beob.disconnect();
-  }, [label]);
+    beobachter.observe(container);
+    return () => beobachter.disconnect();
+  }, [groesseMerken]);
 
   // Window key listener: capture phase prevents background handlers from consuming Esc or keys.
   useEffect(() => {

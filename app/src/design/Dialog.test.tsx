@@ -31,18 +31,6 @@ describe("Dialog", () => {
     return e;
   }
 
-  it("T6m: opens at the size he last dragged it to, per label", async () => {
-    localStorage.setItem("dialog-groesse:Lektion erstellen", JSON.stringify({ w: "700px", h: "500px" }));
-    await zeige(
-      <Dialog label="Lektion erstellen" schleier={false}>
-        <p>Inhalt</p>
-      </Dialog>,
-    );
-    const d = document.querySelector<HTMLElement>("[role='dialog']")!;
-    expect([d.style.width, d.style.height]).toEqual(["700px", "500px"]);
-    localStorage.removeItem("dialog-groesse:Lektion erstellen");
-  });
-
   it("renders with role='dialog', aria-modal='true', and aria-label", async () => {
     await zeige(
       <Dialog label="Bildvorschau" schleier={false}>
@@ -420,5 +408,68 @@ describe("Dialog", () => {
 
     const tab = taste("Tab");
     expect(tab.defaultPrevented).toBe(false);
+  });
+});
+
+describe("Dialog merkt sich die Größe (T6m)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  let melde: (() => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          melde = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+    vi.unstubAllGlobals();
+    melde = null;
+  });
+
+  function groesse(el: HTMLElement, b: number, h: number) {
+    Object.defineProperty(el, "offsetWidth", { configurable: true, value: b });
+    Object.defineProperty(el, "offsetHeight", { configurable: true, value: h });
+    melde?.();
+  }
+
+  it("speichert eine gezogene Größe und öffnet beim nächsten Mal so", async () => {
+    await act(async () => root.render(<Dialog label="Fenster" groesseMerken="probe" />));
+    const el = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    groesse(el, 540, 400);
+    expect(localStorage.getItem("lern.fenster.probe")).toBeNull();
+    groesse(el, 800, 600);
+    expect(localStorage.getItem("lern.fenster.probe")).toBe("800x600");
+    // Put away: 0 × 0 is not a size he chose.
+    groesse(el, 0, 0);
+    expect(localStorage.getItem("lern.fenster.probe")).toBe("800x600");
+
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await act(async () => root.render(<Dialog label="Fenster" groesseMerken="probe" />));
+    const neu = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(neu.style.width).toBe("800px");
+    expect(neu.style.height).toBe("600px");
+  });
+
+  it("ohne groesseMerken bleibt alles beim Alten", async () => {
+    localStorage.setItem("lern.fenster.probe", "800x600");
+    await act(async () => root.render(<Dialog label="Fenster" />));
+    const el = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(el.style.width).toBe("");
+    expect(melde).toBeNull();
   });
 });
