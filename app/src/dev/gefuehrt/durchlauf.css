@@ -398,3 +398,61 @@
   width: 320px;
   margin: 0;
 }
+
+/* The history is something else than the places above it: its own block, not just a thin line. */
+.gf-nav .vl {
+  margin-top: var(--s4);
+  border: 1px solid var(--b);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  padding: var(--s3);
+}
+.gf-nav .vl > :first-child {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+.gf .pop > button {
+  align-self: flex-end;
+  margin-top: var(--s4);
+}
+
+/* Status bar: the running things sit in the middle and share the room (his wish, 8. 12.). */
+.gf-st {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.gf-st .li {
+  font-weight: 700;
+  color: var(--ink);
+}
+.gf-st .mi {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  justify-content: center;
+}
+.gf-st .re {
+  justify-self: end;
+}
+.gf .pop.dd {
+  left: 50%;
+  transform: translateX(-80%);
+}
+
+/* History from edge to edge of the column, not a card (8. 12.). */
+.gf-nav .vl {
+  margin: var(--s4) calc(-1 * var(--s3)) 0;
+  border: 0;
+  border-top: 2px solid var(--b);
+  border-radius: 0;
+  flex: 1;
+}
+/* The talk comes in from below like a chat: the newest stands right above the field. */
+.gf-tu > :first-child:not(.fix),
+.gf-tu > .fix + * {
+  margin-top: auto;
+}
+.gf .fu {
+  margin-top: var(--s2);
+}
