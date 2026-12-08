@@ -777,6 +777,10 @@
   width: 100%;
   flex-wrap: wrap;
 }
-.explorer-md-coach .coach-teil > .klein {
+.explorer-md-coach :is(.coach-teil > .klein, .coach-meldung, .coach-meldung > *) {
   white-space: normal;
+}
+/* A message wraps here instead of being cut off. */
+.explorer-md-coach .coach-meldung > * {
+  overflow: visible;
 }
