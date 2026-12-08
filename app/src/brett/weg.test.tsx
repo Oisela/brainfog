@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
-import { Weg, skriptZeile, wegPunkte } from "./weg.platz";
+import { Weg, bedeckt, skriptZeile, wegPunkte } from "./weg.platz";
 import { plan } from "./lektion";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -94,11 +94,11 @@ afterEach(() => {
   plan.leere();
 });
 
-const zeige = async (p: PlanStand) => {
+const zeige = async (p: PlanStand, kisten = KISTEN) => {
   vi.mocked(invoke).mockImplementation(async (befehl: string) =>
     befehl === "tutor_lektion_stand" ? p : null,
   );
-  await act(async () => root.render(<Weg stand={STAND} kisten={KISTEN} />));
+  await act(async () => root.render(<Weg stand={STAND} kisten={kisten} />));
   await act(async () => {});
 };
 
@@ -137,6 +137,24 @@ describe("Weg der Lektion (KW2)", () => {
     expect(h[0].style.width).toBe("960px");
   });
 
+  it("draws no placeholder where a laid tile already covers its room (T6l)", async () => {
+    await zeige(PLAN);
+    expect(box.querySelectorAll(".weg-platzhalter")).toHaveLength(1);
+    const kisten = new Map([...KISTEN, ["K9", { x: 100, y: 1180, b: 960, h: 540 }]]);
+    await act(async () => root.render(<Weg stand={STAND} kisten={kisten} />));
+    expect(box.querySelectorAll(".weg-platzhalter")).toHaveLength(0);
+    // Its number stays, so the way still reads 1, 2, 3.
+    expect([...box.querySelectorAll(".weg-nummer")].map((n) => n.textContent)).toEqual(["1", "2", "3"]);
+  });
+
+  it("counts a placeholder as covered only from half its area on", () => {
+    const k = { x: 0, y: 0, b: 100, h: 100 };
+    expect(bedeckt(k, [{ x: 0, y: 50, b: 100, h: 100 }])).toBe(true);
+    expect(bedeckt(k, [{ x: 0, y: 60, b: 100, h: 100 }])).toBe(false);
+    expect(bedeckt(k, [{ x: 200, y: 0, b: 100, h: 100 }])).toBe(false);
+    expect(bedeckt(k, [])).toBe(false);
+  });
+
   it("makes a tile that was there before paler, with its mark", async () => {
     await zeige(PLAN);
     expect(box.querySelectorAll(".weg-blass")).toHaveLength(1);
@@ -146,10 +164,14 @@ describe("Weg der Lektion (KW2)", () => {
     expect(box.textContent).toContain("war schon dran");
   });
 
-  it("puts the place in the script under the tile and opens the PDF there on a click", async () => {
+  it("puts the place in the script in the menu row beside „Von hier weiter“ and opens the PDF on a click (T6l)", async () => {
     await zeige(PLAN);
     const knopf = box.querySelector<HTMLButtonElement>(".weg-skript")!;
     expect(knopf.textContent).toBe("Skriptum S. 41");
+    // Not below the tile's left corner, where the next tile's number and title sit.
+    const menue = knopf.closest(".weg-menue")!;
+    expect(menue).not.toBeNull();
+    expect([...menue.children].map((k) => k.textContent).slice(0, 2)).toEqual(["Von hier weiter", "Skriptum S. 41"]);
     await act(async () => knopf.click());
     expect(zeigeBlockQuelle).toHaveBeenCalledWith({ datei: "D", seite: 41 });
   });
@@ -188,7 +210,7 @@ describe("Weg der Lektion (KW2)", () => {
     await act(async () => root.render(<Weg stand={mitKachel} kisten={KISTEN} />));
     await act(async () => {});
     const [eins, zwei] = [...box.querySelectorAll(".weg-menue")].map((m) => [...m.querySelectorAll("button")].map((b) => b.textContent));
-    expect(eins).toEqual(["Von hier weiter", "Überarbeiten", "Frage dazu", "Rest neu bauen"]);
+    expect(eins).toEqual(["Von hier weiter", "Skriptum S. 41", "Überarbeiten", "Frage dazu", "Rest neu bauen"]);
     expect(zwei).toEqual(["Von hier weiter", "Überarbeiten"]);
   });
 
@@ -312,7 +334,8 @@ describe("Weg der Theorie in der Übung (KW7b)", () => {
   };
 
   it("shows the theory tiles as a way: line, the one to come dashed with its number, the script line", async () => {
-    await zeige(UEBUNG);
+    // Only the theory tile lies; the room of a2 is free (T6l: a covered room shows no placeholder).
+    await zeige(UEBUNG, new Map([["K1", KISTEN.get("K1")!]]));
     // The laid tile wears „a1“ from its side-tile head; only the one to come carries a number here.
     const nummern = [...box.querySelectorAll(".weg-nummer")].map((n) => n.textContent);
     expect(nummern).toEqual(["a2"]);
@@ -350,7 +373,8 @@ describe("Eingefügter Schritt (LK5)", () => {
   };
 
   it("stands in the column after the step it follows, as a placeholder until its tile lies", async () => {
-    await zeige(MIT);
+    // The core moved tile 2 down to make room for the step put in.
+    await zeige(MIT, new Map([...KISTEN, ["K2", { x: 100, y: 2000, b: 960, h: 540 }]]));
     const nummern = [...box.querySelectorAll(".weg-nummer")].map(
       (n) => n.textContent,
     );
