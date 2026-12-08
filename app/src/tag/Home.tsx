@@ -3,6 +3,7 @@ import { CortexKachelnGespielt } from "./CortexKacheln";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
 import { Balken } from "../design/Tinte";
+import { useVariante } from "../dev/Variante";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt } from "./api";
@@ -299,6 +300,8 @@ function WocheBlock({
   onOeffne: (id: string) => void;
   onPlan: () => void;
 }) {
+  // Dev proposal (8. 12.): the straight, smaller line with the list to tick.
+  const probe = useVariante("reiter", 2, ["oben", "links mit Verlauf"]) === 1;
   const bis = iso(plus(datum(w.ab), 6));
   const imWoche = (tag: string) => tag >= w.ab && tag <= bis;
   const jetzt = imWoche(seite.tag);
@@ -350,7 +353,7 @@ function WocheBlock({
         </span>
         {kopf}
       </header>
-      {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={hier} info={info} />}
+      {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={hier} info={info} probe={probe} />}
       {nurKette && lichter.length === 0 && <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>}
       {!nurKette && fest.length > 0 && (
         <ul className="home-fest klein">

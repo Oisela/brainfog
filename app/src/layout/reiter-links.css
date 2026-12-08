@@ -437,3 +437,63 @@
   width: 14px;
   height: 14px;
 }
+
+/* Folded away they take no room at all (8. 12.): only a slim tab at the edge of the window brings
+   them back. Bau and Einstellungen go back into the header meanwhile. */
+.shell.shell.shell:has(> .reiter-links.reiter-zu):not(.fokus) {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+.shell.shell.shell:has(> .reiter-links.reiter-zu):has(> .hans-unten.hans-seite):not(.fokus) {
+  grid-template-columns: 0 minmax(0, 1fr) var(--hans-spalte, clamp(400px, 32vw, 440px));
+}
+.shell.shell.shell:has(> .reiter-links):has(> .hans-unten.hans-seite.hans-spalte-zu):not(.fokus) {
+  grid-template-columns: var(--reiter-breite, 172px) minmax(0, 1fr) 0;
+}
+.shell.shell.shell:has(> .reiter-links.reiter-zu):has(> .hans-unten.hans-seite.hans-spalte-zu):not(.fokus) {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+.reiter-links.reiter-zu {
+  padding: 0;
+  border: 0;
+  overflow: visible;
+}
+.shell.shell:has(> .reiter-links) > .hans-unten.hans-seite.hans-spalte-zu {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.reiter-links.reiter-zu .reiter-klapp,
+.shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf {
+  position: fixed;
+  top: 50%;
+  left: 0;
+  z-index: var(--z-leiste);
+  width: 16px;
+  height: 56px;
+  border: 1px solid var(--rule);
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+  background: var(--sheet);
+  opacity: 0.7;
+}
+.shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf {
+  left: auto;
+  right: 0;
+  border: 1px solid var(--rule);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+}
+.reiter-links.reiter-zu .reiter-klapp:hover,
+.shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf:hover {
+  opacity: 1;
+}
+.shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] {
+  display: flex;
+}
+/* Order of the places in the header: Tutor first, then Home; a Tafel always last. */
+.shell:has(> .reiter-links) .kopf-orte[aria-label="Lernen"] > .ort[aria-label="Tutor"] {
+  order: -1;
+}
+.shell:has(> .reiter-links) .kopf-orte[aria-label="Lernen"] > :is(.ort[aria-label="Tafel"], .ort-gruppe) {
+  order: 9;
+}

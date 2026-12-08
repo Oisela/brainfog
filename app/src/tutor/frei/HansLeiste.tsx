@@ -214,10 +214,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     document.addEventListener("pointerdown", zu, true);
     return () => document.removeEventListener("pointerdown", zu, true);
   }, [zahnradAuf]);
-  const [spalteZu, setSpalteZu] = useState(() => lies(DATEIEN_TUTOR_ZU_KEY) === "1");
+  // Kept per page (8. 12.); Dateien keeps its old key.
+  const zuKey = ansicht === "dateien" ? DATEIEN_TUTOR_ZU_KEY : `${DATEIEN_TUTOR_ZU_KEY}.${ansicht}`;
+  const [, zuNeu] = useState(0);
+  const spalteZu = lies(zuKey) === "1";
   const klappeSpalte = (zu: boolean) => {
-    setSpalteZu(zu);
-    schreib(DATEIEN_TUTOR_ZU_KEY, zu ? "1" : "0");
+    schreib(zuKey, zu ? "1" : "0");
+    zuNeu((n) => n + 1);
   };
   // Where the tutor stands, kept per page (3. 12.): the bar below, or a column right or left.
   const [, neuLesen] = useState(0);

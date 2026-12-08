@@ -65,7 +65,9 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
-  const zu = lies(ZU_KEY) === "1";
+  // Folded or not is kept per page (8. 12.): in Dateien he may never want the history, on Home always.
+  const zuKey = `${ZU_KEY}.${ortVon(aktiv)}`;
+  const zu = lies(zuKey) === "1";
   const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
   if (!an) return null;
   const orte = (
@@ -80,10 +82,9 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   if (zu)
     return (
       <nav className="reiter-links reiter-zu" aria-label="Verlauf">
-        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(ZU_KEY, "")}>
+        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(zuKey, "")}>
           <SymbolBild name="ausklappen" />
         </button>
-        {orte}
       </nav>
     );
   const anfrage = suche.trim().toLowerCase();
@@ -135,7 +136,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
             </button>
           </div>
         </details>
-        <button type="button" className="reiter-klapp" aria-expanded aria-label="Verlauf einklappen" title="Verlauf einklappen" onClick={() => merke(ZU_KEY, "1")}>
+        <button type="button" className="reiter-klapp" aria-expanded aria-label="Verlauf einklappen" title="Verlauf einklappen" onClick={() => merke(zuKey, "1")}>
           <SymbolBild name="einklappen" />
         </button>
       </div>

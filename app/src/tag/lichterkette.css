@@ -318,3 +318,44 @@
 .home-jahr-kopf h2 {
   margin: 0;
 }
+
+/* Dev proposal (8. 12.): the list of the week below the points, each one to tick; the sign for the
+   legend sits at the bottom right. */
+.lk-liste {
+  list-style: none;
+  margin: var(--s3) auto 0;
+  padding: 0;
+  max-width: 760px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: var(--s1) var(--s4);
+  font-size: var(--t-sm);
+}
+.lk-liste label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  cursor: pointer;
+}
+.lk-liste label > span {
+  color: var(--ink);
+}
+.lk-liste b {
+  color: inherit;
+}
+.lk-liste li:has(:checked) label > span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.lichterkette[data-probe] .lk-info {
+  top: auto;
+  bottom: 0;
+}
+.lichterkette[data-probe] .lk-legende {
+  top: auto;
+  bottom: 28px;
+}
+.lichterkette[data-probe] .lk-birne,
+.lichterkette[data-probe] .lk-stueck {
+  transition: fill 0.5s ease, stroke 0.5s ease, stroke-dashoffset 0.6s ease;
+}

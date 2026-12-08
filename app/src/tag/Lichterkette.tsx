@@ -44,23 +44,25 @@ const stern = (cx: number, cy: number, r: number): string =>
   }).join(" ");
 
 /** Where point `i` sits: rows run left to right, then right to left, like a snake. */
-export function ort(i: number): { x: number; y: number } {
-  const reihe = Math.floor(i / JE_REIHE);
-  const k = i % JE_REIHE;
-  const spalte = reihe % 2 ? JE_REIHE - 1 - k : k;
-  return { x: RAND + (spalte * (B - 2 * RAND)) / (JE_REIHE - 1), y: OBEN + reihe * REIHE };
+export function ort(i: number, je = JE_REIHE): { x: number; y: number } {
+  const reihe = Math.floor(i / je);
+  const k = i % je;
+  const spalte = reihe % 2 ? je - 1 - k : k;
+  return { x: RAND + (spalte * (B - 2 * RAND)) / Math.max(1, je - 1), y: OBEN + reihe * REIHE };
 }
 
+const ortBei = ort;
 /** The piece of line that ends at point `i` (i > 0): straight along a row, a half circle down to the next. */
-function stueck(i: number): string {
-  const { x, y } = ort(i);
-  return i % JE_REIHE === 0 ? ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / JE_REIHE) % 2 ? 1 : 0} ${x} ${y}` : ` L ${x} ${y}`;
+function stueck(i: number, je = JE_REIHE): string {
+  const { x, y } = ort(i, je);
+  return i % je === 0 ? ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / je) % 2 ? 1 : 0} ${x} ${y}` : ` L ${x} ${y}`;
 }
 
+const stueckBei = stueck;
 /** The line through all points. */
-function linie(n: number): string {
-  let d = `M ${ort(0).x} ${ort(0).y}`;
-  for (let i = 1; i < n; i++) d += stueck(i);
+function linie(n: number, je = JE_REIHE): string {
+  let d = `M ${ort(0, je).x} ${ort(0, je).y}`;
+  for (let i = 1; i < n; i++) d += stueck(i, je);
   return d;
 }
 
@@ -71,13 +73,19 @@ function linie(n: number): string {
  * it is, and there he ticks it off himself.
  */
 export function Lichterkette({
-  lichter,
+  lichter: roh,
   onOeffne,
   onAbhaken,
   hier,
   info,
   oeffnen = "Zur Aufgabe",
+  probe = false,
 }: {
+  /**
+   * Dev proposal (8. 12.): one straight row, smaller, every point to tick (and un-tick) in a list
+   * below. Ticking is played here, nothing is written: un-ticking does not exist in the core yet.
+   */
+  probe?: boolean;
   lichter: readonly Licht[];
   onOeffne: (id: string) => void;
   /** Left out where a point cannot be ticked by hand (a whole week). */
@@ -117,8 +125,13 @@ export function Lichterkette({
       document.removeEventListener("keydown", zu, true);
     };
   }, [legende]);
-  if (lichter.length === 0) return null;
-  const reihen = Math.ceil(lichter.length / JE_REIHE);
+  const [gespielt, setGespielt] = useState<Record<string, boolean>>({});
+  if (roh.length === 0) return null;
+  const lichter = probe ? roh.map((l) => (l.id in gespielt ? { ...l, fertig: gespielt[l.id] } : l)) : roh;
+  const je = probe ? Math.max(2, lichter.length) : JE_REIHE;
+  const ort = (i: number) => ortBei(i, je);
+  const stueck = (i: number) => stueckBei(i, je);
+  const reihen = Math.ceil(lichter.length / je);
   const hoehe = OBEN + (reihen - 1) * REIHE + 60;
   const an = lichter.filter((l) => l.fertig && !l.fest).length;
   const zuTun = lichter.filter((l) => !l.fest).length;
@@ -126,7 +139,7 @@ export function Lichterkette({
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
   const go = g ? ort(gewaehlt) : null;
   return (
-    <figure className="lichterkette" data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
+    <figure className="lichterkette" data-probe={probe || undefined} data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
       <button type="button" className="lk-info" aria-label="Was die Zeichen bedeuten" aria-expanded={legende} onClick={() => setLegende(!legende)}>
         i
       </button>
@@ -147,9 +160,9 @@ export function Lichterkette({
         </ul>
       )}
       {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
-      <div className="lk-flaeche" style={{ width: `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
+      <div className="lk-flaeche" style={{ width: probe ? "min(100%, 760px)" : `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
       <svg viewBox={`0 0 ${B} ${hoehe}`} role="list">
-        <path className="lk-kabel" d={linie(lichter.length)} />
+        <path className="lk-kabel" d={linie(lichter.length, je)} />
         {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
         {lichter.map((l, i) => {
           const v = lichter[i - 1];
@@ -275,6 +288,22 @@ export function Lichterkette({
         </div>
       )}
       </div>
+      {probe && (
+        <ul className="lk-liste">
+          {lichter.map((l) => (
+            <li key={l.id} style={l.farbe ? { color: l.farbe } : undefined} data-fest={l.fest ? "" : undefined}>
+              <label>
+                {l.fest ? <span aria-hidden="true">★</span> : <input type="checkbox" checked={l.fertig} onChange={() => setGespielt({ ...gespielt, [l.id]: !l.fertig })} />}
+                <span>
+                  {l.fach && <b>{l.fach} · </b>}
+                  {l.titel}
+                  {l.fest && ` · ${l.fest}`}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
       <figcaption className="klein gedaempft">
         {an} von {zuTun} geschafft
       </figcaption>
