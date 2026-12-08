@@ -950,13 +950,20 @@ body > .spiel-plan,
   font-weight: 400;
   color: var(--due);
 }
-.ende-zu {
+.lektion-fenster .ende-zu {
   flex: none;
+  display: inline-grid;
+  place-items: center;
   width: 34px;
   height: 34px;
-  min-height: 0;
+  min-height: 34px;
   padding: 0;
+  line-height: 0;
   border-radius: 8px;
+}
+.ende-zu > * {
+  display: block;
+  margin: 0;
 }
 .ende-teil {
   display: flex;
