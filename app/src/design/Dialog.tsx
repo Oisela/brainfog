@@ -144,8 +144,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
   }, []);
 
   // The stored size goes on as inline style, which beats the CSS default but not min/max, so a smaller
-  // screen still clamps it. Only a size that differs from the one on opening is written, so opening
-  // alone never pins today's default.
+  // screen still clamps it. Only a size he drags to is written, so opening alone never pins today's default.
   useEffect(() => {
     const container = dialogRef.current;
     if (!groesseMerken || !container) return;
@@ -155,18 +154,28 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       container.style.width = `${w}px`;
       container.style.height = `${h}px`;
     }
-    if (typeof ResizeObserver === "undefined") return;
-    let zuletzt = "";
-    const beobachter = new ResizeObserver(() => {
-      const { offsetWidth: b, offsetHeight: hoehe } = container;
+    // Only what he drags at the grip counts: a window as tall as its content grows by itself, and
+    // that must not pin it (NO3). The grip is the dialog's own corner, so the press lands on it.
+    let vorher: string | null = null;
+    const masse = () => `${container.offsetWidth}x${container.offsetHeight}`;
+    const runter = (e: Event) => {
+      if (e.target === container) vorher = masse();
+    };
+    const hoch = () => {
+      if (vorher === null) return;
+      const jetzt = masse();
       // Hidden (put away) measures 0 × 0: nothing he dragged.
-      if (b === 0 || hoehe === 0) return;
-      const jetzt = `${b}x${hoehe}`;
-      if (zuletzt && jetzt !== zuletzt) schreib(key, jetzt);
-      zuletzt = jetzt;
-    });
-    beobachter.observe(container);
-    return () => beobachter.disconnect();
+      if (jetzt !== vorher && container.offsetWidth > 0 && container.offsetHeight > 0) schreib(key, jetzt);
+      vorher = null;
+    };
+    container.addEventListener("pointerdown", runter);
+    window.addEventListener("pointerup", hoch);
+    window.addEventListener("pointercancel", hoch);
+    return () => {
+      container.removeEventListener("pointerdown", runter);
+      window.removeEventListener("pointerup", hoch);
+      window.removeEventListener("pointercancel", hoch);
+    };
   }, [groesseMerken]);
 
   // Window key listener: capture phase prevents background handlers from consuming Esc or keys.

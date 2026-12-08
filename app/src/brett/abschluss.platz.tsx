@@ -356,12 +356,12 @@ function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }
                       <div className="ende-rueck">
                         <label>
                           Frage
-                          <textarea aria-label={`Frage der Karte ${i + 1}`} rows={art === "mc" ? 5 : 2} required value={frage}
+                          <textarea aria-label={`Frage der Karte ${i + 1}`} rows={art === "mc" ? 5 : 2} required={keep} value={frage}
                             onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, frage: e.target.value } : k))} />
                         </label>
                         <label>
                           Lösung
-                          <textarea aria-label={`Lösung der Karte ${i + 1}`} rows={2} required value={loesung}
+                          <textarea aria-label={`Lösung der Karte ${i + 1}`} rows={2} required={keep} value={loesung}
                             onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, loesung: e.target.value } : k))} />
                         </label>
                         {warum && <p><Text text={warum} /></p>}
