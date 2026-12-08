@@ -22,6 +22,11 @@ export interface Schritt {
   verlauf: Austausch[];
   frage?: Omit<ChatFrageDaten, "brett">;
   fenster?: Fenster;
+  /**
+   * Where it goes from here, by what he clicks or says: a part of his answer → the name of the step.
+   * `"*"` is every other answer and the button „Weiter“; without it the next step in the list.
+   */
+  wege?: Record<string, string>;
 }
 
 export const SPIEL_BRETT = "spiel-brett";
@@ -78,14 +83,16 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
     { name: "Messen", ansicht: "heute", hinweis: "Vor dem Bauen prüft ein Helfer kurz nach, was du noch weißt. Im eigenen Fenster, der Chat bleibt frei.", dahinter: ["Helfer liest die Quelle und kennt das Thema", "Cortex fragen: was davon sitzt, was ist alt", "Zwei bis drei echte Prüffragen stellen, keine Selbsteinschätzung", "Ergebnis an den Cortex zurückmelden", "Der Tutor-Chat bleibt dabei frei"], verlauf: [t("", "Heute steht Optik an: Polarisation durch Reflexion. Soll ich die Lektion vorbereiten?"), t("Ja, los.", "Ich bereite vor. Zwei kurze Fragen kommen gleich in einem Fenster.")], fenster: "messen" },
     { name: "Bereit", ansicht: "heute", hinweis: "Die Lektion ist fertig gebaut. Du bleibst auf Home, bis du „Los“ drückst.", dahinter: ["Kacheln fertig bauen: kürzester Weg von „kann er“ zu „Ziel“", "Je Kachel Denkfrage und Nachhaken vorbereiten", "Symbol oben leuchtet auf, er bleibt auf Home"], verlauf: [t("Ja, los.", "Ich bereite vor. Zwei kurze Fragen kommen gleich in einem Fenster.")], fenster: "bereit" },
     { name: "Kachel 1", ansicht: "tutor", hinweis: "Der Tutor zeigt eine Kachel und erklärt sie. Mehr ist nicht zu sehen.", brett: brett(LEKTION, K1), dahinter: ["Tutor sagt nur „zeig Kachel 1“, platziert nichts selbst", "Kachel ist fest gebaut, groß, nummeriert"], verlauf: [t("", "Wir fangen bei dem an, was du schon kennst: Brechung. Schau auf Kachel 1.")] },
-    { name: "Denkfrage", ansicht: "tutor", hinweis: "Eine Frage, die hinführt. Sie steht fest über dem Feld, du kannst klicken oder sagen.", brett: brett(LEKTION, K1), dahinter: ["Frage und Antworten kommen aus der Vorbereitung", "Frage bleibt fest über dem Feld, Chat läuft darüber weiter", "Antwort prüfen, bei falsch nachhaken statt auflösen", "Ergebnis je Kachel merken"], verlauf: [t("", "Wir fangen bei dem an, was du schon kennst: Brechung. Schau auf Kachel 1.")], frage: { frage: "spiel-f1", text: "Was denkst du: Was passiert mit dem reflektierten Licht, wenn Reflex und gebrochener Strahl genau senkrecht aufeinander stehen?", optionen: [{ text: "Es wird heller" }, { text: "Ein Teil der Schwingung fehlt darin", erklaerung: "Genau. Welcher Teil, zeigt die nächste Kachel." }, { text: "Es verschwindet ganz" }, { text: "Weiß ich nicht" }] } },
+    { name: "Denkfrage", ansicht: "tutor", hinweis: "Eine Frage, die hinführt. Sie steht fest über dem Feld, du kannst klicken oder sagen.", brett: brett(LEKTION, K1), dahinter: ["Frage und Antworten kommen aus der Vorbereitung", "Frage bleibt fest über dem Feld, Chat läuft darüber weiter", "Antwort prüfen, bei falsch nachhaken statt auflösen", "Ergebnis je Kachel merken"], verlauf: [t("", "Wir fangen bei dem an, was du schon kennst: Brechung. Schau auf Kachel 1.")], frage: { frage: "spiel-f1", text: "Was denkst du: Was passiert mit dem reflektierten Licht, wenn Reflex und gebrochener Strahl genau senkrecht aufeinander stehen?", optionen: [{ text: "Es wird heller" }, { text: "Ein Teil der Schwingung fehlt darin", erklaerung: "Genau. Welcher Teil, zeigt die nächste Kachel." }, { text: "Es verschwindet ganz" }, { text: "Weiß ich nicht" }] }, wege: { "Weiß ich nicht": "Nachhaken", "*": "Kachel 2" } },
+    { name: "Nachhaken", ansicht: "tutor", hinweis: "Abzweig: Du hast „Weiß ich nicht“ gewählt. Der Tutor löst nicht auf, er gibt einen kleineren Schritt.", dahinter: ["„Weiß ich nicht“ ist kein Fehler, wird aber gemerkt", "Kleinere Frage aus der Vorbereitung nehmen, nicht die Lösung sagen"], brett: brett(LEKTION, K1), verlauf: [t("Weiß ich nicht.", "Kein Problem, kleiner Schritt: Licht ist eine Schwingung quer zur Richtung. Kann ein Dipol in seine eigene Schwingungsrichtung abstrahlen?")], frage: { frage: "spiel-f1b", text: "Strahlt ein Dipol in seine eigene Achse?", optionen: [{ text: "Ja" }, { text: "Nein", erklaerung: "Genau, und das nutzt die nächste Kachel." }, { text: "Weiß ich nicht" }] } },
     { name: "Kachel 2", ansicht: "tutor", hinweis: "Die nächste Kachel kommt rechts daneben.", brett: brett(LEKTION, K1, K2), dahinter: ["Nächste Kachel erst nach der Antwort", "Antwort geht in den Cortex-Stand der Kachel"], verlauf: [t("Ein Teil der Schwingung fehlt darin.", "Richtige Richtung. Kachel 2 zeigt, welcher Teil und bei welchem Winkel.")] },
     { name: "Verstehe ich nicht", ansicht: "tutor", hinweis: "Neue Erklärung = neue Version derselben Kachel. Die Nummern oben rechts an der Kachel fehlen noch, die gibt es in der App noch nicht.", brett: brett(LEKTION, K1, K2v3), dahinter: ["Neue Erklärung als neue Version derselben Kachel anlegen", "Versionen zählen (geht in den Abschluss)", "Letzte Version gilt, alte bleiben abrufbar", "Muss schnell gehen: Ziel 2 bis 4 Sekunden"], verlauf: [t("Ich verstehe die Kachel nicht.", "Dann anders, mit den Dipolen im Glas. Das ist jetzt Version 3 von Kachel 2."), t("Jetzt ja.", "Gut, dann bleibt diese Version stehen.")] },
     { name: "Vorwissen fehlt", ansicht: "tutor", hinweis: "Fehlt etwas von früher, bleibt es als kleine Kachel daneben stehen.", brett: brett(LEKTION, K1, K2v3, NEBEN), dahinter: ["Erkennen: Frage gehört nicht zur Kachel, sondern zu Vorwissen", "Kleine Nebenkachel bauen und daneben lassen", "Lücke im Cortex vermerken"], verlauf: [t("Warum hier Tangens?", "Das gehört nicht zur Kachel, aber du brauchst es. Ich lege es daneben.")] },
     { name: "Abschluss", ansicht: "tutor", hinweis: "Ein klarer Schlusspunkt. Der Tutor sieht dasselbe Fenster.", brett: brett(LEKTION, K1, K2v3, NEBEN, K3), dahinter: ["Je Kachel auswerten: sitzt oder nochmal", "Karten vorschlagen (höchstens wenige)", "Cortex aktualisieren", "Sitzung eintragen", "Der Tutor bekommt den Inhalt des Fensters als Daten"], verlauf: [t("", "Geschafft. Kachel 2 hat drei Anläufe gebraucht, die hole ich morgen kurz wieder hoch.")], fenster: "abschluss-lektion" },
   ],
   Übung: [
-    { name: "Ankommen", ansicht: "heute", hinweis: "Vorbereiten, Messen und Bereit laufen wie bei der Lektion.", dahinter: ["Wie Lektion: Blatt lesen, Cortex fragen, nachprüfen", "Je Aufgabe Lösungsweg und Feynman-Punkte vorbereiten"], verlauf: [t("Die Übung.", "Blatt 7 ist vorbereitet. Wir fangen mit Aufgabe 3b an.")] },
+    { name: "Ankommen", ansicht: "heute", hinweis: "Vorbereiten, Messen und Bereit laufen wie bei der Lektion.", dahinter: ["Wie Lektion: Blatt lesen, Cortex fragen, nachprüfen", "Je Aufgabe Lösungsweg und Feynman-Punkte vorbereiten"], verlauf: [t("Die Übung.", "Blatt 7 ist vorbereitet. Wie willst du anfangen?")], frage: { frage: "spiel-u0", text: "Womit anfangen?", optionen: [{ text: "Direkt zur Aufgabe" }, { text: "Erst kurz die Theorie dazu" }] }, wege: { Theorie: "Theorie zuerst", "*": "Aufgabe" } },
+    { name: "Theorie zuerst", ansicht: "tutor", hinweis: "Abzweig: Du hast „Erst die Theorie“ gewählt. Zuerst kommt eine kleine Lektion, die Aufgabe danach daneben.", dahinter: ["Theorie zur Aufgabe ist beim Vorbereiten mitgebaut", "Läuft wie eine kleine Lektion: Kachel, Denkfrage", "Danach dieselbe Aufgabe wie im anderen Weg"], brett: brett(UEBUNG, [...THEORIE.map((e) => ({ ...e, y: (e as { y: number }).y - 50 }) as BrettLiegend)]), verlauf: [t("Erst kurz die Theorie dazu.", "Gut. Zuerst: Was heißt senkrecht und parallel zur Einfallsebene? Schau auf die Kachel.")] },
     { name: "Aufgabe", ansicht: "tutor", hinweis: "Links die Aufgabe, rechts daneben wächst das Lösungsblatt.", brett: brett(UEBUNG, A1), dahinter: ["Aufgabe aus dem Blatt als Kachel", "Lösungsblatt ist vorbereitet, aber noch zugedeckt"], verlauf: [t("", "Lies die Aufgabe. Wie würdest du anfangen?")] },
     { name: "Ansatz", ansicht: "tutor", hinweis: "Kein Ankreuzen: Du sagst deinen Ansatz, der Tutor gibt nur die Richtung.", brett: brett(UEBUNG, A1, A2(1)), dahinter: ["Seinen Ansatz mit dem vorbereiteten Weg vergleichen", "Nur Richtung sagen, nichts vorrechnen", "Passende Zeile im Lösungsblatt aufdecken"], verlauf: [t("Erst den Winkel im Glas, dann Fresnel.", "Richtige Richtung. Der Winkel steht schon auf dem Blatt, rechne weiter.")] },
     { name: "Hänger", ansicht: "tutor", hinweis: "Hilfe geht direkt ins Lösungsblatt: Der Schritt wird dort ausführlich vorgerechnet.", brett: brett(UEBUNG, A1, A2(3)), dahinter: ["Erkennen, an welchem Schritt er hängt", "Diesen Schritt ausführlicher ins Lösungsblatt schreiben", "Vermerken: Schritt mit Hilfe"], verlauf: [t("Bei r_p komme ich nicht weiter.", "Ich rechne den Schritt auf dem Blatt vor. Schau auf die dritte Zeile.")] },
@@ -95,7 +102,7 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
   ],
 };
 
-type Stand = { lauf: string; schritt: number } | null;
+type Stand = { lauf: string; schritt: number; weg?: number[] } | null;
 // Kept over a hot reload, so an edit here does not throw him out of the step he looks at.
 const MERKE = "dev-spiel";
 let stand: Stand = null;
@@ -116,7 +123,7 @@ export const spiel = {
   },
   schritt: (): Schritt | null => (stand ? DURCHLAEUFE[stand.lauf][stand.schritt] : null),
   setze(neu: Stand) {
-    if (neu) neu = { lauf: neu.lauf, schritt: Math.max(0, Math.min(neu.schritt, DURCHLAEUFE[neu.lauf].length - 1)) };
+    if (neu) neu = { ...neu, schritt: Math.max(0, Math.min(neu.schritt, DURCHLAEUFE[neu.lauf].length - 1)) };
     stand = neu;
     try {
       sessionStorage.setItem(MERKE, JSON.stringify(neu));
@@ -126,6 +133,20 @@ export const spiel = {
     for (const fn of hoerer) fn();
     const b = spiel.schritt()?.brett;
     if (b) for (const fn of brettHoerer) fn(b);
+  },
+  /** On from here: by his answer (a click on the real question, a sentence in the real field) or by „Weiter“. */
+  weiter(antwort = "") {
+    if (!stand) return;
+    const liste = DURCHLAEUFE[stand.lauf], wege = liste[stand.schritt].wege ?? {};
+    const ziel = Object.entries(wege).find(([teil]) => teil !== "*" && antwort.includes(teil))?.[1] ?? wege["*"];
+    const n = ziel ? liste.findIndex((s) => s.name === ziel) : stand.schritt + 1;
+    if (n < 0 || n >= liste.length) return;
+    spiel.setze({ lauf: stand.lauf, schritt: n, weg: [...(stand.weg ?? []), stand.schritt] });
+  },
+  /** Back the way he came, not up the list: a branch leads back to where it left. */
+  zurueck() {
+    const weg = stand?.weg ?? [];
+    if (stand && weg.length) spiel.setze({ lauf: stand.lauf, schritt: weg[weg.length - 1], weg: weg.slice(0, -1) });
   },
 };
 

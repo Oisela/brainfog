@@ -82,6 +82,8 @@ export class FreiSteuerung {
 
   /** Dev walk-throughs (dev/spiel): a played talk stands instead of the real one; `null` gives the real one back. */
   private gespielt = false;
+  /** What he sends into the field while a talk is played. */
+  beiGespielt: ((text: string) => void) | null = null;
   spiele(stand: FreiStand | null): void {
     this.gespielt = stand !== null;
     if (stand) this.setze({ stand, frage: null, live: null, karten: [], vorhaben: [], zeile: null, meldung: null });
@@ -110,7 +112,11 @@ export class FreiSteuerung {
   async frage(eingabe: string, kontext: FreiKontext, eigenerRuf?: FreiApi["frage"]): Promise<boolean> {
     const ruf: FreiApi["frage"] = eigenerRuf ?? ((f, k, s) => this.api.frage(f, k, s));
     const frage = eingabe.trim();
-    if (!frage || this.gespielt || this.z.blatt?.art === "liest" || !this.z.stand?.bereit) return false;
+    if (frage && this.gespielt) {
+      this.beiGespielt?.(frage);
+      return true;
+    }
+    if (!frage || this.z.blatt?.art === "liest" || !this.z.stand?.bereit) return false;
     // Sent into a running round (0.6, K3): the shell ends that round, the tutor answers and goes on
     // from there by himself. What plays on the whiteboard stands still until he has answered.
     // A block still plays after its round is over, with the Abo for a long time (test finding 4):

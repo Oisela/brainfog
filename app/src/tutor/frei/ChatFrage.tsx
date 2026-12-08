@@ -4,6 +4,7 @@ import { falscheAntworten, offeneFrage, type OffeneFrage } from "../../brett/blo
 import { chat, type ChatFrageDaten } from "../../brett/chat";
 import { Text } from "../../brett/karten";
 import { abonniereDran, planDran } from "../../brett/lektion";
+import { SPIEL_BRETT, spiel } from "../../dev/spiel/spiel";
 import { useVariante } from "../../dev/Variante";
 
 /** The letter of each answer, as in the design (`rahmen.js::MC`); a question has 2–5 answers. */
@@ -43,6 +44,7 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
 
   const abgeben = async () => {
     if (wahl === null || laeuft) return;
+    if (frage.brett === SPIEL_BRETT) return spiel.weiter(wahl === "weiss-nicht" ? "Weiß ich nicht" : frage.optionen[wahl].text);
     if (wahl !== "weiss-nicht") {
       await waehle(wahl);
       setWahl(null);
@@ -62,6 +64,8 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
 
   const waehle = async (gewaehlt: number) => {
     if (laeuft || daneben.includes(gewaehlt)) return;
+    // Dev walk-through: nothing is logged, his pick only says which way it goes on.
+    if (frage.brett === SPIEL_BRETT) return spiel.weiter(frage.optionen[gewaehlt].text);
     setLaeuft(true);
     try {
       await protokolliere({ art: "wb_frage_beantwortet", brett: frage.brett, frage: frage.frage, gewaehlt });

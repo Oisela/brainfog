@@ -26,19 +26,22 @@ export function SpielLeiste() {
       ))}
       {s && (
         <>
-          <button type="button" className="varianten-knopf" disabled={s.schritt === 0} onClick={() => spiel.setze({ ...s, schritt: s.schritt - 1 })}>
+          <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
             ‹ Zurück
           </button>
           <span className="spiel-wo">
             {s.schritt + 1}/{schritte.length} · {schritte[s.schritt].name}
           </span>
-          <button type="button" className="varianten-knopf" disabled={s.schritt === schritte.length - 1} onClick={() => spiel.setze({ ...s, schritt: s.schritt + 1 })}>
+          <button type="button" className="varianten-knopf" onClick={() => spiel.weiter()}>
             Weiter ›
           </button>
           <button type="button" className="varianten-knopf" onClick={() => spiel.setze(null)}>
             Beenden
           </button>
-          <span className="spiel-hinweis">{schritte[s.schritt].hinweis}</span>
+          <span className="spiel-hinweis">
+            {schritte[s.schritt].hinweis}
+            {schritte[s.schritt].wege && " Hier verzweigt es: Klick die Antwort in der App an."}
+          </span>
           {schritte[s.schritt].dahinter && (
             <span className="spiel-dahinter">
               <strong>Dahinter läuft:</strong> {schritte[s.schritt].dahinter!.join(" · ")}
@@ -50,10 +53,7 @@ export function SpielLeiste() {
   );
 }
 
-const weiter = () => {
-  const s = spiel.zustand();
-  if (s) spiel.setze({ ...s, schritt: s.schritt + 1 });
-};
+const weiter = () => spiel.weiter();
 
 function Zeile({ gut, name, was }: { gut: boolean; name: string; was: string }) {
   return (
@@ -162,6 +162,7 @@ export function SpielWirkung() {
     if (!schritt) return;
     geheZu(schritt.ansicht);
     tutorBrett.setze(schritt.brett ? { art: "brett", brett: SPIEL_BRETT, titel: schritt.brett.titel } : null);
+    freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
     chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
   }, [s]);
