@@ -27,7 +27,10 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
   const [mittel, setMittel] = useState<string[]>(["Taschenrechner"]);
   const [kapitel, setKapitel] = useState<Record<string, string>>({});
   // Played guess of the tutor: the newest old exam is from the same examiner.
-  const alte = dateien.filter((d) => d.art === "altpruefung");
+  // He corrects the tutor's find: which files are old exams, their year, who set them.
+  const [alteNamen, setAlteNamen] = useState(() => dateien.filter((d) => d.art === "altpruefung").map((d) => d.name));
+  const [jahre, setJahre] = useState<Record<string, string>>({});
+  const alte = dateien.filter((d) => alteNamen.includes(d.name));
   const [vonWem, setVonWem] = useState<Record<string, string>>(() => Object.fromEntries(alte.map((d, i) => [d.name, i === 0 ? "gleicher Prof" : "weiß nicht"])));
   const [wichtig, setWichtig] = useState(() => dateien.filter((d) => d.art !== "folien").map((d) => d.name));
 
@@ -49,7 +52,7 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
     .map(([n, wort]) => `${n} ${wort}`);
   const zeilen = [`Ordner gelesen: ${dateien.length} Dateien`, `Einsortiert: ${zahl.join(", ") || "noch nichts erkannt"}`, "Index angelegt, Kapitel und Aufgaben erkannt", `Altprüfungen gefunden: ${alte.length}`];
   const LETZTER = 3;
-  const jahr = (n: string) => n.match(/(?:19|20)\d\d/)?.[0] ?? "Jahr unklar";
+  const jahr = (n: string) => n.match(/(?:19|20)\d\d/)?.[0] ?? "";
   const chips = (werte: string[], wert: string, setze: (w: string) => void) => (
     <div className="cortex-start-chips" role="radiogroup">
       {werte.map((w) => (
@@ -143,18 +146,28 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
           <h3>
             <SymbolBild name="aufgaben" /> Altprüfungen <code>{alte.length} gefunden</code>
           </h3>
-          <p className="klein gedaempft">Vom gleichen Prof und neu zählt am meisten. Der Tutor rät, du stellst richtig.</p>
+          <p className="klein gedaempft">Vom gleichen Prof und neu zählt am meisten. Der Tutor rät, du stellst richtig: Jahr, von wem, und ob es überhaupt eine Altprüfung ist.</p>
           {alte.length === 0 && <p className="klein">In diesem Ordner hat der Tutor keine Altprüfung erkannt. Du kannst später welche dazulegen.</p>}
           <ul className="ende-karten cortex-start-liste">
             {alte.map((d) => (
               <li key={d.name}>
                 <span>
-                  {d.name} <small className="gedaempft">· {jahr(d.name)}</small>
+                  {d.name}
+                  <input className="cortex-start-jahr" aria-label={`Jahr von ${d.name}`} placeholder="Jahr" value={jahre[d.name] ?? jahr(d.name)} onChange={(e) => setJahre({ ...jahre, [d.name]: e.target.value })} />
+                  <button type="button" className="cortex-start-weg" aria-label={`${d.name} ist keine Altprüfung`} title="Ist keine Altprüfung" onClick={() => setAlteNamen(alteNamen.filter((n) => n !== d.name))}>
+                    <SymbolBild name="schliessen" groesse={12} />
+                  </button>
                 </span>
                 {chips(["gleicher Prof", "anderer Prof", "weiß nicht"], vonWem[d.name] ?? "weiß nicht", (w) => setVonWem({ ...vonWem, [d.name]: w }))}
               </li>
             ))}
           </ul>
+          <select className="cortex-start-dazu" aria-label="Weitere Datei als Altprüfung" value="" onChange={(e) => e.target.value && setAlteNamen([...alteNamen, e.target.value])}>
+            <option value="">＋ Der Tutor hat eine übersehen …</option>
+            {dateien.filter((d) => !alteNamen.includes(d.name)).map((d) => (
+              <option key={d.name}>{d.name}</option>
+            ))}
+          </select>
         </section>
       )}
       {schritt === 3 && (
