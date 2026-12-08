@@ -1,0 +1,72 @@
+# Auto-merge without the PC: switches on squash auto-merge for every ready PR of this repo, like the PC
+# timer (Weg B), so nothing waits for the PC to be on. GitHub still merges only once the required
+# statuses (`pruefer`, `fertig`, `namen`) are green; this workflow never merges or sets a status itself.
+#
+# Why a token secret and not GITHUB_TOKEN: a merge done with GITHUB_TOKEN starts no workflows, so CI on
+# main and the release (release.yml, push to main) would never run. AUTO_MERGE_TOKEN is a fine-grained
+# token (Contents and Pull requests: read and write). Without it the job only prints a notice.
+#
+# Safe on a public repo: it never checks out or runs PR code, only lists PRs through the API, and skips
+# drafts and forks. workflow_run runs main's file, so a PR cannot change what runs here.
+# Only PRs into the default branch (whose protection requires the statuses), and only the GraphQL
+# mutation enablePullRequestAutoMerge: `gh pr merge --auto` merges at once when a PR is already clean.
+# A PR that is already clean (all required statuses green) is refused by that mutation; then it is
+# squash-merged with mergePullRequest pinned to the checked head, which is what auto-merge would have done.
+# More repos (same token must reach them): repo variable AUTO_MERGE_WEITERE, e.g. "owner/repo".
+name: auto-merge
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  # Fires as soon as a PR's Namen run starts (opened, pushed, marked ready), like urteil-status.
+  workflow_run:
+    workflows: [Namen]
+    types: [requested]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  einschalten:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Auto-Merge einschalten
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+          REPOS: ${{ github.repository }} ${{ vars.AUTO_MERGE_WEITERE }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::Secret AUTO_MERGE_TOKEN fehlt, nichts eingeschaltet."
+            exit 0
+          fi
+          for repo in $REPOS; do
+            if ! ziel=$(gh api "repos/$repo" --jq .default_branch) ||
+               ! prs=$(gh pr list --repo "$repo" --state open --base "$ziel" --limit 100 \
+                --json id,number,headRefOid,isDraft,autoMergeRequest,isCrossRepository \
+                --jq '.[] | select((.isDraft or .isCrossRepository or .autoMergeRequest != null) | not) | "\(.number) \(.id) \(.headRefOid)"'); then
+              echo "::warning::$repo: PRs nicht lesbar (Token erreicht das Repo nicht?)"
+              continue
+            fi
+            while read -r nr id kopf; do
+              [ -n "$nr" ] || continue
+              if antwort=$(gh api graphql -f id="$id" -f query='mutation($id: ID!) {
+                  enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }' 2>&1); then
+                echo "$repo#$nr: Auto-Merge eingeschaltet"
+              elif grep -q 'clean status' <<<"$antwort"; then
+                if gh api graphql -f id="$id" -f kopf="$kopf" -f query='mutation($id: ID!, $kopf: GitObjectID!) {
+                    mergePullRequest(input: {pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $kopf}) { clientMutationId } }' >/dev/null; then
+                  echo "$repo#$nr: war schon grün, jetzt gemergt"
+                else
+                  echo "::warning::$repo#$nr: schon grün, Merge abgelehnt"
+                fi
+              else
+                echo "::warning::$repo#$nr: Auto-Merge nicht eingeschaltet: $antwort"
+              fi
+            done <<<"$prs"
+          done

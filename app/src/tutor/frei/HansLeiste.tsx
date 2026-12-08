@@ -256,7 +256,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, [spalte, spaltenBreite]);
   const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const zahnradId = useId();
-  const feld = useRef<HTMLInputElement>(null);
+  const feld = useRef<HTMLTextAreaElement>(null);
+  const senden = useRef<HTMLButtonElement>(null);
   const wurzel = useRef<HTMLDivElement>(null);
   const verlaufListe = useRef<HTMLOListElement>(null);
   const antwortTimer = useRef<number | undefined>(undefined);
@@ -799,9 +800,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               {/* Dictation and live mode stand in the field beside the sheet button (3. 12.). */}
               <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={() => feld.current?.form?.requestSubmit()} />
               <Steckplatz platz="links" ansicht={ansicht} />
-              <input
+              <textarea
                 ref={feld}
-                type="text"
+                rows={Math.min(4, eingabe.split("\n").length)}
                 value={eingabe}
                 role="combobox"
                 aria-expanded={liste.length > 0}
@@ -821,7 +822,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   sprachAufnahme.vergissFehler();
                 }}
                 onKeyDown={(e) => {
-                  if (liste.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                    e.preventDefault();
+                    if (!e.repeat) senden.current?.click();
+                  } else if (liste.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
                     e.preventDefault();
                     setWahl((gewaehlt + (e.key === "ArrowDown" ? 1 : -1) + liste.length) % liste.length);
                   } else if (e.key === "Escape") {
@@ -905,6 +910,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 <SymbolBild name={zeigtWeiter ? "weiter" : "pause"} />
               </button>
               <button
+                ref={senden}
                 type="submit"
                 className="hans-senden primaer"
                 data-tat={weiterDran ? "weiter" : "senden"}

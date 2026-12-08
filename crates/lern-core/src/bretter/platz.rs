@@ -131,9 +131,15 @@ pub fn liegt(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Vec<Liegt
 }
 
 /// A text of the tutor is a note, not running text (rule 8): at most [`MAX_MERKSATZ`] characters
-/// outside `$…$`.
+/// outside `$…$`, and never an empty sheet-hint placeholder (T6e).
 pub fn pruefe_merksatz(text: &str) -> Result<(), String> {
-    let n = text.split('$').step_by(2).flat_map(str::chars).count();
+    let sauber = super::ohne_leeren_hinweis(text);
+    if !text.trim().is_empty() && sauber.is_empty() {
+        return Err(
+            "Ein leerer Hinweis („Hinweis vom Blatt: keiner“) gehört nicht aufs Whiteboard.".into(),
+        );
+    }
+    let n = sauber.split('$').step_by(2).flat_map(str::chars).count();
     if n > MAX_MERKSATZ {
         return Err(format!(
             "`text` hat {n} Zeichen; auf dem Whiteboard steht nur ein Merksatz (höchstens {MAX_MERKSATZ}, Formeln in $…$ nicht gezählt). Längeres sagst du im `satz`."
@@ -1095,5 +1101,10 @@ mod tests {
         let formel = format!("Es gilt ${}$ immer.", "\\alpha".repeat(30));
         assert!(pruefe_merksatz(&formel).is_ok());
         assert!(pruefe_merksatz(&"a".repeat(80)).is_ok());
+        // T6e: an empty sheet-hint tile is refused, a note carrying a tool alongside it passes.
+        assert!(pruefe_merksatz("Hinweis vom Blatt: keiner.").is_err());
+        assert!(
+            pruefe_merksatz("Feld durch Leiteroperatoren.\nHinweis vom Blatt: keiner.").is_ok()
+        );
     }
 }

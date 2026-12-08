@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fortschritt, uhr, verlaufZeilen, type LaufStand } from "./fortschritt";
+import { befundAnzeige, fortschritt, uhr, verlaufZeilen, type LaufStand } from "./fortschritt";
 
 const START: LaufStand = {
   quellen: 2,
@@ -126,3 +126,38 @@ describe("was passiert ist, bleibt stehen (LP1, Nachtrag)", () => {
     expect(fertig.every((z) => z.fertig)).toBe(true);
   });
 });
+
+describe("Probe-Befunde ohne rohes LaTeX (T6f)", () => {
+  it("wraps bare LaTeX from erklaer.js in $…$ so KaTeX renders it, including truncated labels", () => {
+    expect(befundAnzeige("Schritt 2: „\\operatorname{Re} z_n …“ überdeckt „E“.")).toBe(
+      "Schritt 2: „$\\operatorname{Re} z_n$ …“ überdeckt „E“.",
+    );
+    expect(befundAnzeige("Schritt 2: „\\operatorname{Re} z_n“ überdeckt „\\operatorname{Im} z_n“.")).toBe(
+      "Schritt 2: „$\\operatorname{Re} z_n$“ überdeckt „$\\operatorname{Im} z_n$“.",
+    );
+    expect(befundAnzeige("Schritt 1: „z_n“ überdeckt „x^2“.")).toBe(
+      "Schritt 1: „$z_n$“ überdeckt „$x^2$“.",
+    );
+  });
+
+  it("replaces broken or mid-command truncated LaTeX and KaTeX errors with plain German words", () => {
+    expect(befundAnzeige("Schritt 2: Text „\\operatorname{Re} z_n = \\frac{1}{2…“ ragt über den Rand der Kachel.")).toBe(
+      "Schritt 2: Text „Formel“ ragt über den Rand der Kachel.",
+    );
+    expect(befundAnzeige("Schritt 3: KaTeX-Fehler in „\\fraq{1}{2}“: KaTeX parse error: Undefined control sequence: \\fraq.")).toBe(
+      "Schritt 3: Formel lässt sich nicht setzen.",
+    );
+    expect(befundAnzeige("KaTeX-Fehler in „\\fraq{1}{2}“: nicht setzbar.")).toBe(
+      "Formel lässt sich nicht setzen.",
+    );
+  });
+
+  it("leaves plain labels, non-math identifiers, and already delimited math untouched", () => {
+    expect(befundAnzeige("„λ“ überdeckt „E“.")).toBe("„λ“ überdeckt „E“.");
+    expect(befundAnzeige("Schritt 1: „mein_label“ überdeckt „Feld E“.")).toBe(
+      "Schritt 1: „mein_label“ überdeckt „Feld E“.",
+    );
+    expect(befundAnzeige("„$\\lambda$“ überdeckt „$E$“.")).toBe("„$\\lambda$“ überdeckt „$E$“.");
+  });
+});
+
