@@ -363,6 +363,52 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     // Plan title with formula also renders with KaTeX in the progress list.
     expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
   });
+
+  it("reports ready chapter points alongside LaTeX titles and probe findings", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = {
+      plan: {
+        titel: "Folgen $z_n$",
+        schritte: [
+          { titel: "Realteil", teile: [] },
+          { titel: "Bruch", teile: [] },
+        ],
+      },
+      gelesen: [],
+      antwort: { text: "" },
+      chat: null,
+      abschnitte: PLAN,
+    };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    befehle.erklaer_stand = (a) => ({
+      plan: a.plan,
+      geplant: a.geplant,
+      bereit: 1,
+      abschnitte: [
+        { punkt: 0, tafel: TAFEL, fragen: 1, probe: "ok", befunde: [], drehbuch: [], bereit: true, spielbar: true },
+        {
+          punkt: 1,
+          tafel: TAFEL2,
+          fragen: 1,
+          probe: "befunde",
+          befunde: [{ schritt: 2, text: "Schritt 2: „\\frac{1}{n}“." }],
+          drehbuch: [],
+          bereit: false,
+          spielbar: true,
+        },
+      ],
+    });
+    const wo = { seite: "start" as const, was: "Folgen" };
+    const key = lektionFenster.oeffne(wo);
+    await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [0] });
+    expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
+    expect(document.querySelector(".lektion-fortschritt p.gedaempft .katex")).not.toBeNull();
+  });
 });
 
 describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
