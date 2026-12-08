@@ -795,7 +795,9 @@ fn formeln(el: &Map<String, Value>) -> Vec<(String, &str)> {
 pub fn pruefe_stelle(stand: &BrettStand, feld: &str, s: &Stelle) -> Result<(), String> {
     let el = liegt(stand, feld, &s.kachel)?;
     let art = el["art"].as_str().unwrap_or_default();
-    if let Some(z) = s.zeile {
+    // T6n: the lines of a solution sheet live in its own file; the core counts them for the order
+    // (`uebung::zeitdruck_weg`), and the app finds line n top to bottom.
+    if let Some(z) = s.zeile.filter(|_| art != "loesungsblatt") {
         match zeilen_von(el) {
             Some(n) if z < n => {}
             Some(n) => {

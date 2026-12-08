@@ -2903,6 +2903,49 @@ pub fn pruefe_zeile(vault: &Vault, brett: &str, herkunft: Herkunft, ersetzt: boo
     }
 }
 
+/// T6n: how the tutor goes through the opened solution, as a lesson's block: one step per line
+/// of the sheet's tile, with the pointer on that line, so it runs with his voice (test 7. 12.: no
+/// pointer under „Zeitdruck“). The numbers are counted by the code, top to bottom over the whole
+/// sheet as the app draws it (`Loesungsblatt.tsx`), never by the model.
+fn zeitdruck_weg(
+    vault: &Vault,
+    brett: &str,
+    b: &crate::loesungsblatt::Loesungsblatt,
+    zeilen: &[&crate::loesungsblatt::Zeile],
+) -> Result<String> {
+    let alle: Vec<crate::Id> = b
+        .abschnitte
+        .iter()
+        .flat_map(|a| a.zeilen.iter().map(|z| z.id))
+        .collect();
+    let nummern: Vec<String> = zeilen
+        .iter()
+        .filter_map(|z| alle.iter().position(|id| *id == z.id))
+        .map(|n| n.to_string())
+        .collect();
+    let ziel = b.id.to_string();
+    let kachel = super::lesen(vault, brett)?
+        .elemente
+        .into_iter()
+        .find_map(|l| {
+            (l.element.get("art").and_then(Value::as_str) == Some("loesungsblatt")
+                && l.element.get("ziel").and_then(Value::as_str) == Some(ziel.as_str()))
+            .then(|| l.element.get("id")?.as_str().map(str::to_string))
+            .flatten()
+        });
+    Ok(match kachel {
+        Some(k) if !nummern.is_empty() => format!(
+            "Ein `brett_block` ohne neue Kachel, je Zeile ein Schritt: `kachel` „{k}“, `zeile` \
+             der Reihe nach {}, ein `satz`, was dort passiert, und `zeiger` `farbe` auf dieselbe \
+             `kachel` und `zeile`, damit der Zeiger mit deiner Stimme läuft.",
+            nummern.join(", ")
+        ),
+        _ => "Sag Zeile für Zeile in einem Satz, was dort passiert, und zeig mit \
+              `loesungsblatt_hinweis` auf die wichtigen Stellen."
+            .to_string(),
+    })
+}
+
 /// „Zeitdruck“ (0.8.21 K2, test point 16): on his word only, the whole solution of the task at
 /// once in his style, without a question or a hint. Every part of the task still open counts
 /// `gezeigt` with `grund` `zeitdruck` (no pressure, only counted), and the exercise goes on at
@@ -2960,18 +3003,15 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
     }
     // LZ1: the prepared solution of the whole task opens at once, and they go through it.
     if let Some(b) = vorab(vault, brett)? {
-        let ids: Vec<crate::Id> = loesung::teil_zeilen(&b, &l, s, t, true)
-            .iter()
-            .filter(|z| z.verdeckt)
-            .map(|z| z.id)
-            .collect();
+        let zeilen = loesung::teil_zeilen(&b, &l, s, t, true);
+        let ids: Vec<crate::Id> = zeilen.iter().filter(|z| z.verdeckt).map(|z| z.id).collect();
+        let weg = zeitdruck_weg(vault, brett, &b, &zeilen)?;
         loesung::decke_auf(vault, &b, &ids, Wie::Zeitdruck, jetzt)?;
         let a = format!(
             "Zeitdruck: Die ganze Lösung von {punkt} bis zum Ende der Aufgabe steht jetzt offen \
-             auf dem Lösungsblatt in der Mitte. Geht sie zusammen durch: sag Zeile für Zeile in \
-             einem Satz, was dort passiert, und zeig mit `loesungsblatt_hinweis` auf die \
-             wichtigen Stellen. Schreib keine zweite Lösung, keine Kachel `rechnung` und keine \
-             Zeile aufs Blatt. Kein Wort über den Notausgang. ",
+             auf dem Lösungsblatt in der Mitte. Geht sie zusammen durch. {weg} Schreib keine \
+             zweite Lösung, keine Kachel `rechnung` und keine Zeile aufs Blatt. Kein Wort über \
+             den Notausgang. ",
             punkt = punkt_name(&l, s, t),
         );
         return Ok(match naechste {

@@ -158,7 +158,7 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
     await act(async () => root.unmount());
     host.remove();
   });
-  const kisten = new Map([["R", { x: 0, y: 0, b: 650, h: 200 }], ["T", { x: 0, y: 300, b: 300, h: 120 }]]);
+  const kisten = new Map([["R", { x: 0, y: 0, b: 650, h: 200 }], ["T", { x: 0, y: 300, b: 300, h: 120 }], ["L", { x: 0, y: 500, b: 600, h: 200 }]]);
   const zeige = (zeiger: Zeiger[]) =>
     act(async () =>
       root.render(
@@ -175,6 +175,10 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
               </tbody>
             </table>
           </div>
+          <div data-id="L" ref={box(0, 500, 600, 200)}>
+            <div className="lb-zeile" data-zeile="Z-a" ref={box(0, 520, 600, 40)} />
+            <div className="lb-zeile lb-verdeckt" data-zeile="Z-b" ref={box(0, 580, 600, 40)} />
+          </div>
           <Zeichen zeiger={zeiger} kisten={kisten} elemente={[]} dauer={1500} />
         </>,
       ),
@@ -190,6 +194,12 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
     const rahmen = host.querySelector("svg.brett-zeichen rect.rahmen")!;
     expect(Number(rahmen.getAttribute("width"))).toBe(662);
     expect(host.querySelectorAll("svg.brett-zeichen ellipse")).toHaveLength(1);
+  });
+
+  it("finds line n of the solution sheet top to bottom, though its lines carry IDs (T6n, Zeitdruck)", async () => {
+    await zeige([{ art: "farbe", stelle: { kachel: "L", zeile: 1 } }]);
+    const f = host.querySelector("svg.brett-zeichen rect")!;
+    expect([f.getAttribute("y"), f.getAttribute("height")].map(Number)).toEqual([578, 44]);
   });
 
   it("colors only the row of a table it names", async () => {
