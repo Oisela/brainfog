@@ -427,6 +427,17 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
             }
         }
     }
+    // What the sheet gives is never covered (7. 12.): he has it already, so it shows from the start
+    // and no click on „aufdecken“ is spent on it.
+    for a in b
+        .abschnitte
+        .iter_mut()
+        .filter(|a| a.art == AbschnittArt::Gegeben)
+    {
+        for z in &mut a.zeilen {
+            z.verdeckt = false;
+        }
+    }
     Ok(b)
 }
 

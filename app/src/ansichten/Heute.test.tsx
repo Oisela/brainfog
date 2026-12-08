@@ -409,7 +409,9 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     basisZustand();
     mitPlan();
     await zeige();
-    const wochen = [...abschnitt("home-woche").querySelectorAll<HTMLElement>(":scope > .home-woche")];
+    // The list of all weeks stands in the tab „Monat“ (7. 12.); „Woche“ is the line of points alone.
+    await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="reiter-monat"]')!.click());
+    const wochen = [...abschnitt("home-woche").querySelectorAll<HTMLElement>(".home-alle > .home-woche")];
     expect(wochen.map((w) => w.querySelector("h2")!.textContent)).toEqual(["Diese Woche", "Nächste Woche"]);
     const diese = wochen[0];
     expect(diese.classList.contains("home-woche-jetzt")).toBe(true);
@@ -431,7 +433,7 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(wochen[1].textContent).toContain("Mi 16. Check: Kapitel 1 bis 3 durch");
     expect(wochen[1].textContent).toContain("Blatt 9 rechnen");
     // Weeks behind him are folded away, and only the point outside the plan stands in the slim row.
-    expect(abschnitt("home-woche").querySelector("details summary")!.textContent).toBe("Frühere Wochen (1)");
+    expect(abschnitt("home-woche").querySelector(".home-frueher summary")!.textContent).toBe("Frühere Wochen (1)");
     expect(wurzel.querySelector(".home-ausserdem")!.textContent).toBe("Heute außerdemWSP-Vortrag üben");
 
     await act(async () => knopfIn(zellen[1], "Energiefluktuationen").click());

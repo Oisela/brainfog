@@ -347,8 +347,10 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 28px;
+  gap: var(--s-fein);
+  height: 30px;
   min-height: 0;
+  line-height: 1;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -388,8 +390,8 @@ button.home-kal-tag:hover {
   width: 4px;
   height: 4px;
   border-radius: 50%;
+  flex: none;
   background: var(--due);
-  margin-top: -1px;
 }
 .home-kal-tag.hat-pruefung .home-kal-punkt,
 .home-kal-tag.ist-gewaehlt .home-kal-punkt {
@@ -469,4 +471,10 @@ button.home-kal-tag:hover {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
+}
+/* The tab „Woche“ (7. 12.): only the line of the week, no frame around it. */
+.home-woche-kette {
+  border: 0;
+  background: none;
+  padding: 0;
 }

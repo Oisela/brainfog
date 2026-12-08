@@ -47,29 +47,39 @@ describe("Kopfzeile", () => {
 
   it("shows where a preparation stands; a click goes to Tutor and brings its window back (4. 12.)", async () => {
     await zeige("heute");
-    expect(ziel.querySelector(".kopf-lauf")).toBeNull();
+    expect(ziel.querySelector(".kopf-punkt")).toBeNull();
     act(() => {
       lektionFenster.oeffne({ uebung: true });
       lektionFenster.melde({ was: "Übung", art: "laeuft" });
       lektionFenster.setzeKlein(true);
     });
-    const marke = () => ziel.querySelector<HTMLButtonElement>(".kopf-lauf")!;
-    expect(marke().textContent).toBe("Übung wird vorbereitet");
+    const marke = () => ziel.querySelector<HTMLButtonElement>(".kopf-punkt")!;
+    expect(marke().getAttribute("aria-label")).toBe("Übung 1 wird vorbereitet");
     act(() => lektionFenster.melde({ was: "Übung", art: "bereit" }));
-    expect(marke().textContent).toBe("Übung ist fertig, öffnen");
+    expect(marke().getAttribute("aria-label")).toBe("Übung 1 ist fertig, öffnen");
     // T6f: with sections not all ready it is not „fertig“, it says how many are.
-    act(() => lektionFenster.meldeAbschnitte({ bereit: 3, geplant: 4 }));
-    expect(marke().textContent).toBe("Übung 3 von 4 bereit, öffnen");
-    act(() => lektionFenster.meldeAbschnitte({ bereit: 4, geplant: 4 }));
-    expect(marke().textContent).toBe("Übung ist fertig, öffnen");
+    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2] }));
+    expect([marke().getAttribute("aria-label"), marke().dataset.art]).toEqual(["Übung 1 3 von 4 bereit", "laeuft"]);
+    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2, 3] }));
+    expect(marke().getAttribute("aria-label")).toBe("Übung 1 ist fertig, öffnen");
     act(() => marke().click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(lektionFenster.klein()).toBe(false);
+    // The core numbers its points from zero.
+    const mitLuecke = { geplant: 4, bereitePunkte: [1] };
+    act(() => lektionFenster.meldeAbschnitte(mitLuecke));
+    expect([...ziel.querySelectorAll(".kopf-kapitel[data-bereit]")].map((k) => k.textContent)).toEqual(["2"]);
+    const spaeter = { ...mitLuecke, bereitePunkte: [3] };
+    act(() => lektionFenster.meldeAbschnitte(spaeter));
+    expect([...ziel.querySelectorAll(".kopf-kapitel[data-bereit]")].map((k) => k.textContent)).toEqual(["4"]);
+    act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2, 3] }));
+    // Shown and ready: its chapters, 1 to 4, all ready.
+    expect([...ziel.querySelectorAll(".kopf-kapitel[data-bereit]")].map((k) => k.textContent)).toEqual(["1", "2", "3", "4"]);
     act(() => lektionFenster.leere());
-    expect(ziel.querySelector(".kopf-lauf")).toBeNull();
+    expect(ziel.querySelector(".kopf-punkt")).toBeNull();
   });
 
-  it("lists every preparation as its own chip in the middle, with its steps; a click opens that window (VH2)", async () => {
+  it("shows every preparation as a dot with its number; the one shown and ready opens up with delete and anew (7. 12.)", async () => {
     await zeige("heute");
     let a = "", b = "";
     act(() => {
@@ -79,15 +89,22 @@ describe("Kopfzeile", () => {
       lektionFenster.melde({ was: "Lektion", art: "bereit" }, b, { vid: "B", fertig: 3, gesamt: 3 });
       lektionFenster.setzeKlein(true, b);
     });
-    const marken = [...ziel.querySelectorAll<HTMLButtonElement>(".kopf-mitte .kopf-lauf")];
-    expect(marken.map((m) => m.textContent)).toEqual(["Übung wird vorbereitet (1/3)", "Lektion ist fertig, öffnen"]);
-    expect(marken.map((m) => m.dataset.art)).toEqual(["laeuft", "bereit"]);
-    act(() => marken[1].click());
+    const punkte = [...ziel.querySelectorAll<HTMLButtonElement>(".kopf-mitte > .kopf-punkt")];
+    expect(punkte.map((m) => m.getAttribute("aria-label"))).toEqual(["Übung 1 wird vorbereitet (1/3)", "Lektion 2 ist fertig, öffnen"]);
+    expect(punkte.map((m) => [m.textContent, m.dataset.art])).toEqual([
+      ["1", "laeuft"],
+      ["2", "bereit"],
+    ]);
+    act(() => punkte[1].click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(lektionFenster.klein(b)).toBe(false);
     expect(lektionFenster.klein(a)).toBe(true);
+    const offen = ziel.querySelector(".kopf-aktiv")!;
+    expect([...offen.querySelectorAll("button")].map((k) => k.textContent)).toEqual(["Löschen", "Von vorn", "×"]);
+    act(() => [...offen.querySelectorAll("button")][0].click());
+    expect(lektionFenster.laeufe().map((l) => l.key)).toEqual([a]);
     act(() => lektionFenster.leere());
-    expect(ziel.querySelector(".kopf-lauf")).toBeNull();
+    expect(ziel.querySelector(".kopf-punkt")).toBeNull();
   });
 
   it("carries the app symbol in front of the places (3. 12.)", async () => {

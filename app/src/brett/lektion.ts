@@ -173,10 +173,12 @@ interface Eintrag {
   abschnitte: Abschnitte | null;
 }
 
-type Abschnitte = { bereit: number; geplant: number };
+type Abschnitte = { geplant: number; bereitePunkte: number[] };
 
 /** What the header shows per run (VH2). */
 export interface LaufAnzeige extends FensterLauf {
+  /** Put away: the header shows only its dot (7. 12.). */
+  klein: boolean;
   key: string;
   fertig: number;
   gesamt: number;
@@ -190,7 +192,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, klein: e.klein }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -245,6 +247,13 @@ export const lektionFenster = {
     liste();
     fensterMelde();
   },
+  /** „Von vorn“ in the header (7. 12.): the run goes, a fresh window with the same wish opens. */
+  vonVorn(key: string) {
+    const wo = eintrag(key)?.wo;
+    if (!wo) return;
+    this.schliesse(key);
+    this.oeffne({ ...wo, wieder: undefined });
+  },
   /** Put away while it prepares (4. 12.): it stays mounted and works on, the header brings it back. */
   klein: (key?: string): boolean => eintrag(key)?.klein ?? false,
   setzeKlein(klein: boolean, key?: string) {
@@ -266,10 +275,11 @@ export const lektionFenster = {
       if (fortschritt) Object.assign(e, fortschritt);
     });
   },
-  /** How many sections of the window's lesson are ready (the window counts them, the header says it). */
+  /** The planned and ready sections of this window’s lesson, for the header. */
   meldeAbschnitte(a: Abschnitte | null, key?: string) {
     const e = eintrag(key);
-    if (!e || (e.abschnitte?.bereit === a?.bereit && e.abschnitte?.geplant === a?.geplant)) return;
+    if (!e || (e.abschnitte?.geplant === a?.geplant &&
+      e.abschnitte?.bereitePunkte.join(",") === a?.bereitePunkte.join(","))) return;
     aenderung(key, (x) => (x.abschnitte = a));
   },
   /** For tests only. */

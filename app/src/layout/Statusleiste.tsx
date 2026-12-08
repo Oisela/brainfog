@@ -1,10 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { lektionFenster, plan, type LaufAnzeige } from "../brett/lektion";
 import { halten } from "../brett/halten";
+import { whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
 import { Haken } from "../design/Tinte";
-import { SymbolBild } from "../design/SymbolBild";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
 import { liveModus } from "../sprache/live";
@@ -18,7 +18,7 @@ import { statusPlatz } from "./statusPlatz";
 const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
 
 /** T6f: a lesson ready to start whose sections are not all ready is not „fertig“. */
-const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereit < l.abschnitte.geplant;
+const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
 
 /** A click with the mouse must not leave the focus on the chip (Space belongs to the view). */
 const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
@@ -26,33 +26,75 @@ const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
 };
 
 /**
- * Where the preparations of lessons and exercises stand (VH2): one chip per run, in the look of the
- * update notice. It says "Lektion wird vorbereitet (2/3)", goes green once it is ready, and a click
- * brings its window back on the page Tutor. The window itself can be put away and works on.
+ * Where the preparations of lessons and exercises stand (VH2, 7. 12.): each run is a small round
+ * dot with its number, green once ready. The one whose window is shown is bigger and carries its
+ * chapters (sections, filled once ready), a stop and a close. A click on a dot or a chapter brings
+ * its window back on the page Tutor.
  */
 function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
+  const zeige = (key: string) => (e: { detail: number; currentTarget: HTMLElement }) => {
+    onWaehle("tutor");
+    lektionFenster.setzeKlein(false, key);
+    loseFokus(e);
+  };
   return (
     <>
-      {laeufe.map((lauf) => (
-        <button
-          key={lauf.key}
-          className="kopf-lauf"
-          data-art={lauf.art}
-          title="Fenster öffnen"
-          onClick={(e) => {
-            onWaehle("tutor");
-            lektionFenster.setzeKlein(false, lauf.key);
-            loseFokus(e);
-          }}
-        >
-          {lauf.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : lauf.art === "bereit" && !teilweise(lauf) ? <Haken /> : <SymbolBild name="uhr" />}
-          <span role="status">
-            {lauf.was} {teilweise(lauf) ? `${lauf.abschnitte!.bereit} von ${lauf.abschnitte!.geplant} bereit, öffnen` : LAUF_TEXT[lauf.art]}
-            {lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""}
+      {laeufe.map((lauf, i) => {
+        const art = teilweise(lauf) ? "laeuft" : lauf.art;
+        const text = `${lauf.was} ${i + 1} ${teilweise(lauf) ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} bereit` : LAUF_TEXT[lauf.art]}${
+          lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""
+        }`;
+        // While it prepares the window is up anyway: only the dot (7. 12.). Ready, it opens up with its tools.
+        if (lauf.klein || lauf.art !== "bereit")
+          return (
+            <button
+              key={lauf.key}
+              type="button"
+              className="kopf-punkt"
+              data-art={art}
+              title={text}
+              aria-label={text}
+              onClick={zeige(lauf.key)}
+            >
+              {i + 1}
+            </button>
+          );
+        const kapitel = lauf.abschnitte?.geplant ?? 0;
+        return (
+          <span key={lauf.key} className="kopf-lauf kopf-aktiv" data-art={art} role="group" aria-label={text}>
+            <span className="kopf-punkt" data-art={art} aria-hidden="true">
+              {i + 1}
+            </span>
+            <span role="status">{lauf.was}</span>
+            {Array.from({ length: kapitel }, (_, k) => {
+              const punkt = k + 1;
+              const bereit = lauf.abschnitte?.bereitePunkte.includes(k);
+              return (
+                <button
+                  key={punkt}
+                  type="button"
+                  className="kopf-kapitel"
+                  data-bereit={bereit ? "" : undefined}
+                  title={`Kapitel ${punkt}${bereit ? ", bereit" : ", wird vorbereitet"}`}
+                  onClick={zeige(lauf.key)}
+                >
+                  {punkt}
+                </button>
+              );
+            })}
+            <button type="button" className="kopf-aufnahme-stopp" title="Vorbereitung löschen" onClick={() => lektionFenster.schliesse(lauf.key)}>
+              Löschen
+            </button>
+            <button type="button" className="kopf-aufnahme-stopp" title="Noch einmal von vorn vorbereiten" onClick={() => lektionFenster.vonVorn(lauf.key)}>
+              Von vorn
+            </button>
+            <button type="button" className="kopf-knopf" title="Einklappen, läuft weiter" aria-label="Einklappen" onClick={() => lektionFenster.setzeKlein(true, lauf.key)}>
+              ×
+            </button>
           </span>
-        </button>
-      ))}
+        );
+      })}
     </>
   );
 }
@@ -65,7 +107,32 @@ const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Nächste Kachel berei
  */
 function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const h = useSyncExternalStore(halten.abonniere, halten.zustand);
+  const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
+  const offen = brett?.brett === h?.brett ? brett?.titel : undefined;
+  const fehlerBrett = h?.art === "fehler" && !offen ? h.brett : null;
+  const [gefunden, setGefunden] = useState<{ id: string; titel: string }>();
+  useEffect(() => {
+    if (!fehlerBrett) return;
+    let aus = false;
+    void whiteboardsListe().then((liste) => {
+      const eigenes = liste?.find((eintrag) => eintrag.id === fehlerBrett);
+      if (!aus) setGefunden(eigenes);
+    }, () => {});
+    return () => { aus = true; };
+  }, [fehlerBrett]);
   if (!h) return null;
+  const titel = offen ?? (gefunden?.id === h.brett ? gefunden.titel : undefined);
+  if (h.art === "fehler")
+    return (
+      <span className="kopf-lauf" data-art="wartet" role="group" data-testid="status-halten" title={h.fehler}>
+        <button type="button" className="kopf-knopf" onClick={(e) => { halten.zeige(); onWaehle("tutor"); loseFokus(e); }}>
+          <span role="status">{titel ? `${titel}: abgebrochen` : HALT_TEXT.fehler}</span>
+        </button>
+        <button type="button" className="kopf-knopf" aria-label="Wegnehmen" title="Wegnehmen" onClick={() => halten.verwirf()}>
+          ×
+        </button>
+      </span>
+    );
   return (
     <button
       type="button"

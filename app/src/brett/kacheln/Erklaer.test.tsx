@@ -269,24 +269,24 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     await warte();
     const chip = () => lektionFenster.laeufe()[0];
     expect(chip().art).toBe("bereit");
-    expect(chip().abschnitte).toEqual({ bereit: 0, geplant: 2 });
-    await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [] }));
+    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [{ punkt: 1, bereit: true }] }));
     await warte();
-    expect(chip().abschnitte).toEqual({ bereit: 1, geplant: 2 });
+    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [1] });
   });
 
   it("a count of another plan is not taken: the chip stays at „0 von 2 bereit“", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }, { titel: "Feld", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
     befehle.tutor_lektion_vorbereiten = () => v;
-    befehle.erklaer_stand = () => ({ plan: "01JF0000000000000000ANDERS", geplant: 2, bereit: 2, abschnitte: [] });
+    befehle.erklaer_stand = () => ({ plan: "01JF0000000000000000ANDERS", geplant: 2, bereit: 2, abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true })) });
     const wo = { seite: "start" as const, was: "Gauß" };
     const key = lektionFenster.oeffne(wo);
     await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ bereit: 0, geplant: 2 });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
   });
 
   it("a section count that cannot be read leaves the chip at „0 von 2 bereit“", async () => {
@@ -300,7 +300,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ bereit: 0, geplant: 2 });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
   });
 
   it("renders LaTeX in „Probe mit Befund“ via KaTeX and replaces unrenderable LaTeX with words", async () => {
@@ -364,6 +364,52 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     expect(sichtbar(hinweise[1])).not.toContain("\\fraq");
     // Plan title with formula also renders with KaTeX in the progress list.
     expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
+  });
+
+  it("reports ready chapter points alongside LaTeX titles and probe findings", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    const v = {
+      plan: {
+        titel: "Folgen $z_n$",
+        schritte: [
+          { titel: "Realteil", teile: [] },
+          { titel: "Bruch", teile: [] },
+        ],
+      },
+      gelesen: [],
+      antwort: { text: "" },
+      chat: null,
+      abschnitte: PLAN,
+    };
+    befehle.tutor_lektion_vorbereiten = () => v;
+    befehle.erklaer_stand = (a) => ({
+      plan: a.plan,
+      geplant: a.geplant,
+      bereit: 1,
+      abschnitte: [
+        { punkt: 0, tafel: TAFEL, fragen: 1, probe: "ok", befunde: [], drehbuch: [], bereit: true, spielbar: true },
+        {
+          punkt: 1,
+          tafel: TAFEL2,
+          fragen: 1,
+          probe: "befunde",
+          befunde: [{ schritt: 2, text: "Schritt 2: „\\frac{1}{n}“." }],
+          drehbuch: [],
+          bereit: false,
+          spielbar: true,
+        },
+      ],
+    });
+    const wo = { seite: "start" as const, was: "Folgen" };
+    const key = lektionFenster.oeffne(wo);
+    await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await warte();
+
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [0] });
+    expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
+    expect(document.querySelector(".lektion-fortschritt p.gedaempft .katex")).not.toBeNull();
   });
 });
 

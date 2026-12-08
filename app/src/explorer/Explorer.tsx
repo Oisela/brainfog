@@ -18,6 +18,7 @@ import { MdDatei } from "./MdDatei";
 import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
 import "../ansichten/probepruefung.css";
+import { nochOffen } from "../dev/offen";
 import "./explorer.css";
 
 /** A folder or file of one Datei-Vault. */
@@ -91,7 +92,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [suche, setSuche] = useState("");
   const [aenderung, setAenderung] = useState<Aenderung | null>(null);
   // The already filed file whose kind is being changed.
-  const [artWahl, setArtWahl] = useState<{ kennung: string; art: string } | null>(null);
+  // The right-click menu of a file (7. 12.), like Obsidian's: where it stands and for which file.
+  const [kontext, setKontext] = useState<{ vault: string; d: Datei; x: number; y: number } | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
   const gezogen = useRef<{ vault: string; datei: Datei } | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
@@ -168,6 +170,24 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     document.addEventListener("pointerdown", zu);
     return () => document.removeEventListener("pointerdown", zu);
   }, [zeigeNeu]);
+
+  // The right-click menu closes on a click outside it, on Esc and on scrolling.
+  useEffect(() => {
+    if (!kontext) return;
+    const zu = (e: Event) => {
+      if (e.type === "keydown" && (e as globalThis.KeyboardEvent).key !== "Escape") return;
+      if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".explorer-kontext")) return;
+      setKontext(null);
+    };
+    document.addEventListener("pointerdown", zu, true);
+    document.addEventListener("keydown", zu, true);
+    window.addEventListener("blur", zu);
+    return () => {
+      document.removeEventListener("pointerdown", zu, true);
+      document.removeEventListener("keydown", zu, true);
+      window.removeEventListener("blur", zu);
+    };
+  }, [kontext]);
 
   // The folder "+" menu closes on a click outside it.
   useEffect(() => {
@@ -292,7 +312,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   /** Updates the kind of an already filed file, keeping its Cortex if still valid. */
   function ordneEin(vault: string, d: Datei, art: string, cortex: string | null) {
-    setArtWahl(null);
     if (art === d.art) return;
     void tue(async () => {
       await api.einordnen(vault, d.kennung, art, cortex);
@@ -437,31 +456,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function dateiZeile(vault: string, d: Datei) {
     const name = nameVon(d.pfad);
     const gewaehlt = offen?.vault === vault && offen.datei.kennung === d.kennung;
-    if (artWahl?.kennung === d.kennung) {
-      const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
-      return (
-        <li
-          key={d.kennung}
-          className="explorer-vorschlag"
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            e.stopPropagation();
-            setArtWahl(null);
-          }}
-        >
-          <span className="explorer-vorschlag-name">{name}</span>
-          <span className="explorer-vorschlag-knoepfe">
-            {artAuswahl(name, artWahl.art, (art) => setArtWahl({ ...artWahl, art }))}
-            <button type="button" onClick={() => ordneEin(vault, d, artWahl.art, cortex)}>
-              Speichern
-            </button>
-            <button type="button" onClick={() => setArtWahl(null)}>
-              Abbrechen
-            </button>
-          </span>
-        </li>
-      );
-    }
     return (
       <li key={d.kennung}>
         <div
@@ -469,6 +463,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           data-gewaehlt={gewaehlt ? "" : undefined}
           data-ablage-vault={vault}
           data-ablage-pfad={ordnerVon(d.pfad)}
+          onContextMenu={(e) => {
+            if (!d.da) return;
+            e.preventDefault();
+            setKontext({ vault, d, x: e.clientX, y: e.clientY });
+          }}
         >
           {/* Known, but Drive has not brought it yet: grey, and opening it only says so. */}
           <button
@@ -492,17 +491,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             {!d.da && <span className="gedaempft"> kommt noch</span>}
             {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
           </button>
-          {d.da && d.art && d.art in ARTEN && (
-            <button
-              type="button"
-              className="baum-knopf explorer-plus"
-              aria-label={`Art von ${name} ändern`}
-              title={`Art ändern (${artWort(d.art)})`}
-              onClick={() => setArtWahl({ kennung: d.kennung, art: d.art! })}
-            >
-              <Zeichen name="mehr" />
-            </button>
-          )}
         </div>
       </li>
     );
@@ -556,6 +544,51 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           </span>
         )}
       </li>
+    );
+  }
+
+  /** The right-click menu of a file (7. 12.): open, lesson, exercise, its kind, and what is to come. */
+  function kontextMenue() {
+    if (!kontext) return null;
+    const { vault, d, x, y } = kontext;
+    const tu = (f: () => void) => () => {
+      setKontext(null);
+      f();
+    };
+    const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
+    const ohne = d.cortex ? undefined : "Erst in einen Cortex legen";
+    return (
+      <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${nameVon(d.pfad)}`} style={{ left: x, top: y }}>
+        <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
+          Öffnen
+        </button>
+        <hr />
+        <button type="button" role="menuitem" disabled={!d.cortex} title={ohne} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung }); geheZu("tutor"); })}>
+          <SymbolBild name="buch" /> Lektion erstellen
+        </button>
+        <button type="button" role="menuitem" disabled={!d.cortex} title={ohne} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, uebung: true }); geheZu("tutor"); })}>
+          <SymbolBild name="aufgaben" /> Übung erstellen
+        </button>
+        {d.art && d.art in ARTEN && (
+          <>
+            <hr />
+            <span className="explorer-kontext-titel">Art</span>
+            {Object.entries(ARTEN).map(([k, t]) => (
+              <button key={k} type="button" role="menuitemradio" aria-checked={k === d.art} onClick={tu(() => ordneEin(vault, d, k, cortex))}>
+                <span className="explorer-kontext-haken">{k === d.art ? "✓" : ""}</span>
+                {t}
+              </button>
+            ))}
+          </>
+        )}
+        <hr />
+        <button type="button" role="menuitem" {...nochOffen} onClick={() => setKontext(null)}>
+          Umbenennen
+        </button>
+        <button type="button" role="menuitem" className="explorer-kontext-weg" {...nochOffen} onClick={() => setKontext(null)}>
+          Löschen
+        </button>
+      </div>
     );
   }
 
@@ -827,6 +860,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       </nav>
       <div className="explorer-ziehgriff" aria-label="Breite des Baums anpassen" title="Ziehen, Doppelklick: Standardbreite" {...griff} />
       <div className="explorer-inhalt">{rechts()}</div>
+      {kontextMenue()}
     </div>
   );
 }

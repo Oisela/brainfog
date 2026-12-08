@@ -524,24 +524,23 @@ describe("Explorer", () => {
     await render(a);
     await klick(knopf("T3"));
     expect(knopf("alt.md").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
-    // Unfiled files and app kinds (Lektion, Whiteboard, Applet) have no kind-change button.
-    expect(knopf("Art von Blatt 5.pdf ändern")).toBeUndefined();
+    // 7. 12.: the kind changes in the right-click menu; unfiled files and app kinds have no kinds there.
+    const menue = async (name: string) => {
+      await act(async () => {
+        knopf(name).closest(".baum-zeile")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+      });
+      return wurzel.querySelector<HTMLElement>(".explorer-kontext")!;
+    };
+    const arten = (m: HTMLElement) => [...m.querySelectorAll("[role=menuitemradio]")].map((o) => o.textContent);
+    expect(arten(await menue("Blatt 5.pdf"))).toEqual([]);
     await klick(knopf("Lektionen"));
-    await klick(knopf("Whiteboards"));
-    await klick(knopf("Applets"));
-    expect(knopf("Art von intro.md ändern")).toBeUndefined();
-    expect(knopf("Art von skizze.json ändern")).toBeUndefined();
-    expect(knopf("Art von welle.html ändern")).toBeUndefined();
+    expect(arten(await menue("intro.md"))).toEqual([]);
 
-    await klick(knopf("Art von alt.md ändern"));
-    const wahl = wurzel.querySelector("[aria-label='Art von alt.md']") as HTMLSelectElement;
-    expect([...wahl.options].map((o) => o.textContent)).toEqual(["Skript", "Übung", "Prüfung", "Notiz", "Buch", "Sonstiges"]);
-    await act(async () => {
-      wahl.value = "skript";
-      wahl.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await klick(knopf("Speichern"));
+    const m = await menue("alt.md");
+    expect(arten(m)).toEqual(["Skript", "Übung", "Prüfung", "✓Notiz", "Buch", "Sonstiges"]);
+    await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")][0]);
     expect(a.einordnen).toHaveBeenCalledWith("a", "id-T3/alt.md", "skript", "T3");
+    expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
     expect(knopf("alt.md").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
   });
 

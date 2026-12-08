@@ -5,11 +5,12 @@
 # UI aus dem Entwicklermodus 3./4. 12., Umstellung auf Tokens: Issue #1315 (Rest: einzelne 1-, 3- und 5-px-Abstände, Sternbild und Gehirn mit festen dunklen Farben, rgba(220,50,50) in den Einstellungen)
 farben_hex=33
 farben_rgb=12
-abstaende_px=72
+abstaende_px=71
 schriftgroessen_px=18
 z_index=0
 outline_none=14
 transition_all=0
 # 9: der schwebende Hinweis der Bühne (buehne/buehne.css, D11: Platz in --ecke-rechts, geprüft in layout/ecke.test.ts)
 # 10: der getragene PDF-Ausschnitt (ansichten/probepruefung.css .pdf-getragen, A8) folgt dem Zeiger aus der Seitenleiste aufs Whiteboard, in Fensterkoordinaten
-position_fixed=10
+# 11: Rechtsklick-Menü im Explorer (explorer/explorer.css .explorer-kontext, 7. 12.) öffnet am Mauszeiger in Fensterkoordinaten
+position_fixed=11

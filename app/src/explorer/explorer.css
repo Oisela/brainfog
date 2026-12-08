@@ -687,3 +687,27 @@
   min-height: 26px;
   border-radius: 4px;
 }
+/* The right-click menu of a file (7. 12.): at the pointer, like Obsidian's, no dots on the row. */
+.explorer-kontext {
+  position: fixed;
+  right: auto;
+  min-width: 180px;
+}
+.explorer-kontext hr {
+  width: 100%;
+  margin: var(--s-fein) 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+.explorer-kontext-titel {
+  padding: var(--s-fein) var(--s2) 0;
+  color: var(--muted);
+  font-size: calc(var(--t-xs) - var(--s-fein));
+}
+.explorer-kontext-haken {
+  width: 1em;
+  color: var(--accent);
+}
+.explorer-kontext > button.explorer-kontext-weg {
+  color: var(--due);
+}

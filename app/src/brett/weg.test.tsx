@@ -166,7 +166,7 @@ describe("Weg der Lektion (KW2)", () => {
 
   it("puts the place in the script in the menu row beside „Von hier weiter“ and opens the PDF on a click (T6l)", async () => {
     await zeige(PLAN);
-    const knopf = box.querySelector<HTMLButtonElement>(".weg-skript")!;
+    const knopf = box.querySelector<HTMLButtonElement>(".weg-menue .weg-skript")!;
     expect(knopf.textContent).toBe("Skriptum S. 41");
     // Not below the tile's left corner, where the next tile's number and title sit.
     const menue = knopf.closest(".weg-menue")!;

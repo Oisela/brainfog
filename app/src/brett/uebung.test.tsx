@@ -129,7 +129,9 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
     expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Übung starten");
-    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false, true]);
+    // 7. 12.: the chosen sheet stands on top, the list below holds only the others.
+    expect(document.querySelector('[aria-label="Ausgewählt"]')?.textContent).toContain("Übungsblatt 5");
+    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false]);
 
     await klick("Weiter");
     // Page two: only tasks 1 and 3, the theory first, "nur zeigen".
@@ -261,6 +263,10 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
         <span data-platz="rechts">
           <Steckplatz platz="rechts" ansicht="tutor" />
         </span>
+        {/* WL1: Zeitdruck and Von vorn sit in the whiteboard's head. */}
+        <span data-platz="kopf">
+          <Steckplatz platz="kopf" brett="B1" />
+        </span>
       </>
     );
   }
@@ -282,7 +288,8 @@ describe("Hilfe, Theorie und eine Zeile antippen (0.7, A7, test points 33–35)"
     expect(document.querySelector('[data-platz="feld"]')?.textContent).toBe("");
     expect(document.querySelector('[data-platz="knoepfe"]')?.textContent).toBe("");
     expect(document.querySelector('[data-platz="loesung"]')?.textContent).toBe("HilfeTheorie");
-    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("ZeitdruckVon vorn");
+    expect(document.querySelector('[data-platz="rechts"]')?.textContent).toBe("");
+    expect(document.querySelector('[data-platz="kopf"]')?.textContent).toContain("ZeitdruckVon vorn");
     await klick("Hilfe");
     expect(aufrufe("tutor_uebung_hilfe")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     await klick("Theorie");
@@ -411,7 +418,9 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ datei: "D5", cortex: "T3", uebung: true });
     expect([...document.querySelectorAll('[role="dialog"]')].map((d) => d.getAttribute("aria-label"))).toEqual(["Übung starten"]);
-    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false, true]);
+    // 7. 12.: the chosen sheet stands on top, the list below holds only the others.
+    expect(document.querySelector('[aria-label="Ausgewählt"]')?.textContent).toContain("Übungsblatt 5");
+    expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false]);
 
     // Closed without Go: the same line does not open it again.
     await act(async () => knopf("×").click());
@@ -602,6 +611,10 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
         <span data-platz="rechts">
           <Steckplatz platz="rechts" ansicht="tutor" />
         </span>
+        {/* WL1: Zeitdruck and Von vorn sit in the whiteboard's head. */}
+        <span data-platz="kopf">
+          <Steckplatz platz="kopf" brett="B1" />
+        </span>
       </>
     );
   }
@@ -719,7 +732,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     befehle.tutor_uebung_zeitdruck = () => ergebnis("Die ganze Lösung: …");
     await zeige([schritt(), gelesen]);
     const z = knopf("Zeitdruck");
-    expect(z.closest('[data-platz="rechts"]')).not.toBeNull();
+    expect(z.closest('[data-platz="kopf"]')).not.toBeNull();
     expect(z.className).toContain("hans-knopf-leise");
     await klick("Zeitdruck");
     expect(aufrufe("tutor_uebung_zeitdruck")).toEqual([expect.objectContaining({ brett: "B1", kontext: expect.objectContaining({ brett: expect.objectContaining({ id: "B1" }) }) })]);

@@ -22,6 +22,16 @@ export function UebungKopf(_: Plaetze["kopf"]) {
   return <UebungKette />;
 }
 
+/** WL1 (7. 12.): what belongs to the exercise sits on the whiteboard's head, not in the tutor's bar. */
+export function UebungKopfKnoepfe(_: Plaetze["kopf"]) {
+  return (
+    <>
+      <UebungZeitdruck ansicht="tutor" />
+      <UebungVonVorn ansicht="tutor" />
+    </>
+  );
+}
+
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
 
 /** The same for a board the tile or the cover itself names (UK1): no page check, the tile lies on the board. */
@@ -401,5 +411,4 @@ fuelle("knoepfe", UebungErklaeren, -1);
 fuelle("knoepfe", UebungZumBlatt, 1);
 fuelle("marke", UebungPdf);
 fuelle("loesung", UebungTheorie, 2);
-fuelle("rechts", UebungZeitdruck, 1);
-fuelle("rechts", UebungVonVorn, 2);
+fuelle("kopf", UebungKopfKnoepfe, 2);

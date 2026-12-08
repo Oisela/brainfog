@@ -63,7 +63,7 @@ export function Heute() {
   const [abendOffen, setAbendOffen] = useState(false);
   // Calm "Bis morgen" screen only right after finishing Check-out; restarting the app lets you back in (4. 12.).
   const [inRuhe, setInRuhe] = useState(false);
-  const [reiter, setReiter] = useState<"heute" | "plan">("heute");
+  const [reiter, setReiter] = useState<"heute" | "monat" | "plan">("heute");
   // Test-vault preview trigger from TestvaultRahmen: lets the user open Check-in / Check-out anytime.
   const liesTestTag = (): "checkin" | "checkout" | null => {
     if (!vault.test) return null;
@@ -180,9 +180,9 @@ export function Heute() {
           )}
         </div>
         <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
-          {(["heute", "plan"] as const).map((r) => (
+          {(["heute", "monat", "plan"] as const).map((r) => (
             <button key={r} type="button" role="tab" data-testid={`reiter-${r}`} aria-selected={reiter === r} onClick={() => setReiter(r)}>
-              {r === "heute" ? "Geplant" : "Warum so"}
+              {r === "heute" ? "Woche" : r === "monat" ? "Jahresplanung" : "Planungsinfo"}
             </button>
           ))}
         </div>
@@ -260,6 +260,7 @@ export function Heute() {
       karten={karten}
       vorschlaege={vorschlaege}
       onPlan={() => setReiter("plan")}
+      ansicht={reiter === "monat" ? "monat" : "woche"}
       onGeaendert={async () => setHeute(await heuteLaden())}
     />,
   );

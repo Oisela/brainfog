@@ -341,6 +341,37 @@ fn diverging_replacements_from_two_devices_never_go_back_to_an_older_version() {
     );
 }
 
+/// 7. 12.: what is given is open from the start, even if the preparation covered it.
+#[test]
+fn given_lines_are_never_covered() {
+    let (_d, v) = vault();
+    let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap();
+    let b = anlegen_vorbereitet(
+        &v,
+        "Blatt 5",
+        brett.id.parse().unwrap(),
+        Sprache::De,
+        None,
+        None,
+        vec![Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Gegeben,
+            aufgabe: Some("1".into()),
+            teil: None,
+            titel: None,
+            zeilen: vec![Zeile {
+                id: Id::new(),
+                fassung: formel("$d = 1$", Herkunft::Vorbereitet),
+                vorher: Vec::new(),
+                schicht: Some(Schicht::Ansatz),
+                verdeckt: true,
+            }],
+        }],
+    )
+    .unwrap();
+    assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+}
+
 /// LZ1: a prepared sheet is uncovered line by line, logged, and a lost file version still has
 /// the lines open that the log uncovered.
 #[test]
