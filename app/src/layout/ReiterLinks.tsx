@@ -73,6 +73,11 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
         </button>
       ))}
+      {/* Schreiben left the header (NO1); until the coach lives in Dateien (piece 10) its assignments
+          and „Üben“ are reached from here. */}
+      <button type="button" className="reiter-ort" title="Schreiben" aria-label="Schreiben" aria-current={aktiv === "schreiben" ? "page" : undefined} onClick={() => onWaehle("schreiben")}>
+        <SymbolBild name="text" />
+      </button>
       {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
       <button type="button" className="reiter-ort" title="Feedback (Strg+Umschalt+M)" aria-label="Feedback" onClick={() => fordereFeedbackAn()}>
         <SymbolBild name="feedback" />

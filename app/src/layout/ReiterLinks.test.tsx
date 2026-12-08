@@ -62,6 +62,9 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(knopf("Feedback")).not.toBeNull();
     await act(async () => knopf("Einstellungen").click());
     expect(onWaehle).toHaveBeenCalledWith("einstellungen");
+    // Schreiben is out of the header; its assignments stay reachable from the rail.
+    await act(async () => knopf("Schreiben").click());
+    expect(onWaehle).toHaveBeenCalledWith("schreiben");
     await act(async () => knopf("Verlauf einklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await zeige("dateien");
