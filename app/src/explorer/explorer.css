@@ -583,3 +583,7 @@
   bottom: 0;
   z-index: 1;
 }
+/* Under the pointer no accent ring, only the shimmer; the ring stays for the keyboard. */
+.explorer .baum-knopf:hover:not(:focus-visible) {
+  outline: none;
+}
