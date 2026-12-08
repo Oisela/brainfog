@@ -497,3 +497,15 @@
 .shell:has(> .reiter-links) .kopf-orte[aria-label="Lernen"] > :is(.ort[aria-label="Tafel"], .ort-gruppe) {
   order: 9;
 }
+
+/* 8. 12.: the moon for „Schluss für heute“ beside the timer, feedback down at the settings. */
+.kopf-mond {
+  display: none;
+}
+.shell:has(> .reiter-links) .kopf-mond {
+  display: inline-flex;
+}
+.shell:has(> .reiter-links) .kopf-rechts > .kopf-knopf[aria-label="Feedback"],
+.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] {
+  display: none;
+}

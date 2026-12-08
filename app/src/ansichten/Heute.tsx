@@ -61,6 +61,12 @@ export function Heute() {
   const [karten, setKarten] = useState(0);
   const [vorschlaege, setVorschlaege] = useState(0);
   const [abendOffen, setAbendOffen] = useState(false);
+  // Dev proposal (8. 12.): the moon in the header asks for the evening from anywhere.
+  useEffect(() => {
+    const auf = () => setAbendOffen(true);
+    window.addEventListener("lern-schluss", auf);
+    return () => window.removeEventListener("lern-schluss", auf);
+  }, []);
   // Calm "Bis morgen" screen only right after finishing Check-out; restarting the app lets you back in (4. 12.).
   const [inRuhe, setInRuhe] = useState(false);
   const [reiter, setReiter] = useState<"heute" | "monat" | "plan">("heute");
@@ -268,33 +274,12 @@ export function Heute() {
   );
 }
 
-/** The time as a small round clock with its hands, the digits below. */
+/** The time, digits only, in the book's serif. */
 function HomeUhr() {
   const [jetzt, setJetzt] = useState(() => new Date());
   useEffect(() => {
-    const t = setInterval(() => setJetzt(new Date()), 1000);
+    const t = setInterval(() => setJetzt(new Date()), 10_000);
     return () => clearInterval(t);
   }, []);
-  const zeiger = (anteil: number, laenge: number) => {
-    const w = anteil * 2 * Math.PI - Math.PI / 2;
-    return { x2: 24 + laenge * Math.cos(w), y2: 24 + laenge * Math.sin(w) };
-  };
-  const m = jetzt.getMinutes() + jetzt.getSeconds() / 60;
-  return (
-    <div className="home-uhr" aria-label={`Es ist ${jetzt.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}`}>
-      <svg viewBox="0 0 48 48" width={52} height={52} aria-hidden="true">
-        <circle cx="24" cy="24" r="21" className="home-uhr-rand" />
-        {Array.from({ length: 12 }, (_, i) => {
-          const a = zeiger(i / 12, 18);
-          const b = zeiger(i / 12, i % 3 ? 19.5 : 21);
-          return <line key={i} x1={a.x2} y1={a.y2} x2={b.x2} y2={b.y2} className="home-uhr-strich" />;
-        })}
-        <line x1="24" y1="24" {...zeiger((jetzt.getHours() % 12) / 12 + m / 720, 10)} className="home-uhr-stunde" />
-        <line x1="24" y1="24" {...zeiger(m / 60, 15)} className="home-uhr-minute" />
-        <line x1="24" y1="24" {...zeiger(jetzt.getSeconds() / 60, 17)} className="home-uhr-sekunde" />
-        <circle cx="24" cy="24" r="1.6" className="home-uhr-mitte" />
-      </svg>
-      <span>{jetzt.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}</span>
-    </div>
-  );
+  return <div className="home-uhr">{jetzt.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}</div>;
 }

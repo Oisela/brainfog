@@ -685,3 +685,70 @@ details[open] > summary > .spiel-pfeil {
   margin-top: auto;
   justify-content: flex-end;
 }
+
+/* 8. 12., fifth pass: the real PDF tile as its own column, the tutor's pointer, cards he picks. */
+.spiel-pdf {
+  position: relative;
+  height: 820px;
+}
+.spiel-pdf .kachel-datei {
+  display: none;
+}
+.spiel-zeiger {
+  position: absolute;
+  left: 30%;
+  top: 30%;
+  font-size: 22px;
+  color: var(--accent);
+  transform: rotate(-135deg);
+  pointer-events: none;
+  animation: spiel-zeiger 6s ease-in-out infinite;
+}
+@keyframes spiel-zeiger {
+  0%,
+  15% {
+    left: 70%;
+    top: 12%;
+  }
+  40%,
+  70% {
+    left: 22%;
+    top: 42%;
+  }
+  100% {
+    left: 70%;
+    top: 12%;
+  }
+}
+.spiel-karte {
+  display: block;
+}
+.spiel-karte[data-nimm] {
+  border-color: var(--ok);
+}
+.spiel-karte-kopf {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.spiel-karte-ganz {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s2);
+  justify-items: end;
+}
+.spiel-karte-seite {
+  width: 100%;
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+  text-align: center;
+}

@@ -5,6 +5,8 @@ import { lektionFenster } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { tafelReiter } from "../../buehne/tafelReiter";
 import { BrettFlaeche } from "../../brett/BrettFlaeche";
+import { PdfKachel } from "../../brett/kacheln/Pdf";
+import { explorerApi } from "../../explorer/api";
 import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../../brett/kacheln/Loesungsblatt";
 import { Dialog } from "../../design/Dialog";
 import { SymbolBild } from "../../design/SymbolBild";
@@ -259,10 +261,7 @@ function EineKachel({ k }: { k: Kachel }) {
       </header>
       {k.seite ? (
         // Played: the page of the main script, as the PDF view beside the task would show it.
-        <div className="spiel-kachel-rumpf spiel-skript">
-          <p className="spiel-skript-kopf">Optik · Hauptskriptum · S. {k.seite}</p>
-          <Markdown text={k.versionen[0]} />
-        </div>
+        <SkriptPdf k={k} />
       ) : k.tafel ? (
         // The same board as everywhere, as a tile.
         <div className="spiel-kachel-tafel">
@@ -299,6 +298,44 @@ function EineKachel({ k }: { k: Kachel }) {
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * The page of the main script as the board's real PDF tile (click in: the wheel turns its pages;
+ * click beside it: the board again). Played: it takes the first script PDF of the test vault; the
+ * tutor's pointer moves over it.
+ */
+function SkriptPdf({ k }: { k: Kachel }) {
+  const [ziel, setZiel] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let da = true;
+    (async () => {
+      for (const v of (await explorerApi.vaults()).filter((v) => v.pfad)) {
+        const pdfs = (await explorerApi.baum(v.id)).dateien.filter((d) => d.da && d.pfad.toLowerCase().endsWith(".pdf"));
+        const d = pdfs.find((d) => d.art === "skript") ?? pdfs[0];
+        if (d) return da && setZiel(d.kennung);
+      }
+      if (da) setZiel(null);
+    })().catch(() => da && setZiel(null));
+    return () => {
+      da = false;
+    };
+  }, []);
+  if (!ziel)
+    return (
+      <div className="spiel-kachel-rumpf spiel-skript">
+        <p className="spiel-skript-kopf">Optik · Hauptskriptum · S. {k.seite}</p>
+        <Markdown text={k.versionen[0]} />
+      </div>
+    );
+  return (
+    <div className="spiel-pdf">
+      <PdfKachel el={{ id: "spiel-pdf", art: "pdf", ziel, x: 0, y: 0, b: 0, h: 0 }} style={{ position: "relative", width: "100%", height: "100%" }} />
+      <span className="spiel-zeiger" aria-hidden="true">
+        ➤
+      </span>
+    </div>
   );
 }
 
@@ -363,7 +400,8 @@ function Zeile({ gut, name, was }: { gut: boolean; name: string; was: string }) 
 function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (zu: boolean) => void }) {
   const [wahl, setWahl] = useState<number | null>(null);
   const [abgegeben, setAbgegeben] = useState(false);
-  const [weg, setWeg] = useState<string[]>([]);
+  const [nimm, setNimm] = useState<string[]>([]);
+  const [auf, setAuf] = useState<string | null>(null);
   // After every hook: a closed window must not change how many hooks run (that crashed the whole app).
   if (zu) return null;
   const rahmen = (titel: string, inhalt: React.ReactNode, knopf: string, tu: () => void = weiter) => (
@@ -445,22 +483,34 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
           </>
         )}
       </ul>
-      <details className="spiel-mehr">
+      <details className="spiel-mehr" open>
         <summary>
-          <SymbolBild name="kopieren" /> {lektion ? "3 neue Karten" : "1 neue Karte"}
+          <SymbolBild name="kopieren" /> {lektion ? 3 : 1} {lektion ? "Karten" : "Karte"} vorgeschlagen · {nimm.length} gewählt
         </summary>
+        {/* Nothing is made by itself: he opens a card, sees it as it will be, and takes it or not. */}
         <ul className="spiel-liste">
           {(lektion
-            ? ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Wie hängen θ_B und β zusammen?", "Was macht ein Polfilter mit einem Reflex auf Wasser?"]
-            : ["Senkrecht und parallel unterscheiden"]
-          )
-            .filter((k) => !weg.includes(k))
-            .map((k) => (
-            <li key={k} className="spiel-karte">
-              <span>{k}</span>
-              <button type="button" className="mit-symbol" aria-label="Karte löschen" title="Karte löschen" onClick={() => setWeg([...weg, k])}>
-                <SymbolBild name="papierkorb" />
+            ? [
+                ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Der Dipol im Glas schwingt genau in Richtung des Reflexes, und in seine eigene Achse strahlt er nicht."],
+                ["Wie hängen θ_B und β zusammen?", "Reflektierter und gebrochener Strahl stehen senkrecht: θ_B + β = 90°."],
+                ["Was macht ein Polfilter mit einem Reflex auf Wasser?", "Der Reflex ist nahe dem Brewster-Winkel fast ganz polarisiert, der Filter quer dazu nimmt ihn weg."],
+              ]
+            : [["Senkrecht und parallel unterscheiden", "Senkrecht: E-Feld quer zur Einfallsebene. Parallel: E-Feld in der Einfallsebene."]]
+          ).map(([vorn, hinten]) => (
+            <li key={vorn} className="spiel-karte" data-nimm={nimm.includes(vorn) ? "" : undefined}>
+              <button type="button" className="spiel-karte-kopf" aria-expanded={auf === vorn} onClick={() => setAuf(auf === vorn ? null : vorn)}>
+                <span>{vorn}</span>
+                {nimm.includes(vorn) && <span className="spiel-gut">✓ gewählt</span>}
               </button>
+              {auf === vorn && (
+                <div className="spiel-karte-ganz">
+                  <p className="spiel-karte-seite">{vorn}</p>
+                  <p className="spiel-karte-seite">{hinten}</p>
+                  <button type="button" className={nimm.includes(vorn) ? undefined : "primaer"} onClick={() => setNimm(nimm.includes(vorn) ? nimm.filter((n) => n !== vorn) : [...nimm, vorn])}>
+                    {nimm.includes(vorn) ? "Doch nicht" : "Diese Karte anlegen"}
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

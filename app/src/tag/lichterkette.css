@@ -450,58 +450,14 @@
   display: none;
 }
 .shell:has(> .reiter-links) .home-uhr {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
+  display: block;
   margin: 0 auto;
-  font-size: var(--t-s);
+  font-family: var(--serif);
+  font-size: 2.6rem;
+  line-height: 1;
+  letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-.home-uhr-rand {
-  fill: none;
-  stroke: var(--rule-stark);
-  stroke-width: 1.5;
-}
-.home-uhr-strich {
-  stroke: var(--muted);
-  stroke-width: 1;
-}
-.home-uhr-stunde,
-.home-uhr-minute {
-  stroke: var(--ink);
-  stroke-width: 2.4;
-  stroke-linecap: round;
-}
-.home-uhr-minute {
-  stroke-width: 1.8;
-}
-.home-uhr-sekunde {
-  stroke: var(--accent);
-  stroke-width: 1;
-  stroke-linecap: round;
-}
-.home-uhr-mitte {
-  fill: var(--accent);
-}
-.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  justify-content: center;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  font-size: 0;
-  color: var(--accent);
-}
-.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"]:hover {
-  background: var(--faint);
-}
-.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] svg {
-  width: 30px;
-  height: 30px;
+  color: var(--ink);
 }
 .home-schilder {
   display: flex;
@@ -540,4 +496,21 @@
 .shell:has(> .reiter-links) .home-woche-kette .lk-legende {
   right: var(--s3);
   bottom: calc(var(--s3) + 28px);
+}
+
+/* 8. 12.: a point does not grow when pressed, and its card reads like the others (bigger type). */
+.lichterkette[data-probe] .lk-licht:is(:hover, :active, [data-offen]) .lk-birne {
+  transform: none;
+}
+.lichterkette[data-probe] .lk-karte {
+  width: 290px;
+  padding: var(--s3);
+  font-size: var(--t-base, 1rem);
+}
+.lichterkette[data-probe] .lk-karte-titel {
+  font-size: var(--t-base, 1rem);
+}
+.lichterkette[data-probe] .lk-karte button {
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-sm);
 }

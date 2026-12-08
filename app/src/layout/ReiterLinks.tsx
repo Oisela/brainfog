@@ -6,6 +6,7 @@ import { SymbolBild } from "../design/SymbolBild";
 import { useVariante } from "../dev/Variante";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { lies, schreib } from "../einstellungen/speicher";
+import { fordereFeedbackAn } from "../feedback/anfrage";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
 
@@ -77,6 +78,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
         </button>
       ))}
+      {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
+      <button type="button" className="reiter-ort" title="Feedback (Strg+Umschalt+M)" aria-label="Feedback" onClick={() => fordereFeedbackAn()}>
+        <SymbolBild name="feedback" />
+      </button>
     </div>
   );
   if (zu)
