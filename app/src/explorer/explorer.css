@@ -783,4 +783,5 @@
 /* A message wraps here instead of being cut off. */
 .explorer-md-coach .coach-meldung > * {
   overflow: visible;
+  overflow-wrap: anywhere;
 }
