@@ -82,7 +82,7 @@ const UEBUNG = "Blatt 7 · Aufgabe 3";
 
 export const DURCHLAEUFE: Record<string, Schritt[]> = {
   Lektion: [
-    { name: "Ankommen", ansicht: "heute", hinweis: "Du bist auf Home, der Tutor steht rechts und schlägt eins vor. Du kannst auch etwas anderes anklicken.", dahinter: ["Plan lesen: was steht heute an", "Cortex fragen: was kann er dazu schon", "Einen Vorschlag machen, nicht mehrere"], verlauf: [t("", "Heute steht Optik an: Polarisation durch Reflexion. Soll ich die Lektion vorbereiten?")] },
+    { name: "Ankommen", ansicht: "heute", hinweis: "Du bist auf Home, der Tutor steht rechts und schlägt eins vor. Du kannst auch etwas anderes anklicken.", dahinter: ["Plan lesen: was steht heute an", "Cortex fragen: was kann er dazu schon", "Einen Vorschlag machen, nicht mehrere"], verlauf: [t("", "Heute steht Optik an: Polarisation durch Reflexion. Soll ich die Lektion vorbereiten?")], symbole: ["bereit", "bereit"] },
     { name: "Messen", ansicht: "heute", hinweis: "Vor dem Bauen prüft ein Helfer kurz nach, was du noch weißt. Im eigenen Fenster, der Chat bleibt frei.", dahinter: ["Helfer liest die Quelle und kennt das Thema", "Cortex fragen: was davon sitzt, was ist alt", "Zwei bis drei echte Prüffragen stellen, keine Selbsteinschätzung", "Ergebnis an den Cortex zurückmelden", "Der Tutor-Chat bleibt dabei frei"], verlauf: [t("", "Heute steht Optik an: Polarisation durch Reflexion. Soll ich die Lektion vorbereiten?"), t("Ja, los.", "Ich bereite vor. Zwei kurze Fragen kommen gleich in einem Fenster.")], fenster: "messen", symbole: ["wartet", "laeuft"] },
     { name: "Bereit", ansicht: "heute", hinweis: "Die Lektion ist fertig gebaut. Du bleibst auf Home, bis du „Los“ drückst.", dahinter: ["Kacheln fertig bauen: kürzester Weg von „kann er“ zu „Ziel“", "Je Kachel Denkfrage und Nachhaken vorbereiten", "Symbol oben leuchtet auf, er bleibt auf Home"], verlauf: [t("Ja, los.", "Ich bereite vor. Zwei kurze Fragen kommen gleich in einem Fenster.")], fenster: "bereit", symbole: ["bereit", "laeuft"] },
     { name: "Kachel 1", ansicht: "tutor", hinweis: "Der Tutor zeigt eine Kachel und erklärt sie. Mehr ist nicht zu sehen.", brett: brett(LEKTION, K1), dahinter: ["Tutor sagt nur „zeig Kachel 1“, platziert nichts selbst", "Kachel ist fest gebaut, groß, nummeriert"], verlauf: [t("", "Wir fangen bei dem an, was du schon kennst: Brechung. Schau auf Kachel 1.")] },
@@ -109,7 +109,7 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
  * The version of each walk-through, shown beside its name: one up with every change to its steps,
  * so he sees at a glance whether he looks at the newest.
  */
-export const VERSIONEN: Record<string, number> = { Lektion: 4, Übung: 4 };
+export const VERSIONEN: Record<string, number> = { Lektion: 5, Übung: 4 };
 
 type Stand = { lauf: string; schritt: number; weg?: number[] } | null;
 // Kept over a hot reload, so an edit here does not throw him out of the step he looks at.
