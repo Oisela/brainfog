@@ -530,3 +530,11 @@
 .shell:has(> .reiter-links) .kopf-orte[aria-label="Werkstatt"] .ort :is(.ort-titel, kbd) {
   display: none;
 }
+
+/* 8. 12. night: Wiederholen sits at the top as a sign; the row "Übersicht | Wiederholen" under Cortex falls away. */
+.shell:has(> .reiter-links) .ablage-reihe {
+  display: none;
+}
+.kopf-wieder[aria-pressed="true"] {
+  color: var(--accent);
+}

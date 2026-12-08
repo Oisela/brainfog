@@ -41,7 +41,7 @@
 }
 .cortex-spalten {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   align-items: start;
   gap: var(--s4);
 }
@@ -77,47 +77,37 @@
 .cortex-karte progress::-webkit-progress-value {
   background: var(--ok);
 }
-.cortex-teile {
-  list-style: none;
-  margin: var(--s1) 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.cortex-gruppe {
+  display: flex;
+  align-items: flex-start;
   gap: var(--s2);
 }
-.cortex-teil {
+.cortex-gruppe > span {
+  flex: none;
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 4px var(--s2);
-  width: 100%;
-  min-height: 0;
-  padding: var(--s2) var(--s3);
-  border: 1px solid color-mix(in srgb, var(--stand, var(--rule-stark)) 70%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--stand, transparent) 8%, transparent);
-  text-align: left;
-}
-.cortex-teil > b {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--mono, monospace);
-  color: var(--stand, inherit);
-}
-.cortex-teil > span {
-  font-size: var(--t-xs);
+  place-items: center;
+  width: 26px;
+  height: 26px;
   color: var(--muted);
 }
-.cortex-teil > em {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 7px;
-  border: 1px solid var(--stand, var(--rule-stark));
-  border-radius: 999px;
-  font-size: var(--t-xs);
-  font-style: normal;
+.cortex-teile {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cortex-kacheln .cortex-teil {
+  min-width: 38px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--stand, var(--rule-stark)) 70%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--stand, transparent) 10%, transparent);
   color: var(--stand, inherit);
+  font-family: var(--mono, monospace);
+  font-size: var(--t-sm);
+  line-height: 1;
 }

@@ -171,7 +171,7 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 5, text: "Plan unter einer Marke: „Abbrechen“ ist klein und schließt den Plan.", lauf: "Lektion", schritt: "Baut fertig", zeig: ".spiel-marken" },
   { art: "Fix", nr: 6, text: "Nachprüfen: Haken und Kreuz stehen beide rechts, grün und rot. Der Knopf ist unten rechts.", lauf: "Lektion", schritt: "Messen" },
   { art: "Fix", nr: 7, text: "Nach Kachel 2 geht es mit Kachel 3 weiter, erst danach kommt der Abschluss.", lauf: "Lektion", schritt: "Weitere Kacheln", zeig: ".spiel-reihe:last-child" },
-  { art: "Fix", nr: 25, text: "Jahresplanung, Übersicht vorerst nach dem Stitch-Bild: je Cortex eine Karte mit Zähler und Balken, darin kleine Kacheln (Symbol, Nummer, Art, Stand). Oben filtern nach Stand. Ziehen und Zuklappen fehlen.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".cortex-kacheln" },
+  { art: "Fix", nr: 25, text: "Jahresplanung, Übersicht: je Cortex eine Karte mit Zähler und Balken. Darin kleine Vierecke mit der Nummer, gruppiert nach Art (Vorlesung, Kapitel, Übung), die Farbe zeigt den Stand. Wiederholen steht hier nicht mehr.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".cortex-kacheln" },
   { art: "Fix", nr: 13, text: "PDF-Kachel: dieselbe Leiste wie in Dateien. Klick auf die Prozentzahl geht zurück auf 100 %.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 14, text: "Fristen: Klick auf einen Tag im Kalender, dann steht darunter das Feld für eine neue Frist an diesem Tag.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-kalender-einzel" },
   { art: "Fix", nr: 16, text: "PDF-Kachel: Markieren, Stift, Radierer und Notiz sind jetzt da und schreiben wie in Dateien ins PDF.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
@@ -182,6 +182,7 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 24, text: "Dasselbe Fenster am Ende der Übung, mit Aufgaben-Rückblick statt Kacheln.", lauf: "Übung", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
   { art: "Fix", nr: 27, text: "Dateien: Rechtsklick auf einen Ordner zeigt „Zum Cortex machen“ (bei einem Cortex: neu einrichten, entfernen). Danach kommt das Fenster zum Einrichten in drei Schritten: Tutor sieht durch, Fragen an dich, prüfungsrelevant abhaken. Gespielt, es wird nichts angelegt.", lauf: "Lektion", schritt: "Ankommen", klick: 'button[aria-label="Dateien"]', zeig: ".explorer .baum-ordner" },
   { art: "Fix", nr: 28, text: "Dateien: Zeile unter dem Zeiger bekommt nur noch einen weichen, runden Schimmer statt der eckigen Fläche.", lauf: "Lektion", schritt: "Ankommen", klick: 'button[aria-label="Dateien"]', zeig: ".explorer .baum-zeile" },
+  { art: "Fix", nr: 29, text: "Wiederholen ist oben rechts ein eigenes Symbol und nicht mehr unter Cortex. Die Zeile „Übersicht | Wiederholen“ im Cortex ist weg.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-wieder" },
 ];
 
 /**

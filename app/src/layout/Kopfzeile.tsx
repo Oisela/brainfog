@@ -145,6 +145,10 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         >
           <SymbolBild name="feedback" />
         </button>
+        {/* Dev proposal (8. 12. night): Wiederholen is a place of its own at the top, no longer a sub-view of Cortex. */}
+        <button className="kopf-knopf kopf-mond kopf-wieder" aria-label="Karten wiederholen" title="Wiederholen" aria-pressed={aktiv === "wiederholen"} onClick={() => onWaehle("wiederholen")}>
+          <SymbolBild name="wiederholen" />
+        </button>
         {/* Falls away with UI-G-12 (entwuerfe/gesamt: every place to learn is already the focus). */}
         <button
           ref={fokusKnopf}

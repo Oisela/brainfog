@@ -30,8 +30,9 @@ const ART: Record<PlanArt, [SymbolName, string]> = {
 const stand = (k: PlanKachel) => (k.erledigt ? "fertig" : k.bereit ? "bereit" : k.wann === "heute" ? "heute" : "geplant");
 const WORT = { fertig: "erledigt", bereit: "bereit zum Start", heute: "heute", geplant: "geplant" };
 
+/** Grouped by kind; cards to repeat are no tiles here, they are worked off under Wiederholen. */
+const GRUPPEN: PlanArt[] = ["vorlesung", "theorie", "uebung"];
 const STAENDE = ["fertig", "heute", "bereit", "geplant"] as const;
-const ZEICHEN: Record<(typeof STAENDE)[number], SymbolName> = { fertig: "haken", heute: "uhr", bereit: "haken", geplant: "uhr" };
 const KURZ = { fertig: "Erledigt", heute: "Heute", bereit: "Bereit", geplant: "Geplant" };
 
 /**
@@ -42,7 +43,7 @@ const KURZ = { fertig: "Erledigt", heute: "Heute", bereit: "Bereit", geplant: "G
  */
 export function CortexKacheln({ cortexe, onOeffnen }: { cortexe: CortexPlan[]; onOeffnen?: (k: PlanKachel) => void }) {
   const [nur, setNur] = useState<(typeof STAENDE)[number] | null>(null);
-  const alle = cortexe.flatMap((c) => c.plan);
+  const alle = cortexe.flatMap((c) => c.plan).filter((k) => GRUPPEN.includes(k.art));
   return (
     <section className="cortex-kacheln" aria-label="Geplant je Cortex">
       <div className="cortex-filter" role="group" aria-label="Nach Stand zeigen">
@@ -57,34 +58,38 @@ export function CortexKacheln({ cortexe, onOeffnen }: { cortexe: CortexPlan[]; o
       </div>
       <div className="cortex-spalten">
         {cortexe.map((c) => {
-          const fertig = c.plan.filter((k) => k.erledigt).length;
+          const plan = c.plan.filter((k) => GRUPPEN.includes(k.art));
+          const fertig = plan.filter((k) => k.erledigt).length;
           return (
             <article key={c.name} className="cortex-karte">
               <h3>
                 {c.name}{" "}
                 <small>
-                  {fertig}/{c.plan.length}
+                  {fertig}/{plan.length}
                 </small>
               </h3>
-              <progress value={fertig} max={c.plan.length || 1} aria-label={`${fertig} von ${c.plan.length} erledigt`} />
-              {c.plan.length === 0 && <p className="klein gedaempft">Nichts geplant.</p>}
-              <ol className="cortex-teile">
-                {c.plan
-                  .filter((k) => !nur || stand(k) === nur)
-                  .map((k, i) => (
-                    <li key={i}>
-                      <button type="button" className="cortex-teil" data-stand={stand(k)} title={`${k.titel} · ${WORT[stand(k)]}${k.wann && k.wann !== "heute" ? ` · ${k.wann}` : ""}`} onClick={() => onOeffnen?.(k)}>
-                        <b>
-                          <SymbolBild name={ART[k.art][0]} groesse={15} /> {k.kurz ?? k.titel}
-                        </b>
-                        <span>{ART[k.art][1]}</span>
-                        <em>
-                          <SymbolBild name={ZEICHEN[stand(k)]} groesse={11} /> {KURZ[stand(k)]}
-                        </em>
-                      </button>
-                    </li>
-                  ))}
-              </ol>
+              <progress value={fertig} max={plan.length || 1} aria-label={`${fertig} von ${plan.length} erledigt`} />
+              {plan.length === 0 && <p className="klein gedaempft">Nichts geplant.</p>}
+              {GRUPPEN.map((art) => {
+                const teile = c.plan.filter((k) => k.art === art && (!nur || stand(k) === nur));
+                if (teile.length === 0) return null;
+                return (
+                  <div key={art} className="cortex-gruppe">
+                    <span title={ART[art][1]} aria-label={ART[art][1]}>
+                      <SymbolBild name={ART[art][0]} groesse={15} />
+                    </span>
+                    <ol className="cortex-teile">
+                      {teile.map((k, i) => (
+                        <li key={i}>
+                          <button type="button" className="cortex-teil" data-stand={stand(k)} title={`${ART[art][1]} ${k.titel} · ${WORT[stand(k)]}${k.wann && k.wann !== "heute" ? ` · ${k.wann}` : ""}`} onClick={() => onOeffnen?.(k)}>
+                            {k.kurz ?? k.titel}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                );
+              })}
             </article>
           );
         })}
