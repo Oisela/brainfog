@@ -22,11 +22,17 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
   const [haupt, setHaupt] = useState(wahl[0]?.name ?? "");
   const [pruefer, setPruefer] = useState("");
   const [form, setForm] = useState("schriftlich");
-  const [koennen, setKoennen] = useState("Formelsammlung erlaubt");
+  const [koennen, setKoennen] = useState("verstehen und herleiten");
+  const [was, setWas] = useState("Fach mit Prüfung");
+  const [mittel, setMittel] = useState<string[]>(["Taschenrechner"]);
+  const [kapitel, setKapitel] = useState<Record<string, string>>({});
+  // Played guess of the tutor: the newest old exam is from the same examiner.
+  const alte = dateien.filter((d) => d.art === "altpruefung");
+  const [vonWem, setVonWem] = useState<Record<string, string>>(() => Object.fromEntries(alte.map((d, i) => [d.name, i === 0 ? "gleicher Prof" : "weiß nicht"])));
   const [wichtig, setWichtig] = useState(() => dateien.filter((d) => d.art !== "folien").map((d) => d.name));
 
   useEffect(() => {
-    if (schritt !== 0 || lauf >= 3) return;
+    if (schritt !== 0 || lauf >= 4) return;
     const t = setTimeout(() => setLauf(lauf + 1), 900);
     return () => clearTimeout(t);
   }, [schritt, lauf]);
@@ -41,7 +47,9 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
     .map(([art, wort]) => [dateien.filter((d) => d.art === art).length, wort] as const)
     .filter(([n]) => n > 0)
     .map(([n, wort]) => `${n} ${wort}`);
-  const zeilen = [`Ordner gelesen: ${dateien.length} Dateien`, `Einsortiert: ${zahl.join(", ") || "noch nichts erkannt"}`, "Index angelegt, Kapitel und Aufgaben erkannt"];
+  const zeilen = [`Ordner gelesen: ${dateien.length} Dateien`, `Einsortiert: ${zahl.join(", ") || "noch nichts erkannt"}`, "Index angelegt, Kapitel und Aufgaben erkannt", `Altprüfungen gefunden: ${alte.length}`];
+  const LETZTER = 3;
+  const jahr = (n: string) => n.match(/(?:19|20)\d\d/)?.[0] ?? "Jahr unklar";
   const chips = (werte: string[], wert: string, setze: (w: string) => void) => (
     <div className="cortex-start-chips" role="radiogroup">
       {werte.map((w) => (
@@ -52,8 +60,8 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
     </div>
   );
   const fertig = () => {
-    melde(`Hier würde der Cortex „${name}“ angelegt: Hauptskriptum „${haupt || "keines"}“, Prüfer „${pruefer || "offen"}“, ${form}, ${koennen}, ${wichtig.length} Dateien prüfungsrelevant.`);
-    if (imLauf) spiel.setze({ lauf: "Cortex", schritt: 4 });
+    melde(`Hier würde der Cortex „${name}“ angelegt: Hauptskriptum „${haupt || "keines"}“, Prüfer „${pruefer || "offen"}“, ${was}, ${form}, ${koennen}, erlaubt: ${mittel.join(" und ") || "nichts"}, ${alte.length} Altprüfungen, ${wichtig.length} Dateien prüfungsrelevant.`);
+    if (imLauf) spiel.setze({ lauf: "Cortex", schritt: 5 });
     onZu();
   };
 
@@ -62,7 +70,7 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
       <header className="ende-kopf">
         <div>
           <p className="ende-marke">
-            <span>Cortex</span> Schritt {schritt + 1}/3
+            <span>Cortex</span> Schritt {schritt + 1}/{LETZTER + 1}
           </p>
           <h2>{name} einrichten</h2>
         </div>
@@ -89,6 +97,10 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
           <h3>
             <SymbolBild name="buch" /> Was der Tutor nicht wissen kann
           </h3>
+          <div className="cortex-start-feld">
+            Was ist das?
+            {chips(["Fach mit Prüfung", "Projekt", "Research Area"], was, setWas)}
+          </div>
           <label className="cortex-start-feld">
             Hauptskriptum (danach richten sich Schreibweise und Formeln)
             <select value={haupt} onChange={(e) => setHaupt(e.target.value)}>
@@ -98,6 +110,8 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
               ))}
             </select>
           </label>
+          {was === "Fach mit Prüfung" && (
+            <>
           <label className="cortex-start-feld">
             Wer prüft?
             <input value={pruefer} onChange={(e) => setPruefer(e.target.value)} placeholder="Name der Prüferin oder des Prüfers" />
@@ -108,21 +122,53 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
           </div>
           <div className="cortex-start-feld">
             Wie musst du es können?
-            {chips(["auswendig", "Formelsammlung erlaubt", "nur nachschauen"], koennen, setKoennen)}
+            {chips(["auswendig", "verstehen und herleiten", "nur nachschauen"], koennen, setKoennen)}
           </div>
+              <div className="cortex-start-feld">
+                Was darfst du in der Prüfung verwenden? (Der Tutor verlangt dann nicht, dass du es im Kopf kannst.)
+                <div className="cortex-start-chips">
+                  {["Taschenrechner", "Cheat Sheet", "Formelsammlung"].map((m) => (
+                    <button key={m} type="button" role="checkbox" aria-checked={mittel.includes(m)} onClick={() => setMittel(mittel.includes(m) ? mittel.filter((x) => x !== m) : [...mittel, m])}>
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </section>
       )}
       {schritt === 2 && (
         <section className="ende-teil">
           <h3>
+            <SymbolBild name="aufgaben" /> Altprüfungen <code>{alte.length} gefunden</code>
+          </h3>
+          <p className="klein gedaempft">Vom gleichen Prof und neu zählt am meisten. Der Tutor rät, du stellst richtig.</p>
+          {alte.length === 0 && <p className="klein">In diesem Ordner hat der Tutor keine Altprüfung erkannt. Du kannst später welche dazulegen.</p>}
+          <ul className="ende-karten cortex-start-liste">
+            {alte.map((d) => (
+              <li key={d.name}>
+                <span>
+                  {d.name} <small className="gedaempft">· {jahr(d.name)}</small>
+                </span>
+                {chips(["gleicher Prof", "anderer Prof", "weiß nicht"], vonWem[d.name] ?? "weiß nicht", (w) => setVonWem({ ...vonWem, [d.name]: w }))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {schritt === 3 && (
+        <section className="ende-teil">
+          <h3>
             <SymbolBild name="aufgaben" /> Prüfungsrelevant <code>{wichtig.length} gewählt</code>
           </h3>
-          <p className="klein gedaempft">Der Tutor schlägt vor, du hakst ab. Später je Kapitel genauer.</p>
+          <p className="klein gedaempft">Der Tutor schlägt vor, du hakst ab. Bei einem PDF kannst du es auf Kapitel einschränken.</p>
           <ul className="ende-karten cortex-start-liste">
             {dateien.map((d) => (
               <li key={d.name} data-nimm={wichtig.includes(d.name) ? "" : undefined}>
                 <button type="button" className="ende-haken" role="checkbox" aria-checked={wichtig.includes(d.name)} aria-label={`Prüfungsrelevant: ${d.name}`} onClick={() => setWichtig(wichtig.includes(d.name) ? wichtig.filter((n) => n !== d.name) : [...wichtig, d.name])} />
                 <span>{d.name}</span>
+                {wichtig.includes(d.name) && /\.pdf$/i.test(d.name) && <input className="cortex-start-kapitel" aria-label={`Nur diese Kapitel aus ${d.name}`} placeholder="alle Kapitel, oder z. B. 1–4, 6" value={kapitel[d.name] ?? ""} onChange={(e) => setKapitel({ ...kapitel, [d.name]: e.target.value })} />}
               </li>
             ))}
           </ul>
@@ -137,8 +183,8 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
             Zurück
           </button>
         )}
-        <button type="button" className="primaer" disabled={schritt === 0 && lauf < 3} onClick={() => (schritt < 2 ? setSchritt(schritt + 1) : fertig())}>
-          {schritt < 2 ? "Weiter" : "Cortex anlegen"}
+        <button type="button" className="primaer" disabled={schritt === 0 && lauf < 4} onClick={() => (schritt < LETZTER ? setSchritt(schritt + 1) : fertig())}>
+          {schritt < LETZTER ? "Weiter" : "Cortex anlegen"}
         </button>
       </footer>
     </Dialog>

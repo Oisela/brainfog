@@ -687,12 +687,14 @@
 
 /* 8. 12. night: the calendar keeps its width whatever the window does; the exams below take the
    rest of the height. Fields of a new deadline round like the rest. */
-@media (min-width: 861px) {
-  .shell:has(> .reiter-links) .home-gitter:not(:has(> .home-rechts[data-cortex])) {
-    grid-template-columns: minmax(0, 1fr) 340px;
-  }
+.shell:has(> .reiter-links) .home-rechts > .home-karte[data-testid="home-fristen"] {
+  flex: 0 0 340px;
 }
-.shell:has(> .reiter-links) .home-rechts > [data-testid="home-pruefungen"] {
+/* The week or the year takes the height that is left; deadlines and exams sit at the bottom. */
+.shell:has(> .reiter-links) .home-gitter {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.shell:has(> .reiter-links) .home-rechts > .home-karte[data-testid="home-pruefungen"] {
   flex: 1;
 }
 .shell:has(> .reiter-links) .home-rechts :is(input, select, textarea) {

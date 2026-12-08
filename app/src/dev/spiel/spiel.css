@@ -950,7 +950,7 @@ body > .spiel-plan,
   font-weight: 400;
   color: var(--due);
 }
-.lektion-fenster .ende-zu {
+.dialog.lektion-fenster button.ende-zu {
   flex: none;
   display: inline-grid;
   place-items: center;
@@ -1057,8 +1057,9 @@ body > .spiel-plan,
 .ende-karten > li[data-nimm] {
   border-color: var(--accent);
 }
-/* .lektion-fenster button sets a min-height that stretched this into an oval. */
-.lektion-fenster .ende-haken {
+/* The window's rule for small controls counts as (0,2,1) through its :is(): anything weaker loses
+   its min-height to it and a circle becomes an oval. */
+.dialog.lektion-fenster button.ende-haken {
   box-sizing: border-box;
   flex: none;
   align-self: center;
@@ -1207,4 +1208,18 @@ body > .spiel-plan,
 }
 .cortex-start-liste > li {
   padding: var(--s2) var(--s3);
+}
+
+/* Cortex set-up, second pass: old exams with who set them, chapters per PDF. */
+.cortex-start-liste > li {
+  grid-template-columns: auto 1fr auto;
+}
+.cortex-start-liste > li > span:first-child {
+  grid-column: 1 / 3;
+}
+.cortex-start-chips > button[role="checkbox"][aria-checked="true"]::before {
+  content: "✓ ";
+}
+.cortex-start-kapitel {
+  width: 190px;
 }
