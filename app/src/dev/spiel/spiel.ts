@@ -179,6 +179,7 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 13, text: "PDF-Kachel: dieselbe Leiste wie in Dateien. Klick auf die Prozentzahl geht zurück auf 100 %.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 14, text: "Fristen: Klick auf einen Tag im Kalender, dann steht darunter das Feld für eine neue Frist an diesem Tag.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-kalender-einzel" },
   { art: "Frage", nr: 15, text: "Du sagtest bei Fix 5, etwas sei „sehr lang gezogen“. Meinst du die Spalte mit Fristen und Prüfungen rechts, oder die Fläche mit der Kette?", lauf: "Lektion", schritt: "Baut fertig", zeig: ".home-rechts" },
+  { art: "Fix", nr: 16, text: "PDF-Kachel: Markieren, Stift, Radierer und Notiz sind jetzt da und schreiben wie in Dateien ins PDF.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
 ];
 
 /**
