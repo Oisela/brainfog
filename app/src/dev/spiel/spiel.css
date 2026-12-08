@@ -878,3 +878,8 @@ details[open] > summary > .spiel-pfeil {
     outline-color: transparent;
   }
 }
+/* 8. 12.: what a mark in the header opens lies over everything on the page, below only a dialog. */
+body > .spiel-plan,
+.spiel-plan {
+  z-index: calc(var(--z-schwebend) + 5);
+}
