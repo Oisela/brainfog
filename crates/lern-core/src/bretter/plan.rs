@@ -739,11 +739,21 @@ pub fn vorbereiten(
                 break 'quelle format!("{name}: Text noch nicht gelesen");
             };
             // LZ1: a range in the wish wins, else the words, else from the start (`seiten`).
-            let labels = pdftext::lesen(vault, &pfad)?.map_or_else(Vec::new, |(k, _)| k.labels);
-            let wahl = if !bereiche.is_empty() {
-                seiten::in_bereichen(&seiten, &bereiche, usize::MAX)
+            let (labels, letzte) = pdftext::lesen(vault, &pfad)?
+                .map_or_else(|| (Vec::new(), 0), |(k, _)| (k.labels, k.seiten));
+            // `auswahl`: the pages he chose, to name those without text; none for a word search.
+            let (wahl, auswahl) = if !bereiche.is_empty() {
+                (
+                    seiten::in_bereichen(&seiten, &bereiche, usize::MAX),
+                    bereiche.clone(),
+                )
             } else if bereich_im_wunsch {
-                seiten::waehle(&seiten, &labels, &w.was, usize::MAX)
+                let wahl = seiten::waehle(&seiten, &labels, &w.was, usize::MAX);
+                let spanne = match (wahl.seiten.first(), wahl.seiten.last()) {
+                    (Some(a), Some(e)) => vec![(a.seite, e.seite)],
+                    _ => Vec::new(),
+                };
+                (wahl, spanne)
             } else if let Some((n, rest)) = kapitel {
                 // A chapter named in the wish is resolved by bookmark or heading.
                 match kapitel_von(vault, id, n).or_else(|| seiten::kapitel_seiten(&seiten, n)) {
@@ -757,24 +767,34 @@ pub fn vorbereiten(
                         if wahl.seiten.len() == 1 {
                             wahl.meldung = wahl.meldung.replacen("Seiten", "Seite", 1);
                         }
-                        wahl
+                        // A chapter's end comes from the outline and often is a blank page: no gaps named.
+                        (wahl, Vec::new())
                     }
-                    None => seiten::waehle(&seiten, &labels, &rest, budget),
+                    None => (seiten::waehle(&seiten, &labels, &rest, budget), Vec::new()),
                 }
             } else {
-                seiten::waehle(&seiten, &labels, &w.was, budget)
+                (seiten::waehle(&seiten, &labels, &w.was, budget), Vec::new())
             };
             if wahl.seiten.is_empty() && (!bereiche.is_empty() || bereich_im_wunsch) {
                 return Err(kein_text());
             }
             text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
-            let stuecke = seiten::lesestuecke(&wahl.seiten, &mut text);
-            let meldung = if stuecke > 1 {
-                wahl.meldung
-                    .replacen(" gelesen", &format!(" in {stuecke} Stücken gelesen"), 1)
-            } else {
-                wahl.meldung
-            };
+            let letzte = letzte.max(seiten.iter().map(|s| s.seite).max().unwrap_or(0));
+            let g = seiten::lesestuecke(&wahl.seiten, &auswahl, letzte, budget, id, &mut text);
+            let mut meldung = wahl.meldung;
+            if let Some(bis) = g.vorab_bis {
+                meldung = meldung.replacen(
+                    " gelesen",
+                    &format!(
+                        ", bis Seite {bis} gelesen, den Rest liest er in {} Stücken",
+                        g.stuecke
+                    ),
+                    1,
+                );
+            }
+            if !g.luecken.is_empty() {
+                meldung.push_str(&format!(", ohne Text: {}", seiten::seitenliste(&g.luecken)));
+            }
             format!("{name}: {meldung}")
         };
         let mut e = json!({"art": "wb_quelle_gelesen", "datei": id, "text": zeile});
@@ -839,7 +859,7 @@ pub fn vorbereiten(
          `kachel_bauen`).\n\
          {fachtext}Thema: {was}\n{auswahl}Stil: {stil}\n\
          Nutze das vorgegebene Fach. Suche kein Fach nach Namen.\n\
-         Lies alle Lesestücke der gewählten Seiten, bevor du den Plan schreibst.\n\
+         Steht bei einer Quelle „Weiter gewählt“, lies jedes Stück mit `datei_lesen`, bevor du den Plan schreibst.\n\
          {vorwissen}{lernprofil}\
          Zuerst die Lehrskizze (LK1), sechs Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
          vor dem Plan: überleg, wie man das jemandem beibringt.\n\

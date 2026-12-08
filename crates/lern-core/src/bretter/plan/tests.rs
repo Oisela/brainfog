@@ -2514,24 +2514,73 @@ fn preparation_reads_every_selected_page_before_planning() {
     assert_eq!(gelesen, vb.gelesen);
     assert_eq!(
         gelesen,
-        ["Elektrostatik.pdf: gewählte Seiten 7–38 in 8 Stücken gelesen"]
+        ["Elektrostatik.pdf: gewählte Seiten 7–38, bis Seite 8 gelesen, den Rest liest er in 3 Stücken"]
     );
     assert!(vb.auftrag.contains("Fach: T3"));
     assert!(vb.auftrag.contains("Thema: Wellen"));
     assert!(vb.auftrag.contains("PDF-Seiten 7–38"));
-    for seite in 7..=38 {
+    // Codex review: one call must not grow with the selection. What goes along stays within the
+    // budget; every later page is in a piece of at most 10 pages, `datei_lesen`'s own limit.
+    for seite in [7, 8] {
+        assert!(vb
+            .auftrag
+            .contains(&format!("[Seite {seite}]\nSeiteninhalt {seite} ")));
+    }
+    let mitgegeben: usize = (7..=38)
+        .filter(|s| vb.auftrag.contains(&format!("[Seite {s}]")))
+        .map(|s| seiten[s as usize - 1].text.chars().count())
+        .sum();
+    assert!(mitgegeben <= MAX_KONTEXT_ZEICHEN, "{mitgegeben}");
+    for (i, (a, e)) in [(9, 18), (19, 28), (29, 38)].iter().enumerate() {
         assert!(
             vb.auftrag
-                .contains(&format!("[Seite {seite}]\nSeiteninhalt {seite} ")),
-            "Seite {seite} fehlt"
+                .contains(&format!("- Stück {}: `seite`: {a} (Seiten {a}–{e})", i + 1)),
+            "Stück {a}–{e} fehlt"
         );
     }
+    assert!(vb.auftrag.contains("`datei_lesen`"));
     for seite in [1, 6, 39, 40] {
         assert!(!vb.auftrag.contains(&format!("[Seite {seite}]")));
     }
 
     let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
     assert_eq!(b.kopf.cortex.as_deref(), Some("T3"));
+}
+
+#[test]
+fn a_selected_page_without_text_between_two_readable_ones_is_named() {
+    let (_d, _dr, v, vid) = vault();
+    let pfad = "T3/Skriptum/Elektrostatik.pdf";
+    let datei = kennung(&v, vid, pfad);
+    let seiten: Vec<_> = [7, 9]
+        .map(|seite| SeitenText {
+            seite,
+            text: format!("Seiteninhalt {seite}"),
+        })
+        .to_vec();
+    pdftext::ablegen(&v, pfad, &seiten).unwrap();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: vec![datei.clone()],
+        was: String::new(),
+        stil: stil(),
+        bereiche: vec![LektionBereich {
+            datei,
+            von: 7,
+            bis: 9,
+        }],
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(
+        vb.gelesen,
+        ["Elektrostatik.pdf: gewählte Seiten 7–9 gelesen, ohne Text: Seite 8"]
+    );
+    assert!(
+        vb.auftrag
+            .contains("Ohne lesbaren Text (Scan oder Bild): Seite 8. Erfinde nichts dazu"),
+        "{}",
+        vb.auftrag
+    );
 }
 
 #[test]
@@ -2790,10 +2839,7 @@ fn a_typed_chapter_reads_its_pages_together() {
         ..w
     };
     let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
-    assert_eq!(
-        vb.gelesen,
-        ["Elektrostatik.pdf: Seiten 2–9 von 9 in 2 Stücken gelesen"]
-    );
+    assert_eq!(vb.gelesen, ["Elektrostatik.pdf: Seiten 2–9 von 9 gelesen"]);
 }
 
 #[test]

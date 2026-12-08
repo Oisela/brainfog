@@ -365,22 +365,97 @@ pub(crate) fn in_bereichen<'a>(
     }
 }
 
-/// Group readable pages into short, ordered pieces without leaving later selected pages to the tutor.
-pub(super) fn lesestuecke(seiten: &[&SeitenText], text: &mut String) -> usize {
-    use std::fmt::Write as _;
-
-    const SEITEN_PRO_STUECK: usize = 4;
-    let stuecke = seiten.chunks(SEITEN_PRO_STUECK);
-    let anzahl = stuecke.len();
-    for (i, stueck) in stuecke.enumerate() {
-        if anzahl > 1 {
-            let _ = writeln!(text, "### Lesestück {} von {anzahl}", i + 1);
-        }
-        for s in stueck {
-            let _ = writeln!(text, "[Seite {}]\n{}", s.seite, s.text);
+/// „Seite 8“ or „Seiten 8, 14–16“ for sorted page numbers.
+pub(super) fn seitenliste(seiten: &[u32]) -> String {
+    let mut teile: Vec<(u32, u32)> = Vec::new();
+    for &p in seiten {
+        match teile.last_mut() {
+            Some((_, e)) if *e + 1 == p => *e = p,
+            _ => teile.push((p, p)),
         }
     }
-    anzahl
+    let text: Vec<String> = teile
+        .iter()
+        .map(|(a, e)| spanne(&a.to_string(), &e.to_string()))
+        .collect();
+    let wort = if seiten.len() == 1 { "Seite" } else { "Seiten" };
+    format!("{wort} {}", text.join(", "))
+}
+
+/// Pages `datei_lesen` gives at most per call (MCP and tutor tool alike).
+const DATEI_LESEN_SEITEN: u32 = 10;
+
+/// What [`lesestuecke`] left to the tutor and found missing, for the window's line.
+pub(super) struct Gelesen {
+    /// Last page that went along in this call, if the selection did not fit whole.
+    pub vorab_bis: Option<u32>,
+    /// Pieces he reads with `datei_lesen` before planning.
+    pub stuecke: usize,
+    /// Selected pages without text (a scan, an image page).
+    pub luecken: Vec<u32>,
+}
+
+/// Writes the selected pages for the order without letting one call grow with the selection: the
+/// first pages within `budget` go along, the rest as pieces of at most [`DATEI_LESEN_SEITEN`] pages
+/// that the tutor reads with `datei_lesen` before the plan, each a bounded call of its own. Pages of
+/// `bereiche` up to `letzte` that have no text are named, so the tutor neither skips nor invents
+/// them and the window does not claim them read.
+pub(super) fn lesestuecke(
+    seiten: &[&SeitenText],
+    bereiche: &[(u32, u32)],
+    letzte: u32,
+    budget: usize,
+    datei: &str,
+    text: &mut String,
+) -> Gelesen {
+    use std::fmt::Write as _;
+
+    // At least one page goes along, even one longer than the budget, as before.
+    let vorab = der_reihe_nach(seiten.iter().copied(), budget)
+        .len()
+        .max(1)
+        .min(seiten.len());
+    for s in &seiten[..vorab] {
+        let _ = writeln!(text, "[Seite {}]\n{}", s.seite, s.text);
+    }
+    let mut stuecke: Vec<(u32, u32)> = Vec::new();
+    for s in &seiten[vorab..] {
+        match stuecke.last_mut() {
+            Some((a, e)) if s.seite < *a + DATEI_LESEN_SEITEN => *e = s.seite,
+            _ => stuecke.push((s.seite, s.seite)),
+        }
+    }
+    if !stuecke.is_empty() {
+        let _ = writeln!(
+            text,
+            "Weiter gewählt: Lies vor dem Plan jedes Stück mit `datei_lesen` (`datei`: `{datei}`), eins nach dem anderen:"
+        );
+        for (i, (a, e)) in stuecke.iter().enumerate() {
+            let _ = writeln!(
+                text,
+                "- Stück {}: `seite`: {a} (Seiten {})",
+                i + 1,
+                spanne(&a.to_string(), &e.to_string())
+            );
+        }
+    }
+    let luecken: Vec<u32> = bereiche
+        .iter()
+        .flat_map(|&(a, b)| a..=b.min(letzte))
+        .filter(|p| !seiten.iter().any(|s| s.seite == *p))
+        .collect();
+    if !luecken.is_empty() {
+        let _ = writeln!(
+            text,
+            "Ohne lesbaren Text (Scan oder Bild): {}. Erfinde nichts dazu; nenne die Lücke in einem Satz über dem Plan.",
+            seitenliste(&luecken)
+        );
+    }
+    Gelesen {
+        vorab_bis: (vorab < seiten.len()).then(|| seiten[vorab - 1].seite),
+        stuecke: stuecke.len(),
+        luecken,
+    }
 }
 
 /// „Kapitel 3“, „Kap. 3“, „Chapter 3“ in the wish (LE1): the chapter's number and the wish
