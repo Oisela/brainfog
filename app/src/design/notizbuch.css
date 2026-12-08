@@ -429,3 +429,8 @@ h1 > .logo {
     opacity: 0;
   }
 }
+/* A window on the body (Dialog with `portal`) lies outside the app's stack: it stays out of sight
+   until the start picture is gone. */
+body:has(.startbild) > :is(.dialog-schleier, .dialog) {
+  visibility: hidden;
+}
