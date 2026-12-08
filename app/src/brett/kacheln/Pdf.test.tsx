@@ -18,6 +18,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       if (vaults.fehler) throw vaults.fehler;
       return new ArrayBuffer(1);
     }
+    // The tile reads the file's sticky notes, as Dateien does.
+    if (befehl === "dateien_pdf_notizen") return [];
     if (befehl === "wb_protokoll") return null;
     throw new Error(befehl);
   },
