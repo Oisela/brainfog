@@ -1030,3 +1030,10 @@
   padding: 0 var(--s2);
   font-size: var(--t-sm);
 }
+
+/* In the column the whole column folds away (the button top left); the card's own fold button would be a second one. */
+@media (min-width: 1000px) {
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button {
+    display: none;
+  }
+}

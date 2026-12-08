@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { chat } from "../../brett/chat";
 import { tutorBrett } from "../../brett/seite";
@@ -162,6 +162,7 @@ export function SpielWirkung() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
   const { geheZu } = useNavigation();
   const an = s !== null;
+  const vorher = useRef<string | null>(null);
   useEffect(() => {
     if (!an) return;
     // The concept has the tutor as a column on the right on every page.
@@ -178,7 +179,9 @@ export function SpielWirkung() {
   useEffect(() => {
     const schritt = spiel.schritt();
     if (!schritt) return;
-    geheZu(schritt.ansicht);
+    // Only when the step leaves the page of the step before: where he went himself in between, he stays.
+    if (vorher.current !== schritt.ansicht) geheZu(schritt.ansicht);
+    vorher.current = schritt.ansicht;
     tutorBrett.setze(schritt.brett ? { art: "brett", brett: SPIEL_BRETT, titel: schritt.brett.titel } : null);
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });

@@ -121,3 +121,7 @@
   flex-direction: row;
   align-items: center;
 }
+/* „Eine Ebene tiefer“ on Home says nothing to him (8. 12.): away in this proposal; Eingang and the cards stay reachable through Cortex. */
+.shell:has(> .reiter-links) .home-tiefer {
+  display: none;
+}
