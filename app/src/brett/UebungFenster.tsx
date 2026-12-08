@@ -61,7 +61,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
-    { ...uebungApi, vorbereiten: (w, k, s, g, a, r, v) => uebungApi.vorbereiten(w, k, s, g, a, r, v, modell) },
+    { ...uebungApi, vorbereiten: (w, k, s, g, a, v) => uebungApi.vorbereiten(w, k, s, g, a, v, modell) },
     "Übung",
     wo.wieder,
     schluessel,

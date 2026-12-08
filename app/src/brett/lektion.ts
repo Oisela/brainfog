@@ -21,7 +21,6 @@ import type { LektionWunsch } from "../../../typen/LektionWunsch";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { WegBefehl } from "../../../typen/WegBefehl";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
-import type { Antwort } from "./LektionFenster";
 
 /** Mirrors `tutor_lektion.rs::LektionVorbereitet`: the plan for Go, a line per source read, the chat it ran in. */
 export interface LektionVorbereitet {
@@ -70,7 +69,6 @@ export const lektionApi = {
     stueck: (text: string) => void,
     gelesen: (zeile: string) => void,
     aktion?: (text: string) => void,
-    antwort?: Antwort,
     vorbereitung?: string,
     modell?: LektionModell | null,
   ) =>
@@ -78,7 +76,7 @@ export const lektionApi = {
       wunsch,
       kontext,
       kanal: kanal(stueck, gelesen, aktion),
-      rueckfrage: antwort ?? null,
+      rueckfrage: null,
       vorbereitung: vorbereitung ?? null,
       // MW1: his pick for this one lesson; without it the core takes the preparation default.
       modell: modell ?? null,

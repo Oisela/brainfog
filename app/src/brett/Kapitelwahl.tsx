@@ -8,15 +8,23 @@ import type { LektionKapitel } from "../../../typen/LektionKapitel";
 export type Seiten = { von: number; bis: number };
 
 /** What is ticked under one PDF. Kept by the window, so it survives Weiter/Zurück and search. */
-export type KapitelWahl = { haken: number[]; von: string; bis: string; bereiche: Seiten[] };
+export type KapitelWahl = { haken: number[]; titel: string[]; von: string; bis: string; bereiche: Seiten[] };
 
-export const KEINE_WAHL: KapitelWahl = { haken: [], von: "", bis: "", bereiche: [] };
+export const KEINE_WAHL: KapitelWahl = { haken: [], titel: [], von: "", bis: "", bereiche: [] };
 
 /** Indices of the entries below `i`: those after it until one of its level or above. */
 function unter(k: LektionKapitel[], i: number): number[] {
   const out: number[] = [];
   for (let j = i + 1; j < k.length && k[j].ebene > k[i].ebene; j++) out.push(j);
   return out;
+}
+
+function gewaehlteKapitel(k: LektionKapitel[], haken: ReadonlySet<number>): LektionKapitel[] {
+  const drin = new Set([...haken].flatMap((i) => unter(k, i)));
+  return [...haken]
+    .filter((i) => !drin.has(i) && k[i])
+    .sort((a, b) => a - b)
+    .map((i) => k[i]);
 }
 
 /**
@@ -30,11 +38,7 @@ export function bereicheAus(
   bis: string,
   seiten: number,
 ): Seiten[] {
-  const drin = new Set([...haken].flatMap((i) => unter(k, i)));
-  const out = [...haken]
-    .filter((i) => !drin.has(i) && k[i])
-    .sort((a, b) => a - b)
-    .map((i) => ({ von: k[i].von, bis: k[i].bis }));
+  const out = gewaehlteKapitel(k, haken).map(({ von, bis }) => ({ von, bis }));
   const a = Number(von);
   const b = bis.trim() ? Number(bis) : a;
   if (Number.isInteger(a) && Number.isInteger(b) && a >= 1 && b >= 1 && a <= seiten && b <= seiten) {
@@ -150,7 +154,13 @@ export function Kapitelwahl({
   }, [datei]);
   const k = g?.kapitel ?? [];
   const melde = (h: Set<number>, v: string, b: string) =>
-    g && onWahl({ haken: [...h], von: v, bis: b, bereiche: bereicheAus(k, h, v, b, g.seiten) });
+    g && onWahl({
+      haken: [...h],
+      titel: gewaehlteKapitel(k, h).map((abschnitt) => abschnitt.titel),
+      von: v,
+      bis: b,
+      bereiche: bereicheAus(k, h, v, b, g.seiten),
+    });
   if (!g || g.seiten === 0) return null;
   const drin = new Set([...haken].flatMap((i) => unter(k, i)));
   const id = `kapitel-${datei}`;
