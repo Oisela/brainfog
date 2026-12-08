@@ -284,18 +284,35 @@ export function SpielWirkung() {
   }, [s]);
   const schritt = spiel.schritt();
   const platz = useStatusPlatz();
-  const TEXT = { laeuft: "wird vorbereitet", bereit: "fertig", wartet: "wartet auf dich" };
+  const [offen, setOffen] = useState<number | null>(null);
+  useEffect(() => setOffen(null), [s]);
   return (
     <>
-      {/* The real dots of the header (Statusleiste), played: several things can run at once. */}
+      {/* In the real header (Statusleiste), played: one square mark for each thing in the background,
+          a turning sign while it runs; a click shows its plan and where it stands. */}
       {platz &&
         schritt?.symbole &&
         createPortal(
-          schritt.symbole.map((art, i) => (
-            <button key={i} type="button" className="kopf-punkt spiel-marke" data-art={art}>
-              {i === 0 ? "Lektion" : "Übung"} · {TEXT[art]}
-            </button>
-          )),
+          <span className="spiel-marken">
+            {schritt.symbole.map(([art, text], i) => (
+              <span key={i} className="spiel-marke-platz">
+                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => setOffen(offen === i ? null : i)}>
+                  {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : "●"} {text}
+                </button>
+                {offen === i && (
+                  <div className="spiel-plan" role="dialog" aria-label={text}>
+                    <strong>{text}</strong>
+                    <p className="spiel-gut">✓ Quellen gelesen</p>
+                    <p className="spiel-gut">✓ Cortex gefragt: was kann er schon</p>
+                    <p>{art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : "✓"} Fragen an dich vorbereiten</p>
+                    <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Kacheln bauen</p>
+                    <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Erklär-Punkte vorbereiten</p>
+                    {art !== "bereit" && <button type="button">Abbrechen</button>}
+                  </div>
+                )}
+              </span>
+            ))}
+          </span>,
           platz,
         )}
       <SpielInfo />

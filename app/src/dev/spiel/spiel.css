@@ -63,12 +63,83 @@
   margin: 0;
   padding-left: 1.2em;
 }
-/* The header dots as marks with their word. */
-.kopf-punkt.spiel-marke {
-  width: auto;
-  padding: 0 var(--s3);
-  border-radius: 999px;
+/* What runs in the background, in the header: square marks with their words, as in the first draft. */
+.spiel-marken {
+  display: inline-flex;
+  gap: var(--s2);
+}
+.spiel-marke-platz {
+  position: relative;
+}
+.spiel-marke {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-size: var(--t-sm);
   white-space: nowrap;
+}
+.spiel-marke[data-art="bereit"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.spiel-marke[data-art="wartet"] {
+  border-color: var(--due);
+  color: var(--due);
+  animation: spiel-ruft 1s ease-in-out infinite alternate;
+}
+.spiel-dreht {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spiel-dreh 1s linear infinite;
+}
+@keyframes spiel-dreh {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes spiel-ruft {
+  to {
+    opacity: 0.45;
+  }
+}
+.spiel-plan {
+  position: absolute;
+  top: calc(100% + var(--s2));
+  left: 0;
+  z-index: var(--z-leiste);
+  width: 300px;
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  font-size: var(--t-sm);
+  text-align: left;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+}
+.spiel-plan p {
+  margin: 0;
+}
+.spiel-plan button {
+  align-self: flex-start;
+  margin-top: var(--s1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .spiel-marke[data-art="wartet"],
+  .spiel-dreht {
+    animation: none;
+  }
 }
 
 /* The played tiles: one column from top to bottom, each tile about as tall as the page. */
