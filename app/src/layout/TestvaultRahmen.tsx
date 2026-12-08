@@ -37,6 +37,8 @@ export function TestvaultRahmen({ test, children }: { test?: boolean; children: 
         <div className="testvault-rechts">
           <SpielSteuer />
         </div>
+        {/* Dev proposal (8. 12.): as a side bar the strip also holds the note to the step (Spiel.tsx fills it). */}
+        <div id="spiel-info-platz" />
       </div>
       {children}
     </div>

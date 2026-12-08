@@ -120,9 +120,12 @@ function SpielInfo() {
       window.clearTimeout(t);
     };
   }, []);
+  // In the side bar of the test vault when there is one, else floating at the foot.
+  const [platz, setPlatz] = useState<HTMLElement | null>(null);
+  useEffect(() => setPlatz(document.getElementById("spiel-info-platz")), []);
   const schritt = spiel.schritt();
   if (!s || !schritt) return null;
-  return (
+  const inhalt = (
     <aside className="spiel-info" data-zu={zu || undefined} aria-label="Zum Schritt">
       <button type="button" className="spiel-info-kopf" aria-expanded={!zu} title={zu ? "Hinweis zeigen" : "Hinweis einklappen"} onClick={() => setZu(!zu)}>
         ⓘ {!zu && `${s.schritt + 1} · ${schritt.name}`}
@@ -152,6 +155,7 @@ function SpielInfo() {
       )}
     </aside>
   );
+  return platz ? createPortal(inhalt, platz) : inhalt;
 }
 
 const INHALT: [string, string[]][] = [

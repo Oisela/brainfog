@@ -770,3 +770,35 @@ details[open] > summary > .spiel-pfeil {
 .spiel-merker[data-art="Fix"] > .varianten-knopf {
   border-color: var(--ok);
 }
+
+/* 8. 12.: on his wide screen the orange strip is a side bar on the right, and the note to the step
+   stands in it instead of floating over the page. */
+.testvault-rahmen:has(.reiter-links) {
+  flex-direction: row-reverse;
+}
+.testvault-rahmen:has(.reiter-links) > .shell {
+  min-width: 0;
+}
+.testvault-rahmen:has(.reiter-links) > .testvault-streifen {
+  flex: 0 0 280px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s3);
+  padding: var(--s3);
+  overflow: auto;
+  text-align: left;
+}
+.testvault-rahmen:has(.reiter-links) .testvault-rechts {
+  justify-content: flex-start;
+}
+#spiel-info-platz > .spiel-info {
+  position: static;
+  width: auto;
+  box-shadow: none;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-sm);
+  font-weight: 400;
+}
