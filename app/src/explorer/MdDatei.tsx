@@ -10,6 +10,9 @@ import { Zeichen } from "../notizen/Zeichen";
 import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
+import { CoachZeile } from "../schreiben/CoachZeile";
+import { useCoach } from "../schreiben/useCoach";
+import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
 
@@ -81,7 +84,7 @@ export function MdDatei({
   onLink: (link: string) => Promise<boolean>;
   onOeffne?: (d: Datei) => void;
   onUmbenennen?: (name: string) => void;
-  /** More at the end of its head: "Lektion" in the Cortex (0.7, A5). */
+  /** More at the bottom right, in the coach's line: "Lektion" and "Übung" in the Cortex (0.7, A5). */
   kopf?: ReactNode;
   kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void> };
 }) {
@@ -104,6 +107,9 @@ export function MdDatei({
   pfad.current = datei.pfad;
   const ziele = useMemo(() => dateiVerweisZiele(dateien), [dateien]);
   const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
+  // The writing coach in every Markdown file (8. 12.), shared with "Schreiben": marks in the text,
+  // the line at the bottom. Assignment and "Üben" stay in "Schreiben" for now, they hang on a note's ID.
+  const coach = useCoach();
 
   useEffect(() => {
     if (kachelRef.current) return;
@@ -234,7 +240,6 @@ export function MdDatei({
               {WORT[zustand]}
             </span>
           )}
-          {kopf}
         </header>
       )}
       {konflikt !== null ? (
@@ -272,6 +277,7 @@ export function MdDatei({
             onSpeichern={() => void speicher.current?.sofort()}
             bearbeitet={kachel?.bearbeitet}
             griff={griff}
+            erweiterungen={kachel ? undefined : coach.erweiterungen}
           />
         </Suspense>
       )}
@@ -293,6 +299,13 @@ export function MdDatei({
             </ul>
           )}
         </section>
+      )}
+      {!kachel && text !== null && (
+        <div className="explorer-md-coach">
+          <CoachZeile {...coach.zeile} onUeberdenken={() => void coach.steuerung.ueberdenke(datei.kennung)} />
+          {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
+          {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
+        </div>
       )}
     </article>
   );

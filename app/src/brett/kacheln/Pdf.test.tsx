@@ -11,6 +11,8 @@ import type { DateiVault } from "../../../../typen/DateiVault";
 
 const vaults = vi.hoisted(() => ({ liste: [] as DateiVault[], dateien: {} as Record<string, Datei[]>, fehler: null as string | null }));
 vi.mock("@tauri-apps/api/core", () => ({
+  // The writing side of the PDF view asks whether it runs in the app.
+  isTauri: () => false,
   invoke: async (befehl: string, args: Record<string, unknown> = {}) => {
     if (befehl === "dateien_vaults") return vaults.liste;
     if (befehl === "dateien_baum") return { dateien: vaults.dateien[args.vault as string] ?? [], ordner: [], cortex: [], verschieben: [] };
@@ -18,6 +20,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       if (vaults.fehler) throw vaults.fehler;
       return new ArrayBuffer(1);
     }
+    // The tile reads the file's sticky notes, as Dateien does.
+    if (befehl === "dateien_pdf_notizen") return [];
     if (befehl === "wb_protokoll") return null;
     throw new Error(befehl);
   },
@@ -109,6 +113,14 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     expect(k("p1").querySelector("[aria-label='Größer']")).not.toBeNull();
     expect(k("p1").querySelector<HTMLInputElement>("input[aria-label='Seite']")?.value).toBe("1");
     expect(k("p1").querySelector(".pdf-leiste")?.textContent).toContain("/ 251");
+    // NO4: opens at 100 % and the number leads back there; the bar of Dateien with its pen.
+    const zurueck = k("p1").querySelector<HTMLButtonElement>("[aria-label='Zurück auf 100 %']")!;
+    expect(zurueck.textContent).toBe("100 %");
+    await act(async () => k("p1").querySelector<HTMLButtonElement>("[aria-label='Größer']")!.click());
+    expect(zurueck.textContent).toBe("125 %");
+    await act(async () => zurueck.click());
+    expect(zurueck.textContent).toBe("100 %");
+    expect(k("p1").querySelector("[aria-label='Textmarker']")).not.toBeNull();
   });
 
   it("gives the wheel to the PDF only while active, and back to the board on a click outside (point 15)", async () => {

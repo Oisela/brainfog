@@ -5,6 +5,8 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { explorerApi } from "../../explorer/api";
 import "../../ansichten/probepruefung.css";
 import "../karten-k2.css";
+// The bar of the PDF looks as in Dateien (explorer.css), one look everywhere.
+import "../../explorer/explorer.css";
 import "./pdf.css";
 
 /** Board element `pdf` (0.8.9, G1): a whole PDF of a Datei-Vault, referenced by its fixed file ID. */
@@ -151,6 +153,10 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               datei={lage.datei.pfad}
               seite={1}
               lesen={lesen}
+              // As in Dateien (8. 12.): marker, pen and notes work on the tile too and land in the same file.
+              schreiben={(_d, daten, stand) => explorerApi.pdfSchreiben(vault, kennung, daten, stand)}
+              notizenLesen={() => explorerApi.pdfNotizen(vault, kennung)}
+              notizSetzen={(_d, s, x, y, t) => explorerApi.pdfNotizSetzen(vault, kennung, s, x, y, t)}
               kennung={lage.datei.kennung}
               cortex={lage.datei.cortex ?? undefined}
               melden={false}

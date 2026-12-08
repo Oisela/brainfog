@@ -502,6 +502,71 @@ describe("Explorer", () => {
     expect(wurzel.querySelector("h2")?.textContent).toBe("Studium");
   });
 
+  /** Opens the right-click menu of the tree row holding `name`. */
+  async function rechtsklick(name: string) {
+    await act(async () => {
+      knopf(name).closest(".baum-zeile")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    });
+    return wurzel.querySelector<HTMLElement>(".explorer-kontext")!;
+  }
+
+  async function tippeName(name: string) {
+    const feld = wurzel.querySelector("[data-testid=baum-name]") as HTMLInputElement;
+    await act(async () => {
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setze.call(feld, name);
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+  }
+
+  it("opens the same menu on a right click on a folder, with what its plus offers (NO4)", async () => {
+    const a = api();
+    await render(a);
+    const m = await rechtsklick("00_Inbox");
+    expect(m.getAttribute("aria-label")).toBe("Menü für 00_Inbox");
+    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner"]);
+    await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")][1]);
+    expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+    await tippeName("Blätter");
+    expect(a.ordnerAnlegen).toHaveBeenCalledWith("a", "00_Inbox/Blätter");
+  });
+
+  it("renames a file from its right-click menu, in place in the tree (NO4)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("T3"));
+    const m = await rechtsklick("Blatt 5.pdf");
+    // Every entry that does something; nothing stands there that does nothing yet.
+    expect(m.textContent).not.toContain("Löschen");
+    await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) => b.textContent?.includes("Umbenennen"))!);
+    expect((wurzel.querySelector("[data-testid=baum-name]") as HTMLInputElement).value).toBe("Blatt 5.pdf");
+    await tippeName("Blatt 6.pdf");
+    await warte(20);
+    expect(a.verschieben).toHaveBeenCalledWith("a", "id-T3/Blatt 5.pdf", "T3/Blatt 6.pdf");
+    expect(knopf("Blatt 6.pdf")).toBeDefined();
+  });
+
+  it("puts the writing coach under every Markdown file, below Verlinkt von, with Lektion at its right (NO4)", async () => {
+    const a = api({ "id-T3/alt.md": "Ein Satz." });
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/alt.md" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("alt.md"));
+    await editor();
+    const md = wurzel.querySelector(".explorer-md")!;
+    const coach = md.querySelector(":scope > .explorer-md-coach")!;
+    expect(coach.querySelector(".coach-zeile")).not.toBeNull();
+    // The line is the last thing on the page; "Verlinkt von" stands above it.
+    expect(md.lastElementChild).toBe(coach);
+    expect(md.querySelector(".explorer-md-zurueck")!.compareDocumentPosition(coach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // "Lektion" of this file sits at the right end of the line, not in the head any more.
+    expect(coach.querySelector(".explorer-md-coach-rechts")?.textContent).toContain("Lektion");
+    expect(md.querySelector(".explorer-md-kopf")?.textContent).not.toContain("Lektion");
+  });
+
   it("offers no move button or menu item on files; dragging moves them", async () => {
     const a = api();
     await render(a);
