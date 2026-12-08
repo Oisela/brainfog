@@ -1483,14 +1483,15 @@ impl Ausgabe for Wiedergabe {
     }
 }
 
-/// The tempo of the slider (0.5 to 2, `f32` bits), kept here so the voice reads it for every chunk.
+/// The tempo of the slider (0.5 to 2, `f32` bits), kept here so playback reads it for every
+/// audio callback without pre-stretching an entire queued sentence.
 static SPRECH_TEMPO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
 
 /// How fast the voice speaks right now: 1 is as the voice made it, 2 twice as fast.
 #[cfg(feature = "sprache")]
 pub fn sprech_tempo() -> f64 {
     f64::from(f32::from_bits(
-        SPRECH_TEMPO.load(std::sync::atomic::Ordering::Relaxed),
+        SPRECH_TEMPO.load(std::sync::atomic::Ordering::Acquire),
     ))
 }
 
@@ -1503,11 +1504,11 @@ fn gekappt(wert: f64) -> f32 {
     }
 }
 
-/// The slider moved: the voice follows from the next chunk on.
+/// The slider moved: playback follows immediately on the next audio buffer.
 pub fn setze_sprech_tempo(wert: f64) {
     SPRECH_TEMPO.store(
         gekappt(wert).to_bits(),
-        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Release,
     );
 }
 
@@ -1561,9 +1562,26 @@ fn warte(
     ausgabe: &dyn Ausgabe,
     weiter: tokio::sync::oneshot::Sender<()>,
 ) {
+    warte_mit(slot, abbruch, ausgabe, weiter, NACHLAUF, sprech_tempo);
+}
+
+#[cfg(feature = "sprache")]
+fn warte_mit(
+    slot: &Satz,
+    abbruch: &Arc<Abbruch>,
+    ausgabe: &dyn Ausgabe,
+    weiter: tokio::sync::oneshot::Sender<()>,
+    nachlauf: Duration,
+    lese_tempo: impl Fn() -> f64,
+) {
     let rate = ausgabe.rate().max(1);
-    let laenge = ausgabe.uebrig() as f64 / f64::from(rate);
-    let mut frist = std::time::Instant::now() + Duration::from_secs_f64(laenge) + NACHLAUF;
+    let mut letztes_tempo = lese_tempo();
+    let frist_fuer = |uebrig: usize| {
+        std::time::Instant::now()
+            + Duration::from_secs_f64(uebrig as f64 / f64::from(rate))
+            + nachlauf
+    };
+    let mut frist = frist_fuer(ausgabe.uebrig());
     let uebergabe = (f64::from(rate) * UEBERGABE.as_secs_f64()) as usize;
     let eigen = || {
         sperre(slot)
@@ -1573,10 +1591,16 @@ fn warte(
     let mut weiter = Some(weiter);
     while !abbruch.gesetzt() && ausgabe.uebrig() > 0 && std::time::Instant::now() < frist && eigen()
     {
+        let tempo = lese_tempo();
+        let uebrig = ausgabe.uebrig();
+        if (tempo - letztes_tempo).abs() > 1e-4 {
+            letztes_tempo = tempo;
+            frist = frist_fuer(uebrig);
+        }
         if ausgabe.pausiert() {
             // Paused, the sentence keeps its place: neither the deadline nor the next one comes.
             frist += Duration::from_millis(10);
-        } else if ausgabe.uebrig() <= uebergabe {
+        } else if uebrig <= uebergabe {
             if let Some(w) = weiter.take() {
                 abbruch.auslauf.store(true, Ordering::SeqCst);
                 let _ = w.send(());
@@ -1631,21 +1655,14 @@ where
         }
         neu
     };
-    // The tempo slider speeds the voice up or slows it down without changing the pitch (TP1). It
-    // is read for every chunk, so a move of the slider works in the middle of a sentence.
-    let streck = Arc::new(Mutex::new(lern_sprache::strecken::Strecker::neu(
-        ausgabe.rate(),
-    )));
+    // Raw chunks go straight to the speaker buffer; playback applies `sprech_tempo()` lazily on
+    // every audio callback so a slider move works immediately mid-sentence.
     let ton: Ton = {
         let ausgabe = Arc::clone(&ausgabe);
         let abbruch = Arc::clone(&abbruch);
-        let streck = Arc::clone(&streck);
         Box::new(move |pcm: &[f32]| {
-            if !abbruch.gesetzt() {
-                let aus = sperre(&streck).schiebe(pcm, sprech_tempo());
-                if !aus.is_empty() {
-                    ausgabe.gib(&aus);
-                }
+            if !abbruch.gesetzt() && !pcm.is_empty() {
+                ausgabe.gib(pcm);
             }
         })
     };
@@ -1664,10 +1681,6 @@ where
         // What came of a failed sentence does not play on.
         abbruch.setze();
     } else if !abbruch.gesetzt() {
-        let rest = sperre(&streck).beende(sprech_tempo());
-        if !rest.is_empty() {
-            ausgabe.gib(&rest);
-        }
         ausgabe.freigeben();
     }
     let (weiter, uebergeben) = tokio::sync::oneshot::channel();
@@ -2656,6 +2669,56 @@ mod tests {
                 text: "Von Scribe".into()
             }),
             "{m:?}"
+        );
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn wait_extends_deadline_when_tempo_slows_mid_sentence() {
+        let out = Arc::new(crate::lautsprecher::TestAusgabe::neu(1_000, 2.0).ohne_vorpuffer());
+        let ton: Vec<f32> = (0..300).map(|i| (i as f32 * 0.2).sin() * 0.4).collect();
+        out.gib(&ton);
+        out.freigeben();
+
+        let slot: Satz = Arc::default();
+        let abbruch = Arc::new(Abbruch::mit_text(String::new()));
+        *sperre(&slot) = Some(Arc::clone(&abbruch));
+        let (weiter, _rx) = tokio::sync::oneshot::channel();
+
+        let spiele_ausgabe = Arc::clone(&out);
+        let abgespielt = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let abgespielt_klon = Arc::clone(&abgespielt);
+        let spieler = std::thread::spawn(move || {
+            for tick in 0..80 {
+                if tick == 4 {
+                    spiele_ausgabe.setze_tempo(0.5);
+                }
+                if spiele_ausgabe.uebrig() == 0 && !spiele_ausgabe.spielt() {
+                    break;
+                }
+                let frames = spiele_ausgabe.spiele_frames(10);
+                if frames.iter().any(|s| s.abs() > 1e-4) {
+                    abgespielt_klon.fetch_add(frames.len(), Ordering::Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        let tempo_out = Arc::clone(&out);
+        warte_mit(
+            &slot,
+            &abbruch,
+            out.as_ref(),
+            weiter,
+            Duration::from_millis(60),
+            move || tempo_out.tempo(),
+        );
+        spieler.join().unwrap();
+
+        let frames = abgespielt.load(Ordering::Relaxed);
+        assert!(
+            frames >= 380,
+            "slowdown should play out the extended duration without cutting off at the initial 2x deadline: {frames}"
         );
     }
 }

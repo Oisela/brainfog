@@ -271,6 +271,7 @@ where
                         }
                     }
                     Live::Fertig => {
+                        output.freigeben();
                         abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
                         melde(Meldung::Nichts);
                     }
@@ -584,6 +585,7 @@ mod tests {
     struct FakeAusgabe {
         gespielt: Mutex<Vec<f32>>,
         gestillt: Mutex<usize>,
+        freigegeben: Mutex<usize>,
         /// Queued and not played: a fake device never takes anything.
         rest: Mutex<usize>,
     }
@@ -592,6 +594,9 @@ mod tests {
         fn gib(&self, pcm: &[f32]) {
             sperre(&self.gespielt).extend_from_slice(pcm);
             *sperre(&self.rest) += pcm.len();
+        }
+        fn freigeben(&self) {
+            *sperre(&self.freigegeben) += 1;
         }
         fn uebrig(&self) -> usize {
             *sperre(&self.rest)
@@ -1003,5 +1008,159 @@ mod tests {
         assert_eq!(echo_lauf(&Regeln::default(), 0.05), 0.0);
         // A loud voice into the answer still gets through.
         assert!(echo_lauf(&Regeln::default(), 0.5) > 0.0);
+    }
+
+    fn sinus_pcm16(anzahl: usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(anzahl * 2);
+        for i in 0..anzahl {
+            let s = ((i as f32 * 0.05).sin() * 16_000.0) as i16;
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        bytes
+    }
+
+    struct HalteLeser {
+        events: VecDeque<Result<Option<Live>, TutorFehler>>,
+        fertig: Option<tokio::sync::oneshot::Sender<()>>,
+        weiter: Arc<tokio::sync::Notify>,
+    }
+
+    impl GeminiLeser for HalteLeser {
+        fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>> {
+            Box::pin(async move {
+                if let Some(ev) = self.events.pop_front() {
+                    return ev;
+                }
+                if let Some(tx) = self.fertig.take() {
+                    let _ = tx.send(());
+                }
+                self.weiter.notified().await;
+                Ok(None)
+            })
+        }
+    }
+
+    fn fuehre_mit_ausgabe(
+        events: Vec<Result<Option<Live>, TutorFehler>>,
+        ausgabe: Arc<crate::lautsprecher::TestAusgabe>,
+        nach_fertig: impl FnOnce(&crate::lautsprecher::TestAusgabe) + Send + 'static,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let weiter = Arc::new(tokio::sync::Notify::new());
+        let mut receiver = HalteLeser {
+            events: VecDeque::from(events),
+            fertig: Some(tx),
+            weiter: Arc::clone(&weiter),
+        };
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
+            ausgefuehrt: Arc::default(),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let ausgabe_klon = Arc::clone(&ausgabe);
+
+        let ergebnis = warte_auf(async move {
+            let spieler = tauri::async_runtime::spawn_blocking(move || {
+                let _ = rx.blocking_recv();
+                nach_fertig(&ausgabe_klon);
+                weiter.notify_one();
+            });
+            let r = gemini_loop(
+                mic,
+                ausgabe as Arc<dyn Ausgabe>,
+                &mut sender,
+                &mut receiver,
+                tools,
+                move |zeit| TutorKasten::neu(vault.clone(), &skills, zeit),
+                &ende,
+                &Regeln::default(),
+                || true,
+                |_| {},
+                |_, _, _, _, _| Ok(()),
+            )
+            .await;
+            spieler.await.unwrap();
+            r
+        });
+        assert_eq!(ergebnis, Err(GeminiEnde::Ausweichen));
+    }
+
+    #[test]
+    fn gemini_live_short_turn_plays_after_fertig_and_tempo_changes_mid_sentence() {
+        // Turn shorter than the 180 ms jitter pre-buffer must start once Live::Fertig arrives.
+        let kurz = Arc::new(crate::lautsprecher::TestAusgabe::neu(24_000, 1.0));
+        assert_eq!(
+            kurz.spiele_frames(240),
+            vec![0.0; 240],
+            "still waiting on pre-buffer before audio"
+        );
+        fuehre_mit_ausgabe(
+            vec![
+                Ok(Some(Live::Ton(sinus_pcm16(2_400)))),
+                Ok(Some(Live::Fertig)),
+            ],
+            Arc::clone(&kurz),
+            |aus| {
+                let mut spitze = 0.0f32;
+                let mut gesamt = 0usize;
+                while aus.uebrig() > 0 || aus.spielt() {
+                    let buf = aus.spiele_frames(240);
+                    for s in &buf {
+                        spitze = spitze.max(s.abs());
+                    }
+                    gesamt += buf.len();
+                    assert!(gesamt < 10_000);
+                }
+                assert!(
+                    spitze > 0.2,
+                    "short turn must flush and play cleanly after Fertig: {spitze}"
+                );
+            },
+        );
+
+        // Switching tempo mid-sentence while Gemini audio is queued must speed up at once.
+        let lang = Arc::new(crate::lautsprecher::TestAusgabe::neu(24_000, 1.0));
+        fuehre_mit_ausgabe(
+            vec![
+                Ok(Some(Live::Ton(sinus_pcm16(12_000)))),
+                Ok(Some(Live::Ton(sinus_pcm16(12_000)))),
+                Ok(Some(Live::Fertig)),
+            ],
+            Arc::clone(&lang),
+            |aus| {
+                for _ in 0..25 {
+                    aus.spiele_frames(240);
+                }
+                assert_eq!(aus.uebrig(), 18_000);
+                aus.setze_tempo(2.0);
+                let mut gesamt = 0usize;
+                let mut spitze = 0.0f32;
+                while aus.uebrig() > 0 || aus.spielt() {
+                    let buf = aus.spiele_frames(240);
+                    for s in &buf {
+                        spitze = spitze.max(s.abs());
+                    }
+                    gesamt += buf.len();
+                    assert!(gesamt < 30_000);
+                }
+                assert!(
+                    (7_500..=10_500).contains(&gesamt),
+                    "expected ~9_000 remaining frames at 2x, got {gesamt}"
+                );
+                assert!(spitze > 0.2, "audio turned silent: {spitze}");
+            },
+        );
     }
 }
