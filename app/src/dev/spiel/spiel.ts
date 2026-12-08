@@ -47,8 +47,10 @@ function kachel(n: number, titel: string, text: string, formel?: string): BrettL
 }
 
 const brett = (titel: string, ...kacheln: BrettLiegend[][]): BrettStand => {
-  const elemente = kacheln.flat();
-  return { id: SPIEL_BRETT, titel, elemente, fremde: [], verbindungen: [], schritte: [...new Set(elemente.map((e) => e.schritt!))].map((nr) => ({ nr })), gemeldet: [] };
+  // shortcut: without steps, so every tile of the walk-through step shows at once; the real lesson
+  // plays its tiles step by step from the log (wb_ events), which a played state does not have.
+  const elemente = kacheln.flat().map((e) => ({ ...e, schritt: undefined }));
+  return { id: SPIEL_BRETT, titel, elemente, fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
 };
 
 const K1 = kachel(1, "Snellius", "Licht wird an der Grenze gebrochen. Ins dichtere Medium knickt es zum Lot hin.", "$n_1 \\sin\\alpha = n_2 \\sin\\beta$");
@@ -109,7 +111,7 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
  * The version of each walk-through, shown beside its name: one up with every change to its steps,
  * so he sees at a glance whether he looks at the newest.
  */
-export const VERSIONEN: Record<string, number> = { Lektion: 5, Übung: 4 };
+export const VERSIONEN: Record<string, number> = { Lektion: 6, Übung: 5 };
 
 type Stand = { lauf: string; schritt: number; weg?: number[] } | null;
 // Kept over a hot reload, so an edit here does not throw him out of the step he looks at.

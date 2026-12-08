@@ -1,43 +1,62 @@
-/* One tile per Cortex and the prepared things, below the week on Home (CortexKacheln.tsx). */
+/* What is planned per Cortex, below the week on Home and set apart from it (CortexKacheln.tsx). */
 .cortex-kacheln {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
-  padding: var(--s3) var(--s4);
+  margin-top: var(--s4);
+  padding: var(--s4);
+  border-top: 1px solid var(--rule);
 }
-.cortex-kacheln-reihe {
+.cortex-kacheln h2 {
+  margin: 0;
+  font-size: var(--t-lg, var(--t-md));
+}
+.cortex-reihe h3 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t-md);
+}
+.cortex-reihe ol {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s3);
 }
-.cortex-kachel,
-.cortex-vorbereitet {
+.cortex-reihe p {
+  margin: 0;
+}
+/* A square with its sign on top. */
+.cortex-kachel {
+  width: 148px;
+  height: 148px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--s1);
   padding: var(--s3);
   border: 1px solid var(--rule);
   border-radius: var(--r-md, var(--r-sm));
   background: var(--sheet);
+  text-align: left;
+  white-space: normal;
 }
-.cortex-kacheln h3 {
-  margin: 0 0 var(--s1);
-  font-size: var(--t-md);
+.cortex-kachel .symbol {
+  color: var(--accent);
+  margin-bottom: var(--s1);
 }
-.cortex-kacheln p {
-  margin: 0;
+.cortex-kachel-art {
+  font-size: var(--t-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
-.cortex-vorbereitet ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s1);
+.cortex-kachel-titel {
+  flex: 1;
+  font-weight: 700;
+  line-height: 1.25;
 }
-.cortex-vorbereitet li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
+.cortex-kachel[data-erledigt] {
+  opacity: 0.55;
 }

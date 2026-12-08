@@ -1,57 +1,59 @@
 import { useSyncExternalStore } from "react";
+import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { spiel } from "../dev/spiel/spiel";
 import "./cortex-kacheln.css";
 
-export interface CortexKachel {
-  name: string;
-  /** "3 von 9 Themen sicher" */
-  stand: string;
-  geplant: string;
-  /** Where its material comes from. */
-  aus?: string;
-}
-export interface Vorbereitet {
+export type PlanArt = "theorie" | "uebung" | "vorlesung" | "karten";
+export interface PlanKachel {
+  art: PlanArt;
   titel: string;
-  /** "bereit · gestern vorbereitet" */
-  stand: string;
-  /** Another prepared one it can be joined with (same sheet), by title. */
-  verbindenMit?: string;
+  /** "Mi", "morgen" */
+  wann?: string;
+  /** Ready to start: prepared and waiting. */
+  bereit?: boolean;
+  erledigt?: boolean;
+}
+export interface CortexPlan {
+  name: string;
+  /** In the order it is planned. */
+  plan: PlanKachel[];
 }
 
+const ART: Record<PlanArt, { symbol: SymbolName; wort: string }> = {
+  theorie: { symbol: "buch", wort: "Theorie" },
+  uebung: { symbol: "aufgaben", wort: "Übungsblatt" },
+  vorlesung: { symbol: "mikrofon", wort: "Vorlesung" },
+  karten: { symbol: "wiederholen", wort: "Karten" },
+};
+
 /**
- * Proposal (8. 12., concept „geführt“): below the week on Home one plain tile per Cortex (how well,
- * what is planned, from where) and what is prepared, to open or to join. The data is handed in;
- * where it comes from is still to build (Cortex state, the list of preparations).
+ * Proposal (8. 12., concept „geführt“): below the week on Home, set apart from it, one row per
+ * Cortex: what is planned, one after the other, as square tiles with a sign for what it is (theory,
+ * exercise sheet, lecture, cards). A prepared one opens with a click. The data is handed in; where
+ * it comes from is still to build (the plan per Cortex, the list of preparations).
  */
-export function CortexKacheln({ cortexe, vorbereitet, onOeffnen }: { cortexe: CortexKachel[]; vorbereitet: Vorbereitet[]; onOeffnen?: (v: Vorbereitet) => void }) {
+export function CortexKacheln({ cortexe, onOeffnen }: { cortexe: CortexPlan[]; onOeffnen?: (k: PlanKachel) => void }) {
   return (
-    <section className="cortex-kacheln" aria-label="Cortex und Vorbereitetes">
-      <ul className="cortex-kacheln-reihe">
-        {cortexe.map((c) => (
-          <li key={c.name} className="cortex-kachel">
-            <h3>{c.name}</h3>
-            <p>{c.stand}</p>
-            <p className="klein gedaempft">geplant: {c.geplant}</p>
-            {c.aus && <p className="klein gedaempft">aus: {c.aus}</p>}
-          </li>
-        ))}
-      </ul>
-      {vorbereitet.length > 0 && (
-        <div className="cortex-vorbereitet">
-          <h3>Vorbereitet</h3>
-          <ul>
-            {vorbereitet.map((v) => (
-              <li key={v.titel}>
-                <span>{v.titel}</span> <span className="klein gedaempft">{v.stand}</span>
-                <button type="button" onClick={() => onOeffnen?.(v)}>
-                  Öffnen
+    <section className="cortex-kacheln" aria-label="Geplant je Cortex">
+      <h2>Geplant</h2>
+      {cortexe.map((c) => (
+        <div key={c.name} className="cortex-reihe">
+          <h3>{c.name}</h3>
+          {c.plan.length === 0 && <p className="klein gedaempft">Nichts geplant diese Woche.</p>}
+          <ol>
+            {c.plan.map((k, i) => (
+              <li key={i}>
+                <button type="button" className="cortex-kachel" data-art={k.art} data-erledigt={k.erledigt ? "" : undefined} disabled={k.erledigt} onClick={() => onOeffnen?.(k)}>
+                  <SymbolBild name={ART[k.art].symbol} groesse={26} />
+                  <span className="cortex-kachel-art">{ART[k.art].wort}</span>
+                  <span className="cortex-kachel-titel">{k.titel}</span>
+                  <span className="klein gedaempft">{k.erledigt ? "erledigt" : k.bereit ? "bereit" : (k.wann ?? "")}</span>
                 </button>
-                {v.verbindenMit && <button type="button">mit {v.verbindenMit} verbinden</button>}
               </li>
             ))}
-          </ul>
+          </ol>
         </div>
-      )}
+      ))}
     </section>
   );
 }
@@ -63,13 +65,24 @@ export function CortexKachelnGespielt() {
   return (
     <CortexKacheln
       cortexe={[
-        { name: "Optik", stand: "3 von 9 Themen sicher", geplant: "Lektion Brewster, Übung 3 (4 Aufgaben)", aus: "Skript Optik, Vorlesung 7" },
-        { name: "Analysis", stand: "pausiert", geplant: "nichts diese Woche" },
-        { name: "Mechanik", stand: "6 von 8 Themen sicher", geplant: "12 Karten" },
-      ]}
-      vorbereitet={[
-        { titel: "Lektion Fresnel", stand: "bereit · gestern vorbereitet" },
-        { titel: "Übung 3 · 1a", stand: "bereit", verbindenMit: "2b" },
+        {
+          name: "Optik",
+          plan: [
+            { art: "vorlesung", titel: "Vorlesung 7", erledigt: true },
+            { art: "theorie", titel: "Polarisation durch Reflexion", wann: "heute" },
+            { art: "theorie", titel: "Fresnel-Formeln", bereit: true },
+            { art: "uebung", titel: "Blatt 7 · Aufgabe 3", bereit: true },
+            { art: "karten", titel: "12 Karten", wann: "Fr" },
+          ],
+        },
+        {
+          name: "Mechanik",
+          plan: [
+            { art: "uebung", titel: "Blatt 5", wann: "Do" },
+            { art: "karten", titel: "8 Karten", wann: "Do" },
+          ],
+        },
+        { name: "Analysis", plan: [] },
       ]}
       onOeffnen={() => spiel.weiter()}
     />

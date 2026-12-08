@@ -1031,9 +1031,10 @@
   font-size: var(--t-sm);
 }
 
-/* In the column the whole column folds away (the button top left); the card's own fold button would be a second one. */
+/* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
 @media (min-width: 1000px) {
-  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button {
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button,
+  .shell:has(> .hans-unten.hans-seite) .hans-antwort-zeigen {
     display: none;
   }
 }
