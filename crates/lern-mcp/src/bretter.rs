@@ -895,6 +895,28 @@ impl Werkzeuge {
         }))
     }
 
+    /// NO8: „zeig Kachel n“: the tutor names a fixed tile of the running lesson; the core
+    /// uncovers it, logs a tafel beside it as its next version, or makes the tafel the tile.
+    pub fn kachel_zeigen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let nummer = e["nummer"].as_u64().ok_or("Fehler: `nummer` fehlt.")? as usize;
+        let tat = e["tat"].as_str().unwrap_or("zeigen");
+        self.schreiben_frei(w)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wahl = self.brett_wahl(e, jetzt)?;
+        let Some(id) = wahl.id() else {
+            return Err("Fehler: Es gibt noch kein Whiteboard.".into());
+        };
+        self.nur_das_offene(id, w, jetzt)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        let satz =
+            bretter::plan::gang::zeigen(&self.vault, id, nummer, tat, e["kachel"].as_str(), jetzt)
+                .map_err(fehler)?;
+        pretty(&json!({ "gespeichert": true, "hinweis": satz }))
+    }
+
     /// LK5: puts a step of his own after a step of the running lesson; he draws its tile next.
     pub fn schritt_einfuegen(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let nach = e["nach"].as_u64().ok_or("Fehler: `nach` fehlt.")? as usize;

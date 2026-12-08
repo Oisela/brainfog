@@ -33,8 +33,8 @@ fn schema_frage_stellen() -> Value {
             "kachel": {"type": "string", "description": "Kachel der Frage"},
             "form": {
                 "type": "string",
-                "enum": ["kontrollfrage", "einstieg", "probe"],
-                "description": "kontrollfrage: die eine Frage zum Kernpunkt nach einem Block, braucht `nachsehen`; einstieg: Frage am Anfang; probe: Probe der Lehrskizze am Schluss",
+                "enum": ["kontrollfrage", "einstieg", "probe", "denkfrage"],
+                "description": "kontrollfrage: die eine Frage zum Kernpunkt nach einem Block, braucht `nachsehen`; einstieg: Frage am Anfang; probe: Probe der Lehrskizze am Schluss; denkfrage: die vorbereitete Frage vor einer festen Kachel, die Kachel bleibt verschwommen bis `kachel_zeigen`",
             },
             "nachsehen": nachsehen,
         },

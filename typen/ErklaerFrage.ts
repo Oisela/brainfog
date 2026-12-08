@@ -4,4 +4,12 @@ import type { ErklaerOption } from "./ErklaerOption";
 /**
  * A question of a section, in the form of `wb_frage`.
  */
-export type ErklaerFrage = { text: string, optionen: Array<ErklaerOption>, richtig: Array<number>, };
+export type ErklaerFrage = { text: string, optionen: Array<ErklaerOption>, richtig: Array<number>, 
+/**
+ * NO8: the follow-up after a right answer („Bist du sicher? Was wäre, wenn …“).
+ */
+nachhaken?: string, 
+/**
+ * NO8: the smaller question for „Weiß ich nicht“; it has no smaller one itself.
+ */
+kleiner?: ErklaerFrage, };

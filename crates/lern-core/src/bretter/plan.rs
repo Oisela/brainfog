@@ -2015,6 +2015,12 @@ pub(super) fn haengen_zeile(vault: &Vault, brett: &str) -> Result<String> {
         ),
         _ => String::new(),
     };
+    // NO8: per fixed tile what it cost, from the log.
+    let kacheln = gang::zeilen(&gang::stand(vault, brett)?);
+    let ziel = match kacheln.is_empty() {
+        true => ziel,
+        false => format!("{ziel} Je Kachel: {}.", kacheln.join("; ")),
+    };
     Ok(format!(
         "\nWas hängen blieb, aus seinen Antworten gerechnet (so hält es \
          `abschluss_festhalten` fest; für `teil` `falsch` nur was hier unter Mit Hilfe oder \
@@ -3505,6 +3511,7 @@ fn gelegt(vault: &Vault, brett: &str) -> Result<Vec<(DateTime<FixedOffset>, Stri
 }
 
 pub mod ab;
+pub mod gang;
 mod gliederung;
 pub mod gliederung_modell;
 mod seiten;

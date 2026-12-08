@@ -1,0 +1,96 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { BrettStand } from "../../../typen/BrettStand";
+import { Verdeckt } from "./gang.platz";
+import { chat } from "./chat";
+import { ChatFrage, VORHER_UNKLAR, WEISS_NICHT } from "../tutor/frei/ChatFrage";
+import { hoereTutorAnfragen } from "../tutor/anfrage";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const KISTEN = new Map([
+  ["K1", { x: 0, y: 0, b: 300, h: 80 }],
+  ["K2", { x: 0, y: 100, b: 300, h: 80 }],
+]);
+const gang = (nummer: number, denkfrage: boolean, aufgedeckt: boolean) => ({ nummer, denkfrage, aufgedeckt, anlaeufe: 1, weiss_nicht: 0, vorher_unklar: 0, tafeln: [], nebenkacheln: 0 });
+const punkt = (n: number, zustand: string, g: ReturnType<typeof gang>) => ({
+  titel: `S${n}`,
+  stand: "aktuell",
+  teile: [],
+  weg: { nummer: String(n), hauptkachel: `K${n}`, zustand, nebenkacheln: [], platz: [0, 0, 1, 1], gang: g },
+});
+const planStand = (zweiteAktuell: boolean) => ({
+  plan: "P",
+  ablauf: "lektion",
+  fertig: false,
+  selbst: true,
+  schritte: [punkt(1, zweiteAktuell ? "fertig" : "aktuell", gang(1, true, true)), punkt(2, zweiteAktuell ? "aktuell" : "kommt", gang(2, true, false))],
+});
+
+let box: HTMLDivElement;
+let root: Root;
+let protokoll: Record<string, unknown>[];
+beforeEach(() => {
+  box = document.createElement("div");
+  document.body.append(box);
+  root = createRoot(box);
+  protokoll = [];
+});
+afterEach(() => {
+  act(() => root.unmount());
+  box.remove();
+  chat.setze({ frage: null });
+});
+
+const mitPlan = (zweiteAktuell: boolean) =>
+  vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+    if (befehl === "tutor_lektion_stand") return planStand(zweiteAktuell);
+    if (befehl === "wb_protokoll") protokoll.push((args as { ereignis: Record<string, unknown> }).ereignis);
+    if (befehl === "wb_verlauf") return [];
+    return null;
+  });
+
+describe("Feste Kacheln (NO8)", () => {
+  it("blurs a tile whose thinking question waits, and only that one", async () => {
+    mitPlan(true);
+    const stand: BrettStand = { id: "B1", titel: "Brewster", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    await act(async () => root.render(<Verdeckt stand={stand} kisten={KISTEN} />));
+    await act(async () => {});
+    const schleier = [...box.querySelectorAll<HTMLElement>('[data-testid="gang-schleier"]')];
+    expect(schleier).toHaveLength(1);
+    expect(schleier[0].style.top).toBe("100px");
+  });
+
+  it("offers „Das Vorherige ist mir noch nicht klar“ at a later tile, logs it and tells the tutor", async () => {
+    mitPlan(true);
+    const gesagt: string[] = [];
+    const weg = hoereTutorAnfragen((a) => gesagt.push(a.text));
+    const frage = { brett: "B2", frage: "F2", text: "Was fehlt?", optionen: [{ text: "a" }, { text: "b" }], form: "denkfrage" };
+    chat.setze({ frage });
+    await act(async () => root.render(<ChatFrage frage={frage} onBeantwortet={() => {}} onFehler={() => {}} />));
+    await act(async () => {});
+    const knopf = [...box.querySelectorAll("button")].find((b) => b.textContent === VORHER_UNKLAR)!;
+    expect([...box.querySelectorAll("button")].some((b) => b.textContent === WEISS_NICHT)).toBe(true);
+    await act(async () => knopf.click());
+    expect(protokoll).toEqual([{ art: "wb_frage_uebergangen", brett: "B2", frage: "F2", vorher_unklar: true }]);
+    expect(gesagt[0]).toContain(VORHER_UNKLAR);
+    expect(chat.zustand().frage).toBeNull();
+    weg();
+  });
+
+  it("has no „Vorherige“ answer at the first tile", async () => {
+    mitPlan(false);
+    const frage = { brett: "B3", frage: "F1", text: "Wohin?", optionen: [{ text: "a" }, { text: "b" }], form: "denkfrage" };
+    await act(async () => root.render(<ChatFrage frage={frage} onBeantwortet={() => {}} onFehler={() => {}} />));
+    await act(async () => {});
+    const texte = [...box.querySelectorAll("button")].map((b) => b.textContent);
+    expect(texte).toContain(WEISS_NICHT);
+    expect(texte).not.toContain(VORHER_UNKLAR);
+  });
+});

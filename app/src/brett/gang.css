@@ -1,0 +1,13 @@
+/* NO8: a fixed tile waits for his answer to its thinking question, blurred and out of reach. */
+.gang-schleier {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--paper) 50%, transparent);
+  border-radius: 8px;
+  pointer-events: auto;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+}
