@@ -543,3 +543,32 @@
 .shell:has(> .reiter-links) .kopf-orte button[aria-label="Schreiben"] {
   display: none;
 }
+
+/* 8. 12. night: on Wiederholen its own sign at the top is the active one, not Cortex. */
+.shell[data-ansicht="wiederholen"]:has(> .reiter-links) .kopf-orte .ort[aria-label="Cortex"] {
+  color: var(--muted);
+  font-weight: 400;
+  border-bottom-color: transparent;
+}
+
+/* 8. 12. night, everywhere: what lies under the pointer gets one soft, round shimmer, no box
+   (history, tree rows of every tree, entries of the small menus). */
+.shell:has(> .reiter-links) .reiter-verlauf button,
+.shell:has(> .reiter-links) .baum-zeile,
+.shell:has(> .reiter-links) :is(.explorer-menue, .reiter-sort-wahl) > button {
+  border-radius: 8px;
+}
+.shell:has(> .reiter-links) .reiter-verlauf button:hover,
+.shell:has(> .reiter-links) .baum-zeile:not([data-gewaehlt]):hover,
+.shell:has(> .reiter-links) .baum-zeile:not([data-gewaehlt]):focus-within,
+.shell:has(> .reiter-links) :is(.explorer-menue, .reiter-sort-wahl) > button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.shell:has(> .reiter-links) .baum-zeile > button:hover {
+  background: none;
+}
+.shell:has(> .reiter-links) .baum-knopf:hover:not(:focus-visible) {
+  outline: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}

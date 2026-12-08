@@ -195,6 +195,15 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 31, text: "Neuer Workflow „Cortex“: Ordner wählen, Durchsehen, Fragen an dich, Prüfungsrelevant, Cortex steht. Das Fenster öffnest du selbst mit Rechtsklick auf einen Ordner; die Schritte in der Leiste laufen mit.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer .baum-ordner" },
   { art: "Fix", nr: 32, text: "Home: Der Kalender rechts bleibt immer gleich breit, die Prüfungen darunter nehmen die restliche Höhe. Eingabefelder dort sind rund.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-rechts" },
   { art: "Fix", nr: 36, text: "Dateien: Jede md-Datei hat jetzt den Schreib-Coach. Marken im Text, unten die Coach-Zeile mit Stufe, Überdenken und Wörterzahl. Auftrag und Üben fehlen hier noch.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer-md-coach" },
+  { art: "Fix", nr: 33, text: "Der Knopf zum Ausklappen des Tutors sitzt am rechten Rand der App, links von der gelben Leiste.", lauf: "Lektion", schritt: "Ankommen", zeig: ".hans-spalte-knopf" },
+  { art: "Fix", nr: 34, text: "Braucht der Tutor dich, steht unter der Marke oben „Beantworten“. Im Workflow Cortex öffnet das direkt die Fragen.", lauf: "Cortex", schritt: "Fragen an dich", zeig: ".spiel-marke" },
+  { art: "Fix", nr: 37, text: "Der Ort „Schreiben“ ist oben weg, der Coach steht in den Dateien. Auftrag und Üben sind dadurch vorerst nicht erreichbar.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".kopf-orte" },
+  { art: "Fix", nr: 39, text: "In einer md-Datei steht „Verlinkt von“ über dem Coach, der Coach sitzt immer ganz unten.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer-md-coach" },
+  { art: "Fix", nr: 40, text: "Cortex einrichten, Altprüfungen: Jahr ändern, gleicher oder anderer Prof, mit × streichen, unten eine übersehene dazunehmen.", lauf: "Cortex", schritt: "Altprüfungen", zeig: ".cortex-start-liste" },
+  { art: "Fix", nr: 42, text: "Überall: Was unter dem Zeiger liegt, schimmert weich und rund (Verlauf links, Zeilen in allen Bäumen, kleine Menüs). Kein gelber Ring mehr um kleine Knöpfe.", lauf: "Lektion", schritt: "Ankommen", zeig: ".reiter-verlauf" },
+  { art: "Fix", nr: 43, text: "Auf der Seite Wiederholen leuchtet oben das Wiederholen-Symbol und nicht mehr Cortex.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-wieder" },
+  { art: "Frage", nr: 30, text: "Was meinst du mit dem Workflow „Nachschauen von so Sachen“? Im Cortex nachsehen, was eingestellt ist (Skriptum, Prüfer, prüfungsrelevant), oder etwas anderes?", lauf: "Cortex", schritt: "Cortex steht" },
+  { art: "Frage", nr: 35, text: "Onboarding: A = beim allerersten Start der App gleich einen Ordner als Cortex einrichten. B = im Cortex-Fenster am Anfang kurz erklären, was ein Cortex ist. A, B oder beides?", lauf: "Cortex", schritt: "Ordner wählen" },
 ];
 
 /**
