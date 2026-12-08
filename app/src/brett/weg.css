@@ -24,8 +24,8 @@
   box-sizing: border-box;
   border: 2px dashed var(--rule-stark);
   border-radius: 8px;
-  /* T6l: a tile still to come is grey underneath, not only a dashed line. */
-  background: color-mix(in srgb, var(--muted) 12%, var(--paper));
+  /* T6l: a tile still to come is grey underneath, not only dashed, so what comes shows at once. */
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
   color: var(--muted);
   font-size: var(--brett-schrift-klein);
   padding: var(--s2);
@@ -100,9 +100,14 @@
   font-size: var(--brett-schrift-klein);
   pointer-events: none;
 }
-.weg-skript {
+/* Under a theory tile of an exercise (no menu there): the script line alone. */
+.weg-unten {
   position: absolute;
+  font-size: var(--brett-schrift-klein);
+}
+.weg-skript {
   pointer-events: auto;
+  white-space: nowrap;
   background: none;
   border: none;
   padding: 0;
@@ -118,6 +123,15 @@
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
+}
+/* LK5: a step the tutor put in between two steps of the plan. */
+.weg-eingefuegt {
+  flex: none;
+  padding: 0 var(--s1);
+  border-radius: 4px;
+  border: 1px solid var(--rule-stark);
+  background: var(--paper);
+  color: var(--muted);
 }
 /* KW3: the menu of a big tile, under its bottom right corner. */
 .weg-menue {
@@ -143,14 +157,6 @@
   white-space: nowrap;
 }
 /* In the overview only the way shows: no menus and script lines under tiles too small to read. */
-.brett-welt.ueberblick :is(.weg-menue, .weg-skript) {
+.brett-welt.ueberblick :is(.weg-menue, .weg-unten) {
   display: none;
-}
-/* The script's place in the menu row (T6l): a link, not a button among the buttons. */
-.weg-menue .weg-skript-knopf {
-  margin-right: auto;
-  border: none;
-  background: none;
-  color: var(--muted);
-  text-decoration: underline;
 }

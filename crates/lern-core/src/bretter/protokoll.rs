@@ -596,6 +596,12 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         // B4: with `bis` a „Rest neu bauen“; in a chapter `teil` is the part it began at.
         &[("bis", F::Index), ("teil", F::Index)],
     ),
+    // LK5: the tutor put a step of his own after step `nach` (from 1) of the lesson `plan`.
+    (
+        "wb_zwischenschritt",
+        &[BRETT, PLAN, ("nach", F::Index), ("titel", F::Text(80))],
+        &[],
+    ),
     // 0.7, K6b: „selbst / nur zeigen“ changed during the exercise.
     ("wb_selbst", &[BRETT, PLAN, ("selbst", F::Bool)], &[]),
     // Started in the chat, before Go: no board yet; the app opens the window on `datei`.
@@ -2237,6 +2243,8 @@ mod tests {
             json!({"art": "wb_ueberarbeite", "brett": brett, "kachel": kachel}),
             json!({"art": "wb_ueberarbeite_ende", "brett": brett, "kachel": kachel}),
             json!({"art": "wb_abspiel", "brett": brett, "plan": plan, "abschnitte": plan, "bis": 2}),
+            json!({"art": "wb_zwischenschritt", "brett": brett, "plan": plan, "nach": 1,
+                "titel": "Zwischenrechnung"}),
             json!({"art": "wb_selbst", "brett": brett, "plan": plan, "selbst": false}),
             json!({"art": "wb_uebung_start", "datei": DATEI, "blatt": "Blatt 5.pdf",
                 "cortex": "09-Theoretische Physik III"}),

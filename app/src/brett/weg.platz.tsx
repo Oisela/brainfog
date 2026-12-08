@@ -8,6 +8,8 @@ import { legeVor, sendeAnTutor } from "../tutor/anfrage";
 import { useState } from "react";
 import { zeigeBlockQuelle } from "./pdf-leiste";
 import type { PlanPunkt } from "../../../typen/PlanPunkt";
+import type { WegPunkt } from "../../../typen/WegPunkt";
+import type { Zwischenschritt } from "../../../typen/Zwischenschritt";
 import type { Quelle } from "../../../typen/Quelle";
 import "./weg.css";
 
@@ -30,13 +32,21 @@ type Punkt = {
   quelle?: Quelle;
   relevant: boolean;
   hauptkachel?: string;
+  /** LK5: a step the tutor put in between; its number is „3+1“. */
+  eingefuegt?: boolean;
 };
 
 /** The steps of the way with the box each takes: the measured one of its main tile, else the room the core keeps. */
 export function wegPunkte(
   schritte: PlanPunkt[],
   kisten: Map<string, Kiste>,
+  zwischen: Zwischenschritt[] = [],
 ): Punkt[] {
+  const box = (w: WegPunkt) => {
+    const gemessen = w.hauptkachel ? kisten.get(w.hauptkachel) : undefined;
+    const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
+    return { kiste: gemessen ?? { x, y, b, h }, liegt: !!gemessen };
+  };
   return schritte.flatMap((s, kapitel) => {
     // A chapter (KW5b): its sections are the tiles, one column; else the step is the tile.
     const abschnitte = s.teile.filter((t) => t.weg);
@@ -44,26 +54,48 @@ export function wegPunkte(
     return liste.flatMap((p, i) => {
       const w = p.weg;
       if (!w) return [];
-      const gemessen = w.hauptkachel ? kisten.get(w.hauptkachel) : undefined;
-      const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
-      // What the core says of the whole chapter belongs to its first section.
       const kopf = i === 0 ? s.weg : undefined;
-      return [
-        {
-          nummer: w.nummer,
-          // Without chapters all tiles are one column.
-          kapitel: abschnitte.length ? kapitel : -1,
-          titel: p.titel,
-          zustand: w.zustand,
-          kiste: gemessen ?? { x, y, b, h },
-          liegt: !!gemessen,
-          quelle: w.quelle ?? kopf?.quelle,
-          relevant: !!(w.pruefungsrelevant || kopf?.pruefungsrelevant),
-          hauptkachel: w.hauptkachel,
-        },
-      ];
+      const spalte = abschnitte.length ? kapitel : -1;
+      const punkt = {
+        nummer: w.nummer,
+        kapitel: spalte,
+        titel: p.titel,
+        zustand: w.zustand,
+        ...box(w),
+        quelle: w.quelle ?? kopf?.quelle,
+        relevant: !!(w.pruefungsrelevant || kopf?.pruefungsrelevant),
+        hauptkachel: w.hauptkachel,
+      };
+      const dazwischen = zwischen
+        .filter((z) => z.nach === kapitel + 1 && z.abschnitt === (abschnitte.length ? i + 1 : undefined))
+        .map((z) => ({
+          nummer: z.weg.nummer,
+          kapitel: spalte,
+          titel: z.titel,
+          zustand: z.weg.zustand,
+          ...box(z.weg),
+          relevant: false,
+          hauptkachel: z.weg.hauptkachel,
+          eingefuegt: true,
+        }));
+      return [punkt, ...dazwischen];
     });
   });
+}
+
+/**
+ * T6l: a placeholder that a laid tile covers by at least half is not drawn: its title would lie
+ * on the filled tile (the core keeps the room by the plan, the tile may lie there already).
+ */
+export function bedeckt(k: Kiste, kisten: Iterable<Kiste>): boolean {
+  const flaeche = k.b * k.h;
+  if (flaeche <= 0) return false;
+  for (const o of kisten) {
+    const b = Math.min(k.x + k.b, o.x + o.b) - Math.max(k.x, o.x);
+    const h = Math.min(k.y + k.h, o.y + o.h) - Math.max(k.y, o.y);
+    if (b > 0 && h > 0 && b * h >= flaeche / 2) return true;
+  }
+  return false;
 }
 
 /** „Skriptum S. 41“: the place in the script in a few words. */
@@ -91,15 +123,14 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     const rest = !!plan.abschnitte && (plan.abspiel_bis == null || n - 1 < plan.abspiel_bis);
     return (
       <div className="weg-menue" style={{ left: p.kiste.x + p.kiste.b, top: p.kiste.y + p.kiste.h + 4 }}>
-        {/* T6l (7. 12.): the place in the script in this row, so it never lies on the next tile's number. */}
-        {p.quelle && skriptZeile(p.quelle) && (
-          <button type="button" className="weg-skript-knopf" onClick={() => void zeigeBlockQuelle(p.quelle!)}>
-            {skriptZeile(p.quelle)}
+        {/* LK5: a step put in has no place in the plan to go on from. */}
+        {!p.eingefuegt && (
+          <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true, undefined, abschnitt))}>
+            Von hier weiter
           </button>
         )}
-        <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true, undefined, abschnitt))}>
-          Von hier weiter
-        </button>
+        {/* T6l: in the menu row, not below the tile's left corner, where the next tile's number sits. */}
+        {skript(p)}
         <button
           type="button"
           onClick={() => {
@@ -115,7 +146,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
             Frage dazu
           </button>
         )}
-        {rest && (
+        {rest && !p.eingefuegt && (
           <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, n, abschnitt))}>
             Rest neu bauen
           </button>
@@ -124,7 +155,17 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
       </div>
     );
   };
-  const punkte = wegPunkte(uebung ? (plan.theorie ?? []) : plan.schritte, kisten);
+  const skript = (p: Punkt) => {
+    const zeile = p.quelle && skriptZeile(p.quelle);
+    return (
+      zeile && (
+        <button type="button" className="weg-skript" onClick={() => void zeigeBlockQuelle(p.quelle!)}>
+          {zeile}
+        </button>
+      )
+    );
+  };
+  const punkte = wegPunkte(uebung ? (plan.theorie ?? []) : plan.schritte, kisten, uebung ? [] : plan.zwischen);
   if (!punkte.length) return null;
   return (
     <>
@@ -147,10 +188,9 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
       </svg>
       {punkte.map((p) => {
         const { x, y, b, h } = p.kiste;
-        const zeile = p.quelle && skriptZeile(p.quelle);
         return (
           <div key={p.nummer}>
-            {!p.liegt && (
+            {!p.liegt && !bedeckt(p.kiste, kisten.values()) && (
               <div
                 className="weg-platzhalter"
                 style={{ left: x, top: y, width: b, height: h }}
@@ -173,6 +213,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 </span>
               )}
               {p.liegt && !uebung && <span className="weg-titel">{p.titel}</span>}
+              {p.liegt && p.eingefuegt && <span className="weg-eingefuegt">eingefügt</span>}
               {p.liegt && p.relevant && <span className="weg-pruefung">prüfungsrelevant</span>}
             </div>
             {p.liegt && p.zustand === "war_dran" && (
@@ -181,15 +222,10 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
               </span>
             )}
             {p.liegt && !uebung && menue(p)}
-            {p.liegt && uebung && zeile && (
-              <button
-                type="button"
-                className="weg-skript"
-                style={{ left: x, top: y + h + 4 }}
-                onClick={() => void zeigeBlockQuelle(p.quelle!)}
-              >
-                {zeile}
-              </button>
+            {p.liegt && uebung && (
+              <div className="weg-unten" style={{ left: x, top: y + h + 4 }}>
+                {skript(p)}
+              </div>
             )}
           </div>
         );

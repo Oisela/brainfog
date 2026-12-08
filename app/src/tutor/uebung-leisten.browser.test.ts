@@ -37,7 +37,7 @@ const SEITE =
   `<div class="hans-unten"><section class="hans-leiste" aria-label="Tutor"><div class="hans-rechts">` +
   `<div class="hans-ecke"><img class="hans-pose" src="${HANS}" alt=""></div>` +
   `<div class="hans-status"><span class="hans-status-text">Erklär mir die Teilaufgabe a von deinem Blatt.</span></div>` +
-  `<div class="hans-knoepfe"><button type="button" class="primaer">Ich erkläre die Teilaufgabe</button><button type="button" class="hans-knopf-leise">Überspringen</button></div>` +
+  `<div class="hans-knoepfe"><button type="button" class="primaer">Ich erkläre den Schritt selbst</button><button type="button" class="hans-knopf-leise">Überspringen</button></div>` +
   `<form class="hans-eingabe"><div class="hans-feld"><textarea rows="1" placeholder="Sag es oder schreib hier …"></textarea>` +
   `<button type="button" class="hans-knopf-leise uebung-zeitdruck">Zeitdruck</button><button type="button" class="hans-knopf-leise uebung-von-vorn">Von vorn</button>` +
   `<button type="button" class="tutor-symbol" aria-label="Diktieren">${symbol}</button><button type="button" class="tutor-symbol hans-zahnrad-knopf" aria-label="Einstellungen">${symbol}</button>` +

@@ -346,6 +346,7 @@ pub struct PlanPunkt {
 }
 
 pub use weg::{freigehalten, WegPunkt, WegZustand};
+pub use zwischen::Zwischenschritt;
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -382,6 +383,10 @@ pub struct PlanStand {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PlanPunkt>>", optional))]
     pub theorie: Vec<PlanPunkt>,
+    /// LK5: steps the tutor put between two steps of a lesson, in the order he put them in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Zwischenschritt>>", optional))]
+    pub zwischen: Vec<Zwischenschritt>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -2259,7 +2264,7 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     };
     // The order first: a dot is only begun once there is an order for it (Runde 2, Kann 1).
     let mut a = auftrag(vault, brett, &l, s, t)?;
-    let quelle = mit_skriptum(vault, brett, &l, s, t, &mut a)?;
+    let quelle = mit_skriptum(vault, brett, &l, s, t, &mut a, jetzt)?;
     let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s});
     if let Some(t) = t {
         e["teil"] = t.into();
@@ -2281,8 +2286,28 @@ fn mit_skriptum(
     s: usize,
     t: Option<usize>,
     auftrag: &mut String,
+    jetzt: DateTime<FixedOffset>,
 ) -> Result<Option<Quelle>> {
+    // T6k: he closed the script after it was shown; the lesson goes on without it and it does not
+    // come back by itself. A state that is old or missing says nothing, so then it goes along.
+    let zu = zuletzt_gezeigt(vault, brett, &l.plan)?.is_some()
+        && buehne::zustand_frisch(vault, jetzt).is_some_and(|z| z.pdf.is_none());
+    if zu {
+        for id in l.quellen.iter().filter_map(|q| q.datei.as_deref()) {
+            if let Some((pfad, _)) = datei_von(vault, id)? {
+                *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
+            }
+        }
+        auftrag.push_str(
+            "\nDie PDF hat er geschlossen: die Lektion läuft ohne sie weiter, die Kachel trägt \
+             alles selbst. Öffne sie mit `zeige_pdf` nur, wenn eine Stelle oder Abbildung daraus \
+             wirklich hilft.",
+        );
+    }
     let Some((pfad, q, zeile)) = stelle(vault, brett, l, s, t)? else {
+        if zu {
+            return Ok(None);
+        }
         // Never back, never beyond (Z2b-K, test point 4: the tutor opened pages 38, then 4): where
         // no read page fits, the script stays where an earlier dot left it.
         if let Some((pfad, seite)) = zuletzt_gezeigt(vault, brett, &l.plan)? {
@@ -2294,6 +2319,9 @@ fn mit_skriptum(
         }
         return Ok(None);
     };
+    if zu {
+        return Ok(Some(q));
+    }
     if let Some(gerahmt) = zeige_gerahmt(vault, &pfad, q.seite, zeile) {
         let name = pfad.rsplit('/').next().unwrap_or(&pfad);
         let rahmen = if gerahmt {
@@ -2924,12 +2952,32 @@ pub fn punkt_hat_block(vault: &Vault, brett: &str) -> Result<bool> {
 /// The dot after the current one: the first after Go, then the next part, else the next step;
 /// `None` after the last.
 pub(super) fn naechster(l: &Lauf) -> Option<(usize, Option<usize>)> {
-    let erster = |s: usize| (s, l.schritte[s].teile.first().map(|_| 0));
+    let erster = |s: usize| (s, erster_teil(l, s));
     match l.bei {
         None => Some(erster(0)),
-        Some((s, Some(t))) if t + 1 < l.schritte[s].teile.len() => Some((s, Some(t + 1))),
+        Some((s, Some(t))) if !ganze_kachel(l) && t + 1 < l.schritte[s].teile.len() => {
+            Some((s, Some(t + 1)))
+        }
         Some((s, _)) if s + 1 < l.schritte.len() => Some(erster(s + 1)),
         Some(_) => None,
+    }
+}
+
+/// T6k: in a lesson without chapters a step is one big tile, so „Weiter“ lays it whole with all its
+/// parts in one order; only a chapter's parts are tiles of their own (KW5c).
+pub(super) fn ganze_kachel(l: &Lauf) -> bool {
+    l.ablauf == "lektion"
+        && !l
+            .skizze
+            .as_ref()
+            .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen))
+}
+
+/// The first dot of step `s`: its first part, or the whole step (see [`ganze_kachel`]).
+pub(super) fn erster_teil(l: &Lauf, s: usize) -> Option<usize> {
+    match ganze_kachel(l) {
+        true => None,
+        false => l.schritte[s].teile.first().map(|_| 0),
     }
 }
 
@@ -2951,27 +2999,48 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
         ));
     };
     let mut a = auftrag(vault, brett, &l, s, t)?;
-    mit_skriptum(vault, brett, &l, s, t, &mut a)?;
+    mit_skriptum(
+        vault,
+        brett,
+        &l,
+        s,
+        t,
+        &mut a,
+        chrono::Local::now().fixed_offset(),
+    )?;
     Ok(a)
 }
 
 /// The part of an order that says to show the PDF at `pfad` on the right.
 fn zeige_pdf(pfad: &str) -> String {
-    format!("; rechts zeigen: `zeige_pdf` mit `quelle` `{pfad}`")
+    format!("; zeigen nur, wo eine Stelle oder Abbildung hilft: `zeige_pdf` mit `quelle` `{pfad}`")
 }
 
 /// The order for one dot: what to explain, in which style, and each source with how to read it
 /// (`datei_lesen`) and show a PDF on the right (`zeige_pdf`). The first dot also names the board.
 fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> Result<String> {
     let schritt = &l.schritte[s];
-    let teil = t.map_or(String::new(), |t| {
-        format!(
+    let teil = match t {
+        Some(t) => format!(
             ", Teil {} von {}: „{}“",
             t + 1,
             schritt.teile.len(),
             schritt.teile[t]
-        )
-    });
+        ),
+        None if !schritt.teile.is_empty() => format!(
+            ", als eine ganze Kachel mit allen Teilen: „{}“",
+            schritt.teile.join("“, „")
+        ),
+        None => String::new(),
+    };
+    // T6k: „Weiter“ lays a whole tile with the full explanation; small steps only when he asks.
+    let ganz = match ganze_kachel(l) {
+        true => {
+            " Leg den ganzen Abschnitt auf einmal hin, mit vollständiger Erklärung; kleine \
+                 Teilschritte nur, wenn er nachfragt."
+        }
+        false => "",
+    };
     let stil = l
         .stil
         .as_ref()
@@ -3025,7 +3094,7 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         _ => String::new(),
     };
     let mut auftrag = format!(
-        "Schritt {} von {}: „{}“{teil}. {erklaere}, {schluss_satz}{stil}{kachel}",
+        "Schritt {} von {}: „{}“{teil}. {erklaere}, {schluss_satz}{ganz}{stil}{kachel}",
         s + 1,
         l.schritte.len(),
         schritt.titel,
@@ -3073,7 +3142,7 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         namen.push(name);
     }
     // Free mode has no Go: the board and its name are there already.
-    if l.ablauf == "lektion" && (s, t) == (0, schritt.teile.first().map(|_| 0)) {
+    if l.ablauf == "lektion" && (s, t) == (0, erster_teil(l, 0)) {
         let (_, kopf) = super::finde(vault, brett)?;
         let was = l.quellen.iter().find_map(|q| q.abschnitt.clone());
         let dabei = match (namen.is_empty(), was) {
@@ -3152,6 +3221,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
     };
     let fertig = l.fertig;
     let je_schritt = kacheln_je_schritt(vault, brett, &l.plan)?;
+    let ganz = ganze_kachel(&l);
     let wo = |i: usize, bei: Option<usize>| match bei.map(|b| i.cmp(&b)) {
         _ if fertig => TutorPlanStand::Besucht,
         None | Some(std::cmp::Ordering::Greater) => TutorPlanStand::Kommend,
@@ -3171,7 +3241,11 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
                 .map(|(j, titel)| PlanPunkt {
                     titel,
                     stand: match stand {
-                        TutorPlanStand::Aktuell => wo(j, l.bei.and_then(|(_, t)| t)),
+                        // T6k: a whole tile is at all its parts at once.
+                        TutorPlanStand::Aktuell => match l.bei.and_then(|(_, t)| t) {
+                            None if ganz => TutorPlanStand::Aktuell,
+                            t => wo(j, t),
+                        },
                         andere => andere,
                     },
                     teile: Vec::new(),
@@ -3188,8 +3262,9 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
             }
         })
         .collect();
+    let mut zwischen = Vec::new();
     if l.ablauf == "lektion" {
-        weg::setze(
+        zwischen = weg::setze(
             vault,
             brett,
             &l.plan,
@@ -3232,6 +3307,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         abschnitte,
         abspiel_bis,
         theorie,
+        zwischen,
     }))
 }
 
@@ -3350,6 +3426,7 @@ mod gliederung;
 pub mod gliederung_modell;
 mod seiten;
 mod weg;
+pub mod zwischen;
 
 #[cfg(test)]
 mod tests;

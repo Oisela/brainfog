@@ -437,6 +437,8 @@ interface Abspiel {
   punkt: number | null;
   zeile: number;
   tafel: string | null;
+  /** T6k: while the tile plays its sentences one after another; `Weiter` then stops it. */
+  lauf?: AbortController;
 }
 const abspiele = new Map<string, Abspiel>();
 /** The explanation tiles on screen, by tafel: the bridge to send commands through. */
@@ -485,13 +487,37 @@ const sende = (tafel: string | null, befehle: Befehl[]) => {
   for (const x of befehle) b?.befehl(x);
 };
 
-function spiele(a: Abspiel) {
+function spiele(a: Abspiel, ende?: AbortSignal): Promise<void> | undefined {
   const ab = abschnittVon(a);
   const zeile = ab?.drehbuch[a.zeile];
   if (!ab || !zeile) return;
   chat.setze({ satz: zeile.satz });
-  void spricht(zeile.satz);
   sende(ab.tafel, befehleFuer(ab.drehbuch, a.zeile));
+  return spricht(zeile.satz, ende);
+}
+
+/** Stops the tile that plays its sentences by itself, if one does. */
+function halte(a: Abspiel) {
+  a.lauf?.abort();
+  a.lauf = undefined;
+}
+
+/**
+ * T6k (decided 5. 12.): one „Weiter“ is one whole tile. From line `a.zeile` the section plays
+ * through by itself, each sentence once the one before is said; then it waits for „Weiter“.
+ */
+function spieleKachel(a: Abspiel) {
+  halte(a);
+  const lauf = (a.lauf = new AbortController());
+  void (async () => {
+    for (;;) {
+      await spiele(a, lauf.signal);
+      const ab = abschnittVon(a);
+      if (lauf.signal.aborted || !ab || a.zeile + 1 >= ab.drehbuch.length) break;
+      a.zeile++;
+    }
+    if (a.lauf === lauf) a.lauf = undefined;
+  })();
 }
 
 /**
@@ -533,6 +559,7 @@ export const abspiel = {
   tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
   /** For tests only. */
   leere() {
+    for (const a of abspiele.values()) halte(a);
     abspiele.clear();
     kacheln.clear();
   },
@@ -570,6 +597,7 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
   const a = abspiele.get(brett);
   const ab = a?.abschnitte.find((x) => x.punkt === k);
   if (a) {
+    halte(a);
     sende(a.tafel, [{ maus: false }]);
     Object.assign(a, { punkt: k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
   }
@@ -618,9 +646,16 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   const a = abspiele.get(brett)!;
   const ab = abschnittVon(a);
   if (ab && a.zeile + 1 < ab.drehbuch.length) {
-    a.zeile++;
-    spiele(a);
-    return "gespielt";
+    // Taken up mid-tile (restart, „nochmal“): the rest of it plays.
+    if (!a.lauf) {
+      a.zeile++;
+      spieleKachel(a);
+      return "gespielt";
+    }
+    // „Weiter“ while the tile plays: it stands whole at once, and the next one comes.
+    halte(a);
+    a.zeile = ab.drehbuch.length - 1;
+    sende(a.tafel, nachspielen(ab.drehbuch, a.zeile));
   }
   // A step without a section goes dot by dot with the model: `abschnitt` would skip its open parts.
   if (a.punkt !== null && !ab) {
@@ -640,7 +675,7 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   if (!neu) return "nochmal";
   a.tafel = neu.tafel;
   await lege(brett, neu.tafel, api, s);
-  spiele(a);
+  spieleKachel(a);
   return "gespielt";
 }
 

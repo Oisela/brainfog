@@ -1,4 +1,4 @@
-import { createContext, lazy, memo, Suspense, useContext, type ComponentType, type CSSProperties } from "react";
+import { createContext, Fragment, lazy, memo, Suspense, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { formelTeile, type Vertrauen } from "../markdown/render";
 import { gesetzt, innen } from "./formel/umformung";
 import { Herkunft } from "./formel/Herkunft";
@@ -71,6 +71,23 @@ function lage(el: { x: number; y: number; farbe?: unknown }, mehr: CSSProperties
 // Punctuation right after a formula: it stays on the formula's line (test Z1: a line began with ", dann").
 const DANACH = /^[,.;:!?)\]]+/;
 
+// `**fett**` and `*kursiv*` between words; a star inside a word or a product („2*3“) stays as it is.
+const BETONT = /\*\*(.+?)\*\*|(?<![\p{L}\p{N}*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\p{L}\p{N}*])/gu;
+
+/** T6o: Markdown emphasis of the model shown set, never with its stars (test 7. 12.: „**nicht**“). */
+export function betont(text: string): ReactNode {
+  const teile: ReactNode[] = [];
+  let ab = 0;
+  for (const m of text.matchAll(BETONT)) {
+    teile.push(text.slice(ab, m.index));
+    teile.push(m[1] !== undefined ? <strong key={m.index}>{m[1]}</strong> : <em key={m.index}>{m[2]}</em>);
+    ab = m.index + m[0].length;
+  }
+  if (!ab) return text;
+  teile.push(text.slice(ab));
+  return teile;
+}
+
 /**
  * Model text with embedded `$…$` (contract: every text field). Text stays text nodes; formulas go
  * through the formula engine with nothing trusted: one KaTeX cannot set shows as a hint, never as source.
@@ -80,7 +97,7 @@ export function Text({ text }: { text: string }) {
   return (
     <>
       {teile.map((t, i) => {
-        if (!t.formel) return teile[i - 1]?.formel ? t.wert.replace(DANACH, "") : t.wert;
+        if (!t.formel) return <Fragment key={i}>{betont(teile[i - 1]?.formel ? t.wert.replace(DANACH, "") : t.wert)}</Fragment>;
         const html = gesetzt(t.wert, "keins");
         const formel = html === null ? <span key={i} className="brett-formel-kaputt">Diese Formel lässt sich nicht setzen.</span> : <span key={i} dangerouslySetInnerHTML={{ __html: html }} />;
         const danach = teile[i + 1] && !teile[i + 1].formel ? (DANACH.exec(teile[i + 1].wert)?.[0] ?? "") : "";

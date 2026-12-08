@@ -214,7 +214,7 @@ export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
 export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
   const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
-  // „Ich erkläre sie“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
+  // „Ich erkläre den Schritt selbst“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
   const erklaeren = useErklaerAngebot(brett);
   if (!brett || !verdeckt || !a?.offen || a.lesen || erklaeren) return null;
   return (
@@ -247,7 +247,7 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
 }
 
 /**
- * „Ich erkläre sie“ after each part (0.8.21, A2b, test points 14 and 15): he explains it from his
+ * „Ich erkläre den Schritt selbst“ after each part (0.8.21, A2b, test points 14 and 15): he explains it from his
  * sheet, the tutor listens and logs the verdict (`uebung_erklaeren`). „Überspringen“ is counted,
  * without a word. Also after the exercise's end, for its last part.
  */
@@ -259,8 +259,8 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
   if (!brett || !teil) return null;
   return (
     <>
-      <button type="button" className="primaer" disabled={laeuft} title="Erklär die Teilaufgabe von deinem Blatt, der Tutor hört zu" onClick={() => void uebungFrage(brett, "erklaeren").then((ok) => ok && erklaeren.setze(teil))}>
-        Ich erkläre die Teilaufgabe
+      <button type="button" className="primaer" disabled={laeuft} title="Du erklärst den Schritt von deinem Blatt, der Tutor hört zu" onClick={() => void uebungFrage(brett, "erklaeren").then((ok) => ok && erklaeren.setze(teil))}>
+        Ich erkläre den Schritt selbst
       </button>
       <button
         type="button"

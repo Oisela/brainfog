@@ -2908,3 +2908,19 @@ fn task_start_orders_tool_note_not_given_data_or_empty_sheet_hint() {
         "must omit absent sheet hints, got: {a}"
     );
 }
+
+/// T6n: theory in an exercise is built as in a lesson, however it is asked for: the short lesson
+/// and Hilfe 2 carry the same rule (big tile with steps and a pointer, no labelled arrows between
+/// small formula tiles), not an order of their own.
+#[test]
+fn theory_in_an_exercise_is_always_built_as_a_lesson_tile() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    let h2 = hilfe_waehlen(&v, brett, 2, um()).unwrap();
+    assert!(h2.contains(THEORIE_WIE_LEKTION), "{h2}");
+    let th = theorie(&v, brett, um()).unwrap();
+    assert!(th.contains(THEORIE_WIE_LEKTION), "{th}");
+    assert!(THEORIE_WIE_LEKTION.contains("keine Pfeile mit Beschriftung"));
+}
