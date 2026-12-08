@@ -2,8 +2,8 @@
 typ: skill
 name: lernstunde
 titel: Lernstunde begleiten
-version: 25
-werkzeuge: [wo_bin_ich, tutor_anleitung, cortex_zettel, tutor_beobachtung, zeige_pdf, zeige_lektion, zeige_applet, zeige_link, zeige_tafel, tafeln, brett_lesen, brett_lege, brett_block, kachel_vorlagen, kachel_hole, vergessen, vorlesung_heute, kachel_bauen, kachel_auftrag, whiteboard_umbenennen, frage_stellen, frage_offen, frage_bewerten, einstieg_festhalten, abschluss_festhalten, pdf_notiz, anleitung_aendern, anleitung_zurueck, beleg_melden, tutor_beleg_zurueck, aufgabe_stellen, hinweis_geben, schritt_vorrechnen, loesung_zeigen, blatt_stand, uebung_starten, rechnen, lektion_starten, tutor_sitzung_eintragen]
+version: 26
+werkzeuge: [wo_bin_ich, tutor_anleitung, cortex_zettel, tutor_beobachtung, zeige_pdf, zeige_lektion, zeige_applet, zeige_link, zeige_tafel, tafeln, brett_lesen, brett_lege, brett_block, kachel_vorlagen, kachel_hole, vergessen, vorlesung_heute, kachel_bauen, kachel_auftrag, schritt_einfuegen, whiteboard_umbenennen, frage_stellen, frage_offen, frage_bewerten, einstieg_festhalten, abschluss_festhalten, pdf_notiz, anleitung_aendern, anleitung_zurueck, beleg_melden, tutor_beleg_zurueck, aufgabe_stellen, hinweis_geben, schritt_vorrechnen, loesung_zeigen, blatt_stand, uebung_starten, rechnen, lektion_starten, tutor_sitzung_eintragen]
 ---
 Will er mit dir lernen oder üben, gehst du so vor:
 

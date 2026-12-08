@@ -12,6 +12,7 @@ import type { PlanStand } from "../../../typen/PlanStand";
 import { FreiSteuerung } from "../tutor/frei/steuerung";
 import type { FreiApi } from "../tutor/frei/api";
 import { Statusleiste } from "../layout/Statusleiste";
+import { naechsteKachel, rahmenOrt, RAHMEN } from "./halten.platz";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), Channel: class {} }));
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => null }));
@@ -257,6 +258,39 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     expect(theorieKommt(zuerst, s, null)).toBe(false);
   });
 
+  describe("where the frame lies and what it names (T6d)", () => {
+    const sheet = { x: 0, y: 0, b: 600, h: 300 };
+    // The way keeps room for a1 beside the sheet; the frame lay in it (test 6. 12.).
+    const a1 = { x: 640, y: 0, b: 960, h: 540 };
+    const plan = {
+      plan: "P1",
+      ablauf: "uebung",
+      fertig: false,
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+      theorie: [{ titel: "a1", stand: "offen", teile: [], weg: { nummer: "a1", zustand: "kommt", nebenkacheln: [], platz: [64, 0, 96, 54] } }],
+    } as unknown as PlanStand;
+
+    it("lies below the last tile, past every tile and the room of a tile to come", () => {
+      expect(rahmenOrt(undefined, [])).toEqual({ left: 0, top: 0 });
+      expect(rahmenOrt(sheet, [sheet])).toEqual({ left: 0, top: 300 + RAHMEN.abstand });
+      // Laid last beside the sheet, inside a1's room: the frame goes below that room.
+      const merksatz = { x: 640, y: 0, b: 300, h: 100 };
+      const ort = rahmenOrt(merksatz, [sheet, merksatz, a1]);
+      expect(ort).toEqual({ left: 640, top: 540 + RAHMEN.abstand });
+      const k = { x: ort.left, y: ort.top, b: RAHMEN.b, h: RAHMEN.h };
+      for (const a of [sheet, merksatz, a1]) expect(a.y + a.h <= k.y || k.x + k.b <= a.x || a.x + a.b <= k.x).toBe(true);
+    });
+
+    it("names the tile to come, else the step he is at", () => {
+      expect(naechsteKachel(plan, new Map())).toBe("a1");
+      const laid = { ...plan, theorie: [{ ...plan.theorie![0], weg: { ...plan.theorie![0].weg!, hauptkachel: "K1" } }] } as PlanStand;
+      expect(naechsteKachel(laid, new Map([["K1", a1]]))).toBe("Aufgabe 1");
+      const lesson = { ...plan, ablauf: "lektion", theorie: [], schritte: [{ titel: "Fluss", stand: "offen", teile: [], weg: { nummer: "2", zustand: "kommt", nebenkacheln: [], platz: [0, 60, 96, 54] } }] } as unknown as PlanStand;
+      expect(naechsteKachel(lesson, new Map())).toBe("2 Fluss");
+      expect(naechsteKachel(null, new Map())).toBeNull();
+    });
+  });
+
   describe("in the status bar", () => {
     let el: HTMLDivElement;
     let root: Root;
@@ -280,7 +314,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
       expect(chip()?.textContent).toBe("Tutor bereitet vor");
       expect(chip()?.title).toBe("Du kannst weggehen, ich sage Bescheid");
       await act(async () => halten.ende(1));
-      expect(chip()?.textContent).toContain("Tutor ist fertig: Start");
+      expect(chip()?.textContent).toBe("Nächste Kachel bereit");
       expect(chip()?.dataset.art).toBe("bereit");
       await act(async () => chip()!.click());
       expect(waehle).toHaveBeenCalledWith("tutor");

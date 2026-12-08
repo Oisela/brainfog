@@ -62,7 +62,8 @@ function stelleIn(welt: Element | null | undefined, kisten: Map<string, Kiste>, 
         ? dreidStelle(el.id, s.punkt)
         : null;
   const punkt = el?.art === "graph" || el?.art === "dreid" ? undefined : s.punkt;
-  const reihe = s.zeile === undefined ? null : kachel.querySelector(`[data-zeile="${s.zeile}"]`);
+  // T6n: the solution sheet names its lines by ID; the pointer counts them top to bottom, as the core does.
+  const reihe = s.zeile === undefined ? null : (kachel.querySelector(`[data-zeile="${s.zeile}"]`) ?? kachel.querySelectorAll(".lb-zeile")[s.zeile] ?? null);
   const innen = innenBox ? null : (s.marke && (reihe ?? kachel).getElementsByClassName(s.marke)[0]) || reihe;
   if (genau && (s.zeile !== undefined || s.marke) && !innen) return null;
   return stelleKiste(kiste, kachel.getBoundingClientRect(), innenBox ?? innen?.getBoundingClientRect() ?? null, punkt);

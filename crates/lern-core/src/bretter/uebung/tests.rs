@@ -2668,6 +2668,40 @@ fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
     let s = blatt::zum_brett(&v, brett).unwrap().unwrap();
     assert!(zeilen(&s).iter().all(|(zu, _)| !zu));
     assert!(aufdecken(&v, sheet.id, um()).is_err());
+    // T6n: they go through it as a block on the sheet's tile, one step per line with the pointer;
+    // the numbers are the lines of task 2, counted by the code over the whole sheet.
+    let st = crate::bretter::lesen(&v, brett).unwrap();
+    let kachel = st
+        .elemente
+        .iter()
+        .find(|l| l.element["art"] == "loesungsblatt")
+        .map(|l| l.element["id"].as_str().unwrap().to_string())
+        .expect("the sheet lies on the board");
+    let alle: Vec<crate::Id> = s
+        .abschnitte
+        .iter()
+        .flat_map(|a| a.zeilen.iter().map(|z| z.id))
+        .collect();
+    let erste = s
+        .abschnitte
+        .iter()
+        .find(|a| a.aufgabe.as_deref() == Some("2"))
+        .and_then(|a| a.zeilen.first())
+        .map(|z| alle.iter().position(|id| *id == z.id).unwrap())
+        .unwrap();
+    assert!(
+        a.contains(&format!("`kachel` „{kachel}“"))
+            && a.contains(&format!("der Reihe nach {erste}"))
+            && a.contains("`zeiger` `farbe`"),
+        "{a}"
+    );
+    let stelle = crate::bretter::block::Stelle {
+        kachel,
+        zeile: Some(erste),
+        marke: None,
+        punkt: None,
+    };
+    crate::bretter::block::pruefe_stelle(&st, "zeiger", &stelle).unwrap();
 }
 
 /// UE6 (test 5 Dec): the whole task is laid from frames the program computed from the sheet, and
@@ -2906,6 +2940,9 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     assert!(p.hauptkachel.is_none());
     assert_eq!(p.platz[1], blatt_kiste[1]);
     assert!(p.platz[0] > blatt_kiste[0] + blatt_kiste[2]);
+    // T6d: no other tile of the core lands in that room (a „Merksatz“ lay in a1's frame).
+    let frei = plan::freigehalten(&v, brett).unwrap();
+    assert!(frei.iter().any(|l| l.kiste == p.platz), "{frei:?}");
     let mut nummern = Vec::new();
     let mut kacheln: Vec<String> = Vec::new();
     for t in ["Idee", "Gleichung"] {
@@ -2968,6 +3005,10 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     assert!(w
         .iter()
         .all(|p| p.weg.as_ref().unwrap().hauptkachel.is_some()));
+    assert!(
+        plan::freigehalten(&v, brett).unwrap().is_empty(),
+        "both laid, no room kept"
+    );
     // The plan of the exercise carries it for the app.
     let st = plan::stand(&v, brett).unwrap().unwrap();
     assert_eq!(st.theorie, w);
@@ -3081,4 +3122,20 @@ fn task_start_orders_tool_note_not_given_data_or_empty_sheet_hint() {
         a.contains("nur dann nennen, wenn auf dem Blatt wirklich einer steht"),
         "must omit absent sheet hints, got: {a}"
     );
+}
+
+/// T6n: theory in an exercise is built as in a lesson, however it is asked for: the short lesson
+/// and Hilfe 2 carry the same rule (big tile with steps and a pointer, no labelled arrows between
+/// small formula tiles), not an order of their own.
+#[test]
+fn theory_in_an_exercise_is_always_built_as_a_lesson_tile() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    let h2 = hilfe_waehlen(&v, brett, 2, um()).unwrap();
+    assert!(h2.contains(THEORIE_WIE_LEKTION), "{h2}");
+    let th = theorie(&v, brett, um()).unwrap();
+    assert!(th.contains(THEORIE_WIE_LEKTION), "{th}");
+    assert!(THEORIE_WIE_LEKTION.contains("keine Pfeile mit Beschriftung"));
 }

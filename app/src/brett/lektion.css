@@ -260,27 +260,15 @@
 .lektion-haengt {
   margin-top: var(--s2);
   padding: var(--s2) var(--s3);
-  border: 1px solid var(--warn, var(--accent));
+  /* Yellow: a warning, nothing broke yet (T6j); a real error stays red (.fehler). */
+  border: 1px solid var(--status-hilfe);
   border-radius: var(--r-sm);
-  background: var(--faint);
+  background: color-mix(in srgb, var(--status-hilfe) 12%, var(--sheet));
 }
 .lektion-haengt p {
   margin: 0 0 var(--s2);
 }
-/* LZ1: the tutor asked back instead of planning; his answer goes into the next round. */
-.lektion-rueckfrage {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  margin-top: var(--s2);
-}
-.lektion-rueckfrage p {
-  margin: 0;
-}
-.lektion-rueckfrage textarea {
-  min-height: 4em;
-  font: inherit;
-}
+/* Actions of the stalled preparation stay together, even in a narrow window. */
 .lektion-haengt-knoepfe {
   display: flex;
   flex-wrap: wrap;

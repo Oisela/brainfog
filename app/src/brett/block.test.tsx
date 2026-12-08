@@ -318,10 +318,31 @@ describe("Block abspielen", () => {
     await vor(s(0) + s(1));
     expect(da()).toEqual(["ALT"]);
     expect(satz()).toBeNull();
-    expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Fertig vorbereitet");
+    expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Nächste Kachel");
     // „Start“: now it plays from its first step.
     await act(async () => knopf("Start").click());
     expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+    expect(da()).toEqual(["ALT", "R1"]);
+    expect(satz()).toBe("Wir starten bei Gauß.");
+  });
+
+  it("a question open on the board comes before „Start“; then Weiter lays the prepared block, no new round (T6d)", async () => {
+    halten.gross("B1");
+    halten.beginne(1, "B1", () => {});
+    await vor(LANG_AB_MS);
+    await zeige();
+    halten.ende(1);
+    await act(async () => chat.setze({ frage: { brett: "B1", frage: "Was ist E?", antworten: ["a", "b"], richtig: [0] } as never }));
+    // One next step at a time: no frame while the question waits, and Weiter does not start it.
+    expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+    await act(async () => chat.zustand().weiter?.los());
+    expect(halten.zustand()?.art).toBe("fertig");
+    expect(da()).toEqual(["ALT"]);
+    await act(async () => chat.setze({ frage: null }));
+    expect(box.querySelector('[data-testid="halten-rahmen"]')).not.toBeNull();
+    // Weiter is the frame's „Start“: the block the round prepared plays, the tiles stay.
+    await act(async () => chat.zustand().weiter?.los());
+    expect(halten.zustand()).toBeNull();
     expect(da()).toEqual(["ALT", "R1"]);
     expect(satz()).toBe("Wir starten bei Gauß.");
   });
@@ -962,22 +983,25 @@ describe("Block abspielen", () => {
     await zeige();
     chat.setze({ halt: true }); // by hand here: nothing goes on by itself
     for (let i = 0; i < 4; i++) await vor(s(i));
-    const leiste = document.createElement("div");
-    leiste.className = "hans-unten";
-    leiste.innerHTML = '<form><input type="text"><button type="submit">Senden</button></form>';
-    document.body.appendChild(leiste);
-    const feld = leiste.querySelector("input")!;
-    const enter = (ziel: EventTarget) => act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    // Text or pen strokes wait to be sent: Enter is the field's.
-    await enter(feld);
-    expect(gesendet).toEqual([]);
-    // Nothing to send (where the focus is after every question): Enter is "Weiter".
-    leiste.querySelector("button")!.disabled = true;
-    await enter(feld);
-    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
-    await enter(document.body);
-    expect(gesendet.length).toBe(2);
-    leiste.remove();
+    for (const tag of ["textarea", "input"] as const) {
+      const leiste = document.createElement("div");
+      leiste.className = "hans-unten";
+      leiste.innerHTML = `<form><${tag}></${tag}><button type="submit">Senden</button></form>`;
+      document.body.appendChild(leiste);
+      const feld = leiste.querySelector(tag)!;
+      const enter = (ziel: EventTarget) => act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      const vorher = gesendet.length;
+      // Text or pen strokes wait to be sent: Enter is the field's.
+      await enter(feld);
+      expect(gesendet).toHaveLength(vorher);
+      // Nothing to send (where the focus is after every question): Enter is "Weiter".
+      leiste.querySelector("button")!.disabled = true;
+      await enter(feld);
+      expect(gesendet.slice(vorher).map((a) => a.text)).toEqual([WEITER_BLOCK]);
+      await enter(document.body);
+      expect(gesendet).toHaveLength(vorher + 2);
+      leiste.remove();
+    }
   });
 
   it("offers Weiter in the tutor bar for a question on a board without steps, block or plan, and it skips the question (PR 650)", async () => {

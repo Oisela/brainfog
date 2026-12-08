@@ -354,7 +354,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(document.body.textContent).toContain("aus dem Inhaltsverzeichnis");
     await klick("Weiter");
     await klick("Weiter");
-    expect(document.body.textContent).toContain("Seiten 12–29");
+    expect(document.body.textContent).toContain("2 Gauß · Seiten 12–29");
     await klick("Los");
     expect((aufrufe("tutor_lektion_vorbereiten")[0].wunsch as LektionWunsch).bereiche).toEqual([
       { datei: "D1", von: 12, bis: 29 },
@@ -667,6 +667,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(zeilen()).toEqual(["Skriptum.pdf: Seiten 12, 13 gelesen"]);
     // LP1: the plan being written stands below what was read, without a tick yet.
     expect(document.querySelector(".lektion-schritt.laeuft")!.textContent).toBe("Gliederung: 1 Schritt …");
+    expect(document.body.textContent).toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
     expect(document.body.textContent).not.toContain("Bereit.");
 
     await act(async () =>
@@ -731,36 +732,26 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(aufrufe("tutor_frei_leeren")).toEqual([]);
   });
 
-  it("a question back instead of a plan is asked in the window, and his answer prepares again (LZ1, 9)", async () => {
+  it.each([
+    ["Rückfrage des Tutors: Soll ich entlang der Aufgaben aufbauen?", "Der Tutor konnte keinen Lernweg vorbereiten."],
+    ["context_length_exceeded", "Der gewählte Text ist für das Modell zu lang."],
+  ])("after Los, %s becomes a plain error without a new question", async (ursache, meldung) => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
-    let mal = 0;
     befehle.tutor_lektion_vorbereiten = () => {
-      mal += 1;
-      if (mal === 1) throw "Rückfrage des Tutors: Soll ich entlang der Aufgaben aufbauen?";
-      return new Promise(() => {});
+      throw ursache;
     };
     await zeigeImKopf();
-    await tippe(
-      document.querySelector<HTMLInputElement>("#lektion-was")!,
-      "ES01",
-    );
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "ES01");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
-    expect(document.body.textContent).toContain(
-      "Der Tutor fragt: Soll ich entlang der Aufgaben aufbauen?",
-    );
-    expect(document.body.textContent).not.toContain("Drück noch einmal Los");
-    expect(knopf("Antworten").disabled).toBe(true);
-    await klick("Mach einfach");
-    const zweiter = aufrufe("tutor_lektion_vorbereiten")[1];
-    expect(zweiter.rueckfrage).toEqual({
-      frage: "Soll ich entlang der Aufgaben aufbauen?",
-      antwort: "",
-    });
-    expect(document.body.textContent).not.toContain("Der Tutor fragt");
+
+    expect(document.querySelector('[role="alert"]')?.textContent)
+      .toContain(meldung);
+    expect(document.body.textContent).not.toContain(ursache);
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(1);
   });
 
   it("two honest bars, time, and put away the run goes on; an error brings it back (LP1)", async () => {
@@ -816,6 +807,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
   it("shows live progress (source, tile, step X of Y, incoming chars, wait timer) and 60s hang actions (LZ1)", async () => {
     vi.useFakeTimers();
     try {
+      const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+      befehle.tutor_frei_wahl = () => ({ modelle: [opus], gewaehlt: opus, vorbereiten: opus, aufwand: "medium", vorbereiten_aufwand: "medium", aufwaende: ["medium"] });
       befehle.tutor_lektion_start = () => ({
         cortex: "T3",
         quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
@@ -842,7 +835,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
           text: "Titel: QM\n1. Zustand\n2. Operator\n3. Messung\n",
         }),
       );
-      expect(document.body.textContent).toContain("Zeichen kommen an");
+      expect(document.body.textContent).toContain("Claude Opus 5.5 schreibt (");
 
       await act(async () =>
         kanal.onmessage({ text: "", aktion: "Kachel 1 bauen" }),
@@ -863,27 +856,70 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await act(async () => {
         vi.advanceTimersByTime(5_000);
       });
-      expect(document.body.textContent).toContain("wartet auf Anbieter seit 5 s");
-      expect(document.body.textContent).not.toContain("Anderer Anbieter");
+      // T6j: always one line with step, time and the model's name, never „Anbieter“.
+      expect(document.body.textContent).toContain("macht gerade: Schritt 2 schreiben · wartet seit 5 s auf Claude Opus 5.5");
+      expect(document.body.textContent).not.toContain("Anbieter");
+      expect(document.body.textContent).not.toContain("Anderes Modell");
 
       await act(async () => {
         vi.advanceTimersByTime(55_000);
       });
-      expect(document.body.textContent).toContain("wartet auf Anbieter seit 60 s");
-      expect(document.body.textContent).toContain("Anderer Anbieter");
+      expect(document.body.textContent).toContain("wartet seit 60 s auf Claude Opus 5.5");
+      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Opus 5.5 antwortet seit 60 s nicht.");
 
       await klick("Abbrechen");
       expect(aufrufe("tutor_vorbereitung_weg").length).toBeGreaterThanOrEqual(1);
-      expect(document.body.textContent).not.toContain("wartet auf Anbieter");
+      expect(document.body.textContent).not.toContain("macht gerade");
 
-      // Start again and test "Anderer Anbieter" after 60 s.
+      // „Neu versuchen“ starts the same wish again.
+      await klick("Los");
+      const vorher = aufrufe("tutor_lektion_vorbereiten").length;
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await klick("Neu versuchen");
+      expect(aufrufe("tutor_lektion_vorbereiten").length).toBe(vorher + 1);
+
+      // „Anderes Modell“ stops it and goes to the page with the model choice.
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await klick("Anderes Modell");
+      expect(document.querySelector('[aria-current="step"]')?.textContent).toContain("Stil");
+      expect(document.body.textContent).toContain("Modell");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after „Neu versuchen“ the old run's late answer touches neither the new run nor its state (T6j)", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.tutor_lektion_start = () => ({
+        cortex: "T3",
+        quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+      });
+      const fertig: ((v: unknown) => void)[] = [];
+      befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => fertig.push(ja));
+      await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+      await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 3");
+      await klick("Weiter");
+      await klick("Weiter");
+      await klick("Weiter");
       await klick("Los");
       await act(async () => {
         vi.advanceTimersByTime(60_000);
       });
-      await klick("Anderer Anbieter");
-      expect(location.hash).toBe("#einstellungen/verbindungen");
-      expect(lektionFenster.zustand()).toBeNull();
+      await klick("Neu versuchen");
+      expect(fertig).toHaveLength(2);
+      const alt = aufrufe("tutor_lektion_vorbereiten")[0].kanal as { onmessage: (m: unknown) => void };
+      await act(async () => alt.onmessage({ text: "Titel: Alt\n1. Alt\n", aktion: "Kachel 9 bauen" }));
+      expect(document.body.textContent).not.toContain("Kachel 9");
+      await act(async () =>
+        fertig[0]({ plan: { titel: "Alt", schritte: [{ titel: "Alt" }] }, gelesen: [], antwort: ergebnis("…"), chat: "C0" }),
+      );
+      expect(document.body.textContent).not.toContain("Bereit.");
+      expect(document.body.textContent).toContain("macht gerade");
     } finally {
       vi.useRealTimers();
     }

@@ -621,7 +621,7 @@ fn abgelehnt(text: impl Into<String>) -> Error {
 
 /// What the log adds up to. Removed elements and connections stay as `None`, so the order of
 /// the rest is the log order without moving anything.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Zustand {
     elemente: Vec<Option<Liegend>>,
     element_pos: HashMap<String, usize>,
@@ -656,6 +656,9 @@ impl Zustand {
     /// (from a newer version) are passed over without a word.
     fn anwenden(&mut self, e: &Event) -> std::result::Result<(), String> {
         let art = e.get("art").and_then(Value::as_str).unwrap_or_default();
+        if art == "brett_einschub" {
+            return self.einschub(e);
+        }
         if !matches!(
             art,
             "brett_lege" | "brett_aendere" | "brett_weg" | "brett_verbinde" | "brett_antwort"
@@ -674,6 +677,46 @@ impl Zustand {
             "brett_antwort" => self.antwort(e, wer),
             _ => self.verbinde(e, wer),
         }
+    }
+
+    fn einschub(&mut self, e: &Event) -> std::result::Result<(), String> {
+        if e.get("wer").and_then(Value::as_str) != Some("tutor") {
+            return Err("Einen Einschub legt nur der Tutor.".into());
+        }
+        for name in ["id", "plan"] {
+            text_feld(e, name)?
+                .parse::<Id>()
+                .map_err(|_| format!("`{name}` braucht eine ID."))?;
+        }
+        text_feld(e, "titel")?;
+        if !e.get("nach").and_then(Value::as_u64).is_some_and(|n| n > 0) {
+            return Err("Ein Einschub braucht einen Punkt ab 1.".into());
+        }
+        let ids = e
+            .get("kacheln")
+            .and_then(Value::as_array)
+            .ok_or("Die verschobenen Kacheln fehlen.")?;
+        let mut neu = self.clone();
+        let mut gesehen = HashSet::new();
+        for id in ids {
+            let id = id
+                .as_str()
+                .ok_or("Eine verschobene Kachel braucht eine ID.")?;
+            if !gesehen.insert(id) {
+                return Err("Dieselbe Kachel kann nur einmal verschoben werden.".into());
+            }
+            let kachel = neu.element(id).filter(|k| k.wer == Wer::Tutor).ok_or(
+                "Die verschobene Kachel liegt nicht auf dem Brett oder gehört dem Lernenden.",
+            )?;
+            let felder = abschluss::verschoben(&kachel.element, [0.0, plan::zwischen::SCHUB]);
+            neu.aendere(
+                serde_json::json!({"id": id, "felder": felder})
+                    .as_object()
+                    .expect("object"),
+            )?;
+        }
+        *self = neu;
+        Ok(())
     }
 
     fn antwort(&mut self, e: &Event, wer: Wer) -> std::result::Result<(), String> {
@@ -2162,7 +2205,12 @@ fn pruefe_eines(
     let nein = |grund: &str| abgelehnt(format!("`{art}` abgelehnt: {grund}"));
     if !matches!(
         art.as_str(),
-        "brett_lege" | "brett_aendere" | "brett_weg" | "brett_verbinde" | "brett_antwort"
+        "brett_lege"
+            | "brett_aendere"
+            | "brett_weg"
+            | "brett_verbinde"
+            | "brett_antwort"
+            | "brett_einschub"
     ) {
         return Err(nein(
             "`art` ist `brett_lege`, `brett_aendere`, `brett_weg`, `brett_verbinde` oder `brett_antwort`.",

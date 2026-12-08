@@ -102,7 +102,7 @@ it("QE1: the preview starts on the first ticked page and flips", async () => {
     stuecke: async () => [],
     schliesse: () => {},
   }));
-  const wahl: KapitelWahl = { haken: [2], von: "", bis: "", bereiche: [{ von: 4, bis: 5 }] };
+  const wahl: KapitelWahl = { haken: [2], titel: ["Kapitel 2"], von: "", bis: "", bereiche: [{ von: 4, bis: 5 }] };
   await act(async () =>
     root.render(<Kapitelwahl datei="D" wahl={wahl} onWahl={() => {}} laden={async () => G} oeffnen={oeffnen} />),
   );

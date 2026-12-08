@@ -289,7 +289,13 @@ export function BrettAbspielen({
   const lauft = !!block && !halt && !gehalten && hoert && ((!fertig && !bestaetigt) || legt);
   const weiter = () => {
     // BG1: Enter at the frame is its „Start“; while it prepares nothing goes on.
-    if (gehalten) return halten.start();
+    // T6d, point 7: an open question comes first, the frame waits for its answer.
+    if (gehalten) {
+      const frage = rahmen.current?.querySelector<HTMLElement>(".brett-el[data-offen]");
+      if (!frage && !chat.zustand().frage) return halten.start();
+      frage?.focus();
+      return setHinweis("Beantworte zuerst die Frage.");
+    }
     if (lauft) {
       chat.setze({ halt: true });
       if (legt && abbrechbar) freiSteuerung.abbrechen();
@@ -345,7 +351,7 @@ export function BrettAbspielen({
       if ((e.key !== "Enter" && e.key !== " ") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const ziel = e.target instanceof Element ? e.target : null;
       // The chat field with nothing to send (its button is off) hands Enter on.
-      const leeresFeld = !!ziel?.closest(".hans-unten") && ziel instanceof HTMLInputElement && !!ziel.form?.querySelector<HTMLButtonElement>("[type=submit]")?.disabled;
+      const leeresFeld = !!ziel?.closest(".hans-unten") && (ziel instanceof HTMLInputElement || ziel instanceof HTMLTextAreaElement) && !!ziel.form?.querySelector<HTMLButtonElement>("[type=submit]")?.disabled;
       // A focused button, field or open choice keeps its own Enter.
       if (!leeresFeld && ziel?.closest("button, a, input, textarea, select, [contenteditable], [role=radio], [role=option], [role=dialog]")) return;
       e.preventDefault();
