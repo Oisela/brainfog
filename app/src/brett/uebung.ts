@@ -6,6 +6,7 @@ import { kanal, kontext, lektionFenster, plan, type LektionVorbereitet } from ".
 import type { FreiErgebnis, FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { halten } from "./halten";
+import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
@@ -20,8 +21,9 @@ type Stueck = (text: string) => void;
 /** The commands of `app/src-tauri/src/tutor_uebung.rs` (0.7, K6); "Weiter" is the lesson's, the core tells them apart. */
 export const uebungApi = {
   // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
-  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, vorbereitung?: string) =>
-    invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null }),
+  // T6n: `modell` is his pick for this one exercise, as the lesson's (MW1); none takes the preparation default.
+  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, vorbereitung?: string, modell?: LektionModell | null) =>
+    invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null, modell: modell ?? null }),
   go: (wunsch: UebungWunsch, plan: LektionPlan, chat: string | null, vorbereitung?: string) =>
     invoke<LektionBegonnen>("tutor_uebung_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
   hilfe: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_hilfe", { brett, kontext, kanal: kanal(stueck) }),
@@ -38,7 +40,7 @@ export const uebungApi = {
     invoke<FreiErgebnis>("tutor_uebung_ansatz", { brett, satz, kontext, kanal: kanal(stueck) }),
   ueberspringen: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_ueberspringen", { brett, kontext, kanal: kanal(stueck) }),
   selbst: (brett: string, selbst: boolean) => invoke<void>("tutor_uebung_selbst", { brett, selbst }),
-  /** 0.8.21, A2b: „Ich erkläre sie“, the tutor listens to his explanation of the part just done. */
+  /** 0.8.21, A2b: „Ich erkläre den Schritt selbst“, the tutor listens to his explanation of the part just done. */
   erklaeren: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_erklaeren", { brett, kontext, kanal: kanal(stueck) }),
   /** 0.8.21, A2b: not explaining it, counted without a word. */
   erklaerenUeberspringen: (brett: string) => invoke<void>("tutor_uebung_erklaeren_ueberspringen", { brett }),
@@ -81,7 +83,7 @@ export const UEBUNG_HILFE = "Hilfe zur nächsten Zeile.";
 export const UEBUNG_THEORIE = "Ich brauche doch die Theorie.";
 export const uebungZeileFrage = (zeile: number) => `Zeile ${zeile + 1} verstehe ich nicht.`;
 export const UEBUNG_ZEITDRUCK = "Zeitdruck.";
-export const UEBUNG_ERKLAEREN = "Ich erkläre sie.";
+export const UEBUNG_ERKLAEREN = "Ich erkläre den Schritt selbst.";
 /** The stages of the help ladder he can pick at once (0.8.21, A2a), in the core's numbers. */
 export const HILFE_STUFEN = ["Stelle im Skriptum", "Theorie zur Aufgabe", "Leitfrage", "Erster Schritt"] as const;
 /** One of the above is in flight: the whiteboard says the tutor lays the next step. */
@@ -295,7 +297,7 @@ export function zuErklaeren(verlauf: BrettEreignis[], s: PlanStand | null): stri
   return verlauf.some((e) => von(e, "wb_erklaeren") && gleich(e)) ? null : `${s.plan}:${fertig.schritt}:${fertig.teil ?? ""}`;
 }
 
-// The part whose explanation he began with „Ich erkläre sie“: the offer goes, the tutor logs the verdict.
+// The part whose explanation he began with „Ich erkläre den Schritt selbst“: the offer goes, the tutor logs the verdict.
 let erklaertGerade: string | null = null;
 const erklaerLauscher = new Set<() => void>();
 export const erklaeren = {

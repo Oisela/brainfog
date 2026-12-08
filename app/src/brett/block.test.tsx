@@ -962,22 +962,25 @@ describe("Block abspielen", () => {
     await zeige();
     chat.setze({ halt: true }); // by hand here: nothing goes on by itself
     for (let i = 0; i < 4; i++) await vor(s(i));
-    const leiste = document.createElement("div");
-    leiste.className = "hans-unten";
-    leiste.innerHTML = '<form><input type="text"><button type="submit">Senden</button></form>';
-    document.body.appendChild(leiste);
-    const feld = leiste.querySelector("input")!;
-    const enter = (ziel: EventTarget) => act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    // Text or pen strokes wait to be sent: Enter is the field's.
-    await enter(feld);
-    expect(gesendet).toEqual([]);
-    // Nothing to send (where the focus is after every question): Enter is "Weiter".
-    leiste.querySelector("button")!.disabled = true;
-    await enter(feld);
-    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
-    await enter(document.body);
-    expect(gesendet.length).toBe(2);
-    leiste.remove();
+    for (const tag of ["textarea", "input"] as const) {
+      const leiste = document.createElement("div");
+      leiste.className = "hans-unten";
+      leiste.innerHTML = `<form><${tag}></${tag}><button type="submit">Senden</button></form>`;
+      document.body.appendChild(leiste);
+      const feld = leiste.querySelector(tag)!;
+      const enter = (ziel: EventTarget) => act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      const vorher = gesendet.length;
+      // Text or pen strokes wait to be sent: Enter is the field's.
+      await enter(feld);
+      expect(gesendet).toHaveLength(vorher);
+      // Nothing to send (where the focus is after every question): Enter is "Weiter".
+      leiste.querySelector("button")!.disabled = true;
+      await enter(feld);
+      expect(gesendet.slice(vorher).map((a) => a.text)).toEqual([WEITER_BLOCK]);
+      await enter(document.body);
+      expect(gesendet).toHaveLength(vorher + 2);
+      leiste.remove();
+    }
   });
 
   it("offers Weiter in the tutor bar for a question on a board without steps, block or plan, and it skips the question (PR 650)", async () => {

@@ -91,6 +91,28 @@ const tippe = async (el: HTMLInputElement, wert: string) => {
 const waehle = (gruppe: string, i: number) => act(async () => [...document.querySelectorAll<HTMLInputElement>(`input[name="${gruppe}"]`)][i].click());
 
 describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
+  it("picks model and thinking level for this exercise only, as the lesson does (T6n, MW1)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+    const sonnet = { verbindung: "abo", modell: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 · Claude-Abo" };
+    befehle.tutor_frei_wahl = () => ({ modelle: [opus, sonnet], gewaehlt: sonnet, vorbereiten: opus, aufwand: "medium", vorbereiten_aufwand: "high", aufwaende: ["low", "medium", "high"] });
+    befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
+    await klick("Weiter");
+    const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
+    // Preset with the preparation default; the pick goes only with this Los.
+    expect(feld("Modell für diese Übung").value).toBe("abo\nclaude-opus-5-5");
+    await act(async () => {
+      const s = feld("Modell für diese Übung");
+      s.value = "abo\nclaude-sonnet-5-5";
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await klick("Weiter");
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")[0].modell).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" });
+    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+  });
+
   it("started at a sheet: that one chosen; Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
@@ -938,7 +960,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   });
 });
 
-describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rechts", () => {
+describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt, das Blatt rechts", () => {
   const schritt = (teil = 0) => ({ art: "wb_schritt", plan: "P1", schritt: 0, teil });
   const fertig = (teil = 0) => ({ art: "wb_teilaufgabe", plan: "P1", schritt: 0, teil });
   const erklaert = (urteil: string, teil = 0) => ({ art: "wb_erklaeren", plan: "P1", schritt: 0, teil, urteil });
@@ -982,12 +1004,12 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
     expect(zuErklaeren([{ ...fertig(), plan: "P0" }], s)).toBeNull();
   });
 
-  it("test point 14: after a part „Ich erkläre sie“ comes first, the next question waits; it is a round with the core's order", async () => {
+  it("test point 14: after a part „Ich erkläre den Schritt selbst“ comes first, the next question waits; it is a round with the core's order", async () => {
     befehle.tutor_uebung_erklaeren = () => ergebnis("Erklär los, ich höre zu.");
     await zeige([schritt(), fertig(), schritt(1)]);
-    expect(knoepfe()).toEqual(["Ich erkläre sie", "Überspringen ›", "Theorie"]);
-    expect(knopf("Ich erkläre sie").className).toContain("primaer");
-    await klick("Ich erkläre sie");
+    expect(knoepfe()).toEqual(["Ich erkläre den Schritt selbst", "Überspringen ›", "Theorie"]);
+    expect(knopf("Ich erkläre den Schritt selbst").className).toContain("primaer");
+    await klick("Ich erkläre den Schritt selbst");
     expect(aufrufe("tutor_uebung_erklaeren")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     // While he explains, the offer is gone and the next part's question is back.
     expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);

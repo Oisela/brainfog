@@ -12,8 +12,8 @@ export function UebungSelbst({ brett, amKasten = false }: { brett: string; amKas
   const offen = !!useAnsatz(brett)?.offen;
   if (s?.ablauf !== "uebung" || s.fertig || offen !== amKasten) return null;
   const knoepfe = [
-    [true, "selbst", "Ich rechne selbst; er zeigt die Zeile zum Vergleichen"],
-    [false, "nur zeigen", "Nur zeigen, was zu rechnen ist; er nennt das Ergebnis gleich"],
+    [true, "selbst", "Ich rechne selbst, der Tutor zeigt danach die Zeile zum Vergleich"],
+    [false, "nur zeigen", "Der Tutor zeigt, was zu rechnen ist, und nennt gleich das Ergebnis"],
   ] as const;
   return (
     <span className="uebung-selbst" role="group" aria-label="Rechnen" onPointerDown={(e) => e.stopPropagation()}>

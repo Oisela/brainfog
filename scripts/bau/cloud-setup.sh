@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Setup script for a cloud build environment (Claude Code on the web, Codex Cloud; docs/ABLAUF.md
-# "Cloud-Bauer"). Installs Tauri system packages and WebKitWebDriver when apt-get works (same list as
-# "System packages (Linux)" in .github/workflows/ci.yml), and installs Rust (rustup, rustfmt, clippy)
+# "Cloud-Bauer"). Installs Tauri system packages, LLD and WebKitWebDriver when apt-get works,
+# sets shell defaults for smaller builds, and installs Rust (rustup, rustfmt, clippy)
 # into $HOME/.cargo without root if cargo is missing. Keeps going if apt-get fails and prints tool status.
 # Under sudo, Rust goes to $SUDO_USER's home and stays owned by that user.
 set -euo pipefail
@@ -9,14 +9,39 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt_ok=0
 webdriver_ok=0
+privileged=()
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+  privileged=(sudo -n)
+fi
 if command -v apt-get >/dev/null 2>&1 \
-  && apt-get update \
-  && apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev xvfb; then
+  && "${privileged[@]}" apt-get update \
+  && "${privileged[@]}" apt-get install -y lld xvfb libwebkit2gtk-4.1-dev libgtk-3-dev \
+    librsvg2-dev libayatana-appindicator3-dev libasound2-dev libssl-dev libxdo-dev; then
   apt_ok=1
   # WebKitWebDriver for the UI geometry check (package name varies by Ubuntu/Debian release).
-  if apt-get install -y webkit2gtk-driver || apt-get install -y webkitgtk-webdriver; then
+  if "${privileged[@]}" apt-get install -y webkit2gtk-driver \
+    || "${privileged[@]}" apt-get install -y webkitgtk-webdriver; then
     webdriver_ok=1
   fi
+fi
+
+# Reserve the path exclusively before allocating space. Existing swap files belong to the host.
+if { [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; } \
+  || ! command -v swapon >/dev/null 2>&1 \
+  || ! "${privileged[@]}" bash -c '
+    set -u
+    swapfile=/swapfile
+    if [ -e "$swapfile" ] || [ -L "$swapfile" ]; then
+      exit 0
+    fi
+    (umask 077; set -C; : > "$swapfile") || exit 1
+    if fallocate -l 8G "$swapfile" && mkswap "$swapfile" && swapon "$swapfile"; then
+      exit 0
+    fi
+    rm -f -- "$swapfile"
+    exit 1
+  '; then
+  echo "Swap nicht erlaubt oder nicht verfügbar."
 fi
 
 # Started with sudo: Rust belongs to the calling user, not root (rustup lives in that user's PATH).
@@ -70,6 +95,26 @@ if [ -d "$HOME/.cargo/bin" ]; then
     fi
   done
 fi
+
+for rc in "$HOME/.profile" "$HOME/.bashrc"; do
+  if ! grep -Fxq '# Brainfog cloud build settings' "$rc" 2>/dev/null; then
+    cat >> "$rc" <<'EOF'
+
+# Brainfog cloud build settings
+export CARGO_BUILD_JOBS=1
+export CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
+export RUST_TEST_THREADS=2
+if command -v ld.lld >/dev/null 2>&1; then
+  case " ${RUSTFLAGS:-} " in
+    *-fuse-ld=*) ;;
+    *) export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld" ;;
+  esac
+fi
+EOF
+  fi
+done
 
 if [ -n "$sudo_user" ]; then
   for f in "$HOME/.cargo" "$HOME/.rustup" "$HOME/.profile" "$HOME/.bashrc"; do

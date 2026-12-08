@@ -14,6 +14,11 @@
   /* The strip comes below the tutor's size, not out of it (test Z1b: the last line still lay under the hint). */
   box-sizing: content-box;
 }
+/* T6l: an explanation tile has no click hint, so no strip below it: it was an empty white band under
+   the sliders and made the tile taller than the room the core keeps, so the next one overlapped. */
+.brett-karte.brett-erklaer[data-lebt="1"] {
+  padding-bottom: 0;
+}
 .brett-karte.aktiv {
   cursor: auto;
   outline: 2px solid var(--accent);

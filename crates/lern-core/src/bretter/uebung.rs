@@ -1401,6 +1401,17 @@ fn theorie_beginnen(
     Ok(a)
 }
 
+/// T6n: theory in an exercise is built as in a lesson, however it was asked for (the short
+/// lesson, Hilfe 2, „Theorie“): big tiles with steps and a pointer, never the old small formula
+/// tiles joined by labelled arrows (test 7. 12.).
+pub(crate) const THEORIE_WIE_LEKTION: &str = "Genau ein `brett_block` mit Erklär-Art und \
+     Schritten, nicht `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Gleichungen \
+     stehen als Zeilen einer Kachel, nicht jede für sich, und keine Pfeile mit Beschriftung \
+     zwischen Gleichungen. Jeder Schritt zeigt mit `zeiger` genau auf die Zeile oder `marke`, von \
+     der sein `satz` spricht, höchstens zwei, nie zwei Kreise übereinander. Aus dem Skriptum in \
+     seiner Schreibweise. Höchstens zwei Kacheln für die ganze Theorie: das Programm legt sie \
+     neben das Lösungsblatt; danach zeig auf sie oder ergänze sie mit `aendere`.";
+
 /// Step `n` of the short lesson on the theory of the whole task: like a lesson, small, from the
 /// script, and it solves nothing of this task. Step 1 opens the script's place on the right
 /// (found by the code, as Hilfe 1), the last asks whether it sits.
@@ -1437,13 +1448,7 @@ fn theorie_lektion_auftrag(
     };
     Ok(format!(
         "Theorie zuerst zu „{aufgabe}“, Schritt {n} von {THEORIE_SCHRITTE}: wie ein Schritt einer \
-         Lektion, nur kürzer. Genau ein `brett_block` mit Erklär-Art und Schritten, nicht \
-         `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Gleichungen stehen als Zeilen \
-         einer Kachel, nicht jede für sich. Jeder Schritt zeigt mit `zeiger` genau auf die \
-         Zeile oder `marke`, von der sein `satz` spricht, höchstens zwei, nie zwei Kreise \
-         übereinander. Aus dem Skriptum in seiner Schreibweise. Höchstens zwei Kacheln für die ganze \
-         Theorie: das Programm legt sie neben das Lösungsblatt; danach zeig auf sie oder \
-         ergänze sie mit `aendere`. \
+         Lektion, nur kürzer. {THEORIE_WIE_LEKTION} \
          Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
          {was}{weiter}"
     ))
@@ -1477,9 +1482,9 @@ fn nach_theorie_auftrag(
 fn theorie_auftrag(l: &Lauf, s: usize, t: Option<usize>) -> String {
     let punkt = punkt_name(l, s, t);
     format!(
-        "Er braucht doch die Theorie zu {punkt}. Erkläre sie mit einem Block der passenden Art \
-         aus dem Skriptum (die Stelle mit `suche`: Sie liefert die beste als `fundstelle` und öffnet sie \
-         selbst rechts; sonst `datei_lesen` und `zeige_pdf`), in höchstens zwei Kacheln, die das Programm neben das Lösungsblatt legt; die Kontrollfrage (`frage_stellen`) im \
+        "Er braucht doch die Theorie zu {punkt}. Erkläre sie aus dem Skriptum (die Stelle mit \
+         `suche`: Sie liefert die beste als `fundstelle` und öffnet sie selbst rechts; sonst \
+         `datei_lesen` und `zeige_pdf`). {THEORIE_WIE_LEKTION} Die Kontrollfrage (`frage_stellen`) im \
          selben Zug wie den Block, sonst reichen die Runden nicht (Z2b-K, Testpunkt 35). Sag \
          zum Schluss in einem Satz, dass es bei dieser Teilaufgabe weitergeht, und halte an; \
          Weiter zeigt dann ihre nächste Zeile."
@@ -1930,8 +1935,7 @@ fn leiter_auftrag(
     Ok(match stufe {
         2 => format!(
             "Hilfe 2 zu {punkt}: Erkläre kurz die Theorie zur ganzen Aufgabe „{aufgabe}“, nicht \
-             nur zu dieser Teilaufgabe, als `brett_block` neben dem Lösungsblatt, aus dem \
-             Skriptum. Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
+             nur zu dieser Teilaufgabe, aus dem Skriptum. {THEORIE_WIE_LEKTION} Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
              {WO_ANFANGEN}",
             aufgabe = l.schritte[s].titel,
         ),
@@ -3038,7 +3042,7 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
     Ok((l, s, t))
 }
 
-/// „Ich erkläre sie“ (0.8.21 K2, test point 14, Feynman for exercises): the order to listen to
+/// „Ich erkläre den Schritt selbst“ (0.8.21 K2, test point 14, Feynman for exercises): the order to listen to
 /// him explain the part just done. Writes nothing; [`erklaeren`] logs how it went.
 pub fn erklaeren_auftrag(vault: &Vault, brett: &str) -> Result<String> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;

@@ -74,7 +74,7 @@ export interface LektionModell {
  * The choice of model and thinking level for one lesson (0.8.22, MW1): starts on the preparation
  * default of the gear and changes nothing there, the pick goes only with this lesson's Los.
  */
-export function LektionModellwahl({ wert, onWahl }: { wert: LektionModell | null; onWahl: (w: LektionModell) => void }) {
+export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: LektionModell | null; onWahl: (w: LektionModell) => void; was?: "Lektion" | "Übung" }) {
   const [wahl, setWahl] = useState<FreiWahl | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   useEffect(() => {
@@ -99,18 +99,18 @@ export function LektionModellwahl({ wert, onWahl }: { wert: LektionModell | null
       <span className="modellwahl-kopf" />
       <span className="modellwahl-kopf">Modell</span>
       <span className="modellwahl-kopf">Denkstufe</span>
-      <span>Diese Lektion</span>
+      <span>Diese {was}</span>
       <ModellListe
         wahl={wahl}
         wert={modell}
         onWahl={(m) => m && onWahl({ verbindung: m.verbindung, modell: m.modell, aufwand })}
-        name="Modell für diese Lektion"
+        name={`Modell für diese ${was}`}
       />
       <Stufen
         wahl={wahl}
         wert={aufwand}
         onWahl={modell ? (a) => onWahl({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
-        name="Denkstufe für diese Lektion"
+        name={`Denkstufe für diese ${was}`}
       />
       <p className="klein gedaempft modellwahl-fehler">stärker = gründlicher, langsamer</p>
     </div>

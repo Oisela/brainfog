@@ -31,10 +31,13 @@ pub async fn tutor_uebung_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     wunsch: UebungWunsch,
-    kontext: FreiKontext,
+    mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     vorbereitung: Option<String>,
+    modell: Option<crate::verbindungen::LektionModell>,
 ) -> Result<LektionVorbereitet, String> {
+    // T6n: his pick for this exercise goes down to the run, as the lesson's (MW1).
+    kontext.modell = modell;
     let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
     // VH2: a chat of its own, so it runs beside other preparations.
@@ -218,7 +221,7 @@ pub async fn tutor_uebung_zeitdruck(
     .await
 }
 
-/// „Ich erkläre sie“ (0.8.21, A2b, test point 14): the tutor listens to him explain the part just
+/// „Ich erkläre den Schritt selbst“ (0.8.21, A2b, test point 14): the tutor listens to him explain the part just
 /// done, asks after and corrects at the end; he logs the verdict with `uebung_erklaeren`.
 #[tauri::command]
 pub async fn tutor_uebung_erklaeren(
@@ -244,7 +247,7 @@ pub async fn tutor_uebung_erklaeren(
     .await
 }
 
-/// „Überspringen“ at „Ich erkläre sie“ (test point 15): counted, no turn of the tutor, no word.
+/// „Überspringen“ at „Ich erkläre den Schritt selbst“ (test point 15): counted, no turn of the tutor, no word.
 #[tauri::command]
 pub fn tutor_uebung_erklaeren_ueberspringen(
     state: State<'_, AppState>,
