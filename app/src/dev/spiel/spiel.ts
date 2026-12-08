@@ -172,16 +172,16 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 6, text: "Nachprüfen: Haken und Kreuz stehen beide rechts, grün und rot. Der Knopf ist unten rechts.", lauf: "Lektion", schritt: "Messen" },
   { art: "Fix", nr: 7, text: "Nach Kachel 2 geht es mit Kachel 3 weiter, erst danach kommt der Abschluss.", lauf: "Lektion", schritt: "Weitere Kacheln", zeig: ".spiel-reihe:last-child" },
   { art: "Fix", nr: 8, text: "Lektion und Übung: Ist etwas bereit, wird die Marke oben grün. Klick darauf zeigt den kleinen Plan mit „Los“. Das große Fenster gibt es nicht mehr, und der Tutor schreibt erst nach „Los“.", lauf: "Übung", schritt: "Bereit", zeig: ".spiel-marken" },
-  { art: "Fix", nr: 9, text: "Home: Die Kette ist eine einzige verbundene Linie. Passt alles in die Breite, ist es eine Reihe; wird das Fenster schmaler, windet sie sich.", lauf: "Lektion", schritt: "Ankommen", zeig: ".lichterkette" },
-  { art: "Fix", nr: 10, text: "Jahresplanung: oben die Wochen als Kette (unter jeder Woche steht, wie weit sie ist), darunter getrennt die Cortex-Kacheln. „Als Liste“ und die Überschrift sind weg.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".home-wochen" },
-  { art: "Fix", nr: 11, text: "Rechtsklick im Verlauf links: „Umbenennen“ ist dabei, und jeder Eintrag hat ein Symbol.", lauf: "Lektion", schritt: "Ankommen", zeig: ".reiter-links" },
-  { art: "Fix", nr: 12, text: "Karten am Schluss: Haken links wie bei einem To-do. Klick auf den Text zeigt die Karte.", lauf: "Lektion", schritt: "Abschluss", zeig: ".spiel-fenster .spiel-mehr" },
+  { art: "Fix", nr: 10, text: "Jahresplanung, Cortex-Kacheln neu: je Cortex eine Kachel, darin die Stücke in der geplanten Reihenfolge als verbundene Linie. Jedes Stück ist das Symbol seiner Art im Kreis, die Nummer darunter, die Farbe zeigt den Stand.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".cortex-kacheln" },
+  { art: "Fix", nr: 12, text: "Karten am Schluss: kleine eckige Haken wie überall. Die aufgeklappte Karte ist eingerückt.", lauf: "Lektion", schritt: "Abschluss", zeig: ".spiel-fenster .spiel-mehr" },
   { art: "Fix", nr: 13, text: "PDF-Kachel: dieselbe Leiste wie in Dateien. Klick auf die Prozentzahl geht zurück auf 100 %.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 14, text: "Fristen: Klick auf einen Tag im Kalender, dann steht darunter das Feld für eine neue Frist an diesem Tag.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-kalender-einzel" },
   { art: "Fix", nr: 16, text: "PDF-Kachel: Markieren, Stift, Radierer und Notiz sind jetzt da und schreiben wie in Dateien ins PDF.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 17, text: "Home: Die Begrüßung ist zurück, als Spruch zur Tageszeit. Beim ersten Mal wird sie mit Cursor geschrieben und bleibt dabei mittig, zwischen oberer Kante und Kette. (Zum Nochmal-Sehen: „Neu starten“.)", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-gruss" },
   { art: "Fix", nr: 18, text: "Die gelbe Leiste ist ganz rechts, die App hört davor auf (der Griff des Tutors liegt nicht mehr dahinter).", lauf: "Lektion", schritt: "Ankommen", zeig: ".testvault-streifen" },
   { art: "Fix", nr: 19, text: "Klick auf einen Punkt der Kette: Die Karte hängt direkt unter diesem Punkt und ist mit einer kurzen Linie mit ihm verbunden. So habe ich „Kacheln unter den Symbolen, verbunden“ verstanden.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".lichterkette" },
+  { art: "Frage", nr: 20, text: "Notiz im PDF: Was genau wird schwarz, die ganze App oder nur die PDF-Seite? Und passiert es beim Klick auf das Notiz-Symbol oder erst beim Klick auf die Seite?", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf" },
+  { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Einstellungen, Bau und Feedback stehen oben im Kopf, nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-rechts" },
 ];
 
 /**

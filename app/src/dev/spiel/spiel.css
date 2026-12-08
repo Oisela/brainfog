@@ -895,3 +895,17 @@ body > .spiel-plan,
   min-height: 0;
   padding: var(--s1) var(--s4);
 }
+
+/* 8. 12.: the tick of a card is a small square like every tick in the app; an opened card stands in. */
+.spiel-karte-haken {
+  flex: 0 0 18px;
+  box-sizing: border-box;
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+.spiel-karte-ganz {
+  margin-left: 26px;
+}

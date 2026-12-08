@@ -76,6 +76,32 @@ Woraus die Seiten gebaut werden. Alles ist selbst gezeichnet oder gerechnet; die
 - Pro Ansicht **ein** Hauptziel und **ein** Hauptknopf (`button.primaer`). Alles andere ist Rahmenknopf oder Verweis.
 - Titelzeile: Titel links, höchstens eine stille Aktion rechts.
 
+## Symbole (8. 12.)
+
+Ein Symbol bedeutet überall dasselbe. Vor einem neuen Knopf hier nachsehen; fehlt eines, kommt es in `SymbolBild.tsx` und in diese Liste. Wo ein Symbol steht, steht kein Wort daneben: Der Name kommt beim Darüberfahren (`title`) und als `aria-label`. In einem Menü haben entweder alle Einträge ein Symbol oder keiner.
+
+| Symbol (`SymbolBild`) | Bedeutet | Steht z. B. |
+|---|---|---|
+| `mikrofon` | Vorlesung, Sprechen, Diktat | Kette, Cortex-Kachel, Feld des Tutors |
+| `buch` | Theorie, Lektion | Kette, Cortex-Kachel, „Lektion erstellen“ |
+| `aufgaben` | Übungsblatt, Übung | Kette, Cortex-Kachel, „Übung erstellen“ |
+| `wiederholen` | Karten wiederholen | Kette, Cortex-Kachel |
+| `kopieren` | Karteikarten (neu, vorgeschlagen) | Abschluss |
+| `gehirn` | Cortex, Gehirn | Abschluss, Orte |
+| `oeffnen` | Öffnen | Rechtsklick-Menüs |
+| `stift` | Umbenennen, Schreiben | Rechtsklick-Menüs, PDF |
+| `pin` | Anpinnen, Lösen | Verlauf |
+| `papierkorb` | Löschen (immer mit Nachfrage) | Rechtsklick-Menüs |
+| `einstellungen` | Einstellungen | Leiste links unten, Tutor |
+| `feedback` | Feedback | Leiste links unten (zugeklappt: Kopf) |
+| `fokus` | Fokus-Modus | Kopf rechts |
+| Mond | Schluss für heute | Kopf, ganz rechts |
+| `einklappen` / `ausklappen` | Leiste zu / auf | Verlauf, Tutor |
+| `info` (ⓘ) | Erklärung beim Darüberfahren | überall statt Erklärtext |
+| `textmarker`, `radierer`, `notizen`, `ausschnitt` | Werkzeuge im PDF | PDF in Dateien und als Kachel (gleiche Leiste) |
+
+Rechtsklick-Menüs sehen überall aus wie das der Dateien (`explorer-menue explorer-kontext`). Multiple Choice sieht überall aus wie im Chat des Tutors (`chat-frage-*`). Ein PDF zeigt überall `PdfFenster` mit derselben Leiste.
+
 ## Nicht
 - Lila oder blaue Verläufe, Schatten unter jeder Karte, Emojis als Marker, alles zentriert.
 - Großbuchstaben-Etiketten über jedem Block, Pfeile an Knopftexten, Ausrufezeichen.

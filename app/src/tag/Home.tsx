@@ -416,11 +416,11 @@ function WocheBlock({
 
 /** ISO calendar week of a day. */
 const SPRUECHE: [number, string[]][] = [
-  [5, ["Guten Morgen. Die Photonen sind auch schon wach.", "Früh dran. Der Kaffee wirkt, die Physik wartet."]],
-  [11, ["Mahlzeit. Mit vollem Magen rechnet es sich leichter.", "Mittag. Halbzeit, nicht Feierabend."]],
-  [14, ["Nachmittag. Ein Blatt geht noch.", "Die Sonne steht tief, der Brewster-Winkel passt."]],
-  [18, ["Guten Abend. Noch eine Runde, dann ist Schluss.", "Abend. Was heute sitzt, sitzt."]],
-  [22, ["Spät geworden. Das Universum läuft morgen auch noch.", "Nachtschicht. Aber nicht mehr lang."]],
+  [5, ["Guten Morgen. Die Photonen sind seit acht Minuten unterwegs zu dir.", "Früh dran. Noch ist deine Wellenfunktion nicht kollabiert.", "Morgen. Die Entropie hat schon angefangen, ohne dich."]],
+  [11, ["Mahlzeit. Energie bleibt erhalten, also iss etwas.", "Mittag. Die Sonne verliert gerade vier Millionen Tonnen pro Sekunde und macht trotzdem weiter.", "Halbzeit. Auch ein Pendel kehrt hier um."]],
+  [14, ["Nachmittag. Schrödingers Übungsblatt: gelöst und ungelöst zugleich.", "Trägheit ist ein Naturgesetz, keine Ausrede.", "Ein Neutrino ist gerade durch dich durchgeflogen und hat nichts gemerkt."]],
+  [18, ["Guten Abend. Das Licht der Sterne ist alt, es hat trotzdem hergefunden.", "Abend. Bei Rotverschiebung gilt: Je später, desto weiter weg ist der Feierabend.", "Die Raumzeit krümmt sich. Du darfst sitzen bleiben."]],
+  [22, ["Spät geworden. Das Universum dehnt sich aus, die Frist nicht.", "Nachtschicht. Schwarze Löcher haben auch keine Öffnungszeiten.", "Dunkel draußen. Zu 95 Prozent ist das Universum es sowieso."]],
 ];
 
 /**

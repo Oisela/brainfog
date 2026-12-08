@@ -517,3 +517,11 @@
 .shell:has(.tag-seite) > :is(.reiter-links, .hans-unten) {
   visibility: hidden;
 }
+
+/* 8. 12.: with the rail folded its places stand in the header, as signs only, and feedback with them. */
+.shell:has(> .reiter-links.reiter-zu) .kopf-rechts > .kopf-knopf[aria-label="Feedback"] {
+  display: inline-flex;
+}
+.shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] .ort:has(.ort-zeichen) :is(.ort-titel, kbd) {
+  display: none;
+}

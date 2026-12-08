@@ -20,20 +20,20 @@ export interface CortexPlan {
   plan: PlanKachel[];
 }
 
-const ART: [PlanArt, SymbolName, string][] = [
-  ["vorlesung", "mikrofon", "Vorlesung"],
-  ["theorie", "buch", "Theorie"],
-  ["uebung", "aufgaben", "Übungsblatt"],
-  ["karten", "wiederholen", "Karten"],
-];
+const ART: Record<PlanArt, [SymbolName, string]> = {
+  vorlesung: ["mikrofon", "Vorlesung"],
+  theorie: ["buch", "Theorie"],
+  uebung: ["aufgaben", "Übungsblatt"],
+  karten: ["wiederholen", "Karten"],
+};
 const stand = (k: PlanKachel) => (k.erledigt ? "fertig" : k.bereit ? "bereit" : k.wann === "heute" ? "heute" : "geplant");
 const WORT = { fertig: "erledigt", bereit: "bereit zum Start", heute: "heute", geplant: "geplant" };
 
 /**
- * Proposal (8. 12., concept „geführt“): one tile per Cortex. Inside it one line per kind (lecture,
- * theory, exercise sheet, cards) with its sign, and on the line each single piece as a small point
- * with its number, coloured by its state. A prepared one opens with a click. The data is handed in;
- * where it comes from is still to build (the plan per Cortex, the list of preparations).
+ * Proposal (8. 12., concept „geführt“): one tile per Cortex. Inside it its pieces in the order they
+ * are planned, as one connected line like the week: each piece is the sign of its kind (lecture,
+ * theory, exercise sheet, cards) in a round point, its number below, coloured by its state. A click
+ * opens it. The data is handed in; where it comes from is still to build.
  */
 export function CortexKacheln({ cortexe, onOeffnen }: { cortexe: CortexPlan[]; onOeffnen?: (k: PlanKachel) => void }) {
   return (
@@ -42,23 +42,16 @@ export function CortexKacheln({ cortexe, onOeffnen }: { cortexe: CortexPlan[]; o
         <article key={c.name} className="cortex-karte">
           <h3>{c.name}</h3>
           {c.plan.length === 0 && <p className="klein gedaempft">Nichts geplant.</p>}
-          {ART.map(([art, symbol, wort]) => {
-            const teile = c.plan.filter((k) => k.art === art);
-            if (!teile.length) return null;
-            return (
-              <div key={art} className="cortex-zeile" title={wort}>
-                <SymbolBild name={symbol} groesse={18} />
-                <span className="cortex-art">{wort}</span>
-                <span className="cortex-punkte">
-                  {teile.map((k, i) => (
-                    <button key={i} type="button" className="cortex-punkt" data-stand={stand(k)} title={`${k.titel} · ${WORT[stand(k)]}${k.wann && k.wann !== "heute" ? ` · ${k.wann}` : ""}`} onClick={() => onOeffnen?.(k)}>
-                      {k.kurz ?? k.titel}
-                    </button>
-                  ))}
-                </span>
-              </div>
-            );
-          })}
+          <ol className="cortex-kette">
+            {c.plan.map((k, i) => (
+              <li key={i}>
+                <button type="button" className="cortex-punkt" data-stand={stand(k)} title={`${ART[k.art][1]}: ${k.titel} · ${WORT[stand(k)]}${k.wann && k.wann !== "heute" ? ` · ${k.wann}` : ""}`} aria-label={`${ART[k.art][1]} ${k.titel}, ${WORT[stand(k)]}`} onClick={() => onOeffnen?.(k)}>
+                  <SymbolBild name={ART[k.art][0]} groesse={16} />
+                </button>
+                <span className="cortex-nr">{k.kurz ?? k.titel}</span>
+              </li>
+            ))}
+          </ol>
         </article>
       ))}
       <p className="cortex-legende klein gedaempft">
@@ -79,8 +72,8 @@ export function CortexKachelnGespielt() {
   return (
     <CortexKacheln
       cortexe={[
-        { name: "Optik", plan: [v("6", ok), v("7", ok), v("8", { wann: "Do" }), t("3.1", "Brechung", ok), t("3.2", "Polarisation durch Reflexion", { wann: "heute" }), t("3.3", "Fresnel-Formeln", { bereit: true }), t("3.4", "Totalreflexion", { wann: "Fr" }), u("5", ok), u("6", ok), u("7", { bereit: true }), k("12", { wann: "Fr" })] },
-        { name: "Mechanik", plan: [v("9", ok), v("10", { wann: "Mi" }), t("5.1", "Drehimpuls", ok), t("5.2", "Trägheitstensor", { wann: "Do" }), u("4", ok), u("5", { wann: "Do" }), k("8", { wann: "Do" })] },
+        { name: "Optik", plan: [v("6", ok), t("3.1", "Brechung", ok), u("5", ok), v("7", ok), t("3.2", "Polarisation durch Reflexion", { wann: "heute" }), u("6", ok), t("3.3", "Fresnel-Formeln", { bereit: true }), u("7", { bereit: true }), v("8", { wann: "Do" }), t("3.4", "Totalreflexion", { wann: "Fr" }), k("12", { wann: "Fr" })] },
+        { name: "Mechanik", plan: [v("9", ok), t("5.1", "Drehimpuls", ok), u("4", ok), v("10", { wann: "Mi" }), t("5.2", "Trägheitstensor", { wann: "Do" }), u("5", { wann: "Do" }), k("8", { wann: "Do" })] },
         { name: "Analysis", plan: [v("11", ok), t("7.2", "Taylor-Reihen", { wann: "Sa" }), u("8", { wann: "Sa" })] },
       ]}
       onOeffnen={(x) => (spiel.zustand() ? spiel.weiter() : window.dispatchEvent(new CustomEvent("spiel-meldung", { detail: `Hier würde „${x.titel}“ aufgehen.` })))}
