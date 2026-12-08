@@ -160,7 +160,7 @@ export function Lichterkette({
         </ul>
       )}
       {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
-      <div className="lk-flaeche" style={{ width: probe ? "min(100%, 760px)" : `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
+      <div className="lk-flaeche" style={{ width: probe ? "min(100%, 620px)" : `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
       <svg viewBox={`0 0 ${B} ${hoehe}`} role="list">
         <path className="lk-kabel" d={linie(lichter.length, je)} />
         {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
@@ -198,6 +198,15 @@ export function Lichterkette({
               onClick={() => setOffen(l.id === offen ? null : l.id)}
               onKeyDown={(e) => e.key === "Enter" && setOffen(l.id === offen ? null : l.id)}
             >
+              {probe && l.fertig && (
+                // Sparks around a point just ticked (dev proposal): they fly out once and are gone.
+                <g className="lk-funken" style={{ transformOrigin: `${x}px ${y}px` }}>
+                  {Array.from({ length: 10 }, (_, k) => {
+                    const w = (Math.PI / 5) * k;
+                    return <line key={k} x1={x + (r + 5) * Math.cos(w)} y1={y + (r + 5) * Math.sin(w)} x2={x + (r + 13) * Math.cos(w)} y2={y + (r + 13) * Math.sin(w)} />;
+                  })}
+                </g>
+              )}
               {l.fest ? (
                 <>
                   <polygon className="lk-birne" points={stern(x, y, r)} />

@@ -367,3 +367,69 @@
 .lichterkette[data-probe] .lk-licht[data-an] .lk-birne {
   filter: drop-shadow(0 0 8px currentColor);
 }
+
+/* Dev proposal, second pass (8. 12.): crisp and playful. No SVG filters (they pixelate when the
+   drawing is scaled), a halo and sparks instead; the star is whole, gold once done; a small card. */
+.lichterkette[data-probe] :is(.lk-birne, .lk-licht[data-an] .lk-birne) {
+  filter: none;
+}
+.lichterkette[data-probe] .lk-licht[data-an] .lk-birne {
+  stroke: color-mix(in srgb, currentColor 35%, transparent);
+  stroke-width: 9;
+  stroke-dasharray: none;
+  paint-order: stroke;
+}
+.lichterkette[data-probe] .lk-licht[data-fest] .lk-birne {
+  stroke-dasharray: none;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.lichterkette[data-probe] .lk-licht[data-fest][data-an] {
+  color: #f2c14e;
+}
+.lichterkette[data-probe] .lk-licht[data-fest][data-an] .lk-birne {
+  animation: lk-dreh 0.7s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes lk-dreh {
+  from {
+    transform: scale(0.3) rotate(-140deg);
+  }
+}
+.lk-funken {
+  pointer-events: none;
+  opacity: 0;
+  animation: lk-funken 0.7s ease-out;
+}
+.lk-funken line {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+@keyframes lk-funken {
+  from {
+    opacity: 1;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5) rotate(18deg);
+  }
+}
+.lichterkette[data-probe] {
+  padding: var(--s5) 0 96px;
+}
+.lichterkette[data-probe] .lk-karte {
+  width: 230px;
+  padding: var(--s2);
+  font-size: var(--t-sm);
+}
+.lichterkette[data-probe] .lk-karte-titel {
+  font-size: var(--t-sm);
+}
+.lichterkette[data-probe] .lk-karte button {
+  min-height: 0;
+  padding: 2px var(--s2);
+  font-size: var(--t-xs);
+}

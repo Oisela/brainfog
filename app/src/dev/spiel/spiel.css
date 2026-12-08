@@ -574,3 +574,17 @@
 .spiel-kachel-blatt > .lb-aufdecken {
   margin-top: var(--s3);
 }
+
+/* The header clips what hangs below it: the plan stands fixed right under the header, at its mark;
+   the mark's box reaches down to it, so the pointer gets there without losing it. */
+.spiel-plan,
+.spiel-marke-platz:last-child > .spiel-plan {
+  position: fixed;
+  top: calc(var(--kopf-unten, 132px) - 2px);
+  left: auto;
+  right: auto;
+}
+.spiel-marke-platz {
+  padding-block: 10px;
+  margin-block: -10px;
+}
