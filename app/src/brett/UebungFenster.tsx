@@ -5,6 +5,7 @@ import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
 import { Dialog } from "../design/Dialog";
+import { useVariante } from "../dev/Variante";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
@@ -22,6 +23,15 @@ const WELCHE: [Welche, string][] = [
 const DAVOR: ["nein" | "ja", string][] = [
   ["nein", "Gleich rechnen"],
   ["ja", "Erst die Theorie"],
+];
+// Dev variant "teil: 2" (8. 12.): the same choices said more plainly, with a sign each.
+const DAVOR_NEU: ["nein" | "ja", string][] = [
+  ["nein", "▶ Direkt zur Aufgabe"],
+  ["ja", "📖 Erst kurz die Theorie dazu"],
+];
+const RECHNEN_NEU: ["ja" | "nein", string][] = [
+  ["ja", "✍ Ich rechne, der Tutor hilft"],
+  ["nein", "👁 Der Tutor rechnet vor"],
 ];
 const RECHNEN: ["ja" | "nein", string][] = [
   ["ja", "Ich rechne selbst"],
@@ -142,10 +152,12 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
 
   const anfrage = suche.trim().toLowerCase();
   const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
-  const aufgaben = welche === "diese" ? nummern(diese) : [];
+  const neu = useVariante("teil", 2, ["wie bisher", "ohne bei PDF"]) === 1;
+  // neu: one field only, empty means all.
+  const aufgaben = (neu ? diese.trim() : welche === "diese") ? nummern(diese) : [];
   const wunsch: UebungWunsch | null = blatt ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst } : null;
   const blattName = liste?.find((q) => q.datei === blatt);
-  const fehlt = !wunsch || (welche === "diese" && !aufgaben.length);
+  const fehlt = !wunsch || ((neu ? !!diese.trim() : welche === "diese") && !aufgaben.length);
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const gehe = (i: number) => {
@@ -312,14 +324,20 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           )}
           {seite === 1 && (
             <>
-              <Wahl titel="Welche Aufgaben?" werte={WELCHE} wert={welche} onWahl={setWelche} />
-              {welche === "diese" && (
-                <input type="text" aria-label="Nummern der Aufgaben" autoFocus value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
+              {neu ? (
+                <label className="lektion-titel" htmlFor="uebung-diese">
+                  Welche Aufgaben? (leer = alle)
+                </label>
+              ) : (
+                <Wahl titel="Welche Aufgaben?" werte={WELCHE} wert={welche} onWahl={setWelche} />
               )}
-              <Wahl titel="Womit anfangen?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
-              <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
+              {(neu || welche === "diese") && (
+                <input id="uebung-diese" type="text" aria-label="Nummern der Aufgaben" autoFocus value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
+              )}
+              <Wahl titel={neu ? "Theorie davor?" : "Womit anfangen?"} werte={neu ? DAVOR_NEU : DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
+              <Wahl titel="Wer rechnet?" werte={neu ? RECHNEN_NEU : RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
               <fieldset className="lektion-wahl">
-                <legend>Modell</legend>
+                <legend>{neu ? "Übungsmodell" : "Modell"}</legend>
                 <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
               </fieldset>
             </>

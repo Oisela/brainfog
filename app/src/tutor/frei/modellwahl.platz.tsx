@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { fuelle } from "../../design/steckplatz";
 import { AUFWAND_TEXT } from "../gefuehrt/aufwand";
+import { useVariante } from "../../dev/Variante";
 import { freiSteuerung } from "./steuerung";
 
 /** Mirrors `verbindungen.rs::FreiModell`: a model on a connection, "Claude Opus 5.5 · Claude-Abo". */
@@ -75,6 +76,7 @@ export interface LektionModell {
  * default of the gear and changes nothing there, the pick goes only with this lesson's Los.
  */
 export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: LektionModell | null; onWahl: (w: LektionModell) => void; was?: "Lektion" | "Übung" }) {
+  const neu = useVariante("teil", 2, ["wie bisher", "ohne bei PDF"]) === 1;
   const [wahl, setWahl] = useState<FreiWahl | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   useEffect(() => {
@@ -99,7 +101,7 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
       <span className="modellwahl-kopf" />
       <span className="modellwahl-kopf">Modell</span>
       <span className="modellwahl-kopf">Denkstufe</span>
-      <span>Diese {was}</span>
+      <span>{neu ? "" : `Diese ${was}`}</span>
       <ModellListe
         wahl={wahl}
         wert={modell}
@@ -112,7 +114,14 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
         onWahl={modell ? (a) => onWahl({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
         name={`Denkstufe für diese ${was}`}
       />
-      <p className="klein gedaempft modellwahl-fehler">stärker = gründlicher, langsamer</p>
+      {neu ? (
+        <details className="klein gedaempft modellwahl-fehler">
+          <summary>ⓘ Was heißt das?</summary>
+          Ein stärkeres Modell und eine höhere Denkstufe arbeiten gründlicher, brauchen aber länger.
+        </details>
+      ) : (
+        <p className="klein gedaempft modellwahl-fehler">stärker = gründlicher, langsamer</p>
+      )}
     </div>
   );
 }
