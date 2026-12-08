@@ -13,9 +13,9 @@ const ART_WORT: Record<string, string> = { skript: "Skripten", uebungsblatt: "Ü
  * builds the index, then asks what the planning cannot know (main script, examiner, how he has to
  * know it, what counts for the exam) and stores that with the Cortex.
  */
-export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { name: string; art?: string | null }[]; onZu: () => void }) {
-  const [schritt, setSchritt] = useState(0);
-  const [lauf, setLauf] = useState(0);
+export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; dateien: { name: string; art?: string | null }[]; onZu: () => void; start?: number }) {
+  const [schritt, setSchritt] = useState(start);
+  const [lauf, setLauf] = useState(start > 0 ? 4 : 0);
   const pdfs = dateien.filter((d) => /\.pdf$/i.test(d.name));
   const skripten = pdfs.filter((d) => d.art === "skript");
   const wahl = skripten.length ? skripten : pdfs;

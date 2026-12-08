@@ -766,6 +766,22 @@ export function SpielWirkung() {
                         Los
                       </button>
                     )}
+                    {art === "wartet" && (
+                      // He is needed: the small plan itself takes him to the questions.
+                      <button
+                        type="button"
+                        className="primaer spiel-plan-los"
+                        onClick={() => {
+                          setOffen(null);
+                          setNah(null);
+                          if (i !== 0) melde(`Hier kämen die Fragen zu „${text}“.`);
+                          else if (spiel.zustand()?.lauf === "Cortex") window.dispatchEvent(new Event("spiel-cortex-auf"));
+                          else if (!holeFenster()) melde("Die Fragen stehen schon im Fenster oder rechts beim Tutor.");
+                        }}
+                      >
+                        Beantworten
+                      </button>
+                    )}
                     {art !== "bereit" && (
                       <button
                         type="button"

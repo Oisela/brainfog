@@ -22,6 +22,7 @@ import "../ansichten/probepruefung.css";
 import { nochOffen } from "../dev/offen";
 import "./explorer.css";
 import { CortexStart } from "../dev/spiel/CortexStart";
+import { spiel } from "../dev/spiel/spiel";
 
 /** A folder or file of one Datei-Vault. */
 interface Ort {
@@ -99,6 +100,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   // Dev proposal (8. 12.): the right-click menu of a folder and the played Cortex set-up.
   const [ordnerMenue, setOrdnerMenue] = useState<{ k: Knoten; istCortex: boolean; x: number; y: number } | null>(null);
   const [cortexStart, setCortexStart] = useState<Knoten | null>(null);
+  const cortexAb = useRef(0);
+  useEffect(() => {
+    // "Beantworten" under the mark in the header (workflow Cortex): the set-up window at its questions, for the first folder there is.
+    const auf = () => {
+      const v = Object.values(baeume)[0];
+      const k = v && baueBaum(v.dateien, v.ordner, v.cortex).find((x) => x.kinder);
+      if (!k) return;
+      cortexAb.current = Math.min(3, Math.max(0, (spiel.zustand()?.schritt ?? 1) - 1));
+      setCortexStart(k);
+    };
+    window.addEventListener("spiel-cortex-auf", auf);
+    return () => window.removeEventListener("spiel-cortex-auf", auf);
+  }, [baeume]);
   // The file dragged inside the tree, and the folder it would land in.
   const gezogen = useRef<{ vault: string; datei: Datei } | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
@@ -904,7 +918,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           )}
         </div>
       )}
-      {cortexStart && <CortexStart name={cortexStart.name} dateien={blaetter(cortexStart)} onZu={() => setCortexStart(null)} />}
+      {cortexStart && <CortexStart name={cortexStart.name} dateien={blaetter(cortexStart)} start={cortexAb.current} onZu={() => { cortexAb.current = 0; setCortexStart(null); }} />}
     </div>
   );
 }
