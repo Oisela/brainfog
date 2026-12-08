@@ -551,8 +551,11 @@
   min-height: 0;
   overflow: auto;
 }
-.home-rechts[data-cortex] > .home-karte {
+.home-rechts[data-cortex] {
   display: none;
+}
+.home-gitter:has(> .home-rechts[data-cortex]) {
+  grid-template-columns: minmax(0, 1fr);
 }
 .lichterkette[data-probe] .lk-flaeche {
   position: relative;

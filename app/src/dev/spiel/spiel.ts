@@ -146,16 +146,35 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
 };
 
 /**
- * Open questions to him, as numbered buttons in the strip: a click leads to the step it is about
- * and shows the question; he answers „Frage 1: …“. An answered one leaves the list.
+ * Notes to him, as numbered buttons in the strip: a question I have, or a fix I made. A click leads
+ * to the step it is about (and may press something there) and shows the note; he answers
+ * „Frage 1: …“ or „Fix 2: …“ and crosses it off.
  */
-export const FRAGEN: { text: string; lauf: string; schritt: string }[] = [
-  { text: "Oben auf Home fehlt jetzt die Begrüßung („Guten Abend“). Soll sie zurück?", lauf: "Lektion", schritt: "Ankommen" },
-  { text: "In der Woche stehen rechts noch Fristen und Prüfungen. Bleiben sie dort, oder kommen auch da die Cortex-Kacheln hin?", lauf: "Lektion", schritt: "Ankommen" },
-  { text: "Rechtsklick im Verlauf links: Soll es dort auch „Umbenennen“ geben?", lauf: "Lektion", schritt: "Ankommen" },
-  { text: "Kein Knopf „Verstanden“: Weiter geht es über die Folgefrage, mit der Antwort „Das Vorherige ist mir noch nicht klar“. Passt das?", lauf: "Lektion", schritt: "Denkfrage 2" },
-  { text: "Karten sind Vorschläge: draufklicken, ansehen, einzeln anlegen. Ist das so gemeint?", lauf: "Lektion", schritt: "Abschluss" },
-  { text: "Das Skriptum als echte PDF-Kachel in einer eigenen Spalte: Klick hinein blättert, Klick daneben ist wieder das Whiteboard. Passt das?", lauf: "Übung", schritt: "Im Skriptum lesen" },
+export interface Merker {
+  art: "Frage" | "Fix";
+  text: string;
+  lauf: string;
+  schritt: string;
+  /** Pressed once the step stands, e.g. a tab of Home. */
+  klick?: string;
+}
+const JAHR = '[data-testid="reiter-monat"]';
+export const MERKER: Merker[] = [
+  { art: "Frage", text: "Oben auf Home fehlt jetzt die Begrüßung („Guten Abend“). Soll sie zurück?", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Frage", text: "In der Woche stehen rechts noch Fristen und Prüfungen. Bleiben sie dort, oder kommen auch da die Cortex-Kacheln hin?", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Frage", text: "Rechtsklick im Verlauf links: Soll es dort auch „Umbenennen“ geben?", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Frage", text: "Kein Knopf „Verstanden“: Weiter geht es über die Folgefrage, mit der Antwort „Das Vorherige ist mir noch nicht klar“. Passt das?", lauf: "Lektion", schritt: "Denkfrage 2" },
+  { art: "Frage", text: "Karten sind Vorschläge: draufklicken, ansehen, einzeln anlegen. Ist das so gemeint?", lauf: "Lektion", schritt: "Abschluss" },
+  { art: "Frage", text: "Das Skriptum als echte PDF-Kachel in einer eigenen Spalte: Klick hinein blättert, Klick daneben ist wieder das Whiteboard. Passt das?", lauf: "Übung", schritt: "Im Skriptum lesen" },
+  { art: "Frage", text: "Die Wahl der Kalenderwoche oben rechts ist ein einfaches Auswahlfeld. Was genau stört dich daran: das Feld selbst oder die Kette der Wochen darunter?", lauf: "Lektion", schritt: "Ankommen", klick: JAHR },
+  { art: "Fix", text: "Home: Reiter ganz oben, daneben Datum und Kalenderwoche. Uhr und Begrüßung sind weg.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", text: "Home: Die Kette bleibt in der Mitte. Klick auf einen Punkt: Die Karte kommt darunter und verschiebt nichts.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", text: "Jahresplanung: Fristen, Prüfungen und „Heute außerdem“ sind weg. Unter den Wochen steht je Cortex eine Kachel, nebeneinander, mit runden Punkten.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR },
+  { art: "Fix", text: "Oben rechts: der Mond für „Schluss für heute“ ganz rechts, Feedback unten links bei den Einstellungen. Bei Schluss und Check-in sind Verlauf und Tutor weg.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", text: "Plan unter einer Marke: „Abbrechen“ ist klein und schließt den Plan.", lauf: "Lektion", schritt: "Baut fertig" },
+  { art: "Fix", text: "Nachprüfen: Haken und Kreuz stehen beide rechts, grün und rot. Der Knopf ist unten rechts.", lauf: "Lektion", schritt: "Messen" },
+  { art: "Fix", text: "Nach Kachel 2 geht es mit Kachel 3 weiter, erst danach kommt der Abschluss.", lauf: "Lektion", schritt: "Weitere Kacheln" },
+  { art: "Fix", text: "Übung: Auf „bereit“ schreibt der Tutor nichts. Klick auf die grüne Marke oben startet, erst dann schreibt er.", lauf: "Übung", schritt: "Bereit" },
 ];
 
 /**

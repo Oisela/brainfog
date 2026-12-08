@@ -132,20 +132,6 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           <VersionMarke />
         </span>
         <TimerKnopf />
-        {/* Dev proposal (8. 12.): „Schluss für heute“ as the moon beside the timer; shown only with the history rail. */}
-        <button
-          className="kopf-knopf kopf-mond"
-          aria-label="Schluss für heute"
-          title="Schluss für heute"
-          onClick={() => {
-            onWaehle("heute");
-            window.setTimeout(() => window.dispatchEvent(new Event("lern-schluss")), 80);
-          }}
-        >
-          <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
-          </svg>
-        </button>
         {/* On every page: Hans' bar hides the round corner button (UI-FB-1). */}
         <button
           className="kopf-knopf"
@@ -172,6 +158,20 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           }}
         >
           <SymbolBild name="fokus" />
+        </button>
+        {/* Dev proposal (8. 12.): „Schluss für heute“ as the moon beside the timer; shown only with the history rail. */}
+        <button
+          className="kopf-knopf kopf-mond"
+          aria-label="Schluss für heute"
+          title="Schluss für heute"
+          onClick={() => {
+            onWaehle("heute");
+            window.setTimeout(() => window.dispatchEvent(new Event("lern-schluss")), 80);
+          }}
+        >
+          <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
+          </svg>
         </button>
       </div>
       <span className="kopf-teiler" aria-hidden="true" />

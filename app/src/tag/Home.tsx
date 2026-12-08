@@ -595,7 +595,7 @@ export function HomeHeute({
               {fehler}
             </p>
           )}
-          {!(ansicht === "woche" && kommend.length > 0) && ausserdem.length > 0 && (
+          {!(ansicht === "woche" && kommend.length > 0) && !probeJahr && ausserdem.length > 0 && (
             <section className="home-ausserdem" aria-label="Heute außerdem">
               <span className="klein gedaempft">Heute außerdem</span>
               <ul className="home-liste">
@@ -655,6 +655,8 @@ export function HomeHeute({
                     <p className="klein gedaempft">Grobplanung über alle Wochen bis zu den Prüfungen: grau bis erledigt, danach farbig.</p>
                   </div>
                   <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" probe={probeJahr} />
+                  {/* Dev proposal (8. 12.): below the year one tile per Cortex, side by side; deadlines and exams make room. */}
+                  {probeJahr && <CortexKachelnGespielt />}
                   <details className="home-alle">
                     <summary className="klein gedaempft">Als Liste</summary>
                     {kommend.map((w, i) => wocheBlock(w, i))}
@@ -675,8 +677,7 @@ export function HomeHeute({
 
         {/* Right: scrollable single-month deadline calendar + Prüfungen. */}
         <div className="home-rechts" data-cortex={probeJahr && ansicht !== "woche" ? "" : undefined}>
-          {/* Dev proposal (8. 12.): in the year view the Cortexe stand here, in place of deadlines and exams. */}
-          {probeJahr && ansicht !== "woche" && <CortexKachelnGespielt />}
+
           <section className="home-karte" data-testid="home-fristen" aria-labelledby="home-fristen-h">
             <div className="home-karte-kopf">
               <h2 id="home-fristen-h">Fristen</h2>

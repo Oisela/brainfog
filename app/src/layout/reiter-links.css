@@ -509,3 +509,11 @@
 .shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] {
   display: none;
 }
+
+/* 8. 12.: check-in and „Schluss für heute“ stand alone: no history, no tutor. */
+.shell.shell.shell.shell:has(.tag-seite):not(.fokus) {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+.shell:has(.tag-seite) > :is(.reiter-links, .hans-unten) {
+  visibility: hidden;
+}

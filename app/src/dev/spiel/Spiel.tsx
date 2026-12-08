@@ -10,13 +10,13 @@ import { explorerApi } from "../../explorer/api";
 import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../../brett/kacheln/Loesungsblatt";
 import { Dialog } from "../../design/Dialog";
 import { SymbolBild } from "../../design/SymbolBild";
-import { schreib } from "../../einstellungen/speicher";
+import { lies, schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
 import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
 import { Markdown } from "../../markdown/Markdown";
-import { DURCHLAEUFE, FRAGEN, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
+import { DURCHLAEUFE, MERKER, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
 import "./spiel.css";
 
 // One app in dev (8. 12.): the new layout and the new start windows are set, without a switch.
@@ -32,6 +32,13 @@ if (import.meta.env.DEV && import.meta.env.MODE !== "test") {
 /** In the test-vault strip, right: which walk-through (a list, so many kinds fit), back and on. */
 export function SpielSteuer() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
+  // Crossed off stays off, also after a restart.
+  const [weg, setWeg] = useState<string[]>(() => JSON.parse(lies("lern.spiel.merkerWeg") ?? "[]") as string[]);
+  const hakeAb = (text: string) => {
+    const neu = [...weg, text];
+    setWeg(neu);
+    schreib("lern.spiel.merkerWeg", JSON.stringify(neu));
+  };
   if (!import.meta.env.DEV) return null;
   const schritte = s ? DURCHLAEUFE[s.lauf] : [];
   return (
@@ -44,21 +51,32 @@ export function SpielSteuer() {
       <button type="button" className="varianten-knopf" title="Zum Testen: eine Tafel zeigen, wie sie eine andere KI schickt" onClick={() => tafelReiter.nimm({ art: "tafel", tafel: "spiel-tafel", titel: "Probe-Tafel" } as never)}>
         ＋ Tafel
       </button>
-      {FRAGEN.map((f, i) => (
-        <button
-          key={i}
-          type="button"
-          className="varianten-knopf spiel-frage"
-          title={f.text}
-          onClick={() => {
-            spiel.setze({ lauf: f.lauf, schritt: Math.max(0, DURCHLAEUFE[f.lauf].findIndex((x) => x.name === f.schritt)) });
-            // The note mounts with the walk-through; the question goes to it once it stands.
-            window.setTimeout(() => melde(`Frage ${i + 1}: ${f.text}`, true), 300);
-          }}
-        >
-          Frage {i + 1}
-        </button>
-      ))}
+      {MERKER.map((f, i) => {
+        if (weg.includes(f.text)) return null;
+        const name = `${f.art} ${MERKER.slice(0, i + 1).filter((x) => x.art === f.art).length}`;
+        return (
+          <span key={f.text} className="spiel-merker" data-art={f.art}>
+            <button
+              type="button"
+              className="varianten-knopf"
+              title={f.text}
+              onClick={() => {
+                spiel.setze({ lauf: f.lauf, schritt: Math.max(0, DURCHLAEUFE[f.lauf].findIndex((x) => x.name === f.schritt)) });
+                // The note mounts with the walk-through; the text goes to it once it stands.
+                window.setTimeout(() => {
+                  if (f.klick) document.querySelector<HTMLElement>(f.klick)?.click();
+                  melde(`${name}: ${f.text}`, true);
+                }, 300);
+              }}
+            >
+              {name}
+            </button>
+            <button type="button" className="varianten-knopf" aria-label={`${name} abhaken`} title="Gesagt, weg damit" onClick={() => hakeAb(f.text)}>
+              ×
+            </button>
+          </span>
+        );
+      })}
       {s && (
         <>
           <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>

@@ -1,9 +1,14 @@
 /* One tile per Cortex, its pieces as small coloured points per kind (CortexKacheln.tsx). */
+/* Side by side; how many fit in a row follows the width of the window. */
 .cortex-kacheln {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  align-items: start;
   gap: var(--s3);
-  padding: var(--s4);
+  padding: var(--s4) 0;
+}
+.cortex-legende {
+  grid-column: 1 / -1;
 }
 .cortex-karte {
   display: flex;
@@ -42,12 +47,18 @@
 }
 .cortex-punkt,
 .cortex-legende i {
-  min-width: 30px;
+  box-sizing: border-box;
+  width: 34px;
+  min-width: 34px;
   min-height: 0;
-  height: 24px;
-  padding: 0 var(--s1);
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1.5px solid var(--rule-stark);
-  border-radius: 999px;
+  border-radius: 50%;
+  font-family: var(--serif);
   background: none;
   font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;

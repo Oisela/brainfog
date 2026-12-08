@@ -753,7 +753,20 @@ details[open] > summary > .spiel-pfeil {
   text-align: center;
 }
 
-.spiel-frage {
-  border-style: dashed;
+.spiel-merker {
+  display: inline-flex;
+}
+.spiel-merker > .varianten-knopf {
   font-weight: 700;
+}
+.spiel-merker > .varianten-knopf:first-child {
+  border-radius: 999px 0 0 999px;
+}
+.spiel-merker > .varianten-knopf:last-child {
+  margin-left: -1px;
+  padding: 0 6px;
+  border-radius: 0 999px 999px 0;
+}
+.spiel-merker[data-art="Fix"] > .varianten-knopf {
+  border-color: var(--ok);
 }
