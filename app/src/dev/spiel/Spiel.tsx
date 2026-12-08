@@ -14,7 +14,7 @@ import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
 import { Markdown } from "../../markdown/Markdown";
-import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel } from "./spiel";
+import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
 import "./spiel.css";
 
 // One app in dev (8. 12.): the new layout and the new start windows are set, without a switch.
@@ -263,12 +263,15 @@ export function SpielKacheln() {
   const kacheln = spiel.schritt()?.brett?.kacheln ?? [];
   const reihen: Kachel[][] = [];
   for (const k of kacheln) k.neben && reihen.length ? reihen[reihen.length - 1].push(k) : reihen.push([k]);
+  // Fitted once when it starts (8. 12.): the main tile is as wide as the room between history and
+  // tutor is right then; what he folds later he arranges himself.
+  const [breite] = useState(() => Math.max(640, Math.min(1500, (document.querySelector(".tutor-whiteboard")?.clientWidth ?? 1200) - 96)));
   // On the real board (8. 12.): the tiles lie in its plane, so he pans and zooms as everywhere.
   return (
     <BrettFlaeche
       stand={TAFEL_LEER}
       dazu={() => (
-        <div className="spiel-kacheln">
+        <div className="spiel-kacheln" style={{ "--spiel-breite": `${breite}px` } as React.CSSProperties}>
           {reihen.map((reihe) => (
             <div className="spiel-reihe" key={reihe[0].titel}>
               {reihe.map((k) => (
@@ -361,19 +364,56 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
           </>
         )}
       </ul>
-      <h3>Neue Karten</h3>
-      <ul className="spiel-liste">
-        <li>{lektion ? "Warum fehlt beim Brewster-Winkel der parallele Anteil?" : "Senkrecht und parallel unterscheiden"}</li>
-      </ul>
-      <h3>Im Cortex geändert</h3>
-      <ul className="spiel-liste">
-        <li>{lektion ? "Snellius: wieder sicher · Tangens: neu dazu" : "Fresnel-Formeln: anwenden geht, Schritt 3 wackelt"}</li>
-      </ul>
+      <details className="spiel-mehr">
+        <summary>
+          <SymbolBild name="kopieren" /> {lektion ? "3 neue Karten" : "1 neue Karte"}
+        </summary>
+        <ul className="spiel-liste">
+          {(lektion
+            ? ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Wie hängen θ_B und β zusammen?", "Was macht ein Polfilter mit einem Reflex auf Wasser?"]
+            : ["Senkrecht und parallel unterscheiden"]
+          ).map((k) => (
+            <li key={k}>{k}</li>
+          ))}
+        </ul>
+      </details>
+      <details className="spiel-mehr" open>
+        <summary>
+          <SymbolBild name="gehirn" /> Im Cortex geändert
+        </summary>
+        <ul className="spiel-liste spiel-cortex">
+          {(lektion
+            ? [
+                ["Snellius", "wieder sicher", "gut"],
+                ["Brewster-Winkel", "neu, noch wackelig", "offen"],
+                ["Tangens", "nebenbei aufgefrischt", "gut"],
+              ]
+            : [
+                ["Fresnel-Formeln", "anwenden geht, Schritt 3 wackelt", "offen"],
+                ["Snellius", "sicher", "gut"],
+              ]
+          ).map(([name, was, art]) => (
+            <li key={name}>
+              <span className={art === "gut" ? "spiel-gut" : "spiel-offen"}>●</span> <strong>{name}</strong> <span className="gedaempft">{was}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="spiel-kette">{lektion ? "Snellius → Brewster-Winkel → Polarisation" : "Snellius → Fresnel-Formeln → Reflexionsgrad"}</p>
+      </details>
+      <p className="spiel-morgen">
+        <SymbolBild name="uhr" /> {lektion ? "Morgen: Kachel 2 kurz wieder hochholen (3 Minuten)" : "Morgen: Schritt 3 noch einmal allein rechnen"}
+      </p>
     </>,
     "Eintragen",
   );
 }
 
+// For him to see all three kinds of mark at any step (8. 12.): what a step lacks stands here as a sample.
+const MUSTER: NonNullable<Schritt["symbole"]> = [
+  ["laeuft", "Übung 3 · baut 3 von 4"],
+  ["bereit", "Karten · 12 bereit"],
+  ["wartet", "Vorlesung · braucht dich"],
+];
 const oeffneStart = (f?: Fenster) =>
   f === "start" ? lektionFenster.oeffne({ cortex: null, seite: "quellen" }) : f === "start-uebung" ? lektionFenster.oeffne({ cortex: null, uebung: true }) : null;
 
@@ -414,7 +454,8 @@ export function SpielWirkung() {
   }, [s]);
   const startKey = useRef<string | null>(null);
   const [fensterZu, setFensterZu] = useState(false);
-  useEffect(() => setFensterZu(false), [s]);
+  // The check-in does not jump at him (8. 12.): its mark calls, a click on it opens the window.
+  useEffect(() => setFensterZu(spiel.schritt()?.fenster === "messen"), [s]);
   // A click on a mark brings the window of this step back when he put it away; else it shows the plan.
   const holeFenster = () => {
     const f = spiel.schritt()?.fenster;
@@ -438,15 +479,15 @@ export function SpielWirkung() {
       {/* In the real header (Statusleiste), played: one square mark for each thing in the background,
           a turning sign while it runs; a click shows its plan and where it stands. */}
       {platz &&
-        schritt?.symbole &&
+        schritt &&
         createPortal(
           <span className="spiel-marken">
-            {schritt.symbole.map(([art, ganz], i) => {
+            {[...(schritt.symbole ?? []), ...MUSTER.filter(([a]) => !schritt.symbole?.some(([b]) => a === b))].map(([art, ganz], i) => {
               // The mark carries only the name; where it stands shows in the plan below it.
               const [text, wo] = ganz.split(" · ");
               return (
               <span key={i} className="spiel-marke-platz">
-                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => holeFenster() || setOffen(offen === i ? null : i)}>
+                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => (i === 0 && holeFenster()) || setOffen(offen === i ? null : i)}>
                   {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : <i className="spiel-ruft" aria-hidden="true" />} {text}
                 </button>
                 {/* Always there: it shows under the pointer too, a click keeps it open. */}

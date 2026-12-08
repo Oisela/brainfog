@@ -500,3 +500,53 @@
 .spiel-aufgabe .spiel-bild {
   max-height: 220px;
 }
+
+/* Rows grow to the right (8. 12.): the main tile keeps its width, what stands beside it (a side
+   tile, a board, a theory column) comes on top of that and takes nothing away. */
+.spiel-kacheln,
+.spiel-kacheln:has([data-spalte]) {
+  width: max-content;
+}
+.spiel-kachel {
+  flex: 0 0 var(--spiel-breite, 1100px);
+}
+.spiel-kachel[data-neben] {
+  flex: 0 0 340px;
+}
+.spiel-kachel[data-neben]:has(.spiel-kachel-tafel) {
+  flex: 0 0 620px;
+}
+.spiel-kachel[data-neben][data-spalte] {
+  flex: 0 0 calc(var(--spiel-breite, 1100px) * 0.7);
+}
+/* In a walk-through the played marks stand for the runs: the real dots of the windows stay out. */
+.kopf-mitte:has(.spiel-marken) > :is(.kopf-punkt, .kopf-lauf) {
+  display: none;
+}
+/* The closing window: what changed, folded, each with its sign. */
+.spiel-mehr {
+  margin-top: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.spiel-mehr > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.spiel-kette {
+  margin: var(--s2) 0 0;
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.spiel-morgen {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s3) 0 0;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+  font-size: var(--t-sm);
+}
