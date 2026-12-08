@@ -21,7 +21,6 @@ import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
-import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -37,7 +36,8 @@ import type { Genauigkeit } from "../../../typen/Genauigkeit";
 import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
 import type { VorbereitungZeile } from "../../../typen/VorbereitungZeile";
-import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
+import { LektionModellwahl, modellwahlApi, type LektionModell } from "../tutor/frei/modellwahl.platz";
+import { haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
 import "./lektion.css";
 
 const SEITEN = ["Quellen", "Seiten", "Stil", "Start"] as const;
@@ -94,7 +94,6 @@ export const geplant = (text: string) =>
   text.split("\n").filter((z) => /^\s*\d+[.)]\s/.test(z)).length;
 
 /** Seconds without incoming output/activity before showing the hang warning (LZ1). */
-const HAENGT_SEKUNDEN = 60;
 
 /** The running line before the core names an action and before the plan has a step (LZ1). */
 function fortschrittText(gelesenAnzahl: number): string {
@@ -114,6 +113,8 @@ export type Lauf =
       gelesen: string[];
       aktion: string | null;
       letzteAktivitaet: number;
+      /** The longest pause so far that something came after, in ms (T6j). */
+      pause?: number;
       /** When Los was pressed, and the step whose script is being written (LP1). */
       seit: number;
       schreibt: number;
@@ -294,6 +295,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     const neu = neueId();
     id.current = neu;
+    // A run replaced by "Neu versuchen" or stopped may still answer: only this run's own news count (T6j).
+    const aktuell = () => id.current === neu;
     setZeilen([]);
     setGemerkt(wunsch);
     abgebrochen.current = false;
@@ -320,6 +323,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           stift: null,
         },
         (t) =>
+          aktuell() &&
           setLauf((l) =>
             l?.art === "liest"
               ? {
@@ -327,28 +331,33 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
                   text: l.text + t,
                   letzteAktivitaet:
                     t.length > 0 ? Date.now() : l.letzteAktivitaet,
+                  pause: t.length > 0 ? pauseNach(l, Date.now()) : l.pause,
                 }
               : l,
           ),
         (z) => {
+          if (!aktuell()) return;
           setLauf((l) =>
             l?.art === "liest"
               ? {
                   ...l,
                   gelesen: [...l.gelesen, z],
                   letzteAktivitaet: Date.now(),
+                  pause: pauseNach(l, Date.now()),
                 }
               : l,
           );
           liesZeilen();
         },
         (a) =>
+          aktuell() &&
           setLauf((l) =>
             l?.art === "liest"
               ? {
                   ...l,
                   aktion: a,
                   letzteAktivitaet: Date.now(),
+                  pause: pauseNach(l, Date.now()),
                   aktionen: l.aktionen.at(-1) === a ? l.aktionen : [...l.aktionen, a],
                   schreibt: Math.max(
                     l.schreibt,
@@ -359,10 +368,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           ),
         neu,
       ));
+      if (!aktuell()) return;
       liesZeilen();
       if (offen.current && !abgebrochen.current) setLauf({ art: "bereit", v });
     } catch (e) {
-      if (!offen.current || abgebrochen.current) return;
+      if (!offen.current || abgebrochen.current || !aktuell()) return;
       setLauf(null);
       setFehler(vorbereitungFehler(String(e), was));
     }
@@ -432,6 +442,25 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       wo.wieder,
       schluessel,
     );
+  // T6j: the model's name in the status line, this lesson's pick or else the preparation default.
+  const [modellName, setModellName] = useState<string | null>(null);
+  useEffect(() => {
+    if (lauf?.art !== "liest") return;
+    let aus = false;
+    modellwahlApi.lies().then(
+      (w) => {
+        if (aus || !w) return;
+        const m = modell
+          ? w.modelle?.find((x) => x.verbindung === modell.verbindung && x.modell === modell.modell)
+          : w.vorbereiten;
+        setModellName(m?.name ?? null);
+      },
+      () => {},
+    );
+    return () => {
+      aus = true;
+    };
+  }, [lauf?.art, modell]);
   const [jetzt, setJetzt] = useState(() => Date.now());
   useEffect(() => {
     if (lauf?.art !== "liest") return;
@@ -542,7 +571,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     lauf?.art === "liest"
       ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000))
       : 0;
-  const haengt = lauf?.art === "liest" && stilleSek >= HAENGT_SEKUNDEN;
+  const haengt = lauf?.art === "liest" && stilleSek >= haengtAb(lauf.pause ?? 0);
   // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
   const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
   // LP1: the honest bars, from the events the run already sent; the counting is in fortschritt.ts.
@@ -941,31 +970,40 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                         Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.
                       </p>
                       <p className="gedaempft lektion-live">
-                        {lauf.text.length > 0 && stilleSek < 2
-                          ? `Zeichen kommen an (${lauf.text.length} Zeichen)`
-                          : lauf.text.length > 0
-                            ? `${lauf.text.length} Zeichen · wartet auf Anbieter seit ${stilleSek} s`
-                            : `wartet auf Anbieter seit ${stilleSek} s`}
+                        {machtGerade({
+                          was: lauf.aktion ?? [...zeilen].reverse().find((z) => !z.fertig)?.text.replace(/ …$/, "") ?? "bereitet vor",
+                          zeichen: lauf.text.length,
+                          stilleS: stilleSek,
+                          modell: modellKurz(modellName),
+                        })}
                       </p>
                       {haengt && (
+                        // Yellow, a warning: nothing broke yet, it may still come (T6j). Errors stay red below.
                         <div className="lektion-haengt" role="alert">
                           <p>
-                            Seit {stilleSek} s keine Zeichen vom Anbieter. Die
-                            Anfrage hängt möglicherweise.
+                            {modellKurz(modellName)} antwortet seit {stilleSek} s nicht. Versuch es neu oder nimm ein anderes Modell.
                           </p>
                           <div className="lektion-haengt-knoepfe">
-                            <button type="button" onClick={abbrechen}>
-                              Abbrechen
+                            <button
+                              type="button"
+                              onClick={() => {
+                                abbrechen();
+                                void los(wunschLos);
+                              }}
+                            >
+                              Neu versuchen
                             </button>
                             <button
                               type="button"
                               onClick={() => {
                                 abbrechen();
-                                zu();
-                                location.hash = hashFuer("verbindungen");
+                                gehe(SEITEN.indexOf("Stil"));
                               }}
                             >
-                              Anderer Anbieter
+                              Anderes Modell
+                            </button>
+                            <button type="button" onClick={abbrechen}>
+                              Abbrechen
                             </button>
                           </div>
                         </div>
