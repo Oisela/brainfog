@@ -11,6 +11,8 @@ import type { DateiVault } from "../../../../typen/DateiVault";
 
 const vaults = vi.hoisted(() => ({ liste: [] as DateiVault[], dateien: {} as Record<string, Datei[]>, fehler: null as string | null }));
 vi.mock("@tauri-apps/api/core", () => ({
+  // The writing side of the PDF view asks whether it runs in the app.
+  isTauri: () => false,
   invoke: async (befehl: string, args: Record<string, unknown> = {}) => {
     if (befehl === "dateien_vaults") return vaults.liste;
     if (befehl === "dateien_baum") return { dateien: vaults.dateien[args.vault as string] ?? [], ordner: [], cortex: [], verschieben: [] };
