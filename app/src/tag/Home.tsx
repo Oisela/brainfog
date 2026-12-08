@@ -441,8 +441,11 @@ function HomeGruss() {
   }, [n, spruch]);
   return (
     <p className="home-gruss" aria-label={spruch}>
-      <span aria-hidden="true">{spruch.slice(0, n)}</span>
-      <i className="home-gruss-zeiger" aria-hidden="true" />
+      {/* One inline run, so text and cursor are centred together as the line grows. */}
+      <span aria-hidden="true">
+        {spruch.slice(0, n)}
+        <i className="home-gruss-zeiger" />
+      </span>
     </p>
   );
 }

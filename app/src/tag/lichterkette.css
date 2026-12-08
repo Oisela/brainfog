@@ -649,3 +649,24 @@
   border-color: inherit;
   background: var(--rule-stark);
 }
+
+/* 8. 12.: the cursor is part of the line (centred with it, on its baseline); the card points at its
+   point with a small tip instead of a bare line. */
+.home-gruss-zeiger {
+  display: inline-block;
+  margin-left: 2px;
+  vertical-align: -0.18em;
+}
+.lichterkette[data-probe] .lk-karte::before {
+  left: calc(50% - 7px);
+  bottom: calc(100% - 6px);
+  width: 12px;
+  height: 12px;
+  border: 1px solid;
+  border-color: inherit;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 3px 0 0 0;
+  background: var(--sheet);
+  transform: rotate(45deg);
+}
