@@ -397,46 +397,6 @@
     border-bottom: 1px solid var(--rule);
   }
 }
-/* The handle on the left edge of the tutor column: he drags it wider or narrower. */
-.hans-spalte-griff {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -5px;
-  z-index: var(--z-inhalt);
-  width: 10px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.hans-spalte-griff:hover,
-.hans-spalte-griff:focus-visible {
-  outline: none;
-  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
-}
-.shell:has(> .hans-unten.hans-seite) > .hans-unten {
-  position: relative;
-}
-/* The tutor column on the left (HansLeiste.tsx): the same as on the right, mirrored. */
-@media (min-width: 1000px) {
-  .shell:not(.fokus):has(> .hans-unten.hans-links) {
-    grid-template-columns: var(--hans-spalte, clamp(400px, 32vw, 440px)) minmax(0, 1fr);
-  }
-  .shell:not(.fokus):has(> .hans-unten.hans-links.hans-spalte-zu) {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .shell:has(> .hans-unten.hans-links) > .hauptbereich {
-    grid-column: 2;
-  }
-  .shell:has(> .hans-unten.hans-links) > .hans-unten {
-    grid-column: 1;
-    border-left: 0;
-    border-right: 1px solid var(--rule);
-  }
-  .hans-links > .hans-spalte-griff {
-    left: auto;
-    right: -5px;
-  }
-}
 /* Side tutor: every symbol in one small row above the field, the field below it (3. 12.). */
 @media (min-width: 1000px) {
   .shell:has(> .hans-unten.hans-seite) .hans-eingabe {

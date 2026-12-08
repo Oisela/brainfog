@@ -30,6 +30,7 @@ import { GedankeLeiste } from "../sprache/GedankeLeiste";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { AblageReihe, Kopfzeile } from "./Kopfzeile";
+import { ReiterLinks } from "./ReiterLinks";
 import { SpielWirkung } from "../dev/spiel/Spiel";
 import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
 import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
@@ -224,6 +225,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
           fokusKnopf={fokusKnopfRef}
         />
       )}
+      {!z.fokus && <ReiterLinks aktiv={z.ansicht} onWaehle={waehle} />}
       <main
         className="hauptbereich"
         aria-label={titelVon(z.ansicht)}

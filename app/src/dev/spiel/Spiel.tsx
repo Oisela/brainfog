@@ -5,6 +5,7 @@ import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
+import { waehleVariante } from "../Variante";
 import { DURCHLAEUFE, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
 import "./spiel.css";
 
@@ -151,6 +152,8 @@ export function SpielWirkung() {
     // The concept has the tutor as a column on the right on every page.
     schreib("lern.tutorSeite.ueberall", "ja");
     schreib("lern.tutorSeite.alle", "seite");
+    // And the places on the left with the history below.
+    waehleVariante("reiter", 1);
     return () => {
       freiSteuerung.spiele(null);
       chat.setze({ frage: null });
