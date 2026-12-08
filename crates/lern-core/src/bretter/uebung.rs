@@ -2249,7 +2249,7 @@ fn herkunft_stelle(
     brett: &str,
     l: &Lauf,
     s: usize,
-    skripte: &[(String, Option<Vec<crate::quelltext::SeitenText>>)],
+    skripte: &[(String, Option<Vec<crate::quelltext::SeitenText>>, bool)],
 ) -> Result<Option<SkriptStelle>> {
     let log = protokoll::lesen(vault, Some(brett))?;
     let mut fruehere = std::collections::HashSet::new();
@@ -2307,8 +2307,8 @@ fn herkunft_stelle(
             } else if let Some(pdf) = q.pdf.as_deref() {
                 skripte
                     .iter()
-                    .find(|(p, _)| p == pdf || name_von(p) == name_von(pdf))
-                    .map(|(p, _)| p.clone())
+                    .find(|(p, _, _)| p == pdf || name_von(p) == name_von(pdf))
+                    .map(|(p, _, _)| p.clone())
                     .or_else(|| {
                         crate::pdf::fund(vault, pdf)
                             .ok()
@@ -2330,8 +2330,8 @@ fn herkunft_stelle(
             }
             let text = skripte
                 .iter()
-                .find(|(p, _)| p == &pfad)
-                .and_then(|(_, seiten)| seiten.as_ref())
+                .find(|(p, _, _)| p == &pfad)
+                .and_then(|(_, seiten, _)| seiten.as_ref())
                 .and_then(|seiten| seiten.iter().find(|x| x.seite == seite))
                 .map(|x| x.text.clone())
                 .or_else(|| {
@@ -2408,6 +2408,11 @@ fn skriptum_zeigen(
         None => None,
     }
     .and_then(|quelle| crate::pdf::fund(vault, &quelle).ok().flatten());
+    let haupt_echt = hauptskriptum.as_ref().map(|fund| {
+        fund.pfad
+            .canonicalize()
+            .unwrap_or_else(|_| fund.pfad.clone())
+    });
     let aufgabe = &l.schritte[s];
     let titel_kern = titel_ohne_nummer(&aufgabe.titel);
     let titel_woerter = woerter(titel_kern);
@@ -2417,6 +2422,7 @@ fn skriptum_zeigen(
     });
     let darf = dateien::tutor_darf(vault)?;
     let mut skripte = Vec::new();
+    let mut haupt_gefunden = false;
     for dv in dateien::vaults(vault)? {
         let Some(wurzel) = dv.pfad.clone() else {
             continue;
@@ -2424,9 +2430,8 @@ fn skriptum_zeigen(
         for d in dateien::dateien(vault, dv.id)? {
             let name = dateien::gefaltet(&name_von(&d.pfad));
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-            let ist_hauptskriptum = hauptskriptum
-                .as_ref()
-                .is_some_and(|fund| fund.quelle == d.pfad && fund.pfad == ort);
+            let ort_echt = ort.canonicalize().unwrap_or(ort);
+            let ist_hauptskriptum = haupt_echt.as_ref().is_some_and(|h| h == &ort_echt);
             if !d.da
                 || !d.pfad.to_lowercase().ends_with(".pdf")
                 || !ist_hauptskriptum
@@ -2437,25 +2442,49 @@ fn skriptum_zeigen(
                             .iter()
                             .chain(LOESUNG_WOERTER)
                             .any(|w| name.contains(w)))
-                || !darf(&ort.canonicalize().unwrap_or(ort))
+                || !darf(&ort_echt)
             {
                 continue;
             }
-            let seiten = pdftext::aktuell(vault, &d.pfad).ok().flatten();
-            skripte.push((d.pfad, seiten));
+            if ist_hauptskriptum {
+                if haupt_gefunden {
+                    continue;
+                }
+                haupt_gefunden = true;
+                let quelle = hauptskriptum
+                    .as_ref()
+                    .map_or_else(|| d.pfad.clone(), |fund| fund.quelle.clone());
+                let seiten = pdftext::aktuell(vault, &quelle)
+                    .ok()
+                    .flatten()
+                    .or_else(|| pdftext::aktuell(vault, &d.pfad).ok().flatten());
+                skripte.push((quelle, seiten, true));
+            } else {
+                let seiten = pdftext::aktuell(vault, &d.pfad).ok().flatten();
+                skripte.push((d.pfad, seiten, false));
+            }
+        }
+    }
+    if !haupt_gefunden {
+        if let Some((fund, echt)) = hauptskriptum.as_ref().zip(haupt_echt.as_ref()) {
+            if darf(echt) {
+                let seiten = pdftext::aktuell(vault, &fund.quelle).ok().flatten();
+                skripte.push((fund.quelle.clone(), seiten, true));
+            }
         }
     }
 
     // 1. Explicit page named on the sheet for this part or task.
     let treffer = if let Some(seite) = blatt_seite(vault, l, s, t)? {
         let braucht_treffer = skripte.len() > 1;
-        let mut beste: Option<(f64, String, Option<String>)> = None;
-        for (pfad, seiten) in &skripte {
+        let mut beste: Option<((bool, f64), String, Option<String>)> = None;
+        for (pfad, seiten, bevorzugt) in &skripte {
             if let Some(seiten) = seiten {
                 if let Some(x) = seiten.iter().find(|x| x.seite == seite) {
                     let a = anteil(&alle_woerter, &x.text).max(anteil(&titel_woerter, &x.text));
-                    if (!braucht_treffer || a > 0.0) && beste.as_ref().is_none_or(|b| a > b.0) {
-                        beste = Some((a, pfad.clone(), Some(x.text.clone())));
+                    let rang = (*bevorzugt, a);
+                    if (!braucht_treffer || a > 0.0) && beste.as_ref().is_none_or(|b| rang > b.0) {
+                        beste = Some((rang, pfad.clone(), Some(x.text.clone())));
                     }
                 }
             }
@@ -2491,14 +2520,11 @@ fn skriptum_zeigen(
         Some(x) => Some(x),
         None => {
             let mut beste = None::<((bool, f64), String, u32, String)>;
-            for (pfad, seiten) in &skripte {
+            for (pfad, seiten, bevorzugt) in &skripte {
                 let Some(seiten) = seiten else { continue };
-                let bevorzugt = hauptskriptum
-                    .as_ref()
-                    .is_some_and(|fund| &fund.quelle == pfad);
                 for x in seiten {
                     let a = anteil(&alle_woerter, &x.text).max(anteil(&titel_woerter, &x.text));
-                    let rang = (bevorzugt, a);
+                    let rang = (*bevorzugt, a);
                     if a >= MIN_ANTEIL && beste.as_ref().is_none_or(|b| rang > b.0) {
                         beste = Some((rang, pfad.clone(), x.seite, x.text.clone()));
                     }

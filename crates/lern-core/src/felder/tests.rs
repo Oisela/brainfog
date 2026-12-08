@@ -52,6 +52,8 @@ fn what_the_app_reads_is_valid_for_a_subject() {
     assert!(fach("notenschluessel: [87, 75, 63, 0]\n").is_empty());
     assert!(fach("datum: 2027-01-20T10:00\nstart: 2026-10-01 08:00\n").is_empty());
     assert!(fach("kurz: PI 3\nects: 7.5\nformelsammlung: {modus: eigene, text: A4}\n").is_empty());
+    assert!(fach("hauptskriptum: Optik/Kurs.pdf\n").is_empty());
+    assert!(fach("hauptskriptum: Kurs.pdf\n").is_empty());
 }
 
 #[test]
@@ -60,6 +62,14 @@ fn subject_rules_name_their_field_and_line() {
     let fach = |rest: &str| felder(fach_pruefen, &f, "fach", rest);
     assert_eq!(fach("kurz: e4\n"), ["kurz"], "case does not matter");
     assert_eq!(fach("kurz: siebzehn-zeichen-x\n"), ["kurz"]);
+    assert_eq!(fach("hauptskriptum: ../x.pdf\n"), ["hauptskriptum"]);
+    assert_eq!(fach("hauptskriptum: Optik/notiz.md\n"), ["hauptskriptum"]);
+    assert_eq!(
+        fach("hauptskriptum: Optik/Alt.original.pdf\n"),
+        ["hauptskriptum"]
+    );
+    assert_eq!(fach("hauptskriptum: /abs/Kurs.pdf\n"), ["hauptskriptum"]);
+    assert_eq!(fach("hauptskriptum: 123\n"), ["hauptskriptum"]);
     assert_eq!(fach("datum: morgen\n"), ["datum"]);
     assert_eq!(fach("start: 2026-13-01\n"), ["start"]);
     // `angaben::tag` would join a list, but the overview shows it as no date at all.

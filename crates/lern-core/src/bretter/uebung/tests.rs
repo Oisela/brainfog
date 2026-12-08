@@ -1180,6 +1180,146 @@ fn exercise_help_prefers_the_configured_main_script() {
     assert_eq!((quelle.pfad.as_str(), quelle.seite), ("T3/Kurs.pdf", 2));
 }
 
+#[test]
+fn exercise_help_finds_main_script_in_pdf_ordner_and_across_roots_and_for_sheet_pages() {
+    // 1. Main script only in .lern/pdf-ordner (outside dateien::vaults), plus explicit sheet page.
+    let (_d, dr, v, blatt) = vault();
+    let pdf_ordner = tempfile::tempdir().unwrap();
+    std::fs::create_dir(pdf_ordner.path().join("Optik")).unwrap();
+    crate::pdf::ordner_hinzufuegen(&v, pdf_ordner.path()).unwrap();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        text.replacen("\n---\n", "\nhauptskriptum: Optik/Kurs.pdf\n---\n", 1),
+    )
+    .unwrap();
+    std::fs::write(pdf_ordner.path().join("Optik/Kurs.pdf"), "%PDF").unwrap();
+    pdftext::ablegen(
+        &v,
+        "Optik/Kurs.pdf",
+        &[
+            SeitenText {
+                seite: 2,
+                text: "Isotherme Expansion: Maxwell".into(),
+            },
+            SeitenText {
+                seite: 12,
+                text: "Isotherme Expansion".into(),
+            },
+        ],
+    )
+    .unwrap();
+    std::fs::write(dr.path().join("T3/Folien.pdf"), "%PDF").unwrap();
+    pdftext::ablegen(
+        &v,
+        "T3/Folien.pdf",
+        &[
+            SeitenText {
+                seite: 1,
+                text: "Isotherme Expansion: Zeige die Relation".into(),
+            },
+            SeitenText {
+                seite: 12,
+                text: "Isotherme Expansion: Zeige die Relation".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+    let quelle = skriptum_zeigen(&v, brett, &l, 0, Some(0)).unwrap().unwrap();
+    assert_eq!((quelle.pfad.as_str(), quelle.seite), ("Optik/Kurs.pdf", 2));
+
+    // Explicit page on the sheet also prefers hauptskriptum when both scripts have matching text.
+    pdftext::ablegen(
+        &v,
+        "T3/Blatt 5.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 1: 1 mol ideales Gas. S. 12\na) Zeige die Relation\nb) Berechne ΔS"
+                .into(),
+        }],
+    )
+    .unwrap();
+    let quelle = skriptum_zeigen(&v, brett, &l, 0, Some(0)).unwrap().unwrap();
+    assert_eq!((quelle.pfad.as_str(), quelle.seite), ("Optik/Kurs.pdf", 12));
+
+    // 2. Main script in .lern/pdf-ordner (/drive) AND dateien::vaults (/drive/T3 -> d.pfad = Kurs.pdf).
+    let dir2 = tempfile::tempdir().unwrap();
+    let v2 = Vault::init(dir2.path()).unwrap();
+    v2.set_device("pc").unwrap();
+    let drive2 = tempfile::tempdir().unwrap();
+    let extra2 = tempfile::tempdir().unwrap();
+    let t3 = drive2.path().join("T3");
+    let sub = t3.join("Sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(extra2.path().join("Sub")).unwrap();
+    std::fs::write(sub.join("Blatt 5.pdf"), "%PDF").unwrap();
+    std::fs::write(extra2.path().join("Sub/Folien.pdf"), "%PDF").unwrap();
+    std::fs::write(t3.join("Kurs.pdf"), "%PDF").unwrap();
+    crate::pdf::ordner_hinzufuegen(&v2, drive2.path()).unwrap();
+    let vid2 = dateien::einrichten(&v2, &t3).unwrap().id;
+    dateien::schalter_setzen(&v2, vid2, "Sub", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v2, vid2).unwrap();
+    let vid_extra = dateien::einrichten(&v2, extra2.path()).unwrap().id;
+    dateien::schalter_setzen(&v2, vid_extra, "Sub", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v2, vid_extra).unwrap();
+    pdftext::ablegen(
+        &v2,
+        "T3/Sub/Blatt 5.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 1: 1 mol ideales Gas.\na) Zeige die Relation".into(),
+        }],
+    )
+    .unwrap();
+    pdftext::ablegen(
+        &v2,
+        "Sub/Folien.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Isotherme Expansion: Zeige die Relation".into(),
+        }],
+    )
+    .unwrap();
+    pdftext::ablegen(
+        &v2,
+        "T3/Kurs.pdf",
+        &[SeitenText {
+            seite: 3,
+            text: "Isotherme Expansion: Maxwell".into(),
+        }],
+    )
+    .unwrap();
+    let fach2 = crate::objekte::create(&v2, crate::objekte::Typ::Fach, "Sub", None).unwrap();
+    let text2 = std::fs::read_to_string(&fach2.path).unwrap();
+    std::fs::write(
+        &fach2.path,
+        text2.replacen("\n---\n", "\nhauptskriptum: T3/Kurs.pdf\n---\n", 1),
+    )
+    .unwrap();
+    let blatt2 = dateien::dateien(&v2, vid2)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "Sub/Blatt 5.pdf")
+        .unwrap()
+        .kennung
+        .to_string();
+    let mut w2 = wunsch(&blatt2, true, false);
+    w2.cortex = Some("Sub".into());
+    let b2 = begonnen(&v2, &w2);
+    let brett2 = b2.kopf.id.as_str();
+    let l2 = plan::lauf(&v2, brett2).unwrap().unwrap();
+    let quelle2 = skriptum_zeigen(&v2, brett2, &l2, 0, Some(0))
+        .unwrap()
+        .unwrap();
+    assert_eq!((quelle2.pfad.as_str(), quelle2.seite), ("T3/Kurs.pdf", 3));
+}
+
 /// 0.8 K2, test points 4 and 5: „Weiß nicht“ climbs the ladder in its order (plain words, the
 /// script at its place, a leading question, the first step shown, counted `gezeigt`); after it,
 /// help at a line is the two stages of 0.7 again. `nochmal` repeats the stage.
