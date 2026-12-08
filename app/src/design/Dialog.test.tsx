@@ -414,47 +414,36 @@ describe("Dialog", () => {
 describe("Dialog merkt sich die Größe (T6m)", () => {
   let box: HTMLDivElement;
   let root: Root;
-  let melde: (() => void) | null = null;
 
   beforeEach(() => {
     localStorage.clear();
     box = document.createElement("div");
     document.body.appendChild(box);
     root = createRoot(box);
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(cb: () => void) {
-          melde = cb;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
   });
 
   afterEach(async () => {
     await act(async () => root.unmount());
     box.remove();
-    vi.unstubAllGlobals();
-    melde = null;
   });
 
   function groesse(el: HTMLElement, b: number, h: number) {
     Object.defineProperty(el, "offsetWidth", { configurable: true, value: b });
     Object.defineProperty(el, "offsetHeight", { configurable: true, value: h });
-    melde?.();
+  }
+  function zieh(el: HTMLElement, b: number, h: number) {
+    el.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    groesse(el, b, h);
+    window.dispatchEvent(new Event("pointerup"));
   }
 
   it("speichert eine gezogene Größe und öffnet beim nächsten Mal so", async () => {
     await act(async () => root.render(<Dialog label="Fenster" groesseMerken="probe" />));
     const el = document.querySelector<HTMLElement>('[role="dialog"]')!;
     groesse(el, 540, 400);
+    zieh(el, 540, 400);
     expect(localStorage.getItem("lern.fenster.probe")).toBeNull();
-    groesse(el, 800, 600);
-    expect(localStorage.getItem("lern.fenster.probe")).toBe("800x600");
-    // Put away: 0 × 0 is not a size he chose.
-    groesse(el, 0, 0);
+    zieh(el, 800, 600);
     expect(localStorage.getItem("lern.fenster.probe")).toBe("800x600");
 
     await act(async () => root.unmount());
@@ -465,11 +454,23 @@ describe("Dialog merkt sich die Größe (T6m)", () => {
     expect(neu.style.height).toBe("600px");
   });
 
+  it("merkt sich nicht, wenn das Fenster mit seinem Inhalt wächst (NO3)", async () => {
+    await act(async () => root.render(<Dialog label="Fenster" groesseMerken="probe" />));
+    const el = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    groesse(el, 540, 320);
+    groesse(el, 540, 480);
+    window.dispatchEvent(new Event("pointerup"));
+    // A click inside (not at the grip) is no drag either.
+    el.querySelector("*")?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(localStorage.getItem("lern.fenster.probe")).toBeNull();
+  });
+
   it("ohne groesseMerken bleibt alles beim Alten", async () => {
     localStorage.setItem("lern.fenster.probe", "800x600");
     await act(async () => root.render(<Dialog label="Fenster" />));
     const el = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(el.style.width).toBe("");
-    expect(melde).toBeNull();
+    zieh(el, 800, 600);
+    expect(localStorage.getItem("lern.fenster.probe")).toBe("800x600");
   });
 });

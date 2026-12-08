@@ -133,47 +133,215 @@
   color: var(--muted);
 }
 
-.closing-proposal {
-  box-sizing: border-box;
-  max-height: 50dvh;
-  overflow: auto;
+/* The end of a lesson or exercise (8. 12., walk-through „Abschluss“): head with the count, the look
+   back in tiles, points and cards to tick, the formulas, and the two buttons at the foot. */
+.dialog.lektion-fenster.ende {
+  width: min(740px, 94vw);
+  padding: var(--s5) var(--s5) var(--s4);
 }
-.closing-proposal fieldset {
-  display: grid;
+.ende-form {
+  display: flex;
+  flex-direction: column;
+}
+.ende-form > fieldset {
   min-width: 0;
-  gap: var(--s3);
   margin: 0;
   padding: 0;
   border: 0;
 }
-.closing-proposal h5,
-.closing-proposal p {
+.ende-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding-bottom: var(--s4);
+}
+.ende-kopf h2 {
+  margin: var(--s1) 0 0;
+  font-size: 1.4rem;
+}
+.ende-marke {
+  margin: 0;
+  font-family: var(--mono, monospace);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  color: var(--muted);
+}
+/* The window's rule for small controls (`.lektion-fenster :is(button, …)`) counts as (0,2,1):
+   anything weaker loses its size to it, the cross slips and a circle becomes an oval. */
+.dialog.lektion-fenster button.ende-zu {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  line-height: 0;
+  border-radius: 8px;
+}
+.ende-zu > * {
+  display: block;
   margin: 0;
 }
-.closing-proposal h5 {
-  font-size: var(--t-s);
-  line-height: var(--lh-s);
+.ende-teil {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4) 0;
+  border-top: 1px solid var(--rule);
 }
-.closing-point {
+.ende-teil > h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  font-size: var(--t-base, 1rem);
+}
+.ende-teil > h3 > small {
+  margin-left: auto;
+  font-size: var(--t-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+.ende-teil > h3 > code {
+  font-size: var(--t-xs);
+  color: var(--accent);
+}
+.dialog.lektion-fenster button.ende-alle {
+  margin-left: auto;
+  min-height: 0;
+  padding: 0 var(--s3);
+  font-size: var(--t-sm);
+  font-weight: 400;
+}
+.ende-reihe,
+.ende-karten {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: grid;
-  gap: var(--s1);
-  margin-top: var(--s2);
-  padding: var(--s2);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-xs);
-  background: var(--paper);
-  font-size: var(--t-s);
-  line-height: var(--lh-s);
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--s3);
+}
+.ende-karten {
+  grid-template-columns: 1fr;
+  gap: var(--s2);
+}
+.ende-kachel {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--s2);
+  align-content: start;
+  padding: var(--s3);
+  border: 1px solid color-mix(in srgb, var(--due) 60%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--due) 8%, transparent);
   overflow-wrap: anywhere;
 }
-.closing-point :is(textarea, select) {
-  display: block;
+.ende-kachel[data-gut] {
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+.ende-kachel > strong {
+  font-size: var(--t-sm);
+}
+.ende-kachel > i {
+  font-style: normal;
+  color: var(--due);
+}
+.ende-kachel[data-gut] > i {
+  color: var(--ok);
+}
+.ende-kachel > :is(.ende-pille, .ende-klein) {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: var(--t-xs);
+}
+.ende-pille {
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 22%, transparent);
+  color: var(--ok);
+}
+.ende-karten > li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.ende-karten > li[data-nimm] {
+  border-color: var(--accent);
+}
+.ende-karten textarea,
+.ende-karten select {
   box-sizing: border-box;
   width: 100%;
   font: inherit;
 }
-.closing-point textarea {
+.ende-karten textarea {
   resize: vertical;
+}
+.dialog.lektion-fenster button.ende-haken {
+  box-sizing: border-box;
+  flex: none;
+  align-self: center;
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+  padding: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: none;
+}
+.dialog.lektion-fenster button.ende-haken[aria-checked="true"] {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 45%, transparent 50%);
+}
+.dialog.lektion-fenster button.ende-karte-text {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.ende-karte-text:hover {
+  text-decoration: underline;
+}
+.ende-rueck {
+  grid-column: 2;
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--accent);
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.ende-rueck p,
+.ende-formel p {
+  margin: 0;
+}
+.ende-karten > li.ende-formel {
+  grid-template-columns: 1fr auto;
+}
+.ende-formel > p {
+  grid-column: 1 / -1;
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.ende-fuss {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--s2);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
 }
 
 /* A summary as in the design (lehren/, Zusammenfassen; Z2a-S): every part its colour, a bar at

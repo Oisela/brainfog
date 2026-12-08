@@ -457,7 +457,7 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
 
   it("shows neither a proposal nor formula marks during a new lesson on the same board", async () => {
     await zeige([plan, ende, event, { ...plan, plan: "P2" }]);
-    expect(knopf("Abschluss bestätigen")).toBeUndefined();
+    expect(knopf("Weiter")).toBeUndefined();
     expect(host.textContent).not.toContain("Formelblatt");
     expect(aufrufe("abschluss_vorschlag")).toEqual([]);
   });
@@ -465,7 +465,6 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
   it("shows and edits the points, then sends the kept cards and changed formula mark only on confirmation", async () => {
     await zeige();
     expect(aufrufe("abschluss_vorschlag")).toEqual([{ brett: "B1" }]);
-    expect(host.textContent).toContain(karte.warum);
     expect(host.textContent).toContain(vorschlag.formeln[0].warum);
     expect(host.querySelector(".katex")).not.toBeNull();
     const aendere = (name: string, text: string) => {
@@ -475,8 +474,12 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
     };
     await act(async () => aendere("Merkpunkt 1", "Energie und Masse sind äquivalent."));
     await klick(host.querySelector('[aria-label="Merkpunkt 2 behalten"]')!);
+    // The back of a card shows on a click at its text; there it can be changed.
+    expect(host.querySelector('textarea[aria-label="Frage der Karte 1"]')).toBeNull();
+    await klick(host.querySelector<HTMLElement>(".ende-karte-text")!);
+    expect(host.textContent).toContain(karte.warum);
     await act(async () => aendere("Frage der Karte 1", "Wie hängen Energie und Masse zusammen?"));
-    await klick(host.querySelector('[aria-label="Karte 2 behalten"]')!);
+    await klick(host.querySelector('[aria-label="Karte 1 behalten"]')!);
     const marke = host.querySelector("select")!;
     await act(async () => {
       marke.value = "auswendig";
@@ -486,9 +489,9 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
 
     let fertig!: (ids: string[]) => void;
     befehle.abschluss_entscheiden = () => new Promise<string[]>((resolve) => (fertig = resolve));
-    await klick(knopf("Abschluss bestätigen"));
-    expect(knopf("Abschluss bestätigen")?.disabled).toBe(true);
-    await klick(knopf("Abschluss bestätigen"));
+    await klick(knopf("Weiter"));
+    expect(knopf("Weiter")?.disabled).toBe(true);
+    await klick(knopf("Weiter"));
     expect(aufrufe("abschluss_entscheiden")).toEqual([{
       brett: "B1",
       plan: "P1",
@@ -502,17 +505,41 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Abschluss gespeichert.");
   });
 
+  it("makes no card he did not tick, and ticks all or none at once (NO3)", async () => {
+    await zeige();
+    const haken = () => [...host.querySelectorAll<HTMLButtonElement>('.ende-karten [aria-label^="Karte"]')].map((h) => h.getAttribute("aria-checked"));
+    expect(haken()).toEqual(["false", "false"]);
+    expect(host.textContent).toContain("0 gewählt");
+    await klick(knopf("Alle auswählen"));
+    expect(haken()).toEqual(["true", "true"]);
+    await klick(knopf("Keine auswählen"));
+    await klick(host.querySelector('[aria-label="Karte 2 behalten"]')!);
+    expect(host.textContent).toContain("1 gewählt");
+    befehle.abschluss_entscheiden = () => ["K2"];
+    await klick(knopf("Weiter"));
+    expect((aufrufe("abschluss_entscheiden")[0] as { entscheidung: { karten: unknown[] } }).entscheidung.karten).toEqual([{ ...karte, frage: "Was bedeutet c?" }]);
+  });
+
+  it("closes without deciding, and its look back shows what sat as tiles", async () => {
+    await zeige([plan, ende, BLOCK, ABSCHLUSS, event]);
+    expect(host.querySelector(".ende-marke")?.textContent).toMatch(/^\d+\/\d+ sitzen$/);
+    expect(host.querySelectorAll(".ende-kachel[data-gut]").length).toBeGreaterThan(0);
+    await klick(host.querySelector('[aria-label="Schließen"]')!);
+    expect(knopf("Weiter")).toBeUndefined();
+    expect(aufrufe("abschluss_entscheiden")).toEqual([]);
+  });
+
   it("keeps decisions editable when the core rejects them", async () => {
     await zeige();
     befehle.abschluss_entscheiden = () => Promise.reject("In diesem Fach ist kein Formelblatt erlaubt.");
-    await klick(knopf("Abschluss bestätigen"));
+    await klick(knopf("Weiter"));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("kein Formelblatt");
-    expect(knopf("Abschluss bestätigen")?.disabled).toBe(false);
+    expect(knopf("Weiter")?.disabled).toBe(false);
   });
 
   it("offers no confirmation after a decision from an earlier visit", async () => {
     await zeige([plan, ende, event, { art: "wb_abschluss_entschieden", brett: "B1", plan: "P1" }]);
-    expect(knopf("Abschluss bestätigen")).toBeUndefined();
+    expect(knopf("Weiter")).toBeUndefined();
   });
 });
 
