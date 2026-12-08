@@ -38,6 +38,8 @@ const B = 720;
 const REIHE = 120;
 const RAND = 90;
 const OBEN = 40;
+/** Proposal: the room one point takes along the line, in pixels. */
+const SCHRITT = 84;
 
 /** Radius of a point: the smallest stays clickable, the biggest does not crowd its neighbours. */
 export const radius = (gewicht: number, anzahl: number): number => Math.max(12, Math.min(26, 12 + 14 * Math.sqrt(Math.min(1, gewicht * Math.max(1, anzahl)) / 3)));
@@ -132,12 +134,28 @@ export function Lichterkette({
     };
   }, [legende]);
   const [gespielt, setGespielt] = useState<Record<string, boolean>>({});
+  // Proposal: one connected line. All in one row while the width holds them; narrower, it winds.
+  const [rahmen, setRahmen] = useState<HTMLElement | null>(null);
+  const [breit, setBreit] = useState(1200);
+  useEffect(() => {
+    if (!rahmen || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setBreit(rahmen.clientWidth || 1200));
+    ro.observe(rahmen);
+    return () => ro.disconnect();
+  }, [rahmen]);
   if (roh.length === 0) return null;
   const lichter = probe ? roh.map((l) => (l.id in gespielt ? { ...l, fertig: gespielt[l.id] } : l)) : roh;
   // Proposal: straight rows, each from left to right; a long line (the year) breaks into rows without the bend.
-  const je = probe ? Math.max(2, Math.min(lichter.length, 9)) : JE_REIHE;
-  const ort = (i: number) => (probe ? { x: RAND + ((i % je) * (B - 2 * RAND)) / (je - 1), y: OBEN + Math.floor(i / je) * REIHE } : ortBei(i, je));
-  const stueck = (i: number) => (probe ? (i % je === 0 ? ` M ${ort(i).x} ${ort(i).y}` : ` L ${ort(i).x} ${ort(i).y}`) : stueckBei(i, je));
+  const je = probe ? Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1)) : JE_REIHE;
+  // One unit is one pixel in the proposal, so the points keep their size whatever the width.
+  const weite = probe ? 2 * RAND + (je - 1) * SCHRITT : B;
+  const ort = (i: number) => {
+    if (!probe) return ortBei(i, je);
+    const reihe = Math.floor(i / je);
+    return { x: RAND + (reihe % 2 ? je - 1 - (i % je) : i % je) * SCHRITT, y: OBEN + reihe * REIHE };
+  };
+  const stueck = (i: number) =>
+    !probe ? stueckBei(i, je) : i % je === 0 ? ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / je) % 2 ? 1 : 0} ${ort(i).x} ${ort(i).y}` : ` L ${ort(i).x} ${ort(i).y}`;
   const reihen = Math.ceil(lichter.length / je);
   const hoehe = OBEN + (reihen - 1) * REIHE + 60;
   const an = lichter.filter((l) => l.fertig && !l.fest).length;
@@ -146,7 +164,7 @@ export function Lichterkette({
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
   const go = g ? ort(gewaehlt) : null;
   return (
-    <figure className="lichterkette" data-probe={probe || undefined} data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
+    <figure ref={setRahmen} className="lichterkette" data-probe={probe || undefined} data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
       <button type="button" className="lk-info" aria-label="Was die Zeichen bedeuten" aria-expanded={legende} onClick={() => setLegende(!legende)}>
         i
       </button>
@@ -167,13 +185,13 @@ export function Lichterkette({
         </ul>
       )}
       {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
-      <div className="lk-flaeche" style={{ width: probe ? "min(100%, 620px)" : `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
-      <svg viewBox={`0 0 ${B} ${hoehe}`} role="list">
+      <div className="lk-flaeche" style={{ width: probe ? `min(100%, ${weite}px)` : `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
+      <svg viewBox={`0 0 ${weite} ${hoehe}`} role="list">
         <path className="lk-kabel" d={probe ? lichter.map((_, i) => (i ? stueck(i) : `M ${ort(0).x} ${ort(0).y}`)).join("") : linie(lichter.length, je)} />
         {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
         {lichter.map((l, i) => {
           const v = lichter[i - 1];
-          if (!v?.fertig || !l.fertig || (probe && i % je === 0)) return null;
+          if (!v?.fertig || !l.fertig) return null;
           const a = ort(i - 1);
           const b = ort(i);
           return (
@@ -249,6 +267,12 @@ export function Lichterkette({
                   {l.marke && (
                     <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
                       {l.marke}
+                      {/* Proposal: a week says how far it is, right under its name. */}
+                      {probe && l.stand && (
+                        <tspan x={x} dy="1.25em" className="lk-marke-stand">
+                          {l.stand.replace(" von ", "/").replace(" geschafft", "")}
+                        </tspan>
+                      )}
                     </text>
                   )}
                 </>

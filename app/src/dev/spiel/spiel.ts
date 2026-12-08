@@ -151,7 +151,10 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
  * „Frage 1: …“ or „Fix 2: …“ and crosses it off.
  */
 export interface Merker {
+  /** "Frage": I need his answer (A or B). "Fix": something I changed; he only speaks up if it is wrong. */
   art: "Frage" | "Fix";
+  /** Counted on per kind and never given twice, so „Fix 9“ stays the same thing. */
+  nr: number;
   text: string;
   lauf: string;
   schritt: string;
@@ -160,21 +163,19 @@ export interface Merker {
 }
 const JAHR = '[data-testid="reiter-monat"]';
 export const MERKER: Merker[] = [
-  { art: "Frage", text: "Oben auf Home fehlt jetzt die Begrüßung („Guten Abend“). Soll sie zurück?", lauf: "Lektion", schritt: "Ankommen" },
-  { art: "Frage", text: "In der Woche stehen rechts noch Fristen und Prüfungen. Bleiben sie dort, oder kommen auch da die Cortex-Kacheln hin?", lauf: "Lektion", schritt: "Ankommen" },
-  { art: "Frage", text: "Rechtsklick im Verlauf links: Soll es dort auch „Umbenennen“ geben?", lauf: "Lektion", schritt: "Ankommen" },
-  { art: "Frage", text: "Kein Knopf „Verstanden“: Weiter geht es über die Folgefrage, mit der Antwort „Das Vorherige ist mir noch nicht klar“. Passt das?", lauf: "Lektion", schritt: "Denkfrage 2" },
-  { art: "Frage", text: "Karten sind Vorschläge: draufklicken, ansehen, einzeln anlegen. Ist das so gemeint?", lauf: "Lektion", schritt: "Abschluss" },
-  { art: "Frage", text: "Das Skriptum als echte PDF-Kachel in einer eigenen Spalte: Klick hinein blättert, Klick daneben ist wieder das Whiteboard. Passt das?", lauf: "Übung", schritt: "Im Skriptum lesen" },
-  { art: "Frage", text: "Die Wahl der Kalenderwoche oben rechts ist ein einfaches Auswahlfeld. Was genau stört dich daran: das Feld selbst oder die Kette der Wochen darunter?", lauf: "Lektion", schritt: "Ankommen", klick: JAHR },
-  { art: "Fix", text: "Home: Reiter ganz oben, daneben Datum und Kalenderwoche. Uhr und Begrüßung sind weg.", lauf: "Lektion", schritt: "Ankommen" },
-  { art: "Fix", text: "Home: Die Kette bleibt in der Mitte. Klick auf einen Punkt: Die Karte kommt darunter und verschiebt nichts.", lauf: "Lektion", schritt: "Ankommen" },
-  { art: "Fix", text: "Jahresplanung: Fristen, Prüfungen und „Heute außerdem“ sind weg. Unter den Wochen steht je Cortex eine Kachel, nebeneinander, mit runden Punkten.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR },
-  { art: "Fix", text: "Oben rechts: der Mond für „Schluss für heute“ ganz rechts, Feedback unten links bei den Einstellungen. Bei Schluss und Check-in sind Verlauf und Tutor weg.", lauf: "Lektion", schritt: "Ankommen" },
-  { art: "Fix", text: "Plan unter einer Marke: „Abbrechen“ ist klein und schließt den Plan.", lauf: "Lektion", schritt: "Baut fertig" },
-  { art: "Fix", text: "Nachprüfen: Haken und Kreuz stehen beide rechts, grün und rot. Der Knopf ist unten rechts.", lauf: "Lektion", schritt: "Messen" },
-  { art: "Fix", text: "Nach Kachel 2 geht es mit Kachel 3 weiter, erst danach kommt der Abschluss.", lauf: "Lektion", schritt: "Weitere Kacheln" },
-  { art: "Fix", text: "Übung: Auf „bereit“ schreibt der Tutor nichts. Klick auf die grüne Marke oben startet, erst dann schreibt er.", lauf: "Übung", schritt: "Bereit" },
+  { art: "Frage", nr: 1, text: "Oben auf Home fehlt jetzt die Begrüßung („Guten Abend“). Soll sie zurück oder wegbleiben?", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", nr: 1, text: "Home: Reiter ganz oben, daneben Datum und Kalenderwoche (klein). Uhr und Begrüßung sind weg.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", nr: 2, text: "Home: Die Kette bleibt in der Mitte. Klick auf einen Punkt: Die Karte kommt darunter und verschiebt nichts.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", nr: 4, text: "Oben rechts: der Mond für „Schluss für heute“ ganz rechts, Feedback unten links bei den Einstellungen. Bei Schluss und Check-in sind Verlauf und Tutor weg.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", nr: 5, text: "Plan unter einer Marke: „Abbrechen“ ist klein und schließt den Plan.", lauf: "Lektion", schritt: "Baut fertig" },
+  { art: "Fix", nr: 6, text: "Nachprüfen: Haken und Kreuz stehen beide rechts, grün und rot. Der Knopf ist unten rechts.", lauf: "Lektion", schritt: "Messen" },
+  { art: "Fix", nr: 7, text: "Nach Kachel 2 geht es mit Kachel 3 weiter, erst danach kommt der Abschluss.", lauf: "Lektion", schritt: "Weitere Kacheln" },
+  { art: "Fix", nr: 8, text: "Übung: Auf „bereit“ schreibt der Tutor nichts. Klick auf die grüne Marke oben startet, erst dann schreibt er.", lauf: "Übung", schritt: "Bereit" },
+  { art: "Fix", nr: 9, text: "Home: Die Kette ist eine einzige verbundene Linie. Passt alles in die Breite, ist es eine Reihe; wird das Fenster schmaler, windet sie sich.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", nr: 10, text: "Jahresplanung: oben die Wochen als Kette (unter jeder Woche steht, wie weit sie ist), darunter getrennt die Cortex-Kacheln. „Als Liste“ und die Überschrift sind weg.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR },
+  { art: "Fix", nr: 11, text: "Rechtsklick im Verlauf links: „Umbenennen“ ist dabei, und jeder Eintrag hat ein Symbol.", lauf: "Lektion", schritt: "Ankommen" },
+  { art: "Fix", nr: 12, text: "Karten am Schluss: Haken links wie bei einem To-do. Klick auf den Text zeigt die Karte.", lauf: "Lektion", schritt: "Abschluss" },
+  { art: "Fix", nr: 13, text: "PDF-Kachel: dieselbe Leiste wie in Dateien. Klick auf die Prozentzahl geht zurück auf 100 %.", lauf: "Übung", schritt: "Im Skriptum lesen" },
 ];
 
 /**

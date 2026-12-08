@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { whiteboardLoeschen, whiteboardsListe } from "../brett/api";
+import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
 import { SymbolBild } from "../design/SymbolBild";
@@ -51,7 +51,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   };
   const [suche, setSuche] = useState("");
   // Right click on an entry: pin or delete; deleting asks once more in the same menu.
-  const [menue, setMenue] = useState<{ w: Whiteboard; x: number; y: number; sicher?: boolean } | null>(null);
+  const [menue, setMenue] = useState<{ w: Whiteboard; x: number; y: number; sicher?: boolean; name?: string } | null>(null);
   useEffect(() => {
     if (!menue) return;
     const zu = () => setMenue(null);
@@ -197,8 +197,30 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
               setMenue(null);
             }}
           >
-            Öffnen
+            <SymbolBild name="oeffnen" /> Öffnen
           </button>
+          {menue.name === undefined ? (
+            <button type="button" role="menuitem" onClick={() => setMenue({ ...menue, name: menue.w.titel })}>
+              <SymbolBild name="stift" /> Umbenennen
+            </button>
+          ) : (
+            <input
+              autoFocus
+              aria-label="Neuer Name"
+              value={menue.name}
+              onChange={(e) => setMenue({ ...menue, name: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") return setMenue(null);
+                const titel = menue.name?.trim();
+                if (e.key !== "Enter" || !titel) return;
+                const id = menue.w.id;
+                setMenue(null);
+                void whiteboardUmbenennen(id, titel)
+                  .then(() => setVerlauf((l) => l.map((w) => (w.id === id ? { ...w, titel } : w))))
+                  .catch(() => {});
+              }}
+            />
+          )}
           <hr />
           <button
             type="button"
@@ -224,7 +246,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                 .catch(() => {});
             }}
           >
-            {menue.sicher ? "Wirklich löschen?" : "Löschen"}
+            <SymbolBild name="papierkorb" /> {menue.sicher ? "Wirklich löschen?" : "Löschen"}
           </button>
         </div>
       )}

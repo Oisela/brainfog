@@ -802,3 +802,37 @@ details[open] > summary > .spiel-pfeil {
   font-size: var(--t-sm);
   font-weight: 400;
 }
+
+/* 8. 12.: a card is ticked like a to-do; the note last pressed shows. */
+.spiel-karte-kopf {
+  align-items: center;
+  justify-content: flex-start;
+}
+.spiel-karte-haken {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 1.5px solid var(--rule-stark);
+  border-radius: 50%;
+  background: none;
+  font-size: var(--t-xs);
+  line-height: 1;
+}
+.spiel-karte-haken[aria-checked="true"] {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--sheet);
+}
+.spiel-karte-text {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.spiel-merker > .varianten-knopf[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--ink);
+}

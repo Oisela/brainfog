@@ -583,3 +583,14 @@
   min-height: 0;
   overflow: auto;
 }
+
+/* 8. 12.: how far a week is, under its name; the year's tiles stand apart below the line. */
+.lk-marke-stand {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.home-wochen > .cortex-kacheln {
+  margin-top: var(--s5);
+  padding-top: var(--s5);
+  border-top: 1px solid var(--rule);
+}

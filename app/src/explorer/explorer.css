@@ -269,14 +269,14 @@
   border-radius: 0;
 }
 /* Same slim browser-like PDF bar as in the Tutor sidebar (4. 12.). */
-.explorer-inhalt .pdf-fenster .pdf-leiste {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste {
   flex-wrap: nowrap;
   gap: var(--s-fein);
   padding: 3px var(--s2);
   background: var(--faint);
   position: relative;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button {
   flex: none;
   min-width: 26px;
   min-height: 26px;
@@ -289,36 +289,36 @@
   color: var(--muted);
   font-size: var(--t-s);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button .symbol {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button .symbol {
   width: 16px;
   height: 16px;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button:hover:not(:disabled) {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button:hover:not(:disabled) {
   background: var(--rule);
   color: var(--ink);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button[aria-pressed="true"] {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--ink);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste input {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste input {
   padding-inline: var(--s-fein);
   text-align: center;
   width: 2.6em;
   height: 24px;
   font-size: var(--t-s);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste .pdf-zoom {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste .pdf-zoom {
   order: 1;
   margin-inline: auto;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste > button[aria-pressed] {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste > button[aria-pressed] {
   order: 2;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste > .pdf-zoom ~ button {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste > .pdf-zoom ~ button {
   order: 3;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button[aria-label]:hover::after {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button[aria-label]:hover::after {
   content: attr(aria-label);
   position: absolute;
   top: 100%;

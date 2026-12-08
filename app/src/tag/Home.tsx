@@ -650,13 +650,14 @@ export function HomeHeute({
                 </>
               ) : (
                 <>
-                  <div className="home-jahr-kopf">
+                  <div className="home-jahr-kopf" hidden={probeJahr}>
                     <h2>Jahresplanung · Kalenderwochen</h2>
                     <p className="klein gedaempft">Grobplanung über alle Wochen bis zu den Prüfungen: grau bis erledigt, danach farbig.</p>
                   </div>
                   <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" probe={probeJahr} />
                   {/* Dev proposal (8. 12.): below the year one tile per Cortex, side by side; deadlines and exams make room. */}
                   {probeJahr && <CortexKachelnGespielt />}
+                  {!probeJahr && (
                   <details className="home-alle">
                     <summary className="klein gedaempft">Als Liste</summary>
                     {kommend.map((w, i) => wocheBlock(w, i))}
@@ -669,6 +670,7 @@ export function HomeHeute({
                       </details>
                     )}
                   </details>
+                  )}
                 </>
               )}
             </div>

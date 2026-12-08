@@ -34,6 +34,7 @@ export function SpielSteuer() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
   // Crossed off stays off, also after a restart.
   const [weg, setWeg] = useState<string[]>(() => JSON.parse(lies("lern.spiel.merkerWeg") ?? "[]") as string[]);
+  const [zuletzt, setZuletzt] = useState("");
   const hakeAb = (text: string) => {
     const neu = [...weg, text];
     setWeg(neu);
@@ -51,16 +52,18 @@ export function SpielSteuer() {
       <button type="button" className="varianten-knopf" title="Zum Testen: eine Tafel zeigen, wie sie eine andere KI schickt" onClick={() => tafelReiter.nimm({ art: "tafel", tafel: "spiel-tafel", titel: "Probe-Tafel" } as never)}>
         ＋ Tafel
       </button>
-      {MERKER.map((f, i) => {
+      {MERKER.map((f) => {
         if (weg.includes(f.text)) return null;
-        const name = `${f.art} ${MERKER.slice(0, i + 1).filter((x) => x.art === f.art).length}`;
+        const name = `${f.art} ${f.nr}`;
         return (
-          <span key={f.text} className="spiel-merker" data-art={f.art}>
+          <span key={name} className="spiel-merker" data-art={f.art}>
             <button
               type="button"
               className="varianten-knopf"
               title={f.text}
+              aria-pressed={zuletzt === name}
               onClick={() => {
+                setZuletzt(name);
                 spiel.setze({ lauf: f.lauf, schritt: Math.max(0, DURCHLAEUFE[f.lauf].findIndex((x) => x.name === f.schritt)) });
                 // The note mounts with the walk-through; the text goes to it once it stands.
                 window.setTimeout(() => {
@@ -537,17 +540,18 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
             : [["Senkrecht und parallel unterscheiden", "Senkrecht: E-Feld quer zur Einfallsebene. Parallel: E-Feld in der Einfallsebene."]]
           ).map(([vorn, hinten]) => (
             <li key={vorn} className="spiel-karte" data-nimm={nimm.includes(vorn) ? "" : undefined}>
-              <button type="button" className="spiel-karte-kopf" aria-expanded={auf === vorn} onClick={() => setAuf(auf === vorn ? null : vorn)}>
-                <span>{vorn}</span>
-                {nimm.includes(vorn) && <span className="spiel-gut">✓ gewählt</span>}
-              </button>
+              <span className="spiel-karte-kopf">
+                <button type="button" className="spiel-karte-haken" role="checkbox" aria-checked={nimm.includes(vorn)} aria-label={`Karte anlegen: ${vorn}`} onClick={() => setNimm(nimm.includes(vorn) ? nimm.filter((n) => n !== vorn) : [...nimm, vorn])}>
+                  {nimm.includes(vorn) ? "✓" : ""}
+                </button>
+                <button type="button" className="spiel-karte-text" aria-expanded={auf === vorn} title="Karte ansehen" onClick={() => setAuf(auf === vorn ? null : vorn)}>
+                  {vorn}
+                </button>
+              </span>
               {auf === vorn && (
                 <div className="spiel-karte-ganz">
                   <p className="spiel-karte-seite">{vorn}</p>
                   <p className="spiel-karte-seite">{hinten}</p>
-                  <button type="button" className={nimm.includes(vorn) ? undefined : "primaer"} onClick={() => setNimm(nimm.includes(vorn) ? nimm.filter((n) => n !== vorn) : [...nimm, vorn])}>
-                    {nimm.includes(vorn) ? "Doch nicht" : "Diese Karte anlegen"}
-                  </button>
                 </div>
               )}
             </li>

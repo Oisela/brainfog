@@ -5,6 +5,8 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { explorerApi } from "../../explorer/api";
 import "../../ansichten/probepruefung.css";
 import "../karten-k2.css";
+// The bar of the PDF looks as in Dateien (explorer.css), one look everywhere.
+import "../../explorer/explorer.css";
 import "./pdf.css";
 
 /** Board element `pdf` (0.8.9, G1): a whole PDF of a Datei-Vault, referenced by its fixed file ID. */
