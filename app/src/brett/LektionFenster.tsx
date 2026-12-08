@@ -19,6 +19,7 @@ import { tauriBrettApi } from "./api";
 import { tutorWartet } from "./wartet";
 import { halten } from "./halten";
 import { tutorBrett } from "./seite";
+import { spiel } from "../dev/spiel/spiel";
 import { useVariante } from "../dev/Variante";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
@@ -292,6 +293,14 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
 
   async function los(wunsch: W) {
     setFehler(null);
+    // Dev walk-through (dev/spiel): his buttons work, but nothing real is prepared; the window shows
+    // its reading state for a moment, then the walk-through goes on.
+    if (import.meta.env.DEV && spiel.zustand()) {
+      setGemerkt(wunsch);
+      setLauf({ art: "liest", text: "", gelesen: [], aktion: null, letzteAktivitaet: Date.now(), seit: Date.now(), schreibt: 0, aktionen: [] });
+      setTimeout(() => spiel.zustand() && spiel.weiter(), 4000);
+      return;
+    }
     // A previous failed run is done; this Los starts a new one.
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     const neu = neueId();

@@ -5,6 +5,7 @@ import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
 import { Dialog } from "../design/Dialog";
+import { spiel } from "../dev/spiel/spiel";
 import { useVariante } from "../dev/Variante";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
@@ -138,6 +139,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
 
   async function starteKette() {
     if (!kettenThema || startetKette) return;
+    // Dev walk-through: nothing real starts, it goes on with its next step.
+    if (import.meta.env.DEV && spiel.zustand()) return spiel.weiter();
     setStartetKette(true);
     setFehler(null);
     try {
