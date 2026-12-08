@@ -433,7 +433,7 @@ export function SpielWirkung() {
               return (
               <span key={i} className="spiel-marke-platz">
                 <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => holeFenster() || setOffen(offen === i ? null : i)}>
-                  {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : "●"} {text}
+                  {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : <i className="spiel-ruft" aria-hidden="true" />} {text}
                 </button>
                 {/* Always there: it shows under the pointer too, a click keeps it open. */}
                 {(

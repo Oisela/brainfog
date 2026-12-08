@@ -468,3 +468,16 @@
 .spiel-plan[data-offen] {
   display: flex;
 }
+
+/* Only the small sign moves; the mark and its name stay still (8. 12.). */
+.spiel-marke[data-art="wartet"] {
+  animation: none;
+}
+.spiel-ruft {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--due);
+  animation: spiel-ruft 1s ease-in-out infinite alternate;
+}
