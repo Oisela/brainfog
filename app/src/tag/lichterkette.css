@@ -264,11 +264,16 @@
   stroke-width: 4;
   stroke-dasharray: none;
 }
+/* Hover grows in place (8. 12.): a jump up read as a twitch, and the star turned around its corner. */
+.lk-licht .lk-birne {
+  transform-box: fill-box;
+  transform-origin: center;
+}
 .lk-licht:hover .lk-birne {
-  transform: translateY(-5px) scale(1.07);
+  transform: scale(1.12);
 }
 .lk-licht:active .lk-birne {
-  transform: translateY(-1px) scale(0.96);
+  transform: scale(0.96);
 }
 .lk-haken {
   fill: none;

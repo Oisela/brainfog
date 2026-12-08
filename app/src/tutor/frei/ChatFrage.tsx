@@ -4,10 +4,12 @@ import { falscheAntworten, offeneFrage, type OffeneFrage } from "../../brett/blo
 import { chat, type ChatFrageDaten } from "../../brett/chat";
 import { Text } from "../../brett/karten";
 import { abonniereDran, planDran } from "../../brett/lektion";
+import { useVariante } from "../../dev/Variante";
 
 /** The letter of each answer, as in the design (`rahmen.js::MC`); a question has 2–5 answers. */
 const BUCHSTABEN = "ABCDE";
 const spielt = () => chat.zustand().spielt !== null;
+const SICHER = ["geraten", "halb sicher", "sicher"];
 
 type ChatFrageProps = {
   frage: ChatFrageDaten & Pick<OffeneFrage, "form">;
@@ -33,6 +35,30 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
   // One thing in the tutor window (test Z2, Z-E3): his proposal is newer than the question.
   const vorschlag = useSyncExternalStore(abonniereDran, () => planDran(frage.brett) === "vorschlag");
   const wurzel = useRef<HTMLDivElement>(null);
+  // Proposal (8. 12.): he commits first (pick, how sure, his thinking), then hands in.
+  const gefuehrt = useVariante("frage", 2, ["wie bisher", "geführt"]) === 1;
+  const [wahl, setWahl] = useState<number | "weiss-nicht" | null>(null);
+  const [sicher, setSicher] = useState(1);
+  const [denken, setDenken] = useState("");
+
+  const abgeben = async () => {
+    if (wahl === null || laeuft) return;
+    if (wahl !== "weiss-nicht") {
+      await waehle(wahl);
+      setWahl(null);
+      return;
+    }
+    setLaeuft(true);
+    try {
+      await protokolliere({ art: "wb_frage_uebergangen", brett: frage.brett, frage: frage.frage });
+      chat.setze({ frage: null });
+      onBeantwortet("Weiß ich nicht", false);
+    } catch (f) {
+      onFehler(String(f));
+    } finally {
+      setLaeuft(false);
+    }
+  };
 
   const waehle = async (gewaehlt: number) => {
     if (laeuft || daneben.includes(gewaehlt)) return;
@@ -50,7 +76,9 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
       }
       const option = frage.optionen[gewaehlt];
       chat.setze({ frage: null });
-      onBeantwortet(option?.text ?? "", richtig, option?.erklaerung);
+      // shortcut: how sure and his thinking ride in the answer text; they need their own log fields once the proposal is taken.
+      const dazu = gefuehrt ? ` (${SICHER[sicher]}${denken.trim() ? `; mein Denken: ${denken.trim()}` : ""})` : "";
+      onBeantwortet((option?.text ?? "") + dazu, richtig, option?.erklaerung);
     } catch (f) {
       onFehler(String(f));
     } finally {
@@ -59,12 +87,14 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
   };
 
   const beiTaste = (e: React.KeyboardEvent) => {
-    if (laeuft) return;
+    // In the thinking field letters are text, not answers.
+    if (laeuft || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     const idx = e.key.length === 1 ? BUCHSTABEN.indexOf(e.key.toUpperCase()) : -1;
     if (idx >= 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
       if (idx < frage.optionen.length) {
         e.preventDefault();
-        void waehle(idx);
+        if (gefuehrt) setWahl(idx);
+        else void waehle(idx);
       }
       return;
     }
@@ -106,7 +136,8 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
             type="button"
             className={daneben.includes(i) ? "chat-frage-knopf falsch" : "chat-frage-knopf"}
             disabled={laeuft || daneben.includes(i)}
-            onClick={() => void waehle(i)}
+            aria-pressed={gefuehrt ? wahl === i : undefined}
+            onClick={() => (gefuehrt ? setWahl(i) : void waehle(i))}
           >
             <span className="chat-frage-nr">{BUCHSTABEN[i]}</span>{" "}
             <span className="chat-frage-antwort">
@@ -115,7 +146,25 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
             {daneben.includes(i) && <span className="chat-frage-falsch">✗</span>}
           </button>
         ))}
+        {gefuehrt && (
+          <button type="button" className="chat-frage-knopf chat-frage-weiss-nicht" disabled={laeuft} aria-pressed={wahl === "weiss-nicht"} onClick={() => setWahl("weiss-nicht")}>
+            Weiß ich nicht
+          </button>
+        )}
       </div>
+      {gefuehrt && (
+        <>
+          <label className="chat-frage-sicher">
+            <span>Wie sicher?</span>
+            <input type="range" min={0} max={2} step={1} value={sicher} onChange={(e) => setSicher(Number(e.target.value))} aria-valuetext={SICHER[sicher]} />
+            <span>{SICHER[sicher]}</span>
+          </label>
+          <textarea className="chat-frage-denken" rows={2} placeholder="Dein Denken (diktieren oder tippen)" aria-label="Dein Denken" value={denken} onChange={(e) => setDenken(e.target.value)} />
+          <button type="button" className="primaer chat-frage-abgeben" disabled={laeuft || wahl === null} onClick={() => void abgeben()}>
+            Abgeben
+          </button>
+        </>
+      )}
       {daneben.length > 0 && (
         <p className="chat-frage-hinweis" aria-live="polite">
           Nicht ganz. Schau auf die markierte Stelle.

@@ -178,3 +178,39 @@
   font-size: 0.6rem;
   color: var(--on-accent);
 }
+
+/* Proposal "geführt" (8. 12.): pick, how sure, his thinking, then hand in. */
+.chat-frage-knopf[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.chat-frage-knopf.chat-frage-weiss-nicht {
+  border-style: dashed;
+  color: var(--muted);
+  justify-content: center;
+}
+.chat-frage-sicher {
+  display: grid;
+  grid-template-columns: auto 1fr 6.5em;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.chat-frage-sicher input {
+  accent-color: var(--accent);
+}
+.chat-frage-denken {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--t-s);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--bg, transparent);
+  color: inherit;
+}
+.chat-frage-abgeben {
+  align-self: flex-end;
+}

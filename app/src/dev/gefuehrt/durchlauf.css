@@ -1,0 +1,317 @@
+/* Dev-only click-through of the guided lesson and exercise (8. 12.; concept: entwuerfe/gefuehrt/KONZEPT.md). */
+.shell:has(> .gf) {
+  position: relative;
+}
+.gf {
+  --b: var(--rule);
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+.gf button {
+  min-height: 0;
+  height: auto;
+}
+.gf-st {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--b);
+  background: var(--sheet);
+  font-size: var(--t-xs);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.gf-st .re {
+  margin-left: auto;
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+.gf-st button {
+  padding: 2px 10px;
+}
+.gf-st button.an {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.gf .sy {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  border: 1px solid var(--b);
+  border-radius: var(--r-sm);
+  padding: 2px 8px;
+}
+.gf .sy.ru {
+  border-color: var(--due);
+  color: var(--due);
+  animation: gf-pu 1s ease-in-out infinite alternate;
+}
+.gf .dr {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  display: inline-block;
+  animation: gf-dr 1s linear infinite;
+}
+@keyframes gf-dr {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes gf-pu {
+  to {
+    opacity: 0.45;
+  }
+}
+.gf-rm {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 150px 1fr minmax(320px, 30%);
+  position: relative;
+}
+.gf-nav {
+  border-right: 1px solid var(--b);
+  background: var(--sheet);
+  padding: var(--s4) var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  color: var(--muted);
+}
+.gf-nav b {
+  color: var(--ink);
+}
+.gf-nav .vl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  border-top: 1px solid var(--b);
+  padding-top: var(--s3);
+  font-size: var(--t-xs);
+}
+.gf-inh {
+  padding: var(--s4);
+  display: flex;
+  gap: var(--s3);
+  align-items: flex-start;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: auto;
+  min-width: 0;
+}
+.gf .ka {
+  border: 1px solid var(--b);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  padding: var(--s3) var(--s4);
+  box-sizing: border-box;
+}
+.gf .ka h5 {
+  margin: 0 0 var(--s1);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+.gf .ka p {
+  margin: var(--s1) 0;
+}
+.gf .zu {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.gf .ak {
+  border-color: var(--accent);
+}
+.gf .bl p {
+  border-bottom: 1px solid var(--b);
+  padding-bottom: var(--s1);
+}
+.gf-tu {
+  border-left: 1px solid var(--b);
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  padding: var(--s4);
+  gap: var(--s2);
+  min-width: 0;
+  overflow: auto;
+}
+.gf-tu h4 {
+  margin: 0;
+  font-size: var(--t-xs);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.gf-tu p {
+  margin: 0;
+}
+.gf .du {
+  align-self: flex-end;
+  background: var(--faint);
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  color: var(--muted);
+}
+.gf .op {
+  border: 1px solid var(--b);
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+}
+.gf .g {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  cursor: pointer;
+}
+.gf .d {
+  border-style: dashed;
+  text-align: center;
+  color: var(--muted);
+}
+.gf .fu {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.gf .fe {
+  border: 1px solid var(--b);
+  border-radius: var(--r-sm);
+  padding: var(--s2) var(--s3);
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  background: var(--paper);
+}
+.gf .kn {
+  display: inline-block;
+  align-self: flex-end;
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s4);
+  background: var(--accent);
+  color: var(--sheet);
+  font-weight: 600;
+  cursor: pointer;
+}
+.gf .kl {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.gf .sp {
+  color: var(--accent);
+}
+.gf .wa {
+  color: var(--due);
+}
+.gf .gu {
+  color: var(--ok);
+}
+.gf .pk {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  margin-left: 3px;
+}
+.gf .pk.ok {
+  background: var(--ok);
+  color: var(--sheet);
+  border-color: transparent;
+}
+.gf .pk.da {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.gf .pop {
+  position: absolute;
+  left: 50%;
+  top: 12%;
+  transform: translateX(-70%);
+  width: min(520px, 46%);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  padding: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+}
+.gf .pop.dd {
+  left: 170px;
+  top: 0;
+  transform: none;
+  width: 300px;
+}
+.gf .pop h4 {
+  margin: 0;
+  font-size: var(--t-m);
+}
+.gf .pop p {
+  margin: 0;
+}
+.gf .ze {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.gf .ch {
+  border: 1px solid var(--b);
+  border-radius: var(--r-sm);
+  padding: 2px 8px;
+}
+.gf .co {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.gf-unter {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  padding: var(--s2) var(--s4);
+  border-top: 1px solid var(--b);
+  background: var(--sheet);
+  color: var(--muted);
+}
+.gf-unter span {
+  flex: 1;
+}
+
+.gf .fix {
+  position: sticky;
+  top: calc(-1 * var(--s4));
+  margin: calc(-1 * var(--s4)) calc(-1 * var(--s4)) 0;
+  padding: var(--s2) var(--s4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--b);
+}
+.gf .fix .kl {
+  width: 100%;
+}

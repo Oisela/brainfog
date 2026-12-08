@@ -155,8 +155,12 @@
   border-color: var(--muted);
 }
 .hans-feld:focus-within {
+  /* No soft ring: in the dark it read as a grey frame that made the field grow (8. 12.). */
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+/* The frame shows the focus; the text's own ring stood as a dark box over the frame (8. 12.). */
+.hans-feld > textarea:focus-visible {
+  box-shadow: none;
 }
 .hans-feld > textarea {
   flex: 1;

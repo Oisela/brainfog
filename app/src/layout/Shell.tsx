@@ -30,6 +30,7 @@ import { GedankeLeiste } from "../sprache/GedankeLeiste";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { AblageReihe, Kopfzeile } from "./Kopfzeile";
+import { GefuehrtDurchlauf } from "../dev/gefuehrt/Durchlauf";
 import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
 import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
 
@@ -257,6 +258,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
       <NavigationKontext.Provider value={navigation}>
         <StartFenster />
       </NavigationKontext.Provider>
+      {/* Dev only: the click-through of the guided flow (dev/gefuehrt), off unless switched on in the strip. */}
+      {import.meta.env.DEV && <GefuehrtDurchlauf />}
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
       {!z.fokus && <UpdateHinweis />}
       <FeedbackOverlay
