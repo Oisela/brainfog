@@ -143,7 +143,13 @@ pub fn schreiben(
     match tat {
         Tat::Anhaengen(wohin) => kern::anhaengen(vault, b.id, wohin, fassung, jetzt),
         Tat::Ersetzen(zeile) => {
-            kern::ersetzen(vault, b.id, zeile, fassung, jetzt).map(|b| (b, zeile))
+            let vorbereitet = super::loesung::vorbereitet(&b);
+            let r = kern::ersetzen(vault, b.id, zeile, fassung, jetzt).map(|b| (b, zeile))?;
+            // NO9: a prepared step written out anew is help at the part, for the close.
+            if vorbereitet {
+                super::vermerk::ersetzt(vault, brett, jetzt)?;
+            }
+            Ok(r)
         }
     }
 }

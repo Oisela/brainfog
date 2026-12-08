@@ -1439,13 +1439,14 @@ fn his_start_counts_alone_only_before_any_help_and_when_right() {
     block(&v, brett, &kachel, "ergebnis");
     weiter(&v, brett, um()).unwrap();
     weiter(&v, brett, um()).unwrap();
-    // A wrong start before any help is not alone: the ladder goes up.
+    // A wrong start before any help is not alone; NO9: first only the direction.
     let falsch = ansatz_bewerten(&v, brett, false, "Energieerhaltung", um()).unwrap();
     assert!(
-        falsch.contains("trägt so nicht") && falsch.contains("Hilfe 1"),
+        falsch.contains("trägt so nicht") && falsch.contains("Richtung"),
         "{falsch}"
     );
     assert_eq!(ansaetze(&v, brett).len(), 1);
+    hilfe(&v, brett, um()).unwrap();
     hilfe(&v, brett, um()).unwrap();
     ansatz_bewerten(&v, brett, true, "ΔS über dQ/T", um()).unwrap();
     let e = ansaetze(&v, brett).pop().unwrap();
@@ -3142,4 +3143,143 @@ fn theory_in_an_exercise_is_always_built_as_a_lesson_tile() {
     let th = theorie(&v, brett, um()).unwrap();
     assert!(th.contains(THEORIE_WIE_LEKTION), "{th}");
     assert!(THEORIE_WIE_LEKTION.contains("keine Pfeile mit Beschriftung"));
+}
+
+/// NO9, point 3: a wrong start gets only the direction, the second the main script offered (now
+/// or later); nothing is uncovered, „später“ stays open for the close, and right at the third
+/// go the part is not alone (its `wb_ansatz` stays `allein` with stage 0: no help came).
+#[test]
+fn a_wrong_start_gets_the_direction_then_the_script_offered() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    weiter(&v, brett, um()).unwrap();
+
+    let a = ansatz_bewerten(&v, brett, false, "Energieerhaltung", um()).unwrap();
+    assert!(
+        a.contains("nur die Richtung") && !a.contains("Hilfe 1"),
+        "{a}"
+    );
+    let a = ansatz_bewerten(&v, brett, false, "Wärme raten", um()).unwrap();
+    assert!(
+        a.contains("Hauptskriptum") && a.contains("`spaeter` true"),
+        "{a}"
+    );
+    assert!(ansaetze(&v, brett).is_empty(), "the question stays open");
+    let a = skriptum_spaeter(&v, brett, um()).unwrap();
+    assert!(a.contains("offener Punkt"), "{a}");
+    // No stage of the ladder was climbed by it.
+    let falsch = uebungs_log(&v, brett);
+    assert!(!falsch.iter().any(|e| e.get("tat") == Some(&json!("hilfe"))));
+
+    ansatz_bewerten(&v, brett, true, "Maxwell", um()).unwrap();
+    let e = ansaetze(&v, brett).pop().unwrap();
+    assert_eq!((&e["urteil"], &e["hilfe"]), (&json!("allein"), &json!(0)));
+    let t = &teilaufgaben(&v, brett).unwrap()[0];
+    assert_eq!((t.daneben, t.skriptum_spaeter), (2, true));
+    assert!(!t.allein);
+    // Once the question is closed, „später“ has nothing to put off.
+    assert!(skriptum_spaeter(&v, brett, um()).is_err());
+}
+
+/// NO9, point 5: his lines are compared with the prepared ones; the first that differs is named,
+/// logged as `rechenfehler`, and nothing is uncovered.
+#[test]
+fn a_miscalculation_points_at_the_first_line_that_differs() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    let vorher = blatt::zum_brett(&v, brett).unwrap().unwrap();
+
+    let seine = [
+        "$dF = -S\\,dT - p\\,dV$".to_string(),
+        "$a = b$".to_string(),
+        "$c = e$".to_string(),
+    ];
+    let a = rechenfehler(&v, brett, &seine, um()).unwrap();
+    // Part a): Given, dF, the chain, c = d, the result; he parts at c = d, line 4.
+    assert!(
+        a.contains("Zeile 4 dieser Teilaufgabe") && a.contains("ersetze nichts"),
+        "{a}"
+    );
+    assert!(!a.contains("c = d"), "the line itself stays covered: {a}");
+    let e = uebungs_log(&v, brett).pop().unwrap();
+    assert_eq!(
+        (&e["tat"], &e["zeile"]),
+        (&json!("rechenfehler"), &json!(3))
+    );
+    assert_eq!(blatt::zum_brett(&v, brett).unwrap().unwrap(), vorher);
+    assert_eq!(teilaufgaben(&v, brett).unwrap()[0].rechenfehler, 1);
+
+    // All of his match: nothing to point at, nothing logged.
+    let a = rechenfehler(&v, brett, &seine[..2], um()).unwrap();
+    assert!(a.contains("passen alle"), "{a}");
+    assert_eq!(teilaufgaben(&v, brett).unwrap()[0].rechenfehler, 1);
+    assert!(rechenfehler(&v, brett, &[" ".into()], um()).is_err());
+}
+
+/// NO9: without a prepared sheet the code has nothing to compare.
+#[test]
+fn a_miscalculation_needs_the_prepared_sheet() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    let f = fehler(rechenfehler(&v, brett, &["$x = 1$".into()], um()));
+    assert!(f.contains("vorbereitete Lösung"), "{f}");
+}
+
+/// NO9, point 6: at a hang-up the tutor replaces a prepared step by a long chain; the short one
+/// stays as the earlier version, and the part counts as with help.
+#[test]
+fn a_replaced_prepared_step_keeps_its_old_version_and_counts_as_help() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let kurz = sheet.abschnitte[1].zeilen[1].clone();
+    let lang: crate::loesungsblatt::Fassung = serde_json::from_value(json!({"art": "kette",
+        "formeln": ["$a = b$", "$b = b'$", "$b' = c$"], "herkunft": "tutor_hinweis"}))
+    .unwrap();
+    blatt::schreiben(
+        &v,
+        brett,
+        blatt::Tat::Ersetzen(kurz.id),
+        lang.clone(),
+        None,
+        um(),
+    )
+    .unwrap();
+    let neu = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let z = neu.zeile(kurz.id).unwrap();
+    assert_eq!((&z.fassung, &z.vorher[..]), (&lang, &[kurz.fassung][..]));
+    let t = &teilaufgaben(&v, brett).unwrap()[0];
+    assert_eq!(t.ersetzt, 1);
+    assert!(!t.allein);
+}
+
+/// NO9: `erste_abweichung` walks his lines in order; a line he skipped is no deviation.
+#[test]
+fn the_first_deviation_follows_his_order() {
+    let v = loesung::aus(loesung::tests::ANTWORT).unwrap().unwrap();
+    let zeilen: Vec<&crate::loesungsblatt::Zeile> =
+        v.abschnitte[..2].iter().flat_map(|a| &a.zeilen).collect();
+    let f = |s: &[&str]| {
+        vermerk::erste_abweichung(
+            &zeilen,
+            &s.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(f(&["$c = d$"]), None);
+    assert_eq!(f(&["$x$"]), Some(0));
+    assert_eq!(f(&["$a = b$", "$x$"]), Some(3));
+    // Back to a line before the last match is a deviation too.
+    assert_eq!(f(&["$c = d$", "$a = b$"]), Some(4));
 }

@@ -76,6 +76,8 @@ pub const MAX_HILFE: u64 = 2;
 /// theory after all, taps a line he does not follow; 0.8.21 K2: says a line for the solution
 /// sheet, or „Zeitdruck“ for the whole task; UE6: has read a new task (its first „Weiter“).
 /// UE5: a step of the short lesson „Theorie zuerst“ and its end, after which the part goes on.
+/// NO9: a wrong start before help, the script put off, a miscalculation (`zeile` its index in
+/// the part) and a prepared line replaced at a hang-up.
 pub const TATEN: &[&str] = &[
     "weiter",
     "hilfe",
@@ -86,6 +88,10 @@ pub const TATEN: &[&str] = &[
     "angesagt",
     "zeitdruck",
     "gelesen",
+    "daneben",
+    "skriptum_spaeter",
+    "rechenfehler",
+    "ersetzt",
 ];
 /// Verdict on the learner's own starting approach (`wb_ansatz`, 0.8 G1).
 pub const ANSATZ_URTEILE: &[&str] = &["allein", "nach_hilfe", "gezeigt", "uebersprungen"];

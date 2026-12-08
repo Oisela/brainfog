@@ -3312,6 +3312,28 @@ impl LernServer {
     }
 
     #[tool(
+        name = "uebung_rechenfehler",
+        description = "Übung (NO9): stimmt sein Ergebnis nicht, seine Zeilen als `formeln` (je `$…$`, in seiner Reihenfolge). Der Kern vergleicht sie mit der vorbereiteten Lösung auf dem Blatt und nennt die erste Zeile, die abweicht; zeig nur auf sie, rechne nicht vor, deck nichts auf. Antwort: `auftrag`. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        input_schema = uebe_schema("uebung_rechenfehler"),
+        annotations(
+            title = "Rechenfehler finden",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn uebung_rechenfehler(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(e): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, McpError> {
+        let e = serde_json::Value::Object(e);
+        let wunsch = nur_trocken(&peer, e["trocken"].as_bool());
+        self.run(move |w| w.uebung_rechenfehler(&e, &wunsch)).await
+    }
+
+    #[tool(
         name = "uebung_theorie",
         description = "Übung (UE5): will er die Theorie („zuerst Theorie“, „erklär mir erst die Theorie“), die kurze Lektion zur Theorie der Aufgabe, ein Schritt je Weiter, danach geht es bei derselben Teilaufgabe weiter. Antwort: `auftrag`. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("uebung_theorie"),
@@ -3810,6 +3832,7 @@ mod tests {
             "uebung_hilfe",
             "uebung_theorie",
             "uebung_zeitdruck",
+            "uebung_rechenfehler",
             "uebung_erklaeren",
             "uebung_teilaufgaben",
             "rechnen",

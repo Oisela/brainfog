@@ -747,6 +747,7 @@ mod tests {
                         "uebung_hilfe",
                         "uebung_theorie",
                         "uebung_zeitdruck",
+                        "uebung_rechenfehler",
                         "uebung_erklaeren",
                         "loesungsblatt_hinweis",
                         "lektion_starten",
