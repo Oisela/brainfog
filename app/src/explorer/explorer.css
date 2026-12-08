@@ -625,3 +625,15 @@
   gap: var(--s2);
   padding-right: var(--s4);
 }
+/* Beside the tree the page is narrower than the window, so the window's width says nothing here:
+   the coach's line always takes two rows and wraps inside rather than run one part into the other. */
+.explorer-md-coach .coach-zeile {
+  flex-wrap: wrap;
+}
+.explorer-md-coach .coach-teil {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.explorer-md-coach .coach-teil > .klein {
+  white-space: normal;
+}
