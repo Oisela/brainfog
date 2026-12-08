@@ -608,7 +608,8 @@ fn spalte(haupt: &[Option<String>], liegt: &BTreeMap<String, platz::Liegt>) -> V
 }
 
 /// The room the way keeps for main tiles not laid yet, as boxes in the way of every new tile
-/// the core places (`platz::lege`), so nothing else lands where a step to come will stand.
+/// the core places (`platz::lege`), so nothing else lands where a step to come will stand. In an
+/// exercise also the theory tile to come beside the sheet (T6d: a „Merksatz“ lay in a1's room).
 pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
     let Some(st) = super::stand(vault, brett)? else {
         return Ok(Vec::new());
@@ -621,6 +622,7 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
         .iter()
         .filter_map(|s| s.weg.as_ref())
         .chain(st.zwischen.iter().map(|z| &z.weg))
+        .chain(st.theorie.iter().filter_map(|p| p.weg.as_ref()))
         .filter(|w| w.hauptkachel.is_none())
         .map(|w| platz::Liegt {
             id: String::new(),

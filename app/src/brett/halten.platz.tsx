@@ -1,13 +1,51 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import { Haken } from "../design/Tinte";
-import { KACHEL_ZEIGEN } from "./geometrie";
+import { useVerlauf } from "./api";
+import { offeneFrage } from "./block";
+import { chat } from "./chat";
+import { EINHEIT, KACHEL_ZEIGEN, type Kiste } from "./geometrie";
 import { halten } from "./halten";
-import { planDran, planWeiter } from "./lektion";
+import { plan as plaene, planDran, planWeiter } from "./lektion";
+import type { PlanStand } from "../../../typen/PlanStand";
 import "./halten.css";
 
 /** The reserved place in world pixels: big enough for an explanation tile, below what he saw last. */
 export const RAHMEN = { b: 420, h: 200, abstand: 32 };
+
+/**
+ * T6d: where the frame lies. Below the tile laid last, pushed further down past every tile and
+ * every room the way keeps for a tile to come (a1 beside the sheet), so it never lies in one.
+ */
+export function rahmenOrt(letzte: Kiste | undefined, hindernisse: Iterable<Kiste>): { left: number; top: number } {
+  const k = { x: letzte?.x ?? 0, y: letzte ? letzte.y + letzte.h + RAHMEN.abstand : 0, b: RAHMEN.b, h: RAHMEN.h };
+  for (const a of [...hindernisse].sort((p, q) => p.y - q.y))
+    if (a.x < k.x + k.b && k.x < a.x + a.b && a.y < k.y + k.h && k.y < a.y + a.h) k.y = a.y + a.h + RAHMEN.abstand;
+  return { left: k.x, top: k.y };
+}
+
+/**
+ * The tiles to come of the way, as `Weg` draws them dashed (`wegPunkte`): a step, a chapter's
+ * section, a step put in between, or in an exercise the theory beside the sheet; not laid yet.
+ */
+const kommende = (plan: PlanStand | null, kisten: Map<string, Kiste>) => {
+  if (!plan) return [];
+  const uebung = plan.ablauf === "uebung";
+  const punkte = uebung ? (plan.theorie ?? []) : plan.schritte.flatMap((s) => (s.teile.some((t) => t.weg) ? s.teile : [s]));
+  const wege = [...punkte.map((p) => ({ titel: p.titel, w: p.weg })), ...(uebung ? [] : (plan.zwischen ?? []).map((z) => ({ titel: z.titel, w: z.weg })))];
+  return wege.flatMap(({ titel, w }) => {
+    if (!w || (w.hauptkachel && kisten.has(w.hauptkachel))) return [];
+    const [x, y, b, h] = w.platz.map((z) => z * EINHEIT);
+    return [{ nummer: w.nummer, titel, kiste: { x, y, b, h } }];
+  });
+};
+
+/** T6d: what comes next, in a few words: the tile to come of the way, else the step he is at. */
+export function naechsteKachel(plan: PlanStand | null, kisten: Map<string, Kiste>): string | null {
+  const kommt = kommende(plan, kisten)[0];
+  if (kommt) return kommt.titel === kommt.nummer ? kommt.nummer : `${kommt.nummer} ${kommt.titel}`;
+  return plan?.schritte.find((p) => p.stand === "aktuell")?.titel ?? null;
+}
 
 /** `m:ss` since the round began. */
 const dauer = (ms: number) => {
@@ -21,6 +59,10 @@ const dauer = (ms: number) => {
  */
 export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
   const h = useSyncExternalStore(halten.abonniere, halten.zustand);
+  // Read only: `Weg` on the same layer keeps the dots fresh.
+  const plan = useSyncExternalStore(plaene.abonniere, () => plaene.stand(stand.id));
+  const verlauf = useVerlauf(stand.id);
+  const chatFrage = useSyncExternalStore(chat.abonniere, () => chat.zustand().frage?.brett === stand.id);
   const [, tick] = useState(0);
   const laeuft = h?.brett === stand.id && h.art === "laeuft";
   useEffect(() => {
@@ -31,13 +73,15 @@ export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
   // Below the tile laid last, where he looks; an empty board starts at the top left.
   const bei = [...stand.elemente].reverse().find((e) => kisten.has(e.id))?.id;
   const da = h?.brett === stand.id;
+  // T6d, point 7: one next step at a time. A question open on this board comes first; „Start“ after it.
+  const frageZuerst = h?.art === "fertig" && (chatFrage || !!offeneFrage(verlauf ?? []));
   // From the status bar: the view glides to the tile the frame lies under.
   useEffect(() => {
-    if (da && bei && halten.nimmZeigen()) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: bei }));
+    if (da && bei && !frageZuerst && halten.nimmZeigen()) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: bei }));
   });
-  if (!da || !h) return null;
-  const letzte = bei ? kisten.get(bei) : undefined;
-  const ort = letzte ? { left: letzte.x, top: letzte.y + letzte.h + RAHMEN.abstand } : { left: 0, top: 0 };
+  if (!da || !h || frageZuerst) return null;
+  const ort = rahmenOrt(bei ? kisten.get(bei) : undefined, [...kisten.values(), ...kommende(plan, kisten).map((p) => p.kiste)]);
+  const naechste = naechsteKachel(plan, kisten);
   return (
     <div className="halten-rahmen" data-art={h.art} data-testid="halten-rahmen" style={{ ...ort, width: RAHMEN.b, minHeight: RAHMEN.h }}>
       {h.art === "laeuft" && (
@@ -50,7 +94,7 @@ export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
       {h.art === "fertig" && (
         <>
           <strong role="status">
-            <Haken /> Fertig vorbereitet
+            <Haken /> {naechste ? `Nächste Kachel: ${naechste}` : "Nächste Kachel"}
           </strong>
           <button type="button" className="primaer" onClick={() => halten.start()}>
             Start

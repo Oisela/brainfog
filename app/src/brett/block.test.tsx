@@ -318,10 +318,31 @@ describe("Block abspielen", () => {
     await vor(s(0) + s(1));
     expect(da()).toEqual(["ALT"]);
     expect(satz()).toBeNull();
-    expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Fertig vorbereitet");
+    expect(box.querySelector('[data-testid="halten-rahmen"]')?.textContent).toContain("Nächste Kachel");
     // „Start“: now it plays from its first step.
     await act(async () => knopf("Start").click());
     expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+    expect(da()).toEqual(["ALT", "R1"]);
+    expect(satz()).toBe("Wir starten bei Gauß.");
+  });
+
+  it("a question open on the board comes before „Start“; then Weiter lays the prepared block, no new round (T6d)", async () => {
+    halten.gross("B1");
+    halten.beginne(1, "B1", () => {});
+    await vor(LANG_AB_MS);
+    await zeige();
+    halten.ende(1);
+    await act(async () => chat.setze({ frage: { brett: "B1", frage: "Was ist E?", antworten: ["a", "b"], richtig: [0] } as never }));
+    // One next step at a time: no frame while the question waits, and Weiter does not start it.
+    expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+    await act(async () => chat.zustand().weiter?.los());
+    expect(halten.zustand()?.art).toBe("fertig");
+    expect(da()).toEqual(["ALT"]);
+    await act(async () => chat.setze({ frage: null }));
+    expect(box.querySelector('[data-testid="halten-rahmen"]')).not.toBeNull();
+    // Weiter is the frame's „Start“: the block the round prepared plays, the tiles stay.
+    await act(async () => chat.zustand().weiter?.los());
+    expect(halten.zustand()).toBeNull();
     expect(da()).toEqual(["ALT", "R1"]);
     expect(satz()).toBe("Wir starten bei Gauß.");
   });
