@@ -5,9 +5,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--s3);
-  /* A height of its own, not one from the content: the list fills what he drags the window to. */
+  /* As tall as its content (8. 12.); only when the screen is too small does the page in it scroll.
+     A size he drags it to still holds (groesseMerken sets it inline). */
   width: min(540px, calc(100vw - 2 * var(--s6)));
-  height: min(400px, calc(100vh - 2 * var(--s6)));
+  height: auto;
+  max-height: calc(100vh - 2 * var(--s4));
   min-width: min(360px, calc(100vw - 2 * var(--s4)));
   min-height: min(280px, calc(100vh - 2 * var(--s4)));
   max-width: calc(100vw - 2 * var(--s4));

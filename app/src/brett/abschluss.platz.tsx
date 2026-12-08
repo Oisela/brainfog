@@ -10,6 +10,8 @@ import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import type { Vorschlag } from "../../../typen/AbschlussVorschlag";
 import type { FormelMarke } from "../../../typen/FormelMarke";
+import { Dialog } from "../design/Dialog";
+import type { BrettEreignis } from "./api";
 import "./abschluss.css";
 
 /** "Aufräumen" in the head of the whiteboard (0.7, A6): the mind map, and "Alte Anordnung" back to before it. */
@@ -171,7 +173,7 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
   const [closedProposal, setClosedProposal] = useState<string | null>(null);
   if (ansicht !== "tutor" || wartet || karte) return null;
   if (brett && proposal && closedProposal !== proposal.revision) {
-    return <ClosingProposal key={proposal.revision} board={brett} plan={proposal.plan} decided={proposal.decided} onClose={() => setClosedProposal(proposal.revision)} />;
+    return <ClosingProposal key={proposal.revision} board={brett} plan={proposal.plan} decided={proposal.decided} abschluss={a} titel={tutorBrett.zustand()?.titel ?? ""} onClose={() => setClosedProposal(proposal.revision)} />;
   }
   if (!a || zu === a.t) return null;
   return (
@@ -212,7 +214,7 @@ const MARK_LABELS: Record<FormelMarke, string> = {
   hergeleitet: "Hergeleitet",
 };
 
-function ClosingProposal({ board, plan, decided, onClose }: { board: string; plan: string; decided: boolean; onClose: () => void }) {
+function ClosingProposal({ board, plan, decided, abschluss, titel, onClose }: { board: string; plan: string; decided: boolean; abschluss: BrettEreignis | null; titel: string; onClose: () => void }) {
   const [proposal, setProposal] = useState<Vorschlag | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -244,13 +246,21 @@ function ClosingProposal({ board, plan, decided, onClose }: { board: string; pla
       </div>
     );
   }
-  return proposal && <ClosingDecision board={board} proposal={proposal} onSaved={() => setProposal({ ...proposal, entschieden: true })} />;
+  return proposal && <ClosingDecision board={board} proposal={proposal} abschluss={abschluss} titel={titel} onSaved={() => setProposal({ ...proposal, entschieden: true })} onClose={onClose} />;
 }
 
-function ClosingDecision({ board, proposal, onSaved }: { board: string; proposal: Vorschlag; onSaved: () => void }) {
+/**
+ * The end of a lesson or exercise as a window, after the walk-through of 8. 12. (`ende-*`): head with
+ * the count of what sits, the look back as tiles, the points to keep, the cards he ticks himself (a
+ * click on one shows its back), the formulas, and at the foot „Zur Übersicht“ and „Weiter“. What the
+ * app does not know yet (what changed in the Cortex, tomorrow) is left out, not played.
+ */
+function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }: { board: string; proposal: Vorschlag; abschluss: BrettEreignis | null; titel: string; onSaved: () => void; onClose: () => void }) {
   const [memory, setMemory] = useState(() => proposal.merken.map((text) => ({ text, keep: true })));
-  const [cards, setCards] = useState(() => proposal.karten.map((karte) => ({ ...karte, keep: true })));
+  // Nothing becomes a card by itself: he ticks the ones he wants.
+  const [cards, setCards] = useState(() => proposal.karten.map((karte) => ({ ...karte, keep: false })));
   const [formulas, setFormulas] = useState(() => proposal.formeln.map(({ formel, marke }) => ({ formel, marke })));
+  const [offen, setOffen] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -271,67 +281,127 @@ function ClosingDecision({ board, proposal, onSaved }: { board: string; proposal
     }
   }
 
+  const teile = abschluss ? LISTEN.flatMap(([feld, was]) => ((abschluss[feld] as string[] | undefined) ?? []).map((text) => ({ text, was, gut: feld === "allein" }))) : [];
+  const sitzen = teile.filter((t) => t.gut).length;
+  const gewaehlt = cards.filter((k) => k.keep).length;
+  const alle = gewaehlt === cards.length;
   return (
-    <form className="frage-offen abschluss closing-proposal" aria-busy={saving} onSubmit={(e) => { e.preventDefault(); void confirm(); }}>
-      <h4 className="frage-kopf">Vorschläge zum Abschluss</h4>
-      <fieldset disabled={saving}>
-        {memory.length > 0 && <section>
-          <h5>Merken</h5>
-          {memory.map(({ text, keep }, i) => (
-            <div className="closing-point" key={i}>
-              <label>
-                <input type="checkbox" aria-label={`Merkpunkt ${i + 1} behalten`} checked={keep}
-                  onChange={(e) => setMemory(memory.map((m, j) => j === i ? { ...m, keep: e.target.checked } : m))} />
-                {" "}Behalten
-              </label>
-              <textarea aria-label={`Merkpunkt ${i + 1}`} rows={2} required disabled={!keep} value={text}
-                onChange={(e) => setMemory(memory.map((m, j) => j === i ? { ...m, text: e.target.value } : m))} />
-            </div>
-          ))}
-        </section>}
-        {cards.length > 0 && <section>
-          <h5>Karten</h5>
-          {cards.map(({ art, frage, loesung, warum, keep }, i) => (
-            <div className="closing-point" key={i}>
-              <label>
-                <input type="checkbox" aria-label={`Karte ${i + 1} behalten`} checked={keep}
-                  onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, keep: e.target.checked } : k))} />
-                {" "}{art === "mc" ? "Auswahlkarte" : "Formelkarte"} behalten
-              </label>
-              <label>
-                Frage
-                <textarea aria-label={`Frage der Karte ${i + 1}`} rows={art === "mc" ? 5 : 2} required disabled={!keep} value={frage}
-                  onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, frage: e.target.value } : k))} />
-              </label>
-              <label>
-                Lösung
-                <textarea aria-label={`Lösung der Karte ${i + 1}`} rows={2} required disabled={!keep} value={loesung}
-                  onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, loesung: e.target.value } : k))} />
-              </label>
-              {warum && <p><Text text={warum} /></p>}
-            </div>
-          ))}
-        </section>}
-        {formulas.length > 0 && <section>
-          <h5>Formeln</h5>
-          {formulas.map(({ formel, marke }, i) => (
-            <div className="closing-point" key={formel}>
-              <div><Text text={formel} /></div>
-              <p><Text text={proposal.formeln[i].warum} /></p>
-              <label>
-                Einstufung
-                <select aria-label={`Einstufung der Formel ${i + 1}`} value={marke}
-                  onChange={(e) => setFormulas(formulas.map((f, j) => j === i ? { ...f, marke: e.target.value as FormelMarke } : f))}>
-                  {Object.entries(MARK_LABELS).map(([wert, titel]) => <option key={wert} value={wert}>{titel}</option>)}
-                </select>
-              </label>
-            </div>
-          ))}
-        </section>}
-        <button type="submit" disabled={saving}>Abschluss bestätigen</button>
-      </fieldset>
-      {error && <p className="fehler klein" role="alert">{error}</p>}
-    </form>
+    <Dialog className="lektion-fenster ende" label="Abschluss" onSchliessen={onClose}>
+      <form className="ende-form" aria-busy={saving} onSubmit={(e) => { e.preventDefault(); void confirm(); }}>
+        <header className="ende-kopf">
+          <div>
+            {teile.length > 0 && (
+              <p className="ende-marke">
+                {sitzen}/{teile.length} sitzen
+              </p>
+            )}
+            <h2>Abschluss · <Text text={titel} /></h2>
+          </div>
+          <button type="button" className="ende-zu" aria-label="Schließen" title="Schließen" onClick={onClose}>
+            <SymbolBild name="schliessen" />
+          </button>
+        </header>
+        <fieldset disabled={saving}>
+          {teile.length > 0 && (
+            <section className="ende-teil">
+              <h3>Rückblick <small>{teile.length} Punkte</small></h3>
+              <ul className="ende-reihe">
+                {teile.map((t, i) => (
+                  <li key={i} className="ende-kachel" data-gut={t.gut ? "" : undefined}>
+                    <strong><Text text={t.text} /></strong>
+                    <i aria-hidden="true">{t.gut ? "✓" : "◐"}</i>
+                    <span className={t.gut ? "ende-pille" : "ende-klein"}>{t.was}</span>
+                  </li>
+                ))}
+              </ul>
+              {typeof abschluss?.gedankenbild === "string" && (
+                <p className="abschluss-bild">
+                  <b>Gedankenbild</b> <Text text={abschluss.gedankenbild} />
+                </p>
+              )}
+            </section>
+          )}
+          {memory.length > 0 && (
+            <section className="ende-teil">
+              <h3>Merken</h3>
+              <ul className="ende-karten">
+                {memory.map(({ text, keep }, i) => (
+                  <li key={i} data-nimm={keep ? "" : undefined}>
+                    <button type="button" className="ende-haken" role="checkbox" aria-checked={keep} aria-label={`Merkpunkt ${i + 1} behalten`} title="Behalten"
+                      onClick={() => setMemory(memory.map((m, j) => j === i ? { ...m, keep: !m.keep } : m))} />
+                    <textarea aria-label={`Merkpunkt ${i + 1}`} rows={2} required disabled={!keep} value={text}
+                      onChange={(e) => setMemory(memory.map((m, j) => j === i ? { ...m, text: e.target.value } : m))} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {cards.length > 0 && (
+            <section className="ende-teil">
+              <h3>
+                <SymbolBild name="kopieren" /> {cards.length} {cards.length === 1 ? "Karte" : "Karten"} vorgeschlagen <code>{gewaehlt} gewählt</code>
+                <button type="button" className="ende-alle" onClick={() => setCards(cards.map((k) => ({ ...k, keep: !alle })))}>
+                  {alle ? "Keine auswählen" : "Alle auswählen"}
+                </button>
+              </h3>
+              <ul className="ende-karten">
+                {cards.map(({ art, frage, loesung, warum, keep }, i) => (
+                  <li key={i} data-nimm={keep ? "" : undefined}>
+                    <button type="button" className="ende-haken" role="checkbox" aria-checked={keep} aria-label={`Karte ${i + 1} behalten`} title={art === "mc" ? "Auswahlkarte anlegen" : "Formelkarte anlegen"}
+                      onClick={() => setCards(cards.map((k, j) => j === i ? { ...k, keep: !k.keep } : k))} />
+                    <button type="button" className="ende-karte-text" aria-expanded={offen === i} title="Karte ansehen" onClick={() => setOffen(offen === i ? null : i)}>
+                      <Text text={frage} />
+                    </button>
+                    {offen === i && (
+                      <div className="ende-rueck">
+                        <label>
+                          Frage
+                          <textarea aria-label={`Frage der Karte ${i + 1}`} rows={art === "mc" ? 5 : 2} required value={frage}
+                            onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, frage: e.target.value } : k))} />
+                        </label>
+                        <label>
+                          Lösung
+                          <textarea aria-label={`Lösung der Karte ${i + 1}`} rows={2} required value={loesung}
+                            onChange={(e) => setCards(cards.map((k, j) => j === i ? { ...k, loesung: e.target.value } : k))} />
+                        </label>
+                        {warum && <p><Text text={warum} /></p>}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {formulas.length > 0 && (
+            <section className="ende-teil">
+              <h3><SymbolBild name="formel" /> Formeln</h3>
+              <ul className="ende-karten">
+                {formulas.map(({ formel, marke }, i) => (
+                  <li key={formel} className="ende-formel">
+                    <div><Text text={formel} /></div>
+                    <select aria-label={`Einstufung der Formel ${i + 1}`} value={marke}
+                      onChange={(e) => setFormulas(formulas.map((f, j) => j === i ? { ...f, marke: e.target.value as FormelMarke } : f))}>
+                      {Object.entries(MARK_LABELS).map(([wert, t]) => <option key={wert} value={wert}>{t}</option>)}
+                    </select>
+                    <p><Text text={proposal.formeln[i].warum} /></p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </fieldset>
+        {error && <p className="fehler klein" role="alert">{error}</p>}
+        <footer className="ende-fuss">
+          {/* The whole board of this session, tidied; the window comes back when the map is off. */}
+          <button type="button" disabled={saving} title="Das ganze Whiteboard als Übersicht" onClick={() => void raeumeAuf(board).catch((e) => setError(String(e)))}>
+            Zur Übersicht
+          </button>
+          <button type="submit" className="primaer" disabled={saving}>
+            Weiter
+          </button>
+        </footer>
+      </form>
+    </Dialog>
   );
 }
 
