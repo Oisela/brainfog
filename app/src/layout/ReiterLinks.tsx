@@ -20,6 +20,7 @@ if (gemerkt) setzeBreite(gemerkt);
 
 const PIN_KEY = "lern.verlauf.pins";
 const SORT_KEY = "lern.verlauf.nachCortex";
+const ALT_KEY = "lern.verlauf.altZuerst";
 
 /**
  * Proposal (8. 12., concept „geführt“): the places to learn stand on the left instead of in the
@@ -53,9 +54,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
     // A broken entry counts as no pins.
   }
   const nachCortex = lies(SORT_KEY) === "1";
+  const altZuerst = lies(ALT_KEY) === "1";
   if (!an) return null;
   const anfrage = suche.trim().toLowerCase();
-  const treffer = verlauf.filter((w) => !anfrage || w.titel.toLowerCase().includes(anfrage));
+  const treffer = (altZuerst ? [...verlauf].reverse() : verlauf).filter((w) => !anfrage || w.titel.toLowerCase().includes(anfrage));
   const fest = treffer.filter((w) => pins.includes(w.id));
   // Without a search only the newest few: the rail is no archive.
   const rest = treffer.filter((w) => !pins.includes(w.id)).slice(0, anfrage || nachCortex ? undefined : 12);
@@ -81,9 +83,28 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       />
       <div className="reiter-verlauf-kopf">
         <h2 className="reiter-verlauf-titel">Verlauf</h2>
-        <button type="button" aria-pressed={nachCortex} title="Nach Cortex sortieren" onClick={() => merke(SORT_KEY, nachCortex ? "" : "1")}>
-          Cortex
-        </button>
+        {/* One sign for sorting, filtering and grouping (8. 12.); the choices fold out below it. */}
+        <details className="reiter-sort">
+          <summary aria-label="Sortieren und gruppieren" title="Sortieren und gruppieren">
+            <SymbolBild name="inhalt" />
+          </summary>
+          <div className="reiter-sort-wahl">
+            <span>Sortieren</span>
+            <button type="button" aria-pressed={!altZuerst} onClick={() => merke(ALT_KEY, "")}>
+              Neu zuerst
+            </button>
+            <button type="button" aria-pressed={altZuerst} onClick={() => merke(ALT_KEY, "1")}>
+              Alt zuerst
+            </button>
+            <span>Gruppieren</span>
+            <button type="button" aria-pressed={!nachCortex} onClick={() => merke(SORT_KEY, "")}>
+              Keine
+            </button>
+            <button type="button" aria-pressed={nachCortex} onClick={() => merke(SORT_KEY, "1")}>
+              Nach Cortex
+            </button>
+          </div>
+        </details>
       </div>
       <input type="search" className="reiter-suche" placeholder="⌕ Suchen" aria-label="Im Verlauf suchen" value={suche} onChange={(e) => setSuche(e.target.value)} />
       <div className="reiter-verlauf">

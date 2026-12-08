@@ -293,3 +293,55 @@
 .reiter-unten .reiter-ort[aria-current="page"] {
   color: var(--accent);
 }
+/* Sorting and grouping of the history behind one sign. */
+.reiter-sort {
+  position: relative;
+}
+.reiter-sort > summary {
+  list-style: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-xs);
+  color: var(--muted);
+  cursor: pointer;
+}
+.reiter-sort > summary::-webkit-details-marker {
+  display: none;
+}
+.reiter-sort > summary:hover,
+.reiter-sort[open] > summary {
+  color: var(--ink);
+  background: var(--faint);
+}
+.reiter-sort-wahl {
+  position: absolute;
+  top: calc(100% + var(--s1));
+  right: 0;
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 9.5rem;
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+}
+.reiter-sort-wahl > span {
+  margin-top: var(--s1);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.reiter-verlauf-kopf .reiter-sort-wahl button {
+  justify-content: flex-start;
+  padding: 2px var(--s2);
+  border: 0;
+  font-size: var(--t-sm);
+  text-align: left;
+}
+.reiter-sort-wahl button[aria-pressed="true"] {
+  color: var(--accent);
+}
