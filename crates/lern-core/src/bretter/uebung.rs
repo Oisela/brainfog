@@ -1767,6 +1767,9 @@ pub fn ansatz_bewerten(
     let satz = ansatz_text(satz)?;
     let (s, t) = begonnen(&l)?;
     if !stimmt {
+        if let Some(a) = vermerk::daneben(vault, brett, &l, &seit, jetzt)? {
+            return Ok(a);
+        }
         let weiter = naechste_stufe(vault, brett, &l, &seit, Some(satz), jetzt)?;
         return Ok(format!(
             "Sein Anfang trägt so nicht: Sag in einem Satz ehrlich, woran es hakt, ohne den \
@@ -3180,6 +3183,17 @@ pub struct TeilaufgabeStand {
     pub fertig: bool,
     /// His explanation (`wb_erklaeren`): `ohne_korrektur`, `mit_korrektur`, `uebersprungen`.
     pub erklaeren: Option<String>,
+    /// NO9: wrong starts before any help (`daneben`).
+    pub daneben: u64,
+    /// NO9: miscalculations pointed at (`rechenfehler`).
+    pub rechenfehler: u64,
+    /// NO9: prepared lines the tutor replaced at a hang-up (`ersetzt`).
+    pub ersetzt: u64,
+    /// NO9: he put off the script offered (`skriptum_spaeter`), an open point for the close.
+    pub skriptum_spaeter: bool,
+    /// NO9: the close's word per part: done, start alone at the first go, no help, no line
+    /// replaced, no uncovering click, no Zeitdruck. A miscalculation he fixed himself does not count.
+    pub allein: bool,
 }
 
 /// The state of every part of the exercise on `brett`, in the order of the plan.
@@ -3208,19 +3222,36 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
                 e.and_then(|e| e.get(k).and_then(Value::as_str).map(str::to_string))
             };
             let fertig = log.iter().any(|e| hier(&e, "wb_teilaufgabe"));
+            let taten = |was: &str| {
+                log.iter()
+                    .filter(|e| hier(e, "wb_uebung") && tat(e) == Some(was))
+                    .count() as u64
+            };
+            let urteil = wort(ansatz, "urteil");
+            let hilfe = ansatz.and_then(|e| e["hilfe"].as_u64()).unwrap_or(0);
+            let zeitdruck =
+                wort(ansatz, "grund").as_deref() == Some("zeitdruck") || taten("zeitdruck") > 0;
+            let ersetzt = taten("ersetzt");
             alle.push(TeilaufgabeStand {
                 schritt: s,
                 teil: t,
                 name: punkt_name(&l, s, t),
                 jetzt: !l.fertig && l.bei == Some((s, t)) && !fertig,
-                ansatz: wort(ansatz, "urteil"),
-                hilfe: ansatz.and_then(|e| e["hilfe"].as_u64()).unwrap_or(0),
-                zeitdruck: wort(ansatz, "grund").as_deref() == Some("zeitdruck")
-                    || log
-                        .iter()
-                        .any(|e| hier(&e, "wb_uebung") && tat(e) == Some("zeitdruck")),
+                allein: fertig
+                    && urteil.as_deref() == Some("allein")
+                    && taten("daneben") == 0
+                    && taten("hilfe") == 0
+                    && ersetzt == 0
+                    && !zeitdruck,
+                ansatz: urteil,
+                hilfe,
+                zeitdruck,
                 fertig,
                 erklaeren: wort(log.iter().rev().find(|e| hier(e, "wb_erklaeren")), "urteil"),
+                daneben: taten("daneben"),
+                rechenfehler: taten("rechenfehler"),
+                ersetzt,
+                skriptum_spaeter: taten("skriptum_spaeter") > 0,
             });
         }
     }
@@ -3229,6 +3260,8 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
 
 pub mod blatt;
 pub mod loesung;
+pub mod vermerk;
+pub use vermerk::{rechenfehler, skriptum_spaeter};
 
 #[cfg(test)]
 mod tests;

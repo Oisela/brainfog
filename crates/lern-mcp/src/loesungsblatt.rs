@@ -169,8 +169,13 @@ impl Werkzeuge {
         if !e["stufe"].is_null() && stufe.is_none() {
             return Err("Fehler: `stufe` ist 1 bis 4.".into());
         }
+        let spaeter = e["spaeter"].as_bool() == Some(true);
+        if spaeter && stufe.is_some() {
+            return Err("Fehler: `spaeter` schiebt das Skriptum auf, ohne `stufe`.".into());
+        }
         let auftrag =
             self.uebung_schreiben("uebung_hilfe", "sitzungen", &brett, w, || match stufe {
+                _ if spaeter => uebung::skriptum_spaeter(&self.vault, &brett, jetzt()),
                 Some(s) => uebung::hilfe_waehlen(&self.vault, &brett, s, jetzt()),
                 None => uebung::hilfe(&self.vault, &brett, jetzt()),
             })?;
@@ -192,6 +197,17 @@ impl Werkzeuge {
         let auftrag = self.uebung_schreiben("uebung_zeitdruck", "sitzungen", &brett, w, || {
             uebung::zeitdruck(&self.vault, &brett, jetzt())
         })?;
+        auftrag_antwort(auftrag)
+    }
+
+    /// His result is off (NO9): the first of his lines that parts from the prepared sheet.
+    pub fn uebung_rechenfehler(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let brett = self.uebung_brett(e)?;
+        let formeln: Vec<String> = feld(e, "formeln")?.ok_or("Fehler: `formeln` fehlt.")?;
+        let auftrag =
+            self.uebung_schreiben("uebung_rechenfehler", "sitzungen", &brett, w, || {
+                uebung::rechenfehler(&self.vault, &brett, &formeln, jetzt())
+            })?;
         auftrag_antwort(auftrag)
     }
 

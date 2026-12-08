@@ -937,6 +937,7 @@ impl TutorKasten {
             "uebung_hilfe" => w.uebung_hilfe(e, &wunsch),
             "uebung_theorie" => w.uebung_theorie(e, &wunsch),
             "uebung_zeitdruck" => w.uebung_zeitdruck(e, &wunsch),
+            "uebung_rechenfehler" => w.uebung_rechenfehler(e, &wunsch),
             "uebung_erklaeren" => w.uebung_erklaeren(e, &wunsch),
             "loesungsblatt_hinweis" => w.loesungsblatt_hinweis(e, &wunsch),
             "kette_bewerten" => w.kette_bewerten(e, &wunsch),
@@ -1155,6 +1156,7 @@ impl TutorKasten {
             | "uebung_hilfe"
             | "uebung_theorie"
             | "uebung_zeitdruck"
+            | "uebung_rechenfehler"
             | "uebung_erklaeren"
             | "loesungsblatt_hinweis"
             | "kette_bewerten"

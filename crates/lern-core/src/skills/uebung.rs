@@ -265,8 +265,21 @@ fn schema_uebung_hilfe() -> Value {
         "properties": {
             "brett": brett_der_uebung(),
             "stufe": {"type": "integer", "minimum": 1, "maximum": 4, "description": "nur wenn er eine nennt: 1 Skriptum, 2 Theorie zur ganzen Aufgabe, 3 Leitfrage, 4 erster Schritt; ohne: die nächste"},
+            "spaeter": {"type": "boolean", "description": "nur wenn der Auftrag das Skriptum anbietet und er „später“ sagt: kein Hilfeschritt, offener Punkt für den Abschluss"},
             "trocken": trocken(),
         },
+    })
+}
+
+fn schema_uebung_rechenfehler() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "brett": brett_der_uebung(),
+            "formeln": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 40, "description": "seine Zeilen in seiner Reihenfolge, je eine Formel `$…$`"},
+            "trocken": trocken(),
+        },
+        "required": ["formeln"],
     })
 }
 
@@ -457,6 +470,14 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         beschreibung: "Nur auf sein Wort „Zeitdruck“, nie selbst vorschlagen: die ganze Lösung \
                        der Aufgabe jetzt, wird gezählt. Antwort: dein Auftrag.",
         schema: schema_nur_brett,
+    },
+    Werkzeug {
+        name: "uebung_rechenfehler",
+        klasse: Klasse::Stunde,
+        beschreibung: "Stimmt sein Ergebnis nicht: seine Zeilen als `formeln`. Das Programm \
+                       vergleicht sie mit der vorbereiteten Lösung und nennt die erste Zeile, \
+                       die abweicht. Zeig nur auf sie; rechne nicht vor, deck nichts auf.",
+        schema: schema_uebung_rechenfehler,
     },
     Werkzeug {
         name: "uebung_erklaeren",
