@@ -71,8 +71,12 @@ pub fn skriptum_spaeter(
 }
 
 /// Index in `zeilen` of the first line where his formulas part from the sheet: the line after
-/// the last one his formulas matched, in his order. `None` when every formula of his matches.
+/// the last one his formulas matched, in his order. `None` when every formula of his matches,
+/// and on a part without lines, where there is nothing to point at.
 pub(super) fn erste_abweichung(zeilen: &[&Zeile], seine: &[String]) -> Option<usize> {
+    if zeilen.is_empty() {
+        return None;
+    }
     let mut nach = 0;
     for f in seine.iter().filter(|f| !f.trim().is_empty()) {
         match zeilen[nach.min(zeilen.len())..]
@@ -109,6 +113,11 @@ pub fn rechenfehler(
         ));
     };
     let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+    if zeilen.is_empty() {
+        return Err(abgelehnt(
+            "Das Lösungsblatt hat zu dieser Teilaufgabe keine Zeile: prüf seine Zeilen selbst.",
+        ));
+    }
     let punkt = punkt_name(&l, s, t);
     let Some(i) = erste_abweichung(&zeilen, formeln) else {
         return Ok(format!(

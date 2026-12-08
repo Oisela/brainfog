@@ -3282,4 +3282,6 @@ fn the_first_deviation_follows_his_order() {
     assert_eq!(f(&["$a = b$", "$x$"]), Some(3));
     // Back to a line before the last match is a deviation too.
     assert_eq!(f(&["$c = d$", "$a = b$"]), Some(4));
+    // A part without lines: nothing to point at, no index out of bounds.
+    assert_eq!(vermerk::erste_abweichung(&[], &["$x$".to_string()]), None);
 }
