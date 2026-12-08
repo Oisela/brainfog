@@ -152,7 +152,10 @@ export function Wahl<T extends string>({
             checked={w === wert}
             onChange={() => onWahl(w)}
           />
-          <Text text={text} />
+          {/* One span, so the chip's flex box does not split text and formulas into items and drop the spaces between them (T6m). */}
+          <span>
+            <Text text={text} />
+          </span>
         </label>
       ))}
     </fieldset>
@@ -728,6 +731,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       <Dialog
       className="lektion-fenster"
       label="Lektion erstellen"
+      groesseMerken="lektion"
       onSchliessen={ablegen}
       versteckt={klein}
       portal

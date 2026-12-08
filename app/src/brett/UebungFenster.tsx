@@ -154,7 +154,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const teile = fertig?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
 
   return (
-    <Dialog className="lektion-fenster" label="Übung starten" onSchliessen={ablegen} versteckt={klein} portal>
+    <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} versteckt={klein} portal>
       <header className="lektion-kopf">
         <h2>Übung starten</h2>
         <div className="auswahl uebung-modus" role="group" aria-label="Art der Übung">
