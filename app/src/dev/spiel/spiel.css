@@ -135,12 +135,6 @@
   align-self: flex-start;
   margin-top: var(--s1);
 }
-@media (prefers-reduced-motion: reduce) {
-  .spiel-marke[data-art="wartet"],
-  .spiel-dreht {
-    animation: none;
-  }
-}
 
 /* The played tiles: one column from top to bottom, each tile about as tall as the page. */
 .spiel-kacheln {
@@ -264,12 +258,6 @@
 .spiel-bild .spiel-recht {
   stroke: var(--accent);
   stroke-width: 1.5;
-}
-@media (prefers-reduced-motion: reduce) {
-  .spiel-kachel {
-    animation: none;
-    transition: none;
-  }
 }
 .spiel-inhalt {
   padding: var(--s3);

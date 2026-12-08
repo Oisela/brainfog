@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { whiteboardsListe } from "../brett/api";
+import { whiteboardLoeschen, whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
 import { SymbolBild } from "../design/SymbolBild";
@@ -21,6 +21,7 @@ if (gemerkt) setzeBreite(gemerkt);
 const PIN_KEY = "lern.verlauf.pins";
 const SORT_KEY = "lern.verlauf.nachCortex";
 const ALT_KEY = "lern.verlauf.altZuerst";
+const ZU_KEY = "lern.reiter.zu";
 
 /**
  * Proposal (8. 12., concept „geführt“): the places to learn stand on the left instead of in the
@@ -47,6 +48,14 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
     neu((n) => n + 1);
   };
   const [suche, setSuche] = useState("");
+  // Right click on an entry: pin or delete; deleting asks once more in the same menu.
+  const [menue, setMenue] = useState<{ w: Whiteboard; x: number; y: number; sicher?: boolean } | null>(null);
+  useEffect(() => {
+    if (!menue) return;
+    const zu = () => setMenue(null);
+    window.addEventListener("pointerdown", zu);
+    return () => window.removeEventListener("pointerdown", zu);
+  }, [menue]);
   let pins: string[] = [];
   try {
     pins = JSON.parse(lies(PIN_KEY) ?? "[]");
@@ -55,7 +64,27 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
+  const zu = lies(ZU_KEY) === "1";
+  const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
   if (!an) return null;
+  const orte = (
+    <div className="reiter-unten">
+      {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (
+        <button key={o.id} type="button" className="reiter-ort" title={o.titel} aria-label={o.titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+          {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
+        </button>
+      ))}
+    </div>
+  );
+  if (zu)
+    return (
+      <nav className="reiter-links reiter-zu" aria-label="Verlauf">
+        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(ZU_KEY, "")}>
+          <SymbolBild name="ausklappen" />
+        </button>
+        {orte}
+      </nav>
+    );
   const anfrage = suche.trim().toLowerCase();
   const treffer = (altZuerst ? [...verlauf].reverse() : verlauf).filter((w) => !anfrage || w.titel.toLowerCase().includes(anfrage));
   const fest = treffer.filter((w) => pins.includes(w.id));
@@ -105,6 +134,9 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
             </button>
           </div>
         </details>
+        <button type="button" className="reiter-klapp" aria-expanded aria-label="Verlauf einklappen" title="Verlauf einklappen" onClick={() => merke(ZU_KEY, "1")}>
+          <SymbolBild name="einklappen" />
+        </button>
       </div>
       <input type="search" className="reiter-suche" placeholder="⌕ Suchen" aria-label="Im Verlauf suchen" value={suche} onChange={(e) => setSuche(e.target.value)} />
       <div className="reiter-verlauf">
@@ -119,6 +151,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                     type="button"
                     className="reiter-verlauf-eintrag"
                     title={w.titel}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenue({ w, x: e.clientX, y: e.clientY });
+                    }}
                     onClick={() => {
                       tutorBrett.setze({ art: "brett", brett: w.id, titel: w.titel });
                       onWaehle("tutor");
@@ -132,9 +168,9 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                     aria-pressed={pins.includes(w.id)}
                     aria-label={pins.includes(w.id) ? `${w.titel} lösen` : `${w.titel} anpinnen`}
                     title={pins.includes(w.id) ? "Lösen" : "Anpinnen"}
-                    onClick={() => merke(PIN_KEY, JSON.stringify(pins.includes(w.id) ? pins.filter((p) => p !== w.id) : [...pins, w.id]))}
+                    onClick={() => pinne(w.id)}
                   >
-                    {pins.includes(w.id) ? "★" : "☆"}
+                    <SymbolBild name="pin" />
                   </button>
                 </li>
               ))}
@@ -142,14 +178,37 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           </section>
         ))}
       </div>
-      {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
-      <div className="reiter-unten">
-        {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (
-          <button key={o.id} type="button" className="reiter-ort" title={o.titel} aria-label={o.titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
-            {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
+      {menue && (
+        <div className="reiter-menue" role="menu" style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              pinne(menue.w.id);
+              setMenue(null);
+            }}
+          >
+            <SymbolBild name="pin" /> {pins.includes(menue.w.id) ? "Lösen" : "Anpinnen"}
           </button>
-        ))}
-      </div>
+          <button
+            type="button"
+            role="menuitem"
+            data-gefahr={menue.sicher || undefined}
+            onClick={() => {
+              if (!menue.sicher) return setMenue({ ...menue, sicher: true });
+              const id = menue.w.id;
+              setMenue(null);
+              void whiteboardLoeschen(id)
+                .then(() => setVerlauf((l) => l.filter((w) => w.id !== id)))
+                .catch(() => {});
+            }}
+          >
+            <SymbolBild name="papierkorb" /> {menue.sicher ? "Wirklich löschen?" : "Löschen"}
+          </button>
+        </div>
+      )}
+      {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
+      {orte}
     </nav>
   );
 }

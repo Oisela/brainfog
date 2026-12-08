@@ -275,6 +275,7 @@ const FORMEN = {
   ausschnitt: <path d="M6 2.5V14h11.5M2.5 6H14v11.5" />,
   ordner: <path d="M3 6v8.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-6.2L8.3 4.5H4A1 1 0 0 0 3 6Z" />,
   seitenwechsel: <path d="M4 7h12m-3-3 3 3-3 3M16 13H4m3-3-3 3 3 3" />,
+  pin: <path d="M7.5 3.5h5l-.7 5 2.7 2.5v1.5h-9V11l2.7-2.5ZM10 12.5v4.5" />,
   schliessen: <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />,
   oeffnen: <path d="M11.5 3.5h5v5M16.5 3.5 9.5 10.5M14.5 11.5V15.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h4" />,
 } satisfies Record<string, ReactNode>;
