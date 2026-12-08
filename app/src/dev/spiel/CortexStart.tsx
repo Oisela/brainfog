@@ -30,6 +30,8 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
   // He corrects the tutor's find: which files are old exams, their year, who set them.
   const [alteNamen, setAlteNamen] = useState(() => dateien.filter((d) => d.art === "altpruefung").map((d) => d.name));
   const [jahre, setJahre] = useState<Record<string, string>>({});
+  const [nurAufgaben, setNurAufgaben] = useState<Record<string, string>>({});
+  const [anmerkung, setAnmerkung] = useState<Record<string, string>>({});
   const alte = dateien.filter((d) => alteNamen.includes(d.name));
   const [vonWem, setVonWem] = useState<Record<string, string>>(() => Object.fromEntries(alte.map((d, i) => [d.name, i === 0 ? "gleicher Prof" : "weiß nicht"])));
   const [wichtig, setWichtig] = useState(() => dateien.filter((d) => d.art !== "folien").map((d) => d.name));
@@ -146,7 +148,7 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
           <h3>
             <SymbolBild name="aufgaben" /> Altprüfungen <code>{alte.length} gefunden</code>
           </h3>
-          <p className="klein gedaempft">Vom gleichen Prof und neu zählt am meisten. Der Tutor rät, du stellst richtig: Jahr, von wem, und ob es überhaupt eine Altprüfung ist.</p>
+          <p className="klein gedaempft">Vom gleichen Prof und neu zählt am meisten. Der Tutor rät, du stellst richtig: Jahr, von wem, ob es überhaupt eine ist, nur einzelne Aufgaben, und was daran anders ist.</p>
           {alte.length === 0 && <p className="klein">In diesem Ordner hat der Tutor keine Altprüfung erkannt. Du kannst später welche dazulegen.</p>}
           <ul className="ende-karten cortex-start-liste">
             {alte.map((d) => (
@@ -159,6 +161,10 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
                   </button>
                 </span>
                 {chips(["gleicher Prof", "anderer Prof", "weiß nicht"], vonWem[d.name] ?? "weiß nicht", (w) => setVonWem({ ...vonWem, [d.name]: w }))}
+                <span className="cortex-start-genauer">
+                  <input aria-label={`Nur diese Aufgaben aus ${d.name}`} placeholder="alle Aufgaben, oder z. B. 2, 4" value={nurAufgaben[d.name] ?? ""} onChange={(e) => setNurAufgaben({ ...nurAufgaben, [d.name]: e.target.value })} />
+                  <input aria-label={`Anmerkung zu ${d.name}`} placeholder="Anmerkung, z. B. anderer Stil" value={anmerkung[d.name] ?? ""} onChange={(e) => setAnmerkung({ ...anmerkung, [d.name]: e.target.value })} />
+                </span>
               </li>
             ))}
           </ul>
