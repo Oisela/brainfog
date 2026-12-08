@@ -312,24 +312,25 @@ fn go_makes_a_new_named_whiteboard_and_weiter_walks_the_dots() {
         a.contains("dabei: Elektrostatik.pdf (Kapitel 2, Gaußsches Gesetz)"),
         "{a}"
     );
+    // T6k: „Weiter“ lays a whole tile, all its parts in one order, never part by part.
     assert!(
-        a.contains("Schritt 1 von 3: „Fluss durch eine Fläche“, Teil 1 von 2"),
+        a.contains(
+            "Schritt 1 von 3: „Fluss durch eine Fläche“, als eine ganze Kachel mit allen Teilen: \
+             „Was Fluss heißt“, „Fluss einer Punktladung“."
+        ),
         "{a}"
     );
+    assert!(a.contains("Leg den ganzen Abschnitt auf einmal hin"), "{a}");
     assert!(a.contains("Stil: normale Sprache"), "{a}");
     // K7b: the questions at the start came in the window before Go, the tutor asks none again.
     assert!(!a.contains("einstieg_festhalten"), "{a}");
-    assert_eq!(punkte(&v), "oo. . ..");
-    assert!(weiter(&v, &b.kopf.id, um())
-        .unwrap()
-        .contains("Teil 2 von 2"));
-    assert_eq!(punkte(&v), "oxo . ..");
+    assert_eq!(punkte(&v), "ooo . ..");
     let a = weiter(&v, &b.kopf.id, um()).unwrap();
     assert!(a.contains("Schritt 2 von 3: „Das Gesetz“."), "{a}");
     assert_eq!(punkte(&v), "xxx o ..");
     assert!(weiter(&v, &b.kopf.id, um())
         .unwrap()
-        .contains("Teil 1 von 1"));
+        .contains("als eine ganze Kachel mit allen Teilen: „Feld außen“"));
     assert_eq!(punkte(&v), "xxx x oo");
     // Test point 9: the end of a lesson leads into the close, not into one more sentence.
     let ende = weiter(&v, &b.kopf.id, um()).unwrap();
@@ -397,6 +398,51 @@ fn every_step_names_its_sources_to_read_and_to_show() {
     }
 }
 
+/// T6k: he closed the script; the lesson goes on without it, the core does not open it again and
+/// the order shows it only where a place or a figure helps. Open again, it goes along as before.
+#[test]
+fn a_closed_script_stays_closed_and_the_lesson_goes_on() {
+    let (_d, _dr, v, vid) = vault();
+    let skript = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf");
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![skript.clone()],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let gezeigt = || buehne::befehle_nach(&v, None).unwrap().len();
+    let pdf = |offen: bool| {
+        let z = buehne::Zustand {
+            ansicht: "tutor".into(),
+            pdf: offen.then(|| buehne::PdfStelle {
+                datei: skript.clone(),
+                seite: 12,
+                markierung: None,
+            }),
+            ..Default::default()
+        };
+        buehne::zustand_schreiben(&v, &z, um()).unwrap();
+    };
+    // No state of the app yet: the script goes along as before.
+    weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(gezeigt(), 1);
+
+    pdf(false);
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a.contains("Die PDF hat er geschlossen"), "{a}");
+    assert!(!a.contains("Rechts"), "{a}");
+    assert!(!a.contains("`zeige_pdf` mit `quelle`"), "{a}");
+    assert_eq!(gezeigt(), 1, "not opened again");
+
+    pdf(true);
+    let a = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(!a.contains("geschlossen"), "{a}");
+    assert!(a.contains("Rechts steht Elektrostatik.pdf schon"), "{a}");
+    assert_eq!(gezeigt(), 2);
+}
+
 /// Nachbesserung 1, M2: a round that failed is asked again for the same dot; nothing is written,
 /// the bar stays where it is.
 #[test]
@@ -424,7 +470,7 @@ fn again_gives_the_order_of_the_current_dot_and_writes_nothing() {
     assert_eq!(stand(&v, &b.kopf.id).unwrap(), st);
     let zweiter = weiter(&v, &b.kopf.id, um()).unwrap();
     assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), zweiter);
-    for _ in 0..3 {
+    for _ in 0..2 {
         weiter(&v, &b.kopf.id, um()).unwrap();
     }
     assert!(stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
@@ -824,7 +870,7 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
         "sent already: {erster}"
     );
     assert_eq!(nochmal(&v, &b.kopf.id).unwrap(), erster);
-    for _ in 0..3 {
+    for _ in 0..2 {
         weiter(&v, &b.kopf.id, um()).unwrap();
     }
     let seiten: Vec<u64> = protokoll::lesen(&v, Some(&b.kopf.id))
@@ -836,7 +882,7 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
             e["quelle"]["seite"].as_u64().unwrap()
         })
         .collect();
-    assert_eq!(seiten, [12, 12, 12, 13]);
+    assert_eq!(seiten, [12, 12, 13]);
     let gezeigt: Vec<(u32, Option<String>)> = buehne::befehle_nach(&v, None)
         .unwrap()
         .into_iter()
@@ -847,8 +893,8 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
             andere => panic!("{andere:?}"),
         })
         .collect();
-    // Weiter, again, then three more: each one at its page, the fitting line framed.
-    assert_eq!(gezeigt.len(), 5);
+    // Weiter, again, then two more (T6k: whole tiles): each one at its page, the fitting line framed.
+    assert_eq!(gezeigt.len(), 4);
     assert_eq!(
         gezeigt[0],
         (
@@ -857,7 +903,7 @@ fn the_script_goes_along_at_the_page_of_each_dot_and_the_block_gets_its_source()
         )
     );
     assert_eq!(
-        gezeigt[4],
+        gezeigt[3],
         (
             13,
             Some("Gaußsches Gesetz in Integralform, Beispiel Kugel".into())
@@ -1499,7 +1545,7 @@ fn plan_proposal_keeps_old_lesson_until_accepted() {
     // Proposal rejected (not accepted): old lesson is still running and `weiter` advances it.
     assert!(!stand(&v, &b.kopf.id).unwrap().unwrap().fertig);
     let weiter_alt = weiter(&v, &b.kopf.id, um()).unwrap();
-    assert!(weiter_alt.contains("Schritt 1 von 3"), "{weiter_alt}");
+    assert!(weiter_alt.contains("Schritt 2 von 3"), "{weiter_alt}");
 
     // Proposal accepted: `plan_frei` ends the old lesson cleanly and `weiter` starts step 1.
     let neu = plan_frei(&v, &b.kopf.id, vorschlag, um()).unwrap();
@@ -2199,10 +2245,9 @@ fn each_step_knows_the_tiles_laid_while_it_ran() {
     let vorher = lege(0);
     let leer = stand(&v, &brett).unwrap().unwrap();
     assert!(leer.schritte.iter().all(|s| s.kacheln.is_empty()));
-    // Step 1 has two parts: both its tiles belong to it.
+    // Step 1 is one dot with its two parts (T6k): both tiles laid while it ran belong to it.
     weiter(&v, &brett, spaeter(1)).unwrap();
     let eins = lege(2);
-    weiter(&v, &brett, spaeter(3)).unwrap();
     let zwei = lege(4);
     weiter(&v, &brett, spaeter(5)).unwrap();
     let drei = lege(6);
@@ -3198,7 +3243,6 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
     assert_eq!(weg(1).platz, [10.0, 63.0, 96.0, 54.0]);
 
     // Step 2 has no section: the first tile of its first block is the main tile.
-    weiter(&v, &brett, spaeter(4)).unwrap();
     weiter(&v, &brett, spaeter(5)).unwrap();
     let rechnung = |id: &str, y: i32| {
         json!({"art": "rechnung", "id": id, "x": 10, "y": y,
@@ -3320,7 +3364,6 @@ fn zwischen_moves_tiles_atomically_and_requires_an_explicit_drawing() {
     );
     weiter(&v, &brett, spaeter(1)).unwrap();
     lege(2, rechnung(&a, 5), None);
-    weiter(&v, &brett, spaeter(3)).unwrap();
     weiter(&v, &brett, spaeter(4)).unwrap();
     lege(5, rechnung(&bb, 63), None);
 
@@ -3479,8 +3522,8 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
     };
     let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
     let brett = b.kopf.id.clone();
-    // Through to the end: (0,0), (0,1), (1), (2,0), end.
-    for _ in 0..5 {
+    // Through to the end, one whole tile each (T6k): 0, 1, 2, end.
+    for _ in 0..4 {
         weiter(&v, &brett, um()).unwrap();
     }
     assert!(stand(&v, &brett).unwrap().unwrap().fertig);
@@ -3529,7 +3572,7 @@ fn a_finished_lesson_runs_again_from_any_tile_by_menu_or_words() {
     );
     let a = nochmal(&v, &brett).unwrap();
     assert!(
-        a.starts_with("Schritt 3 von 3: „Beispiel Kugel“, Teil 1 von 1"),
+        a.starts_with("Schritt 3 von 3: „Beispiel Kugel“, als eine ganze Kachel"),
         "{a}"
     );
     // Another sentence goes to the tutor; a tile that is not there is refused with the count.
@@ -3930,7 +3973,7 @@ fn stand_of_a_long_lesson_is_fast_enough() {
         )
         .unwrap();
     }
-    for _ in 0..40 {
+    for _ in 0..20 {
         weiter(&v, &brett, um()).unwrap();
     }
     stand(&v, &brett).unwrap().unwrap();

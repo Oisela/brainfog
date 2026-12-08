@@ -58,7 +58,7 @@ pub fn ab_punkt(
                     ))
                 },
             )?),
-            (None, true) => s.teile.first().map(|_| 0),
+            (None, true) => super::erster_teil(&l, b.nummer - 1),
             (None, false) => s.teile.len().checked_sub(1),
         };
     if let Some(t) = teil {

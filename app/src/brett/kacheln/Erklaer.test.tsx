@@ -9,6 +9,8 @@ import { Bruecke } from "../../applet/bruecke";
 import type { AppletHandle } from "../../applet/AppletRahmen";
 import { abKachel, abspiel, befehleFuer, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
 import { chat } from "../chat";
+import { lesezeit } from "../block";
+import { tempo } from "../tempo";
 import { LektionFenster } from "../LektionFenster";
 import { ProbeLaeufer, TafelKarte } from "./Erklaer";
 import type { ErklaerAbschnitt } from "../../../../typen/ErklaerAbschnitt";
@@ -396,20 +398,30 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
   const befehleAn = () => gesendet.filter((n) => n.typ === "befehl").map((n) => n.befehl);
 
   it("lays the tile of each section, says each sentence and sends its commands; no model until the end", async () => {
-    abspiel.beginne("B", abschnitte);
-    await act(async () => planWeiter("B"));
-    // Kachel 1 lies on the board as an explanation tile, right of nothing.
-    expect(elemente).toEqual([{ art: "tafel", id: expect.any(String), ziel: TAFEL, x: 0, y: 0, b: 96, h: 54 }]);
-    expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
-    // The tile mounts and signs on: it gets where the Drehbuch stands.
-    await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
-    await warte();
-    expect(befehleAn()).toEqual([{ schritt: 1 }]);
-    await act(async () => planWeiter("B"));
-    expect(chat.zustand().satz).toBe("Das setzen wir ein.");
-    expect(befehleAn().slice(1)).toEqual([{ weg: "fluechtig" }, { zeige: { art: "pfeil", teil: "q", nach: "zeile2" } }]);
-    await act(async () => planWeiter("B"));
-    expect(befehleAn().at(-1)).toEqual({ regler: { name: "lambda", wert: 2 } });
+    vi.useFakeTimers();
+    try {
+      abspiel.beginne("B", abschnitte);
+      await act(async () => planWeiter("B"));
+      // Kachel 1 lies on the board as an explanation tile, right of nothing.
+      expect(elemente).toEqual([{ art: "tafel", id: expect.any(String), ziel: TAFEL, x: 0, y: 0, b: 96, h: 54 }]);
+      expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+      // The tile mounts and signs on: it gets where the Drehbuch stands.
+      await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(befehleAn()).toEqual([{ schritt: 1 }]);
+      // T6k: one „Weiter“ is the whole tile: each sentence follows once the one before is said.
+      await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Eine Linie mit Ladung.", tempo.wert())));
+      expect(chat.zustand().satz).toBe("Das setzen wir ein.");
+      expect(befehleAn().slice(1)).toEqual([{ weg: "fluechtig" }, { zeige: { art: "pfeil", teil: "q", nach: "zeile2" } }]);
+      await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Das setzen wir ein.", tempo.wert())));
+      expect(befehleAn().at(-1)).toEqual({ regler: { name: "lambda", wert: 2 } });
+      // The tile is through: it waits for „Weiter“, nothing more comes by itself.
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(chat.zustand().satz).toBe("Doppelt so viel.");
+      expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
     // Next section: Hans leaves tile 1, tile 2 to its right.
     await act(async () => planWeiter("B"));
     expect(befehleAn().at(-1)).toEqual({ maus: false });
@@ -421,6 +433,20 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     befehle.tutor_lektion_weiter = () => ({ text: "Zusammenfassung.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
     await act(async () => planWeiter("B"));
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
+  });
+
+  it("T6k: „Weiter“ while a tile plays shows it whole at once and lays the next one", async () => {
+    abspiel.beginne("B", abschnitte);
+    await act(async () => planWeiter("B"));
+    await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
+    await warte();
+    expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+    await act(async () => planWeiter("B"));
+    // Tile 1 stands at its last line (step and slider), then Hans leaves it for tile 2.
+    expect(befehleAn().slice(1)).toEqual([{ schritt: 1 }, { regler: { name: "lambda", wert: 2 } }, { maus: false }]);
+    expect(elemente[1]).toMatchObject({ ziel: TAFEL2 });
+    expect(chat.zustand().satz).toBe("Der Zylinder.");
+    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
   });
 
   it("KW3: a lesson taken up again plays its sections without the model, from the tile he chose", async () => {
@@ -467,8 +493,8 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
   it("a step without a section is the model's, asked for that dot without moving on", async () => {
     naechster = [0, 1];
     abspiel.beginne("B", [abschnitte[0]]);
+    // One „Weiter“ plays the whole section (T6k); the next one is the step without a section.
     await act(async () => planWeiter("B"));
-    for (let i = 0; i < 2; i++) await act(async () => planWeiter("B"));
     befehle.tutor_lektion_weiter = () => ({ text: "Schritt zwei.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
     await act(async () => planWeiter("B"));
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: true })]);
