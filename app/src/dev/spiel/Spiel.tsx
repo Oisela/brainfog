@@ -17,7 +17,7 @@ import "./spiel.css";
 
 // One app in dev (8. 12.): the new layout and the new start windows are set, without a switch.
 // At module load, so a hot reload sets them as well.
-if (import.meta.env.DEV) {
+if (import.meta.env.DEV && import.meta.env.MODE !== "test") {
   waehleVariante("reiter", 1);
   waehleVariante("teil", 1);
 }
