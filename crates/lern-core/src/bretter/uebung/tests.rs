@@ -2728,6 +2728,9 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     assert!(p.hauptkachel.is_none());
     assert_eq!(p.platz[1], blatt_kiste[1]);
     assert!(p.platz[0] > blatt_kiste[0] + blatt_kiste[2]);
+    // T6d: no other tile of the core lands in that room (a „Merksatz“ lay in a1's frame).
+    let frei = plan::freigehalten(&v, brett).unwrap();
+    assert!(frei.iter().any(|l| l.kiste == p.platz), "{frei:?}");
     let mut nummern = Vec::new();
     let mut kacheln: Vec<String> = Vec::new();
     for t in ["Idee", "Gleichung"] {
@@ -2790,6 +2793,10 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     assert!(w
         .iter()
         .all(|p| p.weg.as_ref().unwrap().hauptkachel.is_some()));
+    assert!(
+        plan::freigehalten(&v, brett).unwrap().is_empty(),
+        "both laid, no room kept"
+    );
     // The plan of the exercise carries it for the app.
     let st = plan::stand(&v, brett).unwrap().unwrap();
     assert_eq!(st.theorie, w);
