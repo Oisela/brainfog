@@ -909,3 +909,7 @@ body > .spiel-plan,
 .spiel-karte-ganz {
   margin-left: 26px;
 }
+/* 8. 12.: the old variant switches („frage: 1 2“ …) read like my questions; the choices are made, so they are out of the bar. */
+.testvault-rahmen:has(.reiter-links) .varianten-leiste {
+  display: none;
+}
