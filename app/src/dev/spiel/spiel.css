@@ -43,3 +43,8 @@
 .spiel-offen {
   color: var(--due);
 }
+.spiel-dahinter {
+  flex-basis: 100%;
+  font-weight: 400;
+  opacity: 0.9;
+}

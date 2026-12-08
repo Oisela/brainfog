@@ -39,6 +39,11 @@ export function SpielLeiste() {
             Beenden
           </button>
           <span className="spiel-hinweis">{schritte[s.schritt].hinweis}</span>
+          {schritte[s.schritt].dahinter && (
+            <span className="spiel-dahinter">
+              <strong>Dahinter läuft:</strong> {schritte[s.schritt].dahinter!.join(" · ")}
+            </span>
+          )}
         </>
       )}
     </div>
