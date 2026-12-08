@@ -3038,7 +3038,7 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
     Ok((l, s, t))
 }
 
-/// „Ich erkläre sie“ (0.8.21 K2, test point 14, Feynman for exercises): the order to listen to
+/// „Ich erkläre den Schritt selbst“ (0.8.21 K2, test point 14, Feynman for exercises): the order to listen to
 /// him explain the part just done. Writes nothing; [`erklaeren`] logs how it went.
 pub fn erklaeren_auftrag(vault: &Vault, brett: &str) -> Result<String> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;

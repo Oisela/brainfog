@@ -938,7 +938,7 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
   });
 });
 
-describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rechts", () => {
+describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt, das Blatt rechts", () => {
   const schritt = (teil = 0) => ({ art: "wb_schritt", plan: "P1", schritt: 0, teil });
   const fertig = (teil = 0) => ({ art: "wb_teilaufgabe", plan: "P1", schritt: 0, teil });
   const erklaert = (urteil: string, teil = 0) => ({ art: "wb_erklaeren", plan: "P1", schritt: 0, teil, urteil });
@@ -982,12 +982,12 @@ describe("0.8.21, A2b: „Ich erkläre sie“, zurück zum Blatt, das Blatt rech
     expect(zuErklaeren([{ ...fertig(), plan: "P0" }], s)).toBeNull();
   });
 
-  it("test point 14: after a part „Ich erkläre sie“ comes first, the next question waits; it is a round with the core's order", async () => {
+  it("test point 14: after a part „Ich erkläre den Schritt selbst“ comes first, the next question waits; it is a round with the core's order", async () => {
     befehle.tutor_uebung_erklaeren = () => ergebnis("Erklär los, ich höre zu.");
     await zeige([schritt(), fertig(), schritt(1)]);
-    expect(knoepfe()).toEqual(["Ich erkläre sie", "Überspringen ›", "Theorie"]);
-    expect(knopf("Ich erkläre sie").className).toContain("primaer");
-    await klick("Ich erkläre sie");
+    expect(knoepfe()).toEqual(["Ich erkläre den Schritt selbst", "Überspringen ›", "Theorie"]);
+    expect(knopf("Ich erkläre den Schritt selbst").className).toContain("primaer");
+    await klick("Ich erkläre den Schritt selbst");
     expect(aufrufe("tutor_uebung_erklaeren")[0]).toMatchObject({ brett: "B1", kontext: { brett: { id: "B1" } } });
     // While he explains, the offer is gone and the next part's question is back.
     expect(knoepfe()).toEqual(["Ansatz sagen", "Hilfe", "▾", "Überspringen ›", "Theorie"]);
