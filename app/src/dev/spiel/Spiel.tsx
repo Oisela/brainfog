@@ -256,7 +256,10 @@ export function SpielWirkung() {
   const an = s !== null;
   const vorher = useRef<string | null>(null);
   // One app (8. 12.): in dev the places stand on the left with the history, without a switch.
-  useEffect(() => waehleVariante("reiter", 1), []);
+  useEffect(() => {
+    waehleVariante("reiter", 1);
+    waehleVariante("teil", 1);
+  }, []);
   useEffect(() => {
     if (!an) return;
     // The concept has the tutor as a column on the right on every page.
@@ -278,7 +281,7 @@ export function SpielWirkung() {
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
     // The start window is the real one of the app, not a played copy.
-    const start = schritt.fenster === "start" ? lektionFenster.oeffne({ cortex: null, was: "Polarisation durch Reflexion", seite: "start" }) : null;
+    const start = schritt.fenster === "start" ? lektionFenster.oeffne({ cortex: null, seite: "quellen" }) : schritt.fenster === "start-uebung" ? lektionFenster.oeffne({ cortex: null, uebung: true }) : null;
     chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
     return () => void (start && lektionFenster.schliesse(start));
   }, [s]);
@@ -294,7 +297,10 @@ export function SpielWirkung() {
         schritt?.symbole &&
         createPortal(
           <span className="spiel-marken">
-            {schritt.symbole.map(([art, text], i) => (
+            {schritt.symbole.map(([art, ganz], i) => {
+              // The mark carries only the name; where it stands shows in the plan below it.
+              const [text, wo] = ganz.split(" · ");
+              return (
               <span key={i} className="spiel-marke-platz">
                 <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => setOffen(offen === i ? null : i)}>
                   {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : "●"} {text}
@@ -302,6 +308,7 @@ export function SpielWirkung() {
                 {offen === i && (
                   <div className="spiel-plan" role="dialog" aria-label={text}>
                     <strong>{text}</strong>
+                    {wo && <p>{wo}</p>}
                     <p className="spiel-gut">✓ Quellen gelesen</p>
                     <p className="spiel-gut">✓ Cortex gefragt: was kann er schon</p>
                     <p>{art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : "✓"} Fragen an dich vorbereiten</p>
@@ -311,12 +318,13 @@ export function SpielWirkung() {
                   </div>
                 )}
               </span>
-            ))}
+              );
+            })}
           </span>,
           platz,
         )}
       <SpielInfo />
-      {schritt?.fenster && schritt.fenster !== "start" && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} />}
+      {schritt?.fenster && !schritt.fenster.startsWith("start") && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} />}
     </>
   );
 }

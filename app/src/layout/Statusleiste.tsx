@@ -53,6 +53,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               type="button"
               className="kopf-punkt"
               data-art={art}
+              data-name={`${lauf.was} ${i + 1}`}
               title={text}
               aria-label={text}
               onClick={zeige(lauf.key)}

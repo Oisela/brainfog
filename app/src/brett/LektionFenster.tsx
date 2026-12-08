@@ -886,7 +886,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />
               <fieldset className="lektion-wahl">
-                <legend>Modell</legend>
+                <legend>{ohneTeil ? "Lektionsmodell" : "Modell"}</legend>
                 <LektionModellwahl wert={modell} onWahl={setModell} />
               </fieldset>
             </>

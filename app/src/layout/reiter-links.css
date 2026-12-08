@@ -213,3 +213,48 @@
 .varianten-leiste > [aria-label="Varianten reiter"] {
   display: none;
 }
+.varianten-leiste > [aria-label="Varianten teil"] {
+  display: none;
+}
+/* The real dot of a preparation as the same square mark as in the walk-throughs: its name, a
+   turning sign while it runs; where it stands shows in its window. */
+.shell:has(> .reiter-links) button.kopf-punkt[data-name] {
+  width: auto;
+  height: auto;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 0;
+}
+.shell:has(> .reiter-links) button.kopf-punkt[data-name]::after {
+  content: attr(data-name);
+  z-index: auto;
+  position: static;
+  border: 0;
+  opacity: 1;
+  transform: none;
+  animation: none;
+  font-size: var(--t-sm);
+}
+.shell:has(> .reiter-links) button.kopf-punkt[data-name][data-art="laeuft"]::before {
+  content: "";
+  position: static;
+  opacity: 1;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spiel-dreh 1s linear infinite;
+}
+.shell:has(> .reiter-links) button.kopf-punkt[data-name][data-art="bereit"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.shell:has(> .reiter-links) button.kopf-punkt[data-name][data-art="wartet"] {
+  border-color: var(--due);
+  color: var(--due);
+}
