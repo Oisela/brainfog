@@ -557,7 +557,10 @@ export function SpielWirkung() {
   const lassNah = () => {
     weg.current = window.setTimeout(() => setNah(null), 250);
   };
-  useEffect(() => setOffen(null), [s]);
+  useEffect(() => {
+    setOffen(null);
+    setNah(null);
+  }, [s]);
   return (
     <>
       {/* In the real header (Statusleiste), played: one square mark for each thing in the background,
