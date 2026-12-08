@@ -133,6 +133,7 @@ mod echt {
     pub fn teste_ausgang() -> Result<(), String> {
         let w = Wiedergabe::oeffne()?;
         w.gib(&testton(w.rate()));
+        w.freigeben();
         let frist = Instant::now() + Duration::from_secs(3);
         while w.uebrig() > 0 && Instant::now() < frist {
             std::thread::sleep(Duration::from_millis(20));

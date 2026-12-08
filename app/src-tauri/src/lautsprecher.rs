@@ -4,6 +4,7 @@
 //! silence.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,7 +20,11 @@ const KEIN_LAUTSPRECHER: &str =
 pub const VORPUFFER_MS: u64 = 180;
 
 struct Puffer {
+    roh: VecDeque<f32>,
     samples: VecDeque<f32>,
+    rate: u32,
+    strecker: lern_sprache::strecken::Strecker,
+    tempo: Option<Arc<AtomicU32>>,
     vorpuffer: usize,
     spielt: bool,
     freigegeben: bool,
@@ -31,15 +36,90 @@ struct Puffer {
 
 impl Puffer {
     fn neu(rate: u32) -> Self {
+        Self::mit_tempo_quelle(rate, None)
+    }
+
+    #[cfg(test)]
+    fn mit_tempo(rate: u32, tempo: Arc<AtomicU32>) -> Self {
+        Self::mit_tempo_quelle(rate, Some(tempo))
+    }
+
+    fn mit_tempo_quelle(rate: u32, tempo: Option<Arc<AtomicU32>>) -> Self {
         let vorpuffer = ((u64::from(rate) * VORPUFFER_MS) / 1000) as usize;
         Self {
+            roh: VecDeque::new(),
             samples: VecDeque::new(),
+            rate,
+            strecker: lern_sprache::strecken::Strecker::neu(rate),
+            tempo,
             vorpuffer,
             spielt: false,
             freigegeben: false,
             pausiert: false,
             unterlaeufe: 0,
             unterlauf_samples: 0,
+        }
+    }
+
+    fn setze_rate(&mut self, rate: u32) {
+        self.rate = rate;
+        self.vorpuffer = ((u64::from(rate) * VORPUFFER_MS) / 1000) as usize;
+        self.strecker = lern_sprache::strecken::Strecker::neu(rate);
+    }
+
+    fn aktuelles_tempo(&self) -> f64 {
+        let t = match &self.tempo {
+            Some(quelle) => f64::from(f32::from_bits(quelle.load(Ordering::Acquire))),
+            None => crate::live::sprech_tempo(),
+        };
+        if t.is_finite() {
+            t.clamp(0.25, 4.0)
+        } else {
+            1.0
+        }
+    }
+
+    fn gib(&mut self, pcm: &[f32]) {
+        self.freigegeben = false;
+        self.roh.extend(pcm);
+    }
+
+    /// Remaining output samples at the current tempo.
+    fn uebrig(&self) -> usize {
+        let roh = ((self.roh.len() as f64) / self.aktuelles_tempo()).ceil() as usize;
+        self.samples.len() + roh
+    }
+
+    fn still(&mut self) {
+        self.roh.clear();
+        self.samples.clear();
+        self.strecker = lern_sprache::strecken::Strecker::neu(self.rate);
+        self.spielt = false;
+        self.freigegeben = false;
+        self.pausiert = false;
+    }
+
+    /// Pulls and stretches only enough raw audio for the device buffer right now, so a tempo
+    /// change reaches the speakers within one callback instead of waiting for pre-stretched audio.
+    fn strecke_bis(&mut self, gebraucht: usize) {
+        let tempo = self.aktuelles_tempo();
+        let mindest = ((u64::from(self.rate) / 100) as usize).max(16);
+        while self.samples.len() < gebraucht {
+            if !self.roh.is_empty() {
+                let fehlt = gebraucht - self.samples.len();
+                let schritt = ((fehlt as f64 * tempo).ceil() as usize)
+                    .max(mindest)
+                    .min(self.roh.len());
+                let stueck: Vec<f32> = self.roh.drain(..schritt).collect();
+                let aus = self.strecker.schiebe(&stueck, tempo);
+                self.samples.extend(aus);
+            } else {
+                if self.freigegeben {
+                    let rest = self.strecker.beende(tempo);
+                    self.samples.extend(rest);
+                }
+                break;
+            }
         }
     }
 }
@@ -165,16 +245,20 @@ fn fuelle<T: SizedSample + FromSample<f32>>(daten: &mut [T], kanaele: usize, q: 
         daten.fill(T::from_sample(0.0));
         return;
     }
+    let bereit = p.samples.len() + p.roh.len();
     if !p.spielt {
-        if !p.samples.is_empty() && (p.samples.len() >= p.vorpuffer || p.freigegeben) {
+        if bereit > 0 && (bereit >= p.vorpuffer || p.freigegeben) {
             p.spielt = true;
         } else {
             daten.fill(T::from_sample(0.0));
             return;
         }
     }
+    let schritt = kanaele.max(1);
+    let gebraucht = daten.len().div_ceil(schritt);
+    p.strecke_bis(gebraucht);
     let mut fehlend = 0u64;
-    for frame in daten.chunks_mut(kanaele.max(1)) {
+    for frame in daten.chunks_mut(schritt) {
         match p.samples.pop_front() {
             Some(s) => frame.fill(T::from_sample(s)),
             None => {
@@ -216,10 +300,7 @@ fn oeffne_geraet(q: &Warteschlange) -> Result<(cpal::Stream, u32), String> {
     let satz = |e: cpal::Error| format!("Der Lautsprecher ließ sich nicht öffnen: {e}");
     let ausgang = geraet.default_output_config().map_err(satz)?;
     let rate = ausgang.sample_rate();
-    {
-        let mut p = sperre(q);
-        p.vorpuffer = ((u64::from(rate) * VORPUFFER_MS) / 1000) as usize;
-    }
+    sperre(q).setze_rate(rate);
     let konfig = ausgang.config();
     let strom = match ausgang.sample_format() {
         SampleFormat::F32 => baue::<f32>(&geraet, konfig, Arc::clone(q)),
@@ -285,9 +366,7 @@ impl Wiedergabe {
         if pcm.is_empty() {
             return;
         }
-        let mut p = sperre(&self.q);
-        p.freigegeben = false;
-        p.samples.extend(pcm);
+        sperre(&self.q).gib(pcm);
     }
 
     /// Signals that no more chunks are expected for the current sentence so short clips play out
@@ -296,18 +375,14 @@ impl Wiedergabe {
         sperre(&self.q).freigegeben = true;
     }
 
-    /// Samples queued and not yet taken by the device.
+    /// Estimated remaining output samples at the current tempo.
     pub fn uebrig(&self) -> usize {
-        sperre(&self.q).samples.len()
+        sperre(&self.q).uebrig()
     }
 
     /// Stops at once: what is queued is dropped, a pause ends with it.
     pub fn still(&self) {
-        let mut p = sperre(&self.q);
-        p.samples.clear();
-        p.spielt = false;
-        p.freigegeben = false;
-        p.pausiert = false;
+        sperre(&self.q).still();
     }
 
     /// Holds the voice where it is, or lets it go on from there (VP1).
@@ -330,6 +405,80 @@ impl Wiedergabe {
         let mut p = sperre(&self.q);
         p.unterlaeufe = 0;
         p.unterlauf_samples = 0;
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TestAusgabe {
+    q: Warteschlange,
+    rate: u32,
+    tempo: Arc<AtomicU32>,
+}
+
+#[cfg(test)]
+impl TestAusgabe {
+    pub(crate) fn neu(rate: u32, anfangs_tempo: f64) -> Self {
+        let tempo = Arc::new(AtomicU32::new(
+            (anfangs_tempo.clamp(0.25, 4.0) as f32).to_bits(),
+        ));
+        let p = Puffer::mit_tempo(rate, Arc::clone(&tempo));
+        Self {
+            q: Arc::new(Mutex::new(p)),
+            rate,
+            tempo,
+        }
+    }
+
+    pub(crate) fn ohne_vorpuffer(self) -> Self {
+        sperre(&self.q).vorpuffer = 0;
+        self
+    }
+
+    pub(crate) fn setze_tempo(&self, wert: f64) {
+        self.tempo
+            .store((wert.clamp(0.25, 4.0) as f32).to_bits(), Ordering::Release);
+    }
+
+    pub(crate) fn tempo(&self) -> f64 {
+        f64::from(f32::from_bits(self.tempo.load(Ordering::Acquire)))
+    }
+
+    pub(crate) fn pausiere(&self, an: bool) {
+        sperre(&self.q).pausiert = an;
+    }
+
+    pub(crate) fn spielt(&self) -> bool {
+        sperre(&self.q).spielt
+    }
+
+    pub(crate) fn spiele_frames(&self, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames];
+        fuelle(&mut out, 1, &self.q);
+        out
+    }
+}
+
+#[cfg(test)]
+impl crate::live::Ausgabe for TestAusgabe {
+    fn gib(&self, pcm: &[f32]) {
+        if !pcm.is_empty() {
+            sperre(&self.q).gib(pcm);
+        }
+    }
+    fn freigeben(&self) {
+        sperre(&self.q).freigegeben = true;
+    }
+    fn uebrig(&self) -> usize {
+        sperre(&self.q).uebrig()
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn still(&self) {
+        sperre(&self.q).still();
+    }
+    fn pausiert(&self) -> bool {
+        sperre(&self.q).pausiert
     }
 }
 
@@ -441,5 +590,79 @@ mod tests {
         assert_eq!(out6, [0.2, 0.3, 0.4, 0.5, 0.0, 0.0]);
         assert_eq!(sperre(&q).unterlaeufe, 1);
         assert_eq!(sperre(&q).unterlauf_samples, 2);
+    }
+
+    #[test]
+    fn mid_sentence_speedup_takes_effect_on_already_queued_audio() {
+        let out = TestAusgabe::neu(16_000, 1.0).ohne_vorpuffer();
+        let ton: Vec<f32> = (0..32_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+        crate::live::Ausgabe::gib(&out, &ton);
+        crate::live::Ausgabe::freigeben(&out);
+
+        for _ in 0..50 {
+            let chunk = out.spiele_frames(160);
+            assert!(chunk.iter().any(|s| s.abs() > 0.1));
+        }
+        assert_eq!(crate::live::Ausgabe::uebrig(&out), 24_000);
+
+        out.setze_tempo(2.0);
+        let uebrig_nachher = crate::live::Ausgabe::uebrig(&out);
+        assert!(
+            (11_500..=12_500).contains(&uebrig_nachher),
+            "remaining duration should halve immediately: {uebrig_nachher}"
+        );
+
+        let mut gesamt = 0usize;
+        let mut spitze = 0.0f32;
+        while crate::live::Ausgabe::uebrig(&out) > 0 || out.spielt() {
+            let chunk = out.spiele_frames(160);
+            for s in &chunk {
+                spitze = spitze.max(s.abs());
+            }
+            gesamt += chunk.len();
+            assert!(gesamt < 30_000, "queue did not drain: {gesamt}");
+        }
+        assert!(
+            (10_500..=13_500).contains(&gesamt),
+            "expected ~12_000 frames after 2x switch, got {gesamt}"
+        );
+        assert!(spitze > 0.2, "audio turned silent: {spitze}");
+    }
+
+    #[test]
+    fn mid_sentence_slowdown_stretches_queued_audio_and_keeps_place_across_pause() {
+        let out = TestAusgabe::neu(16_000, 1.0).ohne_vorpuffer();
+        let ton: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+        crate::live::Ausgabe::gib(&out, &ton);
+        crate::live::Ausgabe::freigeben(&out);
+
+        for _ in 0..20 {
+            out.spiele_frames(160);
+        }
+        assert_eq!(crate::live::Ausgabe::uebrig(&out), 12_800);
+
+        out.pausiere(true);
+        out.setze_tempo(0.5);
+        for _ in 0..5 {
+            assert_eq!(out.spiele_frames(160), vec![0.0; 160]);
+        }
+        assert_eq!(crate::live::Ausgabe::uebrig(&out), 25_600);
+        out.pausiere(false);
+
+        let mut gesamt = 0usize;
+        let mut spitze = 0.0f32;
+        while crate::live::Ausgabe::uebrig(&out) > 0 || out.spielt() {
+            let chunk = out.spiele_frames(160);
+            for s in &chunk {
+                spitze = spitze.max(s.abs());
+            }
+            gesamt += chunk.len();
+            assert!(gesamt < 40_000, "queue did not drain: {gesamt}");
+        }
+        assert!(
+            (23_500..=27_500).contains(&gesamt),
+            "expected ~25_600 frames after 0.5x switch, got {gesamt}"
+        );
+        assert!(spitze > 0.2, "audio turned silent: {spitze}");
     }
 }
