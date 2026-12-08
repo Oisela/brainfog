@@ -1,4 +1,31 @@
 {
+  "0.8.29": [
+    {
+      "id": "uebung-modellwahl",
+      "titel": "Übung wie die Lektion",
+      "satz": "Die Übung hat jetzt die Modellwahl der Lektion, Theorie kommt immer als Kachel, und unter Zeitdruck geht ein Zeiger das Lösungsblatt Zeile für Zeile durch."
+    },
+    {
+      "id": "lektion-weiter",
+      "titel": "Lektion: „Weiter“ legt eine ganze Kachel",
+      "satz": "„Weiter“ legt immer eine ganze Kachel, die Lektion läuft auch ohne offenes PDF, und fehlt ein Zwischenschritt, fügt der Tutor ihn als Kachel ein."
+    },
+    {
+      "id": "lektion-brett",
+      "titel": "Aufgeräumtes Lektion-Brett",
+      "satz": "Kacheln überlappen nicht mehr, kommende Kacheln sind grau, und der Kopf jeder Kachel zeigt ihren Titel."
+    },
+    {
+      "id": "vorbereitung-zeigt",
+      "titel": "Vorbereitung zeigt, was läuft",
+      "satz": "Beim Erstellen einer Lektion liest die App alle gewählten Seiten, zeigt, was gerade läuft, und warnt mit dem Modellnamen, wenn etwas hängt."
+    },
+    {
+      "id": "leiste-oben",
+      "titel": "Neue Leiste oben",
+      "satz": "Oben zeigt eine Leiste mit Punkten, wie weit Lektion und Übung sind; ein Rechtsklick öffnet ein Menü, und die Übung läuft am Whiteboard mit Lösungsblatt."
+    }
+  ],
   "0.8.28": [
     {
       "id": "vorlesung-aufnehmen",
