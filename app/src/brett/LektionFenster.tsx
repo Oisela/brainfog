@@ -19,6 +19,7 @@ import { tauriBrettApi } from "./api";
 import { tutorWartet } from "./wartet";
 import { halten } from "./halten";
 import { tutorBrett } from "./seite";
+import { useVariante } from "../dev/Variante";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
 import { explorerApi } from "../explorer/api";
@@ -526,6 +527,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       (wahlen[datei]?.bereiche ?? []).map((b) => ({ datei, ...b })),
     ),
   };
+  const ohneTeil = useVariante("teil", 2, ["wie bisher", "ohne bei PDF"]) === 1;
   const pdfs = (liste ?? []).filter((q) => gewaehlt.has(q.datei) && /\.pdf$/i.test(q.pfad));
   const gewaehltNamen = (liste ?? [])
     .filter((q) => gewaehlt.has(q.datei))
@@ -827,6 +829,9 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   </ul>
                 </details>
               )}
+              {/* With a PDF ticked the part is chosen on the next page (chapters, pages). */}
+              {(!ohneTeil || pdfs.length === 0) && (
+                <>
               <label className="lektion-titel" htmlFor="lektion-was">
                 Welcher Teil? (leer = alles)
               </label>
@@ -838,6 +843,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 placeholder="Kapitel 2, Gaußsches Gesetz"
                 onChange={(e) => setWas(e.target.value)}
               />
+                </>
+              )}
             </>
           )}
           {seite === 1 && (

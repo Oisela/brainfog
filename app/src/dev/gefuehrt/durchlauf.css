@@ -466,3 +466,30 @@
 .gf-tu > .fix + h4 + * {
   margin-top: auto;
 }
+
+/* Version numbers of a tile, top right in its title. */
+.gf .ka h5 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.gf .ver {
+  display: inline-flex;
+  gap: 4px;
+}
+.gf .ver span {
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--b);
+  border-radius: 999px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.55;
+}
+.gf .ver .an {
+  opacity: 1;
+  font-weight: 600;
+}
+.gf .ab {
+  margin: 4px 0;
+}
