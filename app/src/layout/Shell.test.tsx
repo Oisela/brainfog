@@ -39,6 +39,9 @@ describe("address #einstellungen/<seite>", () => {
   beforeEach(() => {
     tafelReiter.leere();
     localStorage.clear();
+    // A wide window: the rail starts open from 1280 px on (happy-dom is 1024 px wide).
+    const echt = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((q: string) => (q.includes("max-width: 1279px") ? ({ matches: false, media: q } as MediaQueryList) : echt(q)));
     // The last view of an older version was "Eingang", the last settings page "Darstellung".
     localStorage.setItem("lern.ansicht", "eingang");
     localStorage.setItem(SEITE_KEY, "darstellung");
@@ -48,6 +51,7 @@ describe("address #einstellungen/<seite>", () => {
     root = createRoot(ziel);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     ziel.remove();
     history.replaceState(null, "", "/");

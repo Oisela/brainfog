@@ -21,6 +21,8 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
   const onWaehle = vi.fn();
 
   beforeEach(() => {
+    // happy-dom's window is 1024 px wide; the rail starts open from 1280 px on.
+    vi.spyOn(window, "matchMedia").mockImplementation((q: string) => ({ matches: false, media: q }) as MediaQueryList);
     localStorage.clear();
     onWaehle.mockClear();
     liste.mockResolvedValue([tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")]);
@@ -29,6 +31,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     root = createRoot(ziel);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     ziel.remove();
   });
@@ -70,6 +73,14 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     await zeige("dateien");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
     await zeige("heute");
+    await act(async () => knopf("Verlauf ausklappen").click());
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+  });
+
+  it("starts folded on a narrow window until he opens it", async () => {
+    vi.mocked(window.matchMedia).mockImplementation((q: string) => ({ matches: q.includes("max-width"), media: q }) as MediaQueryList);
+    await zeige("heute");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await act(async () => knopf("Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
   });

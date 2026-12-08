@@ -64,7 +64,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const altZuerst = lies(ALT_KEY) === "1";
   // Folded or not is kept per page (8. 12.): in Dateien he may never want the history, on Home always.
   const zuKey = `${ZU_KEY}.${ortVon(aktiv)}`;
-  const zu = lies(zuKey) === "1";
+  // Not set for this page yet: folded on a narrow window, where the rail and the tutor would squeeze
+  // the page between them (1024 px in the geometry check, NO1).
+  const zuWert = lies(zuKey);
+  const zu = zuWert ? zuWert === "1" : typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches;
   const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
   const orte = (
     <div className="reiter-unten">
@@ -87,7 +90,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   if (zu)
     return (
       <nav className="reiter-links reiter-zu" aria-label="Verlauf">
-        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(zuKey, "")}>
+        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(zuKey, "0")}>
           <SymbolBild name="ausklappen" />
         </button>
       </nav>
