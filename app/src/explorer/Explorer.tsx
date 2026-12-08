@@ -21,6 +21,7 @@ import "../notizen/notizen.css";
 import "../ansichten/probepruefung.css";
 import { nochOffen } from "../dev/offen";
 import "./explorer.css";
+import { CortexStart } from "../dev/spiel/CortexStart";
 
 /** A folder or file of one Datei-Vault. */
 interface Ort {
@@ -95,6 +96,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   // The already filed file whose kind is being changed.
   // The right-click menu of a file (7. 12.), like Obsidian's: where it stands and for which file.
   const [kontext, setKontext] = useState<{ vault: string; d: Datei; x: number; y: number } | null>(null);
+  // Dev proposal (8. 12.): the right-click menu of a folder and the played Cortex set-up.
+  const [ordnerMenue, setOrdnerMenue] = useState<{ k: Knoten; istCortex: boolean; x: number; y: number } | null>(null);
+  const [cortexStart, setCortexStart] = useState<Knoten | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
   const gezogen = useRef<{ vault: string; datei: Datei } | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
@@ -174,11 +178,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   // The right-click menu closes on a click outside it, on Esc and on scrolling.
   useEffect(() => {
-    if (!kontext) return;
+    if (!kontext && !ordnerMenue) return;
     const zu = (e: Event) => {
       if (e.type === "keydown" && (e as globalThis.KeyboardEvent).key !== "Escape") return;
       if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".explorer-kontext")) return;
       setKontext(null);
+      setOrdnerMenue(null);
     };
     document.addEventListener("pointerdown", zu, true);
     document.addEventListener("keydown", zu, true);
@@ -188,7 +193,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       document.removeEventListener("keydown", zu, true);
       window.removeEventListener("blur", zu);
     };
-  }, [kontext]);
+  }, [kontext, ordnerMenue]);
 
   // The folder "+" menu closes on a click outside it.
   useEffect(() => {
@@ -395,6 +400,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           data-ablage-vault={vault}
           data-ablage-pfad={k.pfad}
           data-ablage-ziel={ueber === id ? "" : undefined}
+          onContextMenu={(e) => {
+            if (!import.meta.env.DEV) return;
+            e.preventDefault();
+            setOrdnerMenue({ k, istCortex: cortex.includes(k.pfad), x: e.clientX, y: e.clientY });
+          }}
         >
           <button
             className="baum-ordner"
@@ -547,6 +557,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       </li>
     );
   }
+
+  const blaetter = (k: Knoten): { name: string; art?: string | null }[] => (k.kinder ?? []).flatMap((x) => (x.datei ? [{ name: x.name, art: x.datei.art }] : blaetter(x)));
 
   /** The right-click menu of a file (7. 12.): open, lesson, exercise, its kind, and what is to come. */
   function kontextMenue() {
@@ -874,6 +886,25 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <div className="explorer-ziehgriff" aria-label="Breite des Baums anpassen" title="Ziehen, Doppelklick: Standardbreite" {...griff} />
       <div className="explorer-inhalt">{rechts()}</div>
       {kontextMenue()}
+      {ordnerMenue && (
+        <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${ordnerMenue.k.name}`} style={{ left: ordnerMenue.x, top: ordnerMenue.y }}>
+          {ordnerMenue.istCortex ? (
+            <>
+              <button type="button" role="menuitem" onClick={() => { setCortexStart(ordnerMenue.k); setOrdnerMenue(null); }}>
+                <SymbolBild name="gehirn" /> Cortex neu einrichten
+              </button>
+              <button type="button" role="menuitem" className="explorer-kontext-weg" {...nochOffen} onClick={() => setOrdnerMenue(null)}>
+                <SymbolBild name="papierkorb" /> Cortex entfernen
+              </button>
+            </>
+          ) : (
+            <button type="button" role="menuitem" onClick={() => { setCortexStart(ordnerMenue.k); setOrdnerMenue(null); }}>
+              <SymbolBild name="gehirn" /> Zum Cortex machen
+            </button>
+          )}
+        </div>
+      )}
+      {cortexStart && <CortexStart name={cortexStart.name} dateien={blaetter(cortexStart)} onZu={() => setCortexStart(null)} />}
     </div>
   );
 }

@@ -180,6 +180,8 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Bau, Einstellungen und Feedback stehen oben im Kopf, jetzt wirklich nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-orte[aria-label=\"Werkstatt\"]" },
   { art: "Fix", nr: 23, text: "Fenster am Ende der Lektion nach deinem Bild: Kopf mit Ort und „2/3 sitzen“, Kachel-Rückblick, Karten zum Ankreuzen mit „Alle auswählen“, „Im Cortex geändert“ als Kacheln, unten „Morgen …“ mit „Zur Übersicht“ und „Weiter“.", lauf: "Lektion", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
   { art: "Fix", nr: 24, text: "Dasselbe Fenster am Ende der Übung, mit Aufgaben-Rückblick statt Kacheln.", lauf: "Übung", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
+  { art: "Fix", nr: 27, text: "Dateien: Rechtsklick auf einen Ordner zeigt „Zum Cortex machen“ (bei einem Cortex: neu einrichten, entfernen). Danach kommt das Fenster zum Einrichten in drei Schritten: Tutor sieht durch, Fragen an dich, prüfungsrelevant abhaken. Gespielt, es wird nichts angelegt.", lauf: "Lektion", schritt: "Ankommen", klick: 'button[aria-label="Dateien"]', zeig: ".explorer .baum-ordner" },
+  { art: "Fix", nr: 28, text: "Dateien: Zeile unter dem Zeiger bekommt nur noch einen weichen, runden Schimmer statt der eckigen Fläche.", lauf: "Lektion", schritt: "Ankommen", klick: 'button[aria-label="Dateien"]', zeig: ".explorer .baum-zeile" },
 ];
 
 /**

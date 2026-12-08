@@ -1156,3 +1156,55 @@ body > .spiel-plan,
 .dialog.spiel-fenster > * {
   flex-shrink: 0;
 }
+
+/* 8. 12. night: "make this folder a Cortex", the played set-up window. */
+.cortex-start-lauf {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.cortex-start-lauf > li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.cortex-start-lauf > li > i {
+  width: 11px;
+  height: 11px;
+}
+.cortex-start-lauf > li[data-stand="wartet"] {
+  color: var(--muted);
+}
+.cortex-start-lauf > li[data-stand="fertig"] > .symbol {
+  color: var(--ok);
+}
+.cortex-start-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.cortex-start-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.cortex-start-chips > button {
+  border-radius: 999px;
+  padding: 0 var(--s3);
+}
+.cortex-start-chips > button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.cortex-start-liste {
+  max-height: 40vh;
+  overflow: auto;
+}
+.cortex-start-liste > li {
+  padding: var(--s2) var(--s3);
+}
