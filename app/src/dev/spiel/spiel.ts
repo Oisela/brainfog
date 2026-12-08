@@ -1,0 +1,134 @@
+import type { BrettApi } from "../../brett/api";
+import type { ChatFrageDaten } from "../../brett/chat";
+import type { AnsichtId } from "../../layout/ansichten";
+import type { Austausch } from "../../tutor/typen";
+import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import type { BrettStand } from "../../../../typen/BrettStand";
+
+// Dev walk-throughs with the real view (8. 12.): a walk-through is a list of steps, each one says
+// what the real building blocks show (page, board, talk, open question, a window). Nothing is read
+// from or written to a vault. Dev only, never in a release.
+
+export type Fenster = "messen" | "bereit" | "abschluss-lektion" | "abschluss-uebung";
+
+export interface Schritt {
+  name: string;
+  /** One calm line for him: what this step is about. */
+  hinweis: string;
+  ansicht: AnsichtId;
+  brett?: BrettStand;
+  verlauf: Austausch[];
+  frage?: Omit<ChatFrageDaten, "brett">;
+  fenster?: Fenster;
+}
+
+export const SPIEL_BRETT = "spiel-brett";
+
+const t = (frage: string, antwort: string): Austausch => ({ frage, antwort });
+
+/** One tile: a box with its number and title, a text and (if any) a formula inside. */
+function kachel(n: number, titel: string, text: string, formel?: string): BrettLiegend[] {
+  const x = (n - 1) * 78, id = `k${n}`;
+  const teile: BrettLiegend[] = [
+    { art: "kasten", id, wer: "tutor", schritt: n, titel: `${n} · ${titel}`, x, y: 0, b: 70, h: 44 },
+    { art: "text", id: `${id}t`, wer: "tutor", schritt: n, text, x: x + 4, y: 9, b: 62 },
+  ];
+  if (formel) teile.push({ art: "formel", id: `${id}f`, wer: "tutor", schritt: n, formel, farbe: "accent", x: x + 6, y: 28 });
+  return teile;
+}
+
+const brett = (titel: string, ...kacheln: BrettLiegend[][]): BrettStand => {
+  const elemente = kacheln.flat();
+  return { id: SPIEL_BRETT, titel, elemente, fremde: [], verbindungen: [], schritte: [...new Set(elemente.map((e) => e.schritt!))].map((nr) => ({ nr })), gemeldet: [] };
+};
+
+const K1 = kachel(1, "Snellius", "Licht wird an der Grenze gebrochen. Ins dichtere Medium knickt es zum Lot hin.", "$n_1 \\sin\\alpha = n_2 \\sin\\beta$");
+const K2 = kachel(2, "Brewster-Winkel", "Stehen reflektierter und gebrochener Strahl senkrecht aufeinander, fehlt im Reflex der parallele Anteil.", "$\\tan\\theta_B = \\frac{n_2}{n_1}$");
+const K2v3 = kachel(2, "Brewster-Winkel", "Die Dipole im Glas schwingen quer zum gebrochenen Strahl. In ihre eigene Achse strahlen sie nicht. Genau dorthin müsste der Reflex gehen.", "$\\theta_B + \\beta = 90^\\circ$");
+const K3 = kachel(3, "Polarisation", "Beim Brewster-Winkel ist das reflektierte Licht ganz senkrecht zur Einfallsebene polarisiert.");
+const NEBEN: BrettLiegend[] = [
+  { art: "kasten", id: "n1", wer: "tutor", schritt: 2, titel: "Nebenbei · Tangens", x: 78, y: 50, b: 44, h: 26 },
+  { art: "formel", id: "n1f", wer: "tutor", schritt: 2, formel: "$\\tan\\theta = \\frac{\\text{Gegenkathete}}{\\text{Ankathete}}$", x: 82, y: 60 },
+];
+const LEKTION = "Polarisation durch Reflexion";
+
+const A1 = kachel(1, "Aufgabe 3b", "Unpolarisiertes Licht fällt unter 30° aus Luft auf Glas mit n = 1,5. Welcher Anteil wird reflektiert?");
+const A2 = (zeilen: number): BrettLiegend[] => [
+  { art: "kasten", id: "l", wer: "tutor", schritt: 2, titel: "Lösungsblatt", x: 78, y: 0, b: 70, h: 60 },
+  ...[
+    "$\\sin\\beta = \\frac{\\sin 30^\\circ}{1{,}5} \\Rightarrow \\beta \\approx 19{,}5^\\circ$",
+    "$r_s = -\\frac{\\sin(\\alpha-\\beta)}{\\sin(\\alpha+\\beta)} \\approx -0{,}24$",
+    "$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)} \\approx 0{,}16$",
+    "$R = \\tfrac12 (r_s^2 + r_p^2) \\approx 4{,}2\\,\\%$",
+  ]
+    .slice(0, zeilen)
+    .map((formel, i): BrettLiegend => ({ art: "formel", id: `l${i}`, wer: "tutor", schritt: 2, formel, x: 82, y: 10 + i * 12 })),
+];
+const THEORIE: BrettLiegend[] = [
+  { art: "kasten", id: "th", wer: "tutor", schritt: 3, titel: "Theorie · senkrecht und parallel", x: 0, y: 50, b: 70, h: 26 },
+  { art: "text", id: "tht", wer: "tutor", schritt: 3, text: "Senkrecht (s) und parallel (p) meinen die Schwingung des Feldes zur Einfallsebene. Unpolarisiert heißt: je zur Hälfte.", x: 4, y: 59, b: 62 },
+];
+const UEBUNG = "Blatt 7 · Aufgabe 3";
+
+export const DURCHLAEUFE: Record<string, Schritt[]> = {
+  Lektion: [
+    { name: "Ankommen", ansicht: "heute", hinweis: "Du bist auf Home, der Tutor steht rechts und schlägt eins vor. Du kannst auch etwas anderes anklicken.", verlauf: [t("", "Heute steht Optik an: Polarisation durch Reflexion. Soll ich die Lektion vorbereiten?")] },
+    { name: "Messen", ansicht: "heute", hinweis: "Vor dem Bauen prüft ein Helfer kurz nach, was du noch weißt. Im eigenen Fenster, der Chat bleibt frei.", verlauf: [t("", "Heute steht Optik an: Polarisation durch Reflexion. Soll ich die Lektion vorbereiten?"), t("Ja, los.", "Ich bereite vor. Zwei kurze Fragen kommen gleich in einem Fenster.")], fenster: "messen" },
+    { name: "Bereit", ansicht: "heute", hinweis: "Die Lektion ist fertig gebaut. Du bleibst auf Home, bis du „Los“ drückst.", verlauf: [t("Ja, los.", "Ich bereite vor. Zwei kurze Fragen kommen gleich in einem Fenster.")], fenster: "bereit" },
+    { name: "Kachel 1", ansicht: "tutor", hinweis: "Der Tutor zeigt eine Kachel und erklärt sie. Mehr ist nicht zu sehen.", brett: brett(LEKTION, K1), verlauf: [t("", "Wir fangen bei dem an, was du schon kennst: Brechung. Schau auf Kachel 1.")] },
+    { name: "Denkfrage", ansicht: "tutor", hinweis: "Eine Frage, die hinführt. Sie steht fest über dem Feld, du kannst klicken oder sagen.", brett: brett(LEKTION, K1), verlauf: [t("", "Wir fangen bei dem an, was du schon kennst: Brechung. Schau auf Kachel 1.")], frage: { frage: "spiel-f1", text: "Was denkst du: Was passiert mit dem reflektierten Licht, wenn Reflex und gebrochener Strahl genau senkrecht aufeinander stehen?", optionen: [{ text: "Es wird heller" }, { text: "Ein Teil der Schwingung fehlt darin", erklaerung: "Genau. Welcher Teil, zeigt die nächste Kachel." }, { text: "Es verschwindet ganz" }, { text: "Weiß ich nicht" }] } },
+    { name: "Kachel 2", ansicht: "tutor", hinweis: "Die nächste Kachel kommt rechts daneben.", brett: brett(LEKTION, K1, K2), verlauf: [t("Ein Teil der Schwingung fehlt darin.", "Richtige Richtung. Kachel 2 zeigt, welcher Teil und bei welchem Winkel.")] },
+    { name: "Verstehe ich nicht", ansicht: "tutor", hinweis: "Neue Erklärung = neue Version derselben Kachel. Die Nummern oben rechts an der Kachel fehlen noch, die gibt es in der App noch nicht.", brett: brett(LEKTION, K1, K2v3), verlauf: [t("Ich verstehe die Kachel nicht.", "Dann anders, mit den Dipolen im Glas. Das ist jetzt Version 3 von Kachel 2."), t("Jetzt ja.", "Gut, dann bleibt diese Version stehen.")] },
+    { name: "Vorwissen fehlt", ansicht: "tutor", hinweis: "Fehlt etwas von früher, bleibt es als kleine Kachel daneben stehen.", brett: brett(LEKTION, K1, K2v3, NEBEN), verlauf: [t("Warum hier Tangens?", "Das gehört nicht zur Kachel, aber du brauchst es. Ich lege es daneben.")] },
+    { name: "Abschluss", ansicht: "tutor", hinweis: "Ein klarer Schlusspunkt. Der Tutor sieht dasselbe Fenster.", brett: brett(LEKTION, K1, K2v3, NEBEN, K3), verlauf: [t("", "Geschafft. Kachel 2 hat drei Anläufe gebraucht, die hole ich morgen kurz wieder hoch.")], fenster: "abschluss-lektion" },
+  ],
+  Übung: [
+    { name: "Ankommen", ansicht: "heute", hinweis: "Vorbereiten, Messen und Bereit laufen wie bei der Lektion.", verlauf: [t("Die Übung.", "Blatt 7 ist vorbereitet. Wir fangen mit Aufgabe 3b an.")] },
+    { name: "Aufgabe", ansicht: "tutor", hinweis: "Links die Aufgabe, rechts daneben wächst das Lösungsblatt.", brett: brett(UEBUNG, A1), verlauf: [t("", "Lies die Aufgabe. Wie würdest du anfangen?")] },
+    { name: "Ansatz", ansicht: "tutor", hinweis: "Kein Ankreuzen: Du sagst deinen Ansatz, der Tutor gibt nur die Richtung.", brett: brett(UEBUNG, A1, A2(1)), verlauf: [t("Erst den Winkel im Glas, dann Fresnel.", "Richtige Richtung. Der Winkel steht schon auf dem Blatt, rechne weiter.")] },
+    { name: "Hänger", ansicht: "tutor", hinweis: "Hilfe geht direkt ins Lösungsblatt: Der Schritt wird dort ausführlich vorgerechnet.", brett: brett(UEBUNG, A1, A2(3)), verlauf: [t("Bei r_p komme ich nicht weiter.", "Ich rechne den Schritt auf dem Blatt vor. Schau auf die dritte Zeile.")] },
+    { name: "Theorie fehlt", ansicht: "tutor", hinweis: "Der Tutor merkt selbst, dass etwas fehlt, und legt eine kleine Theorie dazu.", brett: brett(UEBUNG, A1, A2(3), THEORIE), verlauf: [t("", "Dir fehlt der Unterschied zwischen senkrecht und parallel. Ich lege eine kurze Theorie darunter.")] },
+    { name: "Erklär es mir", ansicht: "tutor", hinweis: "Am Ende erklärst du die Aufgabe. Der Tutor fragt nach wie ein Mitstudent.", brett: brett(UEBUNG, A1, A2(4), THEORIE), verlauf: [t("", "Fertig gerechnet. Erklär mir die Aufgabe in deinen Worten: Warum zwei Koeffizienten?")], frage: { frage: "spiel-f2", form: "feynman", text: "Erklär mir die Aufgabe in deinen Worten.", optionen: [] } },
+    { name: "Abschluss", ansicht: "tutor", hinweis: "Kurzer Check zu dem, was gehakt hat. Zu jeder Aufgabe bleibt ein schönes Blatt.", brett: brett(UEBUNG, A1, A2(4), THEORIE), verlauf: [t("", "Bei 3b hat Schritt 3 gehakt. Sonst sitzt das Blatt.")], fenster: "abschluss-uebung" },
+  ],
+};
+
+type Stand = { lauf: string; schritt: number } | null;
+let stand: Stand = null;
+const hoerer = new Set<() => void>();
+const brettHoerer = new Set<(s: BrettStand) => void>();
+
+export const spiel = {
+  zustand: (): Stand => stand,
+  abonniere(fn: () => void) {
+    hoerer.add(fn);
+    return () => void hoerer.delete(fn);
+  },
+  schritt: (): Schritt | null => (stand ? DURCHLAEUFE[stand.lauf][stand.schritt] : null),
+  setze(neu: Stand) {
+    if (neu) neu = { lauf: neu.lauf, schritt: Math.max(0, Math.min(neu.schritt, DURCHLAEUFE[neu.lauf].length - 1)) };
+    stand = neu;
+    for (const fn of hoerer) fn();
+    const b = spiel.schritt()?.brett;
+    if (b) for (const fn of brettHoerer) fn(b);
+  },
+};
+
+const LEER: BrettStand = { id: SPIEL_BRETT, titel: "", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+const jetzt = () => spiel.schritt()?.brett ?? LEER;
+
+/** The board of the running step instead of one from the vault. */
+export const spielBrettApi: BrettApi = {
+  liste: async () => [],
+  lesen: async () => jetzt(),
+  anlegen: () => Promise.reject("Im Durchlauf wird nichts angelegt."),
+  // His own strokes and moves are not kept: the step shows what it shows.
+  anhaengen: async () => jetzt(),
+  wache: async () => {},
+  bei: async (fn) => {
+    brettHoerer.add(fn);
+    return () => void brettHoerer.delete(fn);
+  },
+  verlauf: async () => [],
+  beiVerlauf: async () => () => {},
+};

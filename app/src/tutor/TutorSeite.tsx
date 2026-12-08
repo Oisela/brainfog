@@ -17,6 +17,7 @@ import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
+import { SPIEL_BRETT, spielBrettApi } from "../dev/spiel/spiel";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
 import "./tutor-seite.css";
@@ -41,8 +42,10 @@ const WERKZEUGE: { w: Werkzeug; name: string; symbol: SymbolName; tipp?: string 
  * says which tool is taken (`werkzeug`); the board does the work (A4). Only the PDF is pinned: a
  * sidebar the board makes room for (A8, `PdfLeiste`).
  */
-export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
+export function TutorSeite({ api: echteApi = tauriBrettApi }: { api?: BrettApi }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
+  // Dev walk-through (dev/spiel): its board is played, not read from the vault.
+  const api = brett?.brett === SPIEL_BRETT ? spielBrettApi : echteApi;
   useEffect(() => {
     meldeSeite(brett);
     return () => meldeSeite(null);

@@ -1,0 +1,170 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { chat } from "../../brett/chat";
+import { tutorBrett } from "../../brett/seite";
+import { Dialog } from "../../design/Dialog";
+import { schreib } from "../../einstellungen/speicher";
+import { useNavigation } from "../../layout/navigation";
+import { freiSteuerung } from "../../tutor/frei/steuerung";
+import { waehleVariante } from "../Variante";
+import { DURCHLAEUFE, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
+import "./spiel.css";
+
+// Dev walk-throughs with the real view (see spiel.ts): the strip chooses and steps, the shell part
+// hands each step to the real building blocks. Dev only.
+
+/** In the test-vault strip: which walk-through, back and on, and what the step is about. */
+export function SpielLeiste() {
+  const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
+  if (!import.meta.env.DEV) return null;
+  const schritte = s ? DURCHLAEUFE[s.lauf] : [];
+  return (
+    <div className="spiel-leiste" role="group" aria-label="Durchläufe">
+      <span>Durchlauf:</span>
+      {Object.keys(DURCHLAEUFE).map((lauf) => (
+        <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => {
+            // The old drawn click-through would lie over the real view.
+            waehleVariante("durchlauf", 0);
+            spiel.setze({ lauf, schritt: 0 });
+          }}>
+          {lauf}
+        </button>
+      ))}
+      {s && (
+        <>
+          <button type="button" className="varianten-knopf" disabled={s.schritt === 0} onClick={() => spiel.setze({ ...s, schritt: s.schritt - 1 })}>
+            ‹ Zurück
+          </button>
+          <span className="spiel-wo">
+            {s.schritt + 1}/{schritte.length} · {schritte[s.schritt].name}
+          </span>
+          <button type="button" className="varianten-knopf" disabled={s.schritt === schritte.length - 1} onClick={() => spiel.setze({ ...s, schritt: s.schritt + 1 })}>
+            Weiter ›
+          </button>
+          <button type="button" className="varianten-knopf" onClick={() => spiel.setze(null)}>
+            Beenden
+          </button>
+          <span className="spiel-hinweis">{schritte[s.schritt].hinweis}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+const weiter = () => {
+  const s = spiel.zustand();
+  if (s) spiel.setze({ ...s, schritt: s.schritt + 1 });
+};
+
+function Zeile({ gut, name, was }: { gut: boolean; name: string; was: string }) {
+  return (
+    <li>
+      <span className={gut ? "spiel-gut" : "spiel-offen"}>{gut ? "✓" : "◐"}</span> <strong>{name}</strong> <span className="gedaempft">{was}</span>
+    </li>
+  );
+}
+
+/** The windows the app does not have yet, as real dialogs: what stands in them is played. */
+function SpielFenster({ art }: { art: Fenster }) {
+  const [zu, setZu] = useState(false);
+  const [wahl, setWahl] = useState<number | null>(null);
+  if (zu) return null;
+  const rahmen = (titel: string, inhalt: React.ReactNode, knopf: string) => (
+    <Dialog className="lektion-fenster spiel-fenster" label={titel} onSchliessen={() => setZu(true)} portal>
+      <header className="lektion-kopf">
+        <h2>{titel}</h2>
+      </header>
+      <div className="spiel-inhalt">{inhalt}</div>
+      <footer className="lektion-fuss">
+        <button type="button" className="primaer" onClick={weiter}>
+          {knopf}
+        </button>
+      </footer>
+    </Dialog>
+  );
+  if (art === "messen")
+    return rahmen(
+      "Kurz nachgeprüft · Frage 1 von 2",
+      <>
+        <p>Licht geht von Luft in Glas. Wohin knickt der Strahl?</p>
+        <div className="spiel-optionen">
+          {["Zum Lot hin", "Vom Lot weg", "Gar nicht", "Weiß ich nicht"].map((o, i) => (
+            <button key={o} type="button" aria-pressed={wahl === i} onClick={() => setWahl(i)}>
+              {"ABCD"[i]} · {o}
+            </button>
+          ))}
+        </div>
+        <input type="text" placeholder="oder sagen, oder schreiben …" aria-label="Antwort in eigenen Worten" />
+      </>,
+      "Abgeben",
+    );
+  if (art === "bereit")
+    return rahmen(
+      "Lektion bereit · Polarisation durch Reflexion",
+      <>
+        <p>Fünf Kacheln, etwa 25 Minuten.</p>
+        <ul className="spiel-liste">
+          <Zeile gut name="Snellius" was="kannst du noch, wird nur kurz gezeigt" />
+          <Zeile gut={false} name="Tangens" was="war unsicher, kommt als Nebenkachel dazu" />
+        </ul>
+      </>,
+      "Los",
+    );
+  const lektion = art === "abschluss-lektion";
+  return rahmen(
+    lektion ? "Lektion fertig · Polarisation durch Reflexion" : "Übung fertig · Blatt 7, Aufgabe 3",
+    <>
+      <ul className="spiel-liste">
+        {lektion ? (
+          <>
+            <Zeile gut name="1 · Snellius" was="sitzt" />
+            <Zeile gut={false} name="2 · Brewster-Winkel" was="3 Versionen gebraucht, kommt morgen wieder" />
+            <Zeile gut name="3 · Polarisation" was="sitzt" />
+          </>
+        ) : (
+          <>
+            <Zeile gut name="3a" was="allein gelöst" />
+            <Zeile gut={false} name="3b" was="Schritt 3 mit Hilfe" />
+            <Zeile gut name="3c" was="allein gelöst" />
+          </>
+        )}
+      </ul>
+      <h3>Neue Karten</h3>
+      <ul className="spiel-liste">
+        <li>{lektion ? "Warum fehlt beim Brewster-Winkel der parallele Anteil?" : "Senkrecht und parallel unterscheiden"}</li>
+      </ul>
+      <h3>Im Cortex geändert</h3>
+      <ul className="spiel-liste">
+        <li>{lektion ? "Snellius: wieder sicher · Tangens: neu dazu" : "Fresnel-Formeln: anwenden geht, Schritt 3 wackelt"}</li>
+      </ul>
+    </>,
+    "Eintragen",
+  );
+}
+
+/** In the shell: hands the running step to the real page, board, talk and question. */
+export function SpielWirkung() {
+  const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
+  const { geheZu } = useNavigation();
+  const an = s !== null;
+  useEffect(() => {
+    if (!an) return;
+    // The concept has the tutor as a column on the right on every page.
+    schreib("lern.tutorSeite.ueberall", "ja");
+    schreib("lern.tutorSeite.alle", "seite");
+    return () => {
+      freiSteuerung.spiele(null);
+      chat.setze({ frage: null });
+      tutorBrett.setze(null);
+    };
+  }, [an]);
+  useEffect(() => {
+    const schritt = spiel.schritt();
+    if (!schritt) return;
+    geheZu(schritt.ansicht);
+    tutorBrett.setze(schritt.brett ? { art: "brett", brett: SPIEL_BRETT, titel: schritt.brett.titel } : null);
+    freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
+    chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
+  }, [s]);
+  const fenster = spiel.schritt()?.fenster;
+  return fenster ? <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={fenster} /> : null;
+}

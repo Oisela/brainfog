@@ -1,0 +1,45 @@
+/* Dev walk-throughs: controls in the test-vault strip and the played windows. */
+.spiel-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  margin-top: var(--s1);
+  font-size: var(--t-sm);
+}
+.spiel-wo {
+  min-width: 12em;
+}
+.spiel-hinweis {
+  flex-basis: 100%;
+  font-weight: 400;
+}
+.spiel-inhalt {
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.spiel-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.spiel-optionen button {
+  text-align: left;
+}
+.spiel-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.spiel-gut {
+  color: var(--ok, var(--accent));
+}
+.spiel-offen {
+  color: var(--due);
+}

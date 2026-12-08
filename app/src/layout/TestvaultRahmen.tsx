@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SpielLeiste } from "../dev/spiel/Spiel";
 import { VariantenLeiste } from "../dev/Variante";
 
 export const TESTVAULT_TAG_KEY = "testvault.tag";
@@ -46,6 +47,7 @@ export function TestvaultRahmen({ test, children }: { test?: boolean; children: 
         >
           ↻ Neu starten
         </button>
+        <SpielLeiste />
       </div>
       {children}
     </div>
