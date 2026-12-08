@@ -427,20 +427,22 @@ const SPRUECHE: [number, string[]][] = [
  * Dev proposal (8. 12.): a line for the time of day, written out letter by letter with a cursor the
  * first time he comes to Home; the line stays centred while it grows. After that it just stands.
  */
+let grussGetippt = false;
 function HomeGruss() {
   const [spruch] = useState(() => {
     const h = new Date().getHours();
     const liste = (h < 5 ? SPRUECHE[4] : [...SPRUECHE].reverse().find(([ab]) => h >= ab)!)[1];
     return liste[new Date().getDate() % liste.length];
   });
-  const [n, setN] = useState(() => (sessionStorage.getItem("lern.gruss") === spruch ? spruch.length : 0));
+  // Once per start of the app (a module flag, so „Neu starten“ writes it again); a click replays it.
+  const [n, setN] = useState(() => (grussGetippt ? spruch.length : 0));
   useEffect(() => {
-    if (n >= spruch.length) return sessionStorage.setItem("lern.gruss", spruch);
+    if (n >= spruch.length) return void (grussGetippt = true);
     const t = window.setTimeout(() => setN(n + 1), 45);
     return () => window.clearTimeout(t);
   }, [n, spruch]);
   return (
-    <p className="home-gruss" aria-label={spruch}>
+    <p className="home-gruss" aria-label={spruch} data-fertig={n >= spruch.length ? "" : undefined} title="Nochmal schreiben" onClick={() => setN(0)}>
       {/* One inline run, so text and cursor are centred together as the line grows. */}
       <span aria-hidden="true">
         {spruch.slice(0, n)}

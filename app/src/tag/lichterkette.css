@@ -670,3 +670,17 @@
   background: var(--sheet);
   transform: rotate(45deg);
 }
+
+/* 8. 12.: the cursor stands still while it writes, blinks a few times when done and then is gone. */
+.home-gruss-zeiger {
+  animation: none;
+}
+.home-gruss[data-fertig] .home-gruss-zeiger {
+  animation: home-gruss-aus 1s steps(1) 4 forwards;
+}
+@keyframes home-gruss-aus {
+  50%,
+  100% {
+    opacity: 0;
+  }
+}

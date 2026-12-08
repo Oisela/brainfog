@@ -176,11 +176,9 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 13, text: "PDF-Kachel: dieselbe Leiste wie in Dateien. Klick auf die Prozentzahl geht zurück auf 100 %.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 14, text: "Fristen: Klick auf einen Tag im Kalender, dann steht darunter das Feld für eine neue Frist an diesem Tag.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-kalender-einzel" },
   { art: "Fix", nr: 16, text: "PDF-Kachel: Markieren, Stift, Radierer und Notiz sind jetzt da und schreiben wie in Dateien ins PDF.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
-  { art: "Fix", nr: 17, text: "Begrüßung: Der Cursor gehört jetzt zur Zeile und ist mit ihr zusammen mittig. (Zum Nochmal-Sehen: „Neu starten“.)", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-gruss" },
+  { art: "Fix", nr: 17, text: "Begrüßung: Dieser Knopf lässt sie noch einmal schreiben (ein Klick auf den Spruch auch). Der Cursor steht beim Schreiben still, blinkt danach ein paar Mal und verschwindet.", lauf: "Lektion", schritt: "Ankommen", klick: ".home-gruss", zeig: ".home-gruss" },
   { art: "Fix", nr: 18, text: "Die gelbe Leiste ist ganz rechts, die App hört davor auf (der Griff des Tutors liegt nicht mehr dahinter).", lauf: "Lektion", schritt: "Ankommen", zeig: ".testvault-streifen" },
-  { art: "Fix", nr: 19, text: "Karte unter dem Punkt: statt der Linie zeigt jetzt eine kleine Spitze an der Karte auf ihren Punkt.", lauf: "Lektion", schritt: "Ankommen", zeig: ".lichterkette" },
-  { art: "Fix", nr: 20, text: "Notiz im PDF: Die Seite wird nicht mehr dunkel, wenn das Notiz-Symbol an ist. Klick auf die Stelle, dann schreiben. Gilt auch in Dateien.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf" },
-  { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Einstellungen, Bau und Feedback stehen oben im Kopf, nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-rechts" },
+  { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Bau, Einstellungen und Feedback stehen oben im Kopf, jetzt wirklich nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-orte[aria-label=\"Werkstatt\"]" },
 ];
 
 /**

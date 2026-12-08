@@ -525,3 +525,8 @@
 .shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] .ort:has(.ort-zeichen) :is(.ort-titel, kbd) {
   display: none;
 }
+
+/* 8. 12.: the places of the rail show as signs only wherever they stand; the name comes on hover. */
+.shell:has(> .reiter-links) .kopf-orte[aria-label="Werkstatt"] .ort :is(.ort-titel, kbd) {
+  display: none;
+}
