@@ -318,7 +318,24 @@ fn im_feld(v: &Value, feld: &str) -> Result<[f64; 2], String> {
 ///
 /// A place that is taken moves on (right or down) until it is free: tiles never overlap (rule 1).
 /// `x` and `y` of the tutor do not count.
-pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), String> {
+pub fn lege(liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), String> {
+    lege_ab(liegt, neu, None)
+}
+
+/// Start at the reservation for a single inserted lesson tile.
+pub fn lege_am(
+    liegt: Vec<Liegt>,
+    neu: Vec<&mut Map<String, Value>>,
+    [x, y, _, _]: Kiste,
+) -> Result<(), String> {
+    lege_ab(liegt, neu, Some([x, y]))
+}
+
+fn lege_ab(
+    mut liegt: Vec<Liegt>,
+    neu: Vec<&mut Map<String, Value>>,
+    anker: Option<[f64; 2]>,
+) -> Result<(), String> {
     let neu = skizze_dann_dreid(neu);
     // His own notes and strokes do not steer the tutor's flow; they only stand in its way.
     // With a sketch's head: a column that begins with a sketch begins at its title (review 2).
@@ -332,7 +349,7 @@ pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<
                 .collect::<Vec<_>>(),
         )
     };
-    let start = match umfasst(&alles) {
+    let start = anker.unwrap_or_else(|| match umfasst(&alles) {
         None => [2.0, 2.0],
         Some(a) if a[3] > a[2] * HOCH => [a[0] + a[2] + BLOCK, a[1]],
         Some(a) => {
@@ -350,7 +367,7 @@ pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<
             let s = umfasst(&spalte).unwrap_or(a);
             [links, s[1] + s[3] + BLOCK]
         }
-    };
+    });
     // The tile before in the flow, the top of its row, and the bottom of all this call laid.
     let mut letzte: Option<Kiste> = None;
     // The frame of the last sketch this call laid, for a 3D model beside it.
@@ -360,6 +377,11 @@ pub fn lege(mut liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<
         let feld = format!("elemente[{i}]");
         let [neben, unter, an, zeile, punkt] = ["neben", "unter", "an", "zeile", "punkt"]
             .map(|k| el.remove(k).filter(|v| !v.is_null()));
+        if anker.is_some() && (neben.is_some() || unter.is_some() || an.is_some()) {
+            return Err(format!(
+                "`{feld}`: Der Einschub legt den Platz der Kachel fest."
+            ));
+        }
         if [&neben, &unter, &an].iter().filter(|v| v.is_some()).count() > 1 {
             return Err(format!(
                 "`{feld}`: nur eines von `neben`, `unter` und `an`."
@@ -576,6 +598,18 @@ mod tests {
             linie: None,
             ich: false,
         }
+    }
+
+    #[test]
+    fn zwischen_kachel_starts_at_its_reserved_place() {
+        let mut neu = el(json!({"art": "graph", "id": "tile", "x": 400, "y": 400}));
+        lege_am(
+            vec![alt("later", [10.0, 200.0, 30.0, 30.0])],
+            vec![&mut neu],
+            [10.0, 75.0, 96.0, 54.0],
+        )
+        .unwrap();
+        assert_eq!((neu["x"].as_i64(), neu["y"].as_i64()), (Some(10), Some(75)));
     }
 
     #[test]

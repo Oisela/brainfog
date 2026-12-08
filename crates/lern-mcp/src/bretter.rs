@@ -558,6 +558,25 @@ impl Werkzeuge {
         let gerichtet = self.aufs_offene(e, w, jetzt);
         let e = gerichtet.as_ref().unwrap_or(e);
         let wahl = self.brett_wahl(e, jetzt)?;
+        let einschub = match &e["einschub"] {
+            Value::Null => None,
+            wert => Some(wert.as_str().ok_or("Fehler: `einschub` braucht eine ID.")?),
+        };
+        let anker = if let Some(einschub) = einschub {
+            let id = wahl
+                .id()
+                .ok_or("Fehler: Ein Einschub braucht das laufende Whiteboard.")?;
+            if block.is_none() || elemente.len() != 1 || ereignisse.len() != 1 {
+                return Err("Fehler: Zeichne genau eine neue Kachel für den Einschub.".into());
+            }
+            let platz = bretter::plan::zwischen::platz_zum_zeichnen(&self.vault, id, einschub)
+                .map_err(fehler)?;
+            let event = &mut ereignisse[0];
+            event.insert("einschub".into(), einschub.into());
+            Some(platz)
+        } else {
+            None
+        };
         let mut neben = Vec::new();
         if let Some(id) = wahl.id() {
             self.nur_das_offene(id, w, jetzt)?;
@@ -574,7 +593,7 @@ impl Werkzeuge {
                         return Err("Fehler: Eine Erinnerung legst du nur in einer laufenden Lektion, nach dem ersten Block des Punkts, neben die Hauptkachel.".into());
                     }
                 }
-            } else if e["feedback"].is_null() {
+            } else if einschub.is_none() && e["feedback"].is_null() {
                 neben.extend(
                     bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?,
                 );
@@ -586,8 +605,10 @@ impl Werkzeuge {
             }
             if let Some(b) = &mut block {
                 bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
-                bretter::plan::ersetze_falsch(&self.vault, id, b, &mut ereignisse)
-                    .map_err(fehler)?;
+                if einschub.is_none() {
+                    bretter::plan::ersetze_falsch(&self.vault, id, b, &mut ereignisse)
+                        .map_err(fehler)?;
+                }
             }
         }
         // Z3-K, test point 50: every block records its precision (default `normal` when neither
@@ -608,7 +629,12 @@ impl Werkzeuge {
         liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
         // KW2: the room a lesson keeps for its steps to come is taken too.
         if let Some(st) = &vorher {
-            liegt.extend(bretter::plan::freigehalten(&self.vault, &st.id).map_err(fehler)?);
+            liegt.extend(
+                bretter::plan::freigehalten(&self.vault, &st.id)
+                    .map_err(fehler)?
+                    .into_iter()
+                    .filter(|l| Some(l.kiste) != anker),
+            );
         }
         for a in liste(e, "aendere")? {
             let ist_text = liegt.iter().any(|l| a["id"] == l.id && l.art == "text");
@@ -630,7 +656,11 @@ impl Werkzeuge {
             .collect::<Vec<_>>();
         let neue_ref: Vec<&serde_json::Map<String, Value>> = neue.iter().map(|m| &**m).collect();
         block::pruefe_skizze(&neue_ref).map_err(|f| format!("Fehler: {f}"))?;
-        platz::lege(liegt, neue).map_err(|f| format!("Fehler: {f}"))?;
+        match anker {
+            Some(platz) => platz::lege_am(liegt, neue, platz),
+            None => platz::lege(liegt, neue),
+        }
+        .map_err(|f| format!("Fehler: {f}"))?;
         // K3: the mark of each formula as the subject's exam allows; the tutor's own mark stays.
         let modus = bretter::formel::formelsammlung(&self.vault, &wahl).map_err(fehler)?;
         bretter::formel::marken(modus.as_deref(), vorher.as_ref(), &mut ereignisse)
@@ -862,6 +892,40 @@ impl Werkzeuge {
             "auftrag": bau.id,
             "hinweis": "Die Kachel baut ein zweiter Aufruf, sie kommt gleich. Antworte jetzt in \
                         Worten und zeig auf das, was schon liegt; leg selbst keine Kachel dazu."
+        }))
+    }
+
+    /// LK5: puts a step of his own after a step of the running lesson; he draws its tile next.
+    pub fn schritt_einfuegen(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        let nach = e["nach"].as_u64().ok_or("Fehler: `nach` fehlt.")? as usize;
+        let titel = e["titel"].as_str().ok_or("Fehler: `titel` fehlt.")?;
+        self.schreiben_frei(w)?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wahl = self.brett_wahl(e, jetzt)?;
+        let Some(id) = wahl.id() else {
+            return Err("Fehler: Es gibt noch kein Whiteboard.".into());
+        };
+        self.nur_das_offene(id, w, jetzt)?;
+        if w.trocken {
+            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+        }
+        let _sperre = self.sperre(w)?;
+        let abschnitt = match &e["abschnitt"] {
+            Value::Null => None,
+            wert => Some(
+                wert.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("Fehler: `abschnitt` braucht eine Abschnittsnummer.")?,
+            ),
+        };
+        let z = bretter::plan::zwischen::einfuegen(&self.vault, id, nach, abschnitt, titel, jetzt)
+            .map_err(fehler)?;
+        pretty(&json!({
+            "eingefuegt": true,
+            "nummer": z.weg.nummer,
+            "einschub": z.id,
+            "hinweis": "Sag es in einem Satz („da fehlt ein Schritt, ich setze ihn dazwischen“) und \
+                        zeichne genau eine Kachel mit `brett_block` und gib die ID im Feld `einschub` mit."
         }))
     }
 
@@ -1670,5 +1734,159 @@ mod tests {
             "{}",
             read.text
         );
+    }
+
+    #[test]
+    fn schritt_einfuegen_and_brett_block_with_einschub_draw_in_running_lesson() {
+        use crate::testhilfe::{beispiel, json as parse};
+        use lern_core::bretter::plan::{self, LektionPlan, LektionWunsch, Naehe, Sprache, Stil};
+
+        let (_dir, w) = beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wunsch = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Einschub".into(),
+            stil: Stil {
+                sprache: Sprache::Normal,
+                naehe: Naehe::Genau,
+                genauigkeit: bretter::arten::Genauigkeit::Normal,
+            },
+        };
+        let lektion: LektionPlan = serde_json::from_value(json!({
+            "titel": "Einschub-Lektion",
+            "schritte": [{"titel": "Schritt 1"}, {"titel": "Schritt 2"}]
+        }))
+        .unwrap();
+        let beg = plan::beginne(vault, &wunsch, &lektion, jetzt).unwrap();
+        let brett = beg.kopf.id.clone();
+        plan::weiter(vault, &brett, jetzt).unwrap();
+
+        let mut k = tutor(&w);
+        let erster = rufe(
+            &mut k,
+            "brett_block",
+            json!({
+                "brett": brett,
+                "elemente": [{"art": "text", "text": "Erster Schritt"}],
+                "block": {
+                    "art": "formel_lesen",
+                    "thema": "Schritt 1",
+                    "schritte": [{"kachel": 1, "teil": "formel", "satz": "Schritt eins."}]
+                }
+            }),
+        );
+        assert!(!erster.fehler, "{}", erster.text);
+        let k1 = parse(&erster.text)["elemente"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Interrupt the step so `nebenkachel` would normally redirect a block tile to the side,
+        // and use `zusammenfassen` with `teil: "falsch"` so `ersetze_falsch` would overwrite it.
+        bretter::protokoll::unterbrochen(vault, &beg.kopf, None, jetzt).unwrap();
+
+        let eingefuegt = rufe(
+            &mut k,
+            "schritt_einfuegen",
+            json!({"brett": brett, "nach": 1, "titel": "Zwischenschritt"}),
+        );
+        assert!(!eingefuegt.fehler, "{}", eingefuegt.text);
+        let eingefuegt = parse(&eingefuegt.text);
+        let einschub_id = eingefuegt["einschub"].as_str().unwrap().to_string();
+        assert_eq!(eingefuegt["nummer"], "1+1");
+
+        let vor_zeichnen = plan::stand(vault, &brett).unwrap().unwrap();
+        let anker = vor_zeichnen.zwischen[0].weg.platz;
+
+        let gezeichnet = rufe(
+            &mut k,
+            "brett_block",
+            json!({
+                "brett": brett,
+                "einschub": einschub_id,
+                "elemente": [{"art": "text", "text": "Weg A -> B"}],
+                "block": {
+                    "art": "zusammenfassen",
+                    "thema": "Zwischenschritt",
+                    "schritte": [
+                        {"kachel": 1, "teil": "weg", "satz": "Weg."},
+                        {"kachel": 1, "teil": "formeln", "satz": "Formel."},
+                        {"kachel": 1, "teil": "erkenntnisse", "satz": "Erkenntnis."},
+                        {"kachel": 1, "teil": "falsch", "satz": "Mein eigener Einschub."},
+                        {"kachel": 1, "teil": "gedankenbild", "satz": "Bild."}
+                    ]
+                }
+            }),
+        );
+        assert!(!gezeichnet.fehler, "{}", gezeichnet.text);
+        let k_neu = parse(&gezeichnet.text)["elemente"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let nach = plan::stand(vault, &brett).unwrap().unwrap();
+        assert_eq!(
+            nach.schritte[0]
+                .weg
+                .as_ref()
+                .unwrap()
+                .hauptkachel
+                .as_deref(),
+            Some(k1.as_str())
+        );
+        assert_eq!(
+            nach.zwischen[0].weg.hauptkachel.as_deref(),
+            Some(k_neu.as_str())
+        );
+        assert!(
+            nach.schritte[1].weg.as_ref().unwrap().platz[1] > anker[1],
+            "step 2 placeholder must stay below the inserted step"
+        );
+
+        let bs = bretter::lesen(vault, &brett).unwrap();
+        let el = bs
+            .elemente
+            .iter()
+            .find(|l| l.element["id"] == k_neu)
+            .unwrap();
+        assert_eq!(el.element["text"], "Weg A -> B");
+        assert_eq!(
+            (el.element["x"].as_f64(), el.element["y"].as_f64()),
+            (Some(anker[0].round()), Some(anker[1].round()))
+        );
+
+        let log = bretter::protokoll::lesen(vault, Some(&brett)).unwrap();
+        assert!(log.iter().any(|e| e["art"] == "wb_unterbrochen"));
+        assert!(
+            !log.iter().any(|e| e["art"] == "wb_nebenkachel"),
+            "einschub must skip nebenkachel: {log:?}"
+        );
+        let block_ev = log.last().unwrap();
+        assert_eq!(block_ev["art"], "wb_block");
+        assert_eq!(block_ev["schritte"][3]["satz"], "Mein eigener Einschub.");
+
+        let ordner = std::fs::read_dir(vault.path("bretter"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&brett))
+            })
+            .unwrap();
+        let brett_log = lern_core::log::read_shared(&ordner).unwrap();
+        assert!(brett_log.events.iter().any(|e| {
+            e.get("art").and_then(Value::as_str) == Some("brett_lege")
+                && e.get("einschub").and_then(Value::as_str) == Some(einschub_id.as_str())
+                && e.get("element")
+                    .and_then(|el| el.get("id"))
+                    .and_then(Value::as_str)
+                    == Some(k_neu.as_str())
+        }));
     }
 }

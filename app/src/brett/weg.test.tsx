@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
-import { Weg, skriptZeile } from "./weg.platz";
+import { Weg, skriptZeile, wegPunkte } from "./weg.platz";
 import { plan } from "./lektion";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -329,5 +329,92 @@ describe("Weg der Theorie in der Übung (KW7b)", () => {
   it("draws nothing in an exercise without theory", async () => {
     await zeige({ ...UEBUNG, theorie: undefined });
     expect(box.querySelector(".weg-linien")).toBeNull();
+  });
+});
+
+describe("Eingefügter Schritt (LK5)", () => {
+  const MIT: PlanStand = {
+    ...PLAN,
+    zwischen: [
+      {
+        nach: 1,
+        titel: "Zwischenrechnung",
+        weg: {
+          nummer: "1+1",
+          zustand: "kommt",
+          nebenkacheln: [],
+          platz: [10, 58, 96, 54],
+        },
+      },
+    ],
+  };
+
+  it("stands in the column after the step it follows, as a placeholder until its tile lies", async () => {
+    await zeige(MIT);
+    const nummern = [...box.querySelectorAll(".weg-nummer")].map(
+      (n) => n.textContent,
+    );
+    expect(nummern).toEqual(["1", "1+1", "2", "3"]);
+    const h = [...box.querySelectorAll<HTMLElement>(".weg-platzhalter")];
+    expect(h.map((p) => p.textContent)).toEqual([
+      "Zwischenrechnung",
+      "Beispiel Kugel",
+    ]);
+    expect(h[0].style.top).toBe("580px");
+    // The plan's own numbers and lines are still there: four tiles, three lines.
+    expect(box.querySelectorAll(".weg-linien line")).toHaveLength(3);
+  });
+
+  it("puts a chapter insertion immediately after its own section", () => {
+    const anker = MIT.zwischen![0];
+    const weg = (nummer: string) => ({ ...anker.weg, nummer });
+    const kapitel = {
+      ...PLAN.schritte[0],
+      teile: [
+        { titel: "Eins", stand: "aktuell" as const, teile: [], weg: weg("1.1") },
+        { titel: "Zwei", stand: "kommend" as const, teile: [], weg: weg("1.2") },
+      ],
+    };
+    const punkte = wegPunkte([kapitel], KISTEN, [
+      { ...anker, abschnitt: 1, weg: weg("1.1+1") },
+    ]);
+    expect(punkte.map((p) => p.nummer)).toEqual(["1.1", "1.1+1", "1.2"]);
+    expect(punkte.map((p) => p.kapitel)).toEqual([0, 0, 0]);
+  });
+
+  it("marks the laid tile as put in and offers no way to go on from it", async () => {
+    const mit: PlanStand = {
+      ...MIT,
+      zwischen: [
+        {
+          ...MIT.zwischen![0],
+          weg: {
+            ...MIT.zwischen![0].weg,
+            hauptkachel: "K3",
+            zustand: "fertig",
+          },
+        },
+      ],
+    };
+    const kisten = new Map(KISTEN).set("K3", {
+      x: 100,
+      y: 290,
+      b: 960,
+      h: 270,
+    });
+    vi.mocked(invoke).mockImplementation(async (befehl: string) =>
+      befehl === "tutor_lektion_stand" ? mit : null,
+    );
+    await act(async () => root.render(<Weg stand={STAND} kisten={kisten} />));
+    await act(async () => {});
+    expect(box.querySelector(".weg-eingefuegt")?.textContent).toBe("eingefügt");
+    const menues = [...box.querySelectorAll(".weg-menue")];
+    const knoepfe = menues.map((m) =>
+      [...m.querySelectorAll("button")].map((b) => b.textContent),
+    );
+    // Tiles 1, the put-in one and 2 lie; the put-in one has no „Von hier weiter“.
+    expect(knoepfe).toHaveLength(3);
+    expect(knoepfe[1]).not.toContain("Von hier weiter");
+    expect(knoepfe[0]).toContain("Von hier weiter");
   });
 });

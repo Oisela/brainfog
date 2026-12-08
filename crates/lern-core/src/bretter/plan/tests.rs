@@ -1,3 +1,4 @@
+use super::zwischen::einfuegen;
 use super::*;
 use crate::bretter::arten::ErklaerArt;
 use crate::dateien::Schalter;
@@ -3271,6 +3272,148 @@ fn the_room_for_steps_to_come_is_kept_free_when_the_core_places_a_tile() {
     assert!(freigehalten(&v, &b.kopf.id).unwrap().is_empty());
 }
 
+/// LK5: a step put between two steps takes the next number („1+1“) and the room below the step it
+/// follows, the tiles below it move down once, and the steps of the plan, their numbers, the place
+/// the lesson is at and the main tiles all stay as they were.
+#[test]
+fn zwischen_moves_tiles_atomically_and_requires_an_explicit_drawing() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    let rechnung = |id: &str, y: i32| {
+        json!({"art": "rechnung", "id": id, "x": 10, "y": y,
+            "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]})
+    };
+    let lege = |min: i64, el: Value, einschub: Option<&str>| {
+        let id = el["id"].as_str().unwrap().to_string();
+        let e = json!({"art": "brett_lege", "wer": "tutor", "element": el, "einschub": einschub});
+        crate::bretter::anhaengen(&v, &brett, e.as_object().cloned().unwrap(), spaeter(min))
+            .unwrap();
+        let e = json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string(),
+            "kacheln": [id], "schritte": [{"kachel": id, "satz": "Los."}]});
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), spaeter(min)).unwrap();
+    };
+    let st = || stand(&v, &brett).unwrap().unwrap();
+    let hoehe = |id: &str| {
+        let s = crate::bretter::lesen(&v, &brett).unwrap();
+        let l = s
+            .elemente
+            .iter()
+            .find(|l| l.element["id"] == id)
+            .unwrap()
+            .element
+            .clone();
+        l["y"].as_f64().unwrap()
+    };
+    let (a, bb, z) = (
+        Id::new().to_string(),
+        Id::new().to_string(),
+        Id::new().to_string(),
+    );
+    weiter(&v, &brett, spaeter(1)).unwrap();
+    lege(2, rechnung(&a, 5), None);
+    weiter(&v, &brett, spaeter(3)).unwrap();
+    weiter(&v, &brett, spaeter(4)).unwrap();
+    lege(5, rechnung(&bb, 63), None);
+
+    let s_a_hoehe = st().schritte[0].weg.as_ref().unwrap().platz[3];
+    // Nothing to put in: a step that does not exist, a title that is empty.
+    assert!(einfuegen(&v, &brett, 0, None, "Zwischenrechnung", spaeter(6)).is_err());
+    assert!(einfuegen(&v, &brett, 4, None, "Zwischenrechnung", spaeter(6)).is_err());
+    assert!(einfuegen(&v, &brett, 1, None, "  ", spaeter(6)).is_err());
+    assert!(st().zwischen.is_empty());
+
+    let anzahl_vorher = st().zwischen.len();
+    let fehlt = Id::new().to_string();
+    let ungueltig = json!({"art": "brett_einschub", "wer": "tutor", "plan": b.plan,
+        "id": Id::new().to_string(), "nach": 1, "titel": "Fehlversuch", "kacheln": [bb, fehlt]});
+    assert!(crate::bretter::anhaengen(
+        &v,
+        &brett,
+        ungueltig.as_object().unwrap().clone(),
+        spaeter(7)
+    )
+    .is_err());
+    assert_eq!(st().zwischen.len(), anzahl_vorher);
+    assert_eq!(hoehe(&bb), 63.0);
+
+    let neu = einfuegen(&v, &brett, 1, None, "  Zwischenrechnung ", spaeter(7)).unwrap();
+    assert_eq!((neu.nach, neu.titel.as_str()), (1, "Zwischenrechnung"));
+    assert_eq!(neu.weg.nummer, "1+1");
+    assert_eq!(neu.weg.hauptkachel, None);
+    assert_eq!(neu.weg.zustand, WegZustand::Kommt);
+    // Right below tile 1; tile 2 lay in its room and moved down by the room of a tile.
+    let ha = s_a_hoehe;
+    assert_eq!(neu.weg.platz, [10.0, 5.0 + ha + 4.0, 96.0, 54.0]);
+    assert_eq!(hoehe(&a), 5.0);
+    assert_eq!(hoehe(&bb), 127.0);
+
+    // The plan is as it was: numbers, main tiles, where it is, and the next Weiter.
+    let s = st();
+    let nummern: Vec<&str> = s
+        .schritte
+        .iter()
+        .map(|p| p.weg.as_ref().unwrap().nummer.as_str())
+        .collect();
+    assert_eq!(nummern, ["1", "2", "3"]);
+    assert_eq!(
+        s.schritte[0].weg.as_ref().unwrap().hauptkachel.as_deref(),
+        Some(a.as_str())
+    );
+    assert_eq!(
+        s.schritte[1].weg.as_ref().unwrap().hauptkachel.as_deref(),
+        Some(bb.as_str())
+    );
+    assert_eq!(s.schritte[1].weg.as_ref().unwrap().platz[1], 127.0);
+    assert_eq!(s.schritte[2].stand, TutorPlanStand::Kommend);
+    // The room of the step is kept like that of a step to come, and one waits for its tile.
+    assert_eq!(freigehalten(&v, &brett).unwrap().len(), 2);
+    assert!(einfuegen(&v, &brett, 2, None, "Noch einer", spaeter(8)).is_err());
+
+    // Its tile: the tutor draws it right after; it is not a tile of the step that ran then.
+    let normal = Id::new().to_string();
+    lege(8, rechnung(&normal, 260), None);
+    assert!(st().zwischen[0].weg.hauptkachel.is_none());
+    lege(9, rechnung(&z, 63), neu.id.as_deref());
+    let s = st();
+    assert_eq!(s.zwischen.len(), 1);
+    assert_eq!(s.zwischen[0].weg.hauptkachel.as_deref(), Some(z.as_str()));
+    assert_eq!(s.zwischen[0].weg.zustand, WegZustand::Fertig);
+    assert_eq!(
+        s.schritte[1].weg.as_ref().unwrap().hauptkachel.as_deref(),
+        Some(bb.as_str())
+    );
+    assert_eq!(freigehalten(&v, &brett).unwrap().len(), 1);
+
+    // A second one after the same step is „1+2“; Weiter goes on after step 2, as before.
+    let zwei = einfuegen(&v, &brett, 1, None, "Und noch einer", spaeter(10)).unwrap();
+    assert_eq!(zwei.weg.nummer, "1+2");
+    let hz = st().zwischen[0].weg.platz[3];
+    assert_eq!(zwei.weg.platz[1], 63.0 + hz + 4.0);
+    assert_eq!(hoehe(&bb), 191.0);
+    weiter(&v, &brett, spaeter(11)).unwrap();
+    let s = st();
+    assert_eq!(s.schritte[2].stand, TutorPlanStand::Aktuell);
+    assert_eq!(s.schritte[1].stand, TutorPlanStand::Besucht);
+
+    // Done: the inserted steps count as done with the rest.
+    let ende = json!({"art": "wb_plan_ende", "brett": brett, "plan": b.plan});
+    protokoll::schreibe(&v, ende.as_object().cloned().unwrap(), spaeter(12)).unwrap();
+    assert!(st()
+        .zwischen
+        .iter()
+        .all(|z| z.weg.zustand == WegZustand::Fertig));
+    assert!(einfuegen(&v, &brett, 1, None, "Zu spät", spaeter(13)).is_err());
+}
+
 /// KW2 with KW10: a lesson on a topic often asked in past exams marks its main tiles.
 #[test]
 fn a_lesson_on_a_topic_often_asked_marks_its_way_as_relevant_for_the_exam() {
@@ -3456,7 +3599,7 @@ fn the_order_asks_for_large_sections_and_chapters_as_columns() {
 /// KW5b: a lesson on two chapters: each chapter is a column, its sections lie below each other,
 /// numbered 2.1, 2.2; the main tile of a section is the explainer tile of its turn.
 #[test]
-fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
+fn zwischen_in_a_chapter_preserves_both_columns_and_the_section_numbers() {
     let (_d, _dr, v, _vid) = vault();
     let w = LektionWunsch {
         bereiche: Vec::new(),
@@ -3538,6 +3681,16 @@ fn the_way_of_a_lesson_on_two_chapters_stands_in_columns_with_text_numbers() {
         .unwrap()
         .hauptkachel
         .is_none());
+    let einschub = einfuegen(&v, &brett, 1, Some(1), "Zwischenrechnung", spaeter(3)).unwrap();
+    assert_eq!(einschub.weg.nummer, "1.1+1");
+    assert_eq!(einschub.weg.platz, [30.0, 78.0, 96.0, 54.0]);
+    let s = st();
+    assert_eq!(s.schritte[0].teile[1].weg.as_ref().unwrap().nummer, "1.2");
+    assert!(s.schritte[0].teile[1].weg.as_ref().unwrap().platz[1] >= 132.0);
+    assert_eq!(
+        s.schritte[1].teile[0].weg.as_ref().unwrap().platz,
+        [170.0, 20.0, 96.0, 54.0]
+    );
 }
 
 /// KW5c: a lesson on chapters has no `probe` step, so the last section of the last chapter asks
@@ -4294,4 +4447,277 @@ fn a_started_lesson_finds_its_prepared_section_with_a_finding_as_playable() {
     let v = crate::erklaer::stand(&l.v, &vorbereitung, st.schritte.len()).unwrap();
     assert_eq!(v.bereit, 0);
     assert!(v.abschnitte[0].spielbar && !v.abschnitte[0].bereit);
+}
+
+/// LK5, Prüfer NACHBESSERN: inserting after a step whose own tile is still a placeholder shifts
+/// already-laid later tiles (e.g. after „Von hier weiter“), so drawing the inserted step stays
+/// between the placeholder and the later tile instead of colliding and landing below it.
+#[test]
+fn zwischen_after_placeholder_shifts_later_laid_tiles_and_stays_in_place() {
+    use super::ab::{ab_punkt, WegBefehl};
+    use crate::bretter::platz;
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+    // „Von hier weiter“ on step 2 before step 1 has any tile.
+    ab_punkt(
+        &v,
+        &brett,
+        WegBefehl {
+            nummer: 2,
+            nochmal: false,
+            abschnitt: None,
+        },
+        spaeter(1),
+    )
+    .unwrap();
+    let n = crate::tafeln::neu(
+        &v,
+        "Schritt 2",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+    let zweite = Id::new().to_string();
+    let el =
+        json!({"art": "tafel", "id": zweite, "ziel": tafel, "x": 10, "y": 63, "b": 96, "h": 54});
+    crate::bretter::anhaengen(
+        &v,
+        &brett,
+        json!({"art": "brett_lege", "wer": "tutor", "element": el})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        spaeter(2),
+    )
+    .unwrap();
+    // Step 1 is still a placeholder; step 2 already lies at y = 63.
+    let vor = stand(&v, &brett).unwrap().unwrap();
+    assert!(vor.schritte[0].weg.as_ref().unwrap().hauptkachel.is_none());
+    assert_eq!(
+        vor.schritte[1].weg.as_ref().unwrap().hauptkachel.as_deref(),
+        Some(zweite.as_str())
+    );
+
+    let neu = einfuegen(&v, &brett, 1, None, "Fehlender Zwischenschritt", spaeter(3)).unwrap();
+    let nach = stand(&v, &brett).unwrap().unwrap();
+    let s1_y = nach.schritte[0].weg.as_ref().unwrap().platz[1];
+    let z_platz = nach.zwischen[0].weg.platz;
+    let s2_y = nach.schritte[1].weg.as_ref().unwrap().platz[1];
+    assert_eq!(s2_y, 127.0, "later tile shifted down by SCHUB");
+    assert!(
+        z_platz[1] > s1_y && z_platz[1] + z_platz[3] < s2_y,
+        "reserved room {z_platz:?} must lie between {s1_y} and {s2_y}"
+    );
+
+    // Drawing the inserted step places it at its reserved place between step 1 and step 2.
+    let id = neu.id.as_deref().unwrap();
+    let anker = super::zwischen::platz_zum_zeichnen(&v, &brett, id).unwrap();
+    let bs = crate::bretter::lesen(&v, &brett).unwrap();
+    let mut liegt = platz::liegt(&bs, &Default::default());
+    liegt.extend(
+        freigehalten(&v, &brett)
+            .unwrap()
+            .into_iter()
+            .filter(|l| l.kiste != anker),
+    );
+    let mut gezeichnet = json!({"art": "rechnung", "id": Id::new().to_string(),
+        "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]});
+    platz::lege_am(liegt, vec![gezeichnet.as_object_mut().unwrap()], anker).unwrap();
+    let y_neu = gezeichnet["y"].as_f64().unwrap();
+    assert!(
+        y_neu > s1_y && y_neu < s2_y,
+        "drawn tile y={y_neu} must stay between step 1 ({s1_y}) and shifted step 2 ({s2_y})"
+    );
+}
+
+/// LK5, Prüfer NACHBESSERN: same placeholder-anchor shift in a chapter lesson where section 1.1 is
+/// still a placeholder (grid anchored on chapter 2) while a tile already lies below 1.1.
+#[test]
+fn zwischen_after_chapter_placeholder_shifts_later_section() {
+    use crate::bretter::platz;
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - Eins\n   - Zwei\n2. [kapitel] B\n   - Drei",
+    );
+    let n = crate::tafeln::neu(
+        &l.v,
+        "Abschnitt",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&l.v, &n).unwrap().id;
+    let lege_tafel = |min: i64, id: &str, x: i32, y: i32| {
+        let el = json!({"art": "tafel", "id": id, "ziel": tafel, "x": x, "y": y, "b": 96, "h": 54});
+        crate::bretter::anhaengen(
+            &l.v,
+            &l.brett,
+            json!({"art": "brett_lege", "wer": "tutor", "element": el})
+                .as_object()
+                .cloned()
+                .unwrap(),
+            Lektion::min(min),
+        )
+        .unwrap();
+    };
+    // Anchor the chapter grid on 2.1 at [170, 20] so 1.1 is a placeholder at [30, 20],
+    // while a tutor tile already lies below 1.1 at [30, 78].
+    l.weiter(1);
+    l.weiter(2);
+    l.weiter(3);
+    let s21 = Id::new().to_string();
+    lege_tafel(4, &s21, 170, 20);
+    let unten = Id::new().to_string();
+    crate::bretter::anhaengen(
+        &l.v,
+        &l.brett,
+        json!({"art": "brett_lege", "wer": "tutor", "element": {
+            "art": "rechnung", "id": unten, "x": 30, "y": 78,
+            "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]
+        }})
+        .as_object()
+        .cloned()
+        .unwrap(),
+        Lektion::min(5),
+    )
+    .unwrap();
+
+    let st_vor = stand(&l.v, &l.brett).unwrap().unwrap();
+    assert!(st_vor.schritte[0].teile[0]
+        .weg
+        .as_ref()
+        .unwrap()
+        .hauptkachel
+        .is_none());
+    let neu = einfuegen(
+        &l.v,
+        &l.brett,
+        1,
+        Some(1),
+        "Einschub unter 1.1",
+        Lektion::min(6),
+    )
+    .unwrap();
+    let st_nach = stand(&l.v, &l.brett).unwrap().unwrap();
+    let y11 = st_nach.schritte[0].teile[0].weg.as_ref().unwrap().platz[1];
+    let z_platz = st_nach.zwischen[0].weg.platz;
+    assert_eq!(y11, 20.0);
+    assert_eq!(z_platz, [30.0, 78.0, 96.0, 54.0]);
+    let bs = crate::bretter::lesen(&l.v, &l.brett).unwrap();
+    let unten_y = bs
+        .elemente
+        .iter()
+        .find(|el| el.element["id"] == unten)
+        .unwrap()
+        .element["y"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(unten_y, 142.0);
+    let anker =
+        super::zwischen::platz_zum_zeichnen(&l.v, &l.brett, neu.id.as_deref().unwrap()).unwrap();
+    let mut liegt = platz::liegt(&bs, &Default::default());
+    liegt.extend(
+        freigehalten(&l.v, &l.brett)
+            .unwrap()
+            .into_iter()
+            .filter(|l| l.kiste != anker),
+    );
+    let mut gezeichnet = json!({"art": "rechnung", "id": Id::new().to_string(),
+        "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]});
+    platz::lege_am(liegt, vec![gezeichnet.as_object_mut().unwrap()], anker).unwrap();
+    assert_eq!(gezeichnet["y"].as_f64(), Some(78.0));
+}
+
+/// LK5, Prüfer NACHBESSERN: in a chapter lesson with an insertion after `1.1`, restarted
+/// sections `1.2` and `1.3` keep their shifted placeholder positions and `1.1+1` draws cleanly at
+/// its reserved place without colliding with later sections.
+#[test]
+fn zwischen_in_chapter_keeps_placeholder_positions_and_draws_without_collision() {
+    use crate::bretter::platz;
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - Eins\n   - Zwei\n   - Drei\n2. [kapitel] B\n   - Vier",
+    );
+    let n = crate::tafeln::neu(
+        &l.v,
+        "Abschnitt",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&l.v, &n).unwrap().id;
+    let lege_tafel = |min: i64, id: &str, y: i32| {
+        let el =
+            json!({"art": "tafel", "id": id, "ziel": tafel, "x": 30, "y": y, "b": 96, "h": 54});
+        crate::bretter::anhaengen(
+            &l.v,
+            &l.brett,
+            json!({"art": "brett_lege", "wer": "tutor", "element": el})
+                .as_object()
+                .cloned()
+                .unwrap(),
+            Lektion::min(min),
+        )
+        .unwrap();
+    };
+
+    l.weiter(1);
+    let t11 = Id::new().to_string();
+    lege_tafel(2, &t11, 20);
+    let t12 = Id::new().to_string();
+    lege_tafel(3, &t12, 78);
+    let t13 = Id::new().to_string();
+    lege_tafel(4, &t13, 136);
+    let neu = einfuegen(
+        &l.v,
+        &l.brett,
+        1,
+        Some(1),
+        "Einschub unter 1.1",
+        Lektion::min(5),
+    )
+    .unwrap();
+    // Restart from `1.2` (`teil: 1`): `1.1` remains anchored while `1.2` and `1.3` are placeholders.
+    l.neu_bauen(6, 0, Some(1));
+
+    let st = stand(&l.v, &l.brett).unwrap().unwrap();
+    assert_eq!(st.schritte[0].teile[0].weg.as_ref().unwrap().platz[1], 20.0);
+    assert_eq!(st.zwischen[0].weg.platz, [30.0, 78.0, 96.0, 54.0]);
+    assert_eq!(
+        st.schritte[0].teile[1].weg.as_ref().unwrap().platz[1],
+        142.0
+    );
+    assert_eq!(
+        st.schritte[0].teile[2].weg.as_ref().unwrap().platz[1],
+        200.0
+    );
+
+    let anker =
+        super::zwischen::platz_zum_zeichnen(&l.v, &l.brett, neu.id.as_deref().unwrap()).unwrap();
+    let bs = crate::bretter::lesen(&l.v, &l.brett).unwrap();
+    let mut liegt = platz::liegt(&bs, &Default::default());
+    liegt.extend(
+        freigehalten(&l.v, &l.brett)
+            .unwrap()
+            .into_iter()
+            .filter(|l| l.kiste != anker),
+    );
+    let mut gezeichnet = json!({"art": "rechnung", "id": Id::new().to_string(),
+        "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]});
+    platz::lege_am(liegt, vec![gezeichnet.as_object_mut().unwrap()], anker).unwrap();
+    assert_eq!(gezeichnet["y"].as_f64(), Some(78.0));
 }
