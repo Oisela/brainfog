@@ -1,9 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { chat } from "../../brett/chat";
 import { tutorBrett } from "../../brett/seite";
 import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
+import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
 import { DURCHLAEUFE, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
@@ -169,6 +171,23 @@ export function SpielWirkung() {
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
     chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
   }, [s]);
-  const fenster = spiel.schritt()?.fenster;
-  return fenster ? <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={fenster} /> : null;
+  const schritt = spiel.schritt();
+  const platz = useStatusPlatz();
+  const TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
+  return (
+    <>
+      {/* The real dots of the header (Statusleiste), played: several things can run at once. */}
+      {platz &&
+        schritt?.symbole &&
+        createPortal(
+          schritt.symbole.map((art, i) => (
+            <button key={i} type="button" className="kopf-punkt" data-art={art} title={`${i === 0 ? "Lektion" : "Übung"} ${i + 1} ${TEXT[art]}`}>
+              {i + 1}
+            </button>
+          )),
+          platz,
+        )}
+      {schritt?.fenster && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} />}
+    </>
+  );
 }
