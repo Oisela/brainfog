@@ -29,7 +29,8 @@ import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
-import { AblageReihe, Kopfzeile } from "./Kopfzeile";
+import { Kopfzeile } from "./Kopfzeile";
+import { ReiterLinks } from "./ReiterLinks";
 import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
 import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
 
@@ -205,7 +206,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     return () => window.removeEventListener(TESTVAULT_TAG_EVENT, zumTag);
   }, []);
 
-  const lernort = ORTE.find((o) => o.id === ortVon(z.ansicht))?.bereich === "lernen";
+  // Wiederholen left Cortex for a place of its own (NO1); the tutor stays beside it.
+  const lernort = z.ansicht === "wiederholen" || ORTE.find((o) => o.id === ortVon(z.ansicht))?.bereich === "lernen";
 
   const waehle = (id: AnsichtId) => {
     setFachZiel(null);
@@ -223,6 +225,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
           fokusKnopf={fokusKnopfRef}
         />
       )}
+      {!z.fokus && <ReiterLinks aktiv={z.ansicht} onWaehle={waehle} />}
       <main
         className="hauptbereich"
         aria-label={titelVon(z.ansicht)}
@@ -238,7 +241,6 @@ export function Shell({ inhalt, start = "heute" }: Props) {
             Esc
           </button>
         )}
-        {!z.fokus && <AblageReihe aktiv={z.ansicht} onWaehle={waehle} />}
         {/* In focus mode the round feedback button (feedback/FeedbackSymbol) stays reachable. */}
         <NavigationKontext.Provider value={navigation}>
           <NotizNavigationKontext.Provider value={notizNavigation}>

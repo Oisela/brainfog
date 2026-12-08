@@ -39,6 +39,9 @@ describe("address #einstellungen/<seite>", () => {
   beforeEach(() => {
     tafelReiter.leere();
     localStorage.clear();
+    // A wide window: the rail starts open from 1280 px on (happy-dom is 1024 px wide).
+    const echt = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((q: string) => (q.includes("max-width: 1279px") ? ({ matches: false, media: q } as MediaQueryList) : echt(q)));
     // The last view of an older version was "Eingang", the last settings page "Darstellung".
     localStorage.setItem("lern.ansicht", "eingang");
     localStorage.setItem(SEITE_KEY, "darstellung");
@@ -48,6 +51,7 @@ describe("address #einstellungen/<seite>", () => {
     root = createRoot(ziel);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     ziel.remove();
     history.replaceState(null, "", "/");
@@ -146,7 +150,6 @@ describe("address #einstellungen/<seite>", () => {
       ["Cortex", "faecher"],
       ["Dateien", "dateien"],
       ["Tafel", "tafel"],
-      ["Schreiben", "schreiben"],
       ["Bau", "bau"],
       ["Einstellungen", "einstellungen"],
       ["Home", "heute"],
@@ -168,8 +171,6 @@ describe("address #einstellungen/<seite>", () => {
       ["Dateien", true],
       // The tab Tafel is for the tutor outside the app: no tutor of the app beside it (0.8.11, B3).
       ["Tafel", false],
-      // The coach line holds the bottom of Schreiben (0.8.30, A1).
-      ["Schreiben", false],
       ["Bau", false],
       ["Einstellungen", false],
     ] as const) {
@@ -197,12 +198,14 @@ describe("address #einstellungen/<seite>", () => {
     }
   });
 
-  it("reaches Wiederholen through Cortex, and keeps Eingang, Lernen, Ablage and Notizen out of the menu (0.8.7, A1)", async () => {
+  it("reaches Wiederholen by its sign at the top, and keeps Eingang, Lernen, Ablage, Notizen and Schreiben out of the menu (NO1)", async () => {
     await zeige();
-    await klick("Cortex");
-    await klick("Wiederholen");
+    await klick("Karten wiederholen");
     expect(ansicht()).toBe("wiederholen");
-    expect(ort()).toBe("Cortex");
+    expect(ziel.querySelector(".hans-unten")).not.toBeNull();
+    expect(ziel.querySelector('header button[aria-label="Schreiben"]')).toBeNull();
+    await klick("Schreiben");
+    expect(ansicht()).toBe("schreiben");
     for (const name of ["Eingang", "Lernen", "Ablage", "Notizen"]) {
       expect(ziel.querySelector(`button[aria-label="${name}"]`), name).toBeNull();
     }
@@ -213,7 +216,7 @@ describe("address #einstellungen/<seite>", () => {
   it("shows exactly one feedback button, on every place, in focus mode and in a mock exam", async () => {
     const stil = document.createElement("style");
     // From the app folder: under happy-dom `?raw` gives CSS empty and import.meta.url is no file URL.
-    stil.textContent = readFileSync("src/feedback/feedback.css", "utf8");
+    stil.textContent = readFileSync("src/feedback/feedback.css", "utf8") + readFileSync("src/layout/reiter-links.css", "utf8");
     document.head.appendChild(stil);
     const symbolBox = document.createElement("div");
     document.body.appendChild(symbolBox);
@@ -230,7 +233,8 @@ describe("address #einstellungen/<seite>", () => {
     for (const o of ORTE) {
       await klick(o.titel);
       expect(sichtbar(), o.titel).toHaveLength(1);
-      expect(sichtbar()[0].closest("header.kopfzeile"), o.titel).not.toBeNull();
+      // With the rail open it sits at its bottom, with the settings (NO1, 8. 12.).
+      expect(sichtbar()[0].closest(".reiter-links"), o.titel).not.toBeNull();
     }
     const probe = document.createElement("div");
     probe.className = "probe";

@@ -1,12 +1,12 @@
 import appSymbol from "../../src-tauri/icons/128x128.png";
 import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 import { tafelReiter } from "../buehne/tafelReiter";
-import { SymbolBild } from "../design/SymbolBild";
+import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import VersionMarke from "../update/VersionMarke";
-import { ABLAGE_ANSICHTEN, ORTE, ortVon, type AnsichtId, type Ort } from "./ansichten";
+import { ORTE, ortVon, type AnsichtId, type Ort } from "./ansichten";
 import { Statusleiste } from "./Statusleiste";
 import { SyncZeichen } from "./SyncZeichen";
 
@@ -32,6 +32,8 @@ function loseFokus(e: MouseEvent<HTMLButtonElement>) {
   if (e.detail > 0) e.currentTarget.blur();
 }
 
+const ZEICHEN: Partial<Record<Ort["id"], SymbolName>> = { heute: "heute", tutor: "tutor", gehirn: "gehirn", faecher: "faecher", dateien: "ordner", tafel: "stift" };
+
 function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu?: boolean; onWaehle: (id: AnsichtId) => void }) {
   const titel = ort.kuerzel ? `${ort.titel} (${ort.kuerzel})` : ort.titel;
   return (
@@ -49,6 +51,12 @@ function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu
       }}
     >
       {ort.symbol && <SymbolBild name={ort.symbol} />}
+      {/* Signs only, the name comes on hover (NO1, 8. 12.; reiter-links.css). */}
+      {!ort.symbol && ZEICHEN[ort.id] && (
+        <span className="ort-zeichen" aria-hidden="true">
+          <SymbolBild name={ZEICHEN[ort.id]!} />
+        </span>
+      )}
       <span className={ort.symbol ? "ort-titel ort-wort" : "ort-titel"}>{ort.titel}</span>
       {neu && <span className="ort-punkt" aria-hidden="true" />}
       {ort.kuerzel && <kbd>{ort.kuerzel}</kbd>}
@@ -137,6 +145,10 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         >
           <SymbolBild name="feedback" />
         </button>
+        {/* Wiederholen is a place of its own at the top, no longer a sub-view of Cortex (NO1, 8. 12.). */}
+        <button className="kopf-knopf kopf-wieder" aria-label="Karten wiederholen" title="Wiederholen" aria-pressed={aktiv === "wiederholen"} onClick={() => onWaehle("wiederholen")}>
+          <SymbolBild name="wiederholen" />
+        </button>
         {/* Falls away with UI-G-12 (entwuerfe/gesamt: every place to learn is already the focus). */}
         <button
           ref={fokusKnopf}
@@ -151,39 +163,25 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         >
           <SymbolBild name="fokus" />
         </button>
+        {/* „Schluss für heute“ as the moon (NO1, 8. 12.): Home opens the evening on this event. */}
+        <button
+          className="kopf-knopf kopf-mond"
+          aria-label="Schluss für heute"
+          title="Schluss für heute"
+          onClick={() => {
+            onWaehle("heute");
+            window.setTimeout(() => window.dispatchEvent(new Event("lern-schluss")), 80);
+          }}
+        >
+          <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
+          </svg>
+        </button>
       </div>
       <span className="kopf-teiler" aria-hidden="true" />
       <nav className="kopf-orte" aria-label="Werkstatt">
         {orte("werkstatt")}
       </nav>
     </header>
-  );
-}
-
-/**
- * Sub-views of the place "Cortex" (Übersicht, Wiederholen), so quick cards stay reachable without
- * cluttering the top header.
- */
-export function AblageReihe({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (id: AnsichtId) => void }) {
-  if (ortVon(aktiv) !== "faecher") return null;
-  return (
-    <nav className="ablage-reihe" aria-label="Cortex">
-      {ABLAGE_ANSICHTEN.map((a) => (
-        <button
-          key={a.id}
-          className="ort"
-          aria-current={a.id === aktiv ? "page" : undefined}
-          aria-label={a.titel}
-          aria-keyshortcuts={a.kuerzel ? tastenName(a.kuerzel) : undefined}
-          title={a.kuerzel ? `${a.titel} (${a.kuerzel})` : undefined}
-          onClick={(e) => {
-            onWaehle(a.id);
-            loseFokus(e);
-          }}
-        >
-          {a.titel}
-        </button>
-      ))}
-    </nav>
   );
 }

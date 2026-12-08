@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { lektionFenster } from "../brett/lektion";
 import { tafelReiter } from "../buehne/tafelReiter";
-import { ABLAGE_ANSICHTEN, ORTE, type AnsichtId } from "./ansichten";
-import { AblageReihe, Kopfzeile } from "./Kopfzeile";
+import { ORTE, type AnsichtId } from "./ansichten";
+import { Kopfzeile } from "./Kopfzeile";
 
 vi.mock("../api", () => ({ autoSyncStand: async () => null, beiAutoSync: async () => () => {} }));
 vi.mock("../update/VersionMarke", () => ({ default: () => <p data-testid="version-marke">v0.0.0</p> }));
@@ -35,10 +35,7 @@ describe("Kopfzeile", () => {
   async function zeige(aktiv: AnsichtId) {
     await act(async () => {
       root.render(
-        <>
-          <Kopfzeile aktiv={aktiv} onWaehle={onWaehle} onFokus={onFokus} fokusKnopf={null} />
-          <AblageReihe aktiv={aktiv} onWaehle={onWaehle} />
-        </>,
+        <Kopfzeile aktiv={aktiv} onWaehle={onWaehle} onFokus={onFokus} fokusKnopf={null} />,
       );
     });
   }
@@ -124,7 +121,6 @@ describe("Kopfzeile", () => {
       "Gehirn",
       "Cortex",
       "Dateien",
-      "Schreiben",
     ]);
     expect([...werkstatt.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Bau", "Einstellungen"]);
     expect(ziel.querySelector(".kopf-teiler")).not.toBeNull();
@@ -142,13 +138,12 @@ describe("Kopfzeile", () => {
     ["tutor", "Tutor"],
     ["gehirn", "Gehirn"],
     ["faecher", "Cortex"],
-    ["wiederholen", "Cortex"],
     ["lernen", "Cortex"],
     ["dateien", "Dateien"],
     ["ablage", "Dateien"],
     ["notizen", "Dateien"],
     ["tafel", "Tafel"],
-    ["schreiben", "Schreiben"],
+    ["schreiben", "Dateien"],
     ["bau", "Bau"],
     ["einstellungen", "Einstellungen"],
   ] as const)("marks the place of %s (%s) with aria-current, and only that one", async (ansicht, ort) => {
@@ -179,25 +174,34 @@ describe("Kopfzeile", () => {
       "faecher",
       "dateien",
       "tafel",
-      "schreiben",
       "bau",
       "einstellungen",
     ]);
   });
 
-  it("keeps Übersicht and Wiederholen in the row of Cortex, drops Eingang from the menu", async () => {
-    await zeige("heute");
-    expect(ziel.querySelector('nav[aria-label="Cortex"]')).toBeNull();
-    await zeige("dateien");
-    expect(ziel.querySelector('nav[aria-label="Cortex"]')).toBeNull();
+  it("has Wiederholen and „Schluss für heute“ as signs at the top right; no row under Cortex (NO1, 8. 12.)", async () => {
     await zeige("wiederholen");
-    const reihe = ziel.querySelector('nav[aria-label="Cortex"]')!;
-    expect([...reihe.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(ABLAGE_ANSICHTEN.map((a) => a.titel));
-    expect(ABLAGE_ANSICHTEN.map((a) => a.titel)).toEqual(["Übersicht", "Wiederholen"]);
-    expect(ziel.querySelector('button[aria-label="Eingang"]')).toBeNull();
-    expect(knopf("Wiederholen").getAttribute("aria-current")).toBe("page");
-    await act(async () => knopf("Übersicht").click());
-    expect(onWaehle).toHaveBeenCalledWith("faecher");
+    expect(ziel.querySelector('nav[aria-label="Cortex"]')).toBeNull();
+    expect(ziel.querySelector('header [aria-current="page"]')).toBeNull();
+    expect(knopf("Karten wiederholen").getAttribute("aria-pressed")).toBe("true");
+    expect(knopf("Karten wiederholen").getAttribute("title")).toBe("Wiederholen");
+    await act(async () => knopf("Karten wiederholen").click());
+    expect(onWaehle).toHaveBeenLastCalledWith("wiederholen");
+    vi.useFakeTimers();
+    const schluss = vi.fn();
+    window.addEventListener("lern-schluss", schluss);
+    await act(async () => knopf("Schluss für heute").click());
+    expect(onWaehle).toHaveBeenLastCalledWith("heute");
+    act(() => vi.runAllTimers());
+    expect(schluss).toHaveBeenCalledOnce();
+    window.removeEventListener("lern-schluss", schluss);
+    vi.useRealTimers();
+  });
+
+  it("shows the places to learn as signs, the name on hover (NO1, 8. 12.)", async () => {
+    await zeige("heute");
+    expect(knopf("Tutor").querySelector(".ort-zeichen svg")).not.toBeNull();
+    expect(knopf("Tutor").getAttribute("title")).toContain("Tutor");
   });
 
   it("keeps focus mode one click away and shows the version", async () => {

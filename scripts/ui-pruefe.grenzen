@@ -13,4 +13,5 @@ transition_all=0
 # 9: der schwebende Hinweis der Bühne (buehne/buehne.css, D11: Platz in --ecke-rechts, geprüft in layout/ecke.test.ts)
 # 10: der getragene PDF-Ausschnitt (ansichten/probepruefung.css .pdf-getragen, A8) folgt dem Zeiger aus der Seitenleiste aufs Whiteboard, in Fensterkoordinaten
 # 11: Rechtsklick-Menü im Explorer (explorer/explorer.css .explorer-kontext, 7. 12.) öffnet am Mauszeiger in Fensterkoordinaten
-position_fixed=11
+# 12: die schmale Lasche am Fensterrand (layout/reiter-links.css, NO1, 8. 12.) holt Verlauf und Tutor zurück, wenn sie zugeklappt sind
+position_fixed=12
