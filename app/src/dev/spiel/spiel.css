@@ -391,3 +391,7 @@
 .tutor-whiteboard:has(> .spiel-kacheln) .wb-werkzeuge {
   display: none;
 }
+/* Below the board's own buttons in that corner. */
+.spiel-tafel-auf {
+  top: calc(var(--knopf-h) + 2 * var(--s3) + var(--s2));
+}
