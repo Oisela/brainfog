@@ -24,6 +24,17 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.29 (8. Dezember 2026)
+
+Alles, was seit 0.8.28 auf `main` gemergt ist (Linux und Windows). Großer Teil: Übung und Lektion (Prio 1, Build-Anything 1550–1566).
+
+- Übung wie die Lektion: Modellwahl, Theorie immer als Lektions-Kachel (T6n Teil 1, brainfog#262), Zeitdruck geht das Lösungsblatt mit dem Zeiger durch (T6n Teil 2, #266), nächster Schritt immer sichtbar (T6d, #261), Knopftexte in gutem Deutsch (T6o, #264), Merksatz-Kachel nennt das Werkzeug (T6e, #255).
+- Lektion: „Weiter“ legt eine ganze Kachel, läuft ohne PDF (T6k, #263); Kachel-Kopf, Platzhalter, keine Überlappung (T6l, #265); vorbereitete Abschnitte spielen nach dem Start (T6g, #253); fehlender Zwischenschritt als Kachel (LK5, #246); „fertig“ erst, wenn alles bereit ist, Formeln gerendert (T6f, #250, #256).
+- Lektion erstellen: alle gewählten Seiten gelesen, leere Seiten genannt (T6i, #258); Vorbereitung zeigt, was läuft, und warnt bei Hänger (T6j, #268); Fenster merkt sich die Größe (T6m, #260).
+- Leiste oben mit Punkten, Rechtsklick-Menü, Übung am Whiteboard, Lösungsblatt (UI-Sitzung, #252).
+- Tutor: Frage mit dem ersten Enter senden (T6c, #254).
+- Im Hintergrund: Auto-Merge aus der Cloud (#257), Cloud-Einrichtung für Codex (#251), Paketinstallation in der CI mit Wiederholungen und 60-min-Grenze (#267).
+
 ## v0.8.28 (6. Dezember 2026)
 
 Alles, was seit 0.8.27 auf `main` gemergt ist (Linux und Windows). Großer Teil: Oberfläche von „Vorlesung aufnehmen“ (Build-Anything 1511–1523).
