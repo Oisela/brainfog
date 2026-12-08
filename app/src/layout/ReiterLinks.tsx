@@ -6,6 +6,7 @@ import { SymbolBild } from "../design/SymbolBild";
 import { useVariante } from "../dev/Variante";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { lies, schreib } from "../einstellungen/speicher";
+import "../explorer/explorer.css";
 import "./reiter-links.css";
 
 const BREITE_KEY = "lern.reiter.breite";
@@ -179,7 +180,20 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
         ))}
       </div>
       {menue && (
-        <div className="reiter-menue" role="menu" style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+        // The same menu as on a file in Dateien (explorer.css), so a right click looks alike everywhere.
+        <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${menue.w.titel}`} style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              tutorBrett.setze({ art: "brett", brett: menue.w.id, titel: menue.w.titel });
+              onWaehle("tutor");
+              setMenue(null);
+            }}
+          >
+            Öffnen
+          </button>
+          <hr />
           <button
             type="button"
             role="menuitem"
@@ -190,10 +204,11 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           >
             <SymbolBild name="pin" /> {pins.includes(menue.w.id) ? "Lösen" : "Anpinnen"}
           </button>
+          <hr />
           <button
             type="button"
             role="menuitem"
-            data-gefahr={menue.sicher || undefined}
+            className="explorer-kontext-weg"
             onClick={() => {
               if (!menue.sicher) return setMenue({ ...menue, sicher: true });
               const id = menue.w.id;
@@ -203,7 +218,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                 .catch(() => {});
             }}
           >
-            <SymbolBild name="papierkorb" /> {menue.sicher ? "Wirklich löschen?" : "Löschen"}
+            {menue.sicher ? "Wirklich löschen?" : "Löschen"}
           </button>
         </div>
       )}

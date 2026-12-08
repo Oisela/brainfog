@@ -437,36 +437,3 @@
   width: 14px;
   height: 14px;
 }
-.reiter-menue {
-  position: fixed;
-  z-index: var(--z-leiste);
-  display: flex;
-  flex-direction: column;
-  min-width: 10rem;
-  padding: var(--s1);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-sm);
-  background: var(--sheet);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
-}
-.reiter-menue button {
-  justify-content: flex-start;
-  gap: var(--s2);
-  min-height: 0;
-  padding: var(--s1) var(--s2);
-  border: 0;
-  background: none;
-  font-size: var(--t-sm);
-}
-.reiter-menue button:hover {
-  background: var(--faint);
-}
-.reiter-menue button[data-gefahr] {
-  color: var(--due);
-}
-.reiter-menue button {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  white-space: nowrap;
-}
