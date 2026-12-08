@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { chat } from "../../brett/chat";
 import { lektionFenster } from "../../brett/lektion";
@@ -121,6 +121,9 @@ export function SpielInhalt() {
           <li key={kapitel}>
             <details>
               <summary>
+                <span className="spiel-pfeil" aria-hidden="true">
+                  ›
+                </span>
                 <input type="checkbox" aria-label={kapitel} checked={alle} ref={(e) => void (e && (e.indeterminate = !alle && teile.some((t) => an.has(t))))} onClick={(e) => e.stopPropagation()} onChange={(e) => setze(teile, e.target.checked)} />
                 {kapitel}
               </summary>
@@ -241,12 +244,14 @@ function EineKachel({ k }: { k: Kachel }) {
       ) : k.tafel ? (
         // The same board as everywhere, as a tile.
         <div className="spiel-kachel-tafel">
+          {k.versionen[0] && <Markdown text={k.versionen[Math.min(v, k.versionen.length - 1)]} />}
           <svg viewBox="0 0 240 150" className="spiel-bild" aria-label="Skizze des Tutors">
             <line x1="20" y1="110" x2="220" y2="110" className="spiel-lot" />
             <line x1="120" y1="110" x2="200" y2="40" className="spiel-schwach" />
             <line x1="120" y1="110" x2="170" y2="145" />
-            <path d="M134 98 l9 12 l-12 9" className="spiel-recht" />
-            <text x="150" y="100">90°</text>
+            {(v > 0 || !k.versionen[0]) && <path d="M134 98 l9 12 l-12 9" className="spiel-recht" />}
+            {(v > 0 || !k.versionen[0]) && <text x="150" y="100">90°</text>}
+            {v > 1 && <line x1="150" y1="126" x2="164" y2="116" className="spiel-dipol" />}
           </svg>
         </div>
       ) : k.blatt !== undefined ? (
@@ -286,13 +291,25 @@ export function SpielKacheln() {
   for (const k of kacheln) k.neben && reihen.length ? reihen[reihen.length - 1].push(k) : reihen.push([k]);
   // Fitted once when it starts (8. 12.): the main tile is as wide as the room between history and
   // tutor is right then; what he folds later he arranges himself.
+  // The board follows the tutor: the tile that came last (or the one beside it) moves into view.
+  const wurzel = useRef<HTMLDivElement>(null);
+  const [schub, setSchub] = useState({ x: 0, y: 0 });
+  const zahl = kacheln.length;
+  const letzte = kacheln[zahl - 1]?.titel;
+  useLayoutEffect(() => {
+    const el = wurzel.current?.querySelector<HTMLElement>(".spiel-reihe:last-child > .spiel-kachel:last-child");
+    const reihe = el?.parentElement;
+    if (!el || !reihe) return;
+    // A main tile shows from its top; one beside it comes into view with a bit of its main tile.
+    setSchub({ x: el.dataset.neben ? -(el.offsetLeft - 160) : 0, y: -reihe.offsetTop });
+  }, [zahl, letzte]);
   const [breite] = useState(() => Math.max(640, Math.min(1500, (document.querySelector(".tutor-whiteboard")?.clientWidth ?? 1200) - 96)));
   // On the real board (8. 12.): the tiles lie in its plane, so he pans and zooms as everywhere.
   return (
     <BrettFlaeche
       stand={TAFEL_LEER}
       dazu={() => (
-        <div className="spiel-kacheln" style={{ "--spiel-breite": `${breite}px` } as React.CSSProperties}>
+        <div ref={wurzel} className="spiel-kacheln" style={{ "--spiel-breite": `${breite}px`, transform: `translate(${schub.x}px, ${schub.y}px)` } as React.CSSProperties}>
           {reihen.map((reihe) => (
             <div className="spiel-reihe" key={reihe[0].titel}>
               {reihe.map((k) => (
@@ -320,14 +337,15 @@ function Zeile({ gut, name, was }: { gut: boolean; name: string; was: string }) 
 function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (zu: boolean) => void }) {
   const [wahl, setWahl] = useState<number | null>(null);
   if (zu) return null;
-  const rahmen = (titel: string, inhalt: React.ReactNode, knopf: string) => (
+  const [abgegeben, setAbgegeben] = useState(false);
+  const rahmen = (titel: string, inhalt: React.ReactNode, knopf: string, tu: () => void = weiter) => (
     <Dialog className="lektion-fenster spiel-fenster" label={titel} onSchliessen={() => setZu(true)} portal>
       <header className="lektion-kopf">
         <h2>{titel}</h2>
       </header>
       <div className="spiel-inhalt">{inhalt}</div>
       <footer className="lektion-fuss">
-        <button type="button" className="primaer" onClick={weiter}>
+        <button type="button" className="primaer" onClick={tu}>
           {knopf}
         </button>
       </footer>
@@ -338,12 +356,25 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
       "Kurz nachgeprüft · Frage 1 von 2",
       <>
         <p>Licht geht von Luft in Glas. Wohin knickt der Strahl?</p>
-        <div className="spiel-optionen">
-          {["Zum Lot hin", "Vom Lot weg", "Gar nicht", "Weiß ich nicht"].map((o, i) => (
-            <button key={o} type="button" aria-pressed={wahl === i} onClick={() => setWahl(i)}>
-              {"ABCD"[i]} · {o}
+        {/* The same look as a question in the tutor's chat (fragen.css): one kind of multiple choice everywhere. */}
+        <div className="chat-frage-optionen">
+          {["Zum Lot hin", "Vom Lot weg", "Gar nicht"].map((o, i) => (
+            <button
+              key={o}
+              type="button"
+              className={`chat-frage-knopf${abgegeben && wahl === i && i !== 0 ? " falsch" : ""}${abgegeben && i === 0 ? " spiel-richtig" : ""}`}
+              disabled={abgegeben}
+              aria-pressed={wahl === i}
+              onClick={() => setWahl(i)}
+            >
+              <span className="chat-frage-nr">{"ABC"[i]}</span> <span className="chat-frage-antwort">{o}</span>
+              {abgegeben && wahl === i && i !== 0 && <span className="chat-frage-falsch">✗</span>}
+              {abgegeben && i === 0 && <span className="spiel-gut">✓</span>}
             </button>
           ))}
+          <button type="button" className="chat-frage-knopf chat-frage-weiss-nicht" disabled={abgegeben} aria-pressed={wahl === 3} onClick={() => setWahl(3)}>
+            Weiß ich nicht
+          </button>
         </div>
         <div className="spiel-antwort">
           <input type="text" placeholder="oder schreib hier …" aria-label="Antwort in eigenen Worten" />
@@ -352,7 +383,8 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
           </button>
         </div>
       </>,
-      "Abgeben",
+      abgegeben ? "Weiter" : "Abgeben",
+      abgegeben ? weiter : () => setAbgegeben(true),
     );
   if (art === "bereit")
     return rahmen(
@@ -394,7 +426,12 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
             ? ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Wie hängen θ_B und β zusammen?", "Was macht ein Polfilter mit einem Reflex auf Wasser?"]
             : ["Senkrecht und parallel unterscheiden"]
           ).map((k) => (
-            <li key={k}>{k}</li>
+            <li key={k} className="spiel-karte">
+              <span>{k}</span>
+              <button type="button" className="mit-symbol" aria-label="Karte löschen" title="Karte löschen" onClick={(e) => e.currentTarget.closest("li")?.remove()}>
+                <SymbolBild name="papierkorb" />
+              </button>
+            </li>
           ))}
         </ul>
       </details>
@@ -494,6 +531,21 @@ export function SpielWirkung() {
   const schritt = spiel.schritt();
   const platz = useStatusPlatz();
   const [offen, setOffen] = useState<number | null>(null);
+  // Under the pointer: which mark, and where its plan hangs (the header clips, so the plan lives on the body).
+  const [nah, setNah] = useState<number | null>(null);
+  const [ortPlan, setOrtPlan] = useState({ x: 0, y: 0 });
+  const weg = useRef(0);
+  const zeigeNah = (i: number, el?: HTMLElement) => {
+    window.clearTimeout(weg.current);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      setOrtPlan({ x: Math.min(r.left, window.innerWidth - 320), y: r.bottom + 6 });
+    }
+    setNah(i);
+  };
+  const lassNah = () => {
+    weg.current = window.setTimeout(() => setNah(null), 250);
+  };
   useEffect(() => setOffen(null), [s]);
   return (
     <>
@@ -508,12 +560,11 @@ export function SpielWirkung() {
               const [text, wo] = ganz.split(" · ");
               return (
               <span key={i} className="spiel-marke-platz">
-                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => (i === 0 && (holeFenster() || (art === "bereit" && !schritt.fenster && (spiel.weiter(), true)))) || setOffen(offen === i ? null : i)}>
+                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onMouseEnter={(e) => zeigeNah(i, e.currentTarget)} onMouseLeave={lassNah} onClick={() => (i === 0 && (holeFenster() || (art === "bereit" && !schritt.fenster && (spiel.weiter(), true)))) || setOffen(offen === i ? null : i)}>
                   {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : <i className="spiel-ruft" aria-hidden="true" />} {text}
                 </button>
-                {/* Always there: it shows under the pointer too, a click keeps it open. */}
-                {(
-                  <div className="spiel-plan" data-offen={offen === i || undefined} role="dialog" aria-label={text}>
+                {(offen === i || nah === i) && createPortal(
+                  <div className="spiel-plan" data-offen style={{ left: ortPlan.x, top: ortPlan.y }} role="dialog" aria-label={text} onMouseEnter={() => zeigeNah(i)} onMouseLeave={lassNah}>
                     <strong>{text}</strong>
                     {wo && <p>{wo}</p>}
                     <p className="spiel-gut">✓ Quellen gelesen</p>
@@ -523,7 +574,7 @@ export function SpielWirkung() {
                     <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Erklär-Punkte vorbereiten</p>
                     {art !== "bereit" && <button type="button">Abbrechen</button>}
                   </div>
-                )}
+                , document.body)}
               </span>
               );
             })}

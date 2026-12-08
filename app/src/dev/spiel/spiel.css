@@ -588,3 +588,52 @@
   padding-block: 10px;
   margin-block: -10px;
 }
+
+/* 8. 12., third pass. The plan of a mark lives on the body (the header clips), placed by the mark. */
+.spiel-plan,
+.spiel-marke-platz:last-child > .spiel-plan {
+  position: fixed;
+  right: auto;
+  display: flex;
+}
+.spiel-kacheln {
+  transition: transform 0.6s ease;
+}
+.spiel-kachel-tafel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.spiel-dipol {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+/* A chapter that folds out says so. */
+.spiel-pfeil {
+  display: inline-block;
+  width: 1em;
+  color: var(--muted);
+  transition: transform 0.2s ease;
+}
+details[open] > summary > .spiel-pfeil {
+  transform: rotate(90deg);
+}
+.spiel-inhaltsverzeichnis summary {
+  list-style: none;
+}
+.spiel-inhaltsverzeichnis summary::-webkit-details-marker {
+  display: none;
+}
+/* The button of a played window stands at the bottom right, always. */
+.spiel-fenster > .lektion-fuss {
+  justify-content: flex-end;
+}
+.chat-frage-knopf.spiel-richtig {
+  border-color: var(--ok);
+}
+.spiel-karte {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
