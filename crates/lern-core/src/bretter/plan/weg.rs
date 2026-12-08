@@ -130,7 +130,7 @@ pub(super) fn setze(
             (weitest, fertig, &begonnen(&log, plan)),
             relevant,
             &mut quellen,
-            (&log, plan),
+            (&log, plan, &zw),
             schritte,
         );
         return Ok(setze_kapitel_einschuebe(schritte, &zw, &liegt, fertig));
@@ -278,7 +278,7 @@ fn setze_kapitel(
     (weitest, fertig, begonnen): (Option<usize>, bool, &[Begonnen]),
     relevant: bool,
     quellen: &mut BTreeMap<usize, Quelle>,
-    (log, plan): (&[Map<String, Value>], &str),
+    (log, plan, zw): (&[Map<String, Value>], &str, &[zwischen::Roh]),
     schritte: &mut [PlanPunkt],
 ) {
     let zahlen: Vec<usize> = schritte.iter().map(|s| s.teile.len()).collect();
@@ -301,11 +301,20 @@ fn setze_kapitel(
             .map(|l| l.kiste)
     };
     let (b, h) = (KACHEL[0] + ABSTAND + NEBEN_SPUR, KACHEL[1] + ABSTAND);
+    let einschuebe_davor = |k: &spalten::WegKachel| -> usize {
+        let Some(t) = k.teil else {
+            return 0;
+        };
+        zw.iter()
+            .filter(|z| z.nach == k.schritt + 1 && z.abschnitt.is_some_and(|a| a <= t))
+            .count()
+    };
     // The grid hangs on the first tile that lies; none, right of all that lies.
     let (x0, y0) = match (0..raster.len()).find_map(|i| kiste(i).map(|k| (i, k))) {
         Some((i, k)) => (
             k[0] - raster[i].spalte as f64 * b,
-            k[1] - raster[i].zeile as f64 * h,
+            k[1] - raster[i].zeile as f64 * h
+                - einschuebe_davor(&raster[i]) as f64 * zwischen::SCHUB,
         ),
         None => (
             liegt
@@ -645,5 +654,61 @@ mod tests {
             [Fertig, Aktuell, WarDran, WarDran]
         );
         assert_eq!(z(Some(1), Some(3), true), [Fertig; 4]);
+    }
+
+    #[test]
+    fn setze_kapitel_subtracts_prior_einschuebe_when_anchoring_on_later_section() {
+        let mut liegt = BTreeMap::new();
+        liegt.insert(
+            "t13".to_string(),
+            platz::Liegt {
+                id: "t13".into(),
+                kiste: [30.0, 200.0, 96.0, 54.0],
+                art: "tafel".into(),
+                zeilen: 0,
+                rechnung: String::new(),
+                linie: None,
+                ich: false,
+            },
+        );
+        let lebende = |_s: usize, _p: &PlanPunkt| -> Vec<String> {
+            vec!["fehlt1".into(), "fehlt2".into(), "t13".into()]
+        };
+        let zw = vec![zwischen::Roh {
+            nach: 1,
+            abschnitt: Some(1),
+            id: Some("zw1".into()),
+            titel: "Einschub".into(),
+            kachel: None,
+        }];
+        let teil = |titel: &str| PlanPunkt {
+            titel: titel.into(),
+            stand: TutorPlanStand::Kommend,
+            teile: Vec::new(),
+            kacheln: Vec::new(),
+            weg: None,
+        };
+        let mut schritte = vec![PlanPunkt {
+            titel: "Kapitel 1".into(),
+            stand: TutorPlanStand::Aktuell,
+            teile: vec![teil("1.1"), teil("1.2"), teil("1.3")],
+            kacheln: Vec::new(),
+            weg: None,
+        }];
+        let mut quellen = BTreeMap::new();
+        setze_kapitel(
+            &liegt,
+            &lebende,
+            (Some(0), false, &[]),
+            false,
+            &mut quellen,
+            (&[], "p", &zw),
+            &mut schritte,
+        );
+        let einschuebe = setze_kapitel_einschuebe(&mut schritte, &zw, &liegt, false);
+        assert_eq!(schritte[0].teile[0].weg.as_ref().unwrap().platz[1], 20.0);
+        assert_eq!(einschuebe[0].weg.platz, [30.0, 78.0, 96.0, 54.0]);
+        assert_eq!(schritte[0].teile[1].weg.as_ref().unwrap().platz[1], 142.0);
+        assert_eq!(schritte[0].teile[2].weg.as_ref().unwrap().platz[1], 200.0);
     }
 }

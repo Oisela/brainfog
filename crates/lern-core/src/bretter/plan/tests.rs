@@ -4640,3 +4640,84 @@ fn zwischen_after_chapter_placeholder_shifts_later_section() {
     platz::lege_am(liegt, vec![gezeichnet.as_object_mut().unwrap()], anker).unwrap();
     assert_eq!(gezeichnet["y"].as_f64(), Some(78.0));
 }
+
+/// LK5, Prüfer NACHBESSERN: in a chapter lesson with an insertion after `1.1`, restarted
+/// sections `1.2` and `1.3` keep their shifted placeholder positions and `1.1+1` draws cleanly at
+/// its reserved place without colliding with later sections.
+#[test]
+fn zwischen_in_chapter_keeps_placeholder_positions_and_draws_without_collision() {
+    use crate::bretter::platz;
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: T\n1. [kapitel] A\n   - Eins\n   - Zwei\n   - Drei\n2. [kapitel] B\n   - Vier",
+    );
+    let n = crate::tafeln::neu(
+        &l.v,
+        "Abschnitt",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&l.v, &n).unwrap().id;
+    let lege_tafel = |min: i64, id: &str, y: i32| {
+        let el =
+            json!({"art": "tafel", "id": id, "ziel": tafel, "x": 30, "y": y, "b": 96, "h": 54});
+        crate::bretter::anhaengen(
+            &l.v,
+            &l.brett,
+            json!({"art": "brett_lege", "wer": "tutor", "element": el})
+                .as_object()
+                .cloned()
+                .unwrap(),
+            Lektion::min(min),
+        )
+        .unwrap();
+    };
+
+    l.weiter(1);
+    let t11 = Id::new().to_string();
+    lege_tafel(2, &t11, 20);
+    let t12 = Id::new().to_string();
+    lege_tafel(3, &t12, 78);
+    let t13 = Id::new().to_string();
+    lege_tafel(4, &t13, 136);
+    let neu = einfuegen(
+        &l.v,
+        &l.brett,
+        1,
+        Some(1),
+        "Einschub unter 1.1",
+        Lektion::min(5),
+    )
+    .unwrap();
+    // Restart from `1.2` (`teil: 1`): `1.1` remains anchored while `1.2` and `1.3` are placeholders.
+    l.neu_bauen(6, 0, Some(1));
+
+    let st = stand(&l.v, &l.brett).unwrap().unwrap();
+    assert_eq!(st.schritte[0].teile[0].weg.as_ref().unwrap().platz[1], 20.0);
+    assert_eq!(st.zwischen[0].weg.platz, [30.0, 78.0, 96.0, 54.0]);
+    assert_eq!(
+        st.schritte[0].teile[1].weg.as_ref().unwrap().platz[1],
+        142.0
+    );
+    assert_eq!(
+        st.schritte[0].teile[2].weg.as_ref().unwrap().platz[1],
+        200.0
+    );
+
+    let anker =
+        super::zwischen::platz_zum_zeichnen(&l.v, &l.brett, neu.id.as_deref().unwrap()).unwrap();
+    let bs = crate::bretter::lesen(&l.v, &l.brett).unwrap();
+    let mut liegt = platz::liegt(&bs, &Default::default());
+    liegt.extend(
+        freigehalten(&l.v, &l.brett)
+            .unwrap()
+            .into_iter()
+            .filter(|l| l.kiste != anker),
+    );
+    let mut gezeichnet = json!({"art": "rechnung", "id": Id::new().to_string(),
+        "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]});
+    platz::lege_am(liegt, vec![gezeichnet.as_object_mut().unwrap()], anker).unwrap();
+    assert_eq!(gezeichnet["y"].as_f64(), Some(78.0));
+}

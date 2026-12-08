@@ -1735,4 +1735,158 @@ mod tests {
             read.text
         );
     }
+
+    #[test]
+    fn schritt_einfuegen_and_brett_block_with_einschub_draw_in_running_lesson() {
+        use crate::testhilfe::{beispiel, json as parse};
+        use lern_core::bretter::plan::{self, LektionPlan, LektionWunsch, Naehe, Sprache, Stil};
+
+        let (_dir, w) = beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wunsch = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Einschub".into(),
+            stil: Stil {
+                sprache: Sprache::Normal,
+                naehe: Naehe::Genau,
+                genauigkeit: bretter::arten::Genauigkeit::Normal,
+            },
+        };
+        let lektion: LektionPlan = serde_json::from_value(json!({
+            "titel": "Einschub-Lektion",
+            "schritte": [{"titel": "Schritt 1"}, {"titel": "Schritt 2"}]
+        }))
+        .unwrap();
+        let beg = plan::beginne(vault, &wunsch, &lektion, jetzt).unwrap();
+        let brett = beg.kopf.id.clone();
+        plan::weiter(vault, &brett, jetzt).unwrap();
+
+        let mut k = tutor(&w);
+        let erster = rufe(
+            &mut k,
+            "brett_block",
+            json!({
+                "brett": brett,
+                "elemente": [{"art": "text", "text": "Erster Schritt"}],
+                "block": {
+                    "art": "formel_lesen",
+                    "thema": "Schritt 1",
+                    "schritte": [{"kachel": 1, "teil": "formel", "satz": "Schritt eins."}]
+                }
+            }),
+        );
+        assert!(!erster.fehler, "{}", erster.text);
+        let k1 = parse(&erster.text)["elemente"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Interrupt the step so `nebenkachel` would normally redirect a block tile to the side,
+        // and use `zusammenfassen` with `teil: "falsch"` so `ersetze_falsch` would overwrite it.
+        bretter::protokoll::unterbrochen(vault, &beg.kopf, None, jetzt).unwrap();
+
+        let eingefuegt = rufe(
+            &mut k,
+            "schritt_einfuegen",
+            json!({"brett": brett, "nach": 1, "titel": "Zwischenschritt"}),
+        );
+        assert!(!eingefuegt.fehler, "{}", eingefuegt.text);
+        let eingefuegt = parse(&eingefuegt.text);
+        let einschub_id = eingefuegt["einschub"].as_str().unwrap().to_string();
+        assert_eq!(eingefuegt["nummer"], "1+1");
+
+        let vor_zeichnen = plan::stand(vault, &brett).unwrap().unwrap();
+        let anker = vor_zeichnen.zwischen[0].weg.platz;
+
+        let gezeichnet = rufe(
+            &mut k,
+            "brett_block",
+            json!({
+                "brett": brett,
+                "einschub": einschub_id,
+                "elemente": [{"art": "text", "text": "Weg A -> B"}],
+                "block": {
+                    "art": "zusammenfassen",
+                    "thema": "Zwischenschritt",
+                    "schritte": [
+                        {"kachel": 1, "teil": "weg", "satz": "Weg."},
+                        {"kachel": 1, "teil": "formeln", "satz": "Formel."},
+                        {"kachel": 1, "teil": "erkenntnisse", "satz": "Erkenntnis."},
+                        {"kachel": 1, "teil": "falsch", "satz": "Mein eigener Einschub."},
+                        {"kachel": 1, "teil": "gedankenbild", "satz": "Bild."}
+                    ]
+                }
+            }),
+        );
+        assert!(!gezeichnet.fehler, "{}", gezeichnet.text);
+        let k_neu = parse(&gezeichnet.text)["elemente"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let nach = plan::stand(vault, &brett).unwrap().unwrap();
+        assert_eq!(
+            nach.schritte[0]
+                .weg
+                .as_ref()
+                .unwrap()
+                .hauptkachel
+                .as_deref(),
+            Some(k1.as_str())
+        );
+        assert_eq!(
+            nach.zwischen[0].weg.hauptkachel.as_deref(),
+            Some(k_neu.as_str())
+        );
+        assert!(
+            nach.schritte[1].weg.as_ref().unwrap().platz[1] > anker[1],
+            "step 2 placeholder must stay below the inserted step"
+        );
+
+        let bs = bretter::lesen(vault, &brett).unwrap();
+        let el = bs
+            .elemente
+            .iter()
+            .find(|l| l.element["id"] == k_neu)
+            .unwrap();
+        assert_eq!(el.element["text"], "Weg A -> B");
+        assert_eq!(
+            (el.element["x"].as_f64(), el.element["y"].as_f64()),
+            (Some(anker[0].round()), Some(anker[1].round()))
+        );
+
+        let log = bretter::protokoll::lesen(vault, Some(&brett)).unwrap();
+        assert!(log.iter().any(|e| e["art"] == "wb_unterbrochen"));
+        assert!(
+            !log.iter().any(|e| e["art"] == "wb_nebenkachel"),
+            "einschub must skip nebenkachel: {log:?}"
+        );
+        let block_ev = log.last().unwrap();
+        assert_eq!(block_ev["art"], "wb_block");
+        assert_eq!(block_ev["schritte"][3]["satz"], "Mein eigener Einschub.");
+
+        let ordner = std::fs::read_dir(vault.path("bretter"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&brett))
+            })
+            .unwrap();
+        let brett_log = lern_core::log::read_shared(&ordner).unwrap();
+        assert!(brett_log.events.iter().any(|e| {
+            e.get("art").and_then(Value::as_str) == Some("brett_lege")
+                && e.get("einschub").and_then(Value::as_str) == Some(einschub_id.as_str())
+                && e.get("element")
+                    .and_then(|el| el.get("id"))
+                    .and_then(Value::as_str)
+                    == Some(k_neu.as_str())
+        }));
+    }
 }
