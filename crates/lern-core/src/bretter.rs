@@ -4,6 +4,7 @@
 //! holds `brett.md` (the head, frontmatter only) and `<geraet>-<JJJJ-MM>.jsonl`.
 //! See `docs/format/bretter.md`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -975,6 +976,165 @@ fn bereinigt(element: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
+/// Whether a hint value after `Hinweis (vom Blatt):` only says there is no hint on the sheet.
+fn ist_leerer_hinweis_wert(wert: &str) -> bool {
+    let sauber = wert
+        .trim()
+        .trim_end_matches(['.', ';', ',', ')', ' '])
+        .trim()
+        .to_lowercase();
+    matches!(
+        sauber.as_str(),
+        "" | "keiner"
+            | "keine"
+            | "keines"
+            | "kein"
+            | "kein hinweis"
+            | "nicht vorhanden"
+            | "entfällt"
+            | "entfaellt"
+            | "none"
+            | "n/a"
+            | "-"
+            | "–"
+            | "—"
+            | "/"
+    )
+}
+
+/// Byte length of a leading `Hinweis vom Blatt:` or `Hinweis:` label (ASCII, case-insensitive).
+fn hinweis_kopf_len(s: &str) -> Option<usize> {
+    if s.get(..18)
+        .is_some_and(|p| p.eq_ignore_ascii_case("hinweis vom blatt:"))
+    {
+        Some(18)
+    } else if s
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("hinweis:"))
+    {
+        Some(8)
+    } else {
+        None
+    }
+}
+
+/// Strips empty sheet-hint clauses from a single line without touching real hints.
+fn ohne_leeren_hinweis_zeile(zeile: &str) -> String {
+    let mut cur = zeile.to_string();
+    loop {
+        let mut entfernt = false;
+        let mut suche_ab = 0;
+        while suche_ab < cur.len() {
+            let mut treffer = None;
+            let mut prev_alpha = false;
+            for (rel, ch) in cur[suche_ab..].char_indices() {
+                let pos = suche_ab + rel;
+                if !prev_alpha {
+                    if let Some(len) = hinweis_kopf_len(&cur[pos..]) {
+                        treffer = Some((pos, len));
+                        break;
+                    }
+                }
+                prev_alpha = ch.is_alphabetic();
+            }
+            let Some((pos, len)) = treffer else { break };
+            let after = &cur[pos + len..];
+            let klammer = cur[..pos].trim_end().ends_with('(');
+            let mut end = after.len();
+            for (i, ch) in after.char_indices() {
+                match ch {
+                    ';' | '|' | '·' => {
+                        end = i;
+                        break;
+                    }
+                    '—' | '–' if !after[..i].trim().is_empty() => {
+                        end = i;
+                        break;
+                    }
+                    ')' if klammer => {
+                        end = i;
+                        break;
+                    }
+                    '.' if after[i + 1..].starts_with(char::is_whitespace) => {
+                        end = i + 1;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            if !ist_leerer_hinweis_wert(&after[..end]) {
+                suche_ab = pos + len;
+                continue;
+            }
+            let before = &cur[..pos];
+            let tail = &after[end..];
+            let (left, right) = if klammer && tail.starts_with(')') {
+                (
+                    before
+                        .trim_end()
+                        .strip_suffix('(')
+                        .unwrap_or(before)
+                        .trim_end(),
+                    tail.strip_prefix(')').unwrap_or(tail).trim_start(),
+                )
+            } else {
+                let mut l = before
+                    .trim_end()
+                    .trim_end_matches([';', '|', '·', '—', '–', ','])
+                    .trim_end();
+                if let Some(ohne_strich) = l.strip_suffix(" -") {
+                    l = ohne_strich.trim_end();
+                }
+                (l, tail.trim_start())
+            };
+            cur = if left.is_empty() {
+                right
+                    .trim_start_matches([';', '|', '·', '—', '–', ',', '.'])
+                    .trim_start()
+                    .to_string()
+            } else if right.is_empty() {
+                left.to_string()
+            } else if right.starts_with(['.', ',', ';', ':', '!', '?']) {
+                format!("{left}{right}")
+            } else {
+                format!("{left} {right}")
+            };
+            entfernt = true;
+            break;
+        }
+        if !entfernt {
+            break;
+        }
+    }
+    cur.trim().to_string()
+}
+
+/// Strips empty sheet-hint clauses such as „Hinweis vom Blatt: keiner.“ from a tutor text tile
+/// (T6e). Real hints („Hinweis vom Blatt: Maxwell-Relation“ or „Hinweis: keiner der Terme …“)
+/// stay intact. Fast path borrows unchanged text without allocating.
+pub fn ohne_leeren_hinweis(text: &str) -> Cow<'_, str> {
+    if !text
+        .as_bytes()
+        .windows(7)
+        .any(|w| w.eq_ignore_ascii_case(b"hinweis"))
+    {
+        return Cow::Borrowed(text);
+    }
+    let mut zeilen = Vec::new();
+    for zeile in text.lines() {
+        let sauber = ohne_leeren_hinweis_zeile(zeile);
+        if !sauber.is_empty() {
+            zeilen.push(sauber);
+        }
+    }
+    let neu = zeilen.join("\n");
+    if neu == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(neu)
+    }
+}
+
 /// Checks an element against the rules of its `art`. One of an unknown `art` only needs an ID
 /// and no reserved field: its rules belong to a newer version.
 fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
@@ -1413,13 +1573,43 @@ pub fn stand(kopf: &BrettKopf, zeilen: &[LogZeile]) -> BrettStand {
 
 fn stand_aus(kopf: &BrettKopf, z: Zustand, gemeldet: Vec<Gemeldet>) -> BrettStand {
     let liegend: Vec<Liegend> = z.elemente.into_iter().flatten().collect();
-    let nummern: BTreeSet<u32> = liegend.iter().filter_map(|e| e.schritt).collect();
     let (bekannt, fremd): (Vec<Liegend>, Vec<Liegend>) =
         liegend.into_iter().partition(|l| ist_bekannt(&l.element));
+    let mut weg: HashSet<String> = HashSet::new();
+    let mut elemente = Vec::with_capacity(bekannt.len());
+    for l in bekannt {
+        let mut element = bereinigt(&l.element);
+        if l.wer != Wer::Ich && element.get("art").and_then(Value::as_str) == Some("text") {
+            if let Some(t) = element.get("text").and_then(Value::as_str) {
+                let sauber = ohne_leeren_hinweis(t);
+                if sauber.is_empty() {
+                    if let Some(id) = element.get("id").and_then(Value::as_str) {
+                        weg.insert(id.to_string());
+                    }
+                    continue;
+                }
+                if sauber != t {
+                    element.insert("text".into(), Value::String(sauber.into_owned()));
+                }
+            }
+        }
+        elemente.push(Liegend { element, ..l });
+    }
+    let nummern: BTreeSet<u32> = elemente
+        .iter()
+        .chain(fremd.iter())
+        .filter_map(|e| e.schritt)
+        .collect();
     let antworten = z
         .antworten
         .into_iter()
-        .filter(|a| z.element_pos.contains_key(&a.id))
+        .filter(|a| z.element_pos.contains_key(&a.id) && !weg.contains(&a.id))
+        .collect();
+    let verbindungen = z
+        .verbindungen
+        .into_iter()
+        .flatten()
+        .filter(|v| !weg.contains(&v.von) && !weg.contains(&v.nach))
         .collect();
     BrettStand {
         id: kopf.id.clone(),
@@ -1428,13 +1618,7 @@ fn stand_aus(kopf: &BrettKopf, z: Zustand, gemeldet: Vec<Gemeldet>) -> BrettStan
         thema: kopf.thema.clone(),
         lektion: kopf.lektion.clone(),
         cortex: kopf.cortex.clone(),
-        elemente: bekannt
-            .into_iter()
-            .map(|l| Liegend {
-                element: bereinigt(&l.element),
-                ..l
-            })
-            .collect(),
+        elemente,
         fremde: fremd
             .into_iter()
             .map(|l| Fremd {
@@ -1451,7 +1635,7 @@ fn stand_aus(kopf: &BrettKopf, z: Zustand, gemeldet: Vec<Gemeldet>) -> BrettStan
                 satz: z.saetze.get(&nr).cloned(),
             })
             .collect(),
-        verbindungen: z.verbindungen.into_iter().flatten().collect(),
+        verbindungen,
         gemeldet,
         antworten,
         mit_art: false,

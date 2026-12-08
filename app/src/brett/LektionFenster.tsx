@@ -11,7 +11,7 @@ import {
   type LektionWo,
   vorbereitungApi,
 } from "./lektion";
-import { fortschritt, verlaufZeilen } from "./fortschritt";
+import { befundAnzeige, fortschritt, verlaufZeilen } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -530,8 +530,17 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   }, [idDerAbschnitte, zahlGeplant]);
   // Sections built under this preparation: the bar counts the ready ones, Go waits for all.
   // Also with none built yet: „0 von 7“, not a full bar.
-  const abschnitte = vorbereitung;
+  // Only the count of this plan: a run that brings another plan must not show the old one's count.
+  const abschnitte = vorbereitung?.plan === idDerAbschnitte && vorbereitung?.geplant === zahlGeplant ? vorbereitung : null;
   const unfertig = !!v && !!abschnitte && abschnitte.bereit < abschnitte.geplant;
+  // T6f: the header says „fertig“ only once every section is ready, else „3 von 4 bereit“. With a
+  // section plan whose count has not come yet (or could not be read) none counts as ready.
+  const kopf = abschnitte
+    ? { bereit: abschnitte.bereit, geplant: abschnitte.geplant }
+    : idDerAbschnitte && zahlGeplant
+      ? { bereit: 0, geplant: zahlGeplant }
+      : null;
+  useEffect(() => lektionFenster.meldeAbschnitte(kopf, schluessel), [kopf?.bereit, kopf?.geplant, schluessel]);
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const stilleSek =
     lauf?.art === "liest"
@@ -891,7 +900,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
                     {zeilen.map((z, i) => (
                       <Schritt key={i} fertig={z.fertig}>
-                        {z.text}
+                        <Text text={z.text} />
                       </Schritt>
                     ))}
                     {lauf.art === "liest" && !zeilen.some((z) => !z.fertig) && (
@@ -899,7 +908,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     )}
                     {v && (
                       <Schritt fertig>
-                        „{v.plan.titel}“: {schritteText(v.plan.schritte.length)} geplant
+                        „<Text text={v.plan.titel} />“: {schritteText(v.plan.schritte.length)} geplant
                         {teile ? `, ${teile === 1 ? "1 Teil" : `${teile} Teile`}` : ""}
                       </Schritt>
                     )}
@@ -968,13 +977,21 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       .map((a) => (
                         <p key={a.punkt} className="gedaempft">
                           Schritt {a.punkt + 1}:{" "}
-                          {a.probe === "befunde"
-                            ? `Probe mit Befund: ${a.befunde[0]?.text ?? ""}`
-                            : a.drehbuch.length
-                              ? `Drehbuch passt nicht: ${a.drehbuch[0]}`
-                              : a.fragen === 0
-                                ? "keine Frage geschrieben"
-                                : "Probe läuft noch"}
+                          {a.probe === "befunde" ? (
+                            <>
+                              Probe mit Befund:{" "}
+                              <Text text={befundAnzeige(a.befunde[0]?.text ?? "")} />
+                            </>
+                          ) : a.drehbuch.length ? (
+                            <>
+                              Drehbuch passt nicht:{" "}
+                              <Text text={befundAnzeige(a.drehbuch[0])} />
+                            </>
+                          ) : a.fragen === 0 ? (
+                            "keine Frage geschrieben"
+                          ) : (
+                            "Probe läuft noch"
+                          )}
                         </p>
                       ))}
                   {v && fragen.length > 0 && !weg && (

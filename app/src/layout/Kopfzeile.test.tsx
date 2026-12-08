@@ -57,6 +57,11 @@ describe("Kopfzeile", () => {
     expect(marke().textContent).toBe("Übung wird vorbereitet");
     act(() => lektionFenster.melde({ was: "Übung", art: "bereit" }));
     expect(marke().textContent).toBe("Übung ist fertig, öffnen");
+    // T6f: with sections not all ready it is not „fertig“, it says how many are.
+    act(() => lektionFenster.meldeAbschnitte({ bereit: 3, geplant: 4 }));
+    expect(marke().textContent).toBe("Übung 3 von 4 bereit, öffnen");
+    act(() => lektionFenster.meldeAbschnitte({ bereit: 4, geplant: 4 }));
+    expect(marke().textContent).toBe("Übung ist fertig, öffnen");
     act(() => marke().click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(lektionFenster.klein()).toBe(false);

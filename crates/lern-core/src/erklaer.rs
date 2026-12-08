@@ -261,6 +261,10 @@ pub struct AbschnittStand {
     /// What is wrong with the script against the newest probe; empty without one.
     pub drehbuch: Vec<String>,
     pub bereit: bool,
+    /// Built through and fits its probe, only the probe still has findings (an overlap, say). After
+    /// the start it plays all the same: a small flaw costs less than the model building the tile
+    /// anew while he waits (test 6. 12., T6g). The bar still counts only `bereit`.
+    pub spielbar: bool,
 }
 
 /// How far the preparation of a lesson is, from the log.
@@ -789,10 +793,14 @@ pub fn stand(vault: &Vault, plan: &str, geplant: usize) -> Result<Vorbereitung> 
                     pruefe_drehbuch(&a.drehbuch, Some(p)),
                 ),
             };
+            let gebaut = drehbuch.is_empty() && !a.fragen.is_empty();
+            // A tile that rendered nothing (no step) is no flaw to live with.
+            let zeigt = probe.as_ref().is_some_and(|(_, p)| p.schritte > 0);
             AbschnittStand {
-                bereit: stand == ProbeStand::Bestanden
-                    && drehbuch.is_empty()
-                    && !a.fragen.is_empty(),
+                bereit: stand == ProbeStand::Bestanden && gebaut,
+                spielbar: matches!(stand, ProbeStand::Bestanden | ProbeStand::Befunde)
+                    && gebaut
+                    && zeigt,
                 punkt: a.punkt,
                 tafel: a.tafel,
                 fragen: a.fragen.len(),

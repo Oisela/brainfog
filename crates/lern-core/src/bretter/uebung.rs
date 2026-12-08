@@ -160,7 +160,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
-         Blatt>: Angaben …; Hinweis vom Blatt …; Theorie: <wo im Skriptum>; Merkmal: <woran \
+         Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
          man den Ansatz erkennt>; Falle: <der typische Fehler>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}\n\
@@ -2683,7 +2683,8 @@ fn lesen_offen(l: &Lauf, t: Option<usize>, seit: &[Event]) -> bool {
 }
 
 /// The order when a part begins: a new task is laid down first and stays (its cut from the
-/// sheet, data and hint), with theory first if chosen; the solution stays empty until „Weiter“.
+/// sheet, plus a short tool note and any real sheet hint), with theory first if chosen; the
+/// solution stays empty until „Weiter“.
 fn punkt_auftrag(
     vault: &Vault,
     brett: &str,
@@ -2703,8 +2704,10 @@ fn punkt_auftrag(
                 ausschnitt_auftrag(vault, &p, aufgabe_nr(l, s))
             });
         a.push_str(&format!(
-            "Leg zuerst die ganze Aufgabe hin, sie bleibt stehen: {wie}, daneben ihre Angaben \
-             und den Hinweis vom Blatt als `text`. "
+            "Leg zuerst die ganze Aufgabe hin, sie bleibt stehen: {wie}, daneben als `text` \
+             einen kurzen Merksatz mit dem Werkzeug, das man für die Aufgabe braucht (z. B. \
+             welcher Ansatz oder welche Formel trägt), nicht die Angaben wiederholen; einen \
+             Hinweis vom Blatt nur dann nennen, wenn auf dem Blatt wirklich einer steht. "
         ));
         // UE6: he reads the task first; theory and the first question come with his „Weiter“.
         a.push_str(&format!(

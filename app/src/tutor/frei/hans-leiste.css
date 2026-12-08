@@ -158,10 +158,11 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
-.hans-feld > input:not([hidden]) {
+.hans-feld > textarea {
   flex: 1;
   min-width: 0;
-  min-height: 0;
+  min-height: var(--knopf-h);
+  resize: none;
   /* The frame pads already; twice cut „oder schreib hier …“ beside the PDF at 1000 px (F5, point 5). */
   padding-inline: var(--s1);
   border: 0;
