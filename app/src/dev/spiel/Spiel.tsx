@@ -336,8 +336,10 @@ function Zeile({ gut, name, was }: { gut: boolean; name: string; was: string }) 
 /** The windows the app does not have yet, as real dialogs: what stands in them is played. */
 function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (zu: boolean) => void }) {
   const [wahl, setWahl] = useState<number | null>(null);
-  if (zu) return null;
   const [abgegeben, setAbgegeben] = useState(false);
+  const [weg, setWeg] = useState<string[]>([]);
+  // After every hook: a closed window must not change how many hooks run (that crashed the whole app).
+  if (zu) return null;
   const rahmen = (titel: string, inhalt: React.ReactNode, knopf: string, tu: () => void = weiter) => (
     <Dialog className="lektion-fenster spiel-fenster" label={titel} onSchliessen={() => setZu(true)} portal>
       <header className="lektion-kopf">
@@ -425,10 +427,12 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
           {(lektion
             ? ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Wie hängen θ_B und β zusammen?", "Was macht ein Polfilter mit einem Reflex auf Wasser?"]
             : ["Senkrecht und parallel unterscheiden"]
-          ).map((k) => (
+          )
+            .filter((k) => !weg.includes(k))
+            .map((k) => (
             <li key={k} className="spiel-karte">
               <span>{k}</span>
-              <button type="button" className="mit-symbol" aria-label="Karte löschen" title="Karte löschen" onClick={(e) => e.currentTarget.closest("li")?.remove()}>
+              <button type="button" className="mit-symbol" aria-label="Karte löschen" title="Karte löschen" onClick={() => setWeg([...weg, k])}>
                 <SymbolBild name="papierkorb" />
               </button>
             </li>
