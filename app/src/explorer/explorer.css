@@ -587,3 +587,13 @@
 .explorer .baum-knopf:hover:not(:focus-visible) {
   outline: none;
 }
+/* The coach always at the very bottom, also under a short text; "Verlinkt von" stands above it. */
+.explorer-md:has(> .explorer-md-coach) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.explorer-md > .explorer-md-coach {
+  margin-top: auto;
+  bottom: calc(-1 * var(--explorer-unten));
+}

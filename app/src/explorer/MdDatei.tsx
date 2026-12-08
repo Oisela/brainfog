@@ -305,24 +305,6 @@ export function MdDatei({
         </Suspense>
       )}
       {!kachel && text !== null && (
-        <div className="explorer-md-coach">
-          <CoachZeile
-            stufe={stufe}
-            onStufe={(s) => {
-              setStufe(s);
-              steuerung.setzeStufe(s);
-            }}
-            zaehlung={zaehlung}
-            marken={marken}
-            ki={ki}
-            ueber={ueber}
-            onUeberdenken={() => void steuerung.ueberdenke(datei.kennung)}
-            wort={wort}
-            onWortStimmt={() => void steuerung.wortStimmt()}
-          />
-        </div>
-      )}
-      {!kachel && text !== null && (
         <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label="Verlinkt von">
           <h2>Verlinkt von</h2>
           {zurueck.length === 0 ? (
@@ -340,6 +322,24 @@ export function MdDatei({
             </ul>
           )}
         </section>
+      )}
+      {!kachel && text !== null && (
+        <div className="explorer-md-coach">
+          <CoachZeile
+            stufe={stufe}
+            onStufe={(s) => {
+              setStufe(s);
+              steuerung.setzeStufe(s);
+            }}
+            zaehlung={zaehlung}
+            marken={marken}
+            ki={ki}
+            ueber={ueber}
+            onUeberdenken={() => void steuerung.ueberdenke(datei.kennung)}
+            wort={wort}
+            onWortStimmt={() => void steuerung.wortStimmt()}
+          />
+        </div>
       )}
     </article>
   );
