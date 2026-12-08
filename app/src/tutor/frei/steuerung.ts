@@ -93,9 +93,11 @@ export class FreiSteuerung {
   async lade(): Promise<void> {
     if (this.gespielt) return;
     try {
-      this.setze({ stand: await this.api.stand() });
+      const stand = await this.api.stand();
+      // A played talk that began meanwhile keeps the state.
+      if (!this.gespielt) this.setze({ stand });
     } catch (e) {
-      this.setze({ stand: grau(text(e)) });
+      if (!this.gespielt) this.setze({ stand: grau(text(e)) });
     }
   }
 
