@@ -267,3 +267,12 @@
 .shell.shell:has(> .reiter-links):has(> .hans-unten.hans-seite.hans-spalte-zu):not(.fokus) {
   grid-template-columns: var(--reiter-breite, 172px) minmax(0, 1fr) auto;
 }
+/* Bottom row of two signs: the active one is marked below, not with the bar on its left (it read as a divider). */
+.reiter-unten .reiter-ort {
+  border-left: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 var(--s3);
+}
+.reiter-unten .reiter-ort[aria-current="page"] {
+  border-bottom-color: var(--accent);
+}
