@@ -729,7 +729,7 @@
 }
 /* Under the pointer no accent ring, only the shimmer; the ring stays for the keyboard. */
 .explorer .baum-knopf:hover:not(:focus-visible) {
-  outline: none;
+  outline-color: transparent;
 }
 
 /* 8. 12.: the writing coach's line under every Markdown file. It stays in view while the text
@@ -747,7 +747,7 @@
 .explorer-md > .explorer-md-coach {
   position: sticky;
   bottom: calc(-1 * var(--explorer-unten));
-  z-index: 1;
+  z-index: var(--z-inhalt);
   display: flex;
   align-items: center;
   margin-top: auto;
