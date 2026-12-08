@@ -35,9 +35,11 @@ import "./brett.css";
 import "./ebene.css";
 
 /** What of the tutor window covers the board from above: the open card, a question in the bar. */
-const FENSTER = ".hans-unten > .hans-karte, .hans-rechts > .chat-frage, .hans-rechts > .frage-offen";
+// As a column the tutor stands beside the board and covers nothing of it (8. 12.).
+const U = ".hans-unten:not(.hans-seite)";
+const FENSTER = `${U} > .hans-karte, ${U} .hans-rechts > .chat-frage, ${U} .hans-rechts > .frage-offen`;
 /** A question in the tutor window: it asks about the block, so the block stays whole above it (test Z1d, E1); Feynman is large on purpose. */
-const FRAGE = ".hans-rechts > .chat-frage, .hans-rechts > .frage-offen:not(.frage-feynman)";
+const FRAGE = `${U} .hans-rechts > .chat-frage, ${U} .hans-rechts > .frage-offen:not(.frage-feynman)`;
 
 /** The eraser's and the bar's word for a tile the tutor laid. */
 const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.";
