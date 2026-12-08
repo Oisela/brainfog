@@ -292,6 +292,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     const neu = neueId();
     id.current = neu;
+    // A run replaced by "Neu versuchen" or stopped may still answer: only this run's own news count (T6j).
+    const aktuell = () => id.current === neu;
     setZeilen([]);
     setGemerkt(wunsch);
     abgebrochen.current = false;
@@ -318,6 +320,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           stift: null,
         },
         (t) =>
+          aktuell() &&
           setLauf((l) =>
             l?.art === "liest"
               ? {
@@ -330,6 +333,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
               : l,
           ),
         (z) => {
+          if (!aktuell()) return;
           setLauf((l) =>
             l?.art === "liest"
               ? {
@@ -343,6 +347,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           liesZeilen();
         },
         (a) =>
+          aktuell() &&
           setLauf((l) =>
             l?.art === "liest"
               ? {
@@ -360,10 +365,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           ),
         neu,
       ));
+      if (!aktuell()) return;
       liesZeilen();
       if (offen.current && !abgebrochen.current) setLauf({ art: "bereit", v });
     } catch (e) {
-      if (!offen.current || abgebrochen.current) return;
+      if (!offen.current || abgebrochen.current || !aktuell()) return;
       setLauf(null);
       setFehler(vorbereitungFehler(String(e), was));
     }

@@ -892,6 +892,39 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
+  it("after „Neu versuchen“ the old run's late answer touches neither the new run nor its state (T6j)", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.tutor_lektion_start = () => ({
+        cortex: "T3",
+        quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+      });
+      const fertig: ((v: unknown) => void)[] = [];
+      befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => fertig.push(ja));
+      await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+      await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 3");
+      await klick("Weiter");
+      await klick("Weiter");
+      await klick("Weiter");
+      await klick("Los");
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await klick("Neu versuchen");
+      expect(fertig).toHaveLength(2);
+      const alt = aufrufe("tutor_lektion_vorbereiten")[0].kanal as { onmessage: (m: unknown) => void };
+      await act(async () => alt.onmessage({ text: "Titel: Alt\n1. Alt\n", aktion: "Kachel 9 bauen" }));
+      expect(document.body.textContent).not.toContain("Kachel 9");
+      await act(async () =>
+        fertig[0]({ plan: { titel: "Alt", schritte: [{ titel: "Alt" }] }, gelesen: [], antwort: ergebnis("…"), chat: "C0" }),
+      );
+      expect(document.body.textContent).not.toContain("Bereit.");
+      expect(document.body.textContent).toContain("macht gerade");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("unmounted mid-Los (view switched), it ends its own run and touches neither board nor chat (VH2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
