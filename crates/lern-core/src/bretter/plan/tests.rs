@@ -4935,3 +4935,79 @@ fn zwischen_in_chapter_keeps_placeholder_positions_and_draws_without_collision()
     platz::lege_am(liegt, vec![gezeichnet.as_object_mut().unwrap()], anker).unwrap();
     assert_eq!(gezeichnet["y"].as_f64(), Some(78.0));
 }
+
+/// NO8: the tutor only names the tile; the core uncovers it, logs a tafel beside it as its next
+/// version and makes it the tile; „Vorheriges unklar“ counts at the tile before, and the close
+/// gets one line per tile that cost more than one go.
+#[test]
+fn fixed_tiles_are_shown_by_number_and_their_goes_counted() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(
+        &v,
+        &w,
+        &plan_aus("Titel: Gauß\n1. Fluss\n2. Gesetz").unwrap(),
+        um(),
+    )
+    .unwrap();
+    let brett = b.kopf.id.clone();
+    // The lesson has two tiles.
+    assert!(gang::zeigen(&v, &brett, 3, "zeigen", None, um()).is_err());
+    weiter(&v, &brett, um()).unwrap();
+    let schreib =
+        |e: Value| protokoll::schreibe(&v, e.as_object().cloned().unwrap(), um()).unwrap();
+    let denkfrage = || {
+        let frage = Id::new().to_string();
+        schreib(
+            json!({"art": "wb_frage", "brett": brett, "frage": frage, "text": "Wohin?",
+            "optionen": [{"text": "a"}, {"text": "b"}], "richtig": [1], "plan": b.plan,
+            "form": "denkfrage"}),
+        );
+        frage
+    };
+    let f1 = denkfrage();
+    assert!(gang::stand(&v, &brett).unwrap()[0].verdeckt());
+    schreib(json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": f1, "gewaehlt": 0}));
+    gang::zeigen(&v, &brett, 1, "zeigen", None, um()).unwrap();
+    assert!(!gang::stand(&v, &brett).unwrap()[0].verdeckt());
+    weiter(&v, &brett, um()).unwrap();
+    let f2 = denkfrage();
+    schreib(
+        json!({"art": "wb_frage_uebergangen", "brett": brett, "frage": f2, "vorher_unklar": true}),
+    );
+    // A tafel must lie on the board.
+    assert!(gang::zeigen(&v, &brett, 1, "tafel", Some("fehlt"), um()).is_err());
+    assert!(gang::zeigen(&v, &brett, 1, "wird_kachel", None, um()).is_err());
+    ein_block(&v, &brett);
+    let tafel = crate::bretter::lesen(&v, &brett).unwrap().elemente[0].element["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let satz = gang::zeigen(&v, &brett, 1, "tafel", Some(&tafel), um()).unwrap();
+    assert!(satz.contains("Version 1"), "{satz}");
+    gang::zeigen(&v, &brett, 1, "wird_kachel", None, um()).unwrap();
+    let g = gang::stand(&v, &brett).unwrap();
+    assert_eq!((g[0].anlaeufe, g[0].vorher_unklar), (3, 1));
+    assert_eq!(g[0].fassung.as_deref(), Some(tafel.as_str()));
+    assert!(g[1].verdeckt());
+    let weg = stand(&v, &brett).unwrap().unwrap();
+    assert!(weg.schritte[1]
+        .weg
+        .as_ref()
+        .unwrap()
+        .gang
+        .as_ref()
+        .unwrap()
+        .verdeckt());
+    let ende = weiter(&v, &brett, um()).unwrap();
+    assert!(
+        ende.contains("Kachel 1: 3 Anläufe, einmal bei der nächsten Frage noch nicht klar"),
+        "{ende}"
+    );
+}

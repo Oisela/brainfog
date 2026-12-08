@@ -1338,6 +1338,7 @@ fn theorie_punkt(
             platz,
             quelle,
             pruefungsrelevant: false,
+            gang: None,
         }),
     }
 }

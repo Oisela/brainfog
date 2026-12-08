@@ -58,6 +58,11 @@ pub struct WegPunkt {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub pruefungsrelevant: bool,
+    /// NO8: how the walk through this tile went (thinking question, uncovered, goes, tafeln);
+    /// only for the steps of a lesson, not for steps put in between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub gang: Option<super::gang::KachelGang>,
 }
 
 /// The size a section's tile is laid at, in board units: the size its probe ran at (960 × 540
@@ -83,6 +88,7 @@ pub(super) fn setze(
     schritte: &mut [PlanPunkt],
 ) -> Result<Vec<Zwischenschritt>> {
     let log = protokoll::lesen(vault, Some(brett))?;
+    let gang = super::gang::aus_log(&log, plan, schritte.len());
     let st = super::super::lesen(vault, brett)?;
     let liegt: BTreeMap<String, platz::Liegt> = platz::liegt(&st, &BTreeMap::new())
         .into_iter()
@@ -180,6 +186,8 @@ pub(super) fn setze(
                     quelle: quellen.remove(&i),
                     // One mark at the start of the lesson, not on every tile (K2).
                     pruefungsrelevant: relevant && i == 0,
+                    // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
+                    gang: gang.get(i).cloned(),
                 });
             }
             Folge::Zwischen(k) => {
@@ -205,6 +213,7 @@ pub(super) fn setze(
                         platz: plaetze[j],
                         quelle: None,
                         pruefungsrelevant: false,
+                        gang: None,
                     },
                 });
             }
@@ -254,6 +263,7 @@ fn setze_kapitel_einschuebe(
                         platz,
                         quelle: None,
                         pruefungsrelevant: false,
+                        gang: None,
                     },
                 });
                 unten = platz[1] + platz[3] + ABSTAND;
@@ -368,6 +378,8 @@ fn setze_kapitel(
             platz: platz(i),
             quelle: None,
             pruefungsrelevant: relevant && i == 0,
+            // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
+            gang: None,
         };
         match k.teil {
             Some(t) => schritte[k.schritt].teile[t].weg = Some(punkt),

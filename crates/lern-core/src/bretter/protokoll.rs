@@ -377,7 +377,10 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         ],
         &[
             KACHEL,
-            ("form", F::Wahl(&["kontrollfrage", "einstieg", "probe"])),
+            (
+                "form",
+                F::Wahl(&["kontrollfrage", "einstieg", "probe", "denkfrage"]),
+            ),
             PLAN,
             ("nachsehen", F::Eigen),
         ],
@@ -390,7 +393,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_frage_uebergangen",
         &[BRETT, ("frage", F::Id)],
-        &[("weiss_nicht", F::Bool)],
+        // NO8: `vorher_unklar` at a thinking question: the tile before is not clear yet.
+        &[("weiss_nicht", F::Bool), ("vorher_unklar", F::Bool)],
     ),
     (
         "wb_unterbrochen",
@@ -825,6 +829,18 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
         &[("ersetzt", F::Eigen)],
     ),
     ("wb_zug_zurueck", &[BRETT, ("zug", F::Id)], &[]),
+    // NO8: the tutor uncovers tile `schritt` (from 0), lays a tafel `kachel` beside it as its next
+    // version, or makes a tafel the tile (`plan::gang`).
+    (
+        "wb_kachel",
+        &[
+            BRETT,
+            PLAN,
+            ("schritt", F::Index),
+            ("tat", F::Wahl(super::plan::gang::TATEN)),
+        ],
+        &[KACHEL],
+    ),
 ];
 
 /// Where the lesson window opens after a start in the chat: at Go („mit diesen Quellen“) or at
@@ -2294,6 +2310,8 @@ mod tests {
             json!({"art": "wb_zug", "brett": brett, "zug": plan,
                 "zurueck": [{"art": "brett_weg", "wer": "ich", "id": "K1"}]}),
             json!({"art": "wb_zug_zurueck", "brett": brett, "zug": plan}),
+            json!({"art": "wb_kachel", "brett": brett, "plan": plan, "schritt": 0, "tat": "tafel",
+                "kachel": kachel}),
         ];
         // The mark of the topic (0.7, K7): every event but the PDF ones takes a `quelle`.
         let stelle = json!({"datei": DATEI, "seite": 12, "abschnitt": "2.3 Gauß"});

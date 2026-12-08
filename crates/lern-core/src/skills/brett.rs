@@ -226,6 +226,21 @@ fn schema_kachel_hole() -> Value {
     })
 }
 
+fn schema_kachel_zeigen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "nummer": {"type": "integer", "minimum": 1, "description": "Nummer der festen Kachel, ab 1"},
+            "tat": {"type": "string", "enum": crate::bretter::plan::gang::TATEN,
+                "description": "zeigen: aufdecken (ohne: zeigen); tafel: `kachel` ist die nächste Version der Erklärung daneben; wird_kachel: die neueste Tafel wird die Kachel"},
+            "kachel": {"type": "string", "description": "ID der Tafel neben der Kachel"},
+            "brett": {"type": "string", "description": "ohne: das offene"},
+            "trocken": trocken(),
+        },
+        "required": ["nummer"],
+    })
+}
+
 fn schema_vergessen() -> Value {
     json!({
         "type": "object",
@@ -374,6 +389,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Stunde,
         beschreibung: "Holt eine alte Kachel zurück, die schon einmal etwas gelöst hat (der Zettel vor der Lektion nennt bis zu drei unter „Kacheln zum Holen“). Das Programm legt eine Kopie neben die Hauptkachel des Punkts. Nur in einer laufenden Lektion nach dem ersten Block des Punkts, außer mit `runde: true`. Zeig danach auf sie und sag in einem Satz, woran sie erinnert.",
         schema: schema_kachel_hole,
+    },
+    Werkzeug {
+        name: "kachel_zeigen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Feste Kacheln einer Lektion: Du legst sie nicht selbst, du nennst nur die Nummer. Erst die Denkfrage (`frage_stellen` mit `form` „denkfrage“), die Kachel bleibt verschwommen; nach seiner Antwort aufdecken (`tat` zeigen). Falsch heißt nachhaken, nicht auflösen. Versteht er sie nicht oder sagt „Das Vorherige ist mir noch nicht klar“: eine Tafel neben die Kachel legen und mit `tat` tafel als nächste Version melden; sitzt es, `tat` wird_kachel.",
+        schema: schema_kachel_zeigen,
     },
     Werkzeug {
         name: "vergessen",

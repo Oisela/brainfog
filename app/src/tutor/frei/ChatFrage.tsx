@@ -3,7 +3,18 @@ import { protokolliere, tauriBrettApi, useVerlauf, type BrettEreignis } from "..
 import { falscheAntworten, offeneFrage, type OffeneFrage } from "../../brett/block";
 import { chat, type ChatFrageDaten } from "../../brett/chat";
 import { Text } from "../../brett/karten";
-import { abonniereDran, planDran } from "../../brett/lektion";
+import { abonniereDran, planDran, usePlanStand } from "../../brett/lektion";
+import { sendeAnTutor } from "../anfrage";
+
+/**
+ * NO8: a thinking question before a fixed tile also takes „Weiß ich nicht“ (the tutor then asks a
+ * smaller question) and, from the second tile on, „Das Vorherige ist mir noch nicht klar“ (the
+ * tutor goes back with a tafel beside the tile before). Both leave the question, logged with
+ * their mark, so the core counts them per tile (`plan::gang`). No „Verstanden“ button: the next
+ * question is the way on.
+ */
+export const WEISS_NICHT = "Weiß ich nicht";
+export const VORHER_UNKLAR = "Das Vorherige ist mir noch nicht klar";
 
 /** The letter of each answer, as in the design (`rahmen.js::MC`); a question has 2–5 answers. */
 const BUCHSTABEN = "ABCDE";
@@ -33,6 +44,24 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
   // One thing in the tutor window (test Z2, Z-E3): his proposal is newer than the question.
   const vorschlag = useSyncExternalStore(abonniereDran, () => planDran(frage.brett) === "vorschlag");
   const wurzel = useRef<HTMLDivElement>(null);
+  const plan = usePlanStand(frage.form === "denkfrage" ? frage.brett : null);
+  const ersteKachel = plan?.schritte.find((s) => s.weg?.zustand === "aktuell")?.weg?.nummer === "1";
+  const ohneAntwort = frage.form !== "denkfrage" ? [] : ersteKachel ? [WEISS_NICHT] : [WEISS_NICHT, VORHER_UNKLAR];
+
+  const uebergehe = async (text: string) => {
+    if (laeuft) return;
+    setLaeuft(true);
+    try {
+      const marke = text === VORHER_UNKLAR ? { vorher_unklar: true } : { weiss_nicht: true };
+      await protokolliere({ art: "wb_frage_uebergangen", brett: frage.brett, frage: frage.frage, ...marke });
+      chat.setze({ frage: null });
+      sendeAnTutor({ aktion: "weiter", text: `Meine Antwort auf die Denkfrage: „${text}“.` });
+    } catch (f) {
+      onFehler(String(f));
+    } finally {
+      setLaeuft(false);
+    }
+  };
 
   const waehle = async (gewaehlt: number) => {
     if (laeuft || daneben.includes(gewaehlt)) return;
@@ -85,7 +114,7 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
       className="chat-frage"
       data-testid="chat-frage"
       role="group"
-      aria-label={frage.form === "kontrollfrage" ? "Kontrollfrage" : "Zwischenfrage"}
+      aria-label={frage.form === "kontrollfrage" ? "Kontrollfrage" : frage.form === "denkfrage" ? "Denkfrage" : "Zwischenfrage"}
       tabIndex={-1}
       onKeyDown={beiTaste}
     >
@@ -113,6 +142,11 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
               <Text text={o.text} />
             </span>
             {daneben.includes(i) && <span className="chat-frage-falsch">✗</span>}
+          </button>
+        ))}
+        {ohneAntwort.map((text) => (
+          <button key={text} type="button" className="chat-frage-knopf" disabled={laeuft} onClick={() => void uebergehe(text)}>
+            <span className="chat-frage-antwort">{text}</span>
           </button>
         ))}
       </div>

@@ -97,6 +97,8 @@ fn schema_drehbuch_schreiben() -> Value {
                         }, "required": ["text"]}},
                     "richtig": {"type": "array", "items": {"type": "integer"},
                         "description": "`[n]`: die Nummer der richtigen Antwort ab 0"},
+                    "nachhaken": {"type": "string", "description": "nach richtiger Antwort: „Bist du sicher? Was wäre, wenn …“"},
+                    "kleiner": {"type": "object", "description": "kleinere Frage für „Weiß ich nicht“: `text`, `optionen`, `richtig` wie oben"},
                 }, "required": ["text", "optionen", "richtig"]}},
             "formeln": {"type": "array", "maxItems": MAX_FORMELN, "items": {"type": "string"},
                 "description": "jede Formel, die im Abschnitt vorkommt, je eine Zeile ganz in `$…$`"},
@@ -207,6 +209,14 @@ mod tests {
                 erklaerung: Some("Weil.".into()),
             }],
             richtig: vec![0],
+            nachhaken: Some("Sicher?".into()),
+            kleiner: Some(Box::new(Frage {
+                text: "Kleiner?".into(),
+                optionen: Vec::new(),
+                richtig: vec![0],
+                nachhaken: None,
+                kleiner: None,
+            })),
         };
         let voll = serde_json::to_value(&voll).unwrap();
         let frage = serde_json::to_value(&frage).unwrap();

@@ -189,6 +189,14 @@ pub struct Frage {
     pub text: String,
     pub optionen: Vec<FrageOption>,
     pub richtig: Vec<usize>,
+    /// NO8: the follow-up after a right answer („Bist du sicher? Was wäre, wenn …“).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub nachhaken: Option<String>,
+    /// NO8: the smaller question for „Weiß ich nicht“; it has no smaller one itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub kleiner: Option<Box<Frage>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -636,6 +644,21 @@ pub(crate) fn pruefe_form(art: &str, e: &crate::log::Event) -> std::result::Resu
                 let f: Vec<Frage> = feld(e, "fragen")?;
                 if f.len() > MAX_FRAGEN {
                     return Err(format!("`fragen`: höchstens {MAX_FRAGEN} Fragen."));
+                }
+                for (i, q) in f.iter().enumerate() {
+                    if q.nachhaken
+                        .as_ref()
+                        .is_some_and(|t| t.chars().count() > MAX_SATZ)
+                    {
+                        return Err(format!(
+                            "`fragen[{i}].nachhaken`: höchstens {MAX_SATZ} Zeichen."
+                        ));
+                    }
+                    if q.kleiner.as_ref().is_some_and(|k| k.kleiner.is_some()) {
+                        return Err(format!(
+                            "`fragen[{i}].kleiner` hat selbst keine kleinere Frage."
+                        ));
+                    }
                 }
             }
             if e.contains_key("formeln") {

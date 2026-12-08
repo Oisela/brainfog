@@ -713,6 +713,7 @@ mod tests {
                         "brett_lege",
                         "brett_block",
                         "kachel_hole",
+                        "kachel_zeigen",
                         "kachel_bauen",
                         "kachel_auftrag",
                         "schritt_einfuegen",
@@ -1247,8 +1248,8 @@ mod tests {
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
-        // PA3 moved the tools of a running exercise to the skill `uebung`.
-        assert_eq!(skill.version, 26);
+        // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`.
+        assert_eq!(skill.version, 27);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1268,6 +1269,7 @@ mod tests {
                 "brett_block",
                 "kachel_vorlagen",
                 "kachel_hole",
+                "kachel_zeigen",
                 "vergessen",
                 "vorlesung_heute",
                 "kachel_bauen",
@@ -1438,7 +1440,8 @@ mod tests {
     /// VL10 added `vorlesungen`, `vorlesung_lesen` and `marker_erledigen` (about 130 tokens).
     /// KW12 added `vorlesung_heute` (about 130 tokens).
     /// LK5 added `schritt_einfuegen` (about 150 tokens).
-    const GRENZE_BRETT: usize = 17_000;
+    /// NO8 added `kachel_zeigen` and the form `denkfrage` (about 280 tokens).
+    const GRENZE_BRETT: usize = 17_300;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

@@ -3,7 +3,7 @@ use crate::bretter::protokoll;
 use crate::tafeln::{self, Quelle};
 use crate::Id;
 use chrono::{DateTime, FixedOffset};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn jetzt() -> DateTime<FixedOffset> {
     DateTime::parse_from_rfc3339("2026-11-29T20:00:00+01:00").unwrap()
@@ -496,4 +496,26 @@ fn the_events_name_an_erklaerkachel_and_have_their_form() {
     let mut p = probe_ereignis(&plan, &a, json!([{"schritt": 1, "text": ""}]));
     p.as_object_mut().unwrap().remove("schritte");
     assert!(grund(p).contains("`schritte`"));
+}
+
+/// NO8: a thinking question carries its follow-up and a smaller question, which has none itself.
+#[test]
+fn a_question_has_a_follow_up_and_one_smaller_question() {
+    let frage = |kleiner: Value| {
+        json!({"art": "wb_abschnitt", "plan": "p", "punkt": 0, "tafel": "t",
+            "drehbuch": [{"satz": "Hier."}],
+            "fragen": [{"text": "Wohin?", "optionen": [{"text": "a"}, {"text": "b"}], "richtig": [0],
+                "nachhaken": "Bist du sicher?", "kleiner": kleiner}]})
+        .as_object()
+        .cloned()
+        .unwrap()
+    };
+    let klein =
+        json!({"text": "Kleiner?", "optionen": [{"text": "ja"}, {"text": "nein"}], "richtig": [1]});
+    assert_eq!(pruefe_form("wb_abschnitt", &frage(klein.clone())), Ok(()));
+    let mut tief = klein.clone();
+    tief["kleiner"] = klein;
+    assert!(pruefe_form("wb_abschnitt", &frage(tief))
+        .unwrap_err()
+        .contains("keine kleinere"));
 }

@@ -107,7 +107,7 @@ Jeder Fehler nennt die Stelle und was es gibt: „`drehbuch[1].befehle[1]`: Teil
 
 Was die Vorbereitung je Punkt des Plans baut (Typ `ErklaerAbschnitt`): `punkt` (Nummer des Plan-Schritts ab 0), `tafel` (ID einer Tafel mit `geruest: 1`), `drehbuch`, `fragen`, `formeln`.
 
-- `fragen` (höchstens 10): je `{text, optionen, richtig}` in derselben Form und mit denselben Regeln wie `wb_frage` ([Whiteboard](whiteboard.md)): `optionen` 2 bis 5 je `{text, erklaerung?}`, `erklaerung` ist die Rückmeldung zu dieser Antwort; `richtig` ist `[n]`, die Nummer der richtigen Antwort ab 0.
+- `fragen` (höchstens 10): je `{text, optionen, richtig}` in derselben Form und mit denselben Regeln wie `wb_frage` ([Whiteboard](whiteboard.md)): `optionen` 2 bis 5 je `{text, erklaerung?}`, `erklaerung` ist die Rückmeldung zu dieser Antwort; `richtig` ist `[n]`, die Nummer der richtigen Antwort ab 0. Dazu (NO8, die Denkfrage einer festen Kachel) optional `nachhaken` (ein Satz nach richtiger Antwort, „Bist du sicher? Was wäre, wenn …“, höchstens so lang wie ein Satz des Drehbuchs) und `kleiner` (die kleinere Frage für „Weiß ich nicht“, in derselben Form, selbst ohne `kleiner`).
 - `formeln` (höchstens 50): die Formeln, die im Abschnitt vorkommen, je eine Zeile ganz in `$…$`; daraus schlägt der Abschluss (H7) „auswendig“, „Formelblatt“ oder „hergeleitet“ vor.
 
 ## Ereignisse

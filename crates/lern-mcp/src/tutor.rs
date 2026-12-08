@@ -917,6 +917,7 @@ impl TutorKasten {
             "brett_lege" => w.brett_lege(e, &wunsch),
             "brett_block" => w.brett_block(e, &wunsch),
             "kachel_hole" => w.kachel_hole(e, &wunsch),
+            "kachel_zeigen" => w.kachel_zeigen(e, &wunsch),
             "kachel_bauen" => w.kachel_bauen(e, &wunsch),
             "kachel_auftrag" => w.kachel_auftrag(e, &wunsch),
             "schritt_einfuegen" => w.schritt_einfuegen(e, &wunsch),
@@ -1121,6 +1122,7 @@ impl TutorKasten {
             "brett_lege"
             | "brett_block"
             | "kachel_hole"
+            | "kachel_zeigen"
             | "kachel_bauen"
             | "kachel_auftrag"
             | "schritt_einfuegen"
