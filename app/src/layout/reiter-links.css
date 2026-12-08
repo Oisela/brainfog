@@ -276,3 +276,20 @@
 .reiter-unten .reiter-ort[aria-current="page"] {
   border-bottom-color: var(--accent);
 }
+/* Only the sign, round under the pointer; the active one is told by its color alone (8. 12.). */
+.reiter-unten {
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+}
+.reiter-unten .reiter-ort {
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+}
+.reiter-unten .reiter-ort[aria-current="page"] {
+  color: var(--accent);
+}
