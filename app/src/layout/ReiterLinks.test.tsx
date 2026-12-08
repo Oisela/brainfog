@@ -1,0 +1,73 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ReiterLinks } from "./ReiterLinks";
+
+const liste = vi.fn();
+vi.mock("../brett/api", () => ({
+  whiteboardsListe: () => liste(),
+  whiteboardLoeschen: async () => {},
+  whiteboardUmbenennen: async () => {},
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const tafel = (id: string, titel: string, zuletzt: string) => ({ id, titel, zuletzt, cortex: "" });
+
+describe("ReiterLinks (NO1, 8. 12.)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  const onWaehle = vi.fn();
+
+  beforeEach(() => {
+    localStorage.clear();
+    onWaehle.mockClear();
+    liste.mockResolvedValue([tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")]);
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    ziel.remove();
+  });
+
+  const zeige = (aktiv: "heute" | "dateien") => act(async () => root.render(<ReiterLinks aktiv={aktiv} onWaehle={onWaehle} />));
+  const eintraege = () => [...ziel.querySelectorAll(".reiter-verlauf-eintrag")].map((e) => e.textContent);
+  const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+
+  it("lists the history newest first, finds by search and opens an entry in the tutor", async () => {
+    await zeige("heute");
+    expect(eintraege()).toEqual(["Fresnel", "Gitter"]);
+    const suche = ziel.querySelector<HTMLInputElement>(".reiter-suche")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(suche, "git");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(eintraege()).toEqual(["Gitter"]);
+    await act(async () => ziel.querySelector<HTMLButtonElement>(".reiter-verlauf-eintrag")!.click());
+    expect(onWaehle).toHaveBeenCalledWith("tutor");
+  });
+
+  it("puts pinned ones first", async () => {
+    await zeige("heute");
+    await act(async () => knopf("Gitter anpinnen").click());
+    expect([...ziel.querySelectorAll(".reiter-verlauf h3")].map((h) => h.textContent)).toEqual(["Angepinnt", "Zuletzt"]);
+    expect(eintraege()).toEqual(["Gitter", "Fresnel"]);
+  });
+
+  it("folds per page and keeps feedback and the settings at the bottom", async () => {
+    await zeige("heute");
+    expect(knopf("Feedback")).not.toBeNull();
+    await act(async () => knopf("Einstellungen").click());
+    expect(onWaehle).toHaveBeenCalledWith("einstellungen");
+    await act(async () => knopf("Verlauf einklappen").click());
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+    await zeige("dateien");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    await zeige("heute");
+    await act(async () => knopf("Verlauf ausklappen").click());
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+  });
+});

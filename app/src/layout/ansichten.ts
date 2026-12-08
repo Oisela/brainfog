@@ -17,10 +17,10 @@ export type AnsichtId =
   | "einstellungen";
 
 /**
- * The places of the header (v0.8.7, A1): seven to learn (Tafel since 0.8.11, B3, Schreiben since
- * 0.8.30, A1), two in the workshop.
+ * The places of the header (v0.8.7, A1): six to learn (Tafel since 0.8.11, B3; Schreiben left with
+ * NO1, 8. 12.), two in the workshop.
  */
-export type OrtId = "heute" | "tutor" | "gehirn" | "faecher" | "dateien" | "tafel" | "schreiben" | "bau" | "einstellungen";
+export type OrtId = "heute" | "tutor" | "gehirn" | "faecher" | "dateien" | "tafel" | "wiederholen" | "bau" | "einstellungen";
 
 export interface Ort {
   id: OrtId;
@@ -42,19 +42,8 @@ export const ORTE: readonly Ort[] = [
   { id: "dateien", titel: "Dateien", kuerzel: "Strg+5", ansicht: "dateien", bereich: "lernen" },
   // No shortcut: Ctrl+6 would have to go into the app's help skill and the tutor's prompt (crates/) too.
   { id: "tafel", titel: "Tafel", ansicht: "tafel", bereich: "lernen" },
-  // A place of its own (0.8.30): the coach is not built into the notes. No shortcut, as for Tafel.
-  { id: "schreiben", titel: "Schreiben", ansicht: "schreiben", bereich: "lernen" },
   { id: "bau", titel: "Bau", symbol: "aufgaben", kuerzel: "Strg+9", ansicht: "bau", bereich: "werkstatt" },
   { id: "einstellungen", titel: "Einstellungen", symbol: "einstellungen", kuerzel: "Strg+,", ansicht: "einstellungen", bereich: "werkstatt" },
-];
-
-/**
- * Sub-views under "Cortex": Übersicht (the cortex view itself) and Wiederholen (quick cards without
- * the tutor, back since 0.8.5 I1). Eingang is out of the menu in 0.8.7 (A1) and reached from Home.
- */
-export const ABLAGE_ANSICHTEN: readonly { id: AnsichtId; titel: string; kuerzel?: string }[] = [
-  { id: "faecher", titel: "Übersicht" },
-  { id: "wiederholen", titel: "Wiederholen" },
 ];
 
 /** Views still built but out of the header and the row; reachable from views or by link. */
@@ -63,12 +52,15 @@ const VERSTECKT: readonly { id: AnsichtId; titel: string; ort: OrtId }[] = [
   { id: "lernen", titel: "Lernen", ort: "faecher" },
   { id: "ablage", titel: "Ablage", ort: "dateien" },
   { id: "notizen", titel: "Notizen", ort: "dateien" },
+  // Out of the header since 8. 12. (NO1): the coach moves into the Markdown files of Dateien.
+  { id: "schreiben", titel: "Schreiben", ort: "dateien" },
 ];
 
 /** Every view with its name (feedback lists, links in "Was ist neu"). */
 export const ANSICHTEN: readonly { id: AnsichtId; titel: string }[] = [
   ...ORTE.map((o) => ({ id: o.ansicht, titel: o.titel })),
-  ...ABLAGE_ANSICHTEN.filter((a) => a.id !== "faecher").map((a) => ({ id: a.id, titel: a.titel })),
+  // A place of its own since 8. 12. (NO1): a sign at the top right, no longer a row under Cortex.
+  { id: "wiederholen", titel: "Wiederholen" },
   ...VERSTECKT.map(({ id, titel }) => ({ id, titel })),
 ];
 
@@ -78,7 +70,6 @@ export function istAnsicht(wert: string | null): wert is AnsichtId {
 
 /** The place a view belongs to, so the header can mark it. */
 export function ortVon(ansicht: AnsichtId): OrtId {
-  if (ABLAGE_ANSICHTEN.some((a) => a.id === ansicht)) return "faecher";
   const versteckt = VERSTECKT.find((a) => a.id === ansicht);
   if (versteckt) return versteckt.ort;
   return ansicht as OrtId;

@@ -1,0 +1,252 @@
+import { useEffect, useState } from "react";
+import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../brett/api";
+import type { Whiteboard } from "../../../typen/Whiteboard";
+import { tutorBrett } from "../brett/seite";
+import { SymbolBild } from "../design/SymbolBild";
+import { ORTE, ortVon, type AnsichtId } from "./ansichten";
+import { lies, schreib } from "../einstellungen/speicher";
+import { fordereFeedbackAn } from "../feedback/anfrage";
+import "../explorer/explorer.css";
+import "./reiter-links.css";
+
+const BREITE_KEY = "lern.reiter.breite";
+function setzeBreite(px: number | null) {
+  const stil = document.documentElement.style;
+  if (px) stil.setProperty("--reiter-breite", `${px}px`);
+  else stil.removeProperty("--reiter-breite");
+  schreib(BREITE_KEY, px ? String(px) : "");
+}
+const gemerkt = Number(lies(BREITE_KEY));
+if (gemerkt) setzeBreite(gemerkt);
+
+const PIN_KEY = "lern.verlauf.pins";
+const SORT_KEY = "lern.verlauf.nachCortex";
+const ALT_KEY = "lern.verlauf.altZuerst";
+const ZU_KEY = "lern.reiter.zu";
+
+/**
+ * The rail on the left (NO1, 8. 12., concept „geführt“): the history, every whiteboard he had,
+ * newest first, one click opens it again; at the bottom feedback and the workshop places.
+ */
+export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (id: AnsichtId) => void }) {
+  const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
+  useEffect(() => {
+    let aus = false;
+    whiteboardsListe()
+      .then((l) => aus || setVerlauf([...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt))))
+      .catch(() => {});
+    return () => {
+      aus = true;
+    };
+  }, [aktiv]);
+  // Pins and the sorting are his arrangement of the rail: settings, not vault content.
+  const [, neu] = useState(0);
+  const merke = (key: string, wert: string) => {
+    schreib(key, wert);
+    neu((n) => n + 1);
+  };
+  const [suche, setSuche] = useState("");
+  // Right click on an entry: pin or delete; deleting asks once more in the same menu.
+  const [menue, setMenue] = useState<{ w: Whiteboard; x: number; y: number; sicher?: boolean; name?: string } | null>(null);
+  useEffect(() => {
+    if (!menue) return;
+    const zu = () => setMenue(null);
+    window.addEventListener("pointerdown", zu);
+    return () => window.removeEventListener("pointerdown", zu);
+  }, [menue]);
+  let pins: string[] = [];
+  try {
+    pins = JSON.parse(lies(PIN_KEY) ?? "[]");
+  } catch {
+    // A broken entry counts as no pins.
+  }
+  const nachCortex = lies(SORT_KEY) === "1";
+  const altZuerst = lies(ALT_KEY) === "1";
+  // Folded or not is kept per page (8. 12.): in Dateien he may never want the history, on Home always.
+  const zuKey = `${ZU_KEY}.${ortVon(aktiv)}`;
+  const zu = lies(zuKey) === "1";
+  const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
+  const orte = (
+    <div className="reiter-unten">
+      {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (
+        <button key={o.id} type="button" className="reiter-ort" title={o.titel} aria-label={o.titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+          {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
+        </button>
+      ))}
+      {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
+      <button type="button" className="reiter-ort" title="Feedback (Strg+Umschalt+M)" aria-label="Feedback" onClick={() => fordereFeedbackAn()}>
+        <SymbolBild name="feedback" />
+      </button>
+    </div>
+  );
+  if (zu)
+    return (
+      <nav className="reiter-links reiter-zu" aria-label="Verlauf">
+        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(zuKey, "")}>
+          <SymbolBild name="ausklappen" />
+        </button>
+      </nav>
+    );
+  const anfrage = suche.trim().toLowerCase();
+  const treffer = (altZuerst ? [...verlauf].reverse() : verlauf).filter((w) => !anfrage || w.titel.toLowerCase().includes(anfrage));
+  const fest = treffer.filter((w) => pins.includes(w.id));
+  // Without a search only the newest few: the rail is no archive.
+  const rest = treffer.filter((w) => !pins.includes(w.id)).slice(0, anfrage || nachCortex ? undefined : 12);
+  const gruppen: [string, Whiteboard[]][] = fest.length ? [["Angepinnt", fest]] : [];
+  if (nachCortex) {
+    const namen = [...new Set(rest.map((w) => w.cortex || ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+    for (const n of namen) gruppen.push([n || "Frei", rest.filter((w) => (w.cortex || "") === n)]);
+  } else if (rest.length) gruppen.push([fest.length ? "Zuletzt" : "", rest]);
+  return (
+    <nav className="reiter-links" aria-label="Verlauf">
+      {/* He drags the rail wider or narrower; a double click sets it back. */}
+      <div
+        className="reiter-griff"
+        aria-label="Breite der Leiste anpassen"
+        title="Ziehen, Doppelklick: wie vorher"
+        onDoubleClick={() => setzeBreite(null)}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) setzeBreite(Math.max(120, Math.min(420, e.clientX)));
+        }}
+      />
+      <div className="reiter-verlauf-kopf">
+        <h2 className="reiter-verlauf-titel">Verlauf</h2>
+        {/* One sign for sorting, filtering and grouping (8. 12.); the choices fold out below it. */}
+        <details className="reiter-sort">
+          <summary aria-label="Sortieren und gruppieren" title="Sortieren und gruppieren">
+            <SymbolBild name="inhalt" />
+          </summary>
+          <div className="reiter-sort-wahl">
+            <span>Sortieren</span>
+            <button type="button" aria-pressed={!altZuerst} onClick={() => merke(ALT_KEY, "")}>
+              Neu zuerst
+            </button>
+            <button type="button" aria-pressed={altZuerst} onClick={() => merke(ALT_KEY, "1")}>
+              Alt zuerst
+            </button>
+            <span>Gruppieren</span>
+            <button type="button" aria-pressed={!nachCortex} onClick={() => merke(SORT_KEY, "")}>
+              Keine
+            </button>
+            <button type="button" aria-pressed={nachCortex} onClick={() => merke(SORT_KEY, "1")}>
+              Nach Cortex
+            </button>
+          </div>
+        </details>
+        <button type="button" className="reiter-klapp" aria-expanded aria-label="Verlauf einklappen" title="Verlauf einklappen" onClick={() => merke(zuKey, "1")}>
+          <SymbolBild name="einklappen" />
+        </button>
+      </div>
+      <input type="search" className="reiter-suche" placeholder="⌕ Suchen" aria-label="Im Verlauf suchen" value={suche} onChange={(e) => setSuche(e.target.value)} />
+      <div className="reiter-verlauf">
+        {gruppen.length === 0 && <p className="gedaempft">{suche ? "Nichts gefunden." : "Noch nichts."}</p>}
+        {gruppen.map(([name, liste]) => (
+          <section key={name}>
+            {name && <h3>{name}</h3>}
+            <ul>
+              {liste.map((w) => (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    className="reiter-verlauf-eintrag"
+                    title={w.titel}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenue({ w, x: e.clientX, y: e.clientY });
+                    }}
+                    onClick={() => {
+                      tutorBrett.setze({ art: "brett", brett: w.id, titel: w.titel });
+                      onWaehle("tutor");
+                    }}
+                  >
+                    {w.titel}
+                  </button>
+                  <button
+                    type="button"
+                    className="reiter-pin"
+                    aria-pressed={pins.includes(w.id)}
+                    aria-label={pins.includes(w.id) ? `${w.titel} lösen` : `${w.titel} anpinnen`}
+                    title={pins.includes(w.id) ? "Lösen" : "Anpinnen"}
+                    onClick={() => pinne(w.id)}
+                  >
+                    <SymbolBild name="pin" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {menue && (
+        // The same menu as on a file in Dateien (explorer.css), so a right click looks alike everywhere.
+        <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${menue.w.titel}`} style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              tutorBrett.setze({ art: "brett", brett: menue.w.id, titel: menue.w.titel });
+              onWaehle("tutor");
+              setMenue(null);
+            }}
+          >
+            <SymbolBild name="oeffnen" /> Öffnen
+          </button>
+          {menue.name === undefined ? (
+            <button type="button" role="menuitem" onClick={() => setMenue({ ...menue, name: menue.w.titel })}>
+              <SymbolBild name="stift" /> Umbenennen
+            </button>
+          ) : (
+            <input
+              autoFocus
+              aria-label="Neuer Name"
+              value={menue.name}
+              onChange={(e) => setMenue({ ...menue, name: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") return setMenue(null);
+                const titel = menue.name?.trim();
+                if (e.key !== "Enter" || !titel) return;
+                const id = menue.w.id;
+                setMenue(null);
+                void whiteboardUmbenennen(id, titel)
+                  .then(() => setVerlauf((l) => l.map((w) => (w.id === id ? { ...w, titel } : w))))
+                  .catch(() => {});
+              }}
+            />
+          )}
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              pinne(menue.w.id);
+              setMenue(null);
+            }}
+          >
+            <SymbolBild name="pin" /> {pins.includes(menue.w.id) ? "Lösen" : "Anpinnen"}
+          </button>
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            className="explorer-kontext-weg"
+            onClick={() => {
+              if (!menue.sicher) return setMenue({ ...menue, sicher: true });
+              const id = menue.w.id;
+              setMenue(null);
+              void whiteboardLoeschen(id)
+                .then(() => setVerlauf((l) => l.filter((w) => w.id !== id)))
+                .catch(() => {});
+            }}
+          >
+            <SymbolBild name="papierkorb" /> {menue.sicher ? "Wirklich löschen?" : "Löschen"}
+          </button>
+        </div>
+      )}
+      {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
+      {orte}
+    </nav>
+  );
+}

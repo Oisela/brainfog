@@ -190,27 +190,6 @@
   }
 }
 
-/* Today's views under "Ablage" until UI-G-7 (removed with UI-G-12): a quiet row of tabs on top of the
-   main area, wrapping on narrow windows instead of scrolling sideways. */
-.ablage-reihe {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--s1);
-  padding: 0 var(--seite-rand);
-  border-bottom: 1px solid var(--rule);
-  font-family: var(--sans);
-  /* Stays where it is: above a view that fills the main area (the cards of "Wiederholen") and while
-     the overview scrolls (4. 12.). */
-  position: sticky;
-  top: 0;
-  z-index: var(--z-leiste);
-  background: var(--sheet);
-}
-.ablage-reihe .ort {
-  min-height: var(--knopf-h-klein);
-  font-size: var(--t-s);
-}
-
 .hauptbereich {
   flex: 1;
   min-height: 0;

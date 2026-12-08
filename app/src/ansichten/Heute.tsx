@@ -61,6 +61,12 @@ export function Heute() {
   const [karten, setKarten] = useState(0);
   const [vorschlaege, setVorschlaege] = useState(0);
   const [abendOffen, setAbendOffen] = useState(false);
+  // The moon in the header asks for the evening from anywhere (NO1, 8. 12.).
+  useEffect(() => {
+    const auf = () => setAbendOffen(true);
+    window.addEventListener("lern-schluss", auf);
+    return () => window.removeEventListener("lern-schluss", auf);
+  }, []);
   // Calm "Bis morgen" screen only right after finishing Check-out; restarting the app lets you back in (4. 12.).
   const [inRuhe, setInRuhe] = useState(false);
   const [reiter, setReiter] = useState<"heute" | "monat" | "plan">("heute");
