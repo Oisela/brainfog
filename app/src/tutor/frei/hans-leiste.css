@@ -1016,3 +1016,17 @@
     background: linear-gradient(var(--rule), var(--rule)) center / 2px 100% no-repeat;
   }
 }
+
+/* The helps at the top of the tutor column (HansLeiste.tsx). */
+.hans-hilfen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  padding: 0 var(--s3) var(--s2);
+  border-bottom: 1px solid var(--rule);
+}
+.hans-hilfen button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-sm);
+}

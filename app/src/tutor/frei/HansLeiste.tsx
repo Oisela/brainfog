@@ -588,6 +588,16 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               Einklappen
             </button>
           </header>
+          {/* Concept 8. 12.: the helps stand at the top of the column, always in the same place, while a board is open. */}
+          {spalte && brettDa && (
+            <div className="hans-hilfen" role="group" aria-label="Hilfen">
+              {["Verstehe ich nicht", "Hinweis", "Schritt vorrechnen"].map((h) => (
+                <button key={h} type="button" disabled={!bereit} onClick={() => sendeFrei(h)}>
+                  {h}
+                </button>
+              ))}
+            </div>
+          )}
           <ol
             ref={verlaufListe}
             onScroll={(e) => {
