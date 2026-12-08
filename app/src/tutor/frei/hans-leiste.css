@@ -1038,3 +1038,20 @@
     display: none;
   }
 }
+
+/* The helps beside the title „Tutor“, on the right, as signs (8. 12.). */
+.hans-karte-kopf > .hans-hilfen {
+  display: inline-flex;
+  gap: var(--s1);
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+}
+.hans-karte-kopf > .hans-hilfen > button {
+  display: inline-grid;
+  place-items: center;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-height: 0;
+  padding: 0;
+}

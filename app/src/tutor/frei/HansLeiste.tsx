@@ -574,6 +574,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         >
           <header className="hans-karte-kopf">
             <h2>Tutor</h2>
+            {/* Concept 8. 12.: the helps stand beside the title, always in the same place, as signs, while a board is open. */}
+            {spalte && brettDa && (
+              <span className="hans-hilfen" role="group" aria-label="Hilfen">
+                {(
+                  [
+                    ["Verstehe ich nicht", "info"],
+                    ["Hinweis", "idee"],
+                    ["Schritt vorrechnen", "formel"],
+                  ] as const
+                ).map(([h, symbol]) => (
+                  <button key={h} type="button" className="mit-symbol" title={h} aria-label={h} disabled={!bereit} onClick={() => sendeFrei(h)}>
+                    <SymbolBild name={symbol} />
+                  </button>
+                ))}
+              </span>
+            )}
             {schild && schild !== "wartet" && (
               <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
                 {SCHILD[schild]}
@@ -591,16 +607,6 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               Einklappen
             </button>
           </header>
-          {/* Concept 8. 12.: the helps stand at the top of the column, always in the same place, while a board is open. */}
-          {spalte && brettDa && (
-            <div className="hans-hilfen" role="group" aria-label="Hilfen">
-              {["Verstehe ich nicht", "Hinweis", "Schritt vorrechnen"].map((h) => (
-                <button key={h} type="button" disabled={!bereit} onClick={() => sendeFrei(h)}>
-                  {h}
-                </button>
-              ))}
-            </div>
-          )}
           <ol
             ref={verlaufListe}
             onScroll={(e) => {

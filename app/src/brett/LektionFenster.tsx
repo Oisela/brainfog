@@ -57,6 +57,8 @@ const NAEHE: [LektionNaehe, string][] = [
   ["darueber", "Darüber hinaus"],
   ["uebersicht", "Übersicht"],
 ];
+/** Dev proposal (8. 12.): each choice with a sign in front, as in the window of the exercise. */
+const mitZeichen = <T,>(werte: [T, string][], zeichen: string[]): [T, string][] => werte.map(([w, text], i) => [w, `${zeichen[i]} ${text}`]);
 const GENAU: [Genauigkeit, string][] = [
   ["kurz", "Kurz"],
   ["normal", "Normal"],
@@ -894,19 +896,19 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             <>
               <Wahl
                 titel="Sprache"
-                werte={SPRACHE}
+                werte={ohneTeil ? mitZeichen(SPRACHE, ["🙂", "📘", "🎓"]) : SPRACHE}
                 wert={stil.sprache}
                 onWahl={(sprache) => setStil({ ...stil, sprache })}
               />
               <Wahl
                 titel="Nähe zum Skriptum"
-                werte={NAEHE}
+                werte={ohneTeil ? mitZeichen(NAEHE, ["📄", "➕", "🗺"]) : NAEHE}
                 wert={stil.naehe}
                 onWahl={(naehe) => setStil({ ...stil, naehe })}
               />
               <Wahl
                 titel="Wie genau"
-                werte={GENAU}
+                werte={ohneTeil ? mitZeichen(GENAU, ["⚡", "✔", "🔬"]) : GENAU}
                 wert={stil.genauigkeit}
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />

@@ -5,6 +5,7 @@ import { lektionFenster } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { tafelReiter } from "../../buehne/tafelReiter";
 import { BrettFlaeche } from "../../brett/BrettFlaeche";
+import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../../brett/kacheln/Loesungsblatt";
 import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
@@ -136,6 +137,30 @@ export function SpielInhalt() {
   );
 }
 
+const ZEILEN: [string, string, BlattZeile["schicht"]][] = [
+  ["Winkel im Glas", "$\\sin\\beta = \\frac{\\sin 30^\\circ}{1{,}5} \\Rightarrow \\beta \\approx 19{,}5^\\circ$", "ansatz"],
+  ["Senkrechter Anteil", "$r_s = -\\frac{\\sin(\\alpha-\\beta)}{\\sin(\\alpha+\\beta)} \\approx -0{,}24$", "zwischen"],
+  ["Paralleler Anteil", "$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)} \\approx 0{,}16$", "zwischen"],
+  ["Reflektierter Anteil", "$R = \\tfrac12 (r_s^2 + r_p^2) \\approx 4{,}2\\,\\%$", "ergebnis"],
+];
+/** The played sheet of the exercise, its first `offen` lines uncovered. */
+const blattBis = (offen: number): Loesungsblatt => ({
+  id: "spiel-blatt",
+  titel: "Blatt 7 · Aufgabe 3b",
+  sprache: "de",
+  fassung: 1,
+  abschnitte: [
+    { id: "g", art: "gegeben", zeilen: [{ id: "g1", herkunft: "angabe", art: "formel", formel: "$\\alpha = 30^\\circ,\\; n_1 = 1,\\; n_2 = 1{,}5$" }] },
+    { id: "s", art: "gesucht", zeilen: [{ id: "s1", herkunft: "angabe", art: "satz", text: "Reflektierter Anteil $R$ für unpolarisiertes Licht" }] },
+    ...ZEILEN.map(([titel, formel, schicht], i) => ({
+      id: `a${i}`,
+      art: "schritt" as const,
+      titel: `${i + 1} · ${titel}`,
+      zeilen: [i === 3 ? { id: `z${i}`, herkunft: "tutor", art: "ergebnis" as const, formel, stufe: "schluss" as const, schicht, verdeckt: i >= offen } : { id: `z${i}`, herkunft: "tutor", art: "formel" as const, formel, schicht, verdeckt: i >= offen }],
+    })),
+  ],
+});
+
 const TAFEL_LEER = { id: "", titel: "Tafel", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
 
 const BILDER = {
@@ -185,10 +210,22 @@ function EineKachel({ k }: { k: Kachel }) {
           </span>
         )}
       </header>
-      <div className="spiel-kachel-rumpf">
-        <Markdown text={k.versionen[Math.min(v, k.versionen.length - 1)]} />
-        {k.bild && BILDER[k.bild]}
-      </div>
+      {k.tafel ? (
+        // The same board as everywhere, as a tile.
+        <div className="spiel-kachel-tafel">
+          <BrettFlaeche stand={TAFEL_LEER} />
+        </div>
+      ) : k.blatt !== undefined ? (
+        // The real solution sheet with played lines.
+        <div className="brett-loesungsblatt spiel-kachel-blatt">
+          <BlattInhalt blatt={blattBis(k.blatt)} oeffne={() => {}} />
+        </div>
+      ) : (
+        <div className="spiel-kachel-rumpf">
+          <Markdown text={k.versionen[Math.min(v, k.versionen.length - 1)]} />
+          {k.bild && BILDER[k.bild]}
+        </div>
+      )}
     </article>
   );
 }
@@ -201,27 +238,13 @@ export function SpielKacheln() {
   useSyncExternalStore(spiel.abonniere, spiel.zustand);
   const kacheln = spiel.schritt()?.brett?.kacheln ?? [];
   const ende = useRef<HTMLDivElement>(null);
-  const [tafel, setTafel] = useState(false);
   const zahl = kacheln.length;
   useEffect(() => ende.current?.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "start" }), [zahl]);
   const reihen: Kachel[][] = [];
   for (const k of kacheln) k.neben && reihen.length ? reihen[reihen.length - 1].push(k) : reihen.push([k]);
   return (
     <>
-    {/* The quick board for a question in between: he adds it beside the tiles and puts it away again. */}
-    {tafel ? (
-      <aside className="spiel-tafel" aria-label="Tafel">
-        <button type="button" className="spiel-tafel-zu" aria-label="Tafel schließen" title="Tafel schließen" onClick={() => setTafel(false)}>
-          ×
-        </button>
-        <BrettFlaeche stand={TAFEL_LEER} />
-      </aside>
-    ) : (
-      <button type="button" className="spiel-tafel-auf" onClick={() => setTafel(true)}>
-        ＋ Tafel
-      </button>
-    )}
-    <div className="spiel-kacheln" data-tafel={tafel || undefined} ref={ende}>
+    <div className="spiel-kacheln" ref={ende}>
       {reihen.map((reihe) => (
         <div className="spiel-reihe" key={reihe[0].titel}>
           {reihe.map((k) => (

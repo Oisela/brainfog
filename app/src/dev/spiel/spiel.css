@@ -395,3 +395,31 @@
 .spiel-tafel-auf {
   top: calc(var(--knopf-h) + 2 * var(--s3) + var(--s2));
 }
+
+/* Room for the board's head and tools above the first tile, so nothing of a tile lies under them. */
+.spiel-kacheln {
+  padding-top: calc(var(--knopf-h) + 4 * var(--s4));
+}
+.spiel-kachel {
+  scroll-margin-top: calc(var(--knopf-h) + 4 * var(--s4));
+}
+/* A board as a tile: the same plane, in the tile's frame. */
+.spiel-kachel-tafel {
+  position: relative;
+  height: 46vh;
+}
+.spiel-kachel-tafel > .brett {
+  position: absolute;
+  inset: 0;
+  border: 0;
+}
+.spiel-kachel[data-neben]:has(.spiel-kachel-tafel) {
+  flex: 1 1 0;
+}
+/* The real solution sheet inside a tile: its own look, without the board's absolute place. */
+.spiel-kachel-blatt {
+  position: static;
+  width: auto;
+  padding: var(--s4) var(--s5);
+  border: 0;
+}
