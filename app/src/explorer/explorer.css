@@ -469,7 +469,7 @@
     flex-wrap: wrap;
     padding: var(--s1);
   }
-  .shell:has(> .hans-unten.hans-seite) .hans-feld > input:not([hidden]) {
+  .shell:has(> .hans-unten.hans-seite) .hans-feld > textarea {
     flex-basis: 100%;
     order: -1;
   }

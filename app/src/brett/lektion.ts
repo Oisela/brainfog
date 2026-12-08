@@ -539,12 +539,13 @@ export const abspiel = {
 };
 
 /**
- * The ready sections of the preparation `abschnitte` play on `brett` (0.8.9, H5), those before step
- * `bis` only („Rest neu bauen“, KW3). Whether any play.
+ * The built sections of the preparation `abschnitte` play on `brett` (0.8.9, H5), those before step
+ * `bis` only („Rest neu bauen“, KW3). One whose probe only found a flaw plays too (`spielbar`, T6g):
+ * otherwise the model builds its tile anew while he waits. Whether any play.
  */
 export async function ladeAbspiel(brett: string, abschnitte: string, geplant: number, bis?: number | null): Promise<boolean> {
   const [alle, stand] = await Promise.all([lektionApi.abschnitte(abschnitte), lektionApi.vorbereitung(abschnitte, geplant)]);
-  const bereit = alle.filter((a) => (bis == null || a.punkt < bis) && stand.abschnitte.some((s) => s.punkt === a.punkt && s.bereit));
+  const bereit = alle.filter((a) => (bis == null || a.punkt < bis) && stand.abschnitte.some((s) => s.punkt === a.punkt && s.spielbar));
   if (bereit.length) abspiel.beginne(brett, bereit);
   return bereit.length > 0;
 }

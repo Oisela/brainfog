@@ -46,8 +46,8 @@ chmod +x "$c1/bin/apt-get"
 cat > "$c1/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 cat <<'INIT'
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env sh
+set -eu
 printf '%s\n' "$*" > "$HOME/rustup-args.txt"
 mkdir -p "$HOME/.cargo/bin"
 cat > "$HOME/.cargo/bin/cargo" <<'CARGO'
@@ -107,6 +107,7 @@ setup_fake_bin "$c3/bin"
 
 cat > "$c3/bin/apt-get" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$HOME/apt-calls.txt"
 for arg in "$@"; do
   case "$arg" in
     webkit2gtk-driver|webkitgtk-webdriver) exit 100 ;;
@@ -136,6 +137,7 @@ cat > "$c3/bin/gh" <<'EOF'
 exit 0
 EOF
 chmod +x "$c3/bin/apt-get" "$c3/bin/cargo" "$c3/bin/rustfmt" "$c3/bin/rustup" "$c3/bin/node" "$c3/bin/gh"
+ln -s "$c3/bin/cargo" "$c3/bin/ld.lld"
 
 out3="$(cd "$c3/work" && env -i HOME="$c3/home" PATH="$c3/bin" bash "$script" 2>&1)"
 assert_contains "$out3" "cargo: vorhanden" "case3 cargo"
@@ -145,6 +147,17 @@ assert_contains "$out3" "node: vorhanden" "case3 node"
 assert_contains "$out3" "gh: vorhanden" "case3 gh"
 assert_contains "$out3" "WebKitWebDriver" "case3 webdriver hint"
 assert_contains "$(cat "$c3/home/rustup-calls.txt")" "component add rustfmt clippy" "case3 rustup add"
+assert_contains "$(cat "$c3/home/apt-calls.txt")" "install -y lld xvfb libwebkit2gtk-4.1-dev libgtk-3-dev" "case3 apt packages"
+env -i HOME="$c3/home" PATH="$c3/bin" bash "$script" >/dev/null 2>&1
+env -i HOME="$c3/home" PATH="$c3/bin" bash -ec '
+  . "$HOME/.profile"
+  . "$HOME/.bashrc"
+  test "$CARGO_BUILD_JOBS:$CARGO_INCREMENTAL:$CARGO_PROFILE_DEV_DEBUG:$CARGO_PROFILE_TEST_DEBUG:$RUST_TEST_THREADS" = "1:0:0:0:2"
+  test "$RUSTFLAGS" = "-C link-arg=-fuse-ld=lld"
+' || fail "case3 build environment"
+for rc in "$c3/home/.profile" "$c3/home/.bashrc"; do
+  [ "$(grep -Fxc '# Brainfog cloud build settings' "$rc")" = 1 ] || fail "duplicate settings in $rc"
+done
 
 # --- Case 4: started with sudo (fake root via id/getent/chown, no real sudo) ---
 c4="$tmp/case4"
@@ -174,3 +187,166 @@ assert_contains "$chowns" "-R alice: $c4/userhome/.cargo" "case4 chown .cargo"
 assert_contains "$chowns" "-R alice: $c4/userhome/.profile" "case4 chown .profile"
 
 echo "cloud-setup.sh: Selbsttests grün."
+
+# --- Case 5-8: scripts/bau/cloud-einrichten.sh ---
+e_base="$tmp/einrichten"
+mkdir -p "$e_base/bin" "$e_base/repo/scripts/bau"
+setup_fake_bin "$e_base/bin"
+for cmd in rm find mktemp touch mv chown rmdir sleep cp; do
+  ln -sf "$(command -v "$cmd")" "$e_base/bin/$cmd"
+done
+if command -v flock >/dev/null 2>&1; then
+  ln -sf "$(command -v flock)" "$e_base/bin/flock"
+fi
+cp "$repo_root/scripts/bau/cloud-setup.sh" "$repo_root/scripts/bau/cloud-einrichten.sh" "$e_base/repo/scripts/bau/"
+cat > "$e_base/repo/Cargo.lock" <<'EOF'
+[[package]]
+name = "ort-sys"
+version = "2.0.0-rc.15"
+EOF
+
+cp "$c3/bin/apt-get" "$c3/bin/cargo" "$c3/bin/rustfmt" "$c3/bin/rustup" "$c3/bin/node" "$c3/bin/gh" "$c3/bin/ld.lld" "$e_base/bin/"
+
+cat > "$e_base/bin/stat" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-f" ]; then
+  printf '%s\n' "${FAKE_STAT_FS:-ext4}"
+  exit 0
+fi
+exec /usr/bin/stat "$@"
+EOF
+cat > "$e_base/bin/df" <<'EOF'
+#!/usr/bin/env bash
+echo "Filesystem Size Used Avail Use% Mounted on"
+echo "/dev/vda1 50G 10G 40G 20% ${1:-/}"
+EOF
+cat > "$e_base/bin/uname" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -s) echo "Linux" ;;
+  -m) echo "x86_64" ;;
+  *) echo "Linux" ;;
+esac
+EOF
+cat > "$e_base/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl" >> "$CURL_LOG"
+if [ "${FAKE_CURL_FAIL:-0}" = "1" ]; then
+  exit 22
+fi
+if [ -n "${FAKE_CURL_DELAY:-}" ]; then
+  sleep "$FAKE_CURL_DELAY"
+fi
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    out="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+printf 'fake-ort-archive\n' > "$out"
+EOF
+cat > "$e_base/bin/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+read -r line
+expected="02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678"
+case "$line" in
+  "$expected  "*) exit 0 ;;
+  *) echo "checksum mismatch: $line" >&2; exit 1 ;;
+esac
+EOF
+cat > "$e_base/bin/xz" <<'EOF'
+#!/usr/bin/env bash
+test -f "${@: -1}"
+EOF
+cat > "$e_base/bin/tar" <<'EOF'
+#!/usr/bin/env bash
+dir=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-C" ]; then
+    dir="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+printf 'libonnxruntime-bytes\n' > "$dir/libonnxruntime.a"
+EOF
+chmod +x "$e_base/bin/stat" "$e_base/bin/df" "$e_base/bin/uname" "$e_base/bin/curl" \
+  "$e_base/bin/sha256sum" "$e_base/bin/xz" "$e_base/bin/tar"
+
+ort_sha="02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678"
+einrichten_script="$e_base/repo/scripts/bau/cloud-einrichten.sh"
+
+# Case 5a: RAM filesystem is rejected
+c5ram="$tmp/case5ram"
+mkdir -p "$c5ram/home" "$c5ram/target"
+set +e
+ram_out="$(env -i HOME="$c5ram/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5ram/target" \
+  FAKE_STAT_FS=tmpfs CURL_LOG="$c5ram/curl.log" bash "$einrichten_script" 2>&1)"
+ram_rc=$?
+set -e
+[ "$ram_rc" -ne 0 ] || fail "case5a expected failure on tmpfs"
+assert_contains "$ram_out" "Cargo-Ziel liegt im RAM" "case5a tmpfs message"
+
+# Case 5b: Incomplete cache directory (missing libonnxruntime.a + stale junk) is replaced cleanly
+c5b="$tmp/case5b"
+mkdir -p "$c5b/home" "$c5b/target" "$c5b/cache/dfbin/x86_64-unknown-linux-gnu/$ort_sha"
+printf 'stale\n' > "$c5b/cache/dfbin/x86_64-unknown-linux-gnu/$ort_sha/alt.txt"
+: > "$c5b/curl.log"
+out5b="$(env -i HOME="$c5b/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5b/target" \
+  ORT_CACHE_DIR="$c5b/cache" CURL_LOG="$c5b/curl.log" bash "$einrichten_script" 2>&1)"
+assert_contains "$out5b" "ONNX Runtime: vorhanden" "case5b stdout"
+dest5b="$c5b/cache/dfbin/x86_64-unknown-linux-gnu/$ort_sha"
+[ -s "$dest5b/libonnxruntime.a" ] || fail "case5b libonnxruntime.a missing or empty"
+[ ! -e "$dest5b/alt.txt" ] || fail "case5b stale file not removed"
+[ "$(wc -l < "$c5b/curl.log")" -eq 1 ] || fail "case5b expected 1 download"
+leftovers5b="$(find "$c5b/cache/dfbin/x86_64-unknown-linux-gnu" -maxdepth 1 -name '.ort.*')"
+[ -z "$leftovers5b" ] || fail "case5b staging directory remained: $leftovers5b"
+
+# Case 5c: Rerun with complete cache does not download again
+: > "$c5b/curl.log"
+out5c="$(env -i HOME="$c5b/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5b/target" \
+  ORT_CACHE_DIR="$c5b/cache" CURL_LOG="$c5b/curl.log" bash "$einrichten_script" 2>&1)"
+assert_contains "$out5c" "ONNX Runtime: vorhanden" "case5c rerun stdout"
+[ "$(wc -l < "$c5b/curl.log")" -eq 0 ] || fail "case5c expected 0 downloads on complete cache"
+
+# Case 5d: Cache with empty 0-byte libonnxruntime.a survives failed download, cleans staging, and recovers on retry
+c5d="$tmp/case5d"
+dest5d="$c5d/cache/dfbin/x86_64-unknown-linux-gnu/$ort_sha"
+mkdir -p "$c5d/home" "$c5d/target" "$dest5d"
+: > "$dest5d/libonnxruntime.a"
+: > "$c5d/curl.log"
+set +e
+env -i HOME="$c5d/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5d/target" \
+  ORT_CACHE_DIR="$c5d/cache" CURL_LOG="$c5d/curl.log" FAKE_CURL_FAIL=1 \
+  bash "$einrichten_script" >/dev/null 2>&1
+fail_rc=$?
+set -e
+[ "$fail_rc" -ne 0 ] || fail "case5d expected failure when curl fails"
+leftovers5d="$(find "$c5d/cache/dfbin/x86_64-unknown-linux-gnu" -maxdepth 1 -name '.ort.*')"
+[ -z "$leftovers5d" ] || fail "case5d staging remained after failure: $leftovers5d"
+env -i HOME="$c5d/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5d/target" \
+  ORT_CACHE_DIR="$c5d/cache" CURL_LOG="$c5d/curl.log" bash "$einrichten_script" >/dev/null
+[ -s "$dest5d/libonnxruntime.a" ] || fail "case5d retry did not replace 0-byte libonnxruntime.a"
+
+# Case 5e: Concurrent invocations share the lock and download only once
+c5e="$tmp/case5e"
+dest5e="$c5e/cache/dfbin/x86_64-unknown-linux-gnu/$ort_sha"
+mkdir -p "$c5e/home" "$c5e/target" "$dest5e"
+: > "$c5e/curl.log"
+env -i HOME="$c5e/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5e/target" \
+  ORT_CACHE_DIR="$c5e/cache" CURL_LOG="$c5e/curl.log" FAKE_CURL_DELAY=0.2 \
+  bash "$einrichten_script" >/dev/null 2>&1 &
+p1=$!
+env -i HOME="$c5e/home" PATH="$e_base/bin" CARGO_TARGET_DIR="$c5e/target" \
+  ORT_CACHE_DIR="$c5e/cache" CURL_LOG="$c5e/curl.log" FAKE_CURL_DELAY=0.2 \
+  bash "$einrichten_script" >/dev/null 2>&1 &
+p2=$!
+wait "$p1" "$p2"
+[ -s "$dest5e/libonnxruntime.a" ] || fail "case5e libonnxruntime.a missing after concurrent run"
+[ "$(wc -l < "$c5e/curl.log")" -eq 1 ] || fail "case5e expected single download under lock, got $(wc -l < "$c5e/curl.log")"
+
+echo "cloud-einrichten.sh: Selbsttests grün."

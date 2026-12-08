@@ -3400,3 +3400,106 @@ fn a_change_of_a_board_with_150_tiles_is_fast() {
         "{lesen_je:?} {anhaengen_je:?}"
     );
 }
+
+#[test]
+fn empty_sheet_hint_is_stripped_from_tutor_text_tiles_and_real_hints_stay() {
+    assert_eq!(
+        ohne_leeren_hinweis("Feld durch Leiteroperatoren\nHinweis vom Blatt: keiner."),
+        "Feld durch Leiteroperatoren"
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Feld durch Leiteroperatoren; Hinweis vom Blatt: keiner."),
+        "Feld durch Leiteroperatoren"
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Feld durch Leiteroperatoren. Hinweis vom Blatt: keiner."),
+        "Feld durch Leiteroperatoren."
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Feld durch Leiteroperatoren (Hinweis vom Blatt: keiner)."),
+        "Feld durch Leiteroperatoren."
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Hinweis vom Blatt: keiner; Feld durch Leiteroperatoren"),
+        "Feld durch Leiteroperatoren"
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Hinweis vom Blatt: keiner. Feld durch Leiteroperatoren"),
+        "Feld durch Leiteroperatoren"
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Werkzeug: $E(a, a^\\dagger)$ · Hinweis: –"),
+        "Werkzeug: $E(a, a^\\dagger)$"
+    );
+    assert_eq!(
+        ohne_leeren_hinweis("Maßstab ẞ\nHINWEIS VOM BLATT: nicht vorhanden."),
+        "Maßstab ẞ"
+    );
+    assert_eq!(ohne_leeren_hinweis("Hinweis vom Blatt: keiner."), "");
+    assert_eq!(ohne_leeren_hinweis("Hinweis: kein Hinweis."), "");
+
+    // Real hints and words containing „hinweis“ stay intact.
+    for echt in [
+        "Hinweis vom Blatt: Maxwell-Relation benutzen.",
+        "Hinweis: keiner der Terme verschwindet.",
+        "Hinweis: keine Näherung verwenden.",
+        "Lehrhinweis: keiner.",
+        "Feld durch Leiteroperatoren ausdrücken.",
+    ] {
+        assert_eq!(ohne_leeren_hinweis(echt), echt, "{echt}");
+    }
+
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Übung", None, None, None).unwrap();
+    let k_gemischt = Id::new().to_string();
+    let k_leer = Id::new().to_string();
+    let k_echt = Id::new().to_string();
+    let k_ich = Id::new().to_string();
+    for (id, wer, text) in [
+        (
+            &k_gemischt,
+            "tutor",
+            "Feld durch Leiteroperatoren\nHinweis vom Blatt: keiner.",
+        ),
+        (&k_leer, "tutor", "Hinweis vom Blatt: keiner."),
+        (&k_echt, "tutor", "Hinweis vom Blatt: Maxwell-Relation."),
+        (&k_ich, "ich", "Hinweis vom Blatt: keiner."),
+    ] {
+        let el = json!({"art": "text", "id": id, "text": text, "x": 0, "y": 0});
+        anhaengen(
+            &v,
+            &b.id,
+            ev(json!({"art": "brett_lege", "element": el, "wer": wer})),
+            jetzt(),
+        )
+        .unwrap();
+    }
+    anhaengen(
+        &v,
+        &b.id,
+        ev(json!({"art": "brett_verbinde", "id": Id::new().to_string(), "von": k_gemischt, "nach": k_leer, "wer": "tutor"})),
+        jetzt(),
+    )
+    .unwrap();
+
+    let st = lesen(&v, &b.id).unwrap();
+    let texte: Vec<(&str, &str)> = st
+        .elemente
+        .iter()
+        .map(|l| {
+            (
+                l.element["id"].as_str().unwrap(),
+                l.element["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        texte,
+        [
+            (k_gemischt.as_str(), "Feld durch Leiteroperatoren"),
+            (k_echt.as_str(), "Hinweis vom Blatt: Maxwell-Relation."),
+            (k_ich.as_str(), "Hinweis vom Blatt: keiner."),
+        ]
+    );
+    assert!(st.verbindungen.is_empty(), "link to dropped tile removed");
+}

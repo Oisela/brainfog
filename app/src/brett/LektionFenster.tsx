@@ -11,7 +11,7 @@ import {
   type LektionWo,
   vorbereitungApi,
 } from "./lektion";
-import { fortschritt, verlaufZeilen } from "./fortschritt";
+import { befundAnzeige, fortschritt, verlaufZeilen } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -904,7 +904,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
                     {zeilen.map((z, i) => (
                       <Schritt key={i} fertig={z.fertig}>
-                        {z.text}
+                        <Text text={z.text} />
                       </Schritt>
                     ))}
                     {lauf.art === "liest" && !zeilen.some((z) => !z.fertig) && (
@@ -912,7 +912,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     )}
                     {v && (
                       <Schritt fertig>
-                        „{v.plan.titel}“: {schritteText(v.plan.schritte.length)} geplant
+                        „<Text text={v.plan.titel} />“: {schritteText(v.plan.schritte.length)} geplant
                         {teile ? `, ${teile === 1 ? "1 Teil" : `${teile} Teile`}` : ""}
                       </Schritt>
                     )}
@@ -981,13 +981,21 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       .map((a) => (
                         <p key={a.punkt} className="gedaempft">
                           Schritt {a.punkt + 1}:{" "}
-                          {a.probe === "befunde"
-                            ? `Probe mit Befund: ${a.befunde[0]?.text ?? ""}`
-                            : a.drehbuch.length
-                              ? `Drehbuch passt nicht: ${a.drehbuch[0]}`
-                              : a.fragen === 0
-                                ? "keine Frage geschrieben"
-                                : "Probe läuft noch"}
+                          {a.probe === "befunde" ? (
+                            <>
+                              Probe mit Befund:{" "}
+                              <Text text={befundAnzeige(a.befunde[0]?.text ?? "")} />
+                            </>
+                          ) : a.drehbuch.length ? (
+                            <>
+                              Drehbuch passt nicht:{" "}
+                              <Text text={befundAnzeige(a.drehbuch[0])} />
+                            </>
+                          ) : a.fragen === 0 ? (
+                            "keine Frage geschrieben"
+                          ) : (
+                            "Probe läuft noch"
+                          )}
                         </p>
                       ))}
                   {v && fragen.length > 0 && !weg && (

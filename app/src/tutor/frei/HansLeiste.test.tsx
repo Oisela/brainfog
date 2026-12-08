@@ -203,21 +203,23 @@ describe("Hans' bar", () => {
     });
   }
 
-  const feld = () => box.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')!;
+  const feld = () => box.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')!;
   const optionen = () => [...box.querySelectorAll('[role="option"]')].map((o) => o.querySelector("b")!.textContent);
 
   async function tippe(text: string) {
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
       setter.call(feld(), text);
       feld().dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
 
   async function taste(key: string, ziel: EventTarget = feld(), extra: KeyboardEventInit = {}) {
+    const ereignis = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra });
     await act(async () => {
-      ziel.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra }));
+      ziel.dispatchEvent(ereignis);
     });
+    return ereignis.defaultPrevented;
   }
 
   async function sende() {
@@ -343,13 +345,28 @@ describe("Hans' bar", () => {
     expect(box.querySelector('[aria-selected="true"] b')?.textContent).toBe("/notizen");
     expect(feld().getAttribute("aria-activedescendant")).toBe(box.querySelector('[aria-selected="true"]')!.id);
     await taste("ArrowUp");
-    await sende();
+    await taste("Enter");
     expect(geheZu).toHaveBeenCalledWith("faecher");
     expect(feld().value).toBe("");
     await tippe("/t");
     await taste("Escape");
     expect(feld().value).toBe("");
     expect(optionen()).toEqual([]);
+  });
+
+  it("sends a multiline question on the first plain Enter outside composition", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige();
+    await tippe("Wie geht das?\nZeig ein Beispiel.");
+    expect(await taste("Enter", feld(), { shiftKey: true })).toBe(false);
+    expect(await taste("Enter", feld(), { isComposing: true })).toBe(false);
+    expect(frage).not.toHaveBeenCalled();
+    expect(feld().value).toBe("Wie geht das?\nZeig ein Beispiel.");
+
+    expect(await taste("Enter")).toBe(true);
+    await taste("Enter", feld(), { repeat: true });
+    expect(frage).toHaveBeenCalledTimes(1);
+    expect(frage.mock.calls[0][0]).toBe("Wie geht das?\nZeig ein Beispiel.");
   });
 
   it("a command without a handling is grey and only says so", async () => {
@@ -728,7 +745,7 @@ describe("Hans' bar", () => {
       await act(async () => plan.lies("B1"));
       await zeige(null, "tutor");
       expect(feld().placeholder).toBe("oder schreib hier …");
-      expect(box.querySelectorAll("input[type=text]")).toHaveLength(1);
+      expect(box.querySelectorAll("input[type=text], textarea")).toHaveLength(1);
       await tippe("Gauß mit einer Kugel");
       await sende();
       expect(gesagt.mock.calls[0].slice(0, 2)).toEqual(["B1", "Gauß mit einer Kugel"]);

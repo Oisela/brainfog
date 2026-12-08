@@ -38,7 +38,7 @@ const SEITE =
   `<div class="hans-ecke"><img class="hans-pose" src="${HANS}" alt=""></div>` +
   `<div class="hans-status"><span class="hans-status-text">Erklär mir die Teilaufgabe a von deinem Blatt.</span></div>` +
   `<div class="hans-knoepfe"><button type="button" class="primaer">Ich erkläre die Teilaufgabe</button><button type="button" class="hans-knopf-leise">Überspringen</button></div>` +
-  `<form class="hans-eingabe"><div class="hans-feld"><input placeholder="Sag es oder schreib hier …">` +
+  `<form class="hans-eingabe"><div class="hans-feld"><textarea rows="1" placeholder="Sag es oder schreib hier …"></textarea>` +
   `<button type="button" class="hans-knopf-leise uebung-zeitdruck">Zeitdruck</button><button type="button" class="hans-knopf-leise uebung-von-vorn">Von vorn</button>` +
   `<button type="button" class="tutor-symbol" aria-label="Diktieren">${symbol}</button><button type="button" class="tutor-symbol hans-zahnrad-knopf" aria-label="Einstellungen">${symbol}</button>` +
   `</div><button type="submit" class="hans-senden primaer">Senden</button></form>` +
@@ -61,7 +61,7 @@ const befunde = (page: Page): Promise<string[]> =>
     const kiste = (e: Element) => e.getBoundingClientRect();
     const name = (e: Element) => e.textContent?.trim() || e.getAttribute("aria-label") || e.className;
     const trifft = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
-    const tasten = [...document.querySelectorAll(".hans-leiste button, .hans-feld > input")];
+    const tasten = [...document.querySelectorAll(".hans-leiste button, .hans-feld > textarea")];
     for (let i = 0; i < tasten.length; i++) {
       // A key shows its whole word.
       if (tasten[i].scrollWidth > tasten[i].clientWidth + 1 && tasten[i].tagName === "BUTTON") out.push(`„${name(tasten[i])}“ ist abgeschnitten`);
@@ -69,7 +69,7 @@ const befunde = (page: Page): Promise<string[]> =>
     }
     const hans = kiste(document.querySelector(".hans-pose")!);
     for (const t of tasten) if (trifft(hans, kiste(t))) out.push(`Hans verdeckt „${name(t)}“`);
-    const feld = kiste(document.querySelector(".hans-feld > input")!);
+    const feld = kiste(document.querySelector(".hans-feld > textarea")!);
     // Beside the PDF the bar keeps most of the room: the app's field holds more keys than this one.
     const leiste = kiste(document.querySelector(".hans-leiste")!);
     const platz = kiste(document.querySelector(".tutor-whiteboard")!).width - kiste(document.querySelector(".wb-pdf")!).width - hans.right;
