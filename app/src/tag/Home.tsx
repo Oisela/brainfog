@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
+import { CortexKachelnGespielt } from "./CortexKacheln";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
 import { Balken } from "../design/Tinte";
@@ -787,6 +788,7 @@ export function HomeHeute({
         </div>
       </div>
 
+      <CortexKachelnGespielt />
       <UebungenWiederholen />
 
       <p className="klein gedaempft home-tiefer">

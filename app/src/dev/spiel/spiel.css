@@ -48,3 +48,16 @@
   font-weight: 400;
   opacity: 0.9;
 }
+/* The strip is the place to steer the walk-throughs: bigger and easy to hit (8. 12.). */
+.testvault-streifen:has(.spiel-leiste) {
+  padding: var(--s2) var(--s3);
+}
+.spiel-leiste {
+  font-size: var(--t-md);
+  line-height: 1.4;
+}
+.spiel-leiste .varianten-knopf {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  font-size: var(--t-sm);
+}
