@@ -77,7 +77,10 @@ function FristenKalender({
   alleFristen,
   auswahlTag,
   onWaehle,
+  alle = false,
 }: {
+  /** Proposal (8. 12.): every day can be pressed, an empty one to put a deadline on it. */
+  alle?: boolean;
   lerntag: string;
   alleFristen: readonly Frist[];
   auswahlTag: string | null;
@@ -176,18 +179,18 @@ function FristenKalender({
           ]
             .filter(Boolean)
             .join(" ");
-          return treffer.length > 0 ? (
+          return treffer.length > 0 || alle ? (
             <button
               key={tag}
               type="button"
               className={klassen}
               title={titel}
               aria-pressed={istGewaehlt}
-              aria-label={`${d.getDate()}. ${d.getMonth() + 1}.: ${titel}`}
+              aria-label={`${d.getDate()}. ${d.getMonth() + 1}.${titel ? `: ${titel}` : ""}`}
               onClick={() => onWaehle(istGewaehlt ? null : tag)}
             >
               <span>{i + 1}</span>
-              <i className="home-kal-punkt" aria-hidden="true" />
+              {treffer.length > 0 && <i className="home-kal-punkt" aria-hidden="true" />}
             </button>
           ) : (
             <span key={tag} className={klassen}>
@@ -691,6 +694,7 @@ export function HomeHeute({
               alleFristen={heute.fristen}
               auswahlTag={fristTag}
               onWaehle={setFristTag}
+              alle={probeJahr}
             />
 
             {fristTag && gewaehlteFristen.length > 0 ? (
@@ -755,6 +759,8 @@ export function HomeHeute({
             )}
 
             <FristNeu
+              key={probeJahr ? (fristTag ?? "") : ""}
+              tag={probeJahr ? (fristTag ?? undefined) : undefined}
               faecher={faecher}
               lerntag={heute.lerntag}
               onAngelegt={async (bis) => {
@@ -847,13 +853,16 @@ export function FristNeu({
   lerntag,
   onAngelegt,
   fachVorgabe = "",
+  tag,
 }: {
+  /** The day picked in the calendar: the form stands open and the deadline falls on it. */
+  tag?: string;
   faecher: readonly FachZeile[];
   lerntag: string;
   onAngelegt: (bis?: string) => Promise<void>;
   fachVorgabe?: string;
 }) {
-  const [offen, setOffen] = useState(false);
+  const [offen, setOffen] = useState(Boolean(tag));
   const [eingabe, setEingabe] = useState("");
   const [fach, setFach] = useState(fachVorgabe);
   const [hinweis, setHinweis] = useState<string | null>(null);
@@ -872,7 +881,9 @@ export function FristNeu({
 
   async function absenden(e: FormEvent) {
     e.preventDefault();
-    const { text, bis } = parseTodoEingabe(eingabe, lerntag);
+    const gelesen = parseTodoEingabe(eingabe, lerntag);
+    const text = gelesen.text;
+    const bis = gelesen.bis ?? tag;
     if (!text) return;
     if (!bis) {
       setHinweis("Sag noch, bis wann, z. B. „Blatt 10 abgeben bis 12. 1.“");
@@ -897,7 +908,7 @@ export function FristNeu({
         ref={feldRef}
         data-testid="frist-eingabe"
         aria-label="Neue Frist"
-        placeholder="Blatt 10 abgeben bis 12. 1."
+        placeholder={tag ? `Was ist fällig? (${todoBisText(tag)})` : "Blatt 10 abgeben bis 12. 1."}
         value={eingabe}
         onChange={(e) => setEingabe(e.target.value)}
         disabled={speichert}

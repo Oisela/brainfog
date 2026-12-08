@@ -16,7 +16,7 @@ import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
 import { Markdown } from "../../markdown/Markdown";
-import { DURCHLAEUFE, MERKER, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
+import { DURCHLAEUFE, MERKER, VERSIONEN, type Merker, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
 import "./spiel.css";
 
 // One app in dev (8. 12.): the new layout and the new start windows are set, without a switch.
@@ -34,68 +34,81 @@ export function SpielSteuer() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
   // Crossed off stays off, also after a restart.
   const [weg, setWeg] = useState<string[]>(() => JSON.parse(lies("lern.spiel.merkerWeg") ?? "[]") as string[]);
-  const [zuletzt, setZuletzt] = useState("");
+  const [zuletzt, setZuletzt] = useState(0);
+  if (!import.meta.env.DEV) return null;
+  const schritte = s ? DURCHLAEUFE[s.lauf] : [];
   const hakeAb = (text: string) => {
     const neu = [...weg, text];
     setWeg(neu);
     schreib("lern.spiel.merkerWeg", JSON.stringify(neu));
   };
-  if (!import.meta.env.DEV) return null;
-  const schritte = s ? DURCHLAEUFE[s.lauf] : [];
-  return (
-    <div className="spiel-leiste" role="group" aria-label="Durchläufe">
-      {Object.keys(DURCHLAEUFE).map((lauf) => (
-        <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => spiel.setze({ lauf, schritt: 0 })}>
-          {lauf} · v{VERSIONEN[lauf] ?? 1}
-        </button>
-      ))}
-      <button type="button" className="varianten-knopf" title="Zum Testen: eine Tafel zeigen, wie sie eine andere KI schickt" onClick={() => tafelReiter.nimm({ art: "tafel", tafel: "spiel-tafel", titel: "Probe-Tafel" } as never)}>
-        ＋ Tafel
-      </button>
-      {MERKER.map((f) => {
-        if (weg.includes(f.text)) return null;
-        const name = `${f.art} ${f.nr}`;
-        return (
-          <span key={name} className="spiel-merker" data-art={f.art}>
-            <button
-              type="button"
-              className="varianten-knopf"
-              title={f.text}
-              aria-pressed={zuletzt === name}
-              onClick={() => {
-                setZuletzt(name);
-                spiel.setze({ lauf: f.lauf, schritt: Math.max(0, DURCHLAEUFE[f.lauf].findIndex((x) => x.name === f.schritt)) });
-                // The note mounts with the walk-through; the text goes to it once it stands.
-                window.setTimeout(() => {
-                  if (f.klick) document.querySelector<HTMLElement>(f.klick)?.click();
-                  melde(`${name}: ${f.text}`, true);
-                }, 300);
-              }}
-            >
-              {name}
+  const geheZu = (f: Merker) => {
+    setZuletzt(f.nr);
+    spiel.setze({ lauf: f.lauf, schritt: Math.max(0, DURCHLAEUFE[f.lauf].findIndex((x) => x.name === f.schritt)) });
+    // The note mounts with the walk-through; the text goes to it once it stands.
+    window.setTimeout(() => {
+      if (f.klick) document.querySelector<HTMLElement>(f.klick)?.click();
+      melde(`${f.art} ${f.nr}: ${f.text}`, true);
+    }, 300);
+    // What the note is about lights up for a moment, once the page has settled.
+    window.setTimeout(() => {
+      const el = f.zeig ? document.querySelector<HTMLElement>(f.zeig) : null;
+      if (!el) return;
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      el.classList.add("spiel-zeig");
+      window.setTimeout(() => el.classList.remove("spiel-zeig"), 3600);
+    }, 700);
+  };
+  const gruppe = (art: Merker["art"], titel: string) => {
+    const da = MERKER.filter((f) => f.art === art && !weg.includes(f.text));
+    if (!da.length) return null;
+    return (
+      <div className="spiel-gruppe">
+        <h4>{titel}</h4>
+        {da.map((f) => (
+          <span key={f.nr} className="spiel-merker" data-art={f.art}>
+            <button type="button" className="varianten-knopf" title={f.text} aria-pressed={zuletzt === f.nr} onClick={() => geheZu(f)}>
+              {f.art} {f.nr}
             </button>
-            <button type="button" className="varianten-knopf" aria-label={`${name} abhaken`} title="Gesagt, weg damit" onClick={() => hakeAb(f.text)}>
+            <button type="button" className="varianten-knopf" aria-label={`${f.art} ${f.nr} abhaken`} title="Gesagt, weg damit" onClick={() => hakeAb(f.text)}>
               ×
             </button>
           </span>
-        );
-      })}
-      {s && (
-        <>
-          <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
-            ‹ Zurück
+        ))}
+      </div>
+    );
+  };
+  return (
+    <div className="spiel-leiste" role="group" aria-label="Durchläufe">
+      <div className="spiel-gruppe">
+        <h4>Durchlauf</h4>
+        {Object.keys(DURCHLAEUFE).map((lauf) => (
+          <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => spiel.setze({ lauf, schritt: 0 })}>
+            {lauf} · v{VERSIONEN[lauf] ?? 1}
           </button>
+        ))}
+        <button type="button" className="varianten-knopf" title="Zum Testen: eine Tafel zeigen, wie sie eine andere KI schickt" onClick={() => tafelReiter.nimm({ art: "tafel", tafel: "spiel-tafel", titel: "Probe-Tafel" } as never)}>
+          ＋ Tafel
+        </button>
+      </div>
+      {s && (
+        <div className="spiel-gruppe">
           <span className="spiel-wo">
             {s.schritt + 1}/{schritte.length} · {schritte[s.schritt].name}
           </span>
+          <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
+            ‹ Zurück
+          </button>
           <button type="button" className="varianten-knopf" onClick={() => spiel.weiter()}>
             Weiter ›
           </button>
           <button type="button" className="varianten-knopf" onClick={() => spiel.setze(null)}>
             Beenden
           </button>
-        </>
+        </div>
       )}
+      {gruppe("Frage", "Fragen an dich (ich brauche eine Antwort)")}
+      {gruppe("Fix", "Geändert (nur melden, wenn es nicht passt)")}
     </div>
   );
 }

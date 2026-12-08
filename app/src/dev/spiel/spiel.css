@@ -836,3 +836,45 @@ details[open] > summary > .spiel-pfeil {
   background: var(--paper);
   color: var(--ink);
 }
+
+/* 8. 12.: the side bar in groups; what a note is about lights up. */
+.testvault-rahmen:has(.reiter-links) .spiel-leiste {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s3);
+}
+.spiel-gruppe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+.spiel-gruppe > h4 {
+  flex: 0 0 100%;
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+.spiel-gruppe > .spiel-wo {
+  flex: 0 0 100%;
+  min-width: 0;
+  text-align: left;
+}
+.testvault-rahmen:has(.reiter-links) .testvault-streifen > [role="note"] {
+  order: 9;
+  font-weight: 400;
+  opacity: 0.85;
+}
+.spiel-zeig {
+  outline: 3px solid var(--due);
+  outline-offset: 3px;
+  border-radius: 6px;
+  animation: spiel-zeig-an 1.2s ease-in-out 3;
+}
+@keyframes spiel-zeig-an {
+  50% {
+    outline-color: transparent;
+  }
+}
