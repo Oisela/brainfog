@@ -347,10 +347,19 @@ function WocheBlock({
     <section className={`home-woche${nurKette ? " home-woche-kette" : jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
       <header className="home-woche-kopf">
         <h2>{name}</h2>
-        <span className="klein gedaempft">
-          {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
-          {besonders ? ` · ${besonders}` : ""}
-        </span>
+        {probe && nurKette ? (
+          // Dev proposal (8. 12.): the numbers of the week as small labels, not one grey sentence.
+          <span className="home-schilder">
+            {[wochenText(w.ab), `${zahl(lerntage)} ${lerntage === 1 ? "Lerntag" : "Lerntage"}`, ...(besonders ? besonders.split(" · ") : [])].map((t) => (
+              <span key={t}>{t}</span>
+            ))}
+          </span>
+        ) : (
+          <span className="klein gedaempft">
+            {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
+            {besonders ? ` · ${besonders}` : ""}
+          </span>
+        )}
         {kopf}
       </header>
       {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={hier} info={info} probe={probe} />}

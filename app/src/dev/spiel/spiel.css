@@ -637,3 +637,51 @@ details[open] > summary > .spiel-pfeil {
   justify-content: space-between;
   gap: var(--s2);
 }
+
+/* 8. 12., fourth pass. */
+.spiel-meldung {
+  margin: 0 0 var(--s1);
+  padding: var(--s1) var(--s2);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--due) 30%, transparent);
+  font-weight: 700;
+}
+.spiel-plan .spiel-plan-ab {
+  align-self: flex-end;
+  min-height: 0;
+  padding: 0 var(--s2);
+  border: 0;
+  background: none;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  text-decoration: underline;
+}
+/* Tick and cross of an answer stand at the same place, on the right; right is green, wrong red. */
+.spiel-fenster .chat-frage-knopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.spiel-fenster .chat-frage-knopf > :is(.chat-frage-falsch, .spiel-gut) {
+  margin-left: auto;
+  font-weight: 700;
+}
+.spiel-fenster .chat-frage-knopf.spiel-richtig {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.spiel-fenster .chat-frage-knopf.falsch {
+  background: color-mix(in srgb, var(--due) 20%, transparent);
+}
+/* The button of a played window: always at the bottom right, however little stands above it. */
+.spiel-fenster {
+  display: flex;
+  flex-direction: column;
+}
+.spiel-fenster > .spiel-inhalt {
+  flex: 1 1 auto;
+}
+.spiel-fenster > .lektion-fuss {
+  margin-top: auto;
+  justify-content: flex-end;
+}

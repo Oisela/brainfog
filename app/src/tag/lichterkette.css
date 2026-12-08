@@ -443,3 +443,101 @@
 .shell:has(> .reiter-links) .heute-vorlesung {
   display: none;
 }
+
+/* Dev proposal (8. 12.), Home: a clock in the head, the moon alone for „Schluss für heute“, the
+   numbers of the week as labels, the line in the middle of its room. */
+.home-uhr {
+  display: none;
+}
+.shell:has(> .reiter-links) .home-uhr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: 0 auto;
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.home-uhr-rand {
+  fill: none;
+  stroke: var(--rule-stark);
+  stroke-width: 1.5;
+}
+.home-uhr-strich {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.home-uhr-stunde,
+.home-uhr-minute {
+  stroke: var(--ink);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.home-uhr-minute {
+  stroke-width: 1.8;
+}
+.home-uhr-sekunde {
+  stroke: var(--accent);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+.home-uhr-mitte {
+  fill: var(--accent);
+}
+.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  font-size: 0;
+  color: var(--accent);
+}
+.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"]:hover {
+  background: var(--faint);
+}
+.shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] svg {
+  width: 30px;
+  height: 30px;
+}
+.home-schilder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.home-schilder > span {
+  padding: 2px var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.home-schilder > span:first-child {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.shell:has(> .reiter-links) .home-woche-kette {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: max(340px, calc(100vh - 620px));
+}
+.shell:has(> .reiter-links) .home-woche-kette > .home-woche-kopf {
+  justify-content: center;
+}
+/* The sign for the legend: the bottom right corner of the whole week, not of the line. */
+.shell:has(> .reiter-links) .home-woche-kette .lichterkette[data-probe] {
+  position: static;
+}
+.shell:has(> .reiter-links) .home-woche-kette .lk-info {
+  right: var(--s3);
+  bottom: var(--s3);
+}
+.shell:has(> .reiter-links) .home-woche-kette .lk-legende {
+  right: var(--s3);
+  bottom: calc(var(--s3) + 28px);
+}

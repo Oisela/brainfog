@@ -63,9 +63,26 @@ export function SpielSteuer() {
 }
 
 /** At the foot of the page, where the tutor used to stand: what the step is about and what runs behind it. He can fold it. */
+/** A button of the walk-through that does nothing yet says so, in the orange note: what would happen here. */
+const melde = (text: string) => window.dispatchEvent(new CustomEvent("spiel-meldung", { detail: text }));
+
 function SpielInfo() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
   const [zu, setZu] = useState(false);
+  const [meldung, setMeldung] = useState("");
+  useEffect(() => {
+    let t = 0;
+    const hoer = (e: Event) => {
+      setMeldung((e as CustomEvent<string>).detail);
+      window.clearTimeout(t);
+      t = window.setTimeout(() => setMeldung(""), 5000);
+    };
+    window.addEventListener("spiel-meldung", hoer);
+    return () => {
+      window.removeEventListener("spiel-meldung", hoer);
+      window.clearTimeout(t);
+    };
+  }, []);
   const schritt = spiel.schritt();
   if (!s || !schritt) return null;
   return (
@@ -73,6 +90,11 @@ function SpielInfo() {
       <button type="button" className="spiel-info-kopf" aria-expanded={!zu} title={zu ? "Hinweis zeigen" : "Hinweis einklappen"} onClick={() => setZu(!zu)}>
         ⓘ {!zu && `${s.schritt + 1} · ${schritt.name}`}
       </button>
+      {meldung && (
+        <p className="spiel-meldung" role="status">
+          ⚠ {meldung}
+        </p>
+      )}
       {!zu && (
         <>
           <p>
@@ -309,7 +331,11 @@ export function SpielKacheln() {
     <BrettFlaeche
       stand={TAFEL_LEER}
       dazu={() => (
-        <div ref={wurzel} className="spiel-kacheln" style={{ "--spiel-breite": `${breite}px`, transform: `translate(${schub.x}px, ${schub.y}px)` } as React.CSSProperties}>
+        <div
+          ref={wurzel}
+          // A press on a button or field of a tile is the tile's, not the board's (it would start to pan).
+          onPointerDown={(e) => (e.target as Element).closest("button, input, summary, label, textarea") && e.stopPropagation()}
+          className="spiel-kacheln" style={{ "--spiel-breite": `${breite}px`, transform: `translate(${schub.x}px, ${schub.y}px)` } as React.CSSProperties}>
           {reihen.map((reihe) => (
             <div className="spiel-reihe" key={reihe[0].titel}>
               {reihe.map((k) => (
@@ -380,7 +406,7 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
         </div>
         <div className="spiel-antwort">
           <input type="text" placeholder="oder schreib hier …" aria-label="Antwort in eigenen Worten" />
-          <button type="button" className="mit-symbol" aria-label="Sprechen" title="Sprechen">
+          <button type="button" className="mit-symbol" aria-label="Sprechen" title="Sprechen" onClick={() => melde("Hier würde das Mikrofon aufnehmen, wie im Feld des Tutors.")}>
             <SymbolBild name="mikrofon" />
           </button>
         </div>
@@ -586,7 +612,19 @@ export function SpielWirkung() {
                     <p>{art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : "✓"} Fragen an dich vorbereiten</p>
                     <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Kacheln bauen</p>
                     <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Erklär-Punkte vorbereiten</p>
-                    {art !== "bereit" && <button type="button">Abbrechen</button>}
+                    {art !== "bereit" && (
+                      <button
+                        type="button"
+                        className="spiel-plan-ab"
+                        onClick={() => {
+                          setOffen(null);
+                          setNah(null);
+                          melde(`Hier würde „${text}“ abgebrochen und die Marke verschwindet.`);
+                        }}
+                      >
+                        Abbrechen
+                      </button>
+                    )}
                   </div>
                 , document.body)}
               </span>

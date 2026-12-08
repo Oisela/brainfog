@@ -158,6 +158,8 @@ export function Heute() {
             <p className="heute-tag gedaempft">{heuteText(uhr)}</p>
             <h1>{grussText(uhrStunde)}</h1>
           </div>
+          {/* Dev proposal (8. 12.): a clock in the middle of the head; shown only with the history rail (lichterkette.css). */}
+          <HomeUhr />
           {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
           {(zeigeVergessenKnopf || zeigeSchlussKnopf) && (
             <div className="heute-kopf-knoepfe">
@@ -167,7 +169,7 @@ export function Heute() {
                 </button>
               )}
               {zeigeSchlussKnopf && (
-                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
+                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title="Schluss für heute" onClick={() => setAbendOffen(true)}>
                   <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
                     <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
@@ -263,5 +265,36 @@ export function Heute() {
       ansicht={reiter === "monat" ? "monat" : "woche"}
       onGeaendert={async () => setHeute(await heuteLaden())}
     />,
+  );
+}
+
+/** The time as a small round clock with its hands, the digits below. */
+function HomeUhr() {
+  const [jetzt, setJetzt] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setJetzt(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const zeiger = (anteil: number, laenge: number) => {
+    const w = anteil * 2 * Math.PI - Math.PI / 2;
+    return { x2: 24 + laenge * Math.cos(w), y2: 24 + laenge * Math.sin(w) };
+  };
+  const m = jetzt.getMinutes() + jetzt.getSeconds() / 60;
+  return (
+    <div className="home-uhr" aria-label={`Es ist ${jetzt.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}`}>
+      <svg viewBox="0 0 48 48" width={52} height={52} aria-hidden="true">
+        <circle cx="24" cy="24" r="21" className="home-uhr-rand" />
+        {Array.from({ length: 12 }, (_, i) => {
+          const a = zeiger(i / 12, 18);
+          const b = zeiger(i / 12, i % 3 ? 19.5 : 21);
+          return <line key={i} x1={a.x2} y1={a.y2} x2={b.x2} y2={b.y2} className="home-uhr-strich" />;
+        })}
+        <line x1="24" y1="24" {...zeiger((jetzt.getHours() % 12) / 12 + m / 720, 10)} className="home-uhr-stunde" />
+        <line x1="24" y1="24" {...zeiger(m / 60, 15)} className="home-uhr-minute" />
+        <line x1="24" y1="24" {...zeiger(jetzt.getSeconds() / 60, 17)} className="home-uhr-sekunde" />
+        <circle cx="24" cy="24" r="1.6" className="home-uhr-mitte" />
+      </svg>
+      <span>{jetzt.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}</span>
+    </div>
   );
 }
