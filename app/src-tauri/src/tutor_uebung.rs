@@ -31,10 +31,13 @@ pub async fn tutor_uebung_vorbereiten(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     wunsch: UebungWunsch,
-    kontext: FreiKontext,
+    mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     vorbereitung: Option<String>,
+    modell: Option<crate::verbindungen::LektionModell>,
 ) -> Result<LektionVorbereitet, String> {
+    // T6n: his pick for this exercise goes down to the run, as the lesson's (MW1).
+    kontext.modell = modell;
     let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
     // VH2: a chat of its own, so it runs beside other preparations.

@@ -6,6 +6,7 @@ import { kanal, kontext, lektionFenster, plan, type LektionVorbereitet } from ".
 import type { FreiErgebnis, FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { halten } from "./halten";
+import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
@@ -20,8 +21,9 @@ type Stueck = (text: string) => void;
 /** The commands of `app/src-tauri/src/tutor_uebung.rs` (0.7, K6); "Weiter" is the lesson's, the core tells them apart. */
 export const uebungApi = {
   // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
-  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, _r?: unknown, vorbereitung?: string) =>
-    invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null }),
+  // T6n: `modell` is his pick for this one exercise, as the lesson's (MW1); none takes the preparation default.
+  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, _r?: unknown, vorbereitung?: string, modell?: LektionModell | null) =>
+    invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null, modell: modell ?? null }),
   go: (wunsch: UebungWunsch, plan: LektionPlan, chat: string | null, vorbereitung?: string) =>
     invoke<LektionBegonnen>("tutor_uebung_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
   hilfe: (brett: string, kontext: FreiKontext, stueck: Stueck) => invoke<FreiErgebnis>("tutor_uebung_hilfe", { brett, kontext, kanal: kanal(stueck) }),

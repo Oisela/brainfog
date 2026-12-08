@@ -91,6 +91,28 @@ const tippe = async (el: HTMLInputElement, wert: string) => {
 const waehle = (gruppe: string, i: number) => act(async () => [...document.querySelectorAll<HTMLInputElement>(`input[name="${gruppe}"]`)][i].click());
 
 describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
+  it("picks model and thinking level for this exercise only, as the lesson does (T6n, MW1)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+    const sonnet = { verbindung: "abo", modell: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 · Claude-Abo" };
+    befehle.tutor_frei_wahl = () => ({ modelle: [opus, sonnet], gewaehlt: sonnet, vorbereiten: opus, aufwand: "medium", vorbereiten_aufwand: "high", aufwaende: ["low", "medium", "high"] });
+    befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
+    await klick("Weiter");
+    const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
+    // Preset with the preparation default; the pick goes only with this Los.
+    expect(feld("Modell für diese Übung").value).toBe("abo\nclaude-opus-5-5");
+    await act(async () => {
+      const s = feld("Modell für diese Übung");
+      s.value = "abo\nclaude-sonnet-5-5";
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await klick("Weiter");
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")[0].modell).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" });
+    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+  });
+
   it("started at a sheet: that one chosen; Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
