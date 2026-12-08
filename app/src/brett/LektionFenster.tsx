@@ -1104,6 +1104,13 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
         </div>
       </div>
       <footer className="lektion-fuss">
+        {/* Played (dev variant only): reading a ticked source in shows as progress, here at the foot. */}
+        {ohneTeil && gewaehltNamen.length > 0 && (
+          <span className="lektion-einlesen" key={gewaehltNamen.join()} role="status">
+            Liest ein: {gewaehltNamen.at(-1)}
+            <i aria-hidden="true" />
+          </span>
+        )}
         {/* The cross only puts the window away while he prepares; this stops it. */}
         {lauf && (
           <button

@@ -583,3 +583,23 @@ button.plan-schritt:hover {
   color: var(--muted);
   font-weight: 400;
 }
+
+/* Reading a ticked source in: a quiet line with a bar, left of the buttons at the window's foot. */
+.lektion-einlesen {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-right: auto;
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+.lektion-einlesen > i {
+  width: 5rem;
+  height: 0.25rem;
+  border-radius: 2px;
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat left / 0% 100%, var(--rule);
+  animation: lektion-einlesen 4s ease-out forwards;
+}
+@keyframes lektion-einlesen {
+  to { background-size: 100% 100%, auto; }
+}
