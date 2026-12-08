@@ -522,7 +522,8 @@ export function SpielWirkung() {
   // The check-in does not jump at him (8. 12.): its mark calls, a click on it opens the window.
   useEffect(() => {
     setFensterZu(frisch || spiel.schritt()?.fenster === "messen");
-    frisch = false;
+    // Later, not now: in dev React runs the effects of a fresh page twice.
+    setTimeout(() => (frisch = false), 0);
   }, [s]);
   // A click on a mark brings the window of this step back when he put it away; else it shows the plan.
   const holeFenster = () => {
