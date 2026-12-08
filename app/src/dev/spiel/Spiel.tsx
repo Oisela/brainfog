@@ -476,6 +476,8 @@ const MUSTER: NonNullable<Schritt["symbole"]> = [
   ["bereit", "Karten · 12 bereit"],
   ["wartet", "Vorlesung · braucht dich"],
 ];
+/** True until the first step after loading has been shown. */
+let frisch = true;
 const oeffneStart = (f?: Fenster) =>
   f === "start" ? lektionFenster.oeffne({ cortex: null, seite: "quellen" }) : f === "start-uebung" ? lektionFenster.oeffne({ cortex: null, uebung: true }) : null;
 
@@ -509,7 +511,8 @@ export function SpielWirkung() {
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
     // The start window is the real one of the app, not a played copy.
-    const start = oeffneStart(schritt.fenster);
+    // Right after a (re)start no window jumps up (8. 12.): the mark brings it when he wants it.
+    const start = frisch ? null : oeffneStart(schritt.fenster);
     startKey.current = start;
     chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
     return () => void (startKey.current && lektionFenster.schliesse(startKey.current));
@@ -517,7 +520,10 @@ export function SpielWirkung() {
   const startKey = useRef<string | null>(null);
   const [fensterZu, setFensterZu] = useState(false);
   // The check-in does not jump at him (8. 12.): its mark calls, a click on it opens the window.
-  useEffect(() => setFensterZu(spiel.schritt()?.fenster === "messen"), [s]);
+  useEffect(() => {
+    setFensterZu(frisch || spiel.schritt()?.fenster === "messen");
+    frisch = false;
+  }, [s]);
   // A click on a mark brings the window of this step back when he put it away; else it shows the plan.
   const holeFenster = () => {
     const f = spiel.schritt()?.fenster;
