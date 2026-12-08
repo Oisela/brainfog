@@ -1,62 +1,89 @@
-/* What is planned per Cortex, below the week on Home and set apart from it (CortexKacheln.tsx). */
+/* One tile per Cortex, its pieces as small coloured points per kind (CortexKacheln.tsx). */
 .cortex-kacheln {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
-  margin-top: var(--s4);
   padding: var(--s4);
-  border-top: 1px solid var(--rule);
 }
-.cortex-kacheln h2 {
-  margin: 0;
-  font-size: var(--t-lg, var(--t-md));
-}
-.cortex-reihe h3 {
-  margin: 0 0 var(--s2);
-  font-size: var(--t-md);
-}
-.cortex-reihe ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s3);
-}
-.cortex-reihe p {
-  margin: 0;
-}
-/* A square with its sign on top. */
-.cortex-kachel {
-  width: 148px;
-  height: 148px;
+.cortex-karte {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: var(--s1);
-  padding: var(--s3);
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--rule);
-  border-radius: var(--r-md, var(--r-sm));
+  border-radius: 12px;
   background: var(--sheet);
-  text-align: left;
-  white-space: normal;
 }
-.cortex-kachel .symbol {
-  color: var(--accent);
-  margin-bottom: var(--s1);
+.cortex-karte h3 {
+  margin: 0;
+  font-size: var(--t-md);
 }
-.cortex-kachel-art {
-  font-size: var(--t-xs);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.cortex-karte p {
+  margin: 0;
+}
+.cortex-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.cortex-zeile > .symbol {
+  flex: none;
   color: var(--muted);
 }
-.cortex-kachel-titel {
-  flex: 1;
-  font-weight: 700;
-  line-height: 1.25;
+.cortex-art {
+  flex: 0 0 5.6em;
+  font-size: var(--t-xs);
+  color: var(--muted);
 }
-.cortex-kachel[data-erledigt] {
-  opacity: 0.55;
+.cortex-punkte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.cortex-punkt,
+.cortex-legende i {
+  min-width: 30px;
+  min-height: 0;
+  height: 24px;
+  padding: 0 var(--s1);
+  border: 1.5px solid var(--rule-stark);
+  border-radius: 999px;
+  background: none;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  transition: transform 140ms ease-out;
+}
+.cortex-punkt:hover {
+  transform: translateY(-1px);
+}
+:is(.cortex-punkt, .cortex-legende i)[data-stand="fertig"] {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--sheet);
+}
+:is(.cortex-punkt, .cortex-legende i)[data-stand="heute"] {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 700;
+}
+:is(.cortex-punkt, .cortex-legende i)[data-stand="bereit"] {
+  border-color: var(--due);
+  background: color-mix(in srgb, var(--due) 28%, transparent);
+  color: var(--ink);
+  font-weight: 700;
+}
+.cortex-legende {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin: 0;
+}
+.cortex-legende i {
+  display: inline-block;
+  min-width: 12px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
 }

@@ -446,19 +446,6 @@
 
 /* Dev proposal (8. 12.), Home: a clock in the head, the moon alone for „Schluss für heute“, the
    numbers of the week as labels, the line in the middle of its room. */
-.home-uhr {
-  display: none;
-}
-.shell:has(> .reiter-links) .home-uhr {
-  display: block;
-  margin: 0 auto;
-  font-family: var(--serif);
-  font-size: 2.6rem;
-  line-height: 1;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-}
 .home-schilder {
   display: flex;
   flex-wrap: wrap;
@@ -513,4 +500,68 @@
 .lichterkette[data-probe] .lk-karte button {
   padding: var(--s1) var(--s3);
   font-size: var(--t-sm);
+}
+
+/* 8. 12., Home in one piece: nothing scrolls as a whole, the line stays in the middle, and what a
+   point opens comes below it without pushing anything. Tabs on top, beside them date and week. */
+.home-kw-zeile {
+  display: none;
+}
+.shell:has(> .reiter-links) .heute-kopf {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding-top: var(--s3);
+}
+.shell:has(> .reiter-links) .heute-kopf > .home-reiter {
+  grid-area: 1 / 1;
+}
+.shell:has(> .reiter-links) .home-kw-zeile {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.home-kw-wahl {
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+}
+.shell:has(> .reiter-links) .heute-kopf-zeile {
+  grid-area: 2 / 1 / 3 / 3;
+}
+.shell:has(> .reiter-links) .heute-kopf-zeile > div:first-child {
+  display: none;
+}
+.shell:has(> .reiter-links) .ansicht.heute {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.shell:has(> .reiter-links) .ansicht.heute :is(.home-aufbau, .home-gitter) {
+  min-height: 0;
+}
+.shell:has(> .reiter-links) .ansicht.heute :is(.home-links, .home-rechts) {
+  min-height: 0;
+  overflow: auto;
+}
+.home-rechts[data-cortex] > .home-karte {
+  display: none;
+}
+.lichterkette[data-probe] .lk-flaeche {
+  position: relative;
+}
+.lichterkette[data-probe] .lk-karte {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: var(--s2) 0 0;
+  animation: none;
 }

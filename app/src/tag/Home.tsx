@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { CortexKachelnGespielt } from "./CortexKacheln";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
@@ -473,6 +474,8 @@ export function HomeHeute({
   const [fristTag, setFristTag] = useState<string | null>(null);
   // The week he stepped into from the line of all weeks (7. 12.); null shows that line.
   const [kw, setKw] = useState<string | null>(null);
+  const [kwPlatz, setKwPlatz] = useState<HTMLElement | null>(null);
+  useEffect(() => setKwPlatz(document.getElementById("home-kw-platz")), []);
 
   useEffect(() => {
     let aktuell = true;
@@ -637,7 +640,7 @@ export function HomeHeute({
               {kommend.length === 0 ? (
                 <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>
               ) : ansicht === "woche" ? (
-                wocheBlock(kommend[0], 0, true)
+                wocheBlock((probeJahr && wochen.find((w) => w.ab === kw)) || kommend[0], 0, true)
               ) : wochen.some((w) => w.ab === kw) ? (
                 <>
                   <button type="button" className="verweis" onClick={() => setKw(null)}>
@@ -671,7 +674,9 @@ export function HomeHeute({
         </div>
 
         {/* Right: scrollable single-month deadline calendar + Prüfungen. */}
-        <div className="home-rechts">
+        <div className="home-rechts" data-cortex={probeJahr && ansicht !== "woche" ? "" : undefined}>
+          {/* Dev proposal (8. 12.): in the year view the Cortexe stand here, in place of deadlines and exams. */}
+          {probeJahr && ansicht !== "woche" && <CortexKachelnGespielt />}
           <section className="home-karte" data-testid="home-fristen" aria-labelledby="home-fristen-h">
             <div className="home-karte-kopf">
               <h2 id="home-fristen-h">Fristen</h2>
@@ -803,7 +808,20 @@ export function HomeHeute({
       </div>
 
       {/* Dev proposal (8. 12.): what is planned per Cortex belongs to the year view, not to the week. */}
-      {ansicht !== "woche" && <CortexKachelnGespielt />}
+      {/* Dev proposal (8. 12.): the week to look at, picked in the head beside the date. */}
+      {probeJahr &&
+        kwPlatz &&
+        wochen.length > 0 &&
+        createPortal(
+          <select className="home-kw-wahl" aria-label="Kalenderwoche wählen" value={kw ?? kommend[0]?.ab ?? ""} onChange={(e) => setKw(e.target.value === kommend[0]?.ab ? null : e.target.value)}>
+            {wochen.map((w) => (
+              <option key={w.ab} value={w.ab}>
+                KW {kwNr(w.ab)} · {wochenText(w.ab)}
+              </option>
+            ))}
+          </select>,
+          kwPlatz,
+        )}
       <UebungenWiederholen />
 
       <p className="klein gedaempft home-tiefer">

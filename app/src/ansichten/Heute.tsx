@@ -164,8 +164,6 @@ export function Heute() {
             <p className="heute-tag gedaempft">{heuteText(uhr)}</p>
             <h1>{grussText(uhrStunde)}</h1>
           </div>
-          {/* Dev proposal (8. 12.): a clock in the middle of the head; shown only with the history rail (lichterkette.css). */}
-          <HomeUhr />
           {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
           {(zeigeVergessenKnopf || zeigeSchlussKnopf) && (
             <div className="heute-kopf-knoepfe">
@@ -194,6 +192,11 @@ export function Heute() {
             </button>
           ))}
         </div>
+        {/* Dev proposal (8. 12.): the tabs at the very top, beside them the date and the week to pick (Home fills the place). */}
+        <span className="home-kw-zeile">
+          <span>{heuteText(uhr)}</span>
+          <span id="home-kw-platz" />
+        </span>
       </header>
       {uhrStunde >= ABEND_AB && !inRuhe && <VorlesungHeute />}
       {inhalt}
@@ -272,14 +275,4 @@ export function Heute() {
       onGeaendert={async () => setHeute(await heuteLaden())}
     />,
   );
-}
-
-/** The time, digits only, in the book's serif. */
-function HomeUhr() {
-  const [jetzt, setJetzt] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setJetzt(new Date()), 10_000);
-    return () => clearInterval(t);
-  }, []);
-  return <div className="home-uhr">{jetzt.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}</div>;
 }
