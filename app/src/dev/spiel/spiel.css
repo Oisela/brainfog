@@ -302,3 +302,46 @@
 .spiel-offen {
   color: var(--due);
 }
+
+/* The quick board beside the tiles, on the right half; away again with its cross. */
+.spiel-tafel-auf {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s4);
+  z-index: var(--z-leiste);
+}
+.spiel-tafel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 45%;
+  z-index: 1;
+  border-left: 1px solid var(--rule);
+  background: var(--paper);
+}
+.spiel-tafel > .brett {
+  position: absolute;
+  inset: 0;
+}
+.spiel-tafel-zu {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s4);
+  z-index: var(--z-leiste);
+}
+.spiel-kacheln[data-tafel] {
+  right: 45%;
+}
+/* The strip a little taller, its walk-throughs as buttons to click at once. */
+.testvault-streifen {
+  padding-block: var(--s3);
+}
+.testvault-streifen .varianten-knopf {
+  min-height: var(--knopf-h);
+  font-size: var(--t-m);
+}
+.spiel-leiste .varianten-knopf[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--due);
+}

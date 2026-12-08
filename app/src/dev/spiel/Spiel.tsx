@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { chat } from "../../brett/chat";
 import { lektionFenster } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
+import { BrettFlaeche } from "../../brett/BrettFlaeche";
 import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
@@ -23,14 +24,11 @@ export function SpielSteuer() {
   const schritte = s ? DURCHLAEUFE[s.lauf] : [];
   return (
     <div className="spiel-leiste" role="group" aria-label="Durchläufe">
-      <select aria-label="Durchlauf" value={s?.lauf ?? ""} onChange={(e) => spiel.setze(e.target.value ? { lauf: e.target.value, schritt: 0 } : null)}>
-        <option value="">Durchlauf wählen …</option>
-        {Object.keys(DURCHLAEUFE).map((lauf) => (
-          <option key={lauf} value={lauf}>
-            {lauf} · v{VERSIONEN[lauf] ?? 1}
-          </option>
-        ))}
-      </select>
+      {Object.keys(DURCHLAEUFE).map((lauf) => (
+        <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => spiel.setze({ lauf, schritt: 0 })}>
+          {lauf} · v{VERSIONEN[lauf] ?? 1}
+        </button>
+      ))}
       {s && (
         <>
           <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
@@ -80,6 +78,8 @@ function SpielInfo() {
     </aside>
   );
 }
+
+const TAFEL_LEER = { id: "", titel: "Tafel", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
 
 const BILDER = {
   brechung: (
@@ -144,12 +144,27 @@ export function SpielKacheln() {
   useSyncExternalStore(spiel.abonniere, spiel.zustand);
   const kacheln = spiel.schritt()?.brett?.kacheln ?? [];
   const ende = useRef<HTMLDivElement>(null);
+  const [tafel, setTafel] = useState(false);
   const zahl = kacheln.length;
   useEffect(() => ende.current?.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "start" }), [zahl]);
   const reihen: Kachel[][] = [];
   for (const k of kacheln) k.neben && reihen.length ? reihen[reihen.length - 1].push(k) : reihen.push([k]);
   return (
-    <div className="spiel-kacheln" ref={ende}>
+    <>
+    {/* The quick board for a question in between: he adds it beside the tiles and puts it away again. */}
+    {tafel ? (
+      <aside className="spiel-tafel" aria-label="Tafel">
+        <button type="button" className="spiel-tafel-zu" aria-label="Tafel schließen" title="Tafel schließen" onClick={() => setTafel(false)}>
+          ×
+        </button>
+        <BrettFlaeche stand={TAFEL_LEER} />
+      </aside>
+    ) : (
+      <button type="button" className="spiel-tafel-auf" onClick={() => setTafel(true)}>
+        ＋ Tafel
+      </button>
+    )}
+    <div className="spiel-kacheln" data-tafel={tafel || undefined} ref={ende}>
       {reihen.map((reihe) => (
         <div className="spiel-reihe" key={reihe[0].titel}>
           {reihe.map((k) => (
@@ -158,6 +173,7 @@ export function SpielKacheln() {
         </div>
       ))}
     </div>
+    </>
   );
 }
 
