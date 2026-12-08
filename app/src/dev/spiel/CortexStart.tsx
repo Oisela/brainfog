@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "../../design/Dialog";
 import { SymbolBild } from "../../design/SymbolBild";
+import { spiel } from "./spiel";
 import "./spiel.css";
 
 const melde = (text: string) => window.dispatchEvent(new CustomEvent("spiel-meldung", { detail: { text, bleibt: true } }));
@@ -30,6 +31,12 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
     return () => clearTimeout(t);
   }, [schritt, lauf]);
 
+  // Inside the workflow "Cortex" the window moves its step list along.
+  const imLauf = spiel.zustand()?.lauf === "Cortex";
+  useEffect(() => {
+    if (imLauf) spiel.setze({ lauf: "Cortex", schritt: schritt + 1 });
+  }, [imLauf, schritt]);
+
   const zahl = Object.entries(ART_WORT)
     .map(([art, wort]) => [dateien.filter((d) => d.art === art).length, wort] as const)
     .filter(([n]) => n > 0)
@@ -46,6 +53,7 @@ export function CortexStart({ name, dateien, onZu }: { name: string; dateien: { 
   );
   const fertig = () => {
     melde(`Hier würde der Cortex „${name}“ angelegt: Hauptskriptum „${haupt || "keines"}“, Prüfer „${pruefer || "offen"}“, ${form}, ${koennen}, ${wichtig.length} Dateien prüfungsrelevant.`);
+    if (imLauf) spiel.setze({ lauf: "Cortex", schritt: 4 });
     onZu();
   };
 

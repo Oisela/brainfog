@@ -79,9 +79,9 @@ export function SpielSteuer() {
     );
   };
   return (
-    <div className="spiel-leiste" role="group" aria-label="Durchläufe">
+    <div className="spiel-leiste" role="group" aria-label="Workflows">
       <div className="spiel-gruppe">
-        <h4>Durchlauf</h4>
+        <h4>Workflow</h4>
         {Object.keys(DURCHLAEUFE).map((lauf) => (
           <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => spiel.setze({ lauf, schritt: 0 })}>
             {lauf} · v{VERSIONEN[lauf] ?? 1}
@@ -683,7 +683,7 @@ export function SpielWirkung() {
     vorher.current = schritt.ansicht;
     tutorBrett.setze(schritt.brett ? { art: "brett", brett: SPIEL_BRETT, titel: schritt.brett.titel } : null);
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
-    freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
+    freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Workflow · gespielt" });
     // The start window is the real one of the app, not a played copy.
     // Right after a (re)start no window jumps up (8. 12.): the mark brings it when he wants it.
     const start = frisch ? null : oeffneStart(schritt.fenster);

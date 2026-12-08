@@ -143,6 +143,14 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
     { name: "Erklär es mir", ansicht: "tutor", hinweis: "Am Ende erklärst du die Aufgabe. Der Tutor fragt nach wie ein Mitstudent.", brett: brett(UEBUNG, A(4, { lang: true }), THEORIE), dahinter: ["Feynman-Punkte aus der Vorbereitung abhaken", "Tutor fragt nach wie ein Mitstudent, nicht aufgezwungen"], verlauf: [t("", "Fertig gerechnet. Erklär mir die Aufgabe in deinen Worten: Warum zwei Koeffizienten?")], frage: { frage: "spiel-f2", form: "feynman", text: "Erklär mir die Aufgabe in deinen Worten.", optionen: [] } },
     { name: "Abschluss", ansicht: "tutor", hinweis: "Kurzer Check zu dem, was gehakt hat. Zu jeder Aufgabe bleibt ein schönes Blatt.", brett: brett(UEBUNG, A(4, { lang: true }), THEORIE), dahinter: ["Je Aufgabe: allein oder mit Hilfe", "Kurzer Check zu dem, was gehakt hat", "Schönes Blatt je Aufgabe ablegen", "Cortex aktualisieren, Sitzung eintragen"], verlauf: [t("", "Bei 3b hat Schritt 3 gehakt. Sonst sitzt das Blatt.")], fenster: "abschluss-uebung" },
   ],
+  // 8. 12. night: binding a folder as a Cortex. The window is the played set-up (dev/spiel/CortexStart), opened from the right-click menu of a folder in Dateien; its steps move this list along.
+  Cortex: [
+    { name: "Ordner wählen", ansicht: "dateien", hinweis: "Du bist in Dateien. Rechtsklick auf einen Ordner, dann „Zum Cortex machen“. Bei einem Ordner, der schon ein Cortex ist, steht dort „neu einrichten“ und „entfernen“.", dahinter: ["Rechtsklick-Menü für Ordner (gab es bisher nicht)", "Prüfen, ob der Ordner schon ein Cortex ist oder in einem liegt"], verlauf: [] },
+    { name: "Durchsehen", ansicht: "dateien", hinweis: "Der Tutor sieht den Ordner selbst durch: lesen, einsortieren, indexieren. Du siehst nur drei Zeilen, die nacheinander fertig werden. Schließt du das Fenster, läuft es oben als Symbol weiter.", dahinter: ["Jede Datei lesen und ihrer Art zuordnen (Skript, Übungsblatt, Folien, Altprüfung)", "Index bauen: Kapitel, Aufgaben, Seiten", "Vorschlag fürs Hauptskriptum und für prüfungsrelevant ableiten", "Läuft als Helfer im Hintergrund, Marke oben"], verlauf: [], symbole: [["laeuft", "Cortex · wird eingerichtet"]] },
+    { name: "Fragen an dich", ansicht: "dateien", hinweis: "Was der Tutor nicht wissen kann: Hauptskriptum, wer prüft, schriftlich oder mündlich, wie du es können musst. Der Vorschlag ist schon eingetragen.", dahinter: ["Antworten am Cortex speichern, nicht in der Planung", "Die Planung liest sie nur (Gewicht, Reihenfolge, wie tief)", "Der Tutor richtet Schreibweise und Formeln nach dem Hauptskriptum"], verlauf: [], symbole: [["wartet", "Cortex · braucht dich"]] },
+    { name: "Prüfungsrelevant", ansicht: "dateien", hinweis: "Der Tutor schlägt vor, was für die Prüfung zählt, du hakst ab. Erst je Datei, später je Kapitel.", dahinter: ["Auswahl am Cortex speichern", "Offen: je Datei oder je Kapitel (Frage 26)"], verlauf: [], symbole: [["wartet", "Cortex · braucht dich"]] },
+    { name: "Cortex steht", ansicht: "dateien", hinweis: "Der Ordner ist ein Cortex: Er steht in der Cortex-Übersicht und auf Home in der Jahresplanung. Entfernen geht wieder über den Rechtsklick, die Dateien bleiben.", dahinter: ["Cortex anlegen, Ordner markieren", "Planung neu rechnen", "Entfernen löscht nur die Anbindung, nie Dateien und nie den Lernstand ohne Nachfrage"], verlauf: [t("", "Der Cortex steht. Soll ich gleich einen Plan dafür vorschlagen?")], symbole: [["bereit", "Cortex · eingerichtet"]] },
+  ],
 };
 
 /**
@@ -180,16 +188,18 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Bau, Einstellungen und Feedback stehen oben im Kopf, jetzt wirklich nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-orte[aria-label=\"Werkstatt\"]" },
   { art: "Fix", nr: 23, text: "Fenster am Ende der Lektion nach deinem Bild: Kopf mit Ort und „2/3 sitzen“, Kachel-Rückblick, Karten zum Ankreuzen mit „Alle auswählen“, „Im Cortex geändert“ als Kacheln, unten „Morgen …“ mit „Zur Übersicht“ und „Weiter“.", lauf: "Lektion", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
   { art: "Fix", nr: 24, text: "Dasselbe Fenster am Ende der Übung, mit Aufgaben-Rückblick statt Kacheln.", lauf: "Übung", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
-  { art: "Fix", nr: 27, text: "Dateien: Rechtsklick auf einen Ordner zeigt „Zum Cortex machen“ (bei einem Cortex: neu einrichten, entfernen). Danach kommt das Fenster zum Einrichten in drei Schritten: Tutor sieht durch, Fragen an dich, prüfungsrelevant abhaken. Gespielt, es wird nichts angelegt.", lauf: "Lektion", schritt: "Ankommen", klick: 'button[aria-label="Dateien"]', zeig: ".explorer .baum-ordner" },
+  { art: "Fix", nr: 27, text: "Dateien: Rechtsklick auf einen Ordner zeigt „Zum Cortex machen“ (bei einem Cortex: neu einrichten, entfernen). Danach kommt das Fenster zum Einrichten in drei Schritten: Tutor sieht durch, Fragen an dich, prüfungsrelevant abhaken. Gespielt, es wird nichts angelegt.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer .baum-ordner" },
   { art: "Fix", nr: 28, text: "Dateien: Zeile unter dem Zeiger bekommt nur noch einen weichen, runden Schimmer statt der eckigen Fläche.", lauf: "Lektion", schritt: "Ankommen", klick: 'button[aria-label="Dateien"]', zeig: ".explorer .baum-zeile" },
   { art: "Fix", nr: 29, text: "Wiederholen ist oben rechts ein eigenes Symbol und nicht mehr unter Cortex. Die Zeile „Übersicht | Wiederholen“ im Cortex ist weg.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-wieder" },
+  { art: "Fix", nr: 31, text: "Neuer Workflow „Cortex“: Ordner wählen, Durchsehen, Fragen an dich, Prüfungsrelevant, Cortex steht. Das Fenster öffnest du selbst mit Rechtsklick auf einen Ordner; die Schritte in der Leiste laufen mit.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer .baum-ordner" },
+  { art: "Fix", nr: 32, text: "Home: Der Kalender rechts bleibt immer gleich breit, die Prüfungen darunter nehmen die restliche Höhe. Eingabefelder dort sind rund.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-rechts" },
 ];
 
 /**
  * The version of each walk-through, shown beside its name: one up with every change to its steps,
  * so he sees at a glance whether he looks at the newest.
  */
-export const VERSIONEN: Record<string, number> = { Lektion: 17, Übung: 16 };
+export const VERSIONEN: Record<string, number> = { Lektion: 17, Übung: 16, Cortex: 1 };
 
 type Stand = { lauf: string; schritt: number; weg?: number[] } | null;
 // Kept over a hot reload, so an edit here does not throw him out of the step he looks at.
@@ -245,7 +255,7 @@ const jetzt = (): BrettStand => ({ ...LEER, titel: spiel.schritt()?.brett?.titel
 export const spielBrettApi: BrettApi = {
   liste: async () => [],
   lesen: async () => jetzt(),
-  anlegen: () => Promise.reject("Im Durchlauf wird nichts angelegt."),
+  anlegen: () => Promise.reject("Im Workflow wird nichts angelegt."),
   // His own strokes and moves are not kept: the step shows what it shows.
   anhaengen: async () => jetzt(),
   wache: async () => {},
