@@ -481,3 +481,22 @@
   background: var(--due);
   animation: spiel-ruft 1s ease-in-out infinite alternate;
 }
+
+/* Exercise (8. 12.): theory is a column of its own beside the task, not a small side tile. */
+.spiel-kachel[data-neben][data-spalte] {
+  flex: 1 1 0;
+  border-style: solid;
+}
+.spiel-kacheln:has([data-spalte]) {
+  width: 1700px;
+}
+/* The task on top of its sheet: statement left, sketch right, a line below. */
+.spiel-aufgabe {
+  border-bottom: 1px solid var(--rule);
+}
+.spiel-kachel:has(.spiel-aufgabe) {
+  min-height: 0;
+}
+.spiel-aufgabe .spiel-bild {
+  max-height: 220px;
+}

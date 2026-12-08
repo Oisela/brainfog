@@ -148,7 +148,7 @@ const ZEILEN: [string, string, BlattZeile["schicht"]][] = [
   ["Reflektierter Anteil", "$R = \\tfrac12 (r_s^2 + r_p^2) \\approx 4{,}2\\,\\%$", "ergebnis"],
 ];
 /** The played sheet of the exercise, its first `offen` lines uncovered. */
-const blattBis = (offen: number): Loesungsblatt => ({
+const blattBis = (offen: number, lang?: boolean, notiz?: string): Loesungsblatt => ({
   id: "spiel-blatt",
   titel: "Blatt 7 · Aufgabe 3b",
   sprache: "de",
@@ -160,10 +160,18 @@ const blattBis = (offen: number): Loesungsblatt => ({
       id: `a${i}`,
       art: "schritt" as const,
       titel: `${i + 1} · ${titel}`,
-      zeilen: [i === 3 ? { id: `z${i}`, herkunft: "tutor", art: "ergebnis" as const, formel, stufe: "schluss" as const, schicht, verdeckt: i >= offen } : { id: `z${i}`, herkunft: "tutor", art: "formel" as const, formel, schicht, verdeckt: i >= offen }],
+      zeilen: [i === 2 && lang ? { id: `z${i}`, herkunft: "tutor", art: "kette" as const, formeln: LANG, schicht, verdeckt: i >= offen } : i === 3 ? { id: `z${i}`, herkunft: "tutor", art: "ergebnis" as const, formel, stufe: "schluss" as const, schicht, verdeckt: i >= offen } : { id: `z${i}`, herkunft: "tutor", art: "formel" as const, formel, schicht, verdeckt: i >= offen }],
     })),
   ],
+  notizen: notiz ? [{ id: "n1", anker: { zeile: "z1" }, text: notiz }] : [],
 });
+// Step 3 written out, as the tutor replaces it when he is stuck there.
+const LANG = [
+  "$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)}$",
+  "$= \\frac{\\tan(30^\\circ - 19{,}5^\\circ)}{\\tan(30^\\circ + 19{,}5^\\circ)}$",
+  "$= \\frac{\\tan 10{,}5^\\circ}{\\tan 49{,}5^\\circ} = \\frac{0{,}185}{1{,}171}$",
+  "$\\approx 0{,}16$",
+];
 
 const TAFEL_LEER = { id: "", titel: "Tafel", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
 
@@ -175,7 +183,7 @@ const BILDER = {
       <line x1="40" y1="20" x2="120" y2="90" />
       <line x1="120" y1="90" x2="200" y2="20" className="spiel-schwach" />
       <line x1="120" y1="90" x2="160" y2="170" />
-      <text x="92" y="52">α</text>
+      <text x="86" y="52">α = 30°</text>
       <text x="128" y="140">β</text>
       <text x="8" y="82">Luft</text>
       <text x="8" y="108">Glas</text>
@@ -200,7 +208,7 @@ function EineKachel({ k }: { k: Kachel }) {
   // A new version came: it is the one that shows.
   useEffect(() => setV(k.versionen.length - 1), [k.versionen.length]);
   return (
-    <article className="spiel-kachel" data-neben={k.neben || undefined} data-verdeckt={k.verdeckt || undefined} aria-hidden={k.verdeckt || undefined}>
+    <article className="spiel-kachel" data-neben={k.neben || undefined} data-spalte={k.spalte || undefined} data-verdeckt={k.verdeckt || undefined} aria-hidden={k.verdeckt || undefined}>
       <header>
         {k.n && <span className="spiel-kachel-nr">{k.n}</span>}
         <h3>{k.titel}</h3>
@@ -227,9 +235,15 @@ function EineKachel({ k }: { k: Kachel }) {
         </div>
       ) : k.blatt !== undefined ? (
         // The real solution sheet with played lines.
-        <div className="brett-loesungsblatt spiel-kachel-blatt">
-          <BlattInhalt blatt={blattBis(k.blatt)} oeffne={() => {}} />
-        </div>
+        <>
+          <div className="spiel-kachel-rumpf spiel-aufgabe">
+            <Markdown text={k.versionen[0]} />
+            {k.bild && BILDER[k.bild]}
+          </div>
+          <div className="brett-loesungsblatt spiel-kachel-blatt">
+            <BlattInhalt blatt={blattBis(k.blatt, k.lang, k.notiz)} oeffne={() => {}} />
+          </div>
+        </>
       ) : (
         <div className="spiel-kachel-rumpf">
           <Markdown text={k.versionen[Math.min(v, k.versionen.length - 1)]} />
