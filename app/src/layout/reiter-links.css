@@ -258,3 +258,7 @@
   border-color: var(--due);
   color: var(--due);
 }
+/* The tutor folded away: its column is only as wide as its button. */
+.shell.shell:has(> .reiter-links):has(> .hans-unten.hans-seite.hans-spalte-zu):not(.fokus) {
+  grid-template-columns: var(--reiter-breite, 172px) minmax(0, 1fr) auto;
+}

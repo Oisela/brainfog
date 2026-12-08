@@ -1,3 +1,4 @@
+import { useVariante } from "../../dev/Variante";
 import { schreibtZeile } from "../woerter";
 import { HansBild, type HansPose } from "../../design/HansPose";
 import { useZiehBreite } from "../../layout/ziehbreite";
@@ -234,7 +235,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const seite = stellung !== "unten";
   const linksRef = useRef(false);
   linksRef.current = stellung === "links";
-  const dateienSpalteZu = ansicht === "dateien" && spalteZu && seite;
+  // With the places on the left (dev proposal, 8. 12.) he folds the tutor away on every page, not only in Dateien.
+  const klappbar = useVariante("reiter", 2, ["oben", "links mit Verlauf"]) === 1 || ansicht === "dateien";
+  const dateienSpalteZu = klappbar && spalteZu && seite;
   // As a column he drags its inner edge: screens differ.
   const spalte = seite && !dateienSpalteZu;
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
@@ -534,7 +537,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   return (
     <div className={`hans-unten${seite ? " hans-seite" : ""}${stellung === "links" ? " hans-links" : ""}${dateienSpalteZu ? " hans-spalte-zu" : ""}${mitHans ? "" : " hans-ohne"}`} ref={wurzel}>
       {spalte && <div className="hans-spalte-griff" aria-label="Breite des Tutors anpassen" title="Ziehen, Doppelklick: wie vorher" {...spaltenGriff} />}
-      {ansicht === "dateien" && seite && (
+      {klappbar && seite && (
         <button
           type="button"
           className="hans-spalte-knopf"
