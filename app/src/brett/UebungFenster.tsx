@@ -5,6 +5,7 @@ import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
 import { Dialog } from "../design/Dialog";
+import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
 import "./lektion.css";
@@ -57,8 +58,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [diese, setDiese] = useState("");
   const [theorie, setTheorie] = useState(wo.theorie ?? false);
   const [selbst, setSelbst] = useState(true);
+  // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
+  const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
-    uebungApi,
+    { ...uebungApi, vorbereiten: (w, k, s, g, a, r, v) => uebungApi.vorbereiten(w, k, s, g, a, r, v, modell) },
     "Übung",
     wo.wieder,
     schluessel,
@@ -270,6 +273,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               )}
               <Wahl titel="Womit anfangen?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
+              <fieldset className="lektion-wahl">
+                <legend>Modell</legend>
+                <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
+              </fieldset>
             </>
           )}
           {seite === 2 && (
