@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
+import { SymbolBild } from "../design/SymbolBild";
 import { useVariante } from "../dev/Variante";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import "./reiter-links.css";
@@ -50,6 +51,15 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           </li>
         ))}
       </ul>
+      {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
+      <div className="reiter-unten">
+        {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (
+          <button key={o.id} type="button" className="reiter-ort" aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+            {o.symbol && <SymbolBild name={o.symbol} />}
+            {o.titel}
+          </button>
+        ))}
+      </div>
     </nav>
   );
 }

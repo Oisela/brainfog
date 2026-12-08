@@ -100,3 +100,19 @@
   color: var(--ink);
   background: var(--faint);
 }
+.reiter-unten {
+  margin-top: auto;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+}
+.reiter-unten .reiter-ort {
+  gap: var(--s2);
+  font-size: var(--t-sm);
+}
+/* They moved to the rail: the header keeps only the status. */
+.shell:has(> .reiter-links) .kopf-orte[aria-label="Werkstatt"],
+.shell:has(> .reiter-links) .kopf-teiler {
+  display: none;
+}
