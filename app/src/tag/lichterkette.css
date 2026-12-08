@@ -594,3 +594,40 @@
   padding-top: var(--s5);
   border-top: 1px solid var(--rule);
 }
+
+/* 8. 12.: the greeting, typed with a cursor, in the middle between the top edge and the line. The
+   line itself stays in the middle: the greeting takes the room above, an empty part the same below. */
+.shell:has(> .reiter-links) .home-woche-kette:has(> .home-gruss) {
+  justify-content: flex-start;
+}
+.shell:has(> .reiter-links) .home-woche-kette:has(> .home-gruss)::after {
+  content: "";
+  flex: 1 1 0;
+}
+.home-gruss {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3em;
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  text-align: center;
+  color: var(--ink);
+}
+.ansicht.heute p.home-gruss {
+  font-family: var(--serif);
+}
+.home-gruss-zeiger {
+  width: 2px;
+  height: 1.15em;
+  margin-left: 3px;
+  background: var(--accent);
+  animation: home-gruss-blink 1s steps(1) infinite;
+}
+@keyframes home-gruss-blink {
+  50% {
+    opacity: 0;
+  }
+}

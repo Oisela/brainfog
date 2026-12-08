@@ -349,6 +349,7 @@ function WocheBlock({
   const name = w.titel ?? wochenName(w.ab, seite.tag);
   return (
     <section className={`home-woche${nurKette ? " home-woche-kette" : jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
+      {probe && nurKette && <HomeGruss />}
       <header className="home-woche-kopf">
         <h2>{name}</h2>
         {probe && nurKette ? (
@@ -414,6 +415,38 @@ function WocheBlock({
 }
 
 /** ISO calendar week of a day. */
+const SPRUECHE: [number, string[]][] = [
+  [5, ["Guten Morgen. Die Photonen sind auch schon wach.", "Früh dran. Der Kaffee wirkt, die Physik wartet."]],
+  [11, ["Mahlzeit. Mit vollem Magen rechnet es sich leichter.", "Mittag. Halbzeit, nicht Feierabend."]],
+  [14, ["Nachmittag. Ein Blatt geht noch.", "Die Sonne steht tief, der Brewster-Winkel passt."]],
+  [18, ["Guten Abend. Noch eine Runde, dann ist Schluss.", "Abend. Was heute sitzt, sitzt."]],
+  [22, ["Spät geworden. Das Universum läuft morgen auch noch.", "Nachtschicht. Aber nicht mehr lang."]],
+];
+
+/**
+ * Dev proposal (8. 12.): a line for the time of day, written out letter by letter with a cursor the
+ * first time he comes to Home; the line stays centred while it grows. After that it just stands.
+ */
+function HomeGruss() {
+  const [spruch] = useState(() => {
+    const h = new Date().getHours();
+    const liste = (h < 5 ? SPRUECHE[4] : [...SPRUECHE].reverse().find(([ab]) => h >= ab)!)[1];
+    return liste[new Date().getDate() % liste.length];
+  });
+  const [n, setN] = useState(() => (sessionStorage.getItem("lern.gruss") === spruch ? spruch.length : 0));
+  useEffect(() => {
+    if (n >= spruch.length) return sessionStorage.setItem("lern.gruss", spruch);
+    const t = window.setTimeout(() => setN(n + 1), 45);
+    return () => window.clearTimeout(t);
+  }, [n, spruch]);
+  return (
+    <p className="home-gruss" aria-label={spruch}>
+      <span aria-hidden="true">{spruch.slice(0, n)}</span>
+      <i className="home-gruss-zeiger" aria-hidden="true" />
+    </p>
+  );
+}
+
 export function kwNr(tag: string): number {
   const d = datum(tag);
   d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
