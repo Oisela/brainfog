@@ -28,7 +28,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   if (!an) return null;
   return (
     <nav className="reiter-links" aria-label="Lernen">
-      {ORTE.filter((o) => o.bereich === "lernen").map((o) => (
+      {/* The tutor first, then Home (8. 12.); the rest in the order of the header. */}
+      {[...ORTE.filter((o) => o.id === "tutor"), ...ORTE.filter((o) => o.bereich === "lernen" && o.id !== "tutor")].map((o) => (
         <button key={o.id} type="button" className="reiter-ort" aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
           {o.titel}
         </button>
