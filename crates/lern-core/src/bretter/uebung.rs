@@ -133,6 +133,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         }
         None => String::new(),
     };
+    let suche_fach = fach.map_or_else(String::new, |id| format!(" mit `fach`: `{id}`"));
     let (thema_form, thema_liste) = if themen.is_empty() {
         (String::new(), String::new())
     } else {
@@ -151,8 +152,9 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     let auftrag = format!(
         "Bereite eine Übung vor. Zeichne noch nichts und schreib nichts aufs Whiteboard.\n\
          Blatt: {name}. {aufgaben}\n\
-         Lies das Blatt: Aufgaben, Teilaufgaben, Angaben, Hinweise vom Blatt. Such mit `suche` \
-         die passenden Stellen im Skriptum und rechne jede Teilaufgabe für dich durch.\n\
+         Lies das Blatt: Aufgaben, Teilaufgaben, Angaben, Hinweise vom Blatt. Such mit `suche`{suche_fach} \
+         die passenden Stellen im Skriptum und rechne jede Teilaufgabe für dich durch. \
+         Suche ohne Zwischenmeldungen. Kündige die Aufgabe in der Vorbereitung nicht an.\n\
          Antworte genau in dieser Form:\n\
          {thema_form}Titel: <Name des Whiteboards, kurz>\n\
          1. <Aufgabe <Nummer auf dem Blatt>: worum es geht>\n   - <a) Teilaufgabe>\n   \
@@ -1478,7 +1480,7 @@ fn theorie_auftrag(l: &Lauf, s: usize, t: Option<usize>) -> String {
     let punkt = punkt_name(l, s, t);
     format!(
         "Er braucht doch die Theorie zu {punkt}. Erkläre sie mit einem Block der passenden Art \
-         aus dem Skriptum (die Stelle mit `suche`: Sie liefert die beste als `fundstelle` und öffnet sie \
+         aus dem Skriptum (still mit `suche`: Sie liefert die beste als `fundstelle` und öffnet sie \
          selbst rechts; sonst `datei_lesen` und `zeige_pdf`), in höchstens zwei Kacheln, die das Programm neben das Lösungsblatt legt; die Kontrollfrage (`frage_stellen`) im \
          selben Zug wie den Block, sonst reichen die Runden nicht (Z2b-K, Testpunkt 35). Sag \
          zum Schluss in einem Satz, dass es bei dieser Teilaufgabe weitergeht, und halte an; \
@@ -2397,6 +2399,15 @@ fn skriptum_zeigen(
             .find_map(|q| q.datei.as_deref())
             .and_then(|id| plan::angebot(vault, Some(id), None).ok()?.cortex)
     });
+    let fach = match cortex.as_deref() {
+        Some(cortex) => protokoll::fach_des_cortex(vault, cortex)?,
+        None => None,
+    };
+    let hauptskriptum = match fach {
+        Some(fach) => crate::quellenrang::hauptskriptum(vault, &fach.to_string())?,
+        None => None,
+    }
+    .and_then(|quelle| crate::pdf::fund(vault, &quelle).ok().flatten());
     let aufgabe = &l.schritte[s];
     let titel_kern = titel_ohne_nummer(&aufgabe.titel);
     let titel_woerter = woerter(titel_kern);
@@ -2413,15 +2424,19 @@ fn skriptum_zeigen(
         for d in dateien::dateien(vault, dv.id)? {
             let name = dateien::gefaltet(&name_von(&d.pfad));
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+            let ist_hauptskriptum = hauptskriptum
+                .as_ref()
+                .is_some_and(|fund| fund.quelle == d.pfad && fund.pfad == ort);
             if !d.da
                 || !d.pfad.to_lowercase().ends_with(".pdf")
-                || cortex
-                    .as_deref()
-                    .is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
-                || BLATT_WOERTER
-                    .iter()
-                    .chain(LOESUNG_WOERTER)
-                    .any(|w| name.contains(w))
+                || !ist_hauptskriptum
+                    && (cortex
+                        .as_deref()
+                        .is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
+                        || BLATT_WOERTER
+                            .iter()
+                            .chain(LOESUNG_WOERTER)
+                            .any(|w| name.contains(w)))
                 || !darf(&ort.canonicalize().unwrap_or(ort))
             {
                 continue;
@@ -2475,13 +2490,17 @@ fn skriptum_zeigen(
     let treffer = match treffer {
         Some(x) => Some(x),
         None => {
-            let mut beste: Option<(f64, String, u32, String)> = None;
+            let mut beste = None::<((bool, f64), String, u32, String)>;
             for (pfad, seiten) in &skripte {
                 let Some(seiten) = seiten else { continue };
+                let bevorzugt = hauptskriptum
+                    .as_ref()
+                    .is_some_and(|fund| &fund.quelle == pfad);
                 for x in seiten {
                     let a = anteil(&alle_woerter, &x.text).max(anteil(&titel_woerter, &x.text));
-                    if a >= MIN_ANTEIL && beste.as_ref().is_none_or(|b| a > b.0) {
-                        beste = Some((a, pfad.clone(), x.seite, x.text.clone()));
+                    let rang = (bevorzugt, a);
+                    if a >= MIN_ANTEIL && beste.as_ref().is_none_or(|b| rang > b.0) {
+                        beste = Some((rang, pfad.clone(), x.seite, x.text.clone()));
                     }
                 }
             }
@@ -2711,7 +2730,7 @@ fn punkt_auftrag(
         ));
         // UE6: he reads the task first; theory and the first question come with his „Weiter“.
         a.push_str(&format!(
-            "Sag in einem Satz, welche Aufgabe dran ist, dann genau: „{LIES}“ Keine Frage, \
+            "Kündige die Aufgabe genau einmal in einem Satz an, dann sag genau: „{LIES}“ Keine Frage, \
              keine Erklärung, kein Beispiel, nichts von der Lösung. Dann halte an. {}",
             modus(l)
         ));

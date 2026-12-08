@@ -14,6 +14,18 @@ use crate::frontmatter::{self, text_liste};
 use crate::leseplan::{self, LeseArt};
 use crate::{uebersicht, Vault};
 
+/// PDF explicitly assigned to this subject, independently of its reading plan.
+pub fn hauptskriptum(vault: &Vault, fach: &str) -> Result<Option<String>> {
+    let Some(ordner) = uebersicht::fach_verzeichnis(vault, fach)? else {
+        return Ok(None);
+    };
+    let doc = frontmatter::read(&ordner.join("fach.md"))?;
+    Ok(doc
+        .get_str("hauptskriptum")
+        .filter(|quelle| crate::pdf::gueltige_quelle(quelle))
+        .map(str::to_owned))
+}
+
 /// What a source is called when ranked: the last part of its path, lower case, without a page.
 fn kurz(name: &str) -> String {
     let datei = name.split('#').next().unwrap_or_default();

@@ -1142,6 +1142,44 @@ fn the_first_weiter_of_a_part_asks_for_his_start() {
     assert!(ansatz_sagen(&v, brett, &lang).is_err());
 }
 
+#[test]
+fn exercise_help_prefers_the_configured_main_script() {
+    let (_d, dr, v, blatt) = vault();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        text.replacen("\n---\n", "\nhauptskriptum: T3/Kurs.pdf\n---\n", 1),
+    )
+    .unwrap();
+    for (datei, seite, text) in [
+        (
+            "T3/Folien.pdf",
+            1,
+            "Isotherme Expansion: Zeige die Relation",
+        ),
+        ("T3/Kurs.pdf", 2, "Isotherme Expansion: Maxwell"),
+    ] {
+        std::fs::write(dr.path().join(datei), "%PDF").unwrap();
+        pdftext::ablegen(
+            &v,
+            datei,
+            &[SeitenText {
+                seite,
+                text: text.into(),
+            }],
+        )
+        .unwrap();
+    }
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+    let quelle = skriptum_zeigen(&v, brett, &l, 0, Some(0)).unwrap().unwrap();
+    assert_eq!((quelle.pfad.as_str(), quelle.seite), ("T3/Kurs.pdf", 2));
+}
+
 /// 0.8 K2, test points 4 and 5: „Weiß nicht“ climbs the ladder in its order (plain words, the
 /// script at its place, a leading question, the first step shown, counted `gezeigt`); after it,
 /// help at a line is the two stages of 0.7 again. `nochmal` repeats the stage.

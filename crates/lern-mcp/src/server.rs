@@ -80,6 +80,8 @@ pub struct SucheParams {
     pub text: String,
     #[schemars(description = "Höchstzahl der Treffer (1–50, Standard 10).")]
     pub anzahl: Option<usize>,
+    #[schemars(description = "Fach-ID oder Kürzel. Durchsucht dessen Hauptskriptum zuerst.")]
+    pub fach: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1273,7 +1275,11 @@ impl LernServer {
         &self,
         Parameters(p): Parameters<SucheParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run(move |w| w.suche(&p.text, p.anzahl)).await
+        self.run(move |w| match p.fach {
+            Some(fach) => w.suche_im_fach(&p.text, p.anzahl, Some(&w.fach(&fach)?.id)),
+            None => w.suche(&p.text, p.anzahl),
+        })
+        .await
     }
 
     #[tool(
@@ -1974,7 +1980,7 @@ impl LernServer {
 
     #[tool(
         name = "fach_schreiben",
-        description = "Legt ein Fach oder Gebiet an: faecher/<id>-<slug>/fach.md, sofort aktiv. Nur `titel` ist Pflicht; Prüfung, Termin und ECTS gibt es nur, wenn es sie gibt. Prüft vor dem Speichern, bei einem Fehler wird nichts geschrieben. `trocken: true` prüft nur, `aendern: true` mit `stand` ändert Bestehendes.",
+        description = "Legt ein Fach oder Gebiet an: faecher/<id>-<slug>/fach.md, sofort aktiv. Nur `titel` ist Pflicht. Optional nennt `hauptskriptum` die bevorzugte PDF als Pfad relativ zum PDF-Ordner. Prüft vor dem Speichern, bei einem Fehler wird nichts geschrieben. `trocken: true` prüft nur, `aendern: true` mit `stand` ändert Bestehendes.",
         annotations(
             title = "Fach schreiben",
             read_only_hint = false,

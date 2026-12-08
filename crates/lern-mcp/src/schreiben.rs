@@ -84,6 +84,7 @@ struct Plan {
 
 const FELDER_FACH: &[&str] = &[
     "kurz",
+    "hauptskriptum",
     "datum",
     "zeit",
     "ort",

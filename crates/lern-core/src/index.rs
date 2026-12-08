@@ -250,13 +250,18 @@ impl Index {
 
     /// Typo-tolerant search over title and text, best hits first.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        self.search_at(query, limit, None)
+    }
+
+    /// The same search, optionally restricted to one exact vault-relative path.
+    pub fn search_at(&self, query: &str, limit: usize, path: Option<&str>) -> Result<Vec<Hit>> {
         let limit = limit.min(MAX_LIMIT);
         if limit == 0 {
             return Ok(Vec::new());
         }
         let grams = query_trigrams(query);
         if grams.is_empty() {
-            return self.search_title_fallback(query, limit);
+            return self.search_title_fallback(query, limit, path);
         }
         let fts = fts_expression(&grams);
 
@@ -272,11 +277,11 @@ impl Index {
             "SELECT d.pfad, d.id, d.typ, d.titel, suche.anzeige, suche.titel, suche.text,
                     bm25(suche, 10.0, 1.0, 0.0)
              FROM suche JOIN docs d ON d.rowid = suche.rowid
-             WHERE suche MATCH ?1
+             WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
              ORDER BY bm25(suche, 10.0, 1.0, 0.0)
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![fts, candidates as i64], |r| {
+        let rows = stmt.query_map(params![fts, candidates as i64, path], |r| {
             let text: String = r.get(4)?;
             let folded_titel: String = r.get(5)?;
             let folded_text: String = r.get(6)?;
@@ -352,7 +357,12 @@ impl Index {
     }
 
     /// Queries shorter than a trigram cannot use FTS: plain substring match on titles.
-    fn search_title_fallback(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+    fn search_title_fallback(
+        &self,
+        query: &str,
+        limit: usize,
+        path: Option<&str>,
+    ) -> Result<Vec<Hit>> {
         let needle = fold(query.trim());
         if needle.is_empty() {
             return Ok(Vec::new());
@@ -360,9 +370,10 @@ impl Index {
         let mut stmt = self.conn.prepare(
             "SELECT d.pfad, d.id, d.typ, d.titel, substr(suche.anzeige, 1, ?1 + 1)
              FROM docs d JOIN suche ON suche.rowid = d.rowid
+             WHERE ?2 IS NULL OR d.pfad = ?2
              ORDER BY d.titel",
         )?;
-        let rows = stmt.query_map(params![SNIPPET_CHARS as i64], |r| {
+        let rows = stmt.query_map(params![SNIPPET_CHARS as i64, path], |r| {
             Ok(Hit {
                 pfad: r.get(0)?,
                 id: r.get(1)?,
