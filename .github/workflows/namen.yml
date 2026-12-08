@@ -7,7 +7,7 @@ name: Namen
 # a maintainer checks it; fork PRs also need approval before any workflow runs.
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
