@@ -279,8 +279,7 @@ function Zeile({ gut, name, was }: { gut: boolean; name: string; was: string }) 
 }
 
 /** The windows the app does not have yet, as real dialogs: what stands in them is played. */
-function SpielFenster({ art }: { art: Fenster }) {
-  const [zu, setZu] = useState(false);
+function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (zu: boolean) => void }) {
   const [wahl, setWahl] = useState<number | null>(null);
   if (zu) return null;
   const rahmen = (titel: string, inhalt: React.ReactNode, knopf: string) => (
@@ -361,6 +360,9 @@ function SpielFenster({ art }: { art: Fenster }) {
   );
 }
 
+const oeffneStart = (f?: Fenster) =>
+  f === "start" ? lektionFenster.oeffne({ cortex: null, seite: "quellen" }) : f === "start-uebung" ? lektionFenster.oeffne({ cortex: null, uebung: true }) : null;
+
 /** In the shell: hands the running step to the real page, board, talk and question. */
 export function SpielWirkung() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
@@ -391,10 +393,28 @@ export function SpielWirkung() {
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
     // The start window is the real one of the app, not a played copy.
-    const start = schritt.fenster === "start" ? lektionFenster.oeffne({ cortex: null, seite: "quellen" }) : schritt.fenster === "start-uebung" ? lektionFenster.oeffne({ cortex: null, uebung: true }) : null;
+    const start = oeffneStart(schritt.fenster);
+    startKey.current = start;
     chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
-    return () => void (start && lektionFenster.schliesse(start));
+    return () => void (startKey.current && lektionFenster.schliesse(startKey.current));
   }, [s]);
+  const startKey = useRef<string | null>(null);
+  const [fensterZu, setFensterZu] = useState(false);
+  useEffect(() => setFensterZu(false), [s]);
+  // A click on a mark brings the window of this step back when he put it away; else it shows the plan.
+  const holeFenster = () => {
+    const f = spiel.schritt()?.fenster;
+    if (!f) return false;
+    if (f.startsWith("start")) {
+      if (lektionFenster.gezeigt()) return false;
+      if (startKey.current) lektionFenster.schliesse(startKey.current);
+      startKey.current = oeffneStart(f);
+      return true;
+    }
+    if (!fensterZu) return false;
+    setFensterZu(false);
+    return true;
+  };
   const schritt = spiel.schritt();
   const platz = useStatusPlatz();
   const [offen, setOffen] = useState<number | null>(null);
@@ -412,11 +432,12 @@ export function SpielWirkung() {
               const [text, wo] = ganz.split(" · ");
               return (
               <span key={i} className="spiel-marke-platz">
-                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => setOffen(offen === i ? null : i)}>
+                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => holeFenster() || setOffen(offen === i ? null : i)}>
                   {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : "●"} {text}
                 </button>
-                {offen === i && (
-                  <div className="spiel-plan" role="dialog" aria-label={text}>
+                {/* Always there: it shows under the pointer too, a click keeps it open. */}
+                {(
+                  <div className="spiel-plan" data-offen={offen === i || undefined} role="dialog" aria-label={text}>
                     <strong>{text}</strong>
                     {wo && <p>{wo}</p>}
                     <p className="spiel-gut">✓ Quellen gelesen</p>
@@ -434,7 +455,7 @@ export function SpielWirkung() {
           platz,
         )}
       <SpielInfo />
-      {schritt?.fenster && !schritt.fenster.startsWith("start") && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} />}
+      {schritt?.fenster && !schritt.fenster.startsWith("start") && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} zu={fensterZu} setZu={setFensterZu} />}
     </>
   );
 }

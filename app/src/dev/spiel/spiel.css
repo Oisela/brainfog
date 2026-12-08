@@ -459,3 +459,12 @@
 .spiel-antwort > input {
   flex: 1;
 }
+
+/* The plan of a mark shows under the pointer and stays after a click. */
+.spiel-plan {
+  display: none;
+}
+.spiel-marke-platz:hover > .spiel-plan,
+.spiel-plan[data-offen] {
+  display: flex;
+}

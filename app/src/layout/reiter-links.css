@@ -464,3 +464,9 @@
 .reiter-menue button[data-gefahr] {
   color: var(--due);
 }
+.reiter-menue button {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+}
