@@ -858,3 +858,10 @@
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
 }
+/* The note's click area lies over the whole page: the general hover and press of a button
+   (base.css) would paint the page over and nudge it (8. 12.: "the PDF goes black"). */
+.pdf-notiz-flaeche:is(:hover, :active, :focus) {
+  background: none;
+  border: 0;
+  transform: none;
+}

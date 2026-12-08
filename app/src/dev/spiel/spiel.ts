@@ -179,7 +179,7 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 17, text: "Begrüßung: Der Cursor gehört jetzt zur Zeile und ist mit ihr zusammen mittig. (Zum Nochmal-Sehen: „Neu starten“.)", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-gruss" },
   { art: "Fix", nr: 18, text: "Die gelbe Leiste ist ganz rechts, die App hört davor auf (der Griff des Tutors liegt nicht mehr dahinter).", lauf: "Lektion", schritt: "Ankommen", zeig: ".testvault-streifen" },
   { art: "Fix", nr: 19, text: "Karte unter dem Punkt: statt der Linie zeigt jetzt eine kleine Spitze an der Karte auf ihren Punkt.", lauf: "Lektion", schritt: "Ankommen", zeig: ".lichterkette" },
-  { art: "Frage", nr: 20, text: "Notiz im PDF: Was genau wird schwarz, die ganze App oder nur die PDF-Seite? Und passiert es beim Klick auf das Notiz-Symbol oder erst beim Klick auf die Seite?", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf" },
+  { art: "Fix", nr: 20, text: "Notiz im PDF: Die Seite wird nicht mehr dunkel, wenn das Notiz-Symbol an ist. Klick auf die Stelle, dann schreiben. Gilt auch in Dateien.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf" },
   { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Einstellungen, Bau und Feedback stehen oben im Kopf, nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-rechts" },
 ];
 
