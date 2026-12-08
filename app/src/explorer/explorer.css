@@ -269,14 +269,14 @@
   border-radius: 0;
 }
 /* Same slim browser-like PDF bar as in the Tutor sidebar (4. 12.). */
-.explorer-inhalt .pdf-fenster .pdf-leiste {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste {
   flex-wrap: nowrap;
   gap: var(--s-fein);
   padding: 3px var(--s2);
   background: var(--faint);
   position: relative;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button {
   flex: none;
   min-width: 26px;
   min-height: 26px;
@@ -289,36 +289,36 @@
   color: var(--muted);
   font-size: var(--t-s);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button .symbol {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button .symbol {
   width: 16px;
   height: 16px;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button:hover:not(:disabled) {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button:hover:not(:disabled) {
   background: var(--rule);
   color: var(--ink);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button[aria-pressed="true"] {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--ink);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste input {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste input {
   padding-inline: var(--s-fein);
   text-align: center;
   width: 2.6em;
   height: 24px;
   font-size: var(--t-s);
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste .pdf-zoom {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste .pdf-zoom {
   order: 1;
   margin-inline: auto;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste > button[aria-pressed] {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste > button[aria-pressed] {
   order: 2;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste > .pdf-zoom ~ button {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste > .pdf-zoom ~ button {
   order: 3;
 }
-.explorer-inhalt .pdf-fenster .pdf-leiste button[aria-label]:hover::after {
+:is(.explorer-inhalt, .brett-pdf) .pdf-fenster .pdf-leiste button[aria-label]:hover::after {
   content: attr(aria-label);
   position: absolute;
   top: 100%;
@@ -708,6 +708,80 @@
   width: 1em;
   color: var(--accent);
 }
-.explorer-kontext > button.explorer-kontext-weg {
-  color: var(--due);
+
+/* 8. 12.: a row under the pointer gets one soft, round shimmer as in the rail, not a box in a box
+   (the row and the button inside both lit up). */
+.explorer .baum-zeile {
+  border-radius: 8px;
+}
+.explorer .baum-zeile:not([data-gewaehlt]):hover,
+.explorer .baum-zeile:not([data-gewaehlt]):focus-within {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.explorer .baum-zeile > button:hover {
+  background: none;
+}
+.explorer .baum-zeile > .baum-knopf {
+  border-radius: 50%;
+}
+.explorer .baum-zeile > .baum-knopf:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+/* Under the pointer no accent ring, only the shimmer; the ring stays for the keyboard. */
+.explorer .baum-knopf:hover:not(:focus-visible) {
+  outline-color: transparent;
+}
+
+/* 8. 12.: the writing coach's line under every Markdown file. It stays in view while the text
+   scrolls and stands at the very bottom also under a short text; "Verlinkt von" stands above it. */
+.explorer-md:has(> .explorer-md-coach) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  max-width: none;
+}
+/* The line runs over the whole width of the page; the text keeps its measure. */
+.explorer-md:has(> .explorer-md-coach) > :not(.explorer-md-coach) {
+  max-width: 820px;
+}
+.explorer-md > .explorer-md-coach {
+  position: sticky;
+  bottom: calc(-1 * var(--explorer-unten));
+  z-index: var(--z-inhalt);
+  display: flex;
+  align-items: center;
+  margin-top: auto;
+  margin-inline: calc(-1 * var(--s4));
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+.explorer-md-coach > .coach-zeile {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
+}
+/* What the file offers (Lektion, Übung) stands at the line's right end. */
+.explorer-md-coach-rechts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-right: var(--s4);
+}
+/* Beside the tree the page is narrower than the window, so the window's width says nothing here:
+   the line always takes two rows and wraps inside rather than run one part into the other. */
+.explorer-md-coach .coach-zeile {
+  flex-wrap: wrap;
+}
+.explorer-md-coach .coach-teil {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.explorer-md-coach :is(.coach-teil > .klein, .coach-meldung, .coach-meldung > *) {
+  white-space: normal;
+}
+/* A message wraps here instead of being cut off. */
+.explorer-md-coach .coach-meldung > * {
+  overflow: visible;
+  overflow-wrap: anywhere;
 }

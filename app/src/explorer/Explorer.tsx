@@ -18,7 +18,6 @@ import { MdDatei } from "./MdDatei";
 import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
 import "../ansichten/probepruefung.css";
-import { nochOffen } from "../dev/offen";
 import "./explorer.css";
 
 /** A folder or file of one Datei-Vault. */
@@ -91,9 +90,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   // Filters the tree by file name; while it holds text every folder with a hit stands open.
   const [suche, setSuche] = useState("");
   const [aenderung, setAenderung] = useState<Aenderung | null>(null);
-  // The already filed file whose kind is being changed.
-  // The right-click menu of a file (7. 12.), like Obsidian's: where it stands and for which file.
-  const [kontext, setKontext] = useState<{ vault: string; d: Datei; x: number; y: number } | null>(null);
+  // The right-click menu of a file or folder (7. 12.), like Obsidian's: where it stands and for what.
+  const [kontext, setKontext] = useState<({ vault: string; x: number; y: number } & ({ d: Datei } | { k: Knoten })) | null>(null);
+  // The file being renamed in the tree.
+  const [umbenannt, setUmbenannt] = useState<string | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
   const gezogen = useRef<{ vault: string; datei: Datei } | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
@@ -394,6 +394,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           data-ablage-vault={vault}
           data-ablage-pfad={k.pfad}
           data-ablage-ziel={ueber === id ? "" : undefined}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setKontext({ vault, k, x: e.clientX, y: e.clientY });
+          }}
         >
           <button
             className="baum-ordner"
@@ -456,6 +460,21 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function dateiZeile(vault: string, d: Datei) {
     const name = nameVon(d.pfad);
     const gewaehlt = offen?.vault === vault && offen.datei.kennung === d.kennung;
+    if (umbenannt === d.kennung) {
+      return (
+        <li key={d.kennung}>
+          <NameFeld
+            bezeichnung={`Neuer Name für ${name}`}
+            anfang={name}
+            onAbbruch={() => setUmbenannt(null)}
+            onFertig={(n) => {
+              setUmbenannt(null);
+              if (n) verschiebe(vault, d, verbinde(ordnerVon(d.pfad), n));
+            }}
+          />
+        </li>
+      );
+    }
     return (
       <li key={d.kennung}>
         <div
@@ -547,20 +566,35 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     );
   }
 
-  /** The right-click menu of a file (7. 12.): open, lesson, exercise, its kind, and what is to come. */
+  /** The right-click menu of a file (7. 12.): open, lesson, exercise, its kind, rename. */
   function kontextMenue() {
     if (!kontext) return null;
-    const { vault, d, x, y } = kontext;
+    const { vault, x, y } = kontext;
     const tu = (f: () => void) => () => {
       setKontext(null);
       f();
     };
+    if ("k" in kontext) {
+      // A folder (8. 12.): the same menu, with what a folder offers today (the "+" of its row).
+      const o = { vault, pfad: kontext.k.pfad };
+      return (
+        <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${kontext.k.name}`} style={{ left: x, top: y }}>
+          <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "notiz" }))}>
+            <Zeichen name="notiz" groesse={14} /> Neue Notiz
+          </button>
+          <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "ordner" }))}>
+            <Zeichen name="ordner" groesse={14} /> Neuer Ordner
+          </button>
+        </div>
+      );
+    }
+    const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
     const ohne = d.cortex ? undefined : "Erst in einen Cortex legen";
     return (
       <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${nameVon(d.pfad)}`} style={{ left: x, top: y }}>
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
-          Öffnen
+          <SymbolBild name="oeffnen" /> Öffnen
         </button>
         <hr />
         <button type="button" role="menuitem" disabled={!d.cortex} title={ohne} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung }); geheZu("tutor"); })}>
@@ -582,11 +616,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           </>
         )}
         <hr />
-        <button type="button" role="menuitem" {...nochOffen} onClick={() => setKontext(null)}>
-          Umbenennen
-        </button>
-        <button type="button" role="menuitem" className="explorer-kontext-weg" {...nochOffen} onClick={() => setKontext(null)}>
-          Löschen
+        <button type="button" role="menuitem" onClick={tu(() => setUmbenannt(d.kennung))}>
+          <SymbolBild name="stift" /> Umbenennen
         </button>
       </div>
     );
