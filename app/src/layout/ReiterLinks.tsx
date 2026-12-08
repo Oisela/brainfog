@@ -5,7 +5,11 @@ import { tutorBrett } from "../brett/seite";
 import { SymbolBild } from "../design/SymbolBild";
 import { useVariante } from "../dev/Variante";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
+import { lies, schreib } from "../einstellungen/speicher";
 import "./reiter-links.css";
+
+const PIN_KEY = "lern.verlauf.pins";
+const SORT_KEY = "lern.verlauf.nachCortex";
 
 /**
  * Proposal (8. 12., concept „geführt“): the places to learn stand on the left instead of in the
@@ -19,13 +23,37 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
     if (!an) return;
     let aus = false;
     whiteboardsListe()
-      .then((l) => aus || setVerlauf([...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt)).slice(0, 12)))
+      .then((l) => aus || setVerlauf([...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt))))
       .catch(() => {});
     return () => {
       aus = true;
     };
   }, [an, aktiv]);
+  // Pins and the sorting are his arrangement of the rail: settings, not vault content.
+  const [, neu] = useState(0);
+  const merke = (key: string, wert: string) => {
+    schreib(key, wert);
+    neu((n) => n + 1);
+  };
+  const [suche, setSuche] = useState("");
+  let pins: string[] = [];
+  try {
+    pins = JSON.parse(lies(PIN_KEY) ?? "[]");
+  } catch {
+    // A broken entry counts as no pins.
+  }
+  const nachCortex = lies(SORT_KEY) === "1";
   if (!an) return null;
+  const anfrage = suche.trim().toLowerCase();
+  const treffer = verlauf.filter((w) => !anfrage || w.titel.toLowerCase().includes(anfrage));
+  const fest = treffer.filter((w) => pins.includes(w.id));
+  // Without a search only the newest few: the rail is no archive.
+  const rest = treffer.filter((w) => !pins.includes(w.id)).slice(0, anfrage || nachCortex ? undefined : 12);
+  const gruppen: [string, Whiteboard[]][] = fest.length ? [["Angepinnt", fest]] : [];
+  if (nachCortex) {
+    const namen = [...new Set(rest.map((w) => w.cortex || ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+    for (const n of namen) gruppen.push([n || "Frei", rest.filter((w) => (w.cortex || "") === n)]);
+  } else if (rest.length) gruppen.push([fest.length ? "Zuletzt" : "", rest]);
   return (
     <nav className="reiter-links" aria-label="Lernen">
       {/* The tutor first, then Home (8. 12.); the rest in the order of the header. */}
@@ -34,24 +62,48 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           {o.titel}
         </button>
       ))}
-      <h2 className="reiter-verlauf-titel">Verlauf</h2>
-      <ul className="reiter-verlauf">
-        {verlauf.length === 0 && <li className="gedaempft">Noch nichts.</li>}
-        {verlauf.map((w) => (
-          <li key={w.id}>
-            <button
-              type="button"
-              title={w.titel}
-              onClick={() => {
-                tutorBrett.setze({ art: "brett", brett: w.id, titel: w.titel });
-                onWaehle("tutor");
-              }}
-            >
-              {w.titel}
-            </button>
-          </li>
+      <div className="reiter-verlauf-kopf">
+        <h2 className="reiter-verlauf-titel">Verlauf</h2>
+        <button type="button" aria-pressed={nachCortex} title="Nach Cortex sortieren" onClick={() => merke(SORT_KEY, nachCortex ? "" : "1")}>
+          Cortex
+        </button>
+      </div>
+      <input type="search" className="reiter-suche" placeholder="⌕ Suchen" aria-label="Im Verlauf suchen" value={suche} onChange={(e) => setSuche(e.target.value)} />
+      <div className="reiter-verlauf">
+        {gruppen.length === 0 && <p className="gedaempft">{suche ? "Nichts gefunden." : "Noch nichts."}</p>}
+        {gruppen.map(([name, liste]) => (
+          <section key={name}>
+            {name && <h3>{name}</h3>}
+            <ul>
+              {liste.map((w) => (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    className="reiter-verlauf-eintrag"
+                    title={w.titel}
+                    onClick={() => {
+                      tutorBrett.setze({ art: "brett", brett: w.id, titel: w.titel });
+                      onWaehle("tutor");
+                    }}
+                  >
+                    {w.titel}
+                  </button>
+                  <button
+                    type="button"
+                    className="reiter-pin"
+                    aria-pressed={pins.includes(w.id)}
+                    aria-label={pins.includes(w.id) ? `${w.titel} lösen` : `${w.titel} anpinnen`}
+                    title={pins.includes(w.id) ? "Lösen" : "Anpinnen"}
+                    onClick={() => merke(PIN_KEY, JSON.stringify(pins.includes(w.id) ? pins.filter((p) => p !== w.id) : [...pins, w.id]))}
+                  >
+                    {pins.includes(w.id) ? "★" : "☆"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         ))}
-      </ul>
+      </div>
       {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
       <div className="reiter-unten">
         {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (

@@ -125,3 +125,66 @@
 .shell:has(> .reiter-links) .home-tiefer {
   display: none;
 }
+/* The history: head with the sorting, a search, pinned ones first, then by time or by Cortex. */
+.reiter-verlauf-kopf {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-top: var(--s4);
+  padding-right: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.reiter-verlauf-kopf .reiter-verlauf-titel {
+  margin: 0;
+  border-top: 0;
+}
+.reiter-verlauf-kopf button {
+  min-height: 0;
+  padding: 1px var(--s2);
+  font-size: var(--t-xs);
+}
+.reiter-suche {
+  margin: var(--s1) var(--s3) var(--s2);
+  min-height: var(--knopf-h-klein);
+  width: auto;
+  font-size: var(--t-sm);
+}
+.reiter-verlauf ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.reiter-verlauf h3 {
+  margin: var(--s2) 0 0;
+  padding: 0 var(--s4);
+  font-size: var(--t-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+.reiter-verlauf p {
+  margin: 0;
+  padding: var(--s1) var(--s4);
+}
+.reiter-verlauf li {
+  display: flex;
+  align-items: center;
+}
+.reiter-verlauf .reiter-verlauf-eintrag {
+  flex: 1;
+  min-width: 0;
+  padding-right: 0;
+}
+.reiter-verlauf .reiter-pin {
+  width: auto;
+  flex: none;
+  padding: 0 var(--s2);
+  opacity: 0;
+}
+.reiter-verlauf li:hover .reiter-pin,
+.reiter-verlauf .reiter-pin:focus-visible,
+.reiter-verlauf .reiter-pin[aria-pressed="true"] {
+  opacity: 1;
+}
+.reiter-verlauf .reiter-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
