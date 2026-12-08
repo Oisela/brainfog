@@ -345,3 +345,34 @@
   background: var(--paper);
   color: var(--due);
 }
+
+/* The plan of a mark: fixed below the header, so the header does not cut it off. */
+.spiel-plan {
+  position: fixed;
+  top: 132px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.spiel-inhaltsverzeichnis,
+.spiel-inhaltsverzeichnis ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.spiel-inhaltsverzeichnis ul {
+  padding-left: var(--s6);
+}
+.spiel-inhaltsverzeichnis summary,
+.spiel-inhaltsverzeichnis label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  cursor: pointer;
+}
+.spiel-inhaltsverzeichnis summary {
+  font-weight: 600;
+}
+.lektion-stil-info p {
+  margin: var(--s1) 0 0;
+}

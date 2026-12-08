@@ -603,3 +603,7 @@ button.plan-schritt:hover {
 @keyframes lektion-einlesen {
   to { background-size: 100% 100%, auto; }
 }
+/* With more sources folded below, the chosen ones do not take the room: „Weitere Quellen“ follows them directly (8. 12.). */
+.lektion-seite:has(> .lektion-uebrige) > .lektion-quellen:only-of-type {
+  flex: none;
+}

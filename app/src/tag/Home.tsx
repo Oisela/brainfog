@@ -788,7 +788,8 @@ export function HomeHeute({
         </div>
       </div>
 
-      <CortexKachelnGespielt />
+      {/* Dev proposal (8. 12.): what is planned per Cortex belongs to the year view, not to the week. */}
+      {ansicht !== "woche" && <CortexKachelnGespielt />}
       <UebungenWiederholen />
 
       <p className="klein gedaempft home-tiefer">

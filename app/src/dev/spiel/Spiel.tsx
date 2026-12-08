@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { chat } from "../../brett/chat";
 import { lektionFenster } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
+import { tafelReiter } from "../../buehne/tafelReiter";
 import { BrettFlaeche } from "../../brett/BrettFlaeche";
 import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
@@ -13,6 +14,13 @@ import { waehleVariante } from "../Variante";
 import { Markdown } from "../../markdown/Markdown";
 import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel } from "./spiel";
 import "./spiel.css";
+
+// One app in dev (8. 12.): the new layout and the new start windows are set, without a switch.
+// At module load, so a hot reload sets them as well.
+if (import.meta.env.DEV) {
+  waehleVariante("reiter", 1);
+  waehleVariante("teil", 1);
+}
 
 // Dev walk-throughs with the real view (see spiel.ts): the strip chooses and steps, the shell part
 // hands each step to the real building blocks. Dev only.
@@ -29,6 +37,9 @@ export function SpielSteuer() {
           {lauf} · v{VERSIONEN[lauf] ?? 1}
         </button>
       ))}
+      <button type="button" className="varianten-knopf" title="Zum Testen: eine Tafel zeigen, wie sie eine andere KI schickt" onClick={() => tafelReiter.nimm({ art: "tafel", tafel: "spiel-tafel", titel: "Probe-Tafel" } as never)}>
+        ＋ Tafel
+      </button>
       {s && (
         <>
           <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
@@ -76,6 +87,52 @@ function SpielInfo() {
         </>
       )}
     </aside>
+  );
+}
+
+const INHALT: [string, string[]][] = [
+  ["1 · Folgen und Grenzwerte", ["1.1 Folgen", "1.2 Konvergenz", "1.3 Cauchy-Folgen"]],
+  ["2 · Stetigkeit", ["2.1 Grenzwert einer Funktion", "2.2 Stetige Funktionen", "2.3 Zwischenwertsatz"]],
+  ["3 · Differentialrechnung", ["3.1 Ableitung", "3.2 Ableitungsregeln", "3.3 Mittelwertsatz", "3.4 Taylor"]],
+  ["4 · Integralrechnung", ["4.1 Riemann-Integral", "4.2 Hauptsatz", "4.3 Partielle Integration"]],
+];
+
+/**
+ * Played, in the real start window on its page „Seiten“: the contents of a source he ticks from, a
+ * chapter as a whole or single sections below it.
+ */
+export function SpielInhalt() {
+  const [an, setAn] = useState<Set<string>>(new Set());
+  const setze = (namen: string[], ja: boolean) => {
+    const neu = new Set(an);
+    for (const n of namen) ja ? neu.add(n) : neu.delete(n);
+    setAn(neu);
+  };
+  return (
+    <ul className="spiel-inhaltsverzeichnis">
+      {INHALT.map(([kapitel, teile]) => {
+        const alle = teile.every((t) => an.has(t));
+        return (
+          <li key={kapitel}>
+            <details>
+              <summary>
+                <input type="checkbox" aria-label={kapitel} checked={alle} ref={(e) => void (e && (e.indeterminate = !alle && teile.some((t) => an.has(t))))} onClick={(e) => e.stopPropagation()} onChange={(e) => setze(teile, e.target.checked)} />
+                {kapitel}
+              </summary>
+              <ul>
+                {teile.map((t) => (
+                  <li key={t}>
+                    <label>
+                      <input type="checkbox" checked={an.has(t)} onChange={(e) => setze([t], e.target.checked)} /> {t}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -272,10 +329,7 @@ export function SpielWirkung() {
   const an = s !== null;
   const vorher = useRef<string | null>(null);
   // One app (8. 12.): in dev the places stand on the left with the history, without a switch.
-  useEffect(() => {
-    waehleVariante("reiter", 1);
-    waehleVariante("teil", 1);
-  }, []);
+
   useEffect(() => {
     if (!an) return;
     // The concept has the tutor as a column on the right on every page.
@@ -291,7 +345,8 @@ export function SpielWirkung() {
     const schritt = spiel.schritt();
     if (!schritt) return;
     // Only when the step leaves the page of the step before: where he went himself in between, he stays.
-    if (vorher.current !== schritt.ansicht) geheZu(schritt.ansicht);
+    // A walk-through just chosen always begins on its first page.
+    if (vorher.current !== schritt.ansicht || (s?.schritt === 0 && !s.weg?.length)) geheZu(schritt.ansicht);
     vorher.current = schritt.ansicht;
     tutorBrett.setze(schritt.brett ? { art: "brett", brett: SPIEL_BRETT, titel: schritt.brett.titel } : null);
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);

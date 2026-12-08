@@ -19,6 +19,7 @@ import { tauriBrettApi } from "./api";
 import { tutorWartet } from "./wartet";
 import { halten } from "./halten";
 import { tutorBrett } from "./seite";
+import { SpielInhalt } from "../dev/spiel/Spiel";
 import { spiel } from "../dev/spiel/spiel";
 import { useVariante } from "../dev/Variante";
 import { Dialog } from "../design/Dialog";
@@ -298,7 +299,17 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     if (import.meta.env.DEV && spiel.zustand()) {
       setGemerkt(wunsch);
       setLauf({ art: "liest", text: "", gelesen: [], aktion: null, letzteAktivitaet: Date.now(), seit: Date.now(), schreibt: 0, aktionen: [] });
-      setTimeout(() => spiel.zustand() && spiel.weiter(), 4000);
+      // Only from the step it began on: he may have gone on himself in the meantime.
+      const hier = spiel.zustand();
+      // Its steps tick off one after the other, as the core would report them.
+      const TEXTE = ["Quellen lesen", "Cortex fragen: was kann er schon", "Fragen an dich vorbereiten", "Kacheln bauen"];
+      const spiele = (n: number) => {
+        if (spiel.zustand() !== hier) return;
+        if (n > TEXTE.length) return spiel.weiter();
+        setZeilen(TEXTE.map((text, i) => ({ schritt: "lesen", text, stand: i < n ? "fertig" : i === n ? "laeuft" : "offen" }) as unknown as VorbereitungZeile));
+        setTimeout(() => spiele(n + 1), 1500);
+      };
+      spiele(0);
       return;
     }
     // A previous failed run is done; this Los starts a new one.
@@ -865,11 +876,16 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
               {pdfs.map((q) => (
                 <section key={q.datei} className="lektion-pdf" aria-label={name(q.pfad)}>
                   <p className="lektion-titel">{name(q.pfad)}</p>
+                  {/* Dev walk-through: the test PDFs have no contents, so a played one stands in. */}
+                  {import.meta.env.DEV && spiel.zustand() ? (
+                    <SpielInhalt />
+                  ) : (
                   <Kapitelwahl
                     datei={q.datei}
                     wahl={wahlen[q.datei]}
                     onWahl={(w) => setWahlen((alt) => ({ ...alt, [q.datei]: w }))}
                   />
+                  )}
                 </section>
               ))}
             </>
@@ -894,6 +910,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 wert={stil.genauigkeit}
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />
+              {ohneTeil && (
+                <details className="klein gedaempft lektion-stil-info">
+                  <summary>ⓘ Was heißt das?</summary>
+                  <p><strong>Sprache:</strong> Einfach erklärt jedes Fachwort. Normal ist wie im Skriptum. Fachlich ist knapp und in Fachsprache.</p>
+                  <p><strong>Nähe zum Skriptum:</strong> „Genau wie dort“ bleibt bei Reihenfolge und Zeichen des Skriptums. „Darüber hinaus“ nimmt Hintergründe und Beispiele dazu. „Übersicht“ zeigt nur den roten Faden.</p>
+                  <p><strong>Wie genau:</strong> Kurz ist das Nötigste. Normal hat die Zwischenschritte. Streng führt jede Herleitung ganz aus.</p>
+                </details>
+              )}
               <fieldset className="lektion-wahl">
                 <legend>{ohneTeil ? "Lektionsmodell" : "Modell"}</legend>
                 <LektionModellwahl wert={modell} onWahl={setModell} />

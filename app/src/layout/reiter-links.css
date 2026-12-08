@@ -345,3 +345,29 @@
 .reiter-sort-wahl button[aria-pressed="true"] {
   color: var(--accent);
 }
+/* Home in the dev proposal (8. 12.): the week over the whole width, deadlines and exams below it side by side. */
+.shell:has(> .reiter-links) .home-gitter {
+  grid-template-columns: minmax(0, 1fr);
+}
+.shell:has(> .reiter-links) .home-rechts {
+  flex-direction: row;
+  border-left: 0;
+  border-top: 1px solid var(--rule);
+}
+.shell:has(> .reiter-links) .home-rechts > .home-karte {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.shell:has(> .reiter-links) .home-rechts > .home-karte + .home-karte {
+  border-top: 0;
+  border-left: 1px solid var(--rule);
+}
+/* The tab "Tafel" in the header: a cross to put it away, larger under the pointer. */
+.shell:has(> .reiter-links) .ort-zu {
+  font-size: 0;
+  padding: 2px 6px;
+}
+.shell:has(> .reiter-links) .ort-zu::after {
+  content: "×";
+  font-size: var(--t-m);
+}
