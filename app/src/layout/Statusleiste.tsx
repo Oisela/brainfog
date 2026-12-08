@@ -99,7 +99,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   );
 }
 
-const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Tutor ist fertig: Start", fehler: "Vorbereitung abgebrochen" };
+const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Nächste Kachel bereit", fehler: "Vorbereitung abgebrochen" };
 
 /**
  * A bigger preparation on the board (BG1): „läuft“ while the tutor works, he may leave meanwhile;

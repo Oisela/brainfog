@@ -162,13 +162,14 @@ export function Wahl<T extends string>({
   );
 }
 
-/** Starts the error of a preparation that ended in his question (`plan::RUECKFRAGE`, LZ1). */
-export const RUECKFRAGE = "Rückfrage des Tutors: ";
-
-/** His answer to the tutor's question; an empty `antwort` is „Mach einfach“. */
-export interface Antwort {
-  frage: string;
-  antwort: string;
+function vorbereitungFehler(text: string, was: "Lektion" | "Übung") {
+  if (was === "Lektion" && /context_length_exceeded|prompt is too long/i.test(text)) {
+    return "Der gewählte Text ist für das Modell zu lang. Wähle weniger Seiten oder ein anderes Modell.";
+  }
+  const fehler = was === "Lektion" && text.startsWith("Rückfrage des Tutors: ")
+    ? "Der Tutor konnte keinen Lernweg vorbereiten."
+    : text;
+  return `${fehler} Drück noch einmal Los.`;
 }
 
 /** What Los and Go call: the lesson's commands or the exercise's (0.7, K4, K6). */
@@ -179,7 +180,6 @@ export interface Vorbereiter<W> {
     stueck: (text: string) => void,
     gelesen: (zeile: string) => void,
     aktion?: (text: string) => void,
-    antwort?: Antwort,
     vorbereitung?: string,
   ) => Promise<LektionVorbereitet>;
   go: (
@@ -226,10 +226,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     [stand, was, schluessel, fertig, zeilen.length, lauf],
   );
   const [fehler, setFehler] = useState<string | null>(() =>
-    wieder?.fehler ? `${wieder.fehler} Drück noch einmal Los.` : null,
+    wieder?.fehler ? vorbereitungFehler(wieder.fehler, was) : null,
   );
-  // LZ1: a question back instead of a plan; the lesson window asks it, the exercise shows the error.
-  const [rueckfrage, setRueckfrage] = useState<string | null>(null);
   const begonnen = useRef(false);
   const gelaufen = useRef(false);
   // The round of Los or Go still running: until it ends the shell holds the panel and refuses another board.
@@ -252,7 +250,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         if (st.art === "bereit" && st.ergebnis) setLauf({ art: "bereit", v: st.ergebnis as LektionVorbereitet });
         else {
           setLauf(null);
-          setFehler(`${st.fehler ?? "Die Vorbereitung ist abgebrochen."} Drück noch einmal Los.`);
+          setFehler(vorbereitungFehler(st.fehler ?? "Die Vorbereitung ist abgebrochen.", was));
         }
       }, () => {});
     }, ZEILEN_MS);
@@ -290,10 +288,9 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     setLauf(null);
   }
 
-  async function los(wunsch: W, antwort?: Antwort) {
+  async function los(wunsch: W) {
     setFehler(null);
-    setRueckfrage(null);
-    // The run before (an error, his question) is done with: this Los is a new one.
+    // A previous failed run is done; this Los starts a new one.
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     const neu = neueId();
     id.current = neu;
@@ -360,7 +357,6 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
                 }
               : l,
           ),
-        antwort,
         neu,
       ));
       liesZeilen();
@@ -368,9 +364,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     } catch (e) {
       if (!offen.current || abgebrochen.current) return;
       setLauf(null);
-      const text = String(e);
-      if (text.startsWith(RUECKFRAGE)) setRueckfrage(text.slice(RUECKFRAGE.length));
-      setFehler(`${text} Drück noch einmal Los.`);
+      setFehler(vorbereitungFehler(String(e), was));
     }
     void freiSteuerung.lade();
   }
@@ -403,7 +397,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     }
   }
 
-  return { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt };
+  return { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt };
 }
 
 /**
@@ -431,14 +425,13 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   );
   // MW1: model and thinking level for this lesson only; the choice goes with every Los of it.
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, setLauf, fehler, setFehler, rueckfrage, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt, setGemerkt } =
+  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt, setGemerkt } =
     useVorbereiten<LektionWunsch>(
-      { ...lektionApi, vorbereiten: (w, k, s, g, a, r, v) => lektionApi.vorbereiten(w, k, s, g, a, r, v, modell) },
+      { ...lektionApi, vorbereiten: (w, k, s, g, a, v) => lektionApi.vorbereiten(w, k, s, g, a, v, modell) },
       "Lektion",
       wo.wieder,
       schluessel,
     );
-  const [antwort, setAntwort] = useState("");
   const [jetzt, setJetzt] = useState(() => Date.now());
   useEffect(() => {
     if (lauf?.art !== "liest") return;
@@ -588,8 +581,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   // came back interrupted after a start waits in the header instead (VH1): it is not new.
   const ersterFehler = useRef(fehler);
   useEffect(() => {
-    if ((fehler && fehler !== ersterFehler.current) || rueckfrage !== null || haengt) lektionFenster.setzeKlein(false, schluessel);
-  }, [fehler, rueckfrage, haengt, schluessel]);
+    if ((fehler && fehler !== ersterFehler.current) || haengt) lektionFenster.setzeKlein(false, schluessel);
+  }, [fehler, haengt, schluessel]);
   // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
   const gehe = (i: number) => {
     setSeite(i);
@@ -642,7 +635,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
 
   const zusammen = [
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
-    wunsch.bereiche?.length ? `Seiten ${wunsch.bereiche.map(spanne).join(", ")}` : "",
+    [...gewaehlt].flatMap((datei) => wahlen[datei]?.titel ?? []).join(", "),
+    wunschLos.bereiche?.length ? `Seiten ${wunschLos.bereiche.map(spanne).join(", ")}` : "",
     wunsch.was,
     `${SPRACHE.find(([w]) => w === stil.sprache)![1].toLowerCase()}e Sprache`,
     NAEHE.find(([w]) => w === stil.naehe)![1].toLowerCase(),
@@ -894,6 +888,9 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       />
                     </div>
                   )}
+                  {lauf.art === "liest" && zahlGeplant > 0 && lauf.schreibt === 0 && (
+                    <p className="gedaempft">Die Zahl wächst, bis die Gliederung fertig ist.</p>
+                  )}
                   {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
                   {v?.plan.skizze?.ziel && (
                     <p className="lektion-ziel">
@@ -1053,42 +1050,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
               )}
             </>
           )}
-          {rueckfrage !== null && !liest ? (
-            <div className="lektion-rueckfrage" role="alert">
-              <p>Der Tutor fragt: {rueckfrage}</p>
-              <textarea
-                aria-label="Deine Antwort"
-                value={antwort}
-                onChange={(e) => setAntwort(e.target.value)}
-              />
-              <div className="lektion-haengt-knoepfe">
-                <button
-                  type="button"
-                  disabled={!antwort.trim()}
-                  onClick={() => {
-                    void los(wunsch, { frage: rueckfrage, antwort });
-                    setAntwort("");
-                  }}
-                >
-                  Antworten
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void los(wunsch, { frage: rueckfrage, antwort: "" });
-                    setAntwort("");
-                  }}
-                >
-                  Mach einfach
-                </button>
-              </div>
-            </div>
-          ) : (
-            fehler && (
-              <p className="fehler" role="alert">
-                {fehler}
-              </p>
-            )
+          {fehler && (
+            <p className="fehler" role="alert">
+              {fehler}
+            </p>
           )}
         </div>
       </div>

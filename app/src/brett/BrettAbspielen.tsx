@@ -289,7 +289,13 @@ export function BrettAbspielen({
   const lauft = !!block && !halt && !gehalten && hoert && ((!fertig && !bestaetigt) || legt);
   const weiter = () => {
     // BG1: Enter at the frame is its „Start“; while it prepares nothing goes on.
-    if (gehalten) return halten.start();
+    // T6d, point 7: an open question comes first, the frame waits for its answer.
+    if (gehalten) {
+      const frage = rahmen.current?.querySelector<HTMLElement>(".brett-el[data-offen]");
+      if (!frage && !chat.zustand().frage) return halten.start();
+      frage?.focus();
+      return setHinweis("Beantworte zuerst die Frage.");
+    }
     if (lauft) {
       chat.setze({ halt: true });
       if (legt && abbrechbar) freiSteuerung.abbrechen();

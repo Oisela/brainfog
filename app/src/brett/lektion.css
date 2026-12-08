@@ -267,20 +267,7 @@
 .lektion-haengt p {
   margin: 0 0 var(--s2);
 }
-/* LZ1: the tutor asked back instead of planning; his answer goes into the next round. */
-.lektion-rueckfrage {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  margin-top: var(--s2);
-}
-.lektion-rueckfrage p {
-  margin: 0;
-}
-.lektion-rueckfrage textarea {
-  min-height: 4em;
-  font: inherit;
-}
+/* Actions of the stalled preparation stay together, even in a narrow window. */
 .lektion-haengt-knoepfe {
   display: flex;
   flex-wrap: wrap;

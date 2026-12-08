@@ -22,7 +22,7 @@ type Stueck = (text: string) => void;
 export const uebungApi = {
   // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
   // T6n: `modell` is his pick for this one exercise, as the lesson's (MW1); none takes the preparation default.
-  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, _r?: unknown, vorbereitung?: string, modell?: LektionModell | null) =>
+  vorbereiten: (wunsch: UebungWunsch, kontext: FreiKontext, stueck: Stueck, _g?: unknown, _a?: unknown, vorbereitung?: string, modell?: LektionModell | null) =>
     invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", { wunsch, kontext, kanal: kanal(stueck), vorbereitung: vorbereitung ?? null, modell: modell ?? null }),
   go: (wunsch: UebungWunsch, plan: LektionPlan, chat: string | null, vorbereitung?: string) =>
     invoke<LektionBegonnen>("tutor_uebung_go", { wunsch, plan, chat, vorbereitung: vorbereitung ?? null }),
