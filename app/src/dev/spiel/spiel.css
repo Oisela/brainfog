@@ -752,3 +752,8 @@ details[open] > summary > .spiel-pfeil {
   background: var(--sheet);
   text-align: center;
 }
+
+.spiel-frage {
+  border-style: dashed;
+  font-weight: 700;
+}

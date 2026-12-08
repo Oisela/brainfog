@@ -16,7 +16,7 @@ import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
 import { Markdown } from "../../markdown/Markdown";
-import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
+import { DURCHLAEUFE, FRAGEN, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel, type Schritt } from "./spiel";
 import "./spiel.css";
 
 // One app in dev (8. 12.): the new layout and the new start windows are set, without a switch.
@@ -44,6 +44,21 @@ export function SpielSteuer() {
       <button type="button" className="varianten-knopf" title="Zum Testen: eine Tafel zeigen, wie sie eine andere KI schickt" onClick={() => tafelReiter.nimm({ art: "tafel", tafel: "spiel-tafel", titel: "Probe-Tafel" } as never)}>
         ＋ Tafel
       </button>
+      {FRAGEN.map((f, i) => (
+        <button
+          key={i}
+          type="button"
+          className="varianten-knopf spiel-frage"
+          title={f.text}
+          onClick={() => {
+            spiel.setze({ lauf: f.lauf, schritt: Math.max(0, DURCHLAEUFE[f.lauf].findIndex((x) => x.name === f.schritt)) });
+            // The note mounts with the walk-through; the question goes to it once it stands.
+            window.setTimeout(() => melde(`Frage ${i + 1}: ${f.text}`, true), 300);
+          }}
+        >
+          Frage {i + 1}
+        </button>
+      ))}
       {s && (
         <>
           <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
@@ -66,7 +81,7 @@ export function SpielSteuer() {
 
 /** At the foot of the page, where the tutor used to stand: what the step is about and what runs behind it. He can fold it. */
 /** A button of the walk-through that does nothing yet says so, in the orange note: what would happen here. */
-const melde = (text: string) => window.dispatchEvent(new CustomEvent("spiel-meldung", { detail: text }));
+const melde = (text: string, bleibt = false) => window.dispatchEvent(new CustomEvent("spiel-meldung", { detail: { text, bleibt } }));
 
 function SpielInfo() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
@@ -75,9 +90,11 @@ function SpielInfo() {
   useEffect(() => {
     let t = 0;
     const hoer = (e: Event) => {
-      setMeldung((e as CustomEvent<string>).detail);
+      const d = (e as CustomEvent<{ text: string; bleibt?: boolean } | string>).detail;
+      setMeldung(typeof d === "string" ? d : d.text);
       window.clearTimeout(t);
-      t = window.setTimeout(() => setMeldung(""), 5000);
+      // A question stays until the next note; one about a dead button goes by itself.
+      if (typeof d === "string" || !d.bleibt) t = window.setTimeout(() => setMeldung(""), 5000);
     };
     window.addEventListener("spiel-meldung", hoer);
     return () => {

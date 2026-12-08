@@ -146,6 +146,19 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
 };
 
 /**
+ * Open questions to him, as numbered buttons in the strip: a click leads to the step it is about
+ * and shows the question; he answers „Frage 1: …“. An answered one leaves the list.
+ */
+export const FRAGEN: { text: string; lauf: string; schritt: string }[] = [
+  { text: "Oben auf Home fehlt jetzt die Begrüßung („Guten Abend“). Soll sie zurück?", lauf: "Lektion", schritt: "Ankommen" },
+  { text: "In der Woche stehen rechts noch Fristen und Prüfungen. Bleiben sie dort, oder kommen auch da die Cortex-Kacheln hin?", lauf: "Lektion", schritt: "Ankommen" },
+  { text: "Rechtsklick im Verlauf links: Soll es dort auch „Umbenennen“ geben?", lauf: "Lektion", schritt: "Ankommen" },
+  { text: "Kein Knopf „Verstanden“: Weiter geht es über die Folgefrage, mit der Antwort „Das Vorherige ist mir noch nicht klar“. Passt das?", lauf: "Lektion", schritt: "Denkfrage 2" },
+  { text: "Karten sind Vorschläge: draufklicken, ansehen, einzeln anlegen. Ist das so gemeint?", lauf: "Lektion", schritt: "Abschluss" },
+  { text: "Das Skriptum als echte PDF-Kachel in einer eigenen Spalte: Klick hinein blättert, Klick daneben ist wieder das Whiteboard. Passt das?", lauf: "Übung", schritt: "Im Skriptum lesen" },
+];
+
+/**
  * The version of each walk-through, shown beside its name: one up with every change to its steps,
  * so he sees at a glance whether he looks at the newest.
  */
