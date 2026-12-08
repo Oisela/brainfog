@@ -576,3 +576,10 @@
 .explorer .baum-zeile > .baum-knopf:hover {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
+
+/* 8. 12. night: the writing coach's line under every Markdown file; it stays in view while the text scrolls. */
+.explorer-md-coach {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}

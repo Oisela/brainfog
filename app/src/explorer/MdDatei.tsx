@@ -10,6 +10,12 @@ import { Zeichen } from "../notizen/Zeichen";
 import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
+import { schreibenZaehlen, type KiStand, type SchreibMarken, type SchreibZaehlung } from "../schreiben/api";
+import { coach, type UeberStand } from "../schreiben/coach";
+import { CoachZeile } from "../schreiben/CoachZeile";
+import { startStufe, type Stufe } from "../schreiben/stufe";
+import { textMelder } from "../schreiben/textMelder";
+import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
 
@@ -104,6 +110,28 @@ export function MdDatei({
   pfad.current = datei.pfad;
   const ziele = useMemo(() => dateiVerweisZiele(dateien), [dateien]);
   const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
+
+  // The writing coach in every Markdown file (8. 12.), as in "Schreiben": marks in the text, the line
+  // below. shortcut: no assignment, no "Üben" and no log lines here, they hang on a note's ID; share
+  // one hook with SchreibSeite when the two are joined for good.
+  const [stufe, setStufe] = useState<Stufe>(startStufe);
+  const [marken, setMarken] = useState<SchreibMarken | null>(null);
+  const [ki, setKi] = useState<KiStand | null>(null);
+  const [ueber, setUeber] = useState<UeberStand | null>(null);
+  const [wort, setWort] = useState<string | null>(null);
+  const [coachText, setCoachText] = useState<string | null>(null);
+  const [zaehlung, setZaehlung] = useState<SchreibZaehlung | null>(null);
+  const [steuerung] = useState(() => coach(stufe, setMarken, setKi, setUeber, undefined, setWort));
+  const erweiterungen = useMemo(() => (kachel ? undefined : [textMelder(setCoachText), steuerung.erweiterung]), [steuerung, !kachel]);
+  useEffect(() => {
+    if (coachText === null) return;
+    let lebt = true;
+    const uhr = setTimeout(() => schreibenZaehlen(coachText).then((z) => lebt && setZaehlung(z), () => lebt && setZaehlung(null)), 300);
+    return () => {
+      lebt = false;
+      clearTimeout(uhr);
+    };
+  }, [coachText]);
 
   useEffect(() => {
     if (kachelRef.current) return;
@@ -272,8 +300,27 @@ export function MdDatei({
             onSpeichern={() => void speicher.current?.sofort()}
             bearbeitet={kachel?.bearbeitet}
             griff={griff}
+            erweiterungen={erweiterungen}
           />
         </Suspense>
+      )}
+      {!kachel && text !== null && (
+        <div className="explorer-md-coach">
+          <CoachZeile
+            stufe={stufe}
+            onStufe={(s) => {
+              setStufe(s);
+              steuerung.setzeStufe(s);
+            }}
+            zaehlung={zaehlung}
+            marken={marken}
+            ki={ki}
+            ueber={ueber}
+            onUeberdenken={() => void steuerung.ueberdenke(datei.kennung)}
+            wort={wort}
+            onWortStimmt={() => void steuerung.wortStimmt()}
+          />
+        </div>
       )}
       {!kachel && text !== null && (
         <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label="Verlinkt von">

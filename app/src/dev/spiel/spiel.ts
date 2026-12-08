@@ -194,6 +194,7 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 29, text: "Wiederholen ist oben rechts ein eigenes Symbol und nicht mehr unter Cortex. Die Zeile „Übersicht | Wiederholen“ im Cortex ist weg.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-wieder" },
   { art: "Fix", nr: 31, text: "Neuer Workflow „Cortex“: Ordner wählen, Durchsehen, Fragen an dich, Prüfungsrelevant, Cortex steht. Das Fenster öffnest du selbst mit Rechtsklick auf einen Ordner; die Schritte in der Leiste laufen mit.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer .baum-ordner" },
   { art: "Fix", nr: 32, text: "Home: Der Kalender rechts bleibt immer gleich breit, die Prüfungen darunter nehmen die restliche Höhe. Eingabefelder dort sind rund.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-rechts" },
+  { art: "Fix", nr: 36, text: "Dateien: Jede md-Datei hat jetzt den Schreib-Coach. Marken im Text, unten die Coach-Zeile mit Stufe, Überdenken und Wörterzahl. Auftrag und Üben fehlen hier noch.", lauf: "Cortex", schritt: "Ordner wählen", zeig: ".explorer-md-coach" },
 ];
 
 /**
