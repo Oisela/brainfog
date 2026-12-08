@@ -96,7 +96,15 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
 };
 
 type Stand = { lauf: string; schritt: number } | null;
+// Kept over a hot reload, so an edit here does not throw him out of the step he looks at.
+const MERKE = "dev-spiel";
 let stand: Stand = null;
+try {
+  const g = JSON.parse(sessionStorage.getItem(MERKE) ?? "null");
+  if (g && DURCHLAEUFE[g.lauf]?.[g.schritt]) stand = g;
+} catch {
+  // No storage: starts without a walk-through.
+}
 const hoerer = new Set<() => void>();
 const brettHoerer = new Set<(s: BrettStand) => void>();
 
@@ -110,6 +118,11 @@ export const spiel = {
   setze(neu: Stand) {
     if (neu) neu = { lauf: neu.lauf, schritt: Math.max(0, Math.min(neu.schritt, DURCHLAEUFE[neu.lauf].length - 1)) };
     stand = neu;
+    try {
+      sessionStorage.setItem(MERKE, JSON.stringify(neu));
+    } catch {
+      // See above.
+    }
     for (const fn of hoerer) fn();
     const b = spiel.schritt()?.brett;
     if (b) for (const fn of brettHoerer) fn(b);
