@@ -105,6 +105,12 @@ export const DURCHLAEUFE: Record<string, Schritt[]> = {
   ],
 };
 
+/**
+ * The version of each walk-through, shown beside its name: one up with every change to its steps,
+ * so he sees at a glance whether he looks at the newest.
+ */
+export const VERSIONEN: Record<string, number> = { Lektion: 4, Übung: 4 };
+
 type Stand = { lauf: string; schritt: number; weg?: number[] } | null;
 // Kept over a hot reload, so an edit here does not throw him out of the step he looks at.
 const MERKE = "dev-spiel";

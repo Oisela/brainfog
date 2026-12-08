@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { SpielLeiste } from "../dev/spiel/Spiel";
+import { SpielInfo, SpielSteuer } from "../dev/spiel/Spiel";
 import { VariantenLeiste } from "../dev/Variante";
 
 export const TESTVAULT_TAG_KEY = "testvault.tag";
@@ -21,33 +21,23 @@ export function TestvaultRahmen({ test, children }: { test?: boolean; children: 
   return (
     <div className="testvault-rahmen">
       <div className="testvault-streifen">
+        <div className="testvault-links">
+          <button type="button" className="varianten-knopf testvault-neustart" onClick={() => oeffneTag("checkin")} title="Morgen-Check-in im Test-Vault öffnen">
+            Check-in
+          </button>
+          <button type="button" className="varianten-knopf testvault-neustart" onClick={() => oeffneTag("checkout")} title="Abend-Check-out im Test-Vault öffnen">
+            Check-out
+          </button>
+          <button type="button" className="varianten-knopf testvault-neustart" onClick={() => location.reload()} title="App im Test-Vault neu laden (inkl. Start-Animation)">
+            ↻ Neu starten
+          </button>
+          <VariantenLeiste />
+        </div>
         <span role="note">Test-Vault – hier wird nichts Echtes gespeichert</span>
-        <VariantenLeiste />
-        <button
-          type="button"
-          className="varianten-knopf testvault-neustart"
-          onClick={() => oeffneTag("checkin")}
-          title="Morgen-Check-in im Test-Vault öffnen"
-        >
-          Check-in
-        </button>
-        <button
-          type="button"
-          className="varianten-knopf testvault-neustart"
-          onClick={() => oeffneTag("checkout")}
-          title="Abend-Check-out im Test-Vault öffnen"
-        >
-          Check-out
-        </button>
-        <button
-          type="button"
-          className="varianten-knopf testvault-neustart"
-          onClick={() => location.reload()}
-          title="App im Test-Vault neu laden (inkl. Start-Animation)"
-        >
-          ↻ Neu starten
-        </button>
-        <SpielLeiste />
+        <div className="testvault-rechts">
+          <SpielSteuer />
+        </div>
+        <SpielInfo />
       </div>
       {children}
     </div>

@@ -8,25 +8,27 @@ import { useNavigation } from "../../layout/navigation";
 import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
-import { DURCHLAEUFE, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
+import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
 import "./spiel.css";
 
 // Dev walk-throughs with the real view (see spiel.ts): the strip chooses and steps, the shell part
 // hands each step to the real building blocks. Dev only.
 
-/** In the test-vault strip: which walk-through, back and on, and what the step is about. */
-export function SpielLeiste() {
+/** In the test-vault strip, right: which walk-through (a list, so many kinds fit), back and on. */
+export function SpielSteuer() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
   if (!import.meta.env.DEV) return null;
   const schritte = s ? DURCHLAEUFE[s.lauf] : [];
   return (
     <div className="spiel-leiste" role="group" aria-label="Durchläufe">
-      <span>Durchlauf:</span>
-      {Object.keys(DURCHLAEUFE).map((lauf) => (
-        <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => spiel.setze({ lauf, schritt: 0 })}>
-          {lauf}
-        </button>
-      ))}
+      <select aria-label="Durchlauf" value={s?.lauf ?? ""} onChange={(e) => spiel.setze(e.target.value ? { lauf: e.target.value, schritt: 0 } : null)}>
+        <option value="">Durchlauf wählen …</option>
+        {Object.keys(DURCHLAEUFE).map((lauf) => (
+          <option key={lauf} value={lauf}>
+            {lauf} · v{VERSIONEN[lauf] ?? 1}
+          </option>
+        ))}
+      </select>
       {s && (
         <>
           <button type="button" className="varianten-knopf" disabled={!s.weg?.length} onClick={spiel.zurueck}>
@@ -41,16 +43,27 @@ export function SpielLeiste() {
           <button type="button" className="varianten-knopf" onClick={() => spiel.setze(null)}>
             Beenden
           </button>
-          <span className="spiel-hinweis">
-            {schritte[s.schritt].hinweis}
-            {schritte[s.schritt].wege && " Hier verzweigt es: Klick die Antwort in der App an."}
-          </span>
-          {schritte[s.schritt].dahinter && (
-            <span className="spiel-dahinter">
-              <strong>Dahinter läuft:</strong> {schritte[s.schritt].dahinter!.join(" · ")}
-            </span>
-          )}
         </>
+      )}
+    </div>
+  );
+}
+
+/** In the test-vault strip, below: what the step is about and what runs behind it. */
+export function SpielInfo() {
+  const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
+  const schritt = spiel.schritt();
+  if (!import.meta.env.DEV || !s || !schritt) return null;
+  return (
+    <div className="spiel-info">
+      <span>
+        {schritt.hinweis}
+        {schritt.wege && " Hier verzweigt es: Klick die Antwort in der App an."}
+      </span>
+      {schritt.dahinter && (
+        <span>
+          <strong>Dahinter läuft:</strong> {schritt.dahinter.join(" · ")}
+        </span>
       )}
     </div>
   );
