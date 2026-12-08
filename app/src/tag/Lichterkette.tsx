@@ -262,11 +262,16 @@ export function Lichterkette({
               )}
             </dl>
           )}
-          {g.fest ? (
+          {g.fest && !probe ? (
             <p className="klein lk-karte-fest">Fixer Termin: {g.fest}</p>
           ) : (
             <div className="lk-karte-knoepfe">
-              {g.fertig ? (
+              {probe ? (
+                // Played: the tick goes on and off, so he sees the point light up and go dark again.
+                <button type="button" className="primaer" onClick={() => setGespielt({ ...gespielt, [g.id]: !g.fertig })}>
+                  {g.fertig ? "Doch nicht" : "Abhaken"}
+                </button>
+              ) : g.fertig ? (
                 <span className="klein gedaempft">Geschafft</span>
               ) : !onAbhaken ? null : (
                 <button
@@ -288,25 +293,11 @@ export function Lichterkette({
         </div>
       )}
       </div>
-      {probe && (
-        <ul className="lk-liste">
-          {lichter.map((l) => (
-            <li key={l.id} style={l.farbe ? { color: l.farbe } : undefined} data-fest={l.fest ? "" : undefined}>
-              <label>
-                {l.fest ? <span aria-hidden="true">★</span> : <input type="checkbox" checked={l.fertig} onChange={() => setGespielt({ ...gespielt, [l.id]: !l.fertig })} />}
-                <span>
-                  {l.fach && <b>{l.fach} · </b>}
-                  {l.titel}
-                  {l.fest && ` · ${l.fest}`}
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
+      {!probe && (
+        <figcaption className="klein gedaempft">
+          {an} von {zuTun} geschafft
+        </figcaption>
       )}
-      <figcaption className="klein gedaempft">
-        {an} von {zuTun} geschafft
-      </figcaption>
     </figure>
   );
 }

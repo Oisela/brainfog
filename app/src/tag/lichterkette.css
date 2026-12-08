@@ -359,3 +359,11 @@
 .lichterkette[data-probe] .lk-stueck {
   transition: fill 0.5s ease, stroke 0.5s ease, stroke-dashoffset 0.6s ease;
 }
+
+/* Room above and below the line; the card of a point stands below it in the middle. */
+.lichterkette[data-probe] {
+  padding: var(--s6, 32px) 0 120px;
+}
+.lichterkette[data-probe] .lk-licht[data-an] .lk-birne {
+  filter: drop-shadow(0 0 8px currentColor);
+}

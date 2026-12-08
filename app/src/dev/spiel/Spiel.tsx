@@ -141,37 +141,43 @@ export function SpielInhalt() {
   );
 }
 
-const ZEILEN: [string, string, BlattZeile["schicht"]][] = [
-  ["Winkel im Glas", "$\\sin\\beta = \\frac{\\sin 30^\\circ}{1{,}5} \\Rightarrow \\beta \\approx 19{,}5^\\circ$", "ansatz"],
-  ["Senkrechter Anteil", "$r_s = -\\frac{\\sin(\\alpha-\\beta)}{\\sin(\\alpha+\\beta)} \\approx -0{,}24$", "zwischen"],
-  ["Paralleler Anteil", "$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)} \\approx 0{,}16$", "zwischen"],
-  ["Reflektierter Anteil", "$R = \\tfrac12 (r_s^2 + r_p^2) \\approx 4{,}2\\,\\%$", "ergebnis"],
+// Each step as the guide for sheets has it: the general formula, the numbers put in, the value.
+// Every link is a whole equation, so the arrow between two links is true mathematics.
+const ZEILEN: [string, string[], BlattZeile["schicht"]][] = [
+  ["Winkel im Glas", ["$n_1 \\sin\\alpha = n_2 \\sin\\beta$", "$\\sin\\beta = \\frac{n_1}{n_2}\\sin\\alpha = \\frac{\\sin 30^\\circ}{1{,}5} = 0{,}333$", "$\\beta = 19{,}5^\\circ$"], "ansatz"],
+  ["Senkrechter Anteil", ["$r_s = -\\frac{\\sin(\\alpha-\\beta)}{\\sin(\\alpha+\\beta)}$", "$r_s = -\\frac{\\sin 10{,}5^\\circ}{\\sin 49{,}5^\\circ} = -0{,}24$"], "zwischen"],
+  ["Paralleler Anteil", ["$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)}$", "$r_p = \\frac{\\tan 10{,}5^\\circ}{\\tan 49{,}5^\\circ} = 0{,}16$"], "zwischen"],
+  ["Reflektierter Anteil", ["$R = \\tfrac12 \\left(r_s^2 + r_p^2\\right)$", "$R = \\tfrac12 \\left(0{,}0578 + 0{,}0252\\right) = 0{,}042$"], "ergebnis"],
 ];
-/** The played sheet of the exercise, its first `offen` lines uncovered. */
+// Step 3 written out, as the tutor replaces it when he is stuck there.
+const LANG = [
+  "$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)}$",
+  "$\\alpha - \\beta = 30^\\circ - 19{,}5^\\circ = 10{,}5^\\circ$",
+  "$\\alpha + \\beta = 30^\\circ + 19{,}5^\\circ = 49{,}5^\\circ$",
+  "$r_p = \\frac{\\tan 10{,}5^\\circ}{\\tan 49{,}5^\\circ} = \\frac{0{,}186}{1{,}170}$",
+  "$r_p = 0{,}16$",
+];
+/** The played sheet of the exercise, its first `offen` steps uncovered. */
 const blattBis = (offen: number, lang?: boolean, notiz?: string): Loesungsblatt => ({
   id: "spiel-blatt",
   titel: "Blatt 7 · Aufgabe 3b",
   sprache: "de",
   fassung: 1,
   abschnitte: [
-    { id: "g", art: "gegeben", zeilen: [{ id: "g1", herkunft: "angabe", art: "formel", formel: "$\\alpha = 30^\\circ,\\; n_1 = 1,\\; n_2 = 1{,}5$" }] },
+    { id: "g", art: "gegeben", zeilen: [{ id: "g1", herkunft: "angabe", art: "formel", formel: "$\\alpha = 30^\\circ,\; n_1 = 1,\; n_2 = 1{,}5$" }] },
     { id: "s", art: "gesucht", zeilen: [{ id: "s1", herkunft: "angabe", art: "satz", text: "Reflektierter Anteil $R$ für unpolarisiertes Licht" }] },
-    ...ZEILEN.map(([titel, formel, schicht], i) => ({
+    ...ZEILEN.map(([titel, formeln, schicht], i) => ({
       id: `a${i}`,
       art: "schritt" as const,
       titel: `${i + 1} · ${titel}`,
-      zeilen: [i === 2 && lang ? { id: `z${i}`, herkunft: "tutor", art: "kette" as const, formeln: LANG, schicht, verdeckt: i >= offen } : i === 3 ? { id: `z${i}`, herkunft: "tutor", art: "ergebnis" as const, formel, stufe: "schluss" as const, schicht, verdeckt: i >= offen } : { id: `z${i}`, herkunft: "tutor", art: "formel" as const, formel, schicht, verdeckt: i >= offen }],
+      zeilen: [
+        { id: `z${i}`, herkunft: "tutor", art: "kette" as const, formeln: i === 2 && lang ? LANG : formeln, schicht, verdeckt: i >= offen },
+        ...(i === 3 ? [{ id: "ze", herkunft: "tutor", art: "ergebnis" as const, formel: "$R = 4{,}2\\,\\%$", stufe: "schluss" as const, schicht, verdeckt: i >= offen }] : []),
+      ],
     })),
   ],
   notizen: notiz ? [{ id: "n1", anker: { zeile: "z1" }, text: notiz }] : [],
 });
-// Step 3 written out, as the tutor replaces it when he is stuck there.
-const LANG = [
-  "$r_p = \\frac{\\tan(\\alpha-\\beta)}{\\tan(\\alpha+\\beta)}$",
-  "$= \\frac{\\tan(30^\\circ - 19{,}5^\\circ)}{\\tan(30^\\circ + 19{,}5^\\circ)}$",
-  "$= \\frac{\\tan 10{,}5^\\circ}{\\tan 49{,}5^\\circ} = \\frac{0{,}185}{1{,}171}$",
-  "$\\approx 0{,}16$",
-];
 
 const TAFEL_LEER = { id: "", titel: "Tafel", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
 
@@ -205,6 +211,10 @@ const BILDER = {
 
 function EineKachel({ k }: { k: Kachel }) {
   const [v, setV] = useState(k.versionen.length - 1);
+  // The stages he uncovers himself with the button below the sheet, on top of what the step shows.
+  const [mehr, setMehr] = useState(0);
+  useEffect(() => setMehr(0), [k.blatt]);
+  const offen = Math.min(4, (k.blatt ?? 0) + mehr);
   // A new version came: it is the one that shows.
   useEffect(() => setV(k.versionen.length - 1), [k.versionen.length]);
   return (
@@ -222,7 +232,13 @@ function EineKachel({ k }: { k: Kachel }) {
           </span>
         )}
       </header>
-      {k.tafel ? (
+      {k.seite ? (
+        // Played: the page of the main script, as the PDF view beside the task would show it.
+        <div className="spiel-kachel-rumpf spiel-skript">
+          <p className="spiel-skript-kopf">Optik · Hauptskriptum · S. {k.seite}</p>
+          <Markdown text={k.versionen[0]} />
+        </div>
+      ) : k.tafel ? (
         // The same board as everywhere, as a tile.
         <div className="spiel-kachel-tafel">
           <svg viewBox="0 0 240 150" className="spiel-bild" aria-label="Skizze des Tutors">
@@ -241,7 +257,12 @@ function EineKachel({ k }: { k: Kachel }) {
             {k.bild && BILDER[k.bild]}
           </div>
           <div className="brett-loesungsblatt spiel-kachel-blatt">
-            <BlattInhalt blatt={blattBis(k.blatt, k.lang, k.notiz)} oeffne={() => {}} />
+            <BlattInhalt blatt={blattBis(offen, k.lang, k.notiz)} oeffne={() => {}} />
+            {offen < 4 && (
+              <button type="button" className="lb-aufdecken" onClick={() => setMehr(mehr + 1)}>
+                Nächste Stufe aufdecken ({["Ansatz", "Zwischenschritt", "Zwischenschritt", "Ergebnis"][offen]})
+              </button>
+            )}
           </div>
         </>
       ) : (
@@ -487,7 +508,7 @@ export function SpielWirkung() {
               const [text, wo] = ganz.split(" · ");
               return (
               <span key={i} className="spiel-marke-platz">
-                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => (i === 0 && holeFenster()) || setOffen(offen === i ? null : i)}>
+                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onClick={() => (i === 0 && (holeFenster() || (art === "bereit" && !schritt.fenster && (spiel.weiter(), true)))) || setOffen(offen === i ? null : i)}>
                   {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : <i className="spiel-ruft" aria-hidden="true" />} {text}
                 </button>
                 {/* Always there: it shows under the pointer too, a click keeps it open. */}

@@ -1,3 +1,4 @@
+import { lies, schreib } from "../einstellungen/speicher";
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
@@ -580,6 +581,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               </button>
             ))}
           </>
+        )}
+        {import.meta.env.DEV && d.art === "skript" && d.cortex && (
+          // Dev proposal (8. 12.): one script per Cortex is the main one; notation and formulas follow it.
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={lies(`lern.hauptskript.${d.cortex}`) === d.kennung}
+            onClick={tu(() => schreib(`lern.hauptskript.${d.cortex}`, lies(`lern.hauptskript.${d.cortex}`) === d.kennung ? "" : d.kennung))}
+          >
+            <span className="explorer-kontext-haken">{lies(`lern.hauptskript.${d.cortex}`) === d.kennung ? "✓" : ""}</span>
+            Hauptskriptum
+          </button>
         )}
         <hr />
         <button type="button" role="menuitem" {...nochOffen} onClick={() => setKontext(null)}>

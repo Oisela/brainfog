@@ -550,3 +550,27 @@
   border-top: 1px solid var(--rule);
   font-size: var(--t-sm);
 }
+
+/* The plan of a mark hangs right below it, so the pointer reaches it without losing it. */
+.spiel-plan {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  transform: none;
+  margin-top: 0;
+}
+.spiel-marke-platz:last-child > .spiel-plan {
+  left: auto;
+  right: 0;
+}
+.spiel-skript {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.spiel-skript-kopf {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.spiel-kachel-blatt > .lb-aufdecken {
+  margin-top: var(--s3);
+}
