@@ -1144,3 +1144,15 @@ body > .spiel-plan,
 .ende-fuss > p > .symbol {
   color: var(--due);
 }
+
+/* 8. 12. night: a played window is at least as tall as its content (the real window has a fixed
+   400px); only when the screen is too small does it scroll. Dragging at the corner still works. */
+.dialog.spiel-fenster {
+  height: auto;
+}
+.dialog.spiel-fenster.ende {
+  width: min(740px, 94vw);
+}
+.dialog.spiel-fenster > * {
+  flex-shrink: 0;
+}
