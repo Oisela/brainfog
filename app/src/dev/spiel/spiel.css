@@ -1050,12 +1050,16 @@ body > .spiel-plan,
 .ende-karten > li[data-nimm] {
   border-color: var(--accent);
 }
-.ende-haken {
+/* .lektion-fenster button sets a min-height that stretched this into an oval. */
+.lektion-fenster .ende-haken {
   box-sizing: border-box;
-  width: 16px;
-  min-width: 16px;
-  height: 16px;
-  min-height: 0;
+  flex: none;
+  align-self: center;
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
   padding: 0;
   border: 1.5px solid var(--ink);
   border-radius: 50%;
