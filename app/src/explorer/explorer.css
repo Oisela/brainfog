@@ -597,3 +597,31 @@
   margin-top: auto;
   bottom: calc(-1 * var(--explorer-unten));
 }
+
+/* The coach's line runs over the whole width of the page (the text keeps its measure); what the
+   file offers (Lektion, Übung) stands at its right end. */
+.explorer-md:has(> .explorer-md-coach) {
+  max-width: none;
+}
+.explorer-md:has(> .explorer-md-coach) > :not(.explorer-md-coach) {
+  max-width: 820px;
+}
+.explorer-md > .explorer-md-coach {
+  display: flex;
+  align-items: center;
+  margin-inline: calc(-1 * var(--s4));
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+.explorer-md-coach > .coach-zeile {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
+}
+.explorer-md-coach-rechts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-right: var(--s4);
+}

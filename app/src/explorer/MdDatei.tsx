@@ -262,7 +262,6 @@ export function MdDatei({
               {WORT[zustand]}
             </span>
           )}
-          {kopf}
         </header>
       )}
       {konflikt !== null ? (
@@ -339,6 +338,8 @@ export function MdDatei({
             wort={wort}
             onWortStimmt={() => void steuerung.wortStimmt()}
           />
+          {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
+          {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
         </div>
       )}
     </article>
