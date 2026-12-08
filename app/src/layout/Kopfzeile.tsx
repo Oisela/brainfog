@@ -1,7 +1,7 @@
 import appSymbol from "../../src-tauri/icons/128x128.png";
 import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 import { tafelReiter } from "../buehne/tafelReiter";
-import { SymbolBild } from "../design/SymbolBild";
+import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { UpdateKnopf } from "../update/UpdateHinweis";
@@ -32,6 +32,8 @@ function loseFokus(e: MouseEvent<HTMLButtonElement>) {
   if (e.detail > 0) e.currentTarget.blur();
 }
 
+const ZEICHEN: Partial<Record<Ort["id"], SymbolName>> = { heute: "heute", tutor: "tutor", gehirn: "gehirn", faecher: "faecher", dateien: "ordner", tafel: "stift", schreiben: "text" };
+
 function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu?: boolean; onWaehle: (id: AnsichtId) => void }) {
   const titel = ort.kuerzel ? `${ort.titel} (${ort.kuerzel})` : ort.titel;
   return (
@@ -49,6 +51,12 @@ function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu
       }}
     >
       {ort.symbol && <SymbolBild name={ort.symbol} />}
+      {/* Dev proposal (8. 12.): with the history on the left the places show as signs only (reiter-links.css). */}
+      {!ort.symbol && ZEICHEN[ort.id] && (
+        <span className="ort-zeichen" aria-hidden="true">
+          <SymbolBild name={ZEICHEN[ort.id]!} />
+        </span>
+      )}
       <span className={ort.symbol ? "ort-titel ort-wort" : "ort-titel"}>{ort.titel}</span>
       {neu && <span className="ort-punkt" aria-hidden="true" />}
       {ort.kuerzel && <kbd>{ort.kuerzel}</kbd>}
