@@ -255,13 +255,13 @@ export function SpielWirkung() {
   const { geheZu } = useNavigation();
   const an = s !== null;
   const vorher = useRef<string | null>(null);
+  // One app (8. 12.): in dev the places stand on the left with the history, without a switch.
+  useEffect(() => waehleVariante("reiter", 1), []);
   useEffect(() => {
     if (!an) return;
     // The concept has the tutor as a column on the right on every page.
     schreib("lern.tutorSeite.ueberall", "ja");
     schreib("lern.tutorSeite.alle", "seite");
-    // And the places on the left with the history below.
-    waehleVariante("reiter", 1);
     return () => {
       freiSteuerung.spiele(null);
       chat.setze({ frage: null });

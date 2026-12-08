@@ -34,7 +34,7 @@
 /* What the step is about, at the foot of the page where the tutor used to stand; folds to its head. */
 .spiel-info {
   position: fixed;
-  left: 196px;
+  left: calc(var(--reiter-breite, 172px) + var(--s5));
   bottom: var(--s3);
   z-index: var(--z-leiste);
   width: min(560px, calc(100vw - 720px));

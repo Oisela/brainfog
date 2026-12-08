@@ -8,6 +8,16 @@ import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { lies, schreib } from "../einstellungen/speicher";
 import "./reiter-links.css";
 
+const BREITE_KEY = "lern.reiter.breite";
+function setzeBreite(px: number | null) {
+  const stil = document.documentElement.style;
+  if (px) stil.setProperty("--reiter-breite", `${px}px`);
+  else stil.removeProperty("--reiter-breite");
+  schreib(BREITE_KEY, px ? String(px) : "");
+}
+const gemerkt = Number(lies(BREITE_KEY));
+if (gemerkt) setzeBreite(gemerkt);
+
 const PIN_KEY = "lern.verlauf.pins";
 const SORT_KEY = "lern.verlauf.nachCortex";
 
@@ -62,6 +72,19 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           {o.titel}
         </button>
       ))}
+      {/* He drags the rail wider or narrower; a double click sets it back. */}
+      <div
+        className="reiter-griff"
+        aria-label="Breite der Leiste anpassen"
+        title="Ziehen, Doppelklick: wie vorher"
+        onDoubleClick={() => setzeBreite(null)}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) setzeBreite(Math.max(120, Math.min(420, e.clientX)));
+        }}
+      />
       <div className="reiter-verlauf-kopf">
         <h2 className="reiter-verlauf-titel">Verlauf</h2>
         <button type="button" aria-pressed={nachCortex} title="Nach Cortex sortieren" onClick={() => merke(SORT_KEY, nachCortex ? "" : "1")}>

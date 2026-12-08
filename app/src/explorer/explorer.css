@@ -426,7 +426,8 @@
 }
 /* Two classes: base.css sets the height of inputs with a selector stronger than one class. */
 .explorer-symbole > .explorer-suche {
-  flex: 0 1 136px;
+  /* Up to the symbols on its right, not half the row (8. 12.). */
+  flex: 1 1 136px;
   min-width: 72px;
   height: 26px;
   min-height: 0;
