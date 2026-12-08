@@ -568,3 +568,18 @@
   margin: var(--s2) 0 0;
   animation: none;
 }
+
+/* 8. 12.: the week picker small like a label; the other tabs of Home scroll inside themselves. */
+.home-kw-wahl {
+  height: 26px;
+  min-height: 0;
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  font-weight: 400;
+}
+.shell:has(> .reiter-links) .ansicht.heute > :not(.heute-kopf, .home-aufbau) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
