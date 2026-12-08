@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { spiel } from "../dev/spiel/spiel";
 import "./cortex-kacheln.css";
@@ -22,41 +23,72 @@ export interface CortexPlan {
 
 const ART: Record<PlanArt, [SymbolName, string]> = {
   vorlesung: ["mikrofon", "Vorlesung"],
-  theorie: ["buch", "Theorie"],
-  uebung: ["aufgaben", "Übungsblatt"],
-  karten: ["wiederholen", "Karten"],
+  theorie: ["buch", "Kapitel"],
+  uebung: ["aufgaben", "Übung"],
+  karten: ["wiederholen", "Wiederholen"],
 };
 const stand = (k: PlanKachel) => (k.erledigt ? "fertig" : k.bereit ? "bereit" : k.wann === "heute" ? "heute" : "geplant");
 const WORT = { fertig: "erledigt", bereit: "bereit zum Start", heute: "heute", geplant: "geplant" };
 
+const STAENDE = ["fertig", "heute", "bereit", "geplant"] as const;
+const ZEICHEN: Record<(typeof STAENDE)[number], SymbolName> = { fertig: "haken", heute: "uhr", bereit: "haken", geplant: "uhr" };
+const KURZ = { fertig: "Erledigt", heute: "Heute", bereit: "Bereit", geplant: "Geplant" };
+
 /**
- * Proposal (8. 12., concept „geführt“): one tile per Cortex. Inside it its pieces in the order they
- * are planned, as one connected line like the week: each piece is the sign of its kind (lecture,
- * theory, exercise sheet, cards) in a round point, its number below, coloured by its state. A click
- * opens it. The data is handed in; where it comes from is still to build.
+ * Proposal (8. 12. night, after his Stitch picture, "for the moment"): one card per Cortex with a
+ * count and a bar, inside it its pieces in planned order as small tiles (sign and number, kind,
+ * state). The chips on top filter by state. The data is handed in; where it comes from is still
+ * to build.
  */
 export function CortexKacheln({ cortexe, onOeffnen }: { cortexe: CortexPlan[]; onOeffnen?: (k: PlanKachel) => void }) {
+  const [nur, setNur] = useState<(typeof STAENDE)[number] | null>(null);
+  const alle = cortexe.flatMap((c) => c.plan);
   return (
     <section className="cortex-kacheln" aria-label="Geplant je Cortex">
-      {cortexe.map((c) => (
-        <article key={c.name} className="cortex-karte">
-          <h3>{c.name}</h3>
-          {c.plan.length === 0 && <p className="klein gedaempft">Nichts geplant.</p>}
-          <ol className="cortex-kette">
-            {c.plan.map((k, i) => (
-              <li key={i}>
-                <button type="button" className="cortex-punkt" data-stand={stand(k)} title={`${ART[k.art][1]}: ${k.titel} · ${WORT[stand(k)]}${k.wann && k.wann !== "heute" ? ` · ${k.wann}` : ""}`} aria-label={`${ART[k.art][1]} ${k.titel}, ${WORT[stand(k)]}`} onClick={() => onOeffnen?.(k)}>
-                  <SymbolBild name={ART[k.art][0]} groesse={16} />
-                </button>
-                <span className="cortex-nr">{k.kurz ?? k.titel}</span>
-              </li>
-            ))}
-          </ol>
-        </article>
-      ))}
-      <p className="cortex-legende klein gedaempft">
-        <i data-stand="fertig" /> erledigt <i data-stand="heute" /> heute <i data-stand="bereit" /> bereit <i data-stand="geplant" /> geplant
-      </p>
+      <div className="cortex-filter" role="group" aria-label="Nach Stand zeigen">
+        <button type="button" aria-pressed={nur === null} onClick={() => setNur(null)}>
+          Alle {alle.length}
+        </button>
+        {STAENDE.map((s) => (
+          <button key={s} type="button" data-stand={s} aria-pressed={nur === s} onClick={() => setNur(nur === s ? null : s)}>
+            <i /> {KURZ[s]} {alle.filter((k) => stand(k) === s).length}
+          </button>
+        ))}
+      </div>
+      <div className="cortex-spalten">
+        {cortexe.map((c) => {
+          const fertig = c.plan.filter((k) => k.erledigt).length;
+          return (
+            <article key={c.name} className="cortex-karte">
+              <h3>
+                {c.name}{" "}
+                <small>
+                  {fertig}/{c.plan.length}
+                </small>
+              </h3>
+              <progress value={fertig} max={c.plan.length || 1} aria-label={`${fertig} von ${c.plan.length} erledigt`} />
+              {c.plan.length === 0 && <p className="klein gedaempft">Nichts geplant.</p>}
+              <ol className="cortex-teile">
+                {c.plan
+                  .filter((k) => !nur || stand(k) === nur)
+                  .map((k, i) => (
+                    <li key={i}>
+                      <button type="button" className="cortex-teil" data-stand={stand(k)} title={`${k.titel} · ${WORT[stand(k)]}${k.wann && k.wann !== "heute" ? ` · ${k.wann}` : ""}`} onClick={() => onOeffnen?.(k)}>
+                        <b>
+                          <SymbolBild name={ART[k.art][0]} groesse={15} /> {k.kurz ?? k.titel}
+                        </b>
+                        <span>{ART[k.art][1]}</span>
+                        <em>
+                          <SymbolBild name={ZEICHEN[stand(k)]} groesse={11} /> {KURZ[stand(k)]}
+                        </em>
+                      </button>
+                    </li>
+                  ))}
+              </ol>
+            </article>
+          );
+        })}
+      </div>
     </section>
   );
 }
