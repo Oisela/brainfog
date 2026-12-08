@@ -376,3 +376,18 @@
 .lektion-stil-info p {
   margin: var(--s1) 0 0;
 }
+/* Seen on screen (8. 12.): a tile is as tall as what it holds, only one with a sketch fills the page;
+   its content begins at the top, and a tile scrolled to stays clear of the board's head. */
+.spiel-kachel {
+  min-height: 0;
+  scroll-margin-top: calc(var(--knopf-h) + 2 * var(--s4));
+}
+.spiel-kachel:has(.spiel-bild) {
+  min-height: calc(100vh - 24rem);
+}
+.spiel-kachel-rumpf {
+  align-items: start;
+}
+.tutor-whiteboard:has(> .spiel-kacheln) .wb-werkzeuge {
+  display: none;
+}
