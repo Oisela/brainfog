@@ -17,6 +17,7 @@ import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
+import { SpielKacheln } from "../dev/spiel/Spiel";
 import { SPIEL_BRETT, spielBrettApi } from "../dev/spiel/spiel";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
@@ -105,7 +106,7 @@ export function TutorSeite({ api: echteApi = tauriBrettApi }: { api?: BrettApi }
   return (
     <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}${uebersicht ? " mit-plan" : ""}`} aria-label="Whiteboard">
       {uebersicht && <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} />}
-      {neues ? <BrettAbspielen stand={neues.stand} /> : brett ? <BrettFenster key={brett.brett} id={brett.brett} api={api} /> : <BrettFlaeche stand={LEER} />}
+      {neues ? <BrettAbspielen stand={neues.stand} /> : brett?.brett === SPIEL_BRETT ? <SpielKacheln /> : brett ? <BrettFenster key={brett.brett} id={brett.brett} api={api} /> : <BrettFlaeche stand={LEER} />}
       <WhiteboardKopf
         api={api}
         mitte={

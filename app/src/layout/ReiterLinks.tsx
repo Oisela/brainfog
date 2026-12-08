@@ -107,9 +107,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
       <div className="reiter-unten">
         {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (
-          <button key={o.id} type="button" className="reiter-ort" aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
-            {o.symbol && <SymbolBild name={o.symbol} />}
-            {o.titel}
+          <button key={o.id} type="button" className="reiter-ort" title={o.titel} aria-label={o.titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+            {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
           </button>
         ))}
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { chat } from "../../brett/chat";
+import { lektionFenster } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
@@ -8,7 +9,8 @@ import { useNavigation } from "../../layout/navigation";
 import { useStatusPlatz } from "../../layout/statusPlatz";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { waehleVariante } from "../Variante";
-import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
+import { Markdown } from "../../markdown/Markdown";
+import { DURCHLAEUFE, VERSIONEN, SPIEL_BRETT, spiel, type Fenster, type Kachel } from "./spiel";
 import "./spiel.css";
 
 // Dev walk-throughs with the real view (see spiel.ts): the strip chooses and steps, the shell part
@@ -49,22 +51,112 @@ export function SpielSteuer() {
   );
 }
 
-/** In the test-vault strip, below: what the step is about and what runs behind it. */
-export function SpielInfo() {
+/** At the foot of the page, where the tutor used to stand: what the step is about and what runs behind it. He can fold it. */
+function SpielInfo() {
   const s = useSyncExternalStore(spiel.abonniere, spiel.zustand);
+  const [zu, setZu] = useState(false);
   const schritt = spiel.schritt();
-  if (!import.meta.env.DEV || !s || !schritt) return null;
+  if (!s || !schritt) return null;
   return (
-    <div className="spiel-info">
-      <span>
-        {schritt.hinweis}
-        {schritt.wege && " Hier verzweigt es: Klick die Antwort in der App an."}
-      </span>
-      {schritt.dahinter && (
-        <span>
-          <strong>Dahinter läuft:</strong> {schritt.dahinter.join(" · ")}
-        </span>
+    <aside className="spiel-info" data-zu={zu || undefined} aria-label="Zum Schritt">
+      <button type="button" className="spiel-info-kopf" aria-expanded={!zu} onClick={() => setZu(!zu)}>
+        {s.schritt + 1} · {schritt.name} {zu ? "▴" : "▾"}
+      </button>
+      {!zu && (
+        <>
+          <p>
+            {schritt.hinweis}
+            {schritt.wege && " Hier verzweigt es: Klick die Antwort in der App an."}
+          </p>
+          {schritt.dahinter && (
+            <ul>
+              {schritt.dahinter.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
+    </aside>
+  );
+}
+
+const BILDER = {
+  brechung: (
+    <svg viewBox="0 0 240 180" className="spiel-bild" aria-label="Brechung an der Grenze">
+      <rect x="0" y="90" width="240" height="90" className="spiel-glas" />
+      <line x1="120" y1="10" x2="120" y2="170" className="spiel-lot" />
+      <line x1="40" y1="20" x2="120" y2="90" />
+      <line x1="120" y1="90" x2="200" y2="20" className="spiel-schwach" />
+      <line x1="120" y1="90" x2="160" y2="170" />
+      <text x="92" y="52">α</text>
+      <text x="128" y="140">β</text>
+      <text x="8" y="82">Luft</text>
+      <text x="8" y="108">Glas</text>
+    </svg>
+  ),
+  brewster: (
+    <svg viewBox="0 0 240 180" className="spiel-bild" aria-label="Brewster-Winkel">
+      <rect x="0" y="90" width="240" height="90" className="spiel-glas" />
+      <line x1="120" y1="10" x2="120" y2="170" className="spiel-lot" />
+      <line x1="16" y1="20" x2="120" y2="90" />
+      <line x1="120" y1="90" x2="224" y2="20" className="spiel-schwach" />
+      <line x1="120" y1="90" x2="167" y2="160" />
+      <path d="M134 81 l9 14 l-14 9" className="spiel-recht" />
+      <text x="150" y="100">90°</text>
+      <text x="80" y="50">θ</text>
+    </svg>
+  ),
+};
+
+function EineKachel({ k }: { k: Kachel }) {
+  const [v, setV] = useState(k.versionen.length - 1);
+  // A new version came: it is the one that shows.
+  useEffect(() => setV(k.versionen.length - 1), [k.versionen.length]);
+  return (
+    <article className="spiel-kachel" data-neben={k.neben || undefined} data-verdeckt={k.verdeckt || undefined} aria-hidden={k.verdeckt || undefined}>
+      <header>
+        {k.n && <span className="spiel-kachel-nr">{k.n}</span>}
+        <h3>{k.titel}</h3>
+        {k.versionen.length > 1 && (
+          <span className="spiel-versionen" role="group" aria-label="Version">
+            {k.versionen.map((_, i) => (
+              <button key={i} type="button" aria-pressed={i === v} onClick={() => setV(i)}>
+                {i + 1}
+              </button>
+            ))}
+          </span>
+        )}
+      </header>
+      <div className="spiel-kachel-rumpf">
+        <Markdown text={k.versionen[Math.min(v, k.versionen.length - 1)]} />
+        {k.bild && BILDER[k.bild]}
+      </div>
+    </article>
+  );
+}
+
+/**
+ * The played tiles in place of the board (TutorSeite): a lesson runs from top to bottom, each tile
+ * fills the page; to the right of a tile stands only what belongs beside it.
+ */
+export function SpielKacheln() {
+  useSyncExternalStore(spiel.abonniere, spiel.zustand);
+  const kacheln = spiel.schritt()?.brett?.kacheln ?? [];
+  const ende = useRef<HTMLDivElement>(null);
+  const zahl = kacheln.length;
+  useEffect(() => ende.current?.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "start" }), [zahl]);
+  const reihen: Kachel[][] = [];
+  for (const k of kacheln) k.neben && reihen.length ? reihen[reihen.length - 1].push(k) : reihen.push([k]);
+  return (
+    <div className="spiel-kacheln" ref={ende}>
+      {reihen.map((reihe) => (
+        <div className="spiel-reihe" key={reihe[0].titel}>
+          {reihe.map((k) => (
+            <EineKachel key={k.titel} k={k} />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
@@ -185,11 +277,14 @@ export function SpielWirkung() {
     tutorBrett.setze(schritt.brett ? { art: "brett", brett: SPIEL_BRETT, titel: schritt.brett.titel } : null);
     freiSteuerung.beiGespielt = (text) => spiel.weiter(text);
     freiSteuerung.spiele({ bereit: true, grund: null, budget: null, verlauf: schritt.verlauf, laeuft: false, verbindung: "Durchlauf · gespielt" });
+    // The start window is the real one of the app, not a played copy.
+    const start = schritt.fenster === "start" ? lektionFenster.oeffne({ cortex: null, was: "Polarisation durch Reflexion", seite: "start" }) : null;
     chat.setze({ frage: schritt.frage ? { ...schritt.frage, brett: SPIEL_BRETT } : null, satz: null, spielt: null, weiter: null });
+    return () => void (start && lektionFenster.schliesse(start));
   }, [s]);
   const schritt = spiel.schritt();
   const platz = useStatusPlatz();
-  const TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
+  const TEXT = { laeuft: "wird vorbereitet", bereit: "fertig", wartet: "wartet auf dich" };
   return (
     <>
       {/* The real dots of the header (Statusleiste), played: several things can run at once. */}
@@ -197,13 +292,14 @@ export function SpielWirkung() {
         schritt?.symbole &&
         createPortal(
           schritt.symbole.map((art, i) => (
-            <button key={i} type="button" className="kopf-punkt" data-art={art} title={`${i === 0 ? "Lektion" : "Übung"} ${i + 1} ${TEXT[art]}`}>
-              {i + 1}
+            <button key={i} type="button" className="kopf-punkt spiel-marke" data-art={art}>
+              {i === 0 ? "Lektion" : "Übung"} · {TEXT[art]}
             </button>
           )),
           platz,
         )}
-      {schritt?.fenster && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} />}
+      <SpielInfo />
+      {schritt?.fenster && schritt.fenster !== "start" && <SpielFenster key={`${s?.lauf}${s?.schritt}`} art={schritt.fenster} />}
     </>
   );
 }

@@ -31,16 +31,177 @@
   min-width: 11em;
   text-align: center;
 }
+/* What the step is about, at the foot of the page where the tutor used to stand; folds to its head. */
 .spiel-info {
-  grid-column: 1 / -1;
+  position: fixed;
+  left: 196px;
+  bottom: var(--s3);
+  z-index: var(--z-leiste);
+  width: min(560px, calc(100vw - 720px));
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r2, 8px);
+  background: var(--due);
+  color: var(--paper);
+  font-size: var(--t-sm);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+}
+.spiel-info[data-zu] {
+  width: auto;
+}
+.spiel-info-kopf {
+  all: unset;
+  cursor: pointer;
+  font-weight: 700;
+}
+.spiel-info-kopf:focus-visible {
+  outline: 2px solid currentColor;
+}
+.spiel-info p {
+  margin: var(--s1) 0;
+}
+.spiel-info ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+/* The header dots as marks with their word. */
+.kopf-punkt.spiel-marke {
+  width: auto;
+  padding: 0 var(--s3);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* The played tiles: one column from top to bottom, each tile about as tall as the page. */
+.spiel-kacheln {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: calc(var(--knopf-h) + 2 * var(--s4)) var(--s5) 40vh;
   display: flex;
   flex-direction: column;
+  gap: var(--s4);
+}
+.tutor-whiteboard:has(> .spiel-kacheln) > .wb-werkzeuge {
+  display: none;
+}
+.spiel-reihe {
+  display: flex;
+  gap: var(--s4);
+  align-items: flex-start;
+}
+.spiel-kachel {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: calc(100vh - 19rem);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: var(--r3, 12px);
+  background: var(--sheet);
+  transition: filter 0.4s ease, opacity 0.4s ease;
+  animation: spiel-kommt 0.4s ease;
+}
+@keyframes spiel-kommt {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.spiel-kachel[data-neben] {
+  flex: 0 0 min(320px, 34%);
+  min-height: 0;
+  border-style: dashed;
+}
+/* While the question stands the next tile is there, but not to read: he answers into the blue. */
+.spiel-kachel[data-verdeckt] {
+  min-height: 12rem;
+  filter: blur(7px) saturate(0.4);
+  opacity: 0.55;
+  pointer-events: none;
+  user-select: none;
+}
+.spiel-kachel > header {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+.spiel-kachel h3 {
+  margin: 0;
+  flex: 1;
+  font-size: var(--t-l, 1.25rem);
+}
+.spiel-kachel-nr {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--sheet);
+  font-weight: 700;
+}
+.spiel-versionen {
+  display: flex;
   gap: 2px;
-  padding-top: var(--s1);
-  border-top: 1px solid color-mix(in srgb, var(--paper) 35%, transparent);
-  font-size: var(--t-sm);
-  font-weight: 400;
-  text-align: left;
+}
+.spiel-versionen button {
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+}
+.spiel-versionen button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--sheet);
+  border-color: var(--accent);
+}
+.spiel-kachel-rumpf {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s5);
+  align-items: center;
+  padding: var(--s5);
+  font-size: 1.2rem;
+  line-height: 1.6;
+}
+.spiel-kachel-rumpf:not(:has(> .spiel-bild)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.spiel-bild {
+  width: 100%;
+  max-height: 46vh;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  fill: none;
+}
+.spiel-bild text {
+  fill: var(--ink);
+  stroke: none;
+  font-size: 13px;
+}
+.spiel-bild .spiel-glas {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  stroke: none;
+}
+.spiel-bild .spiel-lot {
+  stroke-dasharray: 4 4;
+  stroke-width: 1;
+  stroke: var(--muted);
+}
+.spiel-bild .spiel-schwach {
+  stroke: var(--muted);
+}
+.spiel-bild .spiel-recht {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spiel-kachel {
+    animation: none;
+    transition: none;
+  }
 }
 .spiel-inhalt {
   padding: var(--s3);

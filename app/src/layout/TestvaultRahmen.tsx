@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { SpielInfo, SpielSteuer } from "../dev/spiel/Spiel";
+import { SpielSteuer } from "../dev/spiel/Spiel";
 import { VariantenLeiste } from "../dev/Variante";
 
 export const TESTVAULT_TAG_KEY = "testvault.tag";
@@ -37,7 +37,6 @@ export function TestvaultRahmen({ test, children }: { test?: boolean; children: 
         <div className="testvault-rechts">
           <SpielSteuer />
         </div>
-        <SpielInfo />
       </div>
       {children}
     </div>
