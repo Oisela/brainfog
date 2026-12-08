@@ -180,6 +180,8 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 14, text: "Fristen: Klick auf einen Tag im Kalender, dann steht darunter das Feld für eine neue Frist an diesem Tag.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-kalender-einzel" },
   { art: "Fix", nr: 16, text: "PDF-Kachel: Markieren, Stift, Radierer und Notiz sind jetzt da und schreiben wie in Dateien ins PDF.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 17, text: "Home: Die Begrüßung ist zurück, als Spruch zur Tageszeit. Beim ersten Mal wird sie mit Cursor geschrieben und bleibt dabei mittig, zwischen oberer Kante und Kette. (Zum Nochmal-Sehen: „Neu starten“.)", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-gruss" },
+  { art: "Fix", nr: 18, text: "Die gelbe Leiste ist ganz rechts, die App hört davor auf (der Griff des Tutors liegt nicht mehr dahinter).", lauf: "Lektion", schritt: "Ankommen", zeig: ".testvault-streifen" },
+  { art: "Fix", nr: 19, text: "Klick auf einen Punkt der Kette: Die Karte hängt direkt unter diesem Punkt und ist mit einer kurzen Linie mit ihm verbunden. So habe ich „Kacheln unter den Symbolen, verbunden“ verstanden.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".lichterkette" },
 ];
 
 /**

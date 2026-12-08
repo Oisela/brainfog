@@ -883,3 +883,9 @@ body > .spiel-plan,
 .spiel-plan {
   z-index: calc(var(--z-schwebend) + 5);
 }
+
+/* 8. 12.: the app ends where the yellow bar begins: what is fixed to the window's edge inside the
+   app (the tutor's tab, the note) now holds to the app's own edge. */
+.testvault-rahmen:has(.reiter-links) > .shell {
+  transform: translate(0);
+}

@@ -287,7 +287,8 @@ export function Lichterkette({
           role="dialog"
           aria-label={g.titel}
           key={g.id}
-          style={{ borderColor: g.farbe }}
+          // Proposal: right below its point and tied to it, laid over what is underneath.
+          style={probe ? { borderColor: g.farbe, left: `clamp(150px, ${(go.x / weite) * 100}%, calc(100% - 150px))`, top: `${((go.y + 44) / hoehe) * 100}%` } : { borderColor: g.farbe }}
         >
           <div className="lk-karte-kopf">
             {g.fach && (

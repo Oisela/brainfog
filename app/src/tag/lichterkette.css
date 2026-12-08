@@ -631,3 +631,21 @@
     opacity: 0;
   }
 }
+
+/* 8. 12.: the card hangs on its point by a short line. */
+.lichterkette[data-probe] .lk-karte {
+  margin: 0;
+  overflow: visible;
+}
+.lichterkette[data-probe] .lk-karte::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 2px;
+  height: 16px;
+  background: currentColor;
+  color: inherit;
+  border-color: inherit;
+  background: var(--rule-stark);
+}
