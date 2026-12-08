@@ -5,7 +5,6 @@ import { Dialog } from "../../design/Dialog";
 import { schreib } from "../../einstellungen/speicher";
 import { useNavigation } from "../../layout/navigation";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
-import { waehleVariante } from "../Variante";
 import { DURCHLAEUFE, SPIEL_BRETT, spiel, type Fenster } from "./spiel";
 import "./spiel.css";
 
@@ -21,11 +20,7 @@ export function SpielLeiste() {
     <div className="spiel-leiste" role="group" aria-label="Durchläufe">
       <span>Durchlauf:</span>
       {Object.keys(DURCHLAEUFE).map((lauf) => (
-        <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => {
-            // The old drawn click-through would lie over the real view.
-            waehleVariante("durchlauf", 0);
-            spiel.setze({ lauf, schritt: 0 });
-          }}>
+        <button key={lauf} type="button" className="varianten-knopf" aria-pressed={s?.lauf === lauf} onClick={() => spiel.setze({ lauf, schritt: 0 })}>
           {lauf}
         </button>
       ))}

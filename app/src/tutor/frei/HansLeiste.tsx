@@ -279,9 +279,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
   const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
   const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt;
-  const zeigeKarte = gross || (karteAuf && hatKarte);
+  // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
+  const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte);
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.
-  const voll = gross || ansicht === "tutor";
+  const voll = gross || spalte || ansicht === "tutor";
   const imVerlauf = zeigeKarte && ansicht === "tutor";
 
   // A key or a budget set in another view shows when the bar comes back; a stale dictation error does not follow across views (0.8, F5, point 6).
