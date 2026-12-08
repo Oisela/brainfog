@@ -315,3 +315,86 @@
 .gf .fix .kl {
   width: 100%;
 }
+
+/* After seeing it in the window (8. 12.): columns reach the bottom, bigger type, pop-ups as a straight
+   two-column sheet (what is asked on the left, the choice on the right) centred over the surface. */
+.gf {
+  font-size: var(--t-m);
+}
+.gf-rm {
+  grid-template-rows: minmax(0, 1fr);
+}
+.gf-tu {
+  gap: var(--s3);
+}
+.gf-tu > p:not(.du) {
+  max-width: 34em;
+}
+.gf .du {
+  color: var(--ink);
+  padding: var(--s2) var(--s3);
+}
+.gf .op {
+  padding: var(--s2) var(--s3);
+}
+.gf .ka {
+  padding: var(--s4);
+}
+.gf .ka h5 {
+  font-size: var(--t-s);
+}
+.gf .pop {
+  left: calc(150px + 5%);
+  right: calc(max(320px, 30%) + 5%);
+  top: 10%;
+  width: auto;
+  max-width: 640px;
+  margin-inline: auto;
+  transform: none;
+  padding: var(--s4) calc(var(--s4) * 1.5);
+  gap: 0;
+}
+.gf .pop > h4 {
+  font-size: 18px;
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--b);
+  margin-bottom: var(--s2);
+}
+.gf .pop > p,
+.gf .pop > .op {
+  margin-top: var(--s2);
+}
+.gf .pop .ze {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--b);
+}
+.gf .pop .ze > .kl {
+  font-size: var(--t-s);
+}
+.gf .chs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.gf .ch {
+  padding: 4px 12px;
+  background: var(--paper);
+}
+.gf .ch.g {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.gf .pop .kn {
+  margin-top: var(--s4);
+  padding: var(--s2) calc(var(--s4) * 1.5);
+}
+.gf .pop.dd {
+  left: 170px;
+  right: auto;
+  width: 320px;
+  margin: 0;
+}

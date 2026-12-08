@@ -18,7 +18,7 @@ const op = (x: string, c = "") => `<div class="op ${c}">${x}</div>`;
 const kl = (x: string) => `<span class="kl">${x}</span>`;
 const du = (x: string) => `<p class="du">${x}</p>`;
 const ze = (l: string, a: string[], g: number) =>
-  `<div class="ze">${kl(l)}${a.map((x, n) => `<span class="ch ${n === g ? "g" : ""}">${x}</span>`).join("")}</div>`;
+  `<div class="ze">${kl(l)}<div class="chs">${a.map((x, n) => `<span class="ch ${n === g ? "g" : ""}">${x}</span>`).join("")}</div></div>`;
 const bau = (x: string) => `<span class="sy"><span class="dr"></span>${x}</span>`;
 const ruf = (x: string) => `<span class="sy ru">● ${x}</span>`;
 
