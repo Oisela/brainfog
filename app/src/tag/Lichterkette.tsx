@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
+import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import "./lichterkette.css";
+
+/** Dev proposal: the kind of a point by its words, as the sign the app uses for it everywhere. */
+const zeichen = (titel: string): SymbolName | null => (/übung|blatt|aufgabe/i.test(titel) ? "aufgaben" : /vorlesung|lektion|kapitel|skript/i.test(titel) ? "buch" : /karte|wiederhol/i.test(titel) ? "kopieren" : null);
+/** „3.1“ out of „Übungsblatt 3.1 rechnen“: the short word under a point. */
+const nummer = (titel: string): string => titel.match(/\d+(\.\d+)?/)?.[0] ?? "";
 
 /** One point of the week: something to get done, or a fixed date (a star). */
 export interface Licht {
@@ -128,9 +134,10 @@ export function Lichterkette({
   const [gespielt, setGespielt] = useState<Record<string, boolean>>({});
   if (roh.length === 0) return null;
   const lichter = probe ? roh.map((l) => (l.id in gespielt ? { ...l, fertig: gespielt[l.id] } : l)) : roh;
-  const je = probe ? Math.max(2, lichter.length) : JE_REIHE;
-  const ort = (i: number) => ortBei(i, je);
-  const stueck = (i: number) => stueckBei(i, je);
+  // Proposal: straight rows, each from left to right; a long line (the year) breaks into rows without the bend.
+  const je = probe ? Math.max(2, Math.min(lichter.length, 9)) : JE_REIHE;
+  const ort = (i: number) => (probe ? { x: RAND + ((i % je) * (B - 2 * RAND)) / (je - 1), y: OBEN + Math.floor(i / je) * REIHE } : ortBei(i, je));
+  const stueck = (i: number) => (probe ? (i % je === 0 ? ` M ${ort(i).x} ${ort(i).y}` : ` L ${ort(i).x} ${ort(i).y}`) : stueckBei(i, je));
   const reihen = Math.ceil(lichter.length / je);
   const hoehe = OBEN + (reihen - 1) * REIHE + 60;
   const an = lichter.filter((l) => l.fertig && !l.fest).length;
@@ -162,11 +169,11 @@ export function Lichterkette({
       {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
       <div className="lk-flaeche" style={{ width: probe ? "min(100%, 620px)" : `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
       <svg viewBox={`0 0 ${B} ${hoehe}`} role="list">
-        <path className="lk-kabel" d={linie(lichter.length, je)} />
+        <path className="lk-kabel" d={probe ? lichter.map((_, i) => (i ? stueck(i) : `M ${ort(0).x} ${ort(0).y}`)).join("") : linie(lichter.length, je)} />
         {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
         {lichter.map((l, i) => {
           const v = lichter[i - 1];
-          if (!v?.fertig || !l.fertig) return null;
+          if (!v?.fertig || !l.fertig || (probe && i % je === 0)) return null;
           const a = ort(i - 1);
           const b = ort(i);
           return (
@@ -227,8 +234,17 @@ export function Lichterkette({
                   <circle className="lk-birne" cx={x} cy={y} r={r} />
                   {l.fertig ? (
                     <polyline className="lk-haken" points={`${x - r * 0.4},${y} ${x - r * 0.1},${y + r * 0.3} ${x + r * 0.42},${y - r * 0.3}`} />
+                  ) : probe && zeichen(l.titel) ? (
+                    <svg className="lk-zeichen" x={x - r * 0.55} y={y - r * 0.55} width={r * 1.1} height={r * 1.1} viewBox="0 0 18 18">
+                      <SymbolBild name={zeichen(l.titel)!} />
+                    </svg>
                   ) : (
                     <circle className="lk-kern" cx={x} cy={y} r={r * 0.3} />
+                  )}
+                  {probe && !l.marke && (
+                    <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
+                      {[l.fach, nummer(l.titel)].filter(Boolean).join(" · ")}
+                    </text>
                   )}
                   {l.marke && (
                     <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
@@ -275,7 +291,7 @@ export function Lichterkette({
             <p className="klein lk-karte-fest">Fixer Termin: {g.fest}</p>
           ) : (
             <div className="lk-karte-knoepfe">
-              {probe ? (
+              {probe && onAbhaken ? (
                 // Played: the tick goes on and off, so he sees the point light up and go dark again.
                 <button type="button" className="primaer" onClick={() => setGespielt({ ...gespielt, [g.id]: !g.fertig })}>
                   {g.fertig ? "Doch nicht" : "Abhaken"}

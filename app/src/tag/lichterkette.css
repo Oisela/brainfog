@@ -433,3 +433,13 @@
   padding: 2px var(--s2);
   font-size: var(--t-xs);
 }
+
+.lk-zeichen {
+  color: var(--muted);
+  pointer-events: none;
+  overflow: visible;
+}
+/* Dev proposal (8. 12.): the question about today's lecture is off Home. */
+.shell:has(> .reiter-links) .heute-vorlesung {
+  display: none;
+}

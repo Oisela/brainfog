@@ -454,6 +454,8 @@ export function HomeHeute({
   api?: TagApi;
   plan?: PlanApi;
 }) {
+  // Dev proposal (8. 12.): the year looks and moves like the week.
+  const probeJahr = useVariante("reiter", 2, ["oben", "links mit Verlauf"]) === 1;
   const nav = useNavigation();
   const [seite, setSeite] = useState<PlanSeiteDaten | null>(null);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
@@ -640,7 +642,7 @@ export function HomeHeute({
                     <h2>Jahresplanung · Kalenderwochen</h2>
                     <p className="klein gedaempft">Grobplanung über alle Wochen bis zu den Prüfungen: grau bis erledigt, danach farbig.</p>
                   </div>
-                  <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" />
+                  <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" probe={probeJahr} />
                   <details className="home-alle">
                     <summary className="klein gedaempft">Als Liste</summary>
                     {kommend.map((w, i) => wocheBlock(w, i))}
