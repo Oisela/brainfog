@@ -399,7 +399,7 @@
   top: 50%;
   left: 0;
   z-index: var(--z-leiste);
-  width: 16px;
+  width: 1.5rem; /* 24 px at least: the smallest hit area of the geometry check */
   height: 56px;
   border: 1px solid var(--rule);
   border-left: 0;
