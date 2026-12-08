@@ -538,3 +538,8 @@
 .kopf-wieder[aria-pressed="true"] {
   color: var(--accent);
 }
+/* 8. 12. night: the coach lives in every Markdown file of Dateien; the place "Schreiben" of its own
+   leaves the header in this proposal (the view stays built: assignment and "Üben" still live there). */
+.shell:has(> .reiter-links) .kopf-orte button[aria-label="Schreiben"] {
+  display: none;
+}
