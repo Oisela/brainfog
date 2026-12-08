@@ -2490,6 +2490,40 @@ fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
     let s = blatt::zum_brett(&v, brett).unwrap().unwrap();
     assert!(zeilen(&s).iter().all(|(zu, _)| !zu));
     assert!(aufdecken(&v, sheet.id, um()).is_err());
+    // T6n: they go through it as a block on the sheet's tile, one step per line with the pointer;
+    // the numbers are the lines of task 2, counted by the code over the whole sheet.
+    let st = crate::bretter::lesen(&v, brett).unwrap();
+    let kachel = st
+        .elemente
+        .iter()
+        .find(|l| l.element["art"] == "loesungsblatt")
+        .map(|l| l.element["id"].as_str().unwrap().to_string())
+        .expect("the sheet lies on the board");
+    let alle: Vec<crate::Id> = s
+        .abschnitte
+        .iter()
+        .flat_map(|a| a.zeilen.iter().map(|z| z.id))
+        .collect();
+    let erste = s
+        .abschnitte
+        .iter()
+        .find(|a| a.aufgabe.as_deref() == Some("2"))
+        .and_then(|a| a.zeilen.first())
+        .map(|z| alle.iter().position(|id| *id == z.id).unwrap())
+        .unwrap();
+    assert!(
+        a.contains(&format!("`kachel` „{kachel}“"))
+            && a.contains(&format!("der Reihe nach {erste}"))
+            && a.contains("`zeiger` `farbe`"),
+        "{a}"
+    );
+    let stelle = crate::bretter::block::Stelle {
+        kachel,
+        zeile: Some(erste),
+        marke: None,
+        punkt: None,
+    };
+    crate::bretter::block::pruefe_stelle(&st, "zeiger", &stelle).unwrap();
 }
 
 /// UE6 (test 5 Dec): the whole task is laid from frames the program computed from the sheet, and
