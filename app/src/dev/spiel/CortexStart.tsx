@@ -32,6 +32,7 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
   const [jahre, setJahre] = useState<Record<string, string>>({});
   const [nurAufgaben, setNurAufgaben] = useState<Record<string, string>>({});
   const [anmerkung, setAnmerkung] = useState<Record<string, string>>({});
+  const [profName, setProfName] = useState<Record<string, string>>({});
   const alte = dateien.filter((d) => alteNamen.includes(d.name));
   const [vonWem, setVonWem] = useState<Record<string, string>>(() => Object.fromEntries(alte.map((d, i) => [d.name, i === 0 ? "gleicher Prof" : "weiß nicht"])));
   const [wichtig, setWichtig] = useState(() => dateien.filter((d) => d.art !== "folien").map((d) => d.name));
@@ -162,6 +163,7 @@ export function CortexStart({ name, dateien, onZu, start = 0 }: { name: string; 
                 </span>
                 {chips(["gleicher Prof", "anderer Prof", "weiß nicht"], vonWem[d.name] ?? "weiß nicht", (w) => setVonWem({ ...vonWem, [d.name]: w }))}
                 <span className="cortex-start-genauer">
+                  <input aria-label={`Prof von ${d.name}`} placeholder="Prof" value={profName[d.name] ?? (vonWem[d.name] === "gleicher Prof" ? pruefer : "")} onChange={(e) => setProfName({ ...profName, [d.name]: e.target.value })} />
                   <input aria-label={`Nur diese Aufgaben aus ${d.name}`} placeholder="alle Aufgaben, oder z. B. 2, 4" value={nurAufgaben[d.name] ?? ""} onChange={(e) => setNurAufgaben({ ...nurAufgaben, [d.name]: e.target.value })} />
                   <input aria-label={`Anmerkung zu ${d.name}`} placeholder="Anmerkung, z. B. anderer Stil" value={anmerkung[d.name] ?? ""} onChange={(e) => setAnmerkung({ ...anmerkung, [d.name]: e.target.value })} />
                 </span>
