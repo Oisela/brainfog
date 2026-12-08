@@ -776,7 +776,7 @@ details[open] > summary > .spiel-pfeil {
 .testvault-rahmen:has(.reiter-links) {
   flex-direction: row-reverse;
 }
-.testvault-rahmen:has(.reiter-links) > .shell {
+.testvault-rahmen:has(.reiter-links) > :is(.shell, .mit-baendern) {
   min-width: 0;
 }
 .testvault-rahmen:has(.reiter-links) > .testvault-streifen {
@@ -886,7 +886,7 @@ body > .spiel-plan,
 
 /* 8. 12.: the app ends where the yellow bar begins: what is fixed to the window's edge inside the
    app (the tutor's tab, the note) now holds to the app's own edge. */
-.testvault-rahmen:has(.reiter-links) > .shell {
+.testvault-rahmen:has(.reiter-links) > :is(.shell, .mit-baendern) {
   transform: translate(0);
 }
 
