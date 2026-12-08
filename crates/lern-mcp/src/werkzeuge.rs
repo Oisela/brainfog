@@ -116,14 +116,28 @@ impl Werkzeuge {
         fach: Option<&str>,
     ) -> ToolResult {
         let anzahl = anzahl.unwrap_or(STANDARD_ANZAHL).clamp(1, MAX_ANZAHL);
-        let hits = self.with_index(|idx| idx.search(text, anzahl))?;
+        let hauptskriptum = fach
+            .and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten())
+            .and_then(|quelle| pdf::fund(&self.vault, &quelle).ok().flatten())
+            .map(|fund| pdftext::index_pfad(&fund.quelle));
+        let (haupttreffer, mut hits) = self.with_index(|idx| {
+            let haupttreffer = match hauptskriptum.as_deref() {
+                Some(pfad) => idx.search_at(text, 1, Some(pfad))?,
+                None => Vec::new(),
+            };
+            Ok((haupttreffer, idx.search(text, anzahl)?))
+        })?;
         let zurueck = self.zurueckgehalten()?;
         let pdfs =
             steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
+        let haupttreffer = self.pdf_treffer(haupttreffer, text, fach)?;
+        if !haupttreffer.is_empty() {
+            hits.retain(|hit| Some(hit.pfad.as_str()) != hauptskriptum.as_deref());
+        }
         let (pdf_hits, hits): (Vec<_>, Vec<_>) = hits
             .into_iter()
             .partition(|h| h.typ.as_deref() == Some("pdf"));
-        let mut treffer: Vec<Value> = hits
+        let dokumente = hits
             .into_iter()
             // The snippet of an exam kept back for the mock exam would give it away.
             .filter(|h| h.typ.as_deref() != Some("pruefung") || !self.verdeckt(&h.pfad))
@@ -138,11 +152,13 @@ impl Werkzeuge {
                     "titel": h.titel,
                     "ausschnitt": h.ausschnitt,
                 })
-            })
-            .collect();
+            });
+        let mut treffer = haupttreffer;
+        treffer.extend(dokumente);
         if !pdf_hits.is_empty() {
             treffer.extend(self.pdf_treffer(pdf_hits, text, fach)?);
         }
+        treffer.truncate(anzahl);
         if treffer.is_empty() {
             // A file the learner means may lie in a folder the app does not read (PDF-ORDNER-MEHRERE).
             return pretty(&json!({
@@ -189,6 +205,9 @@ impl Werkzeuge {
         suche: &str,
         fach: Option<&str>,
     ) -> ToolResult<Vec<Value>> {
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
         let verdeckt =
             steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
         let da: BTreeSet<String> = pdf::namen(&self.vault)
@@ -509,6 +528,70 @@ mod tests {
             ["Optik/Hauptskript.pdf", "Optik/Folien.pdf"],
             "{t}"
         );
+    }
+
+    #[test]
+    fn the_configured_main_script_is_searched_before_the_result_limit() {
+        use lern_core::objekte::{self, Typ};
+
+        use crate::bauen::Art;
+        use crate::schreiben::{Wunsch, Ziel};
+
+        let (_d, w) = setup();
+        let drive = tempfile::tempdir().unwrap();
+        let fach = objekte::create(&w.vault, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let datei = fach.path;
+        let text = fs::read_to_string(&datei).unwrap();
+        let neu = text.replacen("\n---\n", "\nhauptskriptum: Optik/Kurs.pdf\n---\n", 1);
+        let antwort = w
+            .text_schreiben(
+                Art::Fach,
+                Ziel::Vault,
+                &neu,
+                &Wunsch {
+                    aendern: true,
+                    stand: Some(bruecke::stand(text.as_bytes())),
+                    ..Wunsch::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            fs::read_to_string(datei)
+                .unwrap()
+                .contains("hauptskriptum:"),
+            "{antwort}"
+        );
+        fs::create_dir(drive.path().join("Optik")).unwrap();
+        pdf::ordner_hinzufuegen(&w.vault, drive.path()).unwrap();
+
+        for (quelle, text) in [
+            ("Optik/Kurs.pdf", "Wandernde Strahlen und Interferenz"),
+            ("Interferenz.pdf", "Interferenz und Beugung"),
+        ] {
+            fs::write(drive.path().join(quelle), "pdf").unwrap();
+            pdftext::ablegen(
+                &w.vault,
+                quelle,
+                &[quelltext::SeitenText {
+                    seite: 1,
+                    text: text.into(),
+                }],
+            )
+            .unwrap();
+        }
+
+        let quelle = |suchwort| {
+            parse(&w.suche_im_fach(suchwort, Some(1), Some(&fach_id)).unwrap())["treffer"][0]
+                ["quelle"]
+                .clone()
+        };
+        assert_eq!(
+            parse(&w.suche("Interferenz", Some(1)).unwrap())["treffer"][0]["quelle"],
+            "Interferenz.pdf"
+        );
+        assert_eq!(quelle("Interferenz"), "Optik/Kurs.pdf");
+        assert_eq!(quelle("Beugung"), "Interferenz.pdf");
     }
 
     #[test]

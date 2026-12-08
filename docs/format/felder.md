@@ -20,6 +20,7 @@ Stand 6. 11. (FELDREGELN-KERN). Die Regeln stehen einmal im Kern, in `crates/ler
 | `uebung_zweck` | `verstehen` oder `koennen` (0.8.21, siehe [Format Fach](fach.md#schalter-am-fach-und-je-blatt-notation-0821-g2b)) | `fachformat::uebung_zweck` |
 | `notation` | `skriptum` oder `eigen` (0.8.21, ebenda) | `fachformat::schreibweise` |
 | `form` | `{art, dauer, punkte, text}`, jedes Teil optional: `art` schriftlich oder muendlich, `dauer` ganze Minuten > 0, `punkte` > 0, `text` eine Zeile bis 200 Zeichen | `fachformat::form` |
+| `hauptskriptum` | relativer PDF-Pfad nach `pdf::gueltige_quelle` (`.pdf`, nicht `.original.pdf`, kein `\`, `:`, versteckter Teil oder `..`) | `quellenrang::hauptskriptum` |
 
 „Pausiert“ ist kein Feld am Fach, sondern ein Log-Eintrag (`fach_pausiert`, `fach_fortgesetzt`, siehe [Plan](plan.md#fach-pausieren)). Die Brücke darf ein Fach pausieren und fortsetzen; sie schreibt dafür die Zeile, nicht `fach.md`.
 

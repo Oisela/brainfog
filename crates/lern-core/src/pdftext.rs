@@ -44,8 +44,13 @@ fn ordner(vault: &Vault) -> PathBuf {
 
 /// The text file of a quelle. Hashed, so a path with folders makes one flat file name.
 fn datei(vault: &Vault, quelle: &str) -> PathBuf {
+    vault.root().join(index_pfad(quelle))
+}
+
+/// Vault-relative index path of a PDF source, with forward slashes on every platform.
+pub fn index_pfad(quelle: &str) -> String {
     let hash = format!("{:x}", Sha256::digest(quelle.as_bytes()));
-    ordner(vault).join(format!("{}.jsonl", &hash[..32]))
+    format!("{LOCAL_DIR}/{ORDNER}/{}.jsonl", &hash[..32])
 }
 
 /// Is `rel` (relative to the vault, with `/`) one of these text files? For the search index.

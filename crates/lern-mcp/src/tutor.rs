@@ -496,7 +496,7 @@ impl TutorKasten {
                 "seite": seite,
                 "rechts_geoeffnet": offen,
                 "schon_offen": schon,
-                "hinweis": "Die beste Stelle (Skript vor Folien vor dem Rest) ist schon rechts offen. Sag in einem Satz, wo sie steht; öffne sie nicht noch einmal.",
+                "hinweis": "Die beste Stelle steht in `fundstelle`. Nenne sie bei der Erklärung, ohne Zwischenmeldung zur Suche. Ist sie rechts offen, öffne sie nicht noch einmal.",
             });
         }
         pretty(&antwort)

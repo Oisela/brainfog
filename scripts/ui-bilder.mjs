@@ -235,16 +235,20 @@ async function durchgang(thema) {
       // A note at a place in the PDF (0.6, P2): set once, later runs open the one that is there.
       await js(`if (document.querySelector('.pdf-notiz-marke')) { document.querySelector('.pdf-notiz-marke').click(); return; }
         [...document.querySelectorAll('.pdf-leiste button')].find((b) => (b.getAttribute("aria-label") ?? b.textContent).startsWith("Notiz")).click();`);
-      await pause(300);
-      await js(`const feld = () => document.querySelector('.pdf-notiz textarea');
-        if (!document.querySelector('.pdf-notiz-flaeche')) return;
-        document.querySelector('.pdf-notiz-flaeche').click();
-        setTimeout(() => {
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(feld(), "Hier ist der Brewster-Winkel wichtig.");
-          feld().dispatchEvent(new Event("input", { bubbles: true }));
-          setTimeout(() => feld().form.requestSubmit(), 100);
-        }, 200);`);
-      await pause(1500);
+      await warte(`document.querySelector('.pdf-notiz-marke') || document.querySelector('.pdf-notiz-flaeche')`, "PDF-Notiz bereit");
+      if (await js(`return !!document.querySelector('.pdf-notiz-flaeche');`)) {
+        await js(`document.querySelector('.pdf-notiz-flaeche').click();`);
+        await warte(`document.querySelector('.pdf-notiz textarea')`, "PDF-Notiz-Feld");
+        await js(`const feld = document.querySelector('.pdf-notiz textarea');
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(feld, "Hier ist der Brewster-Winkel wichtig.");
+          feld.dispatchEvent(new Event("input", { bubbles: true }));`);
+        await warte(`document.querySelector('.pdf-notiz button[type="submit"]:not(:disabled)')`, "PDF-Notiz-Speichern");
+        await js(`document.querySelector('.pdf-notiz button[type="submit"]').click();`);
+      }
+      await warte(
+        `document.querySelector('.pdf-notiz-marke') && document.querySelector('.pdf-notiz-text[role="note"]') && !document.querySelector('.pdf-notiz textarea')`,
+        "PDF-Notiz geöffnet",
+      );
       await bild(n("7c2-tutor-pdf-notiz"), "tutor-pdf", breite, thema);
       await js(`document.querySelector('.pdf-notiz-marke')?.click();`);
       await js(`document.querySelector('button[aria-label="Nach links"]').click();`);

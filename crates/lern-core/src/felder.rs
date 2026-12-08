@@ -103,6 +103,14 @@ fn fach_verweis(vault: &Vault, doc: &Document, f: &mut Befunde) {
 /// `fach.md`: `kurz`, `datum`, `start`, `ects`, `formelsammlung`, `notenschluessel`.
 pub fn fach_pruefen(vault: &Vault, doc: &Document, text: &str) -> Vec<Feldfehler> {
     let mut f = Befunde::neu(text);
+    if gesetzt(doc, "hauptskriptum")
+        .is_some_and(|wert| !wert.as_str().is_some_and(crate::pdf::gueltige_quelle))
+    {
+        f.push(
+            "hauptskriptum",
+            "`hauptskriptum` ist der relative Pfad zu einer PDF, z. B. `Optik/Kurs.pdf`",
+        );
+    }
     if let Some(wert) = gesetzt(doc, "kurz") {
         let kurz = wert.as_str().map(str::trim).unwrap_or_default();
         let n = kurz.chars().count();

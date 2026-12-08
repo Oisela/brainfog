@@ -2,6 +2,10 @@
 
 Format aus 0.8.20, G2 (Code: `lern_core::fachformat`, Setzer in `lern_core::bearbeiten`), gebaut auf G1 ([Plan](plan.md)). Die Fach-Seite baut darauf in F1 (Themen als Blöcke), F2 (Reiter „Prüfung“) und F3 (Karten). Additiv, keine Versionserhöhung: Ältere Versionen kennen die neuen Felder und Zeilen nicht und lassen sie liegen.
 
+## Hauptskriptum für die Suche
+
+`hauptskriptum` in `fach.md` nennt optional genau eine PDF, beispielsweise `hauptskriptum: Optik/Kurs.pdf`. Der Pfad ist relativ zum PDF-Ordner wie bei `zeige_pdf`. `fach_schreiben` kann das Feld setzen oder entfernen. Die PDF darf auf einem anderen Gerät liegen. Bei der Suche mit diesem Fach kommt ein passender Texttreffer aus der PDF zuerst. Fehlt er, gilt die normale [Rangfolge der Quellen](leseplan.md#rangfolge-der-quellen-qp1). Für ältere Fächer ohne Feld gilt diese Rangfolge ebenfalls.
+
 ## Art einer Aufgabe: verstehen oder können
 
 der Nutzer unterscheidet zwei Arten von Aufgaben (Testpunkt 21): solche, die er **einmal durchgeht, um Verständnis zu gewinnen**, und solche, die er **für die Prüfung allein können muss**. Eigene Aufgabentypen gibt es nicht.
