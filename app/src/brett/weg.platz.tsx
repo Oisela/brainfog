@@ -83,6 +83,21 @@ export function wegPunkte(
   });
 }
 
+/**
+ * T6l: a placeholder that a laid tile covers by at least half is not drawn: its title would lie
+ * on the filled tile (the core keeps the room by the plan, the tile may lie there already).
+ */
+export function bedeckt(k: Kiste, kisten: Iterable<Kiste>): boolean {
+  const flaeche = k.b * k.h;
+  if (flaeche <= 0) return false;
+  for (const o of kisten) {
+    const b = Math.min(k.x + k.b, o.x + o.b) - Math.max(k.x, o.x);
+    const h = Math.min(k.y + k.h, o.y + o.h) - Math.max(k.y, o.y);
+    if (b > 0 && h > 0 && b * h >= flaeche / 2) return true;
+  }
+  return false;
+}
+
 /** „Skriptum S. 41“: the place in the script in a few words. */
 export const skriptZeile = (q: Quelle): string | null =>
   q.seite
@@ -114,6 +129,8 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
             Von hier weiter
           </button>
         )}
+        {/* T6l: in the menu row, not below the tile's left corner, where the next tile's number sits. */}
+        {skript(p)}
         <button
           type="button"
           onClick={() => {
@@ -136,6 +153,16 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
         )}
         {fehler?.nummer === p.nummer && <span className="gedaempft klein">{fehler.text}</span>}
       </div>
+    );
+  };
+  const skript = (p: Punkt) => {
+    const zeile = p.quelle && skriptZeile(p.quelle);
+    return (
+      zeile && (
+        <button type="button" className="weg-skript" onClick={() => void zeigeBlockQuelle(p.quelle!)}>
+          {zeile}
+        </button>
+      )
     );
   };
   const punkte = wegPunkte(uebung ? (plan.theorie ?? []) : plan.schritte, kisten, uebung ? [] : plan.zwischen);
@@ -161,10 +188,9 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
       </svg>
       {punkte.map((p) => {
         const { x, y, b, h } = p.kiste;
-        const zeile = p.quelle && skriptZeile(p.quelle);
         return (
           <div key={p.nummer}>
-            {!p.liegt && (
+            {!p.liegt && !bedeckt(p.kiste, kisten.values()) && (
               <div
                 className="weg-platzhalter"
                 style={{ left: x, top: y, width: b, height: h }}
@@ -196,15 +222,10 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
               </span>
             )}
             {p.liegt && !uebung && menue(p)}
-            {p.liegt && zeile && (
-              <button
-                type="button"
-                className="weg-skript"
-                style={{ left: x, top: y + h + 4 }}
-                onClick={() => void zeigeBlockQuelle(p.quelle!)}
-              >
-                {zeile}
-              </button>
+            {p.liegt && uebung && (
+              <div className="weg-unten" style={{ left: x, top: y + h + 4 }}>
+                {skript(p)}
+              </div>
             )}
           </div>
         );
