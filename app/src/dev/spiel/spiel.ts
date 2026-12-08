@@ -172,13 +172,14 @@ export const MERKER: Merker[] = [
   { art: "Fix", nr: 6, text: "Nachprüfen: Haken und Kreuz stehen beide rechts, grün und rot. Der Knopf ist unten rechts.", lauf: "Lektion", schritt: "Messen" },
   { art: "Fix", nr: 7, text: "Nach Kachel 2 geht es mit Kachel 3 weiter, erst danach kommt der Abschluss.", lauf: "Lektion", schritt: "Weitere Kacheln", zeig: ".spiel-reihe:last-child" },
   { art: "Fix", nr: 10, text: "Jahresplanung, Cortex-Kacheln neu: je Cortex eine Kachel, darin die Stücke in der geplanten Reihenfolge als verbundene Linie. Jedes Stück ist das Symbol seiner Art im Kreis, die Nummer darunter, die Farbe zeigt den Stand.", lauf: "Lektion", schritt: "Ankommen", klick: JAHR, zeig: ".cortex-kacheln" },
-  { art: "Fix", nr: 12, text: "Karten am Schluss: kleine eckige Haken wie überall. Die aufgeklappte Karte ist eingerückt.", lauf: "Lektion", schritt: "Abschluss", zeig: ".spiel-fenster .spiel-mehr" },
   { art: "Fix", nr: 13, text: "PDF-Kachel: dieselbe Leiste wie in Dateien. Klick auf die Prozentzahl geht zurück auf 100 %.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 14, text: "Fristen: Klick auf einen Tag im Kalender, dann steht darunter das Feld für eine neue Frist an diesem Tag.", lauf: "Lektion", schritt: "Ankommen", zeig: ".home-kalender-einzel" },
   { art: "Fix", nr: 16, text: "PDF-Kachel: Markieren, Stift, Radierer und Notiz sind jetzt da und schreiben wie in Dateien ins PDF.", lauf: "Übung", schritt: "Im Skriptum lesen", zeig: ".spiel-pdf .pdf-leiste" },
   { art: "Fix", nr: 17, text: "Begrüßung: Dieser Knopf lässt sie noch einmal schreiben (ein Klick auf den Spruch auch). Der Cursor steht beim Schreiben still, blinkt danach ein paar Mal und verschwindet.", lauf: "Lektion", schritt: "Ankommen", klick: ".home-gruss", zeig: ".home-gruss" },
   { art: "Fix", nr: 18, text: "Die gelbe Leiste ist ganz rechts, die App hört davor auf (der Griff des Tutors liegt nicht mehr dahinter).", lauf: "Lektion", schritt: "Ankommen", zeig: ".testvault-streifen" },
   { art: "Fix", nr: 21, text: "Leiste links zugeklappt: Bau, Einstellungen und Feedback stehen oben im Kopf, jetzt wirklich nur als Symbole. Der Name kommt beim Darüberfahren.", lauf: "Lektion", schritt: "Ankommen", zeig: ".kopf-orte[aria-label=\"Werkstatt\"]" },
+  { art: "Fix", nr: 23, text: "Fenster am Ende der Lektion nach deinem Bild: Kopf mit Ort und „2/3 sitzen“, Kachel-Rückblick, Karten zum Ankreuzen mit „Alle auswählen“, „Im Cortex geändert“ als Kacheln, unten „Morgen …“ mit „Zur Übersicht“ und „Weiter“.", lauf: "Lektion", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
+  { art: "Fix", nr: 24, text: "Dasselbe Fenster am Ende der Übung, mit Aufgaben-Rückblick statt Kacheln.", lauf: "Übung", schritt: "Abschluss", zeig: ".spiel-fenster.ende" },
 ];
 
 /**

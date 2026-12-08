@@ -519,88 +519,130 @@ function SpielFenster({ art, zu, setZu }: { art: Fenster; zu: boolean; setZu: (z
       </>,
       "Los",
     );
-  const lektion = art === "abschluss-lektion";
-  return rahmen(
-    lektion ? "Lektion fertig · Polarisation durch Reflexion" : "Übung fertig · Blatt 7, Aufgabe 3",
-    <>
-      <ul className="spiel-liste">
-        {lektion ? (
-          <>
-            <Zeile gut name="1 · Snellius" was="sitzt" />
-            <Zeile gut={false} name="2 · Brewster-Winkel" was="3 Versionen gebraucht, kommt morgen wieder" />
-            <Zeile gut name="3 · Polarisation" was="sitzt" />
-          </>
-        ) : (
-          <>
-            <Zeile gut name="3a" was="allein gelöst" />
-            <Zeile gut={false} name="3b" was="Schritt 3 mit Hilfe" />
-            <Zeile gut name="3c" was="allein gelöst" />
-          </>
-        )}
-      </ul>
-      <details className="spiel-mehr" open>
-        <summary>
-          <SymbolBild name="kopieren" /> {lektion ? 3 : 1} {lektion ? "Karten" : "Karte"} vorgeschlagen · {nimm.length} gewählt
-        </summary>
-        {/* Nothing is made by itself: he opens a card, sees it as it will be, and takes it or not. */}
-        <ul className="spiel-liste">
-          {(lektion
-            ? [
-                ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Der Dipol im Glas schwingt genau in Richtung des Reflexes, und in seine eigene Achse strahlt er nicht."],
-                ["Wie hängen θ_B und β zusammen?", "Reflektierter und gebrochener Strahl stehen senkrecht: θ_B + β = 90°."],
-                ["Was macht ein Polfilter mit einem Reflex auf Wasser?", "Der Reflex ist nahe dem Brewster-Winkel fast ganz polarisiert, der Filter quer dazu nimmt ihn weg."],
-              ]
-            : [["Senkrecht und parallel unterscheiden", "Senkrecht: E-Feld quer zur Einfallsebene. Parallel: E-Feld in der Einfallsebene."]]
-          ).map(([vorn, hinten]) => (
-            <li key={vorn} className="spiel-karte" data-nimm={nimm.includes(vorn) ? "" : undefined}>
-              <span className="spiel-karte-kopf">
-                <button type="button" className="spiel-karte-haken" role="checkbox" aria-checked={nimm.includes(vorn)} aria-label={`Karte anlegen: ${vorn}`} onClick={() => setNimm(nimm.includes(vorn) ? nimm.filter((n) => n !== vorn) : [...nimm, vorn])}>
-                  {nimm.includes(vorn) ? "✓" : ""}
-                </button>
-                <button type="button" className="spiel-karte-text" aria-expanded={auf === vorn} title="Karte ansehen" onClick={() => setAuf(auf === vorn ? null : vorn)}>
-                  {vorn}
-                </button>
-              </span>
-              {auf === vorn && (
-                <div className="spiel-karte-ganz">
-                  <p className="spiel-karte-seite">{vorn}</p>
-                  <p className="spiel-karte-seite">{hinten}</p>
-                </div>
-              )}
+  // The end of a lesson or an exercise, after his design of 8. 12.: a look back at the tiles, the
+  // cards he may take, what changed in the Cortex, and what comes tomorrow.
+  const e = art === "abschluss-lektion" ? ENDE.lektion : ENDE.uebung;
+  const sitzen = e.teile.filter((t) => t.gut).length;
+  return (
+    <Dialog className="lektion-fenster spiel-fenster ende" label={e.titel} onSchliessen={() => setZu(true)} portal>
+      <header className="ende-kopf">
+        <div>
+          <p className="ende-marke">
+            <span>{e.ort}</span> {sitzen}/{e.teile.length} {e.sitzt}
+          </p>
+          <h2>{e.titel}</h2>
+        </div>
+        <button type="button" className="ende-zu" aria-label="Schließen" title="Schließen" onClick={() => setZu(true)}>
+          <SymbolBild name="schliessen" />
+        </button>
+      </header>
+      <section className="ende-teil">
+        <h3>
+          {e.rueckblick} <small>{e.teile.length} Abschnitte</small>
+        </h3>
+        <ul className="ende-reihe">
+          {e.teile.map((t) => (
+            <li key={t.name} className="ende-kachel" data-gut={t.gut ? "" : undefined}>
+              <strong>{t.name}</strong>
+              <i aria-hidden="true">{t.gut ? "✓" : "◐"}</i>
+              {t.gut ? <span className="ende-pille">{t.was}</span> : <span className="ende-klein">{t.was}</span>}
             </li>
           ))}
         </ul>
-      </details>
-      <details className="spiel-mehr" open>
-        <summary>
+      </section>
+      <section className="ende-teil">
+        <h3>
+          <SymbolBild name="kopieren" /> {e.karten.length} {e.karten.length === 1 ? "Karte" : "Karten"} vorgeschlagen <code>{nimm.length} gewählt</code>
+          <button type="button" className="ende-alle" onClick={() => setNimm(nimm.length === e.karten.length ? [] : e.karten.map(([v]) => v))}>
+            {nimm.length === e.karten.length ? "Keine auswählen" : "Alle auswählen"}
+          </button>
+        </h3>
+        {/* Nothing is made by itself: he ticks the ones he wants; a click on the text shows the whole card. */}
+        <ul className="ende-karten">
+          {e.karten.map(([vorn, hinten]) => (
+            <li key={vorn} data-nimm={nimm.includes(vorn) ? "" : undefined}>
+              <button type="button" className="ende-haken" role="checkbox" aria-checked={nimm.includes(vorn)} aria-label={`Karte anlegen: ${vorn}`} onClick={() => setNimm(nimm.includes(vorn) ? nimm.filter((n) => n !== vorn) : [...nimm, vorn])} />
+              <button type="button" className="ende-karte-text" aria-expanded={auf === vorn} title="Karte ansehen" onClick={() => setAuf(auf === vorn ? null : vorn)}>
+                {vorn}
+              </button>
+              {auf === vorn && <p className="ende-rueck">{hinten}</p>}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="ende-teil">
+        <h3>
           <SymbolBild name="gehirn" /> Im Cortex geändert
-        </summary>
-        <ul className="spiel-liste spiel-cortex">
-          {(lektion
-            ? [
-                ["Snellius", "wieder sicher", "gut"],
-                ["Brewster-Winkel", "neu, noch wackelig", "offen"],
-                ["Tangens", "nebenbei aufgefrischt", "gut"],
-              ]
-            : [
-                ["Fresnel-Formeln", "anwenden geht, Schritt 3 wackelt", "offen"],
-                ["Snellius", "sicher", "gut"],
-              ]
-          ).map(([name, was, art]) => (
-            <li key={name}>
-              <span className={art === "gut" ? "spiel-gut" : "spiel-offen"}>●</span> <strong>{name}</strong> <span className="gedaempft">{was}</span>
+        </h3>
+        <ul className="ende-reihe">
+          {e.cortex.map(([name, was, gut]) => (
+            <li key={name} className="ende-knoten" data-gut={gut ? "" : undefined}>
+              <i aria-hidden="true" />
+              <strong>{name}</strong>
+              <span>{was}</span>
             </li>
           ))}
         </ul>
-        <p className="spiel-kette">{lektion ? "Snellius → Brewster-Winkel → Polarisation" : "Snellius → Fresnel-Formeln → Reflexionsgrad"}</p>
-      </details>
-      <p className="spiel-morgen">
-        <SymbolBild name="uhr" /> {lektion ? "Morgen: Kachel 2 kurz wieder hochholen (3 Minuten)" : "Morgen: Schritt 3 noch einmal allein rechnen"}
-      </p>
-    </>,
-    "Eintragen",
+        <p className="ende-kette">{e.kette.join("  →  ")}</p>
+      </section>
+      <footer className="ende-fuss">
+        <p>
+          <SymbolBild name="uhr" /> {e.morgen}
+        </p>
+        <button type="button" onClick={() => melde("Hier ginge es zur Übersicht: das ganze Whiteboard dieser Sitzung.")}>
+          Zur Übersicht
+        </button>
+        <button type="button" className="primaer" onClick={weiter}>
+          Weiter
+        </button>
+      </footer>
+    </Dialog>
   );
 }
+
+const ENDE = {
+  lektion: {
+    ort: "Optik · 3.2",
+    sitzt: "sitzen",
+    titel: "Lektion fertig · Polarisation durch Reflexion",
+    rueckblick: "Kachel-Rückblick",
+    teile: [
+      { name: "1 · Snellius", gut: true, was: "Sitzt" },
+      { name: "2 · Brewster-Winkel", gut: false, was: "3 Versionen gebraucht · kommt morgen wieder" },
+      { name: "3 · Polarisation", gut: true, was: "Sitzt" },
+    ],
+    karten: [
+      ["Warum fehlt beim Brewster-Winkel der parallele Anteil?", "Der Dipol im Glas schwingt genau in Richtung des Reflexes, und in seine eigene Achse strahlt er nicht."],
+      ["Wie hängen θ_B und β zusammen?", "Reflektierter und gebrochener Strahl stehen senkrecht: θ_B + β = 90°."],
+      ["Was macht ein Polfilter mit einem Reflex auf Wasser?", "Der Reflex ist nahe dem Brewster-Winkel fast ganz polarisiert, der Filter quer dazu nimmt ihn weg."],
+    ],
+    cortex: [
+      ["Snellius", "wieder sicher", true],
+      ["Brewster-Winkel", "neu, noch wackelig", false],
+      ["Tangens", "nebenbei aufgefrischt", true],
+    ] as [string, string, boolean][],
+    kette: ["Snellius", "Brewster-Winkel", "Polarisation"],
+    morgen: "Morgen: Kachel 2 kurz wieder hochholen (3 Minuten)",
+  },
+  uebung: {
+    ort: "Optik · Blatt 7",
+    sitzt: "allein",
+    titel: "Übung fertig · Aufgabe 3",
+    rueckblick: "Aufgaben-Rückblick",
+    teile: [
+      { name: "3a", gut: true, was: "Allein gelöst" },
+      { name: "3b", gut: false, was: "Schritt 3 mit Hilfe · morgen noch einmal allein" },
+      { name: "3c", gut: true, was: "Allein gelöst" },
+    ],
+    karten: [["Senkrecht und parallel unterscheiden", "Senkrecht: E-Feld quer zur Einfallsebene. Parallel: E-Feld in der Einfallsebene."]],
+    cortex: [
+      ["Fresnel-Formeln", "anwenden geht, Schritt 3 wackelt", false],
+      ["Snellius", "sicher", true],
+    ] as [string, string, boolean][],
+    kette: ["Snellius", "Fresnel-Formeln", "Reflexionsgrad"],
+    morgen: "Morgen: Schritt 3 noch einmal allein rechnen",
+  },
+};
 
 // For him to see all three kinds of mark at any step (8. 12.): what a step lacks stands here as a sample.
 const MUSTER: NonNullable<Schritt["symbole"]> = [
