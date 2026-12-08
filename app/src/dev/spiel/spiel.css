@@ -889,3 +889,9 @@ body > .spiel-plan,
 .testvault-rahmen:has(.reiter-links) > .shell {
   transform: translate(0);
 }
+
+.spiel-plan .spiel-plan-los {
+  align-self: flex-end;
+  min-height: 0;
+  padding: var(--s1) var(--s4);
+}

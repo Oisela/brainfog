@@ -706,7 +706,7 @@ export function SpielWirkung() {
               const [text, wo] = ganz.split(" · ");
               return (
               <span key={i} className="spiel-marke-platz">
-                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onMouseEnter={(e) => zeigeNah(i, e.currentTarget)} onMouseLeave={lassNah} onClick={() => (i === 0 && (holeFenster() || (art === "bereit" && !schritt.fenster && (spiel.weiter(), true)))) || setOffen(offen === i ? null : i)}>
+                <button type="button" className="spiel-marke" data-art={art} aria-expanded={offen === i} onMouseEnter={(e) => zeigeNah(i, e.currentTarget)} onMouseLeave={lassNah} onClick={() => (i === 0 && art !== "bereit" && holeFenster()) || setOffen(offen === i ? null : i)}>
                   {art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : art === "bereit" ? "✓" : <i className="spiel-ruft" aria-hidden="true" />} {text}
                 </button>
                 {(offen === i || nah === i) && createPortal(
@@ -718,6 +718,12 @@ export function SpielWirkung() {
                     <p>{art === "laeuft" ? <i className="spiel-dreht" aria-hidden="true" /> : "✓"} Fragen an dich vorbereiten</p>
                     <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Kacheln bauen</p>
                     <p className="gedaempft">{art === "bereit" ? "✓" : "○"} Erklär-Punkte vorbereiten</p>
+                    {art === "bereit" && (
+                      // No big window: the small plan says it is ready, and here he starts it.
+                      <button type="button" className="primaer spiel-plan-los" onClick={() => (i === 0 && schritt.symbole?.[0]?.[0] === "bereit" ? spiel.weiter() : melde(`Hier würde „${text}“ starten.`))}>
+                        Los
+                      </button>
+                    )}
                     {art !== "bereit" && (
                       <button
                         type="button"
