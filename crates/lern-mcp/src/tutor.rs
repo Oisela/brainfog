@@ -991,6 +991,16 @@ impl TutorKasten {
             }
             "anleitung_aendern" => w.merken(false, e, &wunsch),
             "anleitung_zurueck" => w.merken(true, e, &wunsch),
+            "cortex_lernregel_speichern" => w.cortex_lernregel_speichern(
+                s("cortex").ok_or("Fehler: `cortex` fehlt.")?,
+                s("text").ok_or("Fehler: `text` fehlt.")?,
+                s("quelle"),
+                &wunsch,
+            ),
+            "cortex_lernregel_entfernen" => {
+                w.cortex_lernregel_entfernen(s("id").ok_or("Fehler: `id` fehlt.")?, &wunsch)
+            }
+            "cortex_onboarding_speichern" => w.cortex_onboarding_speichern(e, &wunsch),
             "beleg_melden" => {
                 let b = Beleg {
                     sitzung: s("sitzung").map(str::to_string),
@@ -1086,6 +1096,11 @@ impl TutorKasten {
             "cortex_zettel" => self
                 .w
                 .cortex_zettel(s("thema").ok_or("Fehler: `thema` fehlt.")?, s("fach")),
+            "cortex_lernregeln" => self.w.cortex_lernregeln(s("cortex")),
+            "cortex_onboarding" => self.w.cortex_onboarding(
+                s("ordner").ok_or("Fehler: `ordner` fehlt.")?,
+                s("datei_vault"),
+            ),
             "vorlesungen" => self.w.vorlesungen(s("fach")),
             "vorlesung_lesen" => {
                 // A client may send the second as a number.
@@ -1164,6 +1179,9 @@ impl TutorKasten {
             | "vorlesung_karte"
             | "anleitung_aendern"
             | "anleitung_zurueck"
+            | "cortex_lernregel_speichern"
+            | "cortex_lernregel_entfernen"
+            | "cortex_onboarding_speichern"
             | "beleg_melden"
             | "tutor_beleg_zurueck"
             | "aufgabe_stellen"

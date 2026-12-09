@@ -15,10 +15,22 @@ art: string, hauptskriptum?: Id | null, pruefer?: string | null,
  */
 form?: string | null, 
 /**
+ * How the exam is structured (CX1), e.g. calculations vs. proofs.
+ */
+pruefungsstil?: string | null, 
+/**
  * Out of [`HILFSMITTEL`].
  */
 hilfsmittel?: Array<string>, 
 /**
  * One of [`TIEFEN`].
  */
-tiefe?: string | null, relevant?: Array<Id>, altpruefungen?: Array<CortexAltpruefung>, };
+tiefe?: string | null, 
+/**
+ * Prior knowledge the learner brings into this Cortex (CX1).
+ */
+vorwissen?: string | null, 
+/**
+ * Folder names of other Cortices linked to this one (CX1).
+ */
+verknuepft?: Array<string>, relevant?: Array<Id>, altpruefungen?: Array<CortexAltpruefung>, };

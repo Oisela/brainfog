@@ -720,3 +720,40 @@ pub async fn cortex_entfernen(
 ) -> Result<(), String> {
     with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))
 }
+
+/// CX1: lists persistent learning rules for a Cortex.
+#[tauri::command]
+pub async fn cortex_lernregeln(
+    state: State<'_, AppState>,
+    cortex: String,
+) -> Result<Vec<lern_core::lehrhinweise::Lernregel>, String> {
+    with_vault(&state, |v| {
+        lern_core::lehrhinweise::regeln_laden(v, &cortex)
+    })
+}
+
+/// CX1: stores a persistent learning rule for a Cortex.
+#[tauri::command]
+pub async fn cortex_lernregel_speichern(
+    state: State<'_, AppState>,
+    cortex: String,
+    text: String,
+    quelle: Option<String>,
+) -> Result<lern_core::lehrhinweise::Lernregel, String> {
+    let jetzt = chrono::Local::now().fixed_offset();
+    with_vault(&state, |v| {
+        lern_core::lehrhinweise::regel_speichern(v, &cortex, &text, quelle.as_deref(), jetzt)
+    })
+}
+
+/// CX1: removes a persistent learning rule by its ID.
+#[tauri::command]
+pub async fn cortex_lernregel_entfernen(
+    state: State<'_, AppState>,
+    id: Id,
+) -> Result<lern_core::lehrhinweise::Lernregel, String> {
+    let jetzt = chrono::Local::now().fixed_offset();
+    with_vault(&state, |v| {
+        lern_core::lehrhinweise::regel_entfernen(v, id, jetzt)
+    })
+}

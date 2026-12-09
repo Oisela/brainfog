@@ -3144,6 +3144,44 @@ fn preparing_carries_the_learning_profile() {
     assert!(a.contains("Suche kein Fach nach Namen."), "{a}");
 }
 
+/// CX1: the lesson preparation order carries Cortex onboarding (exam style, prior knowledge,
+/// linked Cortices) and persistent learning rules of that Cortex.
+#[test]
+fn preparing_carries_cortex_onboarding_and_learning_rules() {
+    let (_d, _dr, v, vid) = vault();
+    v.set_device("pc").unwrap();
+    let angaben = crate::cortex::Angaben {
+        pruefungsstil: Some("Rechnungen + Verständnisfragen".into()),
+        vorwissen: Some("Vektoranalysis sitzt".into()),
+        verknuepft: vec!["Mathe2".into()],
+        ..Default::default()
+    };
+    crate::cortex::einrichten(&v, vid, "T3", angaben).unwrap();
+    crate::lehrhinweise::regel_speichern(
+        &v,
+        "T3",
+        "Erklär mir erst die Symbole.",
+        Some("chat"),
+        um(),
+    )
+    .unwrap();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Notizen.md")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("Prüfungsstil: Rechnungen + Verständnisfragen."),
+        "{a}"
+    );
+    assert!(a.contains("Vorwissen: Vektoranalysis sitzt."), "{a}");
+    assert!(a.contains("Verknüpfte Cortices: Mathe2."), "{a}");
+    assert!(a.contains("Erklär mir erst die Symbole."), "{a}");
+}
+
 /// LK2: the roles `selbst` and `probe` hand the step to him: the Variante or the probe as a task,
 /// nothing explained ahead, and the block stops there.
 #[test]
