@@ -5080,3 +5080,20 @@ fn a_tafel_takes_the_place_of_its_tile_and_the_old_one_stays_beside() {
         (Some("wird_kachel"), Some(alt.as_str()))
     );
 }
+
+#[test]
+fn preparation_prompt_anchors_didactic_structure_for_step_one_and_comparisons() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Plancksches Strahlungsgesetz".into(),
+        stil: stil(),
+        bereiche: Vec::new(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(a.contains("Einstieg/Motivation"), "{a}");
+    assert!(a.contains("Symbol-Legende vor der ersten Formel"), "{a}");
+    assert!(a.contains("Vergleich"), "{a}");
+    assert!(a.contains("Beobachtung/Experiment"), "{a}");
+}
