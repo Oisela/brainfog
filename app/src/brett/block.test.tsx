@@ -1057,6 +1057,20 @@ describe("Block abspielen", () => {
     expect(istBrettGestoppt(STAND.id)).toBe(false);
     expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
   });
+
+  it("debounces rapid double Enter routed through chat.weiter.los(true) (AB1)", async () => {
+    const { zeige } = fenster([BLOCK_EREIGNIS]);
+    await zeige();
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Anhalten", lauf: true });
+    // Two rapid keyboard-triggered los(true) calls within the debounce window only pause once.
+    await act(async () => chat.zustand().weiter!.los(true));
+    await act(async () => chat.zustand().weiter!.los(true));
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Weiter abspielen" });
+    // After the debounce window passes, Enter via los(true) resumes playback.
+    await vor(400);
+    await act(async () => chat.zustand().weiter!.los(true));
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Anhalten", lauf: true });
+  });
 });
 
 describe("Zeichen und Maus über die Schritte (UZ1)", () => {

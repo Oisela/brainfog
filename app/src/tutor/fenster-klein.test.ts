@@ -73,7 +73,7 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     s.textContent = `${css} :root { --s4: 16px; --wb-pdf: 260px; --wb-rand: 270px; }`;
     doc.head.appendChild(s);
     doc.body.innerHTML =
-      `<div class="shell"><div class="tutor-whiteboard"><div class="brett"></div><div class="wb-rand"></div></div>` +
+      `<div class="shell"><div class="tutor-whiteboard"><div class="wb-kopf"></div><button class="wb-pdf-reiter"></button><div class="brett"></div><div class="wb-rand"></div></div>` +
       `<div class="hans-unten"></div></div>`;
     const rand = doc.querySelector(".wb-rand")!;
     expect(win.getComputedStyle(rand).display).toBe("none");
@@ -81,6 +81,14 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(win.getComputedStyle(rand).display).not.toBe("none");
     expect(win.getComputedStyle(doc.querySelector(".brett")!).right).toBe("270px");
     expect(win.getComputedStyle(doc.querySelector(".hans-unten")!).right).toBe("270px");
+    // Collapsed Zettel tab: whiteboard, head, PDF tab and tutor bar reclaim the full width (AB1).
+    doc.body.innerHTML =
+      `<div class="shell"><div class="tutor-whiteboard"><div class="wb-kopf"></div><button class="wb-pdf-reiter"></button><div class="brett"></div><div class="wb-rand"><button class="zettel-zu">Fragen</button></div></div>` +
+      `<div class="hans-unten"></div></div>`;
+    expect(win.getComputedStyle(doc.querySelector(".brett")!).right).toBe("0px");
+    expect(win.getComputedStyle(doc.querySelector(".wb-kopf")!).right).toBe("16px");
+    expect(win.getComputedStyle(doc.querySelector(".wb-pdf-reiter")!).right).toBe("16px");
+    expect(win.getComputedStyle(doc.querySelector(".hans-unten")!).right).toBe("0px");
   });
 
   it("aligns Hans' sentence left and lays out the button row left to right with skip at the far right (0.8, A1)", () => {

@@ -469,4 +469,23 @@ describe("BrettAbspielen", () => {
     expect(box.querySelector('[data-id="A48"]')).not.toBeNull();
     vi.restoreAllMocks();
   });
+
+  it("debounces repeated Enter presses so a double Enter never skips multiple steps (AB1)", async () => {
+    vi.useFakeTimers();
+    try {
+      await zeige(BEISPIEL);
+      const raum = box.querySelector(".brett-raum")!;
+      expect(box.textContent).toContain("Schritt 1 von 4");
+      // Two rapid Enters within the debounce window must only advance one step.
+      await enter(raum);
+      await enter(raum);
+      expect(box.textContent).toContain("Schritt 2 von 4");
+      // After the debounce window passes, the next Enter advances normally.
+      vi.advanceTimersByTime(400);
+      await enter(raum);
+      expect(box.textContent).toContain("Schritt 3 von 4");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

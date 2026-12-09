@@ -1169,4 +1169,54 @@ describe("Hans' bar", () => {
     expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
     expect(localStorage.getItem("lern.dateienTutorZu")).toBe("0");
   });
+
+  it("typing and submitting in the chat field pauses active playback and silences the voice (AB1)", async () => {
+    const schweige = vi.spyOn(leiste, "schweige").mockImplementation(() => {});
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige(null, "tutor");
+    await act(async () =>
+      chat.setze({
+        spielt: { brett: "B1", block: "BL1", kachel: "K1" },
+        angehalten: false,
+        stimme: "spricht",
+      }),
+    );
+    await tippe("Moment mal");
+    expect(chat.zustand().angehalten).toBe(true);
+    expect(schweige).toHaveBeenCalledTimes(1);
+    // Submitting while voice is still marked speaking silences it too and keeps the running block paused.
+    await act(async () => chat.setze({ stimme: "spricht" }));
+    await sende();
+    expect(schweige).toHaveBeenCalledTimes(2);
+    expect(frage).toHaveBeenCalled();
+    expect(chat.zustand().angehalten).toBe(true);
+    await act(async () => chat.setze({ spielt: null, angehalten: false, stimme: null }));
+    schweige.mockRestore();
+    frage.mockRestore();
+  });
+
+  it("lets Enter in an empty field bubble to window without chat.weiter, and calls los(true) with chat.weiter (AB1)", async () => {
+    await zeige(null, "tutor");
+    const amFenster = vi.fn();
+    window.addEventListener("keydown", amFenster);
+    try {
+      // Without chat.weiter and with empty field, Enter must pass through unhandled for BrettAbspielen (leeresFeld).
+      const verhindertOhne = await taste("Enter");
+      expect(verhindertOhne).toBe(false);
+      expect(amFenster).toHaveBeenCalledTimes(1);
+      expect(amFenster.mock.calls[0][0].defaultPrevented).toBe(false);
+
+      // With active chat.weiter, HansLeiste handles Enter itself, stops propagation, and forwards vonTaste=true.
+      const los = vi.fn();
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Weiter", los } }));
+      const verhindertMit = await taste("Enter");
+      expect(verhindertMit).toBe(true);
+      expect(amFenster).toHaveBeenCalledTimes(1);
+      expect(los).toHaveBeenCalledTimes(1);
+      expect(los).toHaveBeenCalledWith(true);
+    } finally {
+      window.removeEventListener("keydown", amFenster);
+      await act(async () => chat.setze({ weiter: null }));
+    }
+  });
 });

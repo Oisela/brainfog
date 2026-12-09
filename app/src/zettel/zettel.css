@@ -8,10 +8,51 @@
 }
 .zettel h4 {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: var(--s2);
   margin: 0;
   color: var(--c);
   font-size: var(--t-m);
+}
+.zettel-kopf-rechts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.zettel-klappen {
+  flex: none;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+  cursor: pointer;
+}
+.zettel-klappen:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.zettel-zu {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--c);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-s);
+  font-weight: 600;
+  cursor: pointer;
+}
+.zettel-zu:hover {
+  background: var(--faint);
 }
 .zettel-zahl {
   font-variant-numeric: tabular-nums;

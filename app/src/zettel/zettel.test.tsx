@@ -327,4 +327,24 @@ describe("Fragen-Zettel bei Verwirrung (0.8, I2)", () => {
     expect(marken[0].textContent).toContain("1");
     expect(marken[1].textContent).toContain("2");
   });
+
+  it("can collapse to a slim edge tab and expand again without blocking the whiteboard (AB1)", async () => {
+    stand = {
+      zettelart: "frage",
+      offen: true,
+      eintraege: [eintrag(1, "Warum ein Minus?", { nummer: 1 })],
+    };
+    await zeige(<ZettelRand brett="B" />);
+    const klappen = wo.querySelector<HTMLButtonElement>(".zettel-klappen")!;
+    expect(klappen).not.toBeNull();
+    expect(klappen.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => klappen.click());
+    expect(wo.querySelector("[data-testid=zettel]")).toBeNull();
+    const reiter = wo.querySelector<HTMLButtonElement>("[data-testid=zettel-zu]")!;
+    expect(reiter).not.toBeNull();
+    expect(reiter.textContent).toContain("Deine Fragen");
+    expect(reiter.textContent).toContain("0 / 1");
+    await act(async () => reiter.click());
+    expect(wo.querySelector("[data-testid=zettel]")).not.toBeNull();
+  });
 });

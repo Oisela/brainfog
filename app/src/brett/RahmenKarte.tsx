@@ -122,8 +122,8 @@ export function RahmenKarte({
     const r = ref.current;
     if (!r) return;
     if (typeof IntersectionObserver === "undefined") return setImBlick(true);
-    // Let the browser include both the board and any outer clipping of the view.
-    const io = new IntersectionObserver(([e]) => setImBlick(e.isIntersecting));
+    // Let the browser include both the board and any outer clipping of the view, with a half-screen buffer (AB1).
+    const io = new IntersectionObserver(([e]) => setImBlick(e.isIntersecting), { rootMargin: "50%" });
     io.observe(r);
     return () => io.disconnect();
   }, []);
@@ -160,6 +160,7 @@ export function RahmenKarte({
       className={`brett-el brett-karte${aktiv ? " aktiv" : ""}${lebt ? "" : " brett-platzhalter"}`}
       data-id={el.id}
       data-lebt={lebt ? "1" : "0"}
+      aria-busy={lage.art === "laedt" || undefined}
       style={style}
       tabIndex={da ? 0 : undefined}
       role="group"

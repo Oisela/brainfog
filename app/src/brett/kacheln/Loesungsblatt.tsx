@@ -270,7 +270,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
 
   if (!blatt || !anzeige) {
     return (
-      <div className="brett-el brett-loesungsblatt" data-id={el.id} style={style} role="group" aria-label="Lösungsblatt">
+      <div className="brett-el brett-loesungsblatt" data-id={el.id} aria-busy={lage.art !== "fehlt" || undefined} style={style} role="group" aria-label="Lösungsblatt">
         <p className="gedaempft">{lage.art === "fehlt" ? lage.grund : "Lösungsblatt wird geladen …"}</p>
       </div>
     );

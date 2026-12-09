@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, passeKachel, passeKachelUnten, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, passeKachel, passeKachelUnten, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
@@ -812,6 +812,46 @@ describe("BrettFlaeche", () => {
       expect(-SKIZZE_RAND.oben * kam.k + kam.y).toBeGreaterThanOrEqual(0);
       // Right edge of label "B" (750 + SKIZZE_RAND.rechts = 764) must stay <= 800 (never clipped on the right).
       expect((750 + SKIZZE_RAND.rechts) * kam.k + kam.x).toBeLessThanOrEqual(800);
+    } finally {
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("KACHEL_FAHREN with null detail resumes following and centers the active tutor tile (AB1)", async () => {
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 200,
+      offsetHeight: () => 100,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    try {
+      const k1: BrettLiegend = { art: "text", id: "K1", text: "Aktiv", x: 100, y: 50, wer: "tutor" };
+      const stand: BrettStand = { id: "ZENT1", titel: "Zentrieren", elemente: [k1], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => root.render(<BrettFlaeche stand={stand} blick={{ id: "K1", schritt: "BL1:1", gruppe: ["K1"] }} />));
+      const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+      // User scrolls away manually -> "Zum Tutor" appears and tile moves off center.
+      await act(async () => {
+        raum.dispatchEvent(new WheelEvent("wheel", { deltaX: 600, deltaY: 0, bubbles: true, cancelable: true }));
+      });
+      expect(box.querySelector(".brett-zum-tutor")).not.toBeNull();
+      // Weiter dispatches KACHEL_FAHREN(null) -> resumes following and re-centers active tile.
+      await act(async () => {
+        document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: null }));
+      });
+      expect(box.querySelector(".brett-zum-tutor")).toBeNull();
+      const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+      expect(welt.classList.contains("gleitet")).toBe(true);
+      const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(welt.style.transform)!;
+      const kam = { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+      expect((1000 + 100) * kam.k + kam.x).toBeCloseTo(400, 0);
     } finally {
       for (const [k, d] of alt) {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);

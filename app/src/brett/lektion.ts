@@ -2,7 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { neueId, tauriBrettApi, type BrettApi } from "./api";
 import { chat, spricht } from "./chat";
-import { EINHEIT, KACHEL_ZEIGEN } from "./geometrie";
+import { EINHEIT, KACHEL_FAHREN } from "./geometrie";
 import type { LektionGliederung } from "../../../typen/LektionGliederung";
 import type { Befehl } from "../applet/protokoll";
 import type { Bruecke } from "../applet/bruecke";
@@ -587,8 +587,10 @@ interface Abspiel {
   lauf?: AbortController;
 }
 const abspiele = new Map<string, Abspiel>();
-/** The explanation tiles on screen, by tafel: the bridge to send commands through. */
+  /** The explanation tiles on screen, by tafel: the bridge to send commands through. */
 const kacheln = new Map<string, Bruecke>();
+/** The whiteboard element ID per tafel, so `spieleKachel` can center an already-mounted tile too. */
+const kachelEl = new Map<string, string>();
 
 const istSchritt = (b: Befehl): b is { schritt: number } => "schritt" in b;
 
@@ -675,6 +677,8 @@ export const istBrettGestoppt = (brett: string) => gestoppteBretter.has(brett);
  */
 function spieleKachel(a: Abspiel) {
   halte(a);
+  const el = a.tafel ? kachelEl.get(a.tafel) : undefined;
+  if (el) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: el }));
   const lauf = (a.lauf = new AbortController());
   void (async () => {
     for (;;) {
@@ -707,16 +711,21 @@ export const abspiel = {
   },
   /** An explanation tile signs on with its bridge once ready (again after „Neu starten“), off with `null`. */
   kachel(tafel: string, bruecke: Bruecke | null, el?: string) {
-    if (!bruecke) return void kacheln.delete(tafel);
+    if (!bruecke) {
+      kacheln.delete(tafel);
+      kachelEl.delete(tafel);
+      return;
+    }
     kacheln.set(tafel, bruecke);
+    if (el) kachelEl.set(tafel, el);
     let gespielt = false;
     for (const a of abspiele.values()) {
       const ab = a.tafel === tafel ? abschnittVon(a) : undefined;
       if (!ab) continue;
       gespielt = true;
       sende(tafel, nachspielen(ab.drehbuch, a.zeile));
-      // The view glides to the tile Hans speaks about.
-      if (el) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: el }));
+      // The view glides to the tile Hans speaks about and keeps following him.
+      if (el) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: el }));
     }
     // A frame starts at step 0, where every `data-schritt` is hidden: without a sentence about it
     // (after a restart, a section not yet or no longer played) only title and sliders would show (LK1).
@@ -724,11 +733,14 @@ export const abspiel = {
   },
   /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
   tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
+  /** Whether any prepared lesson tile is actively playing its sentences right now. */
+  laeuft: (): boolean => [...abspiele.values()].some((a) => !!a.lauf),
   /** For tests only. */
   leere() {
     for (const a of abspiele.values()) halte(a);
     abspiele.clear();
     kacheln.clear();
+    kachelEl.clear();
     gestoppteBretter.clear();
   },
 };

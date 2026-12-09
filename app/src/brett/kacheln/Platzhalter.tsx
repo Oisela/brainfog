@@ -6,7 +6,7 @@ import type { CSSProperties } from "react";
  */
 export function Platzhalter({ id, art, name, style }: { id: string; art: string; name: string; style: CSSProperties }) {
   return (
-    <div className={`brett-el brett-kasten brett-kachel-${art}`} data-id={id} style={style}>
+    <div className={`brett-el brett-kasten brett-kachel-${art}`} data-id={id} aria-busy="true" style={style}>
       <span className="brett-kasten-titel">{name}</span>
     </div>
   );
