@@ -527,6 +527,15 @@ pub struct CortexZettelParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct CortexFrageParams {
+    #[schemars(description = "ID oder Titel des Themas.")]
+    pub thema: String,
+    #[schemars(description = "Optional: ID oder Kürzel des Fachs bei mehrdeutigem Titel.")]
+    pub fach: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct CortexLernregelnParams {
     #[schemars(description = "Optional: Ordnername des Cortex; ohne: alle Cortices.")]
     pub cortex: Option<String>,
@@ -2742,6 +2751,25 @@ impl LernServer {
         Parameters(p): Parameters<CortexZettelParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.cortex_zettel(&p.thema, None)).await
+    }
+
+    #[tool(
+        name = "cortex_frage",
+        description = "Schnelle Abfrage vor Lektion oder Übung aus Gehirn und Logs: Langzeit-Stand (was sitzt/wackelt/fehlt), Kurzzeit-Stand (gerade geübt, Vorwissen-Check), Hänger, was wirkt und was gekürzt oder gestrichen werden kann.",
+        annotations(
+            title = "Cortex-Frage",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_frage(
+        &self,
+        Parameters(p): Parameters<CortexFrageParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.cortex_frage(&p.thema, p.fach.as_deref()))
+            .await
     }
 
     #[tool(

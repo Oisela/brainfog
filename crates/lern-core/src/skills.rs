@@ -584,6 +584,7 @@ mod tests {
         for skill in ["frei", "lernstunde"] {
             let n = namen(&[skill]);
             assert!(n.contains(&"cortex_zettel"), "{skill}: {n:?}");
+            assert!(n.contains(&"cortex_frage"), "{skill}: {n:?}");
             assert!(n.contains(&"tutor_beobachtung"), "{skill}: {n:?}");
         }
     }
@@ -1264,7 +1265,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 47);
+        assert_eq!(waehle(&["frei"])[0].version, 48);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1346,8 +1347,8 @@ mod tests {
         // carries a new version.
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
-        // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`.
-        assert_eq!(skill.version, 27);
+        // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
+        assert_eq!(skill.version, 28);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1355,6 +1356,7 @@ mod tests {
                 "wo_bin_ich",
                 "tutor_anleitung",
                 "cortex_zettel",
+                "cortex_frage",
                 "tutor_beobachtung",
                 "zeige_pdf",
                 "zeige_lektion",
@@ -1539,8 +1541,9 @@ mod tests {
     /// KW12 added `vorlesung_heute` (about 130 tokens).
     /// LK5 added `schritt_einfuegen` (about 150 tokens).
     /// NO8 added `kachel_zeigen` and the form `denkfrage` (about 280 tokens).
+    /// CX2 added `cortex_frage` (about 115 tokens).
     /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
-    const GRENZE_BRETT: usize = 17_400;
+    const GRENZE_BRETT: usize = 17_550;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

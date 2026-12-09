@@ -2087,6 +2087,7 @@ pub fn run() {
             tutor_lektion::tutor_halt_weg,
             tutor_lektion::tutor_halt_offen,
             tutor_uebung::tutor_uebung_go,
+            tutor_uebung::tutor_uebung_theorie_abschnitt,
             tutor_uebung::tutor_uebung_weiter,
             tutor_uebung::tutor_uebung_hilfe,
             tutor_uebung::tutor_uebung_hilfe_waehlen,

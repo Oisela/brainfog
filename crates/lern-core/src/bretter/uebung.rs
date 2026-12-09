@@ -155,6 +155,32 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
             ),
         )
     };
+    let (theorie_plan, theorie_block, vorlagen_block) = if w.theorie_zuerst {
+        let plan_id = crate::Id::new().to_string();
+        let block = format!(
+            "\nEr hat „Erst kurz die Theorie dazu“ gewählt: Bau zusätzlich für jede Aufgabe des \
+             Plans eine echte Theorie-Erklärkachel samt Drehbuch schon jetzt in der Vorbereitung \
+             (mit `plan` {plan_id} und `punkt` ab 0 in Reihenfolge der Aufgaben: erste Aufgabe \
+             `punkt` 0, zweite `punkt` 1 …). Die Theorie erklärt Begriffe, Zusammenhänge und \
+             Formeln aus dem Skriptum für die Aufgabe, löst aber nichts von ihr (kein Anfang, \
+             keine Zeile, kein Wert):\n\
+             - `erklaer_bauen`: die Erklärkachel für die Theorie dieser Aufgabe, aus einer \
+             Vorlage unten oder frei auf dem Grundgerüst. Befunde aus der Probe berichtigst du \
+             höchstens einmal mit demselben `titel`.\n\
+             - `drehbuch_schreiben`: je Schritt der Kachel der Satz, den du sagst, und die \
+             Befehle an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei \
+             Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
+             Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
+             halt jede Kachel klein und schlank.\n"
+        );
+        (
+            Some(plan_id),
+            block,
+            format!("\n\n{}", crate::erklaer::vorlagen::kontext()),
+        )
+    } else {
+        (None, String::new(), String::new())
+    };
     let auftrag = format!(
         "Bereite eine Übung vor. Zeichne noch nichts und schreib nichts aufs Whiteboard.\n\
          Blatt: {name}. {aufgaben}\n\
@@ -176,15 +202,15 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          man den Ansatz erkennt>; Falle: <der typische Fehler>; Feynman: <2 bis 4 kurze Punkte, \
          die er sagen muss, wenn er die Aufgabe erklärt, getrennt durch |>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
-         {loesung}\n\
-         {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
+         {loesung}{theorie_block}\n\
+         {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}{vorlagen_block}",
         loesung = loesung::AUFTRAG,
         lernprofil = crate::lehrhinweise::block(vault),
     );
     Ok(Vorbereitung {
         auftrag,
         gelesen: vec![gelesen],
-        plan: None,
+        plan: theorie_plan,
     })
 }
 
@@ -612,6 +638,15 @@ pub fn beginne(
     }];
     plan::pruefe(plan, &quellen, None).map_err(abgelehnt)?;
     pruefe_plan(plan).map_err(abgelehnt)?;
+    // UE3: link prior-knowledge check answers (`F<Nr>:`) to `wb_plan.sitzen` so tasks whose
+    // basics already sit skip the theory step while keeping all calculation sub-tasks.
+    let mut sitzen = Vec::new();
+    for i in 0..plan.schritte.len() {
+        let mut dazu = plan.fragen.iter().filter(|f| f.schritt == i).peekable();
+        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig)) {
+            sitzen.push(i);
+        }
+    }
     let b = plan::oeffne_plan(
         vault,
         cortex_von(vault, w)?.as_deref(),
@@ -619,6 +654,9 @@ pub fn beginne(
         jetzt,
         |brett, id| {
             let mut e = plan::plan_ereignis(brett, id, "uebung", &plan.schritte, &quellen, None);
+            if !sitzen.is_empty() {
+                e.insert("sitzen".into(), json!(sitzen));
+            }
             if let Some(t) = &plan.thema {
                 e.insert("thema".into(), t.as_str().into());
             }
@@ -1115,8 +1153,9 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
         if lesen_offen(&l, t, &seit) {
-            // UE5: with theory first, read means the short lesson begins (order before log).
-            let theorie = match l.theorie_zuerst {
+            // UE5 + UE3: with theory first, read means the short lesson begins — unless the learner
+            // already answered this task's prior-knowledge questions correctly (`sitzen`).
+            let theorie = match l.theorie_zuerst && !l.sitzen.contains(&s) {
                 true => Some(theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?),
                 false => None,
             };
@@ -1195,7 +1234,7 @@ fn schreibe_teilaufgabe(
 ) -> Result<()> {
     let e = json!({"art": "wb_teilaufgabe", "brett": brett, "plan": l.plan,
         "schritt": s, "hilfe": stufen(seit).1,
-        "theorie": seit.iter().any(|e| matches!(tat(e), Some("theorie" | "theorie_lektion"))),
+        "theorie": seit.iter().any(|e| matches!(tat(e), Some("theorie" | "theorie_lektion" | "theorie_vorbereitet"))),
         "angetippt": seit.iter().any(|e| tat(e) == Some("angetippt"))});
     schreibe_mit_teil(vault, brett, l, e, t, jetzt)
 }
@@ -1246,7 +1285,10 @@ fn in_theorie(seit: &[Event]) -> bool {
         .iter()
         .rev()
         .find(|e| tat(e).is_some() || e.get("art").and_then(Value::as_str) == Some("wb_ansatz"));
-    matches!(letzte.and_then(tat), Some("theorie" | "theorie_lektion"))
+    matches!(
+        letzte.and_then(tat),
+        Some("theorie" | "theorie_lektion" | "theorie_vorbereitet")
+    )
 }
 
 fn ist_neben(e: &Event, sorte: &str) -> bool {
@@ -1279,14 +1321,17 @@ fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
         .and_then(|e| e.element.get("id")?.as_str().map(str::to_string)))
 }
 
-/// What the tutor reads with a question he types in an exercise (FX4).
+/// What the tutor reads with a question he types in an exercise (FX4 + UE3).
 pub const ZWISCHENFRAGE: &str =
-    "Zwischenfrage in der Übung: Antworte sofort kurz im Chat und verrate dabei keine \
-     Lösungszeile. Braucht die Antwort mehr als Worte, bestell genau eine Kachel mit \
-     `kachel_auftrag`: Ein zweiter Aufruf baut sie, das Programm legt sie neben das \
-     Lösungsblatt, blau, verbunden und mit Nummer, seine Frage steht darüber. Du wartest \
-     nicht darauf. Das Lösungsblatt bleibt, wie es ist, und die Übung geht danach am selben \
-     Punkt weiter.\n";
+    "Zwischenfrage in der Übung: Antworte sofort in maximal 2 kurzen Sätzen im Chat — keine \
+     Textwand, keine lange Aufzählung und keine Lösungszeile verraten. Bei jeder Verständnis-, \
+     Funktions- oder Symbol-Frage bestell sofort eine echte Erklär-Tafel (`tafel`) mit \
+     `kachel_auftrag` (in `was`: klare Erklärung + vollständige Symbol-Legende mit Bedeutung und \
+     Einheit jedes Symbols): Ein zweiter Aufruf baut sie, das Programm legt sie als eigene \
+     `tafel`-Kachel links neben die Aufgabe, verbunden und mit Nummer, seine Frage steht darüber. \
+     Du wartest nicht darauf. Nur bei einer reinen 1-Satz-Rückfrage ohne Erklärung/Symbole \
+     verzichte auf `kachel_auftrag`. Das Lösungsblatt bleibt, wie es ist, und die Übung geht \
+     danach am selben Punkt weiter.\n";
 
 /// FX4: the sheet a tile for his question lies beside, while an exercise is at a part and its
 /// sheet lies; `None` else. In an exercise a question is one in between at any time, also in the
@@ -1298,23 +1343,86 @@ pub fn frage_blatt(vault: &Vault, brett: &str) -> Result<Option<String>> {
     blatt_kachel(vault, brett)
 }
 
-/// FX4: the one tile a build lays for his question in an exercise lies beside the solution sheet
-/// like in a lesson (KW4): blue, joined to the sheet, numbered by the part's letter and counted
-/// apart from the theory (a?1, a?2), his question over it. The sheet stays the main tile.
+/// Opens a new column of width `max_b` directly to the LEFT of `blatt` by shifting `blatt` and
+/// every tile at or to its right rightward by `max_b + SPALTEN_ABSTAND` (#1621, UE3).
+fn linke_spalte_oeffnen(
+    st: &super::BrettStand,
+    blatt: &str,
+    max_b: f64,
+) -> (Vec<Event>, Option<super::platz::Kiste>) {
+    let blatt_pos = st
+        .elemente
+        .iter()
+        .find(|e| e.element.get("id").and_then(Value::as_str) == Some(blatt))
+        .and_then(|e| Some((e.element.get("x")?.as_f64()?, e.element.get("y")?.as_f64()?)));
+    let Some((bx, by)) = blatt_pos else {
+        return (Vec::new(), None);
+    };
+    let versatz = max_b + SPALTEN_ABSTAND;
+    let mut schieben = Vec::new();
+    for el in &st.elemente {
+        let Some(id) = el.element.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(x) = el.element.get("x").and_then(Value::as_f64) else {
+            continue;
+        };
+        if x >= bx - 0.1 {
+            let aendere = json!({
+                "art": "brett_aendere",
+                "id": id,
+                "felder": {"x": x + versatz},
+                "wer": "tutor"
+            });
+            schieben.extend(aendere.as_object().cloned());
+        }
+    }
+    (schieben, Some([bx, by, max_b, 0.0]))
+}
+
+/// Last still-present side tile (`vertiefung` or `frage`) laid in the left column of `blatt`.
+fn letzte_linke_kachel(
+    st: &super::BrettStand,
+    log: &[Event],
+    plan_id: &str,
+    blatt: &str,
+) -> Option<String> {
+    log.iter()
+        .rev()
+        .filter(|e| {
+            (ist_neben(e, "vertiefung") || ist_neben(e, "frage"))
+                && e.get("plan").and_then(Value::as_str) == Some(plan_id)
+                && e.get("an").and_then(Value::as_str) == Some(blatt)
+        })
+        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
+        .find(|id| {
+            st.elemente
+                .iter()
+                .any(|el| el.element.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        })
+}
+
+/// FX4 + UE3: the one tile a build lays for his question in an exercise lies in the left column
+/// beside the task's solution sheet (opening the column when none exists yet, else stacking below),
+/// joined to the sheet, numbered by the part's letter and counted apart from the theory (a?1, a?2),
+/// his question over it. Explanation tiles (`tafel`) keep their own look without blue tint.
+#[allow(clippy::too_many_arguments)]
 fn frage_kachel(
+    vault: &Vault,
     brett: &str,
     l: &Lauf,
     (s, t): (usize, Option<usize>),
     seit: &[Event],
+    log: &[Event],
     blatt: &str,
     text: Option<String>,
     ereignisse: &mut Vec<Event>,
-) -> Result<Event> {
+) -> Result<(Vec<Event>, Option<super::platz::Kiste>)> {
     let ist_lege = |e: &Event| e.get("art").and_then(Value::as_str) == Some("brett_lege");
     let mut neue = ereignisse.iter_mut().filter(|e| ist_lege(e));
     let (Some(lege), None) = (neue.next(), neue.next()) else {
         return Err(abgelehnt(
-            "Zwischenfrage: höchstens eine neue Kachel; sie kommt neben das Lösungsblatt.",
+            "Zwischenfrage: höchstens eine neue Kachel; sie kommt links neben das Lösungsblatt.",
         ));
     };
     let Some(Value::Object(el)) = lege.get_mut("element") else {
@@ -1323,24 +1431,41 @@ fn frage_kachel(
     for k in ["neben", "unter", "an"] {
         el.remove(k);
     }
-    el.insert("neben".into(), blatt.into());
-    el.insert("farbe".into(), "blau".into());
+    let ist_tafel = el.get("art").and_then(Value::as_str) == Some("tafel");
+    if !ist_tafel {
+        el.insert("farbe".into(), "blau".into());
+    }
+    let max_b = el
+        .get("b")
+        .and_then(Value::as_f64)
+        .unwrap_or(if ist_tafel { THEORIE_KACHEL[0] } else { 40.0 })
+        .max(36.0);
     let kachel = el
         .get("id")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let st = super::lesen(vault, brett)?;
+    let vorige = letzte_linke_kachel(&st, log, &l.plan, blatt);
+    let (schieben, anker) = match &vorige {
+        Some(v) => {
+            el.insert("unter".into(), v.as_str().into());
+            (Vec::new(), None)
+        }
+        None => linke_spalte_oeffnen(&st, blatt, max_b),
+    };
     let schon = seit.iter().filter(|e| ist_neben(e, "frage")).count();
     let linie = json!({"art": "brett_verbinde", "id": crate::Id::new().to_string(),
         "von": blatt, "nach": kachel, "farbe": "blau", "wer": "tutor"});
     ereignisse.extend(linie.as_object().cloned());
+    ereignisse.extend(schieben);
     let mut n = json!({"art": "wb_nebenkachel", "brett": brett, "plan": l.plan, "schritt": s,
         "kachel": kachel, "sorte": "frage",
         "nummer": format!("{}?{}", theorie_buchstabe(l, s, t), schon + 1), "an": blatt});
     if let Some(text) = text {
         n["text"] = text.into();
     }
-    Ok(n.as_object().cloned().unwrap_or_default())
+    Ok((vec![n.as_object().cloned().unwrap_or_default()], anker))
 }
 
 /// Gap in board units between an inserted theory column and the task column to its right (#1621).
@@ -1358,7 +1483,121 @@ pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     if in_theorie(&seit) {
         return true;
     }
-    l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
+    l.theorie_zuerst
+        && l.bei
+            .is_some_and(|(s, t)| !l.sitzen.contains(&s) && lesen_offen(&l, t, &seit))
+}
+
+/// UE3: starts the prepared theory section (`wb_abschnitt`) for the current task when the learner
+/// chose „Erst Theorie“, just finished reading the task, and did not already pass its prior-
+/// knowledge questions (`sitzen`). Lays the prepared `tafel` in its own column directly to the
+/// LEFT of that task's solution sheet (shifting the sheet and columns to its right), logs
+/// `wb_nebenkachel`, `gelesen`, and `theorie_vorbereitet`, and returns the task index `s` so the
+/// app plays its `drehbuch` with voice and pointer without a model turn. Returns `Ok(None)` when
+/// no prepared theory applies now (normal exercise flow continues).
+pub fn vorbereitete_theorie(
+    vault: &Vault,
+    brett: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Option<usize>> {
+    let Ok((l, seit)) = laufende(vault, brett) else {
+        return Ok(None);
+    };
+    let Some((s, t)) = l.bei else {
+        return Ok(None);
+    };
+    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) || l.sitzen.contains(&s) {
+        return Ok(None);
+    }
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let Some(abschnitte_id) = log
+        .iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_abspiel")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+        })
+        .and_then(|e| e.get("abschnitte")?.as_str().map(str::to_string))
+    else {
+        return Ok(None);
+    };
+    let alle = crate::erklaer::abschnitte(vault, &abschnitte_id)?;
+    let stand = crate::erklaer::stand(vault, &abschnitte_id, l.schritte.len())?;
+    let Some(ab) = alle.into_iter().find(|a| {
+        a.punkt == s
+            && stand
+                .abschnitte
+                .iter()
+                .any(|st| st.punkt == s && st.spielbar)
+    }) else {
+        return Ok(None);
+    };
+    let st = super::lesen(vault, brett)?;
+    let schon_da = st.elemente.iter().any(|el| {
+        el.element.get("art").and_then(Value::as_str) == Some("tafel")
+            && el.element.get("ziel").and_then(Value::as_str) == Some(ab.tafel.as_str())
+    });
+    if !schon_da {
+        let blatt = blatt_kachel(vault, brett)?;
+        let (schieben, pos) = match blatt.as_deref() {
+            Some(b) => {
+                let (schieben, anker) = linke_spalte_oeffnen(&st, b, THEORIE_KACHEL[0]);
+                (schieben, anker.map(|a| (a[0], a[1])))
+            }
+            None => (Vec::new(), None),
+        };
+        let (x, y) = pos.unwrap_or_else(|| {
+            let rechts = st
+                .elemente
+                .iter()
+                .filter_map(|e| {
+                    let x = e.element.get("x")?.as_f64()?;
+                    let b = e.element.get("b")?.as_f64()?;
+                    Some(x + b + SPALTEN_ABSTAND)
+                })
+                .fold(0.0_f64, f64::max);
+            (rechts, 0.0)
+        });
+        for ev in schieben {
+            super::anhaengen(vault, brett, ev, jetzt)?;
+        }
+        let kachel_id = crate::Id::new().to_string();
+        let lege = json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {
+                "art": "tafel",
+                "id": kachel_id,
+                "ziel": ab.tafel,
+                "x": x,
+                "y": y,
+                "b": THEORIE_KACHEL[0],
+                "h": THEORIE_KACHEL[1]
+            }
+        });
+        super::anhaengen(
+            vault,
+            brett,
+            lege.as_object().cloned().unwrap_or_default(),
+            jetzt,
+        )?;
+        if let Some(b) = blatt {
+            let n = json!({
+                "art": "wb_nebenkachel",
+                "brett": brett,
+                "plan": l.plan,
+                "schritt": s,
+                "kachel": kachel_id,
+                "sorte": "vertiefung",
+                "nummer": format!("{}1", theorie_buchstabe(&l, s, t)),
+                "an": b
+            });
+            protokoll::schreibe(vault, n.as_object().cloned().unwrap_or_default(), jetzt)?;
+        }
+    }
+    schreibe_tat(vault, brett, &l, "gelesen", None, None, jetzt)?;
+    schreibe_tat(vault, brett, &l, "theorie_vorbereitet", None, None, jetzt)?;
+    Ok(Some(s))
 }
 
 /// KW7 + #1621: the tiles the tutor lays for the theory of a task stand in their own column
@@ -1389,8 +1628,17 @@ pub fn nebenkacheln_mit_platz(
         return Ok((Vec::new(), None));
     };
     if let Some(text) = frage {
-        return frage_kachel(brett, &l, (s, t), &seit, &blatt, text, ereignisse)
-            .map(|e| (vec![e], None));
+        return frage_kachel(
+            vault,
+            brett,
+            &l,
+            (s, t),
+            &seit,
+            &log,
+            &blatt,
+            text,
+            ereignisse,
+        );
     }
     let schon: Vec<String> = seit
         .iter()
@@ -1405,68 +1653,30 @@ pub fn nebenkacheln_mit_platz(
         )));
     }
     let st = super::lesen(vault, brett)?;
-    let blatt_pos = st
-        .elemente
-        .iter()
-        .find(|e| e.element.get("id").and_then(Value::as_str) == Some(blatt.as_str()))
-        .and_then(|e| Some((e.element.get("x")?.as_f64()?, e.element.get("y")?.as_f64()?)));
-    // Reuse an existing theory column for this task sheet (e.g. laid in an earlier sub-task).
-    let mut vorige = log
-        .iter()
-        .rev()
-        .filter(|e| {
-            ist_neben(e, "vertiefung")
-                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
-                && e.get("an").and_then(Value::as_str) == Some(blatt.as_str())
-        })
-        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
-        .find(|id| {
-            st.elemente
-                .iter()
-                .any(|el| el.element.get("id").and_then(Value::as_str) == Some(id.as_str()))
-        })
-        .or_else(|| schon.last().cloned());
+    // Reuse an existing left column for this task sheet (e.g. laid in an earlier sub-task).
+    let mut vorige =
+        letzte_linke_kachel(&st, &log, &l.plan, &blatt).or_else(|| schon.last().cloned());
 
-    let mut schieben = Vec::new();
-    let mut anker = None;
-    if vorige.is_none() {
-        if let Some((bx, by)) = blatt_pos {
-            let max_b = ereignisse
-                .iter()
-                .filter(|e| ist_lege(e))
-                .filter_map(|e| e.get("element"))
-                .map(|el| {
-                    el.get("b").and_then(Value::as_f64).unwrap_or_else(|| {
-                        if el.get("art").and_then(Value::as_str) == Some("tafel") {
-                            96.0
-                        } else {
-                            40.0
-                        }
-                    })
+    let (schieben, anker) = if vorige.is_none() {
+        let max_b = ereignisse
+            .iter()
+            .filter(|e| ist_lege(e))
+            .filter_map(|e| e.get("element"))
+            .map(|el| {
+                el.get("b").and_then(Value::as_f64).unwrap_or_else(|| {
+                    if el.get("art").and_then(Value::as_str) == Some("tafel") {
+                        96.0
+                    } else {
+                        40.0
+                    }
                 })
-                .fold(0.0_f64, f64::max)
-                .max(36.0);
-            let versatz = max_b + SPALTEN_ABSTAND;
-            for el in &st.elemente {
-                let Some(id) = el.element.get("id").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(x) = el.element.get("x").and_then(Value::as_f64) else {
-                    continue;
-                };
-                if x >= bx - 0.1 {
-                    let aendere = json!({
-                        "art": "brett_aendere",
-                        "id": id,
-                        "felder": {"x": x + versatz},
-                        "wer": "tutor"
-                    });
-                    schieben.extend(aendere.as_object().cloned());
-                }
-            }
-            anker = Some([bx, by, max_b, 0.0]);
-        }
-    }
+            })
+            .fold(0.0_f64, f64::max)
+            .max(36.0);
+        linke_spalte_oeffnen(&st, &blatt, max_b)
+    } else {
+        (Vec::new(), None)
+    };
 
     let buchstabe = theorie_buchstabe(&l, s, t);
     let mut aus = Vec::new();
@@ -1704,6 +1914,7 @@ fn theorie_stand(seit: &[Event]) -> TheorieStand {
                     _ => 1,
                 })
             }
+            Some("theorie_vorbereitet") => stand = TheorieStand::Bei(THEORIE_SCHRITTE),
             Some("theorie_ende" | "weiter" | "zeitdruck") => stand = TheorieStand::Keine,
             _ => {}
         }
@@ -1913,7 +2124,9 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
     // Only „Weiß nicht“ and the theory climb the ladder; a tapped line keeps its own order.
     let offen = ansatz_offen(&l, &seit);
     Ok(match tat(letzte) {
-        Some("gelesen") if l.theorie_zuerst => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
+        Some("gelesen") if l.theorie_zuerst && !l.sitzen.contains(&s) => {
+            theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?
+        }
         Some("gelesen") => frage_auftrag(vault, brett, &l, s, t)?,
         Some("hilfe") if offen => leiter_auftrag(vault, brett, &l, s, t, leiter(&seit))?,
         Some("theorie") if offen => leiter_auftrag(vault, brett, &l, s, t, 2)?,
@@ -1923,7 +2136,9 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
             TheorieStand::Bei(n) => theorie_lektion_auftrag(vault, brett, &l, s, t, n)?,
             _ => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
         },
-        Some("theorie_ende") => nach_theorie_auftrag(vault, brett, &l, &seit, s, t)?,
+        Some("theorie_vorbereitet" | "theorie_ende") => {
+            nach_theorie_auftrag(vault, brett, &l, &seit, s, t)?
+        }
         Some("angetippt") => angetippt_auftrag(
             letzte
                 .get("kachel")

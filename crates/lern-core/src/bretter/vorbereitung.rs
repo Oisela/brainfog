@@ -381,6 +381,11 @@ fn text(
         (Schritt::Planen, Was::Uebung) => "Aufgaben planen".into(),
         (Schritt::Schreiben, Was::Frage) if fertig => "Antwort fertig".into(),
         (Schritt::Schreiben, Was::Frage) => "Antwort vorbereiten".into(),
+        (Schritt::Schreiben, Was::Uebung) if fertig => "Theorie geschrieben".into(),
+        (Schritt::Schreiben, Was::Uebung) if gebaut > 0 => {
+            format!("Theorie vorbereiten: {gebaut} fertig")
+        }
+        (Schritt::Schreiben, Was::Uebung) => "Theorie vorbereiten".into(),
         (Schritt::Schreiben, _) if fertig => "Schritte geschrieben".into(),
         (Schritt::Schreiben, _) if gebaut > 0 => format!("Schritte schreiben: {gebaut} fertig"),
         (Schritt::Schreiben, _) => "Schritte schreiben".into(),
@@ -395,9 +400,16 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
         None => Art::Unterbrochen,
     };
     let erreicht = l.erreicht.unwrap_or(Schritt::Lesen);
-    let zeilen = l
-        .was
-        .schritte()
+    // UE3: an exercise with „Erst Theorie“ builds theory explanation tiles during preparation.
+    let schritte: &[Schritt] = if l.was == Was::Uebung
+        && (l.abschnitte.is_some()
+            || l.wunsch.get("theorie_zuerst").and_then(Value::as_bool) == Some(true))
+    {
+        &[Schritt::Lesen, Schritt::Planen, Schritt::Schreiben]
+    } else {
+        l.was.schritte()
+    };
+    let zeilen = schritte
         .iter()
         .map(|&sch| {
             let stand = if art == Art::Bereit || sch < erreicht {
@@ -592,6 +604,23 @@ mod tests {
         assert_eq!(st.zeilen.len(), 2);
         assert_eq!(st.zeilen[0].text, "Blatt lesen");
         assert!(beginne(&v, "../x", Was::Uebung, json!({}), "p1", um(0)).is_err());
+    }
+
+    #[test]
+    fn an_exercise_with_theory_first_tracks_built_theory_sections() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Uebung, json!({"theorie_zuerst": true}), "p1");
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen.len(), 3);
+        assert_eq!(st.zeilen[2].text, "Theorie vorbereiten");
+        planen(&v, &id, Some("PLAN_UE3"), um(1)).unwrap();
+        wb(
+            &v,
+            json!({"art": "wb_abschnitt", "plan": "PLAN_UE3", "punkt": 0, "tafel": "t0"}),
+        );
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Laeuft);
+        assert_eq!(st.zeilen[2].text, "Theorie vorbereiten: 1 fertig");
     }
 
     #[test]

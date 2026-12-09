@@ -83,6 +83,7 @@ pub const TATEN: &[&str] = &[
     "hilfe",
     "theorie",
     "theorie_lektion",
+    "theorie_vorbereitet",
     "theorie_ende",
     "angetippt",
     "angesagt",
