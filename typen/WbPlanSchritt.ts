@@ -12,4 +12,9 @@ merkmal?: string,
 /**
  * Of an exercise task (LK6): the typical mistake, named at the first step.
  */
-falle?: string, };
+falle?: string, 
+/**
+ * Of an exercise task (NO9b): what he has to say when he explains it (Feynman points),
+ * ticked off at „Erklär es mir“. In the log in `wb_plan.lehre`, as `merkmal`.
+ */
+feynman?: Array<string>, };
