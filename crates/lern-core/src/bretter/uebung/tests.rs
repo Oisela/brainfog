@@ -2673,27 +2673,16 @@ fn the_prepared_solution_lies_covered_and_is_only_uncovered() {
     let s = blatt::zum_brett(&v, brett).unwrap().unwrap();
     assert!(zeilen(&s).iter().all(|(zu, _)| !zu));
     assert!(aufdecken(&v, sheet.id, um()).is_err());
-    // T6n: they go through it as a block on the sheet's tile, one step per line with the pointer;
-    // the numbers are the lines of task 2, counted by the code over the whole sheet.
+    // T6n + NO9c: they go through it as a block on task 2's own sheet tile, one step per line
+    // with the pointer; line 0 is the first line of task 2 on its own tile.
     let st = crate::bretter::lesen(&v, brett).unwrap();
     let kachel = st
         .elemente
         .iter()
-        .find(|l| l.element["art"] == "loesungsblatt")
+        .find(|l| l.element["art"] == "loesungsblatt" && l.element["aufgabe"] == "2")
         .map(|l| l.element["id"].as_str().unwrap().to_string())
-        .expect("the sheet lies on the board");
-    let alle: Vec<crate::Id> = s
-        .abschnitte
-        .iter()
-        .flat_map(|a| a.zeilen.iter().map(|z| z.id))
-        .collect();
-    let erste = s
-        .abschnitte
-        .iter()
-        .find(|a| a.aufgabe.as_deref() == Some("2"))
-        .and_then(|a| a.zeilen.first())
-        .map(|z| alle.iter().position(|id| *id == z.id).unwrap())
-        .unwrap();
+        .expect("task 2's sheet tile lies on the board");
+    let erste = 0usize;
     assert!(
         a.contains(&format!("`kachel` „{kachel}“"))
             && a.contains(&format!("der Reihe nach {erste}"))
@@ -3367,23 +3356,64 @@ fn the_script_lies_as_a_column_beside_the_sheet() {
     assert_eq!(kacheln("pdf").len(), 1);
 }
 
-/// NO9, point 2: the prepared sheet's tile is one column per task wide (two tasks: two pages).
+/// NO9c: a prepared exercise lays one solution sheet tile per task, side by side (each 60 units
+/// wide, never squeezed into one wide tile), with task heading and statement on top, and per-task
+/// uncovering + no separate task/Merksatz tile in the start order.
 #[test]
-fn the_sheet_tile_is_one_column_per_task_wide() {
+fn each_task_gets_its_own_sheet_tile_with_statement_and_no_extra_task_tile() {
     let (_d, _dr, v, blatt) = vault();
     let w = wunsch(&blatt, true, false);
     let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
     let b = beginne(&v, &w, &plan, um()).unwrap();
     let brett = b.kopf.id.as_str();
     let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
-    assert_eq!(blatt::spalten(&sheet), 2);
-    let kachel = super::super::lesen(&v, brett)
+    assert_eq!(
+        blatt::aufgaben(&sheet),
+        [Some("1".into()), Some("2".into())]
+    );
+    let kacheln: Vec<_> = super::super::lesen(&v, brett)
         .unwrap()
         .elemente
         .into_iter()
-        .find(|l| l.element["art"] == "loesungsblatt")
-        .unwrap();
-    assert_eq!(kachel.element["b"], json!(120.0));
+        .filter(|l| l.element["art"] == "loesungsblatt")
+        .map(|l| l.element)
+        .collect();
+    assert_eq!(kacheln.len(), 2, "one tile per task");
+    assert_eq!(kacheln[0]["aufgabe"], json!("1"));
+    assert_eq!(kacheln[1]["aufgabe"], json!("2"));
+    assert_eq!(kacheln[0]["b"], json!(60.0));
+    assert_eq!(kacheln[1]["b"], json!(60.0));
+    assert!(
+        kacheln[1]["x"].as_f64().unwrap()
+            >= kacheln[0]["x"].as_f64().unwrap() + kacheln[0]["b"].as_f64().unwrap(),
+        "task 2 stands in its own column right of task 1"
+    );
+    assert!(kacheln[0]["titel"].as_str().unwrap().contains("Aufgabe 1"));
+    assert!(kacheln[0].get("angabe").and_then(Value::as_str).is_some());
+
+    // Start order on a prepared sheet: no separate task cut-out and no Merksatz tile.
+    let a = weiter(&v, brett, um()).unwrap();
+    assert!(!a.contains("`ausschnitt`"), "{a}");
+    assert!(!a.contains("einen kurzen Merksatz"), "{a}");
+    assert!(a.contains("eigenen Lösungsblatt"), "{a}");
+
+    // Uncovering on task 2's tile only uncovers task 2, leaving task 1's solution steps covered.
+    let nach = aufdecken_aufgabe(&v, sheet.id, Some("2"), um()).unwrap();
+    assert!(nach
+        .abschnitte
+        .iter()
+        .filter(|a| {
+            a.aufgabe.as_deref() == Some("1")
+                && a.art != crate::loesungsblatt::AbschnittArt::Gegeben
+        })
+        .flat_map(|a| &a.zeilen)
+        .all(|z| z.verdeckt));
+    assert!(nach
+        .abschnitte
+        .iter()
+        .filter(|a| a.aufgabe.as_deref() == Some("2"))
+        .flat_map(|a| &a.zeilen)
+        .any(|z| !z.verdeckt));
 }
 
 /// NO9b: the preparation lays Feynman points per task; „Erklär es mir“ lists them for the tutor
@@ -3464,23 +3494,28 @@ fn the_explanation_ticks_the_feynman_points_of_the_task() {
         .all(|t| t.feynman.is_empty() && t.punkte.is_empty()));
 }
 
-/// NO9 (Prüfer zu #279): core and app count the columns alike, also with sections without a
-/// task. The same table stands in `app/src/brett/kacheln/spalten.test.tsx`.
+/// NO9c: `skriptum_spalte` lays (and turns) a script PDF as its own column beside the task sheet.
 #[test]
-fn core_and_app_count_the_columns_alike() {
-    for (aufgaben, n) in [
-        (vec![Some("1"), None, Some("1"), Some("2"), Some("1")], 3),
-        (vec![None, None], 1),
-        (vec![None, Some("1")], 2),
-        (vec![Some("1"), None, Some("2")], 2),
-        (vec![], 0),
-    ] {
-        assert_eq!(
-            blatt::spalten_von(aufgaben.iter().copied()),
-            n,
-            "{aufgaben:?}"
-        );
-    }
+fn skriptum_spalte_opens_and_turns_pdf_column_on_whiteboard() {
+    let (_d, dr, v, blatt) = vault();
+    std::fs::write(dr.path().join("T3/Skript.pdf"), "%PDF").unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    assert!(skriptum_spalte(&v, brett, "T3/Skript.pdf", 12, Some("Fresnel"), um()).unwrap());
+    assert!(skriptum_spalte(&v, brett, "T3/Skript.pdf", 15, None, um()).unwrap());
+    let pdfs: Vec<_> = super::super::lesen(&v, brett)
+        .unwrap()
+        .elemente
+        .into_iter()
+        .filter(|l| l.element["art"] == "pdf")
+        .collect();
+    assert_eq!(pdfs.len(), 1);
+    assert_eq!(pdfs[0].element["seite"], json!(15));
 }
 
 /// NO9b (Main zu #284): a `;` inside a Feynman point does not cut it; only the next part's head

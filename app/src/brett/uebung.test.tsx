@@ -1112,7 +1112,7 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     }
   });
 
-  it("test point 2: the exercise sheet's PDF opens on the right once per board, from its `wb_plan`", async () => {
+  it("NO9c: opening an exercise board does not open the PDF in the right sidebar", async () => {
     befehle.wb_verlauf = () => [{ art: "wb_plan", plan: "P1", quellen: [{ datei: "K5" }] }];
     befehle.dateien_vaults = () => [{ id: "V1", pfad: "/v" }];
     befehle.dateien_baum = () => ({ dateien: [{ kennung: "K5", pfad: "/v/Blatt 5.pdf", da: true, cortex: "C1" }] });
@@ -1120,14 +1120,7 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     pdfLeiste.melde(true);
     await act(async () => root.render(<Steckplatz platz="marke" brett="B9" stand={uebungStand(true)} />));
     await act(async () => {});
-    expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "/v/Blatt 5.pdf", seite: 1, kennung: "K5" } });
-    // His own PDF afterwards stays.
-    pdfLeiste.zeige("/v/Skript.pdf", 3, null);
-    act(() => root.unmount());
-    root = createRoot(ziel);
-    await act(async () => root.render(<Steckplatz platz="marke" brett="B9" stand={uebungStand(true)} />));
-    await act(async () => {});
-    expect(pdfLeiste.zustand().pdf?.datei).toBe("/v/Skript.pdf");
+    expect(pdfLeiste.zustand().offen).toBe(false);
     pdfLeiste.leere();
   });
 });

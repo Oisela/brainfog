@@ -62,35 +62,30 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
     Ok(None)
 }
 
-/// Size of the sheet's tile in board units: an A4 page 600 px wide; it grows with its lines.
+/// Size of a task's sheet tile in board units: an A4 page 600 px wide; it grows with its lines.
 const KACHEL: [f64; 2] = [60.0, 85.0];
 
-/// Most columns a sheet's tile gets: four tasks side by side still read at 100 %.
-const MAX_SPALTEN: usize = 4;
-
-/// The columns of the sheet's tile (NO9), counted exactly as the app groups them (`spalten` in
-/// `Loesungsblatt.tsx`): the first section opens a column; a later one opens the next only when
-/// it names a task other than the one its column began with. At least 1, at most [`MAX_SPALTEN`].
-pub(super) fn spalten(b: &Loesungsblatt) -> usize {
-    spalten_von(b.abschnitte.iter().map(|a| a.aufgabe.as_deref())).clamp(1, MAX_SPALTEN)
-}
-
-/// [`spalten`] on the tasks of the sections, in order, without the bounds.
-pub(super) fn spalten_von<'a>(aufgaben: impl Iterator<Item = Option<&'a str>>) -> usize {
-    let mut n = 0;
-    let mut anfang: Option<&str> = None;
-    for nr in aufgaben {
-        if n == 0 || nr.is_some() && nr != anfang {
-            n += 1;
-            anfang = nr;
+/// Distinct tasks of the sheet in order of appearance; `[None]` when the sheet names no task.
+pub(super) fn aufgaben(b: &Loesungsblatt) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = Vec::new();
+    for a in &b.abschnitte {
+        if out.is_empty() {
+            out.push(a.aufgabe.clone());
+        } else if let Some(nr) = &a.aufgabe {
+            if !out.iter().any(|x| x.as_deref() == Some(nr.as_str())) {
+                out.push(Some(nr.clone()));
+            }
         }
     }
-    n
+    if out.is_empty() {
+        out.push(None);
+    }
+    out
 }
 
-/// Lays the tile of the sheet on its board unless one lies there (0.8.21, A2a): placed as the
-/// tutor's tiles are, below what lies, so the app shows the sheet from its first line on. Asked
-/// at every line, so a sheet whose tile is gone (or never came) gets it back.
+/// Lays one tile per task of the sheet on its board unless it already lies there (NO9c: one column
+/// per task, never all tasks squeezed into one wide tile). Each task tile carries its heading,
+/// statement and PDF cut-outs on top of the sheet.
 pub(super) fn kachel_legen(
     vault: &Vault,
     brett: &str,
@@ -99,23 +94,114 @@ pub(super) fn kachel_legen(
 ) -> Result<()> {
     let st = crate::bretter::lesen(vault, brett)?;
     let ziel = blatt.to_string();
+    // An unprepared sheet already has a single untagged tile: never lay a second tile when its
+    // first task-tagged line is appended later.
     if st.elemente.iter().any(|l| {
         l.element.get("art").and_then(Value::as_str) == Some("loesungsblatt")
             && l.element.get("ziel").and_then(Value::as_str) == Some(ziel.as_str())
+            && l.element.get("aufgabe").is_none()
     }) {
         return Ok(());
     }
+    let stand = kern::stand(vault, blatt)?;
+    let liste = stand.as_ref().map_or_else(|| vec![None], aufgaben);
+    let lauf = plan::lauf(vault, brett)?;
+    let blatt_pfad = stand
+        .as_ref()
+        .and_then(|b| b.datei.map(|d| d.to_string()))
+        .or_else(|| {
+            lauf.as_ref()
+                .and_then(|l| l.quellen.iter().find_map(|q| q.datei.clone()))
+        })
+        .and_then(|id| plan::datei_von(vault, &id).ok().flatten())
+        .map(|(p, _)| p);
+
+    let hat = |nr: Option<&str>| {
+        st.elemente.iter().any(|l| {
+            l.element.get("art").and_then(Value::as_str) == Some("loesungsblatt")
+                && l.element.get("ziel").and_then(Value::as_str) == Some(ziel.as_str())
+                && l.element.get("aufgabe").and_then(Value::as_str) == nr
+        })
+    };
+    let mut vorige: Option<String> = st
+        .elemente
+        .iter()
+        .rev()
+        .find(|l| {
+            l.element.get("art").and_then(Value::as_str) == Some("loesungsblatt")
+                && l.element.get("ziel").and_then(Value::as_str) == Some(ziel.as_str())
+        })
+        .and_then(|l| l.element.get("id").and_then(Value::as_str))
+        .map(str::to_string);
+
+    let mut neu: Vec<Value> = Vec::new();
+    for nr in liste {
+        if hat(nr.as_deref()) {
+            continue;
+        }
+        let id = Id::new().to_string();
+        let mut el = json!({"art": "loesungsblatt", "id": id,
+            "ziel": ziel, "x": 0, "y": 0, "b": KACHEL[0], "h": KACHEL[1]});
+        let m = el.as_object_mut().expect("an object");
+        if let Some(prev) = &vorige {
+            m.insert("neben".into(), json!(prev));
+        }
+        if let Some(nr) = nr {
+            m.insert("aufgabe".into(), json!(nr));
+            let nr_u32 = nr.parse::<u32>().ok();
+            let schritt = lauf.as_ref().and_then(|l| {
+                nr_u32.and_then(|n| {
+                    l.schritte
+                        .iter()
+                        .find(|s| super::zahlen(&s.titel).first().copied() == Some(n))
+                })
+            });
+            let titel = schritt
+                .map(|s| s.titel.clone())
+                .unwrap_or_else(|| format!("Aufgabe {nr}"));
+            m.insert("titel".into(), json!(titel));
+            if let Some(s) = schritt {
+                if !s.teile.is_empty() {
+                    m.insert("angabe".into(), json!(s.teile.join("\n")));
+                }
+            }
+            if let (Some(pfad), Some(n)) = (
+                blatt_pfad
+                    .as_deref()
+                    .filter(|p| p.to_lowercase().ends_with(".pdf")),
+                nr_u32,
+            ) {
+                if let Some(stellen) = crate::pdftext::aufgabe::stellen(vault, pfad, n)
+                    .ok()
+                    .flatten()
+                    .filter(|v| !v.is_empty())
+                {
+                    let ausschnitte: Vec<Value> = stellen
+                        .into_iter()
+                        .map(|st| json!({"quelle": pfad, "seite": st.seite, "bereich": st.bereich}))
+                        .collect();
+                    m.insert("ausschnitte".into(), Value::Array(ausschnitte));
+                }
+            }
+        }
+        vorige = Some(id);
+        neu.push(el);
+    }
+    if neu.is_empty() {
+        return Ok(());
+    }
     let liegt = crate::bretter::platz::liegt(&st, &crate::bretter::gezeigt(vault, brett, jetzt));
-    // NO9: one column per task of the sheet, side by side (the app lays them so).
-    let spalten = kern::stand(vault, blatt)?.map_or(1, |b| spalten(&b));
-    let mut el = json!({"art": "loesungsblatt", "id": Id::new().to_string(),
-        "ziel": blatt.to_string(), "x": 0, "y": 0, "b": KACHEL[0] * spalten as f64,
-        "h": KACHEL[1]});
-    let m = el.as_object_mut().expect("an object");
-    crate::bretter::platz::lege(liegt, vec![m]).map_err(abgelehnt)?;
-    let e = json!({"art": "brett_lege", "element": el, "wer": "tutor"});
-    let Value::Object(e) = e else { unreachable!() };
-    crate::bretter::anhaengen(vault, brett, e, jetzt).map(drop)
+    {
+        let karten: Vec<&mut serde_json::Map<String, Value>> =
+            neu.iter_mut().filter_map(Value::as_object_mut).collect();
+        crate::bretter::platz::lege(liegt, karten).map_err(abgelehnt)?;
+    }
+    for el in neu {
+        let e = json!({"art": "brett_lege", "element": el, "wer": "tutor"});
+        let Value::Object(e) = e else { unreachable!() };
+        crate::bretter::anhaengen(vault, brett, e, jetzt)?;
+    }
+    Ok(())
 }
 
 /// The sheet of the board, laid out on the first line: titled like the board, in `sprache`,

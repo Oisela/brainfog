@@ -93,9 +93,14 @@ export const loesungsblattLesen = (id: string) => invoke<Loesungsblatt>("loesung
 /** His note with LaTeX at line `zeile` of the sheet (0.8.21, A2b); gives the sheet as written. */
 export const loesungsblattNotiz = (id: string, zeile: string, text: string) => invoke<Loesungsblatt>("loesungsblatt_notiz", { id, zeile, text });
 /** Uncovers the next stage of a prepared sheet (LZ1); counted as help, gives the sheet as written. */
-/** The lines the next click would uncover, of the part the exercise is at (LZ1); writes nothing. */
-export const loesungsblattNaechsteStufe = (id: string) => invoke<string[]>("loesungsblatt_naechste_stufe", { id });
-export const loesungsblattAufdecken = (id: string) => invoke<Loesungsblatt>("loesungsblatt_aufdecken", { id });
+/** The lines the next click would uncover, of the task's tile or running part (LZ1, NO9c); writes nothing. */
+export const loesungsblattNaechsteStufe = (id: string, aufgabe?: string) =>
+  invoke<string[]>("loesungsblatt_naechste_stufe", aufgabe ? { id, aufgabe } : { id });
+export const loesungsblattAufdecken = (id: string, aufgabe?: string) =>
+  invoke<Loesungsblatt>("loesungsblatt_aufdecken", aufgabe ? { id, aufgabe } : { id });
+/** NO9c: lays (or turns) a script PDF as its own column tile on the exercise whiteboard. */
+export const uebungSkriptumSpalte = (brett: string, quelle: string, seite: number, markiere?: string | null) =>
+  invoke<boolean>("uebung_skriptum_spalte", { brett, quelle, seite, markiere: markiere ?? null });
 /** Changes his own note, `null` takes it away (0.8.21, A2b). */
 export const loesungsblattNotizAendern = (id: string, notiz: string, text: string | null) =>
   invoke<Loesungsblatt>("loesungsblatt_notiz_aendern", { id, notiz, text });

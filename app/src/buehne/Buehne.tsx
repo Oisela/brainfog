@@ -13,6 +13,8 @@ import { useBildAnfragen } from "./bild";
 import { useGeteilt } from "./geteilt";
 import { TafelFlaeche } from "./TafelBuehne";
 import { tafelReiter, type TafelBefehl } from "./tafelReiter";
+import { uebungSkriptumSpalte } from "../brett/api";
+import { plan } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
 import { sitzungswahl } from "../tutor/sitzungswahl";
@@ -510,6 +512,18 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     const seite = seiteVon(g);
     // A PDF for the left side stands beside the window (PDF links, tafel right), not in the sidebar.
     if (g.art === "pdf" && pdfLeiste.da() && seite !== "links") {
+      // NO9c: in an exercise the script PDF opens as its own column on the whiteboard, not in the right sidebar.
+      const brett = tutorBrett.zustand()?.brett ?? null;
+      if (brett && plan.stand(brett)?.ablauf === "uebung") {
+        void uebungSkriptumSpalte(brett, g.datei, g.seite, g.markiere?.text).then(
+          (gelegt) => {
+            if (!gelegt) pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+          },
+          () => pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere),
+        );
+        if (!geteiltRef.current) setStelle(null);
+        return;
+      }
       // On the page "Tutor" the PDF is its sidebar beside the whiteboard (0.6, A8), not a window over it.
       pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
       if (!geteiltRef.current) setStelle(null);

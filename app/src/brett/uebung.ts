@@ -5,7 +5,6 @@ import type { Kiste } from "./geometrie";
 import { kanal, kontext, lektionFenster, plan, type LektionVorbereitet } from "./lektion";
 import type { FreiErgebnis, FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-import { halten } from "./halten";
 import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -132,8 +131,6 @@ export async function uebungFrage(
               : "stufe" in was
                 ? `${HILFE_STUFEN[was.stufe - 1]}.`
                 : uebungZeileFrage(was.zeile));
-  // BG1: theory is a bigger preparation, its answer waits for „Start“ once it takes long.
-  if (was === "theorie") halten.gross(brett);
   const ok = await freiSteuerung.frage(text, kontext(brett), (_f, k, stueck) =>
     was === "hilfe" || was === "theorie" || was === "ueberspringen" || was === "zeitdruck" || was === "erklaeren"
       ? uebungApi[was](brett, k, stueck)

@@ -11,7 +11,7 @@ import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
-import { abspiel, plan } from "./lektion";
+import { abspiel, aktuelleAufgabeNr, plan } from "./lektion";
 import { inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
@@ -228,7 +228,9 @@ export function BrettFlaeche({
   // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.
   useEffect(() => {
     const zurueck = () => {
-      const blatt = [...elemente].reverse().find((e) => (e.art as string) === "loesungsblatt");
+      const nr = aktuelleAufgabeNr(plan.stand(stand.id));
+      const blaetter = elemente.filter((e) => (e.art as string) === "loesungsblatt");
+      const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
       if (!blatt) return;
       folge(false);
       amBlatt.current = true;
@@ -236,7 +238,7 @@ export function BrettFlaeche({
     };
     document.addEventListener(BLATT_ZEIGEN, zurueck);
     return () => document.removeEventListener(BLATT_ZEIGEN, zurueck);
-  }, [zeige, elemente, kisten]);
+  }, [zeige, elemente, kisten, stand.id]);
 
   // The tutor window opens, closes or grows: the view moves where he is out from under it, unless
   // the learner looks elsewhere himself. Refs, as the observers live as long as the board.
@@ -400,9 +402,10 @@ export function BrettFlaeche({
       if (gerahmt.current !== bild && m.size > 0) {
         gerahmt.current = bild;
         gefahren.current = schritt;
-        // An exercise opens at its solution sheet in reading size, its last line in view: framed whole,
-        // the A4 page stood at 58 to 60 % and its text at 8 px (UI4). "Ganzes Brett" (`0`) still shows all.
-        const blatt = !alsKarte && [...elemente].reverse().find((e) => (e.art as string) === "loesungsblatt" && m.has(e.id));
+        // An exercise opens at its active (or first) solution sheet in reading size, its last line in view (UI4, NO9c).
+        const nr = aktuelleAufgabeNr(plan.stand(stand.id));
+        const blaetter = !alsKarte ? elemente.filter((e) => (e.art as string) === "loesungsblatt" && m.has(e.id)) : [];
+        const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
         if (blatt) zeige([blatt.id], false, m, fahreUnten);
         else zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
       } else if (gefahren.current !== schritt) {

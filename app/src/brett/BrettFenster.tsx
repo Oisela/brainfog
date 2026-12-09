@@ -5,6 +5,7 @@ import { abgehakt, letzterBlock, offeneFrage, teileDerKacheln } from "./block";
 import { BrettAbspielen } from "./BrettAbspielen";
 import { chat } from "./chat";
 import { AbgehaktKontext } from "./karten";
+import { plan } from "./lektion";
 import { zeigeBlockQuelle } from "./pdf-leiste";
 import { werkzeug } from "./werkzeug";
 import type { Block } from "../../../typen/Block";
@@ -86,6 +87,8 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
   useEffect(() => {
     if (!lage?.block || lage.bestaetigt || !lage.block.quelle || gezeigteQuelle.current === lage.block.id) return;
     gezeigteQuelle.current = lage.block.id;
+    // NO9c: in an exercise the script PDF lives as its own column on the whiteboard, not in the right sidebar.
+    if (plan.stand(id)?.ablauf === "uebung") return;
     void zeigeBlockQuelle(lage.block.quelle);
   }, [lage?.block?.id, lage?.bestaetigt]);
   // "Aufräumen" (0.7, A6): the mind map is a view of this board. What is laid meanwhile joins it,

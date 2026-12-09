@@ -13,12 +13,12 @@ use crate::{dateien, Id, Result, Vault};
 /// Size of the script's tile in board units: as tall as the sheet's, a page wide.
 const KACHEL: [f64; 2] = [60.0, 85.0];
 
-/// The fixed ID of the PDF at `pfad` in a Datei-Vault of this device, if it lies there.
+/// The fixed ID of the PDF at `pfad` (path or file ID) in a Datei-Vault of this device.
 fn kennung(vault: &Vault, pfad: &str) -> Result<Option<Id>> {
     for dv in dateien::vaults(vault)? {
         if let Some(d) = dateien::dateien(vault, dv.id)?
             .into_iter()
-            .find(|d| d.da && d.pfad == pfad)
+            .find(|d| d.da && (d.pfad == pfad || d.kennung.to_string() == pfad))
         {
             return Ok(Some(d.kennung));
         }
@@ -31,13 +31,15 @@ fn art_ist(el: &serde_json::Map<String, Value>, art: &str) -> bool {
 }
 
 /// Lays (or turns) the script's PDF tile beside the sheet at `seite`, the paragraph `zeile`
-/// framed on it (NA1). `true` when it lies there.
+/// framed on it (NA1). Prefers the tile of task `aufgabe` when several task sheets lie on the
+/// board (NO9c). `true` when it lies there.
 pub(super) fn skriptum_legen(
     vault: &Vault,
     brett: &str,
     pfad: &str,
     seite: u32,
     zeile: Option<&str>,
+    aufgabe: Option<&str>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<bool> {
     let Some(ziel) = kennung(vault, pfad)? else {
@@ -45,10 +47,16 @@ pub(super) fn skriptum_legen(
     };
     let ziel = ziel.to_string();
     let st = crate::bretter::lesen(vault, brett)?;
-    let Some(blatt) = st
-        .elemente
-        .iter()
-        .find(|l| art_ist(&l.element, "loesungsblatt"))
+    let blaetter = || {
+        st.elemente
+            .iter()
+            .filter(|l| art_ist(&l.element, "loesungsblatt"))
+    };
+    let Some(blatt) = aufgabe
+        .and_then(|nr| {
+            blaetter().find(|l| l.element.get("aufgabe").and_then(Value::as_str) == Some(nr))
+        })
+        .or_else(|| blaetter().next_back())
         .and_then(|l| l.element.get("id").and_then(Value::as_str))
     else {
         return Ok(false);

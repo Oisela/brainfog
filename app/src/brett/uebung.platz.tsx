@@ -6,8 +6,6 @@ import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
 import { ansatzStand, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
-import { pdfLeiste, zeigeBlockQuelle } from "./pdf-leiste";
-import type { Quelle } from "../../../typen/Quelle";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
@@ -331,22 +329,6 @@ export function UebungZumBlatt({ ansicht }: Plaetze["knoepfe"]) {
   );
 }
 
-// Boards whose exercise sheet stood on the right once: after that his own choice of PDF stays.
-const pdfRechts = new Set<string>();
-
-/** The exercise sheet's PDF on the right as its board opens (0.8.21, A2b, test point 2), from the source of its `wb_plan`. */
-export function UebungPdf({ brett, stand }: Plaetze["marke"]) {
-  const verlauf = useVerlauf(brett);
-  const quellen = verlauf.find((e) => e.art === "wb_plan" && e.plan === stand.plan)?.quellen as Quelle[] | undefined;
-  const datei = stand.ablauf === "uebung" ? quellen?.[0]?.datei : undefined;
-  useEffect(() => {
-    if (!brett || !datei || pdfRechts.has(brett) || !pdfLeiste.da()) return;
-    pdfRechts.add(brett);
-    void zeigeBlockQuelle({ datei, seite: 1 });
-  }, [brett, datei]);
-  return null;
-}
-
 const farbe = (f: string) => ({ "--c": `var(--farbe-${f})`, "--s": `var(--farbe-${f}-soft)` }) as CSSProperties;
 
 /** The chip at the top right (0.8, A2): „Anfang allein“ with a dot per start found alone, „Hilfe n“, „geführt“, plus the three chain signs when a chain is active (0.8.5, A2). */
@@ -391,7 +373,8 @@ const VERDECKT = { b: 560, h: 240 };
  */
 export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
   const a = useAnsatz(stand.id);
-  if (!a?.offen) return null;
+  // NO9c: when a solution sheet tile lies on the board, its own covered bars replace the old floating cover box.
+  if (!a?.offen || stand.elemente.some((e) => (e.art as string) === "loesungsblatt")) return null;
   // shortcut: the newest cut from the sheet stands for the task, on a sheet without cuts the newest tile that is
   // no solution and no Hilfe 1 (from part b on it stood beside the solution of a); upgrade if blocks name their part.
   const hilfe1 = hilfe1Paare(stand.elemente);
@@ -430,6 +413,5 @@ fuelle("loesung", UebungHilfe, 1);
 fuelle("knoepfe", UebungErklaeren, -1);
 fuelle("knoepfe", UebungFeynman, -1);
 fuelle("knoepfe", UebungZumBlatt, 1);
-fuelle("marke", UebungPdf);
 fuelle("loesung", UebungTheorie, 2);
 fuelle("kopf", UebungKopfKnoepfe, 2);

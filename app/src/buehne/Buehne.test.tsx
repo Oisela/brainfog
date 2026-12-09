@@ -17,6 +17,7 @@ import { tafelReiter } from "./tafelReiter";
 import { useTutorFensterOffen } from "../tutor/frei/belegt";
 import { tutorBrett } from "../brett/seite";
 import { pdfLeiste } from "../brett/pdf-leiste";
+import { plan } from "../brett/lektion";
 
 let sende: ((b: BuehnenGesendet) => void) | null = null;
 let mounts = 0;
@@ -709,6 +710,34 @@ describe("Bühne", () => {
     expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "T3/Skriptum.pdf", seite: 42, markiere: { text: "Gauß" } } });
     expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_pdf_seite", seite: 42, wer: "tutor", quelle: "T3/Skriptum.pdf" } });
     pdfLeiste.leere();
+  });
+
+  it("opens a PDF in an exercise as a whiteboard column and falls back to the sidebar on false (NO9c)", async () => {
+    const alt = vi.mocked(invoke).getMockImplementation();
+    let spalteOk = true;
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      if (befehl === "tutor_lektion_stand") return { plan: "P1", ablauf: "uebung", schritte: [{ titel: "Aufgabe 1", stand: "aktuell" }], fertig: false };
+      if (befehl === "uebung_skriptum_spalte") return spalteOk;
+      return alt ? alt(befehl, args as never) : null;
+    });
+    pdfLeiste.melde(true);
+    tutorBrett.setze({ art: "brett", brett: "B-UEB", titel: "Blatt 1" });
+    try {
+      await plan.lies("B-UEB");
+      await befehl({ art: "pdf", datei: "T3/Skriptum.pdf", seite: 12, markiere: { text: "Gauß" } });
+      expect(invoke).toHaveBeenCalledWith("uebung_skriptum_spalte", { brett: "B-UEB", quelle: "T3/Skriptum.pdf", seite: 12, markiere: "Gauß" });
+      expect(pdfLeiste.zustand().offen).toBe(false);
+
+      spalteOk = false;
+      await befehl({ art: "pdf", datei: "T3/Skriptum.pdf", seite: 14 });
+      expect(invoke).toHaveBeenCalledWith("uebung_skriptum_spalte", { brett: "B-UEB", quelle: "T3/Skriptum.pdf", seite: 14, markiere: null });
+      expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "T3/Skriptum.pdf", seite: 14 } });
+    } finally {
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
+      plan.leere();
+      tutorBrett.setze(null);
+      pdfLeiste.leere();
+    }
   });
 
   it("opens a PDF in the sidebar right after a click, without waiting behind istBeschaeftigt", async () => {

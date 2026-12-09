@@ -75,11 +75,17 @@ export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
   const da = h?.brett === stand.id;
   // T6d, point 7: one next step at a time. A question open on this board comes first; „Start“ after it.
   const frageZuerst = h?.art === "fertig" && (chatFrage || !!offeneFrage(verlauf ?? []));
+  const istUebung = plan?.ablauf === "uebung" || stand.elemente.some((e) => (e.art as string) === "loesungsblatt");
+  // NO9c: exercises never show the old „Nächste Kachel · Start“ box beside the solution sheet;
+  // release any stale finished halt from a reload so playback is never stuck.
+  useEffect(() => {
+    if (da && istUebung && h?.art === "fertig") halten.start();
+  }, [da, istUebung, h?.art]);
   // From the status bar: the view glides to the tile the frame lies under.
   useEffect(() => {
-    if (da && bei && !frageZuerst && halten.nimmZeigen()) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: bei }));
+    if (da && bei && !frageZuerst && !istUebung && halten.nimmZeigen()) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: bei }));
   });
-  if (!da || !h || frageZuerst) return null;
+  if (!da || !h || frageZuerst || istUebung) return null;
   const ort = rahmenOrt(bei ? kisten.get(bei) : undefined, [...kisten.values(), ...kommende(plan, kisten).map((p) => p.kiste)]);
   const naechste = naechsteKachel(plan, kisten);
   return (
