@@ -14,6 +14,8 @@ Das Lösungsblatt ist die schöne Lösung einer Übung, die der Tutor mit der Nu
 
 Auf dem Brett liegt es als Kachel `loesungsblatt` mit `x`, `y`, `b`, `h` und `ziel`, der ULID des Lösungsblatts ([Bretter](bretter.md#elemente)). Die Kachel trägt nur die Lage, der Inhalt steht in der Datei. Ein `ziel`, das es nicht gibt, lehnt der Kern beim Legen ab, und `lern pruefe` warnt.
 
+**Spalten je Aufgabe (NO9):** Hat das Blatt Abschnitte mehrerer Aufgaben (`aufgabe`), zeigt die App jede Aufgabe als eigene Spalte nebeneinander, in der Reihenfolge der Abschnitte (ein Abschnitt ohne `aufgabe` bleibt bei der vorigen). Der Kern legt die Kachel darum so breit wie eine Seite je Aufgabe, höchstens vier. Im PDF stehen sie untereinander wie bisher.
+
 **Gebaut mit A1, nicht mit G2a:** Die App zeichnet jede Kachel-Art aus einer vollständigen Liste (`typen/BrettElement.ts`, `app/src/brett/karten.tsx`). Nimmt der Kern die Kachel an, bevor die App sie zeichnen kann, bricht der Bau der App. Darum kommen Kern und Zeichnung der Kachel zusammen im Stück A1.
 
 ## Aufbau

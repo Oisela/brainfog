@@ -65,7 +65,7 @@ Der Wortschatz ist der der Vorlage `whiteboard` ([Tafeln](tafeln.md)), bis auf d
 | `applet` | `x`, `y`, `b`, `h`, `ziel` (Key aus `a-z`, `0-9`, `-`, wie unter `applets/`) | |
 | `lektion` | `x`, `y`, `b`, `h`, `ziel` (ULID einer Lektion unter `faecher/*/lektionen/`) | |
 | `notiz` | `x`, `y`, `b`, `h`, `ziel` (feste Kennung einer `.md`-Datei im Datei-Vault, 0.8.9) | |
-| `pdf` | `x`, `y`, `b`, `h`, `ziel` (feste Kennung einer `.pdf`-Datei im Datei-Vault, 0.8.9) | |
+| `pdf` | `x`, `y`, `b`, `h`, `ziel` (feste Kennung einer `.pdf`-Datei im Datei-Vault, 0.8.9) | `seite` (ab 1, die Seite, auf der sie aufgeht; ohne: Seite 1, NO9) |
 | `brett` | `x`, `y`, `b`, `h`, `ziel` (ID eines anderen Bretts, meist eines Whiteboards, 0.8.9) | |
 | `loesungsblatt` | `x`, `y`, `b`, `h`, `ziel` (ULID eines Lösungsblatts unter `loesungsblaetter/`, 0.8.21, gebaut mit A1, [Lösungsblatt](loesungsblatt.md#auf-dem-whiteboard)) | |
 | `gruppe` | `x`, `y`, `b`, `h` (0.8.9) | `titel` (höchstens 60 Zeichen) |

@@ -287,3 +287,17 @@
   padding: var(--s1) var(--s3);
   cursor: pointer;
 }
+
+/* NO9: one column per task, side by side; the tile is as wide as its tasks (core, kachel_legen). */
+.lb-spalten {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1.5em;
+  align-items: start;
+}
+
+.lb-spalte + .lb-spalte {
+  border-left: 1px solid var(--rule);
+  padding-left: 1.5em;
+}

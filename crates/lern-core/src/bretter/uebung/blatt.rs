@@ -65,6 +65,25 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
 /// Size of the sheet's tile in board units: an A4 page 600 px wide; it grows with its lines.
 const KACHEL: [f64; 2] = [60.0, 85.0];
 
+/// Most columns a sheet's tile gets: four tasks side by side still read at 100 %.
+const MAX_SPALTEN: usize = 4;
+
+/// The columns of the sheet's tile (NO9): one per task, in a row as the app groups them
+/// (`spalten` in `Loesungsblatt.tsx`), at least 1 and at most [`MAX_SPALTEN`].
+pub(super) fn spalten(b: &Loesungsblatt) -> usize {
+    let mut n = 0;
+    let mut vorige: Option<&str> = None;
+    for a in &b.abschnitte {
+        if let Some(nr) = a.aufgabe.as_deref() {
+            if vorige != Some(nr) {
+                n += 1;
+                vorige = Some(nr);
+            }
+        }
+    }
+    n.clamp(1, MAX_SPALTEN)
+}
+
 /// Lays the tile of the sheet on its board unless one lies there (0.8.21, A2a): placed as the
 /// tutor's tiles are, below what lies, so the app shows the sheet from its first line on. Asked
 /// at every line, so a sheet whose tile is gone (or never came) gets it back.
@@ -83,8 +102,11 @@ pub(super) fn kachel_legen(
         return Ok(());
     }
     let liegt = crate::bretter::platz::liegt(&st, &crate::bretter::gezeigt(vault, brett, jetzt));
+    // NO9: one column per task of the sheet, side by side (the app lays them so).
+    let spalten = kern::stand(vault, blatt)?.map_or(1, |b| spalten(&b));
     let mut el = json!({"art": "loesungsblatt", "id": Id::new().to_string(),
-        "ziel": blatt.to_string(), "x": 0, "y": 0, "b": KACHEL[0], "h": KACHEL[1]});
+        "ziel": blatt.to_string(), "x": 0, "y": 0, "b": KACHEL[0] * spalten as f64,
+        "h": KACHEL[1]});
     let m = el.as_object_mut().expect("an object");
     crate::bretter::platz::lege(liegt, vec![m]).map_err(abgelehnt)?;
     let e = json!({"art": "brett_lege", "element": el, "wer": "tutor"});
