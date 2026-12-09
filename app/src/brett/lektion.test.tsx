@@ -949,7 +949,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
-  it("unmounted mid-Los (view switched), it ends its own run and touches neither board nor chat (VH2)", async () => {
+  it("unexpectedly unmounted mid-Los (VB1), it keeps the run as interrupted instead of aborting and touches neither board nor chat", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
@@ -974,8 +974,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Los");
     act(() => root.unmount());
     root = createRoot(ziel);
-    expect(lektionFenster.zustand()).toBeNull();
-    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(aufrufe("tutor_vorbereitung_weg")).toEqual([]);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "fehler" });
+    expect(lektionFenster.laeufe()[0]?.fehler).toContain("unterbrochen");
     await act(async () => {
       haelt = false;
       endet("abgebrochen");

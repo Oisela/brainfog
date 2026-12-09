@@ -131,6 +131,310 @@ pub(super) fn aus_text(vault: &Vault, quelle: &str, gesamt: u32) -> Result<Vec<L
     Ok(aus_inhaltsverzeichnis(&seiten, &labels, gesamt))
 }
 
+const RAHMEN_KAPITEL: &[&str] = &[
+    "vorwort",
+    "inhaltsverzeichnis",
+    "inhalt",
+    "literaturverzeichnis",
+    "literatur",
+    "stichwortverzeichnis",
+    "sachverzeichnis",
+    "index",
+    "register",
+    "abbildungsverzeichnis",
+    "tabellenverzeichnis",
+    "formelverzeichnis",
+    "symbolverzeichnis",
+    "abkürzungsverzeichnis",
+    "glossar",
+    "danksagung",
+    "impressum",
+    "titelseite",
+    "deckblatt",
+    "anhang",
+    "cover",
+    "title",
+    "preface",
+    "foreword",
+    "contents",
+    "table of contents",
+    "bibliography",
+    "references",
+    "glossary",
+    "acknowledgments",
+    "acknowledgements",
+    "list of figures",
+    "list of tables",
+    "colophon",
+    "appendix",
+];
+
+const KAPITEL_WOERTER: &[&str] = &[
+    "kapitel",
+    "chapter",
+    "teil",
+    "part",
+    "abschnitt",
+    "section",
+    "anhang",
+    "appendix",
+];
+
+fn norm(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn ist_rahmen_kapitel(titel: &str) -> bool {
+    RAHMEN_KAPITEL.contains(&norm(titel).as_str())
+}
+
+fn ist_ziffern_nummer(token: &str) -> bool {
+    let t = token.trim_end_matches(['.', ':', ')']);
+    !t.is_empty()
+        && t.starts_with(|c: char| c.is_ascii_digit())
+        && t.ends_with(|c: char| c.is_ascii_digit())
+        && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+fn ist_roemisch(token: &str) -> bool {
+    let t = token.trim_end_matches(['.', ':']);
+    !t.is_empty()
+        && t.len() <= 7
+        && t.chars()
+            .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M'))
+}
+
+fn parse_nummer_teile(token: &str) -> Option<Vec<u32>> {
+    if !ist_ziffern_nummer(token) {
+        return None;
+    }
+    token
+        .trim_end_matches(['.', ':', ')'])
+        .split('.')
+        .map(|s| s.parse::<u32>().ok())
+        .collect()
+}
+
+/// Whether a bookmark title already starts with a chapter/section number (e.g. „7 …“, „7.2 …“,
+/// „Kapitel 7 …“, „II. …“).
+fn hat_nummer(titel: &str) -> bool {
+    let mut w = titel.split_whitespace();
+    let Some(erstes) = w.next() else {
+        return false;
+    };
+    if ist_ziffern_nummer(erstes) || (erstes.ends_with('.') && ist_roemisch(erstes)) {
+        return true;
+    }
+    KAPITEL_WOERTER.contains(&erstes.to_lowercase().as_str())
+        && w.next().is_some_and(|zweites| {
+            let z = zweites.trim_end_matches(['.', ':']);
+            ist_ziffern_nummer(z)
+                || ist_roemisch(z)
+                || (z.len() == 1 && z.chars().all(|c| c.is_ascii_uppercase()))
+        })
+}
+
+/// Extracts a leading number prefix and the remaining title from a heading line, e.g.
+/// `("Kapitel 7", "Elektrodynamik")` or `("7.2", "Coulomb")`.
+fn nummer_praefix(zeile: &str) -> Option<(String, &str)> {
+    let z = zeile.trim();
+    let mut teile = z.splitn(2, char::is_whitespace);
+    let erstes = teile.next()?;
+    let rest = teile.next()?.trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+    if ist_ziffern_nummer(erstes) {
+        return Some((
+            erstes.trim_end_matches(['.', ':', ')']).to_string(),
+            rest.trim_start_matches([':', '–', '-', '—']).trim_start(),
+        ));
+    }
+    if KAPITEL_WOERTER.contains(&erstes.to_lowercase().as_str()) {
+        let mut r = rest.splitn(2, char::is_whitespace);
+        let nr = r.next()?;
+        let danach = r.next()?.trim_start();
+        let nr_sauber = nr.trim_end_matches(['.', ':']);
+        if !danach.is_empty()
+            && (ist_ziffern_nummer(nr_sauber)
+                || ist_roemisch(nr_sauber)
+                || (nr_sauber.len() == 1 && nr_sauber.chars().all(|c| c.is_ascii_uppercase())))
+        {
+            return Some((
+                format!("{erstes} {nr_sauber}"),
+                danach.trim_start_matches([':', '–', '-', '—']).trim_start(),
+            ));
+        }
+    }
+    None
+}
+
+/// A standalone chapter number line directly above a heading (e.g. „Kapitel 7“ or „7.“).
+fn reine_nummer(zeile: &str) -> Option<String> {
+    let w: Vec<&str> = zeile.split_whitespace().collect();
+    match w.as_slice() {
+        [nr] if ist_ziffern_nummer(nr) => Some(nr.trim_end_matches(['.', ':', ')']).to_string()),
+        [wort, nr] if KAPITEL_WOERTER.contains(&wort.to_lowercase().as_str()) => {
+            let n = nr.trim_end_matches(['.', ':']);
+            (ist_ziffern_nummer(n)
+                || ist_roemisch(n)
+                || (n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase())))
+            .then(|| format!("{wort} {n}"))
+        }
+        _ => None,
+    }
+}
+
+fn mit_nummer(nr: &str, titel: &str) -> String {
+    if nr.contains(' ') {
+        format!("{nr}: {titel}")
+    } else {
+        format!("{nr} {titel}")
+    }
+}
+
+fn titel_passt(zeile_norm: &str, titel_norm: &str) -> bool {
+    if zeile_norm == titel_norm {
+        return true;
+    }
+    titel_norm.chars().count() >= 4 && zeile_norm.starts_with(titel_norm)
+}
+
+fn nummer_aus_seite(titel: &str, seite_text: &str) -> Option<String> {
+    let gesucht = norm(titel);
+    if gesucht.is_empty() {
+        return None;
+    }
+    let zeilen: Vec<&str> = seite_text
+        .lines()
+        .map(str::trim)
+        .filter(|z| !z.is_empty())
+        .collect();
+    for (i, z) in zeilen.iter().enumerate() {
+        if let Some(nr) = nummer_praefix(z)
+            .and_then(|(nr, rest)| titel_passt(&norm(rest), &gesucht).then_some(nr))
+        {
+            return Some(nr);
+        }
+        if let Some(nr) = (i > 0 && titel_passt(&norm(z), &gesucht))
+            .then(|| reine_nummer(zeilen[i - 1]))
+            .flatten()
+        {
+            return Some(nr);
+        }
+    }
+    None
+}
+
+/// Fills missing chapter numbers on bookmarks from the headings printed on their start pages (VB1).
+fn nummeriere_aus_seiten(marken: &[Lesezeichen], seiten: &[SeitenText]) -> Vec<Lesezeichen> {
+    marken
+        .iter()
+        .map(|(titel, ebene, seite)| {
+            if hat_nummer(titel) {
+                return (titel.clone(), *ebene, *seite);
+            }
+            let gefunden = seiten
+                .iter()
+                .find(|s| s.seite == *seite)
+                .and_then(|s| nummer_aus_seite(titel, &s.text));
+            match gefunden {
+                Some(nr) => (mit_nummer(&nr, titel), *ebene, *seite),
+                None => (titel.clone(), *ebene, *seite),
+            }
+        })
+        .collect()
+}
+
+/// Fallback when bookmarks carry titles without numbers (VB1): derives hierarchical numbers
+/// (`1`, `1.1`, `2`, …) from bookmark levels while skipping front/back matter.
+fn nummeriere_aus_struktur(marken: &[Lesezeichen]) -> Vec<Lesezeichen> {
+    let mut zaehler: Vec<u32> = Vec::new();
+    marken
+        .iter()
+        .map(|(titel, ebene, seite)| {
+            let tiefe = (*ebene).max(1) as usize;
+            if hat_nummer(titel) {
+                // Sync counters if the existing title starts with an Arabic number (or „Kapitel N“).
+                let mut w = titel.split_whitespace();
+                let teile = w.next().and_then(|erstes| {
+                    parse_nummer_teile(erstes).or_else(|| {
+                        KAPITEL_WOERTER
+                            .contains(&erstes.to_lowercase().as_str())
+                            .then(|| w.next().and_then(parse_nummer_teile))
+                            .flatten()
+                    })
+                });
+                if let Some(t) = teile {
+                    zaehler = t;
+                }
+                return (titel.clone(), *ebene, *seite);
+            }
+            if tiefe == 1 && ist_rahmen_kapitel(titel) {
+                return (titel.clone(), *ebene, *seite);
+            }
+            if tiefe > 1 && zaehler.is_empty() {
+                return (titel.clone(), *ebene, *seite);
+            }
+            while zaehler.len() < tiefe {
+                zaehler.push(0);
+            }
+            zaehler.truncate(tiefe);
+            if let Some(last) = zaehler.last_mut() {
+                *last += 1;
+            }
+            let nr = zaehler
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(".");
+            (format!("{nr} {titel}"), *ebene, *seite)
+        })
+        .collect()
+}
+
+/// Maximum number of distinct pages read on demand with lopdf when enriching unnumbered bookmarks.
+const MAX_UEBERSCHRIFT_SEITEN: usize = 30;
+
+/// Enriches PDF bookmarks that have no chapter numbers from page headings first, then from the
+/// bookmark hierarchy (VB1). Already-numbered bookmarks are returned unchanged.
+pub(super) fn ergaenze_nummern(
+    vault: &Vault,
+    quelle: &str,
+    marken: Vec<Lesezeichen>,
+) -> Result<Vec<Lesezeichen>> {
+    let fehlt = marken
+        .iter()
+        .any(|(t, e, _)| !hat_nummer(t) && !((*e).max(1) == 1 && ist_rahmen_kapitel(t)));
+    if !fehlt {
+        return Ok(marken);
+    }
+    let seiten = match pdftext::aktuell(vault, quelle)? {
+        Some(s) => s,
+        None => {
+            let mut ziele: Vec<u32> = marken
+                .iter()
+                .filter(|(t, _, _)| !hat_nummer(t))
+                .map(|(_, _, s)| *s)
+                .collect();
+            ziele.sort_unstable();
+            ziele.dedup();
+            ziele.truncate(MAX_UEBERSCHRIFT_SEITEN);
+            let bereiche: Vec<(u32, u32)> = ziele.into_iter().map(|s| (s, s)).collect();
+            if bereiche.is_empty() {
+                Vec::new()
+            } else {
+                pdftext::seiten_jetzt(vault, quelle, &bereiche)?.unwrap_or_default()
+            }
+        }
+    };
+    let mit_seiten = nummeriere_aus_seiten(&marken, &seiten);
+    Ok(nummeriere_aus_struktur(&mit_seiten))
+}
+
 /// A line of a table of contents: title, level, printed page. „2.3 Gauß …… 17“ is level 2.
 fn eintrag(zeile: &str) -> Option<(String, u32, Zahl)> {
     let z = zeile.trim();
@@ -323,5 +627,72 @@ mod tests {
         // A page of text that ends in numbers is no contents without its heading.
         let text = vec![s(1, "Es gilt E = 5\nund weiter 7\nalso 9\nsomit 11")];
         assert!(aus_inhaltsverzeichnis(&text, &[], 3).is_empty());
+    }
+
+    #[test]
+    fn bookmarks_without_numbers_take_chapter_numbers_from_page_headings() {
+        let marken = vec![
+            ("Elektrodynamik".to_string(), 1, 12),
+            ("Maxwell-Gleichungen".to_string(), 2, 13),
+            ("Wellenoptik".to_string(), 1, 20),
+        ];
+        let seiten = vec![
+            s(12, "Kapitel 7\nElektrodynamik\nEinleitung"),
+            s(13, "7.1 Maxwell-Gleichungen\nText"),
+            s(20, "Kapitel 8: Wellenoptik\nBeugung"),
+        ];
+        let m = nummeriere_aus_seiten(&marken, &seiten);
+        assert_eq!(
+            m,
+            [
+                ("Kapitel 7: Elektrodynamik".to_string(), 1, 12),
+                ("7.1 Maxwell-Gleichungen".to_string(), 2, 13),
+                ("Kapitel 8: Wellenoptik".to_string(), 1, 20),
+            ]
+        );
+    }
+
+    #[test]
+    fn bookmarks_without_numbers_fall_back_to_hierarchy_and_skip_front_back_matter() {
+        let marken = vec![
+            ("Vorwort".to_string(), 1, 1),
+            ("Inhaltsverzeichnis".to_string(), 1, 2),
+            ("Elektrostatik".to_string(), 1, 5),
+            ("Coulomb-Gesetz".to_string(), 2, 6),
+            ("Gaußsches Gesetz".to_string(), 2, 9),
+            ("Magnetostatik".to_string(), 1, 14),
+            ("Literaturverzeichnis".to_string(), 1, 30),
+        ];
+        let m = nummeriere_aus_struktur(&marken);
+        assert_eq!(
+            m,
+            [
+                ("Vorwort".to_string(), 1, 1),
+                ("Inhaltsverzeichnis".to_string(), 1, 2),
+                ("1 Elektrostatik".to_string(), 1, 5),
+                ("1.1 Coulomb-Gesetz".to_string(), 2, 6),
+                ("1.2 Gaußsches Gesetz".to_string(), 2, 9),
+                ("2 Magnetostatik".to_string(), 1, 14),
+                ("Literaturverzeichnis".to_string(), 1, 30),
+            ]
+        );
+    }
+
+    #[test]
+    fn already_numbered_bookmarks_stay_untouched_and_sync_subsection_counters() {
+        let marken = vec![
+            ("Kapitel 7: Elektrodynamik".to_string(), 1, 12),
+            ("Induktion".to_string(), 2, 14),
+            ("7.2 Verschiebungsstrom".to_string(), 2, 16),
+        ];
+        let m = nummeriere_aus_struktur(&marken);
+        assert_eq!(
+            m,
+            [
+                ("Kapitel 7: Elektrodynamik".to_string(), 1, 12),
+                ("7.1 Induktion".to_string(), 2, 14),
+                ("7.2 Verschiebungsstrom".to_string(), 2, 16),
+            ]
+        );
     }
 }

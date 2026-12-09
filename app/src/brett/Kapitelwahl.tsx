@@ -49,6 +49,49 @@ export function bereicheAus(
 
 export const spanne = (s: Seiten) => (s.von === s.bis ? `${s.von}` : `${s.von}–${s.bis}`);
 
+const RAHMEN_KAPITEL = new Set([
+  "vorwort", "inhaltsverzeichnis", "inhalt", "literaturverzeichnis", "literatur",
+  "stichwortverzeichnis", "sachverzeichnis", "index", "register", "abbildungsverzeichnis",
+  "tabellenverzeichnis", "formelverzeichnis", "symbolverzeichnis", "abkürzungsverzeichnis",
+  "glossar", "danksagung", "impressum", "titelseite", "deckblatt", "anhang",
+  "cover", "title", "preface", "foreword", "contents", "table of contents",
+  "bibliography", "references", "glossary", "acknowledgments", "acknowledgements",
+  "list of figures", "list of tables", "colophon", "appendix",
+]);
+
+const KAPITEL_NUMMER_RE =
+  /^(?:\d+(?:\.\d+)*[.:)]?(?:\s|$)|[IVXLCDM]+\.\s|(?:kapitel|chapter|teil|part|abschnitt|section|anhang|appendix)\s+(?:\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z])[.:]?(?:\s|$))/i;
+
+const ZIFFERN_START_RE =
+  /^(?:(?:kapitel|chapter|teil|part|abschnitt|section)\s+)?(\d+(?:\.\d+)*)[.:)]?(?:\s|$)/i;
+
+/**
+ * VB1: fallback for cached outlines whose PDF bookmarks have only titles without numbers.
+ * Mirrors the core's hierarchy numbering and leaves already-numbered titles untouched.
+ */
+export function kapitelMitNummern(kapitel: LektionKapitel[]): LektionKapitel[] {
+  const zaehler: number[] = [];
+  return kapitel.map((x) => {
+    const tiefe = Math.max(1, x.ebene);
+    const t = x.titel.trim();
+    if (KAPITEL_NUMMER_RE.test(t)) {
+      const m = ZIFFERN_START_RE.exec(t);
+      if (m) {
+        zaehler.length = 0;
+        zaehler.push(...m[1].split(".").map(Number));
+      }
+      return x;
+    }
+    const norm = t.replace(/\s+/g, " ").toLowerCase();
+    if (tiefe === 1 && RAHMEN_KAPITEL.has(norm)) return x;
+    if (tiefe > 1 && zaehler.length === 0) return x;
+    while (zaehler.length < tiefe) zaehler.push(0);
+    zaehler.length = tiefe;
+    zaehler[tiefe - 1] += 1;
+    return { ...x, titel: `${zaehler.join(".")} ${t}` };
+  });
+}
+
 const oeffnePdf = async (quelle: string) => ladePdf(await pdfLesen(quelle));
 
 /**
@@ -152,7 +195,7 @@ export function Kapitelwahl({
       aus = true;
     };
   }, [datei]);
-  const k = g?.kapitel ?? [];
+  const k = g ? kapitelMitNummern(g.kapitel) : [];
   const melde = (h: Set<number>, v: string, b: string) =>
     g && onWahl({
       haken: [...h],
