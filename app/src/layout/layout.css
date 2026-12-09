@@ -295,6 +295,11 @@ body:has(.testvault-streifen) .live-marke {
   font-weight: 700;
   text-align: center;
 }
+.testvault-version {
+  margin-left: var(--s2);
+  font-family: var(--mono);
+  font-weight: 400;
+}
 /* The sign of the automatic sync (SyncZeichen.tsx), beside the version in the header: a dot and a few words,
    quiet unless something needs the learner (a conflict, an error). */
 .sync-zeichen {

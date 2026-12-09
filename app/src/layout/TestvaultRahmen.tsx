@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { version as BASIS_VERSION } from "../../package.json";
 import { VariantenLeiste } from "../dev/Variante";
 
 export const TESTVAULT_TAG_KEY = "testvault.tag";
@@ -17,10 +18,13 @@ function oeffneTag(art: "checkin" | "checkout") {
 // real one: a stripe above every view says so. Real vaults get the children unchanged.
 export function TestvaultRahmen({ test, children }: { test?: boolean; children: ReactNode }) {
   if (!test) return <>{children}</>;
+  const stand = typeof import.meta.env.VITE_STAND === "string" ? import.meta.env.VITE_STAND.trim() : "";
+  const version = stand ? `v${BASIS_VERSION} (${stand})` : `v${BASIS_VERSION}`;
   return (
     <div className="testvault-rahmen">
       <div className="testvault-streifen">
         <span role="note">Test-Vault – hier wird nichts Echtes gespeichert</span>
+        <span className="testvault-version">{version}</span>
         <VariantenLeiste />
         <button
           type="button"
