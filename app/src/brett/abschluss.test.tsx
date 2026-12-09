@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { feynmanOffen } from "./uebung";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -530,17 +529,18 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
     expect(aufrufe("abschluss_entscheiden")).toEqual([]);
   });
 
-  it("NO9b: lists the Feynman points he named in none of his explanations of a task, from the log", async () => {
-    const uebung = { ...plan, ablauf: "uebung", schritte: [{ titel: "Aufgabe 1: Gas" }, { titel: "Aufgabe 2: Kreis" }],
-      lehre: [{ schritt: 0, feynman: ["T fest", "Q = -W", "dU = 0"] }, { schritt: 1, feynman: ["nie erklärt"] }] };
-    const erkl = (teil: number, punkte: number[], urteil = "ohne_korrektur") => ({ art: "wb_erklaeren", brett: "B1", plan: "P1", schritt: 0, teil, urteil, punkte });
-    expect(feynmanOffen([uebung, erkl(0, [1]), erkl(1, [3]), erkl(1, [2], "uebersprungen")])).toEqual([{ aufgabe: "Aufgabe 1: Gas", punkte: ["Q = -W"] }]);
-    expect(feynmanOffen([uebung, erkl(0, [1, 2, 3])])).toEqual([]);
-    expect(feynmanOffen([plan, erkl(0, [])])).toEqual([]);
-    await zeige([uebung, erkl(0, [1]), ende, event]);
+  it("NO9b: shows the Feynman points the core counts as not named, and none without them", async () => {
+    befehle.abschluss_feynman_offen = () => [{ aufgabe: "Aufgabe 1: Gas", punkte: ["Q = -W", "dU = 0"] }];
+    await zeige();
+    expect(aufrufe("abschluss_feynman_offen")).toEqual([{ brett: "B1" }]);
     const teil = host.querySelector('[data-testid="ende-feynman"]');
     expect([...(teil?.querySelectorAll("strong") ?? [])].map((k) => k.textContent)).toEqual(["Q = -W", "dU = 0"]);
     expect(teil?.textContent).toContain("Aufgabe 1: Gas");
+    act(() => root.unmount());
+    root = createRoot(host);
+    befehle.abschluss_feynman_offen = () => [];
+    await zeige();
+    expect(host.querySelector('[data-testid="ende-feynman"]')).toBeNull();
   });
 
   it("keeps decisions editable when the core rejects them", async () => {
