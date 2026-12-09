@@ -66,11 +66,11 @@ pub fn ist_ausfall(meldung: &str) -> bool {
             "service unavailable",
             "bad gateway",
             "gateway timeout",
+            "request timeout",
+            "connection timeout",
             "nichts gesagt und wurde beendet",
-            "nicht erreichbar",
-            "antwortet nicht",
+            "anbieter nicht erreichbar",
             "timed out",
-            "timeout",
         ]
         .iter()
         .any(|s| k.contains(s))
@@ -234,6 +234,9 @@ mod tests {
             "prompt is too long: 250300 tokens",
             "Claude Code ist nicht angemeldet.",
             "Abgebrochen.",
+            "Der Schlüsselbund des Systems antwortet nicht.",
+            "Der Wetterdienst ist gerade nicht erreichbar.",
+            "Werkzeug-Timeout beim lokalen Skript.",
         ] {
             assert!(!ist_ausfall(m), "{m}");
             assert_eq!(ausweich_grund(m), None, "{m}");

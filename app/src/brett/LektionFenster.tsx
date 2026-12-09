@@ -657,8 +657,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     : geraten;
   // NO2b: a stalled preparation shows on the header's error mark instead of popping the window open.
   useEffect(() => {
-    setWarnung(haengt ? `${modellKurz(modellName)} antwortet seit ${stilleSek} s nicht.` : null);
-  }, [haengt, modellName, stilleSek]);
+    setWarnung(haengt ? `${modellKurz(aktivesModell)} antwortet seit ${stilleSek} s nicht.` : null);
+  }, [haengt, aktivesModell, stilleSek]);
   // A run brought back keeps his wish of then (VH1); the sheet may not show all of it.
   const wunschLos = gemerkt ?? wunsch;
   const ohneZiel = !wunsch.was && gewaehlt.size === 0;

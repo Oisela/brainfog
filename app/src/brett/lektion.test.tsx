@@ -874,10 +874,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       });
       let fertig!: (v: unknown) => void;
       befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (fertig = ja));
-      await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-      await klick("Weiter");
-      await klick("Weiter");
-      await klick("Weiter");
+      await zeigeImKopf();
       await klick("Los");
 
       const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as { onmessage: (m: unknown) => void };
@@ -903,6 +900,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       });
       expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Sonnet 5.5 antwortet seit 60 s nicht.");
       expect(document.querySelector(".lektion-haengt")?.textContent).not.toContain("Opus");
+      expect(lektionFenster.laeufe()[0]?.fehler).toContain("Claude Sonnet 5.5 antwortet seit 60 s nicht.");
 
       // Once ready, the fallback warning from the core is shown in the window.
       await act(async () =>
