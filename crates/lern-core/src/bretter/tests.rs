@@ -727,6 +727,23 @@ fn path_data_are_checked_strictly() {
         .contains("5000"));
 }
 
+/// NA1: the paragraph a `pdf` tile frames has a length like every text field.
+#[test]
+fn the_framed_paragraph_of_a_pdf_tile_has_a_length() {
+    let pdf = |markiere: &str| {
+        json!({"art": "pdf", "id": Id::new().to_string(), "x": 0, "y": 0, "b": 10, "h": 10,
+            "ziel": Id::new().to_string(), "seite": 2, "markiere": markiere})
+    };
+    assert_eq!(
+        pruefe_element(pdf("Isotherme Expansion").as_object().unwrap()),
+        Ok(())
+    );
+    for schlecht in [String::new(), "x".repeat(MAX_TEXT + 1)] {
+        let f = pruefe_element(pdf(&schlecht).as_object().unwrap()).unwrap_err();
+        assert!(f.contains("markiere"), "{f}");
+    }
+}
+
 /// Writes `brett.md` with this frontmatter into a new folder and returns the folder.
 fn brett_ordner(v: &Vault, name: &str, kopf: &str) -> PathBuf {
     let o = v.path(ORDNER).join(name);

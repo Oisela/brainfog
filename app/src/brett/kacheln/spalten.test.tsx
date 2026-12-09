@@ -36,6 +36,18 @@ describe("NO9: Lösungsblatt mit einer Spalte je Aufgabe", () => {
     expect(spalten([{}, {}])).toHaveLength(1);
   });
 
+  // Same table as `core_and_app_count_the_columns_alike` in the core (uebung/tests.rs).
+  it("counts the columns as the core does", () => {
+    const tabelle: [(string | undefined)[], number][] = [
+      [["1", undefined, "1", "2", "1"], 3],
+      [[undefined, undefined], 1],
+      [[undefined, "1"], 2],
+      [["1", undefined, "2"], 2],
+      [[], 0],
+    ];
+    for (const [aufgaben, n] of tabelle) expect(spalten(aufgaben.map((aufgabe) => ({ aufgabe })))).toHaveLength(n);
+  });
+
   it("lays one column per task, the covered lines as bars", () => {
     const box = zeige(zweiAufgaben());
     const s = [...box.querySelectorAll<HTMLElement>(".lb-spalte")];

@@ -160,7 +160,8 @@ type BrettElement = Basis & (
   // 0.8.9 (G1); steht noch nicht in `typen/BrettElement.ts`, bis die App die Kacheln zeichnet (A2 bis A6).
   // `ziel` ist bei notiz und pdf die feste Kennung der Datei, bei brett die ID des Bretts:
   | ({ art: "notiz"; ziel: string } & Rahmen)
-  | ({ art: "pdf"; ziel: string } & Rahmen)
+  // seite: die Seite, auf der es offen ist (NO9, ohne: Seite 1); markiere: ein Satz auf dieser Seite, den die App einrahmt, 1 bis 2000 Zeichen (NA1):
+  | ({ art: "pdf"; ziel: string; seite?: number; markiere?: string } & Rahmen)
   | ({ art: "brett"; ziel: string } & Rahmen)
   | ({ art: "gruppe"; titel?: string } & Rahmen)
   | ({ art: "ausschnitt"; quelle: string; seite: number; bereich: Rahmen; text: string } & Rahmen) // bereich in Anteilen der Seite

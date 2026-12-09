@@ -30,12 +30,14 @@ fn art_ist(el: &serde_json::Map<String, Value>, art: &str) -> bool {
     el.get("art").and_then(Value::as_str) == Some(art)
 }
 
-/// Lays (or turns) the script's PDF tile beside the sheet at `seite`. `true` when it lies there.
+/// Lays (or turns) the script's PDF tile beside the sheet at `seite`, the paragraph `zeile`
+/// framed on it (NA1). `true` when it lies there.
 pub(super) fn skriptum_legen(
     vault: &Vault,
     brett: &str,
     pfad: &str,
     seite: u32,
+    zeile: Option<&str>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<bool> {
     let Some(ziel) = kennung(vault, pfad)? else {
@@ -54,17 +56,24 @@ pub(super) fn skriptum_legen(
     let da = st.elemente.iter().find(|l| {
         art_ist(&l.element, "pdf") && l.element.get("ziel").and_then(Value::as_str) == Some(&ziel)
     });
+    let markiere = zeile.map_or(Value::Null, |z| json!(z));
     let e = match da {
-        Some(l) if l.element.get("seite").and_then(Value::as_u64) == Some(seite.into()) => {
+        Some(l)
+            if l.element.get("seite").and_then(Value::as_u64) == Some(seite.into())
+                && l.element.get("markiere").unwrap_or(&Value::Null) == &markiere =>
+        {
             return Ok(true)
         }
         Some(l) => json!({"art": "brett_aendere", "id": l.element["id"],
-            "felder": {"seite": seite}, "wer": "tutor"}),
+            "felder": {"seite": seite, "markiere": markiere}, "wer": "tutor"}),
         None => {
             let liegt = platz::liegt(&st, &crate::bretter::gezeigt(vault, brett, jetzt));
             let mut el = json!({"art": "pdf", "id": Id::new().to_string(), "ziel": ziel,
                 "seite": seite, "x": 0, "y": 0, "b": KACHEL[0], "h": KACHEL[1], "neben": blatt});
             let m = el.as_object_mut().expect("an object");
+            if let Some(z) = zeile {
+                m.insert("markiere".into(), json!(z));
+            }
             platz::lege(liegt, vec![m]).map_err(abgelehnt)?;
             json!({"art": "brett_lege", "element": el, "wer": "tutor"})
         }

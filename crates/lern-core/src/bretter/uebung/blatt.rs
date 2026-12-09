@@ -68,20 +68,24 @@ const KACHEL: [f64; 2] = [60.0, 85.0];
 /// Most columns a sheet's tile gets: four tasks side by side still read at 100 %.
 const MAX_SPALTEN: usize = 4;
 
-/// The columns of the sheet's tile (NO9): one per task, in a row as the app groups them
-/// (`spalten` in `Loesungsblatt.tsx`), at least 1 and at most [`MAX_SPALTEN`].
+/// The columns of the sheet's tile (NO9), counted exactly as the app groups them (`spalten` in
+/// `Loesungsblatt.tsx`): the first section opens a column; a later one opens the next only when
+/// it names a task other than the one its column began with. At least 1, at most [`MAX_SPALTEN`].
 pub(super) fn spalten(b: &Loesungsblatt) -> usize {
+    spalten_von(b.abschnitte.iter().map(|a| a.aufgabe.as_deref())).clamp(1, MAX_SPALTEN)
+}
+
+/// [`spalten`] on the tasks of the sections, in order, without the bounds.
+pub(super) fn spalten_von<'a>(aufgaben: impl Iterator<Item = Option<&'a str>>) -> usize {
     let mut n = 0;
-    let mut vorige: Option<&str> = None;
-    for a in &b.abschnitte {
-        if let Some(nr) = a.aufgabe.as_deref() {
-            if vorige != Some(nr) {
-                n += 1;
-                vorige = Some(nr);
-            }
+    let mut anfang: Option<&str> = None;
+    for nr in aufgaben {
+        if n == 0 || nr.is_some() && nr != anfang {
+            n += 1;
+            anfang = nr;
         }
     }
-    n.clamp(1, MAX_SPALTEN)
+    n
 }
 
 /// Lays the tile of the sheet on its board unless one lies there (0.8.21, A2a): placed as the

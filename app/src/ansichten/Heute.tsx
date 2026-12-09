@@ -173,7 +173,7 @@ export function Heute() {
                 </button>
               )}
               {zeigeSchlussKnopf && (
-                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" onClick={() => setAbendOffen(true)}>
+                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title="Schluss für heute" onClick={() => setAbendOffen(true)}>
                   <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
                     <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
@@ -192,6 +192,11 @@ export function Heute() {
             </button>
           ))}
         </div>
+        {/* The tabs at the very top, beside them the date and the week to pick (Home fills the place; 8. 12.). */}
+        <span className="home-kw-zeile">
+          <span>{heuteText(uhr)}</span>
+          <span id="home-kw-platz" />
+        </span>
       </header>
       {uhrStunde >= ABEND_AB && !inRuhe && <VorlesungHeute />}
       {inhalt}

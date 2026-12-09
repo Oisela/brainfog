@@ -71,7 +71,7 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
         "tafel" | "applet" | "lektion" | "notiz" | "brett" | "loesungsblatt" => {
             &["x", "y", "b", "h", "ziel"]
         }
-        "pdf" => &["x", "y", "b", "h", "ziel", "seite"],
+        "pdf" => &["x", "y", "b", "h", "ziel", "seite", "markiere"],
         "gruppe" => &["x", "y", "b", "h", "titel"],
         "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
         "bild" => &["x", "y", "b", "h", "pfad", "text"],
@@ -269,6 +269,9 @@ pub enum Form {
         /// The page it opens at (NO9: the script's place beside the exercise); without, page 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seite: Option<u32>,
+        /// A sentence on that page the app frames (NA1: the paragraph the tutor means).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        markiere: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -1316,6 +1319,9 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             }
         }
         Form::Pdf { seite: Some(0), .. } => return Err("`seite` zählt ab 1.".into()),
+        Form::Pdf {
+            markiere: Some(t), ..
+        } if laenge("markiere", t, 1, MAX_TEXT).is_err() => laenge("markiere", t, 1, MAX_TEXT)?,
         Form::Notiz { ziel, rahmen: r }
         | Form::Pdf {
             ziel, rahmen: r, ..

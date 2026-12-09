@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
+import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import "./lichterkette.css";
+
+/** The kind of a point by its words, as the sign the app uses for it everywhere. */
+const zeichen = (titel: string): SymbolName | null => (/übung|blatt|aufgabe/i.test(titel) ? "aufgaben" : /vorlesung|lektion|kapitel|skript/i.test(titel) ? "buch" : /karte|wiederhol/i.test(titel) ? "kopieren" : null);
+/** „3.1“ out of „Übungsblatt 3.1 rechnen“: the short word under a point. */
+const nummer = (titel: string): string => titel.match(/\d+(\.\d+)?/)?.[0] ?? "";
 
 /** One point of the week: something to get done, or a fixed date (a star). */
 export interface Licht {
@@ -28,10 +34,11 @@ export interface LichtInfo {
 }
 
 const JE_REIHE = 5;
-const B = 720;
 const REIHE = 120;
 const RAND = 90;
 const OBEN = 40;
+/** The room one point takes along the line, in pixels. */
+const SCHRITT = 84;
 
 /** Radius of a point: the smallest stays clickable, the biggest does not crowd its neighbours. */
 export const radius = (gewicht: number, anzahl: number): number => Math.max(12, Math.min(26, 12 + 14 * Math.sqrt(Math.min(1, gewicht * Math.max(1, anzahl)) / 3)));
@@ -44,23 +51,23 @@ const stern = (cx: number, cy: number, r: number): string =>
   }).join(" ");
 
 /** Where point `i` sits: rows run left to right, then right to left, like a snake. */
-export function ort(i: number): { x: number; y: number } {
-  const reihe = Math.floor(i / JE_REIHE);
-  const k = i % JE_REIHE;
-  const spalte = reihe % 2 ? JE_REIHE - 1 - k : k;
-  return { x: RAND + (spalte * (B - 2 * RAND)) / (JE_REIHE - 1), y: OBEN + reihe * REIHE };
+export function ort(i: number, je = JE_REIHE): { x: number; y: number } {
+  const reihe = Math.floor(i / je);
+  const k = i % je;
+  const spalte = reihe % 2 ? je - 1 - k : k;
+  return { x: RAND + spalte * SCHRITT, y: OBEN + reihe * REIHE };
 }
 
 /** The piece of line that ends at point `i` (i > 0): straight along a row, a half circle down to the next. */
-function stueck(i: number): string {
-  const { x, y } = ort(i);
-  return i % JE_REIHE === 0 ? ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / JE_REIHE) % 2 ? 1 : 0} ${x} ${y}` : ` L ${x} ${y}`;
+function stueck(i: number, je = JE_REIHE): string {
+  const { x, y } = ort(i, je);
+  return i % je === 0 ? ` A ${REIHE / 2} ${REIHE / 2} 0 0 ${Math.floor(i / je) % 2 ? 1 : 0} ${x} ${y}` : ` L ${x} ${y}`;
 }
 
 /** The line through all points. */
-function linie(n: number): string {
-  let d = `M ${ort(0).x} ${ort(0).y}`;
-  for (let i = 1; i < n; i++) d += stueck(i);
+function linie(n: number, je = JE_REIHE): string {
+  let d = `M ${ort(0, je).x} ${ort(0, je).y}`;
+  for (let i = 1; i < n; i++) d += stueck(i, je);
   return d;
 }
 
@@ -117,16 +124,30 @@ export function Lichterkette({
       document.removeEventListener("keydown", zu, true);
     };
   }, [legende]);
+  // One connected line with a fixed step (8. 12.). All in one row while the width holds them; narrower, it winds.
+  const [rahmen, setRahmen] = useState<HTMLElement | null>(null);
+  const [breit, setBreit] = useState(1200);
+  useEffect(() => {
+    if (!rahmen || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setBreit(rahmen.clientWidth || 1200));
+    ro.observe(rahmen);
+    return () => ro.disconnect();
+  }, [rahmen]);
   if (lichter.length === 0) return null;
-  const reihen = Math.ceil(lichter.length / JE_REIHE);
+  // As many points in a row as the width holds; narrower, the line winds in half circles.
+  // A single point is a row of one, so it stands in the middle.
+  const je = lichter.length === 1 ? 1 : Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1));
+  // One unit is one pixel, so the points keep their size whatever the width.
+  const weite = 2 * RAND + (je - 1) * SCHRITT;
+  const reihen = Math.ceil(lichter.length / je);
   const hoehe = OBEN + (reihen - 1) * REIHE + 60;
   const an = lichter.filter((l) => l.fertig && !l.fest).length;
   const zuTun = lichter.filter((l) => !l.fest).length;
   const gewaehlt = lichter.findIndex((l) => l.id === offen);
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
-  const go = g ? ort(gewaehlt) : null;
+  const go = g ? ort(gewaehlt, je) : null;
   return (
-    <figure className="lichterkette" data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
+    <figure ref={setRahmen} className="lichterkette" data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
       <button type="button" className="lk-info" aria-label="Was die Zeichen bedeuten" aria-expanded={legende} onClick={() => setLegende(!legende)}>
         i
       </button>
@@ -147,27 +168,27 @@ export function Lichterkette({
         </ul>
       )}
       {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
-      <div className="lk-flaeche" style={{ width: `min(100%, calc((100vh - 240px) * ${B / hoehe}))` }}>
-      <svg viewBox={`0 0 ${B} ${hoehe}`} role="list">
-        <path className="lk-kabel" d={linie(lichter.length)} />
+      <div className="lk-flaeche" style={{ width: `min(100%, ${weite}px)` }}>
+      <svg viewBox={`0 0 ${weite} ${hoehe}`} role="list">
+        <path className="lk-kabel" d={linie(lichter.length, je)} />
         {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
         {lichter.map((l, i) => {
           const v = lichter[i - 1];
           if (!v?.fertig || !l.fertig) return null;
-          const a = ort(i - 1);
-          const b = ort(i);
+          const a = ort(i - 1, je);
+          const b = ort(i, je);
           return (
             <g key={`s${l.id}`}>
               <linearGradient id={`lk-g-${i}`} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={b.x} y2={b.y || a.y + 0.01}>
                 <stop offset="0" style={{ stopColor: v.farbe ?? "var(--ok)" }} />
                 <stop offset="1" style={{ stopColor: l.farbe ?? "var(--ok)" }} />
               </linearGradient>
-              <path className="lk-stueck" pathLength={2} stroke={`url(#lk-g-${i})`} d={`M ${a.x} ${a.y}${stueck(i)}`} />
+              <path className="lk-stueck" pathLength={2} stroke={`url(#lk-g-${i})`} d={`M ${a.x} ${a.y}${stueck(i, je)}`} />
             </g>
           );
         })}
         {lichter.map((l, i) => {
-          const { x, y } = ort(i);
+          const { x, y } = ort(i, je);
           const r = l.fest ? 18 : radius(l.gewicht, zuTun);
           const name = `${l.fach ? `${l.fach}: ` : ""}${l.titel}${l.fest ? `, fix am ${l.fest}` : l.fertig ? ", geschafft" : ""}`;
           return (
@@ -185,6 +206,15 @@ export function Lichterkette({
               onClick={() => setOffen(l.id === offen ? null : l.id)}
               onKeyDown={(e) => e.key === "Enter" && setOffen(l.id === offen ? null : l.id)}
             >
+              {l.fertig && (
+                // Sparks around a done point: they fly out once and are gone.
+                <g className="lk-funken" style={{ transformOrigin: `${x}px ${y}px` }}>
+                  {Array.from({ length: 10 }, (_, k) => {
+                    const w = (Math.PI / 5) * k;
+                    return <line key={k} x1={x + (r + 5) * Math.cos(w)} y1={y + (r + 5) * Math.sin(w)} x2={x + (r + 13) * Math.cos(w)} y2={y + (r + 13) * Math.sin(w)} />;
+                  })}
+                </g>
+              )}
               {l.fest ? (
                 <>
                   <polygon className="lk-birne" points={stern(x, y, r)} />
@@ -205,12 +235,27 @@ export function Lichterkette({
                   <circle className="lk-birne" cx={x} cy={y} r={r} />
                   {l.fertig ? (
                     <polyline className="lk-haken" points={`${x - r * 0.4},${y} ${x - r * 0.1},${y + r * 0.3} ${x + r * 0.42},${y - r * 0.3}`} />
+                  ) : zeichen(l.titel) ? (
+                    <svg className="lk-zeichen" x={x - r * 0.55} y={y - r * 0.55} width={r * 1.1} height={r * 1.1} viewBox="0 0 18 18">
+                      <SymbolBild name={zeichen(l.titel)!} />
+                    </svg>
                   ) : (
                     <circle className="lk-kern" cx={x} cy={y} r={r * 0.3} />
+                  )}
+                  {!l.marke && (
+                    <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
+                      {[l.fach, nummer(l.titel)].filter(Boolean).join(" · ")}
+                    </text>
                   )}
                   {l.marke && (
                     <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
                       {l.marke}
+                      {/* A week says how far it is, right under its name. */}
+                      {l.stand && (
+                        <tspan x={x} dy="1.25em" className="lk-marke-stand">
+                          {l.stand.replace(" von ", "/").replace(" geschafft", "")}
+                        </tspan>
+                      )}
                     </text>
                   )}
                 </>
@@ -225,7 +270,8 @@ export function Lichterkette({
           role="dialog"
           aria-label={g.titel}
           key={g.id}
-          style={{ borderColor: g.farbe }}
+          // Right below its point and tied to it, laid over what is underneath.
+          style={{ borderColor: g.farbe, left: `clamp(150px, ${(go.x / weite) * 100}%, calc(100% - 150px))`, top: `${((go.y + 44) / hoehe) * 100}%` }}
         >
           <div className="lk-karte-kopf">
             {g.fach && (
@@ -275,9 +321,7 @@ export function Lichterkette({
         </div>
       )}
       </div>
-      <figcaption className="klein gedaempft">
-        {an} von {zuTun} geschafft
-      </figcaption>
+
     </figure>
   );
 }

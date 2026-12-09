@@ -7,6 +7,8 @@ export const EINHEIT = 10;
 
 /** A `CustomEvent` on `document` with a tile ID or several: the board shows them (the slip at the edge, 0.8, I1; a step of the lesson bar, issue 1173). */
 export const KACHEL_ZEIGEN = "lern-kachel-zeigen";
+/** NO8b: the walk of fixed tiles moves the view to a tile (or the tafel beside it) and keeps following the tutor. */
+export const KACHEL_FAHREN = "lern-kachel-fahren";
 /** Back to the solution sheet (0.8.21, A2b): the view glides to its bottom and stays until the tutor's next block. */
 export const BLATT_ZEIGEN = "lern-blatt-zeigen";
 

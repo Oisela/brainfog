@@ -860,7 +860,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("schritt", F::Index),
             ("tat", F::Wahl(super::plan::gang::TATEN)),
         ],
-        &[KACHEL],
+        // NO8b: `vorher` is the tile a tafel took the place of (`wird_kachel`).
+        &[KACHEL, ("vorher", F::Id)],
     ),
 ];
 

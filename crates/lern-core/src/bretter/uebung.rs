@@ -127,12 +127,18 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         Some(c) => protokoll::fach_des_cortex(vault, c)?,
         None => None,
     };
-    let notation = match fach {
+    let mut notation = match fach {
         Some(f) => {
             fachformat::schreibweise_fuer_tutor(vault, f)?.map_or(String::new(), |n| n + "\n")
         }
         None => String::new(),
     };
+    // NO6: what he said when setting up the Cortex (aids, depth, main script, past exams).
+    if let Some(c) = &cortex {
+        if let Some(t) = crate::cortex::fuer_tutor_nach_name(vault, c)? {
+            notation.push_str(&t);
+        }
+    }
     let suche_fach = fach.map_or_else(String::new, |id| format!(" mit `fach`: `{id}`"));
     let (thema_form, thema_liste) = if themen.is_empty() {
         (String::new(), String::new())
@@ -1969,7 +1975,14 @@ fn leiter_auftrag(
 /// The script's place for task `s` / part `t`, shown on the right by the code where it finds it
 /// (Hilfe 1 and the theory first, UE5); else the tutor's way to it.
 fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> Result<String> {
-    Ok(match skriptum_zeigen(vault, brett, l, s, t)? {
+    let gezeigt = skriptum_zeigen(vault, brett, l, s, t)?;
+    let fehler = gezeigt
+        .as_ref()
+        .and_then(|g| g.fehler.as_deref())
+        .map_or(String::new(), |f| {
+            format!(" (Neben das Blatt ließ es sich nicht legen: {f} Sag ihm das in einem Satz.)")
+        });
+    Ok(match gezeigt {
         Some(SkriptGezeigt {
             pfad,
             seite,
@@ -1977,11 +1990,14 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
             spalte: true,
             ..
         }) => {
-            let absatz = zeile.map_or(String::new(), |z| format!(" „{z}“"));
+            // NA1: the tile frames the paragraph itself; the pointer only where none was found.
+            let absatz = zeile.map_or(
+                " Zeig mit dem Zeiger auf den Absatz, den er lesen soll.".to_string(),
+                |z| format!(" Der Absatz „{z}“ ist dort eingerahmt."),
+            );
             format!(
                 "Neben dem Lösungsblatt liegt {} jetzt als eigene Spalte, offen auf Seite \
-                 {seite}; dafür kein `zeige_pdf`. Zeig mit dem Zeiger auf den Absatz{absatz}, \
-                 den er lesen soll.",
+                 {seite}; dafür kein `zeige_pdf`.{absatz}",
                 name_von(&pfad),
             )
         }
@@ -2022,7 +2038,7 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
         None => "Such sie mit `suche` und öffne sie rechts mit `zeige_pdf` mit `markiere` \
                      (`text` wörtlich von der Seite)."
             .to_string(),
-    })
+    } + &fehler)
 }
 
 /// True if what follows a page number is a `von M`, `of M`, or `/M` sheet page counter.
@@ -2268,6 +2284,8 @@ struct SkriptGezeigt {
     gerahmt: Option<bool>,
     /// NO9: it lies as a column beside the sheet, not on the side.
     spalte: bool,
+    /// NO9: why the column could not be laid, when it failed (then the side page).
+    fehler: Option<String>,
 }
 
 /// Formula origin (`herkunft`) on the board for the current task `s`, ignoring tiles from earlier
@@ -2582,15 +2600,21 @@ fn skriptum_zeigen(
     // NO9: beside the sheet as a column where it can lie there; a refusal keeps the side page.
     // The orders that ask for it carry no time, and a repeated order changes nothing.
     let jetzt = chrono::Local::now().fixed_offset();
-    if spalte::skriptum_legen(vault, brett, &pfad, seite, jetzt).unwrap_or(false) {
-        return Ok(Some(SkriptGezeigt {
-            pfad,
-            seite,
-            zeile,
-            gerahmt: None,
-            spalte: true,
-        }));
-    }
+    let fehler = match spalte::skriptum_legen(vault, brett, &pfad, seite, zeile.as_deref(), jetzt) {
+        Ok(true) => {
+            return Ok(Some(SkriptGezeigt {
+                pfad,
+                seite,
+                zeile,
+                gerahmt: None,
+                spalte: true,
+                fehler: None,
+            }))
+        }
+        Ok(false) => None,
+        // Shown in the order, so it is seen; the side page still helps him meanwhile.
+        Err(e) => Some(e.to_string()),
+    };
     let gerahmt = plan::zeige_gerahmt(vault, &pfad, Some(seite), zeile.clone());
     Ok(Some(SkriptGezeigt {
         pfad,
@@ -2598,6 +2622,7 @@ fn skriptum_zeigen(
         zeile,
         gerahmt,
         spalte: false,
+        fehler,
     }))
 }
 

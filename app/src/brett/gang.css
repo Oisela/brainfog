@@ -11,3 +11,10 @@
   color: var(--muted);
   font-size: var(--brett-schrift-klein);
 }
+/* NO8b: the tile a tafel replaced stays where the tafel was, marked as the earlier version. */
+.gang-frueher {
+  position: absolute;
+  color: var(--muted);
+  font-size: var(--brett-schrift-klein);
+  pointer-events: none;
+}

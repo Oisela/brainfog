@@ -5011,3 +5011,72 @@ fn fixed_tiles_are_shown_by_number_and_their_goes_counted() {
         "{ende}"
     );
 }
+
+/// NO8b: when a tafel becomes the tile, it takes the tile's place on the board and the old tile
+/// goes where the tafel was, as the earlier version; the way names the tafel as main tile.
+/// `trocken` checks the number without writing.
+#[test]
+fn a_tafel_takes_the_place_of_its_tile_and_the_old_one_stays_beside() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(
+        &v,
+        &w,
+        &plan_aus("Titel: Gauß\n1. Fluss\n2. Gesetz").unwrap(),
+        um(),
+    )
+    .unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    assert!(gang::pruefen(&v, &brett, 5, "zeigen", None).is_err());
+    ein_block(&v, &brett);
+    let tafel = Id::new().to_string();
+    let lege = json!({"art": "brett_lege", "wer": "tutor", "element": {"art": "text",
+        "id": tafel, "x": 120, "y": 0, "text": "Anders erklärt."}});
+    crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), um()).unwrap();
+    let st = crate::bretter::lesen(&v, &brett).unwrap();
+    let ort = |st: &crate::bretter::BrettStand, id: &str| {
+        let el = &st
+            .elemente
+            .iter()
+            .find(|l| l.element["id"] == id)
+            .unwrap()
+            .element;
+        (el["x"].as_f64().unwrap(), el["y"].as_f64().unwrap())
+    };
+    let alt = st
+        .elemente
+        .iter()
+        .find(|l| l.element["id"] != tafel.as_str())
+        .unwrap()
+        .element["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (vorher_alt, vorher_tafel) = (ort(&st, &alt), ort(&st, &tafel));
+    gang::zeigen(&v, &brett, 1, "tafel", Some(&tafel), um()).unwrap();
+    gang::zeigen(&v, &brett, 1, "wird_kachel", None, um()).unwrap();
+    let st = crate::bretter::lesen(&v, &brett).unwrap();
+    assert_eq!(ort(&st, &tafel), vorher_alt);
+    assert_eq!(ort(&st, &alt), vorher_tafel);
+    let weg = stand(&v, &brett).unwrap().unwrap();
+    let w0 = weg.schritte[0].weg.as_ref().unwrap();
+    assert_eq!(w0.hauptkachel.as_deref(), Some(tafel.as_str()));
+    assert_eq!(
+        w0.gang.as_ref().unwrap().fruehere,
+        std::slice::from_ref(&alt)
+    );
+    // `vorher` is in the log line itself (Prüfer #280, Kann 1: the line first, then the swap).
+    let log = protokoll::lesen(&v, Some(&brett)).unwrap();
+    let zeile = log.iter().rev().find(|e| e["art"] == "wb_kachel").unwrap();
+    assert_eq!(
+        (zeile["tat"].as_str(), zeile["vorher"].as_str()),
+        (Some("wird_kachel"), Some(alt.as_str()))
+    );
+}

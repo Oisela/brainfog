@@ -14,14 +14,11 @@
 .home-gitter {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 370px);
+  /* The week or the year takes the height that is left; deadlines and exams sit below it (8. 12.). */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 0;
   align-items: stretch;
-}
-@media (max-width: 860px) {
-  .home-gitter {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .home-links {
   display: flex;
@@ -36,9 +33,9 @@
 }
 .home-rechts {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 0;
-  border-left: 1px solid var(--rule);
+  border-top: 1px solid var(--rule);
   background: color-mix(in srgb, var(--sheet) 45%, var(--paper));
   min-width: 0;
 }
@@ -47,6 +44,9 @@
     padding: var(--s4);
   }
   .home-rechts {
+    flex-direction: column;
+  }
+  .home-rechts > .home-karte + .home-karte {
     border-left: 0;
     border-top: 1px solid var(--rule);
   }
@@ -67,7 +67,23 @@
   padding: var(--s5) var(--s5);
 }
 .home-rechts > .home-karte + .home-karte {
-  border-top: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
+}
+/* Deadlines keep their width whatever the window does; the exams take the rest. */
+.home-rechts > .home-karte[data-testid="home-fristen"] {
+  flex: 0 0 340px;
+}
+.home-rechts > .home-karte[data-testid="home-pruefungen"] {
+  flex: 1 1 0;
+}
+/* Stacked in a narrow window the 340 px would become a height (NA1): there they take what they need. */
+@media (max-width: 860px) {
+  .home-rechts > .home-karte:is([data-testid="home-fristen"], [data-testid="home-pruefungen"]) {
+    flex: none;
+  }
+}
+.home-rechts :is(input, select, textarea) {
+  border-radius: 8px;
 }
 .home-karte-kopf {
   display: flex;
@@ -477,4 +493,91 @@ button.home-kal-tag:hover {
   border: 0;
   background: none;
   padding: 0;
+}
+
+/* Home in one piece (8. 12.): nothing scrolls as a whole, each pane scrolls in itself. */
+.ansicht.heute :is(.home-aufbau, .home-gitter) {
+  min-height: 0;
+}
+.ansicht.heute :is(.home-links, .home-rechts) {
+  min-height: 0;
+  overflow: auto;
+}
+/* The numbers of the week as labels; the line in the middle of its room. */
+.home-schilder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.home-schilder > span {
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.home-schilder > span:first-child {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+/* The greeting takes the room above the line, an empty part the same below, so the line stays in
+   the middle. The sign for the legend sits in the bottom right corner of the whole week. */
+.home-woche-kette {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: max(340px, calc(100vh - 620px));
+}
+.home-woche-kette::after {
+  content: "";
+  flex: 1 1 0;
+}
+.home-woche-kette > .home-woche-kopf {
+  justify-content: center;
+}
+.home-woche-kette .lichterkette {
+  position: static;
+}
+.home-woche-kette .lk-info {
+  right: var(--s3);
+  bottom: var(--s3);
+}
+.home-woche-kette .lk-legende {
+  right: var(--s3);
+  bottom: calc(var(--s3) + 28px);
+}
+.ansicht.heute p.home-gruss {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3em;
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.9rem;
+  text-align: center;
+  color: var(--ink);
+}
+/* The cursor stands still while it writes, blinks a few times when done and then is gone. */
+.home-gruss-zeiger {
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  margin-left: 0.15em;
+  vertical-align: -0.18em;
+  background: var(--accent);
+}
+.home-gruss[data-fertig] .home-gruss-zeiger {
+  animation: home-gruss-aus 1s steps(1) 4 forwards;
+}
+@keyframes home-gruss-aus {
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+/* With „Weniger Bewegung“ no animation runs: the cursor is simply gone once the line stands. */
+:root[data-anim="aus"] .home-gruss[data-fertig] .home-gruss-zeiger {
+  opacity: 0;
 }

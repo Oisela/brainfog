@@ -123,6 +123,16 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     expect(k("p1").querySelector("[aria-label='Textmarker']")).not.toBeNull();
   });
 
+  it("frames the paragraph the tutor means on its page (NA1)", async () => {
+    dokument.stuecke.mockResolvedValue([{ str: "Isotherme Expansion", x: 0.2, y: 0.3, b: 0.4, h: 0.02 }] as never);
+    const kachel = { ...pdfKachel("p1", "01PDF000000000000000000001"), seite: 2, markiere: "Isotherme Expansion" } as unknown as BrettLiegend;
+    await zeige([kachel]);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(dokument.stuecke).toHaveBeenCalledWith(2);
+    expect(k("p1").querySelector(".pdf-marke.pdf-rahmen")).not.toBeNull();
+    dokument.stuecke.mockResolvedValue([]);
+  });
+
   it("gives the wheel to the PDF only while active, and back to the board on a click outside (point 15)", async () => {
     await zeige([pdfKachel("p1", "01PDF000000000000000000001")]);
     const welt = box.querySelector<HTMLElement>(".brett-welt")!;
