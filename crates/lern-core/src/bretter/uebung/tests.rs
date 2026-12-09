@@ -3285,3 +3285,96 @@ fn the_first_deviation_follows_his_order() {
     // A part without lines: nothing to point at, no index out of bounds.
     assert_eq!(vermerk::erste_abweichung(&[], &["$x$".to_string()]), None);
 }
+
+/// NO9, point 4: with the solution sheet on the board, the script's place comes as the real PDF
+/// tile beside it, open at the page, once per script; without a sheet it stays the side page.
+#[test]
+fn the_script_lies_as_a_column_beside_the_sheet() {
+    let (_d, dr, v, blatt) = vault();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        text.replacen("\n---\n", "\nhauptskriptum: T3/Kurs.pdf\n---\n", 1),
+    )
+    .unwrap();
+    std::fs::write(dr.path().join("T3/Kurs.pdf"), "%PDF").unwrap();
+    pdftext::ablegen(
+        &v,
+        "T3/Kurs.pdf",
+        &[SeitenText {
+            seite: 2,
+            text: "Isotherme Expansion: Maxwell".into(),
+        }],
+    )
+    .unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    let kurs = dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "T3/Kurs.pdf")
+        .unwrap()
+        .kennung
+        .to_string();
+
+    // Without a sheet tile: the side page, as before.
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let l = plan::lauf(&v, b.kopf.id.as_str()).unwrap().unwrap();
+    let ohne = skriptum_zeigen(&v, b.kopf.id.as_str(), &l, 0, Some(0))
+        .unwrap()
+        .unwrap();
+    assert!(!ohne.spalte);
+
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+    let a = skript_ort(&v, brett, &l, 0, Some(0)).unwrap();
+    assert!(a.contains("eigene Spalte") && a.contains("Seite 2"), "{a}");
+    assert!(!a.contains("`zeige_pdf` mit"), "{a}");
+    let kacheln = |art: &str| -> Vec<Map<String, Value>> {
+        super::super::lesen(&v, brett)
+            .unwrap()
+            .elemente
+            .into_iter()
+            .filter(|l| l.element["art"] == art)
+            .map(|l| l.element)
+            .collect()
+    };
+    let pdf = kacheln("pdf");
+    assert_eq!(pdf.len(), 1);
+    assert_eq!(
+        (&pdf[0]["ziel"], &pdf[0]["seite"]),
+        (&json!(kurs), &json!(2))
+    );
+    let sheet = &kacheln("loesungsblatt")[0];
+    let x = |m: &Map<String, Value>| m["x"].as_f64().unwrap();
+    assert!(
+        x(&pdf[0]) >= x(sheet) + sheet["b"].as_f64().unwrap(),
+        "right of the sheet"
+    );
+    // Asked again: the same tile, not a second one.
+    skript_ort(&v, brett, &l, 0, Some(0)).unwrap();
+    assert_eq!(kacheln("pdf").len(), 1);
+}
+
+/// NO9, point 2: the prepared sheet's tile is one column per task wide (two tasks: two pages).
+#[test]
+fn the_sheet_tile_is_one_column_per_task_wide() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert_eq!(blatt::spalten(&sheet), 2);
+    let kachel = super::super::lesen(&v, brett)
+        .unwrap()
+        .elemente
+        .into_iter()
+        .find(|l| l.element["art"] == "loesungsblatt")
+        .unwrap();
+    assert_eq!(kachel.element["b"], json!(120.0));
+}

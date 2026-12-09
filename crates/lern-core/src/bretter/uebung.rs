@@ -1973,7 +1973,23 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
             pfad,
             seite,
             zeile,
+            spalte: true,
+            ..
+        }) => {
+            let absatz = zeile.map_or(String::new(), |z| format!(" „{z}“"));
+            format!(
+                "Neben dem Lösungsblatt liegt {} jetzt als eigene Spalte, offen auf Seite \
+                 {seite}; dafür kein `zeige_pdf`. Zeig mit dem Zeiger auf den Absatz{absatz}, \
+                 den er lesen soll.",
+                name_von(&pfad),
+            )
+        }
+        Some(SkriptGezeigt {
+            pfad,
+            seite,
+            zeile,
             gerahmt: Some(gerahmt),
+            ..
         }) => {
             let stelle = match (gerahmt, zeile.as_deref()) {
                 (true, Some(z)) => format!(", die Stelle „{z}“ markiert"),
@@ -1990,6 +2006,7 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
             seite,
             zeile,
             gerahmt: None,
+            ..
         }) => match zeile {
             Some(z) => format!(
                 "Öffne rechts `{pfad}` auf Seite {seite} mit `zeige_pdf` und \
@@ -2248,6 +2265,8 @@ struct SkriptGezeigt {
     seite: u32,
     zeile: Option<String>,
     gerahmt: Option<bool>,
+    /// NO9: it lies as a column beside the sheet, not on the side.
+    spalte: bool,
 }
 
 /// Formula origin (`herkunft`) on the board for the current task `s`, ignoring tiles from earlier
@@ -2559,12 +2578,25 @@ fn skriptum_zeigen(
     let zeile = text
         .as_deref()
         .and_then(|txt| markier_zeile(&alle_woerter, abschnitt.as_deref(), txt));
+    // NO9: beside the sheet as a column where it can lie there; a refusal keeps the side page.
+    // The orders that ask for it carry no time, and a repeated order changes nothing.
+    let jetzt = chrono::Local::now().fixed_offset();
+    if spalte::skriptum_legen(vault, brett, &pfad, seite, jetzt).unwrap_or(false) {
+        return Ok(Some(SkriptGezeigt {
+            pfad,
+            seite,
+            zeile,
+            gerahmt: None,
+            spalte: true,
+        }));
+    }
     let gerahmt = plan::zeige_gerahmt(vault, &pfad, Some(seite), zeile.clone());
     Ok(Some(SkriptGezeigt {
         pfad,
         seite,
         zeile,
         gerahmt,
+        spalte: false,
     }))
 }
 
@@ -3261,6 +3293,7 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
 
 pub mod blatt;
 pub mod loesung;
+mod spalte;
 pub mod vermerk;
 pub use vermerk::{rechenfehler, skriptum_spaeter};
 

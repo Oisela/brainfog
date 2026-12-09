@@ -317,6 +317,20 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
 }
 
 /** The sheet's content without its frame: what the tile shows, also laid out alone in the layout test. */
+/**
+ * NO9: the sections grouped by task, in order; a section without a task stays with the one
+ * before it (or the first). One group means one column, as before.
+ */
+export function spalten<T extends { aufgabe?: string }>(abschnitte: T[]): T[][] {
+  const gruppen: T[][] = [];
+  for (const a of abschnitte) {
+    const letzte = gruppen[gruppen.length - 1];
+    if (letzte && (a.aufgabe === undefined || letzte[0].aufgabe === a.aufgabe)) letzte.push(a);
+    else gruppen.push([a]);
+  }
+  return gruppen;
+}
+
 export function BlattInhalt({
   blatt,
   oeffne,
@@ -332,59 +346,72 @@ export function BlattInhalt({
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
   // The note being written: at a line, new or one of his.
   const [schreibt, setSchreibt] = useState<{ zeile: string; alt?: Notiz } | null>(null);
+  const gruppen = spalten(blatt.abschnitte);
+  const abschnitt = (a: Abschnitt) => (
+      <section key={a.id} className="lb-abschnitt" data-art={a.art}>
+        <h3 className="lb-ueberschrift">{a.art === "schritt" ? <Text text={a.titel ?? ""} /> : w[a.art]}</h3>
+        {a.zeilen.map((z) =>
+          z.verdeckt ? (
+            // LZ1: a covered line is a bar, its content never in the page; the PDF leaves it out.
+            druck ? null : <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
+          ) : (
+          <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id}>
+            <div className="lb-haupt">
+              <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
+            </div>
+            {/* The margin on the right, as on paper (3. 12.): the mark and the comments. */}
+            <div className="lb-rand">
+              {!!z.vorher?.length && <span className="lb-geaendert">{w.geaendert}</span>}
+              {anZeile(blatt.notizen, z.id).map((n) =>
+                notiz && schreibt?.alt?.id === n.id ? (
+                  <NotizFeld key={n.id} start={n.text} speichern={(t) => notiz.aendern(n.id, t || null)} ende={() => setSchreibt(null)} />
+                ) : notiz ? (
+                  <button key={n.id} type="button" className="lb-notiz lb-notiz-knopf" title="Notiz ändern" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSchreibt({ zeile: z.id, alt: n })}>
+                    <Text text={n.text} />
+                  </button>
+                ) : (
+                  <p key={n.id} className="lb-notiz">
+                    <Text text={n.text} />
+                  </p>
+                ),
+              )}
+              {anZeile(blatt.hinweise, z.id).map((n) => (
+                <p key={n.id} className="lb-hinweis">
+                  <Text text={n.text} />
+                </p>
+              ))}
+              {notiz && schreibt?.zeile === z.id && !schreibt.alt && (
+                <NotizFeld start="" speichern={(t) => (t ? notiz.neu(z.id, t) : Promise.resolve())} ende={() => setSchreibt(null)} />
+              )}
+            </div>
+            {/* Out of the flow: on hover or focus only, so the sheet's layout stays as it is. */}
+            {notiz && !schreibt && (
+              <button type="button" className="lb-notiz-neu" aria-label="Notiz an diese Zeile" title="Notiz an diese Zeile (LaTeX in $…$)" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSchreibt({ zeile: z.id })}>
+                +
+              </button>
+            )}
+          </div>
+          ),
+        )}
+      </section>
+  );
   return (
     <>
       <h2 className="lb-titel">
         <Text text={blatt.titel} />
       </h2>
-      {blatt.abschnitte.map((a) => (
-        <section key={a.id} className="lb-abschnitt" data-art={a.art}>
-          <h3 className="lb-ueberschrift">{a.art === "schritt" ? <Text text={a.titel ?? ""} /> : w[a.art]}</h3>
-          {a.zeilen.map((z) =>
-            z.verdeckt ? (
-              // LZ1: a covered line is a bar, its content never in the page; the PDF leaves it out.
-              druck ? null : <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
-            ) : (
-            <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id}>
-              <div className="lb-haupt">
-                <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
-              </div>
-              {/* The margin on the right, as on paper (3. 12.): the mark and the comments. */}
-              <div className="lb-rand">
-                {!!z.vorher?.length && <span className="lb-geaendert">{w.geaendert}</span>}
-                {anZeile(blatt.notizen, z.id).map((n) =>
-                  notiz && schreibt?.alt?.id === n.id ? (
-                    <NotizFeld key={n.id} start={n.text} speichern={(t) => notiz.aendern(n.id, t || null)} ende={() => setSchreibt(null)} />
-                  ) : notiz ? (
-                    <button key={n.id} type="button" className="lb-notiz lb-notiz-knopf" title="Notiz ändern" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSchreibt({ zeile: z.id, alt: n })}>
-                      <Text text={n.text} />
-                    </button>
-                  ) : (
-                    <p key={n.id} className="lb-notiz">
-                      <Text text={n.text} />
-                    </p>
-                  ),
-                )}
-                {anZeile(blatt.hinweise, z.id).map((n) => (
-                  <p key={n.id} className="lb-hinweis">
-                    <Text text={n.text} />
-                  </p>
-                ))}
-                {notiz && schreibt?.zeile === z.id && !schreibt.alt && (
-                  <NotizFeld start="" speichern={(t) => (t ? notiz.neu(z.id, t) : Promise.resolve())} ende={() => setSchreibt(null)} />
-                )}
-              </div>
-              {/* Out of the flow: on hover or focus only, so the sheet's layout stays as it is. */}
-              {notiz && !schreibt && (
-                <button type="button" className="lb-notiz-neu" aria-label="Notiz an diese Zeile" title="Notiz an diese Zeile (LaTeX in $…$)" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSchreibt({ zeile: z.id })}>
-                  +
-                </button>
-              )}
+      {!druck && gruppen.length > 1 ? (
+        // NO9: one column per task, side by side, as the exercise's columns on the board.
+        <div className="lb-spalten">
+          {gruppen.map((g) => (
+            <div key={g[0].id} className="lb-spalte" data-aufgabe={g[0].aufgabe}>
+              {g.map(abschnitt)}
             </div>
-            ),
-          )}
-        </section>
-      ))}
+          ))}
+        </div>
+      ) : (
+        blatt.abschnitte.map(abschnitt)
+      )}
     </>
   );
 }

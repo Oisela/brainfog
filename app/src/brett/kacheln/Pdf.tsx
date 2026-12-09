@@ -18,6 +18,8 @@ export interface PdfEl {
   y: number;
   b: number;
   h: number;
+  /** NO9: the page it opens at (the script beside an exercise); without, page 1. */
+  seite?: number;
   farbe?: Farbe;
 }
 
@@ -151,7 +153,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
             <PdfFenster
               key={lage.datei.kennung}
               datei={lage.datei.pfad}
-              seite={1}
+              seite={el.seite ?? 1}
               lesen={lesen}
               // As in Dateien (8. 12.): marker, pen and notes work on the tile too and land in the same file.
               schreiben={(_d, daten, stand) => explorerApi.pdfSchreiben(vault, kennung, daten, stand)}
