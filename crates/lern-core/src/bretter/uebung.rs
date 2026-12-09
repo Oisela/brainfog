@@ -1983,11 +1983,14 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
             spalte: true,
             ..
         }) => {
-            let absatz = zeile.map_or(String::new(), |z| format!(" „{z}“"));
+            // NA1: the tile frames the paragraph itself; the pointer only where none was found.
+            let absatz = zeile.map_or(
+                " Zeig mit dem Zeiger auf den Absatz, den er lesen soll.".to_string(),
+                |z| format!(" Der Absatz „{z}“ ist dort eingerahmt."),
+            );
             format!(
                 "Neben dem Lösungsblatt liegt {} jetzt als eigene Spalte, offen auf Seite \
-                 {seite}; dafür kein `zeige_pdf`. Zeig mit dem Zeiger auf den Absatz{absatz}, \
-                 den er lesen soll.",
+                 {seite}; dafür kein `zeige_pdf`.{absatz}",
                 name_von(&pfad),
             )
         }
@@ -2590,7 +2593,7 @@ fn skriptum_zeigen(
     // NO9: beside the sheet as a column where it can lie there; a refusal keeps the side page.
     // The orders that ask for it carry no time, and a repeated order changes nothing.
     let jetzt = chrono::Local::now().fixed_offset();
-    let fehler = match spalte::skriptum_legen(vault, brett, &pfad, seite, jetzt) {
+    let fehler = match spalte::skriptum_legen(vault, brett, &pfad, seite, zeile.as_deref(), jetzt) {
         Ok(true) => {
             return Ok(Some(SkriptGezeigt {
                 pfad,
