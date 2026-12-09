@@ -1,5 +1,5 @@
 import { chat } from "../brett/chat";
-import { loesche, lies, schreib } from "../einstellungen/speicher";
+import { loesche, lies } from "../einstellungen/speicher";
 import { beobachteFehler, leseFehler } from "../feedback/konsole";
 import { beobachteOrt, leseKontext, type FeedbackKontext } from "../feedback/kontext";
 import { nimmBildschirm } from "../feedback/screenshot";
@@ -120,7 +120,6 @@ export interface DevRekorderZustand {
   logs: string[];
   letztesPaket: DevRekorderPaket | null;
   rueckkanal: DevRueckkanal;
-  metaModus: boolean;
   meldung: string | null;
 }
 
@@ -141,8 +140,6 @@ export interface DevRekorderTeile {
   speicher: { lies(k: string): string | null; schreib(k: string, v: string): void; loesche(k: string): void };
 }
 
-export const LEERER_RUECKKANAL: DevRueckkanal = { fixes: [], fragen: [] };
-
 /** True whenever the tutor or another dictation button currently owns the microphone. */
 export function istTutorMikroAktiv(lage: MikrofonLage): boolean {
   if (lage.tutorLiveAn) return true;
@@ -154,7 +151,7 @@ export function istTutorMikroAktiv(lage: MikrofonLage): boolean {
  * Splits speech cleanly without interfering with the tutor: while the tutor microphone is active,
  * speech belongs to "tutor"; otherwise it is routed as "meta" feedback for the dev agent.
  */
-export function bestimmeSprachZiel(lage: MikrofonLage, _metaErzwungen = false): "tutor" | "meta" {
+export function bestimmeSprachZiel(lage: MikrofonLage): "tutor" | "meta" {
   return istTutorMikroAktiv(lage) ? "tutor" : "meta";
 }
 
@@ -247,6 +244,8 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   let snapZaehler = 0;
   let kommentarZaehler = 0;
   let letzterEventSnapMs = -Infinity;
+  let laufZaehler = 0;
+  let stoppt = false;
 
   let z: DevRekorderZustand = {
     phase: "ruhe",
@@ -259,7 +258,6 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
     logs: [],
     letztesPaket: parsePaket(speicher.lies(REKORDER_PAKET_KEY)),
     rueckkanal: parseRueckkanal(speicher.lies(REKORDER_RUECKKANAL_KEY)),
-    metaModus: false,
     meldung: null,
   };
 
@@ -270,7 +268,8 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
 
   const sekunde = () => (z.seitMs === null ? 0 : Math.max(0, Math.floor((jetzt() - z.seitMs) / 1000)));
 
-  async function erfasseSnapshot(ausloeser: SnapshotAusloeser, beschreibung: string): Promise<DevSnapshot> {
+  async function erfasseSnapshot(ausloeser: SnapshotAusloeser, beschreibung: string): Promise<DevSnapshot | null> {
+    const lauf = laufZaehler;
     const k = kontext();
     const sek = sekunde();
     let dataUrl: string | null = null;
@@ -282,6 +281,7 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
     } catch (e) {
       hinweis = e instanceof Error ? e.message : String(e);
     }
+    if (lauf !== laufZaehler) return null;
     const snap: DevSnapshot = {
       id: `snap-${++snapZaehler}`,
       sek,
@@ -318,29 +318,31 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
     };
   }
 
+  function kuerzeBilder(paket: DevRekorderPaket, behalten: number): DevRekorderPaket {
+    const ab = Math.max(0, paket.snapshots.length - behalten);
+    return {
+      ...paket,
+      snapshots: paket.snapshots.map((s, idx) =>
+        idx < ab ? { ...s, dataUrl: null, hinweis: s.hinweis ?? "Bild wegen Speicherlimit gekürzt" } : s,
+      ),
+    };
+  }
+
   function speicherePaket(paket: DevRekorderPaket): boolean {
-    try {
-      speicher.schreib(REKORDER_PAKET_KEY, JSON.stringify(paket));
-      return true;
-    } catch {
-      // If localStorage is full because of screenshots, store the package with only the newest 6 images.
+    for (const variante of [paket, kuerzeBilder(paket, 6), kuerzeBilder(paket, 0)]) {
       try {
-        const gekuerzt: DevRekorderPaket = {
-          ...paket,
-          snapshots: paket.snapshots.map((s, idx, arr) =>
-            idx < arr.length - 6 ? { ...s, dataUrl: null, hinweis: s.hinweis ?? "Bild wegen Speicherlimit gekürzt" } : s,
-          ),
-        };
-        speicher.schreib(REKORDER_PAKET_KEY, JSON.stringify(gekuerzt));
+        speicher.schreib(REKORDER_PAKET_KEY, JSON.stringify(variante));
         return true;
       } catch {
-        return false;
+        // Retry with fewer or no images when localStorage hits QuotaExceededError.
       }
     }
+    return false;
   }
 
   async function starte(): Promise<void> {
     if (z.phase === "laeuft") return;
+    laufZaehler++;
     snapZaehler = 0;
     kommentarZaehler = 0;
     letzterEventSnapMs = -Infinity;
@@ -385,8 +387,10 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   }
 
   async function sende(): Promise<DevRekorderPaket | null> {
-    if (z.phase !== "laeuft") return null;
+    if (z.phase !== "laeuft" || stoppt) return null;
+    const lauf = laufZaehler;
     await erfasseSnapshot("senden", `Senden #${z.gesendet + 1}`);
+    if (lauf !== laufZaehler) return null;
     const paketNr = z.gesendet + 1;
     const paket = bauePaket(paketNr);
     const ok = speicherePaket(paket);
@@ -399,20 +403,30 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   }
 
   async function stoppe(): Promise<DevRekorderPaket | null> {
-    if (z.phase !== "laeuft") return null;
+    if (z.phase !== "laeuft" || stoppt) return null;
+    stoppt = true;
+    const lauf = laufZaehler;
     abmelden?.();
     abmelden = null;
-    await erfasseSnapshot("stopp", "Stopp");
-    const paketNr = z.gesendet + 1;
-    const paket = bauePaket(paketNr);
-    speicherePaket(paket);
-    setze({
-      phase: "ruhe",
-      gesendet: paketNr,
-      letztesPaket: paket,
-      meldung: `Aufnahme gestoppt (Paket #${paketNr} lokal gespeichert).`,
-    });
-    return paket;
+    try {
+      await erfasseSnapshot("stopp", "Stopp");
+      if (lauf !== laufZaehler) return null;
+      laufZaehler++;
+      const paketNr = z.gesendet + 1;
+      const paket = bauePaket(paketNr);
+      const ok = speicherePaket(paket);
+      setze({
+        phase: "ruhe",
+        gesendet: paketNr,
+        letztesPaket: paket,
+        meldung: ok
+          ? `Aufnahme gestoppt (Paket #${paketNr} lokal gespeichert).`
+          : `Aufnahme gestoppt, aber Speicherlimit erreicht (Paket #${paketNr} nicht lokal gespeichert).`,
+      });
+      return paket;
+    } finally {
+      stoppt = false;
+    }
   }
 
   async function kommentarHinzufuegen(
@@ -422,8 +436,13 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   ): Promise<DevKommentar | null> {
     const text = rohText.trim();
     if (!text) return null;
-    const quelle = erzwungeneQuelle ?? bestimmeSprachZiel(mikroLage(), z.metaModus);
-    const snap = z.phase === "laeuft" ? await erfasseSnapshot("kommentar", `${quelle === "meta" ? "Meta" : "Tutor"}: ${text.slice(0, 60)}`) : null;
+    const lauf = laufZaehler;
+    const quelle = erzwungeneQuelle ?? bestimmeSprachZiel(mikroLage());
+    const snap =
+      z.phase === "laeuft" && !stoppt
+        ? await erfasseSnapshot("kommentar", `${quelle === "meta" ? "Meta" : "Tutor"}: ${text.slice(0, 60)}`)
+        : null;
+    if (snap === null && lauf !== laufZaehler) return null;
     const sek = sekunde();
     const eintrag: DevKommentar = {
       id: `kom-${++kommentarZaehler}`,
@@ -436,10 +455,6 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
     };
     setze({ kommentare: [...z.kommentare, eintrag] });
     return eintrag;
-  }
-
-  function setzeMetaModus(an: boolean): void {
-    setze({ metaModus: an });
   }
 
   function setzeRueckkanal(kanal: DevRueckkanal): void {
@@ -461,6 +476,7 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   }
 
   function erledigeUndLoesche(): void {
+    laufZaehler++;
     abmelden?.();
     abmelden = null;
     speicher.loesche(REKORDER_PAKET_KEY);
@@ -494,7 +510,6 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
     sende,
     stoppe,
     kommentarHinzufuegen,
-    setzeMetaModus,
     setzeRueckkanal,
     ladeRueckkanal,
     erledigeUndLoesche,
@@ -567,7 +582,12 @@ export const devRekorder = neuerDevRekorder({
     return { dataUrl: b.dataUrl, hinweis: b.hinweis };
   },
   beobachte: beobachteDevApp,
-  speicher: { lies, schreib, loesche },
+  speicher: {
+    lies,
+    // Write directly to localStorage so QuotaExceededError is not swallowed by speicher.schreib.
+    schreib: (k, v) => localStorage.setItem(k, v),
+    loesche,
+  },
 });
 
 /** DEV-only bridge on `window` so a local dev-agent can inspect the package or push fixes/questions. */

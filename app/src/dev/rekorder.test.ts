@@ -84,19 +84,17 @@ function testTeile(override: Partial<DevRekorderTeile> = {}) {
 describe("Mikrofon-Zuordnung (kein Konflikt mit Tutor-Mikro)", () => {
   it("ordnet Sprache dem Tutor zu, solange das Tutor-Mikrofon aktiv ist", () => {
     const liveAn: MikrofonLage = { tutorLiveAn: true, tutorStimme: "hoert", aufnahmePhase: "ruhe", aufnahmeBesitzer: null };
-    expect(bestimmeSprachZiel(liveAn, false)).toBe("tutor");
-    expect(bestimmeSprachZiel(liveAn, true)).toBe("tutor");
+    expect(bestimmeSprachZiel(liveAn)).toBe("tutor");
     expect(darfMetaMikroStarten(liveAn).erlaubt).toBe(false);
 
     const tutorDiktat: MikrofonLage = { tutorLiveAn: false, tutorStimme: null, aufnahmePhase: "hoert", aufnahmeBesitzer: "hans" };
-    expect(bestimmeSprachZiel(tutorDiktat, true)).toBe("tutor");
+    expect(bestimmeSprachZiel(tutorDiktat)).toBe("tutor");
     expect(darfMetaMikroStarten(tutorDiktat).erlaubt).toBe(false);
   });
 
   it("ordnet Sprache dem Meta-Feedback zu, wenn das Tutor-Mikrofon aus ist", () => {
     const ruhe: MikrofonLage = { tutorLiveAn: false, tutorStimme: null, aufnahmePhase: "ruhe", aufnahmeBesitzer: null };
-    expect(bestimmeSprachZiel(ruhe, false)).toBe("meta");
-    expect(bestimmeSprachZiel(ruhe, true)).toBe("meta");
+    expect(bestimmeSprachZiel(ruhe)).toBe("meta");
     expect(darfMetaMikroStarten(ruhe)).toEqual({ erlaubt: true, grund: null });
   });
 
@@ -246,5 +244,123 @@ describe("Dev-Sitzungsrekorder (Start, mehrfaches Senden, Stopp, Paket, Rückkan
   it("ignoriert kaputtes Rückkanal-JSON sicher", () => {
     expect(parseRueckkanal("{kaputt")).toEqual({ fixes: [], fragen: [] });
     expect(parseRueckkanal(null)).toEqual({ fixes: [], fragen: [] });
+  });
+
+  it("kürzt Bilder bei QuotaExceededError auf max. 6 Bilder bzw. ohne Bilder", async () => {
+    const quotaError = () => new DOMException("Quota exceeded", "QuotaExceededError");
+    const daten = new Map<string, string>();
+    let versuche = 0;
+    const h = testTeile({
+      speicher: {
+        lies: (k) => daten.get(k) ?? null,
+        schreib: (k, v) => {
+          versuche++;
+          const parsed = JSON.parse(v) as { snapshots: { dataUrl: string | null }[] };
+          const mitBild = parsed.snapshots.filter((s) => s.dataUrl !== null).length;
+          if (mitBild > 6) throw quotaError();
+          daten.set(k, v);
+        },
+        loesche: (k) => {
+          daten.delete(k);
+        },
+      },
+    });
+    const r = neuerDevRekorder(h.teile);
+    await r.starte();
+    for (let i = 0; i < 7; i++) {
+      h.vorwaerts(2000);
+      await h.cb()!.onTutorSchritt(`Schritt ${i + 1}`);
+    }
+
+    await r.stoppe();
+    expect(versuche).toBe(2);
+    const gespeichert = JSON.parse(daten.get(REKORDER_PAKET_KEY)!) as { snapshots: { dataUrl: string | null }[] };
+    expect(gespeichert.snapshots).toHaveLength(9);
+    expect(gespeichert.snapshots.filter((s) => s.dataUrl !== null)).toHaveLength(6);
+    expect(r.zustand().meldung).toContain("lokal gespeichert");
+
+    // Fallback to 0 images when 6 images still exceed quota
+    daten.clear();
+    const hOhne = testTeile({
+      speicher: {
+        lies: (k) => daten.get(k) ?? null,
+        schreib: (k, v) => {
+          const parsed = JSON.parse(v) as { snapshots: { dataUrl: string | null }[] };
+          if (parsed.snapshots.some((s) => s.dataUrl !== null)) throw quotaError();
+          daten.set(k, v);
+        },
+        loesche: (k) => {
+          daten.delete(k);
+        },
+      },
+    });
+    const rOhne = neuerDevRekorder(hOhne.teile);
+    await rOhne.starte();
+    await rOhne.stoppe();
+    const ohneBilder = JSON.parse(daten.get(REKORDER_PAKET_KEY)!) as { snapshots: { dataUrl: string | null }[] };
+    expect(ohneBilder.snapshots.every((s) => s.dataUrl === null)).toBe(true);
+    expect(rOhne.zustand().meldung).toContain("lokal gespeichert");
+  });
+
+  it("meldet bei komplettem QuotaExceededError-Fehlschlag in stoppe() einen Speicherfehler", async () => {
+    const h = testTeile({
+      speicher: {
+        lies: () => null,
+        schreib: () => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        },
+        loesche: () => {},
+      },
+    });
+    const r = neuerDevRekorder(h.teile);
+    await r.starte();
+    const paket = await r.stoppe();
+
+    expect(paket).not.toBeNull();
+    expect(r.zustand().phase).toBe("ruhe");
+    expect(r.zustand().meldung).toContain("Speicherlimit erreicht");
+    expect(r.zustand().meldung).not.toContain("Paket #1 lokal gespeichert");
+  });
+
+  it("verwirft verspätete Snapshots nach erledigeUndLoesche() und verhindert Doppelklick-Race bei stoppe()", async () => {
+    const resolver: Array<(v: { dataUrl: string | null; hinweis: string | null }) => void> = [];
+    const h = testTeile({
+      nimmSnapshot: vi.fn(
+        () =>
+          new Promise<{ dataUrl: string | null; hinweis: string | null }>((resolve) => {
+            resolver.push(resolve);
+          }),
+      ),
+    });
+    const r = neuerDevRekorder(h.teile);
+
+    const startP = r.starte();
+    resolver.shift()!({ dataUrl: "data:image/png;base64,START", hinweis: null });
+    await startP;
+
+    // Start a slow snapshot, then clear before it resolves -> late snapshot must be discarded
+    const eventP = h.cb()!.onTutorSchritt("Langsamer Schritt");
+    r.erledigeUndLoesche();
+    resolver.shift()!({ dataUrl: "data:image/png;base64,LATE", hinweis: null });
+    await eventP;
+    expect(r.zustand().snapshots).toHaveLength(0);
+    expect(r.zustand().ereignisse).toHaveLength(0);
+
+    // Double-click race on stoppe(): second concurrent call returns null and only one stopp snapshot is taken
+    const start2 = r.starte();
+    resolver.shift()!({ dataUrl: "data:image/png;base64,START2", hinweis: null });
+    await start2;
+
+    const stopp1 = r.stoppe();
+    const stopp2 = r.stoppe();
+    expect(resolver).toHaveLength(1);
+    resolver.shift()!({ dataUrl: "data:image/png;base64,STOPP", hinweis: null });
+
+    const [p1, p2] = await Promise.all([stopp1, stopp2]);
+    expect(p1?.paketNr).toBe(1);
+    expect(p2).toBeNull();
+    expect(r.zustand().phase).toBe("ruhe");
+    expect(r.zustand().gesendet).toBe(1);
+    expect(r.zustand().snapshots.filter((s) => s.ausloeser === "stopp")).toHaveLength(1);
   });
 });
