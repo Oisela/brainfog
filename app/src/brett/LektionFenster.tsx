@@ -121,6 +121,8 @@ export type Lauf =
       schreibt: number;
       /** The core's live labels in order, each once in a row: the list that stays (LP1). */
       aktionen: string[];
+      /** Model and connection actually running this attempt, reported by the core (T6p). */
+      modell?: string;
     }
   | { art: "bereit"; v: LektionVorbereitet }
   | { art: "go" };
@@ -183,6 +185,7 @@ export interface Vorbereiter<W> {
     gelesen: (zeile: string) => void,
     aktion?: (text: string) => void,
     vorbereitung?: string,
+    aktivesModell?: (name: string) => void,
   ) => Promise<LektionVorbereitet>;
   go: (
     wunsch: W,
@@ -382,6 +385,18 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
               : l,
           ),
         neu,
+        (m) =>
+          aktuell() &&
+          setLauf((l) =>
+            l?.art === "liest"
+              ? {
+                  ...l,
+                  modell: m,
+                  letzteAktivitaet: Date.now(),
+                  pause: undefined,
+                }
+              : l,
+          ),
       ));
       if (!aktuell()) return;
       liesZeilen();
@@ -452,7 +467,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt, setGemerkt } =
     useVorbereiten<LektionWunsch>(
-      { ...lektionApi, vorbereiten: (w, k, s, g, a, v) => lektionApi.vorbereiten(w, k, s, g, a, v, modell) },
+      { ...lektionApi, vorbereiten: (w, k, s, g, a, v, m) => lektionApi.vorbereiten(w, k, s, g, a, v, modell, m) },
       "Lektion",
       wo.wieder,
       schluessel,
@@ -582,6 +597,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     } : null;
     lektionFenster.meldeAbschnitte(kopf, schluessel);
   }, [abschnitte, idDerAbschnitte, zahlGeplant, schluessel]);
+  const aktivesModell = (lauf?.art === "liest" ? lauf.modell : null) ?? modellName;
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const stilleSek =
     lauf?.art === "liest"
@@ -984,6 +1000,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     )}
                     {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
                   </ol>
+                  {v?.antwort?.warnungen?.map((w) => (
+                    <p key={w} className="gedaempft" role="status">
+                      {w}
+                    </p>
+                  ))}
                   {lauf.art === "liest" && (
                     <>
                       <p className="lektion-weiter">
@@ -994,14 +1015,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                           was: lauf.aktion ?? [...zeilen].reverse().find((z) => !z.fertig)?.text.replace(/ …$/, "") ?? "bereitet vor",
                           zeichen: lauf.text.length,
                           stilleS: stilleSek,
-                          modell: modellKurz(modellName),
+                          modell: modellKurz(aktivesModell),
                         })}
                       </p>
                       {haengt && (
                         // Yellow, a warning: nothing broke yet, it may still come (T6j). Errors stay red below.
                         <div className="lektion-haengt" role="alert">
                           <p>
-                            {modellKurz(modellName)} antwortet seit {stilleSek} s nicht. Versuch es neu oder nimm ein anderes Modell.
+                            {modellKurz(aktivesModell)} antwortet seit {stilleSek} s nicht. Versuch es neu oder nimm ein anderes Modell.
                           </p>
                           <div className="lektion-haengt-knoepfe">
                             <button

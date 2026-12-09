@@ -855,10 +855,8 @@ pub async fn frage(
             };
             block.id = id;
             vorn.send(TutorStueck {
-                text: String::new(),
-                gelesen: None,
                 vorschau: Some(json!({"stand": stand, "block": block})),
-                aktion: None,
+                ..TutorStueck::default()
             })
             .is_ok()
         };
@@ -873,9 +871,7 @@ pub async fn frage(
             // A closed window only loses the live view; the run itself finishes.
             let _ = kanal.send(TutorStueck {
                 text: t.to_string(),
-                gelesen: None,
-                vorschau: None,
-                aktion: None,
+                ..TutorStueck::default()
             });
         };
         lauf_mit(

@@ -89,7 +89,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
-    { ...uebungApi, vorbereiten: (w, k, s, g, a, v) => uebungApi.vorbereiten(w, k, s, g, a, v, modell) },
+    { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m) },
     "Übung",
     wo.wieder,
     schluessel,
@@ -377,6 +377,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
                 </ol>
               )}
+              {v?.antwort?.warnungen?.map((w) => (
+                <p key={w} className="gedaempft" role="status">
+                  {w}
+                </p>
+              ))}
               {lauf?.art === "liest" && (
                 <p className="lektion-weiter">Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.</p>
               )}
