@@ -126,6 +126,23 @@ describe("Kopfzeile", () => {
     act(() => lektionFenster.leere());
   });
 
+  it("puts the focus on „Los“ when the field opens; Esc closes it and goes back to the mark (NO2)", async () => {
+    await zeige("heute");
+    let b = "";
+    act(() => {
+      b = lektionFenster.oeffne({});
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, b);
+      lektionFenster.setzeKlein(true, b);
+      lektionFenster.setzeStart(b, () => {});
+    });
+    await act(async () => marken()[0].click());
+    expect(document.activeElement?.textContent).toBe("Los");
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(feld()).toBeNull();
+    expect(document.activeElement).toBe(marken()[0]);
+    act(() => lektionFenster.leere());
+  });
+
   it("carries the app symbol in front of the places (3. 12.)", async () => {
     await zeige("heute");
     const logo = ziel.querySelector(".kopfzeile > .kopf-symbol")!;
