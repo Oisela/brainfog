@@ -133,6 +133,9 @@ beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
+/** A point of the line of the week by the start of its title. */
+const licht = (titel: string) => [...wurzel.querySelectorAll<HTMLElement>(".lk-licht")].find((l) => (l.getAttribute("aria-label") ?? "").replace(/^[^:]*: /, "").startsWith(titel))!;
+
 function basisZustand() {
   zustand.vergessen = 3;
   zustand.faecher = [T3, OPTIK, T4, VORBEI, OHNE];
@@ -308,30 +311,23 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
   });
 
-  it("lists what he picked for today outside the plan, ticks a point by hand and keeps it ticked after reloading (Testpunkt 7)", async () => {
+  it("ticks a point of today in the line of the week, one outside the plan too (Testpunkt 7, NO5)", async () => {
     basisZustand();
+    mitPlan();
     await zeige();
-    const tag = abschnitt("home-tag");
-    // Without a plan nothing of the day is part of a week: all of it stands in the slim row.
-    expect(tag.textContent).toContain("Heute außerdem");
-    const kaesten = tag.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
-    expect([...kaesten].map((k) => k.checked)).toEqual([true, false, false]);
-    // What the app computes it ticks itself: a done point cannot be unticked here.
-    expect(kaesten[0].disabled).toBe(true);
-
-    await act(async () => kaesten[2].click());
+    // „Heute außerdem“ is gone (8. 12.): what he picked for today stands in the line of the week.
+    expect(wurzel.textContent).not.toContain("Heute außerdem");
+    await act(async () => licht("WSP-Vortrag üben").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Abhaken").click());
     expect(zustand.abgehakt).toEqual(["P-3"]);
-
-    await act(async () => root!.unmount());
-    wurzel.remove();
-    await zeige();
-    expect(abschnitt("home-tag").querySelectorAll<HTMLInputElement>("input:checked")).toHaveLength(2);
   });
 
-  it("opens a point of the day at its task with one click (Testpunkt 5)", async () => {
+  it("opens a point of the day at its task from its card (Testpunkt 5)", async () => {
     basisZustand();
+    mitPlan();
     await zeige();
-    await act(async () => knopfIn(abschnitt("home-tag"), "Blatt 3 · 3.1").click());
+    await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
     expect(geoeffnet).toEqual([{ fach: "F-T3", reiter: "aufgaben", blatt: "B-3", nr: "3.1" }]);
   });
 
@@ -405,40 +401,34 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(abschnitt("home-fristen").textContent).toContain("Blatt 10 abgeben");
   });
 
-  it("shows the weeks from this one on, per subject every posten, the day only marked in it (Testpunkt 6)", async () => {
+  it("shows the year as the line of all weeks, without a list, and a week to pick in the head (NO5)", async () => {
     basisZustand();
     mitPlan();
     await zeige();
-    // The list of all weeks stands in the tab „Monat“ (7. 12.); „Woche“ is the line of points alone.
+    const wahl = wurzel.querySelector<HTMLSelectElement>(".heute-kopf .home-kw-wahl")!;
+    expect(wahl.options.length).toBeGreaterThan(1);
     await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="reiter-monat"]')!.click());
-    const wochen = [...abschnitt("home-woche").querySelectorAll<HTMLElement>(".home-alle > .home-woche")];
-    expect(wochen.map((w) => w.querySelector("h2")!.textContent)).toEqual(["Diese Woche", "Nächste Woche"]);
-    const diese = wochen[0];
-    expect(diese.classList.contains("home-woche-jetzt")).toBe(true);
-    expect(diese.textContent).toContain("7. – 13. 12. · 3 Lerntage");
-    // The subjects in the order of the Cortex overview, each with its days and its single posten.
-    const zellen = [...diese.querySelectorAll<HTMLElement>(".home-fach")];
-    expect(zellen.map((z) => z.querySelector("b")!.textContent)).toEqual(["T3", "T4"]);
-    expect(zellen[0].textContent).toContain("2,5 Lerntage");
-    expect(zellen[0].textContent).toContain("1 von 2 erledigt");
-    // Open first; what he picked for today carries the word, what is done does not.
-    const zeilen = [...zellen[0].querySelectorAll("li")];
-    expect(zeilen.map((z) => z.textContent)).toEqual(["Blatt 3 · 3.1heute", "Blatt 2 · 2.3 noch einmal allein"]);
-    expect(zeilen[1].classList.contains("fertig")).toBe(true);
-    expect(diese.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
-    // Every subject keeps its column: Optik has no share this week, its place stays empty.
-    expect(diese.querySelectorAll(".home-fach-leer")).toHaveLength(1);
-    // What is fixed in a week stands under its title: deadlines and milestones.
-    expect(wochen[1].textContent).toContain("Mo 14. WSP-Vortrag halten");
-    expect(wochen[1].textContent).toContain("Mi 16. Check: Kapitel 1 bis 3 durch");
-    expect(wochen[1].textContent).toContain("Blatt 9 rechnen");
-    // Weeks behind him are folded away, and only the point outside the plan stands in the slim row.
-    expect(abschnitt("home-woche").querySelector(".home-frueher summary")!.textContent).toBe("Frühere Wochen (1)");
-    expect(wurzel.querySelector(".home-ausserdem")!.textContent).toBe("Heute außerdemWSP-Vortrag üben");
+    expect(wurzel.querySelector(".home-alle")).toBeNull();
+    expect(wurzel.textContent).not.toContain("Als Liste");
+    const wochen = abschnitt("home-woche").querySelectorAll(".lk-licht");
+    expect(wochen.length).toBe(wahl.options.length);
+    await act(async () => wochen[wochen.length - 1].dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Woche").click());
+    expect(knopfIn(abschnitt("home-woche"), "Alle Wochen")).toBeTruthy();
+  });
 
-    await act(async () => knopfIn(zellen[1], "Energiefluktuationen").click());
-    await act(async () => zellen[1].querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
-    expect(zustand.abgehakt).toEqual(["P-4"]);
+  it("a click on an empty calendar day puts a new deadline on that day (NO5)", async () => {
+    basisZustand();
+    await zeige();
+    const fristen = abschnitt("home-fristen");
+    await act(async () => fristen.querySelector<HTMLButtonElement>('button[aria-label="20. 12."]')!.click());
+    const feld = fristen.querySelector<HTMLInputElement>('[data-testid="frist-eingabe"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "Protokoll abgeben");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(zustand.angelegt.map(([text, bis]) => [text, bis])).toEqual([["Protokoll abgeben", "2026-12-20"]]);
   });
 
   it("says calmly when there is no plan, and leads to the tab behind", async () => {

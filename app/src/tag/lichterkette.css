@@ -264,11 +264,16 @@
   stroke-width: 4;
   stroke-dasharray: none;
 }
+/* Hover grows in place (8. 12.): a jump up read as a twitch, and the star turned around its corner. */
+.lk-licht .lk-birne {
+  transform-box: fill-box;
+  transform-origin: center;
+}
 .lk-licht:hover .lk-birne {
-  transform: translateY(-5px) scale(1.07);
+  transform: scale(1.12);
 }
 .lk-licht:active .lk-birne {
-  transform: translateY(-1px) scale(0.96);
+  transform: scale(0.96);
 }
 .lk-haken {
   fill: none;
@@ -312,4 +317,123 @@
 }
 .home-jahr-kopf h2 {
   margin: 0;
+}
+
+/* The line of the week (8. 12.): crisp and playful. No SVG filters (they pixelate when the drawing
+   is scaled), a halo and sparks instead; the star is whole, gold once done. Room above and below
+   the line; the card of a point hangs below it and pushes nothing. */
+.lichterkette {
+  padding: var(--s5) 0 6rem;
+}
+.lichterkette .lk-info {
+  top: auto;
+  bottom: 0;
+}
+.lichterkette .lk-legende {
+  top: auto;
+  bottom: 28px;
+}
+.lichterkette .lk-birne,
+.lichterkette .lk-stueck {
+  transition: fill 0.5s ease, stroke 0.5s ease, stroke-dashoffset 0.6s ease;
+}
+.lichterkette :is(.lk-birne, .lk-licht[data-an] .lk-birne) {
+  filter: none;
+}
+.lichterkette .lk-licht[data-an] .lk-birne {
+  stroke: color-mix(in srgb, currentColor 35%, transparent);
+  stroke-width: 9;
+  stroke-dasharray: none;
+  paint-order: stroke;
+}
+/* A point does not grow when pressed. */
+.lichterkette .lk-licht:is(:hover, :active, [data-offen]) .lk-birne {
+  transform: none;
+}
+.lichterkette .lk-licht[data-fest] .lk-birne {
+  stroke-dasharray: none;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.lichterkette .lk-licht[data-fest][data-an] {
+  color: var(--pdf-marke);
+}
+.lichterkette .lk-licht[data-fest][data-an] .lk-birne {
+  animation: lk-dreh 0.7s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes lk-dreh {
+  from {
+    transform: scale(0.3) rotate(-140deg);
+  }
+}
+.lk-funken {
+  pointer-events: none;
+  opacity: 0;
+  animation: lk-funken 0.7s ease-out;
+}
+.lk-funken line {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+@keyframes lk-funken {
+  from {
+    opacity: 1;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5) rotate(18deg);
+  }
+}
+.lk-zeichen {
+  color: var(--muted);
+  pointer-events: none;
+  overflow: visible;
+}
+/* How far a week is, under its name. */
+.lk-marke-stand {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.lichterkette .lk-flaeche {
+  position: relative;
+}
+/* The card below its point, laid over what is underneath, with a small tip towards the point. */
+.lichterkette .lk-karte {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 290px;
+  margin: 0;
+  padding: var(--s3);
+  overflow: visible;
+  font-size: var(--t-base, 1rem);
+  animation: none;
+}
+.lichterkette .lk-karte-titel {
+  font-size: var(--t-base, 1rem);
+}
+.lichterkette .lk-karte button {
+  min-height: 0;
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-sm);
+}
+.lichterkette .lk-karte::before {
+  content: "";
+  position: absolute;
+  left: calc(50% - 7px);
+  bottom: calc(100% - 6px);
+  width: 12px;
+  height: 12px;
+  border: 1px solid;
+  border-color: inherit;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 3px 0 0 0;
+  background: var(--sheet);
+  transform: rotate(45deg);
 }
