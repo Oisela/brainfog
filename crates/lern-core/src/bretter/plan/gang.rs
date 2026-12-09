@@ -38,6 +38,9 @@ pub struct KachelGang {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub fassung: Option<String>,
+    /// NO8b: the tiles this one was before a tafel took its place, oldest first; they lie where the
+    /// tafel was, as earlier versions.
+    pub fruehere: Vec<String>,
     /// Side tiles laid at this step (his questions, prior knowledge, fetched tiles).
     pub nebenkacheln: usize,
 }
@@ -118,6 +121,9 @@ pub fn aus_log(log: &[Map<String, Value>], plan: &str, schritte: usize) -> Vec<K
                     Some("wird_kachel") => {
                         k.fassung = kachel.or_else(|| k.tafeln.last().cloned());
                         k.aufgedeckt = true;
+                        if let Some(v) = e.get("vorher").and_then(Value::as_str) {
+                            k.fruehere.push(v.to_string());
+                        }
                     }
                     _ => {}
                 }
@@ -185,6 +191,78 @@ pub fn zeigen(
     kachel: Option<&str>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<String> {
+    let (plan, g) = pruefen(vault, brett, nummer, tat, kachel)?;
+    let mut e = json!({"art": "wb_kachel", "brett": brett, "plan": plan, "schritt": nummer - 1, "tat": tat});
+    if let Some(k) = kachel {
+        e["kachel"] = json!(k);
+    }
+    // NO8b: the tafel takes the place of the tile on the board, the tile goes where the tafel
+    // was and stays there as the earlier version. Only places change; nothing is taken away.
+    if tat == "wird_kachel" {
+        let tafel = kachel
+            .map(str::to_string)
+            .or_else(|| g.tafeln.last().cloned());
+        let haupt = super::stand(vault, brett)?.and_then(|st| {
+            st.schritte
+                .get(nummer - 1)?
+                .weg
+                .as_ref()?
+                .hauptkachel
+                .clone()
+        });
+        // A tafel already made the tile does not swap with itself.
+        let haupt = haupt.filter(|m| Some(m) != tafel.as_ref());
+        if let (Some(t), Some(m)) = (tafel, haupt) {
+            let st = super::super::lesen(vault, brett)?;
+            let ort = |id: &str| {
+                let el = &st
+                    .elemente
+                    .iter()
+                    .find(|l| l.element.get("id").and_then(Value::as_str) == Some(id))?
+                    .element;
+                Some((el.get("x")?.clone(), el.get("y")?.clone()))
+            };
+            if let (Some((tx, ty)), Some((mx, my))) = (ort(&t), ort(&m)) {
+                let rueck = |id: &str, x: Value, y: Value| -> Map<String, Value> {
+                    let Value::Object(o) = json!({"art": "brett_aendere", "wer": "tutor", "id": id, "felder": {"x": x, "y": y}})
+                    else {
+                        unreachable!()
+                    };
+                    o
+                };
+                super::super::anhaengen_alle(
+                    vault,
+                    brett,
+                    vec![rueck(&t, mx, my), rueck(&m, tx, ty)],
+                    jetzt,
+                )?;
+            }
+            e["vorher"] = json!(m);
+        }
+    }
+    let Value::Object(e) = e else { unreachable!() };
+    protokoll::schreibe(vault, e, jetzt)?;
+    Ok(match tat {
+        "zeigen" => format!("Kachel {nummer} ist aufgedeckt; das Whiteboard fährt hin."),
+        "tafel" => format!(
+            "Die Tafel ist Version {} neben Kachel {nummer}; das Whiteboard fährt hin.",
+            g.tafeln.len() + 1
+        ),
+        _ => format!(
+            "Die Tafel ist jetzt Kachel {nummer} an ihrem Platz; die alte Fassung liegt daneben als frühere Version."
+        ),
+    })
+}
+
+/// Every check of [`zeigen`] without writing (also for `trocken: true`): the plan and the walk of
+/// the tile, or why it is refused.
+pub fn pruefen(
+    vault: &Vault,
+    brett: &str,
+    nummer: usize,
+    tat: &str,
+    kachel: Option<&str>,
+) -> Result<(String, KachelGang)> {
     let Some(l) = super::laufend(vault, brett)?.filter(|l| l.ablauf == "lektion") else {
         return Err(abgelehnt("Keine Lektion läuft auf diesem Whiteboard."));
     };
@@ -214,28 +292,13 @@ pub fn zeigen(
         }
     }
     let log = protokoll::lesen(vault, Some(brett))?;
-    let g = &aus_log(&log, &l.plan, n)[nummer - 1];
+    let g = aus_log(&log, &l.plan, n).swap_remove(nummer - 1);
     if tat == "wird_kachel" && kachel.is_none() && g.tafeln.is_empty() {
         return Err(abgelehnt(format!(
             "Neben Kachel {nummer} liegt keine Tafel, die sie werden könnte."
         )));
     }
-    let mut e = json!({"art": "wb_kachel", "brett": brett, "plan": l.plan, "schritt": nummer - 1, "tat": tat});
-    if let Some(k) = kachel {
-        e["kachel"] = json!(k);
-    }
-    let Value::Object(e) = e else { unreachable!() };
-    protokoll::schreibe(vault, e, jetzt)?;
-    Ok(match tat {
-        "zeigen" => format!("Kachel {nummer} ist aufgedeckt; das Whiteboard fährt hin."),
-        "tafel" => format!(
-            "Die Tafel ist Version {} neben Kachel {nummer}.",
-            g.tafeln.len() + 1
-        ),
-        _ => format!(
-            "Die Tafel ist jetzt Kachel {nummer}; die alte Fassung bleibt als frühere Version."
-        ),
-    })
+    Ok((l.plan, g))
 }
 
 #[cfg(test)]

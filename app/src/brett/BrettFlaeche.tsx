@@ -4,7 +4,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
@@ -214,8 +214,14 @@ export function BrettFlaeche({
       folge(false);
       zeige(typeof ziel === "string" ? [ziel] : ziel);
     };
+    // NO8b: the walk of fixed tiles goes to the tile it is at, and the view keeps following.
+    const fahre = (e: Event) => zeige([(e as CustomEvent<string>).detail]);
     document.addEventListener(KACHEL_ZEIGEN, hin);
-    return () => document.removeEventListener(KACHEL_ZEIGEN, hin);
+    document.addEventListener(KACHEL_FAHREN, fahre);
+    return () => {
+      document.removeEventListener(KACHEL_ZEIGEN, hin);
+      document.removeEventListener(KACHEL_FAHREN, fahre);
+    };
   }, [zeige]);
 
   // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.

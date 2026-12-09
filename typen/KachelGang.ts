@@ -34,6 +34,11 @@ tafeln: Array<string>,
  */
 fassung?: string, 
 /**
+ * NO8b: the tiles this one was before a tafel took its place, oldest first; they lie where the
+ * tafel was, as earlier versions.
+ */
+fruehere: Array<string>, 
+/**
  * Side tiles laid at this step (his questions, prior knowledge, fetched tiles).
  */
 nebenkacheln: number, };
