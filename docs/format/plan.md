@@ -56,6 +56,7 @@ Notiz zum Plan.
   - `pruefung` (ID eines Blatts oder einer Altprüfung) mit `nr` (Teilaufgabe, ein String wie in der Prüfung; ohne `nr` die ganze),
   - `datei` (feste Kennung einer Datei im Datei-Vault, siehe [Dateien](dateien.md), oder seit G2 die ID einer `quelle` im Vault, wie bei der Entscheidung je Datei in [Format Fach](fach.md#womit-wir-lernen-entscheidung-je-datei-journal); nie ein Pfad) mit `seite` (ab 1, optional).
   - `text` (höchstens 200 Zeichen): ohne Ziel Pflicht (freier Posten), mit Ziel die Beschriftung. `nr` gibt es nur mit `pruefung`, `seite` nur mit `datei`.
+  - Additiv seit 0.8.29: `tag` (`JJJJ-MM-TT`, optionaler geplanter Tag in derselben Woche; erscheint dadurch auch im Kalender unter `heute::fristen`), `farbe` (`'#rrggbb'` in Anführungszeichen, optionale eigene Farbe je Punkt) und `zeichen` (optionales eigenes Symbol je Punkt, einzeilig, höchstens 32 Zeichen).
 - **`meilensteine`** (optional): `{tag, titel, bedingung?}`, z. B. der Check am 23. 12. Die Bedingung ist Text; ob sie erfüllt ist, rechnet K2.
 - **`streichen`** (optional): die Streichreihenfolge, ein Schritt nach dem anderen: `{text, posten?}`. `text` sagt, was wegfällt („T4 Stufe 3“), `posten` nennt die Posten dazu, falls es sie im Plan gibt. Von selbst wird nichts gestrichen; der Vorschlag am Ende der Woche folgt dieser Liste.
 - **`hintergrund`** (optional): was die Übersicht in Worten zeigt: `nicht_im_plan` (was bewusst nicht drin ist), `beruht_auf` (Annahmen), `regeln` (des Nutzers Regeln). Was im Plan ist (je Fach mit Tagen) und wie viele Lerntage verplant gegen vorhanden sind, wird gerechnet, nicht geschrieben.
@@ -69,6 +70,12 @@ Ob ein Posten erledigt ist (allein, mit Hilfe), rechnet der Kern aus den Logs, d
 ```
 
 - **`{art:"posten_erledigt", plan, posten}`** in `journal/`: von Hand abgehakt, zählt bei jeder Art von Posten als erledigt. Zweimal abhaken schreibt nichts mehr, einen Posten, den der Plan nicht hat, lehnt der Kern ab (`plan::posten_abhaken`, gelesen mit `plan::abgehakte_posten`). Zurückholen gibt es nicht.
+
+## Notizen und Wochen-Status: nur aus den Logs (0.8.29, WP1)
+
+- **`{art:"posten_notiz", plan, posten, text}`** in `journal/`: eigene Notiz je Punkt (höchstens 2000 Zeichen; `text: ""` leert sie). Das jüngste Ereignis je `(plan, posten)` zählt. Ändert `plaene/` nicht, sodass offene Plan-Vorschläge gültig bleiben.
+- **`{art:"woche_erledigt", plan, woche}`** und **`{art:"woche_offen", plan, woche}`** in `journal/`: eine Kalenderwoche (`woche` ist der Montag `JJJJ-MM-TT`) von Hand abhaken bzw. wieder auf offen setzen. Das jüngste Ereignis je `(plan, woche)` überschreibt den gerechneten Wochen-Status (`Geschafft` bzw. `Laeuft`/`Geplant`).
+- **`{art:"woche_notiz", plan, woche, text}`** in `journal/`: kurzer Satz (einzeilig, höchstens 500 Zeichen; `""` leert ihn) als Zusammenfassung oder Notiz je KW. Das jüngste Ereignis zählt.
 
 ## Plan geändert
 
@@ -115,7 +122,7 @@ Tutor und Brücke schreiben nie direkt in `plaene/`, sondern hängen einen Vorsc
 
 ## Prüfen
 
-`lern pruefe <vault>` prüft jede Datei in `plaene/` (`plan::pruefe`): lesbar, `typ: plan`, ID nur einmal, `ab` ein Montag, Wochen aufsteigend, Tage in ihrer Woche, jedes Fach je Woche einmal, `lerntage` in halben Tagen, Posten-IDs eindeutig, je Posten höchstens ein Ziel und die passenden Zusätze, Meilensteine mit Titel, `streichen` nur mit Posten des Plans, und dass `fach`, `thema`, `lektion` und `pruefung` Objekte dieser Art im Vault sind (Fehler). Unbekannte Felder im Plan sind eine Warnung. Dazu jede `farbe` am Fach (Fehler) und die Zeilen dieses Formats in `journal/`, die ihr Leser überspringen würde (`plan_geaendert`, `plan_vorschlag`, `plan_vorschlag_uebernommen`, `plan_vorschlag_gelassen`, `posten_erledigt`, `checkin`, `checkout`, `fach_pausiert`, `fach_fortgesetzt`, `todo_geaendert`; Warnung).
+`lern pruefe <vault>` prüft jede Datei in `plaene/` (`plan::pruefe`): lesbar, `typ: plan`, ID nur einmal, `ab` ein Montag, Wochen aufsteigend, Tage und `posten.tag` in ihrer Woche, jedes Fach je Woche einmal, `lerntage` in halben Tagen, Posten-IDs eindeutig, je Posten höchstens ein Ziel und die passenden Zusätze, `posten.farbe` (`#rrggbb`) und `posten.zeichen` (einzeilig bis 32 Zeichen), Meilensteine mit Titel, `streichen` nur mit Posten des Plans, und dass `fach`, `thema`, `lektion` und `pruefung` Objekte dieser Art im Vault sind (Fehler). Unbekannte Felder im Plan sind eine Warnung. Dazu jede `farbe` am Fach (Fehler) und die Zeilen dieses Formats in `journal/`, die ihr Leser überspringen würde (`plan_geaendert`, `plan_vorschlag`, `plan_vorschlag_uebernommen`, `plan_vorschlag_gelassen`, `posten_erledigt`, `posten_notiz`, `woche_erledigt`, `woche_offen`, `woche_notiz`, `checkin`, `checkout`, `fach_pausiert`, `fach_fortgesetzt`, `todo_geaendert`; Warnung).
 
 ## Migration
 

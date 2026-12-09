@@ -82,6 +82,9 @@ fn posten_text(t: &str) -> Posten {
         datei: None,
         seite: None,
         text: Some(t.into()),
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Weitere::new(),
     }
 }

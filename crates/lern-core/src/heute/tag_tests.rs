@@ -79,6 +79,9 @@ fn posten(text: &str) -> Posten {
         datei: None,
         seite: None,
         text: Some(text.into()),
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Default::default(),
     }
 }
@@ -662,4 +665,58 @@ fn paused_subject_leaves_home_and_comes_back_after_resuming() {
         .any(|f| f.fach == Some(e4) && f.art == FristArt::Termin));
     assert!(h.todos.iter().any(|t| t.id == f_e4.id));
     assert!(h.dein_tag.iter().any(|p| p.id == p_e4.id));
+}
+
+#[test]
+fn fristen_includes_open_dated_plan_posten_from_latest_plan() {
+    let (_d, v) = vault();
+    let f1 = fach_anlegen(&v, "T3", "");
+    let f2 = fach_anlegen(&v, "E4", "");
+
+    let mut alt_p = posten("Alter Plan");
+    alt_p.tag = Some(tag("2026-12-09"));
+    let alt_plan = plan_mit_woche(&v, f1, "2026-12-07", vec![alt_p]);
+    plan::schreiben(&v, &alt_plan, None).unwrap();
+
+    let mut neu_p1 = posten("Neuer Posten T3");
+    neu_p1.tag = Some(tag("2026-12-10"));
+    let mut neu_p2 = posten("Neuer Posten E4");
+    neu_p2.tag = Some(tag("2026-12-11"));
+    let p_ohne_datum = posten("Ohne Datum");
+    let mut neu_plan = plan_mit_woche(&v, f1, "2026-12-07", vec![neu_p1.clone(), p_ohne_datum]);
+    neu_plan.wochen[0].faecher.push(FachWoche {
+        fach: f2,
+        lerntage: 1.0,
+        posten: vec![neu_p2.clone()],
+        weitere: Default::default(),
+    });
+    plan::schreiben(&v, &neu_plan, None).unwrap();
+
+    let heute_tag = tag("2026-12-08");
+    let alle = fristen(&v, heute_tag, None).unwrap();
+    // Superseded plan's posten on 2026-12-09 and undated posten are absent; both dated ones show.
+    assert!(!alle.iter().any(|f| f.titel == "Alter Plan"));
+    assert!(!alle.iter().any(|f| f.titel == "Ohne Datum"));
+    assert!(alle.iter().any(|f| f.id == Some(neu_p1.id)
+        && f.art == FristArt::Posten
+        && f.tag == tag("2026-12-10")
+        && f.abhakbar));
+    assert!(alle.iter().any(|f| f.id == Some(neu_p2.id)
+        && f.art == FristArt::Posten
+        && f.tag == tag("2026-12-11")));
+
+    // Subject filter works and pausing hides its posten.
+    let nur_t3 = fristen(&v, heute_tag, Some(f1)).unwrap();
+    assert_eq!(
+        nur_t3.iter().filter(|f| f.art == FristArt::Posten).count(),
+        1
+    );
+    crate::pause::pausieren(&v, f2, heute_tag, None).unwrap();
+    let ohne_pausiertes = fristen(&v, heute_tag, None).unwrap();
+    assert!(!ohne_pausiertes.iter().any(|f| f.id == Some(neu_p2.id)));
+
+    // Ticking a posten off hides it from open calendar items.
+    punkt_abhaken(&v, neu_p1.id).unwrap();
+    let nach_abhaken = fristen(&v, heute_tag, None).unwrap();
+    assert!(!nach_abhaken.iter().any(|f| f.id == Some(neu_p1.id)));
 }

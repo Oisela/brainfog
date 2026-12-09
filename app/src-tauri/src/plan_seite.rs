@@ -119,6 +119,119 @@ fn lerntag() -> NaiveDate {
     heute::lerntag(chrono::Local::now().fixed_offset())
 }
 
+fn id_pflicht(s: &str, was: &str) -> Result<Id, String> {
+    s.trim()
+        .parse()
+        .map_err(|_| format!("Ungültige {was}: {s}"))
+}
+
+fn id_opt(s: Option<&str>, was: &str) -> Result<Option<Id>, String> {
+    s.map(str::trim)
+        .filter(|x| !x.is_empty())
+        .map(|x| id_pflicht(x, was))
+        .transpose()
+}
+
+fn datum_parsen(s: &str) -> Result<NaiveDate, String> {
+    s.trim()
+        .parse::<NaiveDate>()
+        .map_err(|_| format!("Ungültiges Datum (JJJJ-MM-TT): {s}"))
+}
+
+pub fn punkt_aendern_in(
+    state: &AppState,
+    aenderung: &plan::PunktAenderung,
+) -> Result<plan::Posten, String> {
+    with_vault(state, |v| plan::punkt_aendern(v, aenderung))
+}
+
+pub fn punkt_einfuegen_in(
+    state: &AppState,
+    punkt: &plan::PunktEinfuegen,
+) -> Result<plan::Posten, String> {
+    with_vault(state, |v| plan::punkt_einfuegen(v, punkt))
+}
+
+pub fn punkt_notiz_lesen_in(
+    state: &AppState,
+    plan_id: Option<&str>,
+    posten: &str,
+) -> Result<Option<String>, String> {
+    let pid = id_opt(plan_id, "Plan-ID")?;
+    let posten = id_pflicht(posten, "Posten-ID")?;
+    with_vault(state, |v| plan::posten_notiz_lesen(v, pid, posten))
+}
+
+pub fn punkt_notiz_schreiben_in(
+    state: &AppState,
+    plan_id: Option<&str>,
+    posten: &str,
+    text: Option<&str>,
+) -> Result<Option<String>, String> {
+    let pid = id_opt(plan_id, "Plan-ID")?;
+    let posten = id_pflicht(posten, "Posten-ID")?;
+    with_vault(state, |v| {
+        plan::posten_notiz_schreiben(v, pid, posten, text)
+    })
+}
+
+pub fn woche_status_setzen_am(
+    state: &AppState,
+    tag: NaiveDate,
+    plan_id: Option<&str>,
+    woche: &str,
+    erledigt: bool,
+) -> Result<plan::WocheFortschritt, String> {
+    let pid = id_opt(plan_id, "Plan-ID")?;
+    let w_tag = datum_parsen(woche)?;
+    with_vault(state, |v| {
+        plan::woche_status_setzen(v, pid, w_tag, erledigt)?;
+        let p = match pid {
+            Some(id) => plan::lesen(v, id)?
+                .ok_or_else(|| lern_core::Error::Rejected("Diesen Plan gibt es nicht.".into()))?,
+            None => plan::alle(v)?
+                .0
+                .into_iter()
+                .rev()
+                .map(|(_, p)| p)
+                .find(|p| p.woche(w_tag).is_some())
+                .ok_or_else(|| {
+                    lern_core::Error::Rejected("Für dieses Datum gibt es keinen Plan.".into())
+                })?,
+        };
+        let ab = p.woche(w_tag).map(|w| w.ab).ok_or_else(|| {
+            lern_core::Error::Rejected("Diese Woche gibt es im Plan nicht.".into())
+        })?;
+        let stand = plan::fortschritt(v, &p, tag)?;
+        stand
+            .wochen
+            .into_iter()
+            .find(|w| w.ab == ab)
+            .ok_or_else(|| lern_core::Error::Rejected("Diese Woche gibt es im Plan nicht.".into()))
+    })
+}
+
+pub fn woche_notiz_lesen_in(
+    state: &AppState,
+    plan_id: Option<&str>,
+    woche: &str,
+) -> Result<Option<String>, String> {
+    let pid = id_opt(plan_id, "Plan-ID")?;
+    let w_tag = datum_parsen(woche)?;
+    with_vault(state, |v| plan::woche_notiz_lesen(v, pid, w_tag))
+}
+
+pub fn woche_notiz_schreiben_in(
+    state: &AppState,
+    plan_id: Option<&str>,
+    woche: &str,
+    text: Option<&str>,
+) -> Result<Option<String>, String> {
+    let pid = id_opt(plan_id, "Plan-ID")?;
+    let w_tag = datum_parsen(woche)?;
+    with_vault(state, |v| plan::woche_notiz_schreiben(v, pid, w_tag, text))
+}
+
 #[tauri::command]
 pub async fn plan_seite(state: State<'_, AppState>) -> Result<PlanSeite, String> {
     seite_am(&state, lerntag())
@@ -141,6 +254,79 @@ pub async fn plan_rest_vorschlagen(
     rest_vorschlagen_am(&state, lerntag(), &art)
 }
 
+#[tauri::command]
+pub async fn plan_punkt_aendern(
+    state: State<'_, AppState>,
+    aenderung: plan::PunktAenderung,
+) -> Result<plan::Posten, String> {
+    punkt_aendern_in(&state, &aenderung)
+}
+
+#[tauri::command]
+pub async fn plan_punkt_einfuegen(
+    state: State<'_, AppState>,
+    punkt: plan::PunktEinfuegen,
+) -> Result<plan::Posten, String> {
+    punkt_einfuegen_in(&state, &punkt)
+}
+
+#[tauri::command]
+pub async fn plan_punkt_notiz_lesen(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+    posten: String,
+) -> Result<Option<String>, String> {
+    punkt_notiz_lesen_in(&state, plan.as_deref(), &posten)
+}
+
+#[tauri::command]
+pub async fn plan_punkt_notiz_schreiben(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+    posten: String,
+    text: Option<String>,
+) -> Result<Option<String>, String> {
+    punkt_notiz_schreiben_in(&state, plan.as_deref(), &posten, text.as_deref())
+}
+
+#[tauri::command]
+pub async fn plan_punkt_notiz_leeren(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+    posten: String,
+) -> Result<(), String> {
+    punkt_notiz_schreiben_in(&state, plan.as_deref(), &posten, None).map(|_| ())
+}
+
+#[tauri::command]
+pub async fn plan_woche_status_setzen(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+    woche: String,
+    erledigt: bool,
+) -> Result<plan::WocheFortschritt, String> {
+    woche_status_setzen_am(&state, lerntag(), plan.as_deref(), &woche, erledigt)
+}
+
+#[tauri::command]
+pub async fn plan_woche_notiz_lesen(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+    woche: String,
+) -> Result<Option<String>, String> {
+    woche_notiz_lesen_in(&state, plan.as_deref(), &woche)
+}
+
+#[tauri::command]
+pub async fn plan_woche_notiz_schreiben(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+    woche: String,
+    text: Option<String>,
+) -> Result<Option<String>, String> {
+    woche_notiz_schreiben_in(&state, plan.as_deref(), &woche, text.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +344,9 @@ mod tests {
             datei: None,
             seite: None,
             text: Some(text.into()),
+            tag: None,
+            farbe: None,
+            zeichen: None,
             weitere: Default::default(),
         }
     }
@@ -278,5 +467,125 @@ mod tests {
         assert_eq!(s.plan.unwrap(), plan);
         // Without `streichen` in the plan there is nothing to drop.
         assert!(rest_vorschlagen_am(&state, freitag, "streichen").is_err());
+    }
+
+    #[test]
+    fn wp1_commands_edit_insert_move_and_keep_plan_and_calendar_synced() {
+        let (_d, state, vault, plan, montag) = aufbau();
+        let w2 = montag + chrono::Duration::days(7);
+        let p0_id = plan.wochen[0].faecher[0].posten[0].id;
+        let p0_str = p0_id.to_string();
+
+        // Insert a new point at position 1 with date, color, and symbol.
+        let eingefuegt = punkt_einfuegen_in(
+            &state,
+            &plan::PunktEinfuegen {
+                plan: Some(plan.id),
+                woche: Some(montag),
+                tag: Some(montag + chrono::Duration::days(2)),
+                stelle: Some(1),
+                titel: Some("Thermodynamik lesen".into()),
+                farbe: Some("#1d76db".into()),
+                zeichen: Some("buch".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(eingefuegt.tag, Some(montag + chrono::Duration::days(2)));
+        assert_eq!(eingefuegt.farbe.as_deref(), Some("#1d76db"));
+        assert_eq!(eingefuegt.zeichen.as_deref(), Some("buch"));
+
+        // Both plan and calendar (heute::fristen) see the inserted point.
+        let s = seite_am(&state, montag).unwrap();
+        assert_eq!(
+            s.plan.as_ref().unwrap().wochen[0].faecher[0].posten.len(),
+            2
+        );
+        let kal = heute::fristen(&vault, montag, None).unwrap();
+        assert!(kal
+            .iter()
+            .any(|f| f.id == Some(eingefuegt.id) && f.tag == montag + chrono::Duration::days(2)));
+
+        // Move inserted point across week boundary into week 2 and update title/color.
+        let verschoben = punkt_aendern_in(
+            &state,
+            &plan::PunktAenderung {
+                plan: Some(plan.id),
+                posten: eingefuegt.id,
+                titel: Some(Some("Thermodynamik vertiefen".into())),
+                tag: Some(Some(w2 + chrono::Duration::days(3))),
+                farbe: Some(Some("#b45309".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(verschoben.tag, Some(w2 + chrono::Duration::days(3)));
+        let s2 = seite_am(&state, montag).unwrap();
+        let p = s2.plan.unwrap();
+        assert_eq!(p.wochen[0].faecher[0].posten.len(), 1);
+        assert_eq!(p.wochen[1].faecher[0].posten[0].id, eingefuegt.id);
+        let kal2 = heute::fristen(&vault, montag, None).unwrap();
+        assert!(kal2
+            .iter()
+            .any(|f| f.id == Some(eingefuegt.id) && f.tag == w2 + chrono::Duration::days(3)));
+        assert!(!kal2
+            .iter()
+            .any(|f| f.id == Some(eingefuegt.id) && f.tag == montag + chrono::Duration::days(2)));
+
+        // Per-point note: read, write, clear.
+        assert_eq!(punkt_notiz_lesen_in(&state, None, &p0_str).unwrap(), None);
+        assert_eq!(
+            punkt_notiz_schreiben_in(
+                &state,
+                Some(&plan.id.to_string()),
+                &p0_str,
+                Some("Formel A")
+            )
+            .unwrap()
+            .as_deref(),
+            Some("Formel A")
+        );
+        assert_eq!(
+            punkt_notiz_lesen_in(&state, None, &p0_str)
+                .unwrap()
+                .as_deref(),
+            Some("Formel A")
+        );
+        assert_eq!(
+            punkt_notiz_schreiben_in(&state, None, &p0_str, None).unwrap(),
+            None
+        );
+
+        // Week manual status & note.
+        let wf1 = woche_status_setzen_am(
+            &state,
+            montag,
+            Some(&plan.id.to_string()),
+            "2026-12-14",
+            true,
+        )
+        .unwrap();
+        assert!(wf1.abgehakt);
+        assert_eq!(wf1.status, plan::WochenStatus::Geschafft);
+        let wf2 = woche_status_setzen_am(&state, montag, None, "2026-12-14", false).unwrap();
+        assert!(!wf2.abgehakt);
+        assert_eq!(wf2.status, plan::WochenStatus::Laeuft);
+
+        assert_eq!(
+            woche_notiz_schreiben_in(&state, None, "2026-12-14", Some("  Guter Fortschritt  "))
+                .unwrap()
+                .as_deref(),
+            Some("Guter Fortschritt")
+        );
+        assert_eq!(
+            woche_notiz_lesen_in(&state, Some(&plan.id.to_string()), "2026-12-14")
+                .unwrap()
+                .as_deref(),
+            Some("Guter Fortschritt")
+        );
+
+        // Reject invalid inputs cleanly.
+        assert!(punkt_notiz_lesen_in(&state, None, "kaputt").is_err());
+        assert!(woche_notiz_lesen_in(&state, None, "kein-datum").is_err());
     }
 }

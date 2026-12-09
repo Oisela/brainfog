@@ -133,6 +133,9 @@ fn posten_leer() -> Posten {
         datei: None,
         seite: None,
         text: None,
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Weitere::new(),
     }
 }

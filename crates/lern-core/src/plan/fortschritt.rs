@@ -66,6 +66,8 @@ pub struct PostenFortschritt {
     pub stand: PostenStand,
     pub gewicht: f64,
     pub abgehakt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notiz: Option<String>,
 }
 
 /// Target vs. actual for one subject in one week.
@@ -93,6 +95,9 @@ pub struct WocheFortschritt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub titel: Option<String>,
     pub status: WochenStatus,
+    pub abgehakt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notiz: Option<String>,
     pub verfuegbar_lerntage: f64,
     pub soll_lerntage: f64,
     pub ist_lerntage: f64,
@@ -237,6 +242,9 @@ pub struct WochenendeVorschlag {
 pub(crate) struct Belege {
     pub(crate) journal: Vec<Event>,
     pub(crate) abgehakt: HashSet<Id>,
+    pub(crate) posten_notizen: HashMap<(Id, Id), String>,
+    pub(crate) wochen_status: HashMap<(Id, NaiveDate), bool>,
+    pub(crate) wochen_notizen: HashMap<(Id, NaiveDate), String>,
     pub(crate) pausen: BTreeMap<Id, Vec<Pause>>,
     pub(crate) blatt_letzte: BTreeMap<(Id, String), TeilStand>,
     pub(crate) blatt_nach_hilfe: NachHilfe,
@@ -266,6 +274,9 @@ impl Belege {
         let fort_events = &fort_events_log.events;
 
         let abgehakt = super::abgehakte_posten(journal);
+        let posten_notizen = super::posten_notizen_aus(journal);
+        let wochen_status = super::wochen_status_aus(journal);
+        let wochen_notizen = super::wochen_notizen_aus(journal);
         let pausen = pause::pausen_aus(journal);
 
         let antworten = blatt::antworten(sitzungen);
@@ -332,6 +343,9 @@ impl Belege {
         Ok(Self {
             journal: journal.to_vec(),
             abgehakt,
+            posten_notizen,
+            wochen_status,
+            wochen_notizen,
             pausen,
             blatt_letzte,
             blatt_nach_hilfe,
@@ -584,7 +598,12 @@ impl Belege {
         (!gekonnt).then_some(ab)
     }
 
-    pub(crate) fn woche_fortschritt(&self, w: &Woche, tag: NaiveDate) -> WocheFortschritt {
+    pub(crate) fn woche_fortschritt(
+        &self,
+        plan_id: Id,
+        w: &Woche,
+        tag: NaiveDate,
+    ) -> WocheFortschritt {
         let mut faecher = Vec::new();
         let mut soll_lerntage = 0.0;
         let mut ist_lerntage = 0.0;
@@ -598,7 +617,7 @@ impl Belege {
             if self.ist_pausiert(f.fach, tag) {
                 continue;
             }
-            let ff = self.fach_woche_fortschritt(f);
+            let ff = self.fach_woche_fortschritt(plan_id, f);
             soll_lerntage += ff.soll_lerntage;
             ist_lerntage += ff.ist_lerntage;
             posten_gesamt += ff.gesamt;
@@ -616,18 +635,34 @@ impl Belege {
         } else {
             soll_lerntage == 0.0 && tag >= ende
         };
-        let status = if alle_fertig {
-            WochenStatus::Geschafft
-        } else if tag >= w.ab || posten_ist > 0.0 {
-            WochenStatus::Laeuft
-        } else {
-            WochenStatus::Geplant
+        let manuell = self.wochen_status.get(&(plan_id, w.ab)).copied();
+        let abgehakt = manuell == Some(true);
+        let status = match manuell {
+            Some(true) => WochenStatus::Geschafft,
+            Some(false) => {
+                if tag >= w.ab || posten_ist > 0.0 {
+                    WochenStatus::Laeuft
+                } else {
+                    WochenStatus::Geplant
+                }
+            }
+            None => {
+                if alle_fertig {
+                    WochenStatus::Geschafft
+                } else if tag >= w.ab || posten_ist > 0.0 {
+                    WochenStatus::Laeuft
+                } else {
+                    WochenStatus::Geplant
+                }
+            }
         };
 
         WocheFortschritt {
             ab: w.ab,
             titel: w.titel.clone(),
             status,
+            abgehakt,
+            notiz: self.wochen_notizen.get(&(plan_id, w.ab)).cloned(),
             verfuegbar_lerntage: w.lerntage(),
             soll_lerntage,
             ist_lerntage,
@@ -641,7 +676,7 @@ impl Belege {
         }
     }
 
-    fn fach_woche_fortschritt(&self, f: &FachWoche) -> FachWocheFortschritt {
+    fn fach_woche_fortschritt(&self, plan_id: Id, f: &FachWoche) -> FachWocheFortschritt {
         let mut posten = Vec::with_capacity(f.posten.len());
         let mut ist_posten = 0.0;
         let mut allein = 0;
@@ -661,6 +696,7 @@ impl Belege {
                 stand,
                 gewicht,
                 abgehakt: self.abgehakt.contains(&p.id),
+                notiz: self.posten_notizen.get(&(plan_id, p.id)).cloned(),
             });
         }
         let gesamt = f.posten.len();
@@ -891,7 +927,7 @@ pub(crate) fn fortschritt_mit(belege: &Belege, plan: &Plan, tag: NaiveDate) -> P
     let wochen: Vec<WocheFortschritt> = plan
         .wochen
         .iter()
-        .map(|w| belege.woche_fortschritt(w, tag))
+        .map(|w| belege.woche_fortschritt(plan.id, w, tag))
         .collect();
 
     let mut je_fach: Vec<FachFortschritt> = Vec::new();
@@ -1032,7 +1068,7 @@ pub fn wochen_rest_vorschlag(
         return Ok(None);
     };
     let belege = Belege::laden(vault)?;
-    let wf = belege.woche_fortschritt(&plan.wochen[idx], tag);
+    let wf = belege.woche_fortschritt(plan.id, &plan.wochen[idx], tag);
 
     let faecher: Vec<FachRest> = wf
         .faecher

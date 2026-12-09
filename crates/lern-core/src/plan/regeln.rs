@@ -319,7 +319,7 @@ fn sammle_vorschlaege(
     // shortcut: a posten decided "nicht" still counts as open here, so its week never finishes;
     // upgrade if plans keep such posten instead of dropping them.
     let woche_fertig = plan.woche(tag).is_none_or(|w| {
-        let wf = belege.woche_fortschritt(w, tag);
+        let wf = belege.woche_fortschritt(plan.id, w, tag);
         wf.posten_allein == wf.posten_gesamt
     });
     if !woche_fertig {
@@ -573,7 +573,7 @@ fn regel_woche(
     gesehen: &HashSet<Id>,
     reise: bool,
 ) -> Vec<VorschlagPunkt> {
-    let wf = belege.woche_fortschritt(w, tag);
+    let wf = belege.woche_fortschritt(plan.id, w, tag);
     struct FachStapel<'a> {
         fach: Id,
         rest: f64,

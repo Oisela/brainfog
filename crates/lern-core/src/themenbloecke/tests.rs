@@ -105,6 +105,9 @@ fn posten(thema: Option<Id>, pruefung: Option<Id>, nr: Option<&str>) -> Posten {
         datei: None,
         seite: None,
         text: None,
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Weitere::new(),
     }
 }

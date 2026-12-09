@@ -16,6 +16,7 @@ use crate::log::{self, Event};
 use crate::{checkin, heute, objekte, pause, slug, todo, Id, Vault};
 
 pub mod auslastung;
+pub mod bearbeiten;
 pub mod fortschritt;
 pub mod regeln;
 pub mod vorschlag;
@@ -24,6 +25,12 @@ pub use auslastung::{
     auslastung, vergleichen, wochen_auslastung, AuslastungsLage, FachAnteil, FachDelta,
     PlanAuslastung, PlanVergleich, PostenAenderung, TagAenderung, WochenAenderung,
     WochenAuslastung, WochenVergleich,
+};
+pub use bearbeiten::{
+    posten_notiz_lesen, posten_notiz_schreiben, posten_notizen_aus, punkt_aendern, punkt_einfuegen,
+    woche_notiz_lesen, woche_notiz_schreiben, woche_status_setzen, wochen_notizen_aus,
+    wochen_status_aus, PunktAenderung, PunktEinfuegen, ART_POSTEN_NOTIZ, ART_WOCHE_ERLEDIGT,
+    ART_WOCHE_NOTIZ, ART_WOCHE_OFFEN,
 };
 pub use fortschritt::{
     fortschritt, lektion_stand, letzter_lerntag, posten_stand, teilaufgabe_stand, thema_stand,
@@ -100,6 +107,12 @@ pub struct Posten {
     pub seite: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeichen: Option<String>,
     /// Fields this version does not know: kept when written, reported by `lern pruefe`.
     #[serde(flatten)]
     pub weitere: Weitere,
@@ -448,6 +461,14 @@ pub fn pruefe_plan(vault: Option<&Vault>, plan: &Plan) -> Vec<Befund> {
                 if !posten_ids.insert(p.id) {
                     fehler(format!("Posten {} steht zweimal im Plan.", p.id));
                 }
+                if let Some(d) = p.tag {
+                    if !(w.ab..w.ab + Duration::days(7)).contains(&d) {
+                        fehler(format!(
+                            "{wann}, Posten {}: Datum {d} liegt nicht in dieser Woche.",
+                            p.id
+                        ));
+                    }
+                }
                 if let Some(t) = posten_fehler(p) {
                     fehler(format!("{wann}, Posten {}: {t}", p.id));
                 }
@@ -539,8 +560,14 @@ fn posten_fehler(p: &Posten) -> Option<String> {
         Some("`seite` zählt ab 1.".into())
     } else if text.chars().count() > MAX_TEXT_ZEICHEN {
         Some(format!("`text` hat höchstens {MAX_TEXT_ZEICHEN} Zeichen."))
+    } else if p
+        .farbe
+        .as_deref()
+        .is_some_and(|f| !crate::felder::farbe_ok(f))
+    {
+        Some("`farbe` ist eine Farbe `#rrggbb` in Anführungszeichen, z. B. `'#3a6ea5'`.".into())
     } else {
-        None
+        p.zeichen.as_deref().and_then(bearbeiten::zeichen_fehler)
     }
 }
 
@@ -655,6 +682,9 @@ fn journal_fehler(e: &Event) -> Option<String> {
         todo::ART_TODO_GEAENDERT => todo::aenderung_lesen(e)
             .is_none()
             .then(|| "unlesbar".into()),
+        ART_POSTEN_NOTIZ | ART_WOCHE_ERLEDIGT | ART_WOCHE_OFFEN | ART_WOCHE_NOTIZ => {
+            bearbeiten::journal_fehler(e)
+        }
         _ => None,
     }
 }
@@ -704,6 +734,9 @@ mod tests {
                 datei: None,
                 seite: None,
                 text: None,
+                tag: None,
+                farbe: None,
+                zeichen: None,
                 weitere: Weitere::new(),
             };
             f(&mut p);
