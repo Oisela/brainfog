@@ -72,6 +72,8 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(onWaehle).toHaveBeenCalledWith("schreiben");
     await act(async () => knopf("Verlauf einklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+    // NA1: folded, the round signs stay.
+    for (const name of ["Schreiben", "Feedback", "Bau", "Einstellungen"]) expect(knopf(name), name).not.toBeNull();
     await zeige("dateien");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
     await zeige("heute");

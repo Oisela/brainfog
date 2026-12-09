@@ -370,7 +370,7 @@
 }
 
 /* Folded away they take no room at all (8. 12.): only a slim tab at the edge of the window brings
-   them back. Bau and Einstellungen go back into the header meanwhile. */
+   them back. The round signs stay as a small pill at the bottom left (NA1). */
 .shell.shell.shell:has(> .reiter-links.reiter-zu):not(.fokus) {
   grid-template-columns: 0 minmax(0, 1fr);
 }
@@ -387,6 +387,20 @@
   padding: 0;
   border: 0;
   overflow: visible;
+}
+.reiter-links.reiter-zu {
+  position: relative;
+}
+.reiter-links.reiter-zu .reiter-unten {
+  position: absolute;
+  left: 0;
+  bottom: var(--s2);
+  z-index: var(--z-leiste);
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-left: 0;
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  background: var(--sheet);
 }
 .shell.shell:has(> .reiter-links) > .hans-unten.hans-seite.hans-spalte-zu {
   padding: 0;
@@ -418,9 +432,6 @@
 .shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf:hover {
   opacity: 1;
 }
-.shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] {
-  display: flex;
-}
 /* Order of the places in the header: Tutor first, then Home; a Tafel always last. */
 .shell:has(> .reiter-links) .kopf-orte[aria-label="Lernen"] > .ort[aria-label="Tutor"] {
   order: -1;
@@ -443,13 +454,6 @@
   visibility: hidden;
 }
 
-/* 8. 12.: with the rail folded its places stand in the header, as signs only, and feedback with them. */
-.shell:has(> .reiter-links.reiter-zu) .kopf-rechts > .kopf-knopf[aria-label="Feedback"] {
-  display: inline-flex;
-}
-.shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] .ort:has(.ort-zeichen) :is(.ort-titel, kbd) {
-  display: none;
-}
 
 /* 8. 12.: the places of the rail show as signs only wherever they stand; the name comes on hover. */
 .shell:has(> .reiter-links) .kopf-orte[aria-label="Werkstatt"] .ort :is(.ort-titel, kbd) {

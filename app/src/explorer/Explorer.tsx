@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { DATEI_OEFFNEN, EXPLORER_GEMERKT } from "./oeffnen";
+import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
 import type { Vorschlag } from "../../../typen/Vorschlag";
@@ -92,7 +93,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [suche, setSuche] = useState("");
   const [aenderung, setAenderung] = useState<Aenderung | null>(null);
   // The right-click menu of a file or folder (7. 12.), like Obsidian's: where it stands and for what.
-  const [kontext, setKontext] = useState<({ vault: string; x: number; y: number } & ({ d: Datei } | { k: Knoten })) | null>(null);
+  const [kontext, setKontext] = useState<({ vault: string; x: number; y: number } & ({ d: Datei } | { k: Knoten; lage?: CortexLage })) | null>(null);
   // The file being renamed in the tree.
   const [umbenannt, setUmbenannt] = useState<string | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
@@ -404,6 +405,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           onContextMenu={(e) => {
             e.preventDefault();
             setKontext({ vault, k, x: e.clientX, y: e.clientY });
+            // The Cortex entries wait for the core's answer; until then the menu has the rest.
+            void api.cortexLage(vault, k.pfad).then(
+              (lage) => setKontext((alt) => (alt && "k" in alt && alt.k === k ? { ...alt, lage } : alt)),
+              () => {},
+            );
           }}
         >
           <button
@@ -592,6 +598,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "ordner" }))}>
             <Zeichen name="ordner" groesse={14} /> Neuer Ordner
           </button>
+          {/* NO6: only a top-level folder can be a Cortex; a folder inside one offers nothing here. */}
+          {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) && <hr />}
+          {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) &&
+            (kontext.lage.ist_cortex ? (
+              <button type="button" role="menuitem" title="Die Dateien und der Lernstand bleiben" onClick={tu(() => void tue(() => api.cortexEntfernen(vault, o.pfad)))}>
+                <SymbolBild name="gehirn" /> Cortex entfernen
+              </button>
+            ) : (
+              <button type="button" role="menuitem" onClick={tu(() => void tue(() => api.cortexAn(vault, o.pfad)))}>
+                <SymbolBild name="gehirn" /> Zum Cortex machen
+              </button>
+            ))}
         </div>
       );
     }

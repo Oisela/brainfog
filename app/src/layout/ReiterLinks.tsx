@@ -102,6 +102,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
         <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(zuKey, "0")}>
           <SymbolBild name="ausklappen" />
         </button>
+        {/* Folded, the round signs stay at the bottom left (NA1): Schreiben, Feedback, Bau, Einstellungen. */}
+        {orte}
       </nav>
     );
   const anfrage = suche.trim().toLowerCase();

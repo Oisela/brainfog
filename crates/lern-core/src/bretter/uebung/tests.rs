@@ -3355,6 +3355,13 @@ fn the_script_lies_as_a_column_beside_the_sheet() {
         x(&pdf[0]) >= x(sheet) + sheet["b"].as_f64().unwrap(),
         "right of the sheet"
     );
+    // NA1: the paragraph is framed on the tile itself, and the order says so.
+    assert_eq!(
+        pdf[0].get("markiere"),
+        Some(&json!("Isotherme Expansion: Maxwell")),
+        "{pdf:?}"
+    );
+    assert!(a.contains("eingerahmt") && !a.contains("Zeiger"), "{a}");
     // Asked again: the same tile, not a second one.
     skript_ort(&v, brett, &l, 0, Some(0)).unwrap();
     assert_eq!(kacheln("pdf").len(), 1);
@@ -3377,4 +3384,23 @@ fn the_sheet_tile_is_one_column_per_task_wide() {
         .find(|l| l.element["art"] == "loesungsblatt")
         .unwrap();
     assert_eq!(kachel.element["b"], json!(120.0));
+}
+
+/// NO9 (Prüfer zu #279): core and app count the columns alike, also with sections without a
+/// task. The same table stands in `app/src/brett/kacheln/spalten.test.tsx`.
+#[test]
+fn core_and_app_count_the_columns_alike() {
+    for (aufgaben, n) in [
+        (vec![Some("1"), None, Some("1"), Some("2"), Some("1")], 3),
+        (vec![None, None], 1),
+        (vec![None, Some("1")], 2),
+        (vec![Some("1"), None, Some("2")], 2),
+        (vec![], 0),
+    ] {
+        assert_eq!(
+            blatt::spalten_von(aufgaben.iter().copied()),
+            n,
+            "{aufgaben:?}"
+        );
+    }
 }

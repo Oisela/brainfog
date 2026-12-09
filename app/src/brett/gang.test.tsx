@@ -4,8 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
-import { Verdeckt, fahrziel } from "./gang.platz";
-import { KACHEL_FAHREN } from "./geometrie";
+import { Verdeckt } from "./gang.platz";
+import { fahrziel, inTauschReihe } from "./gang";
+import { KACHEL_FAHREN, entzerre } from "./geometrie";
 import { chat } from "./chat";
 import { ChatFrage, VORHER_UNKLAR, WEISS_NICHT } from "../tutor/frei/ChatFrage";
 import { hoereTutorAnfragen } from "../tutor/anfrage";
@@ -105,6 +106,9 @@ describe("Feste Kacheln (NO8)", () => {
     expect(fahrziel(offen, mitTafel)).toBe("T1");
     expect(fahrziel(mitTafel, getauscht)).toBe("T1");
     expect(fahrziel(getauscht, getauscht)).toBeNull();
+    // Back from a tafel beside tile 1: the next thinking question takes the view to tile 2.
+    const zwei = (frage: boolean) => [{ weg: { hauptkachel: "K1", gang: gang(1, true, true, { tafeln: ["T1"] }) } }, { weg: { hauptkachel: "K2", gang: gang(2, frage, false) } }];
+    expect(fahrziel(zwei(false), zwei(true))).toBe("K2");
   });
 
   it("moves the view to the tafel once it is measured and marks the earlier version (NO8b)", async () => {
@@ -128,5 +132,23 @@ describe("Feste Kacheln (NO8)", () => {
     const mark = box.querySelector<HTMLElement>('[data-testid="gang-frueher"]');
     expect(mark?.style.top).toBe("-22px");
     document.removeEventListener(KACHEL_FAHREN, hoer);
+  });
+
+  it("lays a taller tafel out in the order of the tile it replaced, so it pushes the next tile, not itself below it (NO8b, Kann 2)", () => {
+    // K1 tile, K2 next tile below, T tafel laid last; after the swap T stands where K1 stood, taller.
+    const kisten: Record<string, { x: number; y: number; b: number; h: number }> = {
+      K1: { x: 400, y: 0, b: 300, h: 80 },
+      K2: { x: 0, y: 100, b: 300, h: 80 },
+      T: { x: 0, y: 0, b: 300, h: 160 },
+    };
+    const elemente = ["K1", "K2", "T"].map((id) => ({ id, art: "text", wer: "tutor" }));
+    const schritte = [{ weg: { hauptkachel: "T", gang: gang(1, true, true, { tafeln: ["T"], fassung: "T", fruehere: ["K1"] }) } }];
+    const schub = (reihe: { id: string; art: string; wer: string }[]) => entzerre(reihe.map((e) => ({ ...e, kiste: kisten[e.id] })));
+    // In log order the tafel would be pushed below the next tile …
+    expect(schub(elemente).get("T")?.[1]).toBeGreaterThan(0);
+    // … in the tile's order it stays where the tile stood and the next tile moves down.
+    const getauscht = schub(inTauschReihe(elemente, schritte));
+    expect(getauscht.has("T")).toBe(false);
+    expect(getauscht.get("K2")?.[1]).toBeGreaterThan(0);
   });
 });
