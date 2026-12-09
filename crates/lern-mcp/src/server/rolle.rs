@@ -51,13 +51,14 @@ impl LernServer {
     /// the question asks for (`--art`, `--genauigkeit`) for the first new block, as with an API key.
     pub fn tutor(werkzeuge: Werkzeuge, profil: &Profil, runde: Runde) -> Self {
         let mut s = Self::new(werkzeuge);
+        let ohne_buehne = runde.ohne_buehne;
         let zaehler = Arc::new(Mutex::new(Zaehler {
             runde,
             ..Zaehler::default()
         }));
         let mut router = ToolRouter::new();
         for w in profil.werkzeuge(&wahl()) {
-            if OHNE_WEG.contains(&w.name) {
+            if OHNE_WEG.contains(&w.name) || (ohne_buehne && w.klasse == Klasse::Zeigen) {
                 continue;
             }
             let schema = match w.def().schema {

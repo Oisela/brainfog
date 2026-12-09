@@ -56,6 +56,9 @@ struct Cli {
     /// Beginn der Runde als Unix-Zeitstempel in ms, für `wb_block.dauer_ms` (nur mit `--rolle`)
     #[arg(long, requires = "rolle")]
     seit: Option<i64>,
+    /// Keine Bühnen-Werkzeuge und kein automatisches Öffnen von PDFs bei der Suche (nur mit `--rolle`)
+    #[arg(long, requires = "rolle")]
+    ohne_buehne: bool,
 }
 
 fn main() -> ExitCode {
@@ -82,6 +85,7 @@ fn main() -> ExitCode {
                 art: cli.art,
                 genauigkeit: cli.genauigkeit,
                 seit_ms: cli.seit,
+                ohne_buehne: cli.ohne_buehne,
                 ..Runde::default()
             },
         ),
