@@ -1,8 +1,10 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { version as BASIS_VERSION } from "../../package.json";
 import { DevFehlerfang } from "../dev/DevFehlerfang";
-import { DevLeiste } from "../dev/DevLeiste";
 import { VariantenLeiste } from "../dev/Variante";
+
+// DEV-only sidebar tools (quick-start + session recorder); marked pure so release builds drop JS and CSS.
+const DevLeiste = /* @__PURE__ */ lazy(() => import("../dev/DevLeiste").then((m) => ({ default: m.DevLeiste })));
 
 export const TESTVAULT_TAG_KEY = "testvault.tag";
 export const TESTVAULT_TAG_EVENT = "testvault:tag";
@@ -54,7 +56,11 @@ export function TestvaultRahmen({ test, children }: { test?: boolean; children: 
             ↻ Neu starten
           </button>
         </div>
-        <DevLeiste />
+        {import.meta.env.DEV && import.meta.env.MODE !== "test" && (
+          <Suspense fallback={null}>
+            <DevLeiste />
+          </Suspense>
+        )}
       </div>
       <DevFehlerfang>{children}</DevFehlerfang>
     </div>

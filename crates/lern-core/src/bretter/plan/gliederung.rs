@@ -115,13 +115,8 @@ pub(super) fn kapitel_aus(marken: &[Lesezeichen], seiten: u32) -> Vec<LektionKap
 /// The marks of the table of contents of `quelle`: from the app's text if it is current, else
 /// read now with lopdf from the first pages.
 pub(super) fn aus_text(vault: &Vault, quelle: &str, gesamt: u32) -> Result<Vec<Lesezeichen>> {
-    let (seiten, labels) = match pdftext::aktuell(vault, quelle)? {
-        Some(s) => {
-            let labels = pdftext::lesen(vault, quelle)?
-                .map(|(k, _)| k.labels)
-                .unwrap_or_default();
-            (s, labels)
-        }
+    let (seiten, labels) = match pdftext::aktuell_mit_kopf(vault, quelle)? {
+        Some((kopf, s)) => (s, kopf.labels),
         None => (
             pdftext::seiten_jetzt(vault, quelle, &[(1, gesamt.min(OHNE_TEXT_SEITEN))])?
                 .unwrap_or_default(),

@@ -250,9 +250,9 @@ impl Werkzeuge {
         let liste = lern_core::lernen::lektionen(&self.vault)
             .map_err(|e| format!("Fehler (Lektionen): {e}"))?;
         let (objekte, _) = objekte::list(&self.vault, Typ::Lektion).map_err(fehler("Lektionen"))?;
-        let sitzungen = log::read_all(&self.vault.path("sitzungen"))
-            .map_err(fehler("Sitzungen"))?
-            .events;
+        let sitzungen_log =
+            log::read_shared(&self.vault.path("sitzungen")).map_err(fehler("Sitzungen"))?;
+        let sitzungen = &sitzungen_log.events;
         let pfade: std::collections::BTreeMap<String, String> = objekte
             .iter()
             .filter_map(|o| Some((o.id()?.to_string(), relativ(&self.vault, &o.path))))
@@ -292,8 +292,7 @@ impl Werkzeuge {
                     "offen"
                 });
                 // `bei_schritt` is `None` once the latest session finished, so a rerun shows its step.
-                if let Some((n, m)) = lern_core::heute::bei_schritt(&self.vault, &sitzungen, &l.id)
-                {
+                if let Some((n, m)) = lern_core::heute::bei_schritt(&self.vault, sitzungen, &l.id) {
                     v["schritt"] = json!(n);
                     v["schritte_gesamt"] = json!(m);
                 }

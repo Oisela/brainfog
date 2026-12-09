@@ -230,7 +230,8 @@ fn bereich_begrenzen(aktiv: Vec<Erfahrung>) -> Vec<Erfahrung> {
 /// at [`MAX_REGELN`].
 pub fn geltende(vault: &Vault) -> Result<Vec<Erfahrung>> {
     let mut alle: Vec<(Erfahrung, Status)> = Vec::new();
-    for e in log::read_all(&vault.path(ORDNER))?.events {
+    let gelesen = log::read_shared(&vault.path(ORDNER))?;
+    for e in &gelesen.events {
         let text = |k: &str| e.get(k).and_then(Value::as_str);
         let Some(id) = text("id") else {
             continue;

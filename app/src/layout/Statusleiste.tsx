@@ -61,6 +61,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const lassNah = () => {
     weg.current = window.setTimeout(() => setNah(null), 250);
   };
+  useEffect(() => () => window.clearTimeout(weg.current), []);
   const zu = () => {
     setOffen(null);
     setNah(null);
