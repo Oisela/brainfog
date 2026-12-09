@@ -757,3 +757,37 @@ pub async fn cortex_lernregel_entfernen(
         lern_core::lehrhinweise::regel_entfernen(v, id, jetzt)
     })
 }
+
+/// CX3: returns the 2-layer tutor brain overview (app-core main brain vs. vault user memory).
+#[tauri::command]
+pub async fn tutor_brain_uebersicht(
+    state: State<'_, AppState>,
+    cortex: Option<String>,
+) -> Result<lern_core::gefuehrt::TutorBrainUebersicht, String> {
+    let vault = crate::aktueller_vault(&state)?;
+    lern_core::gefuehrt::tutor_brain_uebersicht(&vault, cortex.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// CX3: takes back a single personal experience rule by its ID (append-only).
+#[tauri::command]
+pub async fn tutor_brain_erfahrung_zurueck(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<lern_core::gefuehrt::erfahrungen::Erfahrung, String> {
+    let vault = crate::aktueller_vault(&state)?;
+    let jetzt = chrono::Local::now().fixed_offset();
+    lern_core::gefuehrt::erfahrungen::zuruecknehmen(&vault, &id, jetzt).map_err(|e| e.to_string())
+}
+
+/// CX3: takes back all active experience rules in one scope (`None` = global, `Some(c)` = Cortex).
+#[tauri::command]
+pub async fn tutor_brain_bereich_leeren(
+    state: State<'_, AppState>,
+    cortex: Option<String>,
+) -> Result<Vec<lern_core::gefuehrt::erfahrungen::Erfahrung>, String> {
+    let vault = crate::aktueller_vault(&state)?;
+    let jetzt = chrono::Local::now().fixed_offset();
+    lern_core::gefuehrt::erfahrungen::bereich_leeren(&vault, cortex.as_deref(), jetzt)
+        .map_err(|e| e.to_string())
+}

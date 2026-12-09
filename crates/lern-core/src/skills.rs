@@ -44,11 +44,13 @@ pub const LERNSTUNDE_ANLEITUNG: &str = "Halte dich an `begleitung`, den Grundton
 `profil`, falls es da ist, und die `erfahrungen`. Widerspricht etwas davon den Regeln der \
 Lernstunde, gelten die Regeln.";
 
-/// In front of the rules the tutor keeps. They never beat the rules of the texts above; the core
-/// refuses the obvious ones before they are written (`erfahrungen::KERN`).
-const GEMERKT: &str = "\n\n# Was du dir gemerkt hast\n\nEr hat dich gebeten, dir das zu merken. \
-Halte dich daran, wie du zeigst und erklärst; widerspricht etwas den Regeln oben, gelten die \
-Regeln.\n";
+/// In front of Layer 2 (the rules the tutor keeps in the user's vault). They never beat Layer 1
+/// (Haupt-Tutor-Brain in the app core); the core refuses obvious conflicts before writing
+/// (`erfahrungen::KERN`).
+const GEMERKT: &str = "\n\n# Was du dir gemerkt hast (Nutzer-Gedächtnis)\n\n\
+Schicht 2 (individuelles Nutzer-Gedächtnis im Vault, bleibt bei App-Updates erhalten). \
+Er hat dich gebeten, dir das zu merken. Halte dich daran, wie du zeigst und erklärst; \
+widerspricht etwas den Regeln oben (Haupt-Tutor-Brain), gelten die Regeln.\n";
 
 const DATEIEN: &[&str] = &[
     include_str!("skills/frei.md"),
@@ -394,12 +396,59 @@ pub fn alle() -> Vec<Skill> {
         .collect()
 }
 
+/// Layer 2 (personal user memory from the private vault) for [`system_text_schichten`] (CX3):
+/// global preferences separated from rules scoped to the active Cortex.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NutzerGedaechtnis {
+    pub global: Vec<String>,
+    pub cortex: Option<String>,
+    pub cortex_regeln: Vec<String>,
+}
+
+impl NutzerGedaechtnis {
+    pub fn ist_leer(&self) -> bool {
+        self.global.is_empty() && self.cortex_regeln.is_empty()
+    }
+}
+
 /// What the tutor was asked to remember, for [`system_text_mit`]: the rules that hold, oldest
 /// first. A log that cannot be read costs the rules of this turn, not the turn.
 pub fn gemerkt(vault: &crate::Vault) -> Vec<String> {
     crate::gefuehrt::erfahrungen::geltende(vault)
         .map(|alle| alle.into_iter().map(|e| e.regel).collect())
         .unwrap_or_default()
+}
+
+/// Loads Layer 2 (personal user memory from the private vault) for [`system_text_schichten`] (CX3):
+/// global `erfahrungen` separately from rules for `cortex` (Cortex-scoped `erfahrungen` plus CX1
+/// `lehrhinweise` rules, deduplicated). Unreadable logs are skipped, never breaking a turn.
+pub fn gemerkt_schichten(vault: &crate::Vault, cortex: Option<&str>) -> NutzerGedaechtnis {
+    let cortex = cortex
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_string);
+    let (global_e, cortex_e) =
+        crate::gefuehrt::erfahrungen::geltende_getrennt(vault, cortex.as_deref())
+            .unwrap_or_default();
+    let global: Vec<String> = global_e.into_iter().map(|e| e.regel).collect();
+    let mut cortex_regeln: Vec<String> = cortex_e.into_iter().map(|e| e.regel).collect();
+    if let Some(ref c) = cortex {
+        if let Ok(cx1) = crate::lehrhinweise::regeln_laden(vault, c) {
+            for r in cx1 {
+                if !cortex_regeln
+                    .iter()
+                    .any(|vorhanden| vorhanden.eq_ignore_ascii_case(&r.text))
+                {
+                    cortex_regeln.push(r.text);
+                }
+            }
+        }
+    }
+    NutzerGedaechtnis {
+        global,
+        cortex,
+        cortex_regeln,
+    }
 }
 
 /// The skills of a turn, in the order asked for. An unknown name is simply not there.
@@ -436,6 +485,27 @@ pub fn system_text(skills: &[Skill], kontext: &str) -> String {
 /// that hold): in the text of every free turn, so a „ja“ to „soll ich mir das merken?“ holds
 /// at once and on every whiteboard, without the model having to look it up (0.6, K5).
 pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> String {
+    system_text_schichten(
+        skills,
+        kontext,
+        &NutzerGedaechtnis {
+            global: gemerkt.to_vec(),
+            cortex: None,
+            cortex_regeln: Vec::new(),
+        },
+    )
+}
+
+/// Assembles the system prompt with a clear 2-layer separation (CX3):
+/// - Layer 1: **Haupt-Tutor-Brain (App-Kern)** — rules, didactics, whiteboard, skills (centrally
+///   updated with every app release).
+/// - Layer 2: **Individuelles Nutzer-Gedächtnis (Vault)** — global personal rules and per-Cortex
+///   rules (never overwritten by app updates; Layer 1 rules always win on conflict).
+pub fn system_text_schichten(
+    skills: &[Skill],
+    kontext: &str,
+    nutzer: &NutzerGedaechtnis,
+) -> String {
     let mut t = GRUNDSATZ.trim().to_string();
     // A free question is a conversation; a sheet is one silent call that must not ask back.
     if skills.iter().any(|s| s.name == "frei") {
@@ -461,10 +531,26 @@ pub fn system_text_mit(skills: &[Skill], kontext: &str, gemerkt: &[String]) -> S
         if skills.iter().any(|s| s.name == "kachel-vorlagen") {
             t.push_str(&vorlagen_text());
         }
-        if !gemerkt.is_empty() {
+        if !nutzer.ist_leer() {
             t.push_str(GEMERKT);
-            for regel in gemerkt {
-                t.push_str(&format!("\n- {regel}"));
+            if !nutzer.global.is_empty() {
+                t.push_str("\n## Persönliche Regeln (global)");
+                for regel in &nutzer.global {
+                    t.push_str(&format!("\n- {regel}"));
+                }
+            }
+            if !nutzer.cortex_regeln.is_empty() {
+                let titel = match nutzer.cortex.as_deref() {
+                    Some(c) => format!("Regeln für Cortex „{c}“"),
+                    None => "Regeln für diesen Cortex".to_string(),
+                };
+                if !nutzer.global.is_empty() {
+                    t.push('\n');
+                }
+                t.push_str(&format!("\n## {titel}"));
+                for regel in &nutzer.cortex_regeln {
+                    t.push_str(&format!("\n- {regel}"));
+                }
             }
         }
     }
@@ -1452,7 +1538,8 @@ mod tests {
     /// KW12 added `vorlesung_heute` (about 130 tokens).
     /// LK5 added `schritt_einfuegen` (about 150 tokens).
     /// NO8 added `kachel_zeigen` and the form `denkfrage` (about 280 tokens).
-    const GRENZE_BRETT: usize = 17_300;
+    /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
+    const GRENZE_BRETT: usize = 17_400;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1567,5 +1654,84 @@ mod tests {
                 assert!(s.werkzeuge.iter().any(|w| w == "brett_lege"), "{}", s.name);
             }
         }
+    }
+
+    #[test]
+    fn two_layer_system_text_separates_main_brain_global_and_cortex_memory() {
+        let d = tempfile::tempdir().unwrap();
+        let v = crate::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+        crate::gefuehrt::erfahrungen::anlegen(
+            &v,
+            crate::Id::new(),
+            "Kurz und klar antworten.",
+            "Nutzer: besser",
+            None,
+            jetzt,
+        )
+        .unwrap();
+        crate::gefuehrt::erfahrungen::anlegen_fuer_cortex(
+            &v,
+            crate::Id::new(),
+            "Erst ein Strahlendiagramm zeigen.",
+            "Nutzer: besser",
+            None,
+            Some("Optik"),
+            jetzt,
+        )
+        .unwrap();
+        crate::gefuehrt::erfahrungen::anlegen_fuer_cortex(
+            &v,
+            crate::Id::new(),
+            "Matrizen mit 2x2-Beispielen starten.",
+            "Nutzer: besser",
+            None,
+            Some("Lineare Algebra"),
+            jetzt,
+        )
+        .unwrap();
+        // Duplicate of Optik experience via CX1 should be deduplicated; unique CX1 rule included.
+        crate::lehrhinweise::regel_speichern(
+            &v,
+            "Optik",
+            "erst ein strahlendiagramm zeigen.",
+            Some("chat"),
+            jetzt,
+        )
+        .unwrap();
+        crate::lehrhinweise::regel_speichern(
+            &v,
+            "Optik",
+            "Immer erst die Symbol-Legende zeigen.",
+            Some("chat"),
+            jetzt,
+        )
+        .unwrap();
+
+        let schichten = gemerkt_schichten(&v, Some("Optik"));
+        assert_eq!(schichten.global, vec!["Kurz und klar antworten."]);
+        assert_eq!(schichten.cortex.as_deref(), Some("Optik"));
+        assert_eq!(
+            schichten.cortex_regeln,
+            vec![
+                "Erst ein Strahlendiagramm zeigen.",
+                "Immer erst die Symbol-Legende zeigen.",
+            ]
+        );
+
+        let prompt = system_text_schichten(&waehle(FREI), "Ansicht: tutor", &schichten);
+        let haupt = prompt.find(WHITEBOARD.trim()).unwrap();
+        let schicht2 = prompt
+            .find("# Was du dir gemerkt hast (Nutzer-Gedächtnis)")
+            .unwrap();
+        let global = prompt.find("## Persönliche Regeln (global)").unwrap();
+        let optik = prompt.find("## Regeln für Cortex „Optik“").unwrap();
+        assert!(haupt < schicht2 && schicht2 < global && global < optik);
+        assert!(prompt.contains("Haupt-Tutor-Brain"));
+        assert!(prompt.contains("- Kurz und klar antworten."));
+        assert!(prompt.contains("- Erst ein Strahlendiagramm zeigen."));
+        assert!(prompt.contains("- Immer erst die Symbol-Legende zeigen."));
+        assert!(!prompt.contains("Matrizen mit 2x2-Beispielen starten."));
     }
 }

@@ -21,6 +21,7 @@ pub const ORDNER: &str = "erfahrungen";
 pub const MAX_REGELN: usize = 15;
 /// A rule is a sentence, and so is its reason.
 pub const MAX_ZEICHEN: usize = 500;
+const MAX_CORTEX_ZEICHEN: usize = 120;
 const ART_NEU: &str = "erfahrung";
 const ART_ZURUECK: &str = "erfahrung_zurueck";
 
@@ -178,6 +179,9 @@ pub struct Erfahrung {
     /// The kind of block it holds for (0.7, I1); without it, for every block.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub erklaerart: Option<String>,
+    /// Optional Cortex scope (CX3); `None` means global across all Cortices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cortex: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -199,7 +203,31 @@ fn setze<'a>(
     Some(e)
 }
 
-/// The rules that hold, oldest first.
+/// Caps each scope (`None` = global, `Some(cortex)` = per Cortex) independently at [`MAX_REGELN`],
+/// keeping the youngest rules per scope while preserving the overall oldest-first order.
+fn bereich_begrenzen(aktiv: Vec<Erfahrung>) -> Vec<Erfahrung> {
+    let mut anzahl: BTreeMap<Option<String>, usize> = BTreeMap::new();
+    for e in &aktiv {
+        *anzahl.entry(e.cortex.clone()).or_insert(0) += 1;
+    }
+    let mut ueberspringen: BTreeMap<Option<String>, usize> = anzahl
+        .into_iter()
+        .map(|(k, n)| (k, n.saturating_sub(MAX_REGELN)))
+        .collect();
+    let mut out = Vec::with_capacity(aktiv.len());
+    for e in aktiv {
+        let rest = ueberspringen.get_mut(&e.cortex).expect("scope was counted");
+        if *rest > 0 {
+            *rest -= 1;
+        } else {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The rules that hold across all scopes (global + every Cortex), oldest first, each scope capped
+/// at [`MAX_REGELN`].
 pub fn geltende(vault: &Vault) -> Result<Vec<Erfahrung>> {
     let mut alle: Vec<(Erfahrung, Status)> = Vec::new();
     for e in log::read_all(&vault.path(ORDNER))?.events {
@@ -218,6 +246,10 @@ pub fn geltende(vault: &Vault) -> Result<Vec<Erfahrung>> {
                     setze(&mut alle, alt, Status::Aktiv, Status::Ersetzt);
                 }
                 let art = text("erklaerart").map(str::to_string);
+                let cortex = text("cortex")
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_string);
                 let neu = Erfahrung {
                     id: id.into(),
                     regel: mit_art(regel, art.as_deref()),
@@ -225,6 +257,7 @@ pub fn geltende(vault: &Vault) -> Result<Vec<Erfahrung>> {
                     seit: t.date_naive(),
                     ersetzt,
                     erklaerart: art,
+                    cortex,
                 };
                 alle.push((neu, Status::Aktiv));
             }
@@ -239,15 +272,42 @@ pub fn geltende(vault: &Vault) -> Result<Vec<Erfahrung>> {
             _ => {}
         }
     }
-    let mut aktiv: Vec<Erfahrung> = alle
+    let aktiv: Vec<Erfahrung> = alle
         .into_iter()
         .filter(|(_, s)| *s == Status::Aktiv)
         .map(|(e, _)| e)
         .collect();
-    // Two devices can each add one at the limit; the bound holds anyway, the youngest win.
-    let zu_viel = aktiv.len().saturating_sub(MAX_REGELN);
-    aktiv.drain(..zu_viel);
-    Ok(aktiv)
+    // Two devices can each add one at the limit; the bound holds per scope, the youngest win.
+    Ok(bereich_begrenzen(aktiv))
+}
+
+/// Active rules applicable in `cortex`: global rules (`cortex: None`) plus, when `cortex` is given,
+/// rules scoped to that Cortex, oldest first.
+pub fn geltende_fuer_cortex(vault: &Vault, cortex: Option<&str>) -> Result<Vec<Erfahrung>> {
+    let ziel = cortex.map(str::trim).filter(|c| !c.is_empty());
+    Ok(geltende(vault)?
+        .into_iter()
+        .filter(|e| e.cortex.is_none() || (ziel.is_some() && e.cortex.as_deref() == ziel))
+        .collect())
+}
+
+/// Active rules split into `(global, cortex_rules)` for a clear 2-layer separation (CX3).
+/// Without `cortex`, the second vector is empty.
+pub fn geltende_getrennt(
+    vault: &Vault,
+    cortex: Option<&str>,
+) -> Result<(Vec<Erfahrung>, Vec<Erfahrung>)> {
+    let ziel = cortex.map(str::trim).filter(|c| !c.is_empty());
+    let mut global = Vec::new();
+    let mut bereich = Vec::new();
+    for e in geltende(vault)? {
+        if e.cortex.is_none() {
+            global.push(e);
+        } else if ziel.is_some() && e.cortex.as_deref() == ziel {
+            bereich.push(e);
+        }
+    }
+    Ok((global, bereich))
 }
 
 /// The rule as the tutor reads it: `skills::gemerkt` passes on only `regel`, so the kind it
@@ -271,7 +331,39 @@ fn es_gelten(aktiv: &[Erfahrung]) -> String {
     format!("Es gelten: {}.", ids.join(", "))
 }
 
-fn pruefe(aktiv: &[Erfahrung], regel: &str, grund: &str, ersetzt: Option<&str>) -> Result<()> {
+fn pruefe_cortex(cortex: Option<&str>) -> Result<Option<String>> {
+    let Some(c) = cortex.map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    if c.contains('/') || c.contains('\\') || c.contains('\n') {
+        return gesperrt("`cortex`: nur der Ordnername auf oberster Ebene, ohne Schrägstrich.");
+    }
+    let n = c.chars().count();
+    if n > MAX_CORTEX_ZEICHEN {
+        return gesperrt(&format!(
+            "`cortex` hat höchstens {MAX_CORTEX_ZEICHEN} Zeichen, hier sind es {n}."
+        ));
+    }
+    Ok(Some(c.to_string()))
+}
+
+fn bereich_voll_meldung(cortex: Option<&str>) -> String {
+    match cortex {
+        Some(c) => format!(
+            "Für Cortex „{c}“ gelten schon {MAX_REGELN} Regeln: ersetze eine oder nimm eine zurück."
+        ),
+        None => format!("Es gelten schon {MAX_REGELN} Regeln: ersetze eine oder nimm eine zurück."),
+    }
+}
+
+fn pruefe(
+    aktiv: &[Erfahrung],
+    regel: &str,
+    grund: &str,
+    ersetzt: Option<&str>,
+    cortex: Option<&str>,
+) -> Result<()> {
+    let cortex = pruefe_cortex(cortex)?;
     for (feld, text) in [("regel", regel), ("grund", grund)] {
         let n = text.chars().count();
         if n == 0 {
@@ -311,25 +403,54 @@ fn pruefe(aktiv: &[Erfahrung], regel: &str, grund: &str, ersetzt: Option<&str>) 
         }
     }
     match ersetzt {
-        Some(alt) if !aktiv.iter().any(|e| e.id == alt) => gesperrt(&format!(
-            "`ersetzt`: Die Regel `{alt}` gilt nicht. {}",
-            es_gelten(aktiv)
-        )),
-        None if aktiv.len() >= MAX_REGELN => gesperrt(&format!(
-            "Es gelten schon {MAX_REGELN} Regeln: ersetze eine oder nimm eine zurück."
-        )),
-        _ => Ok(()),
+        Some(alt) => {
+            let Some(alt_regel) = aktiv.iter().find(|e| e.id == alt) else {
+                return gesperrt(&format!(
+                    "`ersetzt`: Die Regel `{alt}` gilt nicht. {}",
+                    es_gelten(aktiv)
+                ));
+            };
+            // Replacing within the same scope never exceeds the cap; moving into a full scope does.
+            let ziel = cortex.or_else(|| alt_regel.cortex.clone());
+            if ziel != alt_regel.cortex {
+                let im_bereich = aktiv.iter().filter(|e| e.cortex == ziel).count();
+                if im_bereich >= MAX_REGELN {
+                    return gesperrt(&bereich_voll_meldung(ziel.as_deref()));
+                }
+            }
+            Ok(())
+        }
+        None => {
+            let im_bereich = aktiv.iter().filter(|e| e.cortex == cortex).count();
+            if im_bereich >= MAX_REGELN {
+                return gesperrt(&bereich_voll_meldung(cortex.as_deref()));
+            }
+            Ok(())
+        }
     }
 }
 
-/// Checks a new rule against the limits and the core, as [`anlegen`] does before it writes.
+/// Checks a new global rule against the limits and the core, as [`anlegen`] does before it writes.
 pub fn pruefen(vault: &Vault, regel: &str, grund: &str, ersetzt: Option<&str>) -> Result<()> {
+    pruefen_fuer_cortex(vault, regel, grund, ersetzt, None)
+}
+
+/// Checks a new rule (global when `cortex` is `None`, or scoped to a Cortex) against the limits
+/// and the core before writing (CX3).
+pub fn pruefen_fuer_cortex(
+    vault: &Vault,
+    regel: &str,
+    grund: &str,
+    ersetzt: Option<&str>,
+    cortex: Option<&str>,
+) -> Result<()> {
     ki::geraet(vault)?;
     pruefe(
         &geltende(vault)?,
         &eine_zeile(regel),
         &eine_zeile(grund),
         ersetzt,
+        cortex,
     )
 }
 
@@ -345,7 +466,7 @@ fn zeit(jetzt: DateTime<FixedOffset>) -> String {
     jetzt.to_rfc3339_opts(SecondsFormat::Secs, false)
 }
 
-/// Appends rule `id`, checked once more, so a trail line written before can name it.
+/// Appends global rule `id`, checked once more, so a trail line written before can name it.
 pub fn anlegen(
     vault: &Vault,
     id: Id,
@@ -354,17 +475,44 @@ pub fn anlegen(
     ersetzt: Option<&str>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Erfahrung> {
-    // A rule replacing one of the button holds for the same kind of block (0.7, I1).
-    let art = match ersetzt {
-        Some(alt) => geltende(vault)?
-            .into_iter()
-            .find(|e| e.id == alt)
-            .and_then(|e| e.erklaerart),
-        None => None,
-    };
-    anlegen_fuer(vault, id, regel, grund, ersetzt, art.as_deref(), jetzt)
+    anlegen_fuer_cortex(vault, id, regel, grund, ersetzt, None, jetzt)
 }
 
+/// Appends rule `id`, optionally scoped to `cortex` (CX3). Replacing an active rule without an
+/// explicit `cortex` inherits its Cortex scope (just as it inherits `erklaerart`).
+pub fn anlegen_fuer_cortex(
+    vault: &Vault,
+    id: Id,
+    regel: &str,
+    grund: &str,
+    ersetzt: Option<&str>,
+    cortex: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Erfahrung> {
+    let cortex = pruefe_cortex(cortex)?;
+    // A rule replacing an existing one inherits its block kind (0.7, I1) and Cortex scope (CX3).
+    let (art, ziel_cortex) = match ersetzt {
+        Some(alt) => {
+            let gefunden = geltende(vault)?.into_iter().find(|e| e.id == alt);
+            let art = gefunden.as_ref().and_then(|e| e.erklaerart.clone());
+            let c = cortex.or_else(|| gefunden.and_then(|e| e.cortex));
+            (art, c)
+        }
+        None => (None, cortex),
+    };
+    anlegen_fuer(
+        vault,
+        id,
+        regel,
+        grund,
+        ersetzt,
+        art.as_deref(),
+        ziel_cortex.as_deref(),
+        jetzt,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn anlegen_fuer(
     vault: &Vault,
     id: Id,
@@ -372,10 +520,18 @@ fn anlegen_fuer(
     grund: &str,
     ersetzt: Option<&str>,
     art: Option<&str>,
+    cortex: Option<&str>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Erfahrung> {
     let (regel, grund) = (eine_zeile(regel), eine_zeile(grund));
-    pruefe(&geltende(vault)?, &regel, &grund, ersetzt)?;
+    let cortex = pruefe_cortex(cortex)?;
+    pruefe(
+        &geltende(vault)?,
+        &regel,
+        &grund,
+        ersetzt,
+        cortex.as_deref(),
+    )?;
     let mut ereignis = json!({
         "art": ART_NEU,
         "id": id.to_string(),
@@ -390,6 +546,9 @@ fn anlegen_fuer(
     if let Some(a) = art {
         ereignis["erklaerart"] = a.into();
     }
+    if let Some(ref c) = cortex {
+        ereignis["cortex"] = c.clone().into();
+    }
     anhaengen(vault, ereignis)?;
     Ok(Erfahrung {
         id: id.to_string(),
@@ -398,6 +557,7 @@ fn anlegen_fuer(
         seit: jetzt.date_naive(),
         ersetzt: ersetzt.map(str::to_string),
         erklaerart: art.map(str::to_string),
+        cortex,
     })
 }
 
@@ -448,7 +608,7 @@ pub fn von_knopf(
     let grund = format!("Nutzer, Feedback-Knopf {wo}");
     let merken = !gut || !text.is_empty();
     if merken {
-        pruefe(&geltende(vault)?, &regel, &grund, None)?;
+        pruefe(&geltende(vault)?, &regel, &grund, None, None)?;
     }
     let mut ereignis =
         json!({"art": "wb_feedback", "brett": brett, "gut": gut, "betrifft": betrifft});
@@ -465,7 +625,7 @@ pub fn von_knopf(
     if !merken {
         return Ok(None);
     }
-    let e = anlegen_fuer(vault, Id::new(), &regel, &grund, None, art, jetzt)?;
+    let e = anlegen_fuer(vault, Id::new(), &regel, &grund, None, art, None, jetzt)?;
     schreibe(
         vault,
         json!({"art": "wb_feedback_gemerkt", "brett": brett, "text": e.regel}),
@@ -484,19 +644,33 @@ fn schreibe(vault: &Vault, ereignis: Value, jetzt: DateTime<FixedOffset>) -> Res
 
 /// The rule [`zuruecknehmen`] would take back: `id`, or without one the youngest that holds.
 pub fn zurueck_pruefen(vault: &Vault, id: Option<&str>) -> Result<Erfahrung> {
+    zurueck_pruefen_fuer_cortex(vault, id, None)
+}
+
+/// Like [`zurueck_pruefen`], optionally scoped to `cortex` when `id` is omitted (CX3).
+pub fn zurueck_pruefen_fuer_cortex(
+    vault: &Vault,
+    id: Option<&str>,
+    cortex: Option<&str>,
+) -> Result<Erfahrung> {
     ki::geraet(vault)?;
+    let cortex = pruefe_cortex(cortex)?;
     let aktiv = geltende(vault)?;
-    let gefunden = match id {
-        Some(id) => aktiv.iter().find(|e| e.id == id),
-        None => aktiv.last(),
+    let gefunden = match (id, cortex.as_deref()) {
+        (Some(id), _) => aktiv.iter().find(|e| e.id == id),
+        (None, Some(c)) => aktiv.iter().rev().find(|e| e.cortex.as_deref() == Some(c)),
+        (None, None) => aktiv.last(),
     };
-    match (gefunden, id) {
-        (Some(e), _) => Ok(e.clone()),
-        (None, Some(id)) => gesperrt(&format!(
+    match (gefunden, id, cortex.as_deref()) {
+        (Some(e), _, _) => Ok(e.clone()),
+        (None, Some(id), _) => gesperrt(&format!(
             "Die Regel `{id}` gilt nicht. {}",
             es_gelten(&aktiv)
         )),
-        (None, None) => gesperrt("Es gilt keine Erfahrung, die sich zurücknehmen ließe."),
+        (None, None, Some(c)) => gesperrt(&format!(
+            "Für Cortex „{c}“ gilt keine Erfahrung, die sich zurücknehmen ließe."
+        )),
+        (None, None, None) => gesperrt("Es gilt keine Erfahrung, die sich zurücknehmen ließe."),
     }
 }
 
@@ -508,6 +682,32 @@ pub fn zuruecknehmen(vault: &Vault, id: &str, jetzt: DateTime<FixedOffset>) -> R
         json!({"art": ART_ZURUECK, "id": e.id, "t": zeit(jetzt)}),
     )?;
     Ok(e)
+}
+
+/// Takes back all active rules of one scope (`None` = global, `Some(c)` = Cortex `c`) by appending
+/// `erfahrung_zurueck` events (append-only, never deleting log history), including rules revived
+/// from replacement chains in that scope (CX3).
+pub fn bereich_leeren(
+    vault: &Vault,
+    cortex: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Vec<Erfahrung>> {
+    ki::geraet(vault)?;
+    let ziel = pruefe_cortex(cortex)?;
+    let mut entfernt = Vec::new();
+    // Taking back a replacement can reactivate the rule it replaced; loop until the scope is empty.
+    for _ in 0..(MAX_REGELN * 20) {
+        let naechste = geltende(vault)?
+            .into_iter()
+            .rev()
+            .find(|e| e.cortex == ziel);
+        let Some(e) = naechste else {
+            break;
+        };
+        zuruecknehmen(vault, &e.id, jetzt)?;
+        entfernt.push(e);
+    }
+    Ok(entfernt)
 }
 
 /// Parts of a sheet with help whose wait is over, and how many of them went alone afterwards.
@@ -977,5 +1177,158 @@ mod tests {
                 },
             }]
         );
+    }
+
+    #[test]
+    fn cortex_scoped_rules_stay_isolated_and_keep_global_backwards_compatible() {
+        let (_d, v) = vault();
+        let t = tag("2026-12-09");
+        // Legacy line without `cortex` field stays global (`cortex: None`).
+        let g = anlegen(
+            &v,
+            Id::new(),
+            "Kurz und klar bleiben.",
+            "Nutzer: besser",
+            None,
+            t,
+        )
+        .unwrap();
+        assert_eq!(g.cortex, None);
+
+        let optik = anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Erst ein Strahlendiagramm zeigen.",
+            "Nutzer: besser",
+            None,
+            Some("Optik"),
+            t,
+        )
+        .unwrap();
+        assert_eq!(optik.cortex.as_deref(), Some("Optik"));
+
+        let la = anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Matrizen mit kleinen 2x2-Beispielen einführen.",
+            "Nutzer: besser",
+            None,
+            Some("Lineare Algebra"),
+            t,
+        )
+        .unwrap();
+        assert_eq!(la.cortex.as_deref(), Some("Lineare Algebra"));
+
+        // Rejects invalid cortex folder names.
+        assert!(anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Kurz.",
+            "Nutzer: besser",
+            None,
+            Some("Optik/Unter"),
+            t,
+        )
+        .is_err());
+
+        // Filtering keeps global + matching Cortex, never leaking another Cortex.
+        let fuer_optik = geltende_fuer_cortex(&v, Some("Optik")).unwrap();
+        assert_eq!(fuer_optik, vec![g.clone(), optik.clone()]);
+        let fuer_la = geltende_fuer_cortex(&v, Some("Lineare Algebra")).unwrap();
+        assert_eq!(fuer_la, vec![g.clone(), la.clone()]);
+        let nur_global = geltende_fuer_cortex(&v, None).unwrap();
+        assert_eq!(nur_global, vec![g.clone()]);
+
+        let (glob, bereich) = geltende_getrennt(&v, Some("Optik")).unwrap();
+        assert_eq!(glob, vec![g.clone()]);
+        assert_eq!(bereich, vec![optik.clone()]);
+
+        // Replacing a Cortex rule without specifying `cortex` inherits its Cortex scope.
+        let optik_neu = anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Erst eine Skizze, dann Strahlendiagramm.",
+            "Nutzer: besser",
+            Some(&optik.id),
+            None,
+            t,
+        )
+        .unwrap();
+        assert_eq!(optik_neu.cortex.as_deref(), Some("Optik"));
+
+        // Scoped undo picks the youngest rule of that Cortex.
+        let ziel = zurueck_pruefen_fuer_cortex(&v, None, Some("Optik")).unwrap();
+        assert_eq!(ziel.id, optik_neu.id);
+        assert!(fehler(zurueck_pruefen_fuer_cortex(&v, None, Some("Quanten"))).contains("Quanten"));
+
+        // Clearing a Cortex scope removes active rules AND revived replacements, without touching
+        // global rules or other Cortices.
+        let entfernt = bereich_leeren(&v, Some("Optik"), t).unwrap();
+        assert_eq!(
+            entfernt.len(),
+            2,
+            "replacement and revived original both removed"
+        );
+        assert_eq!(geltende_getrennt(&v, Some("Optik")).unwrap().1, vec![]);
+        assert_eq!(
+            geltende_getrennt(&v, Some("Lineare Algebra")).unwrap().1,
+            vec![la]
+        );
+        assert_eq!(geltende_getrennt(&v, None).unwrap().0, vec![g]);
+    }
+
+    #[test]
+    fn fifteen_rule_limit_holds_independently_per_scope() {
+        let (_d, v) = vault();
+        let t = tag("2026-12-09");
+        for i in 0..MAX_REGELN {
+            anlegen(
+                &v,
+                Id::new(),
+                &format!("Globale Regel {i}."),
+                "Nutzer: besser",
+                None,
+                t,
+            )
+            .unwrap();
+        }
+        // 16th global rule is refused.
+        assert!(fehler(anlegen(
+            &v,
+            Id::new(),
+            "Eine globale zu viel.",
+            "Nutzer: besser",
+            None,
+            t,
+        ))
+        .contains("15 Regeln"));
+
+        // A Cortex still has its own full 15-rule budget.
+        for i in 0..MAX_REGELN {
+            anlegen_fuer_cortex(
+                &v,
+                Id::new(),
+                &format!("Optik Regel {i}."),
+                "Nutzer: besser",
+                None,
+                Some("Optik"),
+                t,
+            )
+            .unwrap();
+        }
+        let err = fehler(anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Eine Optik-Regel zu viel.",
+            "Nutzer: besser",
+            None,
+            Some("Optik"),
+            t,
+        ));
+        assert!(err.contains("Optik") && err.contains("15 Regeln"), "{err}");
+
+        assert_eq!(geltende(&v).unwrap().len(), MAX_REGELN * 2);
+        let (glob, opt) = geltende_getrennt(&v, Some("Optik")).unwrap();
+        assert_eq!((glob.len(), opt.len()), (MAX_REGELN, MAX_REGELN));
     }
 }

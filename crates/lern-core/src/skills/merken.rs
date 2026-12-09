@@ -11,6 +11,7 @@ fn schema_anleitung_aendern() -> Value {
             "regel": {"type": "string", "description": "wie du es ab jetzt machst, ein Satz"},
             "grund": {"type": "string", "description": "der Anlass: seine Worte"},
             "ersetzt": {"type": "string", "description": "`id` einer geltenden Regel, die diese ablöst"},
+            "cortex": {"type": "string", "description": "Cortex; ohne: global"},
             "brett": {"type": "string", "description": "ID des Whiteboards, auf dem er es gesagt hat"},
             "trocken": trocken(),
         },
@@ -23,8 +24,18 @@ fn schema_anleitung_zurueck() -> Value {
         "type": "object",
         "properties": {
             "id": {"type": "string", "description": "`id` der Regel; ohne: die zuletzt gemerkte"},
+            "cortex": {"type": "string", "description": "Cortex (ohne `id`)"},
             "brett": {"type": "string", "description": "ID des Whiteboards, auf dem er es gesagt hat"},
             "trocken": trocken(),
+        },
+    })
+}
+
+fn schema_tutor_brain() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "cortex": {"type": "string", "description": "Optional: Ordnername eines Cortex; ohne: alle Cortices"},
         },
     })
 }
@@ -172,8 +183,14 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "anleitung_zurueck",
         klasse: Klasse::Stunde,
         beschreibung: "„Nimm das zurück“: nimmt eine gemerkte Regel zurück, ohne `id` die zuletzt \
-                       gemerkte. Hatte sie eine andere abgelöst, gilt die wieder.",
+                       gemerkte (optional begrenzt auf `cortex`). Hatte sie eine andere abgelöst, gilt die wieder.",
         schema: schema_anleitung_zurueck,
+    },
+    Werkzeug {
+        name: "tutor_brain",
+        klasse: Klasse::Lesen,
+        beschreibung: "Zeigt die 2-Schichten-Übersicht des Tutor-Brains: was vom Haupt-Brain im App-Kern kommt und welche persönlichen Nutzer-Regeln (global und pro Cortex) im Vault liegen.",
+        schema: schema_tutor_brain,
     },
     Werkzeug {
         name: "cortex_lernregeln",

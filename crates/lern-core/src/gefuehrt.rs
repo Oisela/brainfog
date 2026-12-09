@@ -35,7 +35,11 @@ mod uebung;
 pub mod zeiten;
 mod zug;
 
-pub use anleitung::{anleitung, profil, Anleitung, AnleitungTeil, MODI as ANLEITUNG_MODI, PROFIL};
+pub use anleitung::{
+    anleitung, anleitung_fuer_cortex, profil, tutor_brain_uebersicht, Anleitung, AnleitungTeil,
+    HauptBrainUebersicht, NutzerGedaechtnisUebersicht, TutorBrainSchichten, TutorBrainUebersicht,
+    HAUPT_BRAIN_MODULE, MODI as ANLEITUNG_MODI, PROFIL,
+};
 pub use beleg::{
     melden as beleg_melden, pruefe as beleg_pruefen, zurueck as beleg_zurueck,
     zurueck_pruefe as beleg_zurueck_pruefen, Beleg,

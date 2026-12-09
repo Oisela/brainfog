@@ -212,22 +212,38 @@ pub fn block(vault: &Vault) -> String {
     )
 }
 
-/// Preparation hints for a Cortex: its persistent learning rules (if any) plus the global learning
-/// profile. Never fails; unreadable sources are skipped.
+/// Preparation hints for a Cortex: its persistent learning rules (CX1 `lernregeln` plus
+/// Cortex-scoped `erfahrungen`, deduplicated) plus the global learning profile. Never fails;
+/// unreadable sources are skipped.
 pub fn block_fuer_cortex(vault: &Vault, cortex: Option<&str>) -> String {
     let mut out = String::new();
     if let Some(c) = cortex.map(str::trim).filter(|c| !c.is_empty()) {
-        if let Ok(regeln) = regeln_laden(vault, c) {
-            if !regeln.is_empty() {
-                let zeilen: String = regeln.iter().map(|r| format!("- {}\n", r.text)).collect();
-                out.push_str(&format!(
-                    "Lernregeln für Cortex „{c}“ (dauerhaft beachten):\n{}\n",
-                    datenblock(
-                        "lernregeln",
-                        &gedaechtnis::kuerzen_auf(zeilen.trim_end(), MAX)
-                    )
-                ));
+        let mut eintraege: Vec<String> = regeln_laden(vault, c)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        if let Ok((_, cortex_erfahrungen)) =
+            gefuehrt::erfahrungen::geltende_getrennt(vault, Some(c))
+        {
+            for e in cortex_erfahrungen {
+                if !eintraege
+                    .iter()
+                    .any(|vorhanden| vorhanden.eq_ignore_ascii_case(&e.regel))
+                {
+                    eintraege.push(e.regel);
+                }
             }
+        }
+        if !eintraege.is_empty() {
+            let zeilen: String = eintraege.iter().map(|r| format!("- {r}\n")).collect();
+            out.push_str(&format!(
+                "Lernregeln für Cortex „{c}“ (dauerhaft beachten):\n{}\n",
+                datenblock(
+                    "lernregeln",
+                    &gedaechtnis::kuerzen_auf(zeilen.trim_end(), MAX)
+                )
+            ));
         }
     }
     out.push_str(&block(vault));
@@ -1106,5 +1122,35 @@ mod tests {
             regel_speichern(&v, "Optik", "Eine zu viel", None, jetzt).is_err(),
             "cap per Cortex holds"
         );
+    }
+
+    #[test]
+    fn block_fuer_cortex_includes_cortex_erfahrungen_without_mixing_cortices() {
+        let (_d, v) = vault();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+        gefuehrt::erfahrungen::anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Erst ein Strahlendiagramm zeigen.",
+            "Nutzer: besser",
+            None,
+            Some("Optik"),
+            jetzt,
+        )
+        .unwrap();
+        gefuehrt::erfahrungen::anlegen_fuer_cortex(
+            &v,
+            Id::new(),
+            "Kleine 2x2-Matrizen nutzen.",
+            "Nutzer: besser",
+            None,
+            Some("Lineare Algebra"),
+            jetzt,
+        )
+        .unwrap();
+        let b = block_fuer_cortex(&v, Some("Optik"));
+        assert!(b.contains("Erst ein Strahlendiagramm zeigen."), "{b}");
+        assert!(!b.contains("Kleine 2x2-Matrizen nutzen."), "{b}");
     }
 }

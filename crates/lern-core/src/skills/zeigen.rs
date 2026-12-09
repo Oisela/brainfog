@@ -9,6 +9,7 @@ fn schema_tutor_anleitung() -> Value {
         "type": "object",
         "properties": {
             "modus": {"type": "string", "description": "Sitzungsart für `teile`; ohne: nur Methode, Grundton, Profil und Erfahrungen"},
+            "cortex": {"type": "string", "description": "Cortex für getrennte Regeln"},
         },
     })
 }
