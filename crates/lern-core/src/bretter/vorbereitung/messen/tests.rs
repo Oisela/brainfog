@@ -102,9 +102,9 @@ fn gewaehlt(frage: &str, i: usize) -> EinstufungsAntwort {
 }
 
 #[test]
-fn a_lesson_always_measures_an_exercise_only_with_theory_or_a_gap() {
+fn lessons_and_exercises_always_measure_prior_knowledge() {
     assert!(noetig(Was::Lektion, false, false));
-    assert!(!noetig(Was::Uebung, false, false));
+    assert!(noetig(Was::Uebung, false, false));
     assert!(noetig(Was::Uebung, true, false));
     assert!(noetig(Was::Uebung, false, true));
     assert!(!noetig(Was::Frage, true, true));

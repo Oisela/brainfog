@@ -43,6 +43,7 @@ pub(crate) const LOG_FOLDERS: &[&str] = &[
     "bretter",
     "dateien",
     "schreiben",
+    "lernregeln",
 ];
 
 const INFO_FILE: &str = "vault.json";

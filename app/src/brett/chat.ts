@@ -22,7 +22,7 @@ export type ChatStand = {
    * "Weiter" of the block on the whiteboard (0.7, G3): the tutor bar shows it beside its field and
    * calls `los`. `frei` once the block is played and no round runs; `null` without a block.
    */
-  weiter: { frei: boolean; titel: string; los: () => void; lauf?: boolean } | null;
+  weiter: { frei: boolean; titel: string; los: (vonTaste?: boolean) => void; lauf?: boolean } | null;
   /**
    * He stopped the lesson (LA1): the block in front of him stands still and the next one is not asked
    * for until "Weiter". Without it a block that ends without a question goes on by itself.

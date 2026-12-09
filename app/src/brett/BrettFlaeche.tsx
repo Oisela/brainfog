@@ -165,7 +165,8 @@ export function BrettFlaeche({
     const x = r && linksWerkzeug ? Math.max(0, werkzeuge.right - r.left) : 0;
     // The pinned „Angaben & Hinweis“ floats under the head: what is shown starts below it (F5, point 4).
     const y = r ? Math.max(0, Math.max(ueber(".wb-kopf")?.bottom ?? r.top, ueber(".uebung-angaben")?.bottom ?? 0) - r.top) : 0;
-    const rand = ueber(".wb-rand");
+    const randEl = wb?.querySelector(".wb-rand");
+    const rand = randEl && !randEl.querySelector(":scope > .zettel-zu") ? randEl.getBoundingClientRect() : undefined;
     const rechts = r && rand && rand.width > 0 ? Math.max(0, r.right - rand.left) : 0;
     const frei = { x, y, b: (raum.current?.clientWidth || 800) - x - rechts, h: (raum.current?.clientHeight || 600) - Math.max(0, bedeckt) - y };
     // The open tutor window floats over the page "Tutor" (0.7, G2): what he shows stays above it,
@@ -219,15 +220,26 @@ export function BrettFlaeche({
       folge(false);
       zeige(typeof ziel === "string" ? [ziel] : ziel, true, kisten, passeKachel);
     };
-    // NO8b: the walk of fixed tiles goes to the tile it is at, and the view keeps following.
-    const fahre = (e: Event) => zeige([(e as CustomEvent<string>).detail], true, kisten, passeKachel);
+    // NO8b / AB1: the walk of fixed tiles or „Weiter“ moves the view to the active tile and keeps following the tutor.
+    const fahre = (e: Event) => {
+      const id = (e as CustomEvent<string | null>).detail;
+      folge(true);
+      if (id) return zeige([id], true, kisten, passeKachel);
+      if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
+        const m = kisten.has(blick.id) ? kisten : gemessen.current;
+        return setze((kam) => zumBlickJetzt.current(kam, m, true), true);
+      }
+      const gespielt = abspiel.tafel(stand.id);
+      const kachel = gespielt ? elemente.find((x) => x.art === "tafel" && x.ziel === gespielt) : undefined;
+      if (kachel) zeige([kachel.id], true, kisten, passeKachel);
+    };
     document.addEventListener(KACHEL_ZEIGEN, hin);
     document.addEventListener(KACHEL_FAHREN, fahre);
     return () => {
       document.removeEventListener(KACHEL_ZEIGEN, hin);
       document.removeEventListener(KACHEL_FAHREN, fahre);
     };
-  }, [zeige, kisten]);
+  }, [zeige, kisten, blick?.id, elemente, stand.id, setze]);
 
   // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.
   useEffect(() => {
@@ -427,7 +439,7 @@ export function BrettFlaeche({
           if (aktiveTafel) zeige([aktiveTafel.id], false, m, passeKachel);
           else if (punktIds.length > 0) zeige(punktIds, false, m, passeKachel);
           else if (ersteTafel) zeige([ersteTafel.id], false, m, passeKachel);
-          else zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+          else if (!(!alsKarte && blick && platz.has(blick.id))) zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
         }
       } else if (gefahren.current !== schritt) {
         // Another step: the view glides to it, never below 100 % (BRETT-ZOOM). Framing all up to
@@ -437,15 +449,15 @@ export function BrettFlaeche({
       }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.
-      // Re-measuring (fonts, growing tile) centres again without moving when nothing changed.
+      // Re-measuring (fonts, growing tile) keeps gliding smoothly instead of aborting an active transition.
       if (blick && platz.has(blick.id)) {
         const blockId = blick.schritt.split(":")[0];
+        const hatteBlock = letzterBlock.current !== null;
         const neuBlock = blockId !== letzterBlock.current;
-        const neuSchritt = blick.schritt !== geblickt.current;
         letzterBlock.current = blockId;
         geblickt.current = blick.schritt;
         if (neuBlock && amBlatt.current) folge(true);
-        if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), neuSchritt);
+        if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), hatteBlock);
       }
     };
     messen();

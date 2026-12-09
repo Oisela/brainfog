@@ -1,19 +1,200 @@
 //! How the learner learns, for the tutor that prepares a lesson or an exercise (LK4): the learning
-//! profile without the parts every call already gets (`gedaechtnis`), and, for a topic the wish
-//! names clearly, the pre-lesson table and "was wirkt" that `lernstand` would bring. Only in the
-//! order to prepare, never in every turn: it costs input on each call it rides along.
-//!
-//! When the Cortex one day keeps the learning preferences itself, it replaces the profile as the
-//! source here.
+//! profile without the parts every call already gets (`gedaechtnis`), persistent learning rules
+//! per Cortex (CX1, append-only log in `lernregeln/`), and, for a topic the wish names clearly,
+//! the pre-lesson table and "was wirkt" that `lernstand` would bring. Only in the order to
+//! prepare, never in every turn: it costs input on each call it rides along.
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, SecondsFormat};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::bretter::protokoll::{self, ThemaTreffer};
 use crate::dialog::datenblock;
-use crate::{gedaechtnis, gefuehrt, gehirn, Id, Vault};
+use crate::error::{Error, Result};
+use crate::{gedaechtnis, gefuehrt, gehirn, log, Id, Vault};
 
 /// The profile part stays small; it goes with every preparation.
 pub const MAX: usize = 4 * 1024;
+/// Append-only log folder for persistent per-Cortex learning rules (CX1).
+pub const REGELN_ORDNER: &str = "lernregeln";
+/// Cap per Cortex so the prompt stays focused on rules that actually matter.
+pub const MAX_REGELN_JE_CORTEX: usize = 20;
+/// One rule is a concise sentence.
+pub const MAX_REGEL_ZEICHEN: usize = 300;
+const MAX_CORTEX_ZEICHEN: usize = 120;
+const MAX_QUELLE_ZEICHEN: usize = 120;
+const ART_REGEL_NEU: &str = "lernregel";
+const ART_REGEL_WEG: &str = "lernregel_entfernt";
+
+/// A persistent learning rule scoped to one Cortex (CX1), e.g. from chat or board feedback.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "CortexLernregel.ts", rename = "CortexLernregel")
+)]
+pub struct Lernregel {
+    pub id: Id,
+    pub cortex: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quelle: Option<String>,
+    pub seit: String,
+}
+
+fn pruefe_einzeilig(wert: &str, max: usize, was: &str) -> Result<String> {
+    let t = wert.trim();
+    if t.is_empty() || t.contains('\n') || t.chars().count() > max {
+        return Err(Error::Rejected(format!(
+            "{was}: eine nicht-leere Zeile mit höchstens {max} Zeichen"
+        )));
+    }
+    Ok(t.to_string())
+}
+
+fn pruefe_cortex_name(cortex: &str) -> Result<String> {
+    let c = pruefe_einzeilig(cortex, MAX_CORTEX_ZEICHEN, "Cortex")?;
+    if c.contains('/') || c.contains('\\') {
+        return Err(Error::Rejected(
+            "Cortex: nur der Ordnername auf oberster Ebene, ohne Schrägstrich".into(),
+        ));
+    }
+    Ok(c)
+}
+
+/// All currently active per-Cortex learning rules across all Cortices, oldest first.
+pub fn regeln_alle(vault: &Vault) -> Result<Vec<Lernregel>> {
+    let mut aktiv: Vec<Lernregel> = Vec::new();
+    for e in log::read_all(&vault.path(REGELN_ORDNER))?.events {
+        let s = |k: &str| e.get(k).and_then(Value::as_str);
+        match s("art") {
+            Some(ART_REGEL_NEU) => {
+                let (Some(id), Some(cortex), Some(text), Some(t)) = (
+                    s("id").and_then(|v| v.parse().ok()),
+                    s("cortex"),
+                    s("text"),
+                    s("t"),
+                ) else {
+                    continue;
+                };
+                let seit = DateTime::parse_from_rfc3339(t)
+                    .map(|dt| dt.date_naive().to_string())
+                    .unwrap_or_else(|_| t.to_string());
+                aktiv.push(Lernregel {
+                    id,
+                    cortex: cortex.to_string(),
+                    text: text.to_string(),
+                    quelle: s("quelle").map(str::to_string),
+                    seit,
+                });
+            }
+            Some(ART_REGEL_WEG) => {
+                if let Some(id) = s("id").and_then(|v| v.parse::<Id>().ok()) {
+                    aktiv.retain(|r| r.id != id);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(aktiv)
+}
+
+/// Active learning rules for one Cortex, oldest first, capped at [`MAX_REGELN_JE_CORTEX`] (newest win).
+pub fn regeln_laden(vault: &Vault, cortex: &str) -> Result<Vec<Lernregel>> {
+    let ziel = cortex.trim();
+    if ziel.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut liste: Vec<Lernregel> = regeln_alle(vault)?
+        .into_iter()
+        .filter(|r| r.cortex == ziel)
+        .collect();
+    let zu_viel = liste.len().saturating_sub(MAX_REGELN_JE_CORTEX);
+    liste.drain(..zu_viel);
+    Ok(liste)
+}
+
+/// Appends a persistent learning rule for `cortex` (CX1). Rejects duplicates, invalid inputs,
+/// and exceeding [`MAX_REGELN_JE_CORTEX`].
+pub fn regel_speichern(
+    vault: &Vault,
+    cortex: &str,
+    text: &str,
+    quelle: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Lernregel> {
+    let device = vault.device()?.ok_or(Error::NoDevice)?;
+    let cortex = pruefe_cortex_name(cortex)?;
+    let text = pruefe_einzeilig(text, MAX_REGEL_ZEICHEN, "Lernregel")?;
+    let quelle = match quelle.map(str::trim).filter(|q| !q.is_empty()) {
+        Some(q) => Some(pruefe_einzeilig(q, MAX_QUELLE_ZEICHEN, "Quelle")?),
+        None => None,
+    };
+    let bestehend = regeln_laden(vault, &cortex)?;
+    if bestehend.iter().any(|r| r.text.eq_ignore_ascii_case(&text)) {
+        return Err(Error::Rejected(
+            "Diese Lernregel gibt es für diesen Cortex schon.".into(),
+        ));
+    }
+    if bestehend.len() >= MAX_REGELN_JE_CORTEX {
+        return Err(Error::Rejected(format!(
+            "Für diesen Cortex gelten schon {MAX_REGELN_JE_CORTEX} Lernregeln: entferne zuerst eine."
+        )));
+    }
+    let id = Id::new();
+    let t = jetzt.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let mut ev = log::Event::new();
+    ev.insert("art".into(), ART_REGEL_NEU.into());
+    ev.insert("id".into(), id.to_string().into());
+    ev.insert("cortex".into(), cortex.clone().into());
+    ev.insert("text".into(), text.clone().into());
+    if let Some(q) = &quelle {
+        ev.insert("quelle".into(), q.clone().into());
+    }
+    ev.insert("t".into(), t.into());
+    log::append(&vault.path(REGELN_ORDNER), &device, ev)?;
+    Ok(Lernregel {
+        id,
+        cortex,
+        text,
+        quelle,
+        seit: jetzt.date_naive().to_string(),
+    })
+}
+
+/// Removes an active per-Cortex learning rule by its ID (append-only tombstone).
+pub fn regel_entfernen(vault: &Vault, id: Id, jetzt: DateTime<FixedOffset>) -> Result<Lernregel> {
+    let device = vault.device()?.ok_or(Error::NoDevice)?;
+    let ziel = regeln_alle(vault)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| Error::Rejected(format!("Keine aktive Lernregel mit der ID `{id}`.")))?;
+    let mut ev = log::Event::new();
+    ev.insert("art".into(), ART_REGEL_WEG.into());
+    ev.insert("id".into(), id.to_string().into());
+    ev.insert(
+        "t".into(),
+        jetzt.to_rfc3339_opts(SecondsFormat::Secs, false).into(),
+    );
+    log::append(&vault.path(REGELN_ORDNER), &device, ev)?;
+    Ok(ziel)
+}
+
+/// Active learning rules of `cortex` as plain text for tutor prompts; `None` if none or unreadable.
+pub fn regeln_fuer_tutor(vault: &Vault, cortex: &str) -> Option<String> {
+    let regeln = regeln_laden(vault, cortex).ok()?;
+    if regeln.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        "Lernregeln für Cortex „{}“ (dauerhaft beachten):\n",
+        cortex.trim()
+    );
+    for r in regeln {
+        out.push_str(&format!("- {}\n", r.text));
+    }
+    Some(out)
+}
 
 /// The learning profile without "Gespräch" and "Ausdrücke", at most [`MAX`] bytes cut at a line,
 /// as a data block with a heading; empty without a profile. Never an error: an unreadable profile
@@ -29,6 +210,28 @@ pub fn block(vault: &Vault) -> String {
         "Wie er lernt (Lernprofil, plane danach):\n{}\n",
         datenblock("lernprofil", &gedaechtnis::kuerzen_auf(rest, MAX))
     )
+}
+
+/// Preparation hints for a Cortex: its persistent learning rules (if any) plus the global learning
+/// profile. Never fails; unreadable sources are skipped.
+pub fn block_fuer_cortex(vault: &Vault, cortex: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(c) = cortex.map(str::trim).filter(|c| !c.is_empty()) {
+        if let Ok(regeln) = regeln_laden(vault, c) {
+            if !regeln.is_empty() {
+                let zeilen: String = regeln.iter().map(|r| format!("- {}\n", r.text)).collect();
+                out.push_str(&format!(
+                    "Lernregeln für Cortex „{c}“ (dauerhaft beachten):\n{}\n",
+                    datenblock(
+                        "lernregeln",
+                        &gedaechtnis::kuerzen_auf(zeilen.trim_end(), MAX)
+                    )
+                ));
+            }
+        }
+    }
+    out.push_str(&block(vault));
+    out
 }
 
 /// How often a topic of the subject `fach` came up in its past sittings (KW10); `None` when the
@@ -817,5 +1020,91 @@ mod tests {
         // Short enough: nothing goes.
         let kurz = zettel_aus("Thema: T\n", &zeilen[..2], "Geplant: x\n");
         assert!(kurz.contains("Aussage 1") && kurz.ends_with("Geplant: x\n"));
+    }
+
+    /// CX1: persistent learning rules per Cortex can be saved, loaded, listed, removed, and
+    /// flow into preparation hints isolated per Cortex.
+    #[test]
+    fn cortex_learning_rules_save_load_list_remove_and_flow_into_block() {
+        let (_d, v) = vault();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+        assert!(regeln_alle(&v).unwrap().is_empty());
+        assert!(regeln_laden(&v, "Optik").unwrap().is_empty());
+
+        let r1 = regel_speichern(
+            &v,
+            "Optik",
+            "Erklär mir erst die Symbole vor jeder Formel.",
+            Some("chat"),
+            jetzt,
+        )
+        .unwrap();
+        let r2 = regel_speichern(
+            &v,
+            "Optik",
+            "Zeig mir immer den Vergleich statt nur einen Graphen.",
+            Some("tafel"),
+            jetzt,
+        )
+        .unwrap();
+        let r3 =
+            regel_speichern(&v, "Mechanik", "Einheiten immer mitschreiben.", None, jetzt).unwrap();
+
+        assert_eq!(
+            regeln_laden(&v, "Optik").unwrap(),
+            vec![r1.clone(), r2.clone()]
+        );
+        assert_eq!(regeln_laden(&v, "Mechanik").unwrap(), vec![r3.clone()]);
+        assert_eq!(regeln_alle(&v).unwrap().len(), 3);
+
+        // Prompt block carries only this Cortex's rules, plus global profile if present.
+        profil(&v, "## Einstieg\n- erst ein Bild\n");
+        let b = block_fuer_cortex(&v, Some("Optik"));
+        assert!(b.contains("<daten art=\"lernregeln\">"), "{b}");
+        assert!(b.contains("Erklär mir erst die Symbole"), "{b}");
+        assert!(b.contains("Vergleich statt nur einen Graphen"), "{b}");
+        assert!(!b.contains("Einheiten immer mitschreiben"), "{b}");
+        assert!(b.contains("<daten art=\"lernprofil\">"), "{b}");
+
+        let tutor = regeln_fuer_tutor(&v, "Optik").unwrap();
+        assert!(tutor.contains("Lernregeln für Cortex „Optik“"), "{tutor}");
+        assert!(tutor.contains("- Erklär mir erst die Symbole"), "{tutor}");
+
+        // Removing one rule keeps the other active and prevents removing it twice.
+        let weg = regel_entfernen(&v, r1.id, jetzt).unwrap();
+        assert_eq!(weg.id, r1.id);
+        assert_eq!(regeln_laden(&v, "Optik").unwrap(), vec![r2]);
+        assert!(regel_entfernen(&v, r1.id, jetzt).is_err());
+    }
+
+    #[test]
+    fn cortex_learning_rules_reject_invalid_duplicates_and_limit() {
+        let (_d, v) = vault();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+        // Without a device name, writing is refused.
+        assert!(regel_speichern(&v, "Optik", "Kurz erklären.", None, jetzt).is_err());
+        v.set_device("pc").unwrap();
+
+        assert!(regel_speichern(&v, "", "Kurz.", None, jetzt).is_err());
+        assert!(regel_speichern(&v, "Optik/Unter", "Kurz.", None, jetzt).is_err());
+        assert!(regel_speichern(&v, "Optik", "   ", None, jetzt).is_err());
+        assert!(regel_speichern(&v, "Optik", "a\nb", None, jetzt).is_err());
+        assert!(
+            regel_speichern(&v, "Optik", &"x".repeat(MAX_REGEL_ZEICHEN + 1), None, jetzt).is_err()
+        );
+
+        regel_speichern(&v, "Optik", "Erst die Symbole erklären.", None, jetzt).unwrap();
+        assert!(
+            regel_speichern(&v, "Optik", "erst die symbole erklären.", None, jetzt).is_err(),
+            "case-insensitive duplicate is refused"
+        );
+        for i in 1..MAX_REGELN_JE_CORTEX {
+            regel_speichern(&v, "Optik", &format!("Regel {i}"), None, jetzt).unwrap();
+        }
+        assert!(
+            regel_speichern(&v, "Optik", "Eine zu viel", None, jetzt).is_err(),
+            "cap per Cortex holds"
+        );
     }
 }

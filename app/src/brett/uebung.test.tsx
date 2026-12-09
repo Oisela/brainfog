@@ -264,6 +264,8 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
 
   it("reads the numbers of the tasks however he writes them", () => {
     expect(nummern("1, 3")).toEqual([1, 3]);
+    expect(nummern("9.1")).toEqual([1]);
+    expect(nummern("9.1, 9.3")).toEqual([1, 3]);
     expect(nummern("2 und 2 und 0")).toEqual([2]);
     expect(nummern("keine")).toEqual([]);
   });

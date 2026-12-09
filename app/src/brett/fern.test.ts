@@ -48,6 +48,32 @@ describe("light boxes for tiles far out or out of view (#580)", () => {
     expect(aus).toBe(true);
   });
 
+  it("keeps loading tiles (aria-busy=true) visible when scrolled out of view (AB1)", () => {
+    const gemeldet = new Map<Element, (ja: boolean) => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private melde: (e: { target: Element; isIntersecting: boolean }[]) => void) {}
+        observe(el: Element) {
+          gemeldet.set(el, (ja) => this.melde([{ target: el, isIntersecting: ja }]));
+        }
+        disconnect() {}
+      },
+    );
+    const raum = document.createElement("div");
+    const welt = document.createElement("div");
+    welt.innerHTML = '<div class="brett-el" data-id="laedt" aria-busy="true"></div><div class="brett-el" data-id="fertig"></div>';
+    raum.appendChild(welt);
+    const stopp = beobachteWeg(welt, raum);
+    const laedt = welt.querySelector('[data-id="laedt"]')!;
+    const fertig = welt.querySelector('[data-id="fertig"]')!;
+    gemeldet.get(laedt)!(false);
+    gemeldet.get(fertig)!(false);
+    expect(laedt.hasAttribute("data-weg")).toBe(false);
+    expect(fertig.hasAttribute("data-weg")).toBe(true);
+    stopp();
+  });
+
   it("draws everything without IntersectionObserver", () => {
     vi.stubGlobal("IntersectionObserver", undefined);
     const welt = document.createElement("div");

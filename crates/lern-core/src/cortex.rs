@@ -21,6 +21,8 @@ pub const TIEFEN: [&str; 3] = ["auswendig", "herleiten", "nachschauen"];
 pub const VON: [&str; 3] = ["gleich", "anders", "unbekannt"];
 /// Longest one-line text (examiner, remark), as for a file's origin.
 const ZEILE_MAX: usize = 120;
+/// Short single-line description for exam style or prior knowledge (CX1).
+const TEXT_MAX: usize = 240;
 
 /// One past exam of a Cortex, as he confirmed or corrected it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,12 +72,21 @@ pub struct Angaben {
     /// One of [`FORMEN`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<String>,
+    /// How the exam is structured (CX1), e.g. calculations vs. proofs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pruefungsstil: Option<String>,
     /// Out of [`HILFSMITTEL`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hilfsmittel: Vec<String>,
     /// One of [`TIEFEN`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiefe: Option<String>,
+    /// Prior knowledge the learner brings into this Cortex (CX1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vorwissen: Option<String>,
+    /// Folder names of other Cortices linked to this one (CX1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verknuepft: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relevant: Vec<Id>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -89,21 +100,27 @@ impl Default for Angaben {
             hauptskriptum: None,
             pruefer: None,
             form: None,
+            pruefungsstil: None,
             hilfsmittel: Vec::new(),
             tiefe: None,
+            vorwissen: None,
+            verknuepft: Vec::new(),
             relevant: Vec::new(),
             altpruefungen: Vec::new(),
         }
     }
 }
 
-const FELDER: [&str; 8] = [
+const FELDER: [&str; 11] = [
     "art",
     "hauptskriptum",
     "pruefer",
     "form",
+    "pruefungsstil",
     "hilfsmittel",
     "tiefe",
+    "vorwissen",
+    "verknuepft",
     "relevant",
     "altpruefungen",
 ];
@@ -123,14 +140,18 @@ fn abgelehnt(m: impl Into<String>) -> Error {
     Error::Rejected(m.into())
 }
 
-fn zeile(t: Option<String>, was: &str) -> Result<Option<String>> {
+fn zeile_bis(t: Option<String>, max: usize, was: &str) -> Result<Option<String>> {
     let t = t.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     match t {
-        Some(t) if t.contains('\n') || t.chars().count() > ZEILE_MAX => Err(abgelehnt(format!(
-            "{was}: eine Zeile mit höchstens {ZEILE_MAX} Zeichen"
+        Some(t) if t.contains('\n') || t.chars().count() > max => Err(abgelehnt(format!(
+            "{was}: eine Zeile mit höchstens {max} Zeichen"
         ))),
         t => Ok(t),
     }
+}
+
+fn zeile(t: Option<String>, was: &str) -> Result<Option<String>> {
+    zeile_bis(t, ZEILE_MAX, was)
 }
 
 fn eins_von(t: &Option<String>, erlaubt: &[&str], was: &str) -> Result<()> {
@@ -155,6 +176,22 @@ pub fn bereinigt(mut a: Angaben) -> Result<Angaben> {
     a.hilfsmittel.dedup();
     a.relevant.dedup();
     a.pruefer = zeile(a.pruefer, "Prüfer")?;
+    a.pruefungsstil = zeile_bis(a.pruefungsstil, TEXT_MAX, "Prüfungsstil")?;
+    a.vorwissen = zeile_bis(a.vorwissen, TEXT_MAX, "Vorwissen")?;
+    let mut verknuepft = Vec::with_capacity(a.verknuepft.len());
+    for v in a.verknuepft {
+        if let Some(name) = zeile(Some(v), "Verknüpfter Cortex")? {
+            if name.contains('/') || name.contains('\\') {
+                return Err(abgelehnt(
+                    "Verknüpfter Cortex: nur der Ordnername ohne Schrägstrich",
+                ));
+            }
+            verknuepft.push(name);
+        }
+    }
+    verknuepft.sort();
+    verknuepft.dedup();
+    a.verknuepft = verknuepft;
     for p in &mut a.altpruefungen {
         eins_von(&Some(p.von.clone()), &VON, "Von wem")?;
         p.pruefer = zeile(p.pruefer.take(), "Prüfer der Altprüfung")?;
@@ -164,6 +201,7 @@ pub fn bereinigt(mut a: Angaben) -> Result<Angaben> {
     if a.art != "fach" {
         a.pruefer = None;
         a.form = None;
+        a.pruefungsstil = None;
         a.hilfsmittel.clear();
         a.altpruefungen.clear();
     }
@@ -252,7 +290,8 @@ pub fn alle(v: &Vault) -> Result<Vec<Cortex>> {
 /// Turns the Cortex switch on if needed and writes the answers (new file, or over the old one
 /// keeping its ID and unknown fields).
 pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Result<Cortex> {
-    let angaben = bereinigt(angaben)?;
+    let mut angaben = bereinigt(angaben)?;
+    angaben.verknuepft.retain(|c| c != ordner);
     if !dateien::schalter(v, vault, ordner)?.cortex {
         dateien::schalter_setzen(v, vault, ordner, Schalter::Cortex, true)?;
     }
@@ -410,6 +449,9 @@ pub struct Durchsicht {
     pub gespeichert: bool,
     /// Exam files skipped because they could not be read.
     pub hinweise: Vec<String>,
+    /// Other active Cortices that can be linked to this one (CX1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub andere_cortexe: Vec<String>,
 }
 
 const ZAEHLT: [&str; 3] = ["skript", "uebungsblatt", "altpruefung"];
@@ -476,6 +518,13 @@ fn verborgen(gesperrt: &[String], pfad: &str) -> bool {
 /// subjects, writing nothing).
 pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
     let cortexe = dateien::cortexe(v, vault)?;
+    let mut andere_cortexe: Vec<String> = cortexe
+        .iter()
+        .filter(|c| c.as_str() != ordner)
+        .cloned()
+        .collect();
+    andere_cortexe.sort();
+    andere_cortexe.dedup();
     let refs: Vec<&str> = cortexe.iter().map(String::as_str).collect();
     let praefix = format!("{ordner}/");
     let (gesperrt, hinweise) = zurueckgehalten(v)?;
@@ -506,6 +555,7 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
             angaben,
             gespeichert: true,
             hinweise,
+            andere_cortexe,
         });
     }
     let name = |d: &DurchDatei| dateien::gefaltet(d.pfad.rsplit('/').next().unwrap_or_default());
@@ -556,6 +606,46 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
         angaben: a,
         gespeichert: false,
         hinweise,
+        andere_cortexe,
+    })
+}
+
+/// Guided onboarding status of a Cortex folder (CX1): whether it was set up, which key fields
+/// are still open, and how many persistent learning rules exist for it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OnboardingStand {
+    pub ordner: String,
+    pub eingerichtet: bool,
+    pub offen: Vec<&'static str>,
+    pub angaben: Angaben,
+    pub andere_cortexe: Vec<String>,
+    pub lernregeln_anzahl: usize,
+}
+
+/// Summarises what is already known and what is still open for guided Cortex onboarding (CX1).
+pub fn onboarding_stand(v: &Vault, vault: Id, ordner: &str) -> Result<OnboardingStand> {
+    let durch = durchsehen(v, vault, ordner)?;
+    let mut offen = Vec::new();
+    if durch.angaben.hauptskriptum.is_none() {
+        offen.push("hauptskriptum");
+    }
+    if durch.angaben.art == "fach" && durch.angaben.pruefungsstil.is_none() {
+        offen.push("pruefungsstil");
+    }
+    if durch.angaben.vorwissen.is_none() {
+        offen.push("vorwissen");
+    }
+    if !durch.andere_cortexe.is_empty() && durch.angaben.verknuepft.is_empty() {
+        offen.push("verknuepft");
+    }
+    let lernregeln_anzahl = crate::lehrhinweise::regeln_laden(v, ordner)?.len();
+    Ok(OnboardingStand {
+        ordner: ordner.to_string(),
+        eingerichtet: durch.gespeichert,
+        offen,
+        angaben: durch.angaben,
+        andere_cortexe: durch.andere_cortexe,
+        lernregeln_anzahl,
     })
 }
 
@@ -614,6 +704,9 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
         };
         t.push_str(&format!("Die Prüfung ist {f}.\n"));
     }
+    if let Some(s) = &a.pruefungsstil {
+        t.push_str(&format!("Prüfungsstil: {s}.\n"));
+    }
     if a.hilfsmittel.iter().any(|h| h == "taschenrechner") {
         t.push_str("Taschenrechner erlaubt: kein Kopfrechnen verlangen.\n");
     }
@@ -631,9 +724,18 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
         };
         t.push_str(&format!("Er muss es {x}.\n"));
     }
+    if let Some(v) = &a.vorwissen {
+        t.push_str(&format!("Vorwissen: {v}.\n"));
+    }
     if let Some(h) = a.hauptskriptum.and_then(&name) {
         t.push_str(&format!(
             "Hauptskriptum: {h}. Schreibweise und Formeln danach richten.\n"
+        ));
+    }
+    if !a.verknuepft.is_empty() {
+        t.push_str(&format!(
+            "Verknüpfte Cortices: {}.\n",
+            a.verknuepft.join(", ")
         ));
     }
     if !a.altpruefungen.is_empty() {
@@ -662,11 +764,13 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
     t
 }
 
-/// The tutor's text for the Cortex named `ordner` in any Datei-Vault; `None` without answers or
-/// when the Cortex was taken away. Files of held-back exams are never named.
+/// The tutor's text for the Cortex named `ordner` in any Datei-Vault, including its persistent
+/// learning rules (CX1); `None` without answers and without rules, or when the Cortex was taken
+/// away. Files of held-back exams are never named.
 pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
+    let regeln = crate::lehrhinweise::regeln_fuer_tutor(v, ordner);
     let Some(mut c) = alle(v)?.into_iter().find(|c| c.ordner == ordner) else {
-        return Ok(None);
+        return Ok(regeln);
     };
     if !dateien::schalter(v, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
         return Ok(None);
@@ -691,7 +795,11 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
             .map(|d| d.pfad.rsplit('/').next().unwrap_or_default().to_string())
     };
     let jetzt = chrono::Datelike::year(&chrono::Local::now().date_naive());
-    Ok(Some(fuer_tutor(&c, name, jetzt)))
+    let mut text = fuer_tutor(&c, name, jetzt);
+    if let Some(r) = regeln {
+        text.push_str(&r);
+    }
+    Ok(Some(text))
 }
 
 #[cfg(test)]

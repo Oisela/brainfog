@@ -134,6 +134,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         ref={wurzel}
         className={`brett-el brett-pdf${aktiv ? " aktiv" : ""}`}
         data-id={el.id}
+        aria-busy={lage.art === "laedt" || undefined}
         style={style}
         role="region"
         aria-label={name ? `PDF: ${name}` : "PDF-Kachel"}

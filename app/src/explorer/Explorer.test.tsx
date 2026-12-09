@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Datei } from "../../../typen/Datei";
 import type { Abgleich } from "../../../typen/Abgleich";
+import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
 import { Explorer } from "./Explorer";
@@ -113,7 +114,7 @@ function api(texte: Record<string, string> = {}) {
     ),
     rueckverweise: vi.fn(async (_v: string, _d: string): Promise<Datei[]> => []),
     cortexLage: vi.fn(async (_v: string, o: string) => ({ ist_cortex: baum.cortex.includes(o), in_cortex: null, kann_cortex: !o.includes("/") && !baum.cortex.includes(o) })),
-    cortexDurchsehen: vi.fn(async (_v: string, o: string) => ({
+    cortexDurchsehen: vi.fn(async (_v: string, o: string): Promise<CortexDurchsicht> => ({
       dateien: [
         { kennung: `id-${o}/Skript.pdf`, pfad: `${o}/Skript.pdf`, art: "skript" },
         { kennung: `id-${o}/Klausur 2023.pdf`, pfad: `${o}/Klausur 2023.pdf`, art: "altpruefung" },
@@ -583,6 +584,50 @@ describe("Explorer", () => {
     expect(t3).not.toContain("Zum Cortex machen");
     await klick(eintraege(await rechtsklick("T3")).find((b) => b.textContent?.includes("Cortex entfernen"))!);
     expect(a.cortexEntfernen).toHaveBeenCalledWith("a", "T3");
+  });
+
+  it("collects exam style, prior knowledge, and linked Cortices during onboarding (CX1)", async () => {
+    const a = api();
+    a.cortexDurchsehen.mockResolvedValueOnce({
+      dateien: [{ kennung: "id-00_Inbox/Skript.pdf", pfad: "00_Inbox/Skript.pdf", art: "skript" }],
+      angaben: {
+        art: "fach",
+        hauptskriptum: "id-00_Inbox/Skript.pdf",
+        relevant: ["id-00_Inbox/Skript.pdf"],
+        altpruefungen: [],
+      },
+      gespeichert: false,
+      hinweise: [],
+      andere_cortexe: ["T3"],
+    });
+    await render(a);
+    const eintraege = (m: HTMLElement) => [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    await klick(eintraege(await rechtsklick("00_Inbox")).find((b) => b.textContent?.includes("Zum Cortex machen"))!);
+    const fenster = () => document.querySelector<HTMLElement>("[aria-label='Cortex einrichten: 00_Inbox']")!;
+    const weiter = () => [...fenster().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Weiter" || b.textContent === "Cortex anlegen")!;
+    await klick(weiter());
+    const tippe = async (placeholder: string, text: string) => {
+      const feld = fenster().querySelector<HTMLInputElement>(`input[placeholder*="${placeholder}"]`)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, text);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await tippe("viel Rechnen", "Rechnungen + Verständnisfragen");
+    await tippe("Mathe 1", "Mathe 1-2 sicher");
+    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=checkbox]")].find((b) => b.textContent === "T3")!);
+    await klick(weiter());
+    await klick(weiter());
+    await klick(weiter());
+    expect(a.cortexEinrichten).toHaveBeenCalledWith("a", "00_Inbox", {
+      art: "fach",
+      hauptskriptum: "id-00_Inbox/Skript.pdf",
+      pruefungsstil: "Rechnungen + Verständnisfragen",
+      vorwissen: "Mathe 1-2 sicher",
+      verknuepft: ["T3"],
+      relevant: ["id-00_Inbox/Skript.pdf"],
+      altpruefungen: [],
+    });
   });
 
   it("renames a file from its right-click menu, in place in the tree (NO4)", async () => {

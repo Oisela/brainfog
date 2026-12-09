@@ -336,3 +336,93 @@ fn the_vault_root_is_cut_from_error_texts_with_either_separator() {
     let t = super::ohne_wurzel("/home/x/vault/T3/pruefungen: denied", unix);
     assert_eq!(t, "T3/pruefungen: denied");
 }
+
+/// CX1: onboarding stores exam style, prior knowledge, and linked Cortices, drops exam style on
+/// projects, strips self-links, and forwards everything plus persistent learning rules to the tutor.
+#[test]
+fn onboarding_fields_linked_cortices_and_learning_rules_flow_to_tutor() {
+    let (_d, _dr, v, vault) = geraet();
+    dateien::schalter_setzen(&v, vault, "Andere", Schalter::Cortex, true).unwrap();
+
+    let stand = onboarding_stand(&v, vault, "T3").unwrap();
+    assert!(!stand.eingerichtet);
+    assert_eq!(stand.andere_cortexe, vec!["Andere".to_string()]);
+    assert!(stand.offen.contains(&"pruefungsstil"));
+    assert!(stand.offen.contains(&"vorwissen"));
+    assert!(stand.offen.contains(&"verknuepft"));
+
+    let mut a = durchsehen(&v, vault, "T3").unwrap().angaben;
+    a.pruefungsstil = Some("Rechnungen + kurze Verständnisfragen".into());
+    a.vorwissen = Some("Mathe 1-2 sicher, Tensorrechnung unsicher".into());
+    a.verknuepft = vec!["Andere".into(), "T3".into(), "Andere".into()];
+    let c = einrichten(&v, vault, "T3", a).unwrap();
+    assert_eq!(
+        c.angaben.pruefungsstil.as_deref(),
+        Some("Rechnungen + kurze Verständnisfragen")
+    );
+    assert_eq!(
+        c.angaben.vorwissen.as_deref(),
+        Some("Mathe 1-2 sicher, Tensorrechnung unsicher")
+    );
+    assert_eq!(c.angaben.verknuepft, vec!["Andere".to_string()]);
+
+    let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+    crate::lehrhinweise::regel_speichern(
+        &v,
+        "T3",
+        "Erklär mir erst die Symbole.",
+        Some("chat"),
+        jetzt,
+    )
+    .unwrap();
+
+    let stand_nachher = onboarding_stand(&v, vault, "T3").unwrap();
+    assert!(stand_nachher.eingerichtet);
+    assert!(stand_nachher.offen.is_empty(), "{:?}", stand_nachher.offen);
+    assert_eq!(stand_nachher.lernregeln_anzahl, 1);
+
+    let t = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(
+        t.contains("Prüfungsstil: Rechnungen + kurze Verständnisfragen."),
+        "{t}"
+    );
+    assert!(
+        t.contains("Vorwissen: Mathe 1-2 sicher, Tensorrechnung unsicher."),
+        "{t}"
+    );
+    assert!(t.contains("Verknüpfte Cortices: Andere."), "{t}");
+    assert!(t.contains("Erklär mir erst die Symbole."), "{t}");
+
+    // Persistent learning rules also work for a Cortex name that has not run `einrichten` yet.
+    crate::lehrhinweise::regel_speichern(&v, "OhneDatei", "Immer Vergleich zeigen.", None, jetzt)
+        .unwrap();
+    let nur_regeln = fuer_tutor_nach_name(&v, "OhneDatei").unwrap().unwrap();
+    assert!(
+        nur_regeln.contains("Immer Vergleich zeigen."),
+        "{nur_regeln}"
+    );
+
+    // A linked Cortex with a slash is refused; a project drops exam style but keeps prior knowledge.
+    let kaputt = Angaben {
+        verknuepft: vec!["A/B".into()],
+        ..Angaben::default()
+    };
+    assert!(einrichten(&v, vault, "T3", kaputt).is_err());
+    let projekt = einrichten(
+        &v,
+        vault,
+        "T3",
+        Angaben {
+            art: "projekt".into(),
+            pruefungsstil: Some("muss weg".into()),
+            vorwissen: Some("Rust Grundlagen".into()),
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(projekt.angaben.pruefungsstil, None);
+    assert_eq!(
+        projekt.angaben.vorwissen.as_deref(),
+        Some("Rust Grundlagen")
+    );
+}

@@ -76,14 +76,10 @@ pub struct MessZeile {
     pub t: String,
 }
 
-/// The rule of NO7: a lesson always measures first; an exercise only when he chose the theory
-/// first or the topic has gaps.
-pub fn noetig(was: Was, theorie_zuerst: bool, luecken: bool) -> bool {
-    match was {
-        Was::Lektion => true,
-        Was::Uebung => theorie_zuerst || luecken,
-        Was::Frage => false,
-    }
+/// The rule of NO7: lessons and exercises always measure prior knowledge first so the tutor can
+/// build directly on what already sits.
+pub fn noetig(was: Was, _theorie_zuerst: bool, _luecken: bool) -> bool {
+    matches!(was, Was::Lektion | Was::Uebung)
 }
 
 /// Fallback prior-knowledge check when no Cortex or no checkable cards/tasks exist yet (LK8).

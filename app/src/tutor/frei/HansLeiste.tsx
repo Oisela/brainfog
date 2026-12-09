@@ -6,7 +6,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useKartenPlatz } from "../../brett/kontrollkarte";
 import { chat, type ChatStand } from "../../brett/chat";
 import { Text } from "../../brett/karten";
-import { halteBrett, planDran, starteBrett, wegBefehl } from "../../brett/lektion";
+import { abspiel, halteBrett, planDran, starteBrett, wegBefehl } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { abonniereStift, hatNeueStriche, merkeStricheGesendet, stiftVorbereiten } from "../../brett/stift-bild";
 import { WEITER_BLOCK } from "../../brett/stand";
@@ -341,9 +341,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
 
   const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu });
   ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu };
+  /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
+  function unterbrichWiedergabe() {
+    const akt = chat.zustand();
+    if ((akt.spielt || abspiel.laeuft()) && !akt.angehalten) chat.setze({ angehalten: true });
+    if (akt.stimme === "spricht" || leiste.zustand().pausiert) leiste.schweige();
+  }
   function sendeFrei(text: string, kennung?: string) {
     if (ref.current.dateienSpalteZu) klappeSpalte(false);
-    if (!freiSteuerung.laeuft() && ref.current.bereit) chat.setze({ angehalten: false });
+    if (!freiSteuerung.laeuft() && ref.current.bereit && !chat.zustand().spielt) chat.setze({ angehalten: false });
     const stift = stiftVorbereiten();
     const k = ref.current.kontext(stift?.daten ?? null);
     return freiSteuerung.frage(text, kennung ? { ...k, bezug: kennung } : k).then((ok) => {
@@ -475,6 +481,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     const t = eingabe;
     // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3).
     if (!t.trim() && !neueStriche) return chat.zustand().weiter?.los();
+    unterbrichWiedergabe();
     setEingabe("");
     window.clearTimeout(antwortTimer.current);
     setHinweis(null);
@@ -836,16 +843,27 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 autoComplete="off"
                 placeholder={platzhalter(ansicht, bereit, !!ansatzBrett)}
                 onChange={(e) => {
-                  setEingabe(e.target.value);
+                  const neu = e.target.value;
+                  setEingabe(neu);
                   setWahl(0);
                   setHinweis(null);
                   sprachAufnahme.vergissFehler();
+                  if (neu.trim()) unterbrichWiedergabe();
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    if (!e.repeat) senden.current?.click();
+                    if (gewaehlt >= 0 || eingabe.trim() || neueStriche || weiterDran) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!e.repeat) {
+                        if (weiterDran) {
+                          if (weiterDran.frei) weiterDran.los(true);
+                        } else {
+                          senden.current?.click();
+                        }
+                      }
+                    }
                   } else if (liste.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
                     e.preventDefault();
                     setWahl((gewaehlt + (e.key === "ArrowDown" ? 1 : -1) + liste.length) % liste.length);

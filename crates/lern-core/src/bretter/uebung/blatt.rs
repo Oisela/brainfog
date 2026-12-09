@@ -148,12 +148,12 @@ pub(super) fn kachel_legen(
         }
         if let Some(nr) = nr {
             m.insert("aufgabe".into(), json!(nr));
-            let nr_u32 = nr.parse::<u32>().ok();
+            let nr_u32 = super::aufgabe_zahl(&nr);
             let schritt = lauf.as_ref().and_then(|l| {
                 nr_u32.and_then(|n| {
                     l.schritte
                         .iter()
-                        .find(|s| super::zahlen(&s.titel).first().copied() == Some(n))
+                        .find(|s| super::aufgabe_zahl(&s.titel) == Some(n))
                 })
             });
             let titel = schritt

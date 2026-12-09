@@ -36,8 +36,12 @@ export function wegPlaetze(welt: HTMLElement | null): Kiste[] {
 export function beobachteWeg(welt: HTMLElement, raum: HTMLElement): () => void {
   if (typeof IntersectionObserver === "undefined") return () => {};
   // A margin of half a screen: a tile is drawn again before it comes into view.
+  // Loading tiles (`aria-busy="true"`) stay visible so scrolling away never hides them (AB1).
   const io = new IntersectionObserver(
-    (eintraege) => eintraege.forEach((e) => e.target.toggleAttribute("data-weg", !e.isIntersecting)),
+    (eintraege) =>
+      eintraege.forEach((e) =>
+        e.target.toggleAttribute("data-weg", !e.isIntersecting && e.target.getAttribute("aria-busy") !== "true"),
+      ),
     { root: raum, rootMargin: "50%" },
   );
   welt.querySelectorAll(".brett-el:not(.brett-karte)").forEach((el) => io.observe(el));
