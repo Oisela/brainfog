@@ -7,12 +7,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::protokoll::{self, ThemaTreffer, ORDNER};
-use super::{schreibe, zeile, Was};
+use super::{zeile, Was};
 use crate::abdeckung::AbdeckungVerweis;
 use crate::bretter::plan::LektionWunsch;
 use crate::bretter::uebung::UebungWunsch;
@@ -225,9 +225,18 @@ pub fn abgeben(
         ));
     }
     let r = einstufung::pruefen(vault, thema, antworten, jetzt)?;
-    for z in zeilen {
-        schreibe(vault, zeile(z), jetzt)?;
-    }
+    // One append for all: a crash midway must not leave half a measurement.
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    let t = jetzt.to_rfc3339_opts(SecondsFormat::Millis, false);
+    let zeilen = zeilen
+        .into_iter()
+        .map(|z| {
+            let mut z = zeile(z);
+            z.insert("t".into(), t.clone().into());
+            z
+        })
+        .collect();
+    log::append_many(&vault.path(ORDNER), &geraet, zeilen)?;
     let verweis = |id: Id, titel: &str| AbdeckungVerweis {
         id: id.to_string(),
         titel: titel.to_string(),

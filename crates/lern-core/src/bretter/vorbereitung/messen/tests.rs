@@ -32,6 +32,13 @@ fn welt() -> Welt {
     let f = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
     let fach = f.id().unwrap();
     let ordner = f.path.parent().unwrap().to_path_buf();
+    // The Cortex of the subject, so a wish can name the topic.
+    let text = fs::read_to_string(&f.path).unwrap();
+    fs::write(
+        &f.path,
+        text.replacen("---\n", "---\ncortex: 19-Optik\n", 1),
+    )
+    .unwrap();
     let thema = objekte::create(&v, Typ::Thema, "Linsen", Some(fach))
         .unwrap()
         .id()
@@ -215,4 +222,31 @@ fn the_latest_run_counts_and_a_refused_answer_writes_nothing() {
     let (fehlt, sitzt) = nachgeprueft(&w.v, &w.thema).unwrap().unwrap();
     assert!(fehlt.is_empty());
     assert_eq!(sitzt, fa.knoten);
+}
+
+#[test]
+fn a_lesson_wish_measures_and_only_then_the_order_says_so() {
+    let w = welt();
+    let wunsch = json!({"cortex": "19-Optik", "was": "Linsen", "stil": {"sprache": "einfach", "naehe": "genau", "genauigkeit": "normal"}});
+    let m = fuer(&w.v, Was::Lektion, &wunsch, jetzt()).unwrap().unwrap();
+    assert_eq!(m.thema.id, w.thema);
+    let t = crate::lehrhinweise::vorwissen(&w.v, jetzt(), Some("19-Optik"), "Linsen").unwrap();
+    assert!(t.contains(crate::lehrhinweise::MESSEN_SATZ), "{t}");
+}
+
+#[test]
+fn one_hand_in_is_one_append() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let antworten: Vec<_> = m.fragen.iter().map(|f| gewaehlt(&f.id, 1)).collect();
+    abgeben(&w.v, &Id::new().to_string(), &w.thema, &antworten, jetzt()).unwrap();
+    // One file of this device holds both lines, written together.
+    let mit: Vec<String> = fs::read_dir(w.v.path(ORDNER))
+        .unwrap()
+        .flatten()
+        .filter_map(|d| fs::read_to_string(d.path()).ok())
+        .filter(|t| t.contains(MESSUNG))
+        .collect();
+    assert_eq!(mit.len(), 1);
+    assert_eq!(mit[0].lines().filter(|l| l.contains(MESSUNG)).count(), 2);
 }
