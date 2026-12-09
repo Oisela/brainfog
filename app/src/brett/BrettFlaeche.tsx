@@ -11,7 +11,7 @@ import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
-import { abspiel, aktuelleAufgabeNr, plan } from "./lektion";
+import { abspiel, aktuelleAufgabeNr, lektionFenster, plan } from "./lektion";
 import { inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
@@ -1108,10 +1108,19 @@ export function BrettFlaeche({
         {
           name: "Hinzufügen",
           zeilen: [
+            { name: "Text einfügen", symbol: "text", aus: !aendern, tu: () => setEntwurf({ x, y }) },
+            { name: "Formel einfügen", symbol: "formel", aus: !aendern, tu: () => setEntwurf({ x, y, formel: true }) },
             { name: "Karte hinzufügen", symbol: "plus", aus: !aendern || !stand.cortex, titel: stand.cortex ? undefined : "Nur auf einem Whiteboard mit Cortex", tu: () => karteHier(x, y) },
-            { name: "Notiz aus Cortex hinzufügen", symbol: "notizen", aus: !aendern, tu: suche("notiz", "Notiz aus Cortex") },
-            { name: "Medien aus Cortex hinzufügen", symbol: "anhang", aus: !aendern, tu: suche("medien", "Medien aus Cortex") },
+            { name: "Notiz / MD-Datei hinzufügen", symbol: "notizen", aus: !aendern, tu: suche("notiz", "Notiz / MD-Datei") },
+            { name: "PDF / Bild hinzufügen", symbol: "anhang", aus: !aendern, tu: suche("medien", "PDF / Bild") },
             { name: "Gruppe erstellen", symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
+          ],
+        },
+        {
+          name: "Starten",
+          zeilen: [
+            { name: "Lektion erstellen", symbol: "buch", tu: () => void lektionFenster.oeffne({ cortex: stand.cortex }) },
+            { name: "Übung erstellen", symbol: "aufgaben", tu: () => void lektionFenster.oeffne({ uebung: true, cortex: stand.cortex }) },
           ],
         },
         {

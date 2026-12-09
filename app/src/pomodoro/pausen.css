@@ -175,11 +175,10 @@
   border-radius: 50%;
   background: var(--accent);
 }
+/* Portalled to document.body so .kopfzeile's stacking context never places it behind the tutor bar. */
 .timer-feld {
-  position: absolute;
-  top: calc(100% + var(--s2));
-  right: 0;
-  z-index: var(--z-schwebend);
+  position: fixed;
+  z-index: calc(var(--z-schwebend) + 5);
   width: 248px;
   display: flex;
   flex-direction: column;

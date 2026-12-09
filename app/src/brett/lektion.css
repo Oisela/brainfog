@@ -83,6 +83,7 @@
 .lektion-seite {
   flex: 1;
   min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -213,6 +214,8 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
+  padding: 0 var(--s1);
+  overflow: hidden;
   animation: lektion-schritt-kommt 0.25s ease-out;
 }
 .lektion-schritt.laeuft {
@@ -301,6 +304,7 @@
   left: 0;
   right: 0;
   top: calc(-1 * var(--plan-h));
+  z-index: var(--z-leiste);
   /* Fixed, not var(--plan-h): the measured height must be free to shrink again (wider window). */
   min-height: 2.75rem;
   box-sizing: border-box;
@@ -339,10 +343,106 @@
   white-space: nowrap;
 }
 .plan-schritte {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
+}
+.plan-menue {
+  position: absolute;
+  top: calc(100% + var(--s2));
+  left: 0;
+  z-index: var(--z-schwebend);
+  min-width: 15rem;
+  max-width: 24rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  box-shadow: var(--schatten-mittel);
+}
+.plan-menue-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.plan-menue-zeile,
+.plan-menue-teil,
+.plan-menue-ab {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 0;
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-s);
+  text-align: left;
+  cursor: pointer;
+}
+.plan-menue-zeile:hover,
+.plan-menue-teil:hover {
+  background: var(--faint);
+}
+.plan-menue-zeile.aktuell,
+.plan-menue-teil.aktuell {
+  background: var(--s, var(--accent-soft));
+  font-weight: 600;
+}
+.plan-menue-nr {
+  flex: none;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--c, var(--rule));
+  color: var(--c, var(--muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.plan-menue-zeile.besucht .plan-menue-nr {
+  background: var(--c);
+  color: var(--on-accent);
+}
+.plan-menue-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-menue-teile {
+  display: flex;
+  flex-direction: column;
+  padding-left: var(--s5);
+}
+.plan-menue-teil {
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+.plan-menue-teil.aktuell {
+  color: var(--ink);
+}
+.plan-menue-ab {
+  margin-top: var(--s1);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  color: var(--err);
+}
+.plan-menue-ab:hover {
+  text-decoration: underline;
 }
 .plan-schritt {
   box-sizing: border-box;
@@ -441,15 +541,61 @@ button.plan-schritt:hover {
   padding-left: var(--s5);
 }
 /* Issue 1337: chapters or pages of a chosen PDF, right under its line. */
+.dialog.lektion-fenster:has(.lektion-kapitelwahl) {
+  width: min(760px, calc(100vw - 2 * var(--s6)));
+}
 .lektion-kapitelwahl {
   margin: 0 0 var(--s2) var(--s4);
+}
+.lektion-kapitel-rumpf {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s4);
+}
+.lektion-kapitel-links {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.lektion-kapitel-rechts {
+  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
 }
 .lektion-kapitel {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 14rem;
+  max-height: 18rem;
   overflow-y: auto;
+}
+.lektion-kapitel-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.lektion-kapitel-zeile > .lektion-quelle {
+  flex: 1;
+  min-width: 0;
+}
+.lektion-kapitel-klapp,
+.lektion-kapitel-platz {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.lektion-kapitel-klapp {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.lektion-kapitel-klapp:hover {
+  color: var(--ink);
 }
 .lektion-seiten {
   display: flex;
@@ -461,6 +607,17 @@ button.plan-schritt:hover {
 }
 .lektion-seiten input {
   width: 4.5rem;
+}
+.lektion-modell-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+}
+.lektion-modell-zeile > select:first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 /* QE1: on „Seiten“ each PDF under its name, its chapters beside a small page preview. */
 .lektion-pdf + .lektion-pdf {

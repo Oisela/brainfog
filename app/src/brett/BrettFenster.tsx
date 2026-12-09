@@ -7,6 +7,7 @@ import { chat } from "./chat";
 import { AbgehaktKontext } from "./karten";
 import { plan } from "./lektion";
 import { zeigeBlockQuelle } from "./pdf-leiste";
+import { tutorBrett } from "./seite";
 import { werkzeug } from "./werkzeug";
 import type { Block } from "../../../typen/Block";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -82,15 +83,20 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
   useEffect(() => {
     void werkzeug.lade(id);
   }, [id]);
-  // The right sidebar follows the running block's source (PDF page or Markdown note, 0.7, Z3-A, point 4).
+  // The right sidebar follows the running block's source only when explicitly in free mode;
+  // in lessons and exercises it must not auto-open and crush the whiteboard.
   const gezeigteQuelle = useRef<string | null>(null);
   useEffect(() => {
     if (!lage?.block || lage.bestaetigt || !lage.block.quelle || gezeigteQuelle.current === lage.block.id) return;
     gezeigteQuelle.current = lage.block.id;
-    // NO9c: in an exercise the script PDF lives as its own column on the whiteboard, not in the right sidebar.
-    if (plan.stand(id)?.ablauf === "uebung") return;
+    const ablauf = plan.stand(id)?.ablauf;
+    if (ablauf === "uebung" || ablauf === "lektion") return;
     void zeigeBlockQuelle(lage.block.quelle);
   }, [lage?.block?.id, lage?.bestaetigt]);
+  // A deleted board still referenced as open clears back to the empty plane instead of a red ID error.
+  useEffect(() => {
+    if (fehler && /Kein Brett mit der ID/i.test(fehler)) tutorBrett.setze(null);
+  }, [fehler]);
   // "Aufräumen" (0.7, A6): the mind map is a view of this board. What is laid meanwhile joins it,
   // and leaving the board ends it.
   const map = useSyncExternalStore(mindmap.abonniere, mindmap.zustand);

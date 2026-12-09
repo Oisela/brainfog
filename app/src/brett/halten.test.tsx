@@ -335,11 +335,13 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
       expect(chip()?.textContent).toBe("Tutor bereitet vor");
       expect(chip()?.title).toBe("Du kannst weggehen, ich sage Bescheid");
       await act(async () => halten.ende(1));
-      expect(chip()?.textContent).toBe("Nächste Kachel bereit");
+      expect(chip()?.querySelector('[role="status"]')?.textContent).toBe("Nächste Kachel bereit");
       expect(chip()?.dataset.art).toBe("bereit");
-      await act(async () => chip()!.click());
+      await act(async () => chip()!.querySelector<HTMLButtonElement>("button")!.click());
       expect(waehle).toHaveBeenCalledWith("tutor");
       expect(halten.nimmZeigen()).toBe(true);
+      await act(async () => chip()!.querySelector<HTMLButtonElement>('[aria-label="Wegnehmen"]')!.click());
+      expect(chip()).toBeNull();
     });
   });
 });

@@ -547,7 +547,7 @@ export function PdfFenster({
     if (!el) return;
     let rest = 0;
     const beimRad = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey || el.closest(".brett-pdf:not(.aktiv)")) return;
       e.preventDefault();
       const r = radSchritte(rest, e.deltaY, e.deltaMode);
       rest = r.rest;

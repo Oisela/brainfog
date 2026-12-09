@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
+import { halteBrett } from "../brett/lektion";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -29,16 +30,32 @@ const ZU_KEY = "lern.reiter.zu";
  * newest first, one click opens it again; at the bottom feedback and the workshop places.
  */
 export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (id: AnsichtId) => void }) {
+  const offen = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
   useEffect(() => {
     let aus = false;
+    // Show a newly started board at the top right away, before the async reload finishes.
+    if (offen) {
+      setVerlauf((alt) => {
+        const rest = alt.filter((w) => w.id !== offen.brett);
+        const schon = alt.find((w) => w.id === offen.brett);
+        return [{ id: offen.brett, titel: offen.titel, zuletzt: new Date().toISOString(), cortex: schon?.cortex ?? "" }, ...rest];
+      });
+    }
     whiteboardsListe()
-      .then((l) => aus || setVerlauf([...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt))))
+      .then((l) => {
+        if (aus) return;
+        const sortiert = [...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
+        if (offen && !sortiert.some((w) => w.id === offen.brett)) {
+          sortiert.unshift({ id: offen.brett, titel: offen.titel, zuletzt: new Date().toISOString(), cortex: "" });
+        }
+        setVerlauf(sortiert);
+      })
       .catch(() => {});
     return () => {
       aus = true;
     };
-  }, [aktiv]);
+  }, [aktiv, offen?.brett, offen?.titel]);
   // Pins and the sorting are his arrangement of the rail: settings, not vault content.
   const [, neu] = useState(0);
   const merke = (key: string, wert: string) => {
@@ -161,6 +178,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                       setMenue({ w, x: e.clientX, y: e.clientY });
                     }}
                     onClick={() => {
+                      halteBrett(w.id);
                       tutorBrett.setze({ art: "brett", brett: w.id, titel: w.titel });
                       onWaehle("tutor");
                     }}
@@ -190,6 +208,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
             type="button"
             role="menuitem"
             onClick={() => {
+              halteBrett(menue.w.id);
               tutorBrett.setze({ art: "brett", brett: menue.w.id, titel: menue.w.titel });
               onWaehle("tutor");
               setMenue(null);

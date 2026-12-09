@@ -631,17 +631,17 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }
     const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
-    const ohne = d.cortex ? undefined : "Erst in einen Cortex legen";
+    const fehlt = d.da ? undefined : "Diese Datei ist noch nicht auf diesem Gerät";
     return (
       <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${nameVon(d.pfad)}`} style={{ left: x, top: y }}>
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
           <SymbolBild name="oeffnen" /> Öffnen
         </button>
         <hr />
-        <button type="button" role="menuitem" disabled={!d.cortex} title={ohne} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung }); geheZu("tutor"); })}>
+        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); geheZu("tutor"); })}>
           <SymbolBild name="buch" /> Lektion erstellen
         </button>
-        <button type="button" role="menuitem" disabled={!d.cortex} title={ohne} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, uebung: true }); geheZu("tutor"); })}>
+        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); geheZu("tutor"); })}>
           <SymbolBild name="aufgaben" /> Übung erstellen
         </button>
         {d.art && d.art in ARTEN && (

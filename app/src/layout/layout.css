@@ -148,6 +148,11 @@
   color: var(--sheet);
   font-weight: 700;
 }
+.kopf-lauf[data-art="bereit"] > .kopf-knopf {
+  color: inherit;
+  padding: 0 var(--s1);
+  gap: var(--s1);
+}
 .kopf-lauf[data-art="wartet"] {
   border-color: var(--due);
   background: var(--sheet);
