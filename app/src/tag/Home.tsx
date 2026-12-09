@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
 import { Balken } from "../design/Tinte";
@@ -74,7 +75,10 @@ function FristenKalender({
   alleFristen,
   auswahlTag,
   onWaehle,
+  alle = false,
 }: {
+  /** Every day can be pressed (8. 12.), an empty one to put a deadline on it. */
+  alle?: boolean;
   lerntag: string;
   alleFristen: readonly Frist[];
   auswahlTag: string | null;
@@ -173,18 +177,18 @@ function FristenKalender({
           ]
             .filter(Boolean)
             .join(" ");
-          return treffer.length > 0 ? (
+          return treffer.length > 0 || alle ? (
             <button
               key={tag}
               type="button"
               className={klassen}
               title={titel}
               aria-pressed={istGewaehlt}
-              aria-label={`${d.getDate()}. ${d.getMonth() + 1}.: ${titel}`}
+              aria-label={`${d.getDate()}. ${d.getMonth() + 1}.${titel ? `: ${titel}` : ""}`}
               onClick={() => onWaehle(istGewaehlt ? null : tag)}
             >
               <span>{i + 1}</span>
-              <i className="home-kal-punkt" aria-hidden="true" />
+              {treffer.length > 0 && <i className="home-kal-punkt" aria-hidden="true" />}
             </button>
           ) : (
             <span key={tag} className={klassen}>
@@ -341,12 +345,22 @@ function WocheBlock({
   const name = w.titel ?? wochenName(w.ab, seite.tag);
   return (
     <section className={`home-woche${nurKette ? " home-woche-kette" : jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
+      {nurKette && <HomeGruss />}
       <header className="home-woche-kopf">
         <h2>{name}</h2>
-        <span className="klein gedaempft">
-          {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
-          {besonders ? ` · ${besonders}` : ""}
-        </span>
+        {nurKette ? (
+          // The numbers of the week as small labels, not one grey sentence (8. 12.).
+          <span className="home-schilder">
+            {[wochenText(w.ab), `${zahl(lerntage)} ${lerntage === 1 ? "Lerntag" : "Lerntage"}`, ...(besonders ? besonders.split(" · ") : [])].map((t) => (
+              <span key={t}>{t}</span>
+            ))}
+          </span>
+        ) : (
+          <span className="klein gedaempft">
+            {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
+            {besonders ? ` · ${besonders}` : ""}
+          </span>
+        )}
         {kopf}
       </header>
       {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={hier} info={info} />}
@@ -397,6 +411,43 @@ function WocheBlock({
 }
 
 /** ISO calendar week of a day. */
+const SPRUECHE: [number, string[]][] = [
+  [5, ["Guten Morgen. Die Photonen sind seit acht Minuten unterwegs zu dir.", "Früh dran. Noch ist deine Wellenfunktion nicht kollabiert.", "Morgen. Die Entropie hat schon angefangen, ohne dich."]],
+  [11, ["Mahlzeit. Energie bleibt erhalten, also iss etwas.", "Mittag. Die Sonne verliert gerade vier Millionen Tonnen pro Sekunde und macht trotzdem weiter.", "Halbzeit. Auch ein Pendel kehrt hier um."]],
+  [14, ["Nachmittag. Schrödingers Übungsblatt: gelöst und ungelöst zugleich.", "Trägheit ist ein Naturgesetz, keine Ausrede.", "Ein Neutrino ist gerade durch dich durchgeflogen und hat nichts gemerkt."]],
+  [18, ["Guten Abend. Das Licht der Sterne ist alt, es hat trotzdem hergefunden.", "Abend. Bei Rotverschiebung gilt: Je später, desto weiter weg ist der Feierabend.", "Die Raumzeit krümmt sich. Du darfst sitzen bleiben."]],
+  [22, ["Spät geworden. Das Universum dehnt sich aus, die Frist nicht.", "Nachtschicht. Schwarze Löcher haben auch keine Öffnungszeiten.", "Dunkel draußen. Zu 95 Prozent ist das Universum es sowieso."]],
+];
+
+/**
+ * A line for the time of day (8. 12.), written out letter by letter with a cursor the
+ * first time he comes to Home; the line stays centred while it grows. After that it just stands.
+ */
+let grussGetippt = false;
+function HomeGruss() {
+  const [spruch] = useState(() => {
+    const h = new Date().getHours();
+    const liste = (h < 5 ? SPRUECHE[4] : [...SPRUECHE].reverse().find(([ab]) => h >= ab)!)[1];
+    return liste[new Date().getDate() % liste.length];
+  });
+  // Once per start of the app (a module flag, so „Neu starten“ writes it again); a click replays it.
+  const [n, setN] = useState(() => (grussGetippt ? spruch.length : 0));
+  useEffect(() => {
+    if (n >= spruch.length) return void (grussGetippt = true);
+    const t = window.setTimeout(() => setN(n + 1), 45);
+    return () => window.clearTimeout(t);
+  }, [n, spruch]);
+  return (
+    <p className="home-gruss" aria-label={spruch} data-fertig={n >= spruch.length ? "" : undefined} title="Nochmal schreiben" onClick={() => setN(0)}>
+      {/* One inline run, so text and cursor are centred together as the line grows. */}
+      <span aria-hidden="true">
+        {spruch.slice(0, n)}
+        <i className="home-gruss-zeiger" />
+      </span>
+    </p>
+  );
+}
+
 export function kwNr(tag: string): number {
   const d = datum(tag);
   d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
@@ -458,6 +509,8 @@ export function HomeHeute({
   const [fristTag, setFristTag] = useState<string | null>(null);
   // The week he stepped into from the line of all weeks (7. 12.); null shows that line.
   const [kw, setKw] = useState<string | null>(null);
+  const [kwPlatz, setKwPlatz] = useState<HTMLElement | null>(null);
+  useEffect(() => setKwPlatz(document.getElementById("home-kw-platz")), []);
 
   useEffect(() => {
     let aktuell = true;
@@ -524,7 +577,6 @@ export function HomeHeute({
   const wochen = seite?.plan?.wochen ?? [];
   const endeVon = (w: Woche) => iso(plus(datum(w.ab), 6));
   const kommend = seite ? wochen.filter((w) => endeVon(w) >= seite.tag) : [];
-  const frueher = seite ? wochen.filter((w) => endeVon(w) < seite.tag) : [];
   const pausiert = seite?.fortschritt?.pausierte_faecher ?? [];
   // Every subject of the plan gets one column, in the order of the Cortex overview.
   const spalten = [...new Set(wochen.flatMap((w) => w.faecher.map((f) => f.fach)))]
@@ -577,28 +629,6 @@ export function HomeHeute({
               {fehler}
             </p>
           )}
-          {!(ansicht === "woche" && kommend.length > 0) && ausserdem.length > 0 && (
-            <section className="home-ausserdem" aria-label="Heute außerdem">
-              <span className="klein gedaempft">Heute außerdem</span>
-              <ul className="home-liste">
-                {ausserdem.map((p) => (
-                  <li key={p.id} className={p.erledigt ? "fertig" : undefined}>
-                    <input
-                      type="checkbox"
-                      aria-label={`${p.titel} abhaken`}
-                      checked={p.erledigt}
-                      disabled={p.erledigt || !p.abhakbar}
-                      onChange={() => void abhaken(p.id)}
-                    />
-                    <button type="button" className="verweis" onClick={() => void oeffnePunkt(p.id)}>
-                      <FachMarke faecher={faecher} id={p.fach} ersatz={p.fach_titel} />
-                      {p.titel}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
           {planFehler ? (
             <p className="fehler" role="alert">
               Der Plan konnte nicht gelesen werden: {planFehler}
@@ -622,7 +652,7 @@ export function HomeHeute({
               {kommend.length === 0 ? (
                 <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>
               ) : ansicht === "woche" ? (
-                wocheBlock(kommend[0], 0, true)
+                wocheBlock(wochen.find((w) => w.ab === kw) || kommend[0], 0, true)
               ) : wochen.some((w) => w.ab === kw) ? (
                 <>
                   <button type="button" className="verweis" onClick={() => setKw(null)}>
@@ -632,23 +662,8 @@ export function HomeHeute({
                 </>
               ) : (
                 <>
-                  <div className="home-jahr-kopf">
-                    <h2>Jahresplanung · Kalenderwochen</h2>
-                    <p className="klein gedaempft">Grobplanung über alle Wochen bis zu den Prüfungen: grau bis erledigt, danach farbig.</p>
-                  </div>
+                  {/* The year: the line of all weeks, like the week (8. 12.). */}
                   <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" />
-                  <details className="home-alle">
-                    <summary className="klein gedaempft">Als Liste</summary>
-                    {kommend.map((w, i) => wocheBlock(w, i))}
-                    {frueher.length > 0 && (
-                      <details className="home-frueher">
-                        <summary className="klein gedaempft">
-                          Frühere Wochen ({frueher.length})
-                        </summary>
-                        {[...frueher].reverse().map((w) => wocheBlock(w, -1))}
-                      </details>
-                    )}
-                  </details>
                 </>
               )}
             </div>
@@ -668,6 +683,7 @@ export function HomeHeute({
               alleFristen={heute.fristen}
               auswahlTag={fristTag}
               onWaehle={setFristTag}
+              alle
             />
 
             {fristTag && gewaehlteFristen.length > 0 ? (
@@ -732,6 +748,8 @@ export function HomeHeute({
             )}
 
             <FristNeu
+              key={fristTag ?? ""}
+              tag={fristTag ?? undefined}
               faecher={faecher}
               lerntag={heute.lerntag}
               onAngelegt={async (bis) => {
@@ -787,6 +805,19 @@ export function HomeHeute({
         </div>
       </div>
 
+      {/* The week to look at, picked in the head beside the date (8. 12.). */}
+      {kwPlatz &&
+        wochen.length > 0 &&
+        createPortal(
+          <select className="home-kw-wahl" aria-label="Kalenderwoche wählen" value={kw ?? kommend[0]?.ab ?? ""} onChange={(e) => setKw(e.target.value === kommend[0]?.ab ? null : e.target.value)}>
+            {wochen.map((w) => (
+              <option key={w.ab} value={w.ab}>
+                KW {kwNr(w.ab)} · {wochenText(w.ab)}
+              </option>
+            ))}
+          </select>,
+          kwPlatz,
+        )}
       <UebungenWiederholen />
 
       <p className="klein gedaempft home-tiefer">
@@ -809,13 +840,16 @@ export function FristNeu({
   lerntag,
   onAngelegt,
   fachVorgabe = "",
+  tag,
 }: {
+  /** The day picked in the calendar: the form stands open and the deadline falls on it. */
+  tag?: string;
   faecher: readonly FachZeile[];
   lerntag: string;
   onAngelegt: (bis?: string) => Promise<void>;
   fachVorgabe?: string;
 }) {
-  const [offen, setOffen] = useState(false);
+  const [offen, setOffen] = useState(Boolean(tag));
   const [eingabe, setEingabe] = useState("");
   const [fach, setFach] = useState(fachVorgabe);
   const [hinweis, setHinweis] = useState<string | null>(null);
@@ -834,7 +868,9 @@ export function FristNeu({
 
   async function absenden(e: FormEvent) {
     e.preventDefault();
-    const { text, bis } = parseTodoEingabe(eingabe, lerntag);
+    const gelesen = parseTodoEingabe(eingabe, lerntag);
+    const text = gelesen.text;
+    const bis = gelesen.bis ?? tag;
     if (!text) return;
     if (!bis) {
       setHinweis("Sag noch, bis wann, z. B. „Blatt 10 abgeben bis 12. 1.“");
@@ -859,7 +895,7 @@ export function FristNeu({
         ref={feldRef}
         data-testid="frist-eingabe"
         aria-label="Neue Frist"
-        placeholder="Blatt 10 abgeben bis 12. 1."
+        placeholder={tag ? `Was ist fällig? (${todoBisText(tag)})` : "Blatt 10 abgeben bis 12. 1."}
         value={eingabe}
         onChange={(e) => setEingabe(e.target.value)}
         disabled={speichert}

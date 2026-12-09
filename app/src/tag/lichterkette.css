@@ -264,11 +264,16 @@
   stroke-width: 4;
   stroke-dasharray: none;
 }
+/* Hover grows in place (8. 12.): a jump up read as a twitch, and the star turned around its corner. */
+.lk-licht .lk-birne {
+  transform-box: fill-box;
+  transform-origin: center;
+}
 .lk-licht:hover .lk-birne {
-  transform: translateY(-5px) scale(1.07);
+  transform: scale(1.12);
 }
 .lk-licht:active .lk-birne {
-  transform: translateY(-1px) scale(0.96);
+  transform: scale(0.96);
 }
 .lk-haken {
   fill: none;
@@ -312,4 +317,335 @@
 }
 .home-jahr-kopf h2 {
   margin: 0;
+}
+
+.lichterkette .lk-info {
+  top: auto;
+  bottom: 0;
+}
+.lichterkette .lk-legende {
+  top: auto;
+  bottom: 28px;
+}
+.lichterkette .lk-birne,
+.lichterkette .lk-stueck {
+  transition: fill 0.5s ease, stroke 0.5s ease, stroke-dashoffset 0.6s ease;
+}
+
+.lichterkette .lk-licht[data-an] .lk-birne {
+  filter: drop-shadow(0 0 8px currentColor);
+}
+
+/* 8. 12.: crisp and playful. No SVG filters (they pixelate when the
+   drawing is scaled), a halo and sparks instead; the star is whole, gold once done; a small card. */
+.lichterkette :is(.lk-birne, .lk-licht[data-an] .lk-birne) {
+  filter: none;
+}
+.lichterkette .lk-licht[data-an] .lk-birne {
+  stroke: color-mix(in srgb, currentColor 35%, transparent);
+  stroke-width: 9;
+  stroke-dasharray: none;
+  paint-order: stroke;
+}
+.lichterkette .lk-licht[data-fest] .lk-birne {
+  stroke-dasharray: none;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.lichterkette .lk-licht[data-fest][data-an] {
+  color: var(--pdf-marke);
+}
+.lichterkette .lk-licht[data-fest][data-an] .lk-birne {
+  animation: lk-dreh 0.7s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes lk-dreh {
+  from {
+    transform: scale(0.3) rotate(-140deg);
+  }
+}
+.lk-funken {
+  pointer-events: none;
+  opacity: 0;
+  animation: lk-funken 0.7s ease-out;
+}
+.lk-funken line {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+@keyframes lk-funken {
+  from {
+    opacity: 1;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5) rotate(18deg);
+  }
+}
+.lichterkette {
+  padding: var(--s5) 0 6rem;
+}
+.lichterkette .lk-karte {
+  width: 230px;
+  padding: var(--s2);
+  font-size: var(--t-sm);
+}
+.lichterkette .lk-karte-titel {
+  font-size: var(--t-sm);
+}
+.lichterkette .lk-karte button {
+  min-height: 0;
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+
+.lk-zeichen {
+  color: var(--muted);
+  pointer-events: none;
+  overflow: visible;
+}
+/* Home (8. 12.): the numbers of the week as labels, the line in the middle of its room. */
+.home-schilder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.home-schilder > span {
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.home-schilder > span:first-child {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.home-woche-kette {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: max(340px, calc(100vh - 620px));
+}
+.home-woche-kette > .home-woche-kopf {
+  justify-content: center;
+}
+/* The sign for the legend: the bottom right corner of the whole week, not of the line. */
+.home-woche-kette .lichterkette {
+  position: static;
+}
+.home-woche-kette .lk-info {
+  right: var(--s3);
+  bottom: var(--s3);
+}
+.home-woche-kette .lk-legende {
+  right: var(--s3);
+  bottom: calc(var(--s3) + 28px);
+}
+
+/* 8. 12.: a point does not grow when pressed, and its card reads like the others (bigger type). */
+.lichterkette .lk-licht:is(:hover, :active, [data-offen]) .lk-birne {
+  transform: none;
+}
+.lichterkette .lk-karte {
+  width: 290px;
+  padding: var(--s3);
+  font-size: var(--t-base, 1rem);
+}
+.lichterkette .lk-karte-titel {
+  font-size: var(--t-base, 1rem);
+}
+.lichterkette .lk-karte button {
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-sm);
+}
+
+/* 8. 12., Home in one piece: nothing scrolls as a whole, the line stays in the middle, and what a
+   point opens comes below it without pushing anything. Tabs on top, beside them date and week. */
+.home-kw-zeile {
+  display: none;
+}
+.heute-kopf {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding-top: var(--s3);
+}
+.heute-kopf > .home-reiter {
+  grid-area: 1 / 1;
+}
+.home-kw-zeile {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+.home-kw-wahl {
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+}
+.heute-kopf-zeile {
+  grid-area: 2 / 1 / 3 / 3;
+}
+.heute-kopf-zeile > div:first-child {
+  display: none;
+}
+.ansicht.heute {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.ansicht.heute :is(.home-aufbau, .home-gitter) {
+  min-height: 0;
+}
+.ansicht.heute :is(.home-links, .home-rechts) {
+  min-height: 0;
+  overflow: auto;
+}
+.lichterkette .lk-flaeche {
+  position: relative;
+}
+.lichterkette .lk-karte {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: var(--s2) 0 0;
+  animation: none;
+}
+
+/* 8. 12.: the week picker small like a label; the other tabs of Home scroll inside themselves. */
+.home-kw-wahl {
+  height: 26px;
+  min-height: 0;
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  font-weight: 400;
+}
+.ansicht.heute > :not(.heute-kopf, .home-aufbau) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 8. 12.: how far a week is, under its name. */
+.lk-marke-stand {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+/* 8. 12.: the greeting, typed with a cursor, in the middle between the top edge and the line. The
+   line itself stays in the middle: the greeting takes the room above, an empty part the same below. */
+.home-woche-kette:has(> .home-gruss) {
+  justify-content: flex-start;
+}
+.home-woche-kette:has(> .home-gruss)::after {
+  content: "";
+  flex: 1 1 0;
+}
+.home-gruss {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3em;
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.9rem;
+  text-align: center;
+  color: var(--ink);
+}
+.ansicht.heute p.home-gruss {
+  font-family: var(--serif);
+}
+.home-gruss-zeiger {
+  width: 2px;
+  height: 1.15em;
+  background: var(--accent);
+  animation: home-gruss-blink 1s steps(1) infinite;
+}
+@keyframes home-gruss-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* 8. 12.: the card hangs on its point by a short line. */
+.lichterkette .lk-karte {
+  margin: 0;
+  overflow: visible;
+}
+.lichterkette .lk-karte::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 2px;
+  height: 16px;
+  background: currentColor;
+  color: inherit;
+  border-color: inherit;
+  background: var(--rule-stark);
+}
+
+/* 8. 12.: the cursor is part of the line (centred with it, on its baseline); the card points at its
+   point with a small tip instead of a bare line. */
+.home-gruss-zeiger {
+  display: inline-block;
+  margin-left: 0.15em;
+  vertical-align: -0.18em;
+}
+.lichterkette .lk-karte::before {
+  left: calc(50% - 7px);
+  bottom: calc(100% - 6px);
+  width: 12px;
+  height: 12px;
+  border: 1px solid;
+  border-color: inherit;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 3px 0 0 0;
+  background: var(--sheet);
+  transform: rotate(45deg);
+}
+
+/* 8. 12.: the cursor stands still while it writes, blinks a few times when done and then is gone. */
+.home-gruss-zeiger {
+  animation: none;
+}
+.home-gruss[data-fertig] .home-gruss-zeiger {
+  animation: home-gruss-aus 1s steps(1) 4 forwards;
+}
+@keyframes home-gruss-aus {
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 8. 12. night: the calendar keeps its width whatever the window does; the exams below take the
+   rest of the height. Fields of a new deadline round like the rest. */
+.home-rechts > .home-karte[data-testid="home-fristen"] {
+  flex: 0 0 340px;
+}
+/* The week or the year takes the height that is left; deadlines and exams sit at the bottom. */
+.home-gitter {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.home-rechts > .home-karte[data-testid="home-pruefungen"] {
+  flex: 1;
+}
+.home-rechts :is(input, select, textarea) {
+  border-radius: 8px;
 }
