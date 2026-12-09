@@ -578,6 +578,8 @@ impl Werkzeuge {
             None
         };
         let mut neben = Vec::new();
+        let mut anker = anker;
+        let mut legt_theorie = false;
         if let Some(id) = wahl.id() {
             self.nur_das_offene(id, w, jetzt)?;
             // KW4: a new tile in between lies beside the main tile, placed and numbered by the
@@ -597,11 +599,17 @@ impl Werkzeuge {
                 neben.extend(
                     bretter::plan::nebenkachel(&self.vault, id, &mut ereignisse).map_err(fehler)?,
                 );
-                // KW7: the theory of a part of an exercise lies beside its solution sheet.
-                neben.extend(
-                    bretter::uebung::nebenkacheln(&self.vault, id, &mut ereignisse)
-                        .map_err(fehler)?,
-                );
+                // KW7 + #1621: theory column goes directly LEFT of its task sheet, shifting right.
+                let (u_neben, u_anker) =
+                    bretter::uebung::nebenkacheln_mit_platz(&self.vault, id, &mut ereignisse)
+                        .map_err(fehler)?;
+                legt_theorie = u_neben
+                    .iter()
+                    .any(|n| n.get("sorte").and_then(Value::as_str) == Some("vertiefung"));
+                neben.extend(u_neben);
+                if anker.is_none() {
+                    anker = u_anker;
+                }
             }
             if let Some(b) = &mut block {
                 bretter::plan::ergaenze_block(&self.vault, id, b).map_err(fehler)?;
@@ -626,15 +634,38 @@ impl Werkzeuge {
         let mut liegt = vorher.as_ref().map_or_else(Vec::new, |st| {
             platz::liegt(st, &bretter::gezeigt(&self.vault, &st.id, jetzt))
         });
+        // #1621: reflect rightward column shifts from `nebenkacheln_mit_platz` in `liegt` so
+        // `platz::lege_am` sees the newly freed left column beside the task sheet.
+        for ev in &ereignisse {
+            if ev.get("art").and_then(Value::as_str) != Some("brett_aendere") {
+                continue;
+            }
+            let Some(id) = ev.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(nx) = ev
+                .get("felder")
+                .and_then(|f| f.get("x"))
+                .and_then(Value::as_f64)
+            else {
+                continue;
+            };
+            if let Some(l) = liegt.iter_mut().find(|l| l.id == id) {
+                l.kiste[0] = nx;
+            }
+        }
         liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
-        // KW2: the room a lesson keeps for its steps to come is taken too.
+        // KW2: the room a lesson keeps for its steps to come is taken too (except when filling a
+        // theory slot in an exercise, or `a2` would be pushed down below its own placeholder).
         if let Some(st) = &vorher {
-            liegt.extend(
-                bretter::plan::freigehalten(&self.vault, &st.id)
-                    .map_err(fehler)?
-                    .into_iter()
-                    .filter(|l| Some(l.kiste) != anker),
-            );
+            if !legt_theorie {
+                liegt.extend(
+                    bretter::plan::freigehalten(&self.vault, &st.id)
+                        .map_err(fehler)?
+                        .into_iter()
+                        .filter(|l| Some(l.kiste) != anker),
+                );
+            }
         }
         for a in liste(e, "aendere")? {
             let ist_text = liegt.iter().any(|l| a["id"] == l.id && l.art == "text");

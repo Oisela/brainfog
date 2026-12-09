@@ -33,8 +33,11 @@ pub fn ab_punkt(
     b: WegBefehl,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<()> {
-    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf == "lektion") else {
-        return Err(abgelehnt("Auf diesem Whiteboard gibt es keine Lektion."));
+    let Some(l) = lauf(vault, brett)?.filter(|l| l.ablauf == "lektion" || l.ablauf == "uebung")
+    else {
+        return Err(abgelehnt(
+            "Auf diesem Whiteboard läuft keine Lektion und keine Übung.",
+        ));
     };
     let Some(s) = b.nummer.checked_sub(1).and_then(|i| l.schritte.get(i)) else {
         return Err(abgelehnt(format!(

@@ -165,8 +165,12 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          {thema_form}Titel: <Name des Whiteboards, kurz>\n\
          1. <Aufgabe <Nummer auf dem Blatt>: worum es geht>\n   - <a) Teilaufgabe>\n   \
          - <b) Teilaufgabe>\n2. <Aufgabe <Nummer auf dem Blatt>: …>\n\
+         Dazu zwei, drei kurze Vorwissen-Fragen am Anfang (Multiple Choice, je eine Zeile zu einer \
+         Aufgabe, damit die Übung und Theorie auf seinem Stand aufbauen):\n\
+         F<Nummer>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
-         (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
+         (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX (LaTeX in $…$ \
+         nur in den F-Fragen und Antworten). Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
          man den Ansatz erkennt>; Falle: <der typische Fehler>; Feynman: <2 bis 4 kurze Punkte, \
@@ -192,6 +196,36 @@ pub(crate) fn zahlen(t: &str) -> Vec<u32> {
     t.split(|c: char| !c.is_ascii_digit())
         .filter_map(|z| z.parse().ok())
         .collect()
+}
+
+/// The task number in `t`: for sheet-prefixed labels like `"Aufgabe 9.1"` returns `1`,
+/// otherwise the first integer in `t` (#1621).
+pub(crate) fn aufgabe_zahl(t: &str) -> Option<u32> {
+    let bytes = t.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                let nach = i + 1;
+                let mut ende = nach;
+                while ende < bytes.len() && bytes[ende].is_ascii_digit() {
+                    ende += 1;
+                }
+                if let Ok(n) = t[nach..ende].parse::<u32>() {
+                    if n > 0 {
+                        return Some(n);
+                    }
+                }
+            }
+            return t[start..i].parse::<u32>().ok();
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The number of the sheet he names: the one at or after a sheet word („Blatt 5“,
@@ -415,12 +449,16 @@ pub fn plan_aus(text: &str) -> Result<LektionPlan> {
         let aufgabe = z.split_once(['.', ')']).is_some_and(|(nr, t)| {
             !nr.is_empty() && nr.chars().all(|c| c.is_ascii_digit()) && !t.trim().is_empty()
         });
+        let frage = z
+            .strip_prefix(['F', 'f'])
+            .and_then(|r| r.split_once(':'))
+            .is_some_and(|(nr, _)| !nr.is_empty() && nr.chars().all(|c| c.is_ascii_digit()));
         if let Some(t) = plan::kopf(z, "Thema") {
             let t = t.trim_matches(['`', '<', '>', '„', '“', '"']);
             thema = Some(t.trim().to_string()).filter(|t| !t.is_empty());
         } else if let Some(t) = plan::kopf(z, "Titel") {
             kern.push_str(&format!("Titel: {t}\n"));
-        } else if aufgabe || (punkt && offen) {
+        } else if aufgabe || (punkt && offen) || frage {
             kern.push_str(z);
             kern.push('\n');
         }
@@ -460,18 +498,15 @@ pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionP
             v.abschnitte.retain(|a| {
                 a.aufgabe
                     .as_deref()
-                    .and_then(|n| zahlen(n).first().copied())
+                    .and_then(aufgabe_zahl)
                     .is_none_or(|n| w.aufgaben.contains(&n))
             });
         }
         v
     });
     if !w.aufgaben.is_empty() {
-        plan.schritte.retain(|s| {
-            zahlen(&s.titel)
-                .first()
-                .is_none_or(|n| w.aufgaben.contains(n))
-        });
+        plan.schritte
+            .retain(|s| aufgabe_zahl(&s.titel).is_none_or(|n| w.aufgaben.contains(&n)));
         if plan.schritte.is_empty() {
             return Err(abgelehnt(
                 "Der Plan der Übung nennt keine der gewählten Aufgaben. Bitte noch einmal vorbereiten.",
@@ -605,6 +640,21 @@ pub fn beginne(
             &b.plan,
             Some(&w.blatt),
             v,
+            jetzt,
+        )?;
+    }
+    if !plan.fragen.is_empty() {
+        let uebersprungen = plan
+            .fragen
+            .iter()
+            .all(|f| f.gewaehlt.is_none() && !f.weiss_nicht);
+        plan::schreibe_einstieg(
+            vault,
+            &b.kopf.id,
+            &b.plan,
+            &plan.fragen,
+            &quellen,
+            uebersprungen,
             jetzt,
         )?;
     }
@@ -1208,7 +1258,7 @@ fn ist_neben(e: &Event, sorte: &str) -> bool {
 fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
     let nr = plan::lauf(vault, brett)?
         .filter(|l| l.ablauf == "uebung")
-        .and_then(|l| l.bei.map(|(s, _)| aufgabe_nr(&l, s).to_string()));
+        .and_then(|l| l.bei.map(|(s, _)| aufgabe_nr(&l, s)));
     let st = super::lesen(vault, brett)?;
     let blaetter = || {
         st.elemente
@@ -1216,9 +1266,14 @@ fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
             .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
     };
     Ok(nr
-        .as_deref()
         .and_then(|nr| {
-            blaetter().find(|e| e.element.get("aufgabe").and_then(Value::as_str) == Some(nr))
+            blaetter().find(|e| {
+                e.element
+                    .get("aufgabe")
+                    .and_then(Value::as_str)
+                    .and_then(aufgabe_zahl)
+                    == Some(nr)
+            })
         })
         .or_else(|| blaetter().next())
         .and_then(|e| e.element.get("id")?.as_str().map(str::to_string)))
@@ -1288,33 +1343,54 @@ fn frage_kachel(
     Ok(n.as_object().cloned().unwrap_or_default())
 }
 
+/// Gap in board units between an inserted theory column and the task column to its right (#1621).
+const SPALTEN_ABSTAND: f64 = 6.0;
+
 /// Main tiles the theory of one part may have (KW7, as the way of a lesson in KW1, small).
 pub const THEORIE_KACHELN: usize = 2;
 
-/// KW7: the tiles the tutor lays for the theory of a part are side tiles of the solution sheet,
-/// not the exercise: at most [`THEORIE_KACHELN`] per part, the first beside the sheet's tile and
-/// joined to it, the second under the first, blue, numbered by the part's letter (a1, a2).
-/// Changes `ereignisse` and gives back the `wb_nebenkachel` lines to write after them; none
-/// outside the theory, without a sheet on the board or without a new tile.
-pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> Result<Vec<Event>> {
+/// True while a running exercise on `brett` is in theory mode or about to start theory first,
+/// so the tutor gets the `erklaerung` skill (`erklaer_bauen`) for big lesson-style tiles (#1621).
+pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     let Ok((l, seit)) = laufende(vault, brett) else {
-        return Ok(Vec::new());
+        return false;
+    };
+    if in_theorie(&seit) {
+        return true;
+    }
+    l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
+}
+
+/// KW7 + #1621: the tiles the tutor lays for the theory of a task stand in their own column
+/// directly to the LEFT of that task's solution sheet (`Theorie s | Aufgabe s | ...`). When the
+/// first theory tile of a task is laid, its solution sheet and every tile at or to its right shift
+/// rightward so columns stay cleanly ordered without overlap; subsequent theory tiles of the same
+/// task stack underneath in the same column. Returns `(neben_events, optional_left_anchor)`.
+pub fn nebenkacheln_mit_platz(
+    vault: &Vault,
+    brett: &str,
+    ereignisse: &mut Vec<Event>,
+) -> Result<(Vec<Event>, Option<super::platz::Kiste>)> {
+    let Ok((l, seit)) = laufende(vault, brett) else {
+        return Ok((Vec::new(), None));
     };
     let ist_lege = |e: &Event| e.get("art").and_then(Value::as_str) == Some("brett_lege");
     let neu = ereignisse.iter().filter(|e| ist_lege(e)).count();
     // FX4: the tile a build lays for his question is a side tile of its own, theory or not.
-    let frage = super::bau::neubau_laeuft(&protokoll::lesen(vault, Some(brett))?);
+    let log = protokoll::lesen(vault, Some(brett))?;
+    let frage = super::bau::neubau_laeuft(&log);
     let Some((s, t)) = l
         .bei
         .filter(|_| neu > 0 && (frage.is_some() || in_theorie(&seit)))
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let Some(blatt) = blatt_kachel(vault, brett)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     if let Some(text) = frage {
-        return frage_kachel(brett, &l, (s, t), &seit, &blatt, text, ereignisse).map(|e| vec![e]);
+        return frage_kachel(brett, &l, (s, t), &seit, &blatt, text, ereignisse)
+            .map(|e| (vec![e], None));
     }
     let schon: Vec<String> = seit
         .iter()
@@ -1328,9 +1404,71 @@ pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> 
             schon.len()
         )));
     }
+    let st = super::lesen(vault, brett)?;
+    let blatt_pos = st
+        .elemente
+        .iter()
+        .find(|e| e.element.get("id").and_then(Value::as_str) == Some(blatt.as_str()))
+        .and_then(|e| Some((e.element.get("x")?.as_f64()?, e.element.get("y")?.as_f64()?)));
+    // Reuse an existing theory column for this task sheet (e.g. laid in an earlier sub-task).
+    let mut vorige = log
+        .iter()
+        .rev()
+        .filter(|e| {
+            ist_neben(e, "vertiefung")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+                && e.get("an").and_then(Value::as_str) == Some(blatt.as_str())
+        })
+        .filter_map(|e| e.get("kachel")?.as_str().map(str::to_string))
+        .find(|id| {
+            st.elemente
+                .iter()
+                .any(|el| el.element.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        })
+        .or_else(|| schon.last().cloned());
+
+    let mut schieben = Vec::new();
+    let mut anker = None;
+    if vorige.is_none() {
+        if let Some((bx, by)) = blatt_pos {
+            let max_b = ereignisse
+                .iter()
+                .filter(|e| ist_lege(e))
+                .filter_map(|e| e.get("element"))
+                .map(|el| {
+                    el.get("b").and_then(Value::as_f64).unwrap_or_else(|| {
+                        if el.get("art").and_then(Value::as_str) == Some("tafel") {
+                            96.0
+                        } else {
+                            40.0
+                        }
+                    })
+                })
+                .fold(0.0_f64, f64::max)
+                .max(36.0);
+            let versatz = max_b + SPALTEN_ABSTAND;
+            for el in &st.elemente {
+                let Some(id) = el.element.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(x) = el.element.get("x").and_then(Value::as_f64) else {
+                    continue;
+                };
+                if x >= bx - 0.1 {
+                    let aendere = json!({
+                        "art": "brett_aendere",
+                        "id": id,
+                        "felder": {"x": x + versatz},
+                        "wer": "tutor"
+                    });
+                    schieben.extend(aendere.as_object().cloned());
+                }
+            }
+            anker = Some([bx, by, max_b, 0.0]);
+        }
+    }
+
     let buchstabe = theorie_buchstabe(&l, s, t);
-    let mut vorige = schon.last().cloned();
-    let mut linien = Vec::new();
     let mut aus = Vec::new();
     for e in ereignisse.iter_mut().filter(|e| ist_lege(e)) {
         let Some(Value::Object(el)) = e.get_mut("element") else {
@@ -1344,25 +1482,27 @@ pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> 
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        match &vorige {
-            Some(v) => el.insert("unter".into(), v.as_str().into()),
-            None => {
-                linien.push(
-                    json!({"art": "brett_verbinde", "id": crate::Id::new().to_string(),
-                    "von": blatt, "nach": kachel, "farbe": "blau", "wer": "tutor"}),
-                );
-                el.insert("neben".into(), blatt.as_str().into())
+        if let Some(v) = &vorige {
+            if anker.is_none() {
+                el.insert("unter".into(), v.as_str().into());
             }
-        };
-        el.insert("farbe".into(), "blau".into());
+        }
+        if el.get("art").and_then(Value::as_str) != Some("tafel") {
+            el.insert("farbe".into(), "blau".into());
+        }
         let n = json!({"art": "wb_nebenkachel", "brett": brett, "plan": l.plan, "schritt": s,
             "kachel": kachel, "sorte": "vertiefung",
             "nummer": format!("{buchstabe}{}", schon.len() + aus.len() + 1), "an": blatt});
         aus.push(n.as_object().cloned().unwrap_or_default());
         vorige = Some(kachel);
     }
-    ereignisse.extend(linien.into_iter().filter_map(|v| v.as_object().cloned()));
-    Ok(aus)
+    ereignisse.extend(schieben);
+    Ok((aus, anker))
+}
+
+/// Convenience wrapper for callers/tests that only inspect the logged `wb_nebenkachel` events.
+pub fn nebenkacheln(vault: &Vault, brett: &str, ereignisse: &mut Vec<Event>) -> Result<Vec<Event>> {
+    nebenkacheln_mit_platz(vault, brett, ereignisse).map(|(aus, _)| aus)
 }
 
 /// The letter of the part the theory tiles are numbered by (a1, a2); a task without parts by its
@@ -1392,14 +1532,20 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
             .into_iter()
             .map(|l| (l.id, l.kiste))
             .collect();
-    let nr = aufgabe_nr(&l, s).to_string();
+    let nr = aufgabe_nr(&l, s);
     let blaetter = || {
         st.elemente
             .iter()
             .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
     };
     let Some(blatt) = blaetter()
-        .find(|e| e.element.get("aufgabe").and_then(Value::as_str) == Some(nr.as_str()))
+        .find(|e| {
+            e.element
+                .get("aufgabe")
+                .and_then(Value::as_str)
+                .and_then(aufgabe_zahl)
+                == Some(nr)
+        })
         .or_else(|| blaetter().next())
         .and_then(|e| liegt.get(e.element.get("id")?.as_str()?).copied())
     else {
@@ -1428,7 +1574,13 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
     };
     let laeuft = in_theorie(&seit);
     let mut punkte = Vec::new();
-    let mut vorige: Kiste = [blatt[0] + blatt[2] + WEG_ABSTAND, blatt[1], 0.0, 0.0];
+    // #1621: theory column sits directly to the LEFT of the task's solution sheet.
+    let mut vorige: Kiste = [
+        blatt[0] - THEORIE_KACHEL[0] - SPALTEN_ABSTAND,
+        blatt[1],
+        0.0,
+        0.0,
+    ];
     for (i, (kachel, nummer)) in kacheln.iter().enumerate() {
         let platz = liegt.get(kachel).copied().unwrap_or([
             vorige[0],
@@ -1458,7 +1610,12 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
         } else {
             vorige[1] + vorige[3] + WEG_ABSTAND
         };
-        let platz = [vorige[0], y, THEORIE_KACHEL[0], THEORIE_KACHEL[1]];
+        let b = if i > 0 && vorige[2] > 0.0 {
+            vorige[2]
+        } else {
+            THEORIE_KACHEL[0]
+        };
+        let platz = [vorige[0], y, b, THEORIE_KACHEL[1]];
         punkte.push(theorie_punkt(
             &nummer,
             None,
@@ -1567,20 +1724,22 @@ fn theorie_beginnen(
     Ok(a)
 }
 
-/// T6n: theory in an exercise is built as in a lesson, however it was asked for (the short
-/// lesson, Hilfe 2, „Theorie“): big tiles with steps and a pointer, never the old small formula
-/// tiles joined by labelled arrows (test 7. 12.).
-pub(crate) const THEORIE_WIE_LEKTION: &str = "Genau ein `brett_block` mit Erklär-Art und \
-     Schritten, nicht `brett_lege`, damit der Zeiger mitläuft. Zusammengehörige Gleichungen \
-     stehen als Zeilen einer Kachel, nicht jede für sich, und keine Pfeile mit Beschriftung \
-     zwischen Gleichungen. Jeder Schritt zeigt mit `zeiger` genau auf die Zeile oder `marke`, von \
-     der sein `satz` spricht, höchstens zwei, nie zwei Kreise übereinander. Aus dem Skriptum in \
-     seiner Schreibweise. Höchstens zwei Kacheln für die ganze Theorie: das Programm legt sie \
-     neben das Lösungsblatt; danach zeig auf sie oder ergänze sie mit `aendere`.";
+/// T6n + #1621: theory in an exercise is built like a real lesson, however it was asked for (the
+/// short lesson, Hilfe 2, „Theorie“): big Erklärkachel (`erklaer_bauen` + `brett_lege` as `tafel`),
+/// placed automatically as its own column directly to the LEFT of the task's solution sheet — never
+/// the old tiny formula tiles joined by labelled arrows.
+pub(crate) const THEORIE_WIE_LEKTION: &str = "Bau wie in einer Lektion eine große Erklärkachel \
+     mit `erklaer_bauen` und leg sie mit `brett_lege` als `tafel` (`ziel` die zurückgegebene \
+     `tafel`, `b` und `h` ihre Größe in px durch 10, sonst 96 und 54) — oder genau ein \
+     geschlossener `brett_block`, nie einzelne kleine Formelkacheln und keine Pfeile mit \
+     Beschriftung zwischen Gleichungen. Aus dem Skriptum in seiner Schreibweise. Das Programm legt \
+     die Theorie automatisch als eigene Spalte links vor das Lösungsblatt der Aufgabe und schiebt \
+     die Spalten rechts auseinander. Höchstens zwei Kacheln für die ganze Theorie; danach zeig \
+     darauf oder ergänze mit `aendere`.";
 
 /// Step `n` of the short lesson on the theory of the whole task: like a lesson, small, from the
-/// script, and it solves nothing of this task. Step 1 opens the script's place on the right
-/// (found by the code, as Hilfe 1), the last asks whether it sits.
+/// script, and it solves nothing of this task. Step 1 opens the prepared script's place if one fits
+/// (never live-searching or laying an unrelated PDF), the last asks whether it sits.
 fn theorie_lektion_auftrag(
     vault: &Vault,
     brett: &str,
@@ -1590,10 +1749,12 @@ fn theorie_lektion_auftrag(
     n: usize,
 ) -> Result<String> {
     let aufgabe = &l.schritte[s].titel;
+    let plan_id = &l.plan;
     let was = match n {
         1 => format!(
             "Jetzt: worum es geht, der Begriff oder das Werkzeug, das die Aufgabe braucht, in \
-             zwei, drei Sätzen. {}",
+             einer großen Erklärkachel (`erklaer_bauen` mit `plan` `{plan_id}` + `brett_lege` als \
+             `tafel`). {}",
             skript_ort(vault, brett, l, s, t)?
         ),
         n if n >= THEORIE_SCHRITTE => format!(
@@ -2191,8 +2352,9 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
                      markiert."
             ),
         },
-        None => "Such sie mit `suche` und öffne sie rechts mit `zeige_pdf` mit `markiere` \
-                     (`text` wörtlich von der Seite)."
+        None => "Kein passendes Skriptum im Ordner der Übung gefunden: nutze nur die Stelle aus \
+                 deiner Vorbereitung, falls sie wirklich passt; suche nicht erst live nach einer \
+                 Stelle und lege kein unpassendes PDF aufs Whiteboard."
             .to_string(),
     } + &fehler)
 }
@@ -2622,6 +2784,19 @@ fn skriptum_zeigen(
         Some(t) => format!("{titel_kern} {}", aufgabe.teile[t]),
         None => titel_kern.to_string(),
     });
+    // When the sheet has no Cortex yet, stay inside the sheet's own top-level subject folder
+    // instead of pulling unrelated PDFs from other subjects (#1621).
+    let blatt_ordner: Option<String> = if cortex.is_none() {
+        l.quellen
+            .iter()
+            .find_map(|q| q.datei.as_deref())
+            .and_then(|id| plan::datei_von(vault, id).ok().flatten())
+            .and_then(|(p, _)| p.split_once('/').map(|(erster, _)| format!("{erster}/")))
+    } else {
+        None
+    };
+    let bereich_prefix: Option<String> =
+        cortex.as_deref().map(|c| format!("{c}/")).or(blatt_ordner);
     let darf = dateien::tutor_darf(vault)?;
     let mut skripte = Vec::new();
     let mut haupt_gefunden = false;
@@ -2637,9 +2812,9 @@ fn skriptum_zeigen(
             if !d.da
                 || !d.pfad.to_lowercase().ends_with(".pdf")
                 || !ist_hauptskriptum
-                    && (cortex
+                    && (bereich_prefix
                         .as_deref()
-                        .is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
+                        .is_some_and(|p| !d.pfad.starts_with(p))
                         || BLATT_WOERTER
                             .iter()
                             .chain(LOESUNG_WOERTER)
@@ -2907,12 +3082,9 @@ fn zeile_auftrag(
     )
 }
 
-/// The task's number on the sheet: the first number of its title, else its place.
+/// The task's number on the sheet: the task number in its title (handles `"Aufgabe 9.1"` → 1), else its place.
 fn aufgabe_nr(l: &Lauf, s: usize) -> u32 {
-    zahlen(&l.schritte[s].titel)
-        .first()
-        .copied()
-        .unwrap_or((s + 1) as u32)
+    aufgabe_zahl(&l.schritte[s].titel).unwrap_or((s + 1) as u32)
 }
 
 /// Width of the task's cut on the board, in board units: readable beside the solution.

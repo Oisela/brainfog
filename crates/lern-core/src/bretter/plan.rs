@@ -1804,12 +1804,38 @@ pub fn beginne(
     if plan.fragen.is_empty() || (uebersprungen && vorwissen) {
         return Ok(b);
     }
+    schreibe_einstieg(
+        vault,
+        &b.kopf.id,
+        &b.plan,
+        &plan.fragen,
+        &quellen,
+        uebersprungen,
+        jetzt,
+    )?;
+    Ok(b)
+}
+
+/// Logs the answered or skipped pre-check questions (`wb_frage`, `wb_frage_beantwortet` /
+/// `wb_frage_uebergangen`, `wb_einstieg`) for a newly started lesson or exercise board.
+pub(crate) fn schreibe_einstieg(
+    vault: &Vault,
+    brett: &str,
+    plan_id: &str,
+    fragen: &[EinstiegFrage],
+    quellen: &[Quelle],
+    uebersprungen: bool,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    if fragen.is_empty() {
+        return Ok(());
+    }
     let mut ids = Vec::new();
-    for f in plan.fragen.iter().filter(|_| !uebersprungen) {
+    for f in fragen.iter().filter(|_| !uebersprungen) {
         let id = Id::new().to_string();
-        protokoll::schreibe(vault, frage(&b.kopf.id, &id, &b.plan, f), jetzt)?;
+        protokoll::schreibe(vault, frage(brett, &id, plan_id, f), jetzt)?;
         if let Some(g) = f.gewaehlt {
-            let antwort = json!({"art": "wb_frage_beantwortet", "brett": b.kopf.id, "frage": id,
+            let antwort = json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": id,
                 "gewaehlt": g});
             protokoll::schreibe(
                 vault,
@@ -1818,7 +1844,7 @@ pub fn beginne(
             )?;
         } else {
             // Passed over at once, or the new board would show it as its open question.
-            let mut weg = json!({"art": "wb_frage_uebergangen", "brett": b.kopf.id, "frage": id});
+            let mut weg = json!({"art": "wb_frage_uebergangen", "brett": brett, "frage": id});
             if f.weiss_nicht {
                 weg["weiss_nicht"] = true.into();
             }
@@ -1826,7 +1852,7 @@ pub fn beginne(
         }
         ids.push(id);
     }
-    let mut e = json!({"art": "wb_einstieg", "brett": b.kopf.id, "plan": b.plan});
+    let mut e = json!({"art": "wb_einstieg", "brett": brett, "plan": plan_id});
     if ids.is_empty() {
         e["uebersprungen"] = true.into();
     } else {
@@ -1836,7 +1862,7 @@ pub fn beginne(
         e["quelle"] = json!(q);
     }
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
-    Ok(b)
+    Ok(())
 }
 
 /// True when `text` is a free-mode plan proposal („Daraus mache ich N Schritte:\n1. …“), matching

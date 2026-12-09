@@ -639,7 +639,8 @@ fn theory_first_is_a_short_lesson_between_reading_and_part_a() {
     assert!(
         eins.contains("Schritt 1 von 4")
             && eins.contains("Isotherme Expansion")
-            && eins.contains("`zeige_pdf`")
+            && eins.contains("`erklaer_bauen`")
+            && eins.contains("Vorbereitung")
             && eins.contains("löst nichts"),
         "{eins}"
     );
@@ -2933,7 +2934,7 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     );
     assert!(p.hauptkachel.is_none());
     assert_eq!(p.platz[1], blatt_kiste[1]);
-    assert!(p.platz[0] > blatt_kiste[0] + blatt_kiste[2]);
+    assert!(p.platz[0] + p.platz[2] < blatt_kiste[0]);
     // T6d: no other tile of the core lands in that room (a „Merksatz“ lay in a1's frame).
     let frei = plan::freigehalten(&v, brett).unwrap();
     assert!(frei.iter().any(|l| l.kiste == p.platz), "{frei:?}");
@@ -2941,31 +2942,54 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     let mut kacheln: Vec<String> = Vec::new();
     for t in ["Idee", "Gleichung"] {
         let mut ev = neu(t);
-        let n = nebenkacheln(&v, brett, &mut ev).unwrap();
+        let (n, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
         assert_eq!(n.len(), 1);
         let el = &ev[0]["element"];
         assert_eq!(el["farbe"], "blau");
         assert!(el.get("unter").is_none() || kacheln.len() == 1);
         match kacheln.last() {
             None => {
-                assert_eq!(el["neben"].as_str(), Some(blatt_kachel.as_str()));
-                assert_eq!(ev[1]["art"], "brett_verbinde");
-                assert_eq!(ev[1]["von"].as_str(), Some(blatt_kachel.as_str()));
+                // #1621: first theory tile goes LEFT of the task sheet and shifts the sheet right.
+                assert_eq!(anker, Some([blatt_kiste[0], blatt_kiste[1], 40.0, 0.0]));
+                let verschoben = ev
+                    .iter()
+                    .find(|e| {
+                        e["art"] == "brett_aendere"
+                            && e["id"].as_str() == Some(blatt_kachel.as_str())
+                    })
+                    .expect("solution sheet shifts right");
+                assert!(
+                    verschoben["felder"]["x"].as_f64().unwrap() > blatt_kiste[0],
+                    "sheet shifted right: {verschoben:?}"
+                );
             }
             Some(vor) => {
                 assert_eq!(el["unter"].as_str(), Some(vor.as_str()));
-                assert_eq!(ev.len(), 1, "one line, to the first");
+                assert!(anker.is_none());
+                assert_eq!(ev.len(), 1, "one line, under the first");
             }
         }
         kacheln.push(el["id"].as_str().unwrap().to_string());
         let st = crate::bretter::lesen(&v, brett).unwrap();
-        let liegt = crate::bretter::platz::liegt(&st, &Default::default());
+        let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+        for a in &ev {
+            if a["art"] == "brett_aendere" {
+                if let (Some(id), Some(nx)) = (a["id"].as_str(), a["felder"]["x"].as_f64()) {
+                    if let Some(l) = liegt.iter_mut().find(|l| l.id == id) {
+                        l.kiste[0] = nx;
+                    }
+                }
+            }
+        }
         let neue = ev
             .iter_mut()
             .filter(|e| e["art"] == "brett_lege")
             .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
             .collect();
-        crate::bretter::platz::lege(liegt, neue).unwrap();
+        match anker {
+            Some(p) => crate::bretter::platz::lege_am(liegt, neue, p).unwrap(),
+            None => crate::bretter::platz::lege(liegt, neue).unwrap(),
+        }
         for e in ev {
             crate::bretter::anhaengen(&v, brett, e, um()).unwrap();
         }
@@ -3557,4 +3581,194 @@ fn an_exercise_finds_cortex_and_name_of_its_sheet_without_a_cortex_in_the_wish()
     );
     w.blatt = Id::new().to_string();
     assert_eq!(cortex_und_name(&v, &w).unwrap(), None);
+}
+
+/// #1621 (PR #309): preparation answer with `Blatt.Aufgabe` labels (`9.1`, `9.2`) and a valid
+/// fenced ```loesung JSON block.
+const BLATT_9_ANTWORT: &str = "\
+Titel: Blatt 9
+Thema: T3
+1. Aufgabe 9.1 – Feld
+   - a) Teil 1
+2. Aufgabe 9.2 – Potenzial
+   - a) Teil 2
+
+```loesung
+{\"sprache\": \"de\", \"abschnitte\": [\
+{\"aufgabe\": \"9.1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Teil 1\", \"zeilen\": [\
+  {\"art\": \"ergebnis\", \"formel\": \"$E = 0$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+{\"aufgabe\": \"9.2\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Teil 2\", \"zeilen\": [\
+  {\"art\": \"ergebnis\", \"formel\": \"$V = 0$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+]}
+```
+";
+
+/// #1621 (PR #309): `aufgabe_zahl` extracts the task number from `Blatt.Aufgabe` labels (`9.1`,
+/// `9.2`), and `plan_fuer` filters both steps and solution sections by that task number.
+#[test]
+fn aufgabe_zahl_and_plan_fuer_filter_sheet_prefixed_tasks() {
+    assert_eq!(aufgabe_zahl("Aufgabe 9.1"), Some(1));
+    assert_eq!(aufgabe_zahl("9.2"), Some(2));
+    assert_eq!(aufgabe_zahl("Aufgabe 3"), Some(3));
+    assert_eq!(aufgabe_zahl("9.0"), Some(9));
+    assert_eq!(aufgabe_zahl("Ohne Zahl"), None);
+
+    let (_d, _drive, v, blatt) = vault();
+    let mut w = wunsch(&blatt, true, false);
+    w.aufgaben = vec![2];
+    let p = plan_fuer(&v, &w, BLATT_9_ANTWORT).unwrap();
+    assert_eq!(p.schritte.len(), 1);
+    assert!(p.schritte[0].titel.contains("9.2"));
+    let loes = p.loesung.as_ref().expect("solution kept");
+    assert_eq!(loes.abschnitte.len(), 1);
+    assert_eq!(loes.abschnitte[0].aufgabe.as_deref(), Some("9.2"));
+}
+
+/// #1621 (PR #309): with `Blatt.Aufgabe` solution sheets (`9.1` and `9.2`), theory on task 2
+/// targets sheet `9.2` (not falling back to `9.1`), shifts only `9.2` rightward, and stacks two
+/// narrow theory tiles (`b <= 48`) vertically inside the reserved column.
+#[test]
+fn theory_on_sheet_prefixed_second_task_targets_9_2_and_stacks_narrow_tiles() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let p = plan_fuer(&v, &w, BLATT_9_ANTWORT).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    let st = crate::bretter::lesen(&v, brett).unwrap();
+    let blatt_9_1 = st
+        .elemente
+        .iter()
+        .find(|e| e.element["art"] == "loesungsblatt" && e.element["aufgabe"] == "9.1")
+        .expect("sheet 9.1");
+    let blatt_9_2 = st
+        .elemente
+        .iter()
+        .find(|e| e.element["art"] == "loesungsblatt" && e.element["aufgabe"] == "9.2")
+        .expect("sheet 9.2");
+    let id_9_1 = blatt_9_1.element["id"].as_str().unwrap().to_string();
+    let id_9_2 = blatt_9_2.element["id"].as_str().unwrap().to_string();
+    let x_9_1 = blatt_9_1.element["x"].as_f64().unwrap();
+    let x_9_2 = blatt_9_2.element["x"].as_f64().unwrap();
+    let y_9_2 = blatt_9_2.element["y"].as_f64().unwrap();
+    assert!(x_9_2 > x_9_1, "sheet 9.2 starts right of 9.1");
+
+    // Jump directly to task 2 (`Aufgabe 9.2`) via `ab_punkt` and open its theory.
+    plan::ab::ab_punkt(
+        &v,
+        brett,
+        plan::ab::WegBefehl {
+            nummer: 2,
+            nochmal: true,
+            abschnitt: None,
+        },
+        um(),
+    )
+    .unwrap();
+    theorie(&v, brett, um()).unwrap();
+
+    // `theorie_weg` must anchor left of sheet 9.2, not 9.1.
+    let weg = theorie_weg(&v, brett).unwrap();
+    assert_eq!(weg.len(), 1);
+    let platz_weg = weg[0].weg.as_ref().unwrap().platz;
+    assert_eq!(platz_weg[1], y_9_2);
+    assert_eq!(
+        platz_weg[0],
+        x_9_2 - THEORIE_KACHEL[0] - SPALTEN_ABSTAND,
+        "theory_weg anchored left of 9.2 (x={x_9_2}), not 9.1 (x={x_9_1}): {platz_weg:?}"
+    );
+    assert_eq!(platz_weg[0] + platz_weg[2] + SPALTEN_ABSTAND, x_9_2);
+
+    // Lay two narrow theory tiles (`b = 40 <= 48`) in one call with `anker.is_some()`.
+    let mut ev = vec![
+        json!({"art": "brett_lege", "wer": "tutor",
+               "element": {"id": Id::new().to_string(), "art": "graph", "b": 40, "h": 24}})
+        .as_object()
+        .cloned()
+        .unwrap(),
+        json!({"art": "brett_lege", "wer": "tutor",
+               "element": {"id": Id::new().to_string(), "art": "graph", "b": 40, "h": 24}})
+        .as_object()
+        .cloned()
+        .unwrap(),
+    ];
+    let (neben, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
+    assert_eq!(neben.len(), 2);
+    assert_eq!(neben[0]["an"].as_str(), Some(id_9_2.as_str()));
+    assert_eq!(neben[1]["an"].as_str(), Some(id_9_2.as_str()));
+    assert_eq!(anker, Some([x_9_2, y_9_2, 40.0, 0.0]));
+
+    // Sheet 9.2 shifts right; sheet 9.1 stays untouched.
+    assert!(
+        !ev.iter()
+            .any(|e| e["art"] == "brett_aendere" && e["id"].as_str() == Some(id_9_1.as_str())),
+        "sheet 9.1 must not be shifted"
+    );
+    let verschoben_9_2 = ev
+        .iter()
+        .find(|e| e["art"] == "brett_aendere" && e["id"].as_str() == Some(id_9_2.as_str()))
+        .expect("sheet 9.2 shifts right");
+    let neu_x_9_2 = verschoben_9_2["felder"]["x"].as_f64().unwrap();
+    assert!(neu_x_9_2 >= x_9_2 + 40.0 + SPALTEN_ABSTAND - 0.1);
+
+    // Place both tiles via `platz::lege_am` and verify they stack vertically inside the column.
+    let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+    for l in &mut liegt {
+        if l.id == id_9_2 {
+            l.kiste[0] = neu_x_9_2;
+        }
+    }
+    let neue = ev
+        .iter_mut()
+        .filter(|e| e["art"] == "brett_lege")
+        .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
+        .collect();
+    crate::bretter::platz::lege_am(liegt, neue, anker.unwrap()).unwrap();
+    let t1 = &ev[0]["element"];
+    let t2 = &ev[1]["element"];
+    assert_eq!(t1["x"].as_f64(), Some(x_9_2.round()));
+    assert_eq!(t2["x"].as_f64(), Some(x_9_2.round()));
+    assert!(
+        t2["y"].as_f64().unwrap() > t1["y"].as_f64().unwrap() + 24.0,
+        "second narrow theory tile stacks underneath the first: t1={t1}, t2={t2}"
+    );
+}
+
+/// #1621 (PR #309): `ab_punkt` works on running exercises (`ablauf == "uebung"`), moving to the
+/// requested task and rejecting out-of-range task numbers.
+#[test]
+fn ab_punkt_jumps_between_tasks_in_an_exercise() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let p = plan_fuer(&v, &w, PLAN).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    plan::ab::ab_punkt(
+        &v,
+        brett,
+        plan::ab::WegBefehl {
+            nummer: 2,
+            nochmal: true,
+            abschnitt: None,
+        },
+        um(),
+    )
+    .unwrap();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+    assert_eq!(l.ablauf, "uebung");
+    assert_eq!(l.bei, Some((1, None)));
+
+    let err = plan::ab::ab_punkt(
+        &v,
+        brett,
+        plan::ab::WegBefehl {
+            nummer: 9,
+            nochmal: false,
+            abschnitt: None,
+        },
+        um(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("9"), "unexpected error: {err}");
 }

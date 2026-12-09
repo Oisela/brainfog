@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { lektionApi, lektionFenster, type LektionVorbereitet, type LektionWo } from "./lektion";
 import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
+import { Text } from "./karten";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
+import { machtGerade, modellKurz } from "./warten";
 import { Dialog } from "../design/Dialog";
+import { hashFuer } from "../einstellungen/seiten";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
@@ -56,8 +59,16 @@ function Weg({ modus }: { modus: "blatt" | "kette" }) {
 
 const anzahl = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
 
-/** "1, 3" or "1 und 3" → [1, 3]: the numbers of the tasks on the sheet. */
-export const nummern = (text: string): number[] => [...new Set((text.match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))];
+/** "1, 3", "1 und 3" or "9.1, 9.2" (sheet.task) → [1, 3] / [1, 2]: the numbers of the tasks on the sheet. */
+export const nummern = (text: string): number[] => [
+  ...new Set(
+    (text.match(/\d+(?:\.\d+)?/g) ?? [])
+      .map((t) => Number(t.includes(".") ? t.split(".")[1] : t))
+      .filter((n) => n > 0),
+  ),
+];
+
+const WEISS_NICHT = "weiss_nicht";
 
 /**
  * The window "Übung starten" (0.7, A7; entwuerfe/v0.7/ablaeufe, "Übung"): pages Blatt, Aufgaben,
@@ -76,9 +87,12 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [diese, setDiese] = useState("");
   const [theorie, setTheorie] = useState(wo.theorie ?? false);
   const [selbst, setSelbst] = useState(true);
+  const [weg, setWeg] = useState(false);
+  const [stilleSek, setStilleSek] = useState(0);
+  const letzterEingang = useRef(Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
+  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
     { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m) },
     "Übung",
     wo.wieder,
@@ -143,11 +157,24 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const wunschLos = gemerkt ?? wunsch;
   const haupt =
     lauf?.art === "bereit"
-      ? { text: "Go", aus: false, tu: () => void go(wunschLos!, lauf.v) }
+      ? {
+          text: "Go",
+          aus: false,
+          tu: () =>
+            void go(wunschLos!, {
+              ...lauf.v,
+              plan: {
+                ...lauf.v.plan,
+                fragen: lauf.v.plan.fragen?.map(({ gewaehlt: g, weiss_nicht: wn, ...f }) =>
+                  weg ? f : wn ? { ...f, weiss_nicht: true } : g !== undefined ? { ...f, gewaehlt: g } : f,
+                ),
+              },
+            }),
+        }
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
+        : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => { setWeg(false); void los(wunschLos!); } };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
@@ -173,7 +200,40 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const v = lauf?.art === "bereit" ? lauf.v : null;
   const fertig = bereit.current;
   const gefunden = lauf?.art === "liest" ? geplant(lauf.text) : 0;
+  const textStand = lauf?.art === "liest" ? lauf.text : "";
+  const fragenGefunden = useMemo(() => (textStand.match(/^F\d+\s*:/gm) ?? []).length, [textStand]);
+  const loesungLaeuft = textStand.includes("```loesung") || textStand.includes('"abschnitte"');
+  const loesungZeilen = useMemo(() => (loesungLaeuft ? (textStand.match(/"formel"|"text"/g) ?? []).length : 0), [loesungLaeuft, textStand]);
+
+  useEffect(() => {
+    letzterEingang.current = Date.now();
+    setStilleSek(0);
+  }, [lauf?.art, textStand.length, lauf?.art === "liest" ? lauf.aktion : null]);
+
+  useEffect(() => {
+    if (lauf?.art !== "liest") return;
+    const uhr = window.setInterval(() => setStilleSek(Math.floor((Date.now() - letzterEingang.current) / 1000)), 1000);
+    return () => window.clearInterval(uhr);
+  }, [lauf?.art]);
+
   const teile = fertig?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
+  const fragen = v?.plan.fragen ?? [];
+  const waehle = (i: number, w: string) =>
+    v &&
+    fragen[i].gewaehlt === undefined &&
+    !fragen[i].weiss_nicht &&
+    setLauf({
+      art: "bereit",
+      v: {
+        ...v,
+        plan: {
+          ...v.plan,
+          fragen: fragen.map((f, j) =>
+            j !== i ? f : w === WEISS_NICHT ? { ...f, weiss_nicht: true } : { ...f, gewaehlt: Number(w) },
+          ),
+        },
+      },
+    });
 
   return (
     <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} versteckt={klein} portal>
@@ -324,14 +384,24 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                     </Schritt>
                   ))}
                 {lauf.art === "liest" && !zeilen.length && (
-                  <Schritt>
+                  <Schritt fertig={gefunden > 0 && (fragenGefunden > 0 || loesungLaeuft)}>
                     {lauf.aktion
                       ? `${lauf.aktion} …`
                       : gefunden
                         ? `${anzahl(gefunden)} gefunden, er plant weiter …`
                         : lauf.gelesen.length
-                          ? "Aufgaben werden gesucht …"
+                          ? "Aufgaben werden erkannt …"
                           : "Das Blatt wird gelesen …"}
+                  </Schritt>
+                )}
+                {lauf.art === "liest" && gefunden > 0 && (
+                  <Schritt fertig={fragenGefunden > 0 && loesungLaeuft}>
+                    {fragenGefunden > 0 ? `${fragenGefunden} Vorwissen-Fragen vorbereitet` : "Vorwissen-Fragen & Hinweise werden geplant …"}
+                  </Schritt>
+                )}
+                {lauf.art === "liest" && loesungLaeuft && (
+                  <Schritt>
+                    {loesungZeilen > 0 ? `Lösungsblatt wird vorgerechnet (${loesungZeilen} Einträge) …` : "Lösungsblatt wird vorgerechnet …"}
                   </Schritt>
                 )}
                 {fertig && (
@@ -347,11 +417,56 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 )}
                 {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
               </ol>
+              {lauf.art === "liest" && (
+                <p className="gedaempft lektion-live">
+                  {machtGerade({
+                    was: lauf.aktion ?? (loesungLaeuft ? "Lösungsblatt rechnen" : gefunden ? "Aufgaben planen" : "Blatt lesen"),
+                    zeichen: textStand.length,
+                    stilleS: stilleSek,
+                    modell: modellKurz(modell?.modell ?? ""),
+                  })}
+                </p>
+              )}
               {v?.antwort?.warnungen?.map((w) => (
                 <p key={w} className="gedaempft" role="status">
                   {w}
                 </p>
               ))}
+              {v && fragen.length > 0 && !weg && (
+                <div className="lektion-fragen">
+                  <p className="lektion-titel">Vorwissen-Fragen: Was sitzt, wird kürzer.</p>
+                  {fragen.map((f, i) => (
+                    <div key={i}>
+                      <Wahl
+                        titel={f.text}
+                        name={`uebung-frage-${i}`}
+                        werte={[...f.optionen.map((o, j): [string, string] => [String(j), o]), [WEISS_NICHT, "Weiß ich nicht mehr"]]}
+                        wert={f.weiss_nicht ? WEISS_NICHT : String(f.gewaehlt ?? "")}
+                        onWahl={(w) => waehle(i, w)}
+                      />
+                      {(f.gewaehlt !== undefined || f.weiss_nicht) && (
+                        <p className="gedaempft">
+                          {f.weiss_nicht ? (
+                            <>
+                              Richtig ist: <Text text={f.optionen[f.richtig]} />
+                            </>
+                          ) : f.gewaehlt === f.richtig ? (
+                            "✓ Stimmt."
+                          ) : (
+                            <>
+                              ✗ Richtig ist: <Text text={f.optionen[f.richtig]} />
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => setWeg(true)}>
+                    Überspringen
+                  </button>
+                </div>
+              )}
+              {v && fragen.length > 0 && weg && <p className="gedaempft">Fragen übersprungen.</p>}
               {lauf.art === "liest" && (
                 <p className="lektion-weiter">Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.</p>
               )}
@@ -360,6 +475,14 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           {fehler && (
             <p className="fehler" role="alert">
               {fehler}
+              {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(fehler) && (
+                <>
+                  {" "}
+                  <a className="verweis" href={hashFuer("verbindungen")} onClick={ablegen}>
+                    Zu den Verbindungen
+                  </a>
+                </>
+              )}
             </p>
           )}
         </div>

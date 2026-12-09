@@ -326,15 +326,15 @@ pub fn lege(liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), 
 pub fn lege_am(
     liegt: Vec<Liegt>,
     neu: Vec<&mut Map<String, Value>>,
-    [x, y, _, _]: Kiste,
+    [x, y, b, _]: Kiste,
 ) -> Result<(), String> {
-    lege_ab(liegt, neu, Some([x, y]))
+    lege_ab(liegt, neu, Some([x, y, b]))
 }
 
 fn lege_ab(
     mut liegt: Vec<Liegt>,
     neu: Vec<&mut Map<String, Value>>,
-    anker: Option<[f64; 2]>,
+    anker: Option<[f64; 3]>,
 ) -> Result<(), String> {
     let neu = skizze_dann_dreid(neu);
     // His own notes and strokes do not steer the tutor's flow; they only stand in its way.
@@ -349,25 +349,31 @@ fn lege_ab(
                 .collect::<Vec<_>>(),
         )
     };
-    let start = anker.unwrap_or_else(|| match umfasst(&alles) {
-        None => [2.0, 2.0],
-        Some(a) if a[3] > a[2] * HOCH => [a[0] + a[2] + BLOCK, a[1]],
-        Some(a) => {
-            // Below the last column. A column began at the top, [`BLOCK`] right of all before it
-            // (less 1 for rounding; a row keeps [`ABSTAND`]), and only when that was taller than wide.
-            let links = alles
-                .iter()
-                .filter(|k| k[1] < a[1] + ABSTAND)
-                .map(|k| k[0])
-                .filter(|&x| {
-                    vor(x).is_some_and(|v| v[0] + v[2] <= x - (BLOCK - 1.0) && v[3] > v[2] * HOCH)
-                })
-                .fold(a[0], f64::max);
-            let spalte: Vec<Kiste> = alles.iter().copied().filter(|k| k[0] >= links).collect();
-            let s = umfasst(&spalte).unwrap_or(a);
-            [links, s[1] + s[3] + BLOCK]
-        }
-    });
+    let breite = anker
+        .and_then(|[_, _, b]| (b > 0.0).then_some(b))
+        .unwrap_or(BREITE);
+    let start = anker
+        .map(|[x, y, _]| [x, y])
+        .unwrap_or_else(|| match umfasst(&alles) {
+            None => [2.0, 2.0],
+            Some(a) if a[3] > a[2] * HOCH => [a[0] + a[2] + BLOCK, a[1]],
+            Some(a) => {
+                // Below the last column. A column began at the top, [`BLOCK`] right of all before it
+                // (less 1 for rounding; a row keeps [`ABSTAND`]), and only when that was taller than wide.
+                let links = alles
+                    .iter()
+                    .filter(|k| k[1] < a[1] + ABSTAND)
+                    .map(|k| k[0])
+                    .filter(|&x| {
+                        vor(x)
+                            .is_some_and(|v| v[0] + v[2] <= x - (BLOCK - 1.0) && v[3] > v[2] * HOCH)
+                    })
+                    .fold(a[0], f64::max);
+                let spalte: Vec<Kiste> = alles.iter().copied().filter(|k| k[0] >= links).collect();
+                let s = umfasst(&spalte).unwrap_or(a);
+                [links, s[1] + s[3] + BLOCK]
+            }
+        });
     // The tile before in the flow, the top of its row, and the bottom of all this call laid.
     let mut letzte: Option<Kiste> = None;
     // The frame of the last sketch this call laid, for a 3D model beside it.
@@ -534,7 +540,7 @@ fn lege_ab(
                         ([s[0] + s[2] + ABSTAND, s[1], b, h], 0)
                     }
                     // A note (Merksatz, Schluss) starts its own row at the block's left edge (test Z1).
-                    Some(l) if art != "text" && l[0] + l[2] + ABSTAND + b <= start[0] + BREITE => {
+                    Some(l) if art != "text" && l[0] + l[2] + ABSTAND + b <= start[0] + breite => {
                         ([l[0] + l[2] + ABSTAND, reihe, b, h], 0)
                     }
                     _ => ([start[0], unten + ABSTAND, b, h], 1),
