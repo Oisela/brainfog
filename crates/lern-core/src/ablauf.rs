@@ -212,7 +212,7 @@ impl Senke for VaultSenke {
 /// Number of earlier `start` events of this lesson on all devices. It selects
 /// the alternating check, so it has to be read before the new session starts.
 pub fn fruehere_starts(vault: &Vault, lektion: Id) -> Result<usize> {
-    let gelesen = log::read_all(&vault.path("sitzungen"))?;
+    let gelesen = log::read_shared(&vault.path("sitzungen"))?;
     let id = lektion.to_string();
     Ok(gelesen
         .events

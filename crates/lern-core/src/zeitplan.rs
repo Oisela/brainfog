@@ -176,10 +176,10 @@ pub fn alle_ziele_mit_hinweis(
     }
     // Without the lessons the date and the days stay right, only the plan has nothing to say.
     let lektionen = lernen::lektionen(vault).unwrap_or_default();
-    let (sitzungen, hinweis) = match log::read_all(&vault.path("sitzungen")) {
+    let (sitzungen, hinweis) = match log::read_shared(&vault.path("sitzungen")) {
         Ok(gelesen) => (gelesen, None),
         Err(e) => (
-            log::LogRead::default(),
+            std::sync::Arc::new(log::LogRead::default()),
             Some(format!(
                 "Das Sitzungs-Log war nicht lesbar ({e}); Beginn und Plan-Stand fehlen, Datum und Tage stimmen."
             )),

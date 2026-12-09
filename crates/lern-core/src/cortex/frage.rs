@@ -89,12 +89,6 @@ fn kuerze(s: &str, max: usize) -> String {
     out
 }
 
-fn tag_text(e: &Event) -> String {
-    zeit_von(e)
-        .map(|t| t.format("%-d. %-m.").to_string())
-        .unwrap_or_default()
-}
-
 fn zeit_von(e: &Event) -> Option<DateTime<FixedOffset>> {
     e.get("t")
         .and_then(Value::as_str)
@@ -161,6 +155,7 @@ pub fn frage(
     }
 
     let grenze = jetzt - Duration::days(KURZZEIT_TAGE);
+    let obergrenze = jetzt + Duration::minutes(5);
     let ereignisse = crate::log::read_shared(&vault.path(protokoll::ORDNER))?;
 
     // Track board -> (topic, ablauf, title) and question -> (topic, text) in one pass.
@@ -174,11 +169,40 @@ pub fn frage(
     let mut messungen: Vec<(String, bool, String, Vec<Id>)> = Vec::new();
 
     for e in &ereignisse.events {
-        let art = str_feld(e, "art").unwrap_or_default();
+        let Some(art) = str_feld(e, "art") else {
+            continue;
+        };
+        if !matches!(
+            art,
+            "wb_plan"
+                | "wb_frage"
+                | "wb_frage_offen"
+                | "wb_abschluss"
+                | "wb_ansatz"
+                | "wb_teilaufgabe"
+                | "wb_frage_beantwortet"
+                | "wb_frage_bewertet"
+                | "wb_frage_uebergangen"
+                | "vb_messung"
+                | "wb_beobachtung"
+        ) {
+            continue;
+        }
         let brett = str_feld(e, "brett");
         let zeit = zeit_von(e);
-        let frisch = zeit.is_some_and(|t| t >= grenze && t <= jetzt + Duration::minutes(5));
-        let tag = tag_text(e);
+        let frisch = zeit.is_some_and(|t| t >= grenze && t <= obergrenze);
+        let tag = || {
+            zeit.map(|t| t.format("%-d. %-m.").to_string())
+                .unwrap_or_default()
+        };
+        let passt_zu_thema = || {
+            str_feld(e, "thema") == Some(thema_str.as_str())
+                || brett.is_some_and(|b| {
+                    brett_info
+                        .get(b)
+                        .is_some_and(|info| info.0.as_deref() == Some(thema_str.as_str()))
+                })
+        };
 
         match art {
             "wb_plan" => {
@@ -190,9 +214,10 @@ pub fn frage(
                 brett_info.insert(b.to_string(), (t, ablauf.clone(), plan_titel.clone()));
                 if passt && frisch {
                     letzte_einheit = Some(format!(
-                        "{} „{}“ ({tag})",
+                        "{} „{}“ ({})",
                         ablauf_wort(&ablauf),
-                        kuerze(&plan_titel, 60)
+                        kuerze(&plan_titel, 60),
+                        tag()
                     ));
                 }
             }
@@ -209,15 +234,10 @@ pub fn frage(
                 frage_info.insert(fid.to_string(), (t, kuerze(ftext, MAX_LABEL_ZEICHEN)));
             }
             "wb_abschluss" => {
-                let passt = str_feld(e, "thema") == Some(thema_str.as_str())
-                    || brett.is_some_and(|b| {
-                        brett_info
-                            .get(b)
-                            .is_some_and(|info| info.0.as_deref() == Some(thema_str.as_str()))
-                    });
-                if !passt || !frisch {
+                if !frisch || !passt_zu_thema() {
                     continue;
                 }
+                let tag = tag();
                 if let Some(b) = brett.and_then(|b| brett_info.get(b)) {
                     letzte_einheit = Some(format!(
                         "{} „{}“ ({tag})",
@@ -259,15 +279,10 @@ pub fn frage(
                 }
             }
             "wb_ansatz" => {
-                let passt = str_feld(e, "thema") == Some(thema_str.as_str())
-                    || brett.is_some_and(|b| {
-                        brett_info
-                            .get(b)
-                            .is_some_and(|info| info.0.as_deref() == Some(thema_str.as_str()))
-                    });
-                if !passt || !frisch {
+                if !frisch || !passt_zu_thema() {
                     continue;
                 }
+                let tag = tag();
                 let urteil = str_feld(e, "urteil").unwrap_or_default();
                 let hilfe = e.get("hilfe").and_then(Value::as_u64).unwrap_or(0);
                 let schritt = e.get("schritt").and_then(Value::as_u64).map(|s| s + 1);
@@ -284,15 +299,10 @@ pub fn frage(
                 }
             }
             "wb_teilaufgabe" => {
-                let passt = str_feld(e, "thema") == Some(thema_str.as_str())
-                    || brett.is_some_and(|b| {
-                        brett_info
-                            .get(b)
-                            .is_some_and(|info| info.0.as_deref() == Some(thema_str.as_str()))
-                    });
-                if !passt || !frisch {
+                if !frisch || !passt_zu_thema() {
                     continue;
                 }
+                let tag = tag();
                 let hilfe = e.get("hilfe").and_then(Value::as_u64).unwrap_or(0);
                 let zeitdruck = e.get("zeitdruck").and_then(Value::as_bool).unwrap_or(false);
                 let nr = str_feld(e, "nr")
@@ -318,7 +328,7 @@ pub fn frage(
                     continue;
                 }
                 if e.get("richtig").and_then(Value::as_bool) == Some(false) {
-                    haenger_roh.push(format!("Zwischenfrage falsch: „{ftext}“ ({tag})"));
+                    haenger_roh.push(format!("Zwischenfrage falsch: „{ftext}“ ({})", tag()));
                 }
             }
             "wb_frage_bewertet" => {
@@ -334,7 +344,7 @@ pub fn frage(
                 }
                 let label = info.map_or("Offene Frage", |(_, t)| t.as_str());
                 if let Some("nachfrage" | "korrigiert") = str_feld(e, "urteil") {
-                    haenger_roh.push(format!("Zwischenfrage hakte: „{label}“ ({tag})"));
+                    haenger_roh.push(format!("Zwischenfrage hakte: „{label}“ ({})", tag()));
                 }
             }
             "wb_frage_uebergangen"
@@ -347,7 +357,7 @@ pub fn frage(
                     continue;
                 };
                 if fthema.as_deref() == Some(thema_str.as_str()) && frisch {
-                    haenger_roh.push(format!("Zwischenfrage offen: „{ftext}“ ({tag})"));
+                    haenger_roh.push(format!("Zwischenfrage offen: „{ftext}“ ({})", tag()));
                 }
             }
             "vb_messung" => {
@@ -370,7 +380,7 @@ pub fn frage(
                     .collect();
                 messungen.push((vorb, richtig, text, ids));
                 if letzte_einheit.is_none() {
-                    letzte_einheit = Some(format!("Vorwissen-Check ({tag})"));
+                    letzte_einheit = Some(format!("Vorwissen-Check ({})", tag()));
                 }
             }
             "wb_beobachtung" if str_feld(e, "thema") == Some(thema_str.as_str()) => {

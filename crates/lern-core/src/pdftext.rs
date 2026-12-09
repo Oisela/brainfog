@@ -319,14 +319,20 @@ pub fn lesezeichen(vault: &Vault, quelle: &str) -> Result<Option<(u32, Vec<Lesez
     Ok(Some((gesamt, marken)))
 }
 
-/// The pages of a PDF's text if it was read as the file is now: `None` if not read yet, or not
-/// since it changed (its pages may have moved). A page without text is missing.
-pub fn aktuell(vault: &Vault, quelle: &str) -> Result<Option<Vec<SeitenText>>> {
+/// The header and pages of a PDF's text if it was read as the file is now: `None` if not read
+/// yet, or not since it changed (its pages may have moved). A page without text is missing.
+pub fn aktuell_mit_kopf(vault: &Vault, quelle: &str) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
     let Some((kopf, seiten)) = lesen(vault, quelle)? else {
         return Ok(None);
     };
     let jetzt = pdf::finde(vault, quelle)?.and_then(|p| stempel(&p));
-    Ok((jetzt.as_deref() == Some(kopf.stempel.as_str())).then_some(seiten))
+    Ok((jetzt.as_deref() == Some(kopf.stempel.as_str())).then_some((kopf, seiten)))
+}
+
+/// The pages of a PDF's text if it was read as the file is now: `None` if not read yet, or not
+/// since it changed (its pages may have moved). A page without text is missing.
+pub fn aktuell(vault: &Vault, quelle: &str) -> Result<Option<Vec<SeitenText>>> {
+    Ok(aktuell_mit_kopf(vault, quelle)?.map(|(_, seiten)| seiten))
 }
 
 /// The head of the text file at `rel` (a search hit), to name its PDF.

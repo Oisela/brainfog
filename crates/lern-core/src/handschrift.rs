@@ -249,7 +249,7 @@ pub fn zeitpunkt(text: &str, jetzt: DateTime<FixedOffset>) -> Result<DateTime<Fi
 
 /// `quelle` of the newest log line, the screenshot the tutor got last.
 fn zuletzt_gesehen(vault: &Vault) -> Result<Option<String>> {
-    Ok(log::read_all(&vault.path(LOG_ORDNER))?
+    Ok(log::read_shared(&vault.path(LOG_ORDNER))?
         .events
         .iter()
         .rev()

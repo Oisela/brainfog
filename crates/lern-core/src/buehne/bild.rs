@@ -71,9 +71,18 @@ pub fn anfragen(vault: &Vault, spalte: Option<Spalte>) -> Result<String> {
 
 /// Requests after the one with ID `nach`, oldest first; all without `nach` or when it is gone.
 pub fn anfragen_nach(vault: &Vault, nach: Option<&str>) -> Result<Vec<Anfrage>> {
-    let mut alle: Vec<Anfrage> = log::read_all(&befehle_ordner(vault))?
-        .events
-        .into_iter()
+    let gelesen = log::read_shared(&befehle_ordner(vault))?;
+    let events = &gelesen.events;
+    let start = nach
+        .and_then(|n| {
+            events.iter().position(|e| {
+                e.get("art").and_then(Value::as_str) == Some(ART)
+                    && e.get("id").and_then(Value::as_str) == Some(n)
+            })
+        })
+        .map_or(0, |i| i + 1);
+    let alle: Vec<Anfrage> = events[start..]
+        .iter()
         .filter(|e| e.get("art").and_then(Value::as_str) == Some(ART))
         .filter_map(|e| {
             Some(Anfrage {
@@ -85,9 +94,6 @@ pub fn anfragen_nach(vault: &Vault, nach: Option<&str>) -> Result<Vec<Anfrage>> 
             })
         })
         .collect();
-    if let Some(i) = nach.and_then(|n| alle.iter().position(|a| a.id == n)) {
-        alle.drain(..=i);
-    }
     Ok(alle)
 }
 

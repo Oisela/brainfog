@@ -219,8 +219,16 @@ pub fn anleitung_fuer_cortex(
     let begleitung = teil(vault, "tutor-begleitung", BEGLEITUNG)?;
     let (erfahrungen_liste, globale_erfahrungen, cortex_erfahrungen) = match cortex.as_deref() {
         Some(c) => {
-            let (glob, bereich) = erfahrungen::geltende_getrennt(vault, Some(c))?;
             let liste = erfahrungen::geltende_fuer_cortex(vault, Some(c))?;
+            let mut glob = Vec::new();
+            let mut bereich = Vec::new();
+            for e in &liste {
+                if e.cortex.is_none() {
+                    glob.push(e.clone());
+                } else {
+                    bereich.push(e.clone());
+                }
+            }
             (liste, glob, bereich)
         }
         None => {

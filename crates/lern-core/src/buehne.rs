@@ -650,19 +650,24 @@ pub fn brett_zeigen(
 pub fn befehle_nach(vault: &Vault, nach: Option<&str>) -> Result<Vec<(String, Gesendet)>> {
     // shortcut: reads every month's file, a few hundred short lines each; when it gets slow,
     // read only the newest files.
-    let mut alle: Vec<(String, Gesendet)> = log::read_all(&befehle_ordner(vault))?
-        .events
-        .into_iter()
+    let gelesen = log::read_shared(&befehle_ordner(vault))?;
+    let events = &gelesen.events;
+    // By position, not by comparing IDs: two ULIDs of one millisecond are in random order.
+    let start = nach
+        .and_then(|n| {
+            events
+                .iter()
+                .position(|e| e.get("id").and_then(Value::as_str) == Some(n))
+        })
+        .map_or(0, |i| i + 1);
+    let alle: Vec<(String, Gesendet)> = events[start..]
+        .iter()
         .filter_map(|e| {
             let id = e.get("id")?.as_str()?.to_string();
-            let befehl = serde_json::from_value(Value::Object(e)).ok()?;
+            let befehl = serde_json::from_value(Value::Object(e.clone())).ok()?;
             Some((id, befehl))
         })
         .collect();
-    // By position, not by comparing IDs: two ULIDs of one millisecond are in random order.
-    if let Some(i) = nach.and_then(|n| alle.iter().position(|(id, _)| id == n)) {
-        alle.drain(..=i);
-    }
     Ok(alle)
 }
 
@@ -673,7 +678,8 @@ pub fn befehle_heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<
     let heute = jetzt.date_naive();
     let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
     let mut alle = Vec::new();
-    for e in log::read_all(&befehle_ordner(vault))?.events {
+    let gelesen = log::read_shared(&befehle_ordner(vault))?;
+    for e in &gelesen.events {
         let am = e
             .get("t")
             .and_then(Value::as_str)
@@ -681,7 +687,7 @@ pub fn befehle_heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<
         if am.map(|t| t.with_timezone(jetzt.offset()).date_naive()) != Some(heute) {
             continue;
         }
-        let Ok(befehl) = serde_json::from_value::<Gesendet>(Value::Object(e)) else {
+        let Ok(befehl) = serde_json::from_value::<Gesendet>(Value::Object(e.clone())) else {
             continue;
         };
         if zurueckgehalten(vault, &verdeckt, &befehl.befehl)?.is_none() {
